@@ -44,6 +44,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `usability4.py` | Monthly limit asked once on the first cloud key (Set limit / No limit); Scheduled shows the browser clock when it differs; shots in `run/shots/usability4/`. |
 | `usability5.py` | Settings autosave: planner defaults, running tasks and free-disk cards have no Save button and save after a change (including reordering Auto); shots in `run/shots/usability5/`. |
 | `assume.py` | Plan first with assumptions: Assumed row on the plan card, a changed chip turns the button into Re-plan, Other… takes a typed value, a clear request has no row; shots in `run/shots/assume/`. |
+| `placement.py` | Ready models card on the Models page (mode, download limit and keep settings save), the node details Model control switch (Manual and back), light, dark and phone screenshots. |
 | `keepsel.py` | Text selected on a project page survives the page refreshes and the page catches up when the selection is cleared. |
 | `sendkey.py` | The Chat send-key setting (Enter or Ctrl+Enter) applies to the Chat box and the project conversation box. |
 | `projpane.py` | Project pane: a task opens inside the Threads pane (address, ‹ Threads, ↗ full page, the project composer kept, the wider task width) and the Context tab (instructions, a memory note added and forgotten, Stash upload and removal, folds kept after reload); on a phone a task link opens the task page. Shots in `run/shots/projpane/`. |

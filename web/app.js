@@ -157,6 +157,7 @@ const curTask = () => (page === 'task' ? pageArg : page === 'project' ? paneTask
 function route() {
   ntDraft.flush(); tmDraft.flush();
   const m = location.hash.match(/^#\/(\w+)(?:\/([\w-]+))?/) || [];
+  if (m[1] === 'artifacts') { history.replaceState(null, '', '#/stash' + (m[2] ? '/' + m[2] : '')); m[1] = 'stash'; } // the Stash is called Artifacts now; #/artifacts works too
   if (m[1] === 'updates') { updPanel = true; history.replaceState(null, '', '#/nodes'); m[1] = 'nodes'; } // the Updates tab moved into Nodes
   page = m[1] === 'tasks' && m[2] ? 'task' : m[1] === 'projects' && m[2] ? 'project' : m[1] === 'project' ? 'projects' : PAGES.includes(m[1]) ? m[1] : 'new';
   pageArg = page === 'task' || page === 'chat' || page === 'project' || page === 'stash' ? m[2] || null : null;

@@ -128,6 +128,7 @@ type JobRec struct {
 type Controller struct {
 	mu          sync.Mutex
 	inferStub   func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
+	loadStub    func(ctx context.Context, plan *chatLoadPlan) error                                              // tests: stands in for loading a model on a node (runChatLoad)
 	execStub    func(ctx context.Context, nodeID string, argv []string, inputs []FileEntry) (*ExecOutput, error) // tests: stands in for the best-of-N syntax check
 	dataDir     string
 	spend       *spendLedger // cloud spending ledger (spend.go); use spendLedger()
@@ -188,6 +189,7 @@ type Controller struct {
 	projects    map[string]*Project      // see projects.go
 	chats       map[string]*Chat         // chat.go, guarded by chatMu
 	chatSw      chatSwitchState          // model switching for chat (chat_switch.go)
+	place       placementState           // model placement log (placement.go)
 	chatMu      sync.Mutex
 	mcpMuxOnce  sync.Once // in-process mux for MCP tools (mcp_server.go)
 	mcpMuxV     *http.ServeMux
@@ -376,6 +378,7 @@ func runController(args []string) error {
 	c.projectArtifactRoutes(mux, c.auth) // project_artifacts.go: uploads, viewing and deleting artifacts
 	c.projectChatRoutes(mux)
 	c.chatRoutes(mux)
+	c.placementRoutes(mux)
 	c.stashRoutes(mux)
 	c.compareRoutes(mux)
 	c.groupRoutes(mux)
@@ -443,6 +446,7 @@ func runController(args []string) error {
 	go c.weeklyLoop()
 	go c.ghLoop()
 	go c.benchLoop()
+	go c.placementLoop(context.Background())
 	go c.catalogShapeLoop()
 	go c.hoursLoop()
 	go c.genLoop()
