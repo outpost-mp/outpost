@@ -178,7 +178,7 @@ func (c *Controller) placeEvents() []PlaceEvent {
 	c.place.mu.Lock()
 	defer c.place.mu.Unlock()
 	c.placeLoadLocked()
-	out := make([]PlaceEvent, len(c.place.events))
+	out := make([]PlaceEvent, len(c.place.events)) // never nil: the page reads .length
 	for i, e := range c.place.events {
 		out[len(out)-1-i] = e
 	}
@@ -453,6 +453,9 @@ func (c *Controller) handleGetPlacement(w http.ResponseWriter, r *http.Request) 
 		Roles: c.roleStatusLocked(), Manual: c.manualNodesLocked(), Version: 1}
 	c.mu.Unlock()
 	v.Events = c.placeEvents()
+	if v.Manual == nil {
+		v.Manual = []string{}
+	}
 	if len(v.Events) > 50 {
 		v.Events = v.Events[:50]
 	}

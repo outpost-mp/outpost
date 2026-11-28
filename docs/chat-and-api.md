@@ -64,6 +64,8 @@ changes. Otherwise, on nodes with *Let chat switch models here* on (Nodes page, 
 a node that is idle and whose model chat did not change in the last 10 minutes, and picks the cheapest way to
 get a suitable model:
 
+With **Placement: Automatic** (the default, see [Model placement](cluster.md#model-placement-hands-off-models)) no countdown prompt appears: a download up to the download limit (20 GB by default), and the safe removals it needs, go ahead at once, and the change is listed under *Recent model changes* with an Undo. A bigger download still asks. The prompts and countdowns below are what **Ask first** keeps doing. With **Loaded only**, Auto never switches.
+
 1. a suitable model already on that node's disk (loaded without asking, the current model is replaced);
 2. a download that fits in the free space: chat asks first, with a **10 second** countdown. If nobody
    answers, a download **under 20 GB** goes ahead; a bigger one does not;
