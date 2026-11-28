@@ -50,7 +50,8 @@ async def main():
             await pg.wait_for_timeout(600)
             saved = await pg.inner_text(".pj-rs-saved")
             assert "Research - How does the Hermes AI agent framework work" in saved, saved
-            text = await pg.inner_text(".pj-answer >> nth=-1")
+            # #307: once the research is saved the lead carries on and may start another run, so take the report, not the last answer
+            text = await pg.inner_text(".pj-answer:has-text('Short answer') >> nth=0")
             assert "Short answer" in text and "example.org" in text, text
             await pg.click(".pj-answer .rs-rec summary")
             await pg.screenshot(path=S + "report-light.png", full_page=False)
@@ -68,7 +69,7 @@ async def main():
                 p2.on("pageerror", lambda e: errs.append(str(e)))
                 await p2.goto(U + "/#/projects/" + p["id"]); await p2.wait_for_selector(".pj-rs-saved")
                 await p2.click(".pj-answer .rs-rec summary"); await p2.wait_for_timeout(500)
-                await p2.locator(".pj-rs-q").scroll_into_view_if_needed()
+                await p2.locator(".pj-rs-q").first.scroll_into_view_if_needed()
                 await p2.screenshot(path=S + name)
                 await c2.close()
             assert not errs, errs

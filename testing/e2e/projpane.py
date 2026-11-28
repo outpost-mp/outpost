@@ -95,7 +95,7 @@ async def main():
             await pg.click("#modal-ask #ask-yes")
             await pg.wait_for_selector("#pj-context .pj-crow.mem:has-text('rolls d20')")
             mem = await pg.evaluate("() => fetch('/api/memory').then(r => r.json())")
-            assert any(m["project"] == pid and "d20" in m["text"] for m in mem["memories"]), mem
+            assert any(m.get("project") == pid and "d20" in m["text"] for m in mem["memories"]), mem
             # Stash upload
             async with pg.expect_file_chooser() as fc:
                 await pg.click("#pj-context .pj-sec.stash [data-act=proj-ctx-upload]")
@@ -135,7 +135,9 @@ async def main():
         await pg.click("#pj-threads .pj-row:not(.pj-conv-row) .pj-row-main")
         await until(pg, "/^#\\/tasks\\//.test(location.hash)")
         await pg.goto(U + "/#/projects/" + first); await pg.wait_for_selector("#pj-name")
-        await pg.click("#pj-threads-btn"); await pg.click("#pj-tab-context")
+        if not await pg.locator("#pj-tab-context").is_visible():
+            await pg.click("#pj-threads-btn")
+        await pg.click("#pj-tab-context")
         await pg.wait_for_selector("#pj-context .pj-sec.stash")
         await pg.wait_for_timeout(500)
         await pg.screenshot(path=OUT + "context-phone.png")
