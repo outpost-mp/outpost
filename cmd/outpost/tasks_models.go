@@ -245,6 +245,7 @@ func (c *Controller) prepareTaskModels(ctx context.Context, t *Task) {
 				return
 			}
 			c.setSwapState(t, i, "loaded", "")
+			c.recordPlace(PlaceEvent{Node: s.Node, Action: "load", Model: s.Model, Label: s.Label, Prev: s.Prev, Why: fmt.Sprintf("for task %q", t.Title)})
 		}()
 	}
 	wg.Wait()
@@ -302,6 +303,7 @@ func (c *Controller) restoreTaskModels(t *Task) {
 			c.setSwapState(t, i, "loaded", err.Error())
 			continue
 		}
+		c.recordPlace(PlaceEvent{Node: s.Node, Action: "load", Model: orNothing(s.Prev), Why: fmt.Sprintf("task %q ended; put the previous model back", t.Title)})
 		t.logf("info", "Put %s back on %s.", orNothing(s.Prev), c.nodeLabel(s.Node))
 		c.setSwapState(t, i, "restored", "")
 	}

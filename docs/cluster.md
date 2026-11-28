@@ -107,6 +107,18 @@ connection is planned (roadmap row 24) but not built.
 Expect slower generation than a single machine. Every token crosses your network, so wired
 gigabit or faster is best. Use it for models that would not fit otherwise, not for speed.
 
+## Model placement (hands-off models)
+
+Outpost can keep the right models loaded by itself, so you (and anyone else who uses the cluster) never need to pick a node or load a model first. The setting lives under Models, **Ready models** (API: `GET/POST /api/placement`).
+
+- **Automatic** (the default): chat and the API load, download and, when a node is short of space, remove models without a countdown prompt. A download up to the *download limit* (20 GB by default) starts at once; a bigger one still asks first. The removal rules are the ones in [Chat](chat-and-api.md): one model of each kind is always kept, nothing used in the last 24 hours is removed, at most 2 per message and 3 per node per day.
+- **Ask first**: the earlier behaviour, with a countdown prompt before every download.
+- **Loaded only**: nothing is switched; whatever is loaded answers.
+- **Roles.** Coding, General, Vision, Embeddings and Pictures. A role marked *Always ready* is filled on an idle node that has no model loaded (never by replacing a model that is serving something); *On demand* roles load when something asks. A role can be Auto (the best fit for the cluster) or pinned to one model.
+- **Manual nodes.** A node whose *Model control* is Manual (both "Let chat switch models here" and "Let tasks pick models here" off) is never changed. Its model stays what you loaded.
+- **Recent model changes** lists every automatic load, download and removal with the reason (a chat message, a task, "kept ready", an API request) and an **Undo** that puts the previous model back. The log keeps the last 200 changes in `placement_log.json` on the controller.
+- **The API waits instead of failing.** A request to `/v1/chat/completions` for a library model that is not loaded now loads it on an idle node (in Automatic mode) instead of returning 404, up to the download limit.
+
 ## Labels, working hours and Wake-on-LAN
 
 **Labels.** On a node's card (Nodes → List, click the node) click *edit* next to Labels and type tags such as

@@ -98,6 +98,7 @@ func switchCtl(h *Hello, loaded string) *Controller {
 	c.lastHB = map[string]*Heartbeat{"n": {LoadedModel: loaded, InferenceRdy: true}}
 	c.catShapes = fakeCatalogShapes()
 	c.nodes["n"].ChatSwitch = bp(true)
+	c.settings.Placement = placeAsk // these tests cover the prompts; placement_test.go covers automatic mode
 	return c
 }
 
