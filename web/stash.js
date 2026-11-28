@@ -52,26 +52,26 @@ function shRender() {
 
 function shBanner(ready) {
   if (ready) return '';
-  return `<div class="sh-banner"><span><b>No embedding model yet.</b> The Stash needs a small one (Nomic Embed Text, about 150 MB). It runs on a node's CPU and stays out of your chat model's way.</span><span class="spacer"></span><button class="small primary" data-sh="add-embed">Add Nomic Embed Text</button></div>`;
+  return `<div class="sh-banner"><span><b>No embedding model yet.</b> Searching Artifacts needs a small one (Nomic Embed Text, about 150 MB). It runs on a node's CPU and stays out of your chat model's way.</span><span class="spacer"></span><button class="small primary" data-sh="add-embed">Add Nomic Embed Text</button></div>`;
 }
 
 function shRenderList() {
   const d = shList;
   const rows = d.stashes.map((s) => {
     const stale = s.status === 'needs_reindex';
-    const sub = s.status === 'indexing' ? `Indexing · ${s.resources} resource${s.resources === 1 ? '' : 's'}`
+    const sub = s.status === 'indexing' ? `Indexing · ${s.resources} file${s.resources === 1 ? '' : 's'}`
       : stale ? 'Indexed with another embedding model than the one in use now. Search works again after re-indexing.'
         : [s.description, s.model ? shModelLabel(s.model) : ''].filter(Boolean).join(' · ');
     const prog = s.status === 'indexing' ? `<div class="sh-prog">${bar(s.progress)}</div>` : '';
     return `<div class="sh-row"><div><div class="sh-name">${esc(s.name)} ${shPill(s)}${s.failed ? ` <span class="pill st-failed">${s.failed} failed</span>` : ''}</div>
       <div class="sh-sub${stale ? ' warn' : ''}">${esc(sub)}</div>${prog}</div>
-      <div class="sh-nums"><b>${s.resources} resource${s.resources === 1 ? '' : 's'}</b>${s.passages} passage${s.passages === 1 ? '' : 's'} · ${bytes(s.bytes)}</div>
+      <div class="sh-nums"><b>${s.resources} file${s.resources === 1 ? '' : 's'}</b>${s.passages} passage${s.passages === 1 ? '' : 's'} · ${bytes(s.bytes)}</div>
       <div class="btns">${stale ? `<button class="small primary" data-sh="reindex" data-id="${esc(s.id)}">Re-index</button>` : ''}<button class="small${stale ? '' : ' primary'}" data-sh="open" data-id="${esc(s.id)}">Open</button></div></div>`;
   }).join('');
   const body = rows ? `<div class="card sh-list">${rows}</div>`
-    : `<div class="card"><p><b>Nothing in the Stash yet.</b></p><p class="sub wrap">Make a stash, drop in documents (PDF, Word, Excel, text, Markdown, CSV, code), and tick it in a chat to have the answer drawn from them. Projects get their own stash for their tasks.</p></div>`;
-  setHTML('sh-root', `<div class="sh-top"><h1>Stash</h1><span class="spacer"></span><button class="small primary" data-sh="new">＋ New stash</button></div>
-    <p class="sh-lead">Resources your chats and tasks can search before they answer. They are kept on the controller, split into passages and indexed with a small embedding model on one of your nodes; the nodes keep none of it and nothing is sent to the cloud. Tick a stash in a chat to use it.</p>
+    : `<div class="card"><p><b>Nothing in Artifacts yet.</b></p><p class="sub wrap">Make a folder, drop in documents (PDF, Word, Excel, text, Markdown, CSV, code), and tick it in a chat to have the answer drawn from them. Projects keep theirs with the project.</p></div>`;
+  setHTML('sh-root', `<div class="sh-top"><h1>Artifacts</h1><span class="spacer"></span><button class="small primary" data-sh="new">＋ New folder</button></div>
+    <p class="sh-lead">Files your chats and tasks can search before they answer. They are kept on the controller, split into passages and indexed with a small embedding model on one of your nodes; the nodes keep none of it and nothing is sent to the cloud. Tick a folder in a chat to use it.</p>
     ${shBanner(d.embed_ready)}${body}`);
 }
 
@@ -80,10 +80,10 @@ function shRenderDetail() {
   if (shBuilt !== s.id) {
     shBuilt = s.id;
     $('sh-root')._h = null;
-    $('sh-root').innerHTML = `<div class="sh-top"><a class="sh-back" id="sh-back" href="#/stash">‹ Stash</a></div>
+    $('sh-root').innerHTML = `<div class="sh-top"><a class="sh-back" id="sh-back" href="#/stash">‹ Artifacts</a></div>
       <div id="sh-d-head"></div><div id="sh-d-banner"></div>
       <div class="sh-grid">
-        <div class="card"><h3>Resources</h3>
+        <div class="card"><h3>Files</h3>
           <div class="sh-drop" id="sh-drop"><b>Drop files here</b> or <a href="#" data-sh="choose">choose files</a><br><span class="sub wrap">PDF, Word, Excel, text, Markdown, CSV and code files · up to 50 MB each</span>
             <input type="file" id="sh-file" multiple hidden></div>
           <details class="sh-paste" id="sh-paste"><summary>Paste text instead</summary>
@@ -95,15 +95,15 @@ function shRenderDetail() {
         </div>
         <div class="card"><h3>Try a search</h3>
           <p class="sub wrap">See what a chat would find. Matches by meaning and by exact words together.</p>
-          <form class="sh-q" id="sh-q"><input id="sh-q-in" placeholder="Ask something your documents answer" aria-label="Search this stash" autocomplete="off"><button class="small primary" type="submit">Search</button></form>
+          <form class="sh-q" id="sh-q"><input id="sh-q-in" placeholder="Ask something your documents answer" aria-label="Search this folder" autocomplete="off"><button class="small primary" type="submit">Search</button></form>
           <div id="sh-d-hits"></div></div>
       </div>`;
     shWire();
   }
   const back = $('sh-back');
   back.href = s.project_id ? '#/projects/' + s.project_id : '#/stash';
-  back.textContent = s.project_id ? '‹ Project' : '‹ Stash';
-  const resLine = `${s.resources} resource${s.resources === 1 ? '' : 's'} · ${s.passages} passage${s.passages === 1 ? '' : 's'}${s.model ? ' · indexed with ' + shModelLabel(s.model) : ''}`;
+  back.textContent = s.project_id ? '‹ Project' : '‹ Artifacts';
+  const resLine = `${s.resources} file${s.resources === 1 ? '' : 's'} · ${s.passages} passage${s.passages === 1 ? '' : 's'}${s.model ? ' · indexed with ' + shModelLabel(s.model) : ''}`;
   setHTML('sh-d-head', `<div class="sh-top"><h1>${esc(s.name)}</h1>${shPill(s)}<span class="spacer"></span>
       ${s.status === 'needs_reindex' || s.failed ? '<button class="small primary" data-sh="reindex" data-id="' + esc(s.id) + '">Re-index</button>' : ''}
       <button class="small" data-sh="rename">Rename</button><button class="small danger" data-sh="delete">Delete</button></div>
@@ -119,7 +119,7 @@ function shRenderDetail() {
       <td class="n">${bytes(r.bytes)}</td><td class="${r.status === 'failed' ? 'bad' : 'n'}">${state}</td><td class="n"><a href="#" data-sh="remove" data-id="${esc(r.id)}" data-name="${esc(r.name)}">Remove</a></td></tr>`;
   }).join('');
   const more = rs.length > shown.length ? `<tr><td class="n" colspan="4"><a href="#" data-sh="all">Show ${rs.length - shown.length} more</a></td></tr>` : '';
-  setHTML('sh-d-docs', (shUploading ? `<p class="sub wrap" role="status">${esc(shUploading)}</p>` : '') + (rs.length ? `<table class="sh-docs">${rows}${more}</table>` : '<p class="sub">No resources yet.</p>'));
+  setHTML('sh-d-docs', (shUploading ? `<p class="sub wrap" role="status">${esc(shUploading)}</p>` : '') + (rs.length ? `<table class="sh-docs">${rows}${more}</table>` : '<p class="sub">No files yet.</p>'));
   const sizes = [400, 800, 1200, 1600], overs = [0, 60, 120, 200];
   if (!sizes.includes(s.chunk_chars)) sizes.push(s.chunk_chars);
   if (!overs.includes(s.overlap)) overs.push(s.overlap);
@@ -127,7 +127,7 @@ function shRenderDetail() {
   const adv = $('sh-d-adv');
   if (!adv.contains(document.activeElement)) {
     setHTML(adv, `<div class="opts"><label>Passage size<br><select class="small" id="sh-size">${opt(sizes, s.chunk_chars, true)}</select></label><label>Overlap<br><select class="small" id="sh-over">${opt(overs, s.overlap, true)}</select></label></div>
-      <p class="sub wrap">Changing these re-indexes the stash. The defaults (800 and 120) suit most documents.</p>`);
+      <p class="sub wrap">Changing these re-indexes the folder. The defaults (800 and 120) suit most documents.</p>`);
   }
   shRenderHits();
 }
@@ -163,7 +163,7 @@ async function shUpload(files) {
     } catch (e) { failed++; toast(`${f.name}: ${e.message}`, 5000); }
   }
   shUploading = '';
-  if (files.length - failed > 0) toast(`Added ${files.length - failed} resource${files.length - failed === 1 ? '' : 's'}. Indexing starts now.`);
+  if (files.length - failed > 0) toast(`Added ${files.length - failed} file${files.length - failed === 1 ? '' : 's'}. Indexing starts now.`);
   shAt = 0;
   await shLoad(true);
 }
@@ -192,7 +192,7 @@ function shWire() {
     const size = +$('sh-size').value, over = +$('sh-over').value;
     const s = shDetail.stash;
     if (size === s.chunk_chars && over === s.overlap) return;
-    if (s.resources && !(await askConfirm(`Re-index ${s.resources} resource${s.resources === 1 ? '' : 's'}? The passages are cut again at ${size} characters with ${over} overlap, then embedded again. Search works again when it finishes.`, { ok: 'Re-index' }))) { shAt = 0; $('sh-d-adv')._h = null; shRender(); return; }
+    if (s.resources && !(await askConfirm(`Re-index ${s.resources} file${s.resources === 1 ? '' : 's'}? The passages are cut again at ${size} characters with ${over} overlap, then embedded again. Search works again when it finishes.`, { ok: 'Re-index' }))) { shAt = 0; $('sh-d-adv')._h = null; shRender(); return; }
     try { await post('/api/stash/' + encodeURIComponent(s.id), { chunk_chars: size, overlap: over }); } catch (err) { toast(err.message, 5000); }
     $('sh-d-adv')._h = null; shAt = 0; shLoad(true);
   });
@@ -223,23 +223,23 @@ document.addEventListener('click', async (e) => {
       await post('/api/models', { catalog_id: 'nomic-embed-text-v1.5-q8', storage: 'direct' });
       toast('Added to the library. Nodes download it the first time it is used.'); shAt = 0; shLoad(true);
     } else if (act === 'new') {
-      const name = await askText('Name for the new stash', '', { ok: 'Create' });
+      const name = await askText('Name for the new folder', '', { ok: 'Create' });
       if (!name || !name.trim()) return;
       const s = await post('/api/stash', { name: name.trim() });
       location.hash = '#/stash/' + s.id;
     } else if (act === 'rename') {
       const s = shDetail.stash;
-      const name = await askText('Rename the stash', s.name);
+      const name = await askText('Rename the folder', s.name);
       if (!name || !name.trim() || name.trim() === s.name) return;
       await post('/api/stash/' + encodeURIComponent(s.id), { name: name.trim() });
       shAt = 0; shLoad(true);
     } else if (act === 'delete') {
       const s = shDetail.stash;
-      if (!(await askConfirm(`Delete the stash "${s.name}"? Its ${s.resources} resource${s.resources === 1 ? '' : 's'} and the index are removed from the controller. Chats that used it keep their answers.`, { ok: 'Delete', danger: true }))) return;
+      if (!(await askConfirm(`Delete the folder "${s.name}"? Its ${s.resources} file${s.resources === 1 ? '' : 's'} and the index are removed from the controller. Chats that used it keep their answers.`, { ok: 'Delete', danger: true }))) return;
       await api('/api/stash/' + encodeURIComponent(s.id), { method: 'DELETE' });
       location.hash = '#/stash';
     } else if (act === 'remove') {
-      if (!(await askConfirm(`Remove "${el.dataset.name}" from the stash? Its passages are deleted from the index.`, { ok: 'Remove', danger: true }))) return;
+      if (!(await askConfirm(`Remove "${el.dataset.name}" from this folder? Its passages are deleted from the index.`, { ok: 'Remove', danger: true }))) return;
       await api(`/api/stash/${encodeURIComponent(pageArg)}/resources/${encodeURIComponent(el.dataset.id)}`, { method: 'DELETE' });
       shAt = 0; shLoad(true);
     } else if (act === 'reindex') {
@@ -268,7 +268,7 @@ async function shChatSet(ids) {
 function shChatChips() {
   const ids = shChatIds();
   if (ids.length && ids.some((id) => !shNames[id]) && !shPickList) shNamesLoad();
-  return ids.map((id) => `<button type="button" class="chat-pill on" data-sk-chip="stash" data-id="${esc(id)}" title="Stop searching this stash" aria-label="Searching stash ${esc(shNames[id] || '')}. Remove">▦ ${esc(shNames[id] || 'Stash')} ✕</button>`).join('');
+  return ids.map((id) => `<button type="button" class="chat-pill on" data-sk-chip="stash" data-id="${esc(id)}" title="Stop searching this folder" aria-label="Searching ${esc(shNames[id] || '')}. Remove">▦ ${esc(shNames[id] || 'Folder')} ✕</button>`).join('');
 }
 async function shNamesLoad() {
   try {
@@ -282,7 +282,7 @@ async function shPickOpen() {
   let pop = $('sh-pop');
   if (pop) { pop.remove(); return; }
   pop = document.createElement('div');
-  pop.id = 'sh-pop'; pop.className = 'sh-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Stashes to search');
+  pop.id = 'sh-pop'; pop.className = 'sh-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Artifacts to search');
   document.querySelector('.plus-wrap').appendChild(pop);
   pop.innerHTML = '<p class="sub">Loading…</p>';
   try {
@@ -296,7 +296,7 @@ function shPickRender() {
   if (!pop || !shPickList) return;
   const on = new Set(shChatIds());
   const items = shPickList.stashes.map((s) => `<label class="sh-opt"><input type="checkbox" data-sh-pick="${esc(s.id)}"${on.has(s.id) ? ' checked' : ''}${s.status === 'empty' ? ' disabled' : ''}><span><b>${esc(s.name)}</b><span class="sub">${s.passages} passage${s.passages === 1 ? '' : 's'}${s.status === 'indexing' ? ' · indexing' : s.status === 'needs_reindex' ? ' · words only until re-indexed' : s.status === 'empty' ? ' · empty' : ''}</span></span></label>`).join('');
-  const html = `<b>Search a stash before answering</b>${items || '<p class="sub wrap">No stashes yet.</p>'}<p class="sub wrap"><a href="#/stash">Manage the Stash</a></p>`;
+  const html = `<b>Search artifacts before answering</b>${items || '<p class="sub wrap">No artifact folders yet.</p>'}<p class="sub wrap"><a href="#/stash">Manage Artifacts</a></p>`;
   if (pop._h !== html) { pop.innerHTML = html; pop._h = html; }
 }
 document.addEventListener('change', (e) => {
@@ -312,7 +312,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const p 
 // The "Searched …" fold above an answer and the source chips below it.
 function shSearched(m) {
   if (!m.searched) return '';
-  return `<details class="sh-fold"><summary>${m.sources && m.sources.length ? `Searched the stash · ${m.sources.length} passage${m.sources.length === 1 ? '' : 's'} used` : 'Searched the stash · nothing close enough'}</summary><div>${esc(m.searched)}</div></details>`;
+  return `<details class="sh-fold"><summary>${m.sources && m.sources.length ? `Searched artifacts · ${m.sources.length} passage${m.sources.length === 1 ? '' : 's'} used` : 'Searched artifacts · nothing close enough'}</summary><div>${esc(m.searched)}</div></details>`;
 }
 function shSources(m) {
   if (!m.sources || !m.sources.length) return '';

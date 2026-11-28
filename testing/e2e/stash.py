@@ -41,7 +41,7 @@ async def main():
         await login(pg)
         # the sidebar has a Stash entry, and the empty page explains itself
         await pg.click(".side-nav a[data-tab=stash], a.side-row[data-tab=stash]")
-        await pg.wait_for_selector("text=Nothing in the Stash yet")
+        await pg.wait_for_selector("text=Nothing in Artifacts yet")
         # make one
         await pg.click("[data-sh=new]")
         await pg.fill("#ask-input", "Product docs"); await pg.click("#ask-yes")
@@ -57,7 +57,7 @@ async def main():
         await pg.wait_for_selector("text=Troubleshooting FAQ.txt")
         await wait_ready(pg)
         head = await pg.locator("#sh-d-head").inner_text()
-        assert "3 resources" in head, head
+        assert "3 files" in head, head
         # a search
         await pg.fill("#sh-q-in", "how long do customers have to ask for a refund"); await pg.click("#sh-q button")
         await pg.wait_for_selector(".sh-hit")
@@ -79,7 +79,7 @@ async def main():
         # the list
         await pg.goto(U + "/#/stash"); await pg.wait_for_selector(".sh-row")
         row = await pg.locator(".sh-row").first.inner_text()
-        assert "Product docs" in row and "3 resources" in row, row
+        assert "Product docs" in row and "3 files" in row, row
         await pg.screenshot(path=S + "list-dark.png")
         # a chat that searches the stash: the ＋ menu, tick the stash, ask
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-plus")
@@ -95,7 +95,7 @@ async def main():
         await pg.wait_for_selector(".sh-src button", timeout=60000)
         ans = await pg.locator(".chat-answer").last.inner_text()
         assert "From your stash" in ans and "Refund policy.md" in ans, ans
-        assert "Searched the stash" in ans
+        assert "Searched artifacts" in ans
         await pg.locator(".sh-fold summary").first.click()
         chat_url = pg.url
         await pg.screenshot(path=S + "chat-answer-dark.png")
@@ -145,7 +145,7 @@ async def main():
         # deleting the stash
         await pg.goto(U + "/#/stash/" + sid); await pg.wait_for_selector("[data-sh=delete]")
         await pg.click("[data-sh=delete]"); await pg.click("#ask-yes")
-        await pg.wait_for_selector("text=Nothing in the Stash yet")
+        await pg.wait_for_selector("text=Nothing in Artifacts yet")
         assert not errs, errs
         await b.close()
     print("stash ok")
