@@ -618,10 +618,10 @@ func TestMemorySuggestionInProjectConversation(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if got := c.mem().forScope(p.ID); len(got) == 0 || got[len(got)-1] != "Tests use pytest." {
+	if got := c.mem().forScope(adminID, p.ID); len(got) == 0 || got[len(got)-1] != "Tests use pytest." {
 		t.Fatalf("project memory %v", got)
 	}
-	for _, g := range c.mem().forScope("") {
+	for _, g := range c.mem().forScope(adminID, "") {
 		if g == "Tests use pytest." {
 			t.Fatal("the fact went to everywhere")
 		}
@@ -651,11 +651,42 @@ func TestNewChatTaskEndpoint(t *testing.T) {
 	if w := call(`{"text":" ","project_id":"` + p.ID + `"}`); w.Code != 400 {
 		t.Fatalf("empty %d", w.Code)
 	}
-	before := len(c.chatSummariesFor("all"))
+	before := len(c.chatSummariesFor(adminID, "all"))
 	if w := call(`{"text":"build it","project_id":"` + p.ID + `"}`); w.Code == 200 {
 		t.Fatalf("task without a planner: %s", w.Body)
 	}
-	if n := len(c.chatSummariesFor("all")); n != before {
+	if n := len(c.chatSummariesFor(adminID, "all")); n != before {
 		t.Fatalf("a refused task left %d new chats", n-before)
+	}
+}
+
+// Another user's project and chats are invisible: starting a task in them answers an error, and the
+// conversation list is filtered by owner.
+func TestChatTaskOwnership(t *testing.T) {
+	c := chatController(t)
+	c.tasks = map[string]*Task{}
+	p := testProjectIn(t, c, "proj_own", "own") // the admin's
+	bea := &User{ID: "uB", Name: "Bea", Role: roleUser}
+	conv := &Chat{ID: "chat_own", Owner: adminID, ProjectID: p.ID, Node: chatPlanner, Updated: time.Now()}
+	c.chats["chat_own"] = conv
+	asBea := func(h func(http.ResponseWriter, *http.Request), req *http.Request) *httptest.ResponseRecorder {
+		c.withUser(req, bea)
+		w := httptest.NewRecorder()
+		h(w, req)
+		return w
+	}
+	if w := asBea(c.handleNewChatTask, httptest.NewRequest("POST", "/api/chats/task", strings.NewReader(`{"text":"x","project_id":"`+p.ID+`"}`))); w.Code != 404 {
+		t.Fatalf("new chat task in another user's project: %d", w.Code)
+	}
+	req := httptest.NewRequest("POST", "/api/chats/chat_own/task", strings.NewReader(`{"text":"x"}`))
+	req.SetPathValue("id", "chat_own")
+	if w := asBea(c.handleChatTask, req); w.Code < 400 {
+		t.Fatalf("chat task on another user's project chat: %d", w.Code)
+	}
+	if n := len(c.chatSummariesFor("uB", "all")); n != 0 {
+		t.Fatalf("Bea sees %d of the admin's chats", n)
+	}
+	if n := len(c.chatSummariesFor(adminID, "all")); n != 1 {
+		t.Fatalf("admin sees %d chats", n)
 	}
 }
