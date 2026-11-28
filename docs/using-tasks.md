@@ -327,17 +327,17 @@ not add testify"). The rule appears under the project's instructions (**Edit** i
 **Dismiss**; nothing changes until you choose. The last 5 suggestions are kept. With Claude or OpenRouter
 this is one small call counted in the task's cost, and it is skipped if it would pass the cap.
 
-### The project's stash
+### The project's searchable files
 
-**Stash** at the top of a project page opens the project's own stash (made the first time you press it).
+**Searchable files** at the top of a project page opens the project's own searchable folder in Artifacts (made the first time you press it).
 Drop the documents the project's tasks should know about: specs, manuals, notes. When a task in the project
 is planned by a node, the passages that best match the request (up to 5, about 5,000 characters) are added to
 the planner's prompt with the file names, marked as reference material whose instructions are ignored; the
 task log says how many were given. A task that plans with Claude or OpenRouter does not get them, so the
-documents never leave your machines; the log says so. A project's stash is not listed on the Stash page
-(it is reached from the project) and is deleted with the project. See [The Stash](chat-and-api.md#the-stash-documents-your-chats-can-search)
+documents never leave your machines; the log says so. A project's folder is not listed on the Artifacts page
+(it is reached from the project) and is deleted with the project. See [Artifacts](chat-and-api.md#artifacts-files-your-chats-can-search)
 for how files are stored and searched. Untested: real embedding models and how much the passages help real
-local planners. Agent-mode tasks do not search the stash themselves yet.
+local planners. Agent-mode tasks do not search the files themselves yet.
 
 ### Tests first, context warnings and the model scorecard
 
@@ -431,7 +431,7 @@ press Shift+F10 / the menu key on a focused one. It has **Open in new tab**, **E
 project's name, its instructions box and any suggested rules),
 **Pin to sidebar** / **Unpin from sidebar**, **New task in this project**, **Duplicate** (a new project named "… (copy)" with the same files, git history, settings and instructions; tasks, the conversation, suggested rules and the pin are not copied, pushing and pull requests start off, and it is refused while a task is working in the project; for a project with a git repository a dialog first warns that the copy would share the repository and its branch, and offers **Keep the repository attached** or **Disconnect the copy**, which makes it a plain folder with the same files but no git history or git settings), **Copy link**, **Download
 files (.zip)**, **Settings**, **Clear conversation** and **Delete** (Del). Delete asks whether you are sure you want to delete
-the project and all its tasks and threads. If the project has artifacts (task outputs, uploads, Stash documents) a second question asks whether to delete them or **Keep in archive**: the uploads and task outputs move to `archive/projects/<name>-<id>/` in the controller's data folder (included in backups; there is no screen for browsing it yet) and the project's Stash stays as an ordinary Stash named "Archived: …". Escape in that question keeps them. A project with a task that is still working cannot be deleted; stop the task first. Pinned projects are listed under **Projects** in the sidebar, with an amber count when
+the project and all its tasks and threads. If the project has artifacts (task outputs, uploads, searchable files) a second question asks whether to delete them or **Keep in archive**: the uploads and task outputs move to `archive/projects/<name>-<id>/` in the controller's data folder (included in backups; there is no screen for browsing it yet) and the project's Stash stays as an ordinary Stash named "Archived: …". Escape in that question keeps them. A project with a task that is still working cannot be deleted; stop the task first. Pinned projects are listed under **Projects** in the sidebar, with an amber count when
 something in them is waiting on you; the pin is stored on the controller, so it shows on every device.
 
 - **Auto planners.** *Auto (local)* only ever uses a ready node's model. *Auto (local + API)* tries a ready node,
@@ -475,8 +475,8 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   the chat's Research mode (see chat-and-api.md): the question is split into 3 to 6 sub-questions that run
   on whichever nodes are free, then a free node writes a report with numbered sources. The lanes show live
   as their own answer in the conversation, with **Stop** (which also stops an answer in progress); the
-  report appears there when it is done and is saved to the project's **Stash** as
-  `Research - <question>.md`, so the project's tasks find it like any Stash document. One run per project
+  report appears there when it is done and is saved to the project's **Artifacts** (searchable) as
+  `Research - <question>.md`, so the project's tasks find it like any other searchable file. One run per project
   at a time; a run cut off by a controller restart is marked stopped. **Clear conversation** waits until
   it finishes. **Untested:** real local models choosing when to research, and research on the real
   cluster (tested on the e2e rig with a stub model).
@@ -488,7 +488,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   models deciding well what comes next.
   With a paid planner every tool round is a separate call, so an answer that
   reads files costs a few times more. The switch beside ＋ chooses what **Send** does: **Ask** (Enter; Shift+Enter adds a line, or Ctrl+Enter by the Chat send-key setting) talks it over with the model picked in the box beside it, by default **Project planner** (the project's planner, which may be Claude or OpenRouter) or any loaded model; **Task** skips the conversation and starts your message
-  as a task at once (the button says **Start task**; **More options…** opens the full new-task form with the project chosen); **Research** searches the web across nodes and saves the report to the project's Stash. Tasks
+  as a task at once (the button says **Start task**; **More options…** opens the full new-task form with the project chosen); **Research** searches the web across nodes and saves the report to the project's Artifacts. Tasks
   started elsewhere (the New task page, a schedule) are in the Threads pane.
   With Claude or OpenRouter each answer is one or more small paid calls, on the Spending page as
   "*project* · project chat"; an answer that would pass the monthly cap or cost more than the
@@ -498,13 +498,13 @@ something in them is waiting on you; the pin is stored on the controller, so it 
 - **Threads** (top bar; the amber number is how many tasks wait on you) opens a panel on the right.
   At the top is a scrolling row of **Artifacts**: screenshots, build outputs, each finished task's
   **Result files**, files and folders you uploaded, the last pull request and the documents in the
-  project's **Stash** (a Stash card opens the Stash; **View all** lists everything once there are more
+  project's **Artifacts** (a card opens the searchable files; **View all** lists everything once there are more
   than four). Result files and build outputs open the task's file browser in the panel, as folders and
   files, instead of downloading a zip (the zip stays a button there). **Upload…** opens the project's
   own Artifacts: **Upload files** or **Upload folder** (a folder keeps its subfolders), click a file to
   open it (or **drag files or a whole folder from your computer onto the Threads panel**, or onto the open Artifacts window, to upload them), and ✕ beside a file or folder (or **Delete** above an open file) deletes it after you confirm.
   Uploads are kept on the controller in the project's folder (`artifacts/`, beside `repo/`), never on a
-  node; they are not given to tasks (put files tasks should read in the project's Stash or its files),
+  node; they are not given to tasks (put files tasks should read in the project's searchable files or its files),
   and they are deleted with the project unless you choose to archive them. One upload can be up to 4 GB and must leave 512 MB free on the
   controller's disk. Below are the tasks in four groups: **Waiting on
   you** (questions, a plan to approve, a cap or a resume), **Working** (including tasks queued behind
@@ -530,8 +530,8 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   **Memory** (the facts kept for this project; ＋ adds one, ✕ forgets it; the project conversation and
   each task's planner start with them and with the facts for everywhere, see Memory in
   [Chat and API](chat-and-api.md)), **Files** (the project's files as a folder tree; click a file to read
-  it) and **Stash** (the project's documents with their indexing state; ＋ uploads, ✕ removes).
-  **＋ Add context** at the top adds instructions, a memory note or Stash documents.
+  it) and **Searchable files** (the project's documents with their indexing state; ＋ uploads, ✕ removes).
+  **＋ Add context** at the top adds instructions, a memory note or searchable files.
 - **Resolving** a task (✓ on its row, **✓ Resolve** on its card, **Mark resolved** in the sidebar's
   task menu, or **Resolve all** on Idle) only tidies it away: nothing is deleted, the card leaves the
   middle (a link shows the hidden ones) and the task moves to Resolved. A follow-up, a retry or

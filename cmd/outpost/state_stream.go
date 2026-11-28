@@ -28,9 +28,15 @@ var statePushEvery = time.Second
 
 type stateHub struct {
 	mu   sync.Mutex
-	subs map[chan []byte]stateSent
-	last *stateParts
+	subs map[chan []byte]*stateSub
+	last map[string]*stateParts // by user id: each person is sent only their own tasks, chats and projects
 	on   bool
+}
+
+// stateSub is one open tab: what it last received and who it is.
+type stateSub struct {
+	sent stateSent
+	user *User
 }
 
 // stateLists are the parts sent only when they changed, in payload order.
@@ -46,13 +52,13 @@ type stateParts struct {
 // stateSent is what one tab last received of each list.
 type stateSent map[string][]byte
 
-func (c *Controller) stateParts() *stateParts {
+func (c *Controller) stateParts(u *User) *stateParts {
 	p := &stateParts{lists: map[string][]byte{}}
-	p.state, _ = json.Marshal(c.stateView())
-	p.lists["tasks"], _ = json.Marshal(c.taskSummaries())
-	p.lists["projects"], _ = json.Marshal(c.projectViews())
-	p.lists["groups"], _ = json.Marshal(c.groupList())
-	p.lists["chats"], _ = json.Marshal(c.chatSummaries())
+	p.state, _ = json.Marshal(c.stateFor(u, c.stateView()))
+	p.lists["tasks"], _ = json.Marshal(c.taskSummaries(u.ID))
+	p.lists["projects"], _ = json.Marshal(c.projectViews(u.ID))
+	p.lists["groups"], _ = json.Marshal(c.groupList(u.ID))
+	p.lists["chats"], _ = json.Marshal(c.chatSummaries(u.ID))
 	c.nt.mu.Lock()
 	p.notifyLast = c.nt.seq
 	c.nt.mu.Unlock()
@@ -99,27 +105,30 @@ func (p *stateParts) sentAll(sent stateSent) {
 }
 
 // subscribe returns a channel of payloads, starting with a full one.
-func (h *stateHub) subscribe(c *Controller) (chan []byte, func()) {
+func (h *stateHub) subscribe(c *Controller, u *User) (chan []byte, func()) {
 	ch := make(chan []byte, 2)
 	h.mu.Lock()
 	start := !h.on
 	h.on = true
-	last := h.last
+	last := h.last[u.ID]
 	h.mu.Unlock()
 	if start || last == nil {
-		last = c.stateParts()
+		last = c.stateParts(u)
 	}
 	h.mu.Lock()
 	if h.subs == nil {
-		h.subs = map[chan []byte]stateSent{}
+		h.subs = map[chan []byte]*stateSub{}
 	}
 	if h.last == nil {
-		h.last = last
+		h.last = map[string]*stateParts{}
+	}
+	if h.last[u.ID] == nil {
+		h.last[u.ID] = last
 	}
 	// The tab starts from what it is sent here; later payloads are diffed against it.
 	sent := stateSent{}
 	last.sentAll(sent)
-	h.subs[ch] = sent
+	h.subs[ch] = &stateSub{sent: sent, user: u}
 	ch <- last.payload(nil)
 	h.mu.Unlock()
 	if start {
@@ -141,15 +150,36 @@ func (h *stateHub) run(c *Controller, every time.Duration) {
 			h.mu.Unlock()
 			return
 		}
+		users := map[string]*User{}
+		for _, s := range h.subs {
+			users[s.user.ID] = s.user
+		}
 		h.mu.Unlock()
-		p := c.stateParts()
+		parts := map[string]*stateParts{}
+		for id, u := range users {
+			if fresh := c.currentUser(id); fresh != nil {
+				u = fresh
+			}
+			parts[id] = c.stateParts(u)
+		}
 		h.mu.Lock()
-		if !p.equal(h.last) {
-			h.last = p
-			for ch, sent := range h.subs {
+		for id, p := range parts {
+			if p.equal(h.last[id]) {
+				continue
+			}
+			h.last[id] = p
+			for ch, s := range h.subs {
+				if s.user.ID != id {
+					continue
+				}
+				if c.currentUser(id) == nil { // disabled while the tab was open: end its stream
+					close(ch)
+					delete(h.subs, ch)
+					continue
+				}
 				select {
-				case ch <- p.payload(sent):
-					p.sentAll(sent)
+				case ch <- p.payload(s.sent):
+					p.sentAll(s.sent)
 				default: // a slow tab gets the next one, with whatever it missed
 				}
 			}
@@ -164,7 +194,7 @@ func (c *Controller) handleStateEvents(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": "streaming not supported"})
 		return
 	}
-	ch, cancel := c.stateHub.subscribe(c)
+	ch, cancel := c.stateHub.subscribe(c, c.me(r))
 	defer cancel()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -177,7 +207,10 @@ func (c *Controller) handleStateEvents(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case b := <-ch:
+		case b, ok := <-ch:
+			if !ok {
+				return
+			}
 			fmt.Fprintf(w, "event: state\ndata: %s\n\n", b)
 			fl.Flush()
 		case <-ping.C:

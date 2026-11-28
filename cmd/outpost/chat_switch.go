@@ -260,6 +260,7 @@ type chatLoadPlan struct {
 	Download bool        `json:"download"` // false: already on the node's disk
 	Removals []evictCand `json:"removals,omitempty"`
 	Prev     string      `json:"-"` // the model loaded now, replaced by the load
+	Why      string      `json:"-"` // for the placement log
 	class    int         // 0 on disk, 1 download, 2 download with removals
 }
 
@@ -328,13 +329,22 @@ func (c *Controller) planChatLoadWith(need string, ignoreOptIn bool) (*chatLoadP
 
 // planOnNodeLocked plans one node. c.mu must be held.
 func (c *Controller) planOnNodeLocked(id string, n *NodeRec, hb *Heartbeat, need string) (*chatLoadPlan, string) {
+	return c.planOnNodeFilter(id, n, hb, need, "", false)
+}
+
+// planOnNodeFilter is planOnNodeLocked for one named model (only != "") and,
+// with anyKind, without asking that it suits a need. c.mu must be held.
+func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need, only string, anyKind bool) (*chatLoadPlan, string) {
 	opts, buildOK := c.loadOptionsFor(id, 3)
 	if !buildOK {
 		return nil, "the node has no llama.cpp build yet"
 	}
 	var cands []LoadOption
 	for _, o := range opts {
-		if o.Fit == fitNo || !c.modelSuitsLocked(need, o.Name) || (need == needCoding && catalogEntry(o.Name) == nil) {
+		if o.Fit == fitNo || (only != "" && o.Name != only) {
+			continue
+		}
+		if !anyKind && (!c.modelSuitsLocked(need, o.Name) || (need == needCoding && catalogEntry(o.Name) == nil)) {
 			continue
 		}
 		cands = append(cands, o)
@@ -472,6 +482,10 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 	if need == needGeneral {
 		return need, "", nil
 	}
+	mode := placementMode(c.currentSettings())
+	if mode == placeLoaded {
+		return need, "", nil // Placement is "Loaded only": whatever is loaded answers
+	}
 	for _, id := range c.workerNodes() {
 		c.mu.Lock()
 		hb := c.lastHB[id]
@@ -482,6 +496,10 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 		}
 	}
 	plan, why := c.planChatLoad(need)
+	if plan == nil && why == whyNoOptIn && mode == placeAuto {
+		// Every node is on Manual model control: nothing to ask, nothing to switch.
+		return need, fmt.Sprintf("Wanted a %s model; every node is set to Manual model control, so the loaded model answered.", need), nil
+	}
 	if plan == nil && why == whyNoOptIn {
 		// Nothing may switch yet: say what turning it on would do, and ask once instead of just refusing.
 		if offer, _ := c.planChatLoadWith(need, true); offer != nil {
@@ -507,7 +525,11 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 		return need, note, nil
 	}
 	fallback := c.loadedFallback()
-	if plan.Download {
+	plan.Why = fmt.Sprintf("for a %s chat message", need)
+	// Automatic placement: a download under the limit, and the safe removals it
+	// needs, go ahead without a prompt. Anything bigger still asks.
+	autoGo := mode == placeAuto && plan.Bytes <= placementAutoBytes(c.currentSettings())
+	if plan.Download && !autoGo {
 		p := &ChatPrompt{State: "ask", Need: need, Node: plan.Node, NodeName: plan.NodeName, Model: plan.Model, Label: plan.Label,
 			Bytes: plan.Bytes, Download: true, Removals: plan.Removals, Loaded: fallback}
 		p.AutoGo = len(plan.Removals) == 0 && plan.Bytes < chatAutoGoBytes
@@ -621,6 +643,13 @@ func (c *Controller) setChatSwitch(id string) {
 
 // runChatLoad removes the planned models, then downloads if needed and loads.
 func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error {
+	if c.loadStub != nil {
+		if err := c.loadStub(ctx, plan); err != nil {
+			return err
+		}
+		c.recordLoad(plan)
+		return nil
+	}
 	for _, r := range plan.Removals {
 		c.setNodeOp(plan.Node, OpStatus{Op: "model.remove", Target: r.Name, State: "removing"})
 		c.mu.Lock()
@@ -636,6 +665,7 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 			return fmt.Errorf("could not remove %s: %w", r.Name, err)
 		}
 		c.chatSw.noteRemoval(plan.Node)
+		c.recordPlace(PlaceEvent{Node: plan.Node, Action: "remove", Model: r.Name, Label: r.Label, Why: "room for " + plan.Label})
 	}
 	lctx, cancel := context.WithTimeout(ctx, chatLoadTimeout)
 	defer cancel()
@@ -644,6 +674,7 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	}
 	c.chatSw.noteSwitch(plan.Node)
 	c.chatSw.touch(plan.Node, plan.Model)
+	c.recordLoad(plan)
 	return nil
 }
 

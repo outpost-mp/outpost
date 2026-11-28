@@ -29,6 +29,7 @@ type sessionMeta struct {
 	Created time.Time `json:"created"`
 	IP      string    `json:"ip"`
 	UA      string    `json:"ua"`
+	User    string    `json:"user,omitempty"` // user id; empty (saved before 1.0.0) is the admin
 }
 
 type apiToken struct {
@@ -41,6 +42,7 @@ type apiToken struct {
 	// "mcp" allows only the MCP endpoint (mcp_server.go); "run" only starts headless saved tasks and reads their
 	// status (templates.go); "" is full access.
 	Scope string `json:"scope,omitempty"`
+	Owner string `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin
 }
 
 func clientIP(r *http.Request) string {
@@ -94,7 +96,7 @@ func hashAPIToken(secret string) string {
 }
 
 // newSessionLocked creates a session for a login; must hold c.mu.
-func (c *Controller) newSessionLocked(r *http.Request) string {
+func (c *Controller) newSessionLocked(r *http.Request, userID string) string {
 	tok := randHex(32)
 	now := time.Now()
 	c.sessions[tok] = now.Add(sessionTTL)
@@ -105,7 +107,7 @@ func (c *Controller) newSessionLocked(r *http.Request) string {
 	if len(ua) > 200 {
 		ua = ua[:200]
 	}
-	c.sessMeta[tok] = sessionMeta{Created: now, IP: clientIP(r), UA: ua}
+	c.sessMeta[tok] = sessionMeta{Created: now, IP: clientIP(r), UA: ua, User: userID}
 	c.saveSessionsLocked()
 	return tok
 }
@@ -158,6 +160,11 @@ func (c *Controller) runTokenOK(r *http.Request) bool {
 	if i < 0 || c.apiTokens[i].Scope != "run" {
 		return false
 	}
+	owner := c.tokenUserLocked(&c.apiTokens[i])
+	if owner == nil {
+		return false
+	}
+	*r = *r.WithContext(context.WithValue(r.Context(), userKey{}, owner))
 	if time.Since(c.apiTokens[i].LastUsed) > time.Minute {
 		c.apiTokens[i].LastUsed = time.Now()
 		c.saveAPITokensLocked()
@@ -173,15 +180,19 @@ func (c *Controller) auth(h http.HandlerFunc) http.HandlerFunc { return c.authWi
 func (c *Controller) authWith(h http.HandlerFunc, allowToken bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ok := false
+		var who *User
 		c.mu.Lock()
 		if ck, err := r.Cookie("outpost_session"); err == nil {
 			if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
-				ok = true
+				if who = c.sessionUserLocked(ck.Value); who != nil {
+					ok = true
+				}
 			}
 		}
 		if !ok && allowToken {
-			if i := c.bearerAPIToken(r); i >= 0 && c.apiTokens[i].Scope == "" {
+			if i := c.bearerAPIToken(r); i >= 0 && c.apiTokens[i].Scope == "" && c.tokenUserLocked(&c.apiTokens[i]) != nil {
 				ok = true
+				who = c.tokenUserLocked(&c.apiTokens[i])
 				if time.Since(c.apiTokens[i].LastUsed) > time.Minute {
 					c.apiTokens[i].LastUsed = time.Now()
 					c.saveAPITokensLocked()
@@ -193,6 +204,7 @@ func (c *Controller) authWith(h http.HandlerFunc, allowToken bool) http.HandlerF
 			writeJSON(w, 401, map[string]string{"error": "login required"})
 			return
 		}
+		c.withUser(r, who)
 		h(w, r)
 	}
 }
@@ -210,20 +222,23 @@ func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 429, map[string]string{"error": "too many failed sign-ins from this address; try again in " + time.Until(until).Round(time.Minute).String()})
 		return
 	}
-	var req struct{ Password string }
+	var req struct{ Name, Password string }
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
-	if !c.checkPassword(req.Password) {
+	who := c.authenticate(req.Name, req.Password)
+	if who == nil {
+		c.auditAs("", req.Name, ip, "login.fail", "")
 		c.mu.Lock()
 		c.loginFails[ip] = append(c.loginFails[ip], time.Now())
 		c.mu.Unlock()
 		time.Sleep(500 * time.Millisecond)
-		writeJSON(w, 401, map[string]string{"error": "wrong password"})
+		writeJSON(w, 401, map[string]string{"error": "wrong name or password"})
 		return
 	}
 	c.mu.Lock()
 	delete(c.loginFails, ip)
-	tok := c.newSessionLocked(r)
+	tok := c.newSessionLocked(r, who.ID)
 	c.mu.Unlock()
+	c.auditAs(who.ID, who.Name, ip, "login", "")
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -247,11 +262,12 @@ func (c *Controller) handleListSessions(w http.ResponseWriter, r *http.Request) 
 	if ck, err := r.Cookie("outpost_session"); err == nil {
 		cur = ck.Value
 	}
+	me := c.me(r)
 	c.mu.Lock()
 	out := []map[string]any{}
 	for tok, exp := range c.sessions {
-		if time.Now().After(exp) {
-			continue
+		if time.Now().After(exp) || ownerID(c.sessMeta[tok].User) != me.ID {
+			continue // a person sees only their own sessions
 		}
 		m := c.sessMeta[tok]
 		out = append(out, map[string]any{"id": sessionID(tok), "created": m.Created, "expires": exp, "ip": m.IP, "ua": m.UA, "current": tok == cur})
@@ -263,9 +279,10 @@ func (c *Controller) handleListSessions(w http.ResponseWriter, r *http.Request) 
 
 func (c *Controller) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	me := c.me(r)
 	c.mu.Lock()
 	for tok := range c.sessions {
-		if sessionID(tok) == id {
+		if sessionID(tok) == id && ownerID(c.sessMeta[tok].User) == me.ID {
 			delete(c.sessions, tok)
 			delete(c.sessMeta, tok)
 		}
@@ -276,9 +293,14 @@ func (c *Controller) handleRevokeSession(w http.ResponseWriter, r *http.Request)
 }
 
 func (c *Controller) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
+	me := c.me(r)
 	c.mu.Lock()
-	c.sessions = map[string]time.Time{}
-	c.sessMeta = map[string]sessionMeta{}
+	for tok := range c.sessions {
+		if ownerID(c.sessMeta[tok].User) == me.ID {
+			delete(c.sessions, tok)
+			delete(c.sessMeta, tok)
+		}
+	}
 	c.saveSessionsLocked()
 	c.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: "", Path: "/", MaxAge: -1})
@@ -304,8 +326,20 @@ func (c *Controller) saveAPITokensLocked() {
 func (c *Controller) handleListAPITokens(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	out := []map[string]any{}
+	me := c.me(r)
 	for _, t := range c.apiTokens {
-		out = append(out, map[string]any{"id": t.ID, "name": t.Name, "created": t.Created, "last_used": t.LastUsed, "scope": t.Scope})
+		o := t.Owner
+		if o == "" {
+			o = adminID
+		}
+		if o != me.ID && !me.isAdmin() {
+			continue // a user sees only their own tokens
+		}
+		ou := ""
+		if u := c.userByIDLocked(o); u != nil {
+			ou = u.Name
+		}
+		out = append(out, map[string]any{"id": t.ID, "name": t.Name, "created": t.Created, "last_used": t.LastUsed, "scope": t.Scope, "owner": ou, "mine": o == me.ID})
 	}
 	c.mu.Unlock()
 	writeJSON(w, 200, out)
@@ -330,19 +364,25 @@ func (c *Controller) handleNewAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "too many tokens; revoke some first"})
 		return
 	}
-	t := apiToken{ID: randHex(6), Name: name, Hash: hashAPIToken(secret), Created: time.Now(), Scope: req.Scope}
+	t := apiToken{ID: randHex(6), Name: name, Hash: hashAPIToken(secret), Created: time.Now(), Scope: req.Scope, Owner: c.me(r).ID}
 	c.apiTokens = append(c.apiTokens, t)
 	c.saveAPITokensLocked()
 	c.mu.Unlock()
+	c.audit(r, "token.create", name)
 	writeJSON(w, 200, map[string]any{"id": t.ID, "name": t.Name, "token": secret})
 }
 
 func (c *Controller) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	me := c.me(r)
 	c.mu.Lock()
 	keep := c.apiTokens[:0]
 	for _, t := range c.apiTokens {
-		if t.ID != id {
+		o := t.Owner
+		if o == "" {
+			o = adminID
+		}
+		if t.ID != id || (o != me.ID && !me.isAdmin()) {
 			keep = append(keep, t)
 		}
 	}

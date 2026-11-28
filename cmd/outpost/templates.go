@@ -64,6 +64,7 @@ const catchUpWindow = time.Hour
 
 type Template struct {
 	ID       string     `json:"id"`
+	Owner    string     `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
 	Name     string     `json:"name"`
 	Request  createReq  `json:"request"`
 	Created  time.Time  `json:"created"`
@@ -293,7 +294,7 @@ func (c *Controller) templateRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/templates", c.auth(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		writeJSON(w, 200, c.templateViewsLocked())
+		writeJSON(w, 200, filterTemplates(c.templateViewsLocked(), c.me(r).ID))
 	}))
 	mux.HandleFunc("POST /api/templates", c.auth(c.handleNewTemplate))
 	mux.HandleFunc("POST /api/templates/{id}", c.auth(c.handleEditTemplate))
@@ -321,11 +322,15 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "a saved task needs a request"})
 		return
 	}
+	if req.Request.Project != "" && !c.canUseProject(c.me(r), req.Request.Project) {
+		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		return
+	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = firstLine(req.Request.Prompt, 60)
 	}
-	t := &Template{ID: newID("tpl"), Name: name, Request: req.Request, Created: time.Now(), Headless: req.Headless}
+	t := &Template{ID: newID("tpl"), Owner: c.me(r).ID, Name: name, Request: req.Request, Created: time.Now(), Headless: req.Headless}
 	if req.Headless {
 		if err := c.scheduleAllowed(t.Request); err != nil {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})

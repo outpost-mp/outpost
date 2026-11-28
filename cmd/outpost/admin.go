@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"crypto/pbkdf2"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,18 +41,7 @@ func hashPassword(pw, salt string, iter int) string {
 }
 
 // setAdminPassword stores a new password hash on disk and in memory.
-func (c *Controller) setAdminPassword(pw string) error {
-	rec := adminRecord{Algo: "pbkdf2-sha256", Iter: pbkdf2Iter, Salt: randHex(16)}
-	rec.Hash = hashPassword(pw, rec.Salt, rec.Iter)
-	b, _ := json.Marshal(rec)
-	if err := writeFileAtomic(c.adminPath(), b, 0o600); err != nil {
-		return err
-	}
-	c.mu.Lock()
-	c.admin = rec
-	c.mu.Unlock()
-	return nil
-}
+func (c *Controller) setAdminPassword(pw string) error { return c.setUserPassword("", pw) }
 
 // loadAdmin loads admin.json. A controller without one has no password yet: the
 // web UI then asks for one on first visit (see setup.go). With reset true the
@@ -61,21 +49,33 @@ func (c *Controller) setAdminPassword(pw string) error {
 // Outpost never generates a password, so there is nothing to print or log.
 func (c *Controller) loadAdmin(reset bool) error {
 	if reset {
-		if err := os.Remove(c.adminPath()); err != nil && !os.IsNotExist(err) {
-			return err
+		c.loadUsers() // admin.json may still be the only record
+		c.mu.Lock()
+		n := len(c.users)
+		c.mu.Unlock()
+		if n > 1 {
+			return errors.New("there are other users: reset one password with 'outpost reset-password --user NAME' (clearing everything would lock them out)")
+		}
+		for _, p := range []string{c.adminPath(), c.usersPath()} {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				return err
+			}
 		}
 		_ = os.Remove(c.sessionsPath())
-	}
-	b, err := os.ReadFile(c.adminPath())
-	if err != nil {
+		c.mu.Lock()
+		c.admin, c.users = adminRecord{}, nil
+		c.mu.Unlock()
 		return nil
 	}
-	var rec adminRecord
-	if err := json.Unmarshal(b, &rec); err == nil && rec.Hash != "" {
-		c.mu.Lock()
-		c.admin = rec
-		c.mu.Unlock()
+	if b, err := os.ReadFile(c.adminPath()); err == nil {
+		var rec adminRecord
+		if err := json.Unmarshal(b, &rec); err == nil && rec.Hash != "" {
+			c.mu.Lock()
+			c.admin = rec
+			c.mu.Unlock()
+		}
 	}
+	c.loadUsers()
 	return nil
 }
 
@@ -83,30 +83,16 @@ func (c *Controller) loadAdmin(reset bool) error {
 func (c *Controller) needsSetup() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.admin.Hash == ""
-}
-
-func (c *Controller) checkPassword(pw string) bool {
-	c.mu.Lock()
-	rec := c.admin
-	c.mu.Unlock()
-	if rec.Hash == "" {
-		return false // no password chosen yet: nothing signs in until setup
-	}
-	var got string
-	if rec.Algo == "pbkdf2-sha256" {
-		got = hashPassword(pw, rec.Salt, rec.Iter)
-	} else {
-		got = hashSecret(rec.Salt, pw)
-	}
-	if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(rec.Hash)) != 1 {
-		return false
-	}
-	if rec.Algo != "pbkdf2-sha256" {
-		_ = c.setAdminPassword(pw) // upgrade the stored hash
+	for _, u := range c.users {
+		if u.Pw.Hash != "" {
+			return false
+		}
 	}
 	return true
 }
+
+// checkPassword verifies the primary admin's password (kept for callers that have no name).
+func (c *Controller) checkPassword(pw string) bool { return c.authenticate("", pw) != nil }
 
 func validNewPassword(pw string) error {
 	if len(pw) < 8 {
@@ -118,8 +104,8 @@ func validNewPassword(pw string) error {
 	return nil
 }
 
-// handleChangePassword lets the signed-in admin choose a new password. Other
-// browser sessions are signed out; this one stays signed in.
+// handleChangePassword lets the signed-in user choose a new password. Their other browser sessions are
+// signed out; this one stays signed in.
 func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Current string `json:"current"`
@@ -129,7 +115,8 @@ func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
 		return
 	}
-	if !c.checkPassword(req.Current) {
+	me := c.me(r)
+	if c.authenticate(me.Name, req.Current) == nil {
 		time.Sleep(500 * time.Millisecond)
 		writeJSON(w, 403, map[string]string{"error": "current password is wrong"})
 		return
@@ -138,7 +125,7 @@ func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := c.setAdminPassword(req.New); err != nil {
+	if err := c.setUserPassword(me.Name, req.New); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
@@ -148,12 +135,18 @@ func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request
 	}
 	c.mu.Lock()
 	for s := range c.sessions {
-		if s != keep {
+		m := c.sessMeta[s].User
+		if m == "" {
+			m = adminID
+		}
+		if s != keep && m == me.ID {
 			delete(c.sessions, s)
+			delete(c.sessMeta, s)
 		}
 	}
 	c.saveSessionsLocked()
 	c.mu.Unlock()
+	c.audit(r, "user.password", "changed")
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

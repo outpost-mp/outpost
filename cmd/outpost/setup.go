@@ -72,7 +72,10 @@ func (c *Controller) setupAllowed(ip string) bool {
 // handleSetupStatus tells the login page whether to show "choose a password".
 func (c *Controller) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 	if !c.needsSetup() {
-		writeJSON(w, 200, map[string]bool{"needed": false})
+		c.mu.Lock()
+		multi := len(c.users) > 1
+		c.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"needed": false, "multi": multi})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"needed": true, "allowed": c.setupAllowed(clientIP(r))})
@@ -124,7 +127,7 @@ func (c *Controller) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
-	tok := c.newSessionLocked(r)
+	tok := c.newSessionLocked(r, adminID)
 	c.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
 	writeJSON(w, 200, map[string]bool{"ok": true})

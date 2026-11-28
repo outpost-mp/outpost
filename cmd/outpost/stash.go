@@ -55,6 +55,7 @@ type Resource struct {
 // Stash is a collection of resources and its search index.
 type Stash struct {
 	ID          string      `json:"id"`
+	Owner       string      `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
 	Name        string      `json:"name"`
 	Description string      `json:"description,omitempty"`
 	ProjectID   string      `json:"project_id,omitempty"` // a project's own stash
@@ -142,7 +143,7 @@ func cleanStashText(s string, max int) string {
 	return s
 }
 
-func (c *Controller) stashCreate(name, desc, projectID string) (*Stash, error) {
+func (c *Controller) stashCreate(owner, name, desc, projectID string) (*Stash, error) {
 	name = cleanStashText(name, stashNameMax)
 	if name == "" {
 		return nil, errors.New("give the stash a name")
@@ -150,16 +151,22 @@ func (c *Controller) stashCreate(name, desc, projectID string) (*Stash, error) {
 	m := c.stashAll()
 	c.stash.mu.Lock()
 	defer c.stash.mu.Unlock()
-	if len(m) >= maxStashes {
+	own := 0
+	for _, s := range m {
+		if owns(ownerID(owner), s.Owner) {
+			own++
+		}
+	}
+	if own >= maxStashes {
 		return nil, fmt.Errorf("too many stashes (%d); delete one first", maxStashes)
 	}
 	for _, s := range m {
-		if s.ProjectID == projectID && strings.EqualFold(s.Name, name) {
+		if s.ProjectID == projectID && owns(ownerID(owner), s.Owner) && strings.EqualFold(s.Name, name) {
 			return nil, fmt.Errorf("a stash called %q already exists", name)
 		}
 	}
 	now := time.Now()
-	s := &Stash{ID: newID("stash"), Name: name, Description: cleanStashText(desc, stashDescMax), ProjectID: projectID, Created: now, Updated: now, Resources: []*Resource{}}
+	s := &Stash{ID: newID("stash"), Owner: owner, Name: name, Description: cleanStashText(desc, stashDescMax), ProjectID: projectID, Created: now, Updated: now, Resources: []*Resource{}}
 	s.dir = filepath.Join(c.stashDir(), s.ID)
 	if err := os.MkdirAll(filepath.Join(s.dir, "files"), 0o700); err != nil {
 		return nil, err

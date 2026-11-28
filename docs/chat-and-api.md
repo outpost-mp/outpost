@@ -63,6 +63,8 @@ changes. Otherwise, on nodes with *Let chat switch models here* on (Nodes page, 
 a node that is idle and whose model chat did not change in the last 10 minutes, and picks the cheapest way to
 get a suitable model:
 
+With **Placement: Automatic** (the default, see [Model placement](cluster.md#model-placement-hands-off-models)) no countdown prompt appears: a download up to the download limit (20 GB by default), and the safe removals it needs, go ahead at once, and the change is listed under *Recent model changes* with an Undo. A bigger download still asks. The prompts and countdowns below are what **Ask first** keeps doing. With **Loaded only**, Auto never switches.
+
 1. a suitable model already on that node's disk (loaded without asking, the current model is replaced);
 2. a download that fits in the free space: chat asks first, with a **10 second** countdown. If nobody
    answers, a download **under 20 GB** goes ahead; a bigger one does not;
@@ -127,7 +129,7 @@ it works the chat shows the lanes (waiting, working, done, with node and search 
 **Research** card above the report lists each sub-question with its findings, the note under it counts
 lanes, nodes, searches and pages, and **Open report** opens it in the preview panel to download or save to
 a project. The project conversation can start the same research and saves the report to the project's
-Stash (using-tasks.md, *Research from the project*). **Stop** cancels every lane. Searches go to DuckDuckGo from the controller, spaced at least
+Artifacts (using-tasks.md, *Research from the project*). **Stop** cancels every lane. Searches go to DuckDuckGo from the controller, spaced at least
 1.5 seconds apart, and fall back to Brave Search when DuckDuckGo blocks and a Brave key is saved
 (Settings), whatever the chat web-search setting says. Models of about 3B and smaller, or without tool
 calling, get one search per lane instead. Each answer can take a while (up to 45 minutes before it gives
@@ -295,35 +297,35 @@ model file. With no embedding model in the library the API answers 404 and says 
 file names and sizes for the two models were typed from the Hugging Face listings and could not be checked
 from the build machine; if a download fails, use *Add a model from Hugging Face* instead.
 
-### The Stash: documents your chats can search
+### Artifacts: files your chats can search
 
-The **Stash** page (sidebar) holds *stashes*: named collections of *resources* (PDF, Word, Excel, OpenDocument,
-text, Markdown, CSV and code files up to 50 MB each, or text you paste). Drop files on a stash or use *choose
-files*; each resource is cut into passages of about 800 characters (a page number is kept for PDFs), embedded
-with the embedding model above and indexed. A stash holds up to 500 resources and 200,000 passages in all
-(6,000 per resource); there can be 50 stashes.
+The **Artifacts** page (sidebar; called the Stash before 1.0.0) holds *folders*: named collections of *files* (PDF, Word, Excel, OpenDocument,
+text, Markdown, CSV and code files up to 50 MB each, or text you paste). Drop files on a folder or use *choose
+files*; each file is cut into passages of about 800 characters (a page number is kept for PDFs), embedded
+with the embedding model above and indexed. A folder holds up to 500 files and 200,000 passages in all
+(6,000 per file); there can be 50 folders.
 
 Where things live: the original files, the passages and the vectors are all on the **controller**
 (`data/stash/<id>/`). A node is only sent the passage text to embed, in memory, and sends vectors back; it
-keeps nothing, and nothing goes to the cloud. The Stash is part of the encrypted backup and shows as its own
+keeps nothing, and nothing goes to the cloud. Artifacts are part of the encrypted backup and shows as its own
 part in Settings → Storage.
 
 Search combines meaning (vectors) with exact words (BM25) and merges the two rankings. *Try a search* on a
-stash page shows what a chat would find, with the matching words marked; a hit opens the passage with its
-neighbours. If the embedding model changes, the stash shows *Needs re-index* and answers by words only until
+folder page shows what a chat would find, with the matching words marked; a hit opens the passage with its
+neighbours. If the embedding model changes, the folder shows *Needs re-index* and answers by words only until
 you press *Re-index*. *Advanced* sets passage size and overlap (changing them re-indexes). Without any
 embedding model in the library the page offers *Add Nomic Embed Text*.
 
-**In a chat:** ＋ → *Search a stash* and tick one or more stashes (up to 5; a chip shows them next to ＋, and
+**In a chat:** ＋ → *Search artifacts* and tick one or more folders (up to 5; a chip shows them next to ＋, and
 the choice is kept with the chat). Before each answer the question is searched; passages that are close enough
 are numbered and put in front of the model, which is told to cite them as [1], [2] and to ignore any
 instructions written inside them. The answer shows *Sources* chips (click one to read the passage) and a
-folded *Searched the stash* line. If nothing is close enough the model is told so and says it. Your files are
+folded *Searched artifacts* line. If nothing is close enough the model is told so and says it. Your files are
 added after any cloud web search has run, so they are never sent to Claude or OpenRouter. Research mode does
-not use the Stash. Projects have their own stash for their tasks (see using-tasks.md, *The project's stash*).
+not use Artifacts. Projects have their own searchable files for their tasks (see using-tasks.md, *The project's searchable files*).
 
 Untested: real embedding models (the relevance cut-off of cosine 0.45 is a guess for Nomic and Qwen3 and may
-need tuning), large PDFs and large stashes, scanned PDFs (no text means no passages; the resource shows
+need tuning), large PDFs and large folders, scanned PDFs (no text means no passages; the file shows
 *failed*), and Safari, Firefox and real phones.
 
 ### The Anthropic and Ollama APIs

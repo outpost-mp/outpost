@@ -128,7 +128,7 @@ function pjPlannerLabel() { const n = pjPlannerName(projectById(chatProject)); r
 function pjEmptyHead() {
   const p = chatProject && projectById(chatProject);
   if (!p) return '';
-  return `<div class="pj-empty"><h3>What should ${esc(p.name)} do next?</h3><p class="hint"><b>Ask</b> talks it over with the planner, which can start tasks for you. <b>Task</b> skips the talk and runs your message as a task. <b>Research</b> searches the web on several nodes and saves the report to the Stash. Every task starts from the project's current files; one runs at a time.</p></div>`;
+  return `<div class="pj-empty"><h3>What should ${esc(p.name)} do next?</h3><p class="hint"><b>Ask</b> talks it over with the planner, which can start tasks for you. <b>Task</b> skips the talk and runs your message as a task. <b>Research</b> searches the web on several nodes and saves the report to the project's Artifacts. Every task starts from the project's current files; one runs at a time.</p></div>`;
 }
 
 // Ask | Task | Research: what Send does. Research uses the chat engine's research mode for that message; the model
@@ -204,12 +204,12 @@ function pjKnownFiles() {
   ((chatCur && chatCur.messages) || []).forEach((m) => (m.reads || []).forEach((r) => { const x = /^Read (\S+)/.exec(r); if (x) known.add(x[1]); }));
   return known;
 }
-// A research answer's question above it, and where the report was saved below it (the Stash, so tasks can use it).
+// A research answer's question above it, and where the report was saved below it (Artifacts, so tasks can use it).
 // A project research run is a message of its own, kept while it works: its lanes show live with a Stop button.
 const RS_LIVE = ['planning', 'lanes', 'writing'];
 function pjRsLive(m) { return m.research && RS_LIVE.includes(m.research.stage) ? researchLive(m.research).replace('</div>', ' <button class="small" data-act="proj-chat-stop">Stop</button></div>') : ''; }
 function pjResearchHead(m) { return m.research && m.question ? `<div class="pj-rs-q">🔎 Research: ${esc(m.question)}</div>` : ''; }
-function pjResearchSaved(m) { return m.saved ? `<div class="pj-rs-saved muted">Saved to the project's <a href="#" data-act="proj-open-stash">Stash</a> as ${esc(m.saved)}, so tasks can use it.</div>` : ''; }
+function pjResearchSaved(m) { return m.saved ? `<div class="pj-rs-saved muted">Saved to the project's <a href="#" data-act="proj-open-stash">Artifacts</a> (searchable) as ${esc(m.saved)}, so tasks can use it.</div>` : ''; }
 // The planner could not answer (no key, no node): a way to pick another.
 function pjPlannerFix(m) {
   return /planner|API key/i.test(m.error) && m.error !== 'stopped' ? `<div class="card-actions"><button class="small" data-act="proj-planner-pick" data-id="${esc(chatProject)}">Pick this project's planner</button> <a href="#/settings" data-act="proj-planner-settings">Open Settings → Tasks</a></div>` : '';
@@ -327,12 +327,12 @@ function pjConvSection(p) {
   return `<section class="pj-sec convs">${head}${folded ? '' : (list.length ? shown.map(pjConvRow).join('') + more : '<p class="pj-none">No conversations yet. Ask something below to start one.</p>')}</section>`;
 }
 const ART_ICON = { shot: '▭', build: '⚙', result: '▣', pr: '⇄', resource: '▤', upload: '▤', folder: '▱' };
-const ART_KIND = { shot: 'Screenshot', build: 'Build', result: 'Result', pr: 'GitHub', resource: 'Stash', upload: 'Uploaded', folder: 'Uploaded folder' };
+const ART_KIND = { shot: 'Screenshot', build: 'Build', result: 'Result', pr: 'GitHub', resource: 'Searchable', upload: 'Uploaded', folder: 'Uploaded folder' };
 function pjArtCard(a) {
   const ext = a.kind === 'resource' || a.kind === 'upload' ? (a.name.split('.').pop() || '').slice(0, 5).toUpperCase() : '';
   const pv = a.preview ? `<img src="${esc(a.preview)}" alt="" loading="lazy">` : `<span>${ART_ICON[a.kind] || '▤'}${ext && ext !== a.name.toUpperCase() ? `<small>${esc(ext)}</small>` : ''}</span>`;
   const ext2 = a.kind === 'shot' || a.kind === 'pr' ? 'target="_blank" rel="noopener"' : '';
-  const sub = a.kind === 'resource' ? 'Stash' : a.kind === 'folder' ? `${a.files} file${a.files === 1 ? '' : 's'} · ${bytes(a.bytes)}` : a.task_title || ART_KIND[a.kind] || '';
+  const sub = a.kind === 'resource' ? 'Searchable' : a.kind === 'folder' ? `${a.files} file${a.files === 1 ? '' : 's'} · ${bytes(a.bytes)}` : a.task_title || ART_KIND[a.kind] || '';
   // Result files and build outputs open in the task's file browser, as folders and files.
   const fb = (a.kind === 'result' || a.kind === 'build') && a.task_id ? `data-act="proj-art-files" data-task="${esc(a.task_id)}"${a.kind === 'build' ? ` data-path="${esc(a.path || '')}"` : ''}`
     : a.kind === 'upload' || a.kind === 'folder' ? `data-act="proj-art-up" data-path="${esc(a.path || '')}"${a.kind === 'folder' ? ' data-dir="1"' : ''}` : '';
@@ -364,7 +364,7 @@ function renderPjPanel(p) {
   const artsSec = arts.length ? `<section class="pj-sec arts">${head('arts', 'Artifacts', arts.length, up)}
       ${pjFolded.has('arts') ? '' : `<div class="pj-arts-wrap"><div class="pj-arts" id="pj-arts-row">${shown.map(pjArtCard).join('')}${arts.length > 4 ? `<button class="pj-acard pj-aall" data-act="proj-arts">View all ${arts.length}</button>` : ''}</div>
         <button class="pj-ascroll prev" data-act="proj-arts-scroll" data-dir="-1" aria-label="Scroll artifacts left" tabindex="-1">‹</button><button class="pj-ascroll next" data-act="proj-arts-scroll" data-dir="1" aria-label="Scroll artifacts right" tabindex="-1">›</button></div>`}</section>`
-    : `<section class="pj-sec arts"><div class="pj-sec-h"><b>Artifacts</b><span class="pj-n">· 0</span>${up}</div><p class="pj-none">Screenshots, builds, result files, files you upload, pull requests and the project's <button class="link-btn" data-act="proj-stash">Stash</button> documents show here.</p></section>`;
+    : `<section class="pj-sec arts"><div class="pj-sec-h"><b>Artifacts</b><span class="pj-n">· 0</span>${up}</div><p class="pj-none">Screenshots, builds, result files, files you upload, pull requests and the project's <button class="link-btn" data-act="proj-stash">searchable files</button> show here.</p></section>`;
   const none = list.length ? '' : '<p class="pj-none">No tasks yet. Ask something in the conversation, or start it as a task.</p>';
   return `${artsSec}
     ${pjConvSection(p)}
@@ -466,7 +466,7 @@ function pjPaneChrome() {
 // ---------- the Context tab ----------
 // What the project's work reads from, in one place: its instructions, its memory (Settings →
 // Memory facts for this project; the project conversation and its tasks' planners start with
-// them), its files and its Stash. Each section folds; "Add context" adds to any of them.
+// them), its files and its searchable files. Each section folds; "Add context" adds to any of them.
 const pjCtx = { mem: null, memAt: 0, stash: null, stashFor: '', stashAt: 0, loading: false, openDirs: new Set() };
 const pjCtxFolded = new Set((() => { try { const v = JSON.parse(localStorage.getItem('outpost.pjCtxFolded') || 'null'); return Array.isArray(v) ? v : []; } catch (e) { return []; } })());
 async function pjCtxLoad(id, force) {
@@ -528,20 +528,20 @@ function renderPjContext(p) {
     : '<p class="pj-cnote">No files yet. Tasks write the project\'s files here; each task starts from them.</p>';
   const resBody = (ov && ov.stash_id && !st ? '<p class="pj-cnote">Loading…</p>' : res.map((r) => {
     const stTxt = r.status === 'ready' ? `${r.passages} passage${r.passages === 1 ? '' : 's'}` : r.status === 'error' || r.error ? 'could not read' : r.total ? `indexing ${r.done || 0}/${r.total}` : esc(r.status || '');
-    return `<div class="pj-crow res"><span class="pj-chev"></span><span class="pj-kind">${esc((r.kind || 'text').toUpperCase().slice(0, 4))}</span><a class="pj-cn" href="#/stash/${esc(ov.stash_id)}" title="${esc(r.name)}${r.error ? ' · ' + esc(r.error) : ''}">${esc(r.name)}</a><span class="pj-cm ${r.error ? 'bad' : ''}">${stTxt}</span><button class="pj-rb" data-act="proj-ctx-unstash" data-id="${esc(r.id)}" title="Remove from the Stash" aria-label="Remove ${esc(r.name)} from the Stash">✕</button></div>`;
+    return `<div class="pj-crow res"><span class="pj-chev"></span><span class="pj-kind">${esc((r.kind || 'text').toUpperCase().slice(0, 4))}</span><a class="pj-cn" href="#/stash/${esc(ov.stash_id)}" title="${esc(r.name)}${r.error ? ' · ' + esc(r.error) : ''}">${esc(r.name)}</a><span class="pj-cm ${r.error ? 'bad' : ''}">${stTxt}</span><button class="pj-rb" data-act="proj-ctx-unstash" data-id="${esc(r.id)}" title="Remove from searchable Artifacts" aria-label="Remove ${esc(r.name)} from searchable Artifacts">✕</button></div>`;
   }).join(''))
-    + `<p class="pj-cnote">${res.length ? '' : 'No documents yet. '}PDF, Word, Excel, OpenDocument, CSV or text. A task's planner on a node is given the passages that match its request; they are never sent to Claude or OpenRouter, and nodes never keep them.${ov && ov.stash_id ? ` <a href="#/stash/${esc(ov.stash_id)}">Open the Stash</a>` : ''}</p>`;
+    + `<p class="pj-cnote">${res.length ? '' : 'No searchable files yet. '}PDF, Word, Excel, OpenDocument, CSV or text. A task's planner on a node is given the passages that match its request; they are never sent to Claude or OpenRouter, and nodes never keep them.${ov && ov.stash_id ? ` <a href="#/stash/${esc(ov.stash_id)}">Open them as a folder</a>` : ''}</p>`;
   return `<div class="pj-ctx-top"><span class="muted">What this project's work reads from</span><span class="spacer"></span>
       <details class="menu pj-addctx"><summary class="small">＋ Add context</summary><div class="menu-list" role="menu">
         <button role="menuitem" data-act="proj-ctx-instr">Instructions…</button>
         <button role="menuitem" data-act="proj-ctx-remember">Memory note…</button>
-        <button role="menuitem" data-act="proj-ctx-upload">Stash documents…</button></div></details></div>
+        <button role="menuitem" data-act="proj-ctx-upload">Searchable files…</button></div></details></div>
     ${sec('instr', 'Instructions', instr ? 1 : 0, instrBody)}
     ${sec('mem', 'Memory', pjCtx.mem === null ? '' : mem.length, memBody, add('proj-ctx-remember', 'Remember something for this project'))}
     ${sec('files', 'Files', total, filesBody)}
-    ${sec('stash', 'Stash', res.length, resBody, add('proj-ctx-upload', 'Add documents to the Stash'))}`;
+    ${sec('stash', 'Searchable files', res.length, resBody, add('proj-ctx-upload', 'Add searchable files to Artifacts'))}`;
 }
-// Upload chosen files into the project's Stash (made on first use) one by one.
+// Upload chosen files into the project's searchable Artifacts (made on first use) one by one.
 async function pjStashUpload(fileList) {
   const id = pageArg, files = [...fileList];
   if (!files.length) return;
@@ -554,7 +554,7 @@ async function pjStashUpload(fileList) {
       ok++;
     } catch (e) { toast(`${f.name}: ${e.message}`, 5000); }
   }
-  if (ok) toast(`Added ${ok} document${ok === 1 ? '' : 's'} to the Stash`);
+  if (ok) toast(`Added ${ok} document${ok === 1 ? '' : 's'} to Artifacts (searchable)`);
   await pjFetch(true); pjCtxLoad(id, true);
 }
 $('pj-threads-btn').onclick = () => { if (pjPanelOpen && pjTab !== 'threads' && !paneTask) { pjSetTab('threads'); return; } setPjPanel(!pjPanelOpen); };
@@ -656,7 +656,7 @@ async function projectAction(act, el) {
     let keep = false;
     if (arts) {
       // Escape or clicking outside keeps them: the safe answer.
-      keep = !await askShow({ title: `This project has ${arts} artifact${arts === 1 ? '' : 's'} (outputs, uploads, Stash documents). Delete them too?`, body: 'Keep them in an archive moves the uploads and task outputs to the archive folder on the controller and keeps the Stash as its own Stash.', yes: 'Delete artifacts', no: 'Keep in archive', danger: true });
+      keep = !await askShow({ title: `This project has ${arts} artifact${arts === 1 ? '' : 's'} (outputs, uploads, searchable files). Delete them too?`, body: 'Keep them in an archive moves the uploads and task outputs to the archive folder on the controller and keeps the searchable files as their own folder under Artifacts.', yes: 'Delete artifacts', no: 'Keep in archive', danger: true });
     }
     await api(`/api/projects/${id}${keep ? '?artifacts=archive' : ''}`, { method: 'DELETE' }); toast(keep ? 'Project deleted, artifacts archived' : 'Project deleted');
     close('modal-pj-settings'); close('modal-pj-edit');
@@ -724,7 +724,7 @@ async function projPageAction(act, el) {
     case 'proj-ctx-upload': pjCloseAddMenu(); $('pj-ctx-file').click(); return;
     case 'proj-ctx-unstash': {
       const sid = pjData && pjData.stash_id;
-      if (!sid || !await askConfirm('Remove this document from the project\'s Stash? Tasks stop using it.')) return;
+      if (!sid || !await askConfirm('Remove this file from the project\'s searchable Artifacts? Tasks stop searching it.')) return;
       await api(`/api/stash/${encodeURIComponent(sid)}/resources/${encodeURIComponent(el.dataset.id)}`, { method: 'DELETE' });
       await pjFetch(true); pjCtxLoad(pageArg, true); return;
     }

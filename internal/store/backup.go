@@ -36,7 +36,7 @@ const (
 
 // Small state files always included; the big directories only on request.
 var (
-	backupFiles = []string{"admin.json", "settings.json", "nodes.json", "sessions.json", "sessions.json.meta",
+	backupFiles = []string{"admin.json", "users.json", "audit.log", "settings.json", "nodes.json", "sessions.json", "sessions.json.meta",
 		"api_tokens.json", "secret.key", "tls.crt", "tls.key", "tls_repin.json", "spend.json", "local-usage.json", "memory.json"}
 	backupDirs    = []string{"tasks", "projects", "stash"}
 	backupBigDirs = []string{"models", "runtimes", "releases"}

@@ -162,8 +162,9 @@ func (c *Controller) handleListGens(w http.ResponseWriter, r *http.Request) {
 	}
 	c.writeGenJSON(w, 200, func() any {
 		recs := make([]*GenRec, 0, len(c.gens.recs))
+		me := c.me(r).ID
 		for _, g := range c.gens.recs {
-			if q == "" || g.matches(q) {
+			if owns(me, g.Owner) && (q == "" || g.matches(q)) {
 				recs = append(recs, g)
 			}
 		}
@@ -189,6 +190,7 @@ func (c *Controller) handleCreateGen(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}
+	req.Owner = c.me(r).ID
 	rec, err := c.newGen(req, "web")
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})

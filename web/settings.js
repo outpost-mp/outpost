@@ -26,6 +26,10 @@
 })();
 async function loadSettings() {
   try { settings = await api('/api/settings'); } catch (e) { return; }
+  if (settings.limited) { // a plain user: only their own memory, password, sessions and tokens
+    loadMemory(); loadSecurity();
+    return;
+  }
   $('set-key-state').innerHTML = settings.has_anthropic_key ? `<span class="st-done">· saved (${esc(settings.anthropic_key_hint)})</span>` : '<span class="muted">· not set</span>';
   $('set-or-key-state').innerHTML = settings.has_openrouter_key ? `<span class="st-done">· saved (${esc(settings.openrouter_key_hint)})</span>` : '<span class="muted">· not set</span>';
   $('set-brave-key-state').innerHTML = settings.has_brave_key ? `<span class="st-done">· saved (${esc(settings.brave_key_hint)})</span>` : '<span class="muted">· not set</span>';
@@ -145,13 +149,15 @@ async function pollNotifications() {
 }
 async function loadSecurity() {
   try {
-    const [ss, tk, tl] = await Promise.all([api('/api/sessions'), api('/api/apitokens'), api('/api/tls')]);
+    const admin = me.role === 'admin';
+    const [ss, tk, tl] = await Promise.all([api('/api/sessions'), api('/api/apitokens'), admin ? api('/api/tls') : Promise.resolve({})]);
     const lk = settings ? settings.locked_ips || [] : [];
     $('sec-lock').textContent = settings ? `${settings.login_failures} failed sign-in${settings.login_failures === 1 ? '' : 's'} in the last 15 minutes.` + (lk.length ? ` Locked out: ${lk.join(', ')}.` : '') + ' After 10 failures an address is blocked for 15 minutes.' : '';
     setHTML('sessions-list', ss.map((s) => `<div class="rowline"><span>${esc(s.ip || 'unknown')} · ${esc((s.ua || '').slice(0, 60))} <span class="muted">· signed in ${ago(s.created)}</span>${s.current ? ' ' + pill('done', 'this browser') : ''}</span>${s.current ? '' : `<button class="danger" data-sess="${esc(s.id)}">Sign out</button>`}</div>`).join('') || '<p class="muted">None</p>');
-    setHTML('tokens-list', tk.map((t) => `<div class="rowline"><span>${esc(t.name)}${t.scope === 'chat' ? ' ' + pill('ready', 'chat only') : t.scope === 'images' ? ' ' + pill('ready', 'chat and pictures') : t.scope === 'mcp' ? ' ' + pill('ready', 'MCP only') : t.scope === 'run' ? ' ' + pill('ready', 'run saved tasks') : ' ' + pill('warn', 'full access')} <span class="muted">· created ${ago(t.created)}${t.last_used && !t.last_used.startsWith('0001') ? ' · last used ' + ago(t.last_used) : ' · never used'}</span></span><button class="danger" data-tok="${esc(t.id)}">Revoke</button></div>`).join('') || '<p class="muted">No tokens yet.</p>');
+    setHTML('tokens-list', tk.map((t) => `<div class="rowline"><span>${esc(t.name)}${t.scope === 'chat' ? ' ' + pill('ready', 'chat only') : t.scope === 'images' ? ' ' + pill('ready', 'chat and pictures') : t.scope === 'mcp' ? ' ' + pill('ready', 'MCP only') : t.scope === 'run' ? ' ' + pill('ready', 'run saved tasks') : ' ' + pill('warn', 'full access')} <span class="muted">${t.owner && !t.mine ? '· ' + esc(t.owner) + ' ' : ''}· created ${ago(t.created)}${t.last_used && !t.last_used.startsWith('0001') ? ' · last used ' + ago(t.last_used) : ' · never used'}</span></span><button class="danger" data-tok="${esc(t.id)}">Revoke</button></div>`).join('') || '<p class="muted">No tokens yet.</p>');
     setHTML('agent-hint', 'To connect an editor, agent or Claude Code, create a token (Chat only, or MCP only for MCP clients) and see <b>Connect a tool</b> below.');
     connectRender();
+    if (!admin) return;
     let info = `Fingerprint <code>${esc(tl.fingerprint)}</code>`;
     if (tl.subject) info += `<br>${tl.self_signed ? 'Self-signed' : 'Issued by ' + esc(tl.issuer)} for ${esc(tl.subject)}; expires ${new Date(tl.expires).toLocaleDateString()}.`;
     if ((tl.needs_repin || []).length) info += `<br><b>Offline during the change, run <code>outpost repin --fingerprint ${esc(tl.fingerprint)}</code> on: ${tl.needs_repin.map(esc).join(', ')}</b>`;

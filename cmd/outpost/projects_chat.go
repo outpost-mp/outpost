@@ -393,6 +393,10 @@ func (c *Controller) projectPlanner(p *Project) (planner, model, orModel string,
 	if _, ok := claudePrices[model]; !ok {
 		model = "claude-sonnet-5-5"
 	}
+	if isCloudPlanner(planner) && !c.userMayPay(p.Owner) {
+		err = errors.New("this project's planner is a paid cloud model and you do not have permission to use those; pick a node as the planner in the project's settings, or ask an admin")
+		return
+	}
 	if err = c.checkPlanner(planner, orModel); err != nil {
 		err = fmt.Errorf("%w (the project conversation uses this project's planner, set in the project's Settings, or the default planner in Settings → Tasks)", err)
 	}
@@ -573,7 +577,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 					owner = append(owner, m.Text)
 				}
 			}
-			msg.Suggest = suggestMemory(ctx, memInfer, owner, c.mem().forScope(p.ID))
+			msg.Suggest = suggestMemory(ctx, memInfer, owner, c.mem().forScope(p.Owner, p.ID))
 		}
 	}
 	return msg
@@ -708,7 +712,7 @@ func sortTasksByCreated(list []*Task) {
 // projectChatSystem describes the job and the project's current state.
 func (c *Controller) projectChatSystem(p *Project) string {
 	s := projectGuidance(p)
-	if m := c.memoryPrompt(p.ID); m != "" {
+	if m := c.memoryPrompt(p.Owner, p.ID); m != "" {
 		s += m + "\n"
 	}
 	return s + c.projectState(p)

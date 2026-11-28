@@ -19,7 +19,7 @@ func TestSearchTasksAndChats(t *testing.T) {
 		"c1": {ID: "c1", Title: "Go generics", Updated: now, Messages: []ChatMsg{{Role: "user", Text: "How do I add pagination with generics?"}}},
 	}}
 
-	hits := c.search("PAGINATION")
+	hits := c.search(adminID, "PAGINATION")
 	if len(hits) != 2 || hits[0].Kind != "chat" || hits[1].ID != "b" || hits[1].Where != "message" {
 		t.Fatalf("pagination: %+v", hits)
 	}
@@ -27,16 +27,16 @@ func TestSearchTasksAndChats(t *testing.T) {
 		t.Fatalf("snippet %q", hits[1].Snippet)
 	}
 	// Every word must match, across fields.
-	if h := c.search("recipe handlers.go"); len(h) != 1 || h[0].ID != "b" || h[0].Where != "title" {
+	if h := c.search(adminID, "recipe handlers.go"); len(h) != 1 || h[0].ID != "b" || h[0].Where != "title" {
 		t.Fatalf("multi-word: %+v", h)
 	}
-	if h := c.search("scanner rust"); len(h) != 0 {
+	if h := c.search(adminID, "scanner rust"); len(h) != 0 {
 		t.Fatalf("should not match: %+v", h)
 	}
-	if h := c.search("   "); len(h) != 0 {
+	if h := c.search(adminID, "   "); len(h) != 0 {
 		t.Fatalf("empty query: %+v", h)
 	}
-	if h := c.search(`"port scanner"`); len(h) != 1 { // quotes are ignored
+	if h := c.search(adminID, `"port scanner"`); len(h) != 1 { // quotes are ignored
 		t.Fatalf("quoted: %+v", h)
 	}
 

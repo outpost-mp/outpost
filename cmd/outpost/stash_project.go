@@ -27,7 +27,7 @@ func (c *Controller) projectStash(p *Project, create bool) (*Stash, error) {
 	if !create {
 		return nil, nil
 	}
-	s, err := c.stashCreate(p.Name, "Documents for the project "+p.Name, p.ID)
+	s, err := c.stashCreate(p.Owner, p.Name, "Documents for the project "+p.Name, p.ID)
 	if err != nil {
 		return nil, err
 	}

@@ -254,7 +254,7 @@ func TestProjectHTTP(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
-	if v := c.projectViews(); len(v) != 1 || v[0].TestCommand != "go test" || v[0].GitURL != "" {
+	if v := c.projectViews(adminID); len(v) != 1 || v[0].TestCommand != "go test" || v[0].GitURL != "" {
 		t.Fatalf("views: %+v", v)
 	}
 	w = httptest.NewRecorder()
@@ -276,7 +276,7 @@ func TestProjectPinRename(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
-	id := c.projectViews()[0].ID
+	id := c.projectViews(adminID)[0].ID
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/projects/{id}", c.handleUpdateProject)
 	post := func(body string) {
@@ -288,24 +288,24 @@ func TestProjectPinRename(t *testing.T) {
 		}
 	}
 	post(`{"pinned":true}`)
-	v := c.projectViews()[0]
+	v := c.projectViews(adminID)[0]
 	if !v.Pinned || v.Name != "first" || v.TestCommand != "go test" {
 		t.Fatalf("after pin: %+v", v)
 	}
 	post(`{"name":"  second  ","instructions":"use pytest"}`)
-	v = c.projectViews()[0]
+	v = c.projectViews(adminID)[0]
 	if !v.Pinned || v.Name != "second" || v.Instr != "use pytest" {
 		t.Fatalf("after rename: %+v", v)
 	}
 	post(`{"name":"","pinned":false}`)
-	v = c.projectViews()[0]
+	v = c.projectViews(adminID)[0]
 	if v.Pinned || v.Name != "second" {
 		t.Fatalf("after unpin: %+v", v)
 	}
 	// the pin survives a restart
 	post(`{"pinned":true}`)
 	c.loadProjects()
-	if v := c.projectViews(); len(v) != 1 || !v[0].Pinned || v[0].Name != "second" {
+	if v := c.projectViews(adminID); len(v) != 1 || !v[0].Pinned || v[0].Name != "second" {
 		t.Fatalf("after reload: %+v", v)
 	}
 }
@@ -318,7 +318,7 @@ func TestProjectDuplicate(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
-	src := c.projectViews()[0].ID
+	src := c.projectViews(adminID)[0].ID
 	p := c.getProject(src)
 	p.Instructions, p.Pinned, p.FixRounds = "use pytest", true, 5
 	p.Suggestions = []ProjectSuggestion{{ID: "sg_1", Text: "x"}}
@@ -350,7 +350,7 @@ func TestProjectDuplicate(t *testing.T) {
 		t.Fatalf("busy project duplicated: %d", code)
 	}
 	<-p.slot
-	if n := len(c.projectViews()); n != 2 {
+	if n := len(c.projectViews(adminID)); n != 2 {
 		t.Fatalf("projects: %d", n)
 	}
 	// detach: no .git, no git settings; the files stay
@@ -393,7 +393,7 @@ func TestDeleteProjectWithTasks(t *testing.T) {
 		w := httptest.NewRecorder()
 		c.handleCreateProject(w, httptest.NewRequest("POST", "/api/projects", strings.NewReader(`{"name":"`+name+`"}`)))
 		var id string
-		for _, v := range c.projectViews() {
+		for _, v := range c.projectViews(adminID) {
 			if v.Name == name {
 				id = v.ID
 			}

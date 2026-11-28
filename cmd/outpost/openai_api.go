@@ -244,6 +244,9 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	if want == "auto" || want == "" {
 		want = ""
 	}
+	if err := c.ensureModelReady(r.Context(), want); err != nil && r.Context().Err() != nil {
+		return
+	}
 	node, err := c.acquireModelNode(r.Context(), "auto", want, apiWait)
 	if err != nil {
 		if r.Context().Err() != nil {

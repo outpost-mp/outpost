@@ -119,7 +119,7 @@ func taskSearchFields(t *Task) []searchField {
 	return f
 }
 
-func (c *Controller) search(q string) []searchHit {
+func (c *Controller) search(uid, q string) []searchHit {
 	words := searchWords(q)
 	if len(words) == 0 {
 		return []searchHit{}
@@ -127,7 +127,9 @@ func (c *Controller) search(q string) []searchHit {
 	c.mu.Lock()
 	tasks := make([]*Task, 0, len(c.tasks))
 	for _, t := range c.tasks {
-		tasks = append(tasks, t)
+		if owns(uid, t.Owner) {
+			tasks = append(tasks, t)
+		}
 	}
 	c.mu.Unlock()
 	hits := []searchHit{}
@@ -147,7 +149,9 @@ func (c *Controller) search(q string) []searchHit {
 	c.chatMu.Lock()
 	chats := make([]*Chat, 0, len(c.chats))
 	for _, ch := range c.chats {
-		chats = append(chats, ch)
+		if owns(uid, ch.Owner) {
+			chats = append(chats, ch)
+		}
 	}
 	c.chatMu.Unlock()
 	for _, ch := range chats {
@@ -175,5 +179,5 @@ func (c *Controller) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if len(q) > 200 {
 		q = q[:200]
 	}
-	writeJSON(w, 200, c.search(q))
+	writeJSON(w, 200, c.search(c.me(r).ID, q))
 }

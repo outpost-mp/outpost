@@ -110,11 +110,14 @@ func firstLine(s string, max int) string {
 	return s
 }
 
-func (c *Controller) taskSummaries() []taskSummary {
+// taskSummaries lists the tasks that belong to the user with this id, newest first.
+func (c *Controller) taskSummaries(uid string) []taskSummary {
 	c.mu.Lock()
 	list := make([]*Task, 0, len(c.tasks))
 	for _, t := range c.tasks {
-		list = append(list, t)
+		if owns(uid, t.Owner) {
+			list = append(list, t)
+		}
 	}
 	c.mu.Unlock()
 	out := make([]taskSummary, 0, len(list))
@@ -134,7 +137,7 @@ func (c *Controller) getTask(id string) *Task {
 }
 
 func (c *Controller) handleListTasks(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, c.taskSummaries())
+	writeJSON(w, 200, c.taskSummaries(c.me(r).ID))
 }
 
 func (c *Controller) handleCreateTask(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +150,7 @@ func (c *Controller) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": msg})
 		return
 	}
-	t, code, err := c.createTask(req, files, createOpts{})
+	t, code, err := c.createTask(req, files, createOpts{Owner: c.me(r).ID})
 	if err != nil {
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
@@ -157,6 +160,7 @@ func (c *Controller) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 
 // createOpts are how a task was started when not by hand.
 type createOpts struct {
+	Owner      string // the user who starts it; empty: the project's or the saved task's owner (a schedule), else the admin
 	Unattended bool   // a schedule started it: no questions, the plan is approved on its own
 	Template   string // the saved task it came from
 	FromChat   bool   // the project conversation started it: its first plan starts on its own (autoApproveHold)
@@ -166,15 +170,26 @@ type createOpts struct {
 // createTask starts a task from a request; the int is the HTTP status for an error.
 func (c *Controller) createTask(req createReq, files []attachedFile, opt createOpts) (*Task, int, error) {
 	proj := c.getProject(req.Project)
-	if req.Project != "" && proj == nil {
+	owner := opt.Owner
+	if owner == "" && opt.Template != "" { // a saved task runs as the person who saved it
+		if o, ok := c.ownerOfItem("template", opt.Template); ok {
+			owner = ownerID(o)
+		}
+	}
+	if req.Project != "" && (proj == nil || (owner != "" && !owns(owner, proj.Owner))) {
 		return nil, 404, errors.New("no such project")
 	}
+	if owner == "" && proj != nil {
+		owner = proj.Owner
+	}
+	owner = ownerID(owner)
 	c.mu.Lock()
 	set := c.settings
 	c.mu.Unlock()
 	if proj != nil {
 		req = proj.applyDefaults(req)
 	}
+	askedPlanner := req.Planner != ""
 	if req.Planner == "" {
 		req.Planner = set.DefaultPlanner
 		// The stock default is Claude, which cannot plan without a key; until one is saved, behave as Auto (a ready
@@ -185,6 +200,9 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 				req.Planner = "auto" // a schedule never spends money on its own
 			}
 		}
+	}
+	if !askedPlanner && !c.userMayPay(owner) && (isCloudPlanner(req.Planner) || req.Planner == "auto_api") {
+		req.Planner = "auto" // no permission for paid models: the default is a node, never an error
 	}
 	if req.Planner == "auto" || req.Planner == "auto_api" {
 		p, err := c.resolveAutoPlanner(req.Planner)
@@ -208,13 +226,16 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	if err := c.checkPlanner(req.Planner, req.ORModel); err != nil {
 		return nil, 409, err
 	}
+	if isCloudPlanner(req.Planner) && !c.userMayPay(owner) {
+		return nil, 403, errors.New("you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin")
+	}
 	if opt.Unattended && isCloudPlanner(req.Planner) {
 		return nil, 409, errors.New("a scheduled task must use a planner on your nodes, not a paid cloud planner")
 	}
 	var imgNames []string
 	var t *Task
 	review := req.Review == nil || *req.Review
-	t = &Task{ProjectID: req.Project, ID: newID("task"), Prompt: strings.TrimSpace(req.Prompt), Planner: req.Planner, ClaudeModel: req.ClaudeModel, ORModel: req.ORModel, Review: review,
+	t = &Task{Owner: owner, ProjectID: req.Project, ID: newID("task"), Prompt: strings.TrimSpace(req.Prompt), Planner: req.Planner, ClaudeModel: req.ClaudeModel, ORModel: req.ORModel, Review: review,
 		Instructions: joinInstructions(set.Instructions, projectInstructions(proj)), Mockup: req.Mockup, TestFirst: req.TestFirst, MaxFix: clampFixRounds(req.FixRounds), TestMinutes: clampTestMinutes(req.TestMinutes), CapUSD: req.CapUSD, Status: "planning", Created: time.Now(), Subtasks: []*SubtaskState{}, Events: []TaskEvent{}, Round: 1,
 		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, ChatID: opt.ChatID}
 	t.dir = filepath.Join(c.tasksDir(), t.ID)
@@ -683,7 +704,7 @@ func (c *Controller) handleTaskMeta(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}
-	if req.Group != nil && *req.Group != "" && !c.groupExists(*req.Group) {
+	if req.Group != nil && *req.Group != "" && !c.groupExists(c.me(r).ID, *req.Group) {
 		writeJSON(w, 400, map[string]string{"error": "no such group"})
 		return
 	}

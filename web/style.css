@@ -1823,3 +1823,48 @@ div.working .w-what { color: var(--work); font-weight: 600; }
 /* Drop target while files are dragged over the project pane or the Artifacts dialog. */
 .drop-on { outline: 2px dashed var(--accent, #4f8cff); outline-offset: -6px; }
 .pj-panel.drop-on::after { content: 'Drop to upload to Artifacts'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--bg) 85%, transparent); font-weight: 600; pointer-events: none; }
+
+/* Ready models card (placement.js) */
+.place-card { margin: 0 0 18px; }
+.place-head { display: flex; align-items: center; gap: 10px; }
+.place-head h3 { margin: 0; font-size: 15px; }
+.place-hint { margin: 6px 0 10px; }
+.place-t td, .place-t th { vertical-align: middle; }
+.place-t select { width: auto; max-width: 220px; padding: 3px 8px; }
+.place-set { position: relative; }
+.place-set summary { cursor: pointer; list-style: none; font-size: 12.5px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.place-set summary::-webkit-details-marker { display: none; }
+.place-pop { position: absolute; right: 0; top: 34px; z-index: 5; width: 320px; max-width: 86vw; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 10px 14px 12px; }
+.place-sub { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); font-weight: 500; }
+.place-log { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+.place-log li { display: flex; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); }
+.place-log .t { color: var(--muted); font-family: var(--mono); font-size: 11.5px; min-width: 62px; }
+.place-log .sp { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .place-t th:nth-child(3), .place-t td:nth-child(3), .place-t th:nth-child(4), .place-t td:nth-child(4) { display: none; } }
+
+/* Users page and sign-in as a named user (users.js) */
+.hdr-me { font-weight: 600; margin-right: 8px; }
+.us-add { margin-bottom: 14px; }
+.us-form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.us-table th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 8px 10px; }
+.us-table td { padding: 8px 10px; border-top: 1px solid var(--line); vertical-align: middle; }
+.us-act { text-align: right; white-space: nowrap; }
+.us-act button + button { margin-left: 6px; }
+.us-link { display: flex; gap: 8px; margin-top: 8px; }
+.us-link input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; font-size: 12px; }
+.us-audit { margin-top: 18px; }
+.us-audit summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+@media (max-width: 640px) { .us-table th:nth-child(5), .us-table td:nth-child(5) { display: none; } .us-act { white-space: normal; } }
+
+/* Settings: "Mine" for everyone, "Cluster" for admins; plain users never see the admin parts (the controller refuses them too) */
+body.is-user [data-admin] { display: none !important; }
+.set-nav-h { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 10px 0 4px; }
+.set-nav-h:first-child { margin-top: 0; }
+.set-group { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 34px 0 6px; padding-top: 18px; border-top: 1px solid var(--line); }
+
+/* A plain user looks at the cluster but cannot change it: controls on the Nodes and Models pages and in node details are greyed
+   and inert (the controller refuses the requests too). Looking things up (details, filters, search, job list) keeps working. */
+body.is-user :is([data-page="nodes"], [data-page="models"], #node-drawer) :is(button, select, input, textarea, summary):not([data-act="node-detail"]):not([data-act="node-chip"]):not([data-act="node-drawer-close"]):not([data-act="node-drawer-go"]):not([data-act="label-filter"]):not([data-act="node-select"]):not([data-act="open-job"]):not([data-act="cat-filter"]):not(#cat-search) { pointer-events: none; opacity: .45; }
+body.is-user #btn-add, body.is-user #btn-check { display: none; }
+.ro-banner { display: none; }
+body.is-user .ro-banner { display: block; margin: 0 0 12px; }

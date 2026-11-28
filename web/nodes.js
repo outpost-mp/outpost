@@ -404,8 +404,7 @@ function nodeCard(n) {
       ${recRow(n, loaded)}
       ${h.freed_note && Date.now() / 1000 - h.freed_at < 86400 ? `<div class="sub wrap u15" title="Removed automatically to make room for a model; it can be copied or downloaded again.">${esc(h.freed_note)} · ${ago(new Date(h.freed_at * 1000).toISOString())}</div>` : ''}
       ${n.online ? `<div class="sub u15">Unloads when idle: ${esc(n.idle_unload_effective || '1h')}${n.idle_unload ? '' : ' (default)'} · <a href="#" data-act="idle" data-id="${n.id}">change</a></div>` : ''}
-      ${n.online ? `<div class="sub u15" title="When you use Auto in chat and no loaded model suits the message (coding, or a picture), chat may load a model here: one already on this disk first, then a download (it asks you first). It never removes a model without asking.">Let chat switch models here: ${(n.chat_switch !== false) ? 'on' : 'off'} · <a href="#" data-act="chat-switch" data-id="${n.id}">${(n.chat_switch !== false) ? 'turn off' : 'turn on'}</a></div>` : ''}
-      ${n.online ? `<div class="sub u15" title="A task with Pick models for each node on may load its best-fit model here before work starts, and puts the previous one back afterwards.">Let tasks change my model: ${(n.task_models !== false) ? 'on' : 'off'} · <a href="#" data-act="task-models" data-id="${n.id}">${(n.task_models !== false) ? 'turn off' : 'turn on'}</a></div>` : ''}
+      ${n.online ? `<div class="sub u15" title="Automatic: Outpost may load, download and remove models here when a chat, a task or the API needs one (see Ready models on the Models page). Manual: Outpost never changes this node's model.">Model control: ${(n.chat_switch === false && n.task_models === false) ? 'Manual' : 'Automatic'} · <a href="#" data-act="model-control" data-id="${n.id}">${(n.chat_switch === false && n.task_models === false) ? 'make automatic' : 'make manual'}</a></div>` : ''}
       ${gpuCheckLine(n, h)}
       ${n.online ? `<div class="sub u15" title="Unloads the model while a game or other program keeps the GPU busy, and loads it again after five quiet minutes.">Yield GPU to other programs: ${(n.yield_gpu !== false) ? 'on' : 'off'} · <a href="#" data-act="yield" data-id="${n.id}">${(n.yield_gpu !== false) ? 'turn off' : 'turn on'}</a></div>` : ''}
       ${benchLine(n, loaded, ready)}
@@ -654,6 +653,12 @@ function gpuCheckLine(n, h) {
 }
 async function gpuRecheck(id) {
   try { await post(`/api/nodes/${id}/gpu-recheck`, {}); toast('The GPU speed is measured again on the next model load'); } catch (e) { toast(e.message); }
+  refresh();
+}
+async function toggleModelControl(id) {
+  const n = nodeById(id); if (!n) return;
+  const manual = n.chat_switch === false && n.task_models === false;
+  try { await post(`/api/nodes/${id}/settings`, { model_control: manual ? 'auto' : 'manual' }); toast(manual ? 'Automatic: Outpost may change this node\'s model when something needs one' : 'Manual: Outpost leaves this node\'s model alone'); } catch (e) { toast(e.message); }
   refresh();
 }
 async function toggleChatSwitch(id) {

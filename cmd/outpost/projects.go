@@ -43,6 +43,7 @@ const projectSchema = 1
 // Project is the persisted record. Secrets are stored encrypted and never sent to the browser.
 type Project struct {
 	Schema  int       `json:"schema"`
+	Owner   string    `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
 	Created time.Time `json:"created"`
@@ -221,11 +222,13 @@ type projectView struct {
 	Tasks       int                 `json:"tasks"`
 }
 
-func (c *Controller) projectViews() []projectView {
+func (c *Controller) projectViews(uid string) []projectView {
 	c.mu.Lock()
 	ps := make([]*Project, 0, len(c.projects))
 	for _, p := range c.projects {
-		ps = append(ps, p)
+		if owns(uid, p.Owner) {
+			ps = append(ps, p)
+		}
 	}
 	counts := map[string]int{}
 	for _, t := range c.tasks {
@@ -249,7 +252,7 @@ func (c *Controller) projectViews() []projectView {
 }
 
 func (c *Controller) projectRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/projects", c.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, c.projectViews()) }))
+	mux.HandleFunc("GET /api/projects", c.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, c.projectViews(c.me(r).ID)) }))
 	mux.HandleFunc("POST /api/projects", c.auth(c.handleCreateProject))
 	mux.HandleFunc("POST /api/projects/{id}", c.auth(c.handleUpdateProject))
 	mux.HandleFunc("DELETE /api/projects/{id}", c.auth(c.handleDeleteProject))
@@ -348,7 +351,7 @@ func (c *Controller) handleCreateProject(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": "give the project a name"})
 		return
 	}
-	p := &Project{Schema: projectSchema, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1)}
+	p := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1)}
 	p.dir = filepath.Join(c.projectsDir(), p.ID)
 	p.GitURL = strings.TrimSpace(req.GitURL)
 	if err := c.applyProjectReq(p, req); err != nil {
@@ -551,7 +554,7 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	p.mu.Lock()
-	cp := &Project{Schema: projectSchema, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1),
+	cp := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1),
 		Name: copyName(p.Name), Planner: p.Planner, TestCommand: p.TestCommand, FixRounds: p.FixRounds,
 		TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instructions: p.Instructions,
 		GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser, GitTokenEnc: p.GitTokenEnc, GitKeyEnc: p.GitKeyEnc}

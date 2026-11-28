@@ -70,6 +70,7 @@ function rowActs(acts) {
 }
 function renderModels() {
   if (!models) return;
+  if (typeof loadPlacement === 'function') loadPlacement();
   setHTML('models-disk', `${bytes(models.disk_free)} free on the controller`);
   const holders = (name) => state.nodes.filter((n) => n.hello && (n.hello.models || []).some((m) => m.name === name)).map(nodeName);
   const list = models.models;

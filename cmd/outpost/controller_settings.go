@@ -65,6 +65,9 @@ type Settings struct {
 	IdleUnload        string         `json:"idle_unload,omitempty"`         // default idle unload wait for nodes, as typed ("1hr", "30m", "0" = never); empty = 1 hour
 	CleanupDays       int            `json:"cleanup_days,omitempty"`        // remove old round copies, screenshots and result zips of tasks finished this many days ago (0 = never)
 	CleanupBuilds     bool           `json:"cleanup_builds,omitempty"`      // also remove their build outputs
+	Placement         string         `json:"placement,omitempty"`           // model placement mode: "" or "auto", "ask" or "loaded" (placement.go)
+	PlacementAutoGB   int            `json:"placement_auto_gb,omitempty"`   // biggest download started without asking in auto mode; 0 = 20
+	Roles             []RoleCfg      `json:"roles,omitempty"`               // the Ready models lineup (placement.go)
 	Notify            NotifySettings `json:"notify"`
 }
 
@@ -209,6 +212,10 @@ func (c *Controller) settingsView() map[string]any {
 }
 
 func (c *Controller) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	if !c.me(r).isAdmin() { // the cluster's settings hold keys, update sources and notification targets: admins only
+		writeJSON(w, 200, map[string]any{"limited": true})
+		return
+	}
 	writeJSON(w, 200, c.settingsView())
 }
 

@@ -25,6 +25,7 @@ import (
 
 type Memory struct {
 	ID      string    `json:"id"`
+	Owner   string    `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
 	Text    string    `json:"text"`
 	Project string    `json:"project,omitempty"` // "" = everywhere
 	Source  string    `json:"source,omitempty"`  // where it came from: "added by hand", a chat's title, "project chat"
@@ -73,9 +74,12 @@ func (m *memoryStore) all() []Memory {
 }
 
 // forScope returns the facts for a conversation: everywhere, plus the project's.
-func (m *memoryStore) forScope(project string) []string {
+func (m *memoryStore) forScope(owner, project string) []string {
 	var out []string
 	for _, x := range m.all() {
+		if !owns(ownerID(owner), x.Owner) {
+			continue // facts are per person
+		}
 		if x.Project == "" || (project != "" && x.Project == project) {
 			out = append(out, x.Text)
 		}
@@ -106,11 +110,11 @@ func (c *Controller) memorySuggestOn() bool {
 
 // memoryPrompt is the block added to a system prompt, or "" when memory is
 // off or empty.
-func (c *Controller) memoryPrompt(project string) string {
+func (c *Controller) memoryPrompt(owner, project string) string {
 	if !c.memoryOn() {
 		return ""
 	}
-	facts := c.mem().forScope(project)
+	facts := c.mem().forScope(owner, project)
 	if len(facts) == 0 {
 		return ""
 	}
@@ -128,7 +132,7 @@ func (c *Controller) taskMemory(t *Task) string {
 	if project == "" {
 		return ""
 	}
-	return c.memoryPrompt(project)
+	return c.memoryPrompt(t.Owner, project)
 }
 
 const memorySuggestSystem = `You help an assistant remember durable facts about its owner across conversations. Read the owner's messages below. If they state one lasting fact about themselves, their setup, their projects or how they want answers (for example "I use Go 1.26", "the home lab runs Gitea", "answer briefly"), reply with that fact as one short sentence in the third person ("Uses Go 1.26."). Do not suggest anything about this one question, temporary details, secrets, passwords, keys, or anything already in the list of known facts. If there is nothing worth remembering, reply with exactly NONE.`
@@ -201,7 +205,13 @@ func (c *Controller) memoryRoutes(mux *http.ServeMux) {
 }
 
 func (c *Controller) handleListMemory(w http.ResponseWriter, r *http.Request) {
-	list := c.mem().all()
+	me := c.me(r).ID
+	list := []Memory{}
+	for _, m := range c.mem().all() {
+		if owns(me, m.Owner) {
+			list = append(list, m)
+		}
+	}
 	chars := 0
 	for _, m := range list {
 		chars += len(m.Text) + 3
@@ -221,7 +231,7 @@ func (c *Controller) readMemoryReq(w http.ResponseWriter, r *http.Request) (*mem
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return nil, false
 	}
-	if req.Project != nil && *req.Project != "" && c.getProject(*req.Project) == nil {
+	if req.Project != nil && *req.Project != "" && !c.canUseProject(c.me(r), *req.Project) {
 		writeJSON(w, 400, map[string]string{"error": "no such project"})
 		return nil, false
 	}
@@ -229,7 +239,7 @@ func (c *Controller) readMemoryReq(w http.ResponseWriter, r *http.Request) (*mem
 }
 
 // addMemory saves one fact; it is used by the API and by "Remember".
-func (c *Controller) addMemory(text, project, source string) (Memory, int, error) {
+func (c *Controller) addMemory(owner, text, project, source string) (Memory, int, error) {
 	text = cleanMemory(text)
 	if text == "" {
 		return Memory{}, 400, fmt.Errorf("write the fact to remember")
@@ -241,11 +251,11 @@ func (c *Controller) addMemory(text, project, source string) (Memory, int, error
 		return Memory{}, 400, fmt.Errorf("memory is full (%d facts); forget some first", maxMemories)
 	}
 	for _, x := range m.list {
-		if strings.EqualFold(x.Text, text) && x.Project == project {
+		if strings.EqualFold(x.Text, text) && x.Project == project && ownerID(x.Owner) == ownerID(owner) {
 			return x, 200, nil
 		}
 	}
-	x := Memory{ID: newID("mem"), Text: text, Project: project, Source: clip(source, 80), Created: time.Now()}
+	x := Memory{ID: newID("mem"), Owner: owner, Text: text, Project: project, Source: clip(source, 80), Created: time.Now()}
 	m.list = append(m.list, x)
 	if err := m.saveLocked(); err != nil {
 		m.list = m.list[:len(m.list)-1]
@@ -266,7 +276,7 @@ func (c *Controller) handleAddMemory(w http.ResponseWriter, r *http.Request) {
 	if req.Project != nil {
 		project = *req.Project
 	}
-	x, code, err := c.addMemory(text, project, firstNonEmpty(req.Source, "added by hand"))
+	x, code, err := c.addMemory(c.me(r).ID, text, project, firstNonEmpty(req.Source, "added by hand"))
 	if err != nil {
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
@@ -343,7 +353,7 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 	switch {
 	case req.Chat != "":
 		ch := c.getChat(req.Chat)
-		if ch == nil {
+		if ch == nil || !owns(c.me(r).ID, ch.Owner) {
 			writeJSON(w, 404, map[string]string{"error": "no such chat"})
 			return
 		}
@@ -365,7 +375,7 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		taskLive.changed("chat_" + ch.ID)
 	case req.Project != "":
 		p := c.getProject(req.Project)
-		if p == nil {
+		if p == nil || !owns(c.me(r).ID, p.Owner) {
 			writeJSON(w, 404, map[string]string{"error": "no such project"})
 			return
 		}
@@ -390,7 +400,7 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	}
-	x, code, err := c.addMemory(req.Text, req.Project, source)
+	x, code, err := c.addMemory(c.me(r).ID, req.Text, req.Project, source)
 	if err != nil {
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return

@@ -27,6 +27,9 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 	if !on || via == "local" { // "local" is the tool loop in chat_tools.go
 		return "", ""
 	}
+	if !c.userMayPay(c.chatOwnerOf(chatID)) {
+		return "", "Web search skipped: it uses a paid cloud model and you do not have permission for those. Ask an admin."
+	}
 	viaOR := via == "openrouter"
 	if viaOR && c.openRouterKey() == "" {
 		return "", "Web search skipped: no OpenRouter API key is saved (Settings, API keys)."

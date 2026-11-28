@@ -125,7 +125,7 @@ func (c *Controller) runningLocked(nodeID string) int {
 }
 
 func (c *Controller) handleState(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, c.stateView())
+	writeJSON(w, 200, c.stateFor(c.me(r), c.stateView()))
 }
 
 // stateView is what /api/state returns (and what the state stream pushes).
@@ -182,7 +182,7 @@ func (c *Controller) stateView() map[string]any {
 		ctlUpdate = r.Version
 	}
 	return map[string]any{
-		"version": Version, "platform": thisPlatform(), "controller_update_to": ctlUpdate,
+		"version": Version, "platform": thisPlatform(), "controller_update_to": ctlUpdate, "users_multi": len(c.users) > 1,
 		"controller_rollback_to": previousVersion(c.agentDir()),
 		"fingerprint":            c.fingerprint, "advertise": c.advertise,
 		"nodes": nodes, "jobs": jobs, "releases": releases, "ops": c.nodeOps, "tool_recs": c.toolRecsLocked(),
@@ -298,20 +298,21 @@ func (c *Controller) pushNodeSettings() {
 func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
-		Name        *string    `json:"name"`
-		ExecEnabled *bool      `json:"exec_enabled"`
-		MaxJobs     *int       `json:"max_jobs_override"`
-		IdleUnload  *string    `json:"idle_unload"` // "" = use the global setting
-		Sandbox     *string    `json:"sandbox"`     // "" = use the global setting; off | basic | strict
-		Labels      *[]string  `json:"labels"`
-		YieldGPU    *bool      `json:"yield_gpu"`
-		Hours       *WorkHours `json:"hours"` // {} or from == to... see hours.go; "clear_hours" removes them
-		ClearHours  bool       `json:"clear_hours"`
-		StorageGB   *float64   `json:"storage_limit_gb"` // 0 = no limit
-		TargetTPS   *float64   `json:"target_tps"`       // 0 = default
-		StorageFull *string    `json:"storage_full"`     // "" (remove old models) or "refuse"
-		ChatSwitch  *bool      `json:"chat_switch"`      // chat may load and download models here (chat_switch.go)
-		TaskModels  *bool      `json:"task_models"`      // tasks may switch this node's model (tasks_models.go)
+		Name         *string    `json:"name"`
+		ExecEnabled  *bool      `json:"exec_enabled"`
+		MaxJobs      *int       `json:"max_jobs_override"`
+		IdleUnload   *string    `json:"idle_unload"` // "" = use the global setting
+		Sandbox      *string    `json:"sandbox"`     // "" = use the global setting; off | basic | strict
+		Labels       *[]string  `json:"labels"`
+		YieldGPU     *bool      `json:"yield_gpu"`
+		Hours        *WorkHours `json:"hours"` // {} or from == to... see hours.go; "clear_hours" removes them
+		ClearHours   bool       `json:"clear_hours"`
+		StorageGB    *float64   `json:"storage_limit_gb"` // 0 = no limit
+		TargetTPS    *float64   `json:"target_tps"`       // 0 = default
+		StorageFull  *string    `json:"storage_full"`     // "" (remove old models) or "refuse"
+		ChatSwitch   *bool      `json:"chat_switch"`      // chat may load and download models here (chat_switch.go)
+		TaskModels   *bool      `json:"task_models"`      // tasks may switch this node's model (tasks_models.go)
+		ModelControl *string    `json:"model_control"`    // "auto" or "manual": sets chat_switch and task_models together (placement.go)
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
@@ -381,6 +382,9 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.YieldGPU != nil {
 		n.YieldGPU = req.YieldGPU
+	}
+	if req.ModelControl != nil && (*req.ModelControl == "auto" || *req.ModelControl == "manual") {
+		n.setModelControl(*req.ModelControl)
 	}
 	if req.ChatSwitch != nil {
 		n.ChatSwitch = req.ChatSwitch
