@@ -56,6 +56,12 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 		c.mu.Unlock()
+		if ok {
+			if u := c.identify(r); u != nil && !u.isAdmin() {
+				writeJSON(w, 403, map[string]string{"error": "the MCP server works with the whole cluster's tasks, so only admins can use it"})
+				return
+			}
+		}
 		if !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="outpost"`)
 			writeJSON(w, 401, map[string]string{"error": "missing or unknown API token (Settings → API tokens, tick MCP)"})

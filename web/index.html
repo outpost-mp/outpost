@@ -31,12 +31,26 @@
 
 <div id="login" class="card hidden">
   <h1>Outpost</h1>
-  <p class="sub wrap">Sign in with the admin password. Forgot it? Run <code>sudo outpost reset-password</code> on the controller.</p>
+  <p class="sub wrap">Sign in. Forgot your password? An admin can send you a new link, or run <code>sudo outpost reset-password</code> on the controller.</p>
   <form id="login-form">
+    <div id="login-name-row" class="hidden"><label for="login-name">Name</label>
+    <input id="login-name" type="text" autocomplete="username"></div>
     <label for="pw">Password</label>
     <input id="pw" type="password" autocomplete="current-password" autofocus>
     <div class="error-msg hidden" id="login-err"></div>
     <div class="modal-foot"><button class="primary" type="submit">Sign in</button></div>
+  </form>
+  <p class="legal">Free software under the <a href="/licenses">AGPL-3.0</a> · <a href="https://github.com/markpruden/outpost" target="_blank" rel="noopener">Source code</a></p>
+</div>
+
+<div id="invite" class="card hidden">
+  <h1>Welcome to Outpost</h1>
+  <p class="sub wrap" id="invite-hello"></p>
+  <form id="invite-form">
+    <label for="iv-new">Choose a password (8+ characters)</label><input id="iv-new" type="password" autocomplete="new-password">
+    <label for="iv-new2">Repeat password</label><input id="iv-new2" type="password" autocomplete="new-password">
+    <div class="error-msg hidden" id="invite-err"></div>
+    <div class="modal-foot"><button class="primary" type="submit">Set password and sign in</button></div>
   </form>
   <p class="legal">Free software under the <a href="/licenses">AGPL-3.0</a> · <a href="https://github.com/markpruden/outpost" target="_blank" rel="noopener">Source code</a></p>
 </div>
@@ -93,8 +107,9 @@
         <a href="#/models" data-tab="models">Models</a>
         <a href="#/spending" data-tab="spending">Spending</a>
         <a href="#/settings" data-tab="settings">Settings</a>
+        <a href="#/users" data-tab="users" id="nav-users" class="hidden">Users</a>
       </nav>
-      <div class="side-meta"><span id="hdr-meta"></span><button class="link-btn" id="pal-open" aria-keyshortcuts="Control+K" title="Go to a task, node or page (Ctrl+K)">Search ⌃K</button><button class="link-btn" id="btn-logout">Sign out</button></div>
+      <div class="side-meta"><span id="hdr-me" class="hdr-me hidden"></span><span id="hdr-meta"></span><button class="link-btn" id="pal-open" aria-keyshortcuts="Control+K" title="Go to a task, node or page (Ctrl+K)">Search ⌃K</button><button class="link-btn" id="btn-logout">Sign out</button></div>
       <div class="legal">AGPL-3.0 · <a id="src-link" href="https://github.com/markpruden/outpost" target="_blank" rel="noopener">Source code</a> · <a href="/licenses" target="_blank" rel="noopener">Licenses</a></div>
     </div>
   </aside>
@@ -344,6 +359,7 @@
     <main class="page-plain">
     <!-- NODES -->
     <section data-page="nodes" class="hidden">
+      <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
       <div class="section-head"><h2>Nodes</h2><span class="sub u2" id="node-count"></span><span class="spacer"></span>
         <div class="nv-toggle" id="node-view-toggle" role="group" aria-label="Node view" hidden><button data-act="node-view" data-node-view="list">List</button><button data-act="node-view" data-node-view="detail">Detailed list</button></div>
         <button id="btn-check" title="Run a short model call, a command and a connection test on every online node">Check cluster</button>
@@ -382,6 +398,7 @@
 
     <!-- MODELS -->
     <section data-page="models" class="hidden">
+      <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
       <div id="placement-card"></div>
       <div class="section-head"><h2>Model library</h2><span class="sub u2" id="models-disk"></span></div>
       <p class="hint">Each model is either <b>downloaded by each node</b> straight from Hugging Face when you load it (uses no controller space; nodes need internet), or <b>stored on the controller</b> once and copied to nodes over your network.</p>
@@ -406,6 +423,23 @@
 
     <!-- STASH -->
     <section data-page="stash" class="hidden"><div id="sh-root"></div></section>
+
+    <!-- USERS -->
+    <section data-page="users" class="hidden">
+      <div class="section-head"><h2>Users</h2><span class="sub u2">Who can sign in to this controller</span></div>
+      <div class="card us-add">
+        <form id="us-form" class="us-form">
+          <label class="chip-input">Name <input id="us-name" type="text" maxlength="40" autocomplete="off" aria-label="New user's name"></label>
+          <label class="chip-input">Role <select id="us-role" aria-label="Role"><option value="user">User</option><option value="admin">Admin</option></select></label>
+          <button class="small primary" type="submit">Add user</button>
+        </form>
+        <p class="sub wrap">A <b>user</b> has their own chats, projects, memory and settings, and can see the cluster but not change it. An <b>admin</b> can do everything. You get a one-time link to send them; it lets them choose their own password.</p>
+        <div class="error-msg hidden" id="us-err"></div>
+        <div class="note hidden" id="us-invite" role="status"></div>
+      </div>
+      <div id="us-list"></div>
+      <details class="us-audit" id="us-audit-d"><summary>Recent activity</summary><div id="us-audit"></div></details>
+    </section>
 
     <!-- SPENDING -->
     <section data-page="spending" class="hidden">
@@ -447,21 +481,124 @@
     <section data-page="settings" class="hidden">
       <div class="settings set-layout">
         <nav class="set-nav" id="set-nav" aria-label="Settings sections">
-          <a href="#set-tasks" data-sec="tasks">Tasks</a>
+          <span class="set-nav-h">Mine</span>
           <a href="#set-mem" data-sec="mem">Memory</a>
-          <a href="#set-keys" data-sec="keys">API keys</a>
-          <a href="#set-modelsec" data-sec="model">Models</a>
-          <a href="#set-nodes" data-sec="nodes">Nodes</a>
-          <a href="#set-pics" data-sec="pics">Pictures</a>
-          <a href="#set-ui" data-sec="ui">Display and alerts</a>
-          <a href="#set-upd" data-sec="upd">Updates</a>
-          <a href="#set-sec" data-sec="sec">Security</a>
-          <a href="#set-maint" data-sec="maint">Storage and backup</a>
+          <a href="#set-ui" data-sec="ui">Display</a>
+          <a href="#set-sec" data-sec="sec">Security and tokens</a>
+          <span class="set-nav-h" data-admin>Cluster (admins)</span>
+          <a href="#set-tasks" data-sec="tasks" data-admin>Tasks</a>
+          <a href="#set-keys" data-sec="keys" data-admin>API keys</a>
+          <a href="#set-modelsec" data-sec="model" data-admin>Models</a>
+          <a href="#set-nodes" data-sec="nodes" data-admin>Nodes</a>
+          <a href="#set-pics" data-sec="pics" data-admin>Pictures</a>
+          <a href="#set-upd" data-sec="upd" data-admin>Updates</a>
+          <a href="#set-maint" data-sec="maint" data-admin>Storage and backup</a>
         </nav>
         <div class="set-main">
         <div class="set-search"><span class="ss-ico" aria-hidden="true">⌕</span><input id="set-q" type="search" placeholder="Search settings" autocomplete="off" aria-label="Search settings"><kbd class="ss-kbd" aria-hidden="true">/</kbd><button class="ss-x hidden" id="set-q-x" aria-label="Clear search">✕</button></div>
         <div class="ss-none hidden" id="set-none"></div>
-        <section class="set-sec" id="set-tasks">
+        <section class="set-sec" id="set-mem">
+          <h2 class="set-sec-title">Memory</h2>
+        <div class="card">
+          <p class="hint">Short facts added to the start of every chat and project conversation. Outpost suggests them under answers; nothing is saved without your OK. Kept on the controller and in backups. When Claude or OpenRouter answers a project conversation, the facts for it are sent along. Suggestions come only from local models.</p>
+          <div data-admin>
+          <label class="check"><input type="checkbox" id="set-mem-on"> Use memory in chats, project conversations and project tasks</label>
+          <label class="check"><input type="checkbox" id="set-mem-suggest"> Suggest new memories after an answer (one small extra call on the same node)</label>
+          </div>
+          <div id="mem-list" class="mem-list"></div>
+          <div class="mem-add">
+            <input id="mem-new" maxlength="300" placeholder="Add a fact, e.g. The home lab uses Gitea for CI mirrors." aria-label="New memory">
+            <select id="mem-new-scope" aria-label="Where it applies"></select>
+            <button id="mem-add">＋ Add</button>
+          </div>
+          <p class="hint" id="mem-count"></p>
+        </div>
+        </section>
+        <section class="set-sec" id="set-ui">
+          <h2 class="set-sec-title">Display and alerts</h2>
+        <div class="section-head"><h2>Appearance</h2></div>
+        <div class="card">
+          <label class="chip-input">theme <select id="set-theme" aria-label="Theme"><option value="">same as the system</option><option value="light">light</option><option value="dark">dark</option></select></label>
+          <label class="check"><input type="checkbox" id="set-chatkey"> Chat: send with Ctrl+Enter (Enter adds a new line). Off by default, so Enter sends; on a phone Enter always adds a line</label>
+          <label class="check"><input type="checkbox" id="set-detailed"> Show the "Detailed list" view on the Nodes page (off by default; clicking a node in the List view already opens all its controls underneath)</label>
+          <p class="hint">Kept in this browser only. On a phone, use the browser's <i>Add to Home screen</i> (Safari: Share → Add to Home Screen) to open Outpost like an app; with the controller's self-signed certificate, Chrome may only offer a bookmark-style shortcut.</p>
+        </div>
+        <div data-admin>
+        <div class="section-head"><h2>Notifications</h2></div>
+        <div class="card">
+          <p class="hint">Get told when a task needs you or finishes. Every notification links to the task.</p>
+          <label>Events</label>
+          <div id="nf-events"></div>
+          <label class="check u4"><input type="checkbox" id="nf-browser"> Browser notifications while an Outpost tab is open <span class="muted" id="nf-browser-state"></span></label>
+          <label for="nf-ntfy">ntfy topic URL <span class="muted">· e.g. https://ntfy.sh/my-topic, or your own ntfy server</span></label><input id="nf-ntfy" placeholder="https://ntfy.sh/my-topic" autocomplete="off">
+          <label for="nf-ntfy-token">ntfy access token <span class="muted" id="nf-ntfy-token-state"></span></label><input id="nf-ntfy-token" type="password" autocomplete="off" placeholder="only for protected topics; blank keeps the saved one">
+          <label for="nf-webhook">Webhook URL <span class="muted">· JSON POST: Home Assistant, Discord, anything that accepts one</span></label><input id="nf-webhook" placeholder="https://…" autocomplete="off">
+          <label for="nf-public">Address used in links <span class="muted">· blank = the address you are using now</span></label><input id="nf-public" placeholder="https://192.0.2.10:8443" autocomplete="off">
+          <div class="modal-foot"><button id="nf-test">Send test</button><button class="primary" id="nf-save">Save</button></div>
+        </div>
+        </div>
+        </section>
+        <section class="set-sec" id="set-sec">
+          <h2 class="set-sec-title">Security</h2>
+        <div class="section-head"><h2>Password</h2></div>
+        <div class="card">
+          <form id="pw-form">
+            <label for="pw-cur">Current password</label><input id="pw-cur" type="password" autocomplete="current-password">
+            <div class="row2">
+              <div><label for="pw-new">New password (8+ characters)</label><input id="pw-new" type="password" autocomplete="new-password"></div>
+              <div><label for="pw-new2">Repeat new password</label><input id="pw-new2" type="password" autocomplete="new-password"></div>
+            </div>
+            <div class="error-msg hidden" id="pw-err"></div>
+            <div class="modal-foot"><button class="primary" type="submit">Change password</button></div>
+          </form>
+          <p class="hint">Locked out? On the controller run <code>sudo outpost reset-password</code>.</p>
+        </div>
+        <div class="section-head"><h2>Sign-in security</h2></div>
+        <div class="card">
+          <p class="hint" data-admin id="sec-lock"></p>
+          <label>Signed-in browsers</label>
+          <div id="sessions-list"></div>
+          <div class="modal-foot"><button class="danger" id="sess-all">Sign out everywhere</button></div>
+        </div>
+        <div class="section-head"><h2>API tokens</h2></div>
+        <div class="card">
+          <p class="hint">For scripts and tools: <code>Authorization: Bearer …</code>. Each token can be limited to chat, MCP or pictures.</p>
+          <div id="tokens-list"></div>
+          <p class="hint u3" id="agent-hint"></p>
+          <div class="btns u3"><input id="tok-name" placeholder="Token name, e.g. nightly script" autocomplete="off"><button id="tok-create">Create token</button></div>
+          <div class="tok-scope u3" role="radiogroup" aria-labelledby="tok-scope-h">
+            <span class="muted" id="tok-scope-h">What can this token do?</span>
+            <label class="toggle"><input type="radio" name="tok-scope" value="chat" checked> <span><b>Chat only</b>: the OpenAI-compatible API (<code>/v1/chat/completions</code>, <code>/v1/models</code>) and nothing else. For editors and chat apps.</span></label>
+            <label class="toggle"><input type="radio" name="tok-scope" value="images"> <span><b>Chat and pictures</b>: like chat only, plus <code>/v1/images/generations</code> while the image API is on (Settings, Pictures).</span></label>
+            <label class="toggle"><input type="radio" name="tok-scope" value="mcp"> <span><b>MCP only</b>: the MCP server (<code>/mcp</code>) and nothing else. For Claude Code, Claude Desktop and other MCP clients.</span></label>
+            <label class="toggle"><input type="radio" name="tok-scope" value="run"> <span><b>Run saved tasks</b>: start a <b>Headless</b> saved task and read how it is going (<code>POST /api/templates/&lt;id&gt;/run</code>, <code>GET …/status</code>) and nothing else. For webhooks, cron and CI.</span></label>
+            <label class="toggle"><input type="radio" name="tok-scope" value="full"> <span><b>Full access</b>: everything you can do signed in, including settings, nodes, updates and tasks. Only for your own scripts.</span></label>
+          </div>
+          <div class="note hidden u6" id="tok-new"></div>
+        </div>
+        <div class="section-head"><h2>Connect a tool</h2></div>
+        <div class="card" id="connect-card">
+          <p class="hint">One API token, several ways in. Pick what your tool speaks. Requests use a free node (model <code>auto</code> is the strongest free one) and never interrupt tasks.</p>
+          <div class="ct-tabs" role="tablist" id="ct-tabs"><button role="tab" data-ct="openai" class="on">OpenAI API</button><button role="tab" data-ct="anthropic">Anthropic API</button><button role="tab" data-ct="ollama">Ollama API</button><button role="tab" data-ct="mcp">MCP</button></div>
+          <div id="ct-body"></div>
+          <div data-admin>
+          <label class="u5" for="ct-cors">Browser tools allowed to call these APIs (CORS), one origin per line, e.g. <code>http://localhost:3000</code></label>
+          <textarea id="ct-cors" rows="2" spellcheck="false" placeholder="Leave empty unless a tool runs in a browser tab"></textarea>
+          <div class="modal-foot"><button id="ct-cors-save">Save origins</button></div>
+          </div>
+        </div>
+        <div data-admin>
+        <div class="section-head"><h2>HTTPS certificate</h2></div>
+        <div class="card">
+          <p class="hint" id="tls-info"></p>
+          <p class="hint">Upload a certificate chain and key (PEM), for example from your own CA or a Let's Encrypt DNS-01 certificate. Connected nodes are told the new fingerprint first, so they keep working.</p>
+          <label for="tls-cert">Certificate (PEM, leaf first)</label><textarea id="tls-cert" rows="3" spellcheck="false"></textarea>
+          <label for="tls-key">Private key (PEM)</label><textarea id="tls-key" rows="3" spellcheck="false"></textarea>
+          <div class="modal-foot"><button class="primary" id="tls-save">Use this certificate</button></div>
+        </div>
+        </div>
+        </section>
+        <section class="set-sec" data-admin id="set-tasks">
           <h2 class="set-sec-title">Tasks</h2>
         <p class="hint">Switches and dropdowns on this page save as you change them; boxes you type into have their own Save button.</p>
         <div class="section-head"><h2>Planner</h2></div>
@@ -499,22 +636,7 @@
           <div class="modal-foot"><button class="primary" id="set-sandbox-save">Save</button></div>
         </div>
         </section>
-        <section class="set-sec" id="set-mem">
-          <h2 class="set-sec-title">Memory</h2>
-        <div class="card">
-          <p class="hint">Short facts added to the start of every chat and project conversation. Outpost suggests them under answers; nothing is saved without your OK. Kept on the controller and in backups. When Claude or OpenRouter answers a project conversation, the facts for it are sent along. Suggestions come only from local models.</p>
-          <label class="check"><input type="checkbox" id="set-mem-on"> Use memory in chats, project conversations and project tasks</label>
-          <label class="check"><input type="checkbox" id="set-mem-suggest"> Suggest new memories after an answer (one small extra call on the same node)</label>
-          <div id="mem-list" class="mem-list"></div>
-          <div class="mem-add">
-            <input id="mem-new" maxlength="300" placeholder="Add a fact, e.g. The home lab uses Gitea for CI mirrors." aria-label="New memory">
-            <select id="mem-new-scope" aria-label="Where it applies"></select>
-            <button id="mem-add">＋ Add</button>
-          </div>
-          <p class="hint" id="mem-count"></p>
-        </div>
-        </section>
-        <section class="set-sec" id="set-keys">
+        <section class="set-sec" data-admin id="set-keys">
           <h2 class="set-sec-title">API keys</h2>
         <p class="hint ss-pointer">Keys Outpost uses to reach other services. Tokens that let your own scripts and tools reach Outpost are under <a href="#set-sec" data-goto="sec">Security › API tokens</a>.</p>
         <div class="section-head"><h2>Claude</h2></div>
@@ -550,7 +672,7 @@
           <div class="btns u3"><input id="set-hf" type="password" placeholder="hf_…" autocomplete="off"><button id="set-hf-save">Save</button><button id="set-hf-clear" class="danger">Remove</button></div>
         </div>
         </section>
-        <section class="set-sec" id="set-modelsec">
+        <section class="set-sec" data-admin id="set-modelsec">
           <h2 class="set-sec-title">Models</h2>
         <div class="section-head"><h2>Idle unload</h2></div>
         <div class="card">
@@ -572,7 +694,7 @@
           <div id="scorecard"><span class="muted">No finished tasks counted yet.</span></div>
         </div>
         </section>
-        <section class="set-sec" id="set-nodes">
+        <section class="set-sec" data-admin id="set-nodes">
           <h2 class="set-sec-title">Nodes</h2>
         <div class="section-head"><h2>Node health colours</h2></div>
         <div class="card">
@@ -595,7 +717,7 @@
           <div class="modal-foot"><button class="primary" id="set-autofree-save">Save</button></div>
         </div>
         </section>
-        <section class="set-sec" id="set-pics">
+        <section class="set-sec" data-admin id="set-pics">
           <h2 class="set-sec-title">Pictures</h2>
         <div class="section-head"><h2>Pictures</h2></div>
         <div class="card">
@@ -610,29 +732,7 @@
           <div class="modal-foot"><button class="primary" id="set-img-save">Save</button></div>
         </div>
         </section>
-        <section class="set-sec" id="set-ui">
-          <h2 class="set-sec-title">Display and alerts</h2>
-        <div class="section-head"><h2>Appearance</h2></div>
-        <div class="card">
-          <label class="chip-input">theme <select id="set-theme" aria-label="Theme"><option value="">same as the system</option><option value="light">light</option><option value="dark">dark</option></select></label>
-          <label class="check"><input type="checkbox" id="set-chatkey"> Chat: send with Ctrl+Enter (Enter adds a new line). Off by default, so Enter sends; on a phone Enter always adds a line</label>
-          <label class="check"><input type="checkbox" id="set-detailed"> Show the "Detailed list" view on the Nodes page (off by default; clicking a node in the List view already opens all its controls underneath)</label>
-          <p class="hint">Kept in this browser only. On a phone, use the browser's <i>Add to Home screen</i> (Safari: Share → Add to Home Screen) to open Outpost like an app; with the controller's self-signed certificate, Chrome may only offer a bookmark-style shortcut.</p>
-        </div>
-        <div class="section-head"><h2>Notifications</h2></div>
-        <div class="card">
-          <p class="hint">Get told when a task needs you or finishes. Every notification links to the task.</p>
-          <label>Events</label>
-          <div id="nf-events"></div>
-          <label class="check u4"><input type="checkbox" id="nf-browser"> Browser notifications while an Outpost tab is open <span class="muted" id="nf-browser-state"></span></label>
-          <label for="nf-ntfy">ntfy topic URL <span class="muted">· e.g. https://ntfy.sh/my-topic, or your own ntfy server</span></label><input id="nf-ntfy" placeholder="https://ntfy.sh/my-topic" autocomplete="off">
-          <label for="nf-ntfy-token">ntfy access token <span class="muted" id="nf-ntfy-token-state"></span></label><input id="nf-ntfy-token" type="password" autocomplete="off" placeholder="only for protected topics; blank keeps the saved one">
-          <label for="nf-webhook">Webhook URL <span class="muted">· JSON POST: Home Assistant, Discord, anything that accepts one</span></label><input id="nf-webhook" placeholder="https://…" autocomplete="off">
-          <label for="nf-public">Address used in links <span class="muted">· blank = the address you are using now</span></label><input id="nf-public" placeholder="https://192.0.2.10:8443" autocomplete="off">
-          <div class="modal-foot"><button id="nf-test">Send test</button><button class="primary" id="nf-save">Save</button></div>
-        </div>
-        </section>
-        <section class="set-sec" id="set-upd">
+        <section class="set-sec" data-admin id="set-upd">
           <h2 class="set-sec-title">Updates</h2>
         <div class="section-head"><h2>Updates from a git host</h2></div>
         <div class="card">
@@ -652,63 +752,7 @@
           <div class="modal-foot"><button class="primary" id="set-ghupd-save">Save</button></div>
         </div>
         </section>
-        <section class="set-sec" id="set-sec">
-          <h2 class="set-sec-title">Security</h2>
-        <div class="section-head"><h2>Admin password</h2></div>
-        <div class="card">
-          <form id="pw-form">
-            <label for="pw-cur">Current password</label><input id="pw-cur" type="password" autocomplete="current-password">
-            <div class="row2">
-              <div><label for="pw-new">New password (8+ characters)</label><input id="pw-new" type="password" autocomplete="new-password"></div>
-              <div><label for="pw-new2">Repeat new password</label><input id="pw-new2" type="password" autocomplete="new-password"></div>
-            </div>
-            <div class="error-msg hidden" id="pw-err"></div>
-            <div class="modal-foot"><button class="primary" type="submit">Change password</button></div>
-          </form>
-          <p class="hint">Locked out? On the controller run <code>sudo outpost reset-password</code>.</p>
-        </div>
-        <div class="section-head"><h2>Sign-in security</h2></div>
-        <div class="card">
-          <p class="hint" id="sec-lock"></p>
-          <label>Signed-in browsers</label>
-          <div id="sessions-list"></div>
-          <div class="modal-foot"><button class="danger" id="sess-all">Sign out everywhere</button></div>
-        </div>
-        <div class="section-head"><h2>API tokens</h2></div>
-        <div class="card">
-          <p class="hint">For scripts and tools: <code>Authorization: Bearer …</code>. Each token can be limited to chat, MCP or pictures.</p>
-          <div id="tokens-list"></div>
-          <p class="hint u3" id="agent-hint"></p>
-          <div class="btns u3"><input id="tok-name" placeholder="Token name, e.g. nightly script" autocomplete="off"><button id="tok-create">Create token</button></div>
-          <div class="tok-scope u3" role="radiogroup" aria-labelledby="tok-scope-h">
-            <span class="muted" id="tok-scope-h">What can this token do?</span>
-            <label class="toggle"><input type="radio" name="tok-scope" value="chat" checked> <span><b>Chat only</b>: the OpenAI-compatible API (<code>/v1/chat/completions</code>, <code>/v1/models</code>) and nothing else. For editors and chat apps.</span></label>
-            <label class="toggle"><input type="radio" name="tok-scope" value="images"> <span><b>Chat and pictures</b>: like chat only, plus <code>/v1/images/generations</code> while the image API is on (Settings, Pictures).</span></label>
-            <label class="toggle"><input type="radio" name="tok-scope" value="mcp"> <span><b>MCP only</b>: the MCP server (<code>/mcp</code>) and nothing else. For Claude Code, Claude Desktop and other MCP clients.</span></label>
-            <label class="toggle"><input type="radio" name="tok-scope" value="run"> <span><b>Run saved tasks</b>: start a <b>Headless</b> saved task and read how it is going (<code>POST /api/templates/&lt;id&gt;/run</code>, <code>GET …/status</code>) and nothing else. For webhooks, cron and CI.</span></label>
-            <label class="toggle"><input type="radio" name="tok-scope" value="full"> <span><b>Full access</b>: everything you can do signed in, including settings, nodes, updates and tasks. Only for your own scripts.</span></label>
-          </div>
-          <div class="note hidden u6" id="tok-new"></div>
-        </div>
-        <div class="section-head"><h2>Connect a tool</h2></div>
-        <div class="card" id="connect-card">
-          <p class="hint">One API token, several ways in. Pick what your tool speaks. Requests use a free node (model <code>auto</code> is the strongest free one) and never interrupt tasks.</p>
-          <div class="ct-tabs" role="tablist" id="ct-tabs"><button role="tab" data-ct="openai" class="on">OpenAI API</button><button role="tab" data-ct="anthropic">Anthropic API</button><button role="tab" data-ct="ollama">Ollama API</button><button role="tab" data-ct="mcp">MCP</button></div>
-          <div id="ct-body"></div>
-          <label class="u5" for="ct-cors">Browser tools allowed to call these APIs (CORS), one origin per line, e.g. <code>http://localhost:3000</code></label>
-          <textarea id="ct-cors" rows="2" spellcheck="false" placeholder="Leave empty unless a tool runs in a browser tab"></textarea>
-          <div class="modal-foot"><button id="ct-cors-save">Save origins</button></div>
-        </div>
-        <div class="section-head"><h2>HTTPS certificate</h2></div>
-        <div class="card">
-          <p class="hint" id="tls-info"></p>
-          <p class="hint">Upload a certificate chain and key (PEM), for example from your own CA or a Let's Encrypt DNS-01 certificate. Connected nodes are told the new fingerprint first, so they keep working.</p>
-          <label for="tls-cert">Certificate (PEM, leaf first)</label><textarea id="tls-cert" rows="3" spellcheck="false"></textarea>
-          <label for="tls-key">Private key (PEM)</label><textarea id="tls-key" rows="3" spellcheck="false"></textarea>
-          <div class="modal-foot"><button class="primary" id="tls-save">Use this certificate</button></div>
-        </div>
-        </section>
-        <section class="set-sec" id="set-maint">
+        <section class="set-sec" data-admin id="set-maint">
           <h2 class="set-sec-title">Storage and backup</h2>
         <div class="section-head"><h2>Storage</h2></div>
         <div class="card" id="storage-card">
@@ -1222,6 +1266,7 @@
 <script src="spending.js"></script>
 <script src="settings.js"></script>
 <script src="settings-search.js"></script>
+<script src="users.js"></script>
 <script src="dialogs.js"></script>
 <script src="tools.js"></script>
 <script src="images.js"></script>

@@ -53,6 +53,7 @@ type GenItem struct {
 // GenRec is one request: a prompt and its pictures.
 type GenRec struct {
 	ID       string     `json:"id"`
+	Owner    string     `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
 	Kind     string     `json:"kind"`
 	Model    string     `json:"model"`
 	Label    string     `json:"label"`
@@ -872,6 +873,7 @@ func (c *Controller) deleteGen(id string) {
 
 // GenRequest is the body of POST /api/images.
 type GenRequest struct {
+	Owner    string  `json:"-"` // set by the handler: who asked
 	Model    string  `json:"model"`
 	Prompt   string  `json:"prompt"`
 	Negative string  `json:"negative"`
@@ -958,7 +960,7 @@ func (c *Controller) newGen(req GenRequest, source string) (*GenRec, error) {
 	if req.Seed != nil && *req.Seed >= 0 {
 		base = *req.Seed
 	}
-	rec := &GenRec{ID: newID("gen"), Kind: def.Kind, Model: def.ID, Label: def.Label, Prompt: strings.TrimSpace(req.Prompt), Negative: req.Negative,
+	rec := &GenRec{ID: newID("gen"), Owner: req.Owner, Kind: def.Kind, Model: def.ID, Label: def.Label, Prompt: strings.TrimSpace(req.Prompt), Negative: req.Negative,
 		Width: req.Width, Height: req.Height, Steps: req.Steps, CFG: req.CFG, Sampler: req.Sampler, Count: req.Count, Frames: req.Frames, FPS: req.FPS, Source: source, Created: time.Now()}
 	for i := 0; i < req.Count; i++ {
 		rec.Items = append(rec.Items, &GenItem{Index: i, Seed: base + int64(i), Status: "queued", Steps: req.Steps})

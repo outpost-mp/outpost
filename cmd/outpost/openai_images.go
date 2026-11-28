@@ -134,6 +134,9 @@ func (c *Controller) handleV1Images(w http.ResponseWriter, r *http.Request) {
 		}
 		gr.Width, gr.Height = wv, hv
 	}
+	if u := c.identify(r); u != nil {
+		gr.Owner = u.ID
+	}
 	rec, err := c.newGen(gr, c.tokenSource(r))
 	if err != nil {
 		oaiError(w, 400, "invalid_request_error", err.Error())
@@ -206,9 +209,13 @@ func (c *Controller) handleV1Images(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleV1ImageFile(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	idx, err := strconv.Atoi(r.PathValue("index"))
+	who := c.identify(r)
 	c.gens.mu.Lock()
 	rec := c.gens.recs[id]
 	ok := rec != nil && err == nil && idx >= 0 && idx < len(rec.Items) && rec.Items[idx].Status == "done"
+	if ok {
+		ok = who != nil && owns(who.ID, rec.Owner) // pictures belong to the person who asked for them
+	}
 	c.gens.mu.Unlock()
 	if !ok {
 		oaiError(w, 404, "invalid_request_error", "no such picture")

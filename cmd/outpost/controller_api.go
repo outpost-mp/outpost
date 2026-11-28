@@ -125,7 +125,7 @@ func (c *Controller) runningLocked(nodeID string) int {
 }
 
 func (c *Controller) handleState(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, c.stateView())
+	writeJSON(w, 200, c.stateFor(c.me(r), c.stateView()))
 }
 
 // stateView is what /api/state returns (and what the state stream pushes).
@@ -182,7 +182,7 @@ func (c *Controller) stateView() map[string]any {
 		ctlUpdate = r.Version
 	}
 	return map[string]any{
-		"version": Version, "platform": thisPlatform(), "controller_update_to": ctlUpdate,
+		"version": Version, "platform": thisPlatform(), "controller_update_to": ctlUpdate, "users_multi": len(c.users) > 1,
 		"controller_rollback_to": previousVersion(c.agentDir()),
 		"fingerprint":            c.fingerprint, "advertise": c.advertise,
 		"nodes": nodes, "jobs": jobs, "releases": releases, "ops": c.nodeOps, "tool_recs": c.toolRecsLocked(),

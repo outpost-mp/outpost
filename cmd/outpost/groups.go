@@ -17,6 +17,7 @@ import (
 
 type Group struct {
 	ID    string `json:"id"`
+	Owner string `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
 	Name  string `json:"name"`
 	Color string `json:"color"` // one of groupColors
 }
@@ -65,11 +66,11 @@ func (c *Controller) saveGroupsLocked() error {
 	return writeFileAtomic(c.groupsFile(), b, 0o600)
 }
 
-func (c *Controller) groupExists(id string) bool {
+func (c *Controller) groupExists(uid, id string) bool {
 	c.groupMu.Lock()
 	defer c.groupMu.Unlock()
 	for _, g := range c.groups {
-		if g.ID == id {
+		if g.ID == id && owns(uid, g.Owner) {
 			return true
 		}
 	}
@@ -93,14 +94,20 @@ func (c *Controller) groupRoutes(mux *http.ServeMux) {
 }
 
 func (c *Controller) handleListGroups(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, c.groupList())
+	writeJSON(w, 200, c.groupList(c.me(r).ID))
 }
 
 // groupList is a copy of the task groups (also pushed with the state).
-func (c *Controller) groupList() []Group {
+func (c *Controller) groupList(uid string) []Group {
 	c.groupMu.Lock()
 	defer c.groupMu.Unlock()
-	return append([]Group{}, c.groups...)
+	out := []Group{}
+	for _, g := range c.groups {
+		if owns(uid, g.Owner) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 func (c *Controller) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
@@ -119,12 +126,19 @@ func (c *Controller) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	c.groupMu.Lock()
 	defer c.groupMu.Unlock()
-	if len(c.groups) >= maxGroups {
+	me := c.me(r).ID
+	mine := 0
+	for _, g := range c.groups {
+		if owns(me, g.Owner) {
+			mine++
+		}
+	}
+	if mine >= maxGroups {
 		writeJSON(w, 400, map[string]string{"error": "too many groups; delete some first"})
 		return
 	}
 	for _, g := range c.groups {
-		if strings.EqualFold(g.Name, name) {
+		if owns(me, g.Owner) && strings.EqualFold(g.Name, name) {
 			writeJSON(w, 400, map[string]string{"error": "a group with that name already exists"})
 			return
 		}
@@ -133,7 +147,7 @@ func (c *Controller) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	if !validGroupColor(color) {
 		color = groupColors[len(c.groups)%len(groupColors)]
 	}
-	g := Group{ID: newID("grp"), Name: name, Color: color}
+	g := Group{ID: newID("grp"), Owner: me, Name: name, Color: color}
 	c.groups = append(c.groups, g)
 	if err := c.saveGroupsLocked(); err != nil {
 		c.groups = c.groups[:len(c.groups)-1]
@@ -176,7 +190,7 @@ func (c *Controller) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for i, o := range c.groups {
-			if i != idx && strings.EqualFold(o.Name, name) {
+			if i != idx && owns(ownerID(g.Owner), o.Owner) && strings.EqualFold(o.Name, name) {
 				writeJSON(w, 400, map[string]string{"error": "a group with that name already exists"})
 				return
 			}
@@ -192,15 +206,25 @@ func (c *Controller) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	c.groups[idx] = g
 	if req.Position != nil {
+		// The position counts among this person's groups only; other people's keep their places.
 		p := *req.Position
 		if p < 0 {
 			p = 0
 		}
-		if p > len(c.groups)-1 {
-			p = len(c.groups) - 1
-		}
 		rest := append(append([]Group{}, c.groups[:idx]...), c.groups[idx+1:]...)
-		c.groups = append(rest[:p], append([]Group{g}, rest[p:]...)...)
+		var own []int
+		for i, o := range rest {
+			if ownerID(o.Owner) == ownerID(g.Owner) {
+				own = append(own, i)
+			}
+		}
+		at := len(rest)
+		if p < len(own) {
+			at = own[p]
+		} else if len(own) > 0 {
+			at = own[len(own)-1] + 1
+		}
+		c.groups = append(rest[:at], append([]Group{g}, rest[at:]...)...)
 	}
 	if err := c.saveGroupsLocked(); err != nil {
 		c.groups = old
@@ -282,11 +306,11 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}
-	if req.Project != nil && *req.Project != "" && c.getProject(*req.Project) == nil {
+	if req.Project != nil && *req.Project != "" && !c.canUseProject(c.me(r), *req.Project) {
 		writeJSON(w, 404, map[string]string{"error": "no such project"})
 		return
 	}
-	if req.Group != nil && *req.Group != "" && !c.groupExists(*req.Group) {
+	if req.Group != nil && *req.Group != "" && !c.groupExists(c.me(r).ID, *req.Group) {
 		writeJSON(w, 400, map[string]string{"error": "no such group"})
 		return
 	}

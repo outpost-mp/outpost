@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -329,7 +330,9 @@ type spendView struct {
 	Local      LocalMonth      `json:"local"` // the cluster's own models this month (localusage.go)
 }
 
-func (c *Controller) spendViewFor(month string, now time.Time) spendView {
+// spendViewFor is the spending page for a month. With a user id (a plain user) it shows only that person's tasks and
+// their cloud cost; admins see the whole ledger.
+func (c *Controller) spendViewFor(month string, now time.Time, forUser ...string) spendView {
 	cur := monthKey(now)
 	if month == "" {
 		month = cur
@@ -338,8 +341,12 @@ func (c *Controller) spendViewFor(month string, now time.Time) spendView {
 	c.mu.Lock()
 	v.CapUSD = c.settings.MonthlyCapUSD
 	tasks := make([]*Task, 0, len(c.tasks))
+	mine := map[string]bool{} // for one person's view: the ids of their tasks
 	for _, t := range c.tasks {
 		tasks = append(tasks, t)
+		if len(forUser) > 0 && forUser[0] != "" && owns(forUser[0], t.Owner) {
+			mine[t.ID] = true
+		}
 	}
 	c.mu.Unlock()
 	for _, t := range tasks {
@@ -385,7 +392,29 @@ func (c *Controller) spendViewFor(month string, now time.Time) spendView {
 		v.Days = append(v.Days, dv)
 	}
 	v.Total = v.Claude + v.OpenRouter
-	if m != nil {
+	if len(forUser) > 0 && forUser[0] != "" {
+		// One person's view: their tasks only, with no cap or per-day figures (those are the cluster's).
+		v.Total, v.Claude, v.OpenRouter, v.Calls, v.CapUSD, v.Paused = 0, 0, 0, 0, 0, 0
+		for i := range v.Days {
+			v.Days[i].Claude, v.Days[i].OpenRouter = 0, 0
+		}
+		if m != nil {
+			for id, ts := range m.Tasks {
+				if ts.USD <= 0 || !mine[id] {
+					continue
+				}
+				v.Tasks++
+				v.Calls += ts.Calls
+				v.Total += ts.USD
+				if strings.HasPrefix(ts.Planner, "Claude") {
+					v.Claude += ts.USD
+				} else {
+					v.OpenRouter += ts.USD
+				}
+				v.Top = append(v.Top, spendTaskView{ID: id, spendTask: *ts})
+			}
+		}
+	} else if m != nil {
 		for id, ts := range m.Tasks {
 			if ts.USD <= 0 {
 				continue
@@ -407,12 +436,18 @@ func (c *Controller) spendViewFor(month string, now time.Time) spendView {
 	if first, err := time.Parse("2006-01", month); err == nil {
 		dim = first.AddDate(0, 1, -1).Day()
 	}
-	v.Local = c.localUsage().month(month, dim)
+	if len(forUser) == 0 || forUser[0] == "" {
+		v.Local = c.localUsage().month(month, dim)
+	}
 	return v
 }
 
 func (c *Controller) handleSpending(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, c.spendViewFor(r.URL.Query().Get("month"), time.Now()))
+	uid := ""
+	if me := c.me(r); !me.isAdmin() {
+		uid = me.ID
+	}
+	writeJSON(w, 200, c.spendViewFor(r.URL.Query().Get("month"), time.Now(), uid))
 }
 
 // handleSpendingCap sets the monthly cap; 0 turns it off.

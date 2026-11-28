@@ -52,6 +52,17 @@ func (f *stashFound) apply(m *ChatMsg) {
 	m.Sources = cited
 }
 
+// validStashIDsFor keeps the ids of Artifact folders that exist and belong to the user.
+func (c *Controller) validStashIDsFor(uid string, ids []string) []string {
+	var mine []string
+	for _, id := range ids {
+		if s := c.stashGet(id); s != nil && owns(uid, s.Owner) {
+			mine = append(mine, id)
+		}
+	}
+	return c.validStashIDs(mine)
+}
+
 func (c *Controller) validStashIDs(ids []string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -155,7 +166,7 @@ func (c *Controller) handleChatStash(w http.ResponseWriter, r *http.Request) {
 	if ch == nil {
 		return
 	}
-	ids := c.validStashIDs(req.IDs)
+	ids := c.validStashIDsFor(c.me(r).ID, req.IDs)
 	ch.mu.Lock()
 	ch.Stashes = ids
 	ch.saveLocked()

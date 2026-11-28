@@ -72,6 +72,7 @@ type ChatMsg struct {
 
 type Chat struct {
 	ID       string    `json:"id"`
+	Owner    string    `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
 	Title    string    `json:"title"`
 	Node     string    `json:"node"` // "auto" or a node id
 	Created  time.Time `json:"created"`
@@ -180,19 +181,19 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 // handleListChats lists chats. ?project=<id> lists that project's conversations, ?project=all every
 // chat; without it (or with none) only chats that are in no project, as before projects had chats.
 func (c *Controller) handleListChats(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, c.chatSummariesFor(r.URL.Query().Get("project")))
+	writeJSON(w, 200, c.chatSummariesFor(c.me(r).ID, r.URL.Query().Get("project")))
 }
 
 // chatSummaries is the chat list for the sidebar, newest first (also pushed
 // with the state, state_stream.go): the chats that are in no project.
-func (c *Controller) chatSummaries() []map[string]any { return c.chatSummariesFor("") }
+func (c *Controller) chatSummaries(uid string) []map[string]any { return c.chatSummariesFor(uid, "") }
 
-func (c *Controller) chatSummariesFor(filter string) []map[string]any {
+func (c *Controller) chatSummariesFor(uid, filter string) []map[string]any {
 	c.chatMu.Lock()
 	out := []map[string]any{}
 	for _, ch := range c.chats {
 		ch.mu.Lock()
-		if c.chatInFilter(ch, filter) {
+		if owns(uid, ch.Owner) && c.chatInFilter(ch, filter) {
 			m := map[string]any{"id": ch.ID, "title": ch.Title, "updated": ch.Updated, "busy": ch.Busy, "messages": len(ch.Messages), "group_id": ch.GroupID}
 			if ch.ProjectID != "" {
 				m["project_id"] = ch.ProjectID
@@ -282,7 +283,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	if req.ProjectID != "" && c.getProject(req.ProjectID) == nil {
+	if req.ProjectID != "" && !c.canUseProject(c.me(r), req.ProjectID) {
 		writeJSON(w, 404, map[string]string{"error": "no such project"})
 		return
 	}
@@ -291,7 +292,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	ch := &Chat{ID: newID("chat"), Title: chatTitle(firstNonEmpty(req.Text, "Image")), Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, RunCode: req.RunCode, Stashes: c.validStashIDs(req.Stashes), Created: now, Updated: now, dir: c.chatsDir()}
+	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, Title: chatTitle(firstNonEmpty(req.Text, "Image")), Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, RunCode: req.RunCode, Stashes: c.validStashIDsFor(c.me(r).ID, req.Stashes), Created: now, Updated: now, dir: c.chatsDir()}
 	if req.Instructions != nil {
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	} else {
@@ -753,7 +754,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		plain := func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
 			return c.runInferenceJob(ctx, node, memoryOnChat(spec, fitHistory(hist, (ctxTok-maxOut)*3), text), "Chat: memory", 2*time.Minute)
 		}
-		msg.Suggest = suggestMemory(ctx, plain, owner, c.mem().forScope(pj.memScope()))
+		msg.Suggest = suggestMemory(ctx, plain, owner, c.mem().forScope(c.chatOwnerOf(chatID), pj.memScope()))
 	}
 	return msg, ""
 }

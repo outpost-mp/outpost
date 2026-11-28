@@ -102,6 +102,7 @@ type TaskEvent struct {
 
 type Task struct {
 	ID           string          `json:"id"`
+	Owner        string          `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
 	Prompt       string          `json:"prompt"`
 	Title        string          `json:"title"`
 	Pinned       bool            `json:"pinned,omitempty"`      // kept above the other groups in the sidebar

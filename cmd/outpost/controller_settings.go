@@ -212,6 +212,10 @@ func (c *Controller) settingsView() map[string]any {
 }
 
 func (c *Controller) handleGetSettings(w http.ResponseWriter, r *http.Request) {
+	if !c.me(r).isAdmin() { // the cluster's settings hold keys, update sources and notification targets: admins only
+		writeJSON(w, 200, map[string]any{"limited": true})
+		return
+	}
 	writeJSON(w, 200, c.settingsView())
 }
 

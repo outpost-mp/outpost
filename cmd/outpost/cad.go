@@ -69,6 +69,7 @@ type CadTurn struct {
 // CadRec is one 3D model and its history.
 type CadRec struct {
 	ID        string            `json:"id"`
+	Owner     string            `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
 	Title     string            `json:"title"`
 	Prompt    string            `json:"prompt"`
 	Node      string            `json:"node"` // model node choice: "auto" or a node id
@@ -808,7 +809,11 @@ func (c *Controller) handleListCad(w http.ResponseWriter, r *http.Request) {
 	render := c.cadRenderNames()
 	c.cad.mu.Lock()
 	list := make([]CadRec, 0, len(c.cad.recs))
+	me := c.me(r).ID
 	for _, rec := range c.cad.recs {
+		if !owns(me, rec.Owner) {
+			continue
+		}
 		v := *rec
 		v.Log = nil
 		list = append(list, v)
@@ -883,7 +888,7 @@ func (c *Controller) handleNewCad(w http.ResponseWriter, r *http.Request) {
 		req.Rounds = cadDefaultRounds
 	}
 	now := time.Now()
-	rec := &CadRec{ID: newID("cad"), Title: chatTitle(req.Prompt), Prompt: req.Prompt, Node: req.Node, MaxRounds: min(req.Rounds, cadMaxRounds),
+	rec := &CadRec{ID: newID("cad"), Owner: c.me(r).ID, Title: chatTitle(req.Prompt), Prompt: req.Prompt, Node: req.Node, MaxRounds: min(req.Rounds, cadMaxRounds),
 		Check: req.Check == nil || *req.Check, ReadLinks: req.ReadLinks, Lookup: req.Lookup, Status: "queued", Asks: []CadTurn{{Text: req.Prompt, At: now}}, Created: now}
 	c.cad.mu.Lock()
 	c.cad.recs[rec.ID] = rec
