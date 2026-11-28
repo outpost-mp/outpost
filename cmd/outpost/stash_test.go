@@ -178,7 +178,7 @@ func TestChatSearchesStash(t *testing.T) {
 	var specs []InferenceSpec
 	var mu sync.Mutex
 	fakeInferNode(t, c, "n", &specs, &mu)
-	s, err := c.stashCreate("Manuals", "", "")
+	s, err := c.stashCreate("", "Manuals", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

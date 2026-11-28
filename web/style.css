@@ -1860,4 +1860,17 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 .us-link input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; font-size: 12px; }
 .us-audit { margin-top: 18px; }
 .us-audit summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
-@media (max-width: 640px) { .us-table th:nth-child(4), .us-table td:nth-child(4) { display: none; } .us-act { white-space: normal; } }
+@media (max-width: 640px) { .us-table th:nth-child(5), .us-table td:nth-child(5) { display: none; } .us-act { white-space: normal; } }
+
+/* Settings: "Mine" for everyone, "Cluster" for admins; plain users never see the admin parts (the controller refuses them too) */
+body.is-user [data-admin] { display: none !important; }
+.set-nav-h { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 10px 0 4px; }
+.set-nav-h:first-child { margin-top: 0; }
+.set-group { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 34px 0 6px; padding-top: 18px; border-top: 1px solid var(--line); }
+
+/* A plain user looks at the cluster but cannot change it: controls on the Nodes and Models pages and in node details are greyed
+   and inert (the controller refuses the requests too). Looking things up (details, filters, search, job list) keeps working. */
+body.is-user :is([data-page="nodes"], [data-page="models"], #node-drawer) :is(button, select, input, textarea, summary):not([data-act="node-detail"]):not([data-act="node-chip"]):not([data-act="node-drawer-close"]):not([data-act="node-drawer-go"]):not([data-act="label-filter"]):not([data-act="node-select"]):not([data-act="open-job"]):not([data-act="cat-filter"]):not(#cat-search) { pointer-events: none; opacity: .45; }
+body.is-user #btn-add, body.is-user #btn-check { display: none; }
+.ro-banner { display: none; }
+body.is-user .ro-banner { display: block; margin: 0 0 12px; }

@@ -82,6 +82,7 @@ type Notification struct {
 	Title   string    `json:"title"`
 	Message string    `json:"message"`
 	TaskID  string    `json:"task_id,omitempty"`
+	Owner   string    `json:"-"` // whose task it is; cluster events (empty) go to admins only
 	URL     string    `json:"url"`
 	Time    time.Time `json:"time"`
 }
@@ -126,6 +127,10 @@ func (c *Controller) deliverNotification(event, title, message, taskID string) {
 		return
 	}
 	token, _ := c.decrypt(enc)
+	owner := ""
+	if taskID != "" {
+		owner, _ = c.ownerOfItem("task", taskID)
+	}
 	c.nt.mu.Lock()
 	base := strings.TrimRight(strings.TrimSpace(ns.PublicURL), "/")
 	if base == "" && c.nt.host != "" {
@@ -142,12 +147,15 @@ func (c *Controller) deliverNotification(event, title, message, taskID string) {
 		link = ""
 	}
 	c.nt.seq++
-	n := Notification{ID: c.nt.seq, Event: event, Title: title, Message: message, TaskID: taskID, URL: link, Time: time.Now()}
+	n := Notification{ID: c.nt.seq, Event: event, Title: title, Message: message, TaskID: taskID, Owner: owner, URL: link, Time: time.Now()}
 	c.nt.recent = append(c.nt.recent, n)
 	if len(c.nt.recent) > 50 {
 		c.nt.recent = c.nt.recent[len(c.nt.recent)-50:]
 	}
 	c.nt.mu.Unlock()
+	if !owns(adminID, owner) {
+		return // the ntfy topic and webhook are the admin's: another person's tasks only reach their own browser
+	}
 	if err := c.sendChannels(ns, token, n); err != nil {
 		log.Printf("notification %q: %v", event, err)
 	}
@@ -244,8 +252,9 @@ func (c *Controller) handleNotifications(w http.ResponseWriter, r *http.Request)
 	out := []Notification{}
 	if s := r.URL.Query().Get("since"); s != "" {
 		since, _ := strconv.Atoi(s)
+		me := c.me(r).ID
 		for _, n := range c.nt.recent {
-			if n.ID > since {
+			if n.ID > since && owns(me, n.Owner) {
 				out = append(out, n)
 			}
 		}

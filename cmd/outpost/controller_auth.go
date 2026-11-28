@@ -262,11 +262,12 @@ func (c *Controller) handleListSessions(w http.ResponseWriter, r *http.Request) 
 	if ck, err := r.Cookie("outpost_session"); err == nil {
 		cur = ck.Value
 	}
+	me := c.me(r)
 	c.mu.Lock()
 	out := []map[string]any{}
 	for tok, exp := range c.sessions {
-		if time.Now().After(exp) {
-			continue
+		if time.Now().After(exp) || ownerID(c.sessMeta[tok].User) != me.ID {
+			continue // a person sees only their own sessions
 		}
 		m := c.sessMeta[tok]
 		out = append(out, map[string]any{"id": sessionID(tok), "created": m.Created, "expires": exp, "ip": m.IP, "ua": m.UA, "current": tok == cur})
@@ -278,9 +279,10 @@ func (c *Controller) handleListSessions(w http.ResponseWriter, r *http.Request) 
 
 func (c *Controller) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	me := c.me(r)
 	c.mu.Lock()
 	for tok := range c.sessions {
-		if sessionID(tok) == id {
+		if sessionID(tok) == id && ownerID(c.sessMeta[tok].User) == me.ID {
 			delete(c.sessions, tok)
 			delete(c.sessMeta, tok)
 		}
@@ -291,9 +293,14 @@ func (c *Controller) handleRevokeSession(w http.ResponseWriter, r *http.Request)
 }
 
 func (c *Controller) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
+	me := c.me(r)
 	c.mu.Lock()
-	c.sessions = map[string]time.Time{}
-	c.sessMeta = map[string]sessionMeta{}
+	for tok := range c.sessions {
+		if ownerID(c.sessMeta[tok].User) == me.ID {
+			delete(c.sessions, tok)
+			delete(c.sessMeta, tok)
+		}
+	}
 	c.saveSessionsLocked()
 	c.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: "", Path: "/", MaxAge: -1})

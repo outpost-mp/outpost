@@ -134,6 +134,9 @@ func (c *Controller) handleV1Images(w http.ResponseWriter, r *http.Request) {
 		}
 		gr.Width, gr.Height = wv, hv
 	}
+	if u := c.identify(r); u != nil {
+		gr.Owner = u.ID
+	}
 	rec, err := c.newGen(gr, c.tokenSource(r))
 	if err != nil {
 		oaiError(w, 400, "invalid_request_error", err.Error())

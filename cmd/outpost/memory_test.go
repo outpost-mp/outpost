@@ -42,11 +42,11 @@ func TestMemoryCRUDAndPrompt(t *testing.T) {
 	if w := send("POST", "/api/memory", "", `{"text":"x","project":"nope"}`); w.Code != 400 {
 		t.Fatalf("unknown project: %d", w.Code)
 	}
-	if !strings.Contains(c.chatSystemPrompt(""), "- Prefers Go and plain JavaScript.") {
-		t.Fatalf("chat prompt lacks memory: %s", c.chatSystemPrompt(""))
+	if !strings.Contains(c.chatSystemPrompt("", ""), "- Prefers Go and plain JavaScript.") {
+		t.Fatalf("chat prompt lacks memory: %s", c.chatSystemPrompt("", ""))
 	}
 	c.settings.MemoryOff = true
-	if strings.Contains(c.chatSystemPrompt(""), "Prefers Go") {
+	if strings.Contains(c.chatSystemPrompt("", ""), "Prefers Go") {
 		t.Fatal("memory off still in prompt")
 	}
 	c.settings.MemoryOff = false
@@ -55,7 +55,7 @@ func TestMemoryCRUDAndPrompt(t *testing.T) {
 	}
 	// Saved to disk: a fresh load sees it.
 	memories.done = false
-	if got := c.mem().forScope(""); len(got) != 1 || got[0] != "Prefers Go." {
+	if got := c.mem().forScope("", ""); len(got) != 1 || got[0] != "Prefers Go." {
 		t.Fatalf("reload %v", got)
 	}
 	// A suggestion under a chat answer: Remember saves it and clears the card.

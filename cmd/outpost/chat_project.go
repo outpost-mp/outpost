@@ -84,7 +84,7 @@ func (c *Controller) migrateProjectChat(p *Project, fresh bool) *Chat {
 	}
 	ch := c.getChat(id)
 	if ch == nil {
-		ch = &Chat{ID: id, Title: projectConvTitle, Node: chatPlanner, ProjectID: p.ID, Created: p.Created, Updated: p.Created, dir: c.chatsDir()}
+		ch = &Chat{ID: id, Owner: p.Owner, Title: projectConvTitle, Node: chatPlanner, ProjectID: p.ID, Created: p.Created, Updated: p.Created, dir: c.chatsDir()}
 		if !fresh {
 			pc := p.chatLog()
 			pc.mu.Lock()
@@ -220,9 +220,9 @@ func (c *Controller) removeProjectChats(projectID string) {
 // unless the owner edits the project, so the prefix stays the same.
 func (c *Controller) chatSystemFor(ch *Chat, p *Project) string {
 	if p == nil {
-		return c.chatSystemPrompt(ch.Instructions)
+		return c.chatSystemPrompt(ch.Instructions, ch.Owner)
 	}
-	return c.chatSystemPromptIn(ch.Instructions, p.ID) + "\n\n" + projectGuidance(p)
+	return c.chatSystemPromptIn(ch.Instructions, p.ID, ch.Owner) + "\n\n" + projectGuidance(p)
 }
 
 // projectCtx is what one answer in a project conversation needs besides the chat: it travels in the

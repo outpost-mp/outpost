@@ -284,6 +284,62 @@ func runController(args []string) error {
 		return err
 	}
 
+	mux := c.controllerRoutes()
+	srv := &http.Server{
+		Addr:              *listen,
+		Handler:           logRequests(secureHeaders(c.scopeGate(mux))),
+		TLSConfig:         &tls.Config{GetCertificate: c.getCertificate, MinVersion: tls.VersionTLS12},
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go c.offlineSweeper()
+	go c.poolKeeper()
+	go c.backupLoop()
+	go c.storageLoop()
+	go c.digestLoop()
+	go c.weeklyLoop()
+	go c.ghLoop()
+	go c.benchLoop()
+	go c.placementLoop(context.Background())
+	go c.catalogShapeLoop()
+	go c.hoursLoop()
+	go c.genLoop()
+	go c.cadLoop()
+	go c.templateLoop()
+	go c.modelVerifyLoop()
+	go c.stallLoop()
+
+	log.Printf("outpost controller %s listening on %s", Version, *listen)
+	log.Printf("web UI:           %s", c.advertise)
+	log.Printf("cert fingerprint: %s", fp)
+	log.Printf("data dir:         %s", *data)
+	if c.needsSetup() {
+		log.Printf("no admin password yet: open the web UI to choose one (first-run setup allowed from: %s)", describeSetupAllow(c.setupAllow))
+	}
+	done := make(chan struct{})
+	go c.handleSignals(srv, done)
+	err = srv.ListenAndServeTLS("", "")
+	if errors.Is(err, http.ErrServerClosed) {
+		<-done
+		return nil
+	}
+	return err
+}
+
+func logRequests(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/state") || strings.HasPrefix(r.URL.Path, "/api/jobs/") && r.Method == "GET" {
+			h.ServeHTTP(w, r) // polled constantly; don't log
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/v1/") || strings.HasPrefix(r.URL.Path, "/anthropic/") || strings.HasPrefix(r.URL.Path, "/ollama/") {
+			log.Printf("%s %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// controllerRoutes is the controller's whole HTTP route table (the web UI, /api, /v1, the install scripts).
+func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(webFS, "web")
 	mux.Handle("GET /", staticHandler(static)) // static.go: ETag and gzip
@@ -442,55 +498,5 @@ func runController(args []string) error {
 	mux.HandleFunc("POST /v1/node/join", c.handleJoin)
 	mux.HandleFunc("GET /v1/node/ws", c.handleNodeWS)
 
-	srv := &http.Server{
-		Addr:              *listen,
-		Handler:           logRequests(secureHeaders(mux)),
-		TLSConfig:         &tls.Config{GetCertificate: c.getCertificate, MinVersion: tls.VersionTLS12},
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	go c.offlineSweeper()
-	go c.poolKeeper()
-	go c.backupLoop()
-	go c.storageLoop()
-	go c.digestLoop()
-	go c.weeklyLoop()
-	go c.ghLoop()
-	go c.benchLoop()
-	go c.placementLoop(context.Background())
-	go c.catalogShapeLoop()
-	go c.hoursLoop()
-	go c.genLoop()
-	go c.cadLoop()
-	go c.templateLoop()
-	go c.modelVerifyLoop()
-	go c.stallLoop()
-
-	log.Printf("outpost controller %s listening on %s", Version, *listen)
-	log.Printf("web UI:           %s", c.advertise)
-	log.Printf("cert fingerprint: %s", fp)
-	log.Printf("data dir:         %s", *data)
-	if c.needsSetup() {
-		log.Printf("no admin password yet: open the web UI to choose one (first-run setup allowed from: %s)", describeSetupAllow(c.setupAllow))
-	}
-	done := make(chan struct{})
-	go c.handleSignals(srv, done)
-	err = srv.ListenAndServeTLS("", "")
-	if errors.Is(err, http.ErrServerClosed) {
-		<-done
-		return nil
-	}
-	return err
-}
-
-func logRequests(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/state") || strings.HasPrefix(r.URL.Path, "/api/jobs/") && r.Method == "GET" {
-			h.ServeHTTP(w, r) // polled constantly; don't log
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/v1/") || strings.HasPrefix(r.URL.Path, "/anthropic/") || strings.HasPrefix(r.URL.Path, "/ollama/") {
-			log.Printf("%s %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
-		}
-		h.ServeHTTP(w, r)
-	})
+	return mux
 }

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func usersMux(c *Controller) *http.ServeMux {
@@ -200,3 +201,13 @@ func TestResetUserWithClearPrintsLink(t *testing.T) {
 		t.Errorf("invite: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func newReq(method, path string) *http.Request {
+	r := httptest.NewRequest(method, path, strings.NewReader("{}"))
+	r.RemoteAddr = "192.0.2.5:1"
+	return r
+}
+
+func newRec() *httptest.ResponseRecorder { return httptest.NewRecorder() }
+
+func farFuture() time.Time { return time.Now().Add(24 * time.Hour) }

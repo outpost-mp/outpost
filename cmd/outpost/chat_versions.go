@@ -37,17 +37,17 @@ func clipChatInstructions(s string) string {
 }
 
 // chatSystemPrompt is the system message for a chat with these instructions.
-func (c *Controller) chatSystemPrompt(instructions string) string {
-	return c.chatSystemPromptIn(instructions, "")
+func (c *Controller) chatSystemPrompt(instructions, owner string) string {
+	return c.chatSystemPromptIn(instructions, "", owner)
 }
 
 // chatSystemPromptIn is chatSystemPrompt with the memory facts of one project as well as the general ones.
-func (c *Controller) chatSystemPromptIn(instructions, memScope string) string {
+func (c *Controller) chatSystemPromptIn(instructions, memScope, owner string) string {
 	p := chatBaseSystem
 	if instructions = strings.TrimSpace(instructions); instructions != "" {
 		p += "\n\nFollow these instructions from the user for this chat:\n" + instructions
 	}
-	return p + c.memoryPrompt(memScope)
+	return p + c.memoryPrompt(owner, memScope)
 }
 
 // msgIndex finds a message by id in the current version of the chat.
@@ -219,7 +219,7 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	nc := &Chat{ID: newID("chat"), Title: chatTitle("Branch: " + ch.Title), Node: ch.Node, Instructions: ch.Instructions, RunCode: ch.RunCode, Stashes: append([]string(nil), ch.Stashes...), GroupID: ch.GroupID, Created: now, Updated: now, dir: c.chatsDir()}
+	nc := &Chat{ID: newID("chat"), Owner: ch.Owner, Title: chatTitle("Branch: " + ch.Title), Node: ch.Node, Instructions: ch.Instructions, RunCode: ch.RunCode, Stashes: append([]string(nil), ch.Stashes...), GroupID: ch.GroupID, Created: now, Updated: now, dir: c.chatsDir()}
 	for _, m := range ch.Messages[:i+1] {
 		m.Alts, m.Ver = nil, 0
 		nc.Messages = append(nc.Messages, m)

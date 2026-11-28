@@ -354,7 +354,7 @@ func TestProjectChatFilesReadableBothWays(t *testing.T) {
 	if ch == nil || ch.ProjectID != "" || len(ch.Messages) != 1 || c.projects["proj_o"] == nil || c.projects["proj_o"].ConvChatID != "" {
 		t.Fatalf("old files: %+v %+v", ch, c.projects)
 	}
-	if sums := c.chatSummaries(); len(sums) != 1 {
+	if sums := c.chatSummaries(adminID); len(sums) != 1 {
 		t.Fatalf("summaries %v", sums)
 	}
 	// New shapes out, read by a struct shaped like the old Chat, ChatMsg and Project.
@@ -435,8 +435,8 @@ func TestChatProjectFilterAndMove(t *testing.T) {
 	if got := ids("?project=all"); !strings.Contains(got, plain) || !strings.Contains(got, inProj) {
 		t.Fatalf("all list %q", got)
 	}
-	if len(c.chatSummaries()) != 1 {
-		t.Fatalf("sidebar list %v", c.chatSummaries())
+	if len(c.chatSummaries(adminID)) != 1 {
+		t.Fatalf("sidebar list %v", c.chatSummaries(adminID))
 	}
 	// Move the plain chat into the project and back out.
 	if rec := chatDo(m, "POST", "/api/chats/"+plain+"/meta", `{"project_id":"proj_nope"}`); rec.Code != 404 {

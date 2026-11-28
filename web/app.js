@@ -145,6 +145,7 @@ async function loadMe() {
   setHTML('hdr-me', multi ? esc(me.name) + (me.role === 'admin' ? ' · admin' : '') : '');
   $('hdr-me').classList.toggle('hidden', !multi);
   document.body.classList.toggle('is-user', me.role !== 'admin');
+  if (me.role !== 'admin') { const a = document.querySelector('#set-nav a.active[data-admin]'); if (a) document.querySelector('#set-nav a:not([data-admin])').click(); }
 }
 // An invite link (#/invite/<token>) lets a new user choose their own password.
 let inviteTok = '';

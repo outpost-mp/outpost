@@ -125,7 +125,7 @@ func (c *Controller) runningLocked(nodeID string) int {
 }
 
 func (c *Controller) handleState(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, c.stateView())
+	writeJSON(w, 200, c.stateFor(c.me(r), c.stateView()))
 }
 
 // stateView is what /api/state returns (and what the state stream pushes).

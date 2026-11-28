@@ -27,9 +27,28 @@ the sign-in page asks for a name as well; with one user it stays password-only.
 another user's password; with `--clear` it prints a one-time link instead (add your controller's address in front).
 `--reset-password` on the controller (clearing everything) refuses when other users exist.
 
+## What each person has
+
+- **Their own**: chats, tasks, projects (with their files and Artifacts), Artifacts folders, saved and scheduled tasks, groups,
+  pictures, 3D models, memory, browser notifications, API tokens and sessions. Lists show only your own; asking for someone
+  else's item by its address gets "not found". This holds for admins too: an admin's lists are their own, and the Users page is where
+  they manage people. Memory is per person, so one person's facts never reach another person's chats.
+- **Shared, read-only for users**: the cluster. Nodes and Models show everything but their controls are greyed out, and the
+  controller refuses the requests (403). Users cannot add nodes, load or remove models, change update sources, certificates, backups,
+  API keys, the Ready models settings or any other cluster setting.
+- **Settings** has two groups: **Mine** (memory, display, password, sessions, API tokens, connect a tool) for everyone, and
+  **Cluster (admins)** for the rest. Users see only the first.
+- **Spending**: a user sees only the cloud cost of their own tasks; admins see the whole ledger.
+- **Notifications**: the ntfy topic and the webhook are the admin's, so only admin-owned events go there. Other people's task events
+  reach their own browser tabs.
+- **API and tokens**: a token acts as the person who made it; disabling that person removes it. The MCP server works with the whole
+  cluster's tasks, so only admins can use it.
+- **Paid cloud models**: Claude and OpenRouter cost money, so a user needs the permission (Users page). Without it a task, project
+  conversation or web search that would use them is refused, and the default planner becomes a node instead of an error.
+
 ## Where it lives
 
-`users.json` in the controller data folder (PBKDF2 hashes, never plain passwords). `admin.json` is still written and kept
+`users.json` and `audit.log` in the controller data folder (PBKDF2 hashes, never plain passwords). `admin.json` is still written and kept
 in step with the `admin` account, so rolling back to a 0.x controller keeps your password. API tokens, sessions and
 saved data carry an owner; anything saved before 1.0.0 belongs to `admin`.
 

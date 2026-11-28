@@ -25,11 +25,12 @@ function renderUsers() {
     const state = u.disabled ? pill('failed', 'Disabled') : u.pending ? pill('pending', 'Invited') : pill('succeeded', 'Active');
     return `<tr data-id="${esc(u.id)}"><td><b>${esc(u.name)}</b></td>
       <td><select data-us="role" aria-label="Role of ${esc(u.name)}"><option value="user"${u.role === 'user' ? ' selected' : ''}>User</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>Admin</option></select></td>
+      <td><label class="check us-paid" title="May use Claude and OpenRouter, which cost money. Admins always may."><input type="checkbox" data-us="paid" ${u.paid ? 'checked' : ''} ${u.role === 'admin' ? 'disabled' : ''} aria-label="Paid cloud models for ${esc(u.name)}"></label></td>
       <td>${state}</td><td class="sub">${esc(usAgo(u.last_login))}</td>
       <td class="us-act"><button class="small" data-us="invite" title="Make a one-time link to set a new password">${u.pending ? 'New link' : 'Reset password'}</button>
         <button class="small${u.disabled ? '' : ' danger'}" data-us="disable">${u.disabled ? 'Enable' : 'Disable'}</button></td></tr>`;
   }).join('');
-  setHTML('us-list', `<table class="us-table"><thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table>`);
+  setHTML('us-list', `<table class="us-table"><thead><tr><th>Name</th><th>Role</th><th>Paid cloud models</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table>`);
 }
 
 function usShowInvite(name, path, expires) {
@@ -56,15 +57,17 @@ $('us-form').onsubmit = (e) => {
 };
 
 document.addEventListener('change', (e) => {
+  const paid = e.target.closest('[data-us=paid]');
+  if (paid) { usErr(async () => { await post('/api/users/' + paid.closest('tr').dataset.id, { paid: paid.checked }); }).then(() => loadUsers()); return; }
   const sel = e.target.closest('[data-us=role]');
   if (!sel) return;
   const id = sel.closest('tr').dataset.id;
-  usErr(async () => { await post('/api/users/' + id, { role: sel.value }); await loadUsers(); }).then(() => loadUsers());
+  usErr(async () => { await post('/api/users/' + id, { role: sel.value }); }).then(() => loadUsers());
 });
 
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-us]');
-  if (!b || b.tagName === 'SELECT') return;
+  if (!b || b.tagName === 'SELECT' || b.tagName === 'INPUT') return;
   const act = b.dataset.us;
   if (act === 'copy') { try { await navigator.clipboard.writeText($('us-url').value); toast('Link copied'); } catch (x) { $('us-url').select(); } return; }
   const tr = b.closest('tr'); const u = tr && usData.find((x) => x.id === tr.dataset.id);

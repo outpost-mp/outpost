@@ -80,7 +80,11 @@ func firstInt(a, b int) int {
 func (c *Controller) handleStashList(w http.ResponseWriter, r *http.Request) {
 	project := r.URL.Query().Get("project")
 	var out []stashView
+	me := c.me(r).ID
 	for _, s := range c.stashList() {
+		if !owns(me, s.Owner) {
+			continue
+		}
 		if project != "" && s.ProjectID != project {
 			continue
 		}
@@ -108,7 +112,7 @@ func (c *Controller) handleStashCreate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}
-	s, err := c.stashCreate(req.Name, req.Description, "")
+	s, err := c.stashCreate(c.me(r).ID, req.Name, req.Description, "")
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
