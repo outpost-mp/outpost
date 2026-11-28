@@ -88,14 +88,20 @@ function showLogin() {
   clearInterval(stateTimer); stateTimer = null; stopStateStream();
   $('app').classList.add('hidden');
   // Before any password exists the same page offers first-run setup instead of sign-in.
+  const inv = location.hash.match(/^#\/invite\/(\w+)/);
+  if (inv) { showInvite(inv[1]); return; }
   fetch('/api/setup', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => ({ needed: false })).then((st) => {
+    $('login-name-row').classList.toggle('hidden', !st.multi); // the name is asked only once there is more than one user
+    $('invite').classList.add('hidden');
     $('setup').classList.toggle('hidden', !st.needed); $('login').classList.toggle('hidden', !!st.needed);
     $('setup-blocked').classList.toggle('hidden', st.allowed !== false);
     $(st.needed ? 'su-new' : 'pw').focus();
   });
 }
 function showApp() {
-  $('login').classList.add('hidden'); $('setup').classList.add('hidden'); $('app').classList.remove('hidden'); route();
+  if (/^#\/invite\//.test(location.hash)) history.replaceState(null, '', '#/');
+  loadMe();
+  $('login').classList.add('hidden'); $('setup').classList.add('hidden'); $('invite').classList.add('hidden'); $('app').classList.remove('hidden'); route();
   refresh(); startStateStream();
 }
 // The controller pushes state over one stream (state_stream.go); polling every 2 s
@@ -121,7 +127,7 @@ function startStateStream() {
 function stopStateStream() { if (stateES) { stateES.close(); stateES = null; } statePushed = 0; stateFails = 0; }
 $('login-form').onsubmit = async (e) => {
   e.preventDefault(); $('login-err').classList.add('hidden');
-  try { await post('/api/login', { password: $('pw').value }); $('pw').value = ''; showApp(); }
+  try { await post('/api/login', { name: $('login-name').value, password: $('pw').value }); $('pw').value = ''; showApp(); }
   catch (err) { $('login-err').textContent = err.message; $('login-err').classList.remove('hidden'); }
 };
 $('setup-form').onsubmit = async (e) => {
@@ -130,6 +136,31 @@ $('setup-form').onsubmit = async (e) => {
   try { await post('/api/setup', { password: $('su-new').value }); $('su-new').value = $('su-new2').value = ''; showApp(); }
   catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
 };
+// The signed-in user: shown in the sidebar, and admin-only links appear only for admins.
+let me = { name: '', role: 'admin' };
+async function loadMe() {
+  try { me = await api('/api/me'); } catch (e) { return; }
+  const multi = me.role !== 'admin' || (state && state.users_multi);
+  $('nav-users').classList.toggle('hidden', me.role !== 'admin');
+  setHTML('hdr-me', multi ? esc(me.name) + (me.role === 'admin' ? ' · admin' : '') : '');
+  $('hdr-me').classList.toggle('hidden', !multi);
+  document.body.classList.toggle('is-user', me.role !== 'admin');
+}
+// An invite link (#/invite/<token>) lets a new user choose their own password.
+let inviteTok = '';
+async function showInvite(tok) {
+  inviteTok = tok;
+  $('login').classList.add('hidden'); $('setup').classList.add('hidden'); $('invite').classList.remove('hidden');
+  try { const r = await api('/api/invite/' + tok); $('invite-hello').textContent = `Hello ${r.name}. Choose a password to finish setting up your account.`; $('iv-new').focus(); }
+  catch (e) { $('invite-hello').textContent = e.message; $('invite-form').classList.add('hidden'); }
+}
+$('invite-form').onsubmit = async (e) => {
+  e.preventDefault(); const err = $('invite-err'); err.classList.add('hidden');
+  if ($('iv-new').value !== $('iv-new2').value) { err.textContent = 'The passwords do not match.'; err.classList.remove('hidden'); return; }
+  try { await post('/api/invite/' + inviteTok, { password: $('iv-new').value }); $('iv-new').value = $('iv-new2').value = ''; history.replaceState(null, '', '#/'); showApp(); }
+  catch (x) { err.textContent = x.message; err.classList.remove('hidden'); }
+};
+window.addEventListener('hashchange', () => { if (/^#\/invite\//.test(location.hash) && $('app').classList.contains('hidden')) showLogin(); });
 $('btn-logout').onclick = async () => { await post('/api/logout').catch(() => {}); showLogin(); };
 
 // Browsers (Android Firefox, notably) remember a page's icon against the URL it
@@ -147,7 +178,7 @@ function refreshIcons() {
     l.replaceWith(c);
   });
 }
-const PAGES = ['new', 'image', 'cad', 'task', 'chat', 'scheduled', 'projects', 'project', 'stash', 'nodes', 'models', 'spending', 'settings'];
+const PAGES = ['new', 'image', 'cad', 'task', 'chat', 'scheduled', 'projects', 'project', 'stash', 'nodes', 'models', 'spending', 'settings', 'users'];
 let page = 'new', pageArg = null;
 // paneTask is a task shown inside the project's Threads pane (#/projects/<id>/tasks/<task>,
 // wide screens only). The task view code asks onTask() and curTask() instead of page/pageArg.
@@ -167,7 +198,7 @@ function route() {
   document.querySelectorAll('[data-page]').forEach((el) => el.classList.toggle('hidden', el.dataset.page !== page));
   if (typeof pjPlaceTask === 'function') pjPlaceTask();
   document.querySelectorAll('.side-nav a, .side-projects').forEach((a) => a.classList.toggle('active', a.dataset.tab === (page === 'project' ? 'projects' : page)));
-  document.querySelector('.page-plain').classList.toggle('hidden', !['scheduled', 'projects', 'stash', 'nodes', 'models', 'spending', 'settings'].includes(page));
+  document.querySelector('.page-plain').classList.toggle('hidden', !['scheduled', 'projects', 'stash', 'nodes', 'models', 'spending', 'settings', 'users'].includes(page));
   document.title = page === 'task' ? 'Outpost' : 'Outpost · ' + ({ new: 'New task', image: 'New image', cad: 'New 3D model' }[page] || page[0].toUpperCase() + page.slice(1));
   refreshIcons();
   clampHints();
@@ -179,6 +210,7 @@ function route() {
   if (page === 'new') { ntDraft.restore('new'); setTimeout(() => $('nt-prompt').focus(), 0); }
   if (page === 'settings') loadSettings();
   if (page === 'spending') loadSpending();
+  if (page === 'users') loadUsers();
   if (page === 'chat') chatOpen(pageArg);
   if (page === 'stash') stashRoute();
   if (page === 'project') projectRoute();

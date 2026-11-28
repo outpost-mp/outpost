@@ -142,6 +142,7 @@ cannot keep it crash-looping. Restart it after fixing the cause (see the control
 
 ## Passwords
 
+- More than one person? See [Users and permissions](users.md). `outpost reset-password --user NAME` resets one user.
 - Change it in **Settings → Admin password** (8+ characters; other browsers are signed out).
 - Locked out: on the controller run `sudo outpost reset-password`. It asks for a new password, or
   you leave it blank (or pass `--clear`) to remove the password so you choose a new one in the web UI

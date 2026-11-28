@@ -1,0 +1,87 @@
+'use strict';
+// Users page (admins): add people, set role, disable, send a fresh one-time link, and see recent activity.
+// The server is the authority (users.go); this page only shows and asks.
+
+let usData = [];
+
+async function loadUsers() {
+  if (typeof me !== 'undefined' && me.role !== 'admin') { location.hash = '#/'; return; }
+  try { usData = await api('/api/users'); } catch (e) { setHTML('us-list', `<div class="error-msg">${esc(e.message)}</div>`); return; }
+  renderUsers();
+  if ($('us-audit-d').open) loadAudit();
+}
+
+function usAgo(t) {
+  if (!t || t.startsWith('0001')) return 'never';
+  const s = (Date.now() - new Date(t).getTime()) / 1000;
+  if (s < 90) return 'just now';
+  if (s < 5400) return Math.round(s / 60) + ' min ago';
+  if (s < 129600) return Math.round(s / 3600) + ' h ago';
+  return new Date(t).toLocaleDateString();
+}
+
+function renderUsers() {
+  const rows = usData.map((u) => {
+    const state = u.disabled ? pill('failed', 'Disabled') : u.pending ? pill('pending', 'Invited') : pill('succeeded', 'Active');
+    return `<tr data-id="${esc(u.id)}"><td><b>${esc(u.name)}</b></td>
+      <td><select data-us="role" aria-label="Role of ${esc(u.name)}"><option value="user"${u.role === 'user' ? ' selected' : ''}>User</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>Admin</option></select></td>
+      <td>${state}</td><td class="sub">${esc(usAgo(u.last_login))}</td>
+      <td class="us-act"><button class="small" data-us="invite" title="Make a one-time link to set a new password">${u.pending ? 'New link' : 'Reset password'}</button>
+        <button class="small${u.disabled ? '' : ' danger'}" data-us="disable">${u.disabled ? 'Enable' : 'Disable'}</button></td></tr>`;
+  }).join('');
+  setHTML('us-list', `<table class="us-table"><thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table>`);
+}
+
+function usShowInvite(name, path, expires) {
+  const url = location.origin + path;
+  const el = $('us-invite');
+  el.classList.remove('hidden');
+  el.innerHTML = `<b>Link for ${esc(name)}</b> (works once, until ${esc(new Date(expires).toLocaleString())})<div class="us-link"><input readonly id="us-url" value="${esc(url)}" aria-label="Invite link"><button class="small" type="button" data-us="copy">Copy</button></div>`;
+  $('us-url').select();
+}
+
+async function usErr(fn) {
+  $('us-err').classList.add('hidden');
+  try { return await fn(); } catch (e) { $('us-err').textContent = e.message; $('us-err').classList.remove('hidden'); }
+}
+
+$('us-form').onsubmit = (e) => {
+  e.preventDefault();
+  usErr(async () => {
+    const r = await post('/api/users', { name: $('us-name').value, role: $('us-role').value });
+    $('us-name').value = '';
+    usShowInvite(r.user.name, r.invite, r.expires);
+    await loadUsers();
+  });
+};
+
+document.addEventListener('change', (e) => {
+  const sel = e.target.closest('[data-us=role]');
+  if (!sel) return;
+  const id = sel.closest('tr').dataset.id;
+  usErr(async () => { await post('/api/users/' + id, { role: sel.value }); await loadUsers(); }).then(() => loadUsers());
+});
+
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-us]');
+  if (!b || b.tagName === 'SELECT') return;
+  const act = b.dataset.us;
+  if (act === 'copy') { try { await navigator.clipboard.writeText($('us-url').value); toast('Link copied'); } catch (x) { $('us-url').select(); } return; }
+  const tr = b.closest('tr'); const u = tr && usData.find((x) => x.id === tr.dataset.id);
+  if (!u) return;
+  if (act === 'invite') {
+    if (!u.pending && !await askConfirm(`Make a one-time link for ${u.name}? Their current password stops working once they use it, and they are signed out everywhere.`)) return;
+    usErr(async () => { const r = await post('/api/users/' + u.id + '/invite'); usShowInvite(u.name, r.invite, r.expires); });
+  } else if (act === 'disable') {
+    if (!u.disabled && !await askConfirm(`Disable ${u.name}? They are signed out everywhere and their API tokens are removed. Their chats and projects stay.`, { ok: 'Disable', danger: true })) return;
+    usErr(async () => { await post('/api/users/' + u.id, { disabled: !u.disabled }); await loadUsers(); });
+  }
+});
+
+async function loadAudit() {
+  try {
+    const rows = await api('/api/audit');
+    setHTML('us-audit', rows.length ? `<table class="us-table">${rows.map((a) => `<tr><td class="sub">${esc(new Date(a.t).toLocaleString())}</td><td>${esc(a.user || '?')}</td><td>${esc(a.action)}</td><td class="sub wrap">${esc(a.detail || '')}</td><td class="sub">${esc(a.ip || '')}</td></tr>`).join('')}</table>` : '<p class="sub">Nothing yet.</p>');
+  } catch (e) { setHTML('us-audit', `<div class="error-msg">${esc(e.message)}</div>`); }
+}
+$('us-audit-d').addEventListener('toggle', () => { if ($('us-audit-d').open) loadAudit(); });

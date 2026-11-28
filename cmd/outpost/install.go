@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const installedBinary = "/usr/local/bin/outpost"
@@ -277,11 +278,22 @@ func runResetPassword(args []string) error {
 	fsf := flag.NewFlagSet("reset-password", flag.ExitOnError)
 	data := fsf.String("data", defaultDataDir("controller"), "controller data directory")
 	clearPw := fsf.Bool("clear", false, "remove the password; choose a new one in the web UI (no prompt)")
+	user := fsf.String("user", "", "reset this user instead of the first admin (needs a new password, or prints a one-time sign-in link with --clear)")
 	_ = fsf.Parse(args)
 	if _, err := os.Stat(filepath.Join(*data, "tls.crt")); err != nil {
 		return fmt.Errorf("no controller data in %s (use --data DIR, or run with sudo for /var/lib/outpost/controller)", *data)
 	}
 	c := &Controller{dataDir: *data}
+	if *user != "" {
+		if err := c.loadAdmin(false); err != nil {
+			return err
+		}
+		if err := resetUser(c, *user, *clearPw); err != nil {
+			return err
+		}
+		_ = os.Remove(filepath.Join(*data, "sessions.json"))
+		return restartControllerService()
+	}
 	pw := ""
 	if !*clearPw {
 		pw = readPassword("New admin password (leave blank to choose it in the web UI instead): ")
@@ -307,14 +319,50 @@ func runResetPassword(args []string) error {
 		_ = os.Remove(filepath.Join(*data, "sessions.json"))
 		fmt.Println("Admin password changed.")
 	}
+	return restartControllerService()
+}
+
+// restartControllerService restarts the systemd service when it is running, so a changed password takes effect.
+func restartControllerService() error {
 	if runtime.GOOS == "linux" && exec.Command("systemctl", "is-active", "--quiet", "outpost-controller").Run() == nil {
 		if out, err := exec.Command("systemctl", "restart", "outpost-controller").CombinedOutput(); err != nil {
-			return fmt.Errorf("password saved, but restarting the service failed: %v: %s", err, strings.TrimSpace(string(out)))
+			return fmt.Errorf("saved, but restarting the service failed: %v: %s", err, strings.TrimSpace(string(out)))
 		}
 		fmt.Println("Restarted outpost-controller; sign in with the new password.")
 	} else {
-		fmt.Println("If a controller is running by hand, restart it so the new password takes effect.")
+		fmt.Println("If a controller is running by hand, restart it so the change takes effect.")
 	}
+	return nil
+}
+
+// resetUser sets one user's password from the terminal, or with clear prints a one-time sign-in link path (24 hours).
+func resetUser(c *Controller, name string, clear bool) error {
+	c.mu.Lock()
+	u := c.userByNameLocked(name)
+	c.mu.Unlock()
+	if u == nil {
+		return fmt.Errorf("there is no user called %q", name)
+	}
+	if clear {
+		tok, hash := newInvite()
+		c.mu.Lock()
+		u.InviteHash, u.InviteExp = hash, time.Now().Add(inviteLife)
+		c.saveUsersLocked()
+		c.mu.Unlock()
+		fmt.Printf("One-time link for %s (valid 24 hours): open  https://<controller address>/#/invite/%s\n", u.Name, tok)
+		return nil
+	}
+	pw := readPassword("New password for " + u.Name + ": ")
+	if err := validNewPassword(pw); err != nil {
+		return err
+	}
+	if again := readPassword("Repeat it: "); again != pw {
+		return errors.New("the passwords do not match; nothing changed")
+	}
+	if err := c.setUserPassword(u.Name, pw); err != nil {
+		return err
+	}
+	fmt.Println("Password changed for", u.Name)
 	return nil
 }
 

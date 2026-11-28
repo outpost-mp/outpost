@@ -31,12 +31,26 @@
 
 <div id="login" class="card hidden">
   <h1>Outpost</h1>
-  <p class="sub wrap">Sign in with the admin password. Forgot it? Run <code>sudo outpost reset-password</code> on the controller.</p>
+  <p class="sub wrap">Sign in. Forgot your password? An admin can send you a new link, or run <code>sudo outpost reset-password</code> on the controller.</p>
   <form id="login-form">
+    <div id="login-name-row" class="hidden"><label for="login-name">Name</label>
+    <input id="login-name" type="text" autocomplete="username"></div>
     <label for="pw">Password</label>
     <input id="pw" type="password" autocomplete="current-password" autofocus>
     <div class="error-msg hidden" id="login-err"></div>
     <div class="modal-foot"><button class="primary" type="submit">Sign in</button></div>
+  </form>
+  <p class="legal">Free software under the <a href="/licenses">AGPL-3.0</a> · <a href="https://github.com/markpruden/outpost" target="_blank" rel="noopener">Source code</a></p>
+</div>
+
+<div id="invite" class="card hidden">
+  <h1>Welcome to Outpost</h1>
+  <p class="sub wrap" id="invite-hello"></p>
+  <form id="invite-form">
+    <label for="iv-new">Choose a password (8+ characters)</label><input id="iv-new" type="password" autocomplete="new-password">
+    <label for="iv-new2">Repeat password</label><input id="iv-new2" type="password" autocomplete="new-password">
+    <div class="error-msg hidden" id="invite-err"></div>
+    <div class="modal-foot"><button class="primary" type="submit">Set password and sign in</button></div>
   </form>
   <p class="legal">Free software under the <a href="/licenses">AGPL-3.0</a> · <a href="https://github.com/markpruden/outpost" target="_blank" rel="noopener">Source code</a></p>
 </div>
@@ -93,8 +107,9 @@
         <a href="#/models" data-tab="models">Models</a>
         <a href="#/spending" data-tab="spending">Spending</a>
         <a href="#/settings" data-tab="settings">Settings</a>
+        <a href="#/users" data-tab="users" id="nav-users" class="hidden">Users</a>
       </nav>
-      <div class="side-meta"><span id="hdr-meta"></span><button class="link-btn" id="pal-open" aria-keyshortcuts="Control+K" title="Go to a task, node or page (Ctrl+K)">Search ⌃K</button><button class="link-btn" id="btn-logout">Sign out</button></div>
+      <div class="side-meta"><span id="hdr-me" class="hdr-me hidden"></span><span id="hdr-meta"></span><button class="link-btn" id="pal-open" aria-keyshortcuts="Control+K" title="Go to a task, node or page (Ctrl+K)">Search ⌃K</button><button class="link-btn" id="btn-logout">Sign out</button></div>
       <div class="legal">AGPL-3.0 · <a id="src-link" href="https://github.com/markpruden/outpost" target="_blank" rel="noopener">Source code</a> · <a href="/licenses" target="_blank" rel="noopener">Licenses</a></div>
     </div>
   </aside>
@@ -406,6 +421,23 @@
 
     <!-- STASH -->
     <section data-page="stash" class="hidden"><div id="sh-root"></div></section>
+
+    <!-- USERS -->
+    <section data-page="users" class="hidden">
+      <div class="section-head"><h2>Users</h2><span class="sub u2">Who can sign in to this controller</span></div>
+      <div class="card us-add">
+        <form id="us-form" class="us-form">
+          <label class="chip-input">Name <input id="us-name" type="text" maxlength="40" autocomplete="off" aria-label="New user's name"></label>
+          <label class="chip-input">Role <select id="us-role" aria-label="Role"><option value="user">User</option><option value="admin">Admin</option></select></label>
+          <button class="small primary" type="submit">Add user</button>
+        </form>
+        <p class="sub wrap">A <b>user</b> has their own chats, projects, memory and settings, and can see the cluster but not change it. An <b>admin</b> can do everything. You get a one-time link to send them; it lets them choose their own password.</p>
+        <div class="error-msg hidden" id="us-err"></div>
+        <div class="note hidden" id="us-invite" role="status"></div>
+      </div>
+      <div id="us-list"></div>
+      <details class="us-audit" id="us-audit-d"><summary>Recent activity</summary><div id="us-audit"></div></details>
+    </section>
 
     <!-- SPENDING -->
     <section data-page="spending" class="hidden">
@@ -1222,6 +1254,7 @@
 <script src="spending.js"></script>
 <script src="settings.js"></script>
 <script src="settings-search.js"></script>
+<script src="users.js"></script>
 <script src="dialogs.js"></script>
 <script src="tools.js"></script>
 <script src="images.js"></script>

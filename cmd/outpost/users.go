@@ -1,0 +1,537 @@
+package main
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Users (1.0.0): the controller has named accounts with a role, either "admin" (everything, as before) or
+// "user" (their own chats, projects and settings, plus the cluster as a read-only view; see userdata.go).
+// users.json holds them with PBKDF2 hashes. A controller upgraded from 0.x gets one admin called "admin" made
+// from admin.json, which is left on disk (and kept in step with that account's password) so a rollback still
+// signs in. The first admin's id is always "admin", and anything saved without an owner belongs to that id.
+
+const (
+	roleAdmin  = "admin"
+	roleUser   = "user"
+	adminID    = "admin"
+	inviteLife = 24 * time.Hour
+)
+
+type User struct {
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	Role       string      `json:"role"`
+	Pw         adminRecord `json:"pw"`
+	Created    time.Time   `json:"created"`
+	LastLogin  time.Time   `json:"last_login,omitempty"`
+	Disabled   bool        `json:"disabled,omitempty"`
+	Paid       bool        `json:"paid,omitempty"` // permission: may use paid cloud models (Claude, OpenRouter)
+	InviteHash string      `json:"invite_hash,omitempty"`
+	InviteExp  time.Time   `json:"invite_exp,omitempty"`
+}
+
+func (u *User) isAdmin() bool { return u != nil && u.Role == roleAdmin }
+
+// userView is what the API shows: never the hash.
+type userView struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Role      string    `json:"role"`
+	Created   time.Time `json:"created"`
+	LastLogin time.Time `json:"last_login,omitempty"`
+	Disabled  bool      `json:"disabled"`
+	Paid      bool      `json:"paid"`
+	Pending   bool      `json:"pending"` // invited, no password yet
+}
+
+func (u *User) view() userView {
+	return userView{ID: u.ID, Name: u.Name, Role: u.Role, Created: u.Created, LastLogin: u.LastLogin, Disabled: u.Disabled, Paid: u.Paid || u.isAdmin(), Pending: u.Pw.Hash == ""}
+}
+
+func (c *Controller) usersPath() string { return filepath.Join(c.dataDir, "users.json") }
+
+// loadUsers reads users.json, or makes the admin account from admin.json on the first start of 1.0.0.
+func (c *Controller) loadUsers() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.users = nil
+	if b, err := os.ReadFile(c.usersPath()); err == nil {
+		_ = json.Unmarshal(b, &c.users)
+	}
+	if len(c.users) == 0 && c.admin.Hash != "" {
+		c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin, Pw: c.admin, Created: time.Now()}}
+		c.saveUsersLocked()
+	}
+}
+
+func (c *Controller) saveUsersLocked() {
+	b, _ := json.MarshalIndent(c.users, "", " ")
+	_ = writeFileAtomic(c.usersPath(), b, 0o600)
+	// Keep admin.json in step with the primary admin so rolling back to 0.x still signs in.
+	if u := c.userByIDLocked(adminID); u != nil && u.Pw.Hash != "" {
+		c.admin = u.Pw
+		ab, _ := json.Marshal(u.Pw)
+		_ = writeFileAtomic(c.adminPath(), ab, 0o600)
+	}
+}
+
+func (c *Controller) userByIDLocked(id string) *User {
+	for _, u := range c.users {
+		if u.ID == id {
+			return u
+		}
+	}
+	return nil
+}
+
+func (c *Controller) userByNameLocked(name string) *User {
+	name = strings.TrimSpace(name)
+	for _, u := range c.users {
+		if strings.EqualFold(u.Name, name) {
+			return u
+		}
+	}
+	return nil
+}
+
+func (c *Controller) adminCountLocked() int {
+	n := 0
+	for _, u := range c.users {
+		if u.isAdmin() && !u.Disabled && u.Pw.Hash != "" { // an invited admin who has not set a password cannot sign in yet
+			n++
+		}
+	}
+	return n
+}
+
+// setUserPassword stores a new password for the named user; "" means the primary admin. It creates that admin when no user exists yet.
+func (c *Controller) setUserPassword(name, pw string) error {
+	rec := adminRecord{Algo: "pbkdf2-sha256", Iter: pbkdf2Iter, Salt: randHex(16)}
+	rec.Hash = hashPassword(pw, rec.Salt, rec.Iter)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var u *User
+	if name == "" {
+		if u = c.userByIDLocked(adminID); u == nil {
+			u = &User{ID: adminID, Name: "admin", Role: roleAdmin, Created: time.Now()}
+			c.users = append([]*User{u}, c.users...)
+		}
+	} else if u = c.userByNameLocked(name); u == nil {
+		return errors.New("there is no user called " + name)
+	}
+	u.Pw, u.InviteHash, u.InviteExp = rec, "", time.Time{}
+	c.saveUsersLocked()
+	return nil
+}
+
+func validUserName(n string) error {
+	n = strings.TrimSpace(n)
+	if n == "" || len(n) > 40 {
+		return errors.New("a name is 1 to 40 characters")
+	}
+	for _, r := range n {
+		if r < 32 || strings.ContainsRune("<>\"'&/\\", r) {
+			return errors.New("that name has a character that is not allowed")
+		}
+	}
+	return nil
+}
+
+// authenticate checks a name and password. An empty name means the primary admin (old sign-in pages send none).
+// It always hashes, so a wrong name takes as long as a wrong password.
+func (c *Controller) authenticate(name, pw string) *User {
+	c.mu.Lock()
+	var u *User
+	if strings.TrimSpace(name) == "" {
+		u = c.userByIDLocked(adminID)
+	} else {
+		u = c.userByNameLocked(name)
+	}
+	var rec adminRecord
+	if u != nil {
+		rec = u.Pw
+	}
+	c.mu.Unlock()
+	if rec.Hash == "" {
+		_ = hashPassword(pw, "outpost-unknown-user", pbkdf2Iter)
+		return nil
+	}
+	var got string
+	if rec.Algo == "pbkdf2-sha256" {
+		got = hashPassword(pw, rec.Salt, rec.Iter)
+	} else {
+		got = hashSecret(rec.Salt, pw)
+	}
+	if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(rec.Hash)) != 1 {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if u.Disabled {
+		return nil
+	}
+	u.LastLogin = time.Now()
+	if rec.Algo != "pbkdf2-sha256" { // upgrade an old hash
+		nr := adminRecord{Algo: "pbkdf2-sha256", Iter: pbkdf2Iter, Salt: randHex(16)}
+		nr.Hash = hashPassword(pw, nr.Salt, nr.Iter)
+		u.Pw = nr
+	}
+	c.saveUsersLocked()
+	cp := *u
+	return &cp
+}
+
+// ---- who is asking ----
+
+type userKey struct{}
+
+// me is the signed-in user of a request. Handlers called without the auth wrappers (tests) act as the admin.
+func (c *Controller) me(r *http.Request) *User {
+	if u, ok := r.Context().Value(userKey{}).(*User); ok && u != nil {
+		return u
+	}
+	return &User{ID: adminID, Name: "admin", Role: roleAdmin}
+}
+
+func (c *Controller) withUser(r *http.Request, u *User) {
+	*r = *r.WithContext(context.WithValue(r.Context(), userKey{}, u))
+}
+
+// sessionUserLocked is the active user a session cookie belongs to (sessions saved before 1.0.0 belong to the admin).
+func (c *Controller) sessionUserLocked(tok string) *User {
+	id := c.sessMeta[tok].User
+	if id == "" {
+		id = adminID
+	}
+	return c.activeUserLocked(id)
+}
+
+// activeUserLocked is a copy of an enabled user. With no users loaded at all (a bare Controller in a test) the admin is assumed.
+func (c *Controller) activeUserLocked(id string) *User {
+	if len(c.users) == 0 && id == adminID {
+		return &User{ID: adminID, Name: "admin", Role: roleAdmin}
+	}
+	u := c.userByIDLocked(id)
+	if u == nil || u.Disabled {
+		return nil
+	}
+	cp := *u
+	return &cp
+}
+
+func (c *Controller) tokenUserLocked(t *apiToken) *User {
+	id := t.Owner
+	if id == "" {
+		id = adminID
+	}
+	return c.activeUserLocked(id)
+}
+
+// authAdmin is authSession for routes only admins may use.
+func (c *Controller) authAdmin(h http.HandlerFunc) http.HandlerFunc {
+	return c.authSession(func(w http.ResponseWriter, r *http.Request) {
+		if !c.me(r).isAdmin() {
+			writeJSON(w, 403, map[string]string{"error": "only an admin can do this"})
+			return
+		}
+		h(w, r)
+	})
+}
+
+// revokeUserLocked signs a user out everywhere and removes their API tokens.
+func (c *Controller) revokeUserLocked(id string) {
+	for tok := range c.sessions {
+		m := c.sessMeta[tok].User
+		if m == "" {
+			m = adminID
+		}
+		if m == id {
+			delete(c.sessions, tok)
+			delete(c.sessMeta, tok)
+		}
+	}
+	c.saveSessionsLocked()
+	keep := c.apiTokens[:0]
+	for _, t := range c.apiTokens {
+		o := t.Owner
+		if o == "" {
+			o = adminID
+		}
+		if o != id {
+			keep = append(keep, t)
+		}
+	}
+	c.apiTokens = keep
+	c.saveAPITokensLocked()
+}
+
+// ---- handlers ----
+
+func (c *Controller) handleMe(w http.ResponseWriter, r *http.Request) {
+	u := c.me(r)
+	writeJSON(w, 200, map[string]any{"id": u.ID, "name": u.Name, "role": u.Role, "paid": u.Paid || u.isAdmin()})
+}
+
+func (c *Controller) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	out := make([]userView, 0, len(c.users))
+	for _, u := range c.users {
+		out = append(out, u.view())
+	}
+	c.mu.Unlock()
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
+	writeJSON(w, 200, out)
+}
+
+func newInvite() (token, hash string) {
+	token = randHex(24)
+	return token, hashAPIToken(token)
+}
+
+func (c *Controller) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+		Role string `json:"role"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if err := validUserName(req.Name); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	if req.Role == "" {
+		req.Role = roleUser
+	}
+	if req.Role != roleUser && req.Role != roleAdmin {
+		writeJSON(w, 400, map[string]string{"error": "role must be admin or user"})
+		return
+	}
+	tok, hash := newInvite()
+	c.mu.Lock()
+	if c.userByNameLocked(req.Name) != nil {
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "there is already a user with that name"})
+		return
+	}
+	u := &User{ID: "u" + randHex(6), Name: req.Name, Role: req.Role, Created: time.Now(), InviteHash: hash, InviteExp: time.Now().Add(inviteLife)}
+	c.users = append(c.users, u)
+	c.saveUsersLocked()
+	v := u.view()
+	c.mu.Unlock()
+	c.audit(r, "user.create", req.Name+" ("+req.Role+")")
+	writeJSON(w, 200, map[string]any{"user": v, "invite": "/#/invite/" + tok, "expires": time.Now().Add(inviteLife)})
+}
+
+// handleUpdateUser changes a user's role, permission, name or disabled flag. The last admin cannot be demoted or disabled.
+func (c *Controller) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name     *string `json:"name"`
+		Role     *string `json:"role"`
+		Disabled *bool   `json:"disabled"`
+		Paid     *bool   `json:"paid"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	u := c.userByIDLocked(r.PathValue("id"))
+	if u == nil {
+		writeJSON(w, 404, map[string]string{"error": "no such user"})
+		return
+	}
+	was := *u
+	if req.Name != nil {
+		n := strings.TrimSpace(*req.Name)
+		if err := validUserName(n); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		if o := c.userByNameLocked(n); o != nil && o != u {
+			writeJSON(w, 409, map[string]string{"error": "there is already a user with that name"})
+			return
+		}
+		u.Name = n
+	}
+	if req.Role != nil {
+		if *req.Role != roleUser && *req.Role != roleAdmin {
+			writeJSON(w, 400, map[string]string{"error": "role must be admin or user"})
+			return
+		}
+		u.Role = *req.Role
+	}
+	if req.Disabled != nil {
+		u.Disabled = *req.Disabled
+	}
+	if req.Paid != nil {
+		u.Paid = *req.Paid
+	}
+	if was.isAdmin() && !was.Disabled && was.Pw.Hash != "" && (!u.isAdmin() || u.Disabled) && c.adminCountLocked() == 0 {
+		*u = was
+		writeJSON(w, 409, map[string]string{"error": "there must always be one active admin"})
+		return
+	}
+	if u.Disabled && !was.Disabled {
+		c.revokeUserLocked(u.ID)
+	}
+	c.saveUsersLocked()
+	v := u.view()
+	c.audit(r, "user.update", u.Name)
+	writeJSON(w, 200, v)
+}
+
+// handleUserInvite makes a fresh one-time link: for someone who forgot their password, or whose first link expired.
+func (c *Controller) handleUserInvite(w http.ResponseWriter, r *http.Request) {
+	tok, hash := newInvite()
+	c.mu.Lock()
+	u := c.userByIDLocked(r.PathValue("id"))
+	if u == nil {
+		c.mu.Unlock()
+		writeJSON(w, 404, map[string]string{"error": "no such user"})
+		return
+	}
+	u.InviteHash, u.InviteExp = hash, time.Now().Add(inviteLife)
+	c.saveUsersLocked()
+	name := u.Name
+	c.mu.Unlock()
+	c.audit(r, "user.invite", name)
+	writeJSON(w, 200, map[string]any{"invite": "/#/invite/" + tok, "expires": time.Now().Add(inviteLife)})
+}
+
+func (c *Controller) inviteUserLocked(tok string) *User {
+	h := hashAPIToken(tok)
+	for _, u := range c.users {
+		if u.InviteHash != "" && subtle.ConstantTimeCompare([]byte(u.InviteHash), []byte(h)) == 1 && time.Now().Before(u.InviteExp) && !u.Disabled {
+			return u
+		}
+	}
+	return nil
+}
+
+func (c *Controller) handleInviteInfo(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	u := c.inviteUserLocked(r.PathValue("token"))
+	c.mu.Unlock()
+	if u == nil {
+		writeJSON(w, 404, map[string]string{"error": "this link has expired or was already used; ask an admin for a new one"})
+		return
+	}
+	writeJSON(w, 200, map[string]string{"name": u.Name})
+}
+
+// handleInviteAccept sets the password through a one-time link and signs the person in.
+func (c *Controller) handleInviteAccept(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	c.mu.Lock()
+	if c.loginFails == nil {
+		c.loginFails = map[string][]time.Time{}
+	}
+	locked, until := c.lockedLocked(ip, time.Now())
+	c.mu.Unlock()
+	if locked {
+		writeJSON(w, 429, map[string]string{"error": "too many attempts from this address; try again in " + time.Until(until).Round(time.Minute).String()})
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		return
+	}
+	if err := validNewPassword(req.Password); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	rec := adminRecord{Algo: "pbkdf2-sha256", Iter: pbkdf2Iter, Salt: randHex(16)}
+	rec.Hash = hashPassword(req.Password, rec.Salt, rec.Iter)
+	c.mu.Lock()
+	u := c.inviteUserLocked(r.PathValue("token"))
+	if u == nil {
+		c.loginFails[ip] = append(c.loginFails[ip], time.Now())
+		c.mu.Unlock()
+		writeJSON(w, 404, map[string]string{"error": "this link has expired or was already used; ask an admin for a new one"})
+		return
+	}
+	u.Pw, u.InviteHash, u.InviteExp, u.LastLogin = rec, "", time.Time{}, time.Now()
+	// A password reset through a link also signs the person out everywhere else.
+	for tok := range c.sessions {
+		if m := c.sessMeta[tok].User; m == u.ID || (m == "" && u.ID == adminID) {
+			delete(c.sessions, tok)
+			delete(c.sessMeta, tok)
+		}
+	}
+	c.saveUsersLocked()
+	tok := c.newSessionLocked(r, u.ID)
+	name := u.Name
+	c.mu.Unlock()
+	c.auditAs(u.ID, name, ip, "user.password", "set through an invite link")
+	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// ---- audit log ----
+
+const auditMax = 5 << 20
+
+type auditEntry struct {
+	T      time.Time `json:"t"`
+	User   string    `json:"user"`
+	UserID string    `json:"user_id,omitempty"`
+	IP     string    `json:"ip,omitempty"`
+	Action string    `json:"action"`
+	Detail string    `json:"detail,omitempty"`
+}
+
+func (c *Controller) audit(r *http.Request, action, detail string) {
+	u := c.me(r)
+	c.auditAs(u.ID, u.Name, clientIP(r), action, detail)
+}
+
+// auditAs appends one line to audit.log (sign-ins, user and permission changes, tokens). It rolls over at 5 MB.
+func (c *Controller) auditAs(id, name, ip, action, detail string) {
+	if c.dataDir == "" {
+		return
+	}
+	b, _ := json.Marshal(auditEntry{T: time.Now(), User: name, UserID: id, IP: ip, Action: action, Detail: detail})
+	c.auditMu.Lock()
+	defer c.auditMu.Unlock()
+	p := filepath.Join(c.dataDir, "audit.log")
+	if st, err := os.Stat(p); err == nil && st.Size() > auditMax {
+		_ = os.Rename(p, p+".1")
+	}
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(b, '\n'))
+}
+
+func (c *Controller) handleAudit(w http.ResponseWriter, r *http.Request) {
+	c.auditMu.Lock()
+	b, _ := os.ReadFile(filepath.Join(c.dataDir, "audit.log"))
+	c.auditMu.Unlock()
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	out := []auditEntry{}
+	for i := len(lines) - 1; i >= 0 && len(out) < 200; i-- {
+		var e auditEntry
+		if json.Unmarshal([]byte(lines[i]), &e) == nil {
+			out = append(out, e)
+		}
+	}
+	writeJSON(w, 200, out)
+}

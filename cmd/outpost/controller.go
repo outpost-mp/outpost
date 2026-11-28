@@ -143,6 +143,8 @@ type Controller struct {
 	cert        tls.Certificate
 	repinAcks   map[string]string
 	admin       adminRecord
+	users       []*User        // users.json (users.go)
+	auditMu     sync.Mutex     // audit.log
 	setupAllow  []netip.Prefix // nil = private/LAN addresses only
 	setupMu     sync.Mutex     // makes "no password yet" + "set it" one step
 
@@ -354,6 +356,14 @@ func runController(args []string) error {
 	mux.HandleFunc("POST /api/notifications/test", c.auth(c.handleNotifyTest))
 	mux.HandleFunc("GET /api/openrouter/models", c.auth(c.handleOpenRouterModels))
 	mux.HandleFunc("POST /api/password", c.auth(c.handleChangePassword))
+	mux.HandleFunc("GET /api/me", c.auth(c.handleMe))
+	mux.HandleFunc("GET /api/users", c.authAdmin(c.handleListUsers))
+	mux.HandleFunc("POST /api/users", c.authAdmin(c.handleCreateUser))
+	mux.HandleFunc("POST /api/users/{id}", c.authAdmin(c.handleUpdateUser))
+	mux.HandleFunc("POST /api/users/{id}/invite", c.authAdmin(c.handleUserInvite))
+	mux.HandleFunc("GET /api/audit", c.authAdmin(c.handleAudit))
+	mux.HandleFunc("GET /api/invite/{token}", c.handleInviteInfo)
+	mux.HandleFunc("POST /api/invite/{token}", c.handleInviteAccept)
 	mux.HandleFunc("GET /api/models", c.auth(c.handleListModels))
 	mux.HandleFunc("POST /api/models", c.auth(c.handleAddModel))
 	mux.HandleFunc("DELETE /api/models/{name}", c.auth(c.handleDeleteModel))
