@@ -463,7 +463,7 @@ function pjPaneChrome() {
   $('pj-tabs').classList.toggle('hidden', inTask);
   $('pj-pane-back').classList.toggle('hidden', !inTask);
   $('pj-pane-full').classList.toggle('hidden', !inTask);
-  if (inTask) $('pj-pane-full').href = '#/tasks/' + paneTask;
+  if (inTask) $('pj-pane-full').href = '#/tasks/' + paneTask + '/full';
   $('pj-threads').classList.toggle('hidden', inTask || pjTabNow() !== 'threads');
   $('pj-context').classList.toggle('hidden', inTask || pjTabNow() !== 'context');
   ['threads', 'context'].forEach((k) => { const b = $('pj-tab-' + k); b.setAttribute('aria-selected', String(pjTabNow() === k)); b.tabIndex = pjTabNow() === k ? 0 : -1; b.classList.toggle('on', pjTabNow() === k); });

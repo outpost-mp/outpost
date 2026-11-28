@@ -27,7 +27,7 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 ## Working with tasks
 
 The web UI is laid out like a chat app. The sidebar lists your tasks and chats in groups; a task in a project shows the
-project name on its second line. Pinned tasks sit above the groups. The top of the sidebar is one boxed **New task**, then plain rows for **Chat**, **Projects** (with pinned projects under it) and **Scheduled**. Images and 3D models are skills in Chat's ＋ menu.
+project name on its second line. Pinned tasks sit above the groups. The top of the sidebar is one boxed **＋ New** button. It opens a small menu: **New chat**, **New task**, **New project**, **New image** and **New 3D model**. Under it are plain rows for **Chat**, **Projects** (with the **Inbox** first and your pinned projects under it) and **Scheduled**.
 
 **Status icons.** Each row starts with an icon whose shape says the state (colour only backs it up): an amber ring
 with the right half filled is waiting on you (questions, plan ready); a green spinning arc is working; a dashed ring is
@@ -64,7 +64,9 @@ runs), **Try again** (when it failed or was interrupted) and **Delete** (asks fi
 task's conversation and files from the controller, nodes keep none). From the keyboard, focus a task
 and press Shift+F10 or the menu key for the menu, F2 to rename, or Delete to delete.
 
-On a phone, the task page has one top bar with the menu button in it, then one row with the cost ("$0.03 of $2"), the main action (Approve, Stop or Download .zip) and a **⋯** menu holding Files, Activity and Delete. Cluster pages (Nodes, Models, Updates, Settings) are at
+**The task page** is built like Chat. Your request and later messages are bubbles on the right; the planner's questions, the plan, the progress and the result are compact cards on the left, in the same centred column as a chat; the message box is docked at the bottom, and Enter sends or not by the same setting as in Chat. The slim header has the title, a status pill, the spend against the cap, **Files** and **Activity**, **Stop** while it works, and **⋯**. **Files** and **Activity** open as a pane on the right (the whole screen on a phone). The **⋯** menu holds Copy link, Copy prompt, Open in new tab, Rename, Pin, Move to group, Duplicate as new task, Download .zip, **Start a project from these files…** (for a finished task in the Inbox) and Delete. On a wide screen a task opens inside its project's page, beside the conversation (`#/projects/<project or inbox>/tasks/<id>`); a link to `#/tasks/<id>` goes there, and the ↗ button in the pane opens the task as a page of its own (`#/tasks/<id>/full`, also what a phone shows).
+
+On a phone, the task page has one top bar with the menu button in it, then one row with the cost ("$0.03 of $2"), Stop while it works and a **⋯** menu that also holds Files, Activity and Download. Cluster pages (Nodes, Models, Updates, Settings) are at
 the bottom of the sidebar. Switches and dropdowns in Settings (the planner defaults, running tasks, free disk space) save as you change them and have no Save button; text boxes, keys and numbers keep theirs. Settings shows one of nine sections at a time (the list on its left switches between them, and the last one you used is remembered): Tasks (planner, running tasks,
 project instructions, command sandbox), API keys (Claude, Brave Search, OpenRouter, Hugging Face), Models (idle unload, memory
 pooling, model scorecard), Nodes (health colours, Wake-on-LAN, free disk space), Pictures, Display and
@@ -418,7 +420,7 @@ is on and *Resume all*; Run now still works. Saved tasks with no schedule are li
 composer and the task starts from the project's current files and writes into them, the way a
 follow-up round does. Only one task works in a project at a time; later ones show *Waiting for
 project* and start when the first finishes. A project can store defaults (test command, peer review, fix rounds, test time limit) and its own instructions.
-Tasks without a project work as before, and existing tasks stay as they were. Deleting a
+Tasks without a project work as before, and existing tasks stay as they were: they are shown in the built-in **Inbox**, the first entry under Projects in the sidebar and on the Projects page. The Inbox is not stored anywhere (a task keeps no project on disk), shows only your own unfiled tasks, and cannot be renamed, deleted, duplicated or given settings or files. Its page is the project page without a conversation: the Threads pane lists the tasks, and the box at the bottom starts a task with the defaults from Settings (**More options…** opens the full form). The **New task** form has a **Project** field: the project you came from, else **Inbox**. On a finished Inbox task, **⋯ → Start a project from these files…** makes a new project from a copy of the task's files; the task itself stays in the Inbox. Deleting a
 project deletes its tasks too (see the project menu below).
 
 **The Projects page** shows one card per project with its counts (waiting on you, working, idle,

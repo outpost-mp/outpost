@@ -446,9 +446,10 @@ function openTaskMenu(id, x, y, from, head) {
   closeTaskMenu(false); closeProjMenu(false); closeGroupCtx(false);
   ctxTaskId = id; ctxReturn = from || null;
   const item = (act, text, extra = '') => `<button role="menuitem" tabindex="-1" data-ctx="${act}" ${extra}>${text}</button>`;
-  const hasFiles = !!taskDetail && taskDetail.id === id && (taskDetail.files || []).length > 0;
+  const det = taskDetail && taskDetail.id === id ? taskDetail : null; // the open task's own record is fresher than the list
+  const hasFiles = !!det && (det.files || []).length > 0, idle = !ACTIVE.includes(det ? det.status : t.status);
   const html = [
-    head ? item('files', 'Files') + item('activity', 'Activity') + (hasFiles && !ACTIVE.includes(t.status) ? item('download', 'Download .zip') : '') + (hasFiles && !t.project_id && !ACTIVE.includes(t.status) ? item('start-project', 'Start a project from these files…') : '') + '<hr>' : '',
+    head ? item('files', 'Files') + item('activity', 'Activity') + (hasFiles && idle ? item('download', 'Download .zip') : '') + (hasFiles && !t.project_id && idle ? item('start-project', 'Start a project from these files…') : '') + '<hr>' : '',
     item('open-tab', 'Open in new tab'),
     item('rename', 'Rename…<span class="kbd">F2</span>'),
     item('pin', t.pinned ? 'Unpin' : 'Pin to top'),

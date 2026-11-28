@@ -20,6 +20,7 @@ async function pollTask() {
   if (id !== curTask()) return;
   await loadRounds();
   if (id !== curTask()) return;
+  taskDetail = t; // a route change while the rounds loaded (the #/tasks redirect) reset it
   if (!ACTIVE.includes(taskDetail.status)) liveLast = {};   // nothing more to show once the task has ended
   renderTask(taskDetail);
   filesPendingOpen(taskDetail);

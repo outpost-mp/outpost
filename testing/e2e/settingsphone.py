@@ -40,9 +40,9 @@ async def main():
         pp.on("pageerror", lambda e: errs.append(str(e)))
         await login(pp)
         await pp.click("#side-open"); await pp.wait_for_timeout(300)
-        if await pp.locator(".side-task").count() == 0:
+        if await pp.locator(".side-task:not(.side-chat)").count() == 0:
             print("no task in the rig: skipping the phone header check"); await b.close(); assert not errs, errs; return
-        await pp.click(".side-task >> nth=0"); await pp.wait_for_selector(".task-bar-tools"); await pp.wait_for_timeout(1200)
+        await pp.click(".side-task:not(.side-chat) >> nth=0"); await pp.wait_for_selector(".task-bar-tools"); await pp.wait_for_timeout(1200)
         assert await pp.locator(".task-bar-tools .tb-full:visible").count() == 0, "Files/Activity/Delete buttons are folded away on a phone"
         assert await pp.locator("#tv-more").is_visible()
         await pp.locator("#tv-more").click(); await pp.wait_for_timeout(200)
@@ -55,8 +55,8 @@ async def main():
         assert sw <= 390, f"no sideways scroll on the phone: {sw}"
         await pp.screenshot(path=S + "task-phone.png")
         # desktop keeps the full buttons
-        await pg.click(".side-task >> nth=0"); await pg.wait_for_timeout(1000)
-        assert await pg.locator("#tv-files-btn, #tv-more").first.is_visible(), "desktop keeps the Files button and the ⋯ menu"
+        await pg.click(".side-task:not(.side-chat) >> nth=0"); await pg.wait_for_timeout(1000)
+        assert await pg.locator("#tv-more").is_visible(), "desktop keeps the Files button and the ⋯ menu"
         await b.close()
         assert not errs, errs
         print("settingsphone: ok")
