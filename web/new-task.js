@@ -37,7 +37,11 @@ const STARTERS = [
 // The new-task screen shows a random few of these each time the page loads.
 const STARTERS_SHOWN = 3;
 let ntInit = false;
+// The project a fresh New task form starts with: '' is the Inbox, an id a project; null once the person has chosen one themselves.
+let ntProjectWant = null;
 let ntFiles = [];
+// Open the New task form with this project picked ('' or 'inbox' is the Inbox).
+function ntSetProject(id) { ntProjectWant = id === 'inbox' ? '' : id || ''; $('nt-project').value = ntProjectWant; }
 function renderNew() {
   const sel = $('nt-planner');
   const cur = sel.value || state.default_planner || 'claude';
@@ -54,8 +58,8 @@ function renderNew() {
     for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
     setHTML('nt-starters', order.slice(0, STARTERS_SHOWN).map((i) => `<button class="starter" data-act="starter" data-i="${i}"><b>${esc(STARTERS[i][0])}</b><span>${esc(STARTERS[i][1])}</span></button>`).join(''));
   }
-  const psel = $('nt-project'), pcur = psel.value || localStorage.getItem('nt-project') || '';
-  setHTML(psel, `<option value="">No project</option>` + projects.map((p) => `<option value="${p.id}" ${p.id === pcur ? 'selected' : ''}>Project: ${esc(p.name)}</option>`).join(''));
+  const psel = $('nt-project'), pcur = ntProjectWant !== null ? ntProjectWant : psel.value;
+  setHTML(psel, `<option value="" ${pcur === '' ? 'selected' : ''}>Project: Inbox (no project)</option>` + projects.map((p) => `<option value="${p.id}" ${p.id === pcur ? 'selected' : ''}>Project: ${esc(p.name)}</option>`).join(''));
   const labels = state.labels || [], lcur = $('nt-label').value;
   setHTML('nt-label', `<option value="">any</option>` + labels.map((l) => `<option value="${esc(l)}" ${l === lcur ? 'selected' : ''}>labelled ${esc(l)}</option>`).join(''));
   $('nt-label-wrap').classList.toggle('hidden', !labels.length);
@@ -108,7 +112,7 @@ $('nt-opt-toggle').addEventListener('click', () => {
 ['nt-model', 'nt-cap', 'nt-review', 'nt-mockup', 'nt-testfirst', 'nt-fix', 'nt-testmin', 'nt-label'].forEach((id) => $(id).addEventListener('change', renderOptLine));
 $('nt-cap').addEventListener('input', renderOptLine);
 $('nt-planner').addEventListener('change', () => { renderNew(); ntImg.refresh(); });
-$('nt-project').addEventListener('change', () => { try { localStorage.setItem('nt-project', $('nt-project').value); } catch (e) {} });
+$('nt-project').addEventListener('change', () => { ntProjectWant = null; });
 $('nt-files').addEventListener('change', () => {
   ntFiles = Array.from($('nt-files').files);
   $('nt-attach-n').textContent = ntFiles.length ? `${ntFiles.length} file${ntFiles.length === 1 ? '' : 's'}` : 'Attach';
@@ -235,6 +239,7 @@ function ntFill(q) {
   if (has('nt-planner', q.planner)) $('nt-planner').value = q.planner; else if (q.planner) missed.push('planner');
   renderNew(); // the model and cap boxes follow the planner
   if (has('nt-model', q.claude_model)) $('nt-model').value = q.claude_model;
+  ntProjectWant = null;
   if (q.project && has('nt-project', q.project)) $('nt-project').value = q.project; else { $('nt-project').value = ''; if (q.project) missed.push('project'); }
   $('nt-review').checked = q.review !== false; $('nt-mockup').checked = !!q.mockup; $('nt-testfirst').checked = !!q.test_first;
   $('nt-fix').value = String(q.fix_rounds || 0); $('nt-testmin').value = String(q.test_minutes || 0);

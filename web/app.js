@@ -1,6 +1,10 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 let state = null, models = null, tasks = [], projects = [], settings = null, taskDetail = null;
+// The Inbox (virtual project 'inbox', projects_inbox.go) arrives first in the project list. It is kept apart from `projects`,
+// which stays the real projects every picker and list uses; projectById() and the sidebar know about both.
+let inbox = null;
+function setProjects(list) { list = list || []; inbox = list.find((p) => p.virtual) || null; projects = list.filter((p) => !p.virtual); }
 let tasksSeq = 0; // bumped by local task edits so an older poll result is dropped
 let ctxTaskId = null, ctxReturn = null, renamingId = null; // sidebar task menu and inline rename
 let stateTimer = null, jobTimer = null, taskTimer = null, openJobId = null, loadNodeId = null, runNodeId = null;
@@ -188,15 +192,25 @@ let paneTask = null;
 let paneChat = null;
 const onTask = () => page === 'task' || (page === 'project' && !!paneTask);
 const curTask = () => (page === 'task' ? pageArg : page === 'project' ? paneTask : null);
+// taskToProject sends #/tasks/<id> to the task's project page (the Inbox when it has none); the address is replaced, so Back works.
+async function taskToProject(id) {
+  let t = taskById(id);
+  if (!t) { try { t = await api('/api/tasks/' + encodeURIComponent(id)); } catch (e) { t = null; } }
+  if (!/^#\/tasks\//.test(location.hash)) return; // the person moved on meanwhile
+  location.replace(t ? `#/projects/${t.project_id || 'inbox'}/tasks/${id}` : `#/tasks/${id}/full`);
+}
 function route() {
-  ntDraft.flush(); tmDraft.flush();
+  ntDraft.flush(); tmDraft.flush(); if (typeof ibDraft !== 'undefined') ibDraft.flush();
   const m = location.hash.match(/^#\/(\w+)(?:\/([\w-]+))?/) || [];
   if (m[1] === 'artifacts') { history.replaceState(null, '', '#/stash' + (m[2] ? '/' + m[2] : '')); m[1] = 'stash'; } // the Stash is called Artifacts now; #/artifacts works too
   if (m[1] === 'updates') { updPanel = true; history.replaceState(null, '', '#/nodes'); m[1] = 'nodes'; } // the Updates tab moved into Nodes
+  // #/tasks/<id> is a task in its project's page (#/projects/<project or inbox>/tasks/<id>); #/tasks/<id>/full keeps the task's own page
+  if (m[1] === 'tasks' && m[2] && !/^#\/tasks\/[\w-]+\/full/.test(location.hash) && matchMedia('(min-width: 1100px)').matches) { taskToProject(m[2]); return; }
+  const from = page === 'project' ? pageArg : page === 'task' && taskDetail && taskDetail.id === pageArg ? taskDetail.project_id || 'inbox' : null; // where a New task opened from here should file its task
   page = m[1] === 'tasks' && m[2] ? 'task' : m[1] === 'projects' && m[2] ? 'project' : m[1] === 'project' ? 'projects' : PAGES.includes(m[1]) ? m[1] : 'new';
   pageArg = page === 'task' || page === 'chat' || page === 'project' || page === 'stash' ? m[2] || null : null;
   const pm = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/tasks\/([\w-]+)/);
-  if (pm && !matchMedia('(min-width: 1100px)').matches) { location.replace('#/tasks/' + pm[1]); return; } // too narrow for a pane: the task's own page
+  if (pm && !matchMedia('(min-width: 1100px)').matches) { location.replace('#/tasks/' + pm[1] + '/full'); return; } // too narrow for a pane: the task's own page
   paneTask = pm ? pm[1] : null;
   const pc = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/chats\/([\w-]+)/);
   paneChat = pc ? pc[1] : null;
@@ -213,7 +227,7 @@ function route() {
   clearTimeout(taskTimer);
   liveClose();
   if (onTask()) { taskDetail = null; threadReset(); tmDraft.restore('task:' + curTask()); autoGrow($('tm-text')); liveOpen(curTask()); pollTask(); }
-  if (page === 'new') { ntDraft.restore('new'); setTimeout(() => $('nt-prompt').focus(), 0); }
+  if (page === 'new') { ntProjectWant = from && from !== 'inbox' ? from : ''; ntDraft.restore('new'); setTimeout(() => $('nt-prompt').focus(), 0); }
   if (page === 'settings') loadSettings();
   if (page === 'spending') loadSpending();
   if (page === 'users') loadUsers();
@@ -280,7 +294,7 @@ async function refresh() {
   await Promise.all([
     needModels ? api('/api/models').then((m) => { models = m; modelsAt = Date.now(); }).catch(() => {}) : null,
     (() => { const seq = tasksSeq; return api('/api/tasks').then((t) => { if (seq === tasksSeq) tasks = t; }).catch(() => {}); })(), // a list fetched before a rename or pin must not undo it
-    api('/api/projects').then((p) => { projects = p; }).catch(() => {}),
+    api('/api/projects').then((p) => { setProjects(p); }).catch(() => {}),
   ]);
   renderAll();
   refreshGroups();
@@ -291,7 +305,7 @@ let modelsAt = 0, pushSeq = 0;
 async function applyPushed(d) {
   const seq = tasksSeq, mine = ++pushSeq;
   // A list (tasks, projects, groups, chats) is left out when it has not changed since the last payload.
-  state = d.state; if ('tasks' in d && seq === tasksSeq) tasks = d.tasks; if ('projects' in d) projects = d.projects;
+  state = d.state; if ('tasks' in d && seq === tasksSeq) tasks = d.tasks; if ('projects' in d) setProjects(d.projects);
   if ('groups' in d) { groups = d.groups; groupsPushed = true; }
   if ('chats' in d) sideChats = d.chats;
   if ('notify_last' in d) notifyPushed = d.notify_last;
@@ -426,13 +440,15 @@ const taskById = (id) => (tasks || []).find((t) => t.id === id);
 const canStop = (t) => ACTIVE.includes(t.status) || t.status === 'interrupted';
 const canRetry = (t) => t.status === 'failed' || t.status === 'interrupted';
 
-function openTaskMenu(id, x, y, from) {
+function openTaskMenu(id, x, y, from, head) {
   const t = taskById(id);
   if (!t) return;
   closeTaskMenu(false); closeProjMenu(false); closeGroupCtx(false);
   ctxTaskId = id; ctxReturn = from || null;
   const item = (act, text, extra = '') => `<button role="menuitem" tabindex="-1" data-ctx="${act}" ${extra}>${text}</button>`;
+  const hasFiles = !!taskDetail && taskDetail.id === id && (taskDetail.files || []).length > 0;
   const html = [
+    head ? item('files', 'Files') + item('activity', 'Activity') + (hasFiles && !ACTIVE.includes(t.status) ? item('download', 'Download .zip') : '') + (hasFiles && !t.project_id && !ACTIVE.includes(t.status) ? item('start-project', 'Start a project from these files…') : '') + '<hr>' : '',
     item('open-tab', 'Open in new tab'),
     item('rename', 'Rename…<span class="kbd">F2</span>'),
     item('pin', t.pinned ? 'Unpin' : 'Pin to top'),
@@ -462,6 +478,7 @@ function closeTaskMenu(restoreFocus = true) {
   closeGroupSub();
   m.classList.add('hidden'); m.innerHTML = '';
   ctxTaskId = null;
+  $('tv-more').setAttribute('aria-expanded', 'false');
   renderSideTasks();
   if (restoreFocus && ctxReturn && document.body.contains(ctxReturn)) ctxReturn.focus();
   ctxReturn = null;
@@ -507,6 +524,15 @@ function startRename(id) {
   inp.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); });
 }
 
+// "Start a project from these files": a new project seeded with a copy of an unfiled task's files (the task stays where it is).
+async function startProjectFromTask(id) {
+  if (!await askConfirm('Make a new project from a copy of this task\'s files? The task stays in the Inbox.', { ok: 'Make project' })) return;
+  const r = await post(`/api/tasks/${encodeURIComponent(id)}/project`);
+  refresh();
+  toast(`Project "${r.name}" made from ${r.files} file${r.files === 1 ? '' : 's'}`, 5000);
+  location.hash = '#/projects/' + r.id;
+}
+
 async function deleteTask(id) {
   if (!await askConfirm('Delete this task, its conversation and its files?')) return;
   try {
@@ -549,6 +575,9 @@ async function runTaskMenu(act, id) {
         await post(`/api/tasks/${id}/cancel`); toast('Stopped'); refresh(); break;
       case 'retry': await post(`/api/tasks/${id}/resume`); toast('Trying again'); refresh(); break;
       case 'delete': await deleteTask(id); break;
+      case 'files': case 'activity': taskAction('task-' + act, null); break;
+      case 'download': location.href = `/api/tasks/${encodeURIComponent(id)}/download`; break;
+      case 'start-project': await startProjectFromTask(id); break;
     }
   } catch (e) { toast(e.message); }
 }
@@ -627,10 +656,51 @@ function longPress(root, sel, cb) {
   });
   menuKeys(m, closeTaskMenu);
   longPress(side, '.side-task:not(.side-chat)', (row, x, y) => openTaskMenu(row.dataset.task, x, y, row.querySelector('.side-task-link')));
-  document.addEventListener('pointerdown', (e) => { if (ctxTaskId && !m.contains(e.target) && !$('group-sub').contains(e.target) && !e.target.closest('[data-task-menu]')) closeTaskMenu(false); });
+  document.addEventListener('pointerdown', (e) => { if (ctxTaskId && !m.contains(e.target) && !$('group-sub').contains(e.target) && !e.target.closest('[data-task-menu], #tv-more')) closeTaskMenu(false); });
   side.addEventListener('scroll', () => closeTaskMenu(false));
   window.addEventListener('resize', () => closeTaskMenu(false));
   window.addEventListener('hashchange', () => closeTaskMenu(false));
+})();
+
+// ---------- the ＋ New menu (sidebar and phone top bar) ----------
+(function wireNewMenu() {
+  const m = $('new-menu'), btns = [$('new-btn'), $('new-btn-top')];
+  let from = null;
+  const close = (restore = true) => {
+    if (m.classList.contains('hidden')) return;
+    m.classList.add('hidden');
+    btns.forEach((b) => b.setAttribute('aria-expanded', 'false'));
+    if (restore && from && document.body.contains(from)) from.focus();
+    from = null;
+  };
+  const openAt = (b) => {
+    closeTaskMenu(false); closeProjMenu(false); closeGroupCtx(false);
+    from = b;
+    m.classList.remove('hidden');
+    btns.forEach((x) => x.setAttribute('aria-expanded', String(x === b)));
+    const r = b.getBoundingClientRect(), w = m.getBoundingClientRect();
+    m.style.left = Math.max(6, Math.min(r.left, innerWidth - w.width - 6)) + 'px';
+    m.style.top = Math.min(r.bottom + 4, Math.max(6, innerHeight - w.height - 6)) + 'px';
+    m.querySelector('button').focus();
+  };
+  btns.forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); if (m.classList.contains('hidden')) openAt(b); else close(); }));
+  m.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-new]');
+    if (!b) return;
+    close(false);
+    closeSide();
+    switch (b.dataset.new) {
+      case 'chat': location.hash = '#/chat'; break;
+      case 'task': if (location.hash === '#/new') { route(); } else location.hash = '#/new'; break;
+      case 'project': npGit(false); open('modal-newproj'); break;
+      case 'image': location.hash = '#/image'; break;
+      case 'cad': location.hash = '#/cad'; break;
+    }
+  });
+  menuKeys(m, close);
+  document.addEventListener('pointerdown', (e) => { if (!m.classList.contains('hidden') && !m.contains(e.target) && !e.target.closest('#new-btn, #new-btn-top')) close(false); });
+  window.addEventListener('resize', () => close(false));
+  window.addEventListener('hashchange', () => close(false));
 })();
 
 function renderSideCluster() {

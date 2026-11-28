@@ -12,10 +12,12 @@ const pjWide = () => matchMedia('(min-width: 1100px)').matches;
 function pjPanelPref() { try { const v = localStorage.getItem('pj-panel'); return v === null ? null : v === '1'; } catch (e) { return null; } }
 let pjPanelOpen = pjPanelPref() ?? pjWide();
 // Without a saved choice the panel opens only once the project has tasks; an empty one is just empty headings.
-const pjPanelDefault = (id) => pjWide() && projectTasks(id).length > 0;
+const pjPanelDefault = (id) => pjWide() && (id === 'inbox' || projectTasks(id).length > 0);
 
-const projectById = (id) => (projects || []).find((p) => p.id === id);
-const projectTasks = (id) => (tasks || []).filter((t) => t.project_id === id);
+// The Inbox ('inbox', projects_inbox.go) is the project of every task without one; it has no files, settings or conversation.
+const projectById = (id) => (id === 'inbox' ? inbox : (projects || []).find((p) => p.id === id));
+const projectTasks = (id) => (tasks || []).filter((t) => (id === 'inbox' ? !t.project_id : t.project_id === id));
+const pjIsInbox = () => page === 'project' && pageArg === 'inbox';
 const RESTING = ['done', 'failed', 'cancelled'];
 const canResolve = (t) => RESTING.includes(t.status) && !t.needs_you;
 
@@ -33,16 +35,16 @@ function projectCounts(id) {
 
 function renderProjects() {
   if (page === 'project') { renderProjectPage(); return; }
-  const cards = (projects || []).map((p) => {
+  const cards = (inbox ? [inbox] : []).concat(projects || []).map((p) => {
     const c = projectCounts(p.id);
     const pills = [c.waiting ? `<span class="pill pj-needs">${c.waiting} waiting on you</span>` : '', c.working ? `<span class="pill pj-work">${c.working} working</span>` : '',
       c.idle ? `<span class="pill">${c.idle} idle</span>` : '', c.resolved ? `<span class="pill">${c.resolved} resolved</span>` : ''].join('');
-    return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name">${p.pinned ? '<span class="pin-mark" aria-label="Pinned">📌</span>' : ''}▤ ${esc(p.name)}</span>
-      <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}</span>
+    return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" ${p.virtual ? 'data-inbox="1"' : `data-proj="${esc(p.id)}"`}><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name">${p.pinned ? '<span class="pin-mark" aria-label="Pinned">📌</span>' : ''}▤ ${esc(p.name)}</span>
+      <span class="pj-card-sub">${p.virtual ? 'Tasks that are in no project' : `${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'}`} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}</span>
       <span class="pj-card-pills">${pills || '<span class="muted">No tasks yet</span>'}</span></a>
-      <button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
+      ${p.virtual ? '' : `<button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button>`}</div>`;
   }).join('');
-  setHTML('projects-list', `<div class="pj-cards">${cards || `<button class="pj-card pj-card-new" data-act="proj-new">＋ New project<span class="pj-card-sub">An empty folder, or a clone of a git repository</span></button>`}</div>`); // the header button covers it once there are cards
+  setHTML('projects-list', `<div class="pj-cards">${cards}${(projects || []).length ? '' : `<button class="pj-card pj-card-new" data-act="proj-new">＋ New project<span class="pj-card-sub">An empty folder, or a clone of a git repository</span></button>`}</div>`); // the header button covers it once there are cards
 }
 
 // ---------- one project ----------
@@ -51,7 +53,7 @@ async function pjFetch(force) {
   if (!id || pjFetching || (!force && pjDataFor === id && Date.now() - pjFetchedAt < 3000)) return;
   pjFetching = true;
   try {
-    const d = await api(`/api/projects/${encodeURIComponent(id)}/overview`);
+    const d = id === 'inbox' ? { feed: [], artifacts: [], files: [] } : await api(`/api/projects/${encodeURIComponent(id)}/overview`); // the Inbox has no files or artifacts
     if (pageArg === id) { pjData = d; pjDataFor = id; pjFetchedAt = Date.now(); renderProjectPage(); }
   } catch (e) { if (pageArg === id) { pjData = null; pjDataFor = id; pjFetchedAt = Date.now(); renderProjectPage(); } }
   pjFetching = false;
@@ -67,6 +69,7 @@ function projectRoute() {
     pjConvs = []; pjConvsFor = ''; pjConvSel = ''; chatProject = ''; // the conversation view is opened again for this project
     pjPanelOpen = pjPanelPref() ?? pjPanelDefault(pageArg);
     if (!pjWide()) pjPanelOpen = false; // the phone opens the panel by hand, as a sheet
+    if (pageArg === 'inbox') { ibDraft.restore('inbox'); autoGrow($('ib-text')); }
   }
   if (paneChat) pjConvSel = paneChat;
   pjRouteFor = pageArg;
@@ -93,7 +96,7 @@ function pjPlaceChat() {
 let pjConvs = [], pjConvsFor = '', pjConvSel = '', pjConvAll = false, pjConvsFetching = false, pjCardsSig = '';
 async function pjConvsFetch() {
   const id = pageArg;
-  if (page !== 'project' || !id || pjConvsFetching) return;
+  if (page !== 'project' || !id || id === 'inbox' || pjConvsFetching) return;
   pjConvsFetching = true;
   try {
     const list = await api('/api/chats?project=' + encodeURIComponent(id));
@@ -153,10 +156,9 @@ function pjModeFromNode() {
 $('pj-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) pjModeSet(b.dataset.mode); });
 $('pj-more').onclick = (e) => {
   e.preventDefault();
-  try { localStorage.setItem('nt-project', chatProject); } catch (x) { /* storage optional */ }
   const pid = chatProject, text = $('chat-text').value;
   location.hash = '#/new';
-  setTimeout(() => { $('nt-project').value = pid; if (text) { $('nt-prompt').value = text; autoGrow($('nt-prompt')); } renderNew(); }, 0);
+  setTimeout(() => { ntSetProject(pid); if (text) { $('nt-prompt').value = text; autoGrow($('nt-prompt')); } renderNew(); }, 0);
 };
 // Task: start the message as a task in this project, with the project's settings, and record it in the conversation.
 async function pjStartTask(text) {
@@ -365,9 +367,9 @@ function renderPjPanel(p) {
       ${pjFolded.has('arts') ? '' : `<div class="pj-arts-wrap"><div class="pj-arts" id="pj-arts-row">${shown.map(pjArtCard).join('')}${arts.length > 4 ? `<button class="pj-acard pj-aall" data-act="proj-arts">View all ${arts.length}</button>` : ''}</div>
         <button class="pj-ascroll prev" data-act="proj-arts-scroll" data-dir="-1" aria-label="Scroll artifacts left" tabindex="-1">‹</button><button class="pj-ascroll next" data-act="proj-arts-scroll" data-dir="1" aria-label="Scroll artifacts right" tabindex="-1">›</button></div>`}</section>`
     : `<section class="pj-sec arts"><div class="pj-sec-h"><b>Artifacts</b><span class="pj-n">· 0</span>${up}</div><p class="pj-none">Screenshots, builds, result files, files you upload, pull requests and the project's <button class="link-btn" data-act="proj-stash">searchable files</button> show here.</p></section>`;
-  const none = list.length ? '' : '<p class="pj-none">No tasks yet. Ask something in the conversation, or start it as a task.</p>';
-  return `${artsSec}
-    ${pjConvSection(p)}
+  const none = list.length ? '' : p.virtual ? '<p class="pj-none">The Inbox is empty. Describe a task in the box, and it shows up here.</p>' : '<p class="pj-none">No tasks yet. Ask something in the conversation, or start it as a task.</p>';
+  return `${p.virtual ? '' : artsSec}
+    ${p.virtual ? '' : pjConvSection(p)}
     ${sec('waiting', 'Waiting on you')}
     ${sec('working', 'Working', groups.working.length > 1 ? '<span class="pj-note" title="One task works at a time; the rest are queued">one at a time</span>' : '')}
     ${sec('idle', 'Idle', groups.idle.some(canResolve) && !pjFolded.has('idle') ? '<span class="spacer"></span><button class="link-btn" data-act="proj-resolve-all">Resolve all</button>' : '')}
@@ -397,19 +399,24 @@ function renderProjectPage() {
   }
   document.title = 'Outpost · ' + p.name;
   $('pj-name').textContent = p.name;
-  setHTML('pj-switch', (projects || []).map((q) => `<option value="${esc(q.id)}" ${q.id === p.id ? 'selected' : ''}>${esc(q.name)}</option>`).join('') + '<option value="">All projects…</option>');
-  setHTML('pj-sub', `${p.files} file${p.files === 1 ? '' : 's'}${p.test_command ? ` · tests <code>${esc(p.test_command)}</code>` : ''}${p.git_url ? ` · git → <code>${esc(p.git_branch)}</code>${p.last_push ? ' · pushed ' + ago(p.last_push) : ''}` : ''}`);
+  const inb = !!p.virtual; // the Inbox: no conversation, files or settings; the composer starts tasks
+  $('pj-wrap').classList.toggle('is-inbox', inb);
+  $('pj-conv').classList.toggle('hidden', inb); $('pj-inbox').classList.toggle('hidden', !inb);
+  ['pj-files-btn', 'pj-stash-btn', 'pj-set-btn', 'pj-download', 'pj-ctx-btn'].forEach((k) => $(k).classList.toggle('hidden', inb));
+  setHTML('pj-switch', (inbox ? [inbox] : []).concat(projects || []).map((q) => `<option value="${esc(q.id)}" ${q.id === p.id ? 'selected' : ''}>${esc(q.name)}</option>`).join('') + '<option value="">All projects…</option>');
+  setHTML('pj-sub', inb ? 'Tasks that are in no project' : `${p.files} file${p.files === 1 ? '' : 's'}${p.test_command ? ` · tests <code>${esc(p.test_command)}</code>` : ''}${p.git_url ? ` · git → <code>${esc(p.git_branch)}</code>${p.last_push ? ' · pushed ' + ago(p.last_push) : ''}` : ''}`);
   const c = projectCounts(p.id);
   $('pj-threads-n').textContent = c.waiting || '';
   $('pj-threads-n').classList.toggle('hidden', !c.waiting);
   $('pj-threads-btn').setAttribute('aria-expanded', String(pjPanelOpen));
   $('pj-threads-btn').classList.toggle('on', pjPanelOpen);
-  $('pj-download').href = `/api/projects/${encodeURIComponent(p.id)}/download`;
+  if (inb) ibKey();
+  if (!inb) $('pj-download').href = `/api/projects/${encodeURIComponent(p.id)}/download`;
   $('pj-conv').classList.remove('gone'); setHTML('pj-gone', '');
   const sig = pjCardsSigFor();
   if (sig !== pjCardsSig) { pjCardsSig = sig; if (chatCur && chatShows(chatCur.id)) chatRender(); } // the task cards under the messages follow the tasks
-  if (!paneTask && pjTab === 'threads') { setHTML('pj-threads', renderPjPanel(p)); pjArtsArrows(); }
-  if (!paneTask && pjTab === 'context' && pjPanelOpen) { setHTML('pj-context', renderPjContext(p)); pjCtxLoad(p.id); }
+  if (!paneTask && pjTabNow() === 'threads') { setHTML('pj-threads', renderPjPanel(p)); pjArtsArrows(); }
+  if (!paneTask && pjTabNow() === 'context' && pjPanelOpen) { setHTML('pj-context', renderPjContext(p)); pjCtxLoad(p.id); }
   if ($('modal-pj-files') && !$('modal-pj-files').classList.contains('hidden')) renderPjFiles(p);
   if (!pjData || pjDataFor !== p.id || Date.now() - pjFetchedAt > 3000) pjFetch();
 }
@@ -426,6 +433,7 @@ const PJ_W_TASK = { key: 'outpost.pjTaskW', def: 640, min: 380, max: 1200 }; // 
 const pjResizer = sideResizer({ wrap: $('pj-wrap'), panel: $('pj-panel'), cssVar: '--pj-panel-w', ...PJ_W_LIST, label: 'Resize the project pane' });
 
 // ---------- the pane's tabs and a task inside it ----------
+const pjTabNow = () => (pjIsInbox() ? 'threads' : pjTab); // the Inbox has no Context tab
 let pjTab = (() => { try { return localStorage.getItem('outpost.pjTab') === 'context' ? 'context' : 'threads'; } catch (e) { return 'threads'; } })();
 function pjSetTab(tab) {
   pjTab = tab;
@@ -451,14 +459,15 @@ function pjPlaceTask() {
 function pjPaneChrome() {
   const inTask = !!paneTask;
   $('pj-wrap').classList.toggle('pane-task', inTask);
+  $('pj-tab-context').classList.toggle('hidden', pjIsInbox());
   $('pj-tabs').classList.toggle('hidden', inTask);
   $('pj-pane-back').classList.toggle('hidden', !inTask);
   $('pj-pane-full').classList.toggle('hidden', !inTask);
   if (inTask) $('pj-pane-full').href = '#/tasks/' + paneTask;
-  $('pj-threads').classList.toggle('hidden', inTask || pjTab !== 'threads');
-  $('pj-context').classList.toggle('hidden', inTask || pjTab !== 'context');
-  ['threads', 'context'].forEach((k) => { const b = $('pj-tab-' + k); b.setAttribute('aria-selected', String(pjTab === k)); b.tabIndex = pjTab === k ? 0 : -1; b.classList.toggle('on', pjTab === k); });
-  $('pj-panel').setAttribute('aria-label', inTask ? 'Task' : pjTab === 'context' ? 'Context' : 'Threads');
+  $('pj-threads').classList.toggle('hidden', inTask || pjTabNow() !== 'threads');
+  $('pj-context').classList.toggle('hidden', inTask || pjTabNow() !== 'context');
+  ['threads', 'context'].forEach((k) => { const b = $('pj-tab-' + k); b.setAttribute('aria-selected', String(pjTabNow() === k)); b.tabIndex = pjTabNow() === k ? 0 : -1; b.classList.toggle('on', pjTabNow() === k); });
+  $('pj-panel').setAttribute('aria-label', inTask ? 'Task' : pjTabNow() === 'context' ? 'Context' : 'Threads');
   pjResizer.use(inTask ? PJ_W_TASK : PJ_W_LIST);
   pjResizer.refresh();
 }
@@ -677,10 +686,9 @@ async function projectAction(act, el) {
     }
     refresh();
   } else if (act === 'project-use') {
-    try { localStorage.setItem('nt-project', id); } catch (e) {}
-    $('nt-project').value = id;
     // The link's own navigation is cancelled by the shared data-act click handler, so go there here.
     location.hash = '#/new';
+    setTimeout(() => ntSetProject(id), 0);
   }
 }
 
@@ -794,8 +802,13 @@ function openPjEdit(id, focusName) {
 function renderSidePins() {
   const pins = (projects || []).filter((p) => p.pinned);
   const el = $('side-pins');
-  el.classList.toggle('hidden', !pins.length);
-  setHTML(el, pins.map((p) => {
+  const inboxRow = inbox ? (() => {
+    const w = projectCounts('inbox').waiting;
+    return `<div class="side-pin ${page === 'project' && pageArg === 'inbox' ? 'active' : ''}" data-inbox="1"><a class="side-pin-link" href="#/projects/inbox">
+      <span class="side-pin-name">Inbox</span>${w ? `<span class="side-pin-n" title="${w} waiting on you">${w}</span>` : ''}</a></div>`;
+  })() : '';
+  el.classList.toggle('hidden', !pins.length && !inbox);
+  setHTML(el, inboxRow + pins.map((p) => {
     const w = projectCounts(p.id).waiting;
     const cls = [page === 'project' && pageArg === p.id ? 'active' : '', ctxProjId === p.id ? 'menu-open' : ''].join(' ');
     return `<div class="side-pin ${cls}" data-proj="${esc(p.id)}"><a class="side-pin-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete">
@@ -811,7 +824,7 @@ function renderSidePins() {
 let ctxProjId = null, ctxProjReturn = null;
 function openProjMenu(id, x, y, from) {
   const p = projectById(id);
-  if (!p) return;
+  if (!p || p.virtual) return; // the Inbox has no menu: it cannot be renamed, pinned, duplicated or deleted
   closeTaskMenu(false); closeProjMenu(false); closeGroupCtx(false);
   ctxProjId = id; ctxProjReturn = from || null;
   const item = (act, text, extra = '') => `<button role="menuitem" tabindex="-1" data-pctx="${act}" ${extra}>${text}</button>`;
@@ -875,9 +888,8 @@ async function runProjMenu(act, id) {
         renderSidePins(); if (page === 'projects') renderProjects();
         toast(p.pinned ? 'Pinned to the sidebar' : 'Unpinned'); break;
       case 'new-task':
-        try { localStorage.setItem('nt-project', id); } catch (e) {}
         location.hash = '#/new';
-        setTimeout(() => { $('nt-project').value = id; renderNew(); $('nt-prompt').focus(); }, 0); break;
+        setTimeout(() => { ntSetProject(id); renderNew(); $('nt-prompt').focus(); }, 0); break;
       case 'duplicate': if (p.git_url) openPjDup(p); else await duplicateProject(id, false); break;
       case 'copy-link': await copyText(projLink(id)); toast('Link copied'); break;
       case 'download': location.href = `/api/projects/${encodeURIComponent(id)}/download`; break;
@@ -911,6 +923,26 @@ function openPjDup(p) {
   });
   open('modal-pj-dup');
 }
+
+// ---------- the Inbox composer (a task, nothing else) ----------
+const ibDraft = Drafts.bind($('ib-text'), $('ib-draft'));
+async function ibStart() {
+  const box = $('ib-text'), text = box.value.trim();
+  if (!text) { box.focus(); return; }
+  $('ib-send').disabled = true;
+  try {
+    const r = await post('/api/tasks', { prompt: text }); // no project: the Inbox; the planner and options are the Settings defaults
+    box.value = ''; box.style.height = ''; ibDraft.done();
+    tasksSeq++; location.hash = '#/tasks/' + r.id; refresh();
+  } catch (e) { toast(e.message, 5000); }
+  $('ib-send').disabled = false;
+}
+$('ib-send').onclick = ibStart;
+function ibKey() { $('ib-key').textContent = chatCtrlSend() ? 'Ctrl+Enter' : 'Enter'; $('ib-key').title = chatCtrlSend() ? 'Ctrl+Enter sends. Click to make Enter send instead.' : 'Enter sends. Click to require Ctrl+Enter instead.'; }
+$('ib-key').onclick = () => { chatSendKeySet(!chatCtrlSend()); ibKey(); };
+$('ib-text').addEventListener('keydown', (e) => { if (composerEnterSends(e)) { e.preventDefault(); ibStart(); } });
+$('ib-text').addEventListener('input', () => autoGrow($('ib-text')));
+$('ib-more').onclick = (e) => { e.preventDefault(); const text = $('ib-text').value; location.hash = '#/new'; setTimeout(() => { ntSetProject(''); if (text) { $('nt-prompt').value = text; autoGrow($('nt-prompt')); } renderNew(); }, 0); };
 
 (function wireProjMenu() {
   const m = $('proj-ctx');
