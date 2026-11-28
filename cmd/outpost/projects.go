@@ -220,8 +220,10 @@ type projectView struct {
 	Pinned      bool                `json:"pinned"`
 	Files       int                 `json:"files"`
 	Tasks       int                 `json:"tasks"`
+	Virtual     bool                `json:"virtual,omitempty"` // the Inbox (projects_inbox.go)
 }
 
+// projectViews are the user's real projects; projectList (projects_inbox.go) puts the Inbox in front for the API.
 func (c *Controller) projectViews(uid string) []projectView {
 	c.mu.Lock()
 	ps := make([]*Project, 0, len(c.projects))
@@ -252,7 +254,7 @@ func (c *Controller) projectViews(uid string) []projectView {
 }
 
 func (c *Controller) projectRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/projects", c.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, c.projectViews(c.me(r).ID)) }))
+	mux.HandleFunc("GET /api/projects", c.auth(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, c.projectList(c.me(r).ID)) }))
 	mux.HandleFunc("POST /api/projects", c.auth(c.handleCreateProject))
 	mux.HandleFunc("POST /api/projects/{id}", c.auth(c.handleUpdateProject))
 	mux.HandleFunc("DELETE /api/projects/{id}", c.auth(c.handleDeleteProject))
@@ -261,6 +263,7 @@ func (c *Controller) projectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/{id}/suggestions/{sid}/{act}", c.auth(c.handleProjectSuggestion))
 	mux.HandleFunc("GET /api/projects/{id}/download", c.auth(c.handleDownloadProject))
 	mux.HandleFunc("GET /api/projects/{id}/overview", c.auth(c.handleProjectOverview))
+	mux.HandleFunc("POST /api/tasks/{id}/project", c.auth(c.handleTaskStartProject))
 }
 
 type projectReq struct {
@@ -390,6 +393,9 @@ func (c *Controller) handleCreateProject(w http.ResponseWriter, r *http.Request)
 }
 
 func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
+	if refuseInbox(w, r.PathValue("id"), "renamed or given settings") {
+		return
+	}
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
 		writeJSON(w, 404, map[string]string{"error": "no such project"})
@@ -427,6 +433,9 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 // project's Stash as an ordinary Stash; ?artifacts=delete (the default) removes
 // them. The project's files (repo/) go either way; a git remote is not touched.
 func (c *Controller) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	if refuseInbox(w, r.PathValue("id"), "deleted") {
+		return
+	}
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
 		writeJSON(w, 404, map[string]string{"error": "no such project"})
@@ -532,6 +541,9 @@ func archiveName(name, id string) string {
 // its files are copied without .git and the git settings are left out. A task working in p holds its slot, and the copy waits for none:
 // it is refused, so it never catches files half written.
 func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Request) {
+	if refuseInbox(w, r.PathValue("id"), "duplicated") {
+		return
+	}
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
 		writeJSON(w, 404, map[string]string{"error": "no such project"})

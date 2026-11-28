@@ -169,6 +169,7 @@ type createOpts struct {
 
 // createTask starts a task from a request; the int is the HTTP status for an error.
 func (c *Controller) createTask(req createReq, files []attachedFile, opt createOpts) (*Task, int, error) {
+	req.Project = normProjectID(req.Project) // "inbox" is the unfiled home (projects_inbox.go)
 	proj := c.getProject(req.Project)
 	owner := opt.Owner
 	if owner == "" && opt.Template != "" { // a saved task runs as the person who saved it

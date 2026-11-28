@@ -306,6 +306,10 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}
+	if req.Project != nil {
+		v := normProjectID(*req.Project) // the Inbox is "no project"
+		req.Project = &v
+	}
 	if req.Project != nil && *req.Project != "" && !c.canUseProject(c.me(r), *req.Project) {
 		writeJSON(w, 404, map[string]string{"error": "no such project"})
 		return
