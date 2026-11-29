@@ -6,7 +6,7 @@ os.makedirs(E + "chat", exist_ok=True)
 U = "https://127.0.0.1:18460"
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch()
+        b = await p.chromium.launch(executable_path=__import__("os").environ.get("PW_CHROMIUM") or None)
         pg = await b.new_page(ignore_https_errors=True, viewport={"width": 390, "height": 844}, color_scheme="dark", device_scale_factor=2)
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
