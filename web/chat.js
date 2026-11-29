@@ -446,9 +446,8 @@ $('chat-totask').onclick = () => {
   $('nt-prompt').value = 'Build this, based on the conversation below.\n\n' + lines.join('\n\n');
   try { ntDraft.flush && ntDraft.flush(); } catch (e) { /* draft store optional */ }
   const pid = chatCur.project_id || ''; // a conversation of a project starts its task in that project
-  if (pid) { try { localStorage.setItem('nt-project', pid); } catch (e) { /* storage optional */ } }
   location.hash = '#/new';
-  setTimeout(() => { if (pid) { $('nt-project').value = pid; if (typeof renderNew === 'function') renderNew(); } $('nt-prompt').value = 'Build this, based on the conversation below.\n\n' + lines.join('\n\n'); autoGrow($('nt-prompt')); }, 50);
+  setTimeout(() => { if (pid) { ntSetProject(pid); if (typeof renderNew === 'function') renderNew(); } $('nt-prompt').value = 'Build this, based on the conversation below.\n\n' + lines.join('\n\n'); autoGrow($('nt-prompt')); }, 50);
 };
 
 function chatPlaceholder() {

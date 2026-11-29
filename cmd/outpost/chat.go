@@ -283,6 +283,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
+	req.ProjectID = normProjectID(req.ProjectID)
 	if req.ProjectID != "" && !c.canUseProject(c.me(r), req.ProjectID) {
 		writeJSON(w, 404, map[string]string{"error": "no such project"})
 		return

@@ -51,7 +51,7 @@ async def main():
             await pg.wait_for_selector("#pj-panel section.page-task.in-pane #thread .card-msg, #pj-panel section.page-task.in-pane #thread > *")
             assert await pg.locator("#pj-panel #tm-text").is_visible()
             assert not await pg.locator("#pj-threads").is_visible() and not await pg.locator("#pj-tabs").is_visible()
-            assert await pg.locator("#pj-pane-back").is_visible() and await pg.locator("#pj-pane-full").get_attribute("href") == "#/tasks/" + tid
+            assert await pg.locator("#pj-pane-back").is_visible() and await pg.locator("#pj-pane-full").get_attribute("href") == "#/tasks/" + tid + "/full"
             w = await pg.evaluate("document.querySelector('#pj-panel').getBoundingClientRect().width")
             assert abs(w - 640) < 2, w
             await pg.wait_for_selector("#pj-panel [data-act=task-approve]")
@@ -70,7 +70,7 @@ async def main():
             await pg.click("#chat-msgs a[href='#/tasks/" + tid2 + "']")
             await pg.wait_for_selector("#pj-panel section.page-task.in-pane")
             await pg.click("#pj-pane-full")
-            await until(pg, f"location.hash === '#/tasks/{tid2}'")
+            await until(pg, f"location.hash === '#/tasks/{tid2}/full'")
             await pg.wait_for_selector("section.page-task:not(.hidden):not(.in-pane) [data-act=task-approve]")
             assert await pg.evaluate("document.querySelector('section.page-task').parentElement.id") != "pj-panel"
 

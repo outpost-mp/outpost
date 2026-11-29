@@ -182,6 +182,9 @@ pre.out .err { color: var(--stderr); }
 .side-close { margin-left: auto; display: none; }
 .new-task { display: flex; align-items: center; gap: 8px; margin: 6px 12px 10px; padding: 9px 12px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); color: var(--ink); text-decoration: none; font-weight: 550; }
 .new-task:hover { border-color: var(--muted); }
+button.new-task { width: calc(100% - 24px); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+button.new-task[aria-expanded="true"] { border-color: var(--muted); }
+#new-menu button span { width: 18px; text-align: center; flex: none; }
 .side-rows { margin: 0 12px 8px; display: grid; gap: 1px; }
 .side-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; color: var(--ink); text-decoration: none; font-weight: 500; }
 .side-row:hover { background: var(--tint); }
@@ -305,7 +308,7 @@ button.send:hover { opacity: .88; }
 .spend-bar { width: 64px; height: 5px; border-radius: 3px; background: var(--bar); overflow: hidden; display: inline-block; }
 .spend-bar i { display: block; height: 100%; background: var(--work); }
 .spend-bar i.hot { background: var(--needs); } .spend-bar i.bad { background: var(--bad); }
-.thread { flex: 1; overflow-y: auto; padding: 22px 24px 12px; display: flex; flex-direction: column; gap: 14px; }
+.thread { flex: 1; overflow-y: auto; padding: 22px 18px 10px; display: flex; flex-direction: column; gap: 16px; }
 .thread > .item { width: min(760px, 100%); margin: 0 auto; }
 .from-user { display: flex; justify-content: flex-end; }
 .bubble { background: var(--bubble); border-radius: 14px 14px 4px 14px; padding: 9px 13px; max-width: 82%; white-space: pre-wrap; word-break: break-word; }
@@ -329,7 +332,7 @@ button.send:hover { opacity: .88; }
 .dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 .event-row { text-align: center; font-size: 12px; color: var(--muted); }
-.card-msg { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.card-msg { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
 .card-msg p { margin: 6px 0; }
 .card-msg.bad { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
 .card-msg.warn { border-color: color-mix(in srgb, var(--needs) 55%, var(--line)); }
@@ -1868,3 +1871,48 @@ body.is-user :is([data-page="nodes"], [data-page="models"], #node-drawer) :is(bu
 body.is-user #btn-add, body.is-user #btn-check { display: none; }
 .ro-banner { display: none; }
 body.is-user .ro-banner { display: block; margin: 0 0 12px; }
+
+/* ---------- the task page, built like Chat (thread.js, index.html section "task") ---------- */
+/* Same centred column as the chat (760px), the request and follow-ups as bubbles on the right, plan, questions, progress and
+   result as compact cards on the left, a slim header, and the composer docked at the bottom in the chat composer's style. */
+.page-task .task-bar { flex-wrap: nowrap; gap: 8px; padding: 8px 18px; min-height: 46px; background: transparent; }
+.page-task .task-bar h2 { font-size: 14px; }
+.page-task .task-bar-tools { flex-wrap: nowrap; flex: none; gap: 2px; }
+.page-task .task-bar-tools .spend { margin-right: 8px; }
+.page-task .task-bar .status-chip { border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px 1px 7px; background: var(--panel); flex: none; }
+.tb.danger { color: var(--bad); }
+.tb.danger:hover { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+.page-task .chat-bar .composer-hint { flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-task .chat-bar .grow { flex: 0 1 auto; }
+.page-task .chat-compose .queue { margin: 0 0 6px; }
+.page-task .chat-compose .draft-note { margin: 0 0 4px; }
+.page-task .chat-dock { padding-top: 8px; }
+.page-task .chat-compose:focus-within, .chat-compose:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.page-task .item.card-row > .card-msg { box-shadow: 0 1px 2px rgba(0,0,0,.03); }
+
+/* Files and Activity open as a pane on the right (a full-screen sheet on a phone), like the project's Threads pane. */
+.overlay.drawer { padding: 0; align-items: stretch; justify-content: flex-end; background: rgba(0, 0, 0, .28); overflow: hidden; }
+.overlay.drawer > .modal { width: min(780px, 100vw); max-width: 100vw; height: 100%; box-sizing: border-box; border-radius: 0; border-width: 0 0 0 1px; display: flex; flex-direction: column; overflow: auto; box-shadow: -8px 0 28px rgba(0, 0, 0, .22); animation: drawer-in .16s ease-out; }
+.overlay.drawer > .modal .modal-foot { margin-top: auto; padding-top: 14px; position: sticky; bottom: 0; background: var(--panel); }
+.overlay.drawer .events { max-height: none; flex: 1; min-height: 0; }
+.overlay.drawer .fb-tree, .overlay.drawer .fb-media { max-height: calc(100vh - 230px); }
+@keyframes drawer-in { from { transform: translateX(28px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .overlay.drawer > .modal { animation: none; } }
+
+/* The Inbox page: the project page without a conversation; a composer that starts tasks, the Threads pane beside it. */
+.pj-inbox { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pj-inbox-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; justify-content: center; padding: 22px 18px 10px; }
+.pj-inbox-body .pj-empty { width: 100%; max-width: 560px; margin: 0 auto; }
+.pj-wrap.is-inbox.pane-task { grid-template-columns: minmax(0, 1fr); }
+.pj-wrap.is-inbox.pane-task .pj-main { display: none; }
+.pj-wrap.is-inbox.pane-task .pj-panel { border-left: 0; }
+.pj-wrap.is-inbox.pane-task .side-resize { display: none; }
+.page-task .chat-compose textarea, .pj-inbox .chat-compose textarea { min-height: 2.4em; line-height: 1.45; }
+@media (max-width: 860px) {
+  .page-task .task-bar { flex-wrap: wrap; padding: 6px 12px; gap: 2px 8px; }
+  .page-task .task-bar-main { flex: 1 1 100%; min-width: 0; }
+  .page-task .task-bar-tools { flex: 1 1 100%; width: 100%; justify-content: flex-end; }
+  .page-task .task-bar-tools .spend { margin-right: auto; }
+  .page-task .thread { padding: 14px 12px 8px; }
+  .overlay.drawer > .modal { width: 100vw; }
+}

@@ -56,7 +56,7 @@ func (c *Controller) stateParts(u *User) *stateParts {
 	p := &stateParts{lists: map[string][]byte{}}
 	p.state, _ = json.Marshal(c.stateFor(u, c.stateView()))
 	p.lists["tasks"], _ = json.Marshal(c.taskSummaries(u.ID))
-	p.lists["projects"], _ = json.Marshal(c.projectViews(u.ID))
+	p.lists["projects"], _ = json.Marshal(c.projectList(u.ID))
 	p.lists["groups"], _ = json.Marshal(c.groupList(u.ID))
 	p.lists["chats"], _ = json.Marshal(c.chatSummaries(u.ID))
 	c.nt.mu.Lock()

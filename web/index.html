@@ -74,19 +74,19 @@
     <button class="icon-btn" id="side-open" aria-label="Show tasks and menu">☰</button>
     <img class="brand-mark" src="icons/icon.svg" alt="" width="22" height="22"><span class="brand">Outpost</span>
     <span class="spacer"></span>
-    <a class="icon-btn" href="#/new" aria-label="New task">＋</a>
+    <button class="icon-btn" id="new-btn-top" aria-label="New: chat, task, project" aria-haspopup="menu" aria-expanded="false" aria-controls="new-menu">＋</button>
   </div>
   <aside class="side" id="side">
     <div class="side-head">
       <img class="brand-mark" src="icons/icon.svg" alt="" width="22" height="22"><span class="brand">Outpost</span>
       <button class="icon-btn side-close" id="side-close" aria-label="Close menu">✕</button>
     </div>
-    <a class="new-task" href="#/new"><span aria-hidden="true">＋</span> New task</a>
+    <button class="new-task" id="new-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="new-menu"><span aria-hidden="true">＋</span> New</button>
     <nav class="side-rows" aria-label="Pages">
       <a class="side-row side-projects" href="#/chat" data-tab="chat"><span aria-hidden="true">💬</span> Chat</a>
       <a class="side-row side-projects" href="#/projects" data-tab="projects"><span aria-hidden="true">▤</span> Projects</a>
+      <nav class="side-pins" id="side-pins" aria-label="Inbox and pinned projects"></nav>
       <a class="side-row side-projects" href="#/stash" data-tab="stash"><span aria-hidden="true">▦</span> Artifacts</a>
-      <nav class="side-pins hidden" id="side-pins" aria-label="Pinned projects"></nav>
       <a class="side-row side-projects" href="#/scheduled" data-tab="scheduled"><span aria-hidden="true">⏱</span> Scheduled <span class="badge hidden side-badge" id="badge-sched" title="Active schedules"></span></a>
     </nav>
     <div class="side-groupbar" id="side-groupbar"></div>
@@ -232,31 +232,29 @@
         </div>
         <div class="task-bar-tools">
           <span id="tv-spend"></span>
-          <button class="small tb-full" data-act="task-files" id="tv-files-btn">Files</button>
-          <button class="small tb-full" data-act="task-activity">Activity</button>
-          <a id="tv-download" class="hidden"><button class="small primary">Download .zip</button></a>
-          <button class="small danger hidden" data-act="task-cancel" id="tv-stop">Stop</button>
-          <button class="small danger hidden tb-full" data-act="task-delete" id="tv-delete">Delete</button>
-          <details class="menu tb-more"><summary class="small" aria-label="More: files, activity, delete">⋯</summary><div class="menu-list">
-            <button data-act="task-files" id="tv-files-m">Files</button>
-            <button data-act="task-activity">Activity</button>
-            <button class="danger hidden" data-act="task-delete" id="tv-delete-m">Delete</button></div></details>
+          <button class="tb tb-full" data-act="task-files" id="tv-files-btn" title="The files this task wrote">Files</button>
+          <button class="tb tb-full" data-act="task-activity" title="Everything the controller did for this task">Activity</button>
+          <a id="tv-download" class="hidden tb-full"><button class="tb tb-dl">Download .zip</button></a>
+          <button class="tb danger hidden" data-act="task-cancel" id="tv-stop">Stop</button>
+          <button class="tb" id="tv-more" aria-haspopup="menu" aria-expanded="false" title="Copy link, duplicate, pin, delete and more" aria-label="Task actions">⋯</button>
         </div>
       </div>
       <div class="thread" id="thread"></div>
-      <div class="dock">
-        <div class="composer">
-          <div class="queue hidden" id="tm-queue" aria-live="polite"></div>
-          <textarea id="tm-text" rows="1" placeholder="Message"></textarea>
-          <div class="draft-note hidden" id="tm-draft">Draft restored · <button type="button" class="link-btn">Discard draft</button></div>
-          <div class="img-strip" id="tm-imgs"></div>
-          <div class="composer-bar">
-            <button type="button" class="small attach-img" id="tm-attach" title="Attach screenshots or images. You can also paste or drop them.">🖼 Image</button><input type="file" id="tm-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
-            <span class="composer-hint" id="tm-hint"></span>
-            <span class="spacer"></span>
-            <span class="composer-hint hidden" id="tm-img-warn"></span>
-            <button class="small danger hidden" id="tm-stop" title="Stop this task; files written so far are kept">Stop</button>
-            <button class="send" id="tm-send">Send</button>
+      <div class="dock chat-dock">
+        <div class="chat-col">
+          <div class="chat-compose">
+            <div class="queue hidden" id="tm-queue" aria-live="polite"></div>
+            <textarea id="tm-text" rows="1" placeholder="Message" aria-label="Message"></textarea>
+            <div class="draft-note hidden" id="tm-draft">Draft restored · <button type="button" class="link-btn">Discard draft</button></div>
+            <div class="img-strip" id="tm-imgs"></div>
+            <div class="chat-bar">
+              <button type="button" class="tb attach-img" id="tm-attach" title="Attach screenshots or images. You can also paste or drop them.">🖼 <span class="hide-ph">Image</span></button><input type="file" id="tm-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+              <span class="composer-hint" id="tm-hint"></span>
+              <span class="grow"></span>
+              <span class="composer-hint hidden" id="tm-img-warn"></span>
+              <button class="small danger hidden" id="tm-stop" title="Stop this task; files written so far are kept">Stop</button>
+              <button class="primary" id="tm-send">Send</button>
+            </div>
           </div>
         </div>
       </div>
@@ -282,6 +280,22 @@
             </div>
           </div>
           <div class="pj-conv" id="pj-conv"></div>
+          <div class="pj-inbox hidden" id="pj-inbox">
+            <div class="pj-inbox-body">
+              <div class="pj-empty"><h3>What should the cluster build?</h3><p class="hint">The Inbox holds your tasks that belong to no project. Describe one below and it is planned with the defaults from Settings; for options, attachments or a project, use <a href="#/new">More options</a>. A finished task can become a project: open its <b>⋯</b> menu and choose <b>Start a project from these files</b>.</p></div>
+            </div>
+            <div class="chat-dock"><div class="chat-col"><div class="chat-compose">
+              <textarea id="ib-text" rows="2" enterkeyhint="enter" placeholder="Describe a program, script or change…" aria-label="Describe a task"></textarea>
+              <div class="draft-note hidden" id="ib-draft">Draft restored · <button type="button" class="link-btn">Discard draft</button></div>
+              <div class="chat-bar">
+                <span class="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="task" aria-pressed="true" title="The Inbox starts tasks; for a conversation, use Chat">Task</button></span>
+                <a href="#/new" class="link-btn" id="ib-more" title="The full new-task form">More options…</a>
+                <span class="grow"></span>
+                <button type="button" class="kbd kbd-btn hide-ph" id="ib-key" title="Change what Enter does in Settings">Enter</button>
+                <button class="primary" id="ib-send">Start task</button>
+              </div>
+            </div></div></div>
+          </div>
           <div class="pj-gone" id="pj-gone"></div>
         </div>
         <aside class="pj-panel" id="pj-panel" aria-label="Threads">
@@ -1162,7 +1176,7 @@
   </div>
 </div>
 
-<div id="modal-activity" class="overlay hidden">
+<div id="modal-activity" class="overlay drawer hidden">
   <div class="modal wide">
     <h3>Activity</h3>
     <p class="hint">Everything the controller did for this task, newest at the bottom.</p>
@@ -1171,7 +1185,7 @@
   </div>
 </div>
 
-<div id="modal-files" class="overlay hidden">
+<div id="modal-files" class="overlay drawer hidden">
   <div class="modal wide">
     <h3 id="files-title">Files</h3>
     <p class="hint" id="files-hint"></p>
@@ -1199,6 +1213,14 @@
 
 <div id="drop-overlay" class="hidden"><div><b>Drop to upload</b><span>Outpost binaries (outpost-&lt;platform&gt;) become releases</span></div></div>
 <div id="toast" class="hidden"></div>
+<div id="new-menu" class="ctx-menu hidden" role="menu" aria-label="New">
+  <button role="menuitem" tabindex="-1" data-new="chat"><span aria-hidden="true">💬</span> New chat</button>
+  <button role="menuitem" tabindex="-1" data-new="task"><span aria-hidden="true">✦</span> New task</button>
+  <button role="menuitem" tabindex="-1" data-new="project"><span aria-hidden="true">▤</span> New project</button>
+  <hr>
+  <button role="menuitem" tabindex="-1" data-new="image"><span aria-hidden="true">🖼</span> New image</button>
+  <button role="menuitem" tabindex="-1" data-new="cad"><span aria-hidden="true">◇</span> New 3D model</button>
+</div>
 <div id="task-ctx" class="ctx-menu hidden" role="menu"></div>
 <div id="proj-ctx" class="ctx-menu hidden" role="menu"></div>
 <div id="group-ctx" class="ctx-menu hidden" role="menu"></div>

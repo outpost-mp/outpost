@@ -20,6 +20,7 @@ async function pollTask() {
   if (id !== curTask()) return;
   await loadRounds();
   if (id !== curTask()) return;
+  taskDetail = t; // a route change while the rounds loaded (the #/tasks redirect) reset it
   if (!ACTIVE.includes(taskDetail.status)) liveLast = {};   // nothing more to show once the task has ended
   renderTask(taskDetail);
   filesPendingOpen(taskDetail);
@@ -161,18 +162,16 @@ function renderTask(t) {
   setHTML('tv-spend', t.planner === 'claude' || t.planner === 'openrouter' || t.cost_usd > 0 ? spendMeter(t) : '');
   const files = t.files || [];
   $('tv-files-btn').classList.toggle('hidden', !files.length);
-  $('tv-files-m').classList.toggle('hidden', !files.length);
   $('tv-download').classList.toggle('hidden', !files.length || !['done', 'cancelled', 'failed'].includes(t.status));
   $('tv-download').href = `/api/tasks/${t.id}/download`;
   $('tv-stop').classList.toggle('hidden', !canStop(t));
   $('tv-stop').textContent = ['awaiting_approval', 'awaiting_answers'].includes(t.status) ? 'Cancel task' : 'Stop';
   // Stop next to Send while the task works (or waits to resume), so it is where the eye is.
   $('tm-stop').classList.toggle('hidden', !(WORKING.includes(t.status) || resuming(t)));
-  $('tv-delete').classList.toggle('hidden', ACTIVE.includes(t.status));
-  $('tv-delete-m').classList.toggle('hidden', ACTIVE.includes(t.status));
   renderThreadItems(threadItems(t));
   tickElapsed();
   renderComposer(t);
+  $('tv-more').dataset.task = t.id;
   if (!$('modal-activity').classList.contains('hidden')) renderActivity(t);
   if (!$('modal-files').classList.contains('hidden')) renderFiles(t);
 }
@@ -714,13 +713,23 @@ async function sendTaskMessage() {
   pollTask(); refresh();
 }
 $('tm-send').onclick = sendTaskMessage;
+// The ⋯ in the header: the same actions as the sidebar's task menu, plus Files, Activity, Download and Start a project.
+$('tv-more').addEventListener('click', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  const id = curTask();
+  if (!id) return;
+  if (ctxTaskId === id) { closeTaskMenu(); return; }
+  const r = $('tv-more').getBoundingClientRect();
+  openTaskMenu(id, Math.max(6, r.right - 220), r.bottom + 4, $('tv-more'), true);
+  $('tv-more').setAttribute('aria-expanded', String(ctxTaskId === id));
+});
 $('tm-stop').onclick = async () => {
   if (!curTask() || !await askConfirm('Stop this task? Files written so far are kept, and you can send a message later to continue.')) return;
   try { await post(`/api/tasks/${curTask()}/cancel`); toast('Stopped'); } catch (e) { toast(e.message, 4000); }
   pollTask(); refresh();
 };
 $('tm-text').addEventListener('keydown', (e) => { if (composerEnterSends(e)) { e.preventDefault(); sendTaskMessage(); } });
-function autoGrow(el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 220) + 'px'; }
+function autoGrow(el) { el.style.height = 'auto'; if (el.scrollHeight) el.style.height = Math.min(el.scrollHeight, 220) + 'px'; } // a hidden box measures 0: leave it auto
 $('tm-text').addEventListener('input', (e) => autoGrow(e.target));
 
 // Answers from the live questions card (the only one whose fieldsets are enabled).

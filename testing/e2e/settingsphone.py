@@ -40,22 +40,23 @@ async def main():
         pp.on("pageerror", lambda e: errs.append(str(e)))
         await login(pp)
         await pp.click("#side-open"); await pp.wait_for_timeout(300)
-        if await pp.locator(".side-task").count() == 0:
+        if await pp.locator(".side-task:not(.side-chat)").count() == 0:
             print("no task in the rig: skipping the phone header check"); await b.close(); assert not errs, errs; return
-        await pp.click(".side-task >> nth=0"); await pp.wait_for_selector(".task-bar-tools"); await pp.wait_for_timeout(1200)
+        await pp.click(".side-task:not(.side-chat) >> nth=0"); await pp.wait_for_selector(".task-bar-tools"); await pp.wait_for_timeout(1200)
         assert await pp.locator(".task-bar-tools .tb-full:visible").count() == 0, "Files/Activity/Delete buttons are folded away on a phone"
-        assert await pp.locator(".task-bar-tools .tb-more").is_visible()
-        await pp.locator(".tb-more summary").click(); await pp.wait_for_timeout(200)
-        assert await pp.locator(".tb-more .menu-list").is_visible()
+        assert await pp.locator("#tv-more").is_visible()
+        await pp.locator("#tv-more").click(); await pp.wait_for_timeout(200)
+        assert await pp.locator("#task-ctx [data-ctx=activity]").is_visible()
         await pp.screenshot(path=S + "task-phone-menu.png")
-        await pp.locator(".tb-more .menu-list button >> text=Activity").click(); await pp.wait_for_timeout(300)
-        assert not await pp.locator(".tb-more[open]").count(), "choosing an item closes the menu"
+        await pp.locator("#task-ctx [data-ctx=activity]").click(); await pp.wait_for_timeout(300)
+        assert await pp.locator("#modal-activity:not(.hidden)").count(), "Activity opens"
+        assert await pp.locator("#task-ctx.hidden").count(), "choosing an item closes the menu"
         sw = await pp.evaluate("document.documentElement.scrollWidth")
         assert sw <= 390, f"no sideways scroll on the phone: {sw}"
         await pp.screenshot(path=S + "task-phone.png")
         # desktop keeps the full buttons
-        await pg.click(".side-task >> nth=0"); await pg.wait_for_timeout(1000)
-        assert not await pg.locator(".tb-more").is_visible(), "desktop has no ⋯ menu"
+        await pg.click(".side-task:not(.side-chat) >> nth=0"); await pg.wait_for_timeout(1000)
+        assert await pg.locator("#tv-more").is_visible(), "desktop keeps the Files button and the ⋯ menu"
         await b.close()
         assert not errs, errs
         print("settingsphone: ok")
