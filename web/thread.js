@@ -161,6 +161,8 @@ function renderTask(t) {
   setHTML('tv-status', `${statusIcon(taskIconKey({ ...t, needs_you: (['awaiting_answers', 'awaiting_approval', 'paused_cap', 'interrupted'].includes(t.status) && !resuming(t)) || (t.messages || []).some((m) => m.pending) }))}${esc(statusWord(t))}`);
   $('tv-status').className = 'status-chip';
   setHTML('tv-spend', t.planner === 'claude' || t.planner === 'openrouter' || t.cost_usd > 0 ? spendMeter(t) : '');
+  $('tv-chat').classList.toggle('hidden', !(t.chat_id && !t.project_id));
+  if (t.chat_id) $('tv-chat').href = '#/chat/' + t.chat_id;
   const files = t.files || [];
   $('tv-files-btn').classList.toggle('hidden', !files.length);
   $('tv-download').classList.toggle('hidden', !files.length || !['done', 'cancelled', 'failed'].includes(t.status));

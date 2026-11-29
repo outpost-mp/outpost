@@ -48,7 +48,7 @@ async def main():
         assert await pg.locator(".new-task").count() == 1
         await pg.click("#new-btn")
         items = await pg.locator("#new-menu button").all_inner_texts()
-        for want in ("New chat", "New task", "New project"):
+        for want in ("New chat", "New project"):
             assert any(want in i for i in items), (want, items)
         await pg.screenshot(path=OUT + "new-menu.png")
         await pg.click("#new-menu [data-new=project]")
@@ -56,7 +56,7 @@ async def main():
         await pg.fill("#np-name", "Seeded from the inbox")
         await pg.keyboard.press("Escape")
         await pg.evaluate("document.querySelectorAll('.overlay').forEach(o => o.classList.add('hidden'))")
-        await pg.click("#new-btn"); await pg.click("#new-menu [data-new=task]")
+        await pg.evaluate("location.hash='#/new'")
         await pg.wait_for_selector("#nt-prompt")
         assert await pg.locator("#nt-project").input_value() == "", "New task from nowhere files into the Inbox"
         assert "Inbox" in await pg.locator("#nt-project option:checked").inner_text()
@@ -64,7 +64,7 @@ async def main():
         # a New task opened from a project page defaults to that project, and posts it
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Field check"}]))["id"]
         await pg.goto(U + "/#/projects/" + pid); await pg.wait_for_selector("#pj-name"); await pg.wait_for_timeout(800)
-        await pg.click("#new-btn"); await pg.click("#new-menu [data-new=task]")
+        await pg.evaluate("location.hash='#/new'")
         await pg.wait_for_selector("#nt-prompt"); await pg.wait_for_timeout(500)
         assert await pg.locator("#nt-project").input_value() == pid
         await pg.fill("#nt-prompt", "Write a tiny script that prints its arguments")

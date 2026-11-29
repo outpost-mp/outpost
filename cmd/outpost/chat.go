@@ -569,6 +569,10 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 		}
 		text += runsSummary(m.Runs)
 		out = append(out, ChatMessage{Role: m.Role, Content: text, Images: imgOf[i]})
+		if m.Role == "user" && len(m.Tasks) > 0 {
+			// The message was run as a task, not answered: say so, so the turns still alternate.
+			out = append(out, ChatMessage{Role: "assistant", Content: "(Started as a task; its plan and result are shown to the user below this message.)"})
+		}
 	}
 	return out
 }

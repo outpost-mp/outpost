@@ -38,6 +38,7 @@ type taskSummary struct {
 	NeedsYou    bool       `json:"needs_you"` // waiting for answers, approval, a higher cap or a resume
 	Round       int        `json:"round"`
 	ProjectID   string     `json:"project_id,omitempty"`
+	ChatID      string     `json:"chat_id,omitempty"` // the conversation that started it
 	Updated     time.Time  `json:"updated"`
 	Pinned      bool       `json:"pinned,omitempty"`
 	GroupID     string     `json:"group_id,omitempty"`
@@ -50,7 +51,7 @@ type taskSummary struct {
 
 func (t *Task) summaryLocked() taskSummary {
 	s := taskSummary{ID: t.ID, Title: t.Title, Status: t.Status, Planner: t.Planner, CostUSD: t.CostUSD, CapUSD: t.CapUSD,
-		ProjectID: t.ProjectID, Total: len(t.Subtasks), TestStatus: t.TestStatus, Created: t.Created, Ended: t.Ended, ResultBytes: t.ResultBytes, Round: t.Round, Updated: t.Created, Pinned: t.Pinned, GroupID: t.GroupID, AutoResume: t.AutoResume, CapKind: t.CapKind}
+		ProjectID: t.ProjectID, ChatID: t.ChatID, Total: len(t.Subtasks), TestStatus: t.TestStatus, Created: t.Created, Ended: t.Ended, ResultBytes: t.ResultBytes, Round: t.Round, Updated: t.Created, Pinned: t.Pinned, GroupID: t.GroupID, AutoResume: t.AutoResume, CapKind: t.CapKind}
 	switch {
 	case t.Status == "interrupted" && t.AutoResume:
 		s.NeedsYou = false // resuming on its own

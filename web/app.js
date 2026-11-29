@@ -197,7 +197,7 @@ async function taskToProject(id) {
   let t = taskById(id);
   if (!t) { try { t = await api('/api/tasks/' + encodeURIComponent(id)); } catch (e) { t = null; } }
   if (!/^#\/tasks\//.test(location.hash)) return; // the person moved on meanwhile
-  location.replace(t ? `#/projects/${t.project_id || 'inbox'}/tasks/${id}` : `#/tasks/${id}/full`);
+  location.replace(t && !(t.chat_id && !t.project_id) ? `#/projects/${t.project_id || 'inbox'}/tasks/${id}` : `#/tasks/${id}/full`); // a task a plain chat started opens on its own page
 }
 function route() {
   ntDraft.flush(); tmDraft.flush(); if (typeof ibDraft !== 'undefined') ibDraft.flush();
@@ -341,6 +341,7 @@ function renderAll() {
   renderSideTasks();
   renderSidePins();
   renderSideCluster();
+  if (page === 'chat' && chatCur && typeof pjCardsSigFor === 'function') { const sig = pjCardsSigFor(); if (sig !== pjCardsSig) { pjCardsSig = sig; if (chatShows(chatCur.id)) chatRender(); } } // task cards under a plain chat's messages follow the tasks
   if (page === 'new') renderNew();
   if (page === 'projects' || page === 'project') renderProjects();
   if (page === 'scheduled') renderScheduled();

@@ -230,7 +230,11 @@ func (c *Controller) handleProjectChat(w http.ResponseWriter, r *http.Request) {
 // startChatTask starts a task in the project from text and records the message, with the task, in
 // the conversation ch (the "Task" choice of the project composer).
 func (c *Controller) startChatTask(ch *Chat, p *Project, text string) (*Task, int, error) {
-	t, code, err := c.createTask(createReq{Prompt: text, Project: p.ID}, nil, createOpts{ChatID: ch.ID, Owner: ch.Owner})
+	pid := "" // a chat with no project starts unfiled tasks (the Inbox)
+	if p != nil {
+		pid = p.ID
+	}
+	t, code, err := c.createTask(createReq{Prompt: text, Project: pid}, nil, createOpts{ChatID: ch.ID, Owner: ch.Owner})
 	if err != nil {
 		return nil, code, err
 	}
@@ -254,9 +258,15 @@ func (c *Controller) handleChatTask(w http.ResponseWriter, r *http.Request) {
 	ch.mu.Lock()
 	pid := ch.ProjectID
 	ch.mu.Unlock()
-	p := c.getProject(pid)
-	if p == nil || !c.canUseProject(c.me(r), pid) {
-		writeJSON(w, 400, map[string]string{"error": "this chat is not in a project"})
+	var p *Project
+	if pid != "" {
+		p = c.getProject(pid)
+		if p == nil || !c.canUseProject(c.me(r), pid) {
+			writeJSON(w, 400, map[string]string{"error": "no such project"})
+			return
+		}
+	} else if !owns(c.me(r).ID, ch.Owner) {
+		writeJSON(w, 404, map[string]string{"error": "no such chat"})
 		return
 	}
 	var req struct {
@@ -295,10 +305,13 @@ func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}
-	p := c.getProject(req.ProjectID)
-	if p == nil || !c.canUseProject(c.me(r), req.ProjectID) {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
-		return
+	var p *Project
+	if req.ProjectID != "" && req.ProjectID != "inbox" { // no project (or the Inbox): a plain chat that starts an unfiled task
+		p = c.getProject(req.ProjectID)
+		if p == nil || !c.canUseProject(c.me(r), req.ProjectID) {
+			writeJSON(w, 404, map[string]string{"error": "no such project"})
+			return
+		}
 	}
 	text := strings.TrimSpace(req.Text)
 	if text == "" {
@@ -310,7 +323,12 @@ func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, Title: chatTitle(text), Node: chatPlanner, ProjectID: p.ID, Messages: []ChatMsg{}, Created: now, Updated: now, dir: c.chatsDir()}
+	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, Title: chatTitle(text), Node: chatPlanner, Messages: []ChatMsg{}, Created: now, Updated: now, dir: c.chatsDir()}
+	if p != nil {
+		ch.ProjectID = p.ID
+	} else {
+		ch.Node = "auto"
+	}
 	c.chatMu.Lock()
 	if len(c.chats) >= maxChats {
 		c.chatMu.Unlock()
