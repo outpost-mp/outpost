@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // releaseStubBinary is the test binary relabelled as 99.0.0 with its SHA256SUMS line.
@@ -230,5 +231,27 @@ func TestDetectHostKindUnknown(t *testing.T) {
 	defer srv.Close()
 	if _, err := resolveSource(context.Background(), updSource{Scheme: "http", Host: strings.TrimPrefix(srv.URL, "http://"), Path: "a/b"}); err == nil || !strings.Contains(err.Error(), "server type") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// The release check interval defaults to 6 hours, can be set from 1 hour up, and rejects shorter values.
+func TestUpdateCheckInterval(t *testing.T) {
+	c := stubController(t, "", "", "")
+	if got := c.ghInterval(); got != 6*time.Hour {
+		t.Fatalf("default: %v", got)
+	}
+	save := func(body string) int {
+		rec := httptest.NewRecorder()
+		c.handleSaveSettings(rec, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		return rec.Code
+	}
+	if save(`{"github_check_hours":24}`) != 200 || c.ghInterval() != 24*time.Hour || c.settingsView()["github_check_hours"] != 24 {
+		t.Fatalf("24h: %v", c.ghInterval())
+	}
+	if save(`{"github_check_hours":-3}`) != 400 || save(`{"github_check_hours":100000}`) != 400 || c.ghInterval() != 24*time.Hour {
+		t.Fatalf("out of range accepted")
+	}
+	if save(`{"github_check_hours":0}`) != 200 || c.ghInterval() != 6*time.Hour {
+		t.Fatalf("reset: %v", c.ghInterval())
 	}
 }

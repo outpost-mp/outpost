@@ -24,7 +24,9 @@ import (
 const (
 	ghDefaultRepo   = "markpruden/outpost"
 	ghLegacyRepo    = "64fedoras/outpost" // the owner's former GitHub name; GitHub redirects it
-	ghCheckInterval = 6 * time.Hour
+	ghCheckInterval = 6 * time.Hour       // default; Settings > Updates can change it
+	ghMinHours      = 1                   // shortest allowed, to stay clear of API rate limits
+	ghMaxHours      = 24 * 30
 	ghFirstCheck    = 2 * time.Minute
 	maxSumsBytes    = 1 << 20
 )
@@ -309,15 +311,46 @@ func (c *Controller) ghEnabled() (check, auto bool) {
 	return !c.settings.GitHubUpdatesOff, c.settings.GitHubAutoInstall
 }
 
+// ghInterval is the time between periodic checks: the saved setting, or the default.
+func (c *Controller) ghInterval() time.Duration {
+	c.mu.Lock()
+	h := c.settings.GitHubCheckHours
+	c.mu.Unlock()
+	if h < ghMinHours {
+		return ghCheckInterval
+	}
+	if h > ghMaxHours {
+		h = ghMaxHours
+	}
+	return time.Duration(h) * time.Hour
+}
+
+// ghLoop wakes every minute so a changed interval applies at once, and checks when the
+// interval has passed since the last attempt.
+func (c *Controller) ghIntervalLocked() time.Duration {
+	h := c.settings.GitHubCheckHours
+	if h < ghMinHours {
+		return ghCheckInterval
+	}
+	if h > ghMaxHours {
+		h = ghMaxHours
+	}
+	return time.Duration(h) * time.Hour
+}
+
 func (c *Controller) ghLoop() {
 	time.Sleep(ghFirstCheck)
+	var last time.Time
 	for {
-		if check, auto := c.ghEnabled(); check {
-			if _, err := c.checkGitHub(context.Background()); err == nil && auto && c.ghBranch() == "" {
-				c.autoInstall()
+		if time.Since(last) >= c.ghInterval() {
+			last = time.Now()
+			if check, auto := c.ghEnabled(); check {
+				if _, err := c.checkGitHub(context.Background()); err == nil && auto && c.ghBranch() == "" {
+					c.autoInstall()
+				}
 			}
 		}
-		time.Sleep(ghCheckInterval)
+		time.Sleep(time.Minute)
 	}
 }
 
@@ -441,7 +474,7 @@ func (c *Controller) ghViewLocked() map[string]any {
 	s := c.ghState
 	src := c.updShownLocked()
 	return map[string]any{
-		"enabled": !c.settings.GitHubUpdatesOff, "auto_install": c.settings.GitHubAutoInstall,
+		"check_hours": int(c.ghIntervalLocked() / time.Hour), "enabled": !c.settings.GitHubUpdatesOff, "auto_install": c.settings.GitHubAutoInstall,
 		"hold": c.settings.GitHubHoldVersion, "repo": src.URL(), "host": src.label(), "branch": c.settings.GitHubBranch,
 		"checked": s.Checked, "latest": s.Latest, "error": s.Error, "busy": s.Busy, "fetched": s.Fetched, "catalog": s.Catalog,
 	}

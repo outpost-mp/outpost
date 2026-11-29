@@ -7,11 +7,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Settings live in <data>/settings.json. Secrets (Claude and OpenRouter API
@@ -54,6 +56,7 @@ type Settings struct {
 	AutoFreeOff       bool           `json:"auto_free_off,omitempty"`       // default is on: a node short of disk space deletes least recently used models the controller can copy back
 	GitHubUpdatesOff  bool           `json:"github_updates_off,omitempty"`  // default is on: check this repo's releases and download newer binaries
 	GitHubAutoInstall bool           `json:"github_auto_install,omitempty"` // also update idle nodes and the controller by itself
+	GitHubCheckHours  int            `json:"github_check_hours,omitempty"`  // hours between release checks; 0 = default (6), minimum 1
 	GitHubRepo        string         `json:"github_repo,omitempty"`         // repository trusted for updates: owner/repo on github.com, else its full https:// (or http://) address; empty = ghDefaultRepo
 	UpdateHostKind    string         `json:"update_host_kind,omitempty"`    // server type of GitHubRepo: "" = by host name or ask the server, github | gitlab | gitea (update_source.go)
 	GitHubTokenEnc    string         `json:"github_token_enc,omitempty"`    // optional read-only token for a private repo; controller only
@@ -199,7 +202,7 @@ func (c *Controller) settingsView() map[string]any {
 		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate,
 		"auto_free": !c.settings.AutoFreeOff, "pooling_enabled": c.poolingOnLocked(), "pooling_notice": c.settings.PoolingNotice,
 		"github_repo": c.updShownLocked().URL(), "update_host": c.updShownLocked().label(), "github_repo_default": defaultSource().URL(), "update_host_kind": c.settings.UpdateHostKind, "github_token_set": c.settings.GitHubTokenEnc != "",
-		"github_updates": !c.settings.GitHubUpdatesOff, "github_auto_install": c.settings.GitHubAutoInstall,
+		"github_updates": !c.settings.GitHubUpdatesOff, "github_auto_install": c.settings.GitHubAutoInstall, "github_check_hours": int(c.ghIntervalLocked() / time.Hour),
 		"sandbox":      effectiveSandbox(c.settings.Sandbox, ""),
 		"health_amber": healthAmberOf(c.settings), "health_red": healthRedOf(c.settings),
 		"idle_unload": c.settings.IdleUnload, "idle_unload_effective": formatIdleDuration(idleUnloadFor(c.settings.IdleUnload, "")),
@@ -242,30 +245,31 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 			DigestHour *int            `json:"digest_hour"`
 			Events     map[string]bool `json:"events"`
 		} `json:"notify"`
-		AutoResume      *bool          `json:"auto_resume"`
-		BestOfN         *string        `json:"best_of_n"`
-		Instructions    *string        `json:"instructions"`
-		ChatInstr       *string        `json:"chat_instructions"`
-		ChatPersonas    *[]ChatPersona `json:"chat_personas"` // the whole list; replaces it
-		CORSOrigins     *[]string      `json:"api_cors_origins"`
-		MCPAllowPaid    *bool          `json:"mcp_allow_paid"`
-		MCPAllowApprove *bool          `json:"mcp_allow_approve"`
-		MemoryOn        *bool          `json:"memory_on"`
-		MemorySuggest   *bool          `json:"memory_suggest"`
-		WebSearch       *bool          `json:"web_search"`
-		ChatWebSearch   *bool          `json:"chat_web_search"`
-		ChatSearchWith  *string        `json:"chat_search_with"`
-		AgentMode       *bool          `json:"agent_mode"`
-		WebAllowPrivate *bool          `json:"web_allow_private"`
-		PoolingEnabled  *bool          `json:"pooling_enabled"`
-		AutoFree        *bool          `json:"auto_free"`
-		GitHubUpdates   *bool          `json:"github_updates"`
-		GitHubAuto      *bool          `json:"github_auto_install"`
-		GitHubRepo      *string        `json:"github_repo"`
-		UpdateHostKind  *string        `json:"update_host_kind"` // "" = automatic, github | gitlab | gitea
-		GitHubToken     *string        `json:"github_token"`     // "" removes
-		IdleUnload      *string        `json:"idle_unload"`      // "" = default (1 hour)
-		Sandbox         *string        `json:"sandbox"`          // off | basic | strict
+		AutoResume       *bool          `json:"auto_resume"`
+		BestOfN          *string        `json:"best_of_n"`
+		Instructions     *string        `json:"instructions"`
+		ChatInstr        *string        `json:"chat_instructions"`
+		ChatPersonas     *[]ChatPersona `json:"chat_personas"` // the whole list; replaces it
+		CORSOrigins      *[]string      `json:"api_cors_origins"`
+		MCPAllowPaid     *bool          `json:"mcp_allow_paid"`
+		MCPAllowApprove  *bool          `json:"mcp_allow_approve"`
+		MemoryOn         *bool          `json:"memory_on"`
+		MemorySuggest    *bool          `json:"memory_suggest"`
+		WebSearch        *bool          `json:"web_search"`
+		ChatWebSearch    *bool          `json:"chat_web_search"`
+		ChatSearchWith   *string        `json:"chat_search_with"`
+		AgentMode        *bool          `json:"agent_mode"`
+		WebAllowPrivate  *bool          `json:"web_allow_private"`
+		PoolingEnabled   *bool          `json:"pooling_enabled"`
+		AutoFree         *bool          `json:"auto_free"`
+		GitHubUpdates    *bool          `json:"github_updates"`
+		GitHubAuto       *bool          `json:"github_auto_install"`
+		GitHubCheckHours *int           `json:"github_check_hours"` // 0 = default
+		GitHubRepo       *string        `json:"github_repo"`
+		UpdateHostKind   *string        `json:"update_host_kind"` // "" = automatic, github | gitlab | gitea
+		GitHubToken      *string        `json:"github_token"`     // "" removes
+		IdleUnload       *string        `json:"idle_unload"`      // "" = default (1 hour)
+		Sandbox          *string        `json:"sandbox"`          // off | basic | strict
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
@@ -276,6 +280,10 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
 		}
+	}
+	if req.GitHubCheckHours != nil && *req.GitHubCheckHours != 0 && (*req.GitHubCheckHours < ghMinHours || *req.GitHubCheckHours > ghMaxHours) {
+		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("check interval must be %d to %d hours", ghMinHours, ghMaxHours)})
+		return
 	}
 	if req.Sandbox != nil && normSandbox(*req.Sandbox) == "" {
 		writeJSON(w, 400, map[string]string{"error": "sandbox must be off, basic or strict"})
@@ -493,6 +501,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.GitHubAuto != nil {
 		c.settings.GitHubAutoInstall = *req.GitHubAuto
+	}
+	if req.GitHubCheckHours != nil {
+		c.settings.GitHubCheckHours = *req.GitHubCheckHours
 	}
 	if req.HealthAmber != nil || req.HealthRed != nil {
 		a, r := c.settings.HealthAmber, c.settings.HealthRed
