@@ -67,6 +67,8 @@ type Project struct {
 	// ConvChatID is the chat the project's conversation lives in (chat_project.go): the old single
 	// conversation (chat.json) copied into a Chat, or one made on first use.
 	ConvChatID string `json:"conv_chat_id,omitempty"`
+	// Events are short notices about changes to the project (projects_events.go).
+	Events []ProjectEvent `json:"events,omitempty"`
 
 	// Git. GitURL empty = a plain folder project.
 	GitURL      string `json:"git_url,omitempty"`
@@ -406,11 +408,15 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}
+	p.mu.Lock()
+	oldInstr, oldPlanner := p.Instructions, p.Planner
+	p.mu.Unlock()
 	if err := c.applyProjectReq(p, req); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
 	p.mu.Lock()
+	instrChanged, plannerChanged, newPlanner := p.Instructions != oldInstr, p.Planner != oldPlanner, p.Planner
 	bad := (p.GitPush || p.GitPR) && p.GitURL == ""
 	if p.GitBranch != "" && p.GitURL != "" && !validBranch(p.GitBranch) {
 		bad = true
@@ -423,6 +429,15 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	if err := p.save(); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
+	}
+	if instrChanged {
+		c.projectEvent(p, "instructions", "Updated project instructions")
+	}
+	if plannerChanged {
+		if newPlanner == "" {
+			newPlanner = "the default"
+		}
+		c.projectEvent(p, "planner", "Planner changed to "+newPlanner)
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

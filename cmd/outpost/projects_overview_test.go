@@ -163,3 +163,15 @@ func TestTaskAutoResolve(t *testing.T) {
 		t.Fatal("a task reopened by hand stays open")
 	}
 }
+
+// The feed carries the newest pull request a task's git export opened, for the chip in the Threads pane.
+func TestFeedCarriesPullRequest(t *testing.T) {
+	tk := &Task{ID: "task_pr", Created: time.Now(), Messages: []TaskMessage{
+		{Role: "event", Kind: "event", Text: "Pull request: https://github.com/example/repo/pull/1"},
+		{Role: "event", Kind: "event", Text: "Pull request: https://github.com/example/repo/pull/2"},
+		{Role: "event", Kind: "event", Text: "Pull request: not a link"},
+	}}
+	if got := tk.feedLocked().PR; got != "https://github.com/example/repo/pull/2" {
+		t.Fatalf("PR = %q", got)
+	}
+}

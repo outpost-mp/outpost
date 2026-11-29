@@ -514,7 +514,18 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   task's title, one line on what it is doing (or its last result note once it rests) and how long ago
   it changed; a working task adds its progress strip, a waiting one its Review or Answer button.
   Click a group's heading to fold it (Resolved starts folded); folded groups and empty groups other
-  than Resolved stay out of the way, and the folds are remembered in this browser.
+  than Resolved stay out of the way, and the folds are remembered in this browser. A small dot on a row
+  means the task changed since this browser last had it open (remembered in this browser; tasks that
+  changed before the dot existed do not get one). A task whose git export opened a pull request shows a
+  **#N** chip that opens it, and a task that made screenshots shows the newest one as a small preview.
+  Unfolded, Resolved shows its five newest tasks and **View all N resolved** opens the whole list in the
+  pane (**‹ Back** returns). The **Search threads** box above the list filters tasks (title, last result
+  note, status) and conversations by title, showing matches in every group including Resolved; Esc clears it.
+  In the conversation, a task a message started appears as one line under it (title, status, progress,
+  and **Review plan** or **Answer** when it waits on you; the detail is in the pane), and quiet lines
+  between the messages note changes to the project: **Updated project instructions**, **Planner changed**,
+  **Remembered for this project** and **Uploaded N files**, each with a link to where it is managed.
+  The project keeps its last 60 notices.
   **Resize** the panel by dragging its left edge (280 px up to 760 px, always leaving the
   conversation at least 420 px), or focus the edge with Tab and use ← and → (Shift for bigger steps),
   Home and End. Double-click the edge or press Enter on it to go back to the default width. The width

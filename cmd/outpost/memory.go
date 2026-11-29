@@ -281,6 +281,9 @@ func (c *Controller) handleAddMemory(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	}
+	if project != "" {
+		c.projectEvent(c.getProject(project), "memory", "Remembered for this project: "+clip(x.Text, 80))
+	}
 	writeJSON(w, 200, x)
 }
 

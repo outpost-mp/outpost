@@ -23,6 +23,7 @@ async function pollTask() {
   taskDetail = t; // a route change while the rounds loaded (the #/tasks redirect) reset it
   if (!ACTIVE.includes(taskDetail.status)) liveLast = {};   // nothing more to show once the task has ended
   renderTask(taskDetail);
+  if (typeof pjMarkSeen === 'function') pjMarkSeen(id, taskDetail.updated);
   filesPendingOpen(taskDetail);
   // With the live stream open, "changed" events trigger refreshes; polling is only the fallback.
   const live = liveES && liveES.readyState === 1;

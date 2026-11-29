@@ -66,6 +66,7 @@ function projectRoute() {
   if (fresh) {
     $('chat-text').value = ''; $('chat-text').style.height = '';
     if (typeof chatImg !== 'undefined') chatImg.clear();
+    pjQuery = ''; pjView = ''; $('pj-find-in').value = '';
     pjConvs = []; pjConvsFor = ''; pjConvSel = ''; chatProject = ''; // the conversation view is opened again for this project
     pjPanelOpen = pjPanelPref() ?? pjPanelDefault(pageArg);
     if (!pjWide()) pjPanelOpen = false; // the phone opens the panel by hand, as a sheet
@@ -184,21 +185,37 @@ async function pjStartTask(text) {
   chatButtons();
 }
 
-// Cards for the tasks a message started, live, under it.
+// One line per task a message started, live, under it: status icon, title, status and the
+// button that answers it when it waits on you. The full detail is in the Threads pane.
+function pjTaskLine(t, f) {
+  const tone = taskTone(t);
+  const act = t.needs_you ? `<a class="pj-open" href="#/tasks/${esc(t.id)}"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>` : '';
+  return `<div class="pj-tline ${t.resolved ? 'resolved' : ''}">${statusIcon(taskIconKey(t))}<span class="pj-tarrow" aria-hidden="true">↳</span><a class="pj-ttitle" href="#/tasks/${esc(t.id)}">${esc(t.title)}</a>
+    <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t))}</span>${WORKING.includes(t.status) && f ? pjStrip(f.subtasks, 'strip pj-mini') : ''}${act}</div>`;
+}
 function pjTaskCards(ids) {
   if (!(ids || []).length) return '';
   const byId = {}; projectTasks(chatProject).forEach((t) => { byId[t.id] = t; });
   const feed = {}; ((pjData && pjDataFor === chatProject && pjData.feed) || []).forEach((f) => { feed[f.id] = f; });
-  const html = ids.filter((id) => byId[id]).map((id) => pjTaskCard(byId[id], feed[id])).join('');
+  const html = ids.filter((id) => byId[id]).map((id) => pjTaskLine(byId[id], feed[id])).join('');
   return html ? `<div class="pj-cards-under">${html}</div>` : '';
 }
 // A change in those cards redraws the conversation; nothing else does on a state push.
+function pjEventsFor() { return pjData && pjDataFor === chatProject && pjData.events ? pjData.events : []; }
+function pjEventSig() { const e = pjEventsFor(); return e.length ? e.length + '@' + e[e.length - 1].at : ''; }
+// A quiet line for a change to the project, with the place to manage it.
+const PJ_EV_ACT = { instructions: ['proj-ctx-instr', 'Manage'], planner: ['proj-planner-pick', 'Manage'], upload: ['proj-arts', 'View'], memory: ['proj-open-ctx', 'Manage'] };
+function pjEventLine(e) {
+  const a = PJ_EV_ACT[e.kind];
+  return `<div class="pj-auto pj-ev"><span>${esc(e.text)}</span>${a ? ` <a href="#" data-act="${a[0]}" data-id="${esc(chatProject)}">${a[1]}</a>` : ''}</div>`;
+}
 function pjCardsSigFor() {
   if (!chatCur || !chatProject) return '';
+  const ev = pjEventSig();
   const ids = new Set(); chatCur.messages.forEach((m) => (m.tasks || []).forEach((id) => ids.add(id)));
-  if (!ids.size) return '';
+  if (!ids.size) return ev;
   const feed = {}; ((pjData && pjDataFor === chatProject && pjData.feed) || []).forEach((f) => { feed[f.id] = f; });
-  return projectTasks(chatProject).filter((t) => ids.has(t.id)).map((t) => [t.id, t.title, t.status, t.done, t.total, t.round, t.updated, t.resolved, t.needs_you, (feed[t.id] || {}).result, ((feed[t.id] || {}).subtasks || []).join('')].join('|')).join(';');
+  return ev + '#' + projectTasks(chatProject).filter((t) => ids.has(t.id)).map((t) => [t.id, t.title, t.status, t.done, t.total, t.round, t.updated, t.resolved, t.needs_you, (feed[t.id] || {}).result, ((feed[t.id] || {}).subtasks || []).join('')].join('|')).join(';');
 }
 // What the answer was written with: the files it read, as chips that open the viewer.
 function pjKnownFiles() {
@@ -226,18 +243,6 @@ function pjTaskMeta(t) {
   if (t.round > 1) bits.push('request ' + t.round);
   return bits.join(' · ');
 }
-function pjTaskCard(t, f) {
-  const tone = taskTone(t);
-  const act = t.needs_you ? `<a class="pj-open" href="#/tasks/${esc(t.id)}"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>`
-    : canResolve(t) ? `<button class="small" data-act="proj-resolve" data-id="${esc(t.id)}" data-on="${t.resolved ? '' : '1'}">${t.resolved ? 'Reopen' : '✓ Resolve'}</button>` : '';
-  const result = f && f.result && RESTING.includes(t.status) ? `<p class="pj-result">${esc(f.result)}</p>` : '';
-  return `<div class="pj-tcard ${t.resolved ? 'resolved' : ''}">${statusIcon(taskIconKey(t))}
-    <div class="pj-tbody"><a class="pj-ttitle" href="#/tasks/${esc(t.id)}">${esc(t.title)}</a>
-      <div class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t))} · ${ago(t.updated)}</div>
-      ${WORKING.includes(t.status) && f ? pjStrip(f.subtasks) : ''}${result}</div>
-    <div class="pj-tact">${act}</div></div>`;
-}
-
 // pjReads shows what the planner looked at while answering, one chip per tool call.
 function pjReads(list) {
   if (!list || !list.length) return '';
@@ -293,9 +298,29 @@ async function openPjFile(path, line) {
   } catch (e) { $('pjf-body').textContent = e.message; }
 }
 
+// The newest screenshot a task made, for the small preview under its row.
+function pjLatestShot(id) {
+  const arts = (pjData && pjDataFor === pageArg && pjData.artifacts) || [];
+  let best = null;
+  arts.forEach((a) => { if (a.task_id === id && a.kind === 'shot' && a.preview && (!best || new Date(a.time) > new Date(best.time))) best = a; });
+  return best;
+}
 // One task in the Threads pane: status icon, title (up to two lines), a one-line
 // subtitle (the last result note once it rests, else what it is doing), the time on the
 // right, and a third line with the progress strip or the button that answers it.
+// Which tasks changed since this browser last had them open (kept per browser; tasks that
+// changed before the first visit with this feature count as seen).
+const pjSeen = (() => { try { const v = JSON.parse(localStorage.getItem('outpost.taskSeen') || 'null'); if (v && v.base) return v; } catch (e) { /* none yet */ } return { base: Date.now(), seen: {} }; })();
+function pjSeenSave() { try { localStorage.setItem('outpost.taskSeen', JSON.stringify(pjSeen)); } catch (e) { /* only for this visit */ } }
+const pjUnread = (t) => !t.resolved && new Date(t.updated).getTime() > Math.max(pjSeen.base, pjSeen.seen[t.id] || 0);
+function pjMarkSeen(id, updated) {
+  const at = Math.max(Date.now(), new Date(updated || 0).getTime());
+  if ((pjSeen.seen[id] || 0) >= at) return;
+  pjSeen.seen[id] = at;
+  const keys = Object.keys(pjSeen.seen);
+  if (keys.length > 500) keys.sort((a, b) => pjSeen.seen[a] - pjSeen.seen[b]).slice(0, keys.length - 500).forEach((k) => delete pjSeen.seen[k]);
+  pjSeenSave();
+}
 function pjRow(t, f) {
   const g = projectGroup(t);
   const tone = taskTone(t);
@@ -304,10 +329,15 @@ function pjRow(t, f) {
   let extra = '';
   if (g === 'waiting') extra = `<a href="#/tasks/${esc(t.id)}" tabindex="-1"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>`;
   else if (g === 'working' && f && f.subtasks.length) extra = `${pjStrip(f.subtasks, 'strip pj-mini')}<span class="pj-cnt">${t.done}/${t.total}</span>`;
+  const prN = f && f.pr ? /\/pull\/(\d+)/.exec(f.pr) : null;
+  const pr = f && f.pr ? `<a class="pj-chip pj-pr" href="${esc(f.pr)}" target="_blank" rel="noopener" title="${esc(f.pr)}">⇄ ${prN ? '#' + prN[1] : 'Pull request'}</a>` : '';
+  const shot = pjLatestShot(t.id);
+  const thumb = shot ? `<a class="pj-thumb" href="${esc(shot.url)}" target="_blank" rel="noopener" title="${esc(shot.name)}"><img src="${esc(shot.preview)}" alt="${esc(shot.name)}" loading="lazy"></a>` : '';
+  if (pr || thumb) extra += `<span class="pj-chips">${pr}</span>${thumb}`;
   const rb = canResolve(t) ? `<button class="pj-rb" data-act="proj-resolve" data-id="${esc(t.id)}" data-on="${t.resolved ? '' : '1'}" title="${t.resolved ? 'Reopen (move back to Idle)' : 'Mark resolved'}" aria-label="${t.resolved ? 'Reopen' : 'Mark resolved'}: ${esc(t.title)}">${t.resolved ? '↺' : '✓'}</button>` : '';
   return `<div class="pj-row g-${g}">${statusIcon(g === 'resolved' ? 'done' : taskIconKey(t))}
     <a class="pj-row-main" href="#/tasks/${esc(t.id)}"><span class="pj-row-t">${esc(t.title)}</span><span class="pj-row-m ${tone === 'needs' ? 'needs' : tone === 'bad' && g !== 'resolved' ? 'bad' : ''}" title="${esc(sub)}">${esc(sub)}</span></a>
-    <span class="pj-row-r">${rb}<span>${ago(t.updated).replace(' ago', '')}</span></span>
+    <span class="pj-row-r">${pjUnread(t) ? '<i class="pj-dot" role="img" aria-label="Updated since you last looked" title="Updated since you last looked"></i>' : ''}${rb}<span>${ago(t.updated).replace(' ago', '')}</span></span>
     ${extra ? `<div class="pj-row-x">${extra}</div>` : ''}</div>`;
 }
 // The Conversations group: one compact row per conversation of the project, newest first.
@@ -347,6 +377,10 @@ function pjFold(key) {
   if (pjFolded.has(key)) pjFolded.delete(key); else pjFolded.add(key);
   try { localStorage.setItem('outpost.pjFolded', JSON.stringify([...pjFolded])); } catch (e) { /* only for this visit */ }
 }
+// Search over the pane (titles, result notes, status words, conversation titles) and the full Resolved list.
+let pjQuery = '', pjView = '';
+const PJ_RES_PEEK = 5, PJ_RES_MAX = 150; // resolved rows shown in the group, and in the full list
+const pjTaskText = (t, f) => (t.title + ' ' + ((f && f.result) || '') + ' ' + statusWord(t)).toLowerCase();
 const PJ_ARTS_ROW = 12; // cards in the scrolling row before "View all"
 function renderPjPanel(p) {
   const list = projectTasks(p.id);
@@ -356,11 +390,26 @@ function renderPjPanel(p) {
   Object.values(groups).forEach((g) => g.sort((x, y) => new Date(y.updated) - new Date(x.updated)));
   const arts = (pjData && pjDataFor === p.id && pjData.artifacts) || [];
   const head = (key, name, n, extra = '') => `<div class="pj-sec-h"><button class="pj-toggle" data-act="proj-fold" data-key="${key}" aria-expanded="${!pjFolded.has(key)}"><b>${name}</b><span class="pj-n">· ${n}</span><span class="pj-chev" aria-hidden="true">${pjFolded.has(key) ? '›' : '⌄'}</span></button>${extra}</div>`;
+  const q = pjQuery.trim().toLowerCase();
   const sec = (key, name, extra = '') => {
-    const g = groups[key];
-    if (!g.length && key !== 'resolved') return '';
-    return `<section class="pj-sec ${key}">${head(key, name, g.length, extra)}${pjFolded.has(key) ? '' : g.map((t) => pjRow(t, feed[t.id])).join('')}</section>`;
+    let g = groups[key];
+    if (q) g = g.filter((t) => pjTaskText(t, feed[t.id]).includes(q));
+    if (!g.length && (key !== 'resolved' || q)) return '';
+    const folded = !q && pjFolded.has(key);
+    let rows = g, more = '';
+    if (key === 'resolved' && !q && g.length > PJ_RES_PEEK) { rows = g.slice(0, PJ_RES_PEEK); more = `<button class="link-btn pj-showres" data-act="proj-res-all">View all ${g.length} resolved ›</button>`; }
+    return `<section class="pj-sec ${key}">${head(key, name, g.length, extra)}${folded ? '' : rows.map((t) => pjRow(t, feed[t.id])).join('') + more}</section>`;
   };
+  if (pjView === 'resolved' && !q) { // the full Resolved list, newest first
+    const g = groups.resolved;
+    return `<section class="pj-sec resolved"><div class="pj-sec-h"><button class="small" data-act="proj-res-back">‹ Back</button><b>Resolved</b><span class="pj-n">· ${g.length}</span></div>${g.slice(0, PJ_RES_MAX).map((t) => pjRow(t, feed[t.id])).join('')}${g.length > PJ_RES_MAX ? `<p class="pj-none">Showing the newest ${PJ_RES_MAX}. Search above to find older ones.</p>` : ''}</section>`;
+  }
+  if (q) { // a search shows matches in every group, Resolved open, and the conversations that match
+    const convs = (pjConvsFor === p.id ? pjConvs : []).filter((c) => c.title.toLowerCase().includes(q));
+    const cs = convs.length ? `<section class="pj-sec convs"><div class="pj-sec-h"><b>Conversations</b><span class="pj-n">· ${convs.length}</span></div>${convs.map(pjConvRow).join('')}</section>` : '';
+    const body = cs + sec('waiting', 'Waiting on you') + sec('working', 'Working') + sec('idle', 'Idle') + sec('resolved', 'Resolved');
+    return body || `<p class="pj-none">Nothing matches “${esc(pjQuery.trim())}”.</p>`;
+  }
   const shown = arts.slice(0, PJ_ARTS_ROW);
   const up = '<span class="spacer"></span><button class="link-btn" data-act="proj-art-up" title="Upload files or folders to this project, or open the ones already uploaded">Upload…</button>';
   const artsSec = arts.length ? `<section class="pj-sec arts">${head('arts', 'Artifacts', arts.length, up)}
@@ -461,6 +510,7 @@ function pjPaneChrome() {
   $('pj-wrap').classList.toggle('pane-task', inTask);
   $('pj-tab-context').classList.toggle('hidden', pjIsInbox());
   $('pj-tabs').classList.toggle('hidden', inTask);
+  $('pj-find').classList.toggle('hidden', inTask || pjTabNow() !== 'threads');
   $('pj-pane-back').classList.toggle('hidden', !inTask);
   $('pj-pane-full').classList.toggle('hidden', !inTask);
   if (inTask) $('pj-pane-full').href = '#/tasks/' + paneTask + '/full';
@@ -568,6 +618,8 @@ async function pjStashUpload(fileList) {
 }
 $('pj-threads-btn').onclick = () => { if (pjPanelOpen && pjTab !== 'threads' && !paneTask) { pjSetTab('threads'); return; } setPjPanel(!pjPanelOpen); };
 $('pj-pane-back').onclick = () => { location.hash = '#/projects/' + pageArg; };
+$('pj-find-in').addEventListener('input', (e) => { pjQuery = e.target.value; renderProjectPage(); });
+$('pj-find-in').addEventListener('keydown', (e) => { if (e.key === 'Escape' && pjQuery) { e.stopPropagation(); e.target.value = ''; pjQuery = ''; renderProjectPage(); } });
 $('pj-tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) pjSetTab(b.dataset.tab); };
 $('pj-tabs').onkeydown = (e) => { // arrow keys move between the two tabs
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -703,6 +755,7 @@ async function projPageAction(act, el) {
       setTimeout(() => { const a = document.querySelector('#set-nav a[href="#set-tasks"]'); if (a) a.click(); }, 150);
       return;
     case 'proj-arts': openPjArts(); return;
+    case 'proj-open-ctx': setPjPanel(true); pjSetTab('context'); return;
     case 'proj-art-up': close('modal-pj-arts'); await openProjArts(pageArg, el.dataset.path || '', !!el.dataset.dir); return;
     case 'proj-art-files': {
       close('modal-pj-arts');
@@ -713,6 +766,8 @@ async function projPageAction(act, el) {
     }
     case 'proj-convs-all': pjConvAll = !pjConvAll; renderProjectPage(); return;
     case 'proj-conv-new': location.hash = `#/projects/${pageArg}/chats/new`; if (!pjWide()) setPjPanel(false); return;
+    case 'proj-res-all': pjView = 'resolved'; renderProjectPage(); return;
+    case 'proj-res-back': pjView = ''; renderProjectPage(); return;
     case 'proj-fold': pjFold(el.dataset.key); renderProjectPage(); return;
     case 'proj-arts-scroll': { const r = $('pj-arts-row'); if (r) r.scrollBy({ left: +el.dataset.dir * Math.max(160, r.clientWidth - 80), behavior: 'smooth' }); return; }
     case 'proj-stash': $('pj-stash-btn').click(); return;

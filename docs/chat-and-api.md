@@ -136,6 +136,10 @@ calling, get one search per lane instead. Each answer can take a while (up to 45
 up). Reports from local models are drafts: check the sources. Untested: live DuckDuckGo with several lanes
 (rate limits), real models, and more than one node running lanes at once.
 
+**Day lines and jumping to the latest.** A line above the first message of each day says when it was
+(Today, Yesterday, the weekday, or the date). When you have scrolled well above the end of a long
+conversation, a round **↓** button appears above the message box and takes you back to the latest message.
+
 **Editing, regenerating and branching.** Under your message, **Edit** changes it and answers again from
 there; under an answer, **Regenerate** asks again, **Try on…** asks again on another node (or Auto), and
 **Branch** starts a new chat with the conversation up to that point (its images and instructions come

@@ -166,6 +166,8 @@ func (c *Controller) handleProjectArtifactUpload(w http.ResponseWriter, r *http.
 		fail(400, "no files in the upload")
 		return
 	}
+	n := len(saved)
+	c.projectEvent(p, "upload", fmt.Sprintf("Uploaded %d file%s", n, map[bool]string{true: "", false: "s"}[n == 1]))
 	writeJSON(w, 200, map[string]any{"saved": saved})
 }
 
