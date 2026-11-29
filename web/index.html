@@ -306,6 +306,7 @@
             <a class="icon-btn pj-full hidden" id="pj-pane-full" title="Open this task as a full page" aria-label="Open this task as a full page">↗</a>
             <button class="icon-btn" id="pj-panel-close" aria-label="Close the project pane">✕</button>
           </div>
+          <div class="pj-find" id="pj-find"><input type="search" id="pj-find-in" placeholder="Search threads" aria-label="Search this project's threads and conversations" autocomplete="off" spellcheck="false"></div>
           <div class="pj-panel-b" id="pj-threads" role="tabpanel" aria-labelledby="pj-tab-threads"></div>
           <div class="pj-panel-b hidden" id="pj-context" role="tabpanel" aria-labelledby="pj-tab-context"></div>
           <input type="file" id="pj-ctx-file" multiple hidden accept=".pdf,.docx,.xlsx,.odt,.ods,.csv,.txt,.md,.json,.html,.xml,.yaml,.yml,text/*">
@@ -327,6 +328,7 @@
             <button class="tb" id="chat-new">＋ <span class="hide-ph">New chat</span></button>
           </div>
           <div class="chat-msgs" id="chat-msgs" aria-live="polite"></div>
+          <div class="chat-jump-wrap"><button type="button" class="chat-jump hidden" id="chat-jump" title="Jump to the latest message" aria-label="Jump to the latest message">↓</button></div>
           <div class="chat-dock">
             <div class="chat-col">
               <div class="chat-compose">

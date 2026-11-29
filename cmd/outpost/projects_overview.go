@@ -34,6 +34,7 @@ type feedTask struct {
 	Requests []feedRequest `json:"requests"`
 	Subtasks []string      `json:"subtasks"`
 	Result   string        `json:"result,omitempty"` // the last round's result note
+	PR       string        `json:"pr,omitempty"`     // the pull request the task's git export opened, newest
 }
 
 type projectArtifact struct {
@@ -56,6 +57,7 @@ type projectOverview struct {
 	FilesTotal int               `json:"files_total"`
 	Chat       projectChatView   `json:"chat"`
 	StashID    string            `json:"stash_id,omitempty"` // the project's own stash, once made
+	Events     []ProjectEvent    `json:"events"`             // notices about changes to the project (projects_events.go)
 }
 
 func clip(s string, n int) string {
@@ -126,6 +128,7 @@ func (c *Controller) handleProjectOverview(w http.ResponseWriter, r *http.Reques
 	}
 	out.Files = files
 	out.Chat = c.projectChatViewFor(p)
+	out.Events = p.projectEventsCopy()
 	writeJSON(w, 200, out)
 }
 
@@ -140,6 +143,8 @@ func (t *Task) feedLocked() feedTask {
 			f.Requests = append(f.Requests, feedRequest{Text: clip(m.Text, overviewPromptChars), Time: m.Time, Round: m.Round})
 		case m.Role == "assistant" && m.Kind == "result":
 			f.Result = clip(m.Text, 400)
+		case m.Kind == "event" && strings.HasPrefix(m.Text, "Pull request: https://"):
+			f.PR = strings.TrimSpace(strings.TrimPrefix(m.Text, "Pull request: "))
 		}
 	}
 	if len(f.Requests) == 0 { // older tasks kept the first request only in Prompt

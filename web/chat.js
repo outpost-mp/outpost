@@ -232,6 +232,36 @@ function chatBubble(m, i, last) {
   if (m.error) return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}${pj ? pjPlannerFix(m) : ''}</div>${m.note ? `<div class="sub">${esc(m.note)}</div>` : ''}${acts}</div>${pj ? pjTaskCards(m.tasks) : ''}`;
   return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pj ? pjReads(m.reads) : ''}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta ? `<div class="sub">${meta}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pj ? pjTaskCards(m.tasks) : ''}`;
 }
+// A day line above the first message of each day: Today, Yesterday, the weekday this week, else the date.
+function chatDayLabel(at) {
+  const d = new Date(at); if (isNaN(d)) return '';
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(new Date()) - day(d)) / 864e5);
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (diff === 0) return 'Today at ' + time;
+  if (diff === 1) return 'Yesterday at ' + time;
+  if (diff > 1 && diff < 7) return d.toLocaleDateString([], { weekday: 'long' }) + ' at ' + time;
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }) + ' at ' + time;
+}
+function chatMsgsHTML() {
+  let prev = '', n = 0;
+  // Project notices (instructions, planner, memory, uploads) fall between the messages by time; those before the first message are not shown.
+  const evs = chatProject && typeof pjEventsFor === 'function' && chatCur.messages.length ? pjEventsFor().filter((e) => new Date(e.at) >= new Date(chatCur.messages[0].at)) : [];
+  const evsBefore = (t) => { let h = ''; while (n < evs.length && (t === null || new Date(evs[n].at) < t)) h += pjEventLine(evs[n++]); return h; };
+  const body = chatCur.messages.map((m, i) => {
+    const d = m.at ? new Date(m.at) : null;
+    const key = d && !isNaN(d) ? d.toDateString() : '';
+    const sep = key && key !== prev ? `<div class="chat-day"><span>${esc(chatDayLabel(m.at))}</span></div>` : '';
+    if (key) prev = key;
+    return (d && !isNaN(d) ? evsBefore(d) : '') + sep + chatBubble(m, i);
+  }).join('');
+  return body + evsBefore(null);
+}
+// The jump-to-latest button shows while the conversation is scrolled well above its end.
+function chatJumpSync() {
+  const box = $('chat-msgs'), b = $('chat-jump');
+  if (box && b) b.classList.toggle('hidden', box.scrollHeight - box.scrollTop - box.clientHeight < 240);
+}
 function chatRender() {
   if (!chatCur) return;
   const box = $('chat-msgs'), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
@@ -241,10 +271,11 @@ function chatRender() {
     const last = chatCur.messages[chatCur.messages.length - 1];
     if (last && last.role === 'assistant' && last.think) { chatThinkOpen[last.id] = true; delete chatThinkOpen.live; }
   }
-  setHTML('chat-msgs', instr + (chatProject && !chatCur.messages.length ? pjEmptyHead() : '') + chatCur.messages.map((m, i) => chatBubble(m, i)).join('') + '<div id="chat-live"></div>');
+  setHTML('chat-msgs', instr + (chatProject && !chatCur.messages.length ? pjEmptyHead() : '') + chatMsgsHTML() + '<div id="chat-live"></div>');
   chatRenderLive();
   chatButtons();
   if (stick) box.scrollTop = box.scrollHeight;
+  chatJumpSync();
 }
 // The card shown while Auto gets a model: a question with a countdown, then a progress line.
 let chatPromptKey = '', chatPromptAt = 0, chatPromptTimer = 0;
@@ -298,6 +329,8 @@ function chatWorking(what, detail, pct) {
   const b = pct != null ? bar(pct, 'good') : '<div class="bar"><i class="good sweep"></i></div>';
   return `<div class="working">${b}<span><span class="w-what">${esc(what)}</span>${detail ? ' · ' + esc(detail) : ''}</span></div>`;
 }
+$('chat-msgs').addEventListener('scroll', chatJumpSync, { passive: true });
+$('chat-jump').addEventListener('click', () => { const box = $('chat-msgs'); box.scrollTo({ top: box.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
 $('chat-msgs').addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.tk) chatThinkOpen[d.dataset.tk] = d.open; }, true);
 setInterval(() => { if (chatVisible() && chatCur && chatCur.busy) chatRenderLive(); }, 1000);
 function chatRenderLive() {
