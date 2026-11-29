@@ -1010,6 +1010,8 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 .chat-msgs > .pj-empty ~ .chat-pick-h { margin-top: 14px; }
 .pj-mode { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); }
 .pj-mode button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; padding: 2px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.chat-wrap.panel-open { display: grid; grid-template-columns: minmax(0, 1fr) var(--pj-panel-w, 640px); }
+.chat-pane .page-task.in-pane { display: flex; flex-direction: column; }
 .pj-mode.plain [data-mode="research"] { display: none; }
 .pj-mode button:hover { color: var(--ink); }
 .pj-mode button[aria-pressed="true"] { background: var(--tint); color: var(--accent); font-weight: 560; }
@@ -1055,7 +1057,7 @@ body.side-resizing iframe { pointer-events: none; }
 .pj-full { text-decoration: none; font-size: 15px; }
 .pane-task .pj-panel-h { padding: 6px 8px 6px 12px; }
 .page-task.in-pane { height: auto; flex: 1; min-height: 0; }
-.page-task.in-pane .task-menu { display: none; }
+.page-task.in-pane .task-menu, .page-task.in-pane #tv-chat { display: none; }
 .page-task.in-pane .task-bar { padding-left: 14px; }
 /* Context tab */
 .pj-ctx-top { display: flex; align-items: center; gap: 8px; padding: 10px 4px 0; font-size: 12.5px; }

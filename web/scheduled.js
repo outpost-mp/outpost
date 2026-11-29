@@ -114,13 +114,13 @@ function renderScheduled() {
   const list = state.templates || [];
   const all = !!state.schedules_paused;
   const sw = $('sc-pause-all'); sw.classList.toggle('on', all); sw.setAttribute('aria-checked', String(all));
-  $('sc-tz').textContent = `Saved tasks that start on their own, planned on your nodes so they never spend money. Times are the controller's clock (${utcLabel(state.controller_utc_offset || 0)})${clocksDiffer() ? `; this browser is on ${utcLabel(browserOffset())}, so next runs also show your time` : ''}.`;
+  $('sc-tz').textContent = `Saved chats (a request kept to run again) that start on their own, planned on your nodes so they never spend money. Times are the controller's clock (${utcLabel(state.controller_utc_offset || 0)})${clocksDiffer() ? `; this browser is on ${utcLabel(browserOffset())}, so next runs also show your time` : ''}.`;
   setHTML('sc-banner', all ? `<div class="sc-banner" role="status"><span aria-hidden="true">⏸</span><span><b>All schedules are paused.</b> Nothing starts on its own until you turn this off; Run now still works.</span><span class="spacer"></span><button class="small" data-act="sc-pause-all" data-on="0">Resume all</button></div>` : '');
   const sched = list.filter((t) => t.schedule), plain = list.filter((t) => !t.schedule);
   let h = '';
-  if (!list.length) h = `<div class="card empty-card"><p>No saved tasks yet. Write a request on the <a href="#/new">New task</a> page and press <b>Save for later</b>, then <b>Schedule…</b> it here.</p></div>`;
+  if (!list.length) h = `<div class="card empty-card"><p>No saved chats yet. Write a request on the <a href="#/new">full task form</a> and press <b>Save for later</b>, then <b>Schedule…</b> it here.</p></div>`;
   else {
-    h += sched.length ? `<div class="card sc-list">${sched.map(scRow).join('')}</div>` : `<p class="hint">Nothing is scheduled yet. Press <b>Schedule…</b> on a saved task below.</p>`;
+    h += sched.length ? `<div class="card sc-list">${sched.map(scRow).join('')}</div>` : `<p class="hint">Nothing is scheduled yet. Press <b>Schedule…</b> on a saved chat below.</p>`;
     if (plain.length) h += `<div class="section-head sc-group"><h2>Saved, not scheduled</h2></div><div class="card sc-list">${plain.map(scRow).join('')}</div>`;
   }
   setHTML('sc-list', h);

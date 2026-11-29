@@ -29,11 +29,21 @@ async def main():
             await pg.wait_for_selector(".pj-tline", timeout=30000)
             assert "#/chat/" in pg.url, pg.url
             await pg.screenshot(path=S + f"card-{scheme}-{w}.png")
-            href = await pg.get_attribute(".pj-ttitle", "href")
-            assert href.endswith("/full"), href
-            await pg.click(".pj-ttitle"); await pg.wait_for_selector("#tv-chat:not(.hidden)", timeout=15000)
-            await pg.screenshot(path=S + f"task-{scheme}-{w}.png")
-            await pg.click("#tv-chat"); await pg.wait_for_selector(".pj-tline")
+            await pg.click(".pj-ttitle")
+            if w >= 1100:
+                # wide: the task opens in a pane beside the chat, which stays on screen
+                await pg.wait_for_selector("#chat-pane #tv-title", timeout=15000); await pg.wait_for_timeout(1500)
+                assert "/tasks/" in pg.url and "#/chat/" in pg.url, pg.url
+                assert await pg.locator("#chat-msgs .pj-tline").count() == 1, "the chat is still there"
+                assert await pg.locator("#chat-pane #thread").is_visible()
+                await pg.screenshot(path=S + f"pane-{scheme}-{w}.png")
+                await pg.click("#chat-pane-close"); await pg.wait_for_selector("#chat-pane", state="hidden")
+            else:
+                # narrow: the task's own page, with a way back to the chat
+                await pg.wait_for_selector("#tv-chat:not(.hidden)", timeout=15000)
+                await pg.screenshot(path=S + f"task-{scheme}-{w}.png")
+                await pg.click("#tv-chat")
+            await pg.wait_for_selector(".pj-tline")
             await ctx.close()
         await b.close()
         assert not errs, errs

@@ -168,17 +168,18 @@ async function pjStartTask(text) {
   $('chat-send').disabled = true;
   try {
     if (chatCur) {
-      await post(`/api/chats/${encodeURIComponent(chatCur.id)}/task`, { text });
+      const r0 = await post(`/api/chats/${encodeURIComponent(chatCur.id)}/task`, { text });
       toast('Task started');
       $('chat-text').value = ''; $('chat-text').style.height = '';
       tasksSeq++; await refresh();
       await chatLoad(chatCur.id);
+      if (!chatProject && r0.task && matchMedia('(min-width: 1100px)').matches) location.hash = `#/chat/${chatCur.id}/tasks/${r0.task}`; // show the plan beside the chat
     } else {
       const r = await post('/api/chats/task', { text, project_id: chatProject || '' });
       toast('Task started');
       $('chat-text').value = ''; $('chat-text').style.height = '';
       tasksSeq++; await refresh();
-      location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.chat}` : '#/chat/' + r.chat;
+      location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.chat}` : '#/chat/' + r.chat + (matchMedia('(min-width: 1100px)').matches ? '/tasks/' + r.task : '');
     }
     pjConvsFetch();
   } catch (e) { toast(e.message, 4000); }
@@ -187,8 +188,8 @@ async function pjStartTask(text) {
 
 // One line per task a message started, live, under it: status icon, title, status and the
 // button that answers it when it waits on you. The full detail is in the Threads pane.
-// A task a plain chat started has no project page to open in: it opens as its own page, with a link back to the chat.
-const pjTaskHref = (t) => '#/tasks/' + esc(t.id) + (t.chat_id && !t.project_id ? '/full' : '');
+// A task opens beside its conversation (the route sends one a plain chat started to #/chat/<chat>/tasks/<id>).
+const pjTaskHref = (t) => '#/tasks/' + esc(t.id);
 function pjTaskLine(t, f) {
   const tone = taskTone(t);
   const href = pjTaskHref(t);
@@ -497,11 +498,15 @@ function pjSetTab(tab) {
 const pjTaskSec = document.querySelector('section[data-page="task"]');
 const pjTaskHome = { parent: pjTaskSec.parentElement, next: pjTaskSec.nextElementSibling };
 function pjPlaceTask() {
-  const inPane = pjTaskSec.parentElement === $('pj-panel');
-  if (page === 'project' && paneTask) {
-    if (!inPane) $('pj-panel').append(pjTaskSec);
+  const host = page === 'chat' && paneTask ? $('chat-pane') : $('pj-panel');
+  const inPane = pjTaskSec.parentElement === $('pj-panel') || pjTaskSec.parentElement === $('chat-pane');
+  $('chat-wrap').classList.toggle('panel-open', page === 'chat' && !!paneTask);
+  $('chat-wrap').classList.toggle('pane-task', page === 'chat' && !!paneTask);
+  if ((page === 'project' || page === 'chat') && paneTask) {
+    if (pjTaskSec.parentElement !== host) host.append(pjTaskSec);
     pjTaskSec.classList.remove('hidden');
     pjTaskSec.classList.add('in-pane');
+    if (page === 'chat') { $('chat-pane-full').href = '#/tasks/' + paneTask + '/full'; chatPaneResizer.use(PJ_W_TASK); chatPaneResizer.refresh(); }
   } else if (inPane) {
     pjTaskHome.parent.insertBefore(pjTaskSec, pjTaskHome.next);
     pjTaskSec.classList.remove('in-pane');
@@ -1071,3 +1076,7 @@ $('chat-more').addEventListener('click', (e) => {
 });
 function pjCloseAddMenu() { const d = document.querySelector('.pj-addctx'); if (d) d.open = false; }
 $('pj-ctx-file').onchange = async (e) => { const f = e.target.files; try { await pjStashUpload(f); } catch (x) { toast(x.message, 5000); } e.target.value = ''; };
+
+// The task pane of the Chat page: closing it goes back to the chat's own address.
+const chatPaneResizer = sideResizer({ wrap: $('chat-wrap'), panel: $('chat-pane'), cssVar: '--pj-panel-w', ...PJ_W_TASK, label: 'Resize the task pane' });
+$('chat-pane-close').onclick = () => { location.hash = '#/chat/' + pageArg; };

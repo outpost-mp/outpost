@@ -357,6 +357,13 @@
             </div>
           </div>
         </div>
+        <aside class="pj-panel chat-pane" id="chat-pane" aria-label="Task">
+          <div class="pj-panel-h">
+            <span class="spacer"></span>
+            <a class="icon-btn pj-full" id="chat-pane-full" title="Open this task as a full page" aria-label="Open this task as a full page">↗</a>
+            <button class="icon-btn" id="chat-pane-close" aria-label="Close the task">✕</button>
+          </div>
+        </aside>
       </div>
     </section>
 
@@ -466,10 +473,10 @@
     <!-- PROJECTS -->
     <section data-page="scheduled" class="hidden">
       <div class="sc-top">
-        <h1>Scheduled</h1>
+        <h1>Scheduled <span class="sub">saved chats</span></h1>
         <span class="spacer"></span>
         <button class="sc-switch" id="sc-pause-all" role="switch" aria-checked="false" title="Stops every schedule without changing them; Run now still works"><span class="knob" aria-hidden="true"></span> Pause all</button>
-        <button class="small primary" id="sc-new" title="Write the request on the New task page, then press Save for later">＋ New saved task</button>
+        <button class="small primary" id="sc-new" title="Write the request on the full task form (More options… in a chat's Task mode), then press Save for later">＋ New saved chat</button>
       </div>
       <p class="sc-tz" id="sc-tz"></p>
       <div id="sc-banner"></div>
