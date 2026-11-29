@@ -303,6 +303,8 @@ type fetchState struct {
 	attempts map[int]int
 	done     map[int]bool
 	doneSize int64
+	pmu      sync.Mutex // serialises Progress calls so they never go backwards
+	reported int64
 	by       map[int]string // chunk -> peer that served it
 	bad      map[string]bool
 	f        *os.File
@@ -595,7 +597,13 @@ func (s *fetchState) getChunk(ctx context.Context, c *http.Client, p Peer, i int
 	fmt.Fprintf(s.log, "%d\n", i)
 	s.mu.Unlock()
 	if s.req.Progress != nil {
-		s.req.Progress(done)
+		// Workers finish in any order: report under pmu, and only a larger total, so the last call is the final size.
+		s.pmu.Lock()
+		if done > s.reported {
+			s.reported = done
+			s.req.Progress(done)
+		}
+		s.pmu.Unlock()
 	}
 	return nil
 }
