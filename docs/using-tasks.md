@@ -4,6 +4,10 @@ The web UI, working with tasks, agent mode, saved and scheduled tasks, and proje
 
 Part of the [Outpost user guide](USER-GUIDE.md).
 
+## Tasks from a chat
+
+Two things hold your work: **chats** and **projects**. Any chat has an **Ask | Task** switch next to the model box. **Ask** talks to a model as before. **Task** runs your message as a task with the defaults from Settings (planner, review, caps): the plan, questions and result show as a line under your message, with **Review plan** or **Answer** when it waits for you. The line opens the task's own page, which has a **‹ Chat** link back to the conversation. A task started from a chat with no project is unfiled and also shows in the **Inbox**; in a project's conversation it belongs to that project. **More options…** (next to Task) opens the full new-task form with your text filled in; that form is also reached at `#/new`. Messages that started a task are passed to later answers as "started as a task", so the chat keeps its thread. Existing tasks, saved tasks, schedules, API routes (`/api/tasks…`) and tokens are unchanged; `POST /api/chats/{id}/task` and `POST /api/chats/task` also work for chats with no project.
+
 ## Using the web UI
 
 - **Search (Ctrl+K, or Cmd+K on a Mac)** opens a box that jumps to any task, node, project, page or
@@ -27,7 +31,7 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 ## Working with tasks
 
 The web UI is laid out like a chat app. The sidebar lists your tasks and chats in groups; a task in a project shows the
-project name on its second line. Pinned tasks sit above the groups. The top of the sidebar is one boxed **＋ New** button. It opens a small menu: **New chat**, **New task**, **New project**, **New image** and **New 3D model**. Under it are plain rows for **Chat**, **Projects** (with the **Inbox** first and your pinned projects under it) and **Scheduled**.
+project name on its second line. Pinned tasks sit above the groups. The top of the sidebar is one boxed **＋ New** button. It opens a small menu: **New chat**, **New project**, **New image** and **New 3D model**. A task is a mode of a chat now: see *Tasks from a chat* below. Under it are plain rows for **Chat**, **Projects** (with the **Inbox** first and your pinned projects under it) and **Scheduled**.
 
 **Status icons.** Each row starts with an icon whose shape says the state (colour only backs it up): an amber ring
 with the right half filled is waiting on you (questions, plan ready); a green spinning arc is working; a dashed ring is

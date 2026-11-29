@@ -14,6 +14,7 @@ const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
 function chatReset() { chatCur = null; chatLive = {}; chatPickOpen = false; chatEditing = null; chatPendingInstr = null; chatPendingRun = false; chatPendingStash = []; }
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
+  pjModeSet('ask', true);
   chatPlaceholder();
   $('chat-title').textContent = 'New chat';
   chatChrome();
@@ -36,7 +37,8 @@ async function chatOpenProject(pid, id) {
 function chatChrome() {
   const proj = !!chatProject;
   $('chat-main').classList.toggle('in-project', proj);
-  $('pj-mode').classList.toggle('hidden', !proj);
+  $('pj-mode').classList.remove('hidden');
+  $('pj-mode').classList.toggle('plain', !proj); // a plain chat has Ask and Task; Research is chosen in the model box
   $('chat-note').classList.toggle('hidden', proj);
   setHTML('chat-new', proj ? '＋ <span class="hide-ph">New conversation</span>' : '＋ <span class="hide-ph">New chat</span>');
   chatPlaceholder();
@@ -209,7 +211,7 @@ function chatTryOn(m, busy) {
 }
 function chatBubble(m, i, last) {
   const busy = !!(chatCur && chatCur.busy);
-  if (m.role === 'user' && m.auto) return `<div class="pj-auto">${esc(m.auto)}</div>${chatProject ? pjTaskCards(m.tasks) : ''}`;
+  if (m.role === 'user' && m.auto) return `<div class="pj-auto">${esc(m.auto)}</div>${pjTaskCards(m.tasks)}`;
   if (m.role === 'user') {
     if (chatEditing === m.id) {
       return `<div class="bubble-row"><div class="bubble-edit"><textarea id="chat-edit-text" rows="3" aria-label="Edit message">${esc(m.text)}</textarea>
@@ -224,13 +226,13 @@ function chatBubble(m, i, last) {
     }).join('')}</div>` : '';
     const started = (m.tasks || []).length; // a message that started a task (project conversations) is not answered, so it is not edited
     const acts = `<div class="chat-acts">${chatVer(m, busy)}${started ? '' : `<button data-edit="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Change this message and answer again">✎ Edit</button>`}<button data-copy-msg="${i}" title="Copy the text">⧉ Copy</button>${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
-    return `<div class="bubble-row"><div class="bubble-col"><div class="bubble">${esc(m.text)}${pics}${docs}</div>${acts}</div></div>${chatProject ? pjTaskCards(m.tasks) : ''}`;
+    return `<div class="bubble-row"><div class="bubble-col"><div class="bubble">${esc(m.text)}${pics}${docs}</div>${acts}</div></div>${pjTaskCards(m.tasks)}`;
   }
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
   const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version">↻ Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer">⧉ Copy</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here">⑂ Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>`;
   const pj = chatProject; // project conversations add what the planner read, the research question and where it was saved, and the tasks it started
-  if (m.error) return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}${pj ? pjPlannerFix(m) : ''}</div>${m.note ? `<div class="sub">${esc(m.note)}</div>` : ''}${acts}</div>${pj ? pjTaskCards(m.tasks) : ''}`;
-  return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pj ? pjReads(m.reads) : ''}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta ? `<div class="sub">${meta}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pj ? pjTaskCards(m.tasks) : ''}`;
+  if (m.error) return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}${pj ? pjPlannerFix(m) : ''}</div>${m.note ? `<div class="sub">${esc(m.note)}</div>` : ''}${acts}</div>${pjTaskCards(m.tasks)}`;
+  return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pj ? pjReads(m.reads) : ''}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta ? `<div class="sub">${meta}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}`;
 }
 // A day line above the first message of each day: Today, Yesterday, the weekday this week, else the date.
 function chatDayLabel(at) {
@@ -360,7 +362,7 @@ function chatRenderLive() {
 async function chatSend() {
   const text = $('chat-text').value.trim(), images = chatImg.payload(), docs = chatImg.docs();
   if (!text && !images.length && !docs.length) return;
-  if (chatProject && pjMode === 'task') { await pjStartTask(text); return; } // Task: start it in the project from the text
+  if (pjMode === 'task') { await pjStartTask(text); return; } // Task: start it as a task (in the project, or unfiled for a plain chat)
   $('chat-send').disabled = true;
   // Research in a project is chosen per message with the Ask | Task | Research switch.
   const node = chatProject && pjMode === 'research' ? 'research' : $('chat-node').value;

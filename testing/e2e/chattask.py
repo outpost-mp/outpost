@@ -1,0 +1,41 @@
+# Task mode in a plain chat: Ask | Task switch, the task card under the message, the task page's link back to the chat.
+import asyncio, os
+E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
+S = E + "shots/chattask/"
+os.makedirs(S, exist_ok=True)
+from playwright.async_api import async_playwright
+U = "https://127.0.0.1:18460"
+pw = open(E + "pw.txt").read().strip()
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
+        errs = []
+        for scheme, w in [("light", 1440), ("dark", 390)]:
+            ctx = await b.new_context(ignore_https_errors=True, viewport={"width": w, "height": 900}, color_scheme=scheme)
+            pg = await ctx.new_page()
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            await pg.goto(U + "/")
+            await pg.fill("#pw", pw); await pg.click("button[type=submit]")
+            await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(2000)
+            # New menu: chat and project only; tasks start from the chat's Task mode.
+            await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#pj-mode"); await pg.wait_for_timeout(500)
+            assert await pg.locator('#new-menu [data-new="task"]').count() == 0, "no New task entry"
+            assert await pg.locator('#pj-mode [data-mode="research"]').is_hidden(), "plain chat has no Research switch"
+            await pg.click('#pj-mode [data-mode="task"]')
+            assert (await pg.inner_text("#chat-send")) == "Start task"
+            await pg.fill("#chat-text", "Write hello.py that prints hello world.")
+            await pg.click("#chat-send")
+            await pg.wait_for_selector(".pj-tline", timeout=30000)
+            assert "#/chat/" in pg.url, pg.url
+            await pg.screenshot(path=S + f"card-{scheme}-{w}.png")
+            href = await pg.get_attribute(".pj-ttitle", "href")
+            assert href.endswith("/full"), href
+            await pg.click(".pj-ttitle"); await pg.wait_for_selector("#tv-chat:not(.hidden)", timeout=15000)
+            await pg.screenshot(path=S + f"task-{scheme}-{w}.png")
+            await pg.click("#tv-chat"); await pg.wait_for_selector(".pj-tline")
+            await ctx.close()
+        await b.close()
+        assert not errs, errs
+    print("ok")
+asyncio.run(main())

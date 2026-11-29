@@ -141,11 +141,11 @@ let pjMode = 'ask', pjPrevNode = 'planner';
 function pjModeSet(mode, quiet) {
   const node = $('chat-node');
   if (mode === 'research' && node.value !== 'research') { pjPrevNode = node.value; node.value = 'research'; }
-  else if (mode !== 'research' && node.value === 'research') node.value = [...node.options].some((o) => o.value === pjPrevNode) && pjPrevNode !== 'research' ? pjPrevNode : 'planner';
+  else if (mode !== 'research' && node.value === 'research') node.value = [...node.options].some((o) => o.value === pjPrevNode) && pjPrevNode !== 'research' ? pjPrevNode : chatProject ? 'planner' : 'auto';
   pjMode = mode;
   document.querySelectorAll('#pj-mode [data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   $('chat-send').textContent = mode === 'task' ? 'Start task' : mode === 'research' ? 'Research' : 'Send';
-  $('pj-more').classList.toggle('hidden', !(mode === 'task' && chatProject));
+  $('pj-more').classList.toggle('hidden', mode !== 'task');
   if (!quiet) { if (!chatCur) chatPickRender(); $('chat-text').focus(); }
 }
 // Picking Research in the model box is the same as the Research switch.
@@ -159,7 +159,7 @@ $('pj-more').onclick = (e) => {
   e.preventDefault();
   const pid = chatProject, text = $('chat-text').value;
   location.hash = '#/new';
-  setTimeout(() => { ntSetProject(pid); if (text) { $('nt-prompt').value = text; autoGrow($('nt-prompt')); } renderNew(); }, 0);
+  setTimeout(() => { if (pid) ntSetProject(pid); if (text) { $('nt-prompt').value = text; autoGrow($('nt-prompt')); } renderNew(); }, 0);
 };
 // Task: start the message as a task in this project, with the project's settings, and record it in the conversation.
 async function pjStartTask(text) {
@@ -174,11 +174,11 @@ async function pjStartTask(text) {
       tasksSeq++; await refresh();
       await chatLoad(chatCur.id);
     } else {
-      const r = await post('/api/chats/task', { text, project_id: chatProject });
+      const r = await post('/api/chats/task', { text, project_id: chatProject || '' });
       toast('Task started');
       $('chat-text').value = ''; $('chat-text').style.height = '';
       tasksSeq++; await refresh();
-      location.hash = `#/projects/${chatProject}/chats/${r.chat}`;
+      location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.chat}` : '#/chat/' + r.chat;
     }
     pjConvsFetch();
   } catch (e) { toast(e.message, 4000); }
@@ -187,15 +187,18 @@ async function pjStartTask(text) {
 
 // One line per task a message started, live, under it: status icon, title, status and the
 // button that answers it when it waits on you. The full detail is in the Threads pane.
+// A task a plain chat started has no project page to open in: it opens as its own page, with a link back to the chat.
+const pjTaskHref = (t) => '#/tasks/' + esc(t.id) + (t.chat_id && !t.project_id ? '/full' : '');
 function pjTaskLine(t, f) {
   const tone = taskTone(t);
-  const act = t.needs_you ? `<a class="pj-open" href="#/tasks/${esc(t.id)}"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>` : '';
-  return `<div class="pj-tline ${t.resolved ? 'resolved' : ''}">${statusIcon(taskIconKey(t))}<span class="pj-tarrow" aria-hidden="true">↳</span><a class="pj-ttitle" href="#/tasks/${esc(t.id)}">${esc(t.title)}</a>
+  const href = pjTaskHref(t);
+  const act = t.needs_you ? `<a class="pj-open" href="${href}"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>` : '';
+  return `<div class="pj-tline ${t.resolved ? 'resolved' : ''}">${statusIcon(taskIconKey(t))}<span class="pj-tarrow" aria-hidden="true">↳</span><a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
     <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t))}</span>${WORKING.includes(t.status) && f ? pjStrip(f.subtasks, 'strip pj-mini') : ''}${act}</div>`;
 }
 function pjTaskCards(ids) {
   if (!(ids || []).length) return '';
-  const byId = {}; projectTasks(chatProject).forEach((t) => { byId[t.id] = t; });
+  const byId = {}; (tasks || []).forEach((t) => { byId[t.id] = t; });
   const feed = {}; ((pjData && pjDataFor === chatProject && pjData.feed) || []).forEach((f) => { feed[f.id] = f; });
   const html = ids.filter((id) => byId[id]).map((id) => pjTaskLine(byId[id], feed[id])).join('');
   return html ? `<div class="pj-cards-under">${html}</div>` : '';
@@ -210,12 +213,12 @@ function pjEventLine(e) {
   return `<div class="pj-auto pj-ev"><span>${esc(e.text)}</span>${a ? ` <a href="#" data-act="${a[0]}" data-id="${esc(chatProject)}">${a[1]}</a>` : ''}</div>`;
 }
 function pjCardsSigFor() {
-  if (!chatCur || !chatProject) return '';
-  const ev = pjEventSig();
+  if (!chatCur) return '';
+  const ev = chatProject ? pjEventSig() : '';
   const ids = new Set(); chatCur.messages.forEach((m) => (m.tasks || []).forEach((id) => ids.add(id)));
   if (!ids.size) return ev;
   const feed = {}; ((pjData && pjDataFor === chatProject && pjData.feed) || []).forEach((f) => { feed[f.id] = f; });
-  return ev + '#' + projectTasks(chatProject).filter((t) => ids.has(t.id)).map((t) => [t.id, t.title, t.status, t.done, t.total, t.round, t.updated, t.resolved, t.needs_you, (feed[t.id] || {}).result, ((feed[t.id] || {}).subtasks || []).join('')].join('|')).join(';');
+  return ev + '#' + (tasks || []).filter((t) => ids.has(t.id)).map((t) => [t.id, t.title, t.status, t.done, t.total, t.round, t.updated, t.resolved, t.needs_you, (feed[t.id] || {}).result, ((feed[t.id] || {}).subtasks || []).join('')].join('|')).join(';');
 }
 // What the answer was written with: the files it read, as chips that open the viewer.
 function pjKnownFiles() {

@@ -585,8 +585,9 @@ func TestChatTaskEndpoint(t *testing.T) {
 	if w := call("nope", `{"text":"x"}`); w.Code != 404 {
 		t.Fatalf("unknown chat %d", w.Code)
 	}
-	if w := call(plain.ID, `{"text":"x"}`); w.Code != 400 {
-		t.Fatalf("plain chat %d %s", w.Code, w.Body)
+	// A chat with no project starts an unfiled task; here the test controller has no planner, so it is refused like the next one.
+	if w := call(plain.ID, `{"text":"x"}`); w.Code == 200 {
+		t.Fatalf("plain chat task without a planner: %s", w.Body)
 	}
 	if w := call(conv.ID, `{"text":"  "}`); w.Code != 400 {
 		t.Fatalf("empty %d", w.Code)
@@ -688,5 +689,22 @@ func TestChatTaskOwnership(t *testing.T) {
 	}
 	if n := len(c.chatSummariesFor(adminID, "all")); n != 1 {
 		t.Fatalf("admin sees %d chats", n)
+	}
+}
+
+// A chat message that was run as a task is followed by a short assistant line in the model's history,
+// so the turns alternate; messages without tasks are unchanged.
+func TestChatHistoryTaskMessage(t *testing.T) {
+	h := chatHistory([]ChatMsg{
+		{ID: "1", Role: "user", Text: "hi"}, {ID: "2", Role: "assistant", Text: "hello"},
+		{ID: "3", Role: "user", Text: "build it", Tasks: []string{"task_1"}},
+		{ID: "4", Role: "user", Text: "and then?"},
+	})
+	roles := ""
+	for _, m := range h {
+		roles += m.Role[:1]
+	}
+	if roles != "suauau" {
+		t.Fatalf("roles %q", roles)
 	}
 }
