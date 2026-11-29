@@ -365,9 +365,7 @@ function chatSendKeySet(ctrl) {
   chatPlaceholder();
   const c = document.getElementById('set-chatkey'); if (c) c.checked = ctrl;
 }
-$('chat-text').addEventListener('keydown', (e) => {
-  if (composerEnterSends(e)) { e.preventDefault(); chatSend(); }
-});
+composerAttach($('chat-text'), chatSend);
 $('chat-key').onclick = () => chatSendKeySet(!chatCtrlSend());
 const chatNew = () => {
   if (chatProject) { const h = `#/projects/${chatProject}/chats/new`; if (location.hash === h) chatOpenProject(chatProject, ''); else location.hash = h; return; }

@@ -249,3 +249,4 @@ function ntFill(q) {
   return missed;
 }
 $('nt-prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) startTask(); });
+composerAttach($('nt-prompt'), null);

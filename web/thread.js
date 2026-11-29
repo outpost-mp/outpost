@@ -728,7 +728,7 @@ $('tm-stop').onclick = async () => {
   try { await post(`/api/tasks/${curTask()}/cancel`); toast('Stopped'); } catch (e) { toast(e.message, 4000); }
   pollTask(); refresh();
 };
-$('tm-text').addEventListener('keydown', (e) => { if (composerEnterSends(e)) { e.preventDefault(); sendTaskMessage(); } });
+composerAttach($('tm-text'), sendTaskMessage);
 function autoGrow(el) { el.style.height = 'auto'; if (el.scrollHeight) el.style.height = Math.min(el.scrollHeight, 220) + 'px'; } // a hidden box measures 0: leave it auto
 $('tm-text').addEventListener('input', (e) => autoGrow(e.target));
 

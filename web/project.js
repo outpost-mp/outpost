@@ -940,7 +940,7 @@ async function ibStart() {
 $('ib-send').onclick = ibStart;
 function ibKey() { $('ib-key').textContent = chatCtrlSend() ? 'Ctrl+Enter' : 'Enter'; $('ib-key').title = chatCtrlSend() ? 'Ctrl+Enter sends. Click to make Enter send instead.' : 'Enter sends. Click to require Ctrl+Enter instead.'; }
 $('ib-key').onclick = () => { chatSendKeySet(!chatCtrlSend()); ibKey(); };
-$('ib-text').addEventListener('keydown', (e) => { if (composerEnterSends(e)) { e.preventDefault(); ibStart(); } });
+composerAttach($('ib-text'), ibStart);
 $('ib-text').addEventListener('input', () => autoGrow($('ib-text')));
 $('ib-more').onclick = (e) => { e.preventDefault(); const text = $('ib-text').value; location.hash = '#/new'; setTimeout(() => { ntSetProject(''); if (text) { $('nt-prompt').value = text; autoGrow($('nt-prompt')); } renderNew(); }, 0); };
 
