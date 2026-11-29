@@ -729,7 +729,12 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 /* The panel overlays the page at every width; the list underneath does not move. */
 @media (max-width: 1100px) { .nv-row { grid-template-columns: 180px minmax(0, 1fr) 150px 210px; } .nv-row > .r { display: none; } }
 @media (max-width: 860px) {
-  .nv-row { grid-template-columns: minmax(0, 1fr) auto; } .nv-row > :nth-child(3) { display: none; }
+  /* Phone and narrow windows: one column per row (node, then model, then buttons) so nothing is clipped. */
+  .nv-row:not(.dn) { grid-template-columns: minmax(0, 1fr); gap: 8px; } .nv-row:not(.dn) > :nth-child(3) { display: none; }
+  .nv-row:not(.dn) .nv-c1 { align-items: flex-start; } .nv-row:not(.dn) .nv-c1 b { overflow-wrap: anywhere; }
+  .nv-row:not(.dn) .nv-c1 .nv-sub { overflow-wrap: anywhere; }
+  .nv-row:not(.dn) > .nv-min { padding-left: 28px; } .nv-row:not(.dn) > .nv-min > .nv-ell { white-space: normal; overflow-wrap: anywhere; }
+  .nv-row:not(.dn) .nv-acts { justify-content: flex-start; flex-wrap: wrap; padding-left: 28px; }
   .nv-split { grid-template-columns: 1fr; } .nv-list { position: static; }
   .nv-toggle button { padding: 5px 8px; }
   .nd { box-shadow: none; border-left: 0; } .nd-head { padding: 10px 12px; } .nd-body { padding: 12px; }
