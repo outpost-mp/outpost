@@ -190,14 +190,15 @@ let page = 'new', pageArg = null;
 let paneTask = null;
 // paneChat is the conversation chosen in the address of a project page (#/projects/<id>/chats/<chat>; 'new' is an empty one).
 let paneChat = null;
-const onTask = () => page === 'task' || (page === 'project' && !!paneTask);
-const curTask = () => (page === 'task' ? pageArg : page === 'project' ? paneTask : null);
+// A plain chat shows its task in a pane beside it too (#/chat/<chat>/tasks/<task>).
+const onTask = () => page === 'task' || ((page === 'project' || page === 'chat') && !!paneTask);
+const curTask = () => (page === 'task' ? pageArg : page === 'project' || page === 'chat' ? paneTask : null);
 // taskToProject sends #/tasks/<id> to the task's project page (the Inbox when it has none); the address is replaced, so Back works.
 async function taskToProject(id) {
   let t = taskById(id);
   if (!t) { try { t = await api('/api/tasks/' + encodeURIComponent(id)); } catch (e) { t = null; } }
   if (!/^#\/tasks\//.test(location.hash)) return; // the person moved on meanwhile
-  location.replace(t && !(t.chat_id && !t.project_id) ? `#/projects/${t.project_id || 'inbox'}/tasks/${id}` : `#/tasks/${id}/full`); // a task a plain chat started opens on its own page
+  location.replace(t && t.chat_id && !t.project_id ? `#/chat/${t.chat_id}/tasks/${id}` : t ? `#/projects/${t.project_id || 'inbox'}/tasks/${id}` : `#/tasks/${id}/full`); // a task a plain chat started opens beside that chat
 }
 function route() {
   ntDraft.flush(); tmDraft.flush(); if (typeof ibDraft !== 'undefined') ibDraft.flush();
@@ -211,7 +212,9 @@ function route() {
   pageArg = page === 'task' || page === 'chat' || page === 'project' || page === 'stash' ? m[2] || null : null;
   const pm = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/tasks\/([\w-]+)/);
   if (pm && !matchMedia('(min-width: 1100px)').matches) { location.replace('#/tasks/' + pm[1] + '/full'); return; } // too narrow for a pane: the task's own page
-  paneTask = pm ? pm[1] : null;
+  const cm = page === 'chat' && location.hash.match(/^#\/chat\/[\w-]+\/tasks\/([\w-]+)/);
+  if (cm && !matchMedia('(min-width: 1100px)').matches) { location.replace('#/tasks/' + cm[1] + '/full'); return; }
+  paneTask = pm ? pm[1] : cm ? cm[1] : null;
   const pc = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/chats\/([\w-]+)/);
   paneChat = pc ? pc[1] : null;
   document.querySelectorAll('[data-page]').forEach((el) => el.classList.toggle('hidden', el.dataset.page !== page));
@@ -222,7 +225,7 @@ function route() {
   document.title = page === 'task' ? 'Outpost' : 'Outpost · ' + ({ new: 'New task', image: 'New image', cad: 'New 3D model' }[page] || page[0].toUpperCase() + page.slice(1));
   refreshIcons();
   clampHints();
-  document.body.classList.toggle('on-task', page === 'task' || page === 'project');
+  document.body.classList.toggle('on-task', page === 'task' || page === 'project' || (page === 'chat' && !!paneTask));
   closeSide();
   clearTimeout(taskTimer);
   liveClose();
@@ -231,7 +234,7 @@ function route() {
   if (page === 'settings') loadSettings();
   if (page === 'spending') loadSpending();
   if (page === 'users') loadUsers();
-  if (page === 'chat') chatOpen(pageArg);
+  if (page === 'chat' && !(chatCur && chatWant === pageArg && !chatProject && pageArg)) chatOpen(pageArg); // moving between a chat's tasks does not reload the chat
   if (page === 'stash') stashRoute();
   if (page === 'project') projectRoute();
   if (typeof imgRoute === 'function') imgRoute(page);
