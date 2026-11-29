@@ -570,4 +570,6 @@ func (c *Controller) placementRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/placement", c.auth(c.handleGetPlacement))
 	mux.HandleFunc("POST /api/placement", c.authSession(c.handleSavePlacement))
 	mux.HandleFunc("POST /api/placement/undo", c.authSession(c.handlePlacementUndo))
+	mux.HandleFunc("GET /api/placement/best-all", c.auth(c.handleBestAllPreview))
+	mux.HandleFunc("POST /api/placement/best-all", c.authSession(c.handleBestAllApply))
 }

@@ -1041,6 +1041,41 @@ async function bestLoad(id, target) {
   $('best-all').onclick = () => { close('modal-best'); openLoad(bestNode); };
 }
 
+// "Pick best for all": preview one coding model per node (GET /api/placement/best-all), one confirm loads them.
+let ballRows = [];
+$('btn-best-all').onclick = async () => {
+  $('ball-err').classList.add('hidden');
+  $('ball-go').disabled = true;
+  setHTML('ball-list', '<div class="sub">Checking every node…</div>');
+  $('ball-sum').textContent = '';
+  open('modal-best-all');
+  let r;
+  try { r = await api('/api/placement/best-all'); } catch (e) { $('ball-err').textContent = e.message; $('ball-err').classList.remove('hidden'); setHTML('ball-list', ''); return; }
+  ballRows = r.rows || [];
+  const chg = ballRows.filter((x) => x.state === 'change'), same = ballRows.filter((x) => x.state === 'same'), skip = ballRows.filter((x) => x.state === 'skip');
+  const tps = (o) => o.est_tok_s ? ` · ~${tpsFmt(o.est_tok_s)} tok/s` : '';
+  const row = (o, note) => `<div class="ball-row"><span class="ball-name" title="${esc(o.name)}">${esc(o.name)}</span><div class="ball-what"><b>${esc(o.label)}</b>${tps(o)}<div class="sub wrap">${note}</div></div></div>`;
+  setHTML('ball-list',
+    chg.map((o) => row(o, `${o.prev ? `Replaces ${esc(o.prev)}. ` : ''}${o.download ? `Downloads ${bytes(o.bytes)}.` : 'Already on its disk.'}`)).join('') +
+    same.map((o) => row(o, 'Already loaded; stays as it is.')).join('') +
+    (skip.length ? `<details class="ball-skips"><summary class="sub">${skip.length} node${skip.length > 1 ? 's' : ''} left alone</summary>${skip.map((o) => `<div class="ball-row"><span class="ball-name">${esc(o.name)}</span><div class="ball-what sub">${esc(o.why)}</div></div>`).join('')}</details>` : '') ||
+    '<div class="note warn">No online node can load a model right now.</div>');
+  $('ball-sum').textContent = chg.length ? `${chg.length} to load, ${same.length} already right` : '';
+  $('ball-go').disabled = !chg.length;
+  if (!chg.length && (same.length || skip.length)) setHTML('ball-list', '<div class="note">Nothing to change: every node that can be changed already has its best model.</div>' + $('ball-list').innerHTML);
+};
+$('ball-go').onclick = async () => {
+  const picks = ballRows.filter((x) => x.state === 'change').map((x) => ({ node: x.node, model: x.model }));
+  $('ball-go').disabled = true;
+  try {
+    const r = await post('/api/placement/best-all', { picks });
+    close('modal-best-all');
+    const sk = (r.skipped || []).length;
+    toast(`Setting up ${r.started} node${r.started === 1 ? '' : 's'}; progress shows on each node card${sk ? `. ${sk} left alone because things changed` : ''}`, 6000);
+    refresh();
+  } catch (e) { $('ball-err').textContent = e.message; $('ball-err').classList.remove('hidden'); $('ball-go').disabled = false; }
+};
+
 // Filter bar controls (static markup in index.html).
 $('nf-q').addEventListener('input', () => { nodeQuery = $('nf-q').value; renderNodes(); });
 $('nf-q').addEventListener('keydown', (e) => { if (e.key === 'Escape' && nodeQuery) { nodeQuery = ''; $('nf-q').value = ''; renderNodes(); } });

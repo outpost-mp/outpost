@@ -1318,6 +1318,16 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .best-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 2px; }
 .best-foot { margin-top: 10px; }
 
+/* Pick best for the whole cluster */
+#btn-best-all span { color: var(--accent); }
+.ball-row { display: flex; gap: 10px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--line); }
+.ball-row:first-child { border-top: 0; }
+.ball-name { flex: 0 0 9em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ball-what { flex: 1; min-width: 0; }
+.ball-skips { margin-top: 10px; }
+.ball-skips summary { cursor: pointer; }
+@media (max-width: 600px) { .ball-row { flex-direction: column; gap: 2px; } .ball-name { flex: none; } }
+
 /* New 3D model page (cad.js, viewer3d.js) */
 .cad-card { margin-top: 12px; }
 .cad-two { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px; margin-top: 10px; }
@@ -1873,7 +1883,7 @@ body.is-user [data-admin] { display: none !important; }
 /* A plain user looks at the cluster but cannot change it: controls on the Nodes and Models pages and in node details are greyed
    and inert (the controller refuses the requests too). Looking things up (details, filters, search, job list) keeps working. */
 body.is-user :is([data-page="nodes"], [data-page="models"], #node-drawer) :is(button, select, input, textarea, summary):not([data-act="node-detail"]):not([data-act="node-chip"]):not([data-act="node-drawer-close"]):not([data-act="node-drawer-go"]):not([data-act="label-filter"]):not([data-act="node-select"]):not([data-act="open-job"]):not([data-act="cat-filter"]):not(#cat-search) { pointer-events: none; opacity: .45; }
-body.is-user #btn-add, body.is-user #btn-check { display: none; }
+body.is-user #btn-add, body.is-user #btn-check, body.is-user #btn-best-all { display: none; }
 .ro-banner { display: none; }
 body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 
