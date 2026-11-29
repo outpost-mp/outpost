@@ -365,6 +365,7 @@
       <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
       <div class="section-head"><h2>Nodes</h2><span class="sub u2" id="node-count"></span><span class="spacer"></span>
         <div class="nv-toggle" id="node-view-toggle" role="group" aria-label="Node view" hidden><button data-act="node-view" data-node-view="list">List</button><button data-act="node-view" data-node-view="detail">Detailed list</button></div>
+        <button id="btn-best-all" title="Propose the best coding model for every online node at once, then load them after one confirm"><span aria-hidden="true">★</span> Pick best for all</button>
         <button id="btn-check" title="Run a short model call, a command and a connection test on every online node">Check cluster</button>
         <button id="btn-add" class="primary">Add node</button></div>
       <div id="node-summary"></div>
@@ -1092,6 +1093,16 @@
     <div id="best-list"></div>
     <div class="error-msg hidden" id="best-err"></div>
     <div class="modal-foot"><button id="best-all">See all models…</button><span class="spacer"></span><button data-close>Cancel</button><button class="primary" id="best-go">Load this model</button></div>
+  </div>
+</div>
+
+<div id="modal-best-all" class="overlay hidden">
+  <div class="modal best-modal">
+    <h3>Best models for the whole cluster</h3>
+    <p class="hint">One coding model per node, ranked for each node's memory, disk and target speed. Where several nodes could run the same model, they get different ones that are nearly as good. Nothing running is interrupted; busy, paused, offline and Manual nodes are left alone.</p>
+    <div id="ball-list"></div>
+    <div class="error-msg hidden" id="ball-err"></div>
+    <div class="modal-foot"><span class="sub" id="ball-sum"></span><span class="spacer"></span><button data-close>Cancel</button><button class="primary" id="ball-go">Load these models</button></div>
   </div>
 </div>
 

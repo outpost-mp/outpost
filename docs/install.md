@@ -343,6 +343,14 @@ list of the three best coding models for that node, best first, each with how it
 speed on CPU machines, the reason and how much would be downloaded. Choose one and press **Load this
 model** (the model loaded now is unloaded first), or **See all models…** for the full Load dialog. If
 nothing fits, it says why. It uses the same ranking as **Recommended**.
+**Pick best for all** (admins, in the Nodes header next to **Check cluster**) does the same for every node at
+once. It first shows a proposal, one coding model per node with what it replaces and what would be
+downloaded, and changes nothing until you press **Load these models**. Nodes are handled strongest first; when a
+node's second or third pick is nearly as good (same fit, at least 60% the size) and no other node got it, the
+node takes that one, so the cluster holds different models (useful for peer review) rather than copies of one.
+Offline, paused, Manual, outside-hours and pooled nodes, and any node running a job or setting up a model, are
+left alone and listed under "left alone"; the check is repeated when you confirm, so nothing running is
+interrupted. Each change shows up in the Ready models log with **Undo**.
 The full card shows **Recommended**: the biggest coding model that should still run fast on that
 node, with the reason and a one-click **Load**. How it is chosen:
 - A model that fits fully in GPU memory counts as fast.
