@@ -752,6 +752,8 @@
           <p class="hint">A read-only token for that one repository: on GitHub a fine-grained token with <em>Contents: Read-only</em>, on GitLab a personal or project token with the <em>read_api</em> scope, on Gitea or Forgejo a token with <em>read:repository</em>. It is stored encrypted on the controller, never sent to nodes, and only ever sent to that repository's server (<code>api.github.com</code> for github.com). Moving the repository to another server removes it. It is not shown again after saving. Leave it empty for a public repository.</p>
           <div id="set-ghtest-out" class="hint"></div>
           <label class="check"><input type="checkbox" id="set-ghupd"> Check for new releases and download them (on by default)</label>
+          <label for="set-ghhours">How often to check <span class="hint">(the Check now button on the Nodes page always works)</span></label>
+          <select id="set-ghhours"><option value="1">Every hour</option><option value="3">Every 3 hours</option><option value="6">Every 6 hours (default)</option><option value="12">Every 12 hours</option><option value="24">Daily</option><option value="168">Weekly</option></select>
           <label class="check"><input type="checkbox" id="set-ghauto"> Install them automatically: idle nodes update first, then the controller once no task is working. Off means you click Update everything on the Nodes page. After a rollback, the version you left is skipped.</label>
           <div class="modal-foot"><button class="primary" id="set-ghupd-save">Save</button></div>
         </div>
