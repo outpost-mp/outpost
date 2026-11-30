@@ -855,12 +855,24 @@ function openPjEdit(id, focusName) {
   const p = projectById(id); if (!p) return;
   setHTML('pj-edit-body', `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}">
     <label for="pj-edit-instr">Project instructions</label>
-    <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code> in the files).</p>
+    <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files).</p>
     <textarea id="pj-edit-instr" rows="6" spellcheck="false" placeholder="e.g. Tests use pytest. Keep Python 3.9 compatible.">${esc(p.instructions || '')}</textarea>
+    <div class="draft-row"><button type="button" class="small" id="pj-edit-draft" title="The project's planner reads the files and writes a first draft here. Nothing is saved until you press Save.">Draft from the files</button><span class="hint" id="pj-edit-draft-note"></span></div>
     ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
     <div class="modal-foot"><span class="spacer"></span><button data-close-edit>Cancel</button><button class="primary" data-act="proj-edit-save" data-id="${esc(p.id)}">Save</button></div>`);
   $('pj-edit-body').querySelector('[data-close-edit]').onclick = () => closeModal('modal-pj-edit');
   $('pj-edit-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pj-edit-body').querySelector('[data-act=proj-edit-save]').click(); } };
+  $('pj-edit-draft').onclick = async () => {
+    const btn = $('pj-edit-draft'), note = $('pj-edit-draft-note');
+    btn.disabled = true; note.textContent = 'Reading the files…';
+    try {
+      const r = await post('/api/projects/' + encodeURIComponent(id) + '/draft-instructions', {});
+      const ta = $('pj-edit-instr');
+      ta.value = ta.value.trim() ? ta.value.trim() + '\n\n' + r.text : r.text;
+      note.textContent = 'Draft added. Edit it, then Save.';
+    } catch (e) { note.textContent = e.message; }
+    btn.disabled = false;
+  };
   openModal('modal-pj-edit');
   const f = focusName ? $('pj-edit-name') : $('pj-edit-instr');
   f.focus(); if (focusName) f.select();

@@ -324,7 +324,9 @@ cap. Design-variant (mockup) plans cannot be edited.
 Settings has a **Project instructions** box for standing rules, like a `CLAUDE.md` ("vendor all
 dependencies, no cgo, keep the web UI vanilla JS"). The text is copied into each task when you create it
 and goes at the top of every planner, worker, reviewer and fix prompt of that task. If the task's files
-contain an `OUTPOST.md` at the root, its text is added as well. Both together are cut at 8,000 characters
+contain an `OUTPOST.md` at the root, its text is added as well; with no `OUTPOST.md` (or an empty one) an
+`AGENTS.md` is used, and failing that a `CLAUDE.md`, so a repo that already has one for another tool works
+as it is. Only the first file found is used. Both together are cut at 8,000 characters
 so a small local model keeps room for the code. Changing the box affects new tasks only.
 
 A project has its own **Instructions** box too (**Edit** in the project's menu: right-click the project, or press **⋯** on its card or page). For a task in that project they are added
@@ -336,6 +338,12 @@ not add testify"). The rule appears under the project's instructions (**Edit** i
 **Dismiss**; nothing changes until you choose. The last 5 suggestions are kept. With Claude or OpenRouter
 this is one small call counted in the task's cost, and it is skipped if it would pass the cap.
 
+**Draft from the files.** In the project's Instructions dialog, **Draft from the files** has the project's
+planner read the file list and key files (README, build and package manifests, an existing instruction file) and
+write a first set of rules into the box, like `/init` in Claude Code. If the box already has text, the draft is
+added below it. Nothing is saved until you press **Save**, so edit freely. With Claude or OpenRouter as the planner
+this is one small call counted in spending. Untested with real local models.
+
 ### The project's searchable files
 
 **Searchable files** at the top of a project page opens the project's own searchable folder in Artifacts (made the first time you press it).
@@ -346,7 +354,10 @@ task log says how many were given. A task that plans with Claude or OpenRouter d
 documents never leave your machines; the log says so. A project's folder is not listed on the Artifacts page
 (it is reached from the project) and is deleted with the project. See [Artifacts](chat-and-api.md#artifacts-files-your-chats-can-search)
 for how files are stored and searched. Untested: real embedding models and how much the passages help real
-local planners. Agent-mode tasks do not search the files themselves yet.
+local planners. Fix rounds and investigate subtasks (agent mode) can search the files themselves with a
+`search_docs` tool, offered only when the project's searchable files hold something and the model reading
+the results runs on a node (not when the task's planner is Claude or OpenRouter and the planner itself is
+running the step).
 
 ### Tests first, context warnings and the model scorecard
 
