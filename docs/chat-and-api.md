@@ -144,7 +144,7 @@ conversation, a round **↓** button appears above the message box and takes you
 there; under an answer, **Regenerate** asks again, **Try on…** asks again on another node (or Auto), and
 **Branch** starts a new chat with the conversation up to that point (its images and instructions come
 too). Nothing is thrown away: the earlier message or answer, and everything that followed it, stays as a
-version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 20 per message; beyond that the oldest
+version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
 goes). Only the version on screen is sent to the model. **Copy** copies a message's text.
 
 **Instructions** (top bar) are standing rules for one chat, for example "Answer in Go. Short answers,
