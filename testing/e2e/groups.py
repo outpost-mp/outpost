@@ -32,6 +32,13 @@ async def main():
         # The UI's own confirm dialog (confirm.js) replaced the native one: accept it as it appears.
         await ctx.add_init_script(ACCEPT_ASK)
         await login(pg)
+        # the checks below count chats, tasks and groups: start from none, whatever earlier scripts left on the rig
+        for t in await pg.evaluate(GET, "/api/tasks"):
+            await pg.evaluate(POST, [f"/api/tasks/{t['id']}", None, "DELETE"])
+        for g in await pg.evaluate(GET, "/api/groups"):
+            await pg.evaluate(POST, [f"/api/groups/{g['id']}", None, "DELETE"])
+        for c in await pg.evaluate(GET, "/api/chats?project=all"):
+            await pg.evaluate(POST, [f"/api/chats/{c['id']}", None, "DELETE"])
         t1 = (await pg.evaluate(POST, ["/api/tasks", {"prompt": "Write a hello world script in Python"}]))["id"]
         t2 = (await pg.evaluate(POST, ["/api/tasks", {"prompt": "Write a word counter in Python"}]))["id"]
         for t in (t1, t2):  # a task waiting on the plan is in Needs you; stop them so they are plain rows

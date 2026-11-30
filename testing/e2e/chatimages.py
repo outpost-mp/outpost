@@ -35,6 +35,10 @@ async def main():
             await pg.fill("#pw", pw); await pg.click("button[type=submit]")
             await pg.wait_for_selector("#tile-nodes, #side-tasks"); await pg.wait_for_timeout(2500)
             await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard"); await pg.wait_for_timeout(800)
+            if MODE == "novision":
+                # Auto may switch a node to a vision model when the node allows it, so the refusal is for a chosen model
+                await pg.click("[data-specific]"); await pg.locator(".mpick-n").first.click()
+                assert await pg.input_value("#chat-node") not in ("auto", "research")
             await pg.evaluate(PASTE, base64.b64encode(png()).decode())
             await pg.wait_for_selector("#chat-imgs .img-chip")
             warn = await pg.locator("#chat-img-warn").is_visible()

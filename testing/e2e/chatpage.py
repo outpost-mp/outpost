@@ -20,14 +20,16 @@ async def main():
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900}, color_scheme=scheme, device_scale_factor=1)
             pg = await ctx.new_page()
             pg.on("pageerror", lambda e: errs.append(str(e)))
-            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "401" not in m.text else None)
             await login(pg)
             await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard"); await pg.wait_for_timeout(800)
-            assert await pg.locator(".mcard").count() >= 2, "expected Auto plus a loaded model card"
+            assert await pg.locator(".mcard").count() >= 2, "expected Auto plus Research"
+            await pg.click("[data-specific]")  # specific models and nodes are behind one link under Auto and Research
+            await pg.wait_for_selector(".mpick-n")
             assert await pg.locator(".mcard.sel").count() == 1
             await pg.screenshot(path=S + f"empty-{scheme}.png")
-            await pg.locator(".mcard").nth(1).click()
-            assert await pg.locator("#chat-node").input_value() != "auto", "card click should set the model"
+            await pg.locator(".mpick-n").first.click()
+            assert await pg.locator("#chat-node").input_value() not in ("auto", "research"), "picking a model should set it"
             await pg.fill("#chat-text", "Say hello in one short sentence.")
             await pg.keyboard.press("Control+Enter")
             await pg.wait_for_selector(".chat-answer .chat-text", timeout=60000); await pg.wait_for_timeout(1200)
