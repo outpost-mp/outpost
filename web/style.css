@@ -190,6 +190,9 @@ button.new-task[aria-expanded="true"] { border-color: var(--muted); }
 .side-row:hover { background: var(--tint); }
 .side-row.active { background: var(--tint); font-weight: 600; }
 .side-rows .side-pins { margin: 0 0 0 14px; }
+.side-row .ico { flex: none; opacity: .85; }
+.side-row .badge + .badge { margin-left: 4px; }
+.side-label { padding: 10px 10px 3px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .new-task.active { border-color: var(--muted); }
 /* The whole sidebar between the logo and the account row scrolls as one; the search row sticks to its top. */
 .side-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }

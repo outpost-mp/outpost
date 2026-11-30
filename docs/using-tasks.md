@@ -32,7 +32,7 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
 
 The web UI is laid out like a chat app. The sidebar lists your tasks and chats in groups; a task in a project shows the
 project name on its second line. Pinned tasks sit above the groups. The top of the sidebar is one boxed **＋ New** button. It opens a small menu: **New chat**, **New project**, **New image** and **New 3D model**. A task is a mode of a chat now: see *Tasks from a chat* below. Under it are plain rows for **Chat**, **Projects** (with your pinned projects under it) and **Scheduled**.
-The bottom of the sidebar is one account row: your initial, your Outpost name and **Nodes: N** (an amber dot appears when any node is offline). Click it (or press Esc to close) for the menu: cluster status, **Nodes**, **Models**, **Spending**, **Settings**, **Users** (admins only), the version, **Search**, the licence and source links, and **Sign out**.
+**Nodes** and **Models** have their own rows under **Cluster**, just below Scheduled (Nodes shows an offline count and an update badge). The bottom of the sidebar is one account row: your initial, your Outpost name and **Nodes: N** (an amber dot appears when any node is offline). Click it (or press Esc to close) for the menu: cluster status, **Spending**, **Settings**, **Users** (admins only), the version, **Search**, the licence and source links, and **Sign out**.
 
 **Status icons.** Each row starts with an icon whose shape says the state (colour only backs it up): an amber ring
 with the right half filled is waiting on you (questions, plan ready); a green spinning arc is working; a dashed ring is
@@ -41,7 +41,7 @@ failed; a red ring with "!" is done but its tests fail; a gray ring with a squar
 check is done. A chat shows a speech bubble, with pulsing dots while it is answering. The same icons appear on the
 project page and at the top of a task.
 
-**Groups.** The sidebar is always grouped: Pinned, then one collapsible section per group, then **No group**. Inside
+**Groups.** The sidebar is always grouped: Pinned, then one collapsible section per group, then **No group** (until you make a first group, the rows simply sit under the search box and the **No group** heading is hidden). Inside
 each group the rows are ordered by status, newest first within the same status: waiting on you, working (and chats that
 are answering), waiting for project, paused, failed, done with failing tests, stopped, then done and idle chats together.
 A group is a named, coloured folder that holds tasks and chats

@@ -78,9 +78,10 @@ function renderSideTasks(force) {
     const list = rest.filter((i) => i.g === id).sort(byStatus);
     const nd = list.filter((i) => i.t && taskTone(i.t) === 'needs').length;
     if ((!g || filtering) && !list.length) return '';
-    const closed = !!groupClosed[id || '_none'];
+    const bare = !g && !groups.length; // no groups yet: the "No group" header would only be noise
+    const closed = !bare && !!groupClosed[id || '_none'];
     const head = g ? groupHeadHTML(g, list.length, nd, closed)
-      : `<div class="gsec-h gc-none" data-gtoggle="_none" tabindex="0" role="button" aria-expanded="${!closed}"><span class="gchev" aria-hidden="true">${closed ? '▸' : '▾'}</span><i class="gsq" aria-hidden="true"></i><span class="gname">No group</span><span class="gct">${list.length}</span></div>`;
+      : bare ? '' : `<div class="gsec-h gc-none" data-gtoggle="_none" tabindex="0" role="button" aria-expanded="${!closed}"><span class="gchev" aria-hidden="true">${closed ? '▸' : '▾'}</span><i class="gsq" aria-hidden="true"></i><span class="gname">No group</span><span class="gct">${list.length}</span></div>`;
     const body = list.length ? list.map((i) => html(i, false)).join('') : (g ? `<p class="side-empty gempty">Drag a task or chat here.</p>` : '');
     return `<div class="gsec${closed ? ' closed' : ''}" data-gsec="${esc(id)}">${head}${body}</div>`;
   };
