@@ -118,6 +118,7 @@ Outpost can keep the right models loaded by itself, so you (and anyone else who 
 - **Manual nodes.** A node whose *Model control* is Manual (both "Let chat switch models here" and "Let tasks pick models here" off) is never changed. Its model stays what you loaded.
 - **Recent model changes** lists every automatic load, download and removal with the reason (a chat message, a task, "kept ready", an API request) and an **Undo** that puts the previous model back. The log keeps the last 200 changes in `placement_log.json` on the controller.
 - **The API waits instead of failing.** A request to `/v1/chat/completions` for a library model that is not loaded now loads it on an idle node (in Automatic mode) instead of returning 404, up to the download limit.
+- **Transfer speed.** While a model is being downloaded from the internet or copied from the controller or a peer, the node's details panel shows the current speed in megabits per second after the byte count (for example "· 412 Mbps"). It is averaged over the last few seconds and appears after about two seconds of progress. The Nodes list does not show it.
 
 ## Labels, working hours and Wake-on-LAN
 
