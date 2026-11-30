@@ -1163,7 +1163,7 @@ a.pj-cn:hover { text-decoration: underline; }
 }
 @media (max-width: 860px) {
   .pj-sub { display: none; }
-  .pj-bar .task-bar-tools { width: auto; margin-left: auto; }
+  .pj-bar .task-bar-tools { width: auto; max-width: 100%; margin-left: auto; flex-wrap: wrap; }
   .pj-bar .task-bar-main { flex-basis: auto; }
   .panel-open .pj-panel { width: 100vw; }
   .pj-rb { visibility: visible; }
