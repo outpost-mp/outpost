@@ -85,7 +85,7 @@ function projectRoute() {
 const pjChatMain = document.getElementById('chat-main');
 const pjChatHome = { parent: pjChatMain.parentElement, next: pjChatMain.nextElementSibling };
 function pjPlaceChat() {
-  const host = page === 'project' && paneChatSide ? $('pj-panel') : $('pj-conv'); // a conversation chosen in the Threads list lives in the pane
+  const host = $('pj-conv'); // the project chat stays here; a thread in the pane is shown in a frame (pjFrame)
   const inProj = pjChatMain.parentElement === $('pj-conv') || pjChatMain.parentElement === $('pj-panel');
   if (page === 'project') { if (pjChatMain.parentElement !== host) host.append(pjChatMain); }
   else if (inProj) {
@@ -108,7 +108,8 @@ async function pjConvsFetch() {
 function pjConvSync() {
   if (page !== 'project' || pjConvsFor !== pageArg) return;
   const pid = pageArg;
-  const id = pjConvSel === 'new' ? '' : pjConvSel || (pjConvs[0] ? pjConvs[0].id : '');
+  const main = pjMainChat();
+  const id = pjConvSel === 'new' ? '' : pjConvSel || main || (pjConvs[0] ? pjConvs[0].id : '');
   if (chatProject === pid && chatWant === id) return;
   chatOpenProject(pid, id);
 }
@@ -117,7 +118,16 @@ function pjConvChanged(c) {
   const row = pjConvs.find((x) => x.id === c.id);
   if (row) { row.title = c.title; row.messages = (c.messages || []).length; row.busy = c.busy; renderProjectPage(); }
 }
-const pjConvHref = (c) => `#/projects/${c.project_id || pageArg}/chats/${c.id}`;
+// The project chat: the conversation in the middle of the page. Its answers can start threads, the other
+// conversations of the project, which open in the pane (project_threads.go).
+function pjMainChat() {
+  const r = pjConvsFor === pageArg && pjConvs.find((c) => c.main);
+  if (r) return r.id;
+  const p = projectById(pageArg);
+  return (p && p.conv_chat_id && pjConvs.some((c) => c.id === p.conv_chat_id) && p.conv_chat_id) || '';
+}
+const pjIsThread = (c) => !!c && !c.main && c.id !== pjMainChat();
+const pjConvHref = (c) => (pjIsThread(c) && pjWide() ? `#/projects/${c.project_id || pageArg}/pane/${c.id}` : `#/projects/${c.project_id || pageArg}/chats/${c.id}`);
 const chatHref = (c) => (c.project_id ? `#/projects/${c.project_id}/chats/${c.id}` : '#/chat/' + c.id);
 function pjPlannerName(p) {
   const v = (p && p.planner) || '';
@@ -202,6 +212,18 @@ function pjTaskCards(ids) {
   const feed = {}; ((pjData && pjDataFor === chatProject && pjData.feed) || []).forEach((f) => { feed[f.id] = f; });
   const html = ids.filter((id) => byId[id]).map((id) => pjTaskLine(byId[id], feed[id])).join('');
   return html ? `<div class="pj-cards-under">${html}</div>` : '';
+}
+// One line per thread an answer started: title and whether it is still answering; it opens the thread in the pane.
+function pjThreadCards(ids) {
+  if (!(ids || []).length) return '';
+  const pid = chatProject || pageArg;
+  const html = ids.map((id) => {
+    const c = pjConvs.find((x) => x.id === id);
+    const href = pjWide() ? `#/projects/${pid}/pane/${id}` : `#/projects/${pid}/chats/${id}`;
+    const meta = !c ? 'Thread' : c.busy ? 'Thread · answering' : 'Thread · answered';
+    return `<div class="pj-tline pj-thline" data-thread="${esc(id)}">${statusIcon(c && c.busy ? 'chatbusy' : 'chat')}<span class="pj-tarrow" aria-hidden="true">↳</span><a class="pj-ttitle" href="${href}">${esc(c ? c.title : 'Thread')}</a><span class="pj-tmeta">${meta}</span></div>`;
+  }).join('');
+  return `<div class="pj-cards-under">${html}</div>`;
 }
 // A change in those cards redraws the conversation; nothing else does on a state push.
 function pjEventsFor() { return pjData && pjDataFor === chatProject && pjData.events ? pjData.events : []; }
@@ -346,20 +368,22 @@ function pjRow(t, f) {
 // The Conversations group: one compact row per conversation of the project, newest first.
 const PJ_CONV_ROWS = 8; // rows before "Show all"
 function pjConvRow(c) {
-  const active = chatProject === pageArg && chatWant === c.id;
-  const sub = c.busy ? 'Answering' : `${c.messages} message${c.messages === 1 ? '' : 's'}`;
-  return `<div class="pj-row pj-conv-row g-conv ${active ? 'active' : ''} ${ctxChat === c.id ? 'menu-open' : ''}" data-chat="${esc(c.id)}">${statusIcon(c.busy ? 'chatbusy' : 'chat')}
+  const main = !pjIsThread(c);
+  const active = main ? chatProject === pageArg && chatWant === c.id : paneChatSide === c.id;
+  const sub = (main ? 'Project chat · ' : '') + (c.busy ? 'Answering' : `${c.messages} message${c.messages === 1 ? '' : 's'}`);
+  return `<div class="pj-row pj-conv-row g-conv ${main ? 'pj-mainchat' : ''} ${active ? 'active' : ''} ${ctxChat === c.id ? 'menu-open' : ''}" data-chat="${esc(c.id)}" ${main ? 'data-main="1"' : ''}>${statusIcon(c.busy ? 'chatbusy' : 'chat')}
     <a class="pj-row-main" href="${esc(pjConvHref(c))}" ${active ? 'aria-current="true"' : ''}><span class="pj-row-t pj-1">${esc(c.title)}</span><span class="pj-row-m">${sub}</span></a>
     <span class="pj-row-r"><span>${ago(c.updated).replace(' ago', '')}</span><button class="pj-rb pj-conv-more" data-chat-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="${ctxChat === c.id}" aria-label="Actions for ${esc(c.title)}" title="Actions">⋯</button></span></div>`;
 }
 function pjConvSection(p) {
-  const list = pjConvsFor === p.id ? pjConvs : [];
+  const all = pjConvsFor === p.id ? pjConvs : [];
+  const list = [...all.filter((c) => !pjIsThread(c)), ...all.filter(pjIsThread)]; // the project chat first, then its threads, newest first
   const folded = pjFolded.has('convs');
   const shown = pjConvAll || list.length <= PJ_CONV_ROWS + 1 ? list : list.slice(0, PJ_CONV_ROWS);
   const more = list.length > shown.length ? `<button class="link-btn pj-showres" data-act="proj-convs-all">Show all ${list.length}</button>` : pjConvAll && list.length > PJ_CONV_ROWS + 1 ? '<button class="link-btn pj-showres" data-act="proj-convs-all">Show fewer</button>' : '';
-  const add = '<span class="spacer"></span><button class="link-btn" data-act="proj-conv-new" title="Start another conversation in this project">＋ New conversation</button>';
-  const head = `<div class="pj-sec-h"><button class="pj-toggle" data-act="proj-fold" data-key="convs" aria-expanded="${!folded}"><b>Conversations</b><span class="pj-n">· ${list.length}</span><span class="pj-chev" aria-hidden="true">${folded ? '›' : '⌄'}</span></button>${add}</div>`;
-  return `<section class="pj-sec convs">${head}${folded ? '' : (list.length ? shown.map(pjConvRow).join('') + more : '<p class="pj-none">No conversations yet. Ask something below to start one.</p>')}</section>`;
+  const add = '<span class="spacer"></span><button class="link-btn" data-act="proj-conv-new" title="Start a thread beside the project chat">＋ New thread</button>';
+  const head = `<div class="pj-sec-h"><button class="pj-toggle" data-act="proj-fold" data-key="convs" aria-expanded="${!folded}"><b>Threads</b><span class="pj-n">· ${list.length}</span><span class="pj-chev" aria-hidden="true">${folded ? '›' : '⌄'}</span></button>${add}</div>`;
+  return `<section class="pj-sec convs">${head}${folded ? '' : (list.length ? shown.map(pjConvRow).join('') + more : '<p class="pj-none">No threads yet. Ask something in the project chat: work that needs its own conversation opens here as a thread.</p>')}</section>`;
 }
 const ART_ICON = { shot: '▭', build: '⚙', result: '▣', pr: '⇄', resource: '▤', upload: '▤', folder: '▱' };
 const ART_KIND = { shot: 'Screenshot', build: 'Build', result: 'Result', pr: 'GitHub', resource: 'Searchable', upload: 'Uploaded', folder: 'Uploaded folder' };
@@ -409,7 +433,7 @@ function renderPjPanel(p) {
   }
   if (q) { // a search shows matches in every group, Resolved open, and the conversations that match
     const convs = (pjConvsFor === p.id ? pjConvs : []).filter((c) => c.title.toLowerCase().includes(q));
-    const cs = convs.length ? `<section class="pj-sec convs"><div class="pj-sec-h"><b>Conversations</b><span class="pj-n">· ${convs.length}</span></div>${convs.map(pjConvRow).join('')}</section>` : '';
+    const cs = convs.length ? `<section class="pj-sec convs"><div class="pj-sec-h"><b>Threads</b><span class="pj-n">· ${convs.length}</span></div>${convs.map(pjConvRow).join('')}</section>` : '';
     const body = cs + sec('waiting', 'Waiting on you') + sec('working', 'Working') + sec('idle', 'Idle') + sec('resolved', 'Resolved');
     return body || `<p class="pj-none">Nothing matches “${esc(pjQuery.trim())}”.</p>`;
   }
@@ -419,7 +443,7 @@ function renderPjPanel(p) {
       ${pjFolded.has('arts') ? '' : `<div class="pj-arts-wrap"><div class="pj-arts" id="pj-arts-row">${shown.map(pjArtCard).join('')}${arts.length > 4 ? `<button class="pj-acard pj-aall" data-act="proj-arts">View all ${arts.length}</button>` : ''}</div>
         <button class="pj-ascroll prev" data-act="proj-arts-scroll" data-dir="-1" aria-label="Scroll artifacts left" tabindex="-1">‹</button><button class="pj-ascroll next" data-act="proj-arts-scroll" data-dir="1" aria-label="Scroll artifacts right" tabindex="-1">›</button></div>`}</section>`
     : `<section class="pj-sec arts"><div class="pj-sec-h"><b>Artifacts</b><span class="pj-n">· 0</span>${up}</div><p class="pj-none">Screenshots, builds, result files, files you upload, pull requests and the project's <button class="link-btn" data-act="proj-stash">searchable files</button> show here.</p></section>`;
-  const none = list.length ? '' : '<p class="pj-none">No tasks yet. Ask something in the conversation, or start it as a task.</p>';
+  const none = list.length ? '' : '<p class="pj-none">No tasks yet. Ask something in the project chat, or start it as a task.</p>';
   return `${artsSec}
     ${pjConvSection(p)}
     ${sec('waiting', 'Waiting on you')}
@@ -470,7 +494,7 @@ function renderProjectPage() {
 
 function setPjPanel(open) {
   if (!open && paneTask) { pjPanelOpen = false; location.hash = '#/projects/' + pageArg; return; } // closing the pane closes the task in it
-  if (!open && paneChatSide) { pjPanelOpen = false; location.hash = `#/projects/${pageArg}/chats/${paneChatSide}`; return; } // a conversation goes back to the main view
+  if (!open && paneChatSide) { pjPanelOpen = false; location.hash = '#/projects/' + pageArg; return; } // closing the pane closes the thread in it; the project chat stays
   pjPanelOpen = open;
   if (pjWide()) { try { localStorage.setItem('pj-panel', open ? '1' : '0'); } catch (e) {} }
   renderProjectPage();
@@ -516,16 +540,19 @@ function pjPaneChrome() {
   const inTask = !!paneTask, inChat = !!paneChatSide, inSub = inTask || inChat; // a task or a conversation open in the pane
   $('pj-wrap').classList.toggle('pane-task', inSub);
   $('pj-wrap').classList.toggle('pane-chat', inChat);
-  $('pj-conv-away').classList.toggle('hidden', !inChat);
+  pjFrame(inChat ? paneChatSide : '');
   $('pj-tabs').classList.toggle('hidden', inSub);
   $('pj-find').classList.toggle('hidden', inSub || pjTabNow() !== 'threads');
   $('pj-pane-back').classList.toggle('hidden', !inSub);
-  $('pj-pane-full').classList.toggle('hidden', !inTask);
+  $('pj-pane-full').classList.toggle('hidden', !inTask && !(inChat && paneChatSide !== 'new'));
   if (inTask) $('pj-pane-full').href = '#/tasks/' + paneTask + '/full';
+  else if (inChat) $('pj-pane-full').href = `#/projects/${pageArg}/chats/${paneChatSide}`;
+  $('pj-pane-full').title = inChat ? 'Open this thread in the main view' : 'Open this task as a full page';
+  $('pj-pane-full').setAttribute('aria-label', $('pj-pane-full').title);
   $('pj-threads').classList.toggle('hidden', inSub || pjTabNow() !== 'threads');
   $('pj-context').classList.toggle('hidden', inSub || pjTabNow() !== 'context');
   ['threads', 'context'].forEach((k) => { const b = $('pj-tab-' + k); b.setAttribute('aria-selected', String(pjTabNow() === k)); b.tabIndex = pjTabNow() === k ? 0 : -1; b.classList.toggle('on', pjTabNow() === k); });
-  $('pj-panel').setAttribute('aria-label', inChat ? 'Conversation' : inTask ? 'Task' : pjTabNow() === 'context' ? 'Context' : 'Threads');
+  $('pj-panel').setAttribute('aria-label', inChat ? 'Thread' : inTask ? 'Task' : pjTabNow() === 'context' ? 'Context' : 'Threads');
   pjResizer.use(inSub ? PJ_W_TASK : PJ_W_LIST);
   pjResizer.refresh();
 }
@@ -626,8 +653,29 @@ async function pjStashUpload(fileList) {
 }
 $('pj-threads-btn').onclick = () => { if (pjPanelOpen && pjTab !== 'threads' && !paneTask) { pjSetTab('threads'); return; } setPjPanel(!pjPanelOpen); };
 $('pj-pane-back').onclick = () => { location.hash = '#/projects/' + pageArg; };
-$('pj-away-show').onclick = () => { if (paneChatSide) location.hash = `#/projects/${pageArg}/chats/${paneChatSide}`; };
-$('pj-away-new').onclick = () => { location.hash = `#/projects/${pageArg}/chats/new`; };
+// ---------- a thread in the pane ----------
+// The pane shows a thread as the UI itself in a frame (EMBED in app.js), so the project chat and a thread
+// are both live side by side. id '' empties the frame, which stops its live updates.
+function pjFrame(id) {
+  const f = $('pj-frame');
+  f.classList.toggle('hidden', !id);
+  if (!id) { if (f.dataset.chat) { f.dataset.chat = ''; f.src = 'about:blank'; } return; }
+  const key = pageArg + '/' + id;
+  if (f.dataset.chat === key) return;
+  f.dataset.chat = key;
+  const parent = id === 'new' ? '&parent=' + encodeURIComponent(pjMainChat()) : '';
+  f.src = `/?embed=1${parent}#/projects/${pageArg}/chats/${id}`;
+}
+// The frame says where it goes: a new thread got its id, or a link in it leads somewhere else.
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !e.data || !e.data.outpost || e.source !== $('pj-frame').contentWindow) return;
+  if (e.data.thread && page === 'project' && paneChatSide === 'new') {
+    $('pj-frame').dataset.chat = pageArg + '/' + e.data.thread; // already showing it: no reload
+    location.replace(`#/projects/${pageArg}/pane/${e.data.thread}`);
+    pjConvsFetch();
+  } else if (typeof e.data.go === 'string' && /^#\//.test(e.data.go)) location.hash = e.data.go;
+  else if (e.data.changed && page === 'project') pjConvsFetch();
+});
 $('pj-find-in').addEventListener('input', (e) => { pjQuery = e.target.value; renderProjectPage(); });
 $('pj-find-in').addEventListener('keydown', (e) => { if (e.key === 'Escape' && pjQuery) { e.stopPropagation(); e.target.value = ''; pjQuery = ''; renderProjectPage(); } });
 $('pj-tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) pjSetTab(b.dataset.tab); };
@@ -779,7 +827,7 @@ async function projPageAction(act, el) {
       return;
     }
     case 'proj-convs-all': pjConvAll = !pjConvAll; renderProjectPage(); return;
-    case 'proj-conv-new': location.hash = `#/projects/${pageArg}/chats/new`; if (!pjWide()) setPjPanel(false); return;
+    case 'proj-conv-new': location.hash = pjWide() && pjMainChat() ? `#/projects/${pageArg}/pane/new` : `#/projects/${pageArg}/chats/new`; if (!pjWide()) setPjPanel(false); return;
     case 'proj-res-all': pjView = 'resolved'; renderProjectPage(); return;
     case 'proj-res-back': pjView = ''; renderProjectPage(); return;
     case 'proj-fold': pjFold(el.dataset.key); renderProjectPage(); return;
@@ -1046,7 +1094,7 @@ function openPjDup(p) {
 // The conversation rows in the Threads pane and the ⋯ in the conversation's header open the chat menu (groups.js).
 $('pj-threads').addEventListener('click', (e) => {
   const main = e.target.closest('.pj-conv-row .pj-row-main');
-  if (main && pjWide() && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { // a conversation opens in this pane, the main view stays
+  if (main && pjWide() && !main.closest('[data-main]') && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { // a thread opens in this pane, the project chat stays
     e.preventDefault(); location.hash = `#/projects/${pageArg}/pane/${main.closest('.pj-conv-row').dataset.chat}`; return;
   }
   if (!pjWide() && main) setPjPanel(false); // on a phone the pane is a sheet: choosing a conversation closes it

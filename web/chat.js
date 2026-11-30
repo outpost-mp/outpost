@@ -7,6 +7,8 @@ let chatES = null, chatESId = '', chatCur = null, chatLive = {}, chatPickOpen = 
 // is moved into the middle of the page (project.js pjPlaceChat). chatProject is the project id while it shows one
 // of a project's conversations; chatWant is the chat id it should show ('' is a new, empty one).
 let chatProject = '', chatWant = '';
+// chatSentAt: when this browser last sent in a project chat; the answer to it opens the first thread it started (pjThreadOpen).
+let chatSentAt = 0;
 const chatVisible = () => page === 'chat' || (page === 'project' && !!chatProject);
 const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
@@ -27,7 +29,7 @@ async function chatOpen(id) {
 async function chatOpenProject(pid, id) {
   chatReset(); chatProject = pid; chatWant = id || '';
   chatPlaceholder();
-  $('chat-title').textContent = 'New conversation';
+  $('chat-title').textContent = EMBED_PARENT ? 'New thread' : 'New conversation';
   pjModeSet('ask', true);
   chatChrome();
   fillChatNodes();
@@ -41,7 +43,7 @@ function chatChrome() {
   $('pj-mode').classList.remove('hidden');
   $('pj-mode').classList.toggle('plain', !proj); // a plain chat has Ask and Task; Research is chosen in the model box
   $('chat-note').classList.toggle('hidden', proj);
-  setHTML('chat-new', proj ? '＋ <span class="hide-ph">New conversation</span>' : '＋ <span class="hide-ph">New chat</span>');
+  setHTML('chat-new', proj ? '＋ <span class="hide-ph">New thread</span>' : '＋ <span class="hide-ph">New chat</span>');
   chatPlaceholder();
 }
 // Model choice: Auto (the strongest free node) or a node with a model ready.
@@ -112,6 +114,7 @@ async function chatLoad(id) {
   chatRender();
   chatStream(id);
   if (chatProject && typeof pjConvChanged === 'function') pjConvChanged(chatCur);
+  chatThreadOpen();
 }
 function chatStream(id) {
   if (chatES && chatESId !== id) { chatES.close(); chatES = null; }
@@ -135,7 +138,16 @@ function chatStream(id) {
 let chatKick = null;
 function chatLoadSoon(id) { clearTimeout(chatKick); chatKick = setTimeout(() => { if (chatShows(id)) { chatLoad(id); chatListChanged(); } }, 150); }
 // The sidebar lists the plain chats and the project page its conversations; both follow the pushed state or poll, so nudge them.
-function chatListChanged() { if (chatProject) { if (typeof pjConvsFetch === 'function') pjConvsFetch(); } else if (typeof refreshGroups === 'function') refreshGroups(true); }
+// The answer to what this browser just sent in the project chat started a thread: open it in the pane, once.
+function chatThreadOpen() {
+  if (!chatSentAt || !chatProject || !chatCur || EMBED) return;
+  const last = chatCur.messages[chatCur.messages.length - 1];
+  if (!last || last.role !== 'assistant' || new Date(last.at).getTime() < chatSentAt - 60000) return; // still answering
+  const th = last.threads || [];
+  chatSentAt = 0;
+  if (th.length && page === 'project' && matchMedia('(min-width: 900px)').matches && !paneTask && !paneChatSide) location.hash = `#/projects/${chatProject}/pane/${th[0]}`;
+}
+function chatListChanged() { if (EMBED) embedTell({ changed: true }); if (chatProject) { if (typeof pjConvsFetch === 'function') pjConvsFetch(); } else if (typeof refreshGroups === 'function') refreshGroups(true); }
 function chatButtons() {
   const busy = chatCur && chatCur.busy;
   $('chat-more').classList.toggle('hidden', !chatCur);
@@ -258,7 +270,7 @@ function chatBubble(m, i, last) {
   if (!chatProject && m.research && chatRsPane()) return chatRsLine(m.research.stage, `#/chat/${chatCur.id}/research/${m.id}`, (m.research.lanes || []).length);
   const pj = chatProject; // project conversations add what the planner read, the research question and where it was saved, and the tasks it started
   if (m.error) return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}${pj ? pjPlannerFix(m) : ''}</div>${m.note ? `<div class="sub">${esc(m.note)}</div>` : ''}${acts}</div>${pjTaskCards(m.tasks)}`;
-  return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pj ? pjReads(m.reads) : ''}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta ? `<div class="sub">${meta}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}`;
+  return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pj ? pjReads(m.reads) : ''}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta ? `<div class="sub">${meta}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads) : ''}`;
 }
 // A day line above the first message of each day: Today, Yesterday, the weekday this week, else the date.
 function chatDayLabel(at) {
@@ -299,7 +311,8 @@ function chatRender() {
     const last = chatCur.messages[chatCur.messages.length - 1];
     if (last && last.role === 'assistant' && last.think) { chatThinkOpen[last.id] = true; delete chatThinkOpen.live; }
   }
-  setHTML('chat-msgs', instr + (chatProject && !chatCur.messages.length ? pjEmptyHead() : '') + chatMsgsHTML() + '<div id="chat-live"></div>');
+  const of = chatProject && chatCur.parent_id ? `<div class="chat-thread-of">A thread of the project chat${EMBED ? '' : ` · <a href="#/projects/${esc(chatProject)}/chats/${esc(chatCur.parent_id)}">open the project chat</a>`}</div>` : '';
+  setHTML('chat-msgs', of + instr + (chatProject && !chatCur.messages.length ? pjEmptyHead() : '') + chatMsgsHTML() + '<div id="chat-live"></div>');
   chatRenderLive();
   chatPaneRender();
   chatButtons();
@@ -409,13 +422,17 @@ async function chatSend() {
       if (chatPendingRun) body.run_code = true;
       if (chatPendingStash.length) body.stashes = chatPendingStash;
       if (chatProject) body.project_id = chatProject;
+      if (chatProject && EMBED_PARENT) body.parent_id = EMBED_PARENT; // a new thread in the pane
       const r = await post('/api/chats', body);
       $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
+      if (chatProject) chatSentAt = Date.now();
+      if (EMBED) { location.replace(`#/projects/${chatProject}/chats/${r.id}`); embedTell({ thread: r.id }); return; }
       location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id + (node === 'research' && chatRsPane() ? '/research' : ''); // Research opens in the pane
       return;
     }
     await post(`/api/chats/${chatCur.id}/messages`, { text, node, images, docs });
     $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
+    if (chatProject) chatSentAt = Date.now();
     await chatLoad(chatCur.id);
     if (node === 'research' && chatRsPane() && paneRes === null) location.hash = '#/chat/' + chatCur.id + '/research';
     if (chatProject) chatListChanged();
@@ -440,6 +457,7 @@ function chatSendKeySet(ctrl) {
 composerAttach($('chat-text'), chatSend);
 $('chat-key').onclick = () => chatSendKeySet(!chatCtrlSend());
 const chatNew = () => {
+  if (chatProject && (EMBED || (matchMedia('(min-width: 900px)').matches && typeof pjMainChat === 'function' && pjMainChat()))) { location.hash = `#/projects/${chatProject}/pane/new`; return; } // a new thread beside the project chat
   if (chatProject) { const h = `#/projects/${chatProject}/chats/new`; if (location.hash === h) chatOpenProject(chatProject, ''); else location.hash = h; return; }
   if (location.hash === '#/chat') chatOpen(null); else location.hash = '#/chat';
 };

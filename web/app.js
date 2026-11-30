@@ -184,12 +184,24 @@ function refreshIcons() {
 }
 const PAGES = ['new', 'image', 'cad', 'task', 'chat', 'scheduled', 'projects', 'project', 'stash', 'nodes', 'models', 'spending', 'settings', 'users'];
 let page = 'new', pageArg = null;
+// EMBED: this page is a project thread shown in a frame in the project page's side pane (project.js pjFrame).
+// It shows only that conversation; any other address it would open goes to the page around it.
+const EMBED = (() => { try { return window.top !== window && new URLSearchParams(location.search).has('embed'); } catch (e) { return false; } })();
+const EMBED_PARENT = EMBED ? new URLSearchParams(location.search).get('parent') || '' : ''; // a new thread's project chat
+document.documentElement.classList.toggle('embed', EMBED);
+let embedHash = location.hash;
+const embedTell = (msg) => { try { window.parent.postMessage(Object.assign({ outpost: true }, msg), location.origin); } catch (e) { /* the frame was closed */ } };
+if (EMBED) document.addEventListener('click', (e) => { // a link out of the thread opens in the page around it
+  const a = e.target.closest && e.target.closest('a[href^="#/"]');
+  if (!a || a.target === '_blank' || e.metaKey || e.ctrlKey || e.shiftKey || /^#\/projects\/[\w-]+\/chats\/[\w-]+/.test(a.getAttribute('href'))) return;
+  e.preventDefault(); e.stopPropagation(); embedTell({ go: a.getAttribute('href') });
+}, true);
 // paneTask is a task shown inside the project's Threads pane (#/projects/<id>/tasks/<task>,
 // wide screens only). The task view code asks onTask() and curTask() instead of page/pageArg.
 let paneTask = null;
 // paneChat is the conversation chosen in the address of a project page (#/projects/<id>/chats/<chat>; 'new' is an empty one).
 let paneChat = null;
-// paneChatSide is a conversation shown inside the Threads pane (#/projects/<id>/pane/<chat>, wide screens only): the chat view moves there and the main pane waits.
+// paneChatSide is a thread shown in the Threads pane (#/projects/<id>/pane/<chat>, wide screens only; 'new' is a new one): it is shown in a frame (project.js pjFrame) and the main view keeps the project chat.
 let paneChatSide = null;
 // paneRes is the research shown in a plain chat's right pane (#/chat/<chat>/research or .../research/<message>; 'latest' when no message is named), wide screens only.
 let paneRes = null;
@@ -204,6 +216,8 @@ async function taskToProject(id) {
   location.replace(t && t.chat_id && !t.project_id ? `#/chat/${t.chat_id}/tasks/${id}` : t && t.project_id ? `#/projects/${t.project_id}/tasks/${id}` : `#/tasks/${id}/full`); // a task a plain chat started opens beside that chat
 }
 function route() {
+  if (EMBED && !/^#\/projects\/[\w-]+\/chats\/[\w-]+/.test(location.hash)) { const h = location.hash; history.replaceState(null, '', embedHash); embedTell({ go: h }); return; } // the page around it opens other places
+  if (EMBED) embedHash = location.hash;
   ntDraft.flush(); tmDraft.flush();
   const m = location.hash.match(/^#\/(\w+)(?:\/([\w-]+))?/) || [];
   if (m[1] === 'inbox' || (m[1] === 'projects' && m[2] === 'inbox')) { location.replace('#/chat'); return; } // the Inbox is gone: Chat and Projects remain
@@ -226,7 +240,7 @@ function route() {
   const ps = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/pane\/([\w-]+)/);
   if (ps && !matchMedia('(min-width: 900px)').matches) { location.replace(`#/projects/${pageArg}/chats/${ps[1]}`); return; } // too narrow for a pane: the conversation in the main view
   paneChatSide = ps ? ps[1] : null;
-  paneChat = pc ? pc[1] : paneChatSide;
+  paneChat = pc ? pc[1] : null;
   document.querySelectorAll('[data-page]').forEach((el) => el.classList.toggle('hidden', el.dataset.page !== page));
   if (typeof pjPlaceTask === 'function') pjPlaceTask();
   if (typeof pjPlaceChat === 'function') pjPlaceChat();

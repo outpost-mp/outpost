@@ -1020,8 +1020,14 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 /* the conversation in the middle of the project page (the Chat page's view, moved in by project.js) */
 .pj-conv { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pj-conv.gone { display: none; }
-.pj-away { margin: auto; text-align: center; color: var(--muted); padding: 0 16px; }
-.pj-away h3 { color: var(--ink); margin: 0 0 6px; font-size: 16px; }
+/* a thread in the pane: the UI itself in a frame, showing only that conversation (EMBED in app.js) */
+.pj-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--bg); }
+.pj-thline .pj-ttitle { color: var(--ink); }
+.pj-mainchat .pj-row-m { color: var(--accent); }
+.chat-thread-of { font-size: 12.5px; color: var(--muted); margin: 4px 0 10px; }
+html.embed .topbar, html.embed .side, html.embed .side-scrim, html.embed .pj-bar, html.embed #pj-panel, html.embed .pj-gone { display: none !important; }
+html.embed .pj-wrap, html.embed .pj-wrap.panel-open { grid-template-columns: minmax(0, 1fr); }
+html.embed #app { grid-template-columns: minmax(0, 1fr); }
 .pj-panel > .chat-main { flex: 1; min-height: 0; }
 .pj-panel > .chat-main .chat-top { min-height: 36px; padding: 3px 12px; }
 .pj-gone:empty { display: none; }

@@ -1,0 +1,238 @@
+package main
+
+// Project threads. The project chat (the conversation in the middle of the project page, the
+// project's ConvChatID) answers quick questions itself and sends work that needs its own
+// back-and-forth to a thread: a project conversation with ParentID set to the project chat.
+// The model decides, by writing a [start thread] block (like [start task]); a model that never
+// writes one simply answers everything in the project chat. The page opens a new thread in the
+// right pane. A thread cannot start threads of its own.
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+const maxChatThreads = 3 // threads one answer may start
+
+var (
+	threadBlockRe = regexp.MustCompile(`(?is)\[start thread\]\s*(.*?)\s*\[/start thread\]`)
+	threadTitleRe = regexp.MustCompile(`(?im)^\s*title\s*:\s*(.+?)\s*$`)
+	threadBriefRe = regexp.MustCompile(`(?is)^\s*brief\s*:\s*`)
+)
+
+// projectThreadGuidance is added to the project chat's system prompt.
+const projectThreadGuidance = `
+This is the project chat: answer quick questions here briefly. For work that needs its own back-and-forth (reviewing code, investigating, designing, a long explanation), start a thread, a separate conversation beside this one, instead of answering at length:
+[start thread]
+Title: short name
+Brief: the owner's request in full and what to report back
+[/start thread]
+At most 3 per answer; say in one line what you started. Use [start task] when files should change.
+`
+
+// projectInThreadGuidance is added to a thread's system prompt.
+const projectInThreadGuidance = `
+This is a thread of the project chat: work on the brief in its first message and answer in full. Do not write [start thread] blocks.
+`
+
+type threadBlock struct{ title, brief string }
+
+// splitThreadBlocks takes the [start thread] blocks out of an answer. A block with no "Title:" line
+// is named after its first words.
+func splitThreadBlocks(text string) (string, []threadBlock) {
+	var out []threadBlock
+	for _, m := range threadBlockRe.FindAllStringSubmatch(text, -1) {
+		body := strings.TrimSpace(m[1])
+		if body == "" || len(out) >= maxChatThreads {
+			continue
+		}
+		title := ""
+		if t := threadTitleRe.FindStringSubmatchIndex(body); t != nil {
+			title = strings.TrimSpace(body[t[2]:t[3]])
+			body = strings.TrimSpace(body[:t[0]] + body[t[1]:])
+		}
+		body = strings.TrimSpace(threadBriefRe.ReplaceAllString(body, ""))
+		if body == "" {
+			body = title
+		}
+		if body == "" {
+			continue
+		}
+		if title == "" {
+			title = chatTitle(body)
+		}
+		out = append(out, threadBlock{title: clip(oneLine(title), 80), brief: clip(body, maxChatMsgChars)})
+	}
+	rest := strings.TrimSpace(threadBlockRe.ReplaceAllString(text, ""))
+	rest = regexp.MustCompile(`\n{3,}`).ReplaceAllString(rest, "\n\n")
+	return rest, out
+}
+
+func (ch *Chat) projectID() string {
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	return ch.ProjectID
+}
+
+// mainChatID is the project chat's id ("" before the first message).
+func (p *Project) mainChatID() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ConvChatID
+}
+
+// claimProjectChat makes chatID the project chat when the project has none (a new project's first
+// conversation), or when its chat was deleted.
+func (c *Controller) claimProjectChat(projectID, chatID string) {
+	p := c.getProject(projectID)
+	if p == nil {
+		return
+	}
+	convCreateMu.Lock()
+	defer convCreateMu.Unlock()
+	if cur := p.mainChatID(); cur != "" && c.getChat(cur) != nil {
+		return
+	}
+	p.mu.Lock()
+	p.ConvChatID = chatID
+	p.mu.Unlock()
+	if err := p.save(); err != nil {
+		log.Printf("project %s: could not save the project chat: %v", projectID, err)
+	}
+}
+
+// ensureMainChat gives a project that has conversations but no project chat one: its oldest
+// conversation that is not a thread. Projects made since conversations moved onto the Chat engine
+// have none recorded.
+func (c *Controller) ensureMainChat(projectID string) {
+	p := c.getProject(projectID)
+	if p == nil {
+		return
+	}
+	if cur := p.mainChatID(); cur != "" && c.getChat(cur) != nil {
+		return
+	}
+	var best *Chat
+	var bestAt time.Time
+	c.chatMu.Lock()
+	for _, ch := range c.chats {
+		ch.mu.Lock()
+		ok := ch.ProjectID == projectID && ch.ParentID == ""
+		at := ch.Created
+		ch.mu.Unlock()
+		if ok && (best == nil || at.Before(bestAt)) {
+			best, bestAt = ch, at
+		}
+	}
+	c.chatMu.Unlock()
+	if best != nil {
+		c.claimProjectChat(projectID, best.ID)
+	}
+}
+
+// startProjectThreads starts one thread per block from the project chat parentID: a new
+// conversation of the project with the brief as its first message, answered by the same choice
+// of model as the project chat. It returns the new threads' ids.
+func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []threadBlock) ([]string, error) {
+	par := c.getChat(parentID)
+	if par == nil {
+		return nil, errors.New("the project chat is gone")
+	}
+	par.mu.Lock()
+	owner, node, parent, runCode, instr := par.Owner, par.Node, par.ParentID, par.RunCode, par.Instructions
+	stashes := append([]string(nil), par.Stashes...)
+	par.mu.Unlock()
+	if parent != "" {
+		return nil, errors.New("a thread cannot start threads")
+	}
+	if node == chatResearch || node == "" {
+		node = chatPlanner
+	}
+	var ids []string
+	for _, b := range blocks {
+		now := time.Now()
+		ch := &Chat{ID: newID("chat"), Owner: owner, Title: b.title, Node: node, ProjectID: p.ID, ParentID: parentID,
+			RunCode: runCode, Instructions: instr, Stashes: stashes, Created: now, Updated: now, dir: c.chatsDir()}
+		c.chatMu.Lock()
+		if len(c.chats) >= maxChats {
+			c.chatMu.Unlock()
+			return ids, errors.New("too many chats; delete some first")
+		}
+		c.chats[ch.ID] = ch
+		c.chatMu.Unlock()
+		ch.mu.Lock()
+		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: b.brief, At: now})
+		c.beginAnswerLocked(ch, nil, 0) // unlocks ch.mu
+		ids = append(ids, ch.ID)
+	}
+	return ids, nil
+}
+
+// projectThreadsState lists the project's newest threads and their latest answers for the project
+// chat, after the owner's newest message.
+func (c *Controller) projectThreadsState(p *Project) string {
+	type row struct {
+		title, id, state, last string
+		at                     time.Time
+	}
+	var rows []row
+	c.chatMu.Lock()
+	for _, ch := range c.chats {
+		ch.mu.Lock()
+		if ch.ProjectID == p.ID && ch.ParentID != "" {
+			r := row{title: ch.Title, id: ch.ID, state: "answered", at: ch.Updated}
+			if ch.Busy != "" {
+				r.state = "working"
+			}
+			for i := len(ch.Messages) - 1; i >= 0; i-- {
+				if m := ch.Messages[i]; m.Role == "assistant" && m.Error == "" && m.Text != "" {
+					r.last = m.Text
+					break
+				}
+			}
+			rows = append(rows, r)
+		}
+		ch.mu.Unlock()
+	}
+	c.chatMu.Unlock()
+	if len(rows) == 0 {
+		return ""
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].at.After(rows[j].at) })
+	if len(rows) > 5 {
+		rows = rows[:5]
+	}
+	var b strings.Builder
+	b.WriteString("\nThreads in this project (newest first):\n")
+	for _, r := range rows {
+		fmt.Fprintf(&b, "- %s (%s) [%s]\n", r.title, r.id, r.state)
+		if r.last != "" {
+			fmt.Fprintf(&b, "  latest answer: %s\n", clip(oneLine(r.last), 400))
+		}
+	}
+	return b.String()
+}
+
+// projectThreadText is the thread rule for a conversation's system prompt: how to start threads in
+// the project chat, how to work in a thread. nil (the old single project conversation) gets the
+// project chat's rule.
+func projectThreadText(ch *Chat) string {
+	if ch == nil {
+		return projectThreadGuidance
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	return projectThreadTextLocked(ch)
+}
+
+func projectThreadTextLocked(ch *Chat) string {
+	if ch.ParentID != "" {
+		return projectInThreadGuidance
+	}
+	return projectThreadGuidance
+}
