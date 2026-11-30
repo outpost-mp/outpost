@@ -60,7 +60,7 @@ async def main():
             await in_frame(pg, f"chatCur && chatCur.id === '{th}' && chatCur.messages.length >= 2 && !chatCur.busy")
             fr = pg.frame_locator("#pj-frame")
             assert "missing an install section" in await fr.locator("#chat-msgs").inner_text()
-            assert await fr.locator(".chat-thread-of").is_visible()
+            assert await fr.locator(".pj-fwd").is_visible()
             await until(pg, f"chatCur && chatCur.id === '{main_id}'")  # still the project chat in the middle
             await pg.wait_for_timeout(600)
             await pg.screenshot(path=OUT + f"thread-open-{scheme}.png")
@@ -103,7 +103,7 @@ async def main():
         await pg.screenshot(path=OUT + "phone-card.png")
         await pg.click("#chat-msgs .pj-thline a")
         await until(pg, f"/^#\\/projects\\/{pid}\\/chats\\/chat_/.test(location.hash) && chatCur && chatCur.parent_id")
-        await pg.wait_for_selector("#chat-msgs .chat-thread-of")
+        await pg.wait_for_selector("#chat-msgs .pj-fwd")
         await pg.wait_for_timeout(400)
         await pg.screenshot(path=OUT + "phone-thread.png")
         assert not errors, errors
