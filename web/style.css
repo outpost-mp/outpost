@@ -734,6 +734,8 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .nv-bars { display: grid; grid-template-columns: 34px 1fr; gap: 3px 6px; align-items: center; font-size: 10.5px; color: var(--muted); }
 .nv-bars .bar { height: 5px; }
 .nv-acts { display: flex; justify-content: flex-end; gap: 6px; }
+.nv-chev { background: none; border: 0; box-shadow: none; font-size: 18px; line-height: 1; padding: 2px 10px; color: var(--muted); }
+.nv-row:hover .nv-chev, .nv-chev:focus-visible { color: var(--ink); }
 .nv-split { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; align-items: start; }
 .nv-list { position: sticky; top: 14px; }
 .nv-item { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; white-space: normal; }
@@ -1576,6 +1578,7 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .nf .chip.on { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-ink); }
 .nf .chip.on i { color: inherit; opacity: .8; }
 .nf-count { margin: 0 0 8px; }
+#models-list td:nth-child(2), #models-list td:nth-child(4) { white-space: nowrap; }
 .upd-banner { display: flex; align-items: center; gap: 10px; font-size: 12.5px; padding: 7px 12px; border-radius: 8px; background: var(--tint); margin: 0 0 10px; flex-wrap: wrap; }
 .small-link { font-size: 12.5px; }
 .nv-row.dn { grid-template-columns: 18px minmax(120px, 1.1fr) 130px minmax(150px, 1.4fr) 200px 76px 80px; gap: 12px; padding: 0 12px; min-height: 36px; font-size: 12.5px; }

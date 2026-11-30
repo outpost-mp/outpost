@@ -114,7 +114,7 @@ function renderUpdates() {
   } else if (note && note.bad) {
     bar0 = `<div class="upd-bar bad"><span class="ic" aria-hidden="true">⚠</span><span class="g"><b>Update stopped</b>: ${esc(note.text)}</span>${det}${total ? `<button id="btn-upd-all" class="primary" data-act="upd-all">Try again</button>` : ''}</div>`;
   } else if (total) {
-    const sub = `One node goes first and is checked, then the rest, then the controller (it restarts).${uc.offline ? ` ${uc.offline} offline node${uc.offline === 1 ? '' : 's'} update when back.` : ''}`;
+    const sub = uc.offline ? `${uc.offline} offline node${uc.offline === 1 ? '' : 's'} update when back.` : '';
     bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>${to ? 'v' + esc(to) + ' is available' : 'Updates are available'}</b> for ${parts.join(' and ')}<span class="sub">${esc(sub)}${g.checked && g.checked > '2000' ? ' Checked ' + ago(g.checked) + '.' : ''}</span></span>${det}<button id="btn-upd-all" class="primary" data-act="upd-all" title="Updates ${esc(parts.join(' and '))}: one node first, a quick check, the other nodes, and the controller last (it restarts).">Update everything</button></div>`;
   } else {
     const src = !g.enabled ? 'automatic checks are off' : g.branch ? `following the ${esc(g.branch)} branch` : 'Stable channel';
