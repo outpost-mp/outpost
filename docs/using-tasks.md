@@ -32,6 +32,7 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
 
 The web UI is laid out like a chat app. The sidebar lists your tasks and chats in groups; a task in a project shows the
 project name on its second line. Pinned tasks sit above the groups. The top of the sidebar is one boxed **＋ New** button. It opens a small menu: **New chat**, **New project**, **New image** and **New 3D model**. A task is a mode of a chat now: see *Tasks from a chat* below. Under it are plain rows for **Chat**, **Projects** (with the **Inbox** first and your pinned projects under it) and **Scheduled**.
+The bottom of the sidebar is one account row: your initial, your Outpost name and **Nodes: N** (an amber dot appears when any node is offline). Click it (or press Esc to close) for the menu: cluster status, **Nodes**, **Models**, **Spending**, **Settings**, **Users** (admins only), the version, **Search**, the licence and source links, and **Sign out**.
 
 **Status icons.** Each row starts with an icon whose shape says the state (colour only backs it up): an amber ring
 with the right half filled is waiting on you (questions, plan ready); a green spinning arc is working; a dashed ring is

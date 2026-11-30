@@ -19,7 +19,7 @@ async def main():
             await pg.goto(U + "/")
             await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("#login-form button[type=submit]")
             await pg.wait_for_selector("#side-tasks")
-            await pg.wait_for_selector("#nav-users:not(.hidden)")
+            await pg.wait_for_selector("#nav-users:not(.hidden)", state="attached")
             await pg.goto(U + "/#/users"); await pg.wait_for_selector("#us-form")
             name = NAME + scheme[0] + str(vw)
             await pg.fill("#us-name", name); await pg.click("#us-form button[type=submit]")
@@ -37,8 +37,8 @@ async def main():
             await p2.fill("#iv-new", "robins password"); await p2.fill("#iv-new2", "robins password")
             await p2.click("#invite-form button[type=submit]")
             await p2.wait_for_selector("#side-tasks")
-            await p2.wait_for_function("() => !document.getElementById('hdr-me').classList.contains('hidden')")
-            assert name in await p2.inner_text("#hdr-me")
+            await p2.wait_for_function("() => document.getElementById('acct-name').textContent.length > 0")
+            assert name in await p2.inner_text("#acct-name")
             assert await p2.locator("#nav-users:not(.hidden)").count() == 0, "a plain user sees the Users link"
             me = await p2.evaluate("() => fetch('/api/me').then(r => r.json())")
             assert me["role"] == "user", me

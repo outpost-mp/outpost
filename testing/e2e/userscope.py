@@ -109,7 +109,7 @@ async def main():
         pg = await ctx.new_page(); pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(U + "/"); await pg.wait_for_selector("#login:not(.hidden)")
         await pg.fill("#login-name", "admin"); await pg.fill("#pw", pw); await pg.click("#login-form button[type=submit]")
-        await pg.wait_for_selector("#side-tasks"); await pg.wait_for_selector("#nav-users:not(.hidden)")
+        await pg.wait_for_selector("#side-tasks"); await pg.wait_for_selector("#nav-users:not(.hidden)", state="attached")
         await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(800)
         links = [t.strip() for t in await pg.locator("#set-nav a:visible").all_inner_texts()]
         assert "Tasks" in links and "API keys" in links and "Memory" in links, links

@@ -101,6 +101,8 @@
     </div>
     <nav class="side-tasks" id="side-tasks" aria-label="Tasks and chats"></nav>
     <div class="side-foot">
+      <button class="acct-row" id="acct-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="acct-menu"><span class="acct-av" id="acct-av" aria-hidden="true"></span><span class="acct-text"><span class="acct-name" id="acct-name"></span><span class="acct-sub" id="acct-sub"></span></span><span class="acct-chev" aria-hidden="true">⌃</span></button>
+      <div class="acct-menu hidden" id="acct-menu" role="menu" aria-label="Account and cluster">
       <div class="cluster" id="side-cluster"></div>
       <nav class="side-nav" aria-label="Cluster">
         <a href="#/nodes" data-tab="nodes">Nodes <span class="badge hidden" id="badge-nodes"></span><span class="badge upd hidden" id="badge-updates"></span></a>
@@ -109,8 +111,10 @@
         <a href="#/settings" data-tab="settings">Settings</a>
         <a href="#/users" data-tab="users" id="nav-users" class="hidden">Users</a>
       </nav>
-      <div class="side-meta"><span id="hdr-me" class="hdr-me hidden"></span><span id="hdr-meta"></span><button class="link-btn" id="pal-open" aria-keyshortcuts="Control+K" title="Go to a task, node or page (Ctrl+K)">Search ⌃K</button><button class="link-btn" id="btn-logout">Sign out</button></div>
+      <div class="side-meta"><span id="hdr-meta"></span><button class="link-btn" id="pal-open" aria-keyshortcuts="Control+K" title="Go to a task, node or page (Ctrl+K)">Search ⌃K</button></div>
       <div class="legal">AGPL-3.0 · <a id="src-link" href="https://github.com/markpruden/outpost" target="_blank" rel="noopener">Source code</a> · <a href="/licenses" target="_blank" rel="noopener">Licenses</a></div>
+      <button class="acct-out" id="btn-logout" role="menuitem">Sign out</button>
+      </div>
     </div>
   </aside>
   <div class="scrim hidden" id="scrim"></div>
