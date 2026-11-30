@@ -9,7 +9,7 @@ You describe a task in the web UI; a planner (Claude API, or a local model on a 
 subtasks, asks questions if unclear, shows a plan to approve; nodes write the files in parallel; the
 controller reviews, runs tests on an exec-enabled node, fixes failures, and offers a zip.
 
-Read `README.md` (short overview) and `docs/USER-GUIDE.md` (index of the topic pages `docs/install.md`, `using-tasks.md`, `cluster.md`, `chat-and-api.md`, `operations.md`, `known-limits.md`: full user-facing behaviour) and `docs/ROADMAP.md` for what was built (rows 1 to 23, all
+Read `README.md` (short overview) and `docs/USER-GUIDE.md` (index of the topic pages `docs/install.md`, `using-tasks.md`, `cluster.md`, `chat-and-api.md`, `operations.md`, `known-limits.md`: full user-facing behaviour) and `docs/ROADMAP.md` (roadmap and feature list: rows 1 to 40, what was built, proposed and dropped) for what was built (rows 1 to 23, all
 shipped by 0.8.0) and the notes on what is untested.
 `docs/ARCHITECTURE.md` explains the data folders, node connection, task lifecycle and update flow.
 
@@ -115,8 +115,7 @@ although it is imported directly; harmless.
 - Playwright selectors: starter cards also contain words like "Python"; scope with `.opt >> text=...`.
 
 ## Rules for Claude Code work here
-- **Never edit `const Version` for a patch and never edit `docs/ROADMAP.md`**; the owner keeps the roadmap himself.
-  When a change affects a roadmap row, say which rows and give pasteable text in the PR description instead.
+- **Never edit `const Version` for a patch.** `docs/ROADMAP.md` is the single roadmap and feature list (merged with the old features list on 2026-11-30); since 2026-11-30 Claude Code work may and should edit it in the same PR as the change: add or update the row (and its note under "Built since 0.8.0"), mark dropped ideas under "Dropped", and name the rows changed in the PR description.
 - **Single binary, no runtime dependencies.** Nodes keep no job data after a job (models and the agent binary are fine).
 - **No home-lab specifics** (IPs, subnets, hostnames, logins) in code, scripts, docs, tests or commits;
   use `192.0.2.x`, `example.local`, `admin`, and keep real values overridable defaults.

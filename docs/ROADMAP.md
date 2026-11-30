@@ -1,10 +1,11 @@
-# Outpost roadmap (all rows built, 0.7.0 and 0.8.0)
+# Outpost roadmap and feature list
 
-Status: **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0.** The code is at v0.8.0. Plan written 2026-10-26 and edited 2026-10-27; status updated 2026-10-28.
-The release labels below (0.8, 0.9, 1.0, 1.1) are the original grouping. At the owner's request they were folded into one release, **0.8.0**, so nothing here ships as 0.9, 1.0 or 1.1. The next release after 0.8.0 is 0.9.
-Version policy: patch numbers go up automatically on every merge to main (0.8.1, 0.8.2, ...); minor and major bumps (0.9, 0.10, 1.0) are chosen deliberately. Two-digit parts such as 0.10.0 are allowed.
+This is the one document for what Outpost does, what was built when, what is proposed and what was dropped. The full behaviour of each feature is on the topic pages listed in [USER-GUIDE.md](USER-GUIDE.md); this page is the plan and the status. It replaces the separate roadmap and ideas lists that used to live outside the repo.
 
-All rows were approved by the owner on 2026-10-28 and built. **Nothing in 0.8.0 has been tested on the real cluster, real Windows or a real Mac**; see the 0.8.0 build notes below.
+Status (updated 2026-11-30): **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0; rows 24 and on are either proposals (24, 37) or built after 0.8.0 (25 to 36, 38 to 40; see "Built since 0.8.0").** The release labels below (0.7, 0.8, 0.9, 1.0, 1.1) are the original 2026-10 grouping, which was folded into 0.8.0. The base version moved to **1.0.0** on 2026-11-28, at the owner's say-so, right before the multi-user work.
+Version policy: patch numbers go up automatically on every merge to main; the minor rolls after patch 19 (0.8.19 to 0.9.0); a major bump (1.0.0, 2.0.0) is chosen deliberately. Two-digit parts such as 0.10.0 are allowed. Threads never edit `const Version`.
+
+Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 0.8.0 on has been tested on the real cluster, real Windows or a real Mac**, apart from what the owner reports back; see the build notes below and [known-limits.md](known-limits.md).
 
 | # | Feature | Release | Size | Decision |
 | --- | --- | --- | --- | --- |
@@ -32,6 +33,22 @@ All rows were approved by the owner on 2026-10-28 and built. **Nothing in 0.8.0 
 | 22 | Web lookups | 0.8 | S | Built in 0.8.0 |
 | 23 | Publish a build to the Updates tab | 0.8 | S | Built in 0.8.0 |
 | 24 | Tunnel pooling traffic over authenticated TLS | later | L | Proposed (design note only), not approved |
+| 25 | One workspace: chats, projects and tasks | 1.0 | L | Built (#300, #312, #313, #319, #320) |
+| 26 | Users and sign-in | 1.0 | L | Built (#311) |
+| 27 | Per-person data and route gate | 1.0 | M | Built (#311) |
+| 28 | Settings split: Mine and Cluster | 1.0 | S | Built (#311) |
+| 29 | Paid cloud models permission | 1.0 | S | Built (#311) |
+| 30 | Hands-off model placement, Pick best for all | 1.0 | L | Built (#310, #317) |
+| 31 | Artifacts: files and folders your chats can search (Stash merged in) | 1.0 | M | Built (#310 and earlier) |
+| 32 | Outpost as a tool for others: MCP server, Anthropic and Ollama APIs, embeddings | 0.20 | L | Built (#217, #218) |
+| 33 | Chat that works like Claude's: edit and retry, search, instructions, documents in, live preview, memory, run code, research, project chat reads files | 0.20 | L | Built (#216, #219 to #224) |
+| 34 | Chat polish 2: export, side-by-side compare, personas, token stats; disk-use view | 0.20 | M | Built (#276, #279) |
+| 35 | Headless saved tasks and the Run saved tasks token scope | 1.0 | S | Built (#308) |
+| 36 | Editor setup docs (VS Code, Cursor, Continue, JetBrains) | 1.0 | S | Built (#303) |
+| 37 | Command line for tasks and status (`outpost status`, `outpost task run --wait`) | later | S | Proposed; held until sign-in existed, now unblocked; not built |
+| 38 | The 2026-11-05 ideas list (field kit, pause and storage limits, task control, model serving, chat mode and the `/v1` API, labels, working hours, Wake-on-LAN, saved and scheduled tasks, palette, Spending page, plan time estimate, node sparklines, task search, best-of-N comparison, and more) | 0.9 to 0.20 | L | Built (#93 to #100, #145 to #147, #212 to #214) |
+| 39 | Smaller additions: 3D models and image generation, GPU speed check, per-node storage limit, Apple Silicon GPU figures, Mac nodes stay awake, release check interval, model catalog refreshes | 0.9 to 1.0 | M | Built (see the topic pages) |
+| 40 | Tasks run from any chat's Ask or Task switch and show in a pane beside it | 1.0 | M | Built (#319, #320); part of row 25 |
 
 Sizes: S is about a session of work, M two or three, L more than three. Each release ends with the build, test and zip routine described in `CLAUDE.md`.
 
@@ -276,6 +293,71 @@ Each project has an `OUTPOST.md` at its root, editable in project settings, that
 When a task's artifacts include `outpost-<platform>` binaries, the result card offers Publish to Updates, which uploads them as a release (`handleUploadRelease`). Updating the controller or nodes is still the user's click on the Updates tab, and rollback works as it does now. A task never updates the controller it is running on by itself.
 
 **Expectations:** local models alone will struggle with Outpost-sized changes. The realistic setup is Claude as planner and judge, the largest model on the biggest-RAM node for hard subtasks, and the GPUs for the rest. Agent mode and the index are what make that workable.
+
+---
+
+## Built since 0.8.0 (rows 25 to 40)
+
+Dates are 2026-11 unless noted. Each row's user-facing behaviour is described on the topic pages; the notes here say what the row covers and where it changed an earlier row. **All of it is untested on the real cluster, real Windows and a real Mac** unless the owner has said otherwise; each row was covered by Go tests and the local e2e rig only, and the owner reviewed several UI changes.
+
+### 25. One workspace: chats, projects and tasks (rows 11, 16 and 21 touched)
+
+Chat, Projects and Tasks are two places on screen with one conversation engine underneath. Tasks run from any chat's **Ask | Task** switch and show in a pane beside it; unfiled chat tasks carry `chat_id`; Scheduled lists saved chats (API routes and token scopes unchanged).
+
+- **Projects take in tasks.** Tasks with no project are listed in a built-in **Inbox** (virtual: they keep an empty `ProjectID`, so there is no migration; the Inbox is scoped to the signed-in person). A finished unfiled task can become a project.
+- **One engine.** A project conversation is a Chat with a `project_id`, answered by the Chat engine with the project's instructions, memory, file tools, `[start task]` blocks and research added. A project can hold several conversations; a chat can be moved into or out of a project; "Make this a task" starts the task in the chat's project.
+- **Migration.** Each project's old `chat.json` is copied into a chat once and never edited or deleted, so rolling back to an older binary loses nothing.
+- **Layout.** Chats are in the left sidebar; the right Chats panel is gone. One "+ New" menu (chat, project, image, 3D model; the full task form is under More options). The task page looks like Chat. Narrow screens and the `/full` link still use the full task page. `#/tasks/<id>` redirects to `#/projects/<project|inbox>/tasks/<id>`.
+- Row 11 now means projects with several conversations and an Inbox; row 21 instructions also reach the project conversation. No row was dropped.
+
+### 26 to 29. Multi-user
+
+- **26 Users and sign-in:** accounts with admin and user roles, one-time invite links, per-person sessions and API tokens, an audit log, last-admin protection (`users.go`, `docs/users.md`).
+- **27 Per-person data and route gate:** every owned item (tasks, chats, projects, saved tasks, Artifacts, groups, pictures, 3D models, memory) belongs to one person; another person's item returns 404. Routes are admin-only unless listed (`userdata.go`, `scopeRule` and `scopeGate` fail closed).
+- **28 Settings split:** Mine and Cluster settings; users see Nodes and Models read-only.
+- **29 Paid cloud models permission:** a user may use paid cloud planners only when an admin allows it.
+- Best guesses awaiting the owner's review: admins see only their own items (no everyone's-tasks view yet); a user's saved tasks run as that user; ntfy and webhook fire only for admin-owned events; MCP is admin-only; per-day spending is hidden from users; Artifact uploads are not auto-indexed for search.
+- **Not built:** project sharing, per-user chat instructions and planner defaults, a security-audit document update for multi-user.
+
+### 30. Hands-off model placement and Pick best for all
+
+A placement manager keeps a sensible model loaded on each node by itself (Ready models card, a change log with Undo, an Automatic or Manual Model control per node). **Pick best for all** (Nodes header) proposes the best model for every node at once, one confirm, skipping busy, offline and manual nodes. The 60% variety threshold in `place_all.go` is a guess to tune on the real cluster.
+
+### 31. Artifacts (the Stash merged in)
+
+The Stash and Artifacts pages became one, **Artifacts**; stash resources are "files", and a project's stash button is "Searchable files". Files and folders on the controller can be searched by chats with embeddings and citations; projects have their own artifacts. Nodes never store Artifacts or Resources.
+
+### 32 to 34. Chat features borrowed from Claude Desktop, NVIDIA PAIR and Open WebUI (2026-11-20 and 2026-11-22 gap lists)
+
+- **32:** the MCP server (`start_task`, `task_status`, `get_files`, `ask_local_model` and more; MCP-started tasks use local planners only by default), the Anthropic Messages and Ollama APIs with CORS, and `/v1/embeddings`.
+- **33:** edit and regenerate, chat search, per-chat instructions, project chat that reads files, PDF/DOCX/XLSX input (pure-Go PDF library, vendored), live preview in a sandboxed iframe with bundled Mermaid, memory, run code in chat, research mode with sources.
+- **34:** chat export, compare models side by side, personas, token stats, and the disk-use view.
+
+### 35 and 36. Headless saved tasks and editor docs
+
+A saved task can be marked **Headless**: every run is unattended (no questions, the plan approves itself, node planner only, sandboxed exec nodes only, 4 hour limit). The token scope **Run saved tasks** can only start Headless saved tasks and read their status (`POST /api/templates/{id}/run`, `GET /api/templates/{id}/status`). Editor docs replace IDE plugins, which stay dropped.
+
+### 37. Command line (proposed, held)
+
+`outpost status`, `outpost task run [--wait]`, `outpost task get` and `outpost task list` using `--controller` and an API token (`OUTPOST_TOKEN`); `--wait` exits 0 when the task's tests pass and 1 otherwise, so a self-hosted CI runner can use it. No new server endpoints. Approved on 2026-11-27, then held by the owner until sign-in existed; sign-in now exists, so it is unblocked. Not built.
+
+### Ideas not built or not decided
+
+- **Read-only share link for a task** (idea 46 of the 2026-11-05 list): an expiring scoped link, default 24 hours, revocable. Low value for one person; not built.
+- **MCP client connectors** (item 8 of the 2026-11-20 list): skipped by the owner for now; do not build unless asked again.
+- **Controller-stored model release button** (row 13 gap), **"load X" in chat**, **long stats history beyond one hour**, **audio (speech in and out)**, **task chains**, **priority queues**, **LAN discovery**, **Ollama or LM Studio as an engine**, **streamed tool calls on `/v1`**: noted as later, none approved.
+- Other candidates from the round 2 list (archive chats, a stateful `/v1` API, per-token limits, URL and YouTube documents, Escape handling) were proposed and are not recorded as approved; check before building.
+
+### Dropped (do not revive)
+
+- **SMB or NFS model share** between nodes (node-to-node transfers, row 13, replace it; an NFS folder is still fine as a backup target).
+- **Mock or simulated dev cluster** for contributors (the e2e rig with a stub Claude and fake llama-server is the answer).
+- **Mesh or Python 3D generation**: 3D is OpenSCAD only.
+- **Cron syntax** for schedules (the Scheduled page uses hours, daily, days, weekly, monthly).
+- **LaTeX and notebook output** for research.
+- **Plugins** (editor plugins, a pipelines or hooks system): they live outside the single binary.
+- **Strata inference engine** and **Bonsai models**: evaluated and not adopted.
+- Kept as they are: unsigned builds with SHA-256 checks; the integrated GPU is unused when a discrete GPU exists; CPU-only models are capped near 5 tokens per second.
 
 ---
 
