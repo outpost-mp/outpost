@@ -32,14 +32,28 @@ function projectCounts(id) {
   return c;
 }
 
+// Clusters of many projects get a filter row (like the Nodes page); a few projects need none.
+const PJ_FILTER_MIN = 6;
+let pjListQ = '', pjListChip = 'all';
+$('pj-q').oninput = (e) => { pjListQ = e.target.value; renderProjects(); };
+$('projects-filter').onclick = (e) => {
+  const b = e.target.closest('[data-pjchip]'); if (!b) return;
+  pjListChip = b.dataset.pjchip;
+  document.querySelectorAll('#projects-filter [data-pjchip]').forEach((x) => x.classList.toggle('on', x === b));
+  renderProjects();
+};
 function renderProjects() {
   if (page === 'project') { renderProjectPage(); return; }
-  const cards = (projects || []).map((p) => {
+  const all = projects || [];
+  $('projects-filter').classList.toggle('hidden', all.length < PJ_FILTER_MIN);
+  const pq = pjListQ.trim().toLowerCase(), shownP = all.length < PJ_FILTER_MIN ? all : all.filter((p) => (!pq || p.name.toLowerCase().includes(pq)) && (pjListChip === 'all' || projectCounts(p.id)[pjListChip] > 0));
+  const cards = shownP.map((p) => {
     const c = projectCounts(p.id);
+    const ts = projectTasks(p.id), last = ts.reduce((m, t) => (t.updated > m ? t.updated : m), '');
     const pills = [c.waiting ? `<span class="pill pj-needs">${c.waiting} waiting on you</span>` : '', c.working ? `<span class="pill pj-work">${c.working} working</span>` : '',
       c.idle ? `<span class="pill">${c.idle} idle</span>` : '', c.resolved ? `<span class="pill">${c.resolved} resolved</span>` : ''].join('');
     return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name">${p.pinned ? '<span class="pin-mark" aria-label="Pinned">📌</span>' : ''}▤ ${esc(p.name)}</span>
-      <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}</span>
+      <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}${last ? ' · active ' + ago(last) : ''}</span>
       <span class="pj-card-pills">${pills || '<span class="muted">No tasks yet</span>'}</span></a>
       <button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
   }).join('');

@@ -84,11 +84,14 @@
     <div class="side-scroll" id="side-scroll">
     <button class="new-task" id="new-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="new-menu"><span aria-hidden="true">＋</span> New</button>
     <nav class="side-rows" aria-label="Pages">
-      <a class="side-row side-projects" href="#/chat" data-tab="chat"><span aria-hidden="true">💬</span> Chat</a>
-      <a class="side-row side-projects" href="#/projects" data-tab="projects"><span aria-hidden="true">▤</span> Projects</a>
+      <a class="side-row side-projects" href="#/chat" data-tab="chat"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg> Chat</a>
+      <a class="side-row side-projects" href="#/projects" data-tab="projects"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> Projects</a>
       <nav class="side-pins" id="side-pins" aria-label="Pinned projects"></nav>
-      <a class="side-row side-projects" href="#/stash" data-tab="stash"><span aria-hidden="true">▦</span> Artifacts</a>
-      <a class="side-row side-projects" href="#/scheduled" data-tab="scheduled"><span aria-hidden="true">⏱</span> Scheduled <span class="badge hidden side-badge" id="badge-sched" title="Active schedules"></span></a>
+      <a class="side-row side-projects" href="#/stash" data-tab="stash"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8"/></svg> Artifacts</a>
+      <a class="side-row side-projects" href="#/scheduled" data-tab="scheduled"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Scheduled <span class="badge hidden side-badge" id="badge-sched" title="Active schedules"></span></a>
+      <div class="side-label">Cluster</div>
+      <a class="side-row side-projects" href="#/nodes" data-tab="nodes"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg> Nodes <span class="badge hidden side-badge" id="badge-nodes"></span><span class="badge upd hidden side-badge" id="badge-updates"></span></a>
+      <a class="side-row side-projects" href="#/models" data-tab="models"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg> Models</a>
     </nav>
     <div class="side-groupbar" id="side-groupbar"></div>
     <div class="side-filter" id="side-filter">
@@ -107,8 +110,6 @@
       <div class="acct-menu hidden" id="acct-menu" role="menu" aria-label="Account and cluster">
       <div class="cluster" id="side-cluster"></div>
       <nav class="side-nav" aria-label="Cluster">
-        <a href="#/nodes" data-tab="nodes">Nodes <span class="badge hidden" id="badge-nodes"></span><span class="badge upd hidden" id="badge-updates"></span></a>
-        <a href="#/models" data-tab="models">Models</a>
         <a href="#/spending" data-tab="spending">Spending</a>
         <a href="#/settings" data-tab="settings">Settings</a>
         <a href="#/users" data-tab="users" id="nav-users" class="hidden">Users</a>
@@ -451,10 +452,11 @@
         <label class="chip-input">month <select id="sp-month" aria-label="Month"></select></label></div>
       <div class="note warn hidden" id="sp-paused" role="status"></div>
       <div class="tiles" id="sp-tiles"></div>
-      <div class="card sp-chart-card"><div class="sp-legend"><span class="sp-key sp-claude">Claude</span><span class="sp-key sp-or">OpenRouter</span><span class="spacer"></span><span class="sub" id="sp-peak"></span></div>
+      <div class="card sp-chart-card" id="sp-chart-card"><div class="sp-legend"><span class="sp-key sp-claude">Claude</span><span class="sp-key sp-or">OpenRouter</span><span class="spacer"></span><span class="sub" id="sp-peak"></span></div>
         <div id="sp-chart" class="sp-chart"></div></div>
-      <div class="section-head"><h2>Most expensive tasks</h2></div>
+      <div class="section-head" id="sp-top-h"><h2>Most expensive tasks</h2></div>
       <div id="sp-top"></div>
+      <div id="sp-none" class="empty hidden">No cloud planner calls this month, so nothing was spent.</div>
       <div class="card settings-form sp-cap" id="sp-cap-card">
         <label for="sp-cap">Monthly cap for all tasks <span class="hint">(dollars; 0 or empty turns it off)</span></label>
         <div class="sp-cap-row"><input id="sp-cap" type="number" min="0" step="1" inputmode="decimal" placeholder="off"><button class="primary" id="sp-cap-save">Save</button><span class="sub" id="sp-cap-msg" role="status"></span></div>
@@ -477,7 +479,8 @@
 
     <section data-page="projects" class="hidden">
       <div class="section-head"><h2>Projects</h2><span class="spacer"></span><button class="primary small" data-act="proj-new">＋ New project</button></div>
-      <p class="hint">A project keeps its files between tasks. Every task you start in it begins from the project's current files, and one task works in a project at a time (the rest wait). Optionally it clones a git repository and commits each finished round to a branch.</p>
+      <p class="hint">Files and chats that belong together. Every task starts from the project's current files, and one task works in a project at a time.</p>
+      <div id="projects-filter" class="nf hidden"><input id="pj-q" type="search" placeholder="Filter projects" aria-label="Filter projects" autocomplete="off"><button class="chip on" data-pjchip="all">All</button><button class="chip" data-pjchip="waiting">Waiting on you</button><button class="chip" data-pjchip="working">Working</button></div>
       <div id="projects-list"></div>
     </section>
 
@@ -1231,7 +1234,8 @@
   </div>
 </div>
 
-<div id="drop-overlay" class="hidden"><div><b>Drop to upload</b><span>Outpost binaries (outpost-&lt;platform&gt;) become releases</span></div></div>
+<div id="drop-overlay-sh" class="hidden drop-overlay"><div><b>Drop to add to Artifacts</b><span>Into the open folder, or a new one called Documents</span></div></div>
+<div id="drop-overlay" class="hidden drop-overlay"><div><b>Drop to upload</b><span>Outpost binaries (outpost-&lt;platform&gt;) become releases</span></div></div>
 <div id="toast" class="hidden"></div>
 <div id="new-menu" class="ctx-menu hidden" role="menu" aria-label="New">
   <button role="menuitem" tabindex="-1" data-new="chat"><span aria-hidden="true">💬</span> New chat</button>

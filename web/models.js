@@ -61,9 +61,9 @@ function fitBadges(fits) {
   }
   return `<div class="fit-badges u23">${fits.map((f) => `<span class="pill ${FIT_CLS[f.fit]}" title="${esc(f.name)}: ${FIT_TEXT[f.fit]}; needs about ${bytes(f.need_bytes)}${f.online ? '' : ' (node offline)'}">${esc(f.name)} · ${FIT_TEXT[f.fit]}</span>`).join('')}</div>`;
 }
-// Library row buttons: Load stays visible; the rest fold into a ⋯ menu once there are more than three.
+// Library row buttons: Load stays visible; the rest fold into a ⋯ menu once there are more than two.
 function rowActs(acts) {
-  if (acts.length <= 3) return acts.join('');
+  if (acts.length <= 2) return acts.join('');
   const keep = acts.filter((a) => /primary|data-act="pick-model"|model-retry/.test(a) && !/danger/.test(a)).slice(0, 2);
   const rest = acts.filter((a) => !keep.includes(a));
   return keep.join('') + `<details class="menu"><summary class="small" aria-label="More actions">⋯</summary><div class="menu-list">${rest.join('')}</div></details>`;
