@@ -490,7 +490,7 @@ async function chatInstrOpen() {
   if (val === null) { try { val = (await api('/api/settings')).chat_instructions || ''; } catch (e) { val = ''; } }
   $('chat-instr-text').value = val;
   $('chat-instr-default').checked = false;
-  open('modal-chat-instr');
+  openModal('modal-chat-instr');
   setTimeout(() => $('chat-instr-text').focus(), 0);
 }
 $('chat-instr-btn').onclick = chatInstrOpen;
@@ -503,7 +503,7 @@ $('chat-instr-save').onclick = async () => {
       if (def) await post('/api/settings', { chat_instructions: text });
       chatButtons();
     }
-    close('modal-chat-instr');
+    closeModal('modal-chat-instr');
     toast(text ? 'Instructions saved' : 'Instructions removed');
   } catch (e) { toast(e.message); }
 };

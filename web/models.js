@@ -41,10 +41,10 @@ function openPick(name, isCatalog) {
   }).join('') : '<div class="empty">No nodes yet.</div>');
   $('pick-list').onclick = async (e) => {
     const b = e.target.closest('[data-pick-node]'); if (!b) return;
-    try { await loadOnNode(b.dataset.pickNode, name, isCatalog); close('modal-pick'); }
+    try { await loadOnNode(b.dataset.pickNode, name, isCatalog); closeModal('modal-pick'); }
     catch (err) { $('pick-err').textContent = err.message; $('pick-err').classList.remove('hidden'); }
   };
-  open('modal-pick');
+  openModal('modal-pick');
 }
 const isDirect = (m) => m.storage === 'direct';
 function storageLabel(m) {

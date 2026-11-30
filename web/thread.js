@@ -564,11 +564,11 @@ function openRedo(t, sid) {
   const nodes = (state ? state.nodes : []).filter((n) => n.online && n.heartbeat && n.heartbeat.loaded_model);
   setHTML('redo-node', `<option value="strongest">The strongest free node</option>${nodes.map((n) => `<option value="${esc(n.id)}">${esc(nodeName(n))} (${esc(n.heartbeat.loaded_model)})</option>`).join('')}<option value="planner">The planner (${esc(t.planner_label || 'planner')})</option>`);
   $('redo-note').value = '';
-  open('modal-redo'); $('redo-note').focus();
+  openModal('modal-redo'); $('redo-note').focus();
 }
 $('redo-go').onclick = async () => {
   if (!redoSub) return;
-  try { await post(`/api/tasks/${redoSub.task}/subtasks/${encodeURIComponent(redoSub.sub)}/redo`, { node: $('redo-node').value, note: $('redo-note').value }); close('modal-redo'); toast('Redoing'); pollTask(); }
+  try { await post(`/api/tasks/${redoSub.task}/subtasks/${encodeURIComponent(redoSub.sub)}/redo`, { node: $('redo-node').value, note: $('redo-note').value }); closeModal('modal-redo'); toast('Redoing'); pollTask(); }
   catch (e) { toast(e.message); }
 };
 
@@ -580,7 +580,7 @@ async function openBestOf(t, sid) {
     const data = await api(`/api/tasks/${t.id}/subtasks/${encodeURIComponent(sid)}/bestof`);
     bo = { task: t.id, sub: sid, data, file: data.files[0] };
     renderBestOf();
-    open('modal-bestof');
+    openModal('modal-bestof');
   } catch (e) { toast(e.message); }
 }
 function renderBestOf() {
@@ -627,7 +627,7 @@ $('bo-cols').addEventListener('click', async (e) => {
   b.disabled = true;
   try {
     const r = await post(`/api/tasks/${bo.task}/subtasks/${encodeURIComponent(bo.sub)}/bestof`, { label: b.dataset.boUse });
-    close('modal-bestof');
+    closeModal('modal-bestof');
     toast(r.tests ? `Using version ${b.dataset.boUse}; running the tests again` : `Using version ${b.dataset.boUse}`);
     pollTask();
   } catch (err) { b.disabled = false; toast(err.message); }
@@ -767,13 +767,13 @@ function renderFiles(t) {
 // that is still loading: it opens once that task's details arrive.
 let filesPending = null;
 function filesOpenFor(task, path, art) {
-  if (taskDetail && taskDetail.id === task && curTask() === task) { filesPending = null; if (path) viewFile(path, art); else { renderFiles(taskDetail); open('modal-files'); } return; }
+  if (taskDetail && taskDetail.id === task && curTask() === task) { filesPending = null; if (path) viewFile(path, art); else { renderFiles(taskDetail); openModal('modal-files'); } return; }
   filesPending = { task, path, art };
 }
 function filesPendingOpen(t) {
   if (!filesPending || filesPending.task !== t.id) return;
   const p = filesPending; filesPending = null;
-  if (p.path) viewFile(p.path, p.art); else { renderFiles(t); open('modal-files'); }
+  if (p.path) viewFile(p.path, p.art); else { renderFiles(t); openModal('modal-files'); }
 }
 
 let taskRounds = [];
@@ -842,7 +842,7 @@ let changesRound = 0;
 async function showChanges(round) {
   changesRound = round;
   setHTML('ch-body', '<span class="muted">Loading…</span>'); $('ch-undo').classList.add('hidden');
-  $('ch-title').textContent = `Changes in request ${round}`; open('modal-changes');
+  $('ch-title').textContent = `Changes in request ${round}`; openModal('modal-changes');
   try {
     const r = await api(`/api/tasks/${curTask()}/changes?round=${round}`);
     setHTML('ch-hint', `${r.files.length} file${r.files.length === 1 ? '' : 's'} changed. Shown against the files as they are now.`);
@@ -952,10 +952,10 @@ async function taskAction(act, el) {
       case 'task-local': await post(`/api/tasks/${id}/resume`, { planner: $('ta-local').value }); toast('Continuing with the local planner'); break;
       case 'task-resume': await post(`/api/tasks/${id}/resume`); toast('Resumed'); break;
       case 'task-delete': if (!await askConfirm('Delete this task, its conversation and its files?')) return; await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':'); location.hash = '#/new'; refresh(); return;
-      case 'task-activity': if (taskDetail) { renderActivity(taskDetail); open('modal-activity'); } return;
+      case 'task-activity': if (taskDetail) { renderActivity(taskDetail); openModal('modal-activity'); } return;
       case 'show-changes': showChanges(parseInt(el.dataset.round, 10)); return;
-      case 'undo-round': if (!await askConfirm('Put the files back as they were before this request?')) return; await post(`/api/tasks/${id}/undo?round=${changesRound}`); close('modal-changes'); toast('Round undone'); break;
-      case 'task-files': if (taskDetail) { renderFiles(taskDetail); open('modal-files'); } return;
+      case 'undo-round': if (!await askConfirm('Put the files back as they were before this request?')) return; await post(`/api/tasks/${id}/undo?round=${changesRound}`); closeModal('modal-changes'); toast('Round undone'); break;
+      case 'task-files': if (taskDetail) { renderFiles(taskDetail); openModal('modal-files'); } return;
     }
   } catch (e) { toast(e.message, 4000); }
   $('thread')._scrolled = false;
@@ -977,7 +977,7 @@ $('files-zip').onclick = () => {
 // (fbShow, files.js) picks a fitting view for the file's type.
 async function viewFile(path, art) {
   if (taskDetail) renderFiles(taskDetail);
-  open('modal-files');
+  openModal('modal-files');
   fbEditing(false);
   const base = `/api/tasks/${curTask()}/${art ? 'artifact' : 'file'}?path=${encodeURIComponent(path)}`;
   const idle = taskDetail && ['done', 'failed', 'cancelled'].includes(taskDetail.status);
@@ -991,7 +991,7 @@ function fbEditing(on) {
   if (on) { $('fb-editor').value = fbText; $('fb-editor').focus(); }
 }
 $('fb-edit').onclick = () => fbEditing(true);
-$('fb-preview').onclick = () => { close('modal-files'); pvFile(fbPath, fbText); };
+$('fb-preview').onclick = () => { closeModal('modal-files'); pvFile(fbPath, fbText); };
 $('fb-cancel').onclick = () => { fbEditing(false); $('fb-edit').classList.remove('hidden'); };
 $('fb-save').onclick = async () => {
   const content = $('fb-editor').value;

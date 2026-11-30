@@ -205,7 +205,7 @@ async function shOpenPassage(stash, index) {
     $('sh-pass-sub').textContent = `${p.stash}${p.passage.p ? ' · page ' + p.passage.p : ''}`;
     const q = page === 'stash' && shHits ? shHits.q : '';
     $('sh-pass-body').innerHTML = (p.before ? `<span class="ctx">${esc(p.before)}</span>\n\n` : '') + `<b>${q ? shMark(p.passage.t, q) : esc(p.passage.t)}</b>` + (p.after ? `\n\n<span class="ctx">${esc(p.after)}</span>` : '');
-    open('modal-passage');
+    openModal('modal-passage');
   } catch (e) { toast(e.message, 4000); }
 }
 

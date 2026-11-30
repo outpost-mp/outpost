@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-// dialogs.js declares a global open(id) that replaces window.open, so grab the browser's own before it loads.
+// Dialog helpers are openModal/closeModal so nothing shadows window.open; openTab is the one place that opens a browser tab.
 const openTab = ((nativeOpen) => (href) => nativeOpen(href, '_blank', 'noopener'))(window.open.bind(window));
 let state = null, models = null, tasks = [], projects = [], settings = null, taskDetail = null;
 // The server still lists a virtual 'inbox' project (projects_inbox.go); the UI no longer shows it, so it is dropped here.
@@ -710,7 +710,7 @@ function longPress(root, sel, cb) {
     switch (b.dataset.new) {
       case 'chat': location.hash = '#/chat'; break;
       case 'task': if (location.hash === '#/new') { route(); } else location.hash = '#/new'; break;
-      case 'project': npGit(false); open('modal-newproj'); break;
+      case 'project': npGit(false); openModal('modal-newproj'); break;
       case 'image': location.hash = '#/image'; break;
       case 'cad': location.hash = '#/cad'; break;
     }

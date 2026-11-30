@@ -191,7 +191,7 @@ function openSched(id) {
   const days = s.days || [1, 2, 3, 4, 5];
   document.querySelectorAll('#sched-days-wrap input').forEach((c) => { c.checked = days.includes(+c.value); });
   $('sched-err').classList.add('hidden');
-  schedShow(); open('modal-sched');
+  schedShow(); openModal('modal-sched');
 }
 function schedValue() {
   return { every: $('sched-every').value, at: $('sched-at').value, weekday: +$('sched-day').value, hours: +$('sched-hours').value, day: +$('sched-mday').value,
@@ -216,7 +216,7 @@ $('sched-go').onclick = async () => {
   const every = $('sched-every').value;
   try {
     await post(`/api/templates/${schedTpl.id}`, { schedule: schedValue() });
-    close('modal-sched'); toast(every ? 'Scheduled' : 'Schedule removed'); refresh();
+    closeModal('modal-sched'); toast(every ? 'Scheduled' : 'Schedule removed'); refresh();
   } catch (e) { $('sched-err').textContent = e.message; $('sched-err').classList.remove('hidden'); }
 };
 async function templateAction(act, id) {

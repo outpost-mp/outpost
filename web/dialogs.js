@@ -76,7 +76,7 @@ $('btn-add').onclick = async () => {
     try { $('ssh-target').value = localStorage.getItem('outpost.sshTarget') || ''; } catch (e) {}
     showAddToken(null);
     $('add-url').textContent = state ? state.advertise : '';
-    open('modal-add');
+    openModal('modal-add');
     addTimer = setTimeout(pollAddToken, 3000);
   } catch (e) { toast(e.message); }
 };
@@ -86,17 +86,17 @@ function openRun(id) {
   runNodeId = id;
   $('run-node').textContent = nodeName(nodeById(id));
   $('run-err').classList.add('hidden');
-  open('modal-run'); $('run-cmd').focus();
+  openModal('modal-run'); $('run-cmd').focus();
 }
 $('run-cmd').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('run-go').click(); });
 $('run-go').onclick = async () => {
   $('run-err').classList.add('hidden');
   const body = { command: $('run-cmd').value, input_name: $('run-in-name').value, input_text: $('run-in-text').value,
     collect: $('run-collect').value, timeout_s: parseInt($('run-timeout').value, 10) || 600 };
-  try { const r = await post(`/api/nodes/${runNodeId}/jobs`, body); close('modal-run'); openJob(r.job_id); refresh(); }
+  try { const r = await post(`/api/nodes/${runNodeId}/jobs`, body); closeModal('modal-run'); openJob(r.job_id); refresh(); }
   catch (e) { $('run-err').textContent = e.message; $('run-err').classList.remove('hidden'); }
 };
-function openJob(id) { openJobId = id; $('job-out').innerHTML = ''; $('job-out')._h = null; open('modal-job'); pollJob(); }
+function openJob(id) { openJobId = id; $('job-out').innerHTML = ''; $('job-out')._h = null; openModal('modal-job'); pollJob(); }
 async function pollJob() {
   if (!openJobId) return;
   const id = openJobId;
@@ -167,8 +167,8 @@ function palRender() {
   $('pal-q').setAttribute('aria-activedescendant', palItems.length ? 'pal-' + palSel : '');
   const on = $('pal-list').querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
 }
-function palOpen() { $('pal-q').value = ''; palSel = 0; palRender(); open('modal-palette'); $('pal-q').focus(); }
-function palRun(n) { const i = palItems[n]; if (!i) return; close('modal-palette'); i.run(); }
+function palOpen() { $('pal-q').value = ''; palSel = 0; palRender(); openModal('modal-palette'); $('pal-q').focus(); }
+function palRun(n) { const i = palItems[n]; if (!i) return; closeModal('modal-palette'); i.run(); }
 $('pal-open').addEventListener('click', palOpen);
 $('pal-q').addEventListener('input', () => { palSel = 0; palRender(); });
 $('pal-q').addEventListener('keydown', (e) => {
@@ -180,7 +180,7 @@ $('pal-list').addEventListener('click', (e) => { const el = e.target.closest('[d
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k' && !$('app').classList.contains('hidden')) {
     e.preventDefault();
-    if ($('modal-palette').classList.contains('hidden')) palOpen(); else close('modal-palette');
+    if ($('modal-palette').classList.contains('hidden')) palOpen(); else closeModal('modal-palette');
   }
 });
 
@@ -189,7 +189,7 @@ document.addEventListener('keydown', (e) => {
 // returns to what opened it on close, and Tab stays inside while one is open.
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const modalReturn = {};
-function open(id) {
+function openModal(id) {
   const ov = $(id), m = ov.querySelector('.modal') || ov;
   if (!m.hasAttribute('role') && !ov.hasAttribute('role')) { m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); }
   const h = m.querySelector('h3, h2');
@@ -213,7 +213,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 });
-function close(id) {
+function closeModal(id) {
   const wasOpen = !$(id).classList.contains('hidden');
   $(id).classList.add('hidden');
   const back = modalReturn[id]; delete modalReturn[id];
@@ -223,10 +223,10 @@ function close(id) {
   if (id === 'modal-check') clearTimeout(checkTimer);
 }
 document.querySelectorAll('.overlay').forEach((ov) => {
-  ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(ov.id); });
-  ov.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => close(ov.id); });
+  ov.addEventListener('mousedown', (e) => { if (e.target === ov) closeModal(ov.id); });
+  ov.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal(ov.id); });
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('.overlay:not(.hidden)').forEach((o) => close(o.id)); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('.overlay:not(.hidden)').forEach((o) => closeModal(o.id)); });
 document.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = async () => {
   try { await navigator.clipboard.writeText($(b.dataset.copy).textContent); toast('Copied'); }
   catch (e) { const r = document.createRange(); r.selectNodeContents($(b.dataset.copy)); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Selected — press Ctrl+C'); }

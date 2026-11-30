@@ -122,3 +122,20 @@ func TestNoWindowOpen(t *testing.T) {
 		}
 	}
 }
+
+// Scripts share globals, so a top-level function or variable named like a
+// browser API (open, close, print, find, ...) silently replaces it for every
+// file. That broke "Open in new tab" once (open shadowed window.open).
+func TestWebScriptsDoNotShadowBrowserGlobals(t *testing.T) {
+	bad := regexp.MustCompile(`(?m)^(?:async\s+)?(?:function\s+|(?:const|let|var)\s+)(open|close|print|alert|confirm|prompt|find|stop|focus|blur|fetch|name|status|length|history|location|event|top|parent|self|origin|scroll|screen|external|opener|frames|closed|document|navigator|performance|crypto|toolbar|menubar|statusbar|scrollbars|personalbar)\b`)
+	files, _ := fs.Glob(webFS, "web/*.js")
+	for _, f := range files {
+		b, err := webFS.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range bad.FindAllStringSubmatch(string(b), -1) {
+			t.Errorf("%s declares a top-level %q, which shadows the browser's own window.%s; give it another name", f, m[1], m[1])
+		}
+	}
+}

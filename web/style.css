@@ -1163,7 +1163,7 @@ a.pj-cn:hover { text-decoration: underline; }
 }
 @media (max-width: 860px) {
   .pj-sub { display: none; }
-  .pj-bar .task-bar-tools { width: auto; margin-left: auto; }
+  .pj-bar .task-bar-tools { width: auto; max-width: 100%; margin-left: auto; flex-wrap: wrap; }
   .pj-bar .task-bar-main { flex-basis: auto; }
   .panel-open .pj-panel { width: 100vw; }
   .pj-rb { visibility: visible; }
@@ -1991,3 +1991,11 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .rs-line:hover { background: var(--side-hover); }
 #chat-pane-rs .rs-box { margin: 8px 0 12px; }
 #chat-pane-rs .chat-text { margin-top: 10px; }
+
+/* Phone fixes: update banners let their text wrap before the buttons; the Users form and table fit 390 px */
+.upd-banner > .nv-grow { flex: 1 1 220px; }
+.us-form .chip-input select { width: auto; }
+#us-list { overflow-x: auto; }
+.us-table select { width: auto; min-width: 70px; }
+@media (max-width: 640px) { .us-table th, .us-table td { padding: 8px 5px; } .us-table th:nth-child(3) { max-width: 60px; } }
+@media (max-width: 640px) { .us-act button { display: block; margin: 0 0 4px auto; } .us-act button + button { margin-left: auto; } .us-form .chip-input select { border: 0; background: transparent; padding: 0 4px; } }

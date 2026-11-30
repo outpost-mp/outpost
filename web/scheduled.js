@@ -164,13 +164,13 @@ function openTplEdit(id) {
   if (!editTpl) return;
   $('tpl-edit-name').value = editTpl.name; $('tpl-edit-prompt').value = editTpl.request.prompt; $('tpl-edit-headless').checked = !!editTpl.headless;
   $('tpl-edit-err').classList.add('hidden');
-  open('modal-tpl-edit');
+  openModal('modal-tpl-edit');
   setTimeout(() => $('tpl-edit-prompt').focus(), 0);
 }
 $('tpl-edit-go').onclick = async () => {
   try {
     await post(`/api/templates/${editTpl.id}`, { name: $('tpl-edit-name').value, request: { ...editTpl.request, prompt: $('tpl-edit-prompt').value }, headless: $('tpl-edit-headless').checked });
-    close('modal-tpl-edit'); toast('Saved'); refresh();
+    closeModal('modal-tpl-edit'); toast('Saved'); refresh();
   } catch (e) { $('tpl-edit-err').textContent = e.message; $('tpl-edit-err').classList.remove('hidden'); }
 };
 

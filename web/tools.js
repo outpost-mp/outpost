@@ -126,7 +126,7 @@ async function startCheck() {
   pollCheck();
 }
 $('btn-check').onclick = async () => {
-  open('modal-check');
+  openModal('modal-check');
   let ck = null;
   try { ck = await api('/api/cluster/check'); } catch (e) {}
   // Show the last run if it is recent or still going; otherwise start a new one.
@@ -141,7 +141,7 @@ function openLogs(id) {
   logsNodeId = id;
   $('logs-node').textContent = nodeName(nodeById(id));
   $('logs-out').textContent = 'Loading…';
-  open('modal-logs'); fetchLogs(true);
+  openModal('modal-logs'); fetchLogs(true);
 }
 async function fetchLogs(scrollEnd) {
   clearTimeout(logsTimer);
