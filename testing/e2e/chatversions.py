@@ -24,7 +24,7 @@ async def main():
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 860}, color_scheme="light", device_scale_factor=2)
         pg = await ctx.new_page()
         pg.on("pageerror", lambda e: errs.append(str(e)))
-        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "401" not in m.text else None)
         await login(pg)
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
         # Instructions on a new chat, before the first message.

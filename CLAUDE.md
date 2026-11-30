@@ -51,8 +51,9 @@ CI (`.github/workflows/ci.yml`) runs `fast` and `race` on every pull request. `e
   `OUTPOST_E2E_DIR=$PWD/testing/e2e/run python3 testing/e2e/<script>.py`. `sh testing/run_all.sh e2e`
   runs the standard set (`E2E_FULL=1` adds `flow.py`, about 4 minutes, and `soak.py`). The table of
   scripts is in `testing/README.md`; add new scripts there.
-- Several scripts (chatpage, chatimages, cad, chatversions, groups) fail on plain `main` in the cloud
-  box; check against `main` before treating such a failure as a regression. `cad.py` needs `openscad`.
+- The browser scripts pass on plain `main` (checked 2026-11-30: chatpage, chatimages in its `novision` mode,
+  chatversions, groups, cad, chatsidebar). `cad.py` needs `openscad` on PATH (`apt-get install openscad`);
+  `groups.py` clears the rig's chats, tasks and groups first. If one fails, check against `main` before treating it as a regression.
 - Lab testing on the home network (`testing/LAB.md`, `lab_*.py`) is reachable only from there.
 `build.sh` targets: linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, all with
 `CGO_ENABLED=0`. Windows is deliberately built **without** `-s -w` and with version info and a manifest
