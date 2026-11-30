@@ -139,7 +139,8 @@ function renderGitHub() {
   let t;
   if (g.busy) t = g.busy.startsWith('checking') ? `Checking ${g.host || 'GitHub'}…` : 'Downloading ' + g.busy.replace('downloading ', '') + '…';
   else {
-    const mode = !g.enabled ? 'Automatic checks are off (Settings)' : g.auto_install ? 'Checks every 6 hours and installs automatically' : 'Checks every 6 hours; you press Update everything';
+    const h = g.check_hours || 6, every = h === 1 ? 'hour' : h + ' hours';
+    const mode = !g.enabled ? 'Automatic checks are off (manual only; Settings)' : g.auto_install ? `Checks every ${every} and installs automatically` : `Checks every ${every}; you press Update everything`;
     t = `${mode}. ` + (g.repo ? `Repository: ${g.repo} (${g.host}). ` : '') + (g.checked && g.checked > '2000' ? `Last checked ${ago(g.checked)}${g.latest ? ', latest is v' + g.latest : ''}.` : 'Not checked yet.');
     if (g.hold) t += ` Auto-install skips v${g.hold} and older after a rollback.`;
     t += g.catalog ? ` Suggested models: list from v${g.catalog}.` : ' Suggested models: the list built into this version.';
