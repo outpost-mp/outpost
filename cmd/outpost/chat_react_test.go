@@ -70,3 +70,23 @@ func TestChatReactions(t *testing.T) {
 		t.Fatalf("cleared reaction still told: %q", got)
 	}
 }
+
+func TestReactionRuleToInstructions(t *testing.T) {
+	c := chatController(t)
+	ch := &Chat{ID: "chat_r", Title: "t", Instructions: "Be brief.", dir: c.chatsDir(),
+		Messages: []ChatMsg{{ID: "m1", Role: "assistant", Text: "hi", Suggest: "Edit in place", SuggestRule: true}}}
+	c.chatMu.Lock()
+	c.chats[ch.ID] = ch
+	c.chatMu.Unlock()
+	rec := httptest.NewRecorder()
+	c.handleMemorySuggestion(rec, httptest.NewRequest("POST", "/api/memory/suggestion", strings.NewReader(`{"chat":"chat_r","msg":"m1","text":"Edit in place","target":"instructions"}`)))
+	if rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if ch.Instructions != "Be brief.\n- Edit in place" || ch.Messages[0].Suggest != "" || ch.Messages[0].SuggestRule {
+		t.Fatalf("instructions %q, message %+v", ch.Instructions, ch.Messages[0])
+	}
+	if len(c.mem().all()) != 0 {
+		t.Fatal("went to memory as well")
+	}
+}

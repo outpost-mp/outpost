@@ -49,6 +49,8 @@ type ChatMsg struct {
 	// Suggest is a fact the answering model offered to remember (memory.go),
 	// shown under the answer until the owner remembers or dismisses it.
 	Suggest string `json:"suggest,omitempty"`
+	// SuggestRule: the suggestion came from a 👎 note, so it is a rule about how to answer and may go to instructions as well as memory (chat_react.go).
+	SuggestRule bool `json:"suggest_rule,omitempty"`
 	// React is the owner's mark on this answer, "up" or "down", and ReactNote what went wrong (chat_react.go).
 	React     string `json:"react,omitempty"`
 	ReactNote string `json:"react_note,omitempty"`

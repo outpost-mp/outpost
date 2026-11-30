@@ -68,7 +68,7 @@ func (c *Controller) handleChatReact(w http.ResponseWriter, r *http.Request) {
 	m := &ch.Messages[i]
 	m.React, m.ReactNote = req.React, note
 	if note != "" && m.Suggest == "" && c.memorySuggestOn() {
-		m.Suggest = note
+		m.Suggest, m.SuggestRule = note, true
 	}
 	ch.saveLocked()
 	ch.mu.Unlock()
@@ -115,4 +115,27 @@ func reactionPrompt(ch *Chat) string {
 		b.WriteString("\nLiked:\n" + strings.Join(up, "\n"))
 	}
 	return b.String()
+}
+
+// addRuleToInstructions appends a rule to the standing instructions of a chat,
+// or of its project when it is a project conversation (where instructions reach
+// the planner of every task too). It returns where it went.
+func (c *Controller) addRuleToInstructions(ch *Chat, rule string) (string, error) {
+	rule = "- " + strings.TrimSpace(rule)
+	if p := c.getProject(ch.ProjectID); ch.ProjectID != "" && p != nil {
+		p.mu.Lock()
+		p.Instructions = clipInstructions(strings.TrimSpace(p.Instructions + "\n" + rule))
+		p.mu.Unlock()
+		if err := p.save(); err != nil {
+			return "", err
+		}
+		c.projectEvent(p, "instructions", "Updated project instructions")
+		return "project instructions", nil
+	}
+	ch.mu.Lock()
+	ch.Instructions = clipChatInstructions(ch.Instructions + "\n" + rule)
+	ch.saveLocked()
+	ch.mu.Unlock()
+	taskLive.changed("chat_" + ch.ID)
+	return "this chat's instructions", nil
 }
