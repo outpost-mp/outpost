@@ -96,11 +96,20 @@ function renderUpdates() {
   const det = `<button type="button" class="small link-btn" data-act="upd-toggle" aria-expanded="${open}">${open ? '▾' : '▸'} Details</button>`;
   let bar0;
   if (working) {
-    // Share of the machines that were told to update and are already done.
+    // Real progress: machines finished out of all the machines in this run. The nodes still waiting for the first
+    // one's check (ro.rest) and the controller (last, when it has an update) count as not done yet; a node that is
+    // downloading or installing earns part of a machine, so the bar moves while a long download runs.
     const flagged = state.nodes.filter((n) => n.update && (n.update_to || n.update.state === 'done') && (UPD_BUSY.includes(n.update.state) || n.update.state === 'done') && Date.now() - new Date(n.update.updated) < 3600e3);
     const done = flagged.filter((n) => n.update.state === 'done').length;
-    const pct = flagged.length ? Math.max(5, 100 * done / flagged.length) : 5;
-    bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>Updating${to ? ' to v' + esc(to) : ''}</b>${note ? ': ' + esc(note.text) : ctlUpdating ? ': the controller is installing and restarting…' : ''}<div class="upd-prog">${bar(pct, 'good')}</div></span>${det}<button id="btn-upd-all" disabled>Updating…</button></div>`;
+    const partial = flagged.reduce((a, n) => {
+      const u = n.update;
+      if (u.state === 'downloading') return a + (u.bytes_total ? 0.6 * u.bytes_done / u.bytes_total : 0.1);
+      return a + (u.state === 'installing' ? 0.7 : u.state === 'restarting' ? 0.9 : u.state === 'sent' ? 0.05 : 0);
+    }, 0);
+    const units = flagged.length + (roRunning ? ro.rest || 0 : 0) + (uc.ctl ? 1 : 0);
+    const pct = units ? Math.min(97, Math.max(6, 100 * (done + partial) / units)) : 6;
+    const wbar = `<div class="bar"><i class="good live w${Math.round(pct)}"><b class="shimmer"></b></i></div>`;
+    bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>Updating${to ? ' to v' + esc(to) : ''}</b>${note ? ': ' + esc(note.text) : ctlUpdating ? ': the controller is installing and restarting…' : ''}<div class="upd-prog">${wbar}</div></span>${det}<button id="btn-upd-all" disabled>Updating…</button></div>`;
   } else if (note && note.bad) {
     bar0 = `<div class="upd-bar bad"><span class="ic" aria-hidden="true">⚠</span><span class="g"><b>Update stopped</b>: ${esc(note.text)}</span>${det}${total ? `<button id="btn-upd-all" class="primary" data-act="upd-all">Try again</button>` : ''}</div>`;
   } else if (total) {
@@ -111,6 +120,9 @@ function renderUpdates() {
     bar0 = `<div class="upd-bar ok"><span class="ic" aria-hidden="true">✓</span><span class="g">Everything runs <b>v${esc(state.version)}</b>${g.checked && g.checked > '2000' ? ' · checked ' + ago(g.checked) : ''} · ${src}</span>${det}<button class="small" data-act="gh-check" title="Looks for a newer release now">Check now</button></div>`;
   }
   setHTML('upd-bar', bar0);
+  // The shimmer is rebuilt with the banner on each change; resuming at the clock's phase (a negative delay, since inline style attributes are blocked by the CSP) keeps it from restarting.
+  const ph = -(Date.now() % 1400) + 'ms';
+  document.querySelectorAll('#upd-bar .shimmer').forEach((b) => { b.style.animationDelay = ph; });
   $('upd-panel').classList.toggle('hidden', !open);
   $('btn-upd-indiv').setAttribute('aria-pressed', updIndiv);
   $('btn-upd-indiv').textContent = updIndiv ? 'Hide per-machine buttons' : 'Choose individually…';
