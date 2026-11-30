@@ -240,6 +240,8 @@ as a project default in the project's settings (⚙ on the project page).
 which files earlier rounds changed, and works as an agent (below). It treats the tests as the
 specification and only edits a test that is clearly wrong.
 
+**When the project has no tests.** If the test command is a test runner (unittest, pytest, `go test`, `npm test`, cargo and similar) but the project has no test files, the tests and fix rounds are skipped instead of failing: the Tests and fixes card says "No tests to run", the result says the project has no automated tests, and the build step still runs. Fix-round agents also work only inside the project folder: a `run` command that points outside it (`/`, `/tmp`, `../`, `~`, a drive letter) is not run and shows as skipped, not failed, and the agent is told to use relative paths and the `list_files` and `search` tools.
+
 **Unsaved changes and drafts.** If a Settings card, the plan editor, the message editor or the new-project
 form has unsaved changes, leaving the page (a sidebar link, the browser's back button, closing or
 reloading the tab) asks first: **Stay**, **Discard changes**, or **Save and leave** (plan and message

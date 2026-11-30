@@ -107,7 +107,7 @@ var (
 		Params: objSchema([]string{"path", "content"}, map[string]any{"path": str("path relative to the project root"), "content": str("the complete file content")})}
 	toolAppendFile = agentTool{Name: "append_file", Description: "Add text to the end of a project file (created if missing). Use it to write a long file in several short calls: write_file the first part, then append_file the rest in order.",
 		Params: objSchema([]string{"path", "content"}, map[string]any{"path": str("path relative to the project root"), "content": str("the text to add after the existing content")})}
-	toolRun = agentTool{Name: "run", Description: "Run a shell command on a build node with a fresh copy of the project, and return its exit code and output. Nothing persists between runs, so chain steps with && (for example the setup command, then the tests).",
+	toolRun = agentTool{Name: "run", Description: "Run a shell command on a build node with a fresh copy of the project, and return its exit code and output. Commands start in the project folder, which is the only folder that exists there: use relative paths only. Nothing persists between runs, so chain steps with && (for example the setup command, then the tests).",
 		Params: objSchema([]string{"command"}, map[string]any{"command": str("the command line")})}
 	toolAskUser = agentTool{Name: "ask_user", Description: "Ask the person who started this task a question when you cannot continue without a decision. Work on other parts continues while you wait.",
 		Params: objSchema([]string{"question"}, map[string]any{"question": str("one short question"),
@@ -357,6 +357,10 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		return "error: command is required"
 	}
 	c, t := a.c, a.t
+	if w := outsideWorkspace(command); w != "" {
+		t.logf("info", "%s: skipped a command outside the project (%s): %s", a.label, w, firstLine(command, 120))
+		return scopeRefusal(w)
+	}
 	execs := c.execNodesFor(t)
 	if len(execs) == 0 {
 		return "error: no node has exec enabled, so commands cannot run. Reason from the code instead."
@@ -647,6 +651,8 @@ const agentFixSystem = `You are the lead engineer integrating code written by se
 
 You have tools: list_files, read_file and search to look around, write_file to change a file (always the complete new content; for a long file write the first part, then add the rest with append_file in short calls), run to execute a command on a build node (each run starts from a fresh copy of the project, so chain setup and tests with &&), and ask_user only if a decision is truly the user's. You have at most 30 tool calls and 20 minutes.
 
+Your whole world is the project folder: every run starts inside it, and nothing else exists on the build node. Use relative paths only. Never run find or ls on /, never cd elsewhere, never use ../ or /tmp; such commands are refused. If the project has no tests folder or test files, it has no tests: do not search for them, just say so in your answer.
+
 Method: read the failing test and the file its error points at, make the smallest change that fixes the cause, then run the tests again to check. The tests describe the intended behaviour: fix the code to match them, and change a test only when the test itself is clearly wrong. If earlier fix rounds are listed and the tests still failed, their approach did not work; look for a different cause.
 
 When you are done, answer in two or three sentences saying what was wrong and what you changed. Do not paste files into your answer.`
@@ -804,7 +810,10 @@ func (a *agentRun) noteCall(call toolCall, out string) {
 		return
 	}
 	st := "ok"
-	if strings.HasPrefix(out, "error") {
+	if strings.HasPrefix(out, "skipped") {
+		st = "warn"
+		did = "skipped " + firstLine(s("command"), 80) + " (outside the project)"
+	} else if strings.HasPrefix(out, "error") {
 		st = "bad"
 		did += " (" + firstLine(out, 80) + ")"
 	} else if call.Name == "run" {
