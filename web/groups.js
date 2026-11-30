@@ -413,7 +413,7 @@ async function runGroupCtx(act, kind, id) {
   try {
     if (kind === 'chat') {
       const c = chatById(id);
-      if (act === 'open-tab') window.open(c ? chatHref(c) : '#/chat/' + id, '_blank', 'noopener');
+      if (act === 'open-tab') openTab(c ? chatHref(c) : '#/chat/' + id);
       else if (act === 'copy-link') { await copyText(location.origin + location.pathname + (c ? chatHref(c) : '#/chat/' + id)); toast('Link copied'); }
       else if (act === 'rename') await renameChat(id);
       else if (act === 'totask') $('chat-totask').click();

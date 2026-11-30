@@ -1,5 +1,7 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
+// dialogs.js declares a global open(id) that replaces window.open, so grab the browser's own before it loads.
+const openTab = ((nativeOpen) => (href) => nativeOpen(href, '_blank', 'noopener'))(window.open.bind(window));
 let state = null, models = null, tasks = [], projects = [], settings = null, taskDetail = null;
 // The Inbox (virtual project 'inbox', projects_inbox.go) arrives first in the project list. It is kept apart from `projects`,
 // which stays the real projects every picker and list uses; projectById() and the sidebar know about both.
@@ -555,7 +557,7 @@ async function runTaskMenu(act, id) {
   if (!t) return;
   try {
     switch (act) {
-      case 'open-tab': window.open('#/tasks/' + id, '_blank', 'noopener'); break;
+      case 'open-tab': openTab('#/tasks/' + id); break;
       case 'rename': startRename(id); break;
       case 'resolve': Object.assign(t, await post(`/api/tasks/${id}/meta`, { resolved: !t.resolved })); tasksSeq++; renderSideTasks(); if (page === 'project') renderProjectPage(); toast(t.resolved ? 'Resolved' : 'Moved back to Idle'); break;
       case 'pin': Object.assign(t, await post(`/api/tasks/${id}/meta`, { pinned: !t.pinned })); tasksSeq++; renderSideTasks(); toast(t.pinned ? 'Pinned' : 'Unpinned'); break;

@@ -97,3 +97,28 @@ func TestNoNativePopups(t *testing.T) {
 		}
 	}
 }
+
+// dialogs.js declares a global open(id) that replaces window.open, so any other
+// script calling window.open runs the dialog opener and throws "ov is null".
+// New-tab actions use openTab from app.js instead.
+func TestNoWindowOpen(t *testing.T) {
+	files, err := fs.Glob(webFS, "web/*.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		src, err := webFS.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(src), "\n") {
+			code := line
+			if j := strings.Index(code, "//"); j >= 0 {
+				code = code[:j]
+			}
+			if strings.Contains(code, "window.open(") {
+				t.Errorf("%s:%d calls window.open, which dialogs.js shadows; use openTab from app.js: %s", f, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+}

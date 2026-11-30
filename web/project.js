@@ -944,7 +944,7 @@ async function runProjMenu(act, id) {
   if (!p) return;
   try {
     switch (act) {
-      case 'open-tab': window.open('#/projects/' + id, '_blank', 'noopener'); break;
+      case 'open-tab': openTab('#/projects/' + id); break;
       case 'edit': openPjEdit(id, false); break;
       case 'pin':
         await post(`/api/projects/${id}`, { pinned: !p.pinned }); p.pinned = !p.pinned;
