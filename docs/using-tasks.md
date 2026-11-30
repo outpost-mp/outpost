@@ -454,7 +454,7 @@ Tasks without a project work as before, and existing tasks stay as they were. Th
 project deletes its tasks too (see the project menu below).
 
 **The Projects page** shows one card per project with its counts (waiting on you, working, idle,
-resolved); **＋ New project** opens a dialog that asks for a name; **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. Click a card to open the **project page**
+resolved) and when it last moved; with 6 or more projects a filter row (name search, *Waiting on you*, *Working*) appears above the cards; **＋ New project** opens a dialog that asks for a name; **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. Click a card to open the **project page**
 (`#/projects/<id>`):
 
 **Project menu.** Right-click a project (its card, its pinned row in the sidebar, or its name at the

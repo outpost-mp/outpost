@@ -308,7 +308,7 @@ from the build machine; if a download fails, use *Add a model from Hugging Face*
 ### Artifacts: files your chats can search
 
 The **Artifacts** page (sidebar; called the Stash before 1.0.0) holds *folders*: named collections of *files* (PDF, Word, Excel, OpenDocument,
-text, Markdown, CSV and code files up to 50 MB each, or text you paste). Drop files on a folder or use *choose
+text, Markdown, CSV and code files up to 50 MB each, or text you paste). Drop files anywhere on the Artifacts page (into the open folder; with no folder yet they start one called *Documents*) or use *choose
 files*; each file is cut into passages of about 800 characters (a page number is kept for PDFs), embedded
 with the embedding model above and indexed. A folder holds up to 500 files and 200,000 passages in all
 (6,000 per file); there can be 50 folders.
