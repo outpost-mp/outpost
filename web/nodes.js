@@ -525,7 +525,7 @@ function spark(pts, key, h) {
       document.body.append(mark, tip);
     }
     const x = r.left + (Math.max(0, Math.min(1, (best.t + 15 - start) / (end - start)))) * r.width;
-    mark.style.cssText = `left:${x}px;top:${r.top}px;height:${r.height}px`; mark.hidden = false;
+    mark.style.left = x + 'px'; mark.style.top = r.top + 'px'; mark.style.height = r.height + 'px'; mark.hidden = false;
     tip.textContent = `${histFmt(key, best[key])} · ${new Date(best.t * 1000 + 15000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
     tip.hidden = false;
     const tw = tip.offsetWidth;
@@ -533,7 +533,7 @@ function spark(pts, key, h) {
     tip.style.top = Math.max(4, r.top - tip.offsetHeight - 6) + 'px';
   });
   document.addEventListener('mouseleave', hide);
-  window.addEventListener('scroll', hide, true);
+  if (typeof window !== 'undefined') window.addEventListener('scroll', hide, true);
 })();
 function histLast(pts, key) { for (let i = pts.length - 1; i >= 0; i--) if (pts[i][key] >= 0) return pts[i][key]; return -1; }
 const histFmt = (key, v) => v < 0 ? '—' : key === 'tps' ? v.toFixed(1) + HIST_SERIES[key].unit : Math.round(v) + HIST_SERIES[key].unit;
