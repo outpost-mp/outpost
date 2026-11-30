@@ -708,6 +708,11 @@
           </div>
           <div class="modal-foot"><button id="set-health-default">Use defaults</button><button class="primary" id="set-health-save">Save</button></div>
         </div>
+        <div class="section-head"><h2>Run models on this controller</h2></div>
+        <div class="card">
+          <label class="toggle"><input type="checkbox" id="set-localnode"> <span>Run a node on the controller's own machine</span></label>
+          <p class="hint">For a one-machine setup, or to use the controller's spare memory. It appears in the node list as a normal node (tagged <b>this controller</b>) and can load a model, run tasks and chat. Off by default. It leaves 2 GB of RAM for the controller, shares the machine with the web UI and updates with the controller. Removing it from the Nodes page turns this off.</p>
+        </div>
         <div class="section-head"><h2>Wake sleeping nodes</h2></div>
         <div class="card">
           <label class="toggle"><input type="checkbox" id="set-wake"> <span>Wake offline nodes with Wake-on-LAN when a task is waiting for a worker</span></label>

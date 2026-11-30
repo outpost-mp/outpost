@@ -410,7 +410,12 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	c.mu.Lock()
-	_, ok := c.nodes[id]
+	rec, ok := c.nodes[id]
+	wasLocal := ok && rec.Local
+	if wasLocal {
+		c.settings.LocalNode = false
+		_ = c.saveSettingsLocked()
+	}
 	nc := c.conns[id]
 	delete(c.nodes, id)
 	delete(c.conns, id)
@@ -433,6 +438,9 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	if nc != nil {
 		_ = nc.send("node.remove", map[string]string{"reason": "removed in UI"})
 		time.AfterFunc(2*time.Second, func() { nc.conn.Close(websocket.StatusNormalClosure, "removed") })
+	}
+	if wasLocal {
+		go c.stopLocalNode() // the node wipes its own folders on the remove message
 	}
 	log.Printf("node %s removed", id)
 	writeJSON(w, 200, map[string]bool{"ok": true})

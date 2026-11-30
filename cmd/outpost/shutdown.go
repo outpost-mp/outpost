@@ -44,6 +44,7 @@ func (c *Controller) prepareRestart(why string) {
 	}
 	log.Printf("%s: saving tasks before exit", why)
 	c.flushTasks()
+	c.stopLocalNode()
 }
 
 // handleSignals shuts srv down on SIGINT or SIGTERM. done is closed once

@@ -40,6 +40,7 @@ type NodeConfig struct {
 }
 
 type Node struct {
+	local    bool // built-in node run by the controller (controller_localnode.go)
 	dataDir  string
 	workRoot string
 	cfg      NodeConfig
@@ -100,11 +101,12 @@ func runNode(args []string) error {
 	join := fsf.String("join", "", "join token from the controller UI (first run only)")
 	data := fsf.String("data", defaultDataDir("node"), "data directory (config, models, work)")
 	name := fsf.String("name", "", "display name to register with (default: hostname)")
+	local := fsf.Bool("local", false, "built-in node run by the controller (internal)")
 	_ = fsf.Parse(args)
 
 	n := &Node{dataDir: *data, workRoot: filepath.Join(*data, "work"), hbSeconds: heartbeatSeconds,
 		jobs: map[string]context.CancelFunc{}, wsLastUsed: map[string]time.Time{}, stats: newStatSampler(),
-		args: stripJoin(os.Args[1:])}
+		args: stripJoin(os.Args[1:]), local: *local}
 	n.llama = newLlamaMgr(n)
 	n.sd = newSDMgr(n)
 	n.embed = newEmbedMgr(n)
@@ -126,9 +128,11 @@ func runNode(args []string) error {
 		}
 		log.Printf("joined controller %s as %s; config saved to %s", cfg.Controller, cfg.NodeID, cfgPath)
 	}
-	checkTrial(n.agentDir(), n.args) // roll back if a fresh update keeps crashing (update_trial.go)
-	go trialHealthy(n.agentDir())
-	launchNewest(n.agentDir(), n.args) // switch to an installed update, if newer
+	if !n.local { // the built-in node runs the controller's binary and is updated with it
+		checkTrial(n.agentDir(), n.args) // roll back if a fresh update keeps crashing (update_trial.go)
+		go trialHealthy(n.agentDir())
+		launchNewest(n.agentDir(), n.args) // switch to an installed update, if newer
+	}
 	// One node per data folder. During an update or restart the old process
 	// may take a moment to exit, so wait for it rather than run alongside it.
 	log.SetOutput(io.MultiWriter(log.Writer(), nodeLog)) // keep the log's end for the web UI (node_ask.go)
@@ -166,7 +170,11 @@ func runNode(args []string) error {
 	go n.autostartRPC()
 	go n.pruneOldBuildsAtStart()
 	go keepAwake()
-	go migratePeerFirewallRule()
+	if n.local {
+		go n.localNodeWatchStdin()
+	} else {
+		go migratePeerFirewallRule()
+	}
 	n.startPeerServer()
 
 	backoff := time.Second
@@ -562,7 +570,7 @@ func (n *Node) hello() Hello {
 	h := Hello{
 		AgentVersion: Version, Protocol: supportedProtocols(), NodeID: n.cfg.NodeID,
 		Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH,
-		CPU: hw.CPU, RAMBytes: hw.RAMBytes, GPUs: hw.GPUs, Backends: hw.Backends,
+		CPU: hw.CPU, RAMBytes: n.advertisedRAM(hw.RAMBytes), GPUs: hw.GPUs, Backends: hw.Backends,
 		Models: n.listModels(), FreedNote: freedNote, FreedAt: freedAt, LimitNote: limitNote, LimitAt: limitAt, WorkFreeBytes: diskFree(n.workRoot), ModelsFreeBytes: diskFree(filepath.Join(n.dataDir, "models")),
 		MaxConcurrentJobs: autoMaxJobs(hw), ExecEnabled: execOn, RunningJobs: n.runningIDs(),
 		IntegratedGPUs: hw.Integrated, MissingDrivers: detectMissingDrivers(hw), VulkanAvailable: vulkanAvailable(), NvidiaDriver: nvidiaDriverVersion(), Glibc: localGlibc(), NoAVX2: cpuLacksAVX2(),
@@ -1131,4 +1139,13 @@ func (n *Node) goBinDirIfAny() string {
 		return n.goBinDir()
 	}
 	return ""
+}
+
+// advertisedRAM is the memory reported to the controller; the built-in node
+// leaves some for the controller itself.
+func (n *Node) advertisedRAM(total uint64) uint64 {
+	if n.local {
+		return localNodeRAM(total)
+	}
+	return total
 }

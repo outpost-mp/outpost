@@ -280,7 +280,7 @@ can check detection without joining.
 
 ## First run
 
-Until a node has a model ready, the New task page shows a short checklist: **Add a node** (opens the join command), **Pick a model for <node>** (the same best-fit picker as on the Nodes page) and an optional cloud key (not needed, a node plans for free). Done steps are ticked and the card disappears once a node has a model ready.
+Until a node has a model ready, the New task page shows a short checklist: **Add a node** (opens the join command) or **Use this controller** (runs a node on the controller's own machine, see cluster.md), **Pick a model for <node>** (the same best-fit picker as on the Nodes page) and an optional cloud key (not needed, a node plans for free). Done steps are ticked and the card disappears once a node has a model ready.
 
 **Which model to pick.** The **Models** page sizes every built-in model against your nodes and lists the ones
 that fit first, so you rarely need this list. Roughly, by the memory a model can use (VRAM on a GPU, RAM on a
