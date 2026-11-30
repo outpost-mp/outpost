@@ -263,7 +263,7 @@ function chatBubble(m, i, last) {
     }).join('')}</div>` : '';
     const started = (m.tasks || []).length; // a message that started a task (project conversations) is not answered, so it is not edited
     const acts = `<div class="chat-acts">${chatVer(m, busy)}${started ? '' : `<button data-edit="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Change this message and answer again">✎ Edit</button>`}<button data-copy-msg="${i}" title="Copy the text">⧉ Copy</button>${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
-    return `<div class="bubble-row"><div class="bubble-col"><div class="bubble">${esc(m.text)}${pics}${docs}</div>${acts}</div></div>${pjTaskCards(m.tasks)}`;
+    return `<div class="bubble-row"><div class="bubble-col"><div class="bubble" data-mid="${esc(m.id)}">${esc(m.text)}${pics}${docs}</div>${acts}</div></div>${pjTaskCards(m.tasks)}`;
   }
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
   const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version">↻ Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer">⧉ Copy</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here">⑂ Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
@@ -492,7 +492,13 @@ function chatCtxOpen(m, x, y) {
   const el = document.createElement('div');
   el.id = 'chat-ctx'; el.className = 'chat-ctx'; el.setAttribute('role', 'menu');
   const em = (e) => `<button role="menuitem" class="${m.react === e ? 'on' : ''}" data-ctx-react="${e}" title="${CHAT_BAD.includes(e) ? 'Bad answer' : 'Good answer'}">${e}</button>`;
-  el.innerHTML = `<div class="chat-ctx-emoji">${CHAT_GOOD.map(em).join('')}<span class="chat-ctx-sep"></span>${CHAT_BAD.map(em).join('')}</div><button role="menuitem" data-ctx-copy>Copy message</button><button role="menuitem" data-ctx-copy>Copy message as Markdown</button>`;
+  if (m.role === 'user') {
+    // Your own message: no reactions. Edit and resend is offered when the message can be edited (not while answering, not a task's start).
+    const canEdit = !chatBusyNow() && !(m.tasks || []).length;
+    el.innerHTML = `<button role="menuitem" data-ctx-copy>Copy message</button>${canEdit ? '<button role="menuitem" data-ctx-edit>Edit and resend</button>' : ''}`;
+  } else {
+    el.innerHTML = `<div class="chat-ctx-emoji">${CHAT_GOOD.map(em).join('')}<span class="chat-ctx-sep"></span>${CHAT_BAD.map(em).join('')}</div><button role="menuitem" data-ctx-copy>Copy message</button><button role="menuitem" data-ctx-copy>Copy message as Markdown</button>`;
+  }
   document.body.appendChild(el);
   el.style.left = Math.max(4, Math.min(x, innerWidth - el.offsetWidth - 4)) + 'px';
   el.style.top = Math.max(4, Math.min(y, innerHeight - el.offsetHeight - 4)) + 'px';
@@ -500,6 +506,7 @@ function chatCtxOpen(m, x, y) {
     const t = e.target.closest('button'); if (!t) return;
     chatCtxClose();
     if (t.hasAttribute('data-ctx-copy')) { await copyText(m.text || ''); toast('Copied'); return; }
+    if (t.hasAttribute('data-ctx-edit')) { chatEditing = m.id; chatRender(); const ta = $('chat-edit-text'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } return; }
     const kind = t.dataset.ctxReact, off = m.react === kind;
     chatReactNote = !off && CHAT_BAD.includes(kind) ? m.id : null;
     await chatDo('react', { msg_id: m.id, react: off ? '' : kind });
@@ -511,12 +518,15 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') chatCtxClo
 window.addEventListener('scroll', chatCtxClose, true);
 function chatCtxMsg(target) {
   if (!chatCur || !target.closest) return null;
-  const a = target.closest('.chat-answer'); if (!a || target.closest('a, input, textarea, pre, code')) return null;
+  if (target.closest('a, input, textarea, pre, code')) return null;
+  const u = target.closest('.bubble[data-mid]'); // your own message: Copy and Edit and resend
+  if (u) return chatCur.messages.find((x) => x.id === u.dataset.mid && x.role === 'user' && x.text) || null;
+  const a = target.closest('.chat-answer'); if (!a) return null;
   const id = a.dataset.mid; return id ? chatCur.messages.find((x) => x.id === id && x.role === 'assistant' && x.text) : null;
 }
 $('chat-msgs').addEventListener('contextmenu', (e) => {
   if (window.getSelection && String(getSelection()).trim()) return; // keep the browser menu to copy a selection
-  const m = chatCtxMsg(e.target); if (!m || chatBusyNow()) return;
+  const m = chatCtxMsg(e.target); if (!m || (chatBusyNow() && m.role !== 'user')) return;
   e.preventDefault(); chatCtxOpen(m, e.clientX, e.clientY);
 });
 let chatLP = null; // long-press for touch screens
