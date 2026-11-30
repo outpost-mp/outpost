@@ -24,7 +24,8 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 	t.mu.Lock()
 	plan := t.Plan
 	t.mu.Unlock()
-	cmd := strings.TrimSpace(plan.TestCommand)
+	testCmd, fmtCmd := c.effectiveTestCommand(t, plan)
+	cmd := testCmd
 	if setup := strings.TrimSpace(plan.SetupCommand); setup != "" && cmd != "" {
 		cmd = setup + " && " + cmd
 	}
@@ -79,7 +80,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		if len(skipped) > 0 {
 			t.logf("warn", "Not sent to the test node (over the 2 GiB limit): %s", strings.Join(skipped, ", "))
 		}
-		out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, plan.SetupCommand, plan.TestCommand), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
+		out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, plan.SetupCommand, testCmd), inputs, srcs, nil, t.Title+" · tests", t.testLimit())
 		status := ""
 		if res != nil {
 			status = res.Status
@@ -163,7 +164,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		var changed []string
 		agentDone := false
 		if c.agentEnabled() {
-			ch, err := c.agentFix(ctx, t, plan, cmd, output, history, round)
+			ch, err := c.agentFix(ctx, t, plan, withFormatNote(cmd, fmtCmd), output, history, round)
 			switch {
 			case errors.Is(err, errCancelled) || ctx.Err() != nil:
 				return
@@ -197,7 +198,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 				}
 			}
 			user := t.instructionsBlock() + fmt.Sprintf("Project: %s\n%s\n\nTest command: %s\n\nTest output:\n%s%s\n\nProject files:\n%s",
-				plan.Title, plan.Summary, cmd, shown, earlier.String(),
+				plan.Title, plan.Summary, withFormatNote(cmd, fmtCmd), shown, earlier.String(),
 				repoSnapshotFirst(t.repoDir(), budget-len(shown)-earlier.Len()-4000, output)) + t.steeringText()
 			resp, err := c.plannerCall(ctx, t, llmRequest{System: fixSystem, User: user, MaxTokens: 16000, Temperature: 0.2, Label: fmt.Sprintf("Fix round %d", round+1)})
 			if err != nil {
@@ -234,6 +235,30 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		t.actEnd("ok", fmt.Sprintf("Fix round %d changed %s", round+1, strings.Join(changed, ", ")))
 		t.logf("info", "Fix round %d changed: %s", round+1, strings.Join(changed, ", "))
 	}
+}
+
+// effectiveTestCommand is the command a test run executes: the plan's test command, with the
+// project's format or lint check in front when the project has one (a non-zero exit from the check
+// stops the chain, so its output is what the fix round sees). A project with no tests still gets
+// the check. fmtCmd is the check, "" when there is none.
+func (c *Controller) effectiveTestCommand(t *Task, plan *Plan) (cmd, fmtCmd string) {
+	cmd = strings.TrimSpace(plan.TestCommand)
+	fmtCmd = strings.TrimSpace(c.projectFormatCommand(t))
+	if fmtCmd == "" {
+		return cmd, ""
+	}
+	if cmd == "" || noTestsToRun(listRepo(t.repoDir()), cmd) {
+		return fmtCmd, fmtCmd
+	}
+	return fmtCmd + " && " + cmd, fmtCmd
+}
+
+// withFormatNote adds a line to the test command shown to the fix prompts that says what the check is.
+func withFormatNote(cmd, fmtCmd string) string {
+	if fmtCmd == "" {
+		return cmd
+	}
+	return cmd + "\n(The part before the first && is the project's format/lint check, `" + fmtCmd + "`. If its output is the failure, fix what it reports.)"
 }
 
 func hasTestFiles(repo string) bool {

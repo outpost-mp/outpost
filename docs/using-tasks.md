@@ -236,6 +236,13 @@ not affected; an older llama.cpp build that does not take a schema simply answer
 may take 10 minutes. Change both per task under **Change options** (1 to 8 rounds; 5 to 60 minutes), or
 as a project default in the project's settings (⚙ on the project page).
 
+**Format or lint check.** A project can have one optional **Format or lint check** (project settings, next to the
+test command), for example `ruff check .` or `test -z "$(gofmt -l .)"`. It runs on the test node before the tests, in the same
+job: when it exits non-zero, the tests do not run, the run counts as failing, and the fix rounds get its output (and a note that
+the check is the first part of the command). It passes when it exits 0, so a command that only prints, like `gofmt -l`, needs the
+`test -z "$(...)"` wrapper. A project with no tests still runs the check. It is not a hook system: one command, run once per test
+round, and nothing runs when a file is written.
+
 **When the tests fail**, the planner gets its fix rounds (3 unless changed). Each round sees the test output and
 which files earlier rounds changed, and works as an agent (below). It treats the tests as the
 specification and only edits a test that is clearly wrong.
