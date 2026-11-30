@@ -347,12 +347,14 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		Project string `json:"project"`
 		Msg     string `json:"msg"`
 		Text    string `json:"text"`
+		Target  string `json:"target"` // "" memory, "instructions" (a rule from a 👎 note, chat_react.go)
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}
 	source := ""
+	var rulesChat *Chat
 	switch {
 	case req.Chat != "":
 		ch := c.getChat(req.Chat)
@@ -360,11 +362,12 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 			writeJSON(w, 404, map[string]string{"error": "no such chat"})
 			return
 		}
+		rulesChat = ch
 		ch.mu.Lock()
 		found := false
 		for i := range ch.Messages {
 			if ch.Messages[i].ID == req.Msg {
-				ch.Messages[i].Suggest, found = "", true
+				ch.Messages[i].Suggest, ch.Messages[i].SuggestRule, found = "", false, true
 			}
 		}
 		source = "from \"" + ch.Title + "\""
@@ -401,6 +404,15 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 	}
 	if strings.TrimSpace(req.Text) == "" {
 		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	if req.Target == "instructions" && rulesChat != nil {
+		where, err := c.addRuleToInstructions(rulesChat, req.Text)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]string{"where": where})
 		return
 	}
 	x, code, err := c.addMemory(c.me(r).ID, req.Text, req.Project, source)

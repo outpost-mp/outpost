@@ -49,6 +49,11 @@ type ChatMsg struct {
 	// Suggest is a fact the answering model offered to remember (memory.go),
 	// shown under the answer until the owner remembers or dismisses it.
 	Suggest string `json:"suggest,omitempty"`
+	// SuggestRule: the suggestion came from a 👎 note, so it is a rule about how to answer and may go to instructions as well as memory (chat_react.go).
+	SuggestRule bool `json:"suggest_rule,omitempty"`
+	// React is the owner's mark on this answer, "up" or "down", and ReactNote what went wrong (chat_react.go).
+	React     string `json:"react,omitempty"`
+	ReactNote string `json:"react_note,omitempty"`
 	// Need is what the message needed when Auto chose the model: coding, vision or general (chat_switch.go).
 	Need string `json:"need,omitempty"`
 	// Runs are the programs the model ran for this answer (chat_run.go).
@@ -176,6 +181,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chats/{id}/events", c.authSession(c.handleChatEvents))
 	mux.HandleFunc("POST /api/chats/{id}/edit", c.auth(c.handleChatEdit))
 	mux.HandleFunc("POST /api/chats/{id}/prompt", c.auth(c.handleChatPrompt))
+	mux.HandleFunc("POST /api/chats/{id}/react", c.auth(c.handleChatReact))
 	mux.HandleFunc("POST /api/chats/{id}/regenerate", c.auth(c.handleChatRegenerate))
 	mux.HandleFunc("POST /api/chats/{id}/version", c.auth(c.handleChatVersion))
 	mux.HandleFunc("POST /api/chats/{id}/branch", c.auth(c.handleChatBranch))

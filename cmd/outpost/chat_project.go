@@ -220,9 +220,9 @@ func (c *Controller) removeProjectChats(projectID string) {
 // unless the owner edits the project, so the prefix stays the same.
 func (c *Controller) chatSystemFor(ch *Chat, p *Project) string {
 	if p == nil {
-		return c.chatSystemPrompt(ch.Instructions, ch.Owner)
+		return c.chatSystemPrompt(ch.Instructions, ch.Owner) + reactionPrompt(ch)
 	}
-	return c.chatSystemPromptIn(ch.Instructions, p.ID, ch.Owner) + "\n\n" + projectGuidance(p) + projectThreadTextLocked(ch)
+	return c.chatSystemPromptIn(ch.Instructions, p.ID, ch.Owner) + "\n\n" + projectGuidance(p) + projectThreadTextLocked(ch) + reactionPrompt(ch)
 }
 
 // projectCtx is what one answer in a project conversation needs besides the chat: it travels in the

@@ -14,7 +14,7 @@ const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
 const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
 const chatPhone = () => window.matchMedia('(max-width: 700px)').matches;
-function chatReset() { chatCur = null; chatLive = {}; chatPickOpen = false; chatEditing = null; chatPendingInstr = null; chatPendingRun = false; chatPendingStash = []; }
+function chatReset() { chatCur = null; chatLive = {}; chatPickOpen = false; chatEditing = null; chatReactNote = null; chatPendingInstr = null; chatPendingRun = false; chatPendingStash = []; }
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
   pjModeSet('ask', true);
@@ -266,11 +266,11 @@ function chatBubble(m, i, last) {
     return `<div class="bubble-row"><div class="bubble-col"><div class="bubble">${esc(m.text)}${pics}${docs}</div>${acts}</div></div>${pjTaskCards(m.tasks)}`;
   }
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
-  const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version">↻ Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer">⧉ Copy</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here">⑂ Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>`;
+  const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version">↻ Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer">⧉ Copy</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here">⑂ Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
   if (!chatProject && m.research && chatRsPane()) return chatRsLine(m.research.stage, `#/chat/${chatCur.id}/research/${m.id}`, (m.research.lanes || []).length);
   const pj = chatProject; // project conversations add what the planner read, the research question and where it was saved, and the tasks it started
   if (m.error) return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}${pj ? pjPlannerFix(m) : ''}</div>${m.note ? `<div class="sub">${esc(m.note)}</div>` : ''}${acts}</div>${pjTaskCards(m.tasks)}`;
-  return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pj ? pjReads(m.reads) : ''}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta ? `<div class="sub">${meta}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads) : ''}`;
+  return `<div class="chat-answer${pj ? ' pj-answer' : ''}" data-mid="${esc(m.id)}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pj ? pjReads(m.reads) : ''}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta || m.react ? `<div class="sub">${meta}${m.react ? ` ${chatReactChip(m)}` : ''}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads) : ''}`;
 }
 // A day line above the first message of each day: Today, Yesterday, the weekday this week, else the date.
 function chatDayLabel(at) {
@@ -473,6 +473,59 @@ $('chat-msgs').addEventListener('change', (e) => {
   const nd = e.target.closest('[data-need]');
   if (nd && nd.value) chatDo('regenerate', { msg_id: nd.dataset.need, need: nd.value });
 });
+// Reactions on an answer (chat_react.go): right-click (or long-press) an answer for the menu.
+const CHAT_GOOD = ['👍', '❤️', '🎉'], CHAT_BAD = ['👎', '😕'];
+let chatReactNote = null; // id of the answer whose note box is open
+function chatReactChip(m) {
+  if (!m.react) return '';
+  return `<button class="react on" data-react-clear="${esc(m.id)}" title="Your reaction (click to remove). The model is told about it in this chat.">${esc(m.react)}</button>`;
+}
+function chatReactNoteBox(m) {
+  if (chatReactNote !== m.id || !CHAT_BAD.includes(m.react)) return '';
+  const why = ['Wrong', 'Too long', 'Ignored my instructions'].map((w) => `<button class="react-chip" data-react-why="${esc(w)}">${w}</button>`).join('');
+  return `<div class="react-note" data-react-box="${esc(m.id)}"><div class="react-chips">${why}</div><input id="react-note-text" maxlength="300" placeholder="What went wrong? (optional)" value="${esc(m.react_note || '')}"><button class="small primary" data-react-save="${esc(m.id)}">Save</button><button class="small" data-react-skip>Skip</button><span class="hint">Used in this chat's next answers.</span></div>`;
+}
+function chatBusyNow() { return !!(chatCur && chatCur.busy); }
+function chatCtxClose() { const x = $('chat-ctx'); if (x) x.remove(); }
+function chatCtxOpen(m, x, y) {
+  chatCtxClose();
+  const el = document.createElement('div');
+  el.id = 'chat-ctx'; el.className = 'chat-ctx'; el.setAttribute('role', 'menu');
+  const em = (e) => `<button role="menuitem" class="${m.react === e ? 'on' : ''}" data-ctx-react="${e}" title="${CHAT_BAD.includes(e) ? 'Bad answer' : 'Good answer'}">${e}</button>`;
+  el.innerHTML = `<div class="chat-ctx-emoji">${CHAT_GOOD.map(em).join('')}<span class="chat-ctx-sep"></span>${CHAT_BAD.map(em).join('')}</div><button role="menuitem" data-ctx-copy>Copy message</button><button role="menuitem" data-ctx-copy>Copy message as Markdown</button>`;
+  document.body.appendChild(el);
+  el.style.left = Math.max(4, Math.min(x, innerWidth - el.offsetWidth - 4)) + 'px';
+  el.style.top = Math.max(4, Math.min(y, innerHeight - el.offsetHeight - 4)) + 'px';
+  el.onclick = async (e) => {
+    const t = e.target.closest('button'); if (!t) return;
+    chatCtxClose();
+    if (t.hasAttribute('data-ctx-copy')) { await copyText(m.text || ''); toast('Copied'); return; }
+    const kind = t.dataset.ctxReact, off = m.react === kind;
+    chatReactNote = !off && CHAT_BAD.includes(kind) ? m.id : null;
+    await chatDo('react', { msg_id: m.id, react: off ? '' : kind });
+    if (chatReactNote) { const ti = $('react-note-text'); if (ti) ti.focus(); }
+  };
+}
+document.addEventListener('click', (e) => { if (!e.target.closest('#chat-ctx')) chatCtxClose(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') chatCtxClose(); });
+window.addEventListener('scroll', chatCtxClose, true);
+function chatCtxMsg(target) {
+  if (!chatCur || !target.closest) return null;
+  const a = target.closest('.chat-answer'); if (!a || target.closest('a, input, textarea, pre, code')) return null;
+  const id = a.dataset.mid; return id ? chatCur.messages.find((x) => x.id === id && x.role === 'assistant' && x.text) : null;
+}
+$('chat-msgs').addEventListener('contextmenu', (e) => {
+  if (window.getSelection && String(getSelection()).trim()) return; // keep the browser menu to copy a selection
+  const m = chatCtxMsg(e.target); if (!m || chatBusyNow()) return;
+  e.preventDefault(); chatCtxOpen(m, e.clientX, e.clientY);
+});
+let chatLP = null; // long-press for touch screens
+$('chat-msgs').addEventListener('touchstart', (e) => {
+  const m = chatCtxMsg(e.target); if (!m || !e.touches[0]) return;
+  const x = e.touches[0].clientX, y = e.touches[0].clientY;
+  chatLP = setTimeout(() => chatCtxOpen(m, x, y), 600);
+}, { passive: true });
+['touchend', 'touchmove', 'touchcancel'].forEach((n) => $('chat-msgs').addEventListener(n, () => clearTimeout(chatLP), { passive: true }));
 // Edit, regenerate, versions, copy, branch and the instructions strip.
 async function chatAct(t) {
   if (!chatCur) return;
@@ -489,6 +542,10 @@ async function chatAct(t) {
   else if ((el = b('prompt'))) await chatDo('prompt', { action: el.dataset.prompt });
   else if (b('continue')) await chatDo('messages', { text: 'Please continue from exactly where you stopped.', node: $('chat-node').value, images: [], docs: [] });
   else if ((el = b('regen'))) await chatDo('regenerate', { msg_id: el.dataset.regen });
+  else if ((el = b('react-clear'))) { chatReactNote = null; await chatDo('react', { msg_id: el.dataset.reactClear, react: '' }); }
+  else if ((el = b('react-why'))) { const ti = $('react-note-text'); if (ti) ti.value = el.dataset.reactWhy; }
+  else if ((el = b('react-save'))) { chatReactNote = null; await chatDo('react', { msg_id: el.dataset.reactSave, react: 'down', note: $('react-note-text').value }); }
+  else if (b('react-skip')) { chatReactNote = null; chatRender(); }
   else if ((el = b('ver')) && !el.disabled) await chatDo('version', { msg_id: el.dataset.msg, ver: Number(el.dataset.ver) });
   else if ((el = b('copy-msg'))) { const m = chatCur.messages[Number(el.dataset.copyMsg)]; if (m) { await copyText(m.text || ''); toast('Copied'); } }
   else if ((el = b('branch'))) {
