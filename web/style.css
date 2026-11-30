@@ -1597,7 +1597,7 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
   .strip b { font-size: 15px; } .strip span { font-size: 10.5px; }
   .nf { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
   .nf input[type=search] { width: 150px; flex: none; } .nf .chip, .nf select, .nf .spacer { flex: none; }
-  .nv-row.dn { grid-template-columns: 14px minmax(0, 1fr) auto; } .nv-row.dn > :nth-child(3), .nv-row.dn > :nth-child(5), .nv-row.dn > :nth-child(6) { display: none; }
+  .nv-row.dn { grid-template-columns: 14px minmax(0, 1fr) auto auto; } .nv-row.dn > :nth-child(3), .nv-row.dn > :nth-child(5), .nv-row.dn > :nth-child(6) { display: none; }
   .nv-row.dn.nv-head { display: none; }
 }
 
