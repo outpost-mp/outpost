@@ -383,14 +383,14 @@ function openHours(id) {
   setHTML('hours-days', [1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="toggle"><input type="checkbox" value="${d}" ${!w.days || !w.days.length || w.days.includes(d) ? 'checked' : ''}> ${DAYS[d]}</label>`).join(''));
   $('hours-from').value = w.from; $('hours-to').value = w.to;
   $('hours-err').classList.add('hidden');
-  open('modal-hours');
+  openModal('modal-hours');
 }
 async function saveHours(clear) {
   const days = [...document.querySelectorAll('#hours-days input:checked')].map((i) => +i.value);
   try {
     if (!clear && !days.length) throw new Error('Pick at least one day, or choose Work any time.');
     await post(`/api/nodes/${hoursNode}/settings`, clear ? { clear_hours: true } : { hours: { days, from: $('hours-from').value, to: $('hours-to').value } });
-    close('modal-hours'); toast(clear ? 'Works any time' : 'Working hours saved'); refresh();
+    closeModal('modal-hours'); toast(clear ? 'Works any time' : 'Working hours saved'); refresh();
   } catch (e) { $('hours-err').textContent = e.message; $('hours-err').classList.remove('hidden'); }
 }
 $('hours-go').onclick = () => saveHours(false);
@@ -741,7 +741,7 @@ function openClean(id) {
   $('clean-list').querySelectorAll('.clean-cb').forEach((cb) => cb.addEventListener('change', updateClean));
   $('clean-partial').onchange = updateClean;
   updateClean();
-  open('modal-clean');
+  openModal('modal-clean');
 }
 function updateClean() {
   const sel = [...document.querySelectorAll('.clean-cb:checked')];
@@ -751,7 +751,7 @@ function updateClean() {
 }
 $('clean-go').onclick = async () => {
   const names = [...document.querySelectorAll('.clean-cb:checked')].map((cb) => cb.value);
-  try { await post(`/api/nodes/${cleanNodeId}/models/cleanup`, { names, incomplete: $('clean-partial').checked }); close('modal-clean'); toast('Cleaning up'); refresh(); }
+  try { await post(`/api/nodes/${cleanNodeId}/models/cleanup`, { names, incomplete: $('clean-partial').checked }); closeModal('modal-clean'); toast('Cleaning up'); refresh(); }
   catch (e) { $('clean-err').textContent = e.message; $('clean-err').classList.remove('hidden'); }
 };
 
@@ -794,7 +794,7 @@ function openLoad(id, prefOverride) {
   tpsSet('load-tps', tgt);
   setHTML('load-tps-hint', '');
   api(`/api/nodes/${id}/load-options`).then((r) => { if (id === loadNodeId) setHTML('load-tps-hint', tpsHint(r.options, r.target_tps || tgt)); }).catch(() => {});
-  open('modal-load');
+  openModal('modal-load');
 }
 // Memory available to a load on node n, including ticked pool helpers.
 function loadMem(n) {
@@ -1001,7 +1001,7 @@ $('load-go').onclick = async () => {
     cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0,
     pool: [...document.querySelectorAll('.pool-cb:checked')].map((cb) => cb.value) };
   if (!body.name) return;
-  try { await post(`/api/nodes/${loadNodeId}/load`, body); close('modal-load'); toast('Setting up the model; progress shows on the node card'); refresh(); }
+  try { await post(`/api/nodes/${loadNodeId}/load`, body); closeModal('modal-load'); toast('Setting up the model; progress shows on the node card'); refresh(); }
   catch (e) { $('load-err').textContent = e.message; $('load-err').classList.remove('hidden'); }
 };
 
@@ -1048,7 +1048,7 @@ async function openBest(id) {
   setHTML('best-list', '<div class="sub">Checking what fits…</div>');
   $('best-go').disabled = true;
   tpsSet('best-tps', n.target_tps || 8);
-  open('modal-best');
+  openModal('modal-best');
   await bestLoad(id, 0);
 }
 tpsWire('best-tps', (t) => { bestLoad(bestNode, t); tpsSave(bestNode, t); });
@@ -1086,8 +1086,8 @@ async function bestLoad(id, target) {
   const sync = () => { const o = bestOpts[+document.querySelector('input[name=best-pick]:checked').value]; $('best-go').disabled = !!(loaded && o.name === loaded); $('best-go').textContent = loaded && o.name === loaded ? 'Already loaded' : loaded ? 'Switch to this model' : 'Load this model'; };
   document.querySelectorAll('input[name=best-pick]').forEach((x) => { x.onchange = sync; });
   sync();
-  $('best-go').onclick = async () => { const o = bestOpts[+document.querySelector('input[name=best-pick]:checked').value]; close('modal-best'); await loadOnNode(bestNode, o.name, !o.in_library); };
-  $('best-all').onclick = () => { close('modal-best'); openLoad(bestNode); };
+  $('best-go').onclick = async () => { const o = bestOpts[+document.querySelector('input[name=best-pick]:checked').value]; closeModal('modal-best'); await loadOnNode(bestNode, o.name, !o.in_library); };
+  $('best-all').onclick = () => { closeModal('modal-best'); openLoad(bestNode); };
 }
 
 // "Pick best for all": preview one coding model per node (GET /api/placement/best-all), one confirm loads them.
@@ -1097,7 +1097,7 @@ $('btn-best-all').onclick = async () => {
   $('ball-go').disabled = true;
   setHTML('ball-list', '<div class="sub">Checking every node…</div>');
   $('ball-sum').textContent = '';
-  open('modal-best-all');
+  openModal('modal-best-all');
   let r;
   try { r = await api('/api/placement/best-all'); } catch (e) { $('ball-err').textContent = e.message; $('ball-err').classList.remove('hidden'); setHTML('ball-list', ''); return; }
   ballRows = r.rows || [];
@@ -1118,7 +1118,7 @@ $('ball-go').onclick = async () => {
   $('ball-go').disabled = true;
   try {
     const r = await post('/api/placement/best-all', { picks });
-    close('modal-best-all');
+    closeModal('modal-best-all');
     const sk = (r.skipped || []).length;
     toast(`Setting up ${r.started} node${r.started === 1 ? '' : 's'}; progress shows on each node card${sk ? `. ${sk} left alone because things changed` : ''}`, 6000);
     refresh();

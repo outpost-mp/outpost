@@ -143,7 +143,7 @@ function pvSaveOpen() {
   const it = pvCur.list[pvCur.i];
   setHTML('pv-save-proj', (projects || []).map((p) => `<option value="${esc(p.id)}" ${page === 'project' && pageArg === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join(''));
   $('pv-save-path').value = it.name;
-  open('modal-pv-save');
+  openModal('modal-pv-save');
   $('pv-save-path').focus();
 }
 async function pvSave() {
@@ -151,7 +151,7 @@ async function pvSave() {
   if (!id || !path) return;
   try {
     const r = await post(`/api/projects/${encodeURIComponent(id)}/file`, { path, content: it.text });
-    close('modal-pv-save');
+    closeModal('modal-pv-save');
     toast(`${r.replaced ? 'Replaced' : 'Saved'} ${r.path} in ${(projectById(id) || {}).name || 'the project'}`);
   } catch (e) { toast(e.message); }
 }

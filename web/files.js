@@ -125,7 +125,7 @@ async function openProjArts(pid, path, isDir) {
   fbCtx = { kind: 'proj', id: pid };
   fbModeTask(false);
   fbEditing(false);
-  open('modal-files');
+  openModal('modal-files');
   fbPath = null; fbMedia(''); $('fb-title').textContent = ''; $('fb-body').textContent = 'Pick a file, or upload files or a folder.';
   ['fb-dl', 'fb-edit', 'fb-preview', 'fb-open', 'fb-del'].forEach((id) => $(id).classList.add('hidden'));
   await renderProjArts();

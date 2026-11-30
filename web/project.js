@@ -290,7 +290,7 @@ async function openPjFile(path, line) {
   $('pjf-title').textContent = path + (line ? `:${line}` : '');
   $('pjf-dl').href = `/api/projects/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}&download=1`;
   $('pjf-body').textContent = 'Loading…';
-  open('modal-pj-file');
+  openModal('modal-pj-file');
   try {
     const r = await fetch(`/api/projects/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
     const text = await r.text();
@@ -665,7 +665,7 @@ function renderPjFiles(p) {
     <h4 class="pj-h4">Files <span class="muted">${total}</span></h4>
     ${files.length ? `<ul class="pj-files">${files.map((f) => `<li><a href="#" class="mono" data-act="proj-file" data-path="${esc(f.path)}">${esc(f.path)}</a><span class="muted">${bytes(f.bytes)}</span></li>`).join('')}</ul>${total > files.length ? `<p class="hint">Showing the first ${files.length}. The .zip has them all.</p>` : ''}` : '<p class="hint">No files yet. The first task writes them.</p>'}`);
 }
-function openPjFiles() { const p = projectById(pageArg); if (!p) return; $('pj-files-zip').href = `/api/projects/${encodeURIComponent(p.id)}/download`; renderPjFiles(p); open('modal-pj-files'); }
+function openPjFiles() { const p = projectById(pageArg); if (!p) return; $('pj-files-zip').href = `/api/projects/${encodeURIComponent(p.id)}/download`; renderPjFiles(p); openModal('modal-pj-files'); }
 $('pj-files-btn').onclick = openPjFiles;
 
 function openPjSettings(id = pageArg) {
@@ -685,15 +685,15 @@ function openPjSettings(id = pageArg) {
     <button class="small" data-act="proj-chat-clear" data-id="${esc(p.id)}">Clear conversation…</button>
     <div class="modal-foot"><button class="danger" data-act="project-delete" data-id="${esc(p.id)}">Delete project…</button><span class="spacer"></span><button data-close>Cancel</button><button class="primary" data-act="project-save" data-id="${esc(p.id)}">Save</button></div>`);
   // The dialog body is built here, after the page-load binding of [data-close], so bind Cancel now.
-  $('pj-set-body').querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => close('modal-pj-settings'); });
-  open('modal-pj-settings');
+  $('pj-set-body').querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal('modal-pj-settings'); });
+  openModal('modal-pj-settings');
 }
 $('pj-set-btn').onclick = () => openPjSettings();
 
 function openPjArts() {
   const arts = (pjData && pjData.artifacts) || [];
   setHTML('pj-arts-body', arts.length ? `<div class="pj-arts all">${arts.map(pjArtCard).join('')}</div>` : '<p class="hint">Nothing yet.</p>');
-  open('modal-pj-arts');
+  openModal('modal-pj-arts');
 }
 
 // Clear conversation…: empties the conversation on screen (the first one is kept, emptied; another one is deleted,
@@ -733,13 +733,13 @@ async function projectAction(act, el) {
       keep = !await askShow({ title: `This project has ${arts} artifact${arts === 1 ? '' : 's'} (outputs, uploads, searchable files). Delete them too?`, body: 'Keep them in an archive moves the uploads and task outputs to the archive folder on the controller and keeps the searchable files as their own folder under Artifacts.', yes: 'Delete artifacts', no: 'Keep in archive', danger: true });
     }
     await api(`/api/projects/${id}${keep ? '?artifacts=archive' : ''}`, { method: 'DELETE' }); toast(keep ? 'Project deleted, artifacts archived' : 'Project deleted');
-    close('modal-pj-settings'); close('modal-pj-edit');
+    closeModal('modal-pj-settings'); closeModal('modal-pj-edit');
     projects = (projects || []).filter((q) => q.id !== id); renderSidePins();
     if (page === 'project' && pageArg === id) location.hash = '#/projects';
   } else if (act === 'project-save') {
     const body = { planner: f('planner').value, test_command: f('test_command').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
     if (f('git_push')) { body.git_push = f('git_push').checked; body.git_pr = f('git_pr').checked; }
-    await post(`/api/projects/${id}`, body); toast('Saved'); close('modal-pj-settings');
+    await post(`/api/projects/${id}`, body); toast('Saved'); closeModal('modal-pj-settings');
   } else if (act === 'project-suggest') {
     await post(`/api/projects/${id}/suggestions/${encodeURIComponent(el.dataset.sid)}/${el.dataset.do}`, {});
     toast(el.dataset.do === 'add' ? 'Added to the instructions' : 'Dismissed');
@@ -761,7 +761,7 @@ async function projectAction(act, el) {
 async function projPageAction(act, el) {
   const id = el.dataset.id;
   switch (act) {
-    case 'proj-new': npGit(false); open('modal-newproj'); return;
+    case 'proj-new': npGit(false); openModal('modal-newproj'); return;
     case 'proj-planner-pick': openPjSettings(id); return;
     case 'proj-planner-settings':
       location.hash = '#/settings';
@@ -769,9 +769,9 @@ async function projPageAction(act, el) {
       return;
     case 'proj-arts': openPjArts(); return;
     case 'proj-open-ctx': setPjPanel(true); pjSetTab('context'); return;
-    case 'proj-art-up': close('modal-pj-arts'); await openProjArts(pageArg, el.dataset.path || '', !!el.dataset.dir); return;
+    case 'proj-art-up': closeModal('modal-pj-arts'); await openProjArts(pageArg, el.dataset.path || '', !!el.dataset.dir); return;
     case 'proj-art-files': {
-      close('modal-pj-arts');
+      closeModal('modal-pj-arts');
       filesOpenFor(el.dataset.task, el.dataset.path || '', !!el.dataset.path);
       const want = '#/projects/' + pageArg + '/tasks/' + el.dataset.task;
       if (curTask() !== el.dataset.task) location.hash = matchMedia('(min-width: 900px)').matches ? want : '#/tasks/' + el.dataset.task;
@@ -820,14 +820,14 @@ async function projPageAction(act, el) {
     case 'proj-file': await openPjFile(el.dataset.path, el.dataset.line); return;
     case 'proj-chat-stop': if (chatCur) { await post(`/api/chats/${encodeURIComponent(chatCur.id)}/stop`); chatLoad(chatCur.id); } return;
     case 'proj-open-stash': $('pj-stash-btn').click(); return;
-    case 'proj-chat-clear': close('modal-pj-settings'); await pjClearConv(id); return;
-    case 'proj-edit': close('modal-pj-files'); openPjEdit(id); return;
+    case 'proj-chat-clear': closeModal('modal-pj-settings'); await pjClearConv(id); return;
+    case 'proj-edit': closeModal('modal-pj-files'); openPjEdit(id); return;
     case 'proj-edit-save': {
       const name = $('pj-edit-name').value.trim();
       if (!name) { toast('Give the project a name'); $('pj-edit-name').focus(); return; }
       await post(`/api/projects/${id}`, { name, instructions: $('pj-edit-instr').value });
       const p = projectById(id); if (p) { p.name = name; p.instructions = $('pj-edit-instr').value; }
-      close('modal-pj-edit'); toast('Saved'); renderSidePins(); renderProjects(); renderSideTasks(); return;
+      closeModal('modal-pj-edit'); toast('Saved'); renderSidePins(); renderProjects(); renderSideTasks(); return;
     }
   }
 }
@@ -843,7 +843,7 @@ $('np-go').onclick = async () => {
       test_command: $('np-test').value, git_push: $('np-push').checked, git_pr: $('np-pr').checked });
     ['np-name', 'np-url', 'np-branch', 'np-token', 'np-key', 'np-test'].forEach((i) => { $(i).value = ''; });
     $('np-push').checked = $('np-pr').checked = false;
-    close('modal-newproj'); toast('Project created');
+    closeModal('modal-newproj'); toast('Project created');
     await refresh();
     if (r && r.id) location.hash = '#/projects/' + r.id;
   } catch (e) { err.textContent = e.message; err.classList.remove('hidden'); }
@@ -859,9 +859,9 @@ function openPjEdit(id, focusName) {
     <textarea id="pj-edit-instr" rows="6" spellcheck="false" placeholder="e.g. Tests use pytest. Keep Python 3.9 compatible.">${esc(p.instructions || '')}</textarea>
     ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
     <div class="modal-foot"><span class="spacer"></span><button data-close-edit>Cancel</button><button class="primary" data-act="proj-edit-save" data-id="${esc(p.id)}">Save</button></div>`);
-  $('pj-edit-body').querySelector('[data-close-edit]').onclick = () => close('modal-pj-edit');
+  $('pj-edit-body').querySelector('[data-close-edit]').onclick = () => closeModal('modal-pj-edit');
   $('pj-edit-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pj-edit-body').querySelector('[data-act=proj-edit-save]').click(); } };
-  open('modal-pj-edit');
+  openModal('modal-pj-edit');
   const f = focusName ? $('pj-edit-name') : $('pj-edit-instr');
   f.focus(); if (focusName) f.select();
 }
@@ -979,12 +979,12 @@ function openPjDup(p) {
   $('pj-dup-body').querySelectorAll('[data-dup]').forEach((b) => {
     b.onclick = async () => {
       const how = b.dataset.dup;
-      close('modal-pj-dup');
+      closeModal('modal-pj-dup');
       if (how === 'cancel') return;
       try { await duplicateProject(p.id, how === 'detach'); } catch (e) { toast(e.message, 4000); }
     };
   });
-  open('modal-pj-dup');
+  openModal('modal-pj-dup');
 }
 
 (function wireProjMenu() {

@@ -64,10 +64,10 @@ function chatPrint() {
   setTimeout(() => window.print(), 50);
 }
 
-$('chat-export-btn').onclick = () => open('modal-chat-export');
-$('exp-md').onclick = () => { chatDownload(chatSlug() + '.md', chatExportMarkdown(), 'text/markdown'); close('modal-chat-export'); toast('Saved ' + chatSlug() + '.md'); };
-$('exp-txt').onclick = () => { chatDownload(chatSlug() + '.txt', chatExportText(), 'text/plain'); close('modal-chat-export'); toast('Saved ' + chatSlug() + '.txt'); };
-$('exp-pdf').onclick = () => { close('modal-chat-export'); chatPrint(); };
+$('chat-export-btn').onclick = () => openModal('modal-chat-export');
+$('exp-md').onclick = () => { chatDownload(chatSlug() + '.md', chatExportMarkdown(), 'text/markdown'); closeModal('modal-chat-export'); toast('Saved ' + chatSlug() + '.md'); };
+$('exp-txt').onclick = () => { chatDownload(chatSlug() + '.txt', chatExportText(), 'text/plain'); closeModal('modal-chat-export'); toast('Saved ' + chatSlug() + '.txt'); };
+$('exp-pdf').onclick = () => { closeModal('modal-chat-export'); chatPrint(); };
 
 // ---------- personas ----------
 let personas = [];
@@ -136,7 +136,7 @@ function cmpOpen() {
   $('cmp-b').value = nodes.some((n) => n.id === b) && b !== $('cmp-a').value ? b : nodes.find((n) => n.id !== $('cmp-a').value).id;
   if (!$('cmp-prompt').value) $('cmp-prompt').value = $('chat-text').value;
   $('cmp-err').classList.add('hidden');
-  open('modal-compare');
+  openModal('modal-compare');
   $('cmp-prompt').focus();
 }
 function cmpDraw(c) {
