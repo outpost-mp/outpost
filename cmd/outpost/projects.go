@@ -52,9 +52,12 @@ type Project struct {
 	Planner     string `json:"planner,omitempty"`
 	Review      *bool  `json:"review,omitempty"`
 	TestCommand string `json:"test_command,omitempty"`
-	FixRounds   int    `json:"fix_rounds,omitempty"`   // fix rounds after failing tests; 0 = default (3)
-	TestMinutes int    `json:"test_minutes,omitempty"` // time limit for one test run; 0 = default (10)
-	NodeLabel   string `json:"node_label,omitempty"`   // tasks run only on nodes with this label; "" = any node
+	// FormatCommand is a format or lint check (for example `test -z "$(gofmt -l .)"`) run before the
+	// tests; a non-zero exit counts as a failing test run, so the fix rounds see its output.
+	FormatCommand string `json:"format_command,omitempty"`
+	FixRounds     int    `json:"fix_rounds,omitempty"`   // fix rounds after failing tests; 0 = default (3)
+	TestMinutes   int    `json:"test_minutes,omitempty"` // time limit for one test run; 0 = default (10)
+	NodeLabel     string `json:"node_label,omitempty"`   // tasks run only on nodes with this label; "" = any node
 	// Instructions are this project's standing rules, added after the ones in
 	// Settings for every task started in the project.
 	Instructions string `json:"instructions,omitempty"`
@@ -150,6 +153,17 @@ func (p *Project) applyDefaults(req createReq) createReq {
 	return req
 }
 
+// projectFormatCommand is the project's format or lint check, "" when it has none.
+func (c *Controller) projectFormatCommand(t *Task) string {
+	p := c.getProject(t.ProjectID)
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.FormatCommand
+}
+
 func (c *Controller) projectTestCommand(t *Task) string {
 	p := c.getProject(t.ProjectID)
 	if p == nil {
@@ -198,31 +212,32 @@ func (c *Controller) execTask(ctx context.Context, t *Task) {
 // ---------- HTTP ----------
 
 type projectView struct {
-	ID          string              `json:"id"`
-	Name        string              `json:"name"`
-	Created     time.Time           `json:"created"`
-	Planner     string              `json:"planner"`
-	Review      *bool               `json:"review"`
-	TestCommand string              `json:"test_command"`
-	FixRounds   int                 `json:"fix_rounds"`
-	TestMinutes int                 `json:"test_minutes"`
-	NodeLabel   string              `json:"node_label"`
-	Instr       string              `json:"instructions"`
-	Suggest     []ProjectSuggestion `json:"suggestions"`
-	GitURL      string              `json:"git_url"`
-	GitBranch   string              `json:"git_branch"`
-	GitBase     string              `json:"git_base"`
-	GitUser     string              `json:"git_user"`
-	GitToken    bool                `json:"git_token_set"`
-	GitKey      bool                `json:"git_ssh_key_set"`
-	GitPush     bool                `json:"git_push"`
-	GitPR       bool                `json:"git_pr"`
-	LastPush    string              `json:"last_push"`
-	LastPR      string              `json:"last_pr"`
-	Pinned      bool                `json:"pinned"`
-	Files       int                 `json:"files"`
-	Tasks       int                 `json:"tasks"`
-	Virtual     bool                `json:"virtual,omitempty"` // the Inbox (projects_inbox.go)
+	ID            string              `json:"id"`
+	Name          string              `json:"name"`
+	Created       time.Time           `json:"created"`
+	Planner       string              `json:"planner"`
+	Review        *bool               `json:"review"`
+	TestCommand   string              `json:"test_command"`
+	FormatCommand string              `json:"format_command"`
+	FixRounds     int                 `json:"fix_rounds"`
+	TestMinutes   int                 `json:"test_minutes"`
+	NodeLabel     string              `json:"node_label"`
+	Instr         string              `json:"instructions"`
+	Suggest       []ProjectSuggestion `json:"suggestions"`
+	GitURL        string              `json:"git_url"`
+	GitBranch     string              `json:"git_branch"`
+	GitBase       string              `json:"git_base"`
+	GitUser       string              `json:"git_user"`
+	GitToken      bool                `json:"git_token_set"`
+	GitKey        bool                `json:"git_ssh_key_set"`
+	GitPush       bool                `json:"git_push"`
+	GitPR         bool                `json:"git_pr"`
+	LastPush      string              `json:"last_push"`
+	LastPR        string              `json:"last_pr"`
+	Pinned        bool                `json:"pinned"`
+	Files         int                 `json:"files"`
+	Tasks         int                 `json:"tasks"`
+	Virtual       bool                `json:"virtual,omitempty"` // the Inbox (projects_inbox.go)
 }
 
 // projectViews are the user's real projects; projectList (projects_inbox.go) puts the Inbox in front for the API.
@@ -245,7 +260,7 @@ func (c *Controller) projectViews(uid string) []projectView {
 	for _, p := range ps {
 		p.mu.Lock()
 		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, Review: p.Review,
-			TestCommand: p.TestCommand, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
+			TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
 			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR,
 			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, Tasks: counts[p.ID]})
 		p.mu.Unlock()
@@ -270,22 +285,23 @@ func (c *Controller) projectRoutes(mux *http.ServeMux) {
 }
 
 type projectReq struct {
-	Name        string  `json:"name"`
-	Planner     *string `json:"planner"`
-	Review      *bool   `json:"review"`
-	TestCommand *string `json:"test_command"`
-	FixRounds   *int    `json:"fix_rounds"`
-	TestMinutes *int    `json:"test_minutes"`
-	NodeLabel   *string `json:"node_label"`
-	Instr       *string `json:"instructions"`
-	GitURL      string  `json:"git_url"`
-	GitBranch   *string `json:"git_branch"`
-	GitUser     *string `json:"git_user"`
-	GitToken    *string `json:"git_token"`   // "" keeps the stored one; "-" removes it
-	GitSSHKey   *string `json:"git_ssh_key"` // same
-	GitPush     *bool   `json:"git_push"`
-	GitPR       *bool   `json:"git_pr"`
-	Pinned      *bool   `json:"pinned"`
+	Name          string  `json:"name"`
+	Planner       *string `json:"planner"`
+	Review        *bool   `json:"review"`
+	TestCommand   *string `json:"test_command"`
+	FormatCommand *string `json:"format_command"`
+	FixRounds     *int    `json:"fix_rounds"`
+	TestMinutes   *int    `json:"test_minutes"`
+	NodeLabel     *string `json:"node_label"`
+	Instr         *string `json:"instructions"`
+	GitURL        string  `json:"git_url"`
+	GitBranch     *string `json:"git_branch"`
+	GitUser       *string `json:"git_user"`
+	GitToken      *string `json:"git_token"`   // "" keeps the stored one; "-" removes it
+	GitSSHKey     *string `json:"git_ssh_key"` // same
+	GitPush       *bool   `json:"git_push"`
+	GitPR         *bool   `json:"git_pr"`
+	Pinned        *bool   `json:"pinned"`
 }
 
 // apply copies the request onto p (the git URL is only set at creation). Secrets are encrypted.
@@ -304,6 +320,9 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 	}
 	if req.TestCommand != nil {
 		p.TestCommand = strings.TrimSpace(*req.TestCommand)
+	}
+	if req.FormatCommand != nil {
+		p.FormatCommand = strings.TrimSpace(*req.FormatCommand)
 	}
 	if req.FixRounds != nil {
 		p.FixRounds = clampFixRounds(*req.FixRounds)
@@ -583,7 +602,7 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 	}
 	p.mu.Lock()
 	cp := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1),
-		Name: copyName(p.Name), Planner: p.Planner, TestCommand: p.TestCommand, FixRounds: p.FixRounds,
+		Name: copyName(p.Name), Planner: p.Planner, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, FixRounds: p.FixRounds,
 		TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instructions: p.Instructions,
 		GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser, GitTokenEnc: p.GitTokenEnc, GitKeyEnc: p.GitKeyEnc}
 	if p.Review != nil {

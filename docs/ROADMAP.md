@@ -49,7 +49,7 @@ Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 
 | 38 | The 2026-11-05 ideas list (field kit, pause and storage limits, task control, model serving, chat mode and the `/v1` API, labels, working hours, Wake-on-LAN, saved and scheduled tasks, palette, Spending page, plan time estimate, node sparklines, task search, best-of-N comparison, and more) | 0.9 to 0.20 | L | Built (#93 to #100, #145 to #147, #212 to #214) |
 | 39 | Smaller additions: 3D models and image generation, GPU speed check, per-node storage limit, Apple Silicon GPU figures, Mac nodes stay awake, release check interval, model catalog refreshes | 0.9 to 1.0 | M | Built (see the topic pages) |
 | 40 | Tasks run from any chat's Ask or Task switch and show in a pane beside it; a project conversation chosen in the Threads list also opens in that pane (`/pane/<chat>`, Esc and ‹ Threads go back), and Research in a plain chat runs in the same right pane (`#/chat/<chat>/research`); the Inbox page is gone; the pane cutoff is 900 px | 1.0 | M | Built (#319, #320, #324 conversation in pane, Inbox removal and research in pane 2026-11-30); part of row 25 |
-| 41 | Claude Code style task features (compared with Claude Code, approved 2026-11-30): instruction file fallback, search_docs for agent runs, Draft instructions from the files, rewind to request N, per-project format/lint command, CI watch after a PR. Effort levels dropped | 1.0 | M | In progress: instruction fallback, search_docs, Draft from the files and rewind built; format command and CI watch to follow |
+| 41 | Claude Code style task features (compared with Claude Code, approved 2026-11-30): instruction file fallback, search_docs for agent runs, Draft instructions from the files, rewind to request N, per-project format/lint command, CI watch after a PR. Effort levels dropped | 1.0 | M | In progress: instruction fallback, search_docs, Draft from the files and rewind and format check built; CI watch to follow |
 
 Sizes: S is about a session of work, M two or three, L more than three. Each release ends with the build, test and zip routine described in `CLAUDE.md`.
 
@@ -348,7 +348,8 @@ A saved task can be marked **Headless**: every run is unattended (no questions, 
 - **`search_docs` for agent runs:** fix rounds and investigate subtasks of a task in a project with searchable files get a `search_docs` tool next to `search` and `read_file`. Not offered when the task's planner is in the cloud and the run is the planner's own (the documents stay on the owner's machines, as for planning).
 - **Draft from the files:** a button in the project's Instructions dialog asks the project's planner to read the file list and key files (README, manifests, existing instruction file) and write a first set of rules into the box; nothing is saved until the owner presses Save.
 - **Rewind to request N:** in the Changes dialog of an earlier request, **Rewind to after this request** (files and thread) or **Rewind files only** (`POST /api/tasks/{id}/rewind`), built on the existing `rounds/<n>/` copies.
-- Still to build, one PR each: a per-project format or lint command run after workers write, and watching CI after Outpost opens a PR (capped retries). Full hooks stay rejected (2026-11-22); effort levels dropped.
+- **Format or lint check:** an optional per-project command (`format_command`) put in front of the test command in the same exec job; a non-zero exit fails the run and feeds the fix rounds. One command, no hooks.
+- Still to build: watching CI after Outpost opens a PR (capped retries). Full hooks stay rejected (2026-11-22); effort levels dropped.
 
 ### Ideas not built or not decided
 
