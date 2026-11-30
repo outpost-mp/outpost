@@ -28,15 +28,15 @@ async function refreshGroups(force) {
   renderSideTasks();
 }
 
-function groupTag(g) { return g ? `<span class="gtag gc-${esc(g.color)}"><i></i>${esc(g.name)}</span> · ` : ''; }
+function groupTag(g, last) { return g ? `<span class="gtag gc-${esc(g.color)}"><i></i>${esc(g.name)}</span>${last ? '' : ' · '}` : ''; }
 
 function sideChatHTML(c, tagGroup, snip) {
   const cls = [page === 'chat' && pageArg === c.id ? 'active' : '', ctxChat === c.id ? 'menu-open' : ''].join(' ');
   return `<div class="side-task side-chat ${cls}" draggable="true" data-chat="${esc(c.id)}">
-    <a href="#/chat/${esc(c.id)}" class="side-task-link" draggable="false" aria-keyshortcuts="Shift+F10 Delete">
+    <a href="#/chat/${esc(c.id)}" class="side-task-link" draggable="false" title="${esc((c.busy ? 'Answering' : 'Chat') + ' · ' + ago(c.updated))}" aria-keyshortcuts="Shift+F10 Delete">
       ${statusIcon(c.busy ? 'chatbusy' : 'chat')}
       <span class="side-task-text"><span class="side-task-title">${esc(c.title)}</span>
-      <span class="side-task-meta">${groupTag(tagGroup)}${c.busy ? 'Answering' : 'Chat'} · ${ago(c.updated)}</span>${snipHTML(snip)}</span></a>
+      ${sideMetaHTML(groupTag(tagGroup, true))}${snipHTML(snip)}</span></a>
     <button class="side-task-more" data-chat-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="${ctxChat === c.id}" aria-label="Actions for ${esc(c.title)}" title="Actions">⋯</button></div>`;
 }
 

@@ -428,16 +428,19 @@ function statusIcon(key, label) {
 const ICON_RANK = { needs: 0, work: 1, chatbusy: 1, queued: 2, paused: 3, failed: 4, testfail: 5, stopped: 6, done: 7, chat: 7 };
 const statusRank = (key) => ICON_RANK[key] ?? 7;
 
+// sideMetaHTML: the second row is only drawn when there is a group or project name to show; status and time are in the row's title.
+function sideMetaHTML(inner, needs) { return inner ? `<span class="side-task-meta ${needs ? 'needs' : ''}">${inner}</span>` : ''; }
+
 function sideTaskHTML(t, projectName, tagGroup, snip) {
   const cls = [curTask() === t.id ? 'active' : '', ctxTaskId === t.id ? 'menu-open' : ''].join(' ');
   const title = renamingId === t.id
     ? `<input class="side-rename" id="side-rename" value="${esc(t.title)}" maxlength="120" aria-label="New name for this task">`
     : `<span class="side-task-title">${t.pinned ? '<span class="pin-mark" aria-label="Pinned">📌</span>' : ''}${esc(t.title)}</span>`;
   return `<div class="side-task ${cls}" draggable="true" data-task="${esc(t.id)}">
-    <a href="#/tasks/${esc(t.id)}" class="side-task-link" draggable="false" aria-keyshortcuts="Shift+F10 F2 Delete">
+    <a href="#/tasks/${esc(t.id)}" class="side-task-link" draggable="false" title="${esc(statusWord(t) + (t.round > 1 ? ' · request ' + t.round : '') + ' · ' + ago(t.updated))}" aria-keyshortcuts="Shift+F10 F2 Delete">
       ${statusIcon(taskIconKey(t))}
       <span class="side-task-text">${title}
-      <span class="side-task-meta ${t.needs_you ? 'needs' : ''}">${groupTag(tagGroup)}${projectName ? esc(projectName) + ' · ' : ''}${esc(statusWord(t))}${t.round > 1 ? ` · request ${t.round}` : ''} · ${ago(t.updated)}</span>${snipHTML(snip)}</span></a>
+      ${sideMetaHTML(groupTag(tagGroup, !projectName) + (projectName ? esc(projectName) : ''), t.needs_you)}${snipHTML(snip)}</span></a>
     <button class="side-task-more" data-task-menu="${esc(t.id)}" aria-haspopup="menu" aria-expanded="${ctxTaskId === t.id}" aria-label="Actions for ${esc(t.title)}" title="Actions">⋯</button></div>`;
 }
 // renderSideTasks (the sidebar list, By status or By group) is in groups.js.
