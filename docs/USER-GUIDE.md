@@ -18,7 +18,7 @@ The full reference for running Outpost, split by topic. New here? Start with the
 **More documentation:** [SECURITY.md](../SECURITY.md) (threat model, protections, known limits, reporting) ·
 [BUILDING.md](BUILDING.md) (verify downloads, build from source) ·
 [ARCHITECTURE.md](ARCHITECTURE.md) (data folders, connection, task lifecycle) ·
-[ROADMAP.md](ROADMAP.md) (what was built and what is untested) · [testing/README.md](../testing/README.md)
+[ROADMAP.md](ROADMAP.md) (roadmap and feature list: what was built, proposed and dropped) · [testing/README.md](../testing/README.md)
 
 ## License
 

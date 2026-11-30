@@ -70,7 +70,7 @@ model and demo data, so the output text is canned, not real model output.
 
 ## Install
 
-Download the binary for each machine's platform from the [releases page](https://github.com/markpruden/outpost/releases):
+Download the binary for each machine's platform from the [releases page](https://github.com/outpost-mp/outpost/releases):
 `outpost-linux-amd64`, `outpost-linux-arm64`, `outpost-darwin-amd64`, `outpost-darwin-arm64`
 or `outpost-windows-amd64.exe`. Release binaries are unsigned; see [docs/BUILDING.md](docs/BUILDING.md) to verify checksums or build from source.
 
@@ -79,7 +79,7 @@ or `outpost-windows-amd64.exe`. Release binaries are unsigned; see [docs/BUILDIN
 One paste that downloads the latest release for this machine (amd64 or arm64), checks it against the published `SHA256SUMS` and installs the controller:
 
 ```bash
-A=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); B=https://github.com/markpruden/outpost/releases/latest/download; cd ~ && curl -fsSLO $B/outpost-linux-$A && curl -fsSL $B/SHA256SUMS | grep " outpost-linux-$A\$" | sha256sum -c - && sudo chmod +x ~/outpost-linux-$A && sudo ~/outpost-linux-$A install controller --advertise https://192.0.2.10:8443
+A=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); B=https://github.com/outpost-mp/outpost/releases/latest/download; cd ~ && curl -fsSLO $B/outpost-linux-$A && curl -fsSL $B/SHA256SUMS | grep " outpost-linux-$A\$" | sha256sum -c - && sudo chmod +x ~/outpost-linux-$A && sudo ~/outpost-linux-$A install controller --advertise https://192.0.2.10:8443
 ```
 
 Or, with the binary already on the machine (downloaded by hand or copied over):
@@ -129,7 +129,7 @@ The full list of known limits is in the [user guide](docs/known-limits.md).
 | [SECURITY.md](SECURITY.md) | Threat model, protections, limits, reporting a problem |
 | [docs/BUILDING.md](docs/BUILDING.md) | Verifying downloads, building from source |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Data folders, node connection, task lifecycle, update flow |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | What was built and what is untested |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Roadmap and feature list: what was built, what is proposed or dropped, what is untested |
 | [testing/README.md](testing/README.md) | The local test rig |
 
 ## License
