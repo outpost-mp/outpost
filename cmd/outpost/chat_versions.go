@@ -25,7 +25,7 @@ type ChatAlt struct {
 const (
 	chatBaseSystem      = "You are a helpful, concise assistant. Format code in fenced blocks."
 	maxChatInstructions = 4000
-	maxChatVersions     = 20 // per message; the oldest extra version is dropped beyond this
+	maxChatVersions     = 100 // per message; the oldest extra version is dropped beyond this
 )
 
 func clipChatInstructions(s string) string {
