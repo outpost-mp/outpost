@@ -310,7 +310,24 @@ function toolRecBanners() {
   }).join('');
 }
 
-function opView(n) {
+// opRate: smoothed transfer speed (megabits per second) from successive progress updates, shown on the node's details only.
+// Samples are kept for the last 8 seconds; nothing is shown until at least 2 seconds of progress have been seen.
+const opRates = {};
+function opRate(nodeId, o) {
+  const key = `${o.op}|${o.target || ''}`;
+  let r = opRates[nodeId];
+  if (!r || r.key !== key || o.bytes_done < r.pts[r.pts.length - 1].b) r = opRates[nodeId] = { key, pts: [] };
+  const now = Date.now(), last = r.pts[r.pts.length - 1];
+  if (!last || o.bytes_done !== last.b) r.pts.push({ t: now, b: o.bytes_done });
+  const keepFrom = r.pts[r.pts.length - 1].t - 8000;
+  while (r.pts.length > 2 && r.pts[0].t < keepFrom) r.pts.shift();
+  const a = r.pts[0], z = r.pts[r.pts.length - 1];
+  if (now - z.t > 6000 || z.t - a.t < 2000) return '';
+  const mbps = ((z.b - a.b) * 8) / 1e6 / ((z.t - a.t) / 1000);
+  return mbps > 0 ? ` · ${mbps >= 100 ? Math.round(mbps) : mbps.toFixed(1)} Mbps` : '';
+}
+
+function opView(n, details) {
   const o = state.ops && state.ops[n.id];
   if (!o || !o.op) return '';
   const age = (Date.now() - new Date(o.updated)) / 1000;
@@ -326,7 +343,8 @@ function opView(n) {
   if (o.state === 'failed') return age < 3600 ? `<div class="note bad u17">${esc(what)} failed: ${esc(o.error)}${o.hint === 'libs' && n.online ? ` <button class="small" data-act="install-tool" data-tool="${esc(o.target)}" data-libs="1" data-id="${n.id}">Install libraries with apt</button>` : ''}</div>` : '';
   if (['done', 'ready'].includes(o.state)) return '';
   const pct = o.bytes_total ? 100 * o.bytes_done / o.bytes_total : (o.state === 'loading' ? 100 : 0);
-  return `<div class="prog u6"><span>${esc(what)}${o.target ? ' · ' + esc(o.target) : ''}: ${esc(o.state)}${o.bytes_total ? ` ${bytes(o.bytes_done)} of ${bytes(o.bytes_total)}` : '…'}</span>${bar(pct, 'good')}</div>`;
+  const speed = details && o.bytes_total && ['model.push', 'model.fetch'].includes(o.op) && o.state === 'downloading' ? opRate(n.id, o) : '';
+  return `<div class="prog u6"><span>${esc(what)}${o.target ? ' · ' + esc(o.target) : ''}: ${esc(o.state)}${o.bytes_total ? ` ${bytes(o.bytes_done)} of ${bytes(o.bytes_total)}` : '…'}${speed}</span>${bar(pct, 'good')}</div>`;
 }
 
 // "Recommended for this node" row: the best coding model that fits, one click to load.
@@ -397,7 +415,7 @@ function nodeCard(n) {
   const modelBox = n.lending_to ? `<div class="model-box">
       <div class="row"><span class="dot ${hb && hb.rpc_endpoint ? 'on' : 'busy'}"></span><span class="grow">Lending memory to <b>${esc(n.lending_to)}</b>${hb && hb.rpc_endpoint ? '' : ' · starting'}</span></div>
       <div class="sub wrap u15">Its RAM${(h.gpus || []).length ? ' and VRAM' : ''} hold part of ${esc(n.lending_to)}'s model. Unload that model to get this node back.</div>
-      ${opView(n)}
+      ${opView(n, true)}
     </div>` : `<div class="model-box">
       <div class="row"><span class="dot ${ready ? 'on' : loaded ? 'busy' : ''}"></span><span class="grow">${loaded ? `<b>${esc(loaded)}</b> · ${hb.gpu_yielding ? '<span title="Unloaded because another program is using the GPU. It loads again after five quiet minutes.">GPU in use by another program</span>' : hb.idle_unloaded ? '<span title="Stopped after sitting idle to free memory. It loads again on the next request.">idle, unloaded</span>' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'}` : '<span class="muted">No model loaded</span>'}</span>
         ${n.online ? `${bestBtn(n)}<button class="small" data-act="load" data-id="${n.id}">${loaded ? 'Change' : 'Load model'}…</button>${loaded ? `<button class="small" data-act="unload" data-id="${n.id}">Unload</button>` : ''}` : ''}</div>
@@ -413,7 +431,7 @@ function nodeCard(n) {
       ${hb && hb.llama_error && !ready ? `<div class="note bad u15">${esc(hb.llama_error)}</div>` : ''}
       ${(h.missing_drivers || []).length ? `<div class="note warn u15">${h.missing_drivers.map((g) => esc(g.name || 'A GPU')).join(', ')}: found, but no Vulkan driver for ${h.missing_drivers.length > 1 ? 'them' : 'it'}, so ${h.missing_drivers.length > 1 ? 'they are' : 'it is'} not used. On the node: <code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') ? 'install the NVIDIA driver from your distribution' : 'sudo apt install mesa-vulkan-drivers'}</code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') && h.missing_drivers.some((g) => g.vendor !== 'nvidia') ? ' and <code>sudo apt install mesa-vulkan-drivers</code>' : ''}, then load the model again. Other distributions: the package that provides Vulkan drivers (for example <code>mesa-vulkan-drivers</code> or <code>vulkan-radeon</code>).</div>` : ''}
       ${needsVulkan ? `<div class="note warn u15">GPU found, but no Vulkan driver, so models run on CPU. On the node: <code>sudo apt install libvulkan1 mesa-vulkan-drivers</code>, then load the model again.</div>` : ''}
-      ${opView(n)}
+      ${opView(n, true)}
     </div>`;
   return `<div class="card">
     <div class="node-top"><span class="dot ${n.online ? 'on' : ''}"></span><span class="node-name" title="${esc(n.id)}">${esc(nodeName(n))}</span><span class="tag">${h.agent_version ? 'v' + esc(h.agent_version) + ' · ' : ''}${esc(os)}</span></div>
