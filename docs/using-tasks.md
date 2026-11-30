@@ -297,6 +297,11 @@ syntax colouring, and a download button per file (HTML, SVG, Markdown and Mermai
 keeps the previous copy (`tasks/<id>/rounds/<n>/`). A result card's **Changes** button shows a
 unified diff of that request against the files as they are now, and **Undo this request** (latest
 request only, once the task has stopped) puts the files back and removes files the request added.
+On an earlier request that is not the latest, **Rewind to after this request** puts every file back as it was
+once that request finished (the later requests are undone, newest first, from the same kept copies) and dims
+the later requests in the thread, as an edit does. **Rewind files only** does the same to the files but leaves
+the thread untouched, with a line saying what was put back. Only possible once the task has stopped, and only
+for requests that were followed by a request that changed files. Build outputs of the task are cleared.
 
 **Editing a message.** Hover one of your messages and click the pencil to edit it in place, like in
 Claude. Before the work starts (the planner is asking questions or the plan awaits approval) any of

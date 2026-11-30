@@ -189,7 +189,7 @@ func (c *Controller) handleTaskChanges(w http.ResponseWriter, r *http.Request) {
 	}
 	nums := t.roundNumbers()
 	writeJSON(w, 200, map[string]any{"round": n, "files": out,
-		"undoable": t.idle() && len(nums) > 0 && nums[len(nums)-1] == n && len(m.Files) > 0})
+		"undoable": t.idle() && len(nums) > 0 && nums[len(nums)-1] == n && len(m.Files) > 0, "rewindable": t.rewindable(n)})
 }
 
 // handleUndoRound puts back the files the latest round changed.
