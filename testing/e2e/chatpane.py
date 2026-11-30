@@ -48,7 +48,7 @@ async def main():
             if f and await f.evaluate(f"() => {{ try {{ return chatCur && chatCur.id === '{th}'; }} catch (e) {{ return false; }} }}"): break
             await pg.wait_for_timeout(100)
         else: raise AssertionError("the thread did not load in the frame")
-        assert await fr.locator(".chat-thread-of").is_visible()
+        assert await fr.locator(".pj-fwd").is_visible()
         assert not await fr.locator(".side").is_visible() and not await fr.locator(".pj-bar").is_visible()
         await until(pg, f"chatCur && chatCur.id === '{main_id}'")  # the project chat stays in the middle
         assert await pg.locator("#pj-conv > #chat-main #chat-text").is_visible()

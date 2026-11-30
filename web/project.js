@@ -203,7 +203,7 @@ function pjTaskLine(t, f) {
   const tone = taskTone(t);
   const href = pjTaskHref(t);
   const act = t.needs_you ? `<a class="pj-open" href="${href}"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>` : '';
-  return `<div class="pj-tline ${t.resolved ? 'resolved' : ''}">${statusIcon(taskIconKey(t))}<span class="pj-tarrow" aria-hidden="true">↳</span><a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
+  return `<div class="pj-tline ${t.resolved ? 'resolved' : ''}">${statusIcon(taskIconKey(t))}<span class="pj-curve" aria-hidden="true"></span><a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
     <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t))}</span>${WORKING.includes(t.status) && f ? pjStrip(f.subtasks, 'strip pj-mini') : ''}${act}</div>`;
 }
 function pjTaskCards(ids) {
@@ -220,8 +220,8 @@ function pjThreadCards(ids) {
   const html = ids.map((id) => {
     const c = pjConvs.find((x) => x.id === id);
     const href = pjWide() ? `#/projects/${pid}/pane/${id}` : `#/projects/${pid}/chats/${id}`;
-    const meta = !c ? 'Thread' : c.busy ? 'Thread · answering' : 'Thread · answered';
-    return `<div class="pj-tline pj-thline" data-thread="${esc(id)}">${statusIcon(c && c.busy ? 'chatbusy' : 'chat')}<span class="pj-tarrow" aria-hidden="true">↳</span><a class="pj-ttitle" href="${href}">${esc(c ? c.title : 'Thread')}</a><span class="pj-tmeta">${meta}</span></div>`;
+    const busy = !!(c && c.busy);
+    return `<div class="pj-tline pj-thline" data-thread="${esc(id)}"><span class="pj-curve" aria-hidden="true"></span><a class="pj-ttitle" href="${href}">${esc(c ? c.title : 'Thread')}</a>${statusIcon(busy ? 'work' : 'done', busy ? 'Working' : 'Done')}</div>`;
   }).join('');
   return `<div class="pj-cards-under">${html}</div>`;
 }
@@ -1125,3 +1125,25 @@ $('pj-ctx-file').onchange = async (e) => { const f = e.target.files; try { await
 // The task pane of the Chat page: closing it goes back to the chat's own address.
 const chatPaneResizer = sideResizer({ wrap: $('chat-wrap'), panel: $('chat-pane'), cssVar: '--pj-panel-w', ...PJ_W_TASK, label: 'Resize the task pane' });
 $('chat-pane-close').onclick = () => { location.hash = '#/chat/' + pageArg; };
+
+// "11m ago" under a message in a project conversation.
+function pjAgo(at) {
+  const t = new Date(at).getTime(); if (isNaN(t)) return '';
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+  return Math.floor(s / 86400) + 'd ago';
+}
+// The thread's status card: the tasks its messages started, done / current / waiting, as in the project chat's pane.
+function pjThreadCard() {
+  const ids = []; ((chatCur && chatCur.messages) || []).forEach((m) => (m.tasks || []).forEach((id) => { if (!ids.includes(id)) ids.push(id); }));
+  const list = ids.map((id) => (tasks || []).find((t) => t.id === id)).filter(Boolean);
+  if (!list.length) return '';
+  const row = (t) => {
+    const done = t.status === 'done', work = WORKING.includes(t.status);
+    const mark = done ? '<span class="pj-ck done">✓</span>' : work ? statusIcon('work') : t.needs_you ? '<span class="pj-ck needs">!</span>' : '<span class="pj-ck">○</span>';
+    return `<a class="pj-step ${done ? 'done' : ''}" href="${pjTaskHref(t)}">${mark}<span class="pj-step-t">${esc(t.title)}</span><span class="pj-tmeta">${esc(pjTaskMeta(t))}</span></a>`;
+  };
+  return `<div class="pj-stepcard">${list.map(row).join('')}</div>`;
+}
