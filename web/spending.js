@@ -82,6 +82,11 @@ function renderSpending() {
     }</tbody></table></div>`
     : '<div class="empty">No task used a cloud planner this month.</div>');
 
+  // Nothing spent: one line instead of an empty chart and an empty table.
+  const none = !max && !d.top.length;
+  ['sp-chart-card', 'sp-top-h', 'sp-top'].forEach((id) => $(id).classList.toggle('hidden', none));
+  $('sp-none').classList.toggle('hidden', !none);
+
   const capIn = $('sp-cap');
   if (document.activeElement !== capIn) capIn.value = capOn ? String(d.cap_usd) : '';
 }
