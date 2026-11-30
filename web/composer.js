@@ -1,5 +1,5 @@
 'use strict';
-// Message box helpers shared by every composer (Chat and project conversations, task follow-ups, the Inbox box, the new-task box).
+// Message box helpers shared by every composer (Chat and project conversations, task follow-ups, the new-task box).
 // composerAttach(textarea, send) wires the keys; send is null for a box that only needs the editing shortcuts.
 // Lists: a new line after "1. x", "- x" or "* x" continues the list, a new line on an empty item ends it, Tab / Shift+Tab indent / outdent a list line.
 // Also: ``` plus a new line adds the closing fence, typing ` * or _ over a selection wraps it, Ctrl+B / Ctrl+I make bold / italic,

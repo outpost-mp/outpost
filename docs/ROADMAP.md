@@ -48,7 +48,7 @@ Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 
 | 37 | Command line for tasks and status (`outpost status`, `outpost task run --wait`) | later | S | Proposed; held until sign-in existed, now unblocked; not built |
 | 38 | The 2026-11-05 ideas list (field kit, pause and storage limits, task control, model serving, chat mode and the `/v1` API, labels, working hours, Wake-on-LAN, saved and scheduled tasks, palette, Spending page, plan time estimate, node sparklines, task search, best-of-N comparison, and more) | 0.9 to 0.20 | L | Built (#93 to #100, #145 to #147, #212 to #214) |
 | 39 | Smaller additions: 3D models and image generation, GPU speed check, per-node storage limit, Apple Silicon GPU figures, Mac nodes stay awake, release check interval, model catalog refreshes | 0.9 to 1.0 | M | Built (see the topic pages) |
-| 40 | Tasks run from any chat's Ask or Task switch and show in a pane beside it; a project conversation chosen in the Threads list also opens in that pane (`/pane/<chat>`, Esc and ‹ Threads go back) | 1.0 | M | Built (#319, #320, conversation in pane 2026-11-30); part of row 25 |
+| 40 | Tasks run from any chat's Ask or Task switch and show in a pane beside it; a project conversation chosen in the Threads list also opens in that pane (`/pane/<chat>`, Esc and ‹ Threads go back), and Research in a plain chat runs in the same right pane (`#/chat/<chat>/research`); the Inbox page is gone; the pane cutoff is 900 px | 1.0 | M | Built (#319, #320, #324 conversation in pane, Inbox removal and research in pane 2026-11-30); part of row 25 |
 
 Sizes: S is about a session of work, M two or three, L more than three. Each release ends with the build, test and zip routine described in `CLAUDE.md`.
 
@@ -304,7 +304,7 @@ Dates are 2026-11 unless noted. Each row's user-facing behaviour is described on
 
 Chat, Projects and Tasks are two places on screen with one conversation engine underneath. Tasks run from any chat's **Ask | Task** switch and show in a pane beside it; unfiled chat tasks carry `chat_id`; Scheduled lists saved chats (API routes and token scopes unchanged).
 
-- **Projects take in tasks.** Tasks with no project are listed in a built-in **Inbox** (virtual: they keep an empty `ProjectID`, so there is no migration; the Inbox is scoped to the signed-in person). A finished unfiled task can become a project.
+- **Projects take in tasks.** Tasks with no project keep an empty `ProjectID` (no migration) and show in the sidebar list. A built-in **Inbox** page existed first; it was removed 2026-11-30 (the server still lists the virtual project, the UI ignores it). A finished unfiled task can become a project.
 - **One engine.** A project conversation is a Chat with a `project_id`, answered by the Chat engine with the project's instructions, memory, file tools, `[start task]` blocks and research added. A project can hold several conversations; a chat can be moved into or out of a project; "Make this a task" starts the task in the chat's project.
 - **Migration.** Each project's old `chat.json` is copied into a chat once and never edited or deleted, so rolling back to an older binary loses nothing.
 - **Layout.** Chats are in the left sidebar; the right Chats panel is gone. One "+ New" menu (chat, project, image, 3D model; the full task form is under More options). The task page looks like Chat. Narrow screens and the `/full` link still use the full task page. `#/tasks/<id>` redirects to `#/projects/<project|inbox>/tasks/<id>`.

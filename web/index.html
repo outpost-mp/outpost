@@ -86,7 +86,7 @@
     <nav class="side-rows" aria-label="Pages">
       <a class="side-row side-projects" href="#/chat" data-tab="chat"><span aria-hidden="true">💬</span> Chat</a>
       <a class="side-row side-projects" href="#/projects" data-tab="projects"><span aria-hidden="true">▤</span> Projects</a>
-      <nav class="side-pins" id="side-pins" aria-label="Inbox and pinned projects"></nav>
+      <nav class="side-pins" id="side-pins" aria-label="Pinned projects"></nav>
       <a class="side-row side-projects" href="#/stash" data-tab="stash"><span aria-hidden="true">▦</span> Artifacts</a>
       <a class="side-row side-projects" href="#/scheduled" data-tab="scheduled"><span aria-hidden="true">⏱</span> Scheduled <span class="badge hidden side-badge" id="badge-sched" title="Active schedules"></span></a>
     </nav>
@@ -287,22 +287,6 @@
             </div>
           </div>
           <div class="pj-conv" id="pj-conv"><div class="pj-away hidden" id="pj-conv-away"><h3>This conversation is open in the side pane</h3><p class="hint">Close it there, or bring it back here.</p><p><button class="small" id="pj-away-show">Show it here</button> <button class="small" id="pj-away-new">＋ New conversation</button></p></div></div>
-          <div class="pj-inbox hidden" id="pj-inbox">
-            <div class="pj-inbox-body">
-              <div class="pj-empty"><h3>What should the cluster build?</h3><p class="hint">The Inbox holds your tasks that belong to no project. Describe one below and it is planned with the defaults from Settings; for options, attachments or a project, use <a href="#/new">More options</a>. A finished task can become a project: open its <b>⋯</b> menu and choose <b>Start a project from these files</b>.</p></div>
-            </div>
-            <div class="chat-dock"><div class="chat-col"><div class="chat-compose">
-              <textarea id="ib-text" rows="2" enterkeyhint="enter" placeholder="Describe a program, script or change…" aria-label="Describe a task"></textarea>
-              <div class="draft-note hidden" id="ib-draft">Draft restored · <button type="button" class="link-btn">Discard draft</button></div>
-              <div class="chat-bar">
-                <span class="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="task" aria-pressed="true" title="The Inbox starts tasks; for a conversation, use Chat">Task</button></span>
-                <a href="#/new" class="link-btn" id="ib-more" title="The full new-task form">More options…</a>
-                <span class="grow"></span>
-                <button type="button" class="kbd kbd-btn hide-ph" id="ib-key" title="Change what Enter does in Settings">Enter</button>
-                <button class="primary" id="ib-send">Start task</button>
-              </div>
-            </div></div></div>
-          </div>
           <div class="pj-gone" id="pj-gone"></div>
         </div>
         <aside class="pj-panel" id="pj-panel" aria-label="Threads">
@@ -363,12 +347,13 @@
             </div>
           </div>
         </div>
-        <aside class="pj-panel chat-pane" id="chat-pane" aria-label="Task">
+        <aside class="pj-panel chat-pane" id="chat-pane" aria-label="Task or research">
           <div class="pj-panel-h">
             <span class="spacer"></span>
             <a class="icon-btn pj-full" id="chat-pane-full" title="Open this task as a full page" aria-label="Open this task as a full page">↗</a>
-            <button class="icon-btn" id="chat-pane-close" aria-label="Close the task">✕</button>
+            <button class="icon-btn" id="chat-pane-close" aria-label="Close the pane">✕</button>
           </div>
+          <div class="pj-panel-b hidden" id="chat-pane-rs" aria-live="polite"></div>
         </aside>
       </div>
     </section>
