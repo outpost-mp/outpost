@@ -26,7 +26,8 @@ the controller included. Once it passes, the other nodes update, then the contro
 nodes' downloads have finished and once no task is planning, running or testing (it waits up to an hour for running
 tasks, then stops and says so). The page shows each step and a failure sends the usual "Update stopped" notification.
 Offline nodes are skipped and update when they are back. **Choose individually…** brings back an Update button per
-machine and per platform group, and **Roll back** stays on every row. The sidebar badge and the button count the same
+machine and per platform group (when a machine has nothing newer, its button is greyed out as **Up to date**, so the
+column never empties), and **Roll back** stays on every row. The sidebar badge and the button count the same
 things: online nodes that can update now, plus the controller. Your own binaries go under **Upload your own builds**
 (folded away; dropping files anywhere on the page opens it). The chain is not saved across a controller restart, which
 is fine because the restart is its last step. Only tested against stub nodes; a Windows node as the first node, the
