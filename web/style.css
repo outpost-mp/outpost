@@ -216,7 +216,21 @@ button.new-task[aria-expanded="true"] { border-color: var(--muted); }
 .side-task-meta { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-task-meta.needs { color: var(--needs); font-weight: 550; }
 .side-empty { color: var(--muted); font-size: 12.5px; padding: 6px 10px; margin: 0; }
-.side-foot { border-top: 1px solid var(--line); padding: 10px 8px 12px; }
+.side-foot { border-top: 1px solid var(--line); padding: 8px; position: relative; }
+.acct-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.acct-row:hover, .acct-row[aria-expanded="true"] { background: var(--side-hover); }
+.acct-av { width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--accent-fill); color: var(--accent-ink); font-weight: 600; font-size: 13px; }
+.acct-text { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
+.acct-name { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-sub { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.acct-chev { color: var(--muted); font-size: 12px; flex: none; }
+.acct-menu { position: absolute; left: 8px; right: 8px; bottom: calc(100% - 4px); z-index: 30; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.22); padding: 6px; }
+.acct-menu .cluster-link { padding: 6px 8px; }
+.acct-menu .side-nav a { padding: 7px 8px; }
+.acct-menu .side-meta { padding: 6px 8px; }
+.acct-menu .legal { padding: 6px 8px; }
+.acct-out { display: block; width: 100%; margin-top: 4px; padding: 7px 8px; border: 0; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; background: none; color: var(--ink); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.acct-out:hover { background: var(--side-hover); }
 .cluster-link { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); text-decoration: none; padding: 4px 8px 8px; }
 .cluster-link:hover { color: var(--ink); }
 .side-group { display: block; padding: 8px 8px 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); text-decoration: none; }

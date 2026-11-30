@@ -146,10 +146,8 @@ $('setup-form').onsubmit = async (e) => {
 let me = { name: '', role: 'admin' };
 async function loadMe() {
   try { me = await api('/api/me'); } catch (e) { return; }
-  const multi = me.role !== 'admin' || (state && state.users_multi);
   $('nav-users').classList.toggle('hidden', me.role !== 'admin');
-  setHTML('hdr-me', multi ? esc(me.name) + (me.role === 'admin' ? ' · admin' : '') : '');
-  $('hdr-me').classList.toggle('hidden', !multi);
+  renderAccount();
   document.body.classList.toggle('is-user', me.role !== 'admin');
   if (me.role !== 'admin') { const a = document.querySelector('#set-nav a.active[data-admin]'); if (a) document.querySelector('#set-nav a:not([data-admin])').click(); }
 }
@@ -718,7 +716,29 @@ function longPress(root, sel, cb) {
 function renderSideCluster() {
   const n = state.nodes, on = n.filter((x) => x.online).length, w = workerCount();
   setHTML('side-cluster', `<a href="#/nodes" class="cluster-link"><span class="tdot ${w ? 'work' : on ? 'needs' : 'idle'}"></span>${on} of ${n.length} node${n.length === 1 ? '' : 's'} online · ${w} model${w === 1 ? '' : 's'} ready</a>`);
+  renderAccount();
 }
+
+// The account row at the bottom of the sidebar: initial, signed-in name, node count (amber dot if any are offline).
+// Everything else that used to sit in the sidebar footer lives in the menu it opens.
+function renderAccount() {
+  const name = (me && me.name) || 'admin';
+  $('acct-av').textContent = name.trim().charAt(0).toUpperCase();
+  $('acct-name').textContent = name;
+  const n = (typeof state !== 'undefined' && state && state.nodes) || [], off = n.filter((x) => !x.online).length;
+  setHTML('acct-sub', `${off ? '<span class="tdot needs"></span>' : ''}Nodes: ${n.length}`);
+  $('acct-sub').title = off ? `${off} of ${n.length} nodes offline` : 'All nodes online';
+}
+(function () {
+  const btn = $('acct-btn'), menu = $('acct-menu');
+  const close = (focus) => { menu.classList.add('hidden'); btn.setAttribute('aria-expanded', 'false'); if (focus) btn.focus(); };
+  const open = () => { menu.classList.remove('hidden'); btn.setAttribute('aria-expanded', 'true'); };
+  btn.addEventListener('click', () => (menu.classList.contains('hidden') ? open() : close(false)));
+  document.addEventListener('pointerdown', (e) => { if (!menu.classList.contains('hidden') && !menu.contains(e.target) && !btn.contains(e.target)) close(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.classList.contains('hidden')) { e.stopPropagation(); close(true); } }, true);
+  menu.addEventListener('click', (e) => { if (e.target.closest('a, button')) close(false); });
+  window.addEventListener('hashchange', () => close(false));
+})();
 
 // Recent jobs on the Nodes page: a few rows, filtered by node and status, "Show more" adds more.
 const JOBS_STEP = 8;
