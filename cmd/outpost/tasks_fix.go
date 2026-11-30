@@ -161,19 +161,11 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		t.logf("warn", "Tests failed; fix round %d of %d.", round+1, t.fixLimit())
 		t.setStatus("fixing")
 		t.actBegin(fmt.Sprintf("Fix round %d of %d: the planner is reading the failures", round+1, t.fixLimit()), "")
-		var changed []string
-		agentDone := false
-		if c.agentEnabled() {
-			ch, err := c.agentFix(ctx, t, plan, withFormatNote(cmd, fmtCmd), output, history, round)
+		changed, err := c.fixOnce(ctx, t, plan, withFormatNote(cmd, fmtCmd), output, history, round)
+		if err != nil {
 			switch {
 			case errors.Is(err, errCancelled) || ctx.Err() != nil:
 				return
-			case err == nil:
-				changed, agentDone = ch, true
-			case errors.Is(err, errAgentUnsupported):
-				t.logf("warn", "The planner cannot use tools here; fixing with a single request instead.")
-			case errors.Is(err, errAgentToolParse):
-				t.logf("warn", "The model's tool calls kept getting cut off; fixing with a single request instead.")
 			case isNodeProblem(err) && c.waitPlannerBack(ctx, t, err, &plannerRetries):
 				round--
 				continue
@@ -181,43 +173,6 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 				c.failTask(t, err)
 				return
 			}
-		}
-		if !agentDone {
-			budget := c.plannerBudget(t)
-			// A local planner has a small window: keep the test output to a third
-			// of it so the code under test still fits.
-			shown := output
-			if limit := budget / 3; len(shown) > limit && limit > 0 {
-				shown = "…" + shown[len(shown)-limit:]
-			}
-			var earlier strings.Builder
-			if len(history) > 0 {
-				earlier.WriteString("\n\nEarlier fix rounds (the tests still failed after each):\n")
-				for _, h := range history {
-					earlier.WriteString("- " + h + "\n")
-				}
-			}
-			user := t.instructionsBlock() + fmt.Sprintf("Project: %s\n%s\n\nTest command: %s\n\nTest output:\n%s%s\n\nProject files:\n%s",
-				plan.Title, plan.Summary, withFormatNote(cmd, fmtCmd), shown, earlier.String(),
-				repoSnapshotFirst(t.repoDir(), budget-len(shown)-earlier.Len()-4000, output)) + t.steeringText()
-			resp, err := c.plannerCall(ctx, t, llmRequest{System: fixSystem, User: user, MaxTokens: 16000, Temperature: 0.2, Label: fmt.Sprintf("Fix round %d", round+1)})
-			if err != nil {
-				if isNodeProblem(err) && c.waitPlannerBack(ctx, t, err, &plannerRetries) {
-					round--
-					continue
-				}
-				c.failTask(t, err)
-				return
-			}
-			for _, b := range parseFileBlocks(resp.Text) {
-				p := strings.TrimPrefix(b.Path, "./")
-				if err := t.writeFile(p, b.Content); err != nil {
-					t.logf("warn", "Ignored a fix for %s: %v", p, err)
-					continue
-				}
-				changed = append(changed, p)
-			}
-			t.touch(changed...)
 		}
 		if len(changed) == 0 {
 			t.mu.Lock()
@@ -235,6 +190,59 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		t.actEnd("ok", fmt.Sprintf("Fix round %d changed %s", round+1, strings.Join(changed, ", ")))
 		t.logf("info", "Fix round %d changed: %s", round+1, strings.Join(changed, ", "))
 	}
+}
+
+// fixOnce asks the planner for one fix of a failing run: as an agent with tools when agent mode is
+// on and the model supports it, else with a single request that answers in file blocks. It returns
+// the files it changed. shownCmd is the command text for the prompts.
+func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd, output string, history []string, round int) ([]string, error) {
+	if c.agentEnabled() {
+		ch, err := c.agentFix(ctx, t, plan, shownCmd, output, history, round)
+		switch {
+		case errors.Is(err, errCancelled) || ctx.Err() != nil:
+			return nil, errCancelled
+		case err == nil:
+			return ch, nil
+		case errors.Is(err, errAgentUnsupported):
+			t.logf("warn", "The planner cannot use tools here; fixing with a single request instead.")
+		case errors.Is(err, errAgentToolParse):
+			t.logf("warn", "The model's tool calls kept getting cut off; fixing with a single request instead.")
+		default:
+			return nil, err
+		}
+	}
+	var changed []string
+	budget := c.plannerBudget(t)
+	// A local planner has a small window: keep the test output to a third
+	// of it so the code under test still fits.
+	shown := output
+	if limit := budget / 3; len(shown) > limit && limit > 0 {
+		shown = "…" + shown[len(shown)-limit:]
+	}
+	var earlier strings.Builder
+	if len(history) > 0 {
+		earlier.WriteString("\n\nEarlier fix rounds (the tests still failed after each):\n")
+		for _, h := range history {
+			earlier.WriteString("- " + h + "\n")
+		}
+	}
+	user := t.instructionsBlock() + fmt.Sprintf("Project: %s\n%s\n\nTest command: %s\n\nTest output:\n%s%s\n\nProject files:\n%s",
+		plan.Title, plan.Summary, shownCmd, shown, earlier.String(),
+		repoSnapshotFirst(t.repoDir(), budget-len(shown)-earlier.Len()-4000, output)) + t.steeringText()
+	resp, err := c.plannerCall(ctx, t, llmRequest{System: fixSystem, User: user, MaxTokens: 16000, Temperature: 0.2, Label: fmt.Sprintf("Fix round %d", round+1)})
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range parseFileBlocks(resp.Text) {
+		p := strings.TrimPrefix(b.Path, "./")
+		if err := t.writeFile(p, b.Content); err != nil {
+			t.logf("warn", "Ignored a fix for %s: %v", p, err)
+			continue
+		}
+		changed = append(changed, p)
+	}
+	t.touch(changed...)
+	return changed, nil
 }
 
 // effectiveTestCommand is the command a test run executes: the plan's test command, with the

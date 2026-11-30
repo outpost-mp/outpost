@@ -605,6 +605,16 @@ private key is stored encrypted with `secret.key`. With a `github.com` URL and a
 access, *open PR* also opens a pull request from that branch to the repository's default branch.
 Nothing is pulled after the first clone, so edits made on the remote afterwards are not seen.
 
+**Watching CI.** With *open PR* on, Outpost also watches the GitHub checks (check runs and commit statuses) on each
+commit it pushes, using the same token, every 30 seconds for up to 60 minutes; the token also needs read access to
+checks and Actions (a fine-grained token: Checks and Actions read-only), or the thread says it cannot see them and stops. A
+commit with no checks at all is dropped after 5 minutes. Events in the thread say when it is watching, when the checks
+passed, and when they failed. When a check fails, the task takes up to **2 fix attempts per request**: the planner reads
+the failing logs (the end of each, GitHub Actions job logs where they can be read), fixes the files, the tests run again,
+and the result is committed and pushed, which starts a new watch. Local models read CI logs poorly, hence the cap; after
+it the thread says the pull request needs a look. The fix is skipped if you started a follow-up or the branch moved on. The
+watch lives in the controller process, so it ends if the controller restarts. Not used for projects without a GitHub URL or token.
+
 **After a restart** (a controller update, for example), a task that was running on a local-model
 planner resumes by itself the moment its planner node reconnects with its model loaded; there is
 nothing to press. Nodes retry the controller every second for the first minute after losing it,
