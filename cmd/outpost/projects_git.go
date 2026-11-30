@@ -208,6 +208,9 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 	p.mu.Unlock()
 	_ = p.save()
 	note("info", "Committed %s and pushed it to branch %s.", sha, branch)
+	if full, err := c.git(ctx, p, repo, "rev-parse", "HEAD"); err == nil && pr {
+		defer func(sha string) { go c.watchCI(t, p, sha, round) }(strings.TrimSpace(full))
+	}
 	if pr {
 		if u, err := c.openPullRequest(ctx, p, req, id); err != nil {
 			note("warn", "Pull request: %v", err)
@@ -260,10 +263,7 @@ func (c *Controller) openPullRequest(ctx context.Context, p *Project, request, t
 	if head == base {
 		return "", errors.New("the branch is the repository's default branch, so there is nothing to compare")
 	}
-	api := "https://api.github.com"
-	if u := os.Getenv("OUTPOST_GITHUB_API"); u != "" {
-		api = strings.TrimRight(u, "/")
-	}
+	api := githubAPI()
 	body, _ := json.Marshal(map[string]string{
 		"title": firstLine(request, 100), "head": head, "base": base,
 		"body": "Opened by Outpost for task " + taskID + ".\n\n" + request,

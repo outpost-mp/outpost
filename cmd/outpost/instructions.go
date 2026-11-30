@@ -18,21 +18,36 @@ func clipInstructions(s string) string {
 	return s
 }
 
+// instructionFiles are the files at the root of a project's files that hold its
+// standing rules, in order of preference: only the first one that has text is used,
+// so a repo that also keeps an AGENTS.md or CLAUDE.md for other tools works as it is.
+var instructionFiles = []string{"OUTPOST.md", "AGENTS.md", "CLAUDE.md"}
+
+// repoInstructionsFile returns the text of the first non-empty instruction file in dir, or "".
+func repoInstructionsFile(dir string) string {
+	for _, name := range instructionFiles {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+			if f := strings.TrimSpace(string(b)); f != "" {
+				return f
+			}
+		}
+	}
+	return ""
+}
+
 // instructionsText is the task's standing rules: the text copied from
-// Settings when the task was created, then the OUTPOST.md at the root of the
+// Settings when the task was created, then the OUTPOST.md (or else AGENTS.md, or else CLAUDE.md) at the root of the
 // task's files if there is one (a follow-up round on a project that has its
 // own). Projects can later replace the settings text with their own.
 func (t *Task) instructionsText() string {
 	t.mu.Lock()
 	text := t.Instructions
 	t.mu.Unlock()
-	if b, err := os.ReadFile(filepath.Join(t.repoDir(), "OUTPOST.md")); err == nil {
-		if f := strings.TrimSpace(string(b)); f != "" {
-			if text != "" {
-				text += "\n\n"
-			}
-			text += f
+	if f := repoInstructionsFile(t.repoDir()); f != "" {
+		if text != "" {
+			text += "\n\n"
 		}
+		text += f
 	}
 	return clipInstructions(text)
 }

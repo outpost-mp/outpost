@@ -147,6 +147,10 @@ too). Nothing is thrown away: the earlier message or answer, and everything that
 version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
 goes). Only the version on screen is sent to the model. **Copy** copies a message's text.
 
+**Your messages.** Right-click one of your own messages (long-press on a phone) for **Copy message** and **Edit and resend**. Edit and resend is not offered while an answer is still running or on a message that started a task.
+
+**Reactions.** Right-click an answer (long-press on a phone) for a menu with 👍 ❤️ 🎉 (good) and 👎 😕 (bad), plus **Copy message** and **Copy message as Markdown**. Your reaction shows beside the answer's model line; click it to remove it. A bad reaction opens a small box with a few quick reasons and a free note; both are optional. The marks are saved with the chat on the controller (never on a node), and the next answers in that chat are told about the latest few, with the note, so the model avoids what you disliked and keeps what you liked. A note also offers a suggestion under the answer so the lesson sticks: in a project conversation the main button is **Add to project instructions** (the planner of the project's tasks reads them too) with **Remember** as the other choice; in a plain chat it is **Remember** (a Memory fact every chat reads) with **Add to chat instructions** beside it. Nothing is saved without a click, and memory suggestions must be on. Reactions in one chat do not reach other chats unless you add them to memory.
+
 **Instructions** (top bar) are standing rules for one chat, for example "Answer in Go. Short answers,
 code first.", added to the system prompt of every message in it (up to 4,000 characters) and shown as a
 strip at the top. Tick **Also use these for new chats** to make them the default; new chats then start
@@ -304,7 +308,7 @@ from the build machine; if a download fails, use *Add a model from Hugging Face*
 ### Artifacts: files your chats can search
 
 The **Artifacts** page (sidebar; called the Stash before 1.0.0) holds *folders*: named collections of *files* (PDF, Word, Excel, OpenDocument,
-text, Markdown, CSV and code files up to 50 MB each, or text you paste). Drop files on a folder or use *choose
+text, Markdown, CSV and code files up to 50 MB each, or text you paste). Drop files anywhere on the Artifacts page (into the open folder; with no folder yet they start one called *Documents*) or use *choose
 files*; each file is cut into passages of about 800 characters (a page number is kept for PDFs), embedded
 with the embedding model above and indexed. A folder holds up to 500 files and 200,000 passages in all
 (6,000 per file); there can be 50 folders.

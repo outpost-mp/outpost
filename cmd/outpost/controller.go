@@ -56,6 +56,7 @@ type NodeRec struct {
 	StorageLimitGB float64 `json:"storage_limit_gb,omitempty"`
 	// TargetTPS is the generation speed (tok/s) the owner wants from this node; steers Recommended and Pick best. 0 = default (8).
 	TargetTPS   float64 `json:"target_tps,omitempty"`
+	Local       bool    `json:"local,omitempty"`        // the built-in node run by this controller (controller_localnode.go)
 	StorageFull string  `json:"storage_full,omitempty"` // "" = remove old models at the limit, "refuse" = refuse the copy
 	// TaskModels lets a task load its best-fit model here before work starts (tasks_models.go).
 	// nil = on (taskModelsOn); an explicit false is kept.
@@ -139,6 +140,8 @@ type Controller struct {
 	localOnce   sync.Once
 	catShapes   map[string]*ModelShape // GGUF headers of catalog models, read from Hugging Face in the background
 	advertise   string
+	listen      string        // address the controller listens on (the built-in node connects to it)
+	localNode   *localNodeMgr // built-in node on this machine (controller_localnode.go)
 	fingerprint string
 	cert        tls.Certificate
 	repinAcks   map[string]string
@@ -263,6 +266,7 @@ func runController(args []string) error {
 	c.spendLedger() // load spend.json, or start it from the tasks on disk
 	go c.autoResumeInterrupted(autoResumeWait, time.Second)
 	c.advertise = *advertise
+	c.listen = *listen
 	if c.advertise == "" {
 		_, port, _ := net.SplitHostPort(*listen)
 		host := "127.0.0.1"
@@ -307,6 +311,9 @@ func runController(args []string) error {
 	go c.templateLoop()
 	go c.modelVerifyLoop()
 	go c.stallLoop()
+	if c.localNodeOn() {
+		c.startLocalNode()
+	}
 
 	log.Printf("outpost controller %s listening on %s", Version, *listen)
 	log.Printf("web UI:           %s", c.advertise)
@@ -491,6 +498,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /api/tasks/{id}/rounds", c.auth(c.handleTaskRounds))
 	mux.HandleFunc("GET /api/tasks/{id}/changes", c.auth(c.handleTaskChanges))
 	mux.HandleFunc("POST /api/tasks/{id}/undo", c.auth(c.handleUndoRound))
+	mux.HandleFunc("POST /api/tasks/{id}/rewind", c.auth(c.handleRewind))
 	mux.HandleFunc("GET /api/tasks/{id}/image", c.auth(c.handleTaskImage))
 	mux.HandleFunc("GET /api/tasks/{id}/shot", c.auth(c.handleTaskShot))
 	mux.HandleFunc("POST /api/tasks/{id}/pick", c.auth(c.handlePickVariant))

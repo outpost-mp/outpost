@@ -246,6 +246,16 @@ def agent_turn(self, body):
                 "I am starting research on how it works so the tasks have the details.\n"
                 "[start research]\nHow does the Hermes AI agent framework work, and what would a replacement need?\n[/start research]")
         return
+    last_user = next((m["content"] for m in reversed(body["messages"]) if m["role"] == "user"), "")
+    if "This is a thread of the project chat" in system:
+        # A thread (projthreads.py): answer the brief in full.
+        stream_tool_calls(self, [], "I read the README. It is missing an install section and a usage example.")
+        return
+    if "This is the project chat" in system and "review the readme" in last_user.lower():
+        # The project chat sends longer work to a thread (projthreads.py).
+        stream_tool_calls(self, [], "That needs a closer look, so I started a thread for it.\n\n"
+            "[start thread]\nTitle: Review the README\nBrief: Read README.md and list what is missing.\n[/start thread]")
+        return
     if "lead for the software project" in system:
         # Project conversation: look at the files, then answer with file:line references.
         if done == 0: stream_tool_calls(self, [("list_files", {}), ("search", {"pattern": "count_words"})], "")

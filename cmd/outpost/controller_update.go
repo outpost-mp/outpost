@@ -136,7 +136,7 @@ func (c *Controller) handleServeRelease(w http.ResponseWriter, r *http.Request) 
 
 // updateCandidateLocked returns the release a node could update to, if newer.
 func (c *Controller) updateCandidateLocked(n *NodeRec) *Release {
-	if n.Hello == nil {
+	if n.Hello == nil || n.Local { // the built-in node runs the controller's own binary
 		return nil
 	}
 	rel := c.releases[platformKey(n.Hello.OS, n.Hello.Arch)]

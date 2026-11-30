@@ -47,6 +47,8 @@ type ProjectChatMsg struct {
 	research string       // the research question this answer asked for, started after it is saved
 	// Offer is a setting that blocked this answer, shown as a card until answered (setting_offers.go).
 	Offer *SettingOffer `json:"offer,omitempty"`
+	// Threads are the project threads this answer started (project_threads.go).
+	Threads []string `json:"threads,omitempty"`
 }
 
 type projectChat struct {
@@ -343,6 +345,9 @@ func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	}
+	if p != nil {
+		c.claimProjectChat(p.ID, ch.ID)
+	}
 	writeJSON(w, 200, map[string]string{"task": t.ID, "chat": ch.ID})
 }
 
@@ -435,7 +440,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	repo, name := p.repoDir(), p.Name
 	p.mu.Unlock()
 	scope := offerScope{project: p, declinedFrom: pc.conv}
-	system := c.projectChatSystem(p) + c.offerPrompt(scope)
+	system := c.projectChatSystem(p) + projectThreadText(pc.conv) + c.offerPrompt(scope)
 	user := projectChatTranscript(hist, projectChatHistory)
 	last := ""
 	for i := len(hist) - 1; i >= 0; i-- {
@@ -608,6 +613,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerScope) ProjectChatMsg {
 	reply, asks := splitTaskBlocks(text)
 	reply, rq := splitResearchBlocks(reply)
+	reply, threads := splitThreadBlocks(reply)
 	reply, offer := c.takeOffer(reply, scope)
 	msg := ProjectChatMsg{Text: reply, Offer: offer}
 	if rq != "" {
@@ -634,6 +640,16 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	}
 	if len(failed) > 0 {
 		msg.Error = "could not start a task: " + strings.Join(failed, "; ")
+	}
+	if len(threads) > 0 {
+		ids, err := c.startProjectThreads(p, chatID, threads)
+		msg.Threads = ids
+		if err != nil {
+			msg.Error = joinNotes(msg.Error, "could not start a thread: "+err.Error())
+		}
+	}
+	if msg.Text == "" && len(msg.Threads) > 0 {
+		msg.Text = "Started a thread for this:"
 	}
 	if msg.Text == "" && len(msg.Tasks) > 0 {
 		msg.Text = "Started:"
@@ -812,6 +828,7 @@ func (c *Controller) projectState(p *Project) string {
 			fmt.Fprintf(&b, "  result: %s\n", clip(f.Result, 300))
 		}
 	}
+	b.WriteString(c.projectThreadsState(p))
 	files := listRepo(repo)
 	fmt.Fprintf(&b, "\nProject files (%d):\n", len(files))
 	for i, f := range files {

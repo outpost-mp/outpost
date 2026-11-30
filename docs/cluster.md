@@ -4,6 +4,12 @@ Peer review, routing, best of N, memory pooling, labels, working hours and Wake-
 
 Part of the [Outpost user guide](USER-GUIDE.md).
 
+## Running models on the controller itself
+
+With one machine, or to use the controller's spare memory, turn on **Settings → Nodes → Run models on this controller**. The controller then starts a node of its own on its machine, with no join step. It shows in the Nodes list tagged **this controller** and works like any other node: load a model, run tasks, chat. On the New task page, **Use this controller** does the same when no node exists yet.
+
+It is off by default. It reports 2 GB less RAM than the machine has, so model sizing leaves room for the controller, and it shares the CPU and disk with the web UI, so a small controller VM will be slow with a big model. It has no update button; it updates when the controller does. **Remove** on the Nodes page deletes it and turns the setting off. Its log is `local-node/node.log` in the controller's data folder.
+
 ## Nodes working together
 
 There are two ways for nodes to share one task.
@@ -148,7 +154,7 @@ does not cross routers.
 
 ## Last-hour charts and GPU temperature
 
-The node's details (click its row on the Nodes page, or *Details*) show a *Last hour* box with one row per
+The node's details (click its row on the Nodes page, or its › button) show a *Last hour* box with one row per
 value: the chart, the latest value and the range. Points are 30-second averages of the heartbeats; speed is the
 measured benchmark speed of the loaded model, so it shows a gap while no model is loaded. All charts share one time axis, so a point lines up across rows. Hover a chart for a marker and a tooltip with the value and the local time of the nearest step (for example "55% · 10:49 PM").
 

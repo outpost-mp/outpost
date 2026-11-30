@@ -47,6 +47,21 @@ class H(BaseHTTPRequestHandler):
         if self.headers.get("x-api-key") != "sk-test-key":
             return self.send(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})
         calls["n"] += 1
+        sys0 = body.get("system") or ""
+        sys0 = sys0 if isinstance(sys0, str) else " ".join(b.get("text", "") for b in sys0)
+        last0 = body["messages"][-1]["content"]
+        last0 = last0 if isinstance(last0, str) else " ".join(b.get("text", "") for b in last0 if isinstance(b, dict))
+        thread_text = None
+        if "This is a thread of the project chat" in sys0:
+            # A thread (projthreads.py): answer the brief in full.
+            thread_text = "I read the README. It is missing an install section and a usage example."
+        elif "This is the project chat" in sys0 and "review the readme" in json.dumps(body["messages"]).lower():
+            # The project chat sends longer work to a thread (projthreads.py).
+            thread_text = ("That needs a closer look, so I started a thread for it.\n\n"
+                "[start thread]\nTitle: Review the README\nBrief: Read README.md and list what is missing.\n[/start thread]")
+        if thread_text is not None:
+            return self.send(200, {"id": "msg_th", "type": "message", "role": "assistant", "model": body["model"],
+                "content": [{"type": "text", "text": thread_text}], "stop_reason": "end_turn", "usage": {"input_tokens": 900, "output_tokens": 40}})
         if body.get("tools"):
             # Agent mode: list and read, write the fix, run the tests, then say what was done.
             n = len(body["messages"])

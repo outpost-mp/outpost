@@ -20,11 +20,12 @@ function nodeUpdRow(n) {
     if (ro0 && !ro0.ended && ro0.state === 'checking' && ro0.canary === n.id && u && u.state === 'done') prog = `<span class="st-done">updated, checking…</span>`;
     const busy = u && UPD_BUSY.includes(u.state);
     const canUpdate = updIndiv && n.update_to && n.online && !busy;
+    const noUpd = updIndiv && !canUpdate && !busy; // shown disabled so the button is always there
     return `<tr><td><span class="dot ${n.online ? 'on' : ''}" title="${n.online ? 'service online' : 'offline'}"></span></td><td><b>${esc(nodeName(n))}</b><div class="sub u2">${n.online ? 'online' : n.last_seen ? 'offline · seen ' + ago(n.last_seen) : 'never connected'}</div></td>
       <td class="hide-ph">${esc(h.os ? h.os + '-' + h.arch : '?')}</td><td>${h.agent_version ? 'v' + esc(h.agent_version) : '?'}</td>
       <td>${n.update_to ? 'v' + esc(n.update_to) : '<span class="muted">' + (!h.os ? 'waiting for first connection' : state.releases.some((r) => r.platform === (h.os + '-' + h.arch)) ? 'up to date' : 'no release uploaded') + '</span>'}</td>
       <td>${prog}</td>
-      <td class="r">${canUpdate ? `<button class="small primary" data-act="node-update" data-id="${n.id}" ${n.running_jobs ? 'disabled title="Waits until running jobs finish"' : ''}>Update</button>` : ''}
+      <td class="r">${canUpdate ? `<button class="small primary" data-act="node-update" data-id="${n.id}" ${n.running_jobs ? 'disabled title="Waits until running jobs finish"' : ''}>Update</button>` : noUpd ? `<button class="small" disabled title="${n.online ? 'Nothing newer than what this machine runs' : 'Offline: it updates when back online'}">${n.online ? 'Up to date' : 'Offline'}</button>` : ''}
         ${h.rollback_to && n.online && !busy ? `<button class="small" data-act="node-rollback" data-id="${n.id}" title="Restart this node on the previous version">Roll back to v${esc(h.rollback_to)}</button>` : ''}</td></tr>`;
 }
 
@@ -58,7 +59,7 @@ function updGroupRows(nodes) {
     out.push(`<tr class="upd-g click" data-act="upd-group" data-key="${esc(key)}" aria-expanded="${open}"><td><span class="chev">${open ? '▾' : '▸'}</span></td><td><b>${label}</b></td>
       <td class="hide-ph">${key === 'offline' ? '<span class="muted">mixed</span>' : esc(key)}</td><td>${vers.length ? vers.map((v) => 'v' + esc(v)).join(', ') : '?'}</td>
       <td>${avail.length ? avail.map((v) => 'v' + esc(v)).join(', ') : key === 'offline' ? '<span class="muted">when back online</span>' : '<span class="muted">up to date</span>'}</td><td></td>
-      <td class="r">${updIndiv && can.length ? `<button class="small primary" data-act="upd-group-go" data-ids="${nodeIds}" ${can.some((n) => n.running_jobs) ? 'title="Nodes with running jobs wait until they finish"' : ''}>Update ${can.length === 1 ? 'this node' : 'these ' + can.length}</button>` : ''}</td></tr>`);
+      <td class="r">${updIndiv && can.length ? `<button class="small primary" data-act="upd-group-go" data-ids="${nodeIds}" ${can.some((n) => n.running_jobs) ? 'title="Nodes with running jobs wait until they finish"' : ''}>Update ${can.length === 1 ? 'this node' : 'these ' + can.length}</button>` : updIndiv ? `<button class="small" disabled title="Nothing newer to install here">Up to date</button>` : ''}</td></tr>`);
     if (!open) continue;
     const sorted = [...list].sort((a, b) => (!!b.update_to - !!a.update_to) || nodeName(a).localeCompare(nodeName(b), undefined, { numeric: true }));
     const shown = updAll.has(key) ? sorted : sorted.slice(0, UPD_ROWS);
@@ -74,7 +75,7 @@ function renderUpdates() {
   rows.push(`<tr><td><span class="dot on"></span></td><td><b>Controller</b></td><td class="hide-ph">${esc(state.platform)}</td><td>v${esc(state.version)}</td>
     <td>${cu ? 'v' + esc(cu) : '<span class="muted">up to date</span>'}</td>
     <td>${ctlUpdating ? `<div class="prog"><span>installing and restarting…</span>${bar(100, 'good')}</div>` : ''}</td>
-    <td class="r">${updIndiv && cu && !ctlUpdating ? `<button class="small primary" data-act="ctl-update">Update</button>` : ''}
+    <td class="r">${updIndiv && cu && !ctlUpdating ? `<button class="small primary" data-act="ctl-update">Update</button>` : updIndiv && !ctlUpdating ? `<button class="small" disabled title="Nothing newer than what the controller runs">Up to date</button>` : ''}
       ${state.controller_rollback_to && !ctlUpdating ? `<button class="small" data-act="ctl-rollback" title="Restart the controller on the previous version">Roll back to v${esc(state.controller_rollback_to)}</button>` : ''}</td></tr>`);
   // Many nodes: groups by platform (collapsed except the first and any with work in progress), one line per group.
   const grouped = state.nodes.length >= NODE_FILTER_MIN;
@@ -113,7 +114,7 @@ function renderUpdates() {
   } else if (note && note.bad) {
     bar0 = `<div class="upd-bar bad"><span class="ic" aria-hidden="true">⚠</span><span class="g"><b>Update stopped</b>: ${esc(note.text)}</span>${det}${total ? `<button id="btn-upd-all" class="primary" data-act="upd-all">Try again</button>` : ''}</div>`;
   } else if (total) {
-    const sub = `One node goes first and is checked, then the rest, then the controller (it restarts).${uc.offline ? ` ${uc.offline} offline node${uc.offline === 1 ? '' : 's'} update when back.` : ''}`;
+    const sub = uc.offline ? `${uc.offline} offline node${uc.offline === 1 ? '' : 's'} update when back.` : '';
     bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>${to ? 'v' + esc(to) + ' is available' : 'Updates are available'}</b> for ${parts.join(' and ')}<span class="sub">${esc(sub)}${g.checked && g.checked > '2000' ? ' Checked ' + ago(g.checked) + '.' : ''}</span></span>${det}<button id="btn-upd-all" class="primary" data-act="upd-all" title="Updates ${esc(parts.join(' and '))}: one node first, a quick check, the other nodes, and the controller last (it restarts).">Update everything</button></div>`;
   } else {
     const src = !g.enabled ? 'automatic checks are off' : g.branch ? `following the ${esc(g.branch)} branch` : 'Stable channel';
@@ -138,7 +139,8 @@ function renderGitHub() {
   let t;
   if (g.busy) t = g.busy.startsWith('checking') ? `Checking ${g.host || 'GitHub'}…` : 'Downloading ' + g.busy.replace('downloading ', '') + '…';
   else {
-    const mode = !g.enabled ? 'Automatic checks are off (Settings)' : g.auto_install ? 'Checks every 6 hours and installs automatically' : 'Checks every 6 hours; you press Update everything';
+    const h = g.check_hours || 6, every = h === 1 ? 'hour' : h + ' hours';
+    const mode = !g.enabled ? 'Automatic checks are off (manual only; Settings)' : g.auto_install ? `Checks every ${every} and installs automatically` : `Checks every ${every}; you press Update everything`;
     t = `${mode}. ` + (g.repo ? `Repository: ${g.repo} (${g.host}). ` : '') + (g.checked && g.checked > '2000' ? `Last checked ${ago(g.checked)}${g.latest ? ', latest is v' + g.latest : ''}.` : 'Not checked yet.');
     if (g.hold) t += ` Auto-install skips v${g.hold} and older after a rollback.`;
     t += g.catalog ? ` Suggested models: list from v${g.catalog}.` : ' Suggested models: the list built into this version.';
