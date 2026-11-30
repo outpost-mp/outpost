@@ -1399,13 +1399,19 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .spark-l.hot { stroke: var(--bad); }
 .spark-f { fill: var(--accent); opacity: .12; stroke: none; }
 .spark-f.hot { fill: var(--bad); }
-.hist-box { margin: 8px 0; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.hist-row { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 10px; align-items: center; margin-top: 6px; font-size: 12.5px; }
+/* One grid for all rows, so every graph has the same width and the same time axis (rows use display: contents). */
+.hist-box { margin: 8px 0; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 6px 10px; align-items: center; font-size: 12.5px; }
+.hist-box > .sub { grid-column: 1 / -1; }
+.hist-row { display: contents; }
+.spark-wrap { display: block; position: relative; cursor: crosshair; }
+.spark-tip { position: fixed; z-index: 60; pointer-events: none; padding: 3px 7px; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.spark-mark { position: fixed; z-index: 59; width: 1px; pointer-events: none; background: var(--muted); }
+.spark-tip[hidden], .spark-mark[hidden] { display: none; }
 .hist-row .spark { height: 30px; }
 .hist-row .k { color: var(--muted); }
 .hist-row .v { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .temp-hot { color: var(--bad); font-weight: 600; }
-@media (max-width: 560px) { .hist-row { grid-template-columns: 56px minmax(0, 1fr); } .hist-row .v { grid-column: 2; } }
+@media (max-width: 560px) { .hist-box { grid-template-columns: 56px minmax(0, 1fr); } .hist-row .v { grid-column: 2; } }
 
 /* Sidebar search and filters (groups.js) */
 .side-filter { padding: 6px 12px 2px; position: sticky; top: 0; z-index: 2; background: var(--side); }
