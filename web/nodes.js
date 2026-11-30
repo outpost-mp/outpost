@@ -502,8 +502,39 @@ function spark(pts, key, h) {
   }
   flush();
   const hot = s.hot && pts.some((p) => p[key] >= s.hot) ? ' hot' : '';
-  return `<svg class="spark" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none" aria-hidden="true"><path class="spark-f${hot}" d="${fill}"></path><path class="spark-l${hot}" d="${line}"></path></svg>`;
+  return `<span class="spark-wrap" data-hk="${key}" data-hs="${start}" data-he="${end}"><svg class="spark" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none" aria-hidden="true"><path class="spark-f${hot}" d="${fill}"></path><path class="spark-l${hot}" d="${line}"></path></svg></span>`;
 }
+// Hover on a sparkline: a thin marker and a small tooltip with the value and local time of the nearest 30 s step.
+// The wrap carries the series key and the time axis it was drawn with (start/end, unix seconds); the node comes from the open card.
+(() => {
+  let tip = null, mark = null;
+  const hide = () => { if (tip) tip.hidden = true; if (mark) mark.hidden = true; };
+  document.addEventListener('mousemove', (e) => {
+    const w = e.target.closest && e.target.closest('.spark-wrap');
+    if (!w) return hide();
+    const card = w.closest('[data-hist-node]');
+    const pts = card && nodeHist[card.dataset.histNode];
+    if (!pts || !pts.length) return hide();
+    const r = w.getBoundingClientRect(), key = w.dataset.hk, start = +w.dataset.hs, end = +w.dataset.he;
+    const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), t = start + frac * (end - start) - 15;
+    let best = null;
+    for (const p of pts) if (p[key] >= 0 && (!best || Math.abs(p.t - t) < Math.abs(best.t - t))) best = p;
+    if (!best || Math.abs(best.t - t) > 45) return hide();
+    if (!tip) {
+      tip = document.createElement('div'); tip.className = 'spark-tip'; mark = document.createElement('div'); mark.className = 'spark-mark';
+      document.body.append(mark, tip);
+    }
+    const x = r.left + (Math.max(0, Math.min(1, (best.t + 15 - start) / (end - start)))) * r.width;
+    mark.style.cssText = `left:${x}px;top:${r.top}px;height:${r.height}px`; mark.hidden = false;
+    tip.textContent = `${histFmt(key, best[key])} · ${new Date(best.t * 1000 + 15000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    tip.hidden = false;
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.max(4, Math.min(innerWidth - tw - 4, x - tw / 2)) + 'px';
+    tip.style.top = Math.max(4, r.top - tip.offsetHeight - 6) + 'px';
+  });
+  document.addEventListener('mouseleave', hide);
+  window.addEventListener('scroll', hide, true);
+})();
 function histLast(pts, key) { for (let i = pts.length - 1; i >= 0; i--) if (pts[i][key] >= 0) return pts[i][key]; return -1; }
 const histFmt = (key, v) => v < 0 ? '—' : key === 'tps' ? v.toFixed(1) + HIST_SERIES[key].unit : Math.round(v) + HIST_SERIES[key].unit;
 // Full node card: every series the node reports, with its range over the hour.
@@ -516,7 +547,7 @@ function histBox(n) {
     const vs = pts.map((p) => p[k]).filter((v) => v >= 0);
     return `<div class="hist-row"><span class="k">${HIST_SERIES[k].label}</span>${spark(pts, k, 30)}<span class="v">${histFmt(k, histLast(pts, k))}<span class="sub"> · ${histFmt(k, Math.min(...vs))}–${histFmt(k, Math.max(...vs))}</span></span></div>`;
   }).join('');
-  return `<div class="hist-box"><div class="sub">Last ${span < 59 ? span + ' min' : 'hour'} · 30-second averages · latest, then the range</div>${rows}</div>`;
+  return `<div class="hist-box" data-hist-node="${esc(n.id)}"><div class="sub">Last ${span < 59 ? span + ' min' : 'hour'} · 30-second averages · latest, then the range</div>${rows}</div>`;
 }
 
 // Pause from the web UI (node_control.go applyPause). Older nodes only pause from their tray icon.

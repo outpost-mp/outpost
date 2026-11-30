@@ -150,7 +150,7 @@ does not cross routers.
 
 The node's details (click its row on the Nodes page, or *Details*) show a *Last hour* box with one row per
 value: the chart, the latest value and the range. Points are 30-second averages of the heartbeats; speed is the
-measured benchmark speed of the loaded model, so it shows a gap while no model is loaded.
+measured benchmark speed of the loaded model, so it shows a gap while no model is loaded. All charts share one time axis, so a point lines up across rows. Hover a chart for a marker and a tooltip with the value and the local time of the nearest step (for example "55% · 10:49 PM").
 
 The history is kept in the controller's memory only. Nothing is written to disk and nodes keep nothing, so a
 controller restart or update starts the charts empty again.
