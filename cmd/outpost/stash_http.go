@@ -436,7 +436,7 @@ func (c *Controller) stashSearch(ctx context.Context, ids []string, q string, k 
 	case words > 0 && cur == "":
 		note = "Searched by words only: there is no embedding model in the library yet."
 	case words > 0:
-		note = "Searched by words only: a stash needs re-indexing for the current embedding model."
+		note = "Searched by words only: Artifacts need re-indexing for the current embedding model."
 	}
 	return all, note, nil
 }
