@@ -478,7 +478,8 @@
 
     <section data-page="projects" class="hidden">
       <div class="section-head"><h2>Projects</h2><span class="spacer"></span><button class="primary small" data-act="proj-new">＋ New project</button></div>
-      <p class="hint">A project keeps its files between tasks. Every task you start in it begins from the project's current files, and one task works in a project at a time (the rest wait). Optionally it clones a git repository and commits each finished round to a branch.</p>
+      <p class="hint">Files and chats that belong together. Every task starts from the project's current files, and one task works in a project at a time.</p>
+      <div id="projects-filter" class="nf hidden"><input id="pj-q" type="search" placeholder="Filter projects" aria-label="Filter projects" autocomplete="off"><button class="chip on" data-pjchip="all">All</button><button class="chip" data-pjchip="waiting">Waiting on you</button><button class="chip" data-pjchip="working">Working</button></div>
       <div id="projects-list"></div>
     </section>
 
@@ -1232,7 +1233,8 @@
   </div>
 </div>
 
-<div id="drop-overlay" class="hidden"><div><b>Drop to upload</b><span>Outpost binaries (outpost-&lt;platform&gt;) become releases</span></div></div>
+<div id="drop-overlay-sh" class="hidden drop-overlay"><div><b>Drop to add to Artifacts</b><span>Into the open folder, or a new one called Documents</span></div></div>
+<div id="drop-overlay" class="hidden drop-overlay"><div><b>Drop to upload</b><span>Outpost binaries (outpost-&lt;platform&gt;) become releases</span></div></div>
 <div id="toast" class="hidden"></div>
 <div id="new-menu" class="ctx-menu hidden" role="menu" aria-label="New">
   <button role="menuitem" tabindex="-1" data-new="chat"><span aria-hidden="true">💬</span> New chat</button>

@@ -154,12 +154,12 @@ pre.out .err { color: var(--stderr); }
 .catalog .card p { margin: 2px 0 8px; font-size: 12.5px; color: var(--muted); flex: 1; }
 .settings { max-width: 640px; }
 .settings .card { margin-bottom: 14px; }
-.settings.set-layout { max-width: 860px; display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 24px; align-items: start; }
+.settings.set-layout { max-width: 1000px; display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 24px; align-items: start; }
 .set-nav { position: sticky; top: 18px; display: flex; flex-direction: column; gap: 2px; }
 .set-nav a { padding: 7px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: 13.5px; }
 .set-nav a:hover { background: var(--tint); }
 .set-nav a.active { background: var(--tint); color: var(--accent); font-weight: 600; }
-.set-main { min-width: 0; max-width: 640px; }
+.set-main { min-width: 0; max-width: 780px; }
 .set-sec { margin-bottom: 36px; scroll-margin-top: 18px; }
 .set-sec-title { font-size: 18px; margin: 0 0 4px; }
 
@@ -506,9 +506,9 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .pick-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
 .pick-row:first-child { border-top: 0; }
 .pick-row .grow { flex: 1; min-width: 0; }
-#drop-overlay { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--accent) 14%, transparent); backdrop-filter: blur(2px); pointer-events: none; }
-#drop-overlay > div { display: flex; flex-direction: column; gap: 6px; text-align: center; padding: 40px 56px; border: 2px dashed var(--accent); border-radius: var(--radius); background: var(--panel); color: var(--muted); }
-#drop-overlay b { color: var(--ink); font-size: 20px; }
+#drop-overlay, #drop-overlay-sh { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--accent) 14%, transparent); backdrop-filter: blur(2px); pointer-events: none; }
+#drop-overlay > div, #drop-overlay-sh > div { display: flex; flex-direction: column; gap: 6px; text-align: center; padding: 40px 56px; border: 2px dashed var(--accent); border-radius: var(--radius); background: var(--panel); color: var(--muted); }
+#drop-overlay b, #drop-overlay-sh b { color: var(--ink); font-size: 20px; }
 
 /* Plan editor and the small edit pencil on cards */
 .msg-tool.shown { opacity: 1; margin: 0 0 0 6px; padding: 3px 6px; line-height: 1; }
@@ -1829,6 +1829,7 @@ div.working .w-what { color: var(--work); font-weight: 600; }
 .sh-grid > .card { min-width: 0; }
 @media (max-width: 900px) { .sh-grid { grid-template-columns: minmax(0, 1fr); } .sh-row { grid-template-columns: minmax(0, 1fr) auto; } .sh-nums { display: none; } }
 .sh-drop { border: 1.5px dashed var(--line); border-radius: var(--radius); padding: 14px; text-align: center; color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+.sh-empty { border: 1.5px dashed var(--line); text-align: center; padding: 28px 16px; }
 .sh-drop.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .sh-drop b { color: var(--ink); }
 .sh-paste { margin: -4px 0 12px; font-size: 12.5px; }
