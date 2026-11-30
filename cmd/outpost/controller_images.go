@@ -127,6 +127,7 @@ type genStore struct {
 	busy     map[string]bool // nodes running a picture now
 	prep     map[string]*sync.Mutex
 	kick     chan struct{}
+	saveMu   sync.Mutex // one meta.json write at a time, so the newest state is always the one left on disk
 	hf       map[string]hfCacheEntry
 	sdRel    runtimeCache
 	prepStub func(ctx context.Context, nodeID string, d *ImageModelDef) error // tests: stands in for the runtime install and model download
@@ -178,6 +179,8 @@ func (c *Controller) saveGenSettingsLocked() {
 }
 
 func (c *Controller) saveGen(rec *GenRec) {
+	c.gens.saveMu.Lock()
+	defer c.gens.saveMu.Unlock()
 	dir := filepath.Join(c.genDir(), rec.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		log.Printf("generation %s: %v", rec.ID, err)

@@ -361,6 +361,31 @@ func waitGen(t *testing.T, c *Controller, id string, want string) *GenRec {
 	return nil
 }
 
+// genSettled waits until the record on disk matches the one in memory and no save is running, so a test's
+// temp folder is not removed while the last save (which lands just after a status flips) is still writing.
+func genSettled(t *testing.T, c *Controller, id string) {
+	t.Helper()
+	for i := 0; i < 300; i++ {
+		c.gens.saveMu.Lock()
+		c.gens.mu.Lock()
+		rec := c.gens.recs[id]
+		want := ""
+		if rec != nil {
+			want = rec.status()
+		}
+		c.gens.mu.Unlock()
+		var disk GenRec
+		b, err := os.ReadFile(filepath.Join(c.genDir(), id, "meta.json"))
+		ok := err == nil && json.Unmarshal(b, &disk) == nil && disk.status() == want
+		c.gens.saveMu.Unlock()
+		if ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the record was never saved in its final state")
+}
+
 func TestGenerationEndToEnd(t *testing.T) {
 	c := genController(t)
 	png := genTestPNG(t)
@@ -463,6 +488,7 @@ func TestGenerationRetryAndFailure(t *testing.T) {
 	r := httptest.NewRecorder()
 	m.ServeHTTP(r, httptest.NewRequest("POST", "/api/images/"+rec.ID+"/retry", nil))
 	waitGen(t, c, rec.ID, "done")
+	genSettled(t, c, rec.ID)
 }
 
 func TestGenerationRefusals(t *testing.T) {
