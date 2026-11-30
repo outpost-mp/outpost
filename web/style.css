@@ -1726,6 +1726,10 @@ div.working .w-what { color: var(--work); font-weight: 600; }
 .bar > i.sweep { width: 35%; animation: sweep 1.4s ease-in-out infinite; }
 @keyframes sweep { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .bar > i.sweep { animation: none; width: 100%; opacity: .6; } }
+/* A light band travelling over the filled part of a bar, so a long step visibly moves (update banner). */
+.bar > i.live { position: relative; overflow: hidden; min-width: 8px; }
+.shimmer { position: absolute; top: 0; bottom: 0; left: 0; width: 40%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: sweep 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .shimmer { animation: none; display: none; } }
 
 /* Update bar and Details panel on the Nodes page (the old Updates tab) */
 .upd-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 8px 12px; margin: 0 0 10px; font-size: 13px; }
