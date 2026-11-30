@@ -326,7 +326,8 @@ function chatThinkFold(key, label, text) {
   if (!text) return '';
   return `<details class="think" data-tk="${esc(key)}" ${chatThinkOpen[key] ? 'open' : ''}><summary>💭 ${esc(label)}</summary><div class="think-body">${esc(text)}</div></details>`;
 }
-// The green working bar: fills for real while the prompt is read, otherwise sweeps.
+// The green working bar: fills for real while the prompt is read, otherwise sweeps. The live view is rebuilt every second, which
+// would restart the sweep at its offscreen start each time (a flicker); a negative delay set after each render (inline style attributes are blocked by the CSP) resumes it at the clock's phase.
 function chatWorking(what, detail, pct) {
   const b = pct != null ? bar(pct, 'good') : '<div class="bar"><i class="good sweep"></i></div>';
   return `<div class="working">${b}<span><span class="w-what">${esc(what)}</span>${detail ? ' · ' + esc(detail) : ''}</span></div>`;
@@ -335,16 +336,23 @@ $('chat-msgs').addEventListener('scroll', chatJumpSync, { passive: true });
 $('chat-jump').addEventListener('click', () => { const box = $('chat-msgs'); box.scrollTo({ top: box.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
 $('chat-msgs').addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.tk) chatThinkOpen[d.dataset.tk] = d.open; }, true);
 setInterval(() => { if (chatVisible() && chatCur && chatCur.busy) chatRenderLive(); }, 1000);
+function liveHTML(html) {
+  const el = $('chat-live'), was = el._h;
+  setHTML(el, html);
+  if (el._h === was) return; // nothing was rebuilt, so the running sweep keeps going
+  const ph = -(Date.now() % 1400) + 'ms';
+  document.querySelectorAll('#chat-live .sweep').forEach((b) => { b.style.animationDelay = ph; });
+}
 function chatRenderLive() {
   const el = $('chat-live');
   if (!el || !chatCur) return;
   const calls = Object.values(chatLive);
   const rs = chatCur.research ? researchLive(chatCur.research) : '';
   const reads = chatProject ? pjReads(chatCur.reading) : '';
-  if (rs && (chatCur.research.stage !== 'writing' || !calls.length)) { setHTML('chat-live', rs); return; }
-  if (chatCur.prompt) { setHTML('chat-live', chatPromptCard(chatCur.prompt)); chatPromptTick(); return; }
-  if (chatCur.busy === 'running') { setHTML('chat-live', `<div class="chat-answer">${chatWorking('Running code', 'on ' + (chatCur.run_on || 'a node'))}${reads}</div>`); return; }
-  if (!calls.length) { setHTML('chat-live', chatCur.busy === 'waiting' ? `<div class="chat-answer">${chatWorking('Waiting', 'for a free node')}${reads}</div>` : (chatCur.busy ? `<div class="chat-answer">${chatWorking(reads ? 'Reading the project' : 'Working', '')}${reads}</div>` : '')); return; }
+  if (rs && (chatCur.research.stage !== 'writing' || !calls.length)) { liveHTML(rs); return; }
+  if (chatCur.prompt) { liveHTML(chatPromptCard(chatCur.prompt)); chatPromptTick(); return; }
+  if (chatCur.busy === 'running') { liveHTML(`<div class="chat-answer">${chatWorking('Running code', 'on ' + (chatCur.run_on || 'a node'))}${reads}</div>`); return; }
+  if (!calls.length) { liveHTML(chatCur.busy === 'waiting' ? `<div class="chat-answer">${chatWorking('Waiting', 'for a free node')}${reads}</div>` : (chatCur.busy ? `<div class="chat-answer">${chatWorking(reads ? 'Reading the project' : 'Working', '')}${reads}</div>` : '')); return; }
   const c = calls[0], now = Date.now();
   const rate = liveRate(Object.assign({}, c, { text: c.text }));
   const secs = (a, b) => Math.max(1, Math.round(((b || now) - a) / 1000));
@@ -354,7 +362,7 @@ function chatRenderLive() {
   else if (c.total && c.read < c.total) bw = chatWorking('Reading your message', `${Math.round(100 * c.read / c.total)}%${c.left > 0 ? ', about ' + c.left + ' s left' : ''}`, 100 * c.read / c.total);
   else bw = chatWorking('Working', '');
   if (c.think) label = c.text ? `Thought for ${secs(c.tThink, c.tWrite)} s` : `Thinking… ${secs(c.tThink)} s`;
-  setHTML('chat-live', `${rs}<div class="chat-answer">${chatThinkFold('live', label, c.think)}${c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : ''}${bw}${reads}<div class="sub">${esc(c.node || '')}${rate ? ' · ' + esc(rate) : ''}</div></div>`);
+  liveHTML(`${rs}<div class="chat-answer">${chatThinkFold('live', label, c.think)}${c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : ''}${bw}${reads}<div class="sub">${esc(c.node || '')}${rate ? ' · ' + esc(rate) : ''}</div></div>`);
   const tb = el.querySelector('.think[open] .think-body'); if (tb) tb.scrollTop = tb.scrollHeight;
   const box = $('chat-msgs');
   if (box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight;
