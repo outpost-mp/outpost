@@ -1054,7 +1054,7 @@ $('ib-more').onclick = (e) => { e.preventDefault(); const text = $('ib-text').va
   });
   menuKeys(m, closeProjMenu);
   document.addEventListener('pointerdown', (e) => { if (ctxProjId && !m.contains(e.target) && !e.target.closest('[data-proj-menu], #pj-ctx-btn')) closeProjMenu(false); });
-  $('side-tasks').addEventListener('scroll', () => closeProjMenu(false));
+  $('side-scroll').addEventListener('scroll', () => closeProjMenu(false));
   window.addEventListener('resize', () => closeProjMenu(false));
   window.addEventListener('hashchange', () => closeProjMenu(false));
 })();
