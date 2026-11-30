@@ -58,7 +58,7 @@ $('set-mem-suggest').onchange = (e) => saveSettings({ memory_suggest: e.target.c
 function memSuggestCard(m, where) {
   if (!m.suggest) return '';
   const key = where.chat ? `chat:${where.chat}` : `project:${where.project}`;
-  const label = where.project ? 'Remember for this project' : 'Remember';
+  const label = where.project ? 'Add to project memory' : 'Add to memory';
   return `<div class="mem-sug" data-mem-where="${esc(key)}" data-mem-msg="${esc(m.id)}"><div class="mem-sug-t">💡 ${label}: <b>“<span class="mem-sug-text">${esc(m.suggest)}</span>”</b></div>
     <div class="mem-sug-acts"><button class="small primary" data-mem-keep>Remember</button><button class="small" data-mem-editfirst>Edit first</button><button class="small" data-mem-dismiss>Not this</button></div></div>`;
 }

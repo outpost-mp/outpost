@@ -2,7 +2,7 @@
 
 This is the one document for what Outpost does, what was built when, what is proposed and what was dropped. The full behaviour of each feature is on the topic pages listed in [USER-GUIDE.md](USER-GUIDE.md); this page is the plan and the status. It replaces the separate roadmap and ideas lists that used to live outside the repo.
 
-Status (updated 2026-11-30): **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0; rows 24 and on are either proposals (24, 37) or built after 0.8.0 (25 to 36, 38 to 40; see "Built since 0.8.0").** The release labels below (0.7, 0.8, 0.9, 1.0, 1.1) are the original 2026-10 grouping, which was folded into 0.8.0. The base version moved to **1.0.0** on 2026-11-28, at the owner's say-so, right before the multi-user work.
+Status (updated 2026-11-30): **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0; rows 24 and on are either proposals (24, 37) or built after 0.8.0 (25 to 36, 38 to 40, 44; see "Built since 0.8.0").** The release labels below (0.7, 0.8, 0.9, 1.0, 1.1) are the original 2026-10 grouping, which was folded into 0.8.0. The base version moved to **1.0.0** on 2026-11-28, at the owner's say-so, right before the multi-user work.
 Version policy: patch numbers go up automatically on every merge to main; the minor rolls after patch 19 (0.8.19 to 0.9.0); a major bump (1.0.0, 2.0.0) is chosen deliberately. Two-digit parts such as 0.10.0 are allowed. Threads never edit `const Version`.
 
 Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 0.8.0 on has been tested on the real cluster, real Windows or a real Mac**, apart from what the owner reports back; see the build notes below and [known-limits.md](known-limits.md).
@@ -52,6 +52,7 @@ Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 
 | 41 | Claude Code style task features (compared with Claude Code, approved 2026-11-30): instruction file fallback, search_docs for agent runs, Draft instructions from the files, rewind to request N, per-project format/lint command, CI watch after a PR. Effort levels dropped | 1.0 | M | Built (#340 to #342 and the CI watch PR); untested on real GitHub |
 | 42 | Built-in node: the controller can run a node on its own machine (Settings → Nodes, off by default), so one computer can load a model and run tasks with no other machine | 1.0 | M | Built (this PR); untested on Windows, macOS and the real cluster |
 | 43 | Project threads like Claude projects: the project chat stays in the middle and its model sends work that needs its own back-and-forth to a thread (`[start thread]`), which opens in the right pane; ＋ New thread by hand (asked for 2026-11-30); changes row 40's conversation pane | 1.0 | M | Built (this PR); untested with real local models and on the cluster |
+| 44 | Reactions on answers: a right-click menu on every chat and project answer with 👍 ❤️ 🎉 👎 😕 (a bad one can say what went wrong); the chat's next answers are told about them, and a 👎 note offers the Add to memory suggestion. Stored on the controller only; asked for 2026-11-30 | 1.0 | S | Built (this PR); untested with real local models; nothing yet feeds task planning or other chats |
 
 Sizes: S is about a session of work, M two or three, L more than three. Each release ends with the build, test and zip routine described in `CLAUDE.md`.
 
@@ -299,7 +300,7 @@ When a task's artifacts include `outpost-<platform>` binaries, the result card o
 
 ---
 
-## Built since 0.8.0 (rows 25 to 43)
+## Built since 0.8.0 (rows 25 to 44)
 
 Dates are 2026-11 unless noted. Each row's user-facing behaviour is described on the topic pages; the notes here say what the row covers and where it changed an earlier row. **All of it is untested on the real cluster, real Windows and a real Mac** unless the owner has said otherwise; each row was covered by Go tests and the local e2e rig only, and the owner reviewed several UI changes.
 

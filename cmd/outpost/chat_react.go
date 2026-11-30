@@ -1,0 +1,118 @@
+package main
+
+// Reactions: the owner marks an answer 👍 or 👎 (and may say what went wrong).
+// The mark is kept on the message in the chat file on the controller, never on a
+// node. The next answers in that chat are told about recent marks (a short
+// block in the system prompt), and a 👎 with a note offers the usual
+// "Remember" suggestion so the lesson can become a Memory fact.
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+)
+
+// The reactions on offer, from the right-click menu on an answer. The first
+// three are good marks, the last two bad ones.
+var reactGood = []string{"👍", "❤️", "🎉"}
+var reactBad = []string{"👎", "😕"}
+
+func reactKind(e string) string {
+	for _, x := range reactGood {
+		if x == e {
+			return reactUp
+		}
+	}
+	for _, x := range reactBad {
+		if x == e {
+			return reactDown
+		}
+	}
+	return ""
+}
+
+const (
+	reactUp       = "up"
+	reactDown     = "down"
+	maxReactNote  = 300
+	reactKeepDown = 4 // most recent 👎 told to the model
+	reactKeepUp   = 2 // most recent 👍
+)
+
+// handleChatReact sets or clears the reaction on an answer: {"msg_id", "react": one of the emojis above or "", "note"}.
+func (c *Controller) handleChatReact(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		MsgID string `json:"msg_id"`
+		React string `json:"react"`
+		Note  string `json:"note"`
+	}
+	ch := c.chatForChange(w, r, &req)
+	if ch == nil {
+		return
+	}
+	if req.React != "" && reactKind(req.React) == "" {
+		writeJSON(w, 400, map[string]string{"error": "that reaction is not one of the choices"})
+		return
+	}
+	note := ""
+	if reactKind(req.React) == reactDown {
+		note = clipText(strings.TrimSpace(req.Note), maxReactNote)
+	}
+	ch.mu.Lock()
+	i := ch.msgIndex(req.MsgID)
+	if i < 0 || ch.Messages[i].Role != "assistant" {
+		ch.mu.Unlock()
+		writeJSON(w, 404, map[string]string{"error": "no such answer"})
+		return
+	}
+	m := &ch.Messages[i]
+	m.React, m.ReactNote = req.React, note
+	if note != "" && m.Suggest == "" && c.memorySuggestOn() {
+		m.Suggest = note
+	}
+	ch.saveLocked()
+	ch.mu.Unlock()
+	taskLive.changed("chat_" + ch.ID)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// reactionPrompt tells the model how its recent answers in this chat were
+// received. Called with ch.mu held. Empty when nothing was marked.
+func reactionPrompt(ch *Chat) string {
+	var down, up []string
+	for i := len(ch.Messages) - 1; i >= 0; i-- {
+		m := ch.Messages[i]
+		kind := reactKind(m.React)
+		if m.Role != "assistant" || kind == "" {
+			continue
+		}
+		ask := ""
+		for j := i - 1; j >= 0; j-- {
+			if ch.Messages[j].Role == "user" {
+				ask = ch.Messages[j].Text
+				break
+			}
+		}
+		line := fmt.Sprintf("- (%s) Request: %q. Your answer began: %q", m.React, clipText(strings.Join(strings.Fields(ask), " "), 160), clipText(strings.Join(strings.Fields(m.Text), " "), 160))
+		if kind == reactDown && len(down) < reactKeepDown {
+			if m.ReactNote != "" {
+				line += ". The user said: " + clipText(m.ReactNote, maxReactNote)
+			}
+			down = append(down, line)
+		} else if kind == reactUp && len(up) < reactKeepUp {
+			up = append(up, line)
+		}
+	}
+	if len(down)+len(up) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\nFeedback the user gave on your earlier answers in this chat (most recent first). Avoid what they disliked and keep doing what they liked:")
+	if len(down) > 0 {
+		b.WriteString("\nDisliked:\n" + strings.Join(down, "\n"))
+	}
+	if len(up) > 0 {
+		b.WriteString("\nLiked:\n" + strings.Join(up, "\n"))
+	}
+	return b.String()
+}
