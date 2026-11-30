@@ -39,6 +39,10 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		c.finishTask(t)
 		return
 	}
+	if noTestsToRun(listRepo(t.repoDir()), cmd) {
+		c.finishWithoutTests(ctx, t)
+		return
+	}
 	var history []string
 	nodeRetries, plannerRetries := 0, 0
 	t.actClear()
@@ -123,6 +127,10 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		}
 		if len(output) > 12000 {
 			output = "…" + output[len(output)-12000:]
+		}
+		if !passed && err == nil && noTestsOutput(output) && !hasTestFiles(t.repoDir()) {
+			c.finishWithoutTests(ctx, t)
+			return
 		}
 		if !passed {
 			output = withSandboxNote(output, out)
@@ -226,6 +234,33 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 		t.actEnd("ok", fmt.Sprintf("Fix round %d changed %s", round+1, strings.Join(changed, ", ")))
 		t.logf("info", "Fix round %d changed: %s", round+1, strings.Join(changed, ", "))
 	}
+}
+
+func hasTestFiles(repo string) bool {
+	for _, f := range listRepo(repo) {
+		if isTestFilePath(f.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+// finishWithoutTests ends the test stage when the project has no tests: a
+// missing suite is not a failure, so no fix rounds run against it.
+func (c *Controller) finishWithoutTests(ctx context.Context, t *Task) {
+	t.mu.Lock()
+	t.TestStatus = "skipped"
+	t.TestOutput = ""
+	if t.Plan != nil {
+		t.Plan.TestCommand = "" // resultText then says the project has no automated tests
+	}
+	t.mu.Unlock()
+	t.actEnd("warn", "No tests to run: the project has no test files")
+	t.logf("info", "The project has no test files, so the tests and fix rounds were skipped.")
+	if !c.runBuild(ctx, t) {
+		return
+	}
+	c.finishTask(t)
 }
 
 // waitPlannerBack handles a local planner node that stopped mid-fix (restarted,
