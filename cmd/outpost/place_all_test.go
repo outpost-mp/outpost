@@ -122,6 +122,10 @@ func TestBestAllApplyLoadsConfirmedOnly(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// The log entry is written after the load call returns, so wait for it too.
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end) && len(c.placeEvents()) == 0; {
+		time.Sleep(10 * time.Millisecond)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if len(got) != 1 || got["tiny"] != "qwen2.5-coder-3b-q4km" {
