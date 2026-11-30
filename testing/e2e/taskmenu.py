@@ -132,8 +132,16 @@ async def main():
         await mp.click("#side-open"); await mp.wait_for_timeout(400)
         more = mp.locator(".side-task-more").first
         assert await more.is_visible(), "⋯ hidden on touch"
-        await more.tap()
-        await mp.locator("#task-ctx").wait_for(state="visible")
+        # the sidebar re-renders on every poll, which can swap the button between the tap and the menu opening: tap again until the menu shows
+        await mp.wait_for_function("() => document.getElementById('side').classList.contains('open')")
+        menu_m = mp.locator("#task-ctx")
+        for _ in range(6):
+            await mp.locator(".side-task-more").first.tap()
+            try:
+                await menu_m.wait_for(state="visible", timeout=2000); break
+            except Exception:
+                pass
+        await menu_m.wait_for(state="visible", timeout=2000)
         await mp.screenshot(path=E + f"menu/{SCHEME}-phone.png")
         assert not errors, errors
         print("task menu ok:", SCHEME)
