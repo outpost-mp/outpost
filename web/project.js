@@ -74,7 +74,7 @@ function projectRoute() {
   }
   if (paneChat) pjConvSel = paneChat;
   pjRouteFor = pageArg;
-  if (paneTask) pjPanelOpen = true;
+  if (paneTask || paneChatSide) pjPanelOpen = true;
   pjPlaceChat();
   renderProjectPage();
   pjFetch(true);
@@ -87,8 +87,9 @@ function projectRoute() {
 const pjChatMain = document.getElementById('chat-main');
 const pjChatHome = { parent: pjChatMain.parentElement, next: pjChatMain.nextElementSibling };
 function pjPlaceChat() {
-  const inProj = pjChatMain.parentElement === $('pj-conv');
-  if (page === 'project') { if (!inProj) $('pj-conv').append(pjChatMain); }
+  const host = page === 'project' && paneChatSide ? $('pj-panel') : $('pj-conv'); // a conversation chosen in the Threads list lives in the pane
+  const inProj = pjChatMain.parentElement === $('pj-conv') || pjChatMain.parentElement === $('pj-panel');
+  if (page === 'project') { if (pjChatMain.parentElement !== host) host.append(pjChatMain); }
   else if (inProj) {
     pjChatHome.parent.insertBefore(pjChatMain, pjChatHome.next);
     if (page !== 'chat') chatProject = '';
@@ -476,6 +477,7 @@ function renderProjectPage() {
 
 function setPjPanel(open) {
   if (!open && paneTask) { pjPanelOpen = false; location.hash = '#/projects/' + pageArg; return; } // closing the pane closes the task in it
+  if (!open && paneChatSide) { pjPanelOpen = false; location.hash = `#/projects/${pageArg}/chats/${paneChatSide}`; return; } // a conversation goes back to the main view
   pjPanelOpen = open;
   if (pjWide()) { try { localStorage.setItem('pj-panel', open ? '1' : '0'); } catch (e) {} }
   renderProjectPage();
@@ -514,19 +516,21 @@ function pjPlaceTask() {
   if (page !== 'project') pjRouteFor = '';
 }
 function pjPaneChrome() {
-  const inTask = !!paneTask;
-  $('pj-wrap').classList.toggle('pane-task', inTask);
+  const inTask = !!paneTask, inChat = !!paneChatSide, inSub = inTask || inChat; // a task or a conversation open in the pane
+  $('pj-wrap').classList.toggle('pane-task', inSub);
+  $('pj-wrap').classList.toggle('pane-chat', inChat);
+  $('pj-conv-away').classList.toggle('hidden', !inChat);
   $('pj-tab-context').classList.toggle('hidden', pjIsInbox());
-  $('pj-tabs').classList.toggle('hidden', inTask);
-  $('pj-find').classList.toggle('hidden', inTask || pjTabNow() !== 'threads');
-  $('pj-pane-back').classList.toggle('hidden', !inTask);
+  $('pj-tabs').classList.toggle('hidden', inSub);
+  $('pj-find').classList.toggle('hidden', inSub || pjTabNow() !== 'threads');
+  $('pj-pane-back').classList.toggle('hidden', !inSub);
   $('pj-pane-full').classList.toggle('hidden', !inTask);
   if (inTask) $('pj-pane-full').href = '#/tasks/' + paneTask + '/full';
-  $('pj-threads').classList.toggle('hidden', inTask || pjTabNow() !== 'threads');
-  $('pj-context').classList.toggle('hidden', inTask || pjTabNow() !== 'context');
+  $('pj-threads').classList.toggle('hidden', inSub || pjTabNow() !== 'threads');
+  $('pj-context').classList.toggle('hidden', inSub || pjTabNow() !== 'context');
   ['threads', 'context'].forEach((k) => { const b = $('pj-tab-' + k); b.setAttribute('aria-selected', String(pjTabNow() === k)); b.tabIndex = pjTabNow() === k ? 0 : -1; b.classList.toggle('on', pjTabNow() === k); });
-  $('pj-panel').setAttribute('aria-label', inTask ? 'Task' : pjTabNow() === 'context' ? 'Context' : 'Threads');
-  pjResizer.use(inTask ? PJ_W_TASK : PJ_W_LIST);
+  $('pj-panel').setAttribute('aria-label', inChat ? 'Conversation' : inTask ? 'Task' : pjTabNow() === 'context' ? 'Context' : 'Threads');
+  pjResizer.use(inSub ? PJ_W_TASK : PJ_W_LIST);
   pjResizer.refresh();
 }
 
@@ -626,6 +630,8 @@ async function pjStashUpload(fileList) {
 }
 $('pj-threads-btn').onclick = () => { if (pjPanelOpen && pjTab !== 'threads' && !paneTask) { pjSetTab('threads'); return; } setPjPanel(!pjPanelOpen); };
 $('pj-pane-back').onclick = () => { location.hash = '#/projects/' + pageArg; };
+$('pj-away-show').onclick = () => { if (paneChatSide) location.hash = `#/projects/${pageArg}/chats/${paneChatSide}`; };
+$('pj-away-new').onclick = () => { location.hash = `#/projects/${pageArg}/chats/new`; };
 $('pj-find-in').addEventListener('input', (e) => { pjQuery = e.target.value; renderProjectPage(); });
 $('pj-find-in').addEventListener('keydown', (e) => { if (e.key === 'Escape' && pjQuery) { e.stopPropagation(); e.target.value = ''; pjQuery = ''; renderProjectPage(); } });
 $('pj-tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) pjSetTab(b.dataset.tab); };
@@ -647,6 +653,9 @@ $('pj-wrap').addEventListener('click', (e) => {
 $('pj-panel-close').onclick = () => { setPjPanel(false); $('pj-threads-btn').focus(); };
 $('pj-menu').onclick = openSide;
 $('pj-switch').onchange = (e) => { location.hash = e.target.value ? '#/projects/' + e.target.value : '#/projects'; };
+document.addEventListener('keydown', (e) => { // Esc in the pane goes back from an open task or conversation to the list
+  if (e.key === 'Escape' && !e.defaultPrevented && page === 'project' && (paneTask || paneChatSide) && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/projects/' + pageArg;
+});
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && page === 'project' && pjPanelOpen && !pjWide() && !document.querySelector('.overlay:not(.hidden)')) setPjPanel(false);
 });
@@ -1052,7 +1061,11 @@ $('ib-more').onclick = (e) => { e.preventDefault(); const text = $('ib-text').va
 
 // The conversation rows in the Threads pane and the ⋯ in the conversation's header open the chat menu (groups.js).
 $('pj-threads').addEventListener('click', (e) => {
-  if (!pjWide() && e.target.closest('.pj-conv-row .pj-row-main')) setPjPanel(false); // on a phone the pane is a sheet: choosing a conversation closes it
+  const main = e.target.closest('.pj-conv-row .pj-row-main');
+  if (main && pjWide() && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { // a conversation opens in this pane, the main view stays
+    e.preventDefault(); location.hash = `#/projects/${pageArg}/pane/${main.closest('.pj-conv-row').dataset.chat}`; return;
+  }
+  if (!pjWide() && main) setPjPanel(false); // on a phone the pane is a sheet: choosing a conversation closes it
   const b = e.target.closest('[data-chat-menu]');
   if (!b) return;
   e.preventDefault(); e.stopPropagation();

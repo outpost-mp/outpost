@@ -192,6 +192,8 @@ let page = 'new', pageArg = null;
 let paneTask = null;
 // paneChat is the conversation chosen in the address of a project page (#/projects/<id>/chats/<chat>; 'new' is an empty one).
 let paneChat = null;
+// paneChatSide is a conversation shown inside the Threads pane (#/projects/<id>/pane/<chat>, wide screens only): the chat view moves there and the main pane waits.
+let paneChatSide = null;
 // A plain chat shows its task in a pane beside it too (#/chat/<chat>/tasks/<task>).
 const onTask = () => page === 'task' || ((page === 'project' || page === 'chat') && !!paneTask);
 const curTask = () => (page === 'task' ? pageArg : page === 'project' || page === 'chat' ? paneTask : null);
@@ -218,7 +220,10 @@ function route() {
   if (cm && !matchMedia('(min-width: 1100px)').matches) { location.replace('#/tasks/' + cm[1] + '/full'); return; }
   paneTask = pm ? pm[1] : cm ? cm[1] : null;
   const pc = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/chats\/([\w-]+)/);
-  paneChat = pc ? pc[1] : null;
+  const ps = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/pane\/([\w-]+)/);
+  if (ps && !matchMedia('(min-width: 1100px)').matches) { location.replace(`#/projects/${pageArg}/chats/${ps[1]}`); return; } // too narrow for a pane: the conversation in the main view
+  paneChatSide = ps ? ps[1] : null;
+  paneChat = pc ? pc[1] : paneChatSide;
   document.querySelectorAll('[data-page]').forEach((el) => el.classList.toggle('hidden', el.dataset.page !== page));
   if (typeof pjPlaceTask === 'function') pjPlaceTask();
   if (typeof pjPlaceChat === 'function') pjPlaceChat();

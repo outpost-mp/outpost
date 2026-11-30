@@ -1002,6 +1002,10 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 /* the conversation in the middle of the project page (the Chat page's view, moved in by project.js) */
 .pj-conv { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pj-conv.gone { display: none; }
+.pj-away { margin: auto; text-align: center; color: var(--muted); padding: 0 16px; }
+.pj-away h3 { color: var(--ink); margin: 0 0 6px; font-size: 16px; }
+.pj-panel > .chat-main { flex: 1; min-height: 0; }
+.pj-panel > .chat-main .chat-top { min-height: 36px; padding: 3px 12px; }
 .pj-gone:empty { display: none; }
 .pj-main .chat-top { min-height: 36px; padding: 3px 18px; }
 .pj-main .chat-ttl { font-weight: 560; color: var(--muted); }

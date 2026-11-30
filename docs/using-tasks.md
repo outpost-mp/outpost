@@ -541,6 +541,13 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   composer, as on its own page. **‹ Threads** goes back to the list, **↗** opens it as a full page, ✕
   closes the pane. The address is `#/projects/<project>/tasks/<task>`, so Back and links work. The pane
   keeps a separate, wider width while it shows a task (640 px by default, 380 to 1,200 px; drag the edge).
+- **Open a conversation in the pane.** On a wide window, clicking a conversation under **Conversations**
+  in the Threads pane opens it inside the pane, with its messages and composer; the main view shows a
+  note and **Show it here** or **＋ New conversation**. **‹ Threads** or **Esc** goes back to the list
+  (the conversation returns to the main view), ✕ closes the pane and shows the conversation in the main
+  view. The address is `#/projects/<project>/pane/<chat>`; a modified click (new tab) and a window
+  narrower than 1,100 px open it in the main view (`.../chats/<chat>`) as before. Esc also goes back
+  from a task open in the pane.
   Ctrl- or middle-click opens the task's own page; on a narrower window or a phone a click always does.
 - **Context** (the tab beside Threads) lists what the project's work reads from, each in a section that
   folds (remembered in this browser): **Instructions** (the project's standing rules; click to edit),

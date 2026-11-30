@@ -280,7 +280,7 @@
               <button class="small pj-tb pj-more-btn" id="pj-ctx-btn" aria-haspopup="menu" aria-expanded="false" title="Edit, pin and more" aria-label="Project actions">⋯</button>
             </div>
           </div>
-          <div class="pj-conv" id="pj-conv"></div>
+          <div class="pj-conv" id="pj-conv"><div class="pj-away hidden" id="pj-conv-away"><h3>This conversation is open in the side pane</h3><p class="hint">Close it there, or bring it back here.</p><p><button class="small" id="pj-away-show">Show it here</button> <button class="small" id="pj-away-new">＋ New conversation</button></p></div></div>
           <div class="pj-inbox hidden" id="pj-inbox">
             <div class="pj-inbox-body">
               <div class="pj-empty"><h3>What should the cluster build?</h3><p class="hint">The Inbox holds your tasks that belong to no project. Describe one below and it is planned with the defaults from Settings; for options, attachments or a project, use <a href="#/new">More options</a>. A finished task can become a project: open its <b>⋯</b> menu and choose <b>Start a project from these files</b>.</p></div>
@@ -302,7 +302,7 @@
         <aside class="pj-panel" id="pj-panel" aria-label="Threads">
           <div class="pj-panel-h">
             <div class="pj-tabs" role="tablist" aria-label="Project pane" id="pj-tabs"><button role="tab" class="pj-tab" id="pj-tab-threads" data-tab="threads" aria-controls="pj-threads" aria-selected="true">Threads</button><button role="tab" class="pj-tab" id="pj-tab-context" data-tab="context" aria-controls="pj-context" aria-selected="false" tabindex="-1">Context</button></div>
-            <button class="small pj-back hidden" id="pj-pane-back" title="Back to the list of threads">‹ Threads</button>
+            <button class="small pj-back hidden" id="pj-pane-back" title="Back to the list of threads (Esc)">‹ Threads</button>
             <span class="spacer"></span>
             <a class="icon-btn pj-full hidden" id="pj-pane-full" title="Open this task as a full page" aria-label="Open this task as a full page">↗</a>
             <button class="icon-btn" id="pj-panel-close" aria-label="Close the project pane">✕</button>
