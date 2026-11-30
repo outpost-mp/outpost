@@ -1,6 +1,7 @@
 # Chats live in the left sidebar (no right-hand panel on the Chat page); a chat moves into a project and back from its
 # menu; a project has several conversations that switch in its Threads pane; the Ask | Task | Research switch starts a
-# task from a conversation and shows its card under the message. Light, dark and phone.
+# task from a conversation and shows its card under the message. Light, dark and phone. On a wide window a conversation
+# chosen in the Threads list opens in the pane; on a phone it opens in the main view.
 import asyncio, json, os, ssl, urllib.request, http.cookiejar
 from playwright.async_api import async_playwright
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -85,6 +86,8 @@ async def main():
             await pg.wait_for_function("() => document.querySelectorAll('#pj-threads .pj-conv-row').length >= 3", timeout=10000)
             # switch between them
             async def pane():
+                # on a wide window a clicked conversation opens in the pane (chat view moved there): go back to the list first
+                if await pg.locator("#pj-pane-back").is_visible(): await pg.click("#pj-pane-back")
                 if not await pg.locator("#pj-wrap.panel-open").count(): await pg.click("#pj-threads-btn")
                 await pg.wait_for_selector("#pj-threads .pj-conv-row")
             await pane()
@@ -100,7 +103,7 @@ async def main():
             assert (await pg.inner_text("#chat-send")).strip() == "Start task"
             await pg.fill("#chat-text", "Write hello.py that prints hello")
             await pg.click("#chat-send")
-            await pg.wait_for_selector("#chat-msgs .pj-tcard", timeout=30000)
+            await pg.wait_for_selector("#chat-msgs .pj-tline", timeout=30000)
             await pg.click("#pj-mode [data-mode=ask]")
             await pg.screenshot(path=S + "project-task-card-%s.png" % scheme)
             # remove it from the project: it shows in the sidebar again
