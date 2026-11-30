@@ -286,7 +286,7 @@
               <button class="small pj-tb pj-more-btn" id="pj-ctx-btn" aria-haspopup="menu" aria-expanded="false" title="Edit, pin and more" aria-label="Project actions">⋯</button>
             </div>
           </div>
-          <div class="pj-conv" id="pj-conv"><div class="pj-away hidden" id="pj-conv-away"><h3>This conversation is open in the side pane</h3><p class="hint">Close it there, or bring it back here.</p><p><button class="small" id="pj-away-show">Show it here</button> <button class="small" id="pj-away-new">＋ New conversation</button></p></div></div>
+          <div class="pj-conv" id="pj-conv"></div>
           <div class="pj-gone" id="pj-gone"></div>
         </div>
         <aside class="pj-panel" id="pj-panel" aria-label="Threads">
@@ -300,6 +300,7 @@
           <div class="pj-find" id="pj-find"><input type="search" id="pj-find-in" placeholder="Search threads" aria-label="Search this project's threads and conversations" autocomplete="off" spellcheck="false"></div>
           <div class="pj-panel-b" id="pj-threads" role="tabpanel" aria-labelledby="pj-tab-threads"></div>
           <div class="pj-panel-b hidden" id="pj-context" role="tabpanel" aria-labelledby="pj-tab-context"></div>
+          <iframe class="pj-frame hidden" id="pj-frame" title="Thread" data-chat=""></iframe>
           <input type="file" id="pj-ctx-file" multiple hidden accept=".pdf,.docx,.xlsx,.odt,.ods,.csv,.txt,.md,.json,.html,.xml,.yaml,.yml,text/*">
         </aside>
       </div>

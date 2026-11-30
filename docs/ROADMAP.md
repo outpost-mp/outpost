@@ -51,6 +51,7 @@ Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 
 | 40 | Tasks run from any chat's Ask or Task switch and show in a pane beside it; a project conversation chosen in the Threads list also opens in that pane (`/pane/<chat>`, Esc and ‹ Threads go back), and Research in a plain chat runs in the same right pane (`#/chat/<chat>/research`); the Inbox page is gone; the pane cutoff is 900 px | 1.0 | M | Built (#319, #320, #324 conversation in pane, Inbox removal and research in pane 2026-11-30); part of row 25 |
 | 41 | Claude Code style task features (compared with Claude Code, approved 2026-11-30): instruction file fallback, search_docs for agent runs, Draft instructions from the files, rewind to request N, per-project format/lint command, CI watch after a PR. Effort levels dropped | 1.0 | M | Built (#340 to #342 and the CI watch PR); untested on real GitHub |
 | 42 | Built-in node: the controller can run a node on its own machine (Settings → Nodes, off by default), so one computer can load a model and run tasks with no other machine | 1.0 | M | Built (this PR); untested on Windows, macOS and the real cluster |
+| 43 | Project threads like Claude projects: the project chat stays in the middle and its model sends work that needs its own back-and-forth to a thread (`[start thread]`), which opens in the right pane; ＋ New thread by hand (asked for 2026-11-30); changes row 40's conversation pane | 1.0 | M | Built (this PR); untested with real local models and on the cluster |
 
 Sizes: S is about a session of work, M two or three, L more than three. Each release ends with the build, test and zip routine described in `CLAUDE.md`.
 
@@ -298,7 +299,7 @@ When a task's artifacts include `outpost-<platform>` binaries, the result card o
 
 ---
 
-## Built since 0.8.0 (rows 25 to 40)
+## Built since 0.8.0 (rows 25 to 43)
 
 Dates are 2026-11 unless noted. Each row's user-facing behaviour is described on the topic pages; the notes here say what the row covers and where it changed an earlier row. **All of it is untested on the real cluster, real Windows and a real Mac** unless the owner has said otherwise; each row was covered by Go tests and the local e2e rig only, and the owner reviewed several UI changes.
 
@@ -359,6 +360,15 @@ A saved task can be marked **Headless**: every run is unattended (no questions, 
 - **Lifetime:** the controller keeps the child's stdin open and the child quits when it closes, so a controller stop, crash or restart never leaves a stray node. The controller restarts the child if it exits (back-off up to a minute).
 - **Not offered:** updates and rollback (it runs the controller's binary), launcher or peer-firewall changes. It reports its RAM minus 2 GB (never below half) so fit checks leave room for the controller.
 - **Untested:** Windows and macOS (child process, keep-awake, GPU detection), memory pressure with a model on a small controller VM, and the real cluster.
+
+### 43. Project threads (row 40 changed)
+
+- **What it is:** the project page works like a Claude project. The conversation in the middle is the **project chat** (`ConvChatID`; a new project's first conversation becomes it). Its model answers quick questions there and starts a **thread** for work that needs its own back-and-forth by writing a `[start thread]` block (Title, Brief; at most 3 per answer), like `[start task]`. A thread is a project conversation with `parent_id` set; its first message is the brief, and it is answered by the same model choice as the project chat (`project_threads.go`). A thread cannot start threads.
+- **Who decides:** the project chat's own model, in the same answer: no extra classifier call, so no added wait and no model switch on a local node. A model that never writes the block simply answers in the project chat, as before; **＋ New thread** starts one by hand.
+- **The pane:** a new thread opens in the right pane by itself after the answer that started it (wide screens), and a card under that answer opens it later. The pane shows the thread as the UI itself in a same-origin frame (`?embed=1`), so the project chat and the thread are both live; this needed `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` instead of `none`/`DENY`. ↗ opens the thread in the middle. Row 40's "the chat view moves into the pane and the middle waits" is replaced by this.
+- **Context back:** the project chat sees its newest five threads and their latest answers with the project's state, after the owner's message.
+- **Existing projects:** the recorded project chat stays; a project with none gets its oldest conversation. Other conversations show as threads. Nothing is moved or deleted.
+- **Untested:** whether the owner's local models write the block reliably (the fake node and stub Claude do), the real cluster, Firefox and Safari, real phones.
 
 ### Ideas not built or not decided
 

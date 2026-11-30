@@ -41,12 +41,12 @@ var convCreateMu sync.Mutex // one conversation chat is made per project
 
 func chatFromProjectMsg(m ProjectChatMsg) ChatMsg {
 	return ChatMsg{ID: m.ID, Role: m.Role, Text: m.Text, At: m.Time, Tasks: m.Tasks, Node: m.Who, Error: m.Error, Cost: m.Cost,
-		Reads: m.Reads, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, research: m.research}
+		Reads: m.Reads, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, Threads: m.Threads, research: m.research}
 }
 
 func projectMsgFromChat(m ChatMsg) ProjectChatMsg {
 	return ProjectChatMsg{ID: m.ID, Role: m.Role, Text: m.Text, Time: m.At, Tasks: m.Tasks, Who: m.Node, Error: m.Error, Cost: m.Cost,
-		Reads: m.Reads, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, research: m.research}
+		Reads: m.Reads, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, Threads: m.Threads, research: m.research}
 }
 
 // convChatID is the id of the chat a project's old conversation is copied into. It is derived from
@@ -222,7 +222,7 @@ func (c *Controller) chatSystemFor(ch *Chat, p *Project) string {
 	if p == nil {
 		return c.chatSystemPrompt(ch.Instructions, ch.Owner)
 	}
-	return c.chatSystemPromptIn(ch.Instructions, p.ID, ch.Owner) + "\n\n" + projectGuidance(p)
+	return c.chatSystemPromptIn(ch.Instructions, p.ID, ch.Owner) + "\n\n" + projectGuidance(p) + projectThreadTextLocked(ch)
 }
 
 // projectCtx is what one answer in a project conversation needs besides the chat: it travels in the
@@ -352,7 +352,7 @@ func (c *Controller) answerProjectCloud(ctx context.Context, ch *Chat, p *Projec
 // engine and starts the tasks.
 func (c *Controller) applyProjectBlocks(ch *Chat, p *Project, msg *ChatMsg, scope offerScope) {
 	pm := c.projectBlocks(p, ch.ID, msg.Text, scope)
-	msg.Text, msg.Offer, msg.Tasks, msg.research = pm.Text, pm.Offer, pm.Tasks, pm.research
+	msg.Text, msg.Offer, msg.Tasks, msg.Threads, msg.research = pm.Text, pm.Offer, pm.Tasks, pm.Threads, pm.research
 	if pm.Error != "" {
 		msg.Error = pm.Error
 	}
