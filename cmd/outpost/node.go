@@ -750,7 +750,36 @@ func safeJoin(root, rel string) (string, error) {
 	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		return "", errf("path_denied", false, "path %q leaves the workspace", rel)
 	}
+	if !withinRootResolved(root, p) {
+		return "", errf("path_denied", false, "path %q leaves the workspace through a link", rel)
+	}
 	return p, nil
+}
+
+// withinRootResolved reports whether p, with symbolic links resolved, is still inside root. The
+// longest part of p that exists is resolved; a path that does not exist yet is judged by its
+// existing parent. A repository cloned from a remote can contain links to files outside it.
+func withinRootResolved(root, p string) bool {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return true // the workspace itself is not there yet; nothing to follow
+	}
+	cur := p
+	for {
+		real, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			r, err := filepath.Rel(realRoot, real)
+			return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return false
+		}
+		cur = parent
+	}
 }
 
 // ---- jobs ----

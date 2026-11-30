@@ -162,3 +162,31 @@ func TestUsageCost(t *testing.T) {
 		t.Errorf("haiku long cost %f", c)
 	}
 }
+
+func TestSafeJoinRefusesLinksOutOfRoot(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "repo")
+	outside := filepath.Join(base, "secret")
+	for _, d := range []string{root, outside, filepath.Join(root, "sub")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(outside, "users.json"), []byte("x"), 0o600)
+	os.WriteFile(filepath.Join(root, "sub", "ok.txt"), []byte("y"), 0o600)
+	if err := os.Symlink(outside, filepath.Join(root, "leakdir")); err != nil {
+		t.Skip("symlinks not available")
+	}
+	os.Symlink(filepath.Join(outside, "users.json"), filepath.Join(root, "leak"))
+	os.Symlink("sub/ok.txt", filepath.Join(root, "inside"))
+	for _, rel := range []string{"leak", "leakdir/users.json", "leakdir/new.txt"} {
+		if _, err := safeJoin(root, rel); err == nil {
+			t.Errorf("safeJoin(%q) followed a link out of the root", rel)
+		}
+	}
+	for _, rel := range []string{"inside", "sub/ok.txt", "sub/new/file.txt"} {
+		if _, err := safeJoin(root, rel); err != nil {
+			t.Errorf("safeJoin(%q): %v", rel, err)
+		}
+	}
+}
