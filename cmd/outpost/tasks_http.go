@@ -550,6 +550,9 @@ func zipDir(src, dst string) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
+		if !d.Type().IsRegular() { // links could point outside the repository
+			return nil
+		}
 		rel, _ := filepath.Rel(src, p)
 		w, err := zw.Create(filepath.ToSlash(rel))
 		if err != nil {
