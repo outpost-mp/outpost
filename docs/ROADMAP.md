@@ -50,6 +50,7 @@ Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 
 | 39 | Smaller additions: 3D models and image generation, GPU speed check, per-node storage limit, Apple Silicon GPU figures, Mac nodes stay awake, release check interval, model catalog refreshes | 0.9 to 1.0 | M | Built (see the topic pages) |
 | 40 | Tasks run from any chat's Ask or Task switch and show in a pane beside it; a project conversation chosen in the Threads list also opens in that pane (`/pane/<chat>`, Esc and ‹ Threads go back), and Research in a plain chat runs in the same right pane (`#/chat/<chat>/research`); the Inbox page is gone; the pane cutoff is 900 px | 1.0 | M | Built (#319, #320, #324 conversation in pane, Inbox removal and research in pane 2026-11-30); part of row 25 |
 | 41 | Claude Code style task features (compared with Claude Code, approved 2026-11-30): instruction file fallback, search_docs for agent runs, Draft instructions from the files, rewind to request N, per-project format/lint command, CI watch after a PR. Effort levels dropped | 1.0 | M | Built (#340 to #342 and the CI watch PR); untested on real GitHub |
+| 42 | Built-in node: the controller can run a node on its own machine (Settings → Nodes, off by default), so one computer can load a model and run tasks with no other machine | 1.0 | M | Built (this PR); untested on Windows, macOS and the real cluster |
 
 Sizes: S is about a session of work, M two or three, L more than three. Each release ends with the build, test and zip routine described in `CLAUDE.md`.
 
@@ -350,6 +351,14 @@ A saved task can be marked **Headless**: every run is unattended (no questions, 
 - **Rewind to request N:** in the Changes dialog of an earlier request, **Rewind to after this request** (files and thread) or **Rewind files only** (`POST /api/tasks/{id}/rewind`), built on the existing `rounds/<n>/` copies.
 - **Format or lint check:** an optional per-project command (`format_command`) put in front of the test command in the same exec job; a non-zero exit fails the run and feeds the fix rounds. One command, no hooks.
 - **CI watch:** after a push with *open PR* on, Outpost polls the commit's GitHub checks with the stored token and runs up to 2 fix attempts per request on failures (`projects_ci.go`); the watch is not resumed after a controller restart. Full hooks stay rejected (2026-11-22); effort levels dropped.
+
+### 42. Built-in node on the controller
+
+- **What it is:** an optional node run by the controller itself (`controller_localnode.go`). It is this binary started as `outpost node --local`, with its own data folder `local-node/` under the controller's, and it joins over loopback with a key the controller makes, so there is no join token. It appears on the Nodes page as a normal node tagged *this controller*, so placement, planning, chat and tasks use it unchanged.
+- **Switch:** Settings → Nodes → *Run models on this controller* (`local_node`), off by default; the New task checklist offers *Use this controller* when no node exists. Removing the node on the Nodes page turns it off.
+- **Lifetime:** the controller keeps the child's stdin open and the child quits when it closes, so a controller stop, crash or restart never leaves a stray node. The controller restarts the child if it exits (back-off up to a minute).
+- **Not offered:** updates and rollback (it runs the controller's binary), launcher or peer-firewall changes. It reports its RAM minus 2 GB (never below half) so fit checks leave room for the controller.
+- **Untested:** Windows and macOS (child process, keep-awake, GPU detection), memory pressure with a model on a small controller VM, and the real cluster.
 
 ### Ideas not built or not decided
 

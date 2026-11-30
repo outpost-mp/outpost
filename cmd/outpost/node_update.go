@@ -17,6 +17,10 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 	status := func(state, errMsg string) {
 		_ = n.send("node.update_status", UpdateStatus{Version: u.Version, State: state, Error: errMsg, BytesTotal: u.Bytes})
 	}
+	if n.local {
+		status("failed", "the built-in node updates with the controller")
+		return
+	}
 	fail := func(format string, a ...any) {
 		msg := withDefenderHint(fmt.Sprintf(format, a...), n.dataDir)
 		log.Printf("update to %s failed: %s", u.Version, msg)
@@ -85,6 +89,10 @@ func (n *Node) applyRollback(version string) {
 	status := func(state, errMsg string) {
 		_ = n.send("node.update_status", UpdateStatus{Version: version, State: state, Error: errMsg})
 	}
+	if n.local {
+		status("failed", "the built-in node rolls back with the controller")
+		return
+	}
 	n.mu.Lock()
 	busy := len(n.jobs) > 0 || n.updating
 	if !busy {
@@ -107,6 +115,9 @@ func (n *Node) applyRollback(version string) {
 	status("restarting", "")
 	time.Sleep(300 * time.Millisecond)
 	n.llama.stop()
+	if n.local {
+		os.Exit(0) // the controller starts the built-in node again
+	}
 	n.connMu.Lock()
 	if n.conn != nil {
 		n.conn.CloseNow()
