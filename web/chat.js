@@ -11,6 +11,7 @@ const chatVisible = () => page === 'chat' || (page === 'project' && !!chatProjec
 const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
 const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
+const chatPhone = () => window.matchMedia('(max-width: 700px)').matches;
 function chatReset() { chatCur = null; chatLive = {}; chatPickOpen = false; chatEditing = null; chatPendingInstr = null; chatPendingRun = false; chatPendingStash = []; }
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
@@ -178,6 +179,30 @@ function researchLanes(r, live) {
 function researchLive(r) {
   return `<div class="rs-box"><div class="rs-h">🔎 Research <span class="muted">· ${esc(RS_STAGE[r.stage] || r.stage)}</span></div>${researchLanes(r, true)}</div>`;
 }
+// In a plain chat on a wide window the research runs in the right pane (chatPaneRender) and the chat keeps one line with a link.
+const chatRsPane = () => !chatProject && matchMedia('(min-width: 900px)').matches;
+function chatRsLine(stage, href, n) {
+  return `<div class="chat-answer"><a class="rs-line" href="${href}">🔎 Research${n ? `: ${n} sub-question${n === 1 ? '' : 's'}` : ''} · ${esc(RS_STAGE[stage] || stage)} <span class="muted">Open</span></a></div>`;
+}
+function chatPaneRender() {
+  if (page !== 'chat' || paneRes === null || !chatCur) return;
+  const msgs = chatCur.messages || [];
+  let idx = -1;
+  if (chatCur.research) idx = -2; // running now
+  else if (paneRes !== 'latest') idx = msgs.findIndex((x) => x.id === paneRes);
+  if (idx === -1) for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].research) { idx = i; break; }
+  const asked = (end) => { const u = msgs.slice(0, end).reverse().find((x) => x.role === 'user'); return u ? `<div class="pj-rs-q">🔎 Research: ${esc(u.text)}</div>` : ''; };
+  let html;
+  if (idx === -2) {
+    const c = Object.values(chatLive)[0];
+    html = asked(msgs.length) + researchLive(chatCur.research) + (c && c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : '');
+  } else if (idx >= 0) {
+    const m = msgs[idx], r = m.research;
+    html = asked(idx) + `<div class="rs-box"><div class="rs-h">🔎 Research <span class="muted">· ${esc(RS_STAGE[r.stage] || r.stage)}</span></div>${researchLanes(r, false)}</div>`
+      + (m.error ? `<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}</div>` : `<div class="chat-text md">${md(m.text || '')}</div>`);
+  } else html = '<p class="muted pj-none">No research in this chat yet.</p>';
+  setHTML('chat-pane-rs', html);
+}
 function researchCard(m) {
   const r = m.research;
   if (!r) return '';
@@ -230,6 +255,7 @@ function chatBubble(m, i, last) {
   }
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
   const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version">↻ Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer">⧉ Copy</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here">⑂ Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>`;
+  if (!chatProject && m.research && chatRsPane()) return chatRsLine(m.research.stage, `#/chat/${chatCur.id}/research/${m.id}`, (m.research.lanes || []).length);
   const pj = chatProject; // project conversations add what the planner read, the research question and where it was saved, and the tasks it started
   if (m.error) return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}${pj ? pjPlannerFix(m) : ''}</div>${m.note ? `<div class="sub">${esc(m.note)}</div>` : ''}${acts}</div>${pjTaskCards(m.tasks)}`;
   return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pj ? pjReads(m.reads) : ''}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta ? `<div class="sub">${meta}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}`;
@@ -275,6 +301,7 @@ function chatRender() {
   }
   setHTML('chat-msgs', instr + (chatProject && !chatCur.messages.length ? pjEmptyHead() : '') + chatMsgsHTML() + '<div id="chat-live"></div>');
   chatRenderLive();
+  chatPaneRender();
   chatButtons();
   if (stick) box.scrollTop = box.scrollHeight;
   chatJumpSync();
@@ -347,6 +374,7 @@ function chatRenderLive() {
   const el = $('chat-live');
   if (!el || !chatCur) return;
   const calls = Object.values(chatLive);
+  if (chatCur.research && chatRsPane()) { liveHTML(chatRsLine(chatCur.research.stage, `#/chat/${chatCur.id}/research`, (chatCur.research.lanes || []).length)); chatPaneRender(); return; }
   const rs = chatCur.research ? researchLive(chatCur.research) : '';
   const reads = chatProject ? pjReads(chatCur.reading) : '';
   if (rs && (chatCur.research.stage !== 'writing' || !calls.length)) { liveHTML(rs); return; }
@@ -383,12 +411,13 @@ async function chatSend() {
       if (chatProject) body.project_id = chatProject;
       const r = await post('/api/chats', body);
       $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
-      location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id;
+      location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id + (node === 'research' && chatRsPane() ? '/research' : ''); // Research opens in the pane
       return;
     }
     await post(`/api/chats/${chatCur.id}/messages`, { text, node, images, docs });
     $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
     await chatLoad(chatCur.id);
+    if (node === 'research' && chatRsPane() && paneRes === null) location.hash = '#/chat/' + chatCur.id + '/research';
     if (chatProject) chatListChanged();
   } catch (e) { toast(e.message); }
   chatButtons();
@@ -510,3 +539,7 @@ chatPlaceholder();
   };
   vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
 })();
+// Esc closes the research pane of a plain chat (not while typing)
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !e.defaultPrevented && page === 'chat' && paneRes !== null && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/chat/' + pageArg;
+});

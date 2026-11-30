@@ -37,10 +37,10 @@ const STARTERS = [
 // The new-task screen shows a random few of these each time the page loads.
 const STARTERS_SHOWN = 3;
 let ntInit = false;
-// The project a fresh New task form starts with: '' is the Inbox, an id a project; null once the person has chosen one themselves.
+// The project a fresh New task form starts with: '' is no project, an id a project; null once the person has chosen one themselves.
 let ntProjectWant = null;
 let ntFiles = [];
-// Open the New task form with this project picked ('' or 'inbox' is the Inbox).
+// Open the New task form with this project picked ('' or 'inbox' is no project).
 function ntSetProject(id) { ntProjectWant = id === 'inbox' ? '' : id || ''; $('nt-project').value = ntProjectWant; }
 function renderNew() {
   const sel = $('nt-planner');
@@ -59,7 +59,7 @@ function renderNew() {
     setHTML('nt-starters', order.slice(0, STARTERS_SHOWN).map((i) => `<button class="starter" data-act="starter" data-i="${i}"><b>${esc(STARTERS[i][0])}</b><span>${esc(STARTERS[i][1])}</span></button>`).join(''));
   }
   const psel = $('nt-project'), pcur = ntProjectWant !== null ? ntProjectWant : psel.value;
-  setHTML(psel, `<option value="" ${pcur === '' ? 'selected' : ''}>Project: Inbox (no project)</option>` + projects.map((p) => `<option value="${p.id}" ${p.id === pcur ? 'selected' : ''}>Project: ${esc(p.name)}</option>`).join(''));
+  setHTML(psel, `<option value="" ${pcur === '' ? 'selected' : ''}>Project: none</option>` + projects.map((p) => `<option value="${p.id}" ${p.id === pcur ? 'selected' : ''}>Project: ${esc(p.name)}</option>`).join(''));
   const labels = state.labels || [], lcur = $('nt-label').value;
   setHTML('nt-label', `<option value="">any</option>` + labels.map((l) => `<option value="${esc(l)}" ${l === lcur ? 'selected' : ''}>labelled ${esc(l)}</option>`).join(''));
   $('nt-label-wrap').classList.toggle('hidden', !labels.length);

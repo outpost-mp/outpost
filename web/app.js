@@ -3,10 +3,9 @@ const $ = (id) => document.getElementById(id);
 // dialogs.js declares a global open(id) that replaces window.open, so grab the browser's own before it loads.
 const openTab = ((nativeOpen) => (href) => nativeOpen(href, '_blank', 'noopener'))(window.open.bind(window));
 let state = null, models = null, tasks = [], projects = [], settings = null, taskDetail = null;
-// The Inbox (virtual project 'inbox', projects_inbox.go) arrives first in the project list. It is kept apart from `projects`,
-// which stays the real projects every picker and list uses; projectById() and the sidebar know about both.
-let inbox = null;
-function setProjects(list) { list = list || []; inbox = list.find((p) => p.virtual) || null; projects = list.filter((p) => !p.virtual); }
+// The server still lists a virtual 'inbox' project (projects_inbox.go); the UI no longer shows it, so it is dropped here.
+// Tasks without a project show in the sidebar list and open on their own page.
+function setProjects(list) { projects = (list || []).filter((p) => !p.virtual); }
 let tasksSeq = 0; // bumped by local task edits so an older poll result is dropped
 let ctxTaskId = null, ctxReturn = null, renamingId = null; // sidebar task menu and inline rename
 let stateTimer = null, jobTimer = null, taskTimer = null, openJobId = null, loadNodeId = null, runNodeId = null;
@@ -192,34 +191,40 @@ let paneTask = null;
 let paneChat = null;
 // paneChatSide is a conversation shown inside the Threads pane (#/projects/<id>/pane/<chat>, wide screens only): the chat view moves there and the main pane waits.
 let paneChatSide = null;
+// paneRes is the research shown in a plain chat's right pane (#/chat/<chat>/research or .../research/<message>; 'latest' when no message is named), wide screens only.
+let paneRes = null;
 // A plain chat shows its task in a pane beside it too (#/chat/<chat>/tasks/<task>).
 const onTask = () => page === 'task' || ((page === 'project' || page === 'chat') && !!paneTask);
 const curTask = () => (page === 'task' ? pageArg : page === 'project' || page === 'chat' ? paneTask : null);
-// taskToProject sends #/tasks/<id> to the task's project page (the Inbox when it has none); the address is replaced, so Back works.
+// taskToProject sends #/tasks/<id> to the task's project page (its own page when it has none); the address is replaced, so Back works.
 async function taskToProject(id) {
   let t = taskById(id);
   if (!t) { try { t = await api('/api/tasks/' + encodeURIComponent(id)); } catch (e) { t = null; } }
   if (!/^#\/tasks\//.test(location.hash)) return; // the person moved on meanwhile
-  location.replace(t && t.chat_id && !t.project_id ? `#/chat/${t.chat_id}/tasks/${id}` : t ? `#/projects/${t.project_id || 'inbox'}/tasks/${id}` : `#/tasks/${id}/full`); // a task a plain chat started opens beside that chat
+  location.replace(t && t.chat_id && !t.project_id ? `#/chat/${t.chat_id}/tasks/${id}` : t && t.project_id ? `#/projects/${t.project_id}/tasks/${id}` : `#/tasks/${id}/full`); // a task a plain chat started opens beside that chat
 }
 function route() {
-  ntDraft.flush(); tmDraft.flush(); if (typeof ibDraft !== 'undefined') ibDraft.flush();
+  ntDraft.flush(); tmDraft.flush();
   const m = location.hash.match(/^#\/(\w+)(?:\/([\w-]+))?/) || [];
+  if (m[1] === 'inbox' || (m[1] === 'projects' && m[2] === 'inbox')) { location.replace('#/chat'); return; } // the Inbox is gone: Chat and Projects remain
   if (m[1] === 'artifacts') { history.replaceState(null, '', '#/stash' + (m[2] ? '/' + m[2] : '')); m[1] = 'stash'; } // the Stash is called Artifacts now; #/artifacts works too
   if (m[1] === 'updates') { updPanel = true; history.replaceState(null, '', '#/nodes'); m[1] = 'nodes'; } // the Updates tab moved into Nodes
-  // #/tasks/<id> is a task in its project's page (#/projects/<project or inbox>/tasks/<id>); #/tasks/<id>/full keeps the task's own page
-  if (m[1] === 'tasks' && m[2] && !/^#\/tasks\/[\w-]+\/full/.test(location.hash) && matchMedia('(min-width: 1100px)').matches) { taskToProject(m[2]); return; }
-  const from = page === 'project' ? pageArg : page === 'task' && taskDetail && taskDetail.id === pageArg ? taskDetail.project_id || 'inbox' : null; // where a New task opened from here should file its task
+  // #/tasks/<id> is a task in its project's page (#/projects/<project>/tasks/<id>); #/tasks/<id>/full keeps the task's own page
+  if (m[1] === 'tasks' && m[2] && !/^#\/tasks\/[\w-]+\/full/.test(location.hash) && matchMedia('(min-width: 900px)').matches) { taskToProject(m[2]); return; }
+  const from = page === 'project' ? pageArg : page === 'task' && taskDetail && taskDetail.id === pageArg ? taskDetail.project_id || '' : null; // where a New task opened from here should file its task
   page = m[1] === 'tasks' && m[2] ? 'task' : m[1] === 'projects' && m[2] ? 'project' : m[1] === 'project' ? 'projects' : PAGES.includes(m[1]) ? m[1] : 'new';
   pageArg = page === 'task' || page === 'chat' || page === 'project' || page === 'stash' ? m[2] || null : null;
   const pm = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/tasks\/([\w-]+)/);
-  if (pm && !matchMedia('(min-width: 1100px)').matches) { location.replace('#/tasks/' + pm[1] + '/full'); return; } // too narrow for a pane: the task's own page
+  if (pm && !matchMedia('(min-width: 900px)').matches) { location.replace('#/tasks/' + pm[1] + '/full'); return; } // too narrow for a pane: the task's own page
   const cm = page === 'chat' && location.hash.match(/^#\/chat\/[\w-]+\/tasks\/([\w-]+)/);
-  if (cm && !matchMedia('(min-width: 1100px)').matches) { location.replace('#/tasks/' + cm[1] + '/full'); return; }
+  if (cm && !matchMedia('(min-width: 900px)').matches) { location.replace('#/tasks/' + cm[1] + '/full'); return; }
+  const rm = page === 'chat' && location.hash.match(/^#\/chat\/[\w-]+\/research(?:\/([\w-]+))?/);
+  if (rm && !matchMedia('(min-width: 900px)').matches) { location.replace('#/chat/' + pageArg); return; } // too narrow for a pane: the research stays in the chat
+  paneRes = rm ? rm[1] || 'latest' : null;
   paneTask = pm ? pm[1] : cm ? cm[1] : null;
   const pc = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/chats\/([\w-]+)/);
   const ps = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/pane\/([\w-]+)/);
-  if (ps && !matchMedia('(min-width: 1100px)').matches) { location.replace(`#/projects/${pageArg}/chats/${ps[1]}`); return; } // too narrow for a pane: the conversation in the main view
+  if (ps && !matchMedia('(min-width: 900px)').matches) { location.replace(`#/projects/${pageArg}/chats/${ps[1]}`); return; } // too narrow for a pane: the conversation in the main view
   paneChatSide = ps ? ps[1] : null;
   paneChat = pc ? pc[1] : paneChatSide;
   document.querySelectorAll('[data-page]').forEach((el) => el.classList.toggle('hidden', el.dataset.page !== page));
@@ -235,7 +240,7 @@ function route() {
   clearTimeout(taskTimer);
   liveClose();
   if (onTask()) { taskDetail = null; threadReset(); tmDraft.restore('task:' + curTask()); autoGrow($('tm-text')); liveOpen(curTask()); pollTask(); }
-  if (page === 'new') { ntProjectWant = from && from !== 'inbox' ? from : ''; ntDraft.restore('new'); setTimeout(() => $('nt-prompt').focus(), 0); }
+  if (page === 'new') { ntProjectWant = from || ''; ntDraft.restore('new'); setTimeout(() => $('nt-prompt').focus(), 0); }
   if (page === 'settings') loadSettings();
   if (page === 'spending') loadSpending();
   if (page === 'users') loadUsers();
@@ -539,7 +544,7 @@ function startRename(id) {
 
 // "Start a project from these files": a new project seeded with a copy of an unfiled task's files (the task stays where it is).
 async function startProjectFromTask(id) {
-  if (!await askConfirm('Make a new project from a copy of this task\'s files? The task stays in the Inbox.', { ok: 'Make project' })) return;
+  if (!await askConfirm('Make a new project from a copy of this task\'s files? The task stays where it is.', { ok: 'Make project' })) return;
   const r = await post(`/api/tasks/${encodeURIComponent(id)}/project`);
   refresh();
   toast(`Project "${r.name}" made from ${r.files} file${r.files === 1 ? '' : 's'}`, 5000);
