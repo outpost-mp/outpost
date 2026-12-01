@@ -19,7 +19,7 @@ async def until(pg, js, arg=None, tries=60):
 
 async def login(pg):
     await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-    await pg.evaluate("location.hash='#/new'"); await pg.wait_for_selector("#nt-prompt")
+    await pg.wait_for_selector("#chat-text")
 
 async def main():
     async with async_playwright() as p:
@@ -45,7 +45,7 @@ async def main():
             await until(pg, "(id) => fetch('/api/tasks/' + id).then(r => r.json()).then(t => t.status === 'awaiting_approval' || t.status === 'awaiting_answers')", t)
             await pg.evaluate(POST, [f"/api/tasks/{t}/cancel"])
         c1 = (await pg.evaluate(POST, ["/api/chats", {"text": "What is a GGUF file?"}]))["id"]
-        await pg.reload(); await pg.evaluate("location.hash='#/new'"); await pg.wait_for_selector("#nt-prompt")
+        await pg.reload(); await pg.wait_for_selector("#chat-text")
         await pg.wait_for_selector(f".side-chat[data-chat='{c1}']")  # chats are in the sidebar now
 
         # One view only: no By status / By group switch, and everything starts in "No group"

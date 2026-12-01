@@ -138,7 +138,7 @@ function palSource() {
   const go = (h) => () => { location.hash = h; };
   const sec = (href) => () => { location.hash = '#/settings'; setTimeout(() => { const a = document.querySelector(`#set-nav a[href="${href}"]`); if (a) a.click(); }, 150); };
   const items = [
-    { t: 'New task', k: 'page', run: go('#/new') }, { t: 'New image', k: 'page', run: go('#/image') }, { t: 'New 3D model', k: 'page', run: go('#/cad') }, { t: 'Chat', k: 'page', run: go('#/chat') },
+    { t: 'New task', k: 'page', run: () => openTaskForm({}) }, { t: 'New image', k: 'page', run: go('#/image') }, { t: 'New 3D model', k: 'page', run: go('#/cad') }, { t: 'Chat', k: 'page', run: go('#/chat') },
     { t: 'New chat', k: 'action', run: () => $('chat-new').click() },
     { t: 'Projects', k: 'page', run: go('#/projects') }, { t: 'Nodes', k: 'page', run: go('#/nodes') },
     { t: 'Models', k: 'page', run: go('#/models') }, { t: 'Updates', k: 'page', run: go('#/updates') }, { t: 'Spending', k: 'page', run: go('#/spending') },
@@ -379,7 +379,7 @@ document.addEventListener('click', async (e) => {
       case 'jobs-more': jobsLimit += JOBS_STEP * 3; renderJobs(); return;
       case 'node-chip': nodeChip = el.dataset.chip; renderNodes(); return;
       case 'node-clear': nodeQuery = ''; nodeChip = 'all'; nodeLabel = ''; renderNodes(); return;
-      case 'starter': $('nt-prompt').value = STARTERS[+el.dataset.i][1]; $('nt-prompt').focus(); return;
+      case 'starter': $('chat-text').value = STARTERS[+el.dataset.i][1]; $('chat-text').dispatchEvent(new Event('input')); $('chat-text').focus(); return;
       case 'project-delete': case 'project-save': case 'project-use': case 'project-suggest': await projectAction(act, el); break;
       default: if (act.startsWith('proj-')) { await projPageAction(act, el); return; }
         if (act.startsWith('task-')) { await taskAction(act, el); return; }

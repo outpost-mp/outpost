@@ -2066,3 +2066,13 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .pj-step .pj-tmeta { margin-left: auto; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .pj-ck { width: 16px; text-align: center; color: var(--muted); flex: none; }
 .pj-ck.done { color: var(--good); } .pj-ck.needs { color: var(--accent); font-weight: 700; }
+
+/* Task mode of the chat: project, attach, options line and the options card under the box */
+.taskopts { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.taskopts-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.taskopts .optline { margin: 0; }
+.chat-pick ~ .starters, #chat-msgs .starters { max-width: 720px; margin: 18px auto 0; }
+#chat-msgs #nt-saved { max-width: 720px; margin: 18px auto 0; }
+.taskopts .opts-grid { flex-wrap: wrap; min-width: 0; }
+.taskopts .opts-grid > *, .taskopts select { min-width: 0; max-width: 100%; }
+@media (max-width: 700px) { .taskopts .opts-grid .opt-field { flex: 1 1 100%; } }

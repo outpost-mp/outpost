@@ -57,7 +57,7 @@ async def main():
         pg = await ctx.new_page()
         pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-        await pg.evaluate("location.hash='#/new'"); await pg.wait_for_selector("#nt-prompt")
+        await pg.wait_for_selector("#chat-text")
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Files as folders"}]))["id"]
         tid = (await pg.evaluate(POST, ["/api/tasks", {"prompt": "Write a word counter and build artifacts", "project": pid}]))["id"]
         for _ in range(300):

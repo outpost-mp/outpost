@@ -118,7 +118,7 @@ function renderScheduled() {
   setHTML('sc-banner', all ? `<div class="sc-banner" role="status"><span aria-hidden="true">⏸</span><span><b>All schedules are paused.</b> Nothing starts on its own until you turn this off; Run now still works.</span><span class="spacer"></span><button class="small" data-act="sc-pause-all" data-on="0">Resume all</button></div>` : '');
   const sched = list.filter((t) => t.schedule), plain = list.filter((t) => !t.schedule);
   let h = '';
-  if (!list.length) h = `<div class="card empty-card"><p>No saved chats yet. Write a request on the <a href="#/new">full task form</a> and press <b>Save for later</b>, then <b>Schedule…</b> it here.</p></div>`;
+  if (!list.length) h = `<div class="card empty-card"><p>No saved chats yet. Switch a chat to <b>Task</b>, write a request and press <b>Save for later</b>, then <b>Schedule…</b> it here.</p></div>`;
   else {
     h += sched.length ? `<div class="card sc-list">${sched.map(scRow).join('')}</div>` : `<p class="hint">Nothing is scheduled yet. Press <b>Schedule…</b> on a saved chat below.</p>`;
     if (plain.length) h += `<div class="section-head sc-group"><h2>Saved, not scheduled</h2></div><div class="card sc-list">${plain.map(scRow).join('')}</div>`;
@@ -185,7 +185,7 @@ async function scheduledAction(act, el) {
     case 'sc-pause': await post(`/api/templates/${id}`, { paused: true }); toast('Paused. It keeps its schedule; Resume starts it again.'); break;
     case 'sc-resume': await post(`/api/templates/${id}`, { paused: false }); toast('Resumed'); break;
     case 'sc-edit': openTplEdit(id); return;
-    case 'sc-use': location.hash = '#/new'; ntFill(t.request); return;
+    case 'sc-use': openTaskForm(t.request); return;
     case 'sc-dup': await post('/api/templates', { name: t.name + ' (copy)', request: t.request }); toast('Copied, without a schedule'); break;
     case 'sc-unsched': if (await askConfirm(`Remove the schedule from "${t.name}"? The saved task stays; Run now still works.`, { ok: 'Remove schedule' })) { await post(`/api/templates/${id}`, { schedule: { every: '' } }); toast('Schedule removed'); } break;
     case 'sc-pause-all': {
@@ -197,4 +197,4 @@ async function scheduledAction(act, el) {
   refresh();
 }
 $('sc-pause-all').onclick = () => scheduledAction('sc-pause-all', { dataset: { on: state.schedules_paused ? '0' : '1' } }).catch((e) => toast(e.message));
-$('sc-new').onclick = () => { location.hash = '#/new'; toast('Write the request, then press Save for later'); };
+$('sc-new').onclick = () => openTaskForm({}, () => toast('Write the request, then press Save for later'));

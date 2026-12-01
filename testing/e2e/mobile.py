@@ -10,7 +10,7 @@ async def main():
         pg = await b.new_page(ignore_https_errors=True, viewport={"width": 390, "height": 844}, color_scheme="dark", device_scale_factor=2)
         errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-        await pg.evaluate("location.hash='#/new'"); await pg.wait_for_selector("#nt-prompt"); await pg.wait_for_timeout(1200)
+        await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(1200)
         await pg.screenshot(path=E + "chat/m1-new.png")
         await pg.click("#side-open"); await pg.wait_for_timeout(400)
         await pg.screenshot(path=E + "chat/m2-side.png")

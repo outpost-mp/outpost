@@ -11,7 +11,7 @@ POST = "(a) => fetch(a[0], {method: a[2] || 'POST', headers: {'Content-Type': 'a
 
 async def login(pg):
     await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-    await pg.evaluate("location.hash='#/new'"); await pg.wait_for_selector("#nt-prompt")
+    await pg.wait_for_selector("#chat-text")
 
 async def proj(pg, pid):
     return next(p for p in await pg.evaluate("() => fetch('/api/projects').then(r => r.json())") if p["id"] == pid)
