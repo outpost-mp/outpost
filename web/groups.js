@@ -33,7 +33,7 @@ function groupTag(g, last) { return g ? `<span class="gtag gc-${esc(g.color)}"><
 function sideChatHTML(c, tagGroup, snip) {
   const cls = [page === 'chat' && pageArg === c.id ? 'active' : '', ctxChat === c.id ? 'menu-open' : ''].join(' ');
   return `<div class="side-task side-chat ${cls}" draggable="true" data-chat="${esc(c.id)}">
-    <a href="#/chat/${esc(c.id)}" class="side-task-link" draggable="false" title="${esc((c.busy ? 'Answering' : 'Chat') + ' · ' + ago(c.updated))}" aria-keyshortcuts="Shift+F10 Delete">
+    <a href="#/chat/${esc(c.id)}" class="side-task-link" draggable="false" title="${esc((c.busy ? (c.busy === 'waiting' ? 'Waiting for a node' : 'Answering') : 'Chat') + ' · ' + ago(c.updated))}" aria-keyshortcuts="Shift+F10 Delete">
       ${statusIcon(c.busy ? 'chatbusy' : 'chat')}
       <span class="side-task-text"><span class="side-task-title">${esc(c.title)}</span>
       ${sideMetaHTML(groupTag(tagGroup, true))}${snipHTML(snip)}</span></a>
