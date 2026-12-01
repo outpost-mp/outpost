@@ -21,7 +21,7 @@ async def main():
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-        await pg.wait_for_selector("#nt-prompt"); await pg.wait_for_timeout(1500)
+        await pg.evaluate("location.hash='#/new'"); await pg.wait_for_selector("#nt-prompt"); await pg.wait_for_timeout(1500)
         await pg.screenshot(path=E + f"chat/1-new-{scheme}.png")
         await pg.fill("#nt-prompt", "Build a word counter CLI. ask me first about the details.")
         await pg.click("#nt-go")

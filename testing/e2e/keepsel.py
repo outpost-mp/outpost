@@ -13,7 +13,7 @@ async def main():
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-        await pg.wait_for_selector("#nt-prompt")
+        await pg.evaluate("location.hash='#/new'"); await pg.wait_for_selector("#nt-prompt")
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Keep selection"}]))["id"]
         await pg.evaluate(POST, ["/api/projects/" + pid + "/chat", {"text": "What is in this project? Please answer in a sentence."}])
         await pg.goto(U + "/#/projects/" + pid)

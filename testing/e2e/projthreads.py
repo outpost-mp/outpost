@@ -34,7 +34,7 @@ async def in_frame(pg, expr, timeout=30000):
 
 async def login(pg):
     await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-    await pg.wait_for_selector("#nt-prompt")
+    await pg.evaluate("location.hash='#/new'"); await pg.wait_for_selector("#nt-prompt")
 
 async def main():
     async with async_playwright() as p:
