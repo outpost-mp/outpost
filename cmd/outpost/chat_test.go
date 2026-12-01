@@ -183,6 +183,34 @@ func TestChatNoNode(t *testing.T) {
 	}
 }
 
+// With no node online, chat fails at once instead of waiting out chatWait; with
+// a node that is only busy, it still waits.
+func TestChatNoNodeFailsFast(t *testing.T) {
+	old := chatWait
+	chatWait = time.Minute
+	defer func() { chatWait = old }()
+	c := chatController(t)
+	hist := chatHistory([]ChatMsg{{Role: "user", Text: "hi"}})
+	start := time.Now()
+	msg := c.answerChat(context.Background(), "x", "auto", hist, func() {})
+	if !strings.Contains(msg.Error, "Nodes page") || time.Since(start) > 5*time.Second {
+		t.Fatalf("want an instant error, got %q after %s", msg.Error, time.Since(start))
+	}
+
+	var specs []InferenceSpec
+	var mu sync.Mutex
+	fakeInferNode(t, c, "n", &specs, &mu)
+	if !c.tryReserve("n") {
+		t.Fatal("reserve")
+	}
+	chatWait = 700 * time.Millisecond
+	start = time.Now()
+	msg = c.answerChat(context.Background(), "x", "auto", hist, func() {})
+	if !strings.Contains(msg.Error, "busy") || time.Since(start) < 600*time.Millisecond {
+		t.Fatalf("a busy node must be waited for, got %q after %s", msg.Error, time.Since(start))
+	}
+}
+
 func TestFitHistory(t *testing.T) {
 	h := []ChatMessage{{Role: "system", Content: "s"}}
 	for i := 0; i < 10; i++ {

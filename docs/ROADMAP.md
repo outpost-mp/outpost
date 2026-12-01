@@ -448,3 +448,4 @@ Every feature gets Go unit tests and an end-to-end run with the mock Claude and 
 - [ ] Is ntfy, Home Assistant or Discord already in use, so notifications target what is used?
 - [x] Model transfers: controller storage kept as an optional seed.
 - [ ] For working on Outpost: which node gets Go and Chromium, the biggest-RAM node or a GPU desktop?
+- **No-node chat fails fast (2026-12-01):** chat, project threads and Research stop at once with a short message when no node is online with a model loaded (busy nodes are still waited for, up to 5 minutes); the project planner card is grey when nothing can answer; Send is blocked up front; the thread list says "Waiting for a node" instead of "Answering". Untested on a real cluster.

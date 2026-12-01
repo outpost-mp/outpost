@@ -325,7 +325,7 @@ func isCloudPlanner(p string) bool { return p == "claude" || p == "openrouter" }
 func (c *Controller) checkPlanner(p, orModel string) error {
 	if p == "claude" {
 		if c.anthropicKey() == "" {
-			return errors.New("add a Claude API key in Settings, or pick a node as the planner")
+			return errors.New("no node is online with a model loaded. Add a node on the Nodes page, or pick a node as the planner (a Claude API key in Settings also works)")
 		}
 		return nil
 	}

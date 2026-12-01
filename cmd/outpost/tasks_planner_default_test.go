@@ -12,7 +12,7 @@ func TestCreateTaskDefaultPlannerWithoutKey(t *testing.T) {
 	if err == nil {
 		t.Skip("a ready node exists in this test setup")
 	}
-	if got := err.Error(); got == "add a Claude API key in Settings, or pick a node as the planner" {
+	if got := err.Error(); got == "no node is online with a model loaded. Add a node on the Nodes page, or pick a node as the planner (a Claude API key in Settings also works)" {
 		t.Fatalf("stock default still demands a Claude key: %v", err)
 	}
 }

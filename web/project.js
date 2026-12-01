@@ -384,7 +384,7 @@ const PJ_CONV_ROWS = 8; // rows before "Show all"
 function pjConvRow(c) {
   const main = !pjIsThread(c);
   const active = main ? chatProject === pageArg && chatWant === c.id : paneChatSide === c.id;
-  const sub = (main ? 'Project chat · ' : '') + (c.busy ? 'Answering' : `${c.messages} message${c.messages === 1 ? '' : 's'}`);
+  const sub = (main ? 'Project chat · ' : '') + (c.busy ? (c.busy === 'waiting' ? 'Waiting for a node' : 'Answering') : `${c.messages} message${c.messages === 1 ? '' : 's'}`);
   return `<div class="pj-row pj-conv-row g-conv ${main ? 'pj-mainchat' : ''} ${active ? 'active' : ''} ${ctxChat === c.id ? 'menu-open' : ''}" data-chat="${esc(c.id)}" ${main ? 'data-main="1"' : ''}>${statusIcon(c.busy ? 'chatbusy' : 'chat')}
     <a class="pj-row-main" href="${esc(pjConvHref(c))}" ${active ? 'aria-current="true"' : ''}><span class="pj-row-t pj-1">${esc(c.title)}</span><span class="pj-row-m">${sub}</span></a>
     <span class="pj-row-r"><span>${ago(c.updated).replace(' ago', '')}</span><button class="pj-rb pj-conv-more" data-chat-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="${ctxChat === c.id}" aria-label="Actions for ${esc(c.title)}" title="Actions">⋯</button></span></div>`;
