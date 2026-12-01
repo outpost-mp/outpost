@@ -183,7 +183,7 @@ function refreshIcons() {
   });
 }
 const PAGES = ['new', 'image', 'cad', 'task', 'chat', 'scheduled', 'projects', 'project', 'stash', 'nodes', 'models', 'spending', 'settings', 'users'];
-let page = 'new', pageArg = null;
+let page = 'chat', pageArg = null;
 // EMBED: this page is a project thread shown in a frame in the project page's side pane (project.js pjFrame).
 // It shows only that conversation; any other address it would open goes to the page around it.
 const EMBED = (() => { try { return window.top !== window && new URLSearchParams(location.search).has('embed'); } catch (e) { return false; } })();
@@ -226,7 +226,7 @@ function route() {
   // #/tasks/<id> is a task in its project's page (#/projects/<project>/tasks/<id>); #/tasks/<id>/full keeps the task's own page
   if (m[1] === 'tasks' && m[2] && !/^#\/tasks\/[\w-]+\/full/.test(location.hash) && matchMedia('(min-width: 900px)').matches) { taskToProject(m[2]); return; }
   const from = page === 'project' ? pageArg : page === 'task' && taskDetail && taskDetail.id === pageArg ? taskDetail.project_id || '' : null; // where a New task opened from here should file its task
-  page = m[1] === 'tasks' && m[2] ? 'task' : m[1] === 'projects' && m[2] ? 'project' : m[1] === 'project' ? 'projects' : PAGES.includes(m[1]) ? m[1] : 'new';
+  page = m[1] === 'tasks' && m[2] ? 'task' : m[1] === 'projects' && m[2] ? 'project' : m[1] === 'project' ? 'projects' : PAGES.includes(m[1]) ? m[1] : 'chat'; // the root address (and any unknown one) opens Chat
   pageArg = page === 'task' || page === 'chat' || page === 'project' || page === 'stash' ? m[2] || null : null;
   const pm = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/tasks\/([\w-]+)/);
   if (pm && !matchMedia('(min-width: 900px)').matches) { location.replace('#/tasks/' + pm[1] + '/full'); return; } // too narrow for a pane: the task's own page
@@ -570,7 +570,7 @@ async function deleteTask(id) {
   try {
     await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':');
     tasksSeq++; tasks = tasks.filter((t) => t.id !== id); renderSideTasks();
-    if (page === 'task' && pageArg === id) location.hash = '#/new';
+    if (page === 'task' && pageArg === id) location.hash = '#/chat';
     else if (paneTask === id && page === 'project') location.hash = '#/projects/' + pageArg;
     toast('Task deleted'); refresh();
   } catch (e) { toast('Delete failed: ' + e.message); }

@@ -81,6 +81,32 @@ function fillChatNodes() {
   if (!chatCur && chatVisible()) chatPickRender();
 }
 // Empty state: one card per way to answer; picking one sets the model box under the composer.
+// First-run checklist in the middle of an empty chat, in place of the "no node" line: live from state, each
+// step has its own button and a ✕ to dismiss it (remembered in this browser). It goes away once a node has a
+// model ready. The key step is optional: a node plans for free.
+let setupGone = [];
+try { setupGone = JSON.parse(localStorage.getItem('outpost.setupDismissed') || '[]'); } catch (e) { /* storage blocked */ }
+function setupDismiss(id) {
+  if (!setupGone.includes(id)) setupGone.push(id);
+  try { localStorage.setItem('outpost.setupDismissed', JSON.stringify(setupGone)); } catch (e) { /* storage blocked */ }
+  chatPickRender();
+}
+function setupCardHTML() {
+  if (!state) return '';
+  const online = state.nodes.filter((n) => n.online);
+  const hasNode = online.length > 0, hasModel = workerCount() > 0, hasKey = state.has_claude_key || state.has_openrouter_key;
+  if (hasNode && hasModel) return '';
+  const target = online.find((n) => !(n.heartbeat && n.heartbeat.loaded_model)) || online[0];
+  const row = (id, done, text, action) => (done || !setupGone.includes(id))
+    ? `<li class="${done ? 'done' : ''}"><span class="tick" aria-hidden="true">${done ? '✓' : '○'}</span><span class="st">${text}</span>${action || ''}${done ? '' : `<button type="button" class="setup-x" data-act="setup-dismiss" data-id="${id}" aria-label="Dismiss this step" title="Dismiss this step">✕</button>`}</li>` : '';
+  const steps = [
+    row('node', hasNode, hasNode ? `${online.length} node${online.length === 1 ? '' : 's'} online` : state.nodes.length ? 'A node to run models on (yours are offline)' : 'A node to run models on', hasNode ? '' : `<button class="small primary" data-act="setup-add">Add a node</button>${state.nodes.some((n) => n.local) ? '' : ' <button class="small" data-act="setup-local">Use this controller</button>'}`),
+    row('model', hasModel, hasModel ? 'A model is ready' : 'A model loaded on a node', hasModel ? '' : hasNode ? `<button class="small primary" data-act="best" data-id="${esc(target.id)}">Pick a model for ${esc(nodeName(target))}</button>` : '<span class="hint">after a node is online</span>'),
+    row('key', hasKey, hasKey ? 'Cloud key saved' : 'Optional: a Claude or OpenRouter key. Not needed, a node plans for free.', hasKey ? '' : '<a class="small" href="#/settings">Settings</a>'),
+  ].filter(Boolean);
+  if (!steps.length) return '';
+  return `<div class="setup chat-setup"><b>Get ready for your first task</b><ul class="steps">${steps.join('')}</ul></div>`;
+}
 function chatPickRender() {
   if (chatCur) return;
   const sel = $('chat-node').value || 'auto', ch = chatChoices(), groups = chatModelGroups(), ready = groups.length;
@@ -96,11 +122,11 @@ function chatPickRender() {
   const label = picked ? `${picked.t} · ${picked.s}` : '';
   const specific = ready ? `<div class="mpick"><button type="button" class="link-btn" data-specific="1" aria-expanded="${chatSpecific}">${picked ? `Using ${esc(label)} · change…` : 'Pick a specific model…'}</button>${chatSpecific ? `<div class="mpick-list">${rows}</div>` : ''}</div>` : '';
   setHTML('chat-msgs', pjEmptyHead() + `<div class="chat-pick-h"><span>Answer with</span><span class="grow"></span><span>${ready} ${ready === 1 ? 'model' : 'models'} ready</span></div><div class="chat-pick">${lead.join('')}${specific}</div>`
-    + (ready ? '' : (() => {
+    + (ready ? '' : (setupCardHTML() || (() => {
       const first = (state ? state.nodes : []).find((n) => n.online);
       return first ? `<p class="chat-none">No model is loaded yet. <button type="button" class="small primary" data-act="best" data-id="${esc(first.id)}">Set up a model on ${esc(nodeName(first))}</button><br><span class="hint">Outpost suggests the best one that fits that machine; you confirm before anything downloads.</span></p>`
         : '<p class="chat-none">No node is online yet. <a href="#/nodes">Add one on the Nodes page</a>, then ask.</p>';
-    })()));
+    })())));
 }
 async function chatLoad(id) {
   let c;

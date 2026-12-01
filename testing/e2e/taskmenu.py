@@ -23,7 +23,7 @@ async def main():
         # The UI's own confirm dialog (confirm.js) replaced the native one: accept it as it appears.
         await pg.add_init_script("new MutationObserver(() => { const b = document.querySelector('#modal-ask:not(.hidden) #ask-yes'); if (b) b.click(); }).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['class']})")
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-        await pg.wait_for_selector("#nt-prompt")
+        await pg.evaluate("location.hash='#/new'"); await pg.wait_for_selector("#nt-prompt")
         ids = []
         for prompt in ["Say hello in Python.", "Write a dice roller CLI."]:
             r = await pg.evaluate("(p) => fetch('/api/tasks', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt: p})}).then(r => r.json())", prompt)
@@ -128,7 +128,7 @@ async def main():
         mp = await m.new_page()
         mp.on("pageerror", lambda e: errors.append(str(e)))
         await mp.goto(U + "/"); await mp.fill("#pw", open(E + "pw.txt").read().strip()); await mp.click("button[type=submit]")
-        await mp.wait_for_selector("#nt-prompt"); await mp.wait_for_timeout(2500)
+        await mp.evaluate("location.hash='#/new'"); await mp.wait_for_selector("#nt-prompt"); await mp.wait_for_timeout(2500)
         await mp.click("#side-open"); await mp.wait_for_timeout(400)
         more = mp.locator(".side-task-more").first
         assert await more.is_visible(), "⋯ hidden on touch"

@@ -294,6 +294,7 @@ document.addEventListener('click', async (e) => {
       case 'load': openLoad(id); break;
       case 'best': openBest(id); break;
       case 'setup-add': $('btn-add').click(); break;
+      case 'setup-dismiss': setupDismiss(id); break;
       case 'setup-local': await post('/api/settings', { local_node: true }); toast('Starting a node on this controller'); break;
       case 'load-rec': await loadOnNode(id, el.dataset.name, el.dataset.lib !== '1'); break;
       case 'pick-model': openPick(el.dataset.name, el.dataset.catalog === '1'); break;
