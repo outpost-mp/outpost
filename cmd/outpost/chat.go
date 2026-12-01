@@ -827,6 +827,36 @@ func (c *Controller) acquireModelNode(ctx context.Context, pref, model string, w
 	return c.acquireNodeWhere(ctx, pref, want, fmt.Errorf("no ready node has %s loaded", model), wait)
 }
 
+// errNoNodeOnline is what a chat says at once when no node is connected with a
+// model loaded (nodes that are only busy are waited for instead).
+var errNoNodeOnline = errors.New("no node has a model ready: none is online with a model loaded. Open the Nodes page to connect a node and load a model (the setup checklist on the Chat page lists the steps)")
+
+// nodeMayBecomeReady reports whether any connected, unpaused node with a model
+// loaded fits pref and want. Such a node that is not ready right now is only
+// cooling down, rendering or starting up, so a short wait can pay off; with
+// none, no wait can.
+func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) bool {
+	c.mu.Lock()
+	var ids []string
+	for id := range c.conns {
+		hb := c.lastHB[id]
+		if hb == nil || hb.Paused || hb.LoadedModel == "" {
+			continue
+		}
+		if pref != "" && pref != "auto" && id != pref {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	c.mu.Unlock()
+	for _, id := range ids {
+		if want == nil || want(id) {
+			return true
+		}
+	}
+	return false
+}
+
 // acquireNodeWhere is acquireModelNode with any test on the node (nil takes
 // every ready node); noneErr is what it says when no ready node passes it.
 func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
@@ -859,6 +889,13 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 			if c.tryReserve(id) {
 				return id, nil
 			}
+		}
+		if len(cands) == 0 && !c.nodeMayBecomeReady(pref, want) {
+			// Nothing online could answer, so waiting only hides the problem.
+			if want != nil && noneErr != nil {
+				return "", noneErr
+			}
+			return "", errNoNodeOnline
 		}
 		if time.Now().After(deadline) {
 			switch {

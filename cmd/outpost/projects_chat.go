@@ -421,7 +421,7 @@ func (c *Controller) projectPlanner(p *Project) (planner, model, orModel string,
 		return
 	}
 	if err = c.checkPlanner(planner, orModel); err != nil {
-		err = fmt.Errorf("%w (the project conversation uses this project's planner, set in the project's Settings, or the default planner in Settings → Tasks)", err)
+		err = fmt.Errorf("%w. The planner is set in the project's Settings, or Settings → Tasks", err)
 	}
 	return
 }
