@@ -82,7 +82,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
     const d = e.target.closest('button[data-d]'); if (d) { docs.splice(+d.dataset.d, 1); refresh(); }
   };
   const wanted = (f) => f.type.startsWith('image/') || (withDocs && DOC_EXT.test(f.name || ''));
-  const box = pre === 'nt' ? $('nt-prompt') : $(pre + '-text');
+  const box = $(pre + '-text');
   box.addEventListener('paste', (e) => { const fs = [...(e.clipboardData ? e.clipboardData.files : [])].filter(wanted); if (fs.length) { e.preventDefault(); add(fs); } });
   const comp = box.closest('.composer, .chat-compose');
   comp.addEventListener('dragover', (e) => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); comp.classList.add('drop-on'); } });
@@ -90,10 +90,9 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
   comp.addEventListener('drop', (e) => { comp.classList.remove('drop-on'); const fs = [...e.dataTransfer.files].filter(wanted); if (fs.length) { e.preventDefault(); add(fs); } });
   return { payload: () => items.map((i) => ({ name: i.name, data: i.data })), docs: () => docs.map((d) => ({ name: d.name, data: d.data })), clear: () => { items = []; docs = []; refresh(); }, refresh };
 }
-const ntImg = imageAttach('nt', () => $('nt-planner').value, $('nt-img-warn'));
 const tmImg = imageAttach('tm', () => taskDetail && taskDetail.planner, $('tm-img-warn'));
 const chatImg = imageAttach('chat', () => { const v = $('chat-node').value || 'auto'; return v === 'auto' ? 'chat:auto' : 'node:' + v; }, $('chat-img-warn'), true);
-const ntDraft = Drafts.bind($('nt-prompt'), $('nt-draft')), tmDraft = Drafts.bind($('tm-text'), $('tm-draft'));
+const tmDraft = Drafts.bind($('tm-text'), $('tm-draft'));
 
 // ---- Check cluster (clustercheck.go) ----
 let checkTimer = null;

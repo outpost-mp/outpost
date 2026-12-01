@@ -11,7 +11,7 @@ POST = "(a) => fetch(a[0], {method: 'POST', headers: {'Content-Type': 'applicati
 
 async def login(pg):
     await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-    await pg.evaluate("location.hash='#/new'"); await pg.wait_for_selector("#nt-prompt")
+    await pg.wait_for_selector("#chat-text")
 
 async def main():
     async with async_playwright() as p:

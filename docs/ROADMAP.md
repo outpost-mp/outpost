@@ -311,7 +311,7 @@ Chat, Projects and Tasks are two places on screen with one conversation engine u
 - **Projects take in tasks.** Tasks with no project keep an empty `ProjectID` (no migration) and show in the sidebar list. A built-in **Inbox** page existed first; it was removed 2026-11-30 (the server still lists the virtual project, the UI ignores it). A finished unfiled task can become a project.
 - **One engine.** A project conversation is a Chat with a `project_id`, answered by the Chat engine with the project's instructions, memory, file tools, `[start task]` blocks and research added. A project can hold several conversations; a chat can be moved into or out of a project; "Make this a task" starts the task in the chat's project.
 - **Migration.** Each project's old `chat.json` is copied into a chat once and never edited or deleted, so rolling back to an older binary loses nothing.
-- **Layout.** Chats are in the left sidebar; the right Chats panel is gone. One "+ New" menu (chat, project, image, 3D model; the full task form is under More options). The task page looks like Chat. Narrow screens and the `/full` link still use the full task page. `#/tasks/<id>` redirects to `#/projects/<project|inbox>/tasks/<id>`.
+- **Layout.** Chats are in the left sidebar; the right Chats panel is gone. One "+ New" menu (chat, project, image, 3D model). The task page looks like Chat. Narrow screens and the `/full` link still use the full task page. `#/tasks/<id>` redirects to `#/projects/<project|inbox>/tasks/<id>`.
 - Row 11 now means projects with several conversations and an Inbox; row 21 instructions also reach the project conversation. No row was dropped.
 
 ### 26 to 29. Multi-user
@@ -448,3 +448,5 @@ Every feature gets Go unit tests and an end-to-end run with the mock Claude and 
 - [ ] Is ntfy, Home Assistant or Discord already in use, so notifications target what is used?
 - [x] Model transfers: controller storage kept as an optional seed.
 - [ ] For working on Outpost: which node gets Go and Chromium, the biggest-RAM node or a GPU desktop?
+
+- **No New task page (2026-12-01).** Chat is the home page (`/`), and the New task page is gone: Task mode in Chat has the project choice, Attach, the planner and other options (Change options), Save for later, example tasks and saved tasks. `#/new` and `#/new/<project>` redirect into it. First-run checklist moved into the empty chat (each step can be dismissed). `POST /api/chats/task` and `/api/chats/{id}/task` take the same options and files as `POST /api/tasks`. Rows changed: the layout note under "Built since 0.8.0" (chat-first UI). Untested: Firefox, Safari, real phones, the real cluster.

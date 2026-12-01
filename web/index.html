@@ -126,44 +126,6 @@
   <div id="disk-banner" class="note bad hidden recovered-banner" role="status"></div>
   <div id="offline-banner" class="note bad hidden u1"><b>Can't reach the controller.</b> Showing the last data received; retrying every 2 seconds. If this lasts, check <code>sudo systemctl status outpost-controller</code> on the controller.</div>
 
-    <!-- NEW TASK -->
-    <section data-page="new" class="page-new hidden">
-      <div class="new-wrap">
-        <h1 class="new-title">What should the cluster build?</h1>
-        <p class="new-sub" id="new-cluster"></p>
-        <div class="composer big">
-          <textarea id="nt-prompt" rows="4" placeholder="Describe a program, script or change. The planner asks if anything is unclear, then shows you a plan before any work starts."></textarea>
-          <div class="draft-note hidden" id="nt-draft">Draft restored · <button type="button" class="link-btn">Discard draft</button></div>
-          <div class="img-strip" id="nt-imgs"></div>
-          <div class="composer-bar">
-            <select id="nt-project" class="chip-select" aria-label="Project" title="Start from a project's files"></select>
-            <label class="chip-select attach" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)">📎 <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
-            <button type="button" class="small attach-img" id="nt-attach" title="Attach screenshots or images (PNG, JPEG, WebP, GIF). You can also paste or drop them.">🖼 Image</button><input type="file" id="nt-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
-            <span class="spacer"></span>
-            <button class="send" id="nt-go" aria-label="Start planning">Plan it</button>
-          </div>
-        </div>
-        <div class="optline"><span id="nt-optline"></span><button type="button" class="link-btn" id="nt-opt-toggle" aria-expanded="false" aria-controls="nt-opts">Change options</button><button type="button" class="link-btn" id="nt-save-tpl" title="Keep this request and its options to start again with one click, or on a schedule">Save for later</button></div>
-        <div class="card opts hidden" id="nt-opts">
-          <div class="opts-grid">
-            <select id="nt-planner" class="opt-field" aria-label="Planner"></select>
-            <select id="nt-model" class="opt-field" aria-label="Claude model"></select>
-            <label class="chip-input" id="nt-cap-wrap" title="Spending cap for Claude on this task">cap $<input id="nt-cap" type="number" min="0.10" step="0.10" aria-label="Spending cap in US dollars"></label>
-            <label class="toggle" title="A second node checks each subtask and fixes mistakes"><input type="checkbox" id="nt-review" checked> peer review</label>
-            <label class="toggle" title="The plan starts with a subtask that writes the tests, and every other subtask must make them pass. Gives the fix rounds a fixed target."><input type="checkbox" id="nt-testfirst"> tests first</label>
-            <label class="toggle" title="Plan 2 or 3 design variants of the page first, rendered side by side, and build the real code from the one you pick. Needs a node with exec and Chromium."><input type="checkbox" id="nt-mockup"> mockups first</label>
-            <label class="chip-input" title="How many times the planner tries to fix failing tests before giving you the result">fix rounds <select id="nt-fix" aria-label="Fix rounds"><option value="0">default</option><option>1</option><option>2</option><option>3</option><option>5</option><option>8</option></select></label>
-            <label class="chip-input" title="How long one test run may take">test limit <select id="nt-testmin" aria-label="Test time limit"><option value="0">default</option><option value="5">5 min</option><option value="10">10 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>
-            <label class="chip-input hidden" id="nt-label-wrap" title="Only nodes with this label write and review the code (labels are set on the Nodes page)">nodes <select id="nt-label" aria-label="Nodes with label"></select></label>
-          </div>
-        </div>
-        <div class="error-msg hidden" id="nt-img-warn"></div>
-        <div class="error-msg hidden" id="nt-err"></div>
-        <div class="starters" id="nt-starters"></div>
-        <div id="nt-saved"></div>
-      </div>
-    </section>
-
     <!-- NEW IMAGE -->
     <section data-page="image" class="page-new page-image hidden">
       <div class="new-wrap">
@@ -334,7 +296,6 @@
                   <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true">📎</button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.docx,.xlsx,.odt,.csv" multiple hidden>
                   <span class="chat-chips" id="chat-chips"></span>
                   <span class="pj-mode hidden" id="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="ask" aria-pressed="true" title="Send to the conversation">Ask</button><button type="button" data-mode="task" aria-pressed="false" title="Run this message as a task on the cluster: planned, built on nodes and tested">Task</button><button type="button" data-mode="research" aria-pressed="false" title="Research across nodes; the report is saved to the project's Artifacts">Research</button></span>
-                  <a href="#/new" class="link-btn hidden" id="pj-more" title="The full new-task form, with this project chosen">More options…</a>
                   <select id="chat-node" class="chat-pill" aria-label="Which node answers"></select>
                   <button type="button" class="hidden" id="chat-run" aria-pressed="false" tabindex="-1" aria-hidden="true">▶ Run code</button>
                   <span class="grow"></span>
@@ -342,6 +303,27 @@
                   <button type="button" class="kbd kbd-btn hide-ph" id="chat-key">Enter</button>
                   <button class="small danger hidden" id="chat-stop">Stop</button>
                   <button class="primary" id="chat-send">Send</button>
+                </div>
+                <div class="taskopts hidden" id="chat-taskopts">
+                  <div class="taskopts-row">
+                    <select id="nt-project" class="chip-select" aria-label="Project" title="Start from a project's files"></select>
+                    <label class="chip-select attach" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)">📎 <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
+                  </div>
+                  <div class="optline"><span id="nt-optline"></span><button type="button" class="link-btn" id="nt-opt-toggle" aria-expanded="false" aria-controls="nt-opts">Change options</button><button type="button" class="link-btn" id="nt-save-tpl" title="Keep this request and its options to start again with one click, or on a schedule">Save for later</button></div>
+                  <div class="card opts hidden" id="nt-opts">
+                    <div class="opts-grid">
+                      <select id="nt-planner" class="opt-field" aria-label="Planner"></select>
+                      <select id="nt-model" class="opt-field" aria-label="Claude model"></select>
+                      <label class="chip-input" id="nt-cap-wrap" title="Spending cap for Claude on this task">cap $<input id="nt-cap" type="number" min="0.10" step="0.10" aria-label="Spending cap in US dollars"></label>
+                      <label class="toggle" title="A second node checks each subtask and fixes mistakes"><input type="checkbox" id="nt-review" checked> peer review</label>
+                      <label class="toggle" title="The plan starts with a subtask that writes the tests, and every other subtask must make them pass. Gives the fix rounds a fixed target."><input type="checkbox" id="nt-testfirst"> tests first</label>
+                      <label class="toggle" title="Plan 2 or 3 design variants of the page first, rendered side by side, and build the real code from the one you pick. Needs a node with exec and Chromium."><input type="checkbox" id="nt-mockup"> mockups first</label>
+                      <label class="chip-input" title="How many times the planner tries to fix failing tests before giving you the result">fix rounds <select id="nt-fix" aria-label="Fix rounds"><option value="0">default</option><option>1</option><option>2</option><option>3</option><option>5</option><option>8</option></select></label>
+                      <label class="chip-input" title="How long one test run may take">test limit <select id="nt-testmin" aria-label="Test time limit"><option value="0">default</option><option value="5">5 min</option><option value="10">10 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>
+                      <label class="chip-input hidden" id="nt-label-wrap" title="Only nodes with this label write and review the code (labels are set on the Nodes page)">nodes <select id="nt-label" aria-label="Nodes with label"></select></label>
+                    </div>
+                  </div>
+                  <div class="error-msg hidden" id="nt-err"></div>
                 </div>
               </div>
               <p class="chat-note" id="chat-note">Chat uses a free node only, so task work goes first; it waits up to 5 minutes for one.</p>
@@ -469,7 +451,7 @@
         <h1>Scheduled <span class="sub">saved chats</span></h1>
         <span class="spacer"></span>
         <button class="sc-switch" id="sc-pause-all" role="switch" aria-checked="false" title="Stops every schedule without changing them; Run now still works"><span class="knob" aria-hidden="true"></span> Pause all</button>
-        <button class="small primary" id="sc-new" title="Write the request on the full task form (More options… in a chat's Task mode), then press Save for later">＋ New saved chat</button>
+        <button class="small primary" id="sc-new" title="Switch a chat to Task mode, write the request, then press Save for later">＋ New saved chat</button>
       </div>
       <p class="sc-tz" id="sc-tz"></p>
       <div id="sc-banner"></div>

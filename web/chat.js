@@ -122,11 +122,13 @@ function chatPickRender() {
   const label = picked ? `${picked.t} · ${picked.s}` : '';
   const specific = ready ? `<div class="mpick"><button type="button" class="link-btn" data-specific="1" aria-expanded="${chatSpecific}">${picked ? `Using ${esc(label)} · change…` : 'Pick a specific model…'}</button>${chatSpecific ? `<div class="mpick-list">${rows}</div>` : ''}</div>` : '';
   setHTML('chat-msgs', pjEmptyHead() + `<div class="chat-pick-h"><span>Answer with</span><span class="grow"></span><span>${ready} ${ready === 1 ? 'model' : 'models'} ready</span></div><div class="chat-pick">${lead.join('')}${specific}</div>`
+    + (pjMode === 'task' ? startersHTML() : '')
     + (ready ? '' : (setupCardHTML() || (() => {
       const first = (state ? state.nodes : []).find((n) => n.online);
       return first ? `<p class="chat-none">No model is loaded yet. <button type="button" class="small primary" data-act="best" data-id="${esc(first.id)}">Set up a model on ${esc(nodeName(first))}</button><br><span class="hint">Outpost suggests the best one that fits that machine; you confirm before anything downloads.</span></p>`
         : '<p class="chat-none">No node is online yet. <a href="#/nodes">Add one on the Nodes page</a>, then ask.</p>';
     })())));
+  if (pjMode === 'task') renderSaved();
 }
 async function chatLoad(id) {
   let c;
@@ -626,11 +628,7 @@ $('chat-stop').onclick = async () => { if (chatCur) { try { await post(`/api/cha
 $('chat-totask').onclick = () => {
   if (!chatCur) return;
   const lines = chatCur.messages.filter((m) => m.text).map((m) => `${m.role === 'user' ? 'Me' : 'Assistant'}: ${m.text}`);
-  $('nt-prompt').value = 'Build this, based on the conversation below.\n\n' + lines.join('\n\n');
-  try { ntDraft.flush && ntDraft.flush(); } catch (e) { /* draft store optional */ }
-  const pid = chatCur.project_id || ''; // a conversation of a project starts its task in that project
-  location.hash = '#/new';
-  setTimeout(() => { if (pid) { ntSetProject(pid); if (typeof renderNew === 'function') renderNew(); } $('nt-prompt').value = 'Build this, based on the conversation below.\n\n' + lines.join('\n\n'); autoGrow($('nt-prompt')); }, 50);
+  openTaskForm({ prompt: 'Build this, based on the conversation below.\n\n' + lines.join('\n\n'), project: chatCur.project_id || '' }); // a conversation of a project starts its task in that project
 };
 
 function chatPlaceholder() {

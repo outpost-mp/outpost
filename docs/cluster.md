@@ -20,7 +20,7 @@ When a node finishes a subtask, a *different* node checks it against the plan: n
 imports, file paths and obvious bugs. It answers "OK" or sends corrected files. Each subtask
 on the task page shows who reviewed it and whether it was fixed. Reviews catch mistakes before
 the test run, so fewer Claude fix rounds are needed. Turn it off per task under **Change options**
-on the new-task form.
+in Task mode.
 
 A review never holds up or fails a task. It is skipped when only one node has a model loaded,
 when no other node frees up within 2 minutes, or when the reviewer's answer looks broken (for

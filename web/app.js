@@ -182,7 +182,7 @@ function refreshIcons() {
     l.replaceWith(c);
   });
 }
-const PAGES = ['new', 'image', 'cad', 'task', 'chat', 'scheduled', 'projects', 'project', 'stash', 'nodes', 'models', 'spending', 'settings', 'users'];
+const PAGES = ['image', 'cad', 'task', 'chat', 'scheduled', 'projects', 'project', 'stash', 'nodes', 'models', 'spending', 'settings', 'users'];
 let page = 'chat', pageArg = null;
 // EMBED: this page is a project thread shown in a frame in the project page's side pane (project.js pjFrame).
 // It shows only that conversation; any other address it would open goes to the page around it.
@@ -218,8 +218,9 @@ async function taskToProject(id) {
 function route() {
   if (EMBED && !/^#\/projects\/[\w-]+\/chats\/[\w-]+/.test(location.hash)) { const h = location.hash; history.replaceState(null, '', embedHash); embedTell({ go: h }); return; } // the page around it opens other places
   if (EMBED) embedHash = location.hash;
-  ntDraft.flush(); tmDraft.flush();
+  tmDraft.flush();
   const m = location.hash.match(/^#\/(\w+)(?:\/([\w-]+))?/) || [];
+  if (m[1] === 'new') { location.replace('#/chat'); setTimeout(() => openTaskForm({ project: m[2] || '' }), 0); return; } // the New task page is gone: Task mode in Chat (#/new/<project> opens it in that project)
   if (m[1] === 'inbox' || (m[1] === 'projects' && m[2] === 'inbox')) { location.replace('#/chat'); return; } // the Inbox is gone: Chat and Projects remain
   if (m[1] === 'artifacts') { history.replaceState(null, '', '#/stash' + (m[2] ? '/' + m[2] : '')); m[1] = 'stash'; } // the Stash is called Artifacts now; #/artifacts works too
   if (m[1] === 'updates') { updPanel = true; history.replaceState(null, '', '#/nodes'); m[1] = 'nodes'; } // the Updates tab moved into Nodes
@@ -254,7 +255,6 @@ function route() {
   clearTimeout(taskTimer);
   liveClose();
   if (onTask()) { taskDetail = null; threadReset(); tmDraft.restore('task:' + curTask()); autoGrow($('tm-text')); liveOpen(curTask()); pollTask(); }
-  if (page === 'new') { ntProjectWant = from || ''; ntDraft.restore('new'); setTimeout(() => $('nt-prompt').focus(), 0); }
   if (page === 'settings') loadSettings();
   if (page === 'spending') loadSpending();
   if (page === 'users') loadUsers();
@@ -317,7 +317,7 @@ async function refresh() {
     if (++failures >= 2) $('offline-banner').classList.remove('hidden');
     return;
   }
-  const needModels = ['nodes', 'models', 'new'].includes(page) || !models;
+  const needModels = ['nodes', 'models'].includes(page) || !models;
   await Promise.all([
     needModels ? api('/api/models').then((m) => { models = m; modelsAt = Date.now(); }).catch(() => {}) : null,
     (() => { const seq = tasksSeq; return api('/api/tasks').then((t) => { if (seq === tasksSeq) tasks = t; }).catch(() => {}); })(), // a list fetched before a rename or pin must not undo it
@@ -337,7 +337,7 @@ async function applyPushed(d) {
   if ('chats' in d) sideChats = d.chats;
   if ('notify_last' in d) notifyPushed = d.notify_last;
   failures = 0; $('offline-banner').classList.add('hidden');
-  if ((['nodes', 'models', 'new'].includes(page) || !models) && Date.now() - modelsAt > 5000) {
+  if ((['nodes', 'models'].includes(page) || !models) && Date.now() - modelsAt > 5000) {
     modelsAt = Date.now();
     await api('/api/models').then((m) => { models = m; }).catch(() => {});
     if (mine !== pushSeq) return; // a newer payload already rendered
@@ -369,7 +369,7 @@ function renderAll() {
   renderSidePins();
   renderSideCluster();
   if (page === 'chat' && chatCur && typeof pjCardsSigFor === 'function') { const sig = pjCardsSigFor(); if (sig !== pjCardsSig) { pjCardsSig = sig; if (chatShows(chatCur.id)) chatRender(); } } // task cards under a plain chat's messages follow the tasks
-  if (page === 'new') renderNew();
+  if ((page === 'chat' || page === 'project') && pjMode === 'task') renderTaskOpts();
   if (page === 'projects' || page === 'project') renderProjects();
   if (page === 'scheduled') renderScheduled();
   if (page === 'stash') stashTick();
@@ -593,13 +593,11 @@ async function runTaskMenu(act, id) {
         // The same request with the same options; attachments and pasted images are not copied.
         const q = { prompt: d.prompt, planner: d.planner, claude_model: d.claude_model, cap_usd: d.cap_usd, review: d.review, mockup: d.mockup,
           test_first: d.test_first, fix_rounds: d.max_fix_rounds, test_minutes: d.test_minutes, project: d.project_id, node_label: d.node_label };
-        const fill = () => {
-          const missed = ntFill(q);
+        const done = (missed) => {
           const extra = (d.attachments || []).length ? ' (attachments are not copied)' : '';
           toast(missed.length ? `Copied; the ${missed.join(' and ')} no longer exist${missed.length === 1 ? 's' : ''}, so the current choice is used` : 'Copied with its options' + extra + '; press Plan it to start');
         };
-        if (page === 'new') fill();
-        else { window.addEventListener('hashchange', () => setTimeout(fill, 0), { once: true }); location.hash = '#/new'; }
+        openTaskForm(q, done);
         break;
       }
       case 'stop':
@@ -723,7 +721,7 @@ function longPress(root, sel, cb) {
     closeSide();
     switch (b.dataset.new) {
       case 'chat': location.hash = '#/chat'; break;
-      case 'task': if (location.hash === '#/new') { route(); } else location.hash = '#/new'; break;
+      case 'task': openTaskForm({}); break;
       case 'project': npGit(false); openModal('modal-newproj'); break;
       case 'image': location.hash = '#/image'; break;
       case 'cad': location.hash = '#/cad'; break;

@@ -168,7 +168,8 @@ function pjModeSet(mode, quiet) {
   pjMode = mode;
   document.querySelectorAll('#pj-mode [data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   $('chat-send').textContent = mode === 'task' ? 'Start task' : mode === 'research' ? 'Research' : 'Send';
-  $('pj-more').classList.toggle('hidden', mode !== 'task');
+  $('chat-taskopts').classList.toggle('hidden', mode !== 'task');
+  if (mode === 'task') renderTaskOpts();
   if (!quiet) { if (!chatCur) chatPickRender(); $('chat-text').focus(); }
 }
 // Picking Research in the model box is the same as the Research switch.
@@ -178,34 +179,30 @@ function pjModeFromNode() {
   else if (!r && pjMode === 'research') pjModeSet('ask', true);
 }
 $('pj-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) pjModeSet(b.dataset.mode); });
-$('pj-more').onclick = (e) => {
-  e.preventDefault();
-  const pid = chatProject, text = $('chat-text').value;
-  location.hash = '#/new';
-  setTimeout(() => { if (pid) ntSetProject(pid); if (text) { $('nt-prompt').value = text; autoGrow($('nt-prompt')); } renderNew(); }, 0);
-};
 // Task: start the message as a task in this project, with the project's settings, and record it in the conversation.
 async function pjStartTask(text) {
   if (!text) return;
-  if (chatImg.payload().length || chatImg.docs().length) { toast('Pictures and documents go with Ask. To give a task files, use More options…', 5000); return; }
+  if (chatImg.docs().length) { toast('Documents go with Ask. To give a task files, use Attach under the box', 5000); return; }
   $('chat-send').disabled = true;
   try {
+    const body = taskBody(text);
     if (chatCur) {
-      const r0 = await post(`/api/chats/${encodeURIComponent(chatCur.id)}/task`, { text });
+      const r0 = await taskPost(`/api/chats/${encodeURIComponent(chatCur.id)}/task`, body);
       toast('Task started');
       $('chat-text').value = ''; $('chat-text').style.height = '';
       tasksSeq++; await refresh();
       await chatLoad(chatCur.id);
       if (!chatProject && r0.task && matchMedia('(min-width: 900px)').matches) location.hash = `#/chat/${chatCur.id}/tasks/${r0.task}`; // show the plan beside the chat
     } else {
-      const r = await post('/api/chats/task', { text, project_id: chatProject || '' });
+      const r = await taskPost('/api/chats/task', body);
       toast('Task started');
       $('chat-text').value = ''; $('chat-text').style.height = '';
       tasksSeq++; await refresh();
-      location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.chat}` : '#/chat/' + r.chat + (matchMedia('(min-width: 900px)').matches ? '/tasks/' + r.task : '');
+      const pid = chatProject || body.project;
+      location.hash = pid ? `#/projects/${pid}/chats/${r.chat}` : '#/chat/' + r.chat + (matchMedia('(min-width: 900px)').matches ? '/tasks/' + r.task : '');
     }
     pjConvsFetch();
-  } catch (e) { toast(e.message, 4000); }
+  } catch (e) { taskErr(e); toast(e.message, 4000); }
   chatButtons();
 }
 
@@ -815,8 +812,7 @@ async function projectAction(act, el) {
     refresh();
   } else if (act === 'project-use') {
     // The link's own navigation is cancelled by the shared data-act click handler, so go there here.
-    location.hash = '#/new';
-    setTimeout(() => ntSetProject(id), 0);
+    openTaskForm({ project: id });
   }
 }
 
@@ -1026,8 +1022,7 @@ async function runProjMenu(act, id) {
         renderSidePins(); if (page === 'projects') renderProjects();
         toast(p.pinned ? 'Pinned to the sidebar' : 'Unpinned'); break;
       case 'new-task':
-        location.hash = '#/new';
-        setTimeout(() => { ntSetProject(id); renderNew(); $('nt-prompt').focus(); }, 0); break;
+        openTaskForm({ project: id }); break;
       case 'duplicate': if (p.git_url) openPjDup(p); else await duplicateProject(id, false); break;
       case 'copy-link': await copyText(projLink(id)); toast('Link copied'); break;
       case 'download': location.href = `/api/projects/${encodeURIComponent(id)}/download`; break;

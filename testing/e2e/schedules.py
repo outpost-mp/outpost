@@ -18,11 +18,11 @@ async def main():
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-        await pg.evaluate("location.hash='#/new'"); await pg.wait_for_selector("#nt-prompt")
+        await pg.wait_for_selector("#chat-text")
         for old in await pg.evaluate(GET, "/api/templates"):  # left over from an earlier run
             await pg.evaluate(POST, [f"/api/templates/{old['id']}", None, "DELETE"])
         tpl = await pg.evaluate(POST, ["/api/templates", {"name": "Nightly dependency bump", "request": {"prompt": "Bump dependencies and run the tests", "planner": "auto"}}])
-        await pg.reload(); await pg.wait_for_selector(f"[data-act=tpl-sched][data-id='{tpl['id']}']")
+        await pg.reload(); await pg.wait_for_selector("#chat-text"); await pg.click("#pj-mode [data-mode=task]"); await pg.wait_for_selector(f"[data-act=tpl-sched][data-id='{tpl['id']}']")
         sched = f"[data-act=tpl-sched][data-id='{tpl['id']}']"
 
         async def save_and_check(want):

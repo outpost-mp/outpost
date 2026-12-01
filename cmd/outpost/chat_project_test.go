@@ -708,3 +708,31 @@ func TestChatHistoryTaskMessage(t *testing.T) {
 		t.Fatalf("roles %q", roles)
 	}
 }
+
+// The chat Task choice takes the options the old New task form had, and still takes the plain
+// {text, project_id} body; the multipart form carries files.
+func TestReadChatTaskOptions(t *testing.T) {
+	read := func(ct, body string) (chatTaskReq, []attachedFile, error) {
+		r := httptest.NewRequest("POST", "/api/chats/task", strings.NewReader(body))
+		if ct != "" {
+			r.Header.Set("Content-Type", ct)
+		}
+		return readChatTask(httptest.NewRecorder(), r)
+	}
+	q, _, err := read("", `{"text":"hi","project_id":"p1"}`)
+	if err != nil || q.Text != "hi" || q.ProjectID != "p1" {
+		t.Fatalf("legacy body: %+v %v", q, err)
+	}
+	q, _, err = read("", `{"prompt":"build","project":"p2","planner":"auto","cap_usd":3,"fix_rounds":2,"test_first":true}`)
+	if err != nil || q.Text != "build" || q.ProjectID != "p2" || q.Planner != "auto" || q.CapUSD != 3 || q.FixRounds != 2 || !q.TestFirst {
+		t.Fatalf("options body: %+v %v", q, err)
+	}
+	body := "--B\r\nContent-Disposition: form-data; name=\"payload\"\r\n\r\n{\"prompt\":\"go\",\"planner\":\"claude\"}\r\n--B\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\n\r\nhello\r\n--B--\r\n"
+	q, files, err := read("multipart/form-data; boundary=B", body)
+	if err != nil || q.Text != "go" || q.Planner != "claude" || len(files) != 1 || files[0].Name != "a.txt" {
+		t.Fatalf("multipart: %+v %v %v", q, files, err)
+	}
+	if _, _, err := read("", `{`); err == nil {
+		t.Fatal("bad JSON accepted")
+	}
+}

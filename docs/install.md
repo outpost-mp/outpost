@@ -470,5 +470,5 @@ node, with the reason and a one-click **Load**. How it is chosen:
    commands without a sandbox.
 4. **Settings:** add a Claude API key if you want Claude as the planner (recommended), or an
    OpenRouter key to plan with any model OpenRouter offers.
-5. **New task:** describe what to build and click **Plan it**. See below.
+5. **New task:** in Chat, switch to **Task**, describe what to build and click **Start task**. See below.
 
