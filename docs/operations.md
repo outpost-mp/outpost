@@ -185,7 +185,7 @@ TLS certificate, API tokens, the spending ledger, all tasks, projects and Artifa
 the box. The passphrase cannot be recovered. On a fresh machine:
 
 ```sh
-sudo outpost install controller --advertise https://IP:8443 --restore outpost-backup-….opb
+sudo outpost install controller --restore outpost-backup-….opb
 ```
 
 (add `--force` to overwrite an existing controller's data; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
