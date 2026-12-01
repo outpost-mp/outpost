@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -172,7 +173,13 @@ func installController(args []string) error {
 	fmt.Println("The outpost-controller service is running and starts at boot.")
 	url := *advertise
 	if url == "" {
-		url = "https://<this-machine's-IP>" + *listen
+		_, port, _ := net.SplitHostPort(*listen)
+		host := "<this-machine's-IP>"
+		if ips := localIPs(); len(ips) > 0 {
+			host = ips[0].String()
+		}
+		url = "https://" + net.JoinHostPort(host, port)
+		fmt.Println("Address detected automatically; pass --advertise https://HOST:PORT only if nodes need a different one.")
 	}
 	fmt.Println("Web UI:", url)
 	if c.needsSetup() {

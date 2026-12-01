@@ -13,8 +13,10 @@ install is safe: it updates the service and keeps existing data and passwords.
 
 ```bash
 scp outpost-linux-amd64 admin@controller.example.local:~/
-ssh -t admin@controller.example.local 'sudo chmod +x ~/outpost-linux-amd64 && sudo ~/outpost-linux-amd64 install controller --advertise https://192.0.2.10:8443'
+ssh -t admin@controller.example.local 'sudo chmod +x ~/outpost-linux-amd64 && sudo ~/outpost-linux-amd64 install controller'
 ```
+
+The controller's address is detected automatically (its first LAN IP plus the listen port), so you do not need to type one. If nodes must reach it by a different address (a DNS name, a NAT or a different network), add `--advertise https://HOST:8443`.
 
 A first install sets **no password** and prints or logs none. Open the web UI right away, accept the
 self-signed certificate warning and choose your admin password on the "Set up Outpost" screen (8+
