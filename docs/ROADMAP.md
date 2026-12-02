@@ -121,8 +121,8 @@ All of this is **untested on the real cluster, on real Windows and on a real Mac
 
 - **Row 5:** shipped. Benchmark speeds and routing only seen against stubs.
 - **Row 6:** shipped. The setting defaults to **Hard subtasks**, as planned. Extra copies only run on nodes nothing is waiting for.
-- **Row 13:** shipped hash-checked node-to-node transfers (port 8444, up to 3 peers, 64 MiB chunks). **Left out:** the Release storage button, freeing the controller's copy after an upload, and the background hash re-check before first load. Controller storage is kept as an optional seed (this answers the open question).
-- **Row 14:** shipped the per-user **LaunchAgent only**. The menu bar tray is not built: it needs cgo and a macOS runner.
+- **Row 13:** shipped hash-checked node-to-node transfers (port 8444, up to 3 peers, 64 MiB chunks). **Left out at first, added later:** the Release button (*Release to a node*, PR #65) and the hash re-check before first load (PR #64). Still left out: freeing the controller's copy automatically after an upload. Controller storage is kept as an optional seed (this answers the open question).
+- **Row 14:** shipped the per-user LaunchAgent. The menu bar item was added later without cgo (PR #67: `tray_darwin.js` run through `osascript`, AppKit through JavaScript for Automation); it has never run on a real Mac.
 - **Row 15:** shipped the tool inventory, routing by tool, the Go installer and PowerShell on Windows exec nodes. **Chromium is detected, not installed.**
 - **Row 16:** shipped. **Failed builds do not trigger fix rounds**, and files over 1 MiB need the controller to reach the node on port 8444.
 - **Row 17:** shipped. The file summary in the index is the **first comment line**, not written by a node.
@@ -223,7 +223,7 @@ Decided: controller storage stays as an optional seed (see the 0.8.0 build notes
 macOS nodes already run and use the llama.cpp macOS builds, but only from a terminal.
 
 - **Service:** `outpost install node` writes a per-user LaunchAgent. It has to be per-user, not a system daemon, so llama.cpp can use the GPU through Metal. Pure Go, so it builds on the current machine.
-- **Tray:** the menu bar icon needs Apple's frameworks through cgo, which cannot be cross-compiled from a Linux build machine. It needs either a Mac to build on or a GitHub Actions macOS runner. Without one, ship the service in 1.0 and the menu bar icon later.
+- **Tray:** built without cgo in PR #67: a JavaScript for Automation script run by `/usr/bin/osascript` draws the menu bar item, so the binary still cross-compiles from Linux. Never run on a real Mac.
 
 ---
 
@@ -382,9 +382,12 @@ A saved task can be marked **Headless**: every run is unattended (no questions, 
 
 ### Ideas not built or not decided
 
+Build plans for every open item below, and for the approved command line (row 37), per-person defaults and project sharing, are in [plans/2026-12-roadmap-plans.md](plans/2026-12-roadmap-plans.md) (2026-12-02). The controller-stored model release button (PR #65) and the macOS menu bar item (PR #67) were already built.
+
+
 - **Read-only share link for a task** (idea 46 of the 2026-11-05 list): an expiring scoped link, default 24 hours, revocable. Low value for one person; not built.
 - **MCP client connectors** (item 8 of the 2026-11-20 list): skipped by the owner for now; do not build unless asked again.
-- **Controller-stored model release button** (row 13 gap), **"load X" in chat**, **long stats history beyond one hour**, **audio (speech in and out)**, **task chains**, **priority queues**, **LAN discovery**, **Ollama or LM Studio as an engine**, **streamed tool calls on `/v1`**: noted as later, none approved.
+- **"load X" in chat**, **long stats history beyond one hour**, **audio (speech in and out)**, **task chains**, **priority queues**, **LAN discovery**, **Ollama or LM Studio as an engine**, **streamed tool calls on `/v1`**: noted as later, none approved.
 - Other candidates from the round 2 list (archive chats, a stateful `/v1` API, per-token limits, URL and YouTube documents, Escape handling) were proposed and are not recorded as approved; check before building.
 
 ### Dropped (do not revive)
@@ -451,7 +454,7 @@ Every feature gets Go unit tests and an end-to-end run with the mock Claude and 
 - [ ] Is the release order right, or should 0.9 (workflow) come before 0.8 (smarter cluster)?
 - [ ] Should 1.1 move ahead of 0.8 to 1.0 so iterating on Outpost in Outpost can start sooner? It needs Projects (11) and model transfers (13) first.
 - [ ] Code signing: Azure Artifact Signing, a self-signed certificate on the owner's own machines, or skip signing and rely on the Defender exclusion?
-- [ ] Is there a Mac for the macOS build and test, or should macOS stay a service without the menu bar icon?
+- [x] macOS menu bar: built without cgo (PR #67); waiting for a run on a real Mac.
 - [ ] Which git host would export push to: GitHub, a self-hosted Gitea or Forgejo, or something else?
 - [ ] Is ntfy, Home Assistant or Discord already in use, so notifications target what is used?
 - [x] Model transfers: controller storage kept as an optional seed.
