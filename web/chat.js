@@ -431,6 +431,7 @@ function chatRenderLive() {
   if (c.text) bw = chatWorking('Writing', c.tps ? c.tps + ' tok/s' : '');
   else if (c.think) bw = chatWorking('Thinking', `${secs(c.tThink)} s${c.tok ? ' · ' + c.tok.toLocaleString() + ' tokens' : ''}`);
   else if (c.total && c.read < c.total) bw = chatWorking('Reading your message', `${Math.round(100 * c.read / c.total)}%${c.left > 0 ? ', about ' + c.left + ' s left' : ''}`, 100 * c.read / c.total);
+  else if (chatCur.loading) bw = chatWorking('Loading the model', `on ${chatCur.loading}, it was unloaded while idle`);
   else bw = chatWorking('Working', '');
   if (c.think) label = c.text ? `Thought for ${secs(c.tThink, c.tWrite)} s` : `Thinking… ${secs(c.tThink)} s`;
   liveHTML(`${rs}<div class="chat-answer">${chatThinkFold('live', label, c.think)}${c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : ''}${bw}${reads}<div class="sub">${esc(c.node || '')}${rate ? ' · ' + esc(rate) : ''}</div></div>`);
@@ -629,6 +630,14 @@ $('chat-instr-save').onclick = async () => {
     toast(text ? 'Instructions saved' : 'Instructions removed');
   } catch (e) { toast(e.message); }
 };
+// Starting to type wakes a model that was unloaded for idleness, so the answer does not wait for it to load.
+let chatWarmAt = 0;
+function chatWarm() {
+  if (Date.now() - chatWarmAt < 30000) return;
+  chatWarmAt = Date.now();
+  post('/api/chats/warm', { node: ($('chat-node') && $('chat-node').value) || 'auto', chat_id: chatCur ? chatCur.id : '' }).catch(() => {});
+}
+$('chat-text').addEventListener('input', chatWarm);
 $('chat-text').addEventListener('input', () => { const t = $('chat-text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + 'px'; });
 $('chat-stop').onclick = async () => { if (chatCur) { try { await post(`/api/chats/${chatCur.id}/stop`, {}); } catch (e) { toast(e.message); } } };
 // Make this a task: the conversation becomes the new task's request.

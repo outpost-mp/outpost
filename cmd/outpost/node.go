@@ -458,6 +458,11 @@ func (n *Node) sessionInner(welcomed *bool) error {
 				n.pushHeartbeat()
 				n.opStatus("rpc", "serve", "done", 0, 0, "")
 			}()
+		case "model.wake":
+			go func() { // the controller saw the user start typing: load an idle-unloaded model back now
+				n.llama.wake("")
+				n.pushHeartbeat()
+			}()
 		case "model.unload":
 			go func() {
 				n.llama.stop()

@@ -2,7 +2,7 @@
 
 This is the one document for what Outpost does, what was built when, what is proposed and what was dropped. The full behaviour of each feature is on the topic pages listed in [USER-GUIDE.md](USER-GUIDE.md); this page is the plan and the status. It replaces the separate roadmap and ideas lists that used to live outside the repo.
 
-Status (updated 2026-11-30): **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0; rows 24 and on are either proposals (24, 37) or built after 0.8.0 (25 to 36, 38 to 40, 44 to 47; see "Built since 0.8.0").** The release labels below (0.7, 0.8, 0.9, 1.0, 1.1) are the original 2026-10 grouping, which was folded into 0.8.0. The base version moved to **1.0.0** on 2026-11-28, at the owner's say-so, right before the multi-user work.
+Status (updated 2026-11-30): **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0; rows 24 and on are either proposals (24, 37) or built after 0.8.0 (25 to 36, 38 to 40, 44 to 48; see "Built since 0.8.0").** The release labels below (0.7, 0.8, 0.9, 1.0, 1.1) are the original 2026-10 grouping, which was folded into 0.8.0. The base version moved to **1.0.0** on 2026-11-28, at the owner's say-so, right before the multi-user work.
 Version policy: patch numbers go up automatically on every merge to main; the minor rolls after patch 19 (0.8.19 to 0.9.0); a major bump (1.0.0, 2.0.0) is chosen deliberately. Two-digit parts such as 0.10.0 are allowed. Threads never edit `const Version`.
 
 Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 0.8.0 on has been tested on the real cluster, real Windows or a real Mac**, apart from what the owner reports back; see the build notes below and [known-limits.md](known-limits.md).
@@ -56,6 +56,7 @@ Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 
 | 45 | Answers that feel like the big chat apps: a real system prompt (answer first, say when unsure, today's date), the model maker's recommended sampler settings per model family, and a short model-written title after a chat's first answer. Part of the 2026-12-02 "frontier feel" list (rows 45 to 49) | 1.0 | S | Built (this PR); untested with real local models and on the cluster |
 | 46 | Speed by default: a same-family draft model already on the node is used for speculative decoding, and an 8-bit KV cache is tried before moving the cache to RAM or cutting the context; both fall back to the plain load if llama-server will not start. Draft-free speculation (ngram, MTP) not built: depends on the shipped llama.cpp build. Part of the 2026-12-02 "frontier feel" list | 1.0 | S | Built (this PR); untested on real nodes: no measured speed-up, retry path tested only by unit tests |
 | 47 | Long chats keep their start: the part of a chat that no longer fits the model's context is summarized once by the answering node (refreshed about every four turns, on the same grid as the cut so the prompt cache survives) and put in the system message, instead of being dropped silently. Part of the 2026-12-02 "frontier feel" list | 1.0 | M | Built (this PR); untested with real local models: summary quality and the extra wait on slow nodes are unmeasured |
+| 48 | Warm up on typing: starting a message wakes a node whose model was unloaded for idleness (`POST /api/chats/warm`, node message `model.wake`), and a message sent before the model is back says "Loading the model on <node>". Part of the 2026-12-02 "frontier feel" list | 1.0 | S | Built (this PR); untested on real nodes: load times, and older nodes ignore the new message |
 
 Sizes: S is about a session of work, M two or three, L more than three. Each release ends with the build, test and zip routine described in `CLAUDE.md`.
 
@@ -303,7 +304,7 @@ When a task's artifacts include `outpost-<platform>` binaries, the result card o
 
 ---
 
-## Built since 0.8.0 (rows 25 to 47)
+## Built since 0.8.0 (rows 25 to 48)
 
 Dates are 2026-11 unless noted. Each row's user-facing behaviour is described on the topic pages; the notes here say what the row covers and where it changed an earlier row. **All of it is untested on the real cluster, real Windows and a real Mac** unless the owner has said otherwise; each row was covered by Go tests and the local e2e rig only, and the owner reviewed several UI changes.
 
