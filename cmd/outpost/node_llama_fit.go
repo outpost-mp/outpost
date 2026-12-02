@@ -2,7 +2,9 @@ package main
 
 import (
 	"log"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 
 	"outpost/internal/gguf"
@@ -72,7 +74,7 @@ func fitKV(shape *gguf.Shape, ml ModelLoad, vram, ram uint64, allowQ8 bool) (noO
 }
 
 // applyKVFit adjusts a load for the GPU and RAM this node has.
-func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, allowQ8 bool) {
+func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, weights int64, allowAuto bool) {
 	h := n.hello()
 	var vram uint64
 	for _, g := range h.GPUs {
@@ -95,7 +97,13 @@ func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, allowQ8 bool) {
 	if err != nil {
 		return
 	}
-	noOff, ctx, kv := fitKV(shape, *ml, vram, h.RAMBytes, allowQ8)
+	if allowAuto {
+		if m := autoMoE(shape, weights, *ml, vram); m != "" {
+			ml.CPUMoe = m
+			log.Printf("load %s: too big for the GPU; keeping the experts of %s layers in system RAM", ml.Name, map[bool]string{true: "all", false: m}[m == "all"])
+		}
+	}
+	noOff, ctx, kv := fitKV(shape, *ml, vram, h.RAMBytes, allowAuto)
 	if kv != "" {
 		ml.CacheType = kv
 		if ml.FlashAttn == "" {
@@ -113,4 +121,32 @@ func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, allowQ8 bool) {
 		log.Printf("load %s: the KV cache for the saved context does not fit the GPU; %s", ml.Name,
 			strings.TrimSpace(map[bool]string{true: "keeping it in RAM. ", false: ""}[noOff]+map[bool]string{true: "context lowered to fit.", false: ""}[ctx > 0]))
 	}
+}
+
+// autoMoE decides, for a mixture-of-experts model that does not fit the GPU, how many layers'
+// experts to keep in system RAM (--n-cpu-moe): just enough that the rest fits, which is much
+// faster than letting llama.cpp spill whole layers, because a token reads only a few experts.
+// It returns "all", a layer count, or "" when the model fits, is dense, or the user chose.
+func autoMoE(shape *gguf.Shape, weights int64, ml ModelLoad, vram uint64) string {
+	if shape == nil || shape.ExpertBytes <= 0 || shape.Layers <= 0 || weights <= 0 || vram == 0 ||
+		ml.GPULayers == "0" || ml.CPUMoe != "" || hasMoeArg(ml.ExtraArgs) || len(ml.RPC) > 0 {
+		return ""
+	}
+	ctx := ml.Ctx
+	if ctx <= 0 {
+		ctx = 8192
+	}
+	kv := math.Min(float64(shape.KVBytes(ctx*max(ml.Parallel, 1)))*kvCacheFactor(ml.CacheType), float64(vram)*kvFitShare) // fitKV keeps the rest in RAM
+	free := float64(vram)*0.9 - float64(600<<20) - kv
+	if float64(weights) <= free {
+		return ""
+	}
+	if float64(weights-shape.ExpertBytes) >= free {
+		return "all" // even the shared parts are tight: every expert goes to RAM
+	}
+	n := int(math.Ceil((float64(weights) - free) / (float64(shape.ExpertBytes) / float64(shape.Layers))))
+	if n >= shape.Layers {
+		return "all"
+	}
+	return strconv.Itoa(max(n, 1))
 }

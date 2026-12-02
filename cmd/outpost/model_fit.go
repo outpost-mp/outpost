@@ -37,7 +37,7 @@ func estimateModelBytes(weights int64, ctx int) int64 {
 		ctx = 8192
 	}
 	kv := int64(float64(weights) / (1 << 30) * float64(kvBytesPerGBTok) * float64(ctx))
-	return weights + kv + fitOverheadBytes
+	return weights + kv + fitOverheadBytes + weights/33 // about 3% for compute buffers that grow with the model
 }
 
 // nodeMemory returns the usable GPU memory and system RAM of a node. Apple

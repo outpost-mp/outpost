@@ -54,3 +54,35 @@ func TestFitKVTriesEightBitFirst(t *testing.T) {
 		t.Error("flash attention off: no compressed cache")
 	}
 }
+
+func TestAutoMoE(t *testing.T) {
+	const gib = 1 << 30
+	// 70 GiB of weights, 64 GiB of them experts, 48 layers.
+	shape := &gguf.Shape{Layers: 48, ExpertBytes: 64 * gib, FullBytesPerToken: 98 << 10}
+	ml := ModelLoad{Ctx: 32768}
+	if got := autoMoE(shape, 70*gib, ml, 8*gib); got != "all" {
+		t.Errorf("8 GiB card: even the shared parts are tight, want all, got %q", got)
+	}
+	n := autoMoE(shape, 70*gib, ml, 16*gib)
+	if n == "" || n == "all" {
+		t.Fatalf("16 GiB card: want a layer count, got %q", n)
+	}
+	if autoMoE(shape, 70*gib, ml, 96*gib) != "" {
+		t.Error("fits the card: nothing to move")
+	}
+	dense := &gguf.Shape{Layers: 48, FullBytesPerToken: 98 << 10}
+	if autoMoE(dense, 70*gib, ml, 16*gib) != "" {
+		t.Error("a dense model has no experts to move")
+	}
+	if autoMoE(shape, 70*gib, ml, 0) != "" {
+		t.Error("no GPU")
+	}
+	ml.CPUMoe = "10"
+	if autoMoE(shape, 70*gib, ml, 16*gib) != "" {
+		t.Error("the user chose")
+	}
+	ml.CPUMoe, ml.ExtraArgs = "", []string{"--cpu-moe"}
+	if autoMoE(shape, 70*gib, ml, 16*gib) != "" {
+		t.Error("the user chose in the extra arguments")
+	}
+}
