@@ -90,7 +90,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		}
 		ce := catalog[m.Name]
 		add(LoadOption{Name: m.Name, Label: m.Label, Bytes: m.BytesTotal, Ctx: m.Ctx, InLibrary: true,
-			Direct: m.Storage == "direct", Coding: ce != nil && ce.Coding, Vision: m.Vision, shape: pickShape(m.Shape, c.catShapes[m.Name])})
+			Direct: m.Storage == "direct", Coding: ce != nil && ce.Coding && !ce.Hidden, Vision: m.Vision, shape: pickShape(m.Shape, c.catShapes[m.Name])})
 		if m.Label == "" {
 			opts[len(opts)-1].Label = m.Name
 		}
@@ -102,7 +102,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		if m := c.models[e.ID]; m != nil && m.Status != "failed" {
 			continue // in the library (or on its way there)
 		}
-		add(LoadOption{Name: e.ID, Label: e.Label, Bytes: e.Bytes, Ctx: e.Ctx, Direct: true, Coding: e.Coding, Vision: e.MMProj != "", shape: c.catShapes[e.ID]})
+		add(LoadOption{Name: e.ID, Label: e.Label, Bytes: e.Bytes, Ctx: e.Ctx, Direct: true, Coding: e.Coding && !e.Hidden, Vision: e.MMProj != "", shape: c.catShapes[e.ID]})
 	}
 	// Rank the candidates that may be recommended (best_fit.go).
 	c.rankBestFit(id, n, opts, vram, ram, free, maxRecommended, target)

@@ -155,7 +155,7 @@ type suggestion struct {
 func suggestCoding(catalog []CatalogEntry, fits map[string][]NodeFit, limit int) []suggestion {
 	var out []suggestion
 	for _, e := range catalog {
-		if !e.Coding {
+		if !e.Coding || e.Hidden {
 			continue
 		}
 		best := fitNo

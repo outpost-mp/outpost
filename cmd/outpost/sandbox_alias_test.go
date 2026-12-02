@@ -19,6 +19,11 @@ func TestMain(m *testing.M) {
 	// in place. asyncwrite_test.go tests the background writer directly.
 	asyncStateWrites = false
 	autoTitleOff = true // chat tests count the model calls; chat_title_test.go turns it on
+	// The fit and placement tests use the small Qwen2.5-Coder models as stand-ins for "a coding model that
+	// fits a small node"; the catalog hides them from suggestions (hidden_models_test.go checks that).
+	for i := range modelCatalog {
+		modelCatalog[i].Hidden = false
+	}
 	os.Exit(m.Run())
 }
 
