@@ -346,6 +346,17 @@ func (l *llamaMgr) load(ml ModelLoad) {
 		l.n.touchModel(ml.Draft)
 		ml.DraftPath = p
 	}
+	// Nobody chose a draft model: use a small one of the same family that is already on this node.
+	autoDraft := false
+	if ml.Draft == "" && ml.GPULayers != "0" && !hasDraftArg(ml.ExtraArgs) {
+		if d := autoDraftFor(l.n.listModels(), ml.Name); d != "" {
+			if p, err := l.n.mainModelPath(d); err == nil {
+				ml.Draft, ml.DraftPath, autoDraft = d, p, true
+				l.n.touchModel(d)
+				log.Printf("load %s: speculative decoding with %s", ml.Name, d)
+			}
+		}
+	}
 	if c := l.n.ensureGPUCheck(rt, ml.Name); c != nil && (ml.GPULayers == "" || ml.GPULayers == "auto") {
 		switch {
 		case c.Slower:
@@ -354,14 +365,23 @@ func (l *llamaMgr) load(ml ModelLoad) {
 			ml.GPULayers = "0" // an integrated GPU is only used once it has been measured faster
 		}
 	}
-	l.n.applyKVFit(&ml, modelPath)
-	if err := l.start(rt, ml, modelPath, 0); err != nil {
-		fail("%v", err)
-		return
+	// Settings chosen here, not by the user (the draft model, an 8-bit cache), are tried first;
+	// if llama-server will not start with them, the load is repeated without them.
+	plain := ml
+	if autoDraft {
+		plain.Draft, plain.DraftPath = "", ""
 	}
-	l.n.opStatus(op, ml.Name, "loading", 0, 0, "")
-	l.n.pushHeartbeat()
-	if err := l.waitReady(15 * time.Minute); err != nil {
+	l.n.applyKVFit(&ml, modelPath, true)
+	autoKV := ml.CacheType != plain.CacheType
+	err = l.startAndWait(rt, ml, modelPath, op)
+	if err != nil && (autoDraft || autoKV) {
+		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, err)
+		l.stop()
+		ml = plain
+		l.n.applyKVFit(&ml, modelPath, false)
+		err = l.startAndWait(rt, ml, modelPath, op)
+	}
+	if err != nil {
 		l.stop()
 		fail("%v", err)
 		return
@@ -371,6 +391,26 @@ func (l *llamaMgr) load(ml ModelLoad) {
 	l.n.pushHeartbeat()
 	l.n.opStatus(op, ml.Name, "ready", 0, 0, "")
 	l.n.resendHello()
+}
+
+// startAndWait starts llama-server for a load and waits until it answers.
+func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op string) error {
+	if err := l.start(rt, ml, modelPath, 0); err != nil {
+		return err
+	}
+	l.n.opStatus(op, ml.Name, "loading", 0, 0, "")
+	l.n.pushHeartbeat()
+	return l.waitReady(15 * time.Minute)
+}
+
+// hasDraftArg reports whether the extra arguments already choose a draft model.
+func hasDraftArg(args []string) bool {
+	for _, a := range args {
+		if a == "-md" || a == "--model-draft" || a == "--spec-type" || strings.HasPrefix(a, "--model-draft=") {
+			return true
+		}
+	}
+	return false
 }
 
 // servingArgs are the cache, flash attention and draft model arguments.

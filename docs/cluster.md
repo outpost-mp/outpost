@@ -225,6 +225,8 @@ that node (up to 20). A *Saved settings for this node* list then appears at the 
 fills the form, and *Delete* removes it. Pool helpers are not part of a saved setting.
 
 
+**Automatic speed settings.** When you do not choose them, a node picks two settings itself while loading. If a much smaller model of the same family is already on its disk (for example Qwen3.5 4B for Qwen3.5 122B-A10B; the main model must be 4 GB or more and the draft under a quarter of its size), it is used as the draft model for speculative decoding, which gives the same answers faster. And when the KV cache for the chosen context would not fit half the GPU memory, an 8-bit cache (with flash attention) is tried before the cache is moved to RAM or the context is cut: it is close to lossless and about half the size. If llama-server will not start with either, the node repeats the load without them and logs why. Settings you choose in the Load dialog always win. Not done yet: draft-free speculation (it depends on the llama.cpp build).
+
 **Big contexts on a GPU.** If the KV cache for the chosen context would take more than half the GPU memory (for example settings saved on a CPU-only run, then a GPU is added), the node keeps the cache in RAM (`--no-kv-offload`) when RAM can hold it, and otherwise lowers the context to fit; the node log says so. Choose `--no-kv-offload` yourself under extra arguments to skip this.
 The three switches below are **on by default**, for new nodes and for any node that never had the switch saved. A switch you turned off yourself after this default arrived stays off; one you left off on an older version reads as never saved, so check it.
 
