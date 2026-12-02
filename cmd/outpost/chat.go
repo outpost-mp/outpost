@@ -81,6 +81,12 @@ type Chat struct {
 	ID    string `json:"id"`
 	Owner string `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
 	Title string `json:"title"`
+	// Summary stands in for the oldest messages once they no longer fit the model's context
+	// (chat_summary.go): it covers the first SumCount messages after the system message, and
+	// SumKey identifies exactly those messages, so a changed history is summarized again.
+	Summary  string `json:"summary,omitempty"`
+	SumCount int    `json:"sum_count,omitempty"`
+	SumKey   string `json:"sum_key,omitempty"`
 	// AutoTitle: the title is still the cut-down first message, so the first answer renames it (chat_title.go).
 	AutoTitle bool      `json:"auto_title,omitempty"`
 	Node      string    `json:"node"` // "auto" or a node id
@@ -620,8 +626,18 @@ const historyChunk = 8
 // fitHistory keeps the system message and as many of the latest messages as
 // fit about budget characters (the newest one always).
 func fitHistory(msgs []ChatMessage, budget int) []ChatMessage {
-	if len(msgs) <= 2 {
+	start := fitStart(msgs, budget)
+	if start <= 1 {
 		return msgs
+	}
+	return append([]ChatMessage{msgs[0]}, msgs[start:]...)
+}
+
+// fitStart is the index of the first message fitHistory keeps after the system
+// message; 1 when everything fits.
+func fitStart(msgs []ChatMessage, budget int) int {
+	if len(msgs) <= 2 {
+		return 1
 	}
 	used := len(msgs[0].Content)
 	start := len(msgs)
@@ -642,7 +658,7 @@ func fitHistory(msgs []ChatMessage, budget int) []ChatMessage {
 	for start < len(msgs)-1 && msgs[start].Role != "user" {
 		start++
 	}
-	return append([]ChatMessage{msgs[0]}, msgs[start:]...)
+	return start
 }
 
 // answerChat waits for a free node, runs the call and returns the assistant message.
@@ -736,6 +752,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	c.mu.Unlock()
 	c.chatSw.touch(node, loaded)
 	ran := false
+	hist, sumNote := c.withSummary(ctx, chatID, node, hist, ctxTok, maxOut)
 	pre := stashBriefFrom(ctx)
 	pj := projectCtxFrom(ctx) // nil in a plain chat, which builds its request exactly as before projects had chats
 	if pj != nil {
@@ -766,6 +783,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	}
 	note = joinNotes(note, thinkNote)
 	note = joinNotes(note, contNote)
+	note = joinNotes(note, sumNote)
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
 		return ChatMsg{Role: "assistant", Node: name, Error: "stopped", Runs: run.done(), Reads: pj.notes()}, ""
