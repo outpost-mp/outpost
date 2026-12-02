@@ -23,6 +23,7 @@ See also [SECURITY.md](../SECURITY.md) for the security model and its limits (th
   (8444), which the controller must be able to reach. A failed build does not start fix rounds.
 - Agent fix rounds cost more per round than the old single request, because the conversation is sent
   again on every step.
+- **DeepSeek V4.1 Flash** (three Unsloth quants in the model catalog, marked *Special build*) is huge (233 to 395 GB to download) and, going by Unsloth's guide, needs a llama.cpp build with DeepSeek V4.1 support (the guide uses pull request #30817) and the extra Load arguments `--load-mode mmap --lazy-mode on`; whether the llama.cpp build Outpost downloads can load it is unconfirmed. Outpost sizes it by what stays in memory (122 to 234 GB), not by the whole download, with its usual margin, so a 128 GB machine will not show it as fitting. It is never suggested or placed automatically. Untested on any real machine.
 - Vision projector (`mmproj`) file names and sizes in the model catalog are assumptions; check them
   the first time you download a Vision model. The Claude web search tool name and its price are
   unverified against the live API, and so are OpenRouter's web plugin (planner and chat
