@@ -29,7 +29,9 @@ type LoadOption struct {
 	SpeedSrc  string  `json:"speed_source,omitempty"` // estimate | calibrated | measured
 	SpeedLow  bool    `json:"speed_low,omitempty"`    // below the usable speed: show a warning
 	SpeedNote string  `json:"speed_note,omitempty"`   // e.g. "Expect ~7.9 tok/s (...)", with a plain warning when slow
-	shape     *ModelShape
+	// ExpertsInRAM: a mixture-of-experts model that runs with its experts in system RAM and the rest in VRAM (the node does that on its own when it loads it).
+	ExpertsInRAM bool `json:"experts_in_ram,omitempty"`
+	shape        *ModelShape
 }
 
 // loadOptionsFor lists what a node can load: ready library models and catalog

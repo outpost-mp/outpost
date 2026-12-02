@@ -154,6 +154,9 @@ func (c *Controller) rankBestFit(id string, n *NodeRec, opts []LoadOption, vram,
 			cpu := estimateCPUTokPerSec(h, cost)
 			inV := float64(uv) / float64(o.Need)
 			o.EstTPS, o.SpeedSrc = cpu/((1-inV)+inV/gpuSpeedup(h)), "split"
+			if t, ok := moeExpertsInRAMTPS(cpu, gpuSpeedup(h), o.Bytes, o.shape, uv); ok && cost.Sparse {
+				o.EstTPS, o.ExpertsInRAM = t, true
+			}
 			if b := n.Bench; b != nil && b.Model == o.Name && max(b.GenTPS, b.TokPerSec) > 0 {
 				o.EstTPS, o.SpeedSrc = b.GenTPS, "measured"
 				if o.EstTPS <= 0 {
@@ -229,6 +232,9 @@ func bestFitReason(o *LoadOption, top bool, vram, ram, usableVRAM int64, apple b
 		return s
 	case fitSplit:
 		how := fmt.Sprintf("(needs about %s: %s in VRAM, the rest in system RAM)", need, humanBytes(min(usableVRAM, o.Need)))
+		if o.ExpertsInRAM {
+			how = fmt.Sprintf("(needs about %s: the shared parts in VRAM, the experts in system RAM, only a few of them are read per token)", need)
+		}
 		switch {
 		case top && !o.SpeedLow:
 			return "Biggest coding model that should stay fast on this node with part of it in system RAM " + how
@@ -301,4 +307,23 @@ func gpuSpeedup(h *Hello) float64 {
 		return min(max(h.GPUCheck.GPUTPS/h.GPUCheck.CPUTPS, 1), 20)
 	}
 	return splitGPUSpeedup
+}
+
+// moeExpertsInRAMTPS estimates a mixture-of-experts model run with its experts in system RAM
+// and everything else on the GPU (what the node does when the model is too big for the card):
+// each token reads its few active experts at the CPU's pace and the shared parts at the GPU's.
+// cpuTPS is the speed of reading the model's active bytes on the CPU alone. ok is false for a
+// dense model or one whose shared parts do not fit the card.
+func moeExpertsInRAMTPS(cpuTPS, speedup float64, fileBytes int64, s *ModelShape, usableVRAM int64) (float64, bool) {
+	if s == nil || s.ExpertBytes <= 0 || cpuTPS <= 0 || speedup <= 0 {
+		return 0, false
+	}
+	nonExpert := fileBytes - s.ExpertBytes
+	if nonExpert <= 0 || float64(nonExpert)*1.15 > float64(usableVRAM) {
+		return 0, false
+	}
+	active := s.ActiveBytes(fileBytes)
+	activeExp := float64(max(active-nonExpert, active/10))
+	bw := cpuTPS * float64(active) // bytes a second the CPU reads
+	return 1 / (activeExp/bw + float64(nonExpert)/(bw*speedup)), true
 }

@@ -371,14 +371,18 @@ func (l *llamaMgr) load(ml ModelLoad) {
 	if autoDraft {
 		plain.Draft, plain.DraftPath = "", ""
 	}
-	l.n.applyKVFit(&ml, modelPath, true)
-	autoKV := ml.CacheType != plain.CacheType
+	var weights int64
+	for _, f := range m.Files {
+		weights += f.Bytes
+	}
+	l.n.applyKVFit(&ml, modelPath, weights, true)
+	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe
 	err = l.startAndWait(rt, ml, modelPath, op)
 	if err != nil && (autoDraft || autoKV) {
 		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, err)
 		l.stop()
 		ml = plain
-		l.n.applyKVFit(&ml, modelPath, false)
+		l.n.applyKVFit(&ml, modelPath, weights, false)
 		err = l.startAndWait(rt, ml, modelPath, op)
 	}
 	if err != nil {
