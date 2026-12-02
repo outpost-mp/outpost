@@ -1,0 +1,184 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// cliStub is a controller stub: statuses are served in order, one per task GET.
+func cliStub(t *testing.T, statuses []string, tests string) (*httptest.Server, *int32) {
+	t.Helper()
+	var gets, approves int32
+	mux := http.NewServeMux()
+	auth := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer tok" {
+				writeJSON(w, 401, map[string]string{"error": "bad token"})
+				return
+			}
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("POST /api/tasks", auth(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Errorf("not multipart: %v", err)
+		}
+		var req createReq
+		json.Unmarshal([]byte(r.FormValue("payload")), &req)
+		if req.Prompt != "make it" || req.Project != "p1" {
+			t.Errorf("payload %+v", req)
+		}
+		writeJSON(w, 200, map[string]string{"id": "task_1"})
+	}))
+	mux.HandleFunc("GET /api/tasks/task_1", auth(func(w http.ResponseWriter, r *http.Request) {
+		i := int(atomic.AddInt32(&gets, 1)) - 1
+		if i >= len(statuses) {
+			i = len(statuses) - 1
+		}
+		writeJSON(w, 200, map[string]any{"id": "task_1", "status": statuses[i], "test_status": tests,
+			"messages": []map[string]any{{"kind": "questions", "questions": []Question{{ID: "q", Question: "Which?", Options: []string{"a", "b"}}}}}})
+	}))
+	mux.HandleFunc("POST /api/tasks/task_1/approve", auth(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&approves, 1)
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}))
+	mux.HandleFunc("GET /api/tasks", auth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, []taskSummary{{ID: "task_1", Title: "t", Status: "running"}})
+	}))
+	mux.HandleFunc("GET /api/state", auth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"nodes": []map[string]any{{"name": "n1", "online": true, "heartbeat": map[string]any{"loaded_model": "m.gguf"}}}})
+	}))
+	return httptest.NewTLSServer(mux), &approves
+}
+
+func fpOf(s *httptest.Server) string { return certFingerprint(s.Certificate().Raw) }
+
+func runWith(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	return runCLI(args, &out, &errOut), out.String(), errOut.String()
+}
+
+func TestCLIStatusAndPin(t *testing.T) {
+	srv, _ := cliStub(t, []string{"done"}, "")
+	defer srv.Close()
+	t.Setenv("OUTPOST_TOKEN", "tok")
+	if code, out, _ := runWith(t, "status", "--controller", srv.URL, "--fingerprint", fpOf(srv)); code != 0 || !strings.Contains(out, "n1") || !strings.Contains(out, "m.gguf") {
+		t.Fatalf("status: %d %q", code, out)
+	}
+	if code, _, e := runWith(t, "status", "--controller", srv.URL, "--fingerprint", strings.Repeat("0", 64)); code != cliConnError || !strings.Contains(e, "mismatch") {
+		t.Fatalf("wrong pin: %d %q", code, e)
+	}
+	// no fingerprint and an untrusted certificate: exit 3 and the fingerprint is shown
+	if code, _, e := runWith(t, "status", "--controller", srv.URL); code != cliConnError || !strings.Contains(e, fpOf(srv)) {
+		t.Fatalf("no pin: %d %q", code, e)
+	}
+	t.Setenv("OUTPOST_TOKEN", "")
+	if code, _, _ := runWith(t, "status", "--controller", srv.URL, "--fingerprint", fpOf(srv)); code != cliConnError {
+		t.Fatalf("missing token: %d", code)
+	}
+	t.Setenv("OUTPOST_TOKEN", "wrong")
+	if code, _, e := runWith(t, "status", "--controller", srv.URL, "--fingerprint", fpOf(srv)); code != cliConnError || !strings.Contains(e, "bad token") {
+		t.Fatalf("wrong token: %d %q", code, e)
+	}
+}
+
+func TestCLITrustOnFirstUse(t *testing.T) {
+	srv, _ := cliStub(t, []string{"done"}, "")
+	defer srv.Close()
+	t.Setenv("OUTPOST_TOKEN", "tok")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	if code, _, e := runWith(t, "status", "--controller", srv.URL, "--trust"); code != 0 {
+		t.Fatalf("trust: %d %q", code, e)
+	}
+	if code, _, e := runWith(t, "status", "--controller", srv.URL); code != 0 { // remembered
+		t.Fatalf("remembered: %d %q", code, e)
+	}
+}
+
+func TestCLIRunWaitExitCodes(t *testing.T) {
+	t.Setenv("OUTPOST_TOKEN", "tok")
+	cases := []struct {
+		name     string
+		statuses []string
+		tests    string
+		extra    []string
+		want     int
+		approves int32
+	}{
+		{"passed", []string{"planning", "running", "done"}, "passed", nil, cliOK, 0},
+		{"no tests", []string{"done"}, "", nil, cliOK, 0},
+		{"tests failing", []string{"done"}, "failing", nil, cliFailed, 0},
+		{"failed", []string{"running", "failed"}, "", nil, cliFailed, 0},
+		{"questions", []string{"awaiting_answers"}, "", nil, cliNeedsYou, 0},
+		{"plan without approve", []string{"awaiting_approval"}, "", nil, cliNeedsYou, 0},
+		{"approve", []string{"awaiting_approval", "awaiting_approval", "done"}, "passed", []string{"--approve"}, cliOK, 1},
+		{"timeout", []string{"running"}, "", []string{"--timeout", "30ms"}, cliTimeout, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv, approves := cliStub(t, c.statuses, c.tests)
+			defer srv.Close()
+			args := append([]string{"task", "run", "make it", "--project", "p1", "--wait", "--poll", "5ms", "--controller", srv.URL, "--fingerprint", fpOf(srv)}, c.extra...)
+			if code, _, e := runWith(t, args...); code != c.want {
+				t.Fatalf("exit %d, want %d (%s)", code, c.want, e)
+			}
+			if got := atomic.LoadInt32(approves); got != c.approves {
+				t.Fatalf("approves %d, want %d", got, c.approves)
+			}
+		})
+	}
+	_ = time.Second
+}
+
+func TestCLIRunWithoutWaitPrintsID(t *testing.T) {
+	t.Setenv("OUTPOST_TOKEN", "tok")
+	srv, _ := cliStub(t, []string{"running"}, "")
+	defer srv.Close()
+	code, out, _ := runWith(t, "task", "run", "make it", "--project", "p1", "--controller", srv.URL, "--fingerprint", fpOf(srv))
+	if code != 0 || strings.TrimSpace(out) != "task_1" {
+		t.Fatalf("%d %q", code, out)
+	}
+}
+
+func TestCLIUnzipSafe(t *testing.T) {
+	mk := func(names ...string) []byte {
+		var b bytes.Buffer
+		zw := zip.NewWriter(&b)
+		for _, n := range names {
+			w, _ := zw.Create(n)
+			w.Write([]byte("x"))
+		}
+		zw.Close()
+		return b.Bytes()
+	}
+	dir := t.TempDir()
+	if err := unzipSafe(mk("a/b.txt", "c.txt"), dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a", "b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"../evil", "a/../../evil", "/abs", `a\..\evil`} {
+		if err := unzipSafe(mk(bad), t.TempDir()); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestSplitPrompt(t *testing.T) {
+	p, rest := splitPrompt([]string{"--project", "p1", "do it", "--wait"})
+	if p != "do it" || strings.Join(rest, " ") != "--project p1 --wait" {
+		t.Fatalf("%q %v", p, rest)
+	}
+}
