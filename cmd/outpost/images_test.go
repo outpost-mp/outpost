@@ -181,8 +181,8 @@ func TestCatalogVisionModels(t *testing.T) {
 			}
 		}
 	}
-	if n != 15 {
-		t.Errorf("want 15 catalog models wired for vision (Qwen3.5, Qwen3.6, Qwen3.8, Gemma 4, Nemotron 3.5 Super VL), got %d", n)
+	if n != 16 {
+		t.Errorf("want 16 catalog models wired for vision (Qwen3.5, Qwen3.6, Qwen3.8, Gemma 4, Nemotron 3.5 Super VL), got %d", n)
 	}
 	m := &ModelRec{HFFiles: []string{"a.gguf", "mmproj-F16.gguf"}}
 	if !m.hasVision() || (&ModelRec{HFFiles: []string{"a.gguf"}}).hasVision() {

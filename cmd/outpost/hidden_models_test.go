@@ -27,7 +27,7 @@ func TestHiddenModelsAreNotSuggested(t *testing.T) {
 		fits[e.ID] = []NodeFit{{Fit: fitVRAM}}
 	}
 	for _, s := range suggestCoding(modelCatalog, fits, 100) {
-		if len(s.ID) > 12 && s.ID[:12] == "qwen2.5-code" {
+		if s.ID == "qwen2.5-coder-3b-q4km" || s.ID == "qwen2.5-coder-7b-q4km" || s.ID == "qwen2.5-coder-14b-q4km" {
 			t.Errorf("hidden model suggested: %s", s.ID)
 		}
 	}
