@@ -73,9 +73,10 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 	var opts []LoadOption
 	add := func(o LoadOption) {
 		o.OnNode = onNode[o.Name]
-		o.Need = estimateModelBytes(o.Bytes, o.Ctx)
+		resident := memBytes(o.Name, o.Bytes)
+		o.Need = estimateModelBytes(resident, o.Ctx)
 		if o.shape != nil && o.Ctx > 0 { // real KV size from the GGUF header
-			o.Need = o.Bytes + o.shape.KVBytes(o.Ctx) + fitOverheadBytes
+			o.Need = resident + o.shape.KVBytes(o.Ctx) + fitOverheadBytes
 		}
 		o.Fit = fitNo
 		if buildOK {

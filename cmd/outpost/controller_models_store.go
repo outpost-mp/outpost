@@ -31,12 +31,12 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	catFits := map[string][]NodeFit{}
 	for _, m := range models {
 		if m.Status == "ready" {
-			fits[m.Name] = c.nodeFitsLocked(m.BytesTotal, m.Ctx)
+			fits[m.Name] = c.nodeFitsLocked(memBytes(m.Name, m.BytesTotal), m.Ctx)
 		}
 	}
 	cat := catalogNow()
 	for _, e := range cat {
-		catFits[e.ID] = c.nodeFitsLocked(e.Bytes, e.Ctx)
+		catFits[e.ID] = c.nodeFitsLocked(memBytes(e.ID, e.Bytes), e.Ctx)
 	}
 	recommended := map[string]LoadOption{}
 	for id := range c.nodes {

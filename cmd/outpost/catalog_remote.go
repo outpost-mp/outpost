@@ -80,6 +80,8 @@ func checkCatalog(cf *catalogFile) error {
 			return errors.New(where + ": bad size")
 		case e.Ctx < 0 || e.Ctx > 1<<20 || e.MinRAMGB < 0 || e.MinRAMGB > 4096:
 			return errors.New(where + ": bad context or RAM figure")
+		case e.ResidentBytes < 0 || e.ResidentBytes > e.Bytes || len(e.NeedsBuild) > 120:
+			return errors.New(where + ": bad resident size or build note")
 		case len(e.Notes) > 600 || len(e.For) > 200:
 			return errors.New(where + ": text too long")
 		}
