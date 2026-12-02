@@ -32,23 +32,32 @@ func kvCacheFactor(cacheType string) float64 {
 // 25 GB, which a Vulkan or CUDA llama-server puts on the GPU even with experts
 // on the CPU, and then cannot create its context). It returns whether to keep
 // the cache in RAM (--no-kv-offload) and the context per slot to use (0 = as
-// asked). vram is the total GPU memory, ram the machine's.
-func fitKV(shape *gguf.Shape, ml ModelLoad, vram, ram uint64) (noOffload bool, ctx int) {
+// asked). vram is the total GPU memory, ram the machine's. When the cache does
+// not fit as it is and nobody chose a cache type, an 8-bit cache is tried first
+// (cacheType "q8_0"): it is close to lossless and about half the size, so the
+// context stays long. allowQ8 turns that off.
+func fitKV(shape *gguf.Shape, ml ModelLoad, vram, ram uint64, allowQ8 bool) (noOffload bool, ctx int, cacheType string) {
 	if shape == nil || ml.Ctx <= 0 || vram == 0 || ml.GPULayers == "0" {
-		return false, 0
+		return false, 0, ""
 	}
 	for _, a := range ml.ExtraArgs {
-		if a == "--no-kv-offload" || a == "-nkvo" {
-			return false, 0
+		if a == "--no-kv-offload" || a == "-nkvo" || a == "-ctk" || a == "--cache-type-k" {
+			return false, 0, ""
 		}
 	}
 	slots := max(ml.Parallel, 1)
 	kvAt := func(c int) float64 { return float64(shape.KVBytes(c*slots)) * kvCacheFactor(ml.CacheType) }
 	if kvAt(ml.Ctx) <= float64(vram)*kvFitShare {
-		return false, 0
+		return false, 0, ""
+	}
+	if allowQ8 && ml.CacheType == "" && ml.FlashAttn != "off" {
+		ml.CacheType, cacheType = "q8_0", "q8_0"
+		if kvAt(ml.Ctx) <= float64(vram)*kvFitShare {
+			return false, 0, cacheType
+		}
 	}
 	if kvAt(ml.Ctx) <= float64(ram)*kvRAMShare {
-		return true, 0
+		return true, 0, cacheType
 	}
 	// Too big even for RAM: shrink the context until it fits in RAM.
 	budget := float64(ram) * kvRAMShare
@@ -59,11 +68,11 @@ func fitKV(shape *gguf.Shape, ml ModelLoad, vram, ram uint64) (noOffload bool, c
 	for c > 2048 && kvAt(c) > budget {
 		c = c / 2 / 256 * 256
 	}
-	return ram > 0, max(c, 2048)
+	return ram > 0, max(c, 2048), cacheType
 }
 
 // applyKVFit adjusts a load for the GPU and RAM this node has.
-func (n *Node) applyKVFit(ml *ModelLoad, modelPath string) {
+func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, allowQ8 bool) {
 	h := n.hello()
 	var vram uint64
 	for _, g := range h.GPUs {
@@ -86,7 +95,14 @@ func (n *Node) applyKVFit(ml *ModelLoad, modelPath string) {
 	if err != nil {
 		return
 	}
-	noOff, ctx := fitKV(shape, *ml, vram, h.RAMBytes)
+	noOff, ctx, kv := fitKV(shape, *ml, vram, h.RAMBytes, allowQ8)
+	if kv != "" {
+		ml.CacheType = kv
+		if ml.FlashAttn == "" {
+			ml.FlashAttn = "on" // a compressed cache needs flash attention
+		}
+		log.Printf("load %s: the KV cache at full size does not fit the GPU; using an 8-bit cache", ml.Name)
+	}
 	if noOff {
 		ml.ExtraArgs = append(ml.ExtraArgs, "--no-kv-offload")
 	}
