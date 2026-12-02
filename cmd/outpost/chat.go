@@ -87,6 +87,8 @@ type Chat struct {
 	Summary  string `json:"summary,omitempty"`
 	SumCount int    `json:"sum_count,omitempty"`
 	SumKey   string `json:"sum_key,omitempty"`
+	// Loading is the name of the node that is loading its idle-unloaded model back for the answer being written; the page says so.
+	Loading string `json:"loading,omitempty"`
 	// AutoTitle: the title is still the cut-down first message, so the first answer renames it (chat_title.go).
 	AutoTitle bool      `json:"auto_title,omitempty"`
 	Node      string    `json:"node"` // "auto" or a node id
@@ -162,7 +164,7 @@ func (c *Controller) loadChats() {
 		if json.Unmarshal(b, ch) != nil || ch.ID+".json" != e.Name() {
 			continue
 		}
-		ch.dir, ch.Busy, ch.RunOn, ch.Research, ch.Prompt, ch.Reading = c.chatsDir(), "", "", nil, nil, nil
+		ch.dir, ch.Busy, ch.RunOn, ch.Research, ch.Prompt, ch.Reading, ch.Loading = c.chatsDir(), "", "", nil, nil, nil, ""
 		c.chats[ch.ID] = ch
 	}
 }
@@ -188,6 +190,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chats/{id}/run-file", c.auth(c.handleChatRunFile))
 	mux.HandleFunc("GET /api/chats/{id}/events", c.authSession(c.handleChatEvents))
 	mux.HandleFunc("POST /api/chats/{id}/edit", c.auth(c.handleChatEdit))
+	mux.HandleFunc("POST /api/chats/warm", c.auth(c.handleChatWarm))
 	mux.HandleFunc("POST /api/chats/{id}/prompt", c.auth(c.handleChatPrompt))
 	mux.HandleFunc("POST /api/chats/{id}/react", c.auth(c.handleChatReact))
 	mux.HandleFunc("POST /api/chats/{id}/regenerate", c.auth(c.handleChatRegenerate))
@@ -751,6 +754,10 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	}
 	c.mu.Unlock()
 	c.chatSw.touch(node, loaded)
+	if hb := c.hbOf(node); hb != nil && hb.IdleUnloaded {
+		c.setChatLoading(chatID, name)
+		defer c.setChatLoading(chatID, "")
+	}
 	ran := false
 	hist, sumNote := c.withSummary(ctx, chatID, node, hist, ctxTok, maxOut)
 	pre := stashBriefFrom(ctx)

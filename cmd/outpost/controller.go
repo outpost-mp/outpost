@@ -204,6 +204,7 @@ type Controller struct {
 	resumeWake chan struct{}
 	reserved   map[string]int // calls holding a node (see slotsLocked)
 	cooldown   map[string]time.Time
+	warmed     map[string]time.Time // when each node was last asked to load its idle-unloaded model back (chat_warm.go)
 	restarts   map[string]time.Time
 	poolStale  map[string]time.Time // main node -> when a helper reconnected
 	woken      map[string]time.Time // Wake-on-LAN packets sent, by node (wol.go)

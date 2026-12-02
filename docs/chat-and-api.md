@@ -141,6 +141,8 @@ up). Reports from local models are drafts: check the sources. Untested: live Duc
 
 **Long chats keep their start.** When a chat is longer than the model's context, the oldest messages used to be dropped silently. Now the part that is about to be cut is summarized once by the node that is answering (about 250 words, under a minute on a small model), and the notes go into the system message, so the model still knows the goals, names and decisions from the start. The cut moves in steps of four turns, so a new summary is made about once every four turns and the node's cached prompt stays valid in between. Answers that used a summary say so in their note line. If the summary cannot be made, the oldest messages are dropped as before. The messages themselves stay in the chat in full.
 
+**Waking an idle model.** A node that unloaded its model for idleness loads it back when you start typing in the chat box (once per 30 seconds, and only when no other node could answer right now), so the answer does not wait for the load. If you send before it is back, the answer area says *Loading the model on <node>*. Pinned nodes and models are woken the same way; project planner chats and Research are not. GPUs that stepped aside for a game are left alone. Older nodes ignore the request, so the first message waits for the load as before.
+
 **Day lines and jumping to the latest.** A line above the first message of each day says when it was
 (Today, Yesterday, the weekday, or the date). When you have scrolled well above the end of a long
 conversation, a round **↓** button appears above the message box and takes you back to the latest message.
