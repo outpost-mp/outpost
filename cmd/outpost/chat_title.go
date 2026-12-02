@@ -1,0 +1,71 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// A new chat starts with its first message cut to 60 characters as the title. After the
+// first answer, the model that gave it is asked once for a short real title, as the
+// big chat apps do. Any failure keeps the cut-down title.
+
+// autoTitleOff switches the title call off; the tests that count a chat's model calls turn it off.
+var autoTitleOff bool
+
+const chatTitleAsk = "Give this conversation a title of 3 to 6 words that says what it is about. " +
+	"Reply with the title only: no quotes, no full stop, no explanation."
+
+// cleanChatTitle turns a model's reply into a title, or "" when it is not usable.
+func cleanChatTitle(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	s = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(s, "Title:"), "title:"))
+	s = strings.Trim(s, "\"'`*#“”‘’ ")
+	s = strings.TrimRight(s, ".:;,")
+	if n := utf8.RuneCountInString(s); n < 3 || n > 80 || len(strings.Fields(s)) > 12 {
+		return ""
+	}
+	return chatTitle(s)
+}
+
+// maybeAutoTitle asks for the title of a chat whose title is still the automatic one.
+// hist is the conversation the answer was given to. It runs in the background and
+// asks only once per chat.
+func (c *Controller) maybeAutoTitle(ch *Chat, hist []ChatMessage, answer string) {
+	ch.mu.Lock()
+	if autoTitleOff || !ch.AutoTitle || strings.TrimSpace(answer) == "" {
+		ch.mu.Unlock()
+		return
+	}
+	ch.AutoTitle = false
+	node, old := ch.aff.node, ch.Title
+	ch.mu.Unlock()
+	if node == "" {
+		return
+	}
+	hist = append(append([]ChatMessage(nil), hist...), ChatMessage{Role: "assistant", Content: answer}, ChatMessage{Role: "user", Content: chatTitleAsk})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		spec := InferenceSpec{Messages: fitHistory(hist, (c.nodeCtx(node)-64)*3), Params: InferenceParams{MaxTokens: 32, NoThink: true}}
+		out, err := c.runInferenceJob(ctx, node, spec, "Chat: title", time.Minute)
+		if err != nil || out == nil {
+			return
+		}
+		t := cleanChatTitle(out.Text)
+		if t == "" {
+			return
+		}
+		ch.mu.Lock()
+		if ch.Title == old { // the user has not renamed it meanwhile
+			ch.Title = t
+			ch.saveLocked()
+		}
+		ch.mu.Unlock()
+		taskLive.changed("chat_" + ch.ID)
+	}()
+}

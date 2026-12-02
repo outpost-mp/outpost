@@ -157,7 +157,7 @@ func (c *Controller) compareSide(ctx context.Context, cmp *Compare, i int, node 
 	maxOut := chatOutCap(ctxTok, c.nodeSpeed(got))
 	start := time.Now()
 	out, err := c.runInferenceJob(ctx, got, InferenceSpec{Messages: []ChatMessage{
-		{Role: "system", Content: chatBaseSystem},
+		{Role: "system", Content: chatBase()},
 		{Role: "user", Content: cmp.Prompt},
 	}, Params: InferenceParams{MaxTokens: maxOut}}, "Compare", chatTimeout)
 	secs := time.Since(start).Seconds()

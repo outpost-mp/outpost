@@ -380,7 +380,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 			return err.Error(), true
 		}
 		defer run.release()
-		out, err := c.apiInfer(ctx, run, InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: chatBaseSystem}, {Role: "user", Content: prompt}}}, "MCP: ask", nil)
+		out, err := c.apiInfer(ctx, run, InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: chatBase()}, {Role: "user", Content: prompt}}}, "MCP: ask", nil)
 		if err != nil {
 			return err.Error(), true
 		}

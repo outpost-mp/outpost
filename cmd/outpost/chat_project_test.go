@@ -77,7 +77,7 @@ func TestPlainChatRequestUnchanged(t *testing.T) {
 		t.Fatalf("%d model calls, want 2", len(specs))
 	}
 	// The system message, written out: base text, instructions, then whatever the offer paragraph says.
-	wantSys := "You are a helpful, concise assistant. Format code in fenced blocks." +
+	wantSys := chatBase() +
 		"\n\nFollow these instructions from the user for this chat:\nBe brief." +
 		c.offerPrompt(offerScope{chat: ch})
 	for i, s := range specs {
@@ -136,7 +136,7 @@ func TestPlainChatToolsUnchanged(t *testing.T) {
 	if strings.Join(names, ",") != "web_search,read_page" {
 		t.Fatalf("tools %v", names)
 	}
-	wantSys := "You are a helpful, concise assistant. Format code in fenced blocks." + c.offerPrompt(offerScope{chat: c.getChat(id)}) + chatToolSystem
+	wantSys := chatBase() + c.offerPrompt(offerScope{chat: c.getChat(id)}) + chatToolSystem
 	if first.Messages[0].Content != wantSys {
 		t.Fatalf("system:\n%q\nwant\n%q", first.Messages[0].Content, wantSys)
 	}
@@ -162,6 +162,7 @@ func testProjectIn(t *testing.T, c *Controller, id, name string) *Project {
 func TestProjectChatPrefixStable(t *testing.T) {
 	c := chatController(t)
 	p := testProjectIn(t, c, "proj_a", "dice")
+	c.nodes["n"].LoadPrefs.Ctx = 8192 // the project prompt is long; the fake node echoes it back each turn
 	p.Instructions, p.TestCommand = "Use pytest.", "pytest -q"
 	os.WriteFile(filepath.Join(p.repoDir(), "roll.py"), []byte("def roll(): pass\n"), 0o644)
 	var specs []InferenceSpec
@@ -198,7 +199,7 @@ func TestProjectChatPrefixStable(t *testing.T) {
 		t.Fatalf("%d turns with tools among %d calls", len(firsts), len(specs))
 	}
 	sys := firsts[0].Messages[0].Content
-	for _, want := range []string{"helpful, concise assistant", `"dice"`, "[start task]", "Use pytest.", "pytest -q", "read-only tools", "web search is off"} {
+	for _, want := range []string{"helpful assistant", `"dice"`, "[start task]", "Use pytest.", "pytest -q", "read-only tools", "web search is off"} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("system message lacks %q:\n%s", want, sys)
 		}

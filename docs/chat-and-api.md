@@ -137,6 +137,8 @@ calling, get one search per lane instead. Each answer can take a while (up to 45
 up). Reports from local models are drafts: check the sources. Untested: live DuckDuckGo with several lanes
 (rate limits), real models, and more than one node running lanes at once.
 
+**How answers are shaped.** Every chat starts with a system message that asks the model to answer first, without greeting or filler, to say so when it is unsure instead of guessing, and it tells the model today's date (local models do not know it). Outpost also sends each model family's recommended sampler settings (temperature, top-p, top-k, min-p) from its model card when you did not choose any: Qwen, Gemma, gpt-oss, Devstral and Mistral, DeepSeek and Llama. An unknown model keeps llama-server's own defaults, and anything a tool or the API sends itself wins. After the first answer in a plain chat, the model that gave it is asked once for a 3 to 6 word title that replaces the cut-down first message; if that fails, or you renamed the chat meanwhile, the title stays as it is.
+
 **Day lines and jumping to the latest.** A line above the first message of each day says when it was
 (Today, Yesterday, the weekday, or the date). When you have scrolled well above the end of a long
 conversation, a round **↓** button appears above the message box and takes you back to the latest message.
