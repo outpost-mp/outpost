@@ -18,6 +18,7 @@ func TestMain(m *testing.M) {
 	// still being written in the background would break that, so tests write
 	// in place. asyncwrite_test.go tests the background writer directly.
 	asyncStateWrites = false
+	autoTitleOff = true // chat tests count the model calls; chat_title_test.go turns it on
 	os.Exit(m.Run())
 }
 

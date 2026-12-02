@@ -329,6 +329,7 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 	ch.mu.Lock()
 	if req.Title != nil {
 		ch.Title = title
+		ch.AutoTitle = false
 	}
 	if req.Group != nil {
 		ch.GroupID = *req.Group

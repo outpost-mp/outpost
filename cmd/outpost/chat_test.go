@@ -56,6 +56,9 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 			mu.Unlock()
 			last := spec.Messages[len(spec.Messages)-1].Content
 			reply := "echo: " + last
+			if last == chatTitleAsk {
+				reply = "\"Greeting a stranger.\""
+			}
 			send := func(stream, data string) {
 				o, _ := json.Marshal(JobOutput{JobID: jd.JobID, Stream: stream, Data: data, Tokens: 1})
 				c.handleNodeMessage(id, &Envelope{Type: "job.output", Body: o})

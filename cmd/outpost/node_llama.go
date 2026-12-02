@@ -648,6 +648,7 @@ func (l *llamaMgr) chatP(ctx context.Context, spec InferenceSpec, emit func(reas
 	if spec.Params.FrequencyPenalty != nil {
 		body["frequency_penalty"] = *spec.Params.FrequencyPenalty
 	}
+	applySampling(body, model, spec.Params.NoThink) // the model maker's sampler settings, for what the caller left out
 	if spec.Params.NoThink {
 		body["chat_template_kwargs"] = map[string]any{"enable_thinking": false}
 	}

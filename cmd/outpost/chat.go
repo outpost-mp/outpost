@@ -78,14 +78,16 @@ type ChatMsg struct {
 }
 
 type Chat struct {
-	ID       string    `json:"id"`
-	Owner    string    `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
-	Title    string    `json:"title"`
-	Node     string    `json:"node"` // "auto" or a node id
-	Created  time.Time `json:"created"`
-	Updated  time.Time `json:"updated"`
-	Messages []ChatMsg `json:"messages"`
-	GroupID  string    `json:"group_id,omitempty"` // sidebar group (groups.go)
+	ID    string `json:"id"`
+	Owner string `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
+	Title string `json:"title"`
+	// AutoTitle: the title is still the cut-down first message, so the first answer renames it (chat_title.go).
+	AutoTitle bool      `json:"auto_title,omitempty"`
+	Node      string    `json:"node"` // "auto" or a node id
+	Created   time.Time `json:"created"`
+	Updated   time.Time `json:"updated"`
+	Messages  []ChatMsg `json:"messages"`
+	GroupID   string    `json:"group_id,omitempty"` // sidebar group (groups.go)
 	// Instructions are this chat's standing rules, added to the system prompt.
 	Instructions string   `json:"instructions,omitempty"`
 	Busy         string   `json:"busy,omitempty"`      // "" | waiting | answering (not saved meaningfully; reset at load)
@@ -320,7 +322,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := time.Now()
-	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, ParentID: req.ParentID, Title: chatTitle(firstNonEmpty(req.Text, "Image")), Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, RunCode: req.RunCode, Stashes: c.validStashIDsFor(c.me(r).ID, req.Stashes), Created: now, Updated: now, dir: c.chatsDir()}
+	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, ParentID: req.ParentID, Title: chatTitle(firstNonEmpty(req.Text, "Image")), AutoTitle: req.ProjectID == "" && req.ParentID == "", Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, RunCode: req.RunCode, Stashes: c.validStashIDsFor(c.me(r).ID, req.Stashes), Created: now, Updated: now, dir: c.chatsDir()}
 	if req.Instructions != nil {
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	} else {
@@ -548,11 +550,15 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		msg.ID, msg.At, msg.Alts, msg.Ver = newID("m"), time.Now(), alts, ver
 		ch.Messages = append(ch.Messages, msg)
 		ch.Updated, ch.Busy, ch.RunOn, ch.cancel, ch.Reading = time.Now(), "", "", nil, nil
+		wantTitle := msg.Error == "" && !cloud && pref != chatResearch && proj == nil
 		if msg.research != "" && proj != nil {
 			c.beginProjectResearchLocked(ch, proj, msg.research) // keeps the chat busy until the report is in
 		}
 		ch.saveLocked()
 		ch.mu.Unlock()
+		if wantTitle {
+			c.maybeAutoTitle(ch, hist, msg.Text)
+		}
 		taskLive.changed("chat_" + ch.ID)
 	}()
 }
@@ -570,7 +576,7 @@ func chatHistoryWith(msgs []ChatMsg, load func(string) string) []ChatMessage {
 
 // chatHistoryDocs also puts each message's documents (read through doc) after its text.
 func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo) string) []ChatMessage {
-	out := []ChatMessage{{Role: "system", Content: chatBaseSystem}}
+	out := []ChatMessage{{Role: "system", Content: chatBase()}}
 	left := chatHistoryImages
 	imgOf := make([][]string, len(msgs))
 	for i := len(msgs) - 1; i >= 0 && load != nil; i-- {
