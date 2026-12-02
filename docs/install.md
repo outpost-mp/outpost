@@ -288,7 +288,8 @@ Until a node has a model ready, the empty chat window (the page Outpost opens on
 that fit first, so you rarely need this list. Roughly, by the memory a model can use (VRAM on a GPU, RAM on a
 CPU node, unified memory on an Apple Silicon Mac):
 
-- **4 GB:** *Qwen2.5-Coder 3B* (code), *Qwen3.5 2B* (chat).
+- **2 GB:** *Qwen3.5 0.8B* (chat, reads images), *Qwen2.5-Coder 0.5B* (code), *Nomic Embed* or *Qwen3 Embedding 0.6B* (embeddings). Context is kept to 4096 so they fit.
+- **4 GB:** *Qwen3.5 2B* (chat and small scripts; the suggested pick), *Qwen2.5-Coder 3B* (code; no longer suggested but still loadable).
 - **6 to 8 GB:** *Qwen3.5 4B*, *Gemma 4 E2B*, *Gemma 4 E4B*.
 - **8 to 12 GB:** *Qwen3.5 9B* (the default small worker; it fits an 8 GB card), *Gemma 4 12B*, *Qwen2.5-Coder 7B*.
 - **12 to 16 GB:** *gpt-oss 20B* (fast, a good local planner), *Qwen3.5 9B Q8_0*, *Devstral Small 2 24B*, *Qwen2.5-Coder 14B*.

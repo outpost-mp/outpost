@@ -23,6 +23,11 @@ func TestMain(m *testing.M) {
 	// fits a small node"; the catalog hides them from suggestions (hidden_models_test.go checks that).
 	for i := range modelCatalog {
 		modelCatalog[i].Hidden = false
+		// The speed and fit tests expect the 3B coder to be the smallest coding model;
+		// lowmem_test.go checks the 0.5B one on its own.
+		if modelCatalog[i].ID == "qwen2.5-coder-0.5b-q4km" {
+			modelCatalog[i].Coding = false
+		}
 	}
 	os.Exit(m.Run())
 }

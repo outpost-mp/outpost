@@ -60,7 +60,7 @@ func (c *Controller) usableNow(id string, n *NodeRec, opts []LoadOption, vram, r
 			if lp := n.LoadPrefs; lp != nil && lp.Name == hb.LoadedModel && lp.Ctx > 0 && lp.Ctx != opts[i].Ctx {
 				own = estimateModelBytes(opts[i].Bytes, lp.Ctx)
 				if opts[i].shape != nil {
-					own = opts[i].Bytes + opts[i].shape.KVBytes(lp.Ctx) + fitOverheadBytes
+					own = opts[i].Bytes + opts[i].shape.KVBytes(lp.Ctx) + overheadFor(opts[i].Bytes)
 				}
 			}
 		}

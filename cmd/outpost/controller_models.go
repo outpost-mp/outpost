@@ -69,6 +69,12 @@ func isMMProj(file string) bool { return strings.Contains(strings.ToLower(path.B
 
 // File names and sizes checked against Hugging Face on 2026-10-24 (the Qwen3.6 and Gemma 4 sizes are rounded from the web listing, not exact).
 var modelCatalog = []CatalogEntry{
+	{ID: "qwen3.5-0.8b-q4km", Label: "Qwen3.5 0.8B (Q4_K_M)", Repo: "unsloth/Qwen3.5-0.8B-GGUF",
+		Files: []string{"Qwen3.5-0.8B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 738000000, For: "2 GB machines, old laptops, Raspberry Pi class boards",
+		Notes: "The smallest chat model that reads images (Vision), Apache 2.0. Short answers and simple questions only; it loops easily with thinking on, so use it without. Context is limited to 4096 so it fits 2 GB. Needs a current llama.cpp build. File names and sizes read from Hugging Face on 2026-12-02.", Ctx: 4096, MinRAMGB: 2},
+	{ID: "qwen2.5-coder-0.5b-q4km", Coding: true, Label: "Qwen2.5-Coder 0.5B Instruct (Q4_K_M)", Repo: "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF",
+		Files: []string{"qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"}, Bytes: 491000000, For: "2 GB machines",
+		Notes: "The smallest coding model that is still useful: single functions, shell one-liners, explaining a snippet. Apache 2.0. Weak at anything bigger. Context is limited to 4096 so it fits 2 GB.", Ctx: 4096, MinRAMGB: 2},
 	{ID: "qwen2.5-coder-3b-q4km", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 3B Instruct (Q4_K_M)", Repo: "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
 		Files: []string{"qwen2.5-coder-3b-instruct-q4_k_m.gguf"}, Bytes: 2104932800, For: "Test VMs, 4 GB RAM CPU nodes",
 		Notes: "Small and quick on CPU. Good for testing the pipeline; weak at multi-file code.", Ctx: 8192, MinRAMGB: 4},
@@ -98,9 +104,9 @@ var modelCatalog = []CatalogEntry{
 		Notes: "Google MoE, ~4B active per token, Apache 2.0. Strong general model; worth a second opinion in review. Reads images (Vision): the projector file is downloaded with it. Needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 24},
 	// Added 2026-11-27 to cover more hardware, from 4 GB machines to 128 GB servers. File names and sizes were read
 	// from the Hugging Face file listings (rounded to what the page shows, so Bytes is approximate).
-	{ID: "qwen3.5-2b-q4km", Label: "Qwen3.5 2B (Q4_K_M)", Repo: "unsloth/Qwen3.5-2B-GGUF",
+	{ID: "qwen3.5-2b-q4km", Coding: true, Label: "Qwen3.5 2B (Q4_K_M)", Repo: "unsloth/Qwen3.5-2B-GGUF",
 		Files: []string{"Qwen3.5-2B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 1948000000, For: "4 GB machines, Raspberry Pi class boards",
-		Notes: "Tiny chat model that reads images (Vision). Fine for quick questions and summaries; too small for real code. Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 4},
+		Notes: "Tiny chat model that reads images (Vision). Fine for quick questions, summaries and small scripts; too small for real multi-file code. The suggested pick on a 4 GB machine. Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 3},
 	{ID: "qwen3.5-4b-q4km", Coding: true, Label: "Qwen3.5 4B (Q4_K_M)", Repo: "unsloth/Qwen3.5-4B-GGUF",
 		Files: []string{"Qwen3.5-4B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 3412000000, For: "CPU nodes with 6 GB+ RAM, 4 GB GPUs",
 		Notes: "Newer than Qwen2.5-Coder 3B and better at following instructions; reads images (Vision). Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 6},
