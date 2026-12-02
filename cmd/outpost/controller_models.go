@@ -48,6 +48,9 @@ type CatalogEntry struct {
 	// NeedsBuild names a llama.cpp build a stock download may not have, such as a pull request
 	// ("llama.cpp PR #30817"). The page shows it next to the model, and it is never suggested automatically.
 	NeedsBuild string `json:"needs_build,omitempty"`
+	// Hidden keeps an older model out of the suggestions (Suggested, best-fit ranking, hands-off placement).
+	// It stays in the catalog, can be picked by hand, and models already downloaded keep working.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // memBytes is the memory the weights of the named model take: its catalog ResidentBytes, or the file size.
@@ -66,13 +69,13 @@ func isMMProj(file string) bool { return strings.Contains(strings.ToLower(path.B
 
 // File names and sizes checked against Hugging Face on 2026-10-24 (the Qwen3.6 and Gemma 4 sizes are rounded from the web listing, not exact).
 var modelCatalog = []CatalogEntry{
-	{ID: "qwen2.5-coder-3b-q4km", Coding: true, Label: "Qwen2.5-Coder 3B Instruct (Q4_K_M)", Repo: "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
+	{ID: "qwen2.5-coder-3b-q4km", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 3B Instruct (Q4_K_M)", Repo: "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
 		Files: []string{"qwen2.5-coder-3b-instruct-q4_k_m.gguf"}, Bytes: 2104932800, For: "Test VMs, 4 GB RAM CPU nodes",
 		Notes: "Small and quick on CPU. Good for testing the pipeline; weak at multi-file code.", Ctx: 8192, MinRAMGB: 4},
-	{ID: "qwen2.5-coder-7b-q4km", Coding: true, Label: "Qwen2.5-Coder 7B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-7B-Instruct-GGUF",
+	{ID: "qwen2.5-coder-7b-q4km", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 7B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-7B-Instruct-GGUF",
 		Files: []string{"Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf"}, Bytes: 4683074336, For: "CPU nodes with 8 GB+ RAM",
 		Notes: "Solid for narrow tasks like one function and its tests.", Ctx: 8192, MinRAMGB: 8},
-	{ID: "qwen2.5-coder-14b-q4km", Coding: true, Label: "Qwen2.5-Coder 14B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-14B-Instruct-GGUF",
+	{ID: "qwen2.5-coder-14b-q4km", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 14B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-14B-Instruct-GGUF",
 		Files: []string{"Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf"}, Bytes: 8988111072, For: "a 16 GB GPU, smaller model",
 		Notes: "Fits fully in 16 GB VRAM with room for context.", Ctx: 16384, MinRAMGB: 12},
 	{ID: "qwen3-coder-30b-a3b-q4km", Coding: true, Label: "Qwen3-Coder 30B-A3B Instruct (Q4_K_M)", Repo: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
@@ -159,6 +162,18 @@ var modelCatalog = []CatalogEntry{
 	{ID: "qwen3-embedding-4b-q8", Embedding: true, Label: "Qwen3 Embedding 4B (Q8_0)", Repo: "Qwen/Qwen3-Embedding-4B-GGUF",
 		Files: []string{"Qwen3-Embedding-4B-Q8_0.gguf"}, Bytes: 4280000000, For: "embeddings and search, best quality",
 		Notes: "Larger Qwen3 embedding model for nodes with RAM to spare: better search results, slower to index. 2560 dimensions.", Ctx: 2048, MinRAMGB: 8},
+	{ID: "qwen3-embedding-8b-q8", Embedding: true, Label: "Qwen3 Embedding 8B (Q8_0)", Repo: "Qwen/Qwen3-Embedding-8B-GGUF",
+		Files: []string{"Qwen3-Embedding-8B-Q8_0.gguf"}, Bytes: 8050000000, For: "embeddings and search, top quality",
+		Notes: "The largest Qwen3 embedding model, Apache 2.0: the best search results of the set, slowest to index. Up to 4096 dimensions, 32k context.", Ctx: 2048, MinRAMGB: 16},
+	// Nemotron 3.5 Super VL: sizes and shard names read from the Hugging Face file tree on 2026-12-02.
+	{ID: "nemotron-3.5-super-vl-ud-q3kxl", Label: "NVIDIA Nemotron 3.5 Super VL 120B-A12B (UD-Q3_K_XL)", Repo: "unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF",
+		Files: []string{"UD-Q3_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q3_K_XL-00001-of-00003.gguf", "UD-Q3_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q3_K_XL-00002-of-00003.gguf", "UD-Q3_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q3_K_XL-00003-of-00003.gguf"}, MMProj: "mmproj-BF16.gguf",
+		Bytes: 67530000000, NeedsBuild: "recent llama.cpp main (Nemotron 3.5 Super VL)", For: "a machine with 96 GB+ RAM (or RAM plus VRAM)",
+		Notes: "120B mixture of experts with 12B active, reads images and video, 1M context, OpenMDW licence. 68 GB download including the vision projector. Unsloth's guide builds llama.cpp from main without naming a pull request, so check that the llama.cpp build on the node knows the model before loading. Video needs ffmpeg on the node.", Ctx: 16384, MinRAMGB: 96},
+	{ID: "nemotron-3.5-super-vl-ud-q4kxl", Label: "NVIDIA Nemotron 3.5 Super VL 120B-A12B (UD-Q4_K_XL)", Repo: "unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF",
+		Files: []string{"UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00001-of-00003.gguf", "UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00002-of-00003.gguf", "UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00003-of-00003.gguf"}, MMProj: "mmproj-BF16.gguf",
+		Bytes: 88630000000, NeedsBuild: "recent llama.cpp main (Nemotron 3.5 Super VL)", For: "a machine with 128 GB RAM (or RAM plus VRAM)",
+		Notes: "The better-quality pick of the same model. 89 GB download including the vision projector. Same llama.cpp requirement as the 3-bit one.", Ctx: 16384, MinRAMGB: 128},
 }
 
 // isEmbeddingName says whether a library model is an embedding model: the catalog says so, or its name does.
