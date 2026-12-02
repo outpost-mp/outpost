@@ -471,6 +471,23 @@ Editors that send long prompts or many tools do better with a large local model.
 have changed in your version; the server side is the same `/mcp` and `/v1` endpoints tested elsewhere.
 **Untested:** real Claude Code and Claude Desktop; tested with Go tests and curl on the local test rig.
 
+## Command line
+
+The same `outpost` binary is a client for a controller: check the cluster and run tasks from a terminal or a CI job. It uses an API token (Settings → Security and tokens, **Full access**) and adds no server routes.
+
+```sh
+export OUTPOST_TOKEN=...                        # the token; read only from the environment
+export OUTPOST_CONTROLLER=https://192.0.2.10:8443
+outpost status                                  # nodes (online, model, busy) and how many tasks are active
+outpost task list [--all]                       # your tasks, newest 20 unless --all
+outpost task get TASK_ID [--files DIR]          # status, tests, plan; --files unzips the task's files into DIR
+outpost task run "Add a --version flag" [--project ID] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h]
+```
+
+`--json` prints the raw reply. The controller's certificate is self-signed, so the client pins it: pass `--fingerprint SHA256` (or `OUTPOST_FINGERPRINT`; the value is on Settings → Security), or use `--trust` once to remember what the controller shows (kept in `known_controllers` in your user config folder). Without either, the error shows the fingerprint so you can check it. A certificate your system already trusts needs neither.
+
+`task run --wait` checks every 5 seconds and exits with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, or a plan to approve; add `--approve` to approve the plan on its own); **3** connection, certificate or token error; **4** `--timeout` passed (the task keeps running). A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
+
 ## Claude usage and the spending cap
 
 Claude only plans, writes subtasks the local models could not finish, and fixes failing tests; all

@@ -45,7 +45,7 @@ Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 
 | 34 | Chat polish 2: export, side-by-side compare, personas, token stats; disk-use view | 0.20 | M | Built (#276, #279) |
 | 35 | Headless saved tasks and the Run saved tasks token scope | 1.0 | S | Built (#308) |
 | 36 | Editor setup docs (VS Code, Cursor, Continue, JetBrains) | 1.0 | S | Built (#303) |
-| 37 | Command line for tasks and status (`outpost status`, `outpost task run --wait`) | later | S | Proposed; held until sign-in existed, now unblocked; not built |
+| 37 | Command line for tasks and status (`outpost status`, `outpost task run --wait`) | later | S | Built (this PR); untested on Windows, macOS terminals, a real CI runner and the real cluster |
 | 38 | The 2026-11-05 ideas list (field kit, pause and storage limits, task control, model serving, chat mode and the `/v1` API, labels, working hours, Wake-on-LAN, saved and scheduled tasks, palette, Spending page, plan time estimate, node sparklines, task search, best-of-N comparison, and more) | 0.9 to 0.20 | L | Built (#93 to #100, #145 to #147, #212 to #214) |
 | 39 | Smaller additions: 3D models and image generation, GPU speed check, per-node storage limit, Apple Silicon GPU figures, Mac nodes stay awake, release check interval, model catalog refreshes | 0.9 to 1.0 | M | Built (see the topic pages) |
 | 40 | Tasks run from any chat's Ask or Task switch and show in a pane beside it; a project conversation chosen in the Threads list also opens in that pane (`/pane/<chat>`, Esc and ‹ Threads go back), and Research in a plain chat runs in the same right pane (`#/chat/<chat>/research`); the Inbox page is gone; the pane cutoff is 900 px | 1.0 | M | Built (#319, #320, #324 conversation in pane, Inbox removal and research in pane 2026-11-30); part of row 25 |
@@ -349,9 +349,9 @@ The Stash and Artifacts pages became one, **Artifacts**; stash resources are "fi
 
 A saved task can be marked **Headless**: every run is unattended (no questions, the plan approves itself, node planner only, sandboxed exec nodes only, 4 hour limit). The token scope **Run saved tasks** can only start Headless saved tasks and read their status (`POST /api/templates/{id}/run`, `GET /api/templates/{id}/status`). Editor docs replace IDE plugins, which stay dropped.
 
-### 37. Command line (proposed, held)
+### 37. Command line
 
-`outpost status`, `outpost task run [--wait]`, `outpost task get` and `outpost task list` using `--controller` and an API token (`OUTPOST_TOKEN`); `--wait` exits 0 when the task's tests pass and 1 otherwise, so a self-hosted CI runner can use it. No new server endpoints. Approved on 2026-11-27, then held by the owner until sign-in existed; sign-in now exists, so it is unblocked. Not built.
+`outpost status`, `outpost task run [--wait]`, `outpost task get` and `outpost task list` using `--controller` and an API token (`OUTPOST_TOKEN`); `--wait` exits 0 when the task's tests pass and 1 otherwise, so a self-hosted CI runner can use it. No new server endpoints. Approved on 2026-11-27, held until sign-in existed, built 2026-12-02 (`cli.go`; also `task get --files`, `--approve`, `--timeout`, certificate pinning with `--fingerprint` or `--trust`; documented in `chat-and-api.md`). Exit codes: 0 done, 1 failed or tests failing, 2 needs a person, 3 connection or token error, 4 timeout.
 
 ### 41. Claude Code style task features
 

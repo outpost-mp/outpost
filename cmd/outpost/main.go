@@ -37,6 +37,7 @@ Run in the foreground:
   outpost node --join TOKEN [--data DIR] [--name NAME]   (first run)
   outpost node [--data DIR]                              (later runs)
 
+  outpost status | outpost task list|get|run   (command line client for a controller; run with no arguments after "task" for help)
   outpost version
   outpost tray [--data DIR]              (status icon: pause work, join another controller, quit)
   outpost repin --fingerprint SHA256 [--data DIR]
@@ -86,6 +87,8 @@ func main() {
 		runHWInfo()
 	case "doctor":
 		err = runDoctor(os.Args[2:])
+	case "status", "task":
+		os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
 	case "version", "--version", "-v":
 		fmt.Println(versionString())
 	default:
