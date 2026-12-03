@@ -254,7 +254,7 @@ cleared when you send it, delete the task, or press **Discard draft**. Drafts ol
 
 Fix rounds and `investigate` subtasks get tools instead of one-shot answers:
 `list_files`, `read_file` (whole or a line range), `search` (regular expression), `write_file`,
-`run` and `ask_user`. The agent reads the failing test, opens the file it points at, changes it and
+`run` and `ask_user`, plus `search_docs` when the project has searchable files (see below). The agent reads the failing test, opens the file it points at, changes it and
 runs the tests again, the way you would at a terminal. Each run is limited to **30 tool calls and
 20 minutes** (time spent waiting for your answer does not count); at the limit the agent is asked
 for a short summary and the round continues with whatever it changed.
@@ -324,10 +324,10 @@ cap. Design-variant (mockup) plans cannot be edited.
 Settings has a **Project instructions** box for standing rules, like a `CLAUDE.md` ("vendor all
 dependencies, no cgo, keep the web UI vanilla JS"). The text is copied into each task when you create it
 and goes at the top of every planner, worker, reviewer and fix prompt of that task. If the task's files
-contain an `OUTPOST.md` at the root, its text is added as well. Both together are cut at 8,000 characters
+contain an `OUTPOST.md` at the root, its text is added as well; a repository that has no `OUTPOST.md` but has an `AGENTS.md` or a `CLAUDE.md` (the first one with text, in that order) gets that file's rules instead. Both together are cut at 8,000 characters
 so a small local model keeps room for the code. Changing the box affects new tasks only.
 
-A project has its own **Instructions** box too (**Edit** in the project's menu: right-click the project, or press **⋯** on its card or page). For a task in that project they are added
+A project has its own **Instructions** box too (**Edit** in the project's menu: right-click the project, or press **⋯** on its card or page). **Draft from the code** above the box asks a model on a node to read the project's file list, README, build files and any existing rules and write a first set of rules into the box; nothing is saved until you press **Save**, and a project with a cloud planner has to pick a node first. For a task in that project they are added
 after the Settings rules (the same 8,000-character limit applies to all of it together).
 
 **Learning from failures.** When a task in a project finishes with its tests still failing, the planner
@@ -346,7 +346,8 @@ task log says how many were given. A task that plans with Claude or OpenRouter d
 documents never leave your machines; the log says so. A project's folder is not listed on the Artifacts page
 (it is reached from the project) and is deleted with the project. See [Artifacts](chat-and-api.md#artifacts-files-your-chats-can-search)
 for how files are stored and searched. Untested: real embedding models and how much the passages help real
-local planners. Agent-mode tasks do not search the files themselves yet.
+local planners. Agent-mode fix rounds and investigate subtasks search the files themselves with `search_docs`
+(not offered to a task that plans in the cloud).
 
 ### Tests first, context warnings and the model scorecard
 

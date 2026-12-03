@@ -103,6 +103,8 @@ var (
 		Params: objSchema(nil, map[string]any{"dir": str("directory relative to the project root (optional)")})}
 	toolSearch = agentTool{Name: "search", Description: "Search the project's text files for a regular expression (or plain text). Returns file:line: text.",
 		Params: objSchema([]string{"pattern"}, map[string]any{"pattern": str("regular expression or plain text"), "dir": str("limit to this directory (optional)")})}
+	toolSearchDocs = agentTool{Name: "search_docs", Description: "Search the project's reference documents (specs, manuals, notes the person put in the project's Artifacts) by meaning. Returns the best matching passages with their file names. Use it for requirements and background; use search for the code itself.",
+		Params: objSchema([]string{"query"}, map[string]any{"query": str("what to look for, in plain words")})}
 	toolWriteFile = agentTool{Name: "write_file", Description: "Create or replace a project file with its complete new content.",
 		Params: objSchema([]string{"path", "content"}, map[string]any{"path": str("path relative to the project root"), "content": str("the complete file content")})}
 	toolAppendFile = agentTool{Name: "append_file", Description: "Add text to the end of a project file (created if missing). Use it to write a long file in several short calls: write_file the first part, then append_file the rest in order.",
@@ -174,6 +176,8 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		return listFilesText(repo, strings.Trim(strings.TrimPrefix(s("dir"), "./"), "/"))
 	case "search":
 		return searchText(repo, s("pattern"), strings.Trim(strings.TrimPrefix(s("dir"), "./"), "/"))
+	case "search_docs":
+		return a.c.searchDocsText(ctx, a.t, s("query"))
 	case "write_file", "append_file":
 		p := strings.TrimPrefix(strings.TrimSpace(s("path")), "./")
 		content := s("content")
@@ -675,7 +679,7 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	}
 	b.WriteString("\nProject files:\n" + clipText(listFilesText(t.repoDir(), ""), 6000))
 	b.WriteString(t.steeringText())
-	tools := []agentTool{toolListFiles, toolReadFile, toolSearch, toolWriteFile, toolAppendFile, toolRun, toolAskUser}
+	tools := c.withDocsTool(t, []agentTool{toolListFiles, toolReadFile, toolSearch, toolWriteFile, toolAppendFile, toolRun, toolAskUser})
 	a := c.newAgent(t, "", fmt.Sprintf("Fix round %d", round+1), agentFixSystem+c.toolsPrompt(), b.String(), "", tools)
 	if err := a.loop(ctx); err != nil {
 		return nil, err
@@ -724,7 +728,7 @@ func (c *Controller) investigate(ctx context.Context, t *Task, spec PlanSubtask,
 	b.WriteString(c.dependencyReports(t, spec))
 	b.WriteString("\nProject files:\n" + clipText(listFilesText(t.repoDir(), ""), 6000))
 	b.WriteString(t.steeringText())
-	tools := []agentTool{toolListFiles, toolReadFile, toolSearch, toolRun, toolAskUser}
+	tools := c.withDocsTool(t, []agentTool{toolListFiles, toolReadFile, toolSearch, toolRun, toolAskUser})
 	label := fmt.Sprintf("%s · %s", t.Title, spec.ID)
 	who := "the planner"
 	if node != "" {
@@ -793,6 +797,8 @@ func (a *agentRun) noteCall(call toolCall, out string) {
 		doing, did = "reading "+s("path"), "read "+s("path")
 	case "list_files":
 		doing, did = "listing the project files", "listed the project files"
+	case "search_docs":
+		doing, did = "searching the documents for "+firstLine(s("query"), 60), "searched the documents for "+firstLine(s("query"), 60)
 	case "search":
 		doing, did = "searching for "+firstLine(s("pattern"), 60), "searched for "+firstLine(s("pattern"), 60)
 	case "write_file":

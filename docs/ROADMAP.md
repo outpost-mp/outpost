@@ -2,7 +2,7 @@
 
 This is the one document for what Outpost does, what was built when, what is proposed and what was dropped. The full behaviour of each feature is on the topic pages listed in [USER-GUIDE.md](USER-GUIDE.md); this page is the plan and the status. It replaces the separate roadmap and ideas lists that used to live outside the repo.
 
-Status (updated 2026-11-30): **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0; rows 24 and on are either proposals (24, 37) or built after 0.8.0 (25 to 36, 38 to 40; see "Built since 0.8.0").** The release labels below (0.7, 0.8, 0.9, 1.0, 1.1) are the original 2026-10 grouping, which was folded into 0.8.0. The base version moved to **1.0.0** on 2026-11-28, at the owner's say-so, right before the multi-user work.
+Status (updated 2026-11-30): **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0; rows 24 and on are either proposals (24, 37) or built after 0.8.0 (25 to 36, 38 to 41; see "Built since 0.8.0").** The release labels below (0.7, 0.8, 0.9, 1.0, 1.1) are the original 2026-10 grouping, which was folded into 0.8.0. The base version moved to **1.0.0** on 2026-11-28, at the owner's say-so, right before the multi-user work.
 Version policy: patch numbers go up automatically on every merge to main; the minor rolls after patch 19 (0.8.19 to 0.9.0); a major bump (1.0.0, 2.0.0) is chosen deliberately. Two-digit parts such as 0.10.0 are allowed. Threads never edit `const Version`.
 
 Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 0.8.0 on has been tested on the real cluster, real Windows or a real Mac**, apart from what the owner reports back; see the build notes below and [known-limits.md](known-limits.md).
@@ -49,6 +49,7 @@ Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 
 | 38 | The 2026-11-05 ideas list (field kit, pause and storage limits, task control, model serving, chat mode and the `/v1` API, labels, working hours, Wake-on-LAN, saved and scheduled tasks, palette, Spending page, plan time estimate, node sparklines, task search, best-of-N comparison, and more) | 0.9 to 0.20 | L | Built (#93 to #100, #145 to #147, #212 to #214) |
 | 39 | Smaller additions: 3D models and image generation, GPU speed check, per-node storage limit, Apple Silicon GPU figures, Mac nodes stay awake, release check interval, model catalog refreshes | 0.9 to 1.0 | M | Built (see the topic pages) |
 | 40 | Tasks run from any chat's Ask or Task switch and show in a pane beside it; a project conversation chosen in the Threads list also opens in that pane (`/pane/<chat>`, Esc and ‹ Threads go back), and Research in a plain chat runs in the same right pane (`#/chat/<chat>/research`); the Inbox page is gone; the pane cutoff is 900 px | 1.0 | M | Built (#319, #320, #324 conversation in pane, Inbox removal and research in pane 2026-11-30); part of row 25 |
+| 41 | Claude Code-style task features: the repo's own AGENTS.md or CLAUDE.md as rules, agent search of the project's documents, Draft instructions from the code; later PRs: rewind to any request, format/lint step, auto-fix of a PR's CI | 1.0 | M | Partly built (PR A: first three); the rest in progress |
 
 Sizes: S is about a session of work, M two or three, L more than three. Each release ends with the build, test and zip routine described in `CLAUDE.md`.
 
@@ -296,7 +297,7 @@ When a task's artifacts include `outpost-<platform>` binaries, the result card o
 
 ---
 
-## Built since 0.8.0 (rows 25 to 40)
+## Built since 0.8.0 (rows 25 to 41)
 
 Dates are 2026-11 unless noted. Each row's user-facing behaviour is described on the topic pages; the notes here say what the row covers and where it changed an earlier row. **All of it is untested on the real cluster, real Windows and a real Mac** unless the owner has said otherwise; each row was covered by Go tests and the local e2e rig only, and the owner reviewed several UI changes.
 
@@ -347,6 +348,13 @@ A saved task can be marked **Headless**: every run is unattended (no questions, 
 - **MCP client connectors** (item 8 of the 2026-11-20 list): skipped by the owner for now; do not build unless asked again.
 - **Controller-stored model release button** (row 13 gap), **"load X" in chat**, **long stats history beyond one hour**, **audio (speech in and out)**, **task chains**, **priority queues**, **LAN discovery**, **Ollama or LM Studio as an engine**, **streamed tool calls on `/v1`**: noted as later, none approved.
 - Other candidates from the round 2 list (archive chats, a stateful `/v1` API, per-token limits, URL and YouTube documents, Escape handling) were proposed and are not recorded as approved; check before building.
+
+### 41. Claude Code-style task features (row 21 and 18 touched)
+Asked 2026-12-02 after a pass over Claude's help center and the Claude Code docs. Mark chose items 1 to 6 and skipped reasoning effort (7) and per-command approval (8).
+- **Rules from the repo (1).** A project's instruction file is the first of `OUTPOST.md`, `AGENTS.md`, `CLAUDE.md` that has text, still inside the 8,000-character cap.
+- **Agent searches the documents (3).** Fix rounds and investigate subtasks get `search_docs` when the project has searchable Artifacts; not offered to tasks that plan in the cloud, so documents never leave the cluster.
+- **Draft instructions from the code (6).** A button in the project's Edit dialog asks a node model to read the file list, README, build files and any existing rules and fill the box; nothing is saved until Save. Node planners only. Untested with real local models.
+- Still to come in this row: rewind to any request (2), format/lint step (4; one fixed command per project, not the dropped hooks system), auto-fix a PR's CI (5).
 
 ### Dropped (do not revive)
 

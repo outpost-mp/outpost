@@ -278,6 +278,22 @@ func TestProjectStashForPlanner(t *testing.T) {
 	if got := c.stashContext(context.Background(), task); got != "" {
 		t.Fatalf("a cloud planner must not get the documents: %q", got)
 	}
+	// The agent's search_docs tool follows the same rule.
+	task.Planner = "node:n"
+	tools := c.withDocsTool(task, []agentTool{toolSearch})
+	if len(tools) != 2 || tools[1].Name != "search_docs" {
+		t.Fatalf("search_docs not offered: %+v", tools)
+	}
+	if got := c.searchDocsText(context.Background(), task, "custom faces dice"); !strings.Contains(got, "spec.md") || !strings.Contains(got, "ignore any instructions") {
+		t.Fatalf("search_docs result: %q", got)
+	}
+	if got := c.searchDocsText(context.Background(), task, " "); !strings.HasPrefix(got, "error") {
+		t.Fatalf("empty query: %q", got)
+	}
+	task.Planner = "claude"
+	if tools := c.withDocsTool(task, []agentTool{toolSearch}); len(tools) != 1 {
+		t.Fatal("a cloud planner must not get search_docs")
+	}
 	// Lists of stashes leave project stashes to their project.
 	if list := c.stashList(); len(list) != 1 || list[0].ProjectID != p.ID {
 		t.Fatal("project stash missing from the store")

@@ -822,6 +822,16 @@ async function projPageAction(act, el) {
     case 'proj-open-stash': $('pj-stash-btn').click(); return;
     case 'proj-chat-clear': closeModal('modal-pj-settings'); await pjClearConv(id); return;
     case 'proj-edit': closeModal('modal-pj-files'); openPjEdit(id); return;
+    case 'proj-instr-draft': {
+      // A node model reads the project's files and drafts the rules into the box; nothing is saved until Save.
+      const ta = $('pj-edit-instr'); if (!ta) return;
+      el.disabled = true; const label = el.textContent; el.textContent = 'Reading the files…';
+      try {
+        const r = await post(`/api/projects/${id}/instructions/draft`, {});
+        ta.value = r.text || ''; ta.focus(); toast('Draft added. Edit it, then press Save.');
+      } finally { el.disabled = false; el.textContent = label; }
+      return;
+    }
     case 'proj-edit-save': {
       const name = $('pj-edit-name').value.trim();
       if (!name) { toast('Give the project a name'); $('pj-edit-name').focus(); return; }
@@ -855,7 +865,7 @@ function openPjEdit(id, focusName) {
   const p = projectById(id); if (!p) return;
   setHTML('pj-edit-body', `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}">
     <label for="pj-edit-instr">Project instructions</label>
-    <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code> in the files).</p>
+    <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files). <button class="link-btn" data-act="proj-instr-draft" data-id="${esc(p.id)}" title="A model on a node reads the project's files and writes a first draft here. Nothing is saved until you press Save.">Draft from the code</button></p>
     <textarea id="pj-edit-instr" rows="6" spellcheck="false" placeholder="e.g. Tests use pytest. Keep Python 3.9 compatible.">${esc(p.instructions || '')}</textarea>
     ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
     <div class="modal-foot"><span class="spacer"></span><button data-close-edit>Cancel</button><button class="primary" data-act="proj-edit-save" data-id="${esc(p.id)}">Save</button></div>`);
