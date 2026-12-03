@@ -266,9 +266,11 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 			return err
 		}
 	}
+	c.setFreshBuild(id, nil)
 	if err := c.installRuntimeOn(ctx, id, build); err != nil {
 		return err
 	}
+	fresh := c.takeFreshBuild(id) // set when this load switched the node to another llama.cpp build
 	// 1b. helpers lend their memory
 	if len(pool) > 0 {
 		if !c.poolingOn() {
@@ -300,7 +302,43 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	if err := nc.send("model.load", ml); err != nil {
 		return err
 	}
-	return c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute)
+	loadErr := c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute)
+	if loadErr != nil && fresh != nil && len(pool) == 0 && ctx.Err() == nil && strings.Contains(loadErr.Error(), "llama-server exited") {
+		if c.rollBackRuntime(ctx, id, nc, ml, fresh, loadErr) {
+			return nil
+		}
+	}
+	return loadErr
+}
+
+// rollBackRuntime handles a model that would not load on a llama.cpp build the node got just
+// for this load: the node goes back to the build it had, the new one is not tried again there
+// for an hour, and the load is repeated once. When that fails too, the model (not the build)
+// is the likely cause, so the node returns to the new build and the first error stands.
+func (c *Controller) rollBackRuntime(ctx context.Context, id string, nc *nodeConn, ml ModelLoad, f *freshBuild, loadErr error) bool {
+	label := c.nodeLabel(id)
+	log.Printf("%s: %s did not load on llama.cpp %s (%v); going back to %s", label, ml.Name, f.build, loadErr, f.prev)
+	c.setRuntimeBlocked(id, f.variant, f.build, fmt.Sprintf("llama.cpp %s did not load %s on %s, so the node went back to %s", f.build, ml.Name, label, f.prev))
+	if err := c.installRuntimeTry(ctx, id, f.prev); err != nil {
+		log.Printf("%s: could not go back to llama.cpp %s: %v", label, f.prev, err)
+		return false
+	}
+	c.takeFreshBuild(id) // going back is not a fresh build
+	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
+	if err := nc.send("model.load", ml); err == nil {
+		if err = c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute); err == nil {
+			log.Printf("%s: %s loaded on llama.cpp %s; %s stays blocked on this node for an hour", label, ml.Name, f.prev, f.build)
+			go c.deliverNotification("update_failed", "llama.cpp went back to "+f.prev, fmt.Sprintf("%s did not load %s on llama.cpp %s, so it went back to %s. The newer build is not tried again on this node for an hour.", label, ml.Name, f.build, f.prev), "")
+			return true
+		}
+	}
+	// The older build did not help either: put the newer one back and report the first error.
+	c.clearRuntimeBlocked(id, f.variant, f.build)
+	if err := c.installRuntimeTry(ctx, id, f.build); err != nil {
+		log.Printf("%s: could not return to llama.cpp %s: %v", label, f.build, err)
+	}
+	c.takeFreshBuild(id)
+	return false
 }
 
 // ensureModelOnNode gets a library model's files onto the node: from another
