@@ -240,7 +240,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 				return // cancelled by an unload
 			}
 			log.Printf("node %s: load %s failed: %v", id, ml.Name, err)
-			c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: err.Error()})
+			c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: c.withBuildHint(id, ml.Name, err)})
 		}
 	}()
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -395,3 +395,20 @@ func (c *Controller) handleCleanupNodeModels(w http.ResponseWriter, r *http.Requ
 
 // handleListModels returns the catalog, the controller's model store and the
 // llama.cpp builds it holds.
+
+// withBuildHint adds to a failed load's message what a special-build model needs and the llama.cpp
+// build the node runs, since a stock build that is too old is the likely cause. Other models get the
+// plain error.
+func (c *Controller) withBuildHint(id, model string, err error) string {
+	ce := catalogEntry(model)
+	if ce == nil || ce.NeedsBuild == "" {
+		return err.Error()
+	}
+	have := "an unknown llama.cpp build"
+	c.mu.Lock()
+	if n := c.nodes[id]; n != nil && n.Hello != nil && n.Hello.Runtime != nil {
+		have = "llama.cpp " + n.Hello.Runtime.Build
+	}
+	c.mu.Unlock()
+	return fmt.Sprintf("%v. This model is marked as needing a special llama.cpp build (%s), and the node runs %s. Outpost installs the newest official release before every load, so if that one is too old the model cannot load until llama.cpp supports it.", err, ce.NeedsBuild, have)
+}
