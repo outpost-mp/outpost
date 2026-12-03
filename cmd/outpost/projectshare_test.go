@@ -1,0 +1,255 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// shareFixture: admin owns pA, uB can use it, uC can edit it, uD is a stranger. Sessions sessB, sessC, sessD, sessA (admin).
+func shareFixture(t *testing.T) (*Controller, func(who, method, path, body string) (int, string)) {
+	t.Helper()
+	c := authTestController(t)
+	pw := adminRecord{Algo: "pbkdf2-sha256", Iter: 1000, Salt: "s", Hash: "h"}
+	for _, id := range []string{"uB", "uC", "uD"} {
+		c.users = append(c.users, &User{ID: id, Name: "Name" + id, Role: roleUser, Created: c.users[0].Created, Pw: pw})
+	}
+	c.projects = map[string]*Project{"pA": {ID: "pA", Owner: "", Name: "Shared", dir: filepath.Join(c.projectsDir(), "pA"), slot: make(chan struct{}, 1),
+		GitURL: "https://example.invalid/x.git", GitUser: "tok-user", GitTokenEnc: "enc", GitPush: true,
+		Members: []ProjectMember{{UserID: "uB", Role: shareUse}, {UserID: "uC", Role: shareEdit}}}}
+	os.MkdirAll(filepath.Join(c.projectsDir(), "pA", "repo"), 0o755)
+	c.tasks = map[string]*Task{"tA": {ID: "tA", Owner: adminID, ProjectID: "pA", Prompt: "owner task"}, "tB": {ID: "tB", Owner: "uB", ProjectID: "pA", Prompt: "member task"}}
+	for _, s := range []string{"sessB", "sessC", "sessD"} {
+		c.sessions[s] = farFuture()
+		c.sessMeta[s] = sessionMeta{User: "u" + strings.TrimPrefix(s, "sess")}
+	}
+	c.sessions["sessA"] = farFuture()
+	c.sessMeta["sessA"] = sessionMeta{User: adminID}
+	mux := c.controllerRoutes()
+	h := c.scopeGate(mux)
+	return c, func(who, method, path, body string) (int, string) {
+		if body == "" {
+			body = "{}"
+		}
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.RemoteAddr = "192.0.2.5:1"
+		r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "sess" + who})
+		w := newRec()
+		h.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+}
+
+func TestProjectAccessLevels(t *testing.T) {
+	c, call := shareFixture(t)
+	p := c.projects["pA"]
+	for uid, want := range map[string]string{adminID: "owner", "": "owner", "uB": "use", "uC": "edit", "uD": ""} {
+		if got := c.projectAccess(uid, p); got != want {
+			t.Errorf("access of %q = %q, want %q", uid, got, want)
+		}
+	}
+	// a stranger gets 404 for every project route; a "use" member cannot change; an "edit" member cannot go owner-only
+	for _, pat := range []string{"/api/projects/pA/overview", "/api/projects/pA/file?path=x", "/api/projects/pA/download"} {
+		if code, _ := call("D", "GET", pat, ""); code != 404 {
+			t.Errorf("stranger GET %s: %d", pat, code)
+		}
+		if code, body := call("B", "GET", pat, ""); code == 403 || strings.Contains(body, `"not found"`) {
+			t.Errorf("a member could not GET %s: %d %s", pat, code, body)
+		}
+	}
+	for _, c2 := range []struct {
+		who, method, path string
+		want              int
+	}{
+		{"B", "POST", "/api/projects/pA", 403}, {"B", "POST", "/api/projects/pA/file", 403}, {"B", "POST", "/api/projects/pA/stash", 403},
+		{"B", "DELETE", "/api/projects/pA", 403}, {"B", "POST", "/api/projects/pA/share", 403}, {"B", "GET", "/api/projects/pA/share", 403},
+		{"B", "POST", "/api/projects/pA/duplicate", 403},
+		{"C", "DELETE", "/api/projects/pA", 403}, {"C", "POST", "/api/projects/pA/share", 403}, {"C", "POST", "/api/projects/pA/duplicate", 403},
+		{"D", "POST", "/api/projects/pA/share", 404}, {"D", "DELETE", "/api/projects/pA", 404},
+	} {
+		if code, _ := call(c2.who, c2.method, c2.path, `{"user_id":"uD","role":"use"}`); code != c2.want {
+			t.Errorf("%s %s %s: %d, want %d", c2.who, c2.method, c2.path, code, c2.want)
+		}
+	}
+	// an edit member changes instructions but not the name, git settings or pin
+	if code, body := call("C", "POST", "/api/projects/pA", `{"instructions":"Use pytest."}`); code != 200 {
+		t.Errorf("edit member instructions: %d %s", code, body)
+	}
+	for _, b := range []string{`{"name":"Renamed"}`, `{"git_push":false}`, `{"git_branch":"x"}`, `{"git_token":"s3cret"}`, `{"pinned":true}`} {
+		if code, _ := call("C", "POST", "/api/projects/pA", b); code != 403 {
+			t.Errorf("edit member %s: %d, want 403", b, code)
+		}
+	}
+	if p.Name != "Shared" || !p.GitPush || p.GitTokenEnc != "enc" || p.Pinned {
+		t.Fatalf("an edit member changed owner-only settings: %+v", p)
+	}
+}
+
+func TestShareAddChangeRemove(t *testing.T) {
+	c, call := shareFixture(t)
+	if code, body := call("A", "POST", "/api/projects/pA/share", `{"user_id":"uD","role":"edit"}`); code != 200 || !strings.Contains(body, "NameuD") {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	if got := c.projectAccess("uD", c.projects["pA"]); got != shareEdit {
+		t.Fatalf("access after add: %q", got)
+	}
+	call("A", "POST", "/api/projects/pA/share", `{"user_id":"uD","role":"use"}`)
+	if got := c.projectAccess("uD", c.projects["pA"]); got != shareUse || len(c.projects["pA"].Members) != 3 {
+		t.Fatalf("role change: %q, %d members", got, len(c.projects["pA"].Members))
+	}
+	if code, _ := call("A", "POST", "/api/projects/pA/share", `{"user_id":"uD","role":"owner"}`); code != 400 {
+		t.Errorf("sharing as owner: %d", code)
+	}
+	if code, _ := call("A", "POST", "/api/projects/pA/share", `{"user_id":"nobody","role":"use"}`); code != 404 {
+		t.Errorf("sharing with nobody: %d", code)
+	}
+	if code, _ := call("A", "POST", "/api/projects/pA/share", `{"user_id":"admin","role":"use"}`); code != 400 {
+		t.Errorf("sharing with the owner: %d", code)
+	}
+	if code, _ := call("A", "DELETE", "/api/projects/pA/share/uD", ""); code != 200 {
+		t.Fatal(code)
+	}
+	if code, _ := call("D", "GET", "/api/projects/pA/overview", ""); code != 404 {
+		t.Errorf("after unshare: %d, want 404", code)
+	}
+	// a disabled member has no access whatever the project says
+	c.users[1].Disabled = true // uB
+	if got := c.projectAccess("uB", c.projects["pA"]); got != "" {
+		t.Errorf("disabled member has %q", got)
+	}
+}
+
+func TestMembersSeeOnlyTheirOwnThings(t *testing.T) {
+	c, call := shareFixture(t)
+	p := c.projects["pA"]
+	// the list: shared projects appear with the role, and nothing of the owner's git credentials
+	code, body := call("B", "GET", "/api/projects", "")
+	if code != 200 || !strings.Contains(body, `"role":"use"`) || !strings.Contains(body, `"shared_by":"admin"`) {
+		t.Fatalf("project list for a member: %d %s", code, body)
+	}
+	if strings.Contains(body, "tok-user") || strings.Contains(body, `"git_token_set":true`) || strings.Contains(body, `"git_push":true`) {
+		t.Fatalf("the owner's git settings reached a member: %s", body)
+	}
+	if code, body := call("D", "GET", "/api/projects", ""); code != 200 || strings.Contains(body, "pA") {
+		t.Fatalf("a stranger sees the project: %s", body)
+	}
+	// the task counts are the viewer's own
+	for who, want := range map[string]int{"A": 1, "B": 1} {
+		var views []projectView
+		c.mu.Lock()
+		uid := map[string]string{"A": adminID, "B": "uB"}[who]
+		c.mu.Unlock()
+		for _, v := range c.projectViews(uid) {
+			if v.ID == "pA" {
+				views = append(views, v)
+				if v.Tasks != want {
+					t.Errorf("%s sees %d tasks, want %d", who, v.Tasks, want)
+				}
+			}
+		}
+		if len(views) != 1 {
+			t.Errorf("%s: %d views of the project", who, len(views))
+		}
+	}
+	// own conversations
+	own := c.projectConvChatFor(p, adminID, true)
+	mem := c.projectConvChatFor(p, "uB", true)
+	if own.ID == mem.ID || mem.Owner != "uB" || ownerID(own.Owner) != adminID {
+		t.Fatalf("project chats: owner %q member %q (%q)", own.ID, mem.ID, mem.Owner)
+	}
+	if again := c.projectConvChatFor(p, "uB", true); again.ID != mem.ID {
+		t.Fatal("the member's chat changed")
+	}
+	if p.ConvChatID != own.ID {
+		t.Fatal("the member's chat became the project's chat")
+	}
+	if code, _ := call("B", "GET", "/api/chats/"+own.ID, ""); code != 404 {
+		t.Errorf("a member read the owner's project chat: %d", code)
+	}
+	if code, _ := call("C", "GET", "/api/chats/"+mem.ID, ""); code != 404 {
+		t.Errorf("another member read the member's project chat: %d", code)
+	}
+	for _, m := range c.chatSummariesFor(adminID, "all") { // the owner's chat list never holds a member's conversation
+		if m["id"] == mem.ID {
+			t.Errorf("the owner's chat list holds the member's project chat")
+		}
+	}
+	// the state the project chat is told lists only the viewer's tasks
+	if s := c.projectState(p, "uB"); !strings.Contains(s, "member task") && strings.Contains(s, "owner task") {
+		t.Errorf("a member's project state shows the owner's task: %s", s)
+	}
+	if s := c.projectState(p, adminID); strings.Contains(s, "member task") {
+		t.Errorf("the owner's project state shows the member's task")
+	}
+	// a stranger cannot start a task in it
+	if _, code, err := c.createTask(createReq{Prompt: "x", Project: "pA"}, nil, createOpts{Owner: "uD"}); err == nil || code != 404 {
+		t.Errorf("a stranger started a task: %d %v", code, err)
+	}
+}
+
+func TestProjectRoutesAreGated(t *testing.T) {
+	seen := map[string]bool{}
+	files, _ := filepath.Glob("*.go")
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "projectshare.go" {
+			continue
+		}
+		b, _ := os.ReadFile(f)
+		for _, m := range projectRoutePattern.FindAllStringSubmatch(string(b), -1) {
+			seen[m[1]] = true
+		}
+	}
+	if len(seen) < 10 {
+		t.Fatalf("found %d project routes; the scan is broken", len(seen))
+	}
+	for p := range seen {
+		if _, ok := projectRouteNeeds[p]; !ok {
+			t.Errorf("%s has no entry in projectRouteNeeds: decide who may call it (use, edit or owner)", p)
+		}
+	}
+	for p := range projectRouteNeeds {
+		if !seen[p] && !strings.Contains(p, "/share") {
+			t.Errorf("projectRouteNeeds lists %s, which is not a registered route", p)
+		}
+	}
+}
+
+// A task of someone the project is shared with is committed in the project's repo but never pushed with the owner's token.
+func TestMemberTaskNeverPushes(t *testing.T) {
+	c := testController(t)
+	seed := t.TempDir()
+	gitT(t, seed, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(seed, "README.md"), []byte("hello\n"), 0o644)
+	gitT(t, seed, "add", "-A")
+	gitT(t, seed, "commit", "-q", "-m", "init")
+	bare := filepath.Join(t.TempDir(), "remote.git")
+	gitT(t, seed, "clone", "-q", "--bare", seed, bare)
+	p := &Project{Schema: 1, ID: "proj_s", Name: "demo", GitURL: bare, GitBranch: "feature/x", GitPush: true, slot: make(chan struct{}, 1),
+		Members: []ProjectMember{{UserID: "uB", Role: shareUse}}}
+	p.dir = filepath.Join(c.projectsDir(), p.ID)
+	os.MkdirAll(p.dir, 0o700)
+	if err := c.cloneProject(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	c.projects[p.ID] = p
+	task := &Task{ID: "task_m", Owner: "uB", ProjectID: p.ID, Prompt: "member work", Round: 1, dir: t.TempDir(), repo: p.repoDir()}
+	writeRepoFile(task.repoDir(), "m.py", "print('m')\n")
+	c.exportRound(task, p)
+	if out, err := exec.Command("git", "-C", bare, "log", "-1", "--format=%s", "feature/x").CombinedOutput(); err == nil {
+		t.Fatalf("a member's task was pushed: %s", out)
+	}
+	if got := gitT(t, p.repoDir(), "log", "-1", "--format=%s"); got != "member work" {
+		t.Fatalf("not committed locally: %q", got)
+	}
+	// the owner's own task still pushes
+	owner := &Task{ID: "task_o", ProjectID: p.ID, Prompt: "owner work", Round: 1, dir: t.TempDir(), repo: p.repoDir()}
+	writeRepoFile(owner.repoDir(), "o.py", "print('o')\n")
+	c.exportRound(owner, p)
+	if got := gitT(t, bare, "log", "-1", "--format=%s", "feature/x"); got != "owner work" {
+		t.Fatalf("the owner's task did not push: %q", got)
+	}
+}

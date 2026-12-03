@@ -450,6 +450,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/nodes/{id}/models/{name}", c.auth(c.handleRemoveNodeModel))
 	mux.HandleFunc("POST /api/nodes/{id}/models/cleanup", c.auth(c.handleCleanupNodeModels))
 	c.projectRoutes(mux)
+	c.shareRoutes(mux)
 	c.projectArtifactRoutes(mux, c.auth) // project_artifacts.go: uploads, viewing and deleting artifacts
 	c.projectChatRoutes(mux)
 	c.chatRoutes(mux)

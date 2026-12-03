@@ -2077,3 +2077,11 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .taskopts .opts-grid > *, .taskopts select { min-width: 0; max-width: 100%; }
 @media (max-width: 700px) { .taskopts .opts-grid .opt-field { flex: 1 1 100%; } }
 .pref-lbl { display: block; margin-top: 10px; }
+.share-add { display: flex; gap: 8px; margin: 12px 0; }
+.share-add select:first-child { flex: 1; min-width: 0; }
+.share-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.share-row .grow { flex: 1; min-width: 0; }
+.share-note { margin-top: 10px; }
+.share-pill { color: var(--accent); }
+.share-row select, .share-add select { width: auto; flex: none; }
+.share-add select:first-child { flex: 1; }

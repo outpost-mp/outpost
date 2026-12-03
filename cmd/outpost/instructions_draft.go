@@ -72,8 +72,8 @@ func cleanDraft(s string) string {
 }
 
 // draftInstructions asks the project's planner for the text.
-func (c *Controller) draftInstructions(ctx context.Context, p *Project) (string, error) {
-	planner, model, orModel, maxUSD, err := c.projectPlanner(p)
+func (c *Controller) draftInstructions(ctx context.Context, p *Project, uid string) (string, error) {
+	planner, model, orModel, maxUSD, err := c.projectPlanner(p, uid)
 	if err != nil {
 		return "", err
 	}
@@ -152,7 +152,7 @@ func (c *Controller) handleDraftInstructions(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, 404, map[string]string{"error": "no such project"})
 		return
 	}
-	text, err := c.draftInstructions(r.Context(), p)
+	text, err := c.draftInstructions(r.Context(), p, c.me(r).ID)
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return

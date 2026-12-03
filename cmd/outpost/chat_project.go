@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // chatPlanner is the picker value that answers a project conversation with the project's planner.
@@ -148,6 +149,53 @@ func (c *Controller) projectConvChat(p *Project, create bool) *Chat {
 	return c.migrateProjectChat(p, id != "")
 }
 
+// projectConvChatFor is the person's own project conversation: the owner's is the project's (above); a person the
+// project is shared with has their own, so conversations stay private to who had them (projectshare.go).
+func (c *Controller) projectConvChatFor(p *Project, uid string, create bool) *Chat {
+	uid = ownerID(uid)
+	if owns(uid, p.Owner) {
+		return c.projectConvChat(p, create)
+	}
+	p.mu.Lock()
+	id := p.MemberChats[uid]
+	p.mu.Unlock()
+	if ch := c.getChat(id); id != "" && ch != nil {
+		return ch
+	}
+	if !create {
+		return nil
+	}
+	convCreateMu.Lock()
+	defer convCreateMu.Unlock()
+	p.mu.Lock()
+	id = p.MemberChats[uid]
+	p.mu.Unlock()
+	if ch := c.getChat(id); id != "" && ch != nil {
+		return ch
+	}
+	now := time.Now()
+	ch := &Chat{ID: newID("chat"), Owner: uid, Title: projectConvTitle, Node: chatPlanner, ProjectID: p.ID, Created: now, Updated: now, Messages: []ChatMsg{}, dir: c.chatsDir()}
+	ch.mu.Lock()
+	ch.saveLocked()
+	ch.mu.Unlock()
+	c.chatMu.Lock()
+	if c.chats == nil {
+		c.chats = map[string]*Chat{}
+	}
+	c.chats[ch.ID] = ch
+	c.chatMu.Unlock()
+	p.mu.Lock()
+	if p.MemberChats == nil {
+		p.MemberChats = map[string]string{}
+	}
+	p.MemberChats[uid] = ch.ID
+	p.mu.Unlock()
+	if err := p.save(); err != nil {
+		log.Printf("project %s: could not save a member's conversation link: %v", p.Name, err)
+	}
+	return ch
+}
+
 // projectView is the conversation in the shape the project page reads (projectChatView).
 func (ch *Chat) projectView() projectChatView {
 	ch.mu.Lock()
@@ -164,9 +212,12 @@ func (ch *Chat) projectView() projectChatView {
 }
 
 // projectChatViewFor is what the overview shows as the project's conversation.
-func (c *Controller) projectChatViewFor(p *Project) projectChatView {
-	if ch := c.projectConvChat(p, false); ch != nil {
+func (c *Controller) projectChatViewFor(p *Project, uid string) projectChatView {
+	if ch := c.projectConvChatFor(p, uid, false); ch != nil {
 		return ch.projectView()
+	}
+	if !owns(uid, p.Owner) {
+		return projectChatView{Messages: []ProjectChatMsg{}} // a member's conversation starts empty; the old log is the owner's
 	}
 	return p.chatLog().view() // not copied yet: the old log is still the conversation
 }
@@ -262,7 +313,7 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	p.mu.Lock()
 	repo := p.repoDir()
 	p.mu.Unlock()
-	pj := &projectCtx{p: p, state: "The project's current tasks and files (for your reference):" + c.projectState(p), reads: newProjectReads(repo), ws: &webStats{}, webOn: c.projectWebOn()}
+	pj := &projectCtx{p: p, state: "The project's current tasks and files (for your reference):" + c.projectState(p, ch.Owner), reads: newProjectReads(repo), ws: &webStats{}, webOn: c.projectWebOn()}
 	pj.help = projectToolsHelp + projectNoWebHelp
 	if pj.webOn {
 		pj.help = projectToolsHelp + projectWebHelp + projectResearchHelp
@@ -373,8 +424,8 @@ func (c *Controller) projectStashIDs(own []string, p *Project) []string {
 // resolveProjectPlanner turns the picker value "planner" into what answers: cloud is true when the
 // project's planner is Claude or OpenRouter (or cannot be used, which answerProjectChat reports);
 // otherwise pref is the node to answer on.
-func (c *Controller) resolveProjectPlanner(p *Project) (pref string, cloud bool) {
-	planner, _, _, _, err := c.projectPlanner(p)
+func (c *Controller) resolveProjectPlanner(p *Project, uid string) (pref string, cloud bool) {
+	planner, _, _, _, err := c.projectPlanner(p, uid)
 	if err != nil || isCloudPlanner(planner) {
 		return "", true
 	}

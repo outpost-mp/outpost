@@ -325,7 +325,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ParentID != "" {
-		if par := c.getChat(req.ParentID); par == nil || req.ProjectID == "" || par.projectID() != req.ProjectID {
+		if par := c.getChat(req.ParentID); par == nil || req.ProjectID == "" || par.projectID() != req.ProjectID || !owns(c.me(r).ID, par.Owner) {
 			writeJSON(w, 400, map[string]string{"error": "a thread needs a project chat of the same project"})
 			return
 		}
@@ -504,7 +504,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	scope := offerScope{chat: ch}
 	cloud := false // the project's cloud planner answers (chat_project.go)
 	if proj != nil && pref == chatPlanner {
-		pref, cloud = c.resolveProjectPlanner(proj)
+		pref, cloud = c.resolveProjectPlanner(proj, ch.Owner)
 	}
 	if pref != chatResearch {
 		hist[0].Content += c.offerPrompt(scope)

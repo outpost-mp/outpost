@@ -66,7 +66,7 @@ Connection: `--controller https://host:8443` or `OUTPOST_CONTROLLER`; token: `OU
 
 **Untested:** the real cluster. **Model:** Sonnet.
 
-### B3. Project sharing (multi-user step 6)
+### B3. Project sharing (multi-user step 6) — built as roadmap row 53; as built: members' searchable-files button is hidden (the project stash stays the owner's to manage, everyone's chats search it), and admins can still open any item by id
 
 **What:** a project's owner can share it with other people on the same controller. Like Claude's projects: members share the project's files, instructions, searchable files and settings for planning; **each person's conversations and tasks stay their own** (a member sees their own threads in the project, not the owner's, and the owner does not see the member's). That keeps the per-person rule of row 27 for chats, and avoids one person reading another's private messages by surprise.
 

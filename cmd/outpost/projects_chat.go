@@ -212,7 +212,7 @@ func (c *Controller) handleProjectChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("the message is too long (over %d characters); attach big text to a task instead", maxProjectChatChars)})
 		return
 	}
-	ch := c.projectConvChat(p, true)
+	ch := c.projectConvChatFor(p, c.me(r).ID, true)
 	if req.Mode == "task" {
 		t, code, err := c.startChatTask(ch, p, chatTaskReq{Text: text}, nil)
 		if err != nil {
@@ -387,7 +387,7 @@ func (c *Controller) handleProjectChatStop(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 404, map[string]string{"error": "no such project"})
 		return
 	}
-	if ch := c.projectConvChat(p, false); ch != nil {
+	if ch := c.projectConvChatFor(p, c.me(r).ID, false); ch != nil {
 		ch.mu.Lock()
 		if ch.cancel != nil {
 			ch.cancel()
@@ -404,7 +404,7 @@ func (c *Controller) handleProjectChatClear(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, 404, map[string]string{"error": "no such project"})
 		return
 	}
-	ch := c.projectConvChat(p, true) // a legacy chat.json is copied first, so it is cleared too
+	ch := c.projectConvChatFor(p, c.me(r).ID, true) // a legacy chat.json is copied first, so it is cleared too
 	ch.mu.Lock()
 	if ch.Busy != "" {
 		ch.mu.Unlock()
@@ -420,7 +420,7 @@ func (c *Controller) handleProjectChatClear(w http.ResponseWriter, r *http.Reque
 }
 
 // projectPlanner picks who answers: the project's planner, else the default.
-func (c *Controller) projectPlanner(p *Project) (planner, model, orModel string, maxUSD float64, err error) {
+func (c *Controller) projectPlanner(p *Project, uid string) (planner, model, orModel string, maxUSD float64, err error) {
 	c.mu.Lock()
 	set := c.settings
 	c.mu.Unlock()
@@ -428,7 +428,7 @@ func (c *Controller) projectPlanner(p *Project) (planner, model, orModel string,
 	planner = p.Planner
 	p.mu.Unlock()
 	if planner == "" {
-		_, _, planner = c.prefsFor(p.Owner)
+		_, _, planner = c.prefsFor(uid)
 	}
 	// Claude without a key: use the best ready node instead of failing. With no
 	// ready node the usual "add a Claude API key" error below still applies.
@@ -446,7 +446,7 @@ func (c *Controller) projectPlanner(p *Project) (planner, model, orModel string,
 	if _, ok := claudePrices[model]; !ok {
 		model = "claude-sonnet-5-5"
 	}
-	if isCloudPlanner(planner) && !c.userMayPay(p.Owner) {
+	if isCloudPlanner(planner) && !c.userMayPay(uid) {
 		err = errors.New("this project's planner is a paid cloud model and you do not have permission to use those; pick a node as the planner in the project's settings, or ask an admin")
 		return
 	}
@@ -459,7 +459,7 @@ func (c *Controller) projectPlanner(p *Project) (planner, model, orModel string,
 // answerProjectChat runs one answer and starts the tasks it asks for. The
 // planner may read the project's files first (projects_chat_tools.go).
 func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *projectChat) ProjectChatMsg {
-	planner, model, orModel, maxUSD, err := c.projectPlanner(p)
+	planner, model, orModel, maxUSD, err := c.projectPlanner(p, p.Owner)
 	if err != nil {
 		return ProjectChatMsg{Error: err.Error()}
 	}
@@ -779,7 +779,7 @@ func (c *Controller) projectChatSystem(p *Project) string {
 	if m := c.memoryPrompt(p.Owner, p.ID); m != "" {
 		s += m + "\n"
 	}
-	return s + c.projectState(p)
+	return s + c.projectState(p, p.Owner)
 }
 
 // projectGuidance is the part of the project text that only changes when the owner edits the
@@ -817,7 +817,7 @@ When a task or research you started finishes, a message marked "From Outpost" te
 
 // projectState is the part that changes as work happens: the project's tasks and files. A project
 // conversation puts it after the owner's newest message, not in the system prompt.
-func (c *Controller) projectState(p *Project) string {
+func (c *Controller) projectState(p *Project, uid string) string {
 	p.mu.Lock()
 	repo := p.repoDir()
 	p.mu.Unlock()
@@ -825,7 +825,7 @@ func (c *Controller) projectState(p *Project) string {
 	c.mu.Lock()
 	var list []*Task
 	for _, t := range c.tasks {
-		if t.ProjectID == p.ID {
+		if t.ProjectID == p.ID && owns(uid, t.Owner) { // the person's own tasks, not other people's in a shared project
 			list = append(list, t)
 		}
 	}
@@ -858,7 +858,7 @@ func (c *Controller) projectState(p *Project) string {
 			fmt.Fprintf(&b, "  result: %s\n", clip(f.Result, 300))
 		}
 	}
-	b.WriteString(c.projectThreadsState(p))
+	b.WriteString(c.projectThreadsState(p, uid))
 	files := listRepo(repo)
 	fmt.Fprintf(&b, "\nProject files (%d):\n", len(files))
 	for i, f := range files {

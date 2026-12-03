@@ -105,7 +105,7 @@ func TestProjectChatStartsThread(t *testing.T) {
 			}
 		}
 	}
-	if s := c.projectThreadsState(p); !strings.Contains(s, "Review the repo") || !strings.Contains(s, "answered") {
+	if s := c.projectThreadsState(p, p.Owner); !strings.Contains(s, "Review the repo") || !strings.Contains(s, "answered") {
 		t.Fatalf("state %q", s)
 	}
 	// A thread cannot start threads.

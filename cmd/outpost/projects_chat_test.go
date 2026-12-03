@@ -86,7 +86,7 @@ func TestProjectChatSendAndPersist(t *testing.T) {
 	c2 := &Controller{dataDir: c.dataDir, projects: map[string]*Project{}}
 	c2.loadProjects()
 	c2.loadChats()
-	if p2 := c2.projects[p.ID]; p2 == nil || p2.ConvChatID != ch.ID || len(c2.projectChatViewFor(p2).Messages) != 2 {
+	if p2 := c2.projects[p.ID]; p2 == nil || p2.ConvChatID != ch.ID || len(c2.projectChatViewFor(p2, p2.Owner).Messages) != 2 {
 		t.Fatalf("not saved: %+v", c2.projects[p.ID])
 	}
 	if _, err := os.Stat(filepath.Join(c.chatsDir(), ch.ID+".json")); err != nil {
@@ -99,7 +99,7 @@ func TestProjectChatSendAndPersist(t *testing.T) {
 	r := httptest.NewRequest("DELETE", "/api/projects/"+p.ID+"/chat", nil)
 	r.SetPathValue("id", p.ID)
 	c.handleProjectChatClear(w, r)
-	if w.Code != 200 || len(c.projectChatViewFor(p).Messages) != 0 {
+	if w.Code != 200 || len(c.projectChatViewFor(p, p.Owner).Messages) != 0 {
 		t.Fatalf("clear: %d", w.Code)
 	}
 }

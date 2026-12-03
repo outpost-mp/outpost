@@ -195,6 +195,13 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 	p.mu.Lock()
 	branch, push, pr := p.GitBranch, p.GitPush, p.GitPR
 	p.mu.Unlock()
+	t.mu.Lock()
+	taskOwner := t.Owner
+	t.mu.Unlock()
+	if (push || pr) && !owns(taskOwner, p.Owner) { // the stored git token is the owner's identity: nobody else's task uses it
+		note("info", "Committed %s. Not pushed: only the project owner's tasks push to git.", sha)
+		return
+	}
 	if !push {
 		note("info", "Committed %s to branch %s (push is off for this project).", sha, branch)
 		return
