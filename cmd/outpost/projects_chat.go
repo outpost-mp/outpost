@@ -428,7 +428,7 @@ func (c *Controller) projectPlanner(p *Project) (planner, model, orModel string,
 	planner = p.Planner
 	p.mu.Unlock()
 	if planner == "" {
-		planner = set.DefaultPlanner
+		_, _, planner = c.prefsFor(p.Owner)
 	}
 	// Claude without a key: use the best ready node instead of failing. With no
 	// ready node the usual "add a Claude API key" error below still applies.

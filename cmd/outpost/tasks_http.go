@@ -188,6 +188,8 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	c.mu.Lock()
 	set := c.settings
 	c.mu.Unlock()
+	_, taskInstr, defPlanner := c.prefsFor(owner) // the owner's defaults, else the cluster's (userprefs.go)
+	set.DefaultPlanner, set.Instructions = defPlanner, taskInstr
 	if proj != nil {
 		req = proj.applyDefaults(req)
 	}

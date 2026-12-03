@@ -13,10 +13,10 @@ func TestResolveAutoPlanner(t *testing.T) {
 		t.Fatal("auto_api with no node and no key must fail")
 	}
 	c.settings.OpenRouterModel = "x/y"
-	if err := c.scheduleAllowed(createReq{Planner: "auto_api"}); err == nil {
+	if err := c.scheduleAllowed(createReq{Planner: "auto_api"}, ""); err == nil {
 		t.Fatal("a schedule must refuse auto_api")
 	}
-	if err := c.scheduleAllowed(createReq{Planner: "auto"}); err != nil {
+	if err := c.scheduleAllowed(createReq{Planner: "auto"}, ""); err != nil {
 		t.Fatalf("a schedule may use auto: %v", err)
 	}
 }

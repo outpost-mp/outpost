@@ -1,0 +1,133 @@
+package main
+
+// Per-person defaults: the default planner, instructions for new chats and instructions for every task. Each is the
+// person's own value when they set one, else the cluster's (Settings → Cluster), so a one-person cluster behaves as
+// before. Stored on the user record in users.json, so backups and rollbacks carry them.
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+)
+
+// UserPrefs: nil or empty means "use the cluster's value".
+type UserPrefs struct {
+	ChatInstructions *string `json:"chat_instructions,omitempty"` // nil = cluster default; "" is not used (cleared to nil)
+	TaskInstructions *string `json:"task_instructions,omitempty"`
+	DefaultPlanner   string  `json:"default_planner,omitempty"`
+}
+
+// prefsFor returns the defaults that apply to the person: their own, else the cluster's.
+func (c *Controller) prefsFor(uid string) (chatInstr, taskInstr, planner string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	chatInstr, taskInstr, planner = c.settings.ChatInstructions, c.settings.Instructions, c.settings.DefaultPlanner
+	if u := c.userByIDLocked(ownerID(uid)); u != nil {
+		if v := u.Prefs.ChatInstructions; v != nil {
+			chatInstr = *v
+		}
+		if v := u.Prefs.TaskInstructions; v != nil {
+			taskInstr = *v
+		}
+		if u.Prefs.DefaultPlanner != "" {
+			planner = u.Prefs.DefaultPlanner
+		}
+	}
+	return
+}
+
+// setChatInstrDefault makes text the person's default for new chats. Without an account record (the old
+// single-password setup) it is the cluster's default, as it always was.
+func (c *Controller) setChatInstrDefault(uid, text string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if u := c.userByIDLocked(ownerID(uid)); u != nil {
+		if text == "" {
+			u.Prefs.ChatInstructions = nil
+		} else {
+			u.Prefs.ChatInstructions = &text
+		}
+		c.saveUsersLocked()
+		return
+	}
+	c.settings.ChatInstructions = text
+	c.saveSettingsLocked()
+}
+
+// handlePrefs sets the caller's own defaults; an empty string goes back to the cluster's value.
+func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ChatInstructions *string `json:"chat_instructions"`
+		TaskInstructions *string `json:"task_instructions"`
+		DefaultPlanner   *string `json:"default_planner"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req) != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		return
+	}
+	me := c.me(r)
+	if req.DefaultPlanner != nil {
+		p := strings.TrimSpace(*req.DefaultPlanner)
+		if p != "" {
+			if isCloudPlanner(p) && !c.userMayPay(me.ID) {
+				writeJSON(w, 403, map[string]string{"error": "you do not have permission to use paid cloud models; pick a planner on your nodes"})
+				return
+			}
+			if p != "auto" && p != "auto_api" {
+				c.mu.Lock()
+				or := c.settings.OpenRouterModel
+				c.mu.Unlock()
+				if err := c.checkPlanner(p, or); err != nil {
+					writeJSON(w, 400, map[string]string{"error": err.Error()})
+					return
+				}
+			}
+		}
+		req.DefaultPlanner = &p
+	}
+	c.mu.Lock()
+	u := c.userByIDLocked(me.ID)
+	if u == nil {
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "there are no accounts yet; use Settings → Cluster for the defaults"})
+		return
+	}
+	set := func(dst **string, src *string, clip func(string) string) {
+		if src == nil {
+			return
+		}
+		if v := clip(strings.TrimSpace(*src)); v == "" {
+			*dst = nil
+		} else {
+			*dst = &v
+		}
+	}
+	set(&u.Prefs.ChatInstructions, req.ChatInstructions, clipChatInstructions)
+	set(&u.Prefs.TaskInstructions, req.TaskInstructions, clipInstructions)
+	if req.DefaultPlanner != nil {
+		u.Prefs.DefaultPlanner = *req.DefaultPlanner
+	}
+	c.saveUsersLocked()
+	c.mu.Unlock()
+	writeJSON(w, 200, c.prefsView(me.ID))
+}
+
+// prefsView is what /api/me shows: the person's own values, and the cluster's as the placeholder for each.
+func (c *Controller) prefsView(uid string) map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string]any{"chat_instructions": "", "task_instructions": "", "default_planner": "",
+		"cluster_chat_instructions": c.settings.ChatInstructions, "cluster_task_instructions": c.settings.Instructions,
+		"cluster_default_planner": c.settings.DefaultPlanner}
+	if u := c.userByIDLocked(ownerID(uid)); u != nil {
+		if v := u.Prefs.ChatInstructions; v != nil {
+			out["chat_instructions"] = *v
+		}
+		if v := u.Prefs.TaskInstructions; v != nil {
+			out["task_instructions"] = *v
+		}
+		out["default_planner"] = u.Prefs.DefaultPlanner
+		out["has_account"] = true
+	}
+	return out
+}

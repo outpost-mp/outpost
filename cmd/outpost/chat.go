@@ -335,9 +335,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	if req.Instructions != nil {
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	} else {
-		c.mu.Lock()
-		ch.Instructions = c.settings.ChatInstructions
-		c.mu.Unlock()
+		ch.Instructions, _, _ = c.prefsFor(ch.Owner)
 	}
 	c.chatMu.Lock()
 	if len(c.chats) >= maxChats {
