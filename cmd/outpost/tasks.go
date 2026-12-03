@@ -135,6 +135,8 @@ type Task struct {
 	Artifacts    []Artifact      `json:"artifacts,omitempty"`
 	Cleaned      *time.Time      `json:"cleaned,omitempty"` // old round copies (and maybe build outputs) removed by the clean-up
 	FixRounds    int             `json:"fix_rounds"`
+	CIFixes      int             `json:"ci_fixes,omitempty"` // fix attempts made after failing GitHub checks in CIRound (projects_ci.go)
+	CIRound      int             `json:"ci_round,omitempty"`
 	Error        string          `json:"error,omitempty"`
 	ResultBytes  int64           `json:"result_bytes"`
 	Created      time.Time       `json:"created"`

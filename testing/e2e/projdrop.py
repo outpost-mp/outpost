@@ -33,7 +33,7 @@ async def main():
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1400, "height": 900})
         pg = await ctx.new_page()
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-        await pg.wait_for_selector("#nt-prompt")
+        await pg.wait_for_selector("#chat-text")
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Drop upload"}]))["id"]
         await pg.goto(U + "/#/projects/" + pid)
         await pg.click("#pj-threads-btn")

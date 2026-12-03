@@ -268,7 +268,7 @@ func (c *Controller) templateViewsLocked() []templateView {
 }
 
 // scheduleAllowed refuses a schedule whose planner would cost money.
-func (c *Controller) scheduleAllowed(req createReq) error {
+func (c *Controller) scheduleAllowed(req createReq, owner string) error {
 	p := req.Planner
 	explicit := p != ""
 	if p == "" {
@@ -276,11 +276,9 @@ func (c *Controller) scheduleAllowed(req createReq) error {
 			p = proj.applyDefaults(req).Planner
 		}
 	}
-	c.mu.Lock()
 	if p == "" {
-		p = c.settings.DefaultPlanner
+		_, _, p = c.prefsFor(owner)
 	}
-	c.mu.Unlock()
 	if p == "" || (!explicit && p == "claude" && c.anthropicKey() == "") {
 		p = "auto" // the stock default without a key: a schedule plans on a node
 	}
@@ -332,7 +330,7 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	t := &Template{ID: newID("tpl"), Owner: c.me(r).ID, Name: name, Request: req.Request, Created: time.Now(), Headless: req.Headless}
 	if req.Headless {
-		if err := c.scheduleAllowed(t.Request); err != nil {
+		if err := c.scheduleAllowed(t.Request, t.Owner); err != nil {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
 		}
@@ -362,7 +360,7 @@ func (c *Controller) setSchedule(t *Template, s *Schedule) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	if err := c.scheduleAllowed(t.Request); err != nil {
+	if err := c.scheduleAllowed(t.Request, t.Owner); err != nil {
 		return err
 	}
 	n := s.next(time.Now())
@@ -405,7 +403,7 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 		}
 		cp.Request = nr
 		if cp.Schedule != nil && req.Schedule == nil {
-			if err := c.scheduleAllowed(cp.Request); err != nil {
+			if err := c.scheduleAllowed(cp.Request, cp.Owner); err != nil {
 				writeJSON(w, 400, map[string]string{"error": err.Error()})
 				return
 			}
@@ -419,7 +417,7 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.Headless != nil {
 		if *req.Headless {
-			if err := c.scheduleAllowed(cp.Request); err != nil {
+			if err := c.scheduleAllowed(cp.Request, cp.Owner); err != nil {
 				writeJSON(w, 400, map[string]string{"error": err.Error()})
 				return
 			}

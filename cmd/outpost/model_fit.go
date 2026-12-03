@@ -28,6 +28,13 @@ const (
 	kvBytesPerGBTok  = 12 << 10  // rough KV cache bytes per token per GB of weights
 )
 
+// overheadFor is the compute-buffer and runtime overhead for weights of this size: the full
+// fitOverheadBytes for models of 1.6 GB and up, less for tiny ones so a 2 GB machine can
+// still load a sub-1 GB model.
+func overheadFor(weights int64) int64 {
+	return min(fitOverheadBytes, 200<<20+weights/4)
+}
+
 // estimateModelBytes estimates the memory a model needs when loaded: the
 // weights plus an approximate KV cache at the given context size. The KV
 // size is scaled from the weights because the GGUF header is not read, so
@@ -37,7 +44,7 @@ func estimateModelBytes(weights int64, ctx int) int64 {
 		ctx = 8192
 	}
 	kv := int64(float64(weights) / (1 << 30) * float64(kvBytesPerGBTok) * float64(ctx))
-	return weights + kv + fitOverheadBytes
+	return weights + kv + overheadFor(weights) + weights/33 // about 3% for compute buffers that grow with the model
 }
 
 // nodeMemory returns the usable GPU memory and system RAM of a node. Apple
@@ -155,7 +162,7 @@ type suggestion struct {
 func suggestCoding(catalog []CatalogEntry, fits map[string][]NodeFit, limit int) []suggestion {
 	var out []suggestion
 	for _, e := range catalog {
-		if !e.Coding {
+		if !e.Coding || e.Hidden {
 			continue
 		}
 		best := fitNo

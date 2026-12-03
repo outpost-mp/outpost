@@ -12,7 +12,7 @@ async def main():
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-        await pg.wait_for_selector("#nt-prompt")
+        await pg.wait_for_selector("#chat-text")
         r = await pg.evaluate("() => fetch('/api/projects', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: 'e2e-newtask'})}).then(r => r.json())")
         pid = r.get("id") or r.get("project", {}).get("id")
         assert pid, r
@@ -23,9 +23,10 @@ async def main():
         await card.wait_for()
         await card.click(button="right")
         await pg.locator("#proj-ctx [data-pctx=new-task]").click()
-        await pg.wait_for_function("() => location.hash === '#/new'", timeout=3000)
-        await pg.wait_for_selector("section[data-page=new]:not(.hidden) #nt-prompt")
-        assert await pg.input_value("#nt-project") == pid, await pg.input_value("#nt-project")
+        await pg.wait_for_function(f"() => location.hash.startsWith('#/projects/{pid}')", timeout=3000)
+        await pg.wait_for_selector("#chat-taskopts:not(.hidden)")  # Task mode, in this project's own page
+        assert await pg.get_attribute("#pj-mode [data-mode=task]", "aria-pressed") == "true"
+        assert await pg.locator("#nt-project").is_hidden()
         await pg.evaluate(f"() => fetch('/api/projects/{pid}', {{method:'DELETE'}})")
         assert not errors, errors
         print("projectnew ok")

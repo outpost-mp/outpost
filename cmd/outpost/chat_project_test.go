@@ -77,7 +77,7 @@ func TestPlainChatRequestUnchanged(t *testing.T) {
 		t.Fatalf("%d model calls, want 2", len(specs))
 	}
 	// The system message, written out: base text, instructions, then whatever the offer paragraph says.
-	wantSys := "You are a helpful, concise assistant. Format code in fenced blocks." +
+	wantSys := chatBase() +
 		"\n\nFollow these instructions from the user for this chat:\nBe brief." +
 		c.offerPrompt(offerScope{chat: ch})
 	for i, s := range specs {
@@ -136,7 +136,7 @@ func TestPlainChatToolsUnchanged(t *testing.T) {
 	if strings.Join(names, ",") != "web_search,read_page" {
 		t.Fatalf("tools %v", names)
 	}
-	wantSys := "You are a helpful, concise assistant. Format code in fenced blocks." + c.offerPrompt(offerScope{chat: c.getChat(id)}) + chatToolSystem
+	wantSys := chatBase() + c.offerPrompt(offerScope{chat: c.getChat(id)}) + chatToolSystem
 	if first.Messages[0].Content != wantSys {
 		t.Fatalf("system:\n%q\nwant\n%q", first.Messages[0].Content, wantSys)
 	}
@@ -162,6 +162,7 @@ func testProjectIn(t *testing.T, c *Controller, id, name string) *Project {
 func TestProjectChatPrefixStable(t *testing.T) {
 	c := chatController(t)
 	p := testProjectIn(t, c, "proj_a", "dice")
+	c.nodes["n"].LoadPrefs.Ctx = 8192 // the project prompt is long; the fake node echoes it back each turn
 	p.Instructions, p.TestCommand = "Use pytest.", "pytest -q"
 	os.WriteFile(filepath.Join(p.repoDir(), "roll.py"), []byte("def roll(): pass\n"), 0o644)
 	var specs []InferenceSpec
@@ -198,7 +199,7 @@ func TestProjectChatPrefixStable(t *testing.T) {
 		t.Fatalf("%d turns with tools among %d calls", len(firsts), len(specs))
 	}
 	sys := firsts[0].Messages[0].Content
-	for _, want := range []string{"helpful, concise assistant", `"dice"`, "[start task]", "Use pytest.", "pytest -q", "read-only tools", "web search is off"} {
+	for _, want := range []string{"helpful assistant", `"dice"`, "[start task]", "Use pytest.", "pytest -q", "read-only tools", "web search is off"} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("system message lacks %q:\n%s", want, sys)
 		}
@@ -706,5 +707,33 @@ func TestChatHistoryTaskMessage(t *testing.T) {
 	}
 	if roles != "suauau" {
 		t.Fatalf("roles %q", roles)
+	}
+}
+
+// The chat Task choice takes the options the old New task form had, and still takes the plain
+// {text, project_id} body; the multipart form carries files.
+func TestReadChatTaskOptions(t *testing.T) {
+	read := func(ct, body string) (chatTaskReq, []attachedFile, error) {
+		r := httptest.NewRequest("POST", "/api/chats/task", strings.NewReader(body))
+		if ct != "" {
+			r.Header.Set("Content-Type", ct)
+		}
+		return readChatTask(httptest.NewRecorder(), r)
+	}
+	q, _, err := read("", `{"text":"hi","project_id":"p1"}`)
+	if err != nil || q.Text != "hi" || q.ProjectID != "p1" {
+		t.Fatalf("legacy body: %+v %v", q, err)
+	}
+	q, _, err = read("", `{"prompt":"build","project":"p2","planner":"auto","cap_usd":3,"fix_rounds":2,"test_first":true}`)
+	if err != nil || q.Text != "build" || q.ProjectID != "p2" || q.Planner != "auto" || q.CapUSD != 3 || q.FixRounds != 2 || !q.TestFirst {
+		t.Fatalf("options body: %+v %v", q, err)
+	}
+	body := "--B\r\nContent-Disposition: form-data; name=\"payload\"\r\n\r\n{\"prompt\":\"go\",\"planner\":\"claude\"}\r\n--B\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\n\r\nhello\r\n--B--\r\n"
+	q, files, err := read("multipart/form-data; boundary=B", body)
+	if err != nil || q.Text != "go" || q.Planner != "claude" || len(files) != 1 || files[0].Name != "a.txt" {
+		t.Fatalf("multipart: %+v %v %v", q, files, err)
+	}
+	if _, _, err := read("", `{`); err == nil {
+		t.Fatal("bad JSON accepted")
 	}
 }

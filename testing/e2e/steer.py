@@ -21,9 +21,9 @@ async def main():
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-        await pg.wait_for_selector("#nt-prompt"); await pg.wait_for_timeout(1500)
-        await pg.fill("#nt-prompt", "Build a word counter CLI, slow plan.")
-        await pg.click("#nt-go")
+        await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(1500)
+        await pg.click("#pj-mode [data-mode=task]"); await pg.fill("#chat-text", "Build a word counter CLI, slow plan.")
+        await pg.click("#chat-send")
         await wait_status(pg, ["Planning"])
         await pg.wait_for_timeout(1500)
         await pg.fill("#tm-text", "Keep the counts in SQLite.")

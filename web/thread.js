@@ -841,13 +841,15 @@ function unified(a, b) {
 let changesRound = 0;
 async function showChanges(round) {
   changesRound = round;
-  setHTML('ch-body', '<span class="muted">Loading…</span>'); $('ch-undo').classList.add('hidden');
+  setHTML('ch-body', '<span class="muted">Loading…</span>'); ['ch-undo', 'ch-rewind', 'ch-rewind-files'].forEach((i) => $(i).classList.add('hidden'));
   $('ch-title').textContent = `Changes in request ${round}`; openModal('modal-changes');
   try {
     const r = await api(`/api/tasks/${curTask()}/changes?round=${round}`);
     setHTML('ch-hint', `${r.files.length} file${r.files.length === 1 ? '' : 's'} changed. Shown against the files as they are now.`);
     setHTML('ch-body', r.files.map((f) => `<details open><summary class="mono">${esc(f.path)} <span class="muted">${f.status === 'added' ? 'new file' : f.status === 'deleted' ? 'deleted' : 'changed'}${f.gone && f.status !== 'deleted' ? ', since deleted' : ''}</span></summary><pre class="out code diff">${unified(f.before, f.after)}</pre></details>`).join(''));
     $('ch-undo').classList.toggle('hidden', !r.undoable);
+    $('ch-rewind').classList.toggle('hidden', !r.rewindable);
+    $('ch-rewind-files').classList.toggle('hidden', !r.rewindable);
   } catch (e) { setHTML('ch-body', `<span class="error-msg">${esc(e.message)}</span>`); }
 }
 
@@ -951,9 +953,14 @@ async function taskAction(act, el) {
       case 'task-raise': await post(`/api/tasks/${id}/resume`, { cap_usd: parseFloat($('ta-newcap').value) || 0 }); toast('Continuing'); break;
       case 'task-local': await post(`/api/tasks/${id}/resume`, { planner: $('ta-local').value }); toast('Continuing with the local planner'); break;
       case 'task-resume': await post(`/api/tasks/${id}/resume`); toast('Resumed'); break;
-      case 'task-delete': if (!await askConfirm('Delete this task, its conversation and its files?')) return; await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':'); location.hash = '#/new'; refresh(); return;
+      case 'task-delete': if (!await askConfirm('Delete this task, its conversation and its files?')) return; await api(`/api/tasks/${id}`, { method: 'DELETE' }); Drafts.clear('task:' + id); Drafts.clearPrefix('ans:' + id + ':'); location.hash = '#/chat'; refresh(); return;
       case 'task-activity': if (taskDetail) { renderActivity(taskDetail); openModal('modal-activity'); } return;
       case 'show-changes': showChanges(parseInt(el.dataset.round, 10)); return;
+      case 'rewind-round': case 'rewind-files': {
+        const only = act === 'rewind-files';
+        if (!await askConfirm(only ? `Put the files back as they were after request ${changesRound}? The thread stays as it is.` : `Put the files back as they were after request ${changesRound}? Later requests stay in the thread, dimmed.`)) return;
+        await post(`/api/tasks/${id}/rewind`, { round: changesRound, files_only: only }); closeModal('modal-changes'); toast('Rewound'); break;
+      }
       case 'undo-round': if (!await askConfirm('Put the files back as they were before this request?')) return; await post(`/api/tasks/${id}/undo?round=${changesRound}`); closeModal('modal-changes'); toast('Round undone'); break;
       case 'task-files': if (taskDetail) { renderFiles(taskDetail); openModal('modal-files'); } return;
     }

@@ -7,12 +7,14 @@ let chatES = null, chatESId = '', chatCur = null, chatLive = {}, chatPickOpen = 
 // is moved into the middle of the page (project.js pjPlaceChat). chatProject is the project id while it shows one
 // of a project's conversations; chatWant is the chat id it should show ('' is a new, empty one).
 let chatProject = '', chatWant = '';
+// chatSentAt: when this browser last sent in a project chat; the answer to it opens the first thread it started (pjThreadOpen).
+let chatSentAt = 0;
 const chatVisible = () => page === 'chat' || (page === 'project' && !!chatProject);
 const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
 const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
 const chatPhone = () => window.matchMedia('(max-width: 700px)').matches;
-function chatReset() { chatCur = null; chatLive = {}; chatPickOpen = false; chatEditing = null; chatPendingInstr = null; chatPendingRun = false; chatPendingStash = []; }
+function chatReset() { chatCur = null; chatLive = {}; chatPickOpen = false; chatEditing = null; chatReactNote = null; chatPendingInstr = null; chatPendingRun = false; chatPendingStash = []; }
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
   pjModeSet('ask', true);
@@ -27,7 +29,7 @@ async function chatOpen(id) {
 async function chatOpenProject(pid, id) {
   chatReset(); chatProject = pid; chatWant = id || '';
   chatPlaceholder();
-  $('chat-title').textContent = 'New conversation';
+  $('chat-title').textContent = EMBED_PARENT ? 'New thread' : 'New conversation';
   pjModeSet('ask', true);
   chatChrome();
   fillChatNodes();
@@ -41,7 +43,7 @@ function chatChrome() {
   $('pj-mode').classList.remove('hidden');
   $('pj-mode').classList.toggle('plain', !proj); // a plain chat has Ask and Task; Research is chosen in the model box
   $('chat-note').classList.toggle('hidden', proj);
-  setHTML('chat-new', proj ? '＋ <span class="hide-ph">New conversation</span>' : '＋ <span class="hide-ph">New chat</span>');
+  setHTML('chat-new', proj ? '＋ <span class="hide-ph">New thread</span>' : '＋ <span class="hide-ph">New chat</span>');
   chatPlaceholder();
 }
 // Model choice: Auto (the strongest free node) or a node with a model ready.
@@ -52,7 +54,7 @@ function chatChoices() {
   const auto = { id: 'auto', t: 'Auto (local, strongest free node)', s: 'The best free node picks up your message', tone: canAnswer ? 'on' : 'needs', note: '' };
   const research = { id: 'research', t: 'Research (across nodes)', s: 'Splits the question, searches the web on several nodes, writes a report with sources', tone: canAnswer ? 'on' : 'needs', note: 'web' };
   const lead = [auto, research];
-  if (chatProject) lead.unshift({ id: 'planner', t: pjPlannerLabel(), s: "Answers with this project's planner (Settings → Project → Planner)", tone: 'on', note: 'planner' });
+  if (chatProject) lead.unshift({ id: 'planner', t: pjPlannerLabel(), s: "Answers with this project's planner (Settings → Project → Planner)", tone: canAnswer || state.has_claude_key || state.has_openrouter_key ? 'on' : 'needs', note: 'planner' });
   return lead.concat(nodes.map((n) => {
     const h = n.heartbeat, busy = h.inference_busy > 0, paused = h.paused;
     return { id: n.id, t: h.loaded_model, s: nodeName(n), tone: busy || paused ? 'needs' : 'on', note: paused ? 'paused' : busy ? 'busy' : h.inference_ready === false ? 'loading' : 'local' };
@@ -79,6 +81,32 @@ function fillChatNodes() {
   if (!chatCur && chatVisible()) chatPickRender();
 }
 // Empty state: one card per way to answer; picking one sets the model box under the composer.
+// First-run checklist in the middle of an empty chat, in place of the "no node" line: live from state, each
+// step has its own button and a ✕ to dismiss it (remembered in this browser). It goes away once a node has a
+// model ready. The key step is optional: a node plans for free.
+let setupGone = [];
+try { setupGone = JSON.parse(localStorage.getItem('outpost.setupDismissed') || '[]'); } catch (e) { /* storage blocked */ }
+function setupDismiss(id) {
+  if (!setupGone.includes(id)) setupGone.push(id);
+  try { localStorage.setItem('outpost.setupDismissed', JSON.stringify(setupGone)); } catch (e) { /* storage blocked */ }
+  chatPickRender();
+}
+function setupCardHTML() {
+  if (!state) return '';
+  const online = state.nodes.filter((n) => n.online);
+  const hasNode = online.length > 0, hasModel = workerCount() > 0, hasKey = state.has_claude_key || state.has_openrouter_key;
+  if (hasNode && hasModel) return '';
+  const target = online.find((n) => !(n.heartbeat && n.heartbeat.loaded_model)) || online[0];
+  const row = (id, done, text, action) => (done || !setupGone.includes(id))
+    ? `<li class="${done ? 'done' : ''}"><span class="tick" aria-hidden="true">${done ? '✓' : '○'}</span><span class="st">${text}</span>${action || ''}${done ? '' : `<button type="button" class="setup-x" data-act="setup-dismiss" data-id="${id}" aria-label="Dismiss this step" title="Dismiss this step">✕</button>`}</li>` : '';
+  const steps = [
+    row('node', hasNode, hasNode ? `${online.length} node${online.length === 1 ? '' : 's'} online` : state.nodes.length ? 'A node to run models on (yours are offline)' : 'A node to run models on', hasNode ? '' : `<button class="small primary" data-act="setup-add">Add a node</button>${state.nodes.some((n) => n.local) ? '' : ' <button class="small" data-act="setup-local">Use this controller</button>'}`),
+    row('model', hasModel, hasModel ? 'A model is ready' : 'A model loaded on a node', hasModel ? '' : hasNode ? `<button class="small primary" data-act="best" data-id="${esc(target.id)}">Pick a model for ${esc(nodeName(target))}</button>` : '<span class="hint">after a node is online</span>'),
+    row('key', hasKey, hasKey ? 'Cloud key saved' : 'Optional: a Claude or OpenRouter key. Not needed, a node plans for free.', hasKey ? '' : '<a class="small" href="#/settings">Settings</a>'),
+  ].filter(Boolean);
+  if (!steps.length) return '';
+  return `<div class="setup chat-setup"><b>Get ready for your first task</b><ul class="steps">${steps.join('')}</ul></div>`;
+}
 function chatPickRender() {
   if (chatCur) return;
   const sel = $('chat-node').value || 'auto', ch = chatChoices(), groups = chatModelGroups(), ready = groups.length;
@@ -94,11 +122,13 @@ function chatPickRender() {
   const label = picked ? `${picked.t} · ${picked.s}` : '';
   const specific = ready ? `<div class="mpick"><button type="button" class="link-btn" data-specific="1" aria-expanded="${chatSpecific}">${picked ? `Using ${esc(label)} · change…` : 'Pick a specific model…'}</button>${chatSpecific ? `<div class="mpick-list">${rows}</div>` : ''}</div>` : '';
   setHTML('chat-msgs', pjEmptyHead() + `<div class="chat-pick-h"><span>Answer with</span><span class="grow"></span><span>${ready} ${ready === 1 ? 'model' : 'models'} ready</span></div><div class="chat-pick">${lead.join('')}${specific}</div>`
-    + (ready ? '' : (() => {
+    + (pjMode === 'task' ? startersHTML() : '')
+    + (ready ? '' : (setupCardHTML() || (() => {
       const first = (state ? state.nodes : []).find((n) => n.online);
       return first ? `<p class="chat-none">No model is loaded yet. <button type="button" class="small primary" data-act="best" data-id="${esc(first.id)}">Set up a model on ${esc(nodeName(first))}</button><br><span class="hint">Outpost suggests the best one that fits that machine; you confirm before anything downloads.</span></p>`
         : '<p class="chat-none">No node is online yet. <a href="#/nodes">Add one on the Nodes page</a>, then ask.</p>';
-    })()));
+    })())));
+  if (pjMode === 'task') renderSaved();
 }
 async function chatLoad(id) {
   let c;
@@ -112,6 +142,7 @@ async function chatLoad(id) {
   chatRender();
   chatStream(id);
   if (chatProject && typeof pjConvChanged === 'function') pjConvChanged(chatCur);
+  chatThreadOpen();
 }
 function chatStream(id) {
   if (chatES && chatESId !== id) { chatES.close(); chatES = null; }
@@ -135,7 +166,16 @@ function chatStream(id) {
 let chatKick = null;
 function chatLoadSoon(id) { clearTimeout(chatKick); chatKick = setTimeout(() => { if (chatShows(id)) { chatLoad(id); chatListChanged(); } }, 150); }
 // The sidebar lists the plain chats and the project page its conversations; both follow the pushed state or poll, so nudge them.
-function chatListChanged() { if (chatProject) { if (typeof pjConvsFetch === 'function') pjConvsFetch(); } else if (typeof refreshGroups === 'function') refreshGroups(true); }
+// The answer to what this browser just sent in the project chat started a thread: open it in the pane, once.
+function chatThreadOpen() {
+  if (!chatSentAt || !chatProject || !chatCur || EMBED) return;
+  const last = chatCur.messages[chatCur.messages.length - 1];
+  if (!last || last.role !== 'assistant' || new Date(last.at).getTime() < chatSentAt - 60000) return; // still answering
+  const th = last.threads || [];
+  chatSentAt = 0;
+  if (th.length && page === 'project' && matchMedia('(min-width: 900px)').matches && !paneTask && !paneChatSide) location.hash = `#/projects/${chatProject}/pane/${th[0]}`;
+}
+function chatListChanged() { if (EMBED) embedTell({ changed: true }); if (chatProject) { if (typeof pjConvsFetch === 'function') pjConvsFetch(); } else if (typeof refreshGroups === 'function') refreshGroups(true); }
 function chatButtons() {
   const busy = chatCur && chatCur.busy;
   $('chat-more').classList.toggle('hidden', !chatCur);
@@ -251,14 +291,16 @@ function chatBubble(m, i, last) {
     }).join('')}</div>` : '';
     const started = (m.tasks || []).length; // a message that started a task (project conversations) is not answered, so it is not edited
     const acts = `<div class="chat-acts">${chatVer(m, busy)}${started ? '' : `<button data-edit="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Change this message and answer again">✎ Edit</button>`}<button data-copy-msg="${i}" title="Copy the text">⧉ Copy</button>${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
-    return `<div class="bubble-row"><div class="bubble-col"><div class="bubble">${esc(m.text)}${pics}${docs}</div>${acts}</div></div>${pjTaskCards(m.tasks)}`;
+    const fwd = chatProject && chatCur.parent_id && i === 0 ? `<div class="pj-fwd">${EMBED ? 'Forwarded from project chat' : `<a href="#/projects/${esc(chatProject)}/chats/${esc(chatCur.parent_id)}">Forwarded from project chat</a>`} ⤴</div>` : '';
+    const ago = chatProject && m.at && typeof pjAgo === 'function' ? `<div class="pj-ago">${esc(pjAgo(m.at))}</div>` : '';
+    return `<div class="bubble-row"><div class="bubble-col${chatProject ? ' pj-ucol' : ''}"><div class="bubble" data-mid="${esc(m.id)}">${esc(m.text)}${pics}${docs}</div>${acts}${fwd}${ago}</div></div>${pjTaskCards(m.tasks)}`;
   }
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
-  const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version">↻ Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer">⧉ Copy</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here">⑂ Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>`;
+  const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version">↻ Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer">⧉ Copy</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here">⑂ Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
   if (!chatProject && m.research && chatRsPane()) return chatRsLine(m.research.stage, `#/chat/${chatCur.id}/research/${m.id}`, (m.research.lanes || []).length);
   const pj = chatProject; // project conversations add what the planner read, the research question and where it was saved, and the tasks it started
   if (m.error) return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}${pj ? pjPlannerFix(m) : ''}</div>${m.note ? `<div class="sub">${esc(m.note)}</div>` : ''}${acts}</div>${pjTaskCards(m.tasks)}`;
-  return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pj ? pjReads(m.reads) : ''}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta ? `<div class="sub">${meta}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}`;
+  return `<div class="chat-answer${pj ? ' pj-answer' : ''}" data-mid="${esc(m.id)}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pj ? pjReads(m.reads) : ''}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta || m.react ? `<div class="sub">${meta}${m.react ? ` ${chatReactChip(m)}` : ''}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads) : ''}`;
 }
 // A day line above the first message of each day: Today, Yesterday, the weekday this week, else the date.
 function chatDayLabel(at) {
@@ -281,7 +323,7 @@ function chatMsgsHTML() {
     const key = d && !isNaN(d) ? d.toDateString() : '';
     const sep = key && key !== prev ? `<div class="chat-day"><span>${esc(chatDayLabel(m.at))}</span></div>` : '';
     if (key) prev = key;
-    return (d && !isNaN(d) ? evsBefore(d) : '') + sep + chatBubble(m, i);
+    return (d && !isNaN(d) ? evsBefore(d) : '') + sep + chatBubble(m, i) + (i === 0 && chatProject && chatCur.parent_id && typeof pjThreadCard === 'function' ? pjThreadCard() : '');
   }).join('');
   return body + evsBefore(null);
 }
@@ -299,7 +341,8 @@ function chatRender() {
     const last = chatCur.messages[chatCur.messages.length - 1];
     if (last && last.role === 'assistant' && last.think) { chatThinkOpen[last.id] = true; delete chatThinkOpen.live; }
   }
-  setHTML('chat-msgs', instr + (chatProject && !chatCur.messages.length ? pjEmptyHead() : '') + chatMsgsHTML() + '<div id="chat-live"></div>');
+  const of = '';
+  setHTML('chat-msgs', of + instr + (chatProject && !chatCur.messages.length ? pjEmptyHead() : '') + chatMsgsHTML() + '<div id="chat-live"></div>');
   chatRenderLive();
   chatPaneRender();
   chatButtons();
@@ -388,6 +431,7 @@ function chatRenderLive() {
   if (c.text) bw = chatWorking('Writing', c.tps ? c.tps + ' tok/s' : '');
   else if (c.think) bw = chatWorking('Thinking', `${secs(c.tThink)} s${c.tok ? ' · ' + c.tok.toLocaleString() + ' tokens' : ''}`);
   else if (c.total && c.read < c.total) bw = chatWorking('Reading your message', `${Math.round(100 * c.read / c.total)}%${c.left > 0 ? ', about ' + c.left + ' s left' : ''}`, 100 * c.read / c.total);
+  else if (chatCur.loading) bw = chatWorking('Loading the model', `on ${chatCur.loading}, it was unloaded while idle`);
   else bw = chatWorking('Working', '');
   if (c.think) label = c.text ? `Thought for ${secs(c.tThink, c.tWrite)} s` : `Thinking… ${secs(c.tThink)} s`;
   liveHTML(`${rs}<div class="chat-answer">${chatThinkFold('live', label, c.think)}${c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : ''}${bw}${reads}<div class="sub">${esc(c.node || '')}${rate ? ' · ' + esc(rate) : ''}</div></div>`);
@@ -395,10 +439,17 @@ function chatRenderLive() {
   const box = $('chat-msgs');
   if (box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight;
 }
+// True when no online node has a model (or may load one for Auto) and no cloud key could plan: sending would only fail.
+function chatNothingReady() {
+  if (!state) return false;
+  const nodes = state.nodes.filter((n) => n.online);
+  return !nodes.some((n) => (n.heartbeat && n.heartbeat.loaded_model) || n.chat_switch) && !state.has_claude_key && !state.has_openrouter_key;
+}
 async function chatSend() {
   const text = $('chat-text').value.trim(), images = chatImg.payload(), docs = chatImg.docs();
   if (!text && !images.length && !docs.length) return;
   if (pjMode === 'task') { await pjStartTask(text); return; } // Task: start it as a task (in the project, or unfiled for a plain chat)
+  if (chatNothingReady()) { toast('No node is online with a model loaded. Add a node on the Nodes page first.', 5000); return; } // nothing could answer; don't queue
   $('chat-send').disabled = true;
   // Research in a project is chosen per message with the Ask | Task | Research switch.
   const node = chatProject && pjMode === 'research' ? 'research' : $('chat-node').value;
@@ -409,13 +460,17 @@ async function chatSend() {
       if (chatPendingRun) body.run_code = true;
       if (chatPendingStash.length) body.stashes = chatPendingStash;
       if (chatProject) body.project_id = chatProject;
+      if (chatProject && EMBED_PARENT) body.parent_id = EMBED_PARENT; // a new thread in the pane
       const r = await post('/api/chats', body);
       $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
+      if (chatProject) chatSentAt = Date.now();
+      if (EMBED) { location.replace(`#/projects/${chatProject}/chats/${r.id}`); embedTell({ thread: r.id }); return; }
       location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id + (node === 'research' && chatRsPane() ? '/research' : ''); // Research opens in the pane
       return;
     }
     await post(`/api/chats/${chatCur.id}/messages`, { text, node, images, docs });
     $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
+    if (chatProject) chatSentAt = Date.now();
     await chatLoad(chatCur.id);
     if (node === 'research' && chatRsPane() && paneRes === null) location.hash = '#/chat/' + chatCur.id + '/research';
     if (chatProject) chatListChanged();
@@ -440,6 +495,7 @@ function chatSendKeySet(ctrl) {
 composerAttach($('chat-text'), chatSend);
 $('chat-key').onclick = () => chatSendKeySet(!chatCtrlSend());
 const chatNew = () => {
+  if (chatProject && (EMBED || (matchMedia('(min-width: 900px)').matches && typeof pjMainChat === 'function' && pjMainChat()))) { location.hash = `#/projects/${chatProject}/pane/new`; return; } // a new thread beside the project chat
   if (chatProject) { const h = `#/projects/${chatProject}/chats/new`; if (location.hash === h) chatOpenProject(chatProject, ''); else location.hash = h; return; }
   if (location.hash === '#/chat') chatOpen(null); else location.hash = '#/chat';
 };
@@ -455,6 +511,69 @@ $('chat-msgs').addEventListener('change', (e) => {
   const nd = e.target.closest('[data-need]');
   if (nd && nd.value) chatDo('regenerate', { msg_id: nd.dataset.need, need: nd.value });
 });
+// Reactions on an answer (chat_react.go): right-click (or long-press) an answer for the menu.
+const CHAT_GOOD = ['👍', '❤️', '🎉'], CHAT_BAD = ['👎', '😕'];
+let chatReactNote = null; // id of the answer whose note box is open
+function chatReactChip(m) {
+  if (!m.react) return '';
+  return `<button class="react on" data-react-clear="${esc(m.id)}" title="Your reaction (click to remove). The model is told about it in this chat.">${esc(m.react)}</button>`;
+}
+function chatReactNoteBox(m) {
+  if (chatReactNote !== m.id || !CHAT_BAD.includes(m.react)) return '';
+  const why = ['Wrong', 'Too long', 'Ignored my instructions'].map((w) => `<button class="react-chip" data-react-why="${esc(w)}">${w}</button>`).join('');
+  return `<div class="react-note" data-react-box="${esc(m.id)}"><div class="react-chips">${why}</div><input id="react-note-text" maxlength="300" placeholder="What went wrong? (optional)" value="${esc(m.react_note || '')}"><button class="small primary" data-react-save="${esc(m.id)}">Save</button><button class="small" data-react-skip>Skip</button><span class="hint">Used in this chat's next answers.</span></div>`;
+}
+function chatBusyNow() { return !!(chatCur && chatCur.busy); }
+function chatCtxClose() { const x = $('chat-ctx'); if (x) x.remove(); }
+function chatCtxOpen(m, x, y) {
+  chatCtxClose();
+  const el = document.createElement('div');
+  el.id = 'chat-ctx'; el.className = 'chat-ctx'; el.setAttribute('role', 'menu');
+  const em = (e) => `<button role="menuitem" class="${m.react === e ? 'on' : ''}" data-ctx-react="${e}" title="${CHAT_BAD.includes(e) ? 'Bad answer' : 'Good answer'}">${e}</button>`;
+  if (m.role === 'user') {
+    // Your own message: no reactions. Edit and resend is offered when the message can be edited (not while answering, not a task's start).
+    const canEdit = !chatBusyNow() && !(m.tasks || []).length;
+    el.innerHTML = `<button role="menuitem" data-ctx-copy>Copy message</button>${canEdit ? '<button role="menuitem" data-ctx-edit>Edit and resend</button>' : ''}`;
+  } else {
+    el.innerHTML = `<div class="chat-ctx-emoji">${CHAT_GOOD.map(em).join('')}<span class="chat-ctx-sep"></span>${CHAT_BAD.map(em).join('')}</div><button role="menuitem" data-ctx-copy>Copy message</button><button role="menuitem" data-ctx-copy>Copy message as Markdown</button>`;
+  }
+  document.body.appendChild(el);
+  el.style.left = Math.max(4, Math.min(x, innerWidth - el.offsetWidth - 4)) + 'px';
+  el.style.top = Math.max(4, Math.min(y, innerHeight - el.offsetHeight - 4)) + 'px';
+  el.onclick = async (e) => {
+    const t = e.target.closest('button'); if (!t) return;
+    chatCtxClose();
+    if (t.hasAttribute('data-ctx-copy')) { await copyText(m.text || ''); toast('Copied'); return; }
+    if (t.hasAttribute('data-ctx-edit')) { chatEditing = m.id; chatRender(); const ta = $('chat-edit-text'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } return; }
+    const kind = t.dataset.ctxReact, off = m.react === kind;
+    chatReactNote = !off && CHAT_BAD.includes(kind) ? m.id : null;
+    await chatDo('react', { msg_id: m.id, react: off ? '' : kind });
+    if (chatReactNote) { const ti = $('react-note-text'); if (ti) ti.focus(); }
+  };
+}
+document.addEventListener('click', (e) => { if (!e.target.closest('#chat-ctx')) chatCtxClose(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') chatCtxClose(); });
+window.addEventListener('scroll', chatCtxClose, true);
+function chatCtxMsg(target) {
+  if (!chatCur || !target.closest) return null;
+  if (target.closest('a, input, textarea, pre, code')) return null;
+  const u = target.closest('.bubble[data-mid]'); // your own message: Copy and Edit and resend
+  if (u) return chatCur.messages.find((x) => x.id === u.dataset.mid && x.role === 'user' && x.text) || null;
+  const a = target.closest('.chat-answer'); if (!a) return null;
+  const id = a.dataset.mid; return id ? chatCur.messages.find((x) => x.id === id && x.role === 'assistant' && x.text) : null;
+}
+$('chat-msgs').addEventListener('contextmenu', (e) => {
+  if (window.getSelection && String(getSelection()).trim()) return; // keep the browser menu to copy a selection
+  const m = chatCtxMsg(e.target); if (!m || (chatBusyNow() && m.role !== 'user')) return;
+  e.preventDefault(); chatCtxOpen(m, e.clientX, e.clientY);
+});
+let chatLP = null; // long-press for touch screens
+$('chat-msgs').addEventListener('touchstart', (e) => {
+  const m = chatCtxMsg(e.target); if (!m || !e.touches[0]) return;
+  const x = e.touches[0].clientX, y = e.touches[0].clientY;
+  chatLP = setTimeout(() => chatCtxOpen(m, x, y), 600);
+}, { passive: true });
+['touchend', 'touchmove', 'touchcancel'].forEach((n) => $('chat-msgs').addEventListener(n, () => clearTimeout(chatLP), { passive: true }));
 // Edit, regenerate, versions, copy, branch and the instructions strip.
 async function chatAct(t) {
   if (!chatCur) return;
@@ -471,6 +590,10 @@ async function chatAct(t) {
   else if ((el = b('prompt'))) await chatDo('prompt', { action: el.dataset.prompt });
   else if (b('continue')) await chatDo('messages', { text: 'Please continue from exactly where you stopped.', node: $('chat-node').value, images: [], docs: [] });
   else if ((el = b('regen'))) await chatDo('regenerate', { msg_id: el.dataset.regen });
+  else if ((el = b('react-clear'))) { chatReactNote = null; await chatDo('react', { msg_id: el.dataset.reactClear, react: '' }); }
+  else if ((el = b('react-why'))) { const ti = $('react-note-text'); if (ti) ti.value = el.dataset.reactWhy; }
+  else if ((el = b('react-save'))) { chatReactNote = null; await chatDo('react', { msg_id: el.dataset.reactSave, react: 'down', note: $('react-note-text').value }); }
+  else if (b('react-skip')) { chatReactNote = null; chatRender(); }
   else if ((el = b('ver')) && !el.disabled) await chatDo('version', { msg_id: el.dataset.msg, ver: Number(el.dataset.ver) });
   else if ((el = b('copy-msg'))) { const m = chatCur.messages[Number(el.dataset.copyMsg)]; if (m) { await copyText(m.text || ''); toast('Copied'); } }
   else if ((el = b('branch'))) {
@@ -507,17 +630,21 @@ $('chat-instr-save').onclick = async () => {
     toast(text ? 'Instructions saved' : 'Instructions removed');
   } catch (e) { toast(e.message); }
 };
+// Starting to type wakes a model that was unloaded for idleness, so the answer does not wait for it to load.
+let chatWarmAt = 0;
+function chatWarm() {
+  if (Date.now() - chatWarmAt < 30000) return;
+  chatWarmAt = Date.now();
+  post('/api/chats/warm', { node: ($('chat-node') && $('chat-node').value) || 'auto', chat_id: chatCur ? chatCur.id : '' }).catch(() => {});
+}
+$('chat-text').addEventListener('input', chatWarm);
 $('chat-text').addEventListener('input', () => { const t = $('chat-text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + 'px'; });
 $('chat-stop').onclick = async () => { if (chatCur) { try { await post(`/api/chats/${chatCur.id}/stop`, {}); } catch (e) { toast(e.message); } } };
 // Make this a task: the conversation becomes the new task's request.
 $('chat-totask').onclick = () => {
   if (!chatCur) return;
   const lines = chatCur.messages.filter((m) => m.text).map((m) => `${m.role === 'user' ? 'Me' : 'Assistant'}: ${m.text}`);
-  $('nt-prompt').value = 'Build this, based on the conversation below.\n\n' + lines.join('\n\n');
-  try { ntDraft.flush && ntDraft.flush(); } catch (e) { /* draft store optional */ }
-  const pid = chatCur.project_id || ''; // a conversation of a project starts its task in that project
-  location.hash = '#/new';
-  setTimeout(() => { if (pid) { ntSetProject(pid); if (typeof renderNew === 'function') renderNew(); } $('nt-prompt').value = 'Build this, based on the conversation below.\n\n' + lines.join('\n\n'); autoGrow($('nt-prompt')); }, 50);
+  openTaskForm({ prompt: 'Build this, based on the conversation below.\n\n' + lines.join('\n\n'), project: chatCur.project_id || '' }); // a conversation of a project starts its task in that project
 };
 
 function chatPlaceholder() {

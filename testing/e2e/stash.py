@@ -41,7 +41,7 @@ async def main():
         await login(pg)
         # the sidebar has a Stash entry, and the empty page explains itself
         await pg.click(".side-nav a[data-tab=stash], a.side-row[data-tab=stash]")
-        await pg.wait_for_selector("text=Nothing in Artifacts yet")
+        await pg.wait_for_selector("text=Drop files anywhere on this page to start")
         # make one
         await pg.click("[data-sh=new]")
         await pg.fill("#ask-input", "Product docs"); await pg.click("#ask-yes")
@@ -145,7 +145,7 @@ async def main():
         # deleting the stash
         await pg.goto(U + "/#/stash/" + sid); await pg.wait_for_selector("[data-sh=delete]")
         await pg.click("[data-sh=delete]"); await pg.click("#ask-yes")
-        await pg.wait_for_selector("text=Nothing in Artifacts yet")
+        await pg.wait_for_selector("text=Drop files anywhere on this page to start")
         assert not errs, errs
         await b.close()
     print("stash ok")

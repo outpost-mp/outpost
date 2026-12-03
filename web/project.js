@@ -32,14 +32,28 @@ function projectCounts(id) {
   return c;
 }
 
+// Clusters of many projects get a filter row (like the Nodes page); a few projects need none.
+const PJ_FILTER_MIN = 6;
+let pjListQ = '', pjListChip = 'all';
+$('pj-q').oninput = (e) => { pjListQ = e.target.value; renderProjects(); };
+$('projects-filter').onclick = (e) => {
+  const b = e.target.closest('[data-pjchip]'); if (!b) return;
+  pjListChip = b.dataset.pjchip;
+  document.querySelectorAll('#projects-filter [data-pjchip]').forEach((x) => x.classList.toggle('on', x === b));
+  renderProjects();
+};
 function renderProjects() {
   if (page === 'project') { renderProjectPage(); return; }
-  const cards = (projects || []).map((p) => {
+  const all = projects || [];
+  $('projects-filter').classList.toggle('hidden', all.length < PJ_FILTER_MIN);
+  const pq = pjListQ.trim().toLowerCase(), shownP = all.length < PJ_FILTER_MIN ? all : all.filter((p) => (!pq || p.name.toLowerCase().includes(pq)) && (pjListChip === 'all' || projectCounts(p.id)[pjListChip] > 0));
+  const cards = shownP.map((p) => {
     const c = projectCounts(p.id);
+    const ts = projectTasks(p.id), last = ts.reduce((m, t) => (t.updated > m ? t.updated : m), '');
     const pills = [c.waiting ? `<span class="pill pj-needs">${c.waiting} waiting on you</span>` : '', c.working ? `<span class="pill pj-work">${c.working} working</span>` : '',
       c.idle ? `<span class="pill">${c.idle} idle</span>` : '', c.resolved ? `<span class="pill">${c.resolved} resolved</span>` : ''].join('');
     return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name">${p.pinned ? '<span class="pin-mark" aria-label="Pinned">📌</span>' : ''}▤ ${esc(p.name)}</span>
-      <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}</span>
+      <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}${last ? ' · active ' + ago(last) : ''}</span>
       <span class="pj-card-pills">${pills || '<span class="muted">No tasks yet</span>'}</span></a>
       <button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
   }).join('');
@@ -85,7 +99,7 @@ function projectRoute() {
 const pjChatMain = document.getElementById('chat-main');
 const pjChatHome = { parent: pjChatMain.parentElement, next: pjChatMain.nextElementSibling };
 function pjPlaceChat() {
-  const host = page === 'project' && paneChatSide ? $('pj-panel') : $('pj-conv'); // a conversation chosen in the Threads list lives in the pane
+  const host = $('pj-conv'); // the project chat stays here; a thread in the pane is shown in a frame (pjFrame)
   const inProj = pjChatMain.parentElement === $('pj-conv') || pjChatMain.parentElement === $('pj-panel');
   if (page === 'project') { if (pjChatMain.parentElement !== host) host.append(pjChatMain); }
   else if (inProj) {
@@ -108,7 +122,8 @@ async function pjConvsFetch() {
 function pjConvSync() {
   if (page !== 'project' || pjConvsFor !== pageArg) return;
   const pid = pageArg;
-  const id = pjConvSel === 'new' ? '' : pjConvSel || (pjConvs[0] ? pjConvs[0].id : '');
+  const main = pjMainChat();
+  const id = pjConvSel === 'new' ? '' : pjConvSel || main || (pjConvs[0] ? pjConvs[0].id : '');
   if (chatProject === pid && chatWant === id) return;
   chatOpenProject(pid, id);
 }
@@ -117,7 +132,16 @@ function pjConvChanged(c) {
   const row = pjConvs.find((x) => x.id === c.id);
   if (row) { row.title = c.title; row.messages = (c.messages || []).length; row.busy = c.busy; renderProjectPage(); }
 }
-const pjConvHref = (c) => `#/projects/${c.project_id || pageArg}/chats/${c.id}`;
+// The project chat: the conversation in the middle of the page. Its answers can start threads, the other
+// conversations of the project, which open in the pane (project_threads.go).
+function pjMainChat() {
+  const r = pjConvsFor === pageArg && pjConvs.find((c) => c.main);
+  if (r) return r.id;
+  const p = projectById(pageArg);
+  return (p && p.conv_chat_id && pjConvs.some((c) => c.id === p.conv_chat_id) && p.conv_chat_id) || '';
+}
+const pjIsThread = (c) => !!c && !c.main && c.id !== pjMainChat();
+const pjConvHref = (c) => (pjIsThread(c) && pjWide() ? `#/projects/${c.project_id || pageArg}/pane/${c.id}` : `#/projects/${c.project_id || pageArg}/chats/${c.id}`);
 const chatHref = (c) => (c.project_id ? `#/projects/${c.project_id}/chats/${c.id}` : '#/chat/' + c.id);
 function pjPlannerName(p) {
   const v = (p && p.planner) || '';
@@ -144,7 +168,8 @@ function pjModeSet(mode, quiet) {
   pjMode = mode;
   document.querySelectorAll('#pj-mode [data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   $('chat-send').textContent = mode === 'task' ? 'Start task' : mode === 'research' ? 'Research' : 'Send';
-  $('pj-more').classList.toggle('hidden', mode !== 'task');
+  $('chat-taskopts').classList.toggle('hidden', mode !== 'task');
+  if (mode === 'task') renderTaskOpts();
   if (!quiet) { if (!chatCur) chatPickRender(); $('chat-text').focus(); }
 }
 // Picking Research in the model box is the same as the Research switch.
@@ -154,34 +179,30 @@ function pjModeFromNode() {
   else if (!r && pjMode === 'research') pjModeSet('ask', true);
 }
 $('pj-mode').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) pjModeSet(b.dataset.mode); });
-$('pj-more').onclick = (e) => {
-  e.preventDefault();
-  const pid = chatProject, text = $('chat-text').value;
-  location.hash = '#/new';
-  setTimeout(() => { if (pid) ntSetProject(pid); if (text) { $('nt-prompt').value = text; autoGrow($('nt-prompt')); } renderNew(); }, 0);
-};
 // Task: start the message as a task in this project, with the project's settings, and record it in the conversation.
 async function pjStartTask(text) {
   if (!text) return;
-  if (chatImg.payload().length || chatImg.docs().length) { toast('Pictures and documents go with Ask. To give a task files, use More options…', 5000); return; }
+  if (chatImg.docs().length) { toast('Documents go with Ask. To give a task files, use Attach under the box', 5000); return; }
   $('chat-send').disabled = true;
   try {
+    const body = taskBody(text);
     if (chatCur) {
-      const r0 = await post(`/api/chats/${encodeURIComponent(chatCur.id)}/task`, { text });
+      const r0 = await taskPost(`/api/chats/${encodeURIComponent(chatCur.id)}/task`, body);
       toast('Task started');
       $('chat-text').value = ''; $('chat-text').style.height = '';
       tasksSeq++; await refresh();
       await chatLoad(chatCur.id);
       if (!chatProject && r0.task && matchMedia('(min-width: 900px)').matches) location.hash = `#/chat/${chatCur.id}/tasks/${r0.task}`; // show the plan beside the chat
     } else {
-      const r = await post('/api/chats/task', { text, project_id: chatProject || '' });
+      const r = await taskPost('/api/chats/task', body);
       toast('Task started');
       $('chat-text').value = ''; $('chat-text').style.height = '';
       tasksSeq++; await refresh();
-      location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.chat}` : '#/chat/' + r.chat + (matchMedia('(min-width: 900px)').matches ? '/tasks/' + r.task : '');
+      const pid = chatProject || body.project;
+      location.hash = pid ? `#/projects/${pid}/chats/${r.chat}` : '#/chat/' + r.chat + (matchMedia('(min-width: 900px)').matches ? '/tasks/' + r.task : '');
     }
     pjConvsFetch();
-  } catch (e) { toast(e.message, 4000); }
+  } catch (e) { taskErr(e); toast(e.message, 4000); }
   chatButtons();
 }
 
@@ -193,7 +214,7 @@ function pjTaskLine(t, f) {
   const tone = taskTone(t);
   const href = pjTaskHref(t);
   const act = t.needs_you ? `<a class="pj-open" href="${href}"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>` : '';
-  return `<div class="pj-tline ${t.resolved ? 'resolved' : ''}">${statusIcon(taskIconKey(t))}<span class="pj-tarrow" aria-hidden="true">↳</span><a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
+  return `<div class="pj-tline ${t.resolved ? 'resolved' : ''}">${statusIcon(taskIconKey(t))}<span class="pj-curve" aria-hidden="true"></span><a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
     <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t))}</span>${WORKING.includes(t.status) && f ? pjStrip(f.subtasks, 'strip pj-mini') : ''}${act}</div>`;
 }
 function pjTaskCards(ids) {
@@ -202,6 +223,18 @@ function pjTaskCards(ids) {
   const feed = {}; ((pjData && pjDataFor === chatProject && pjData.feed) || []).forEach((f) => { feed[f.id] = f; });
   const html = ids.filter((id) => byId[id]).map((id) => pjTaskLine(byId[id], feed[id])).join('');
   return html ? `<div class="pj-cards-under">${html}</div>` : '';
+}
+// One line per thread an answer started: title and whether it is still answering; it opens the thread in the pane.
+function pjThreadCards(ids) {
+  if (!(ids || []).length) return '';
+  const pid = chatProject || pageArg;
+  const html = ids.map((id) => {
+    const c = pjConvs.find((x) => x.id === id);
+    const href = pjWide() ? `#/projects/${pid}/pane/${id}` : `#/projects/${pid}/chats/${id}`;
+    const busy = !!(c && c.busy);
+    return `<div class="pj-tline pj-thline" data-thread="${esc(id)}"><span class="pj-curve" aria-hidden="true"></span><a class="pj-ttitle" href="${href}">${esc(c ? c.title : 'Thread')}</a>${statusIcon(busy ? 'work' : 'done', busy ? 'Working' : 'Done')}</div>`;
+  }).join('');
+  return `<div class="pj-cards-under">${html}</div>`;
 }
 // A change in those cards redraws the conversation; nothing else does on a state push.
 function pjEventsFor() { return pjData && pjDataFor === chatProject && pjData.events ? pjData.events : []; }
@@ -346,20 +379,22 @@ function pjRow(t, f) {
 // The Conversations group: one compact row per conversation of the project, newest first.
 const PJ_CONV_ROWS = 8; // rows before "Show all"
 function pjConvRow(c) {
-  const active = chatProject === pageArg && chatWant === c.id;
-  const sub = c.busy ? 'Answering' : `${c.messages} message${c.messages === 1 ? '' : 's'}`;
-  return `<div class="pj-row pj-conv-row g-conv ${active ? 'active' : ''} ${ctxChat === c.id ? 'menu-open' : ''}" data-chat="${esc(c.id)}">${statusIcon(c.busy ? 'chatbusy' : 'chat')}
+  const main = !pjIsThread(c);
+  const active = main ? chatProject === pageArg && chatWant === c.id : paneChatSide === c.id;
+  const sub = (main ? 'Project chat · ' : '') + (c.busy ? (c.busy === 'waiting' ? 'Waiting for a node' : 'Answering') : `${c.messages} message${c.messages === 1 ? '' : 's'}`);
+  return `<div class="pj-row pj-conv-row g-conv ${main ? 'pj-mainchat' : ''} ${active ? 'active' : ''} ${ctxChat === c.id ? 'menu-open' : ''}" data-chat="${esc(c.id)}" ${main ? 'data-main="1"' : ''}>${statusIcon(c.busy ? 'chatbusy' : 'chat')}
     <a class="pj-row-main" href="${esc(pjConvHref(c))}" ${active ? 'aria-current="true"' : ''}><span class="pj-row-t pj-1">${esc(c.title)}</span><span class="pj-row-m">${sub}</span></a>
     <span class="pj-row-r"><span>${ago(c.updated).replace(' ago', '')}</span><button class="pj-rb pj-conv-more" data-chat-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="${ctxChat === c.id}" aria-label="Actions for ${esc(c.title)}" title="Actions">⋯</button></span></div>`;
 }
 function pjConvSection(p) {
-  const list = pjConvsFor === p.id ? pjConvs : [];
+  const all = pjConvsFor === p.id ? pjConvs : [];
+  const list = [...all.filter((c) => !pjIsThread(c)), ...all.filter(pjIsThread)]; // the project chat first, then its threads, newest first
   const folded = pjFolded.has('convs');
   const shown = pjConvAll || list.length <= PJ_CONV_ROWS + 1 ? list : list.slice(0, PJ_CONV_ROWS);
   const more = list.length > shown.length ? `<button class="link-btn pj-showres" data-act="proj-convs-all">Show all ${list.length}</button>` : pjConvAll && list.length > PJ_CONV_ROWS + 1 ? '<button class="link-btn pj-showres" data-act="proj-convs-all">Show fewer</button>' : '';
-  const add = '<span class="spacer"></span><button class="link-btn" data-act="proj-conv-new" title="Start another conversation in this project">＋ New conversation</button>';
-  const head = `<div class="pj-sec-h"><button class="pj-toggle" data-act="proj-fold" data-key="convs" aria-expanded="${!folded}"><b>Conversations</b><span class="pj-n">· ${list.length}</span><span class="pj-chev" aria-hidden="true">${folded ? '›' : '⌄'}</span></button>${add}</div>`;
-  return `<section class="pj-sec convs">${head}${folded ? '' : (list.length ? shown.map(pjConvRow).join('') + more : '<p class="pj-none">No conversations yet. Ask something below to start one.</p>')}</section>`;
+  const add = '<span class="spacer"></span><button class="link-btn" data-act="proj-conv-new" title="Start a thread beside the project chat">＋ New thread</button>';
+  const head = `<div class="pj-sec-h"><button class="pj-toggle" data-act="proj-fold" data-key="convs" aria-expanded="${!folded}"><b>Threads</b><span class="pj-n">· ${list.length}</span><span class="pj-chev" aria-hidden="true">${folded ? '›' : '⌄'}</span></button>${add}</div>`;
+  return `<section class="pj-sec convs">${head}${folded ? '' : (list.length ? shown.map(pjConvRow).join('') + more : '<p class="pj-none">No threads yet. Ask something in the project chat: work that needs its own conversation opens here as a thread.</p>')}</section>`;
 }
 const ART_ICON = { shot: '▭', build: '⚙', result: '▣', pr: '⇄', resource: '▤', upload: '▤', folder: '▱' };
 const ART_KIND = { shot: 'Screenshot', build: 'Build', result: 'Result', pr: 'GitHub', resource: 'Searchable', upload: 'Uploaded', folder: 'Uploaded folder' };
@@ -409,7 +444,7 @@ function renderPjPanel(p) {
   }
   if (q) { // a search shows matches in every group, Resolved open, and the conversations that match
     const convs = (pjConvsFor === p.id ? pjConvs : []).filter((c) => c.title.toLowerCase().includes(q));
-    const cs = convs.length ? `<section class="pj-sec convs"><div class="pj-sec-h"><b>Conversations</b><span class="pj-n">· ${convs.length}</span></div>${convs.map(pjConvRow).join('')}</section>` : '';
+    const cs = convs.length ? `<section class="pj-sec convs"><div class="pj-sec-h"><b>Threads</b><span class="pj-n">· ${convs.length}</span></div>${convs.map(pjConvRow).join('')}</section>` : '';
     const body = cs + sec('waiting', 'Waiting on you') + sec('working', 'Working') + sec('idle', 'Idle') + sec('resolved', 'Resolved');
     return body || `<p class="pj-none">Nothing matches “${esc(pjQuery.trim())}”.</p>`;
   }
@@ -419,7 +454,7 @@ function renderPjPanel(p) {
       ${pjFolded.has('arts') ? '' : `<div class="pj-arts-wrap"><div class="pj-arts" id="pj-arts-row">${shown.map(pjArtCard).join('')}${arts.length > 4 ? `<button class="pj-acard pj-aall" data-act="proj-arts">View all ${arts.length}</button>` : ''}</div>
         <button class="pj-ascroll prev" data-act="proj-arts-scroll" data-dir="-1" aria-label="Scroll artifacts left" tabindex="-1">‹</button><button class="pj-ascroll next" data-act="proj-arts-scroll" data-dir="1" aria-label="Scroll artifacts right" tabindex="-1">›</button></div>`}</section>`
     : `<section class="pj-sec arts"><div class="pj-sec-h"><b>Artifacts</b><span class="pj-n">· 0</span>${up}</div><p class="pj-none">Screenshots, builds, result files, files you upload, pull requests and the project's <button class="link-btn" data-act="proj-stash">searchable files</button> show here.</p></section>`;
-  const none = list.length ? '' : '<p class="pj-none">No tasks yet. Ask something in the conversation, or start it as a task.</p>';
+  const none = list.length ? '' : '<p class="pj-none">No tasks yet. Ask something in the project chat, or start it as a task.</p>';
   return `${artsSec}
     ${pjConvSection(p)}
     ${sec('waiting', 'Waiting on you')}
@@ -470,7 +505,7 @@ function renderProjectPage() {
 
 function setPjPanel(open) {
   if (!open && paneTask) { pjPanelOpen = false; location.hash = '#/projects/' + pageArg; return; } // closing the pane closes the task in it
-  if (!open && paneChatSide) { pjPanelOpen = false; location.hash = `#/projects/${pageArg}/chats/${paneChatSide}`; return; } // a conversation goes back to the main view
+  if (!open && paneChatSide) { pjPanelOpen = false; location.hash = '#/projects/' + pageArg; return; } // closing the pane closes the thread in it; the project chat stays
   pjPanelOpen = open;
   if (pjWide()) { try { localStorage.setItem('pj-panel', open ? '1' : '0'); } catch (e) {} }
   renderProjectPage();
@@ -516,16 +551,19 @@ function pjPaneChrome() {
   const inTask = !!paneTask, inChat = !!paneChatSide, inSub = inTask || inChat; // a task or a conversation open in the pane
   $('pj-wrap').classList.toggle('pane-task', inSub);
   $('pj-wrap').classList.toggle('pane-chat', inChat);
-  $('pj-conv-away').classList.toggle('hidden', !inChat);
+  pjFrame(inChat ? paneChatSide : '');
   $('pj-tabs').classList.toggle('hidden', inSub);
   $('pj-find').classList.toggle('hidden', inSub || pjTabNow() !== 'threads');
   $('pj-pane-back').classList.toggle('hidden', !inSub);
-  $('pj-pane-full').classList.toggle('hidden', !inTask);
+  $('pj-pane-full').classList.toggle('hidden', !inTask && !(inChat && paneChatSide !== 'new'));
   if (inTask) $('pj-pane-full').href = '#/tasks/' + paneTask + '/full';
+  else if (inChat) $('pj-pane-full').href = `#/projects/${pageArg}/chats/${paneChatSide}`;
+  $('pj-pane-full').title = inChat ? 'Open this thread in the main view' : 'Open this task as a full page';
+  $('pj-pane-full').setAttribute('aria-label', $('pj-pane-full').title);
   $('pj-threads').classList.toggle('hidden', inSub || pjTabNow() !== 'threads');
   $('pj-context').classList.toggle('hidden', inSub || pjTabNow() !== 'context');
   ['threads', 'context'].forEach((k) => { const b = $('pj-tab-' + k); b.setAttribute('aria-selected', String(pjTabNow() === k)); b.tabIndex = pjTabNow() === k ? 0 : -1; b.classList.toggle('on', pjTabNow() === k); });
-  $('pj-panel').setAttribute('aria-label', inChat ? 'Conversation' : inTask ? 'Task' : pjTabNow() === 'context' ? 'Context' : 'Threads');
+  $('pj-panel').setAttribute('aria-label', inChat ? 'Thread' : inTask ? 'Task' : pjTabNow() === 'context' ? 'Context' : 'Threads');
   pjResizer.use(inSub ? PJ_W_TASK : PJ_W_LIST);
   pjResizer.refresh();
 }
@@ -626,8 +664,29 @@ async function pjStashUpload(fileList) {
 }
 $('pj-threads-btn').onclick = () => { if (pjPanelOpen && pjTab !== 'threads' && !paneTask) { pjSetTab('threads'); return; } setPjPanel(!pjPanelOpen); };
 $('pj-pane-back').onclick = () => { location.hash = '#/projects/' + pageArg; };
-$('pj-away-show').onclick = () => { if (paneChatSide) location.hash = `#/projects/${pageArg}/chats/${paneChatSide}`; };
-$('pj-away-new').onclick = () => { location.hash = `#/projects/${pageArg}/chats/new`; };
+// ---------- a thread in the pane ----------
+// The pane shows a thread as the UI itself in a frame (EMBED in app.js), so the project chat and a thread
+// are both live side by side. id '' empties the frame, which stops its live updates.
+function pjFrame(id) {
+  const f = $('pj-frame');
+  f.classList.toggle('hidden', !id);
+  if (!id) { if (f.dataset.chat) { f.dataset.chat = ''; f.src = 'about:blank'; } return; }
+  const key = pageArg + '/' + id;
+  if (f.dataset.chat === key) return;
+  f.dataset.chat = key;
+  const parent = id === 'new' ? '&parent=' + encodeURIComponent(pjMainChat()) : '';
+  f.src = `/?embed=1${parent}#/projects/${pageArg}/chats/${id}`;
+}
+// The frame says where it goes: a new thread got its id, or a link in it leads somewhere else.
+window.addEventListener('message', (e) => {
+  if (e.origin !== location.origin || !e.data || !e.data.outpost || e.source !== $('pj-frame').contentWindow) return;
+  if (e.data.thread && page === 'project' && paneChatSide === 'new') {
+    $('pj-frame').dataset.chat = pageArg + '/' + e.data.thread; // already showing it: no reload
+    location.replace(`#/projects/${pageArg}/pane/${e.data.thread}`);
+    pjConvsFetch();
+  } else if (typeof e.data.go === 'string' && /^#\//.test(e.data.go)) location.hash = e.data.go;
+  else if (e.data.changed && page === 'project') pjConvsFetch();
+});
 $('pj-find-in').addEventListener('input', (e) => { pjQuery = e.target.value; renderProjectPage(); });
 $('pj-find-in').addEventListener('keydown', (e) => { if (e.key === 'Escape' && pjQuery) { e.stopPropagation(); e.target.value = ''; pjQuery = ''; renderProjectPage(); } });
 $('pj-tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) pjSetTab(b.dataset.tab); };
@@ -675,6 +734,7 @@ function openPjSettings(id = pageArg) {
     <label for="pj-set-planner">Planner <span class="hint">(plans tasks and answers the project conversation)</span></label>
     <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}"><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
     <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" placeholder="none, e.g. go test ./...">
+    <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" placeholder="none, e.g. ruff check .">
     <div class="row2"><div><label>Fix rounds</label>${sel('fix_rounds', [0, 1, 2, 3, 5, 8], p.fix_rounds, (v) => v, (state && state.default_fix_rounds) || 3)}</div><div><label>Test time limit</label>${sel('test_minutes', [0, 5, 10, 30, 60], p.test_minutes, (v) => v + ' min', (state && state.default_test_minutes) || 10)}</div></div>
     <label>Nodes <span class="hint">(tasks run only on nodes with this label; empty = any node)</span></label><input data-pf="node_label" data-id="${esc(p.id)}" value="${esc(p.node_label || '')}" placeholder="any label">
     <label class="toggle"><input type="checkbox" data-pf="review" data-id="${esc(p.id)}" ${p.review === false ? '' : 'checked'}> peer review</label>
@@ -737,7 +797,7 @@ async function projectAction(act, el) {
     projects = (projects || []).filter((q) => q.id !== id); renderSidePins();
     if (page === 'project' && pageArg === id) location.hash = '#/projects';
   } else if (act === 'project-save') {
-    const body = { planner: f('planner').value, test_command: f('test_command').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
+    const body = { planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
     if (f('git_push')) { body.git_push = f('git_push').checked; body.git_pr = f('git_pr').checked; }
     await post(`/api/projects/${id}`, body); toast('Saved'); closeModal('modal-pj-settings');
   } else if (act === 'project-suggest') {
@@ -752,8 +812,7 @@ async function projectAction(act, el) {
     refresh();
   } else if (act === 'project-use') {
     // The link's own navigation is cancelled by the shared data-act click handler, so go there here.
-    location.hash = '#/new';
-    setTimeout(() => ntSetProject(id), 0);
+    openTaskForm({ project: id });
   }
 }
 
@@ -778,7 +837,7 @@ async function projPageAction(act, el) {
       return;
     }
     case 'proj-convs-all': pjConvAll = !pjConvAll; renderProjectPage(); return;
-    case 'proj-conv-new': location.hash = `#/projects/${pageArg}/chats/new`; if (!pjWide()) setPjPanel(false); return;
+    case 'proj-conv-new': location.hash = pjWide() && pjMainChat() ? `#/projects/${pageArg}/pane/new` : `#/projects/${pageArg}/chats/new`; if (!pjWide()) setPjPanel(false); return;
     case 'proj-res-all': pjView = 'resolved'; renderProjectPage(); return;
     case 'proj-res-back': pjView = ''; renderProjectPage(); return;
     case 'proj-fold': pjFold(el.dataset.key); renderProjectPage(); return;
@@ -822,16 +881,6 @@ async function projPageAction(act, el) {
     case 'proj-open-stash': $('pj-stash-btn').click(); return;
     case 'proj-chat-clear': closeModal('modal-pj-settings'); await pjClearConv(id); return;
     case 'proj-edit': closeModal('modal-pj-files'); openPjEdit(id); return;
-    case 'proj-instr-draft': {
-      // A node model reads the project's files and drafts the rules into the box; nothing is saved until Save.
-      const ta = $('pj-edit-instr'); if (!ta) return;
-      el.disabled = true; const label = el.textContent; el.textContent = 'Reading the files…';
-      try {
-        const r = await post(`/api/projects/${id}/instructions/draft`, {});
-        ta.value = r.text || ''; ta.focus(); toast('Draft added. Edit it, then press Save.');
-      } finally { el.disabled = false; el.textContent = label; }
-      return;
-    }
     case 'proj-edit-save': {
       const name = $('pj-edit-name').value.trim();
       if (!name) { toast('Give the project a name'); $('pj-edit-name').focus(); return; }
@@ -865,12 +914,24 @@ function openPjEdit(id, focusName) {
   const p = projectById(id); if (!p) return;
   setHTML('pj-edit-body', `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}">
     <label for="pj-edit-instr">Project instructions</label>
-    <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files). <button class="link-btn" data-act="proj-instr-draft" data-id="${esc(p.id)}" title="A model on a node reads the project's files and writes a first draft here. Nothing is saved until you press Save.">Draft from the code</button></p>
+    <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files).</p>
     <textarea id="pj-edit-instr" rows="6" spellcheck="false" placeholder="e.g. Tests use pytest. Keep Python 3.9 compatible.">${esc(p.instructions || '')}</textarea>
+    <div class="draft-row"><button type="button" class="small" id="pj-edit-draft" title="The project's planner reads the files and writes a first draft here. Nothing is saved until you press Save.">Draft from the files</button><span class="hint" id="pj-edit-draft-note"></span></div>
     ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
     <div class="modal-foot"><span class="spacer"></span><button data-close-edit>Cancel</button><button class="primary" data-act="proj-edit-save" data-id="${esc(p.id)}">Save</button></div>`);
   $('pj-edit-body').querySelector('[data-close-edit]').onclick = () => closeModal('modal-pj-edit');
   $('pj-edit-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pj-edit-body').querySelector('[data-act=proj-edit-save]').click(); } };
+  $('pj-edit-draft').onclick = async () => {
+    const btn = $('pj-edit-draft'), note = $('pj-edit-draft-note');
+    btn.disabled = true; note.textContent = 'Reading the files…';
+    try {
+      const r = await post('/api/projects/' + encodeURIComponent(id) + '/draft-instructions', {});
+      const ta = $('pj-edit-instr');
+      ta.value = ta.value.trim() ? ta.value.trim() + '\n\n' + r.text : r.text;
+      note.textContent = 'Draft added. Edit it, then Save.';
+    } catch (e) { note.textContent = e.message; }
+    btn.disabled = false;
+  };
   openModal('modal-pj-edit');
   const f = focusName ? $('pj-edit-name') : $('pj-edit-instr');
   f.focus(); if (focusName) f.select();
@@ -961,8 +1022,7 @@ async function runProjMenu(act, id) {
         renderSidePins(); if (page === 'projects') renderProjects();
         toast(p.pinned ? 'Pinned to the sidebar' : 'Unpinned'); break;
       case 'new-task':
-        location.hash = '#/new';
-        setTimeout(() => { ntSetProject(id); renderNew(); $('nt-prompt').focus(); }, 0); break;
+        openTaskForm({ project: id }); break;
       case 'duplicate': if (p.git_url) openPjDup(p); else await duplicateProject(id, false); break;
       case 'copy-link': await copyText(projLink(id)); toast('Link copied'); break;
       case 'download': location.href = `/api/projects/${encodeURIComponent(id)}/download`; break;
@@ -1043,7 +1103,7 @@ function openPjDup(p) {
 // The conversation rows in the Threads pane and the ⋯ in the conversation's header open the chat menu (groups.js).
 $('pj-threads').addEventListener('click', (e) => {
   const main = e.target.closest('.pj-conv-row .pj-row-main');
-  if (main && pjWide() && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { // a conversation opens in this pane, the main view stays
+  if (main && pjWide() && !main.closest('[data-main]') && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { // a thread opens in this pane, the project chat stays
     e.preventDefault(); location.hash = `#/projects/${pageArg}/pane/${main.closest('.pj-conv-row').dataset.chat}`; return;
   }
   if (!pjWide() && main) setPjPanel(false); // on a phone the pane is a sheet: choosing a conversation closes it
@@ -1074,3 +1134,25 @@ $('pj-ctx-file').onchange = async (e) => { const f = e.target.files; try { await
 // The task pane of the Chat page: closing it goes back to the chat's own address.
 const chatPaneResizer = sideResizer({ wrap: $('chat-wrap'), panel: $('chat-pane'), cssVar: '--pj-panel-w', ...PJ_W_TASK, label: 'Resize the task pane' });
 $('chat-pane-close').onclick = () => { location.hash = '#/chat/' + pageArg; };
+
+// "11m ago" under a message in a project conversation.
+function pjAgo(at) {
+  const t = new Date(at).getTime(); if (isNaN(t)) return '';
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+  return Math.floor(s / 86400) + 'd ago';
+}
+// The thread's status card: the tasks its messages started, done / current / waiting, as in the project chat's pane.
+function pjThreadCard() {
+  const ids = []; ((chatCur && chatCur.messages) || []).forEach((m) => (m.tasks || []).forEach((id) => { if (!ids.includes(id)) ids.push(id); }));
+  const list = ids.map((id) => (tasks || []).find((t) => t.id === id)).filter(Boolean);
+  if (!list.length) return '';
+  const row = (t) => {
+    const done = t.status === 'done', work = WORKING.includes(t.status);
+    const mark = done ? '<span class="pj-ck done">✓</span>' : work ? statusIcon('work') : t.needs_you ? '<span class="pj-ck needs">!</span>' : '<span class="pj-ck">○</span>';
+    return `<a class="pj-step ${done ? 'done' : ''}" href="${pjTaskHref(t)}">${mark}<span class="pj-step-t">${esc(t.title)}</span><span class="pj-tmeta">${esc(pjTaskMeta(t))}</span></a>`;
+  };
+  return `<div class="pj-stepcard">${list.map(row).join('')}</div>`;
+}

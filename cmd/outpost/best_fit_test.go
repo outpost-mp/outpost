@@ -209,3 +209,19 @@ func TestBestFitMinimumSpeed(t *testing.T) {
 		t.Errorf("target 1 should recommend something: %+v", o)
 	}
 }
+
+func TestMoEExpertsInRAMSpeed(t *testing.T) {
+	const gib = 1 << 30
+	s := &ModelShape{Layers: 48, ExpertBytes: 64 * gib, ActiveFrac: 0.1}
+	cpu := 5.0
+	fast, ok := moeExpertsInRAMTPS(cpu, 8, 70*gib, s, 16*gib)
+	if !ok || fast <= cpu {
+		t.Fatalf("experts in RAM with the shared parts on the GPU should beat the CPU alone: %v %v", fast, ok)
+	}
+	if _, ok := moeExpertsInRAMTPS(cpu, 8, 70*gib, s, 4*gib); ok {
+		t.Error("the shared parts do not fit a 4 GiB card")
+	}
+	if _, ok := moeExpertsInRAMTPS(cpu, 8, 70*gib, &ModelShape{Layers: 48}, 16*gib); ok {
+		t.Error("a dense model")
+	}
+}

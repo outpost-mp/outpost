@@ -1,6 +1,7 @@
-# A conversation chosen in the project's Threads list opens inside the pane (the chat view moves
-# there, the main pane waits with a note), ‹ Threads and Esc go back, ✕ and "Show it here" bring it
-# back to the main view; on a phone the conversation opens in the main view. Shots in $OUTPOST_E2E_DIR/shots/chatpane/.
+# A thread chosen in the project's Threads list opens inside the pane, in a frame, while the project
+# chat stays in the main view; ‹ Threads and Esc go back, ✕ closes it, ↗ opens the thread in the main
+# view; the project chat's own row opens in the main view; on a phone a thread opens in the main view.
+# Shots in $OUTPOST_E2E_DIR/shots/chatpane/.
 import asyncio, os
 from playwright.async_api import async_playwright
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -18,7 +19,7 @@ async def until(pg, expr, timeout=15000):
 
 async def login(pg):
     await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-    await pg.wait_for_selector("#nt-prompt")
+    await pg.wait_for_selector("#chat-text")
 
 async def main():
     async with async_playwright() as p:
@@ -29,48 +30,62 @@ async def main():
         pg.on("pageerror", lambda e: errors.append(str(e)))
         await login(pg)
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Pane chat"}]))["id"]
-        c1 = (await pg.evaluate(POST, ["/api/chats", {"text": "First question", "node": "planner", "project_id": pid}]))["id"]
-        c2 = (await pg.evaluate(POST, ["/api/chats", {"text": "Second question", "node": "planner", "project_id": pid}]))["id"]
+        main_id = (await pg.evaluate(POST, ["/api/chats", {"text": "First question", "node": "planner", "project_id": pid}]))["id"]
+        th = (await pg.evaluate(POST, ["/api/chats", {"text": "Second question", "node": "planner", "project_id": pid, "parent_id": main_id}]))["id"]
         await pg.goto(U + "/#/projects/" + pid)
         await pg.wait_for_selector("#pj-name")
+        await until(pg, f"chatCur && chatCur.id === '{main_id}'")  # the project address opens the project chat
         if not await pg.locator("#pj-wrap.panel-open").count():
             await pg.click("#pj-threads-btn")
-        await pg.wait_for_selector(f"#pj-threads .pj-conv-row[data-chat='{c1}'] .pj-row-main")
-        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{c1}'] .pj-row-main")
-        await until(pg, f"location.hash === '#/projects/{pid}/pane/{c1}'")
-        await until(pg, "document.querySelector('#pj-panel > #chat-main')")
-        assert await pg.locator("#pj-panel #chat-text").is_visible()
+        await pg.wait_for_selector(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
+        assert await pg.locator(f"#pj-threads .pj-conv-row[data-chat='{main_id}'][data-main]").count() == 1
+        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
+        await until(pg, f"location.hash === '#/projects/{pid}/pane/{th}'")
+        fr = pg.frame_locator("#pj-frame")
+        await fr.locator("#chat-text").wait_for()
+        for _ in range(150):
+            f = await (await pg.query_selector("#pj-frame")).content_frame()
+            if f and await f.evaluate(f"() => {{ try {{ return chatCur && chatCur.id === '{th}'; }} catch (e) {{ return false; }} }}"): break
+            await pg.wait_for_timeout(100)
+        else: raise AssertionError("the thread did not load in the frame")
+        assert await fr.locator(".pj-fwd").is_visible()
+        assert not await fr.locator(".side").is_visible() and not await fr.locator(".pj-bar").is_visible()
+        await until(pg, f"chatCur && chatCur.id === '{main_id}'")  # the project chat stays in the middle
+        assert await pg.locator("#pj-conv > #chat-main #chat-text").is_visible()
         assert not await pg.locator("#pj-threads").is_visible() and not await pg.locator("#pj-tabs").is_visible()
-        assert await pg.locator("#pj-pane-back").is_visible() and not await pg.locator("#pj-pane-full").is_visible()
-        assert await pg.locator("#pj-conv-away").is_visible()
+        assert await pg.locator("#pj-pane-back").is_visible() and await pg.locator("#pj-pane-full").get_attribute("href") == f"#/projects/{pid}/chats/{th}"
         await pg.screenshot(path=OUT + "in-pane.png")
-        # back arrow: list again, the conversation returns to the main view
+        # back arrow: the list again, the frame is emptied
         await pg.click("#pj-pane-back")
         await until(pg, f"location.hash === '#/projects/{pid}'")
-        await until(pg, "document.querySelector('#pj-conv > #chat-main')")
-        assert await pg.locator("#pj-threads").is_visible() and not await pg.locator("#pj-conv-away").is_visible()
+        await pg.wait_for_selector("#pj-threads", state="visible")
+        await pg.wait_for_selector("#pj-frame", state="hidden")
         # Esc goes back too
-        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{c2}'] .pj-row-main")
-        await until(pg, f"location.hash === '#/projects/{pid}/pane/{c2}'")
+        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
+        await until(pg, f"location.hash === '#/projects/{pid}/pane/{th}'")
         await pg.locator("#pj-panel-close").focus(); await pg.keyboard.press("Escape")
         await until(pg, f"location.hash === '#/projects/{pid}'")
-        # ✕ closes the pane and shows the conversation in the main view
-        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{c1}'] .pj-row-main")
-        await until(pg, f"location.hash === '#/projects/{pid}/pane/{c1}'")
+        # ✕ closes the pane and the thread; the project chat stays
+        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
+        await until(pg, f"location.hash === '#/projects/{pid}/pane/{th}'")
         await pg.click("#pj-panel-close")
-        await until(pg, f"location.hash === '#/projects/{pid}/chats/{c1}'")
-        await until(pg, "document.querySelector('#pj-conv > #chat-main')")
-        # "Show it here"
+        await until(pg, f"location.hash === '#/projects/{pid}'")
+        await until(pg, f"chatCur && chatCur.id === '{main_id}'")
+        # ↗ opens the thread in the main view
         await pg.click("#pj-threads-btn")
-        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{c2}'] .pj-row-main")
-        await until(pg, f"location.hash === '#/projects/{pid}/pane/{c2}'")
-        await pg.click("#pj-away-show")
-        await until(pg, f"location.hash === '#/projects/{pid}/chats/{c2}'")
-        await until(pg, "document.querySelector('#pj-conv > #chat-main')")
+        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
+        await until(pg, f"location.hash === '#/projects/{pid}/pane/{th}'")
+        await pg.click("#pj-pane-full")
+        await until(pg, f"location.hash === '#/projects/{pid}/chats/{th}'")
+        await until(pg, f"chatCur && chatCur.id === '{th}'")
+        # the project chat's row opens it in the main view, not in the pane
+        if not await pg.locator("#pj-wrap.panel-open").count(): await pg.click("#pj-threads-btn")
+        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{main_id}'] .pj-row-main")
+        await until(pg, f"location.hash === '#/projects/{pid}/chats/{main_id}'")
         # a narrow window: the pane address falls back to the main view
         await pg.set_viewport_size({"width": 700, "height": 900})
-        await pg.goto(U + f"/#/projects/{pid}/pane/{c1}"); await pg.reload()
-        await until(pg, f"location.hash === '#/projects/{pid}/chats/{c1}'")
+        await pg.goto(U + f"/#/projects/{pid}/pane/{th}"); await pg.reload()
+        await until(pg, f"location.hash === '#/projects/{pid}/chats/{th}'")
         assert not errors, errors
         await b.close()
         print("chatpane ok")

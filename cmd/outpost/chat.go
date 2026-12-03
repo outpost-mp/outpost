@@ -49,6 +49,11 @@ type ChatMsg struct {
 	// Suggest is a fact the answering model offered to remember (memory.go),
 	// shown under the answer until the owner remembers or dismisses it.
 	Suggest string `json:"suggest,omitempty"`
+	// SuggestRule: the suggestion came from a 👎 note, so it is a rule about how to answer and may go to instructions as well as memory (chat_react.go).
+	SuggestRule bool `json:"suggest_rule,omitempty"`
+	// React is the owner's mark on this answer, "up" or "down", and ReactNote what went wrong (chat_react.go).
+	React     string `json:"react,omitempty"`
+	ReactNote string `json:"react_note,omitempty"`
 	// Need is what the message needed when Auto chose the model: coding, vision or general (chat_switch.go).
 	Need string `json:"need,omitempty"`
 	// Runs are the programs the model ran for this answer (chat_run.go).
@@ -66,19 +71,31 @@ type ChatMsg struct {
 	Saved    string   `json:"saved,omitempty"`
 	Cost     float64  `json:"cost_usd,omitempty"`
 	// Auto marks a message Outpost wrote on the owner's behalf (a task or research finished, projects_continue.go): the label shown instead of the text.
-	Auto     string `json:"auto,omitempty"`
-	research string // the research question this answer asked for, started after it is saved
+	Auto string `json:"auto,omitempty"`
+	// Threads are the project threads this answer started (project_threads.go).
+	Threads  []string `json:"threads,omitempty"`
+	research string   // the research question this answer asked for, started after it is saved
 }
 
 type Chat struct {
-	ID       string    `json:"id"`
-	Owner    string    `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
-	Title    string    `json:"title"`
-	Node     string    `json:"node"` // "auto" or a node id
-	Created  time.Time `json:"created"`
-	Updated  time.Time `json:"updated"`
-	Messages []ChatMsg `json:"messages"`
-	GroupID  string    `json:"group_id,omitempty"` // sidebar group (groups.go)
+	ID    string `json:"id"`
+	Owner string `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin (users.go)
+	Title string `json:"title"`
+	// Summary stands in for the oldest messages once they no longer fit the model's context
+	// (chat_summary.go): it covers the first SumCount messages after the system message, and
+	// SumKey identifies exactly those messages, so a changed history is summarized again.
+	Summary  string `json:"summary,omitempty"`
+	SumCount int    `json:"sum_count,omitempty"`
+	SumKey   string `json:"sum_key,omitempty"`
+	// Loading is the name of the node that is loading its idle-unloaded model back for the answer being written; the page says so.
+	Loading string `json:"loading,omitempty"`
+	// AutoTitle: the title is still the cut-down first message, so the first answer renames it (chat_title.go).
+	AutoTitle bool      `json:"auto_title,omitempty"`
+	Node      string    `json:"node"` // "auto" or a node id
+	Created   time.Time `json:"created"`
+	Updated   time.Time `json:"updated"`
+	Messages  []ChatMsg `json:"messages"`
+	GroupID   string    `json:"group_id,omitempty"` // sidebar group (groups.go)
 	// Instructions are this chat's standing rules, added to the system prompt.
 	Instructions string   `json:"instructions,omitempty"`
 	Busy         string   `json:"busy,omitempty"`      // "" | waiting | answering (not saved meaningfully; reset at load)
@@ -95,6 +112,8 @@ type Chat struct {
 	// ProjectID makes this a conversation of a project (chat_project.go): the project's
 	// text and file tools join the prompt. "" is a plain chat. Old versions ignore it.
 	ProjectID string `json:"project_id,omitempty"`
+	// ParentID makes a project conversation a thread of the project chat it names (project_threads.go).
+	ParentID string `json:"parent_id,omitempty"`
 	// Reading is the file and web chips of the answer being written in a project conversation; not kept.
 	Reading []string `json:"reading,omitempty"`
 
@@ -145,7 +164,7 @@ func (c *Controller) loadChats() {
 		if json.Unmarshal(b, ch) != nil || ch.ID+".json" != e.Name() {
 			continue
 		}
-		ch.dir, ch.Busy, ch.RunOn, ch.Research, ch.Prompt, ch.Reading = c.chatsDir(), "", "", nil, nil, nil
+		ch.dir, ch.Busy, ch.RunOn, ch.Research, ch.Prompt, ch.Reading, ch.Loading = c.chatsDir(), "", "", nil, nil, nil, ""
 		c.chats[ch.ID] = ch
 	}
 }
@@ -171,7 +190,9 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chats/{id}/run-file", c.auth(c.handleChatRunFile))
 	mux.HandleFunc("GET /api/chats/{id}/events", c.authSession(c.handleChatEvents))
 	mux.HandleFunc("POST /api/chats/{id}/edit", c.auth(c.handleChatEdit))
+	mux.HandleFunc("POST /api/chats/warm", c.auth(c.handleChatWarm))
 	mux.HandleFunc("POST /api/chats/{id}/prompt", c.auth(c.handleChatPrompt))
+	mux.HandleFunc("POST /api/chats/{id}/react", c.auth(c.handleChatReact))
 	mux.HandleFunc("POST /api/chats/{id}/regenerate", c.auth(c.handleChatRegenerate))
 	mux.HandleFunc("POST /api/chats/{id}/version", c.auth(c.handleChatVersion))
 	mux.HandleFunc("POST /api/chats/{id}/branch", c.auth(c.handleChatBranch))
@@ -181,7 +202,11 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 // handleListChats lists chats. ?project=<id> lists that project's conversations, ?project=all every
 // chat; without it (or with none) only chats that are in no project, as before projects had chats.
 func (c *Controller) handleListChats(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, c.chatSummariesFor(c.me(r).ID, r.URL.Query().Get("project")))
+	f := r.URL.Query().Get("project")
+	if f != "" && f != "all" && f != "none" {
+		c.ensureMainChat(f)
+	}
+	writeJSON(w, 200, c.chatSummariesFor(c.me(r).ID, f))
 }
 
 // chatSummaries is the chat list for the sidebar, newest first (also pushed
@@ -197,6 +222,12 @@ func (c *Controller) chatSummariesFor(uid, filter string) []map[string]any {
 			m := map[string]any{"id": ch.ID, "title": ch.Title, "updated": ch.Updated, "busy": ch.Busy, "messages": len(ch.Messages), "group_id": ch.GroupID}
 			if ch.ProjectID != "" {
 				m["project_id"] = ch.ProjectID
+				if ch.ParentID != "" {
+					m["parent_id"] = ch.ParentID
+				}
+				if p := c.getProject(ch.ProjectID); p != nil && p.mainChatID() == ch.ID {
+					m["main"] = true
+				}
 			}
 			out = append(out, m)
 		}
@@ -231,6 +262,7 @@ type chatReq struct {
 	Need         string   `json:"need"`       // coding | vision | general: answer for this need (Auto only)
 	Stashes      []string `json:"stashes"`    // new chats only: stashes to search
 	ProjectID    string   `json:"project_id"` // new chats only: a conversation of this project (chat_project.go)
+	ParentID     string   `json:"parent_id"`  // new chats only: a thread of this project chat (project_threads.go)
 }
 
 func (req *chatReq) check() error {
@@ -292,14 +324,18 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "the project's planner only answers in a project conversation"})
 		return
 	}
+	if req.ParentID != "" {
+		if par := c.getChat(req.ParentID); par == nil || req.ProjectID == "" || par.projectID() != req.ProjectID {
+			writeJSON(w, 400, map[string]string{"error": "a thread needs a project chat of the same project"})
+			return
+		}
+	}
 	now := time.Now()
-	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, Title: chatTitle(firstNonEmpty(req.Text, "Image")), Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, RunCode: req.RunCode, Stashes: c.validStashIDsFor(c.me(r).ID, req.Stashes), Created: now, Updated: now, dir: c.chatsDir()}
+	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, ParentID: req.ParentID, Title: chatTitle(firstNonEmpty(req.Text, "Image")), AutoTitle: req.ProjectID == "" && req.ParentID == "", Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, RunCode: req.RunCode, Stashes: c.validStashIDsFor(c.me(r).ID, req.Stashes), Created: now, Updated: now, dir: c.chatsDir()}
 	if req.Instructions != nil {
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	} else {
-		c.mu.Lock()
-		ch.Instructions = c.settings.ChatInstructions
-		c.mu.Unlock()
+		ch.Instructions, _, _ = c.prefsFor(ch.Owner)
 	}
 	c.chatMu.Lock()
 	if len(c.chats) >= maxChats {
@@ -309,6 +345,9 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	}
 	c.chats[ch.ID] = ch
 	c.chatMu.Unlock()
+	if req.ProjectID != "" && req.ParentID == "" {
+		c.claimProjectChat(req.ProjectID, ch.ID)
+	}
 	c.startChatReplyAll(ch, req.Text, imgs, docs)
 	writeJSON(w, 200, map[string]string{"id": ch.ID})
 }
@@ -518,11 +557,15 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		msg.ID, msg.At, msg.Alts, msg.Ver = newID("m"), time.Now(), alts, ver
 		ch.Messages = append(ch.Messages, msg)
 		ch.Updated, ch.Busy, ch.RunOn, ch.cancel, ch.Reading = time.Now(), "", "", nil, nil
+		wantTitle := msg.Error == "" && !cloud && pref != chatResearch && proj == nil
 		if msg.research != "" && proj != nil {
 			c.beginProjectResearchLocked(ch, proj, msg.research) // keeps the chat busy until the report is in
 		}
 		ch.saveLocked()
 		ch.mu.Unlock()
+		if wantTitle {
+			c.maybeAutoTitle(ch, hist, msg.Text)
+		}
 		taskLive.changed("chat_" + ch.ID)
 	}()
 }
@@ -540,7 +583,7 @@ func chatHistoryWith(msgs []ChatMsg, load func(string) string) []ChatMessage {
 
 // chatHistoryDocs also puts each message's documents (read through doc) after its text.
 func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo) string) []ChatMessage {
-	out := []ChatMessage{{Role: "system", Content: chatBaseSystem}}
+	out := []ChatMessage{{Role: "system", Content: chatBase()}}
 	left := chatHistoryImages
 	imgOf := make([][]string, len(msgs))
 	for i := len(msgs) - 1; i >= 0 && load != nil; i-- {
@@ -584,8 +627,18 @@ const historyChunk = 8
 // fitHistory keeps the system message and as many of the latest messages as
 // fit about budget characters (the newest one always).
 func fitHistory(msgs []ChatMessage, budget int) []ChatMessage {
-	if len(msgs) <= 2 {
+	start := fitStart(msgs, budget)
+	if start <= 1 {
 		return msgs
+	}
+	return append([]ChatMessage{msgs[0]}, msgs[start:]...)
+}
+
+// fitStart is the index of the first message fitHistory keeps after the system
+// message; 1 when everything fits.
+func fitStart(msgs []ChatMessage, budget int) int {
+	if len(msgs) <= 2 {
+		return 1
 	}
 	used := len(msgs[0].Content)
 	start := len(msgs)
@@ -606,7 +659,7 @@ func fitHistory(msgs []ChatMessage, budget int) []ChatMessage {
 	for start < len(msgs)-1 && msgs[start].Role != "user" {
 		start++
 	}
-	return append([]ChatMessage{msgs[0]}, msgs[start:]...)
+	return start
 }
 
 // answerChat waits for a free node, runs the call and returns the assistant message.
@@ -699,7 +752,12 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	}
 	c.mu.Unlock()
 	c.chatSw.touch(node, loaded)
+	if hb := c.hbOf(node); hb != nil && hb.IdleUnloaded {
+		c.setChatLoading(chatID, name)
+		defer c.setChatLoading(chatID, "")
+	}
 	ran := false
+	hist, sumNote := c.withSummary(ctx, chatID, node, hist, ctxTok, maxOut)
 	pre := stashBriefFrom(ctx)
 	pj := projectCtxFrom(ctx) // nil in a plain chat, which builds its request exactly as before projects had chats
 	if pj != nil {
@@ -730,6 +788,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	}
 	note = joinNotes(note, thinkNote)
 	note = joinNotes(note, contNote)
+	note = joinNotes(note, sumNote)
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
 		return ChatMsg{Role: "assistant", Node: name, Error: "stopped", Runs: run.done(), Reads: pj.notes()}, ""
@@ -797,6 +856,36 @@ func (c *Controller) acquireModelNode(ctx context.Context, pref, model string, w
 	return c.acquireNodeWhere(ctx, pref, want, fmt.Errorf("no ready node has %s loaded", model), wait)
 }
 
+// errNoNodeOnline is what a chat says at once when no node is connected with a
+// model loaded (nodes that are only busy are waited for instead).
+var errNoNodeOnline = errors.New("no node has a model ready: none is online with a model loaded. Open the Nodes page to connect a node and load a model (the setup checklist on the Chat page lists the steps)")
+
+// nodeMayBecomeReady reports whether any connected, unpaused node with a model
+// loaded fits pref and want. Such a node that is not ready right now is only
+// cooling down, rendering or starting up, so a short wait can pay off; with
+// none, no wait can.
+func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) bool {
+	c.mu.Lock()
+	var ids []string
+	for id := range c.conns {
+		hb := c.lastHB[id]
+		if hb == nil || hb.Paused || hb.LoadedModel == "" {
+			continue
+		}
+		if pref != "" && pref != "auto" && id != pref {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	c.mu.Unlock()
+	for _, id := range ids {
+		if want == nil || want(id) {
+			return true
+		}
+	}
+	return false
+}
+
 // acquireNodeWhere is acquireModelNode with any test on the node (nil takes
 // every ready node); noneErr is what it says when no ready node passes it.
 func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
@@ -829,6 +918,13 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 			if c.tryReserve(id) {
 				return id, nil
 			}
+		}
+		if len(cands) == 0 && !c.nodeMayBecomeReady(pref, want) {
+			// Nothing online could answer, so waiting only hides the problem.
+			if want != nil && noneErr != nil {
+				return "", noneErr
+			}
+			return "", errNoNodeOnline
 		}
 		if time.Now().After(deadline) {
 			switch {

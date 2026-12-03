@@ -2,7 +2,7 @@
 
 This is the one document for what Outpost does, what was built when, what is proposed and what was dropped. The full behaviour of each feature is on the topic pages listed in [USER-GUIDE.md](USER-GUIDE.md); this page is the plan and the status. It replaces the separate roadmap and ideas lists that used to live outside the repo.
 
-Status (updated 2026-11-30): **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0; rows 24 and on are either proposals (24, 37) or built after 0.8.0 (25 to 36, 38 to 41; see "Built since 0.8.0").** The release labels below (0.7, 0.8, 0.9, 1.0, 1.1) are the original 2026-10 grouping, which was folded into 0.8.0. The base version moved to **1.0.0** on 2026-11-28, at the owner's say-so, right before the multi-user work.
+Status (updated 2026-11-30): **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0; rows 24 and on are either proposals (24, 37) or built after 0.8.0 (25 to 36, 38 to 40, 44 to 50; see "Built since 0.8.0").** The release labels below (0.7, 0.8, 0.9, 1.0, 1.1) are the original 2026-10 grouping, which was folded into 0.8.0. The base version moved to **1.0.0** on 2026-11-28, at the owner's say-so, right before the multi-user work.
 Version policy: patch numbers go up automatically on every merge to main; the minor rolls after patch 19 (0.8.19 to 0.9.0); a major bump (1.0.0, 2.0.0) is chosen deliberately. Two-digit parts such as 0.10.0 are allowed. Threads never edit `const Version`.
 
 Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 0.8.0 on has been tested on the real cluster, real Windows or a real Mac**, apart from what the owner reports back; see the build notes below and [known-limits.md](known-limits.md).
@@ -45,11 +45,24 @@ Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 
 | 34 | Chat polish 2: export, side-by-side compare, personas, token stats; disk-use view | 0.20 | M | Built (#276, #279) |
 | 35 | Headless saved tasks and the Run saved tasks token scope | 1.0 | S | Built (#308) |
 | 36 | Editor setup docs (VS Code, Cursor, Continue, JetBrains) | 1.0 | S | Built (#303) |
-| 37 | Command line for tasks and status (`outpost status`, `outpost task run --wait`) | later | S | Proposed; held until sign-in existed, now unblocked; not built |
+| 37 | Command line for tasks and status (`outpost status`, `outpost task run --wait`) | later | S | Built (this PR); untested on Windows, macOS terminals, a real CI runner and the real cluster |
 | 38 | The 2026-11-05 ideas list (field kit, pause and storage limits, task control, model serving, chat mode and the `/v1` API, labels, working hours, Wake-on-LAN, saved and scheduled tasks, palette, Spending page, plan time estimate, node sparklines, task search, best-of-N comparison, and more) | 0.9 to 0.20 | L | Built (#93 to #100, #145 to #147, #212 to #214) |
 | 39 | Smaller additions: 3D models and image generation, GPU speed check, per-node storage limit, Apple Silicon GPU figures, Mac nodes stay awake, release check interval, model catalog refreshes | 0.9 to 1.0 | M | Built (see the topic pages) |
 | 40 | Tasks run from any chat's Ask or Task switch and show in a pane beside it; a project conversation chosen in the Threads list also opens in that pane (`/pane/<chat>`, Esc and ‹ Threads go back), and Research in a plain chat runs in the same right pane (`#/chat/<chat>/research`); the Inbox page is gone; the pane cutoff is 900 px | 1.0 | M | Built (#319, #320, #324 conversation in pane, Inbox removal and research in pane 2026-11-30); part of row 25 |
-| 41 | Claude Code-style task features: the repo's own AGENTS.md or CLAUDE.md as rules, agent search of the project's documents, Draft instructions from the code; later PRs: rewind to any request, format/lint step, auto-fix of a PR's CI | 1.0 | M | Partly built (PR A: first three); the rest in progress |
+| 41 | Claude Code style task features (compared with Claude Code, approved 2026-11-30): instruction file fallback, search_docs for agent runs, Draft instructions from the files, rewind to request N, per-project format/lint command, CI watch after a PR. Effort levels dropped | 1.0 | M | Built (#340 to #342 and the CI watch PR); untested on real GitHub |
+| 42 | Built-in node: the controller can run a node on its own machine (Settings → Nodes, off by default), so one computer can load a model and run tasks with no other machine | 1.0 | M | Built (this PR); untested on Windows, macOS and the real cluster |
+| 43 | Project threads like Claude projects: the project chat stays in the middle and its model sends work that needs its own back-and-forth to a thread (`[start thread]`), which opens in the right pane; ＋ New thread by hand (asked for 2026-11-30); changes row 40's conversation pane | 1.0 | M | Built (this PR); untested with real local models and on the cluster |
+| 44 | Reactions on answers: a right-click menu on every chat and project answer with 👍 ❤️ 🎉 👎 😕 (a bad one can say what went wrong); the chat's next answers are told about them, and a 👎 note offers a Remember / Add to instructions suggestion (instructions first in a project, memory first in a plain chat). Stored on the controller only; asked for 2026-11-30 | 1.0 | S | Built (this PR); untested with real local models; nothing yet feeds task planning or other chats |
+| 45 | Answers that feel like the big chat apps: a real system prompt (answer first, say when unsure, today's date), the model maker's recommended sampler settings per model family, and a short model-written title after a chat's first answer. Part of the 2026-12-02 "frontier feel" list (rows 45 to 49) | 1.0 | S | Built (this PR); untested with real local models and on the cluster |
+| 46 | Speed by default: a same-family draft model already on the node is used for speculative decoding, and an 8-bit KV cache is tried before moving the cache to RAM or cutting the context; both fall back to the plain load if llama-server will not start. Draft-free speculation (ngram, MTP) not built: depends on the shipped llama.cpp build. Part of the 2026-12-02 "frontier feel" list | 1.0 | S | Built (this PR); untested on real nodes: no measured speed-up, retry path tested only by unit tests |
+| 47 | Long chats keep their start: the part of a chat that no longer fits the model's context is summarized once by the answering node (refreshed about every four turns, on the same grid as the cut so the prompt cache survives) and put in the system message, instead of being dropped silently. Part of the 2026-12-02 "frontier feel" list | 1.0 | M | Built (this PR); untested with real local models: summary quality and the extra wait on slow nodes are unmeasured |
+| 48 | Warm up on typing: starting a message wakes a node whose model was unloaded for idleness (`POST /api/chats/warm`, node message `model.wake`), and a message sent before the model is back says "Loading the model on <node>". Part of the 2026-12-02 "frontier feel" list | 1.0 | S | Built (this PR); untested on real nodes: load times, and older nodes ignore the new message |
+| 49 | Big models by hardware class: a mixture-of-experts model too big for the GPU loads with just enough layers' experts in RAM (`--n-cpu-moe`, automatic, retried without it if llama-server will not start), the recommended ranking estimates that speed (so big-RAM machines are offered big MoE models, CPU-only machines low-active-parameter ones), and the fit estimate gains a 3% margin. DeepSeek V4.1 Flash was first left out of the catalog (2026-12-02) and added the same day at the owner's request, see row 50. Part of the "frontier feel" list | 1.0 | M | Built (this PR); untested on real GPUs and nodes: speeds are estimates, no measured before/after |
+| 50 | DeepSeek V4.1 Flash (1017 weights) in the model catalog at the owner's request (2026-12-02), as three Unsloth quants (UD-IQ1_S, UD-Q2_K_XL, UD-IQ3_XXS): sized by what stays in memory (`resident_bytes`, the rest is read from disk), marked *Special build* (`needs_build`: may need llama.cpp PR #30817 and `--load-mode mmap --lazy-mode on`), never suggested or placed automatically. Replaces the "not added" note under row 49 | 1.0 | S | Built (this PR); untested: whether the shipped llama.cpp loads it, any real machine, the download |
+| 51 | Model catalog update at the owner's request (2026-12-02): Qwen3-Embedding-8B added; NVIDIA Nemotron 3.5 Super VL 120B-A12B added as two Unsloth quants (UD-Q3_K_XL, UD-Q4_K_XL, with its vision projector), marked *Special build* and never suggested; the Qwen2.5-Coder 3B, 7B and 14B entries are hidden from suggestions, best-fit ranking and hands-off placement (new `hidden` catalog flag; they stay in the catalog, can be loaded by hand, and downloaded copies keep working). **Not added after checking:** Flint (its llama.cpp pull request #30928 was still open when read, so no stock build runs it) and Qwen3.8-Flash-Next (its engram tables need pull request #31185, also open, and its multi-token-prediction mode a custom branch). Rows 45 to 50 are unchanged; row 50's "never suggested" note now also holds for Nemotron | 1.0 | S | Built (this PR); untested: any download, whether the shipped llama.cpp loads Nemotron 3.5 Super VL, any real machine. Side effect on 4 GB nodes fixed by row 52 |
+| 52 | Per-person defaults (multi-user): each person sets their own default planner, instructions for new chats and instructions for every task in Settings → Mine → Defaults (`POST /api/me/prefs`, stored on the user record in `users.json`); empty uses the cluster value. Tasks, saved tasks and schedules use their owner's defaults; the paid-model permission still applies | 1.0 | S | Built (this PR); untested on a real multi-user cluster |
+| 52 | Low-memory nodes: a 2 GB machine is offered something in every category: Qwen3.5 0.8B (chat, Vision) and Qwen2.5-Coder 0.5B (code) join the catalog with a 4096 context, and the fit estimate's fixed 600 MB overhead now shrinks for models under 1.6 GB (`overheadFor`). Qwen3.5 2B is flagged as a coding model so a 4 GB node has a suggestion again after the Qwen2.5-Coder hiding in row 51 | 1.0 | S | Built (this PR); untested on a real 2 GB machine: real memory use, speed and answer quality of these tiny models, and whether the default context holds |
+| 53 | Special-build models, owner's pick 2026-12-02 ("version check only"): checking showed Outpost already installs the newest official llama.cpp release on a node before every load (`loadPipeline` calls `installRuntimeOn` with no pinned build), so no new version gate was needed. Added: a failed load of a *Special build* model names what it needs and the llama.cpp build the node runs. **Not built:** a minimum-build field (no build numbers are known until the llama.cpp pull requests merge) and CI builds of unmerged pull requests (option 1, declined) | 1.0 | S | Built (this PR); untested on a real node |
 
 Sizes: S is about a session of work, M two or three, L more than three. Each release ends with the build, test and zip routine described in `CLAUDE.md`.
 
@@ -110,8 +123,8 @@ All of this is **untested on the real cluster, on real Windows and on a real Mac
 
 - **Row 5:** shipped. Benchmark speeds and routing only seen against stubs.
 - **Row 6:** shipped. The setting defaults to **Hard subtasks**, as planned. Extra copies only run on nodes nothing is waiting for.
-- **Row 13:** shipped hash-checked node-to-node transfers (port 8444, up to 3 peers, 64 MiB chunks). **Left out:** the Release storage button, freeing the controller's copy after an upload, and the background hash re-check before first load. Controller storage is kept as an optional seed (this answers the open question).
-- **Row 14:** shipped the per-user **LaunchAgent only**. The menu bar tray is not built: it needs cgo and a macOS runner.
+- **Row 13:** shipped hash-checked node-to-node transfers (port 8444, up to 3 peers, 64 MiB chunks). **Left out at first, added later:** the Release button (*Release to a node*, PR #65) and the hash re-check before first load (PR #64). Still left out: freeing the controller's copy automatically after an upload. Controller storage is kept as an optional seed (this answers the open question).
+- **Row 14:** shipped the per-user LaunchAgent. The menu bar item was added later without cgo (PR #67: `tray_darwin.js` run through `osascript`, AppKit through JavaScript for Automation); it has never run on a real Mac.
 - **Row 15:** shipped the tool inventory, routing by tool, the Go installer and PowerShell on Windows exec nodes. **Chromium is detected, not installed.**
 - **Row 16:** shipped. **Failed builds do not trigger fix rounds**, and files over 1 MiB need the controller to reach the node on port 8444.
 - **Row 17:** shipped. The file summary in the index is the **first comment line**, not written by a node.
@@ -212,7 +225,7 @@ Decided: controller storage stays as an optional seed (see the 0.8.0 build notes
 macOS nodes already run and use the llama.cpp macOS builds, but only from a terminal.
 
 - **Service:** `outpost install node` writes a per-user LaunchAgent. It has to be per-user, not a system daemon, so llama.cpp can use the GPU through Metal. Pure Go, so it builds on the current machine.
-- **Tray:** the menu bar icon needs Apple's frameworks through cgo, which cannot be cross-compiled from a Linux build machine. It needs either a Mac to build on or a GitHub Actions macOS runner. Without one, ship the service in 1.0 and the menu bar icon later.
+- **Tray:** built without cgo in PR #67: a JavaScript for Automation script run by `/usr/bin/osascript` draws the menu bar item, so the binary still cross-compiles from Linux. Never run on a real Mac.
 
 ---
 
@@ -297,7 +310,7 @@ When a task's artifacts include `outpost-<platform>` binaries, the result card o
 
 ---
 
-## Built since 0.8.0 (rows 25 to 41)
+## Built since 0.8.0 (rows 25 to 53)
 
 Dates are 2026-11 unless noted. Each row's user-facing behaviour is described on the topic pages; the notes here say what the row covers and where it changed an earlier row. **All of it is untested on the real cluster, real Windows and a real Mac** unless the owner has said otherwise; each row was covered by Go tests and the local e2e rig only, and the owner reviewed several UI changes.
 
@@ -308,7 +321,7 @@ Chat, Projects and Tasks are two places on screen with one conversation engine u
 - **Projects take in tasks.** Tasks with no project keep an empty `ProjectID` (no migration) and show in the sidebar list. A built-in **Inbox** page existed first; it was removed 2026-11-30 (the server still lists the virtual project, the UI ignores it). A finished unfiled task can become a project.
 - **One engine.** A project conversation is a Chat with a `project_id`, answered by the Chat engine with the project's instructions, memory, file tools, `[start task]` blocks and research added. A project can hold several conversations; a chat can be moved into or out of a project; "Make this a task" starts the task in the chat's project.
 - **Migration.** Each project's old `chat.json` is copied into a chat once and never edited or deleted, so rolling back to an older binary loses nothing.
-- **Layout.** Chats are in the left sidebar; the right Chats panel is gone. One "+ New" menu (chat, project, image, 3D model; the full task form is under More options). The task page looks like Chat. Narrow screens and the `/full` link still use the full task page. `#/tasks/<id>` redirects to `#/projects/<project|inbox>/tasks/<id>`.
+- **Layout.** Chats are in the left sidebar; the right Chats panel is gone. One "+ New" menu (chat, project, image, 3D model). The task page looks like Chat. Narrow screens and the `/full` link still use the full task page. `#/tasks/<id>` redirects to `#/projects/<project|inbox>/tasks/<id>`.
 - Row 11 now means projects with several conversations and an Inbox; row 21 instructions also reach the project conversation. No row was dropped.
 
 ### 26 to 29. Multi-user
@@ -318,7 +331,7 @@ Chat, Projects and Tasks are two places on screen with one conversation engine u
 - **28 Settings split:** Mine and Cluster settings; users see Nodes and Models read-only.
 - **29 Paid cloud models permission:** a user may use paid cloud planners only when an admin allows it.
 - Best guesses awaiting the owner's review: admins see only their own items (no everyone's-tasks view yet); a user's saved tasks run as that user; ntfy and webhook fire only for admin-owned events; MCP is admin-only; per-day spending is hidden from users; Artifact uploads are not auto-indexed for search.
-- **Not built:** project sharing, per-user chat instructions and planner defaults, a security-audit document update for multi-user.
+- **Built later (row 52):** per-person chat instructions, task instructions and default planner. **Not built:** project sharing (planned: `docs/plans/2026-12-roadmap-plans.md`), a security-audit document update for multi-user.
 
 ### 30. Hands-off model placement and Pick best for all
 
@@ -338,23 +351,46 @@ The Stash and Artifacts pages became one, **Artifacts**; stash resources are "fi
 
 A saved task can be marked **Headless**: every run is unattended (no questions, the plan approves itself, node planner only, sandboxed exec nodes only, 4 hour limit). The token scope **Run saved tasks** can only start Headless saved tasks and read their status (`POST /api/templates/{id}/run`, `GET /api/templates/{id}/status`). Editor docs replace IDE plugins, which stay dropped.
 
-### 37. Command line (proposed, held)
+### 37. Command line
 
-`outpost status`, `outpost task run [--wait]`, `outpost task get` and `outpost task list` using `--controller` and an API token (`OUTPOST_TOKEN`); `--wait` exits 0 when the task's tests pass and 1 otherwise, so a self-hosted CI runner can use it. No new server endpoints. Approved on 2026-11-27, then held by the owner until sign-in existed; sign-in now exists, so it is unblocked. Not built.
+`outpost status`, `outpost task run [--wait]`, `outpost task get` and `outpost task list` using `--controller` and an API token (`OUTPOST_TOKEN`); `--wait` exits 0 when the task's tests pass and 1 otherwise, so a self-hosted CI runner can use it. No new server endpoints. Approved on 2026-11-27, held until sign-in existed, built 2026-12-02 (`cli.go`; also `task get --files`, `--approve`, `--timeout`, certificate pinning with `--fingerprint` or `--trust`; documented in `chat-and-api.md`). Exit codes: 0 done, 1 failed or tests failing, 2 needs a person, 3 connection or token error, 4 timeout.
+
+### 41. Claude Code style task features
+
+- **Instruction file fallback:** a task's files may hold `OUTPOST.md`, `AGENTS.md` or `CLAUDE.md`; the first one with text is used (in that order), inside the same 8,000-character cap. No setting.
+- **`search_docs` for agent runs:** fix rounds and investigate subtasks of a task in a project with searchable files get a `search_docs` tool next to `search` and `read_file`. Not offered when the task's planner is in the cloud and the run is the planner's own (the documents stay on the owner's machines, as for planning).
+- **Draft from the files:** a button in the project's Instructions dialog asks the project's planner to read the file list and key files (README, manifests, existing instruction file) and write a first set of rules into the box; nothing is saved until the owner presses Save.
+- **Rewind to request N:** in the Changes dialog of an earlier request, **Rewind to after this request** (files and thread) or **Rewind files only** (`POST /api/tasks/{id}/rewind`), built on the existing `rounds/<n>/` copies.
+- **Format or lint check:** an optional per-project command (`format_command`) put in front of the test command in the same exec job; a non-zero exit fails the run and feeds the fix rounds. One command, no hooks.
+- **CI watch:** after a push with *open PR* on, Outpost polls the commit's GitHub checks with the stored token and runs up to 2 fix attempts per request on failures (`projects_ci.go`); the watch is not resumed after a controller restart. Full hooks stay rejected (2026-11-22); effort levels dropped.
+
+### 42. Built-in node on the controller
+
+- **What it is:** an optional node run by the controller itself (`controller_localnode.go`). It is this binary started as `outpost node --local`, with its own data folder `local-node/` under the controller's, and it joins over loopback with a key the controller makes, so there is no join token. It appears on the Nodes page as a normal node tagged *this controller*, so placement, planning, chat and tasks use it unchanged.
+- **Switch:** Settings → Nodes → *Run models on this controller* (`local_node`), off by default; the New task checklist offers *Use this controller* when no node exists. Removing the node on the Nodes page turns it off.
+- **Lifetime:** the controller keeps the child's stdin open and the child quits when it closes, so a controller stop, crash or restart never leaves a stray node. The controller restarts the child if it exits (back-off up to a minute).
+- **Not offered:** updates and rollback (it runs the controller's binary), launcher or peer-firewall changes. It reports its RAM minus 2 GB (never below half) so fit checks leave room for the controller.
+- **Untested:** Windows and macOS (child process, keep-awake, GPU detection), memory pressure with a model on a small controller VM, and the real cluster.
+
+### 43. Project threads (row 40 changed)
+
+- **What it is:** the project page works like a Claude project. The conversation in the middle is the **project chat** (`ConvChatID`; a new project's first conversation becomes it). Its model answers quick questions there and starts a **thread** for work that needs its own back-and-forth by writing a `[start thread]` block (Title, Brief; at most 3 per answer), like `[start task]`. A thread is a project conversation with `parent_id` set; its first message is the brief, and it is answered by the same model choice as the project chat (`project_threads.go`). A thread cannot start threads.
+- **Who decides:** the project chat's own model, in the same answer: no extra classifier call, so no added wait and no model switch on a local node. A model that never writes the block simply answers in the project chat, as before; **＋ New thread** starts one by hand.
+- **The pane:** a new thread opens in the right pane by itself after the answer that started it (wide screens), and a card under that answer opens it later. The pane shows the thread as the UI itself in a same-origin frame (`?embed=1`), so the project chat and the thread are both live; this needed `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` instead of `none`/`DENY`. ↗ opens the thread in the middle. Row 40's "the chat view moves into the pane and the middle waits" is replaced by this.
+- **Context back:** the project chat sees its newest five threads and their latest answers with the project's state, after the owner's message.
+- **Existing projects:** the recorded project chat stays; a project with none gets its oldest conversation. Other conversations show as threads. Nothing is moved or deleted.
+- **Quiet project chat (follow-up, 2026-11-30, from a Claude projects screenshot):** thread chips with a curved connector and live status icon instead of "Thread · answered"; message actions only on hover (always on touch); relative time under your messages; the thread's first message labelled "Forwarded from project chat" and a step card of the tasks it started. **Not built:** a quoted reply line (needs a reply-to field on messages), a per-step checklist (tasks expose no subtask titles to the feed) and a live activity line with elapsed timer beyond today's working line.
+- **Untested:** whether the owner's local models write the block reliably (the fake node and stub Claude do), the real cluster, Firefox and Safari, real phones.
 
 ### Ideas not built or not decided
 
+Build plans for every open item below, and for the approved command line (row 37), per-person defaults and project sharing, are in [plans/2026-12-roadmap-plans.md](plans/2026-12-roadmap-plans.md) (2026-12-02). The controller-stored model release button (PR #65) and the macOS menu bar item (PR #67) were already built.
+
+
 - **Read-only share link for a task** (idea 46 of the 2026-11-05 list): an expiring scoped link, default 24 hours, revocable. Low value for one person; not built.
 - **MCP client connectors** (item 8 of the 2026-11-20 list): skipped by the owner for now; do not build unless asked again.
-- **Controller-stored model release button** (row 13 gap), **"load X" in chat**, **long stats history beyond one hour**, **audio (speech in and out)**, **task chains**, **priority queues**, **LAN discovery**, **Ollama or LM Studio as an engine**, **streamed tool calls on `/v1`**: noted as later, none approved.
+- **"load X" in chat**, **long stats history beyond one hour**, **audio (speech in and out)**, **task chains**, **priority queues**, **LAN discovery**, **Ollama or LM Studio as an engine**, **streamed tool calls on `/v1`**: noted as later, none approved.
 - Other candidates from the round 2 list (archive chats, a stateful `/v1` API, per-token limits, URL and YouTube documents, Escape handling) were proposed and are not recorded as approved; check before building.
-
-### 41. Claude Code-style task features (row 21 and 18 touched)
-Asked 2026-12-02 after a pass over Claude's help center and the Claude Code docs. Mark chose items 1 to 6 and skipped reasoning effort (7) and per-command approval (8).
-- **Rules from the repo (1).** A project's instruction file is the first of `OUTPOST.md`, `AGENTS.md`, `CLAUDE.md` that has text, still inside the 8,000-character cap.
-- **Agent searches the documents (3).** Fix rounds and investigate subtasks get `search_docs` when the project has searchable Artifacts; not offered to tasks that plan in the cloud, so documents never leave the cluster.
-- **Draft instructions from the code (6).** A button in the project's Edit dialog asks a node model to read the file list, README, build files and any existing rules and fill the box; nothing is saved until Save. Node planners only. Untested with real local models.
-- Still to come in this row: rewind to any request (2), format/lint step (4; one fixed command per project, not the dropped hooks system), auto-fix a PR's CI (5).
 
 ### Dropped (do not revive)
 
@@ -420,8 +456,12 @@ Every feature gets Go unit tests and an end-to-end run with the mock Claude and 
 - [ ] Is the release order right, or should 0.9 (workflow) come before 0.8 (smarter cluster)?
 - [ ] Should 1.1 move ahead of 0.8 to 1.0 so iterating on Outpost in Outpost can start sooner? It needs Projects (11) and model transfers (13) first.
 - [ ] Code signing: Azure Artifact Signing, a self-signed certificate on the owner's own machines, or skip signing and rely on the Defender exclusion?
-- [ ] Is there a Mac for the macOS build and test, or should macOS stay a service without the menu bar icon?
+- [x] macOS menu bar: built without cgo (PR #67); waiting for a run on a real Mac.
 - [ ] Which git host would export push to: GitHub, a self-hosted Gitea or Forgejo, or something else?
 - [ ] Is ntfy, Home Assistant or Discord already in use, so notifications target what is used?
 - [x] Model transfers: controller storage kept as an optional seed.
 - [ ] For working on Outpost: which node gets Go and Chromium, the biggest-RAM node or a GPU desktop?
+
+- **No New task page (2026-12-01).** Chat is the home page (`/`), and the New task page is gone: Task mode in Chat has the project choice, Attach, the planner and other options (Change options), Save for later, example tasks and saved tasks. `#/new` and `#/new/<project>` redirect into it. First-run checklist moved into the empty chat (each step can be dismissed). `POST /api/chats/task` and `/api/chats/{id}/task` take the same options and files as `POST /api/tasks`. Rows changed: the layout note under "Built since 0.8.0" (chat-first UI). Untested: Firefox, Safari, real phones, the real cluster.
+
+- **No-node chat fails fast (2026-12-01):** chat, project threads and Research stop at once with a short message when no node is online with a model loaded (busy nodes are still waited for, up to 5 minutes); the project planner card is grey when nothing can answer; Send is blocked up front; the thread list says "Waiting for a node" instead of "Answering". Untested on a real cluster.

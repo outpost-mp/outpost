@@ -26,6 +26,7 @@ type Settings struct {
 	DefaultCapUSD     float64        `json:"default_cap_usd"`
 	MonthlyCapAsked   bool           `json:"monthly_cap_asked,omitempty"` // the first-key prompt for a monthly cap was answered (set by the Spending cap call)
 	MonthlyCapUSD     float64        `json:"monthly_cap_usd,omitempty"`   // all cloud planner calls in a calendar month; 0 = off (spend.go)
+	LocalNode         bool           `json:"local_node,omitempty"`        // run a node on this controller (controller_localnode.go)
 	WakeForWork       bool           `json:"wake_for_work,omitempty"`     // Wake-on-LAN offline nodes when a task waits for a worker (wol.go)
 	DefaultPlanner    string         `json:"default_planner"`             // "claude", "openrouter" or "node:<id>"
 	SchedulesPaused   bool           `json:"schedules_paused,omitempty"`  // Pause all on the Scheduled page (templates.go)
@@ -197,8 +198,8 @@ func (c *Controller) settingsView() map[string]any {
 		"openrouter_label": openRouterLabel(c.settings.OpenRouterModel),
 		"default_cap_usd":  c.settings.DefaultCapUSD, "default_planner": c.settings.DefaultPlanner, "auto_order": normAutoOrder(c.settings.AutoOrder), "monthly_cap_usd": c.settings.MonthlyCapUSD, "monthly_cap_asked": c.settings.MonthlyCapAsked,
 		"claude_models": models, "login_failures": fails, "locked_ips": locked,
-		"wake_for_work": c.settings.WakeForWork,
-		"auto_resume":   !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
+		"wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
+		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
 		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate,
 		"auto_free": !c.settings.AutoFreeOff, "pooling_enabled": c.poolingOnLocked(), "pooling_notice": c.settings.PoolingNotice,
 		"github_repo": c.updShownLocked().URL(), "update_host": c.updShownLocked().label(), "github_repo_default": defaultSource().URL(), "update_host_kind": c.settings.UpdateHostKind, "github_token_set": c.settings.GitHubTokenEnc != "",
@@ -229,6 +230,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		ClaudeModel     *string   `json:"claude_model"`
 		DefaultCapUSD   *float64  `json:"default_cap_usd"`
 		WakeForWork     *bool     `json:"wake_for_work"`
+		LocalNode       *bool     `json:"local_node"`
 		DefaultPlanner  *string   `json:"default_planner"`
 		AutoOrder       *[]string `json:"auto_order"`
 		HealthAmber     *int      `json:"health_amber"`
@@ -421,6 +423,10 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	if req.WakeForWork != nil {
 		c.settings.WakeForWork = *req.WakeForWork
 	}
+	localChange := req.LocalNode != nil && *req.LocalNode != c.settings.LocalNode
+	if localChange {
+		c.settings.LocalNode = *req.LocalNode
+	}
 	if req.DefaultCapUSD != nil && *req.DefaultCapUSD > 0 && *req.DefaultCapUSD <= 1000 {
 		c.settings.DefaultCapUSD = *req.DefaultCapUSD
 	}
@@ -540,6 +546,13 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	c.mu.Unlock()
 	if poolingOff {
 		c.disablePooling()
+	}
+	if localChange && err == nil {
+		if *req.LocalNode {
+			c.startLocalNode()
+		} else {
+			c.stopLocalNode()
+		}
 	}
 	if idleChanged && err == nil {
 		c.pushNodeSettings()

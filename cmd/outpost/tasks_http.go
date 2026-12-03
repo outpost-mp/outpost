@@ -188,6 +188,8 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	c.mu.Lock()
 	set := c.settings
 	c.mu.Unlock()
+	_, taskInstr, defPlanner := c.prefsFor(owner) // the owner's defaults, else the cluster's (userprefs.go)
+	set.DefaultPlanner, set.Instructions = defPlanner, taskInstr
 	if proj != nil {
 		req = proj.applyDefaults(req)
 	}
@@ -325,7 +327,7 @@ func isCloudPlanner(p string) bool { return p == "claude" || p == "openrouter" }
 func (c *Controller) checkPlanner(p, orModel string) error {
 	if p == "claude" {
 		if c.anthropicKey() == "" {
-			return errors.New("add a Claude API key in Settings, or pick a node as the planner")
+			return errors.New("no node is online with a model loaded. Add a node on the Nodes page, or pick a node as the planner (a Claude API key in Settings also works)")
 		}
 		return nil
 	}

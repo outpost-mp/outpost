@@ -15,9 +15,9 @@ It is a single self-contained binary with two modes, and no other software to in
 - **Controller**: the web UI, planning, job dispatch, and storage for models and releases. One per cluster.
 - **Node**: runs llama.cpp and commands for the controller. Keeps no job data after a job. As many as you like.
 
-![The New task screen: "What should the cluster build?" with a prompt box and sample project cards](docs/images/new-task-dark.png)
+![Chat in Task mode: the chat box with its task options, and sample tasks to start from](docs/images/task-mode-dark.png)
 
-*New task: describe what you want, or start from a sample project. The planner asks questions if anything is unclear.*
+*Task mode in Chat: describe what you want, or start from a sample task. The planner asks questions if anything is unclear.*
 
 ![A plan card with three subtasks, time estimates and an "Approve and start" button](docs/images/plan-dark.png)
 
@@ -79,13 +79,13 @@ or `outpost-windows-amd64.exe`. Release binaries are unsigned; see [docs/BUILDIN
 One paste that downloads the latest release for this machine (amd64 or arm64), checks it against the published `SHA256SUMS` and installs the controller:
 
 ```bash
-A=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); B=https://github.com/outpost-mp/outpost/releases/latest/download; cd ~ && curl -fsSLO $B/outpost-linux-$A && curl -fsSL $B/SHA256SUMS | grep " outpost-linux-$A\$" | sha256sum -c - && sudo chmod +x ~/outpost-linux-$A && sudo ~/outpost-linux-$A install controller --advertise https://192.0.2.10:8443
+A=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); B=https://github.com/outpost-mp/outpost/releases/latest/download; cd ~ && curl -fsSLO $B/outpost-linux-$A && curl -fsSL $B/SHA256SUMS | grep " outpost-linux-$A\$" | sha256sum -c - && sudo chmod +x ~/outpost-linux-$A && sudo ~/outpost-linux-$A install controller
 ```
 
 Or, with the binary already on the machine (downloaded by hand or copied over):
 
 ```bash
-sudo chmod +x ~/outpost-linux-amd64 && sudo ~/outpost-linux-amd64 install controller --advertise https://192.0.2.10:8443
+sudo chmod +x ~/outpost-linux-amd64 && sudo ~/outpost-linux-amd64 install controller
 ```
 
 Replace the address with the one your nodes will use to reach the controller. The first install sets

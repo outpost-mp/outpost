@@ -73,6 +73,10 @@ async def main():
             if not phone: await pg.screenshot(path=S + "project-conversations-%s.png" % scheme)
             # a second, new conversation
             await pg.click("[data-act=proj-conv-new]")
+            # a wide window starts a thread in the pane (projthreads.py); this test goes on with a conversation in the main view
+            await pg.wait_for_function("() => location.hash.endsWith('/chats/new') || location.hash.endsWith('/pane/new')")
+            if (await pg.evaluate("location.hash")).endswith("/pane/new"):
+                await pg.evaluate("(p) => { location.hash = '#/projects/' + p + '/chats/new'; }", pid)
             await pg.wait_for_function("() => location.hash.endsWith('/chats/new')")
             await pg.wait_for_selector("#chat-msgs .pj-empty")
             if phone and await pg.locator("#pj-wrap.panel-open").count(): await pg.click("#pj-panel-close")
@@ -96,6 +100,9 @@ async def main():
             assert "Second conversation" not in await pg.inner_text("#chat-msgs")
             await pane()
             await pg.click("#pj-threads .pj-conv-row[data-chat='%s'] .pj-row-main" % second)
+            if not phone:  # on a wide window a thread opens in the pane (projthreads.py); ↗ brings it to the main view
+                await pg.wait_for_function("(id) => location.hash.endsWith('/pane/' + id)", arg=second, timeout=10000)
+                await pg.click("#pj-pane-full")
             await pg.wait_for_function("(id) => chatCur && chatCur.id === id", arg=second, timeout=10000)
             assert "Second conversation" in await pg.inner_text("#chat-msgs")
             # Task: start a task from the text; the card is under the message

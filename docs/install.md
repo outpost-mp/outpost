@@ -13,8 +13,10 @@ install is safe: it updates the service and keeps existing data and passwords.
 
 ```bash
 scp outpost-linux-amd64 admin@controller.example.local:~/
-ssh -t admin@controller.example.local 'sudo chmod +x ~/outpost-linux-amd64 && sudo ~/outpost-linux-amd64 install controller --advertise https://192.0.2.10:8443'
+ssh -t admin@controller.example.local 'sudo chmod +x ~/outpost-linux-amd64 && sudo ~/outpost-linux-amd64 install controller'
 ```
+
+The controller's address is detected automatically (its first LAN IP plus the listen port), so you do not need to type one. If nodes must reach it by a different address (a DNS name, a NAT or a different network), add `--advertise https://HOST:8443`.
 
 A first install sets **no password** and prints or logs none. Open the web UI right away, accept the
 self-signed certificate warning and choose your admin password on the "Set up Outpost" screen (8+
@@ -280,13 +282,14 @@ can check detection without joining.
 
 ## First run
 
-Until a node has a model ready, the New task page shows a short checklist: **Add a node** (opens the join command), **Pick a model for <node>** (the same best-fit picker as on the Nodes page) and an optional cloud key (not needed, a node plans for free). Done steps are ticked and the card disappears once a node has a model ready.
+Until a node has a model ready, the empty chat window (the page Outpost opens on) shows a short checklist in its centre: **Add a node** (opens the join command) or **Use this controller** (runs a node on the controller's own machine, see cluster.md), **Pick a model for <node>** (the same best-fit picker as on the Nodes page) and an optional cloud key (not needed, a node plans for free). Done steps are ticked Each step you have not done has a ✕ to dismiss it (remembered in this browser). The card disappears once a node has a model ready or every step is dismissed.
 
 **Which model to pick.** The **Models** page sizes every built-in model against your nodes and lists the ones
 that fit first, so you rarely need this list. Roughly, by the memory a model can use (VRAM on a GPU, RAM on a
 CPU node, unified memory on an Apple Silicon Mac):
 
-- **4 GB:** *Qwen2.5-Coder 3B* (code), *Qwen3.5 2B* (chat).
+- **2 GB:** *Qwen3.5 0.8B* (chat, reads images), *Qwen2.5-Coder 0.5B* (code), *Nomic Embed* or *Qwen3 Embedding 0.6B* (embeddings). Context is kept to 4096 so they fit.
+- **4 GB:** *Qwen3.5 2B* (chat and small scripts; the suggested pick), *Qwen2.5-Coder 3B* (code; no longer suggested but still loadable).
 - **6 to 8 GB:** *Qwen3.5 4B*, *Gemma 4 E2B*, *Gemma 4 E4B*.
 - **8 to 12 GB:** *Qwen3.5 9B* (the default small worker; it fits an 8 GB card), *Gemma 4 12B*, *Qwen2.5-Coder 7B*.
 - **12 to 16 GB:** *gpt-oss 20B* (fast, a good local planner), *Qwen3.5 9B Q8_0*, *Devstral Small 2 24B*, *Qwen2.5-Coder 14B*.
@@ -468,5 +471,5 @@ node, with the reason and a one-click **Load**. How it is chosen:
    commands without a sandbox.
 4. **Settings:** add a Claude API key if you want Claude as the planner (recommended), or an
    OpenRouter key to plan with any model OpenRouter offers.
-5. **New task:** describe what to build and click **Plan it**. See below.
+5. **New task:** in Chat, switch to **Task**, describe what to build and click **Start task**. See below.
 

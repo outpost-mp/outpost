@@ -47,6 +47,8 @@ type ProjectChatMsg struct {
 	research string       // the research question this answer asked for, started after it is saved
 	// Offer is a setting that blocked this answer, shown as a card until answered (setting_offers.go).
 	Offer *SettingOffer `json:"offer,omitempty"`
+	// Threads are the project threads this answer started (project_threads.go).
+	Threads []string `json:"threads,omitempty"`
 }
 
 type projectChat struct {
@@ -212,7 +214,7 @@ func (c *Controller) handleProjectChat(w http.ResponseWriter, r *http.Request) {
 	}
 	ch := c.projectConvChat(p, true)
 	if req.Mode == "task" {
-		t, code, err := c.startChatTask(ch, p, text)
+		t, code, err := c.startChatTask(ch, p, chatTaskReq{Text: text}, nil)
 		if err != nil {
 			writeJSON(w, code, map[string]string{"error": err.Error()})
 			return
@@ -229,12 +231,45 @@ func (c *Controller) handleProjectChat(w http.ResponseWriter, r *http.Request) {
 
 // startChatTask starts a task in the project from text and records the message, with the task, in
 // the conversation ch (the "Task" choice of the project composer).
-func (c *Controller) startChatTask(ch *Chat, p *Project, text string) (*Task, int, error) {
-	pid := "" // a chat with no project starts unfiled tasks (the Inbox)
-	if p != nil {
-		pid = p.ID
+// chatTaskReq is the body of the chat Task choice: the text and project, plus the same options the old
+// New task form had (planner, cap, review, fix rounds, ...). It is plain JSON, or multipart with a
+// "payload" (this JSON) and "files" parts, as POST /api/tasks reads. Old clients send only text and project_id.
+type chatTaskReq struct {
+	createReq
+	Text      string `json:"text"`
+	ProjectID string `json:"project_id"`
+}
+
+// readChatTask reads a chat Task request; prompt and project are accepted under either spelling.
+func readChatTask(w http.ResponseWriter, r *http.Request) (chatTaskReq, []attachedFile, error) {
+	var q chatTaskReq
+	var files []attachedFile
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		req, f, err := readCreateRequest(w, r)
+		if err != nil {
+			return q, nil, err
+		}
+		q.createReq, files = req, f
+	} else if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImageBodyBytes)).Decode(&q); err != nil {
+		return q, nil, errors.New("bad request")
 	}
-	t, code, err := c.createTask(createReq{Prompt: text, Project: pid}, nil, createOpts{ChatID: ch.ID, Owner: ch.Owner})
+	if q.Text == "" {
+		q.Text = q.Prompt
+	}
+	if q.ProjectID == "" {
+		q.ProjectID = q.Project
+	}
+	return q, files, nil
+}
+
+func (c *Controller) startChatTask(ch *Chat, p *Project, q chatTaskReq, files []attachedFile) (*Task, int, error) {
+	text := q.Text
+	req := q.createReq
+	req.Prompt, req.Project = text, "" // a chat with no project starts unfiled tasks (the Inbox)
+	if p != nil {
+		req.Project = p.ID
+	}
+	t, code, err := c.createTask(req, files, createOpts{ChatID: ch.ID, Owner: ch.Owner})
 	if err != nil {
 		return nil, code, err
 	}
@@ -269,14 +304,13 @@ func (c *Controller) handleChatTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "no such chat"})
 		return
 	}
-	var req struct {
-		Text string `json:"text"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+	req, files, rerr := readChatTask(w, r)
+	if rerr != nil {
+		writeJSON(w, 400, map[string]string{"error": rerr.Error()})
 		return
 	}
 	text := strings.TrimSpace(req.Text)
+	req.Text = text
 	if text == "" {
 		writeJSON(w, 400, map[string]string{"error": "write a message"})
 		return
@@ -285,7 +319,7 @@ func (c *Controller) handleChatTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("the message is too long (over %d characters); attach big text to a task instead", maxProjectChatChars)})
 		return
 	}
-	t, code, err := c.startChatTask(ch, p, text)
+	t, code, err := c.startChatTask(ch, p, req, files)
 	if err != nil {
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
@@ -297,12 +331,9 @@ func (c *Controller) handleChatTask(w http.ResponseWriter, r *http.Request) {
 // posted text: the Task choice of the composer on a conversation that does not exist yet. A refused
 // task leaves no conversation behind.
 func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Text      string `json:"text"`
-		ProjectID string `json:"project_id"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+	req, files, rerr := readChatTask(w, r)
+	if rerr != nil {
+		writeJSON(w, 400, map[string]string{"error": rerr.Error()})
 		return
 	}
 	var p *Project
@@ -314,6 +345,7 @@ func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	text := strings.TrimSpace(req.Text)
+	req.Text = text
 	if text == "" {
 		writeJSON(w, 400, map[string]string{"error": "write a message"})
 		return
@@ -337,11 +369,14 @@ func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
 	}
 	c.chats[ch.ID] = ch
 	c.chatMu.Unlock()
-	t, code, err := c.startChatTask(ch, p, text)
+	t, code, err := c.startChatTask(ch, p, req, files)
 	if err != nil {
 		c.removeChat(ch.ID)
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
+	}
+	if p != nil {
+		c.claimProjectChat(p.ID, ch.ID)
 	}
 	writeJSON(w, 200, map[string]string{"task": t.ID, "chat": ch.ID})
 }
@@ -393,7 +428,7 @@ func (c *Controller) projectPlanner(p *Project) (planner, model, orModel string,
 	planner = p.Planner
 	p.mu.Unlock()
 	if planner == "" {
-		planner = set.DefaultPlanner
+		_, _, planner = c.prefsFor(p.Owner)
 	}
 	// Claude without a key: use the best ready node instead of failing. With no
 	// ready node the usual "add a Claude API key" error below still applies.
@@ -416,7 +451,7 @@ func (c *Controller) projectPlanner(p *Project) (planner, model, orModel string,
 		return
 	}
 	if err = c.checkPlanner(planner, orModel); err != nil {
-		err = fmt.Errorf("%w (the project conversation uses this project's planner, set in the project's Settings, or the default planner in Settings → Tasks)", err)
+		err = fmt.Errorf("%w. The planner is set in the project's Settings, or Settings → Tasks", err)
 	}
 	return
 }
@@ -435,7 +470,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	repo, name := p.repoDir(), p.Name
 	p.mu.Unlock()
 	scope := offerScope{project: p, declinedFrom: pc.conv}
-	system := c.projectChatSystem(p) + c.offerPrompt(scope)
+	system := c.projectChatSystem(p) + projectThreadText(pc.conv) + c.offerPrompt(scope)
 	user := projectChatTranscript(hist, projectChatHistory)
 	last := ""
 	for i := len(hist) - 1; i >= 0; i-- {
@@ -608,6 +643,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerScope) ProjectChatMsg {
 	reply, asks := splitTaskBlocks(text)
 	reply, rq := splitResearchBlocks(reply)
+	reply, threads := splitThreadBlocks(reply)
 	reply, offer := c.takeOffer(reply, scope)
 	msg := ProjectChatMsg{Text: reply, Offer: offer}
 	if rq != "" {
@@ -634,6 +670,16 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	}
 	if len(failed) > 0 {
 		msg.Error = "could not start a task: " + strings.Join(failed, "; ")
+	}
+	if len(threads) > 0 {
+		ids, err := c.startProjectThreads(p, chatID, threads)
+		msg.Threads = ids
+		if err != nil {
+			msg.Error = joinNotes(msg.Error, "could not start a thread: "+err.Error())
+		}
+	}
+	if msg.Text == "" && len(msg.Threads) > 0 {
+		msg.Text = "Started a thread for this:"
 	}
 	if msg.Text == "" && len(msg.Tasks) > 0 {
 		msg.Text = "Started:"
@@ -812,6 +858,7 @@ func (c *Controller) projectState(p *Project) string {
 			fmt.Fprintf(&b, "  result: %s\n", clip(f.Result, 300))
 		}
 	}
+	b.WriteString(c.projectThreadsState(p))
 	files := listRepo(repo)
 	fmt.Fprintf(&b, "\nProject files (%d):\n", len(files))
 	for i, f := range files {

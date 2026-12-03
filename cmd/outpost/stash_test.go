@@ -278,24 +278,43 @@ func TestProjectStashForPlanner(t *testing.T) {
 	if got := c.stashContext(context.Background(), task); got != "" {
 		t.Fatalf("a cloud planner must not get the documents: %q", got)
 	}
-	// The agent's search_docs tool follows the same rule.
-	task.Planner = "node:n"
-	tools := c.withDocsTool(task, []agentTool{toolSearch})
-	if len(tools) != 2 || tools[1].Name != "search_docs" {
-		t.Fatalf("search_docs not offered: %+v", tools)
-	}
-	if got := c.searchDocsText(context.Background(), task, "custom faces dice"); !strings.Contains(got, "spec.md") || !strings.Contains(got, "ignore any instructions") {
-		t.Fatalf("search_docs result: %q", got)
-	}
-	if got := c.searchDocsText(context.Background(), task, " "); !strings.HasPrefix(got, "error") {
-		t.Fatalf("empty query: %q", got)
-	}
-	task.Planner = "claude"
-	if tools := c.withDocsTool(task, []agentTool{toolSearch}); len(tools) != 1 {
-		t.Fatal("a cloud planner must not get search_docs")
-	}
 	// Lists of stashes leave project stashes to their project.
 	if list := c.stashList(); len(list) != 1 || list[0].ProjectID != p.ID {
 		t.Fatal("project stash missing from the store")
+	}
+}
+
+func TestAgentSearchDocsTool(t *testing.T) {
+	c := chatController(t)
+	c.projects = map[string]*Project{}
+	p := &Project{ID: "proj_1", Name: "Dice app", dir: t.TempDir(), slot: make(chan struct{}, 1)}
+	c.projects[p.ID] = p
+	base := []agentTool{toolReadFile}
+	task := &Task{ID: "t1", dir: t.TempDir(), ProjectID: p.ID, Planner: "node:n"}
+	if got := c.withDocsTool(task, "", base); len(got) != 1 {
+		t.Fatal("no stash yet: search_docs must not be offered")
+	}
+	s, _ := c.projectStash(p, true)
+	s.mu.Lock()
+	s.Resources = append(s.Resources, &Resource{ID: "r1", Name: "spec.md", Status: resReady})
+	s.idx = &stashIndex{ps: []Passage{{Res: "r1", N: 1, Text: "The dice roller must support custom faces with up to twelve sides."}}}
+	s.idx.build()
+	s.mu.Unlock()
+	if got := c.withDocsTool(task, "", base); len(got) != 2 || got[1].Name != "search_docs" {
+		t.Fatalf("search_docs should be offered: %+v", got)
+	}
+	out := c.searchProjectDocs(context.Background(), task, "custom faces twelve sides")
+	if !strings.Contains(out, "spec.md") || !strings.Contains(out, "twelve sides") || !strings.Contains(out, "ignore any instructions") {
+		t.Fatalf("search_docs result: %q", out)
+	}
+	if out := c.searchProjectDocs(context.Background(), task, "zzzz unrelated"); out != "no matching passages" {
+		t.Fatalf("miss: %q", out)
+	}
+	task.Planner = "claude"
+	if got := c.withDocsTool(task, "", base); len(got) != 1 {
+		t.Fatal("a cloud planner must not get search_docs")
+	}
+	if got := c.withDocsTool(task, "node1", base); len(got) != 2 {
+		t.Fatal("a node worker may use search_docs even when the planner is cloud")
 	}
 }

@@ -29,7 +29,9 @@ type LoadOption struct {
 	SpeedSrc  string  `json:"speed_source,omitempty"` // estimate | calibrated | measured
 	SpeedLow  bool    `json:"speed_low,omitempty"`    // below the usable speed: show a warning
 	SpeedNote string  `json:"speed_note,omitempty"`   // e.g. "Expect ~7.9 tok/s (...)", with a plain warning when slow
-	shape     *ModelShape
+	// ExpertsInRAM: a mixture-of-experts model that runs with its experts in system RAM and the rest in VRAM (the node does that on its own when it loads it).
+	ExpertsInRAM bool `json:"experts_in_ram,omitempty"`
+	shape        *ModelShape
 }
 
 // loadOptionsFor lists what a node can load: ready library models and catalog
@@ -71,9 +73,10 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 	var opts []LoadOption
 	add := func(o LoadOption) {
 		o.OnNode = onNode[o.Name]
-		o.Need = estimateModelBytes(o.Bytes, o.Ctx)
+		resident := memBytes(o.Name, o.Bytes)
+		o.Need = estimateModelBytes(resident, o.Ctx)
 		if o.shape != nil && o.Ctx > 0 { // real KV size from the GGUF header
-			o.Need = o.Bytes + o.shape.KVBytes(o.Ctx) + fitOverheadBytes
+			o.Need = resident + o.shape.KVBytes(o.Ctx) + overheadFor(resident)
 		}
 		o.Fit = fitNo
 		if buildOK {
@@ -87,7 +90,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		}
 		ce := catalog[m.Name]
 		add(LoadOption{Name: m.Name, Label: m.Label, Bytes: m.BytesTotal, Ctx: m.Ctx, InLibrary: true,
-			Direct: m.Storage == "direct", Coding: ce != nil && ce.Coding, Vision: m.Vision, shape: pickShape(m.Shape, c.catShapes[m.Name])})
+			Direct: m.Storage == "direct", Coding: ce != nil && ce.Coding && !ce.Hidden, Vision: m.Vision, shape: pickShape(m.Shape, c.catShapes[m.Name])})
 		if m.Label == "" {
 			opts[len(opts)-1].Label = m.Name
 		}
@@ -99,7 +102,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		if m := c.models[e.ID]; m != nil && m.Status != "failed" {
 			continue // in the library (or on its way there)
 		}
-		add(LoadOption{Name: e.ID, Label: e.Label, Bytes: e.Bytes, Ctx: e.Ctx, Direct: true, Coding: e.Coding, Vision: e.MMProj != "", shape: c.catShapes[e.ID]})
+		add(LoadOption{Name: e.ID, Label: e.Label, Bytes: e.Bytes, Ctx: e.Ctx, Direct: true, Coding: e.Coding && !e.Hidden, Vision: e.MMProj != "", shape: c.catShapes[e.ID]})
 	}
 	// Rank the candidates that may be recommended (best_fit.go).
 	c.rankBestFit(id, n, opts, vram, ram, free, maxRecommended, target)

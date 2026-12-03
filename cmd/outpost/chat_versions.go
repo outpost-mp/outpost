@@ -23,7 +23,6 @@ type ChatAlt struct {
 }
 
 const (
-	chatBaseSystem      = "You are a helpful, concise assistant. Format code in fenced blocks."
 	maxChatInstructions = 4000
 	maxChatVersions     = 100 // per message; the oldest extra version is dropped beyond this
 )
@@ -43,7 +42,7 @@ func (c *Controller) chatSystemPrompt(instructions, owner string) string {
 
 // chatSystemPromptIn is chatSystemPrompt with the memory facts of one project as well as the general ones.
 func (c *Controller) chatSystemPromptIn(instructions, memScope, owner string) string {
-	p := chatBaseSystem
+	p := chatBase()
 	if instructions = strings.TrimSpace(instructions); instructions != "" {
 		p += "\n\nFollow these instructions from the user for this chat:\n" + instructions
 	}
@@ -278,10 +277,7 @@ func (c *Controller) handleChatInstructions(w http.ResponseWriter, r *http.Reque
 	ch.saveLocked()
 	ch.mu.Unlock()
 	if req.Default {
-		c.mu.Lock()
-		c.settings.ChatInstructions = text
-		c.saveSettingsLocked()
-		c.mu.Unlock()
+		c.setChatInstrDefault(c.me(r).ID, text)
 	}
 	taskLive.changed("chat_" + ch.ID)
 	writeJSON(w, 200, map[string]bool{"ok": true})

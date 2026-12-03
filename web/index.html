@@ -84,11 +84,14 @@
     <div class="side-scroll" id="side-scroll">
     <button class="new-task" id="new-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="new-menu"><span aria-hidden="true">＋</span> New</button>
     <nav class="side-rows" aria-label="Pages">
-      <a class="side-row side-projects" href="#/chat" data-tab="chat"><span aria-hidden="true">💬</span> Chat</a>
-      <a class="side-row side-projects" href="#/projects" data-tab="projects"><span aria-hidden="true">▤</span> Projects</a>
+      <a class="side-row side-projects" href="#/chat" data-tab="chat"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg> Chat</a>
+      <a class="side-row side-projects" href="#/projects" data-tab="projects"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> Projects</a>
       <nav class="side-pins" id="side-pins" aria-label="Pinned projects"></nav>
-      <a class="side-row side-projects" href="#/stash" data-tab="stash"><span aria-hidden="true">▦</span> Artifacts</a>
-      <a class="side-row side-projects" href="#/scheduled" data-tab="scheduled"><span aria-hidden="true">⏱</span> Scheduled <span class="badge hidden side-badge" id="badge-sched" title="Active schedules"></span></a>
+      <a class="side-row side-projects" href="#/stash" data-tab="stash"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8"/></svg> Artifacts</a>
+      <a class="side-row side-projects" href="#/scheduled" data-tab="scheduled"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Scheduled <span class="badge hidden side-badge" id="badge-sched" title="Active schedules"></span></a>
+      <div class="side-label">Cluster</div>
+      <a class="side-row side-projects" href="#/nodes" data-tab="nodes"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg> Nodes <span class="badge hidden side-badge" id="badge-nodes"></span><span class="badge upd hidden side-badge" id="badge-updates"></span></a>
+      <a class="side-row side-projects" href="#/models" data-tab="models"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg> Models</a>
     </nav>
     <div class="side-groupbar" id="side-groupbar"></div>
     <div class="side-filter" id="side-filter">
@@ -107,8 +110,6 @@
       <div class="acct-menu hidden" id="acct-menu" role="menu" aria-label="Account and cluster">
       <div class="cluster" id="side-cluster"></div>
       <nav class="side-nav" aria-label="Cluster">
-        <a href="#/nodes" data-tab="nodes">Nodes <span class="badge hidden" id="badge-nodes"></span><span class="badge upd hidden" id="badge-updates"></span></a>
-        <a href="#/models" data-tab="models">Models</a>
         <a href="#/spending" data-tab="spending">Spending</a>
         <a href="#/settings" data-tab="settings">Settings</a>
         <a href="#/users" data-tab="users" id="nav-users" class="hidden">Users</a>
@@ -124,45 +125,6 @@
   <div id="recovered-banner" class="note warn hidden recovered-banner" role="status"></div>
   <div id="disk-banner" class="note bad hidden recovered-banner" role="status"></div>
   <div id="offline-banner" class="note bad hidden u1"><b>Can't reach the controller.</b> Showing the last data received; retrying every 2 seconds. If this lasts, check <code>sudo systemctl status outpost-controller</code> on the controller.</div>
-
-    <!-- NEW TASK -->
-    <section data-page="new" class="page-new hidden">
-      <div class="new-wrap">
-        <h1 class="new-title">What should the cluster build?</h1>
-        <p class="new-sub" id="new-cluster"></p>
-        <div class="composer big">
-          <textarea id="nt-prompt" rows="4" placeholder="Describe a program, script or change. The planner asks if anything is unclear, then shows you a plan before any work starts."></textarea>
-          <div class="draft-note hidden" id="nt-draft">Draft restored · <button type="button" class="link-btn">Discard draft</button></div>
-          <div class="img-strip" id="nt-imgs"></div>
-          <div class="composer-bar">
-            <select id="nt-project" class="chip-select" aria-label="Project" title="Start from a project's files"></select>
-            <label class="chip-select attach" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)">📎 <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
-            <button type="button" class="small attach-img" id="nt-attach" title="Attach screenshots or images (PNG, JPEG, WebP, GIF). You can also paste or drop them.">🖼 Image</button><input type="file" id="nt-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
-            <span class="spacer"></span>
-            <button class="send" id="nt-go" aria-label="Start planning">Plan it</button>
-          </div>
-        </div>
-        <div class="optline"><span id="nt-optline"></span><button type="button" class="link-btn" id="nt-opt-toggle" aria-expanded="false" aria-controls="nt-opts">Change options</button><button type="button" class="link-btn" id="nt-save-tpl" title="Keep this request and its options to start again with one click, or on a schedule">Save for later</button></div>
-        <div class="card opts hidden" id="nt-opts">
-          <div class="opts-grid">
-            <select id="nt-planner" class="opt-field" aria-label="Planner"></select>
-            <select id="nt-model" class="opt-field" aria-label="Claude model"></select>
-            <label class="chip-input" id="nt-cap-wrap" title="Spending cap for Claude on this task">cap $<input id="nt-cap" type="number" min="0.10" step="0.10" aria-label="Spending cap in US dollars"></label>
-            <label class="toggle" title="A second node checks each subtask and fixes mistakes"><input type="checkbox" id="nt-review" checked> peer review</label>
-            <label class="toggle" title="The plan starts with a subtask that writes the tests, and every other subtask must make them pass. Gives the fix rounds a fixed target."><input type="checkbox" id="nt-testfirst"> tests first</label>
-            <label class="toggle" title="Plan 2 or 3 design variants of the page first, rendered side by side, and build the real code from the one you pick. Needs a node with exec and Chromium."><input type="checkbox" id="nt-mockup"> mockups first</label>
-            <label class="chip-input" title="How many times the planner tries to fix failing tests before giving you the result">fix rounds <select id="nt-fix" aria-label="Fix rounds"><option value="0">default</option><option>1</option><option>2</option><option>3</option><option>5</option><option>8</option></select></label>
-            <label class="chip-input" title="How long one test run may take">test limit <select id="nt-testmin" aria-label="Test time limit"><option value="0">default</option><option value="5">5 min</option><option value="10">10 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>
-            <label class="chip-input hidden" id="nt-label-wrap" title="Only nodes with this label write and review the code (labels are set on the Nodes page)">nodes <select id="nt-label" aria-label="Nodes with label"></select></label>
-          </div>
-        </div>
-        <div class="error-msg hidden" id="nt-img-warn"></div>
-        <div class="error-msg hidden" id="nt-err"></div>
-        <div class="starters" id="nt-starters"></div>
-        <div id="nt-saved"></div>
-        <div id="home-setup"></div>
-      </div>
-    </section>
 
     <!-- NEW IMAGE -->
     <section data-page="image" class="page-new page-image hidden">
@@ -286,7 +248,7 @@
               <button class="small pj-tb pj-more-btn" id="pj-ctx-btn" aria-haspopup="menu" aria-expanded="false" title="Edit, pin and more" aria-label="Project actions">⋯</button>
             </div>
           </div>
-          <div class="pj-conv" id="pj-conv"><div class="pj-away hidden" id="pj-conv-away"><h3>This conversation is open in the side pane</h3><p class="hint">Close it there, or bring it back here.</p><p><button class="small" id="pj-away-show">Show it here</button> <button class="small" id="pj-away-new">＋ New conversation</button></p></div></div>
+          <div class="pj-conv" id="pj-conv"></div>
           <div class="pj-gone" id="pj-gone"></div>
         </div>
         <aside class="pj-panel" id="pj-panel" aria-label="Threads">
@@ -300,6 +262,7 @@
           <div class="pj-find" id="pj-find"><input type="search" id="pj-find-in" placeholder="Search threads" aria-label="Search this project's threads and conversations" autocomplete="off" spellcheck="false"></div>
           <div class="pj-panel-b" id="pj-threads" role="tabpanel" aria-labelledby="pj-tab-threads"></div>
           <div class="pj-panel-b hidden" id="pj-context" role="tabpanel" aria-labelledby="pj-tab-context"></div>
+          <iframe class="pj-frame hidden" id="pj-frame" title="Thread" data-chat=""></iframe>
           <input type="file" id="pj-ctx-file" multiple hidden accept=".pdf,.docx,.xlsx,.odt,.ods,.csv,.txt,.md,.json,.html,.xml,.yaml,.yml,text/*">
         </aside>
       </div>
@@ -333,7 +296,6 @@
                   <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true">📎</button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.docx,.xlsx,.odt,.csv" multiple hidden>
                   <span class="chat-chips" id="chat-chips"></span>
                   <span class="pj-mode hidden" id="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="ask" aria-pressed="true" title="Send to the conversation">Ask</button><button type="button" data-mode="task" aria-pressed="false" title="Run this message as a task on the cluster: planned, built on nodes and tested">Task</button><button type="button" data-mode="research" aria-pressed="false" title="Research across nodes; the report is saved to the project's Artifacts">Research</button></span>
-                  <a href="#/new" class="link-btn hidden" id="pj-more" title="The full new-task form, with this project chosen">More options…</a>
                   <select id="chat-node" class="chat-pill" aria-label="Which node answers"></select>
                   <button type="button" class="hidden" id="chat-run" aria-pressed="false" tabindex="-1" aria-hidden="true">▶ Run code</button>
                   <span class="grow"></span>
@@ -341,6 +303,27 @@
                   <button type="button" class="kbd kbd-btn hide-ph" id="chat-key">Enter</button>
                   <button class="small danger hidden" id="chat-stop">Stop</button>
                   <button class="primary" id="chat-send">Send</button>
+                </div>
+                <div class="taskopts hidden" id="chat-taskopts">
+                  <div class="taskopts-row">
+                    <select id="nt-project" class="chip-select" aria-label="Project" title="Start from a project's files"></select>
+                    <label class="chip-select attach" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)">📎 <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
+                  </div>
+                  <div class="optline"><span id="nt-optline"></span><button type="button" class="link-btn" id="nt-opt-toggle" aria-expanded="false" aria-controls="nt-opts">Change options</button><button type="button" class="link-btn" id="nt-save-tpl" title="Keep this request and its options to start again with one click, or on a schedule">Save for later</button></div>
+                  <div class="card opts hidden" id="nt-opts">
+                    <div class="opts-grid">
+                      <select id="nt-planner" class="opt-field" aria-label="Planner"></select>
+                      <select id="nt-model" class="opt-field" aria-label="Claude model"></select>
+                      <label class="chip-input" id="nt-cap-wrap" title="Spending cap for Claude on this task">cap $<input id="nt-cap" type="number" min="0.10" step="0.10" aria-label="Spending cap in US dollars"></label>
+                      <label class="toggle" title="A second node checks each subtask and fixes mistakes"><input type="checkbox" id="nt-review" checked> peer review</label>
+                      <label class="toggle" title="The plan starts with a subtask that writes the tests, and every other subtask must make them pass. Gives the fix rounds a fixed target."><input type="checkbox" id="nt-testfirst"> tests first</label>
+                      <label class="toggle" title="Plan 2 or 3 design variants of the page first, rendered side by side, and build the real code from the one you pick. Needs a node with exec and Chromium."><input type="checkbox" id="nt-mockup"> mockups first</label>
+                      <label class="chip-input" title="How many times the planner tries to fix failing tests before giving you the result">fix rounds <select id="nt-fix" aria-label="Fix rounds"><option value="0">default</option><option>1</option><option>2</option><option>3</option><option>5</option><option>8</option></select></label>
+                      <label class="chip-input" title="How long one test run may take">test limit <select id="nt-testmin" aria-label="Test time limit"><option value="0">default</option><option value="5">5 min</option><option value="10">10 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>
+                      <label class="chip-input hidden" id="nt-label-wrap" title="Only nodes with this label write and review the code (labels are set on the Nodes page)">nodes <select id="nt-label" aria-label="Nodes with label"></select></label>
+                    </div>
+                  </div>
+                  <div class="error-msg hidden" id="nt-err"></div>
                 </div>
               </div>
               <p class="chat-note" id="chat-note">Chat uses a free node only, so task work goes first; it waits up to 5 minutes for one.</p>
@@ -450,10 +433,11 @@
         <label class="chip-input">month <select id="sp-month" aria-label="Month"></select></label></div>
       <div class="note warn hidden" id="sp-paused" role="status"></div>
       <div class="tiles" id="sp-tiles"></div>
-      <div class="card sp-chart-card"><div class="sp-legend"><span class="sp-key sp-claude">Claude</span><span class="sp-key sp-or">OpenRouter</span><span class="spacer"></span><span class="sub" id="sp-peak"></span></div>
+      <div class="card sp-chart-card" id="sp-chart-card"><div class="sp-legend"><span class="sp-key sp-claude">Claude</span><span class="sp-key sp-or">OpenRouter</span><span class="spacer"></span><span class="sub" id="sp-peak"></span></div>
         <div id="sp-chart" class="sp-chart"></div></div>
-      <div class="section-head"><h2>Most expensive tasks</h2></div>
+      <div class="section-head" id="sp-top-h"><h2>Most expensive tasks</h2></div>
       <div id="sp-top"></div>
+      <div id="sp-none" class="empty hidden">No cloud planner calls this month, so nothing was spent.</div>
       <div class="card settings-form sp-cap" id="sp-cap-card">
         <label for="sp-cap">Monthly cap for all tasks <span class="hint">(dollars; 0 or empty turns it off)</span></label>
         <div class="sp-cap-row"><input id="sp-cap" type="number" min="0" step="1" inputmode="decimal" placeholder="off"><button class="primary" id="sp-cap-save">Save</button><span class="sub" id="sp-cap-msg" role="status"></span></div>
@@ -467,7 +451,7 @@
         <h1>Scheduled <span class="sub">saved chats</span></h1>
         <span class="spacer"></span>
         <button class="sc-switch" id="sc-pause-all" role="switch" aria-checked="false" title="Stops every schedule without changing them; Run now still works"><span class="knob" aria-hidden="true"></span> Pause all</button>
-        <button class="small primary" id="sc-new" title="Write the request on the full task form (More options… in a chat's Task mode), then press Save for later">＋ New saved chat</button>
+        <button class="small primary" id="sc-new" title="Switch a chat to Task mode, write the request, then press Save for later">＋ New saved chat</button>
       </div>
       <p class="sc-tz" id="sc-tz"></p>
       <div id="sc-banner"></div>
@@ -476,7 +460,8 @@
 
     <section data-page="projects" class="hidden">
       <div class="section-head"><h2>Projects</h2><span class="spacer"></span><button class="primary small" data-act="proj-new">＋ New project</button></div>
-      <p class="hint">A project keeps its files between tasks. Every task you start in it begins from the project's current files, and one task works in a project at a time (the rest wait). Optionally it clones a git repository and commits each finished round to a branch.</p>
+      <p class="hint">Files and chats that belong together. Every task starts from the project's current files, and one task works in a project at a time.</p>
+      <div id="projects-filter" class="nf hidden"><input id="pj-q" type="search" placeholder="Filter projects" aria-label="Filter projects" autocomplete="off"><button class="chip on" data-pjchip="all">All</button><button class="chip" data-pjchip="waiting">Waiting on you</button><button class="chip" data-pjchip="working">Working</button></div>
       <div id="projects-list"></div>
     </section>
 
@@ -485,6 +470,7 @@
       <div class="settings set-layout">
         <nav class="set-nav" id="set-nav" aria-label="Settings sections">
           <span class="set-nav-h">Mine</span>
+          <a href="#set-defaults" data-sec="defaults">Defaults</a>
           <a href="#set-mem" data-sec="mem">Memory</a>
           <a href="#set-ui" data-sec="ui">Display</a>
           <a href="#set-sec" data-sec="sec">Security and tokens</a>
@@ -500,6 +486,20 @@
         <div class="set-main">
         <div class="set-search"><span class="ss-ico" aria-hidden="true">⌕</span><input id="set-q" type="search" placeholder="Search settings" autocomplete="off" aria-label="Search settings"><kbd class="ss-kbd" aria-hidden="true">/</kbd><button class="ss-x hidden" id="set-q-x" aria-label="Clear search">✕</button></div>
         <div class="ss-none hidden" id="set-none"></div>
+        <section class="set-sec" id="set-defaults">
+          <h2 class="set-sec-title">Defaults</h2>
+          <div class="card">
+            <p class="hint">Your own starting points. Leave a box empty to use the cluster's setting, shown in grey. Saved tasks and schedules you made use your defaults.</p>
+            <label for="pref-planner">Default planner</label>
+            <select id="pref-planner"></select>
+            <label for="pref-chat" class="pref-lbl">Instructions for new chats</label>
+            <textarea id="pref-chat" rows="3" maxlength="4000"></textarea>
+            <label for="pref-task" class="pref-lbl">Instructions for every task</label>
+            <textarea id="pref-task" rows="3" maxlength="8000"></textarea>
+            <p class="hint">A task's instructions are put at the top of every planner, worker, reviewer and fix prompt of tasks you create from now on.</p>
+            <div class="modal-foot"><button class="primary" id="pref-save">Save</button></div>
+          </div>
+        </section>
         <section class="set-sec" id="set-mem">
           <h2 class="set-sec-title">Memory</h2>
         <div class="card">
@@ -606,7 +606,7 @@
         <p class="hint">Switches and dropdowns on this page save as you change them; boxes you type into have their own Save button.</p>
         <div class="section-head"><h2>Planner</h2></div>
         <div class="card">
-          <label for="set-planner">Default planner</label><select id="set-planner"></select>
+          <label for="set-planner">Default planner (for everyone who has not set their own)</label><select id="set-planner"></select>
           <label>Order for Auto (local + API) <span class="hint">(tried top to bottom; untick to skip a provider)</span></label>
           <div id="set-autoorder" class="auto-order"></div>
           <label class="check"><input type="checkbox" id="set-websearch"> Let the planner search the web (Claude or OpenRouter planner only; about $0.01 per search on Claude, about $0.004 per result on OpenRouter; counted against the task cap)</label>
@@ -626,7 +626,7 @@
           <label class="check"><input type="checkbox" id="set-agent"> Agent mode: fixers and investigators read files, search, run commands and ask you questions, up to 30 tool calls and 20 minutes each. Off uses one request per fix.</label>
           <div class="modal-foot"><button class="primary" id="set-run-save">Save</button></div>
         </div>
-        <div class="section-head"><h2>Project instructions</h2></div>
+        <div class="section-head"><h2>Project instructions (for everyone who has not set their own)</h2></div>
         <div class="card">
           <p class="hint">Standing rules (like <code>CLAUDE.md</code>) put at the top of every planner, worker, reviewer and fix prompt of tasks you create from now on. A file named <code>OUTPOST.md</code> at the root of a task's files is added too. Keep it short; it is cut at 8,000 characters.</p>
           <textarea id="set-instr" rows="6" maxlength="8000" placeholder="e.g. Vendor all dependencies. No cgo. Keep the web UI vanilla JS."></textarea>
@@ -707,6 +707,11 @@
             <div><label for="set-health-red">Red from (points)</label><input id="set-health-red" type="number" min="2" step="1" autocomplete="off"></div>
           </div>
           <div class="modal-foot"><button id="set-health-default">Use defaults</button><button class="primary" id="set-health-save">Save</button></div>
+        </div>
+        <div class="section-head"><h2>Run models on this controller</h2></div>
+        <div class="card">
+          <label class="toggle"><input type="checkbox" id="set-localnode"> <span>Run a node on the controller's own machine</span></label>
+          <p class="hint">For a one-machine setup, or to use the controller's spare memory. It appears in the node list as a normal node (tagged <b>this controller</b>) and can load a model, run tasks and chat. Off by default. It leaves 2 GB of RAM for the controller, shares the machine with the web UI and updates with the controller. Removing it from the Nodes page turns this off.</p>
         </div>
         <div class="section-head"><h2>Wake sleeping nodes</h2></div>
         <div class="card">
@@ -1221,11 +1226,12 @@
     <h3 id="ch-title">Changes</h3>
     <p class="hint" id="ch-hint"></p>
     <div id="ch-body" class="diffs"></div>
-    <div class="modal-foot"><button class="danger hidden" id="ch-undo" data-act="undo-round">Undo this request</button><button data-close>Close</button></div>
+    <div class="modal-foot"><button class="danger hidden" id="ch-undo" data-act="undo-round">Undo this request</button><button class="danger hidden" id="ch-rewind" data-act="rewind-round" title="Put every file back to how it was after this request and dim the later requests in the thread">Rewind to after this request</button><button class="hidden" id="ch-rewind-files" data-act="rewind-files" title="Put the files back but leave the thread as it is">Rewind files only</button><button data-close>Close</button></div>
   </div>
 </div>
 
-<div id="drop-overlay" class="hidden"><div><b>Drop to upload</b><span>Outpost binaries (outpost-&lt;platform&gt;) become releases</span></div></div>
+<div id="drop-overlay-sh" class="hidden drop-overlay"><div><b>Drop to add to Artifacts</b><span>Into the open folder, or a new one called Documents</span></div></div>
+<div id="drop-overlay" class="hidden drop-overlay"><div><b>Drop to upload</b><span>Outpost binaries (outpost-&lt;platform&gt;) become releases</span></div></div>
 <div id="toast" class="hidden"></div>
 <div id="new-menu" class="ctx-menu hidden" role="menu" aria-label="New">
   <button role="menuitem" tabindex="-1" data-new="chat"><span aria-hidden="true">💬</span> New chat</button>

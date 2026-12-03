@@ -1,7 +1,7 @@
 'use strict';
-// New task page, saved and scheduled tasks. Plain script, no modules: shares globals with app.js and loads after it (see index.html).
+// The task controls of the chat's Task mode (options, starters), saved and scheduled tasks. Plain script, no modules: shares globals with app.js and loads after it (see index.html).
 
-// ---------- new task ----------
+// ---------- task options ----------
 function plannerOptions(selected) {
   const opts = [];
   opts.push(`<option value="auto" ${selected === 'auto' ? 'selected' : ''}>Planner: Auto (local, best ready node)</option>`);
@@ -34,15 +34,20 @@ const STARTERS = [
   ['A simple bank ledger', 'A tiny ledger in Go split into four small files: account type with deposit and withdraw, transaction history, a text report formatter and a small CLI main, with one test file for the first three.'],
   ['A markdown note toolkit', 'Four independent Python scripts working on a folder of markdown notes: list all headings, find broken links, count words per note and build a table of contents file. Include three sample notes and a test each.'],
 ];
-// The new-task screen shows a random few of these each time the page loads.
+// Task mode of the chat shows a random few of these in the empty chat, the same few until the page is reloaded.
 const STARTERS_SHOWN = 3;
 let ntInit = false;
-// The project a fresh New task form starts with: '' is no project, an id a project; null once the person has chosen one themselves.
-let ntProjectWant = null;
 let ntFiles = [];
-// Open the New task form with this project picked ('' or 'inbox' is no project).
-function ntSetProject(id) { ntProjectWant = id === 'inbox' ? '' : id || ''; $('nt-project').value = ntProjectWant; }
-function renderNew() {
+let ntOrder = null;
+function startersHTML() {
+  if (!ntOrder) {
+    ntOrder = STARTERS.map((_, i) => i);
+    for (let i = ntOrder.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ntOrder[i], ntOrder[j]] = [ntOrder[j], ntOrder[i]]; }
+  }
+  return `<div class="starters" id="nt-starters">${ntOrder.slice(0, STARTERS_SHOWN).map((i) => `<button class="starter" data-act="starter" data-i="${i}"><b>${esc(STARTERS[i][0])}</b><span>${esc(STARTERS[i][1])}</span></button>`).join('')}</div><div id="nt-saved"></div>`;
+}
+// The task controls under the chat box (Task mode): fills the planner, project and label choices from the cluster.
+function renderTaskOpts() {
   const sel = $('nt-planner');
   const cur = sel.value || state.default_planner || 'claude';
   setHTML(sel, plannerOptions(state.has_claude_key || cur !== 'claude' ? cur : 'auto_api')); // no key yet: Auto (a ready node first), not a planner that cannot work
@@ -54,41 +59,19 @@ function renderNew() {
     $('nt-cap').value = state.default_cap_usd || 2;
     if (!settings) api('/api/settings').then((s) => { settings = s; setHTML('nt-model', claudeModelOptions(state.claude_model, true)); renderOptLine(); }).catch(() => {});
     setHTML('nt-model', claudeModelOptions(state.claude_model, true));
-    const order = STARTERS.map((_, i) => i);
-    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-    setHTML('nt-starters', order.slice(0, STARTERS_SHOWN).map((i) => `<button class="starter" data-act="starter" data-i="${i}"><b>${esc(STARTERS[i][0])}</b><span>${esc(STARTERS[i][1])}</span></button>`).join(''));
   }
-  const psel = $('nt-project'), pcur = ntProjectWant !== null ? ntProjectWant : psel.value;
+  // The project choice is for a new plain chat only: a project's own chat starts its task there, an open chat keeps its place.
+  const psel = $('nt-project'), pcur = psel.value;
   setHTML(psel, `<option value="" ${pcur === '' ? 'selected' : ''}>Project: none</option>` + projects.map((p) => `<option value="${p.id}" ${p.id === pcur ? 'selected' : ''}>Project: ${esc(p.name)}</option>`).join(''));
+  psel.classList.toggle('hidden', !!chatProject || !!chatCur);
   const labels = state.labels || [], lcur = $('nt-label').value;
   setHTML('nt-label', `<option value="">any</option>` + labels.map((l) => `<option value="${esc(l)}" ${l === lcur ? 'selected' : ''}>labelled ${esc(l)}</option>`).join(''));
   $('nt-label-wrap').classList.toggle('hidden', !labels.length);
-  renderSaved();
   $('nt-model').classList.toggle('hidden', sel.value !== 'claude');
   $('nt-cap-wrap').classList.toggle('hidden', sel.value !== 'claude' && sel.value !== 'openrouter');
   renderOptLine();
-  const w = workerCount(), ex = execCount(), on = state.nodes.filter((n) => n.online).length;
-  setHTML('new-cluster', state.nodes.length
-    ? `${on} of ${state.nodes.length} nodes online, ${w} with a model ready${ex ? `, ${ex} can run tests` : '. No node can run tests yet (tick exec on the Nodes page)'}.`
-    : 'No nodes yet. Add one on the Nodes page, then come back here.');
-  renderSetup();
 }
-// First-run checklist: live from state, each step has its own button, and the card goes away once a node
-// has a model ready. The key step is optional: a node plans for free.
-function renderSetup() {
-  const online = state.nodes.filter((n) => n.online);
-  const hasNode = online.length > 0, hasModel = workerCount() > 0;
-  if (hasNode && hasModel) { setHTML('home-setup', ''); return; }
-  const target = online.find((n) => !(n.heartbeat && n.heartbeat.loaded_model)) || online[0];
-  const row = (done, text, action) => `<li class="${done ? 'done' : ''}"><span class="tick" aria-hidden="true">${done ? '✓' : '○'}</span><span class="st">${text}</span>${action || ''}</li>`;
-  const steps = [
-    row(hasNode, hasNode ? `${online.length} node${online.length === 1 ? '' : 's'} online` : state.nodes.length ? 'A node to run models on (yours are offline)' : 'A node to run models on', hasNode ? '' : `<button class="small primary" data-act="setup-add">Add a node</button>`),
-    row(hasModel, hasModel ? 'A model is ready' : 'A model loaded on a node', hasModel ? '' : hasNode ? `<button class="small primary" data-act="best" data-id="${esc(target.id)}">Pick a model for ${esc(nodeName(target))}</button>` : `<span class="hint">after a node is online</span>`),
-    row(state.has_claude_key || state.has_openrouter_key, state.has_claude_key || state.has_openrouter_key ? 'Cloud key saved' : 'Optional: a Claude or OpenRouter key. Not needed, a node plans for free.', state.has_claude_key || state.has_openrouter_key ? '' : `<a class="small" href="#/settings">Settings</a>`),
-  ];
-  setHTML('home-setup', `<div class="setup"><b>Get ready for your first task</b><ul class="steps">${steps.join('')}</ul></div>`);
-}
-// One line that says what "Plan it" will use; the controls sit behind "Change options".
+// One line that says what "Start task" will use; the controls sit behind "Change options".
 function renderOptLine() {
   const sel = $('nt-planner'), opt = sel.selectedOptions[0];
   const claude = sel.value === 'claude', paid = claude || sel.value === 'openrouter';
@@ -111,35 +94,31 @@ $('nt-opt-toggle').addEventListener('click', () => {
 });
 ['nt-model', 'nt-cap', 'nt-review', 'nt-mockup', 'nt-testfirst', 'nt-fix', 'nt-testmin', 'nt-label'].forEach((id) => $(id).addEventListener('change', renderOptLine));
 $('nt-cap').addEventListener('input', renderOptLine);
-$('nt-planner').addEventListener('change', () => { renderNew(); ntImg.refresh(); });
-$('nt-project').addEventListener('change', () => { ntProjectWant = null; });
+$('nt-planner').addEventListener('change', renderTaskOpts);
 $('nt-files').addEventListener('change', () => {
   ntFiles = Array.from($('nt-files').files);
   $('nt-attach-n').textContent = ntFiles.length ? `${ntFiles.length} file${ntFiles.length === 1 ? '' : 's'}` : 'Attach';
 });
-async function startTask() {
-  $('nt-err').classList.add('hidden');
-  const body = { prompt: $('nt-prompt').value, planner: $('nt-planner').value, claude_model: $('nt-model').value, cap_usd: parseFloat($('nt-cap').value) || 0, review: $('nt-review').checked, mockup: $('nt-mockup').checked, test_first: $('nt-testfirst').checked, fix_rounds: +$('nt-fix').value, test_minutes: +$('nt-testmin').value, project: $('nt-project').value, node_label: $('nt-label').value, images: ntImg.payload() };
-  if (!body.prompt.trim()) { $('nt-prompt').focus(); return; }
-  $('nt-go').disabled = true;
-  try {
-    let r;
-    if (ntFiles.length) {
-      const fd = new FormData();
-      fd.append('payload', JSON.stringify(body));
-      ntFiles.forEach((f) => fd.append('files', f, f.name));
-      const resp = await fetch('/api/tasks', { method: 'POST', credentials: 'same-origin', body: fd });
-      r = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(r.error || resp.statusText);
-    } else r = await post('/api/tasks', body);
-    ntFiles = []; $('nt-files').value = ''; $('nt-attach-n').textContent = 'Attach';
-    $('nt-prompt').value = ''; ntDraft.done(); ntImg.clear();
-    location.hash = '#/tasks/' + r.id;
-    refresh();
-  } catch (e) { $('nt-err').textContent = e.message; $('nt-err').classList.remove('hidden'); }
-  $('nt-go').disabled = false;
+// The request the Task choice sends: the text plus every option in the controls.
+function taskBody(text) {
+  return { prompt: text, planner: $('nt-planner').value, claude_model: $('nt-model').value, cap_usd: parseFloat($('nt-cap').value) || 0, review: $('nt-review').checked, mockup: $('nt-mockup').checked, test_first: $('nt-testfirst').checked, fix_rounds: +$('nt-fix').value, test_minutes: +$('nt-testmin').value, project: chatProject || (chatCur ? '' : $('nt-project').value), node_label: $('nt-label').value, images: chatImg.payload() };
 }
-$('nt-go').onclick = startTask;
+// POST the request: plain JSON, or multipart when files are attached (the same two shapes POST /api/tasks reads).
+async function taskPost(url, body) {
+  $('nt-err').classList.add('hidden');
+  let r;
+  if (ntFiles.length) {
+    const fd = new FormData();
+    fd.append('payload', JSON.stringify(body));
+    ntFiles.forEach((f) => fd.append('files', f, f.name));
+    const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', body: fd });
+    r = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(r.error || resp.statusText);
+  } else r = await post(url, body);
+  ntFiles = []; $('nt-files').value = ''; $('nt-attach-n').textContent = 'Attach'; chatImg.clear();
+  return r;
+}
+function taskErr(e) { $('nt-err').textContent = e.message; $('nt-err').classList.remove('hidden'); }
 
 // ---------- saved tasks and schedules (templates.go) ----------
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -169,16 +148,16 @@ function renderSaved() {
     const last = t.last_task ? ` · last run <a href="#/tasks/${esc(t.last_task)}">${ago(t.last_run)}</a>${t.last_status ? ' ' + pill(t.last_status) : ''}` : '';
     const sched = t.schedule ? `<span class="pill st-ready">${esc(schedText(t))}</span> ` : '';
     return `<div class="rowline"><span class="nv-min nv-grow"><b>${esc(t.name)}</b> ${sched}<span class="sub">${t.request.project ? esc((projects.find((p) => p.id === t.request.project) || {}).name || 'project') + ' · ' : ''}${t.request.node_label ? 'nodes labelled ' + esc(t.request.node_label) + ' · ' : ''}${t.next_run ? 'next ' + nextRunText(t.next_run) : 'not scheduled'}${last}</span>${t.last_note ? `<div class="sub warn-text">${esc(t.last_note)}</div>` : ''}</span>
-      <button class="small" data-act="tpl-use" data-id="${esc(t.id)}" title="Put the request in the box above to change it first">Edit first</button><button class="small" data-act="tpl-sched" data-id="${esc(t.id)}">Schedule…</button><button class="small primary" data-act="tpl-run" data-id="${esc(t.id)}">Run now</button><button class="small danger" data-act="tpl-del" data-id="${esc(t.id)}" aria-label="Delete saved task">×</button></div>`;
+      <button class="small" data-act="tpl-use" data-id="${esc(t.id)}" title="Put the request in the chat box to change it first">Edit first</button><button class="small" data-act="tpl-sched" data-id="${esc(t.id)}">Schedule…</button><button class="small primary" data-act="tpl-run" data-id="${esc(t.id)}">Run now</button><button class="small danger" data-act="tpl-del" data-id="${esc(t.id)}" aria-label="Delete saved task">×</button></div>`;
   }).join('')}</div>`);
 }
 $('nt-save-tpl').onclick = async () => {
-  const prompt0 = $('nt-prompt').value.trim();
-  if (!prompt0) { $('nt-prompt').focus(); toast('Write the request first'); return; }
+  const prompt0 = $('chat-text').value.trim();
+  if (!prompt0) { $('chat-text').focus(); toast('Write the request first'); return; }
   const name = await askText('Name for this saved task', prompt0.split('\n')[0].slice(0, 60));
   if (name === null) return;
-  const request = { prompt: prompt0, planner: $('nt-planner').value, claude_model: $('nt-model').value, cap_usd: parseFloat($('nt-cap').value) || 0, review: $('nt-review').checked, mockup: $('nt-mockup').checked, test_first: $('nt-testfirst').checked, fix_rounds: +$('nt-fix').value, test_minutes: +$('nt-testmin').value, project: $('nt-project').value, node_label: $('nt-label').value };
-  try { await post('/api/templates', { name, request }); toast(ntFiles.length || ntImg.payload().length ? 'Saved (attachments and images are not kept)' : 'Saved under Saved tasks'); refresh(); } catch (e) { toast(e.message); }
+  const request = taskBody(prompt0); delete request.images;
+  try { await post('/api/templates', { name, request }); toast(ntFiles.length || chatImg.payload().length ? 'Saved (attachments and images are not kept)' : 'Saved under Saved tasks'); refresh(); } catch (e) { toast(e.message); }
 };
 let schedTpl = null;
 function openSched(id) {
@@ -225,28 +204,37 @@ async function templateAction(act, id) {
   if (act === 'tpl-run') { const r = await post(`/api/templates/${id}/run`, {}); location.hash = '#/tasks/' + r.id; refresh(); }
   else if (act === 'tpl-sched') openSched(id);
   else if (act === 'tpl-del') { if (await askConfirm(`Delete the saved task "${t.name}"${t.schedule ? ' and its schedule' : ''}?`)) { await api('/api/templates/' + id, { method: 'DELETE' }); toast('Deleted'); refresh(); } }
-  else if (act === 'tpl-use') ntFill(t.request);
+  else if (act === 'tpl-use') openTaskForm(t.request);
 }
 
-// ntFill puts a whole request (a saved task, or a task being duplicated) into the
-// new-task form: prompt and every option. A planner, project or label that no
-// longer exists falls back to the form's current choice. Returns what was not kept.
+// openTaskForm opens Task mode in a chat (a new plain chat, or the project's own page when q.project is set) and
+// puts a whole request in it: the text and every option (a saved task, a duplicated task, "Make this a task").
+// A planner, project or label that no longer exists falls back to the current choice; `then` gets what was not kept.
+function openTaskForm(q, then) {
+  q = q || {};
+  const dest = q.project && projects.some((p) => p.id === q.project) ? '#/projects/' + q.project : '#/chat';
+  const fill = () => {
+    if (!chatProject && chatCur) chatNew(); // a fresh plain chat; a project page keeps its conversation
+    pjModeSet('task', true);
+    const missed = ntFill(q);
+    if (then) then(missed);
+  };
+  if (location.hash === dest) setTimeout(fill, 0);
+  else { window.addEventListener('hashchange', () => setTimeout(fill, 80), { once: true }); location.hash = dest; }
+}
 function ntFill(q) {
-  renderNew(); // first visit: set the defaults before overwriting them
+  renderTaskOpts();
   const has = (id, v) => v && [...$(id).options].some((o) => o.value === v);
   const missed = [];
-  const box = $('nt-prompt'); box.value = q.prompt || ''; autoGrow(box);
+  const box = $('chat-text'); box.value = q.prompt || ''; box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight, window.innerHeight * 0.4) + 'px';
   if (has('nt-planner', q.planner)) $('nt-planner').value = q.planner; else if (q.planner) missed.push('planner');
-  renderNew(); // the model and cap boxes follow the planner
+  renderTaskOpts(); // the model and cap boxes follow the planner
   if (has('nt-model', q.claude_model)) $('nt-model').value = q.claude_model;
-  ntProjectWant = null;
-  if (q.project && has('nt-project', q.project)) $('nt-project').value = q.project; else { $('nt-project').value = ''; if (q.project) missed.push('project'); }
+  if (!chatProject && !chatCur) { if (q.project && has('nt-project', q.project)) $('nt-project').value = q.project; else { $('nt-project').value = ''; if (q.project) missed.push('project'); } }
   $('nt-review').checked = q.review !== false; $('nt-mockup').checked = !!q.mockup; $('nt-testfirst').checked = !!q.test_first;
   $('nt-fix').value = String(q.fix_rounds || 0); $('nt-testmin').value = String(q.test_minutes || 0);
   if (q.cap_usd) $('nt-cap').value = q.cap_usd;
   if (!q.node_label || has('nt-label', q.node_label)) $('nt-label').value = q.node_label || ''; else missed.push('node label');
-  renderNew(); box.focus(); window.scrollTo(0, 0);
+  renderOptLine(); box.focus();
   return missed;
 }
-$('nt-prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) startTask(); });
-composerAttach($('nt-prompt'), null);

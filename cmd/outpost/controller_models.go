@@ -41,6 +41,26 @@ type CatalogEntry struct {
 	MMProj   string   `json:"mmproj,omitempty"` // vision projector file in the same repo; its size is included in Bytes
 	// Embedding marks a model that turns text into vectors (embed.go). It is never offered as a chat or task model.
 	Embedding bool `json:"embedding,omitempty"`
+	// ResidentBytes is how much of the files must stay in memory when that is less than Bytes: a model
+	// with a big lookup table that llama.cpp reads from disk on demand (DeepSeek V4.1 Flash's Engram).
+	// The fit estimates use it in place of Bytes; 0 means all of it.
+	ResidentBytes int64 `json:"resident_bytes,omitempty"`
+	// NeedsBuild names a llama.cpp build a stock download may not have, such as a pull request
+	// ("llama.cpp PR #30817"). The page shows it next to the model, and it is never suggested automatically.
+	NeedsBuild string `json:"needs_build,omitempty"`
+	// Hidden keeps an older model out of the suggestions (Suggested, best-fit ranking, hands-off placement).
+	// It stays in the catalog, can be picked by hand, and models already downloaded keep working.
+	Hidden bool `json:"hidden,omitempty"`
+}
+
+// memBytes is the memory the weights of the named model take: its catalog ResidentBytes, or the file size.
+func memBytes(name string, fileBytes int64) int64 {
+	for _, e := range catalogNow() {
+		if e.ID == name && e.ResidentBytes > 0 && e.ResidentBytes < fileBytes {
+			return e.ResidentBytes
+		}
+	}
+	return fileBytes
 }
 
 // isMMProj reports whether a model file is a vision projector (loaded with
@@ -49,13 +69,19 @@ func isMMProj(file string) bool { return strings.Contains(strings.ToLower(path.B
 
 // File names and sizes checked against Hugging Face on 2026-10-24 (the Qwen3.6 and Gemma 4 sizes are rounded from the web listing, not exact).
 var modelCatalog = []CatalogEntry{
-	{ID: "qwen2.5-coder-3b-q4km", Coding: true, Label: "Qwen2.5-Coder 3B Instruct (Q4_K_M)", Repo: "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
+	{ID: "qwen3.5-0.8b-q4km", Label: "Qwen3.5 0.8B (Q4_K_M)", Repo: "unsloth/Qwen3.5-0.8B-GGUF",
+		Files: []string{"Qwen3.5-0.8B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 738000000, For: "2 GB machines, old laptops, Raspberry Pi class boards",
+		Notes: "The smallest chat model that reads images (Vision), Apache 2.0. Short answers and simple questions only; it loops easily with thinking on, so use it without. Context is limited to 4096 so it fits 2 GB. Needs a current llama.cpp build. File names and sizes read from Hugging Face on 2026-12-02.", Ctx: 4096, MinRAMGB: 2},
+	{ID: "qwen2.5-coder-0.5b-q4km", Coding: true, Label: "Qwen2.5-Coder 0.5B Instruct (Q4_K_M)", Repo: "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF",
+		Files: []string{"qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"}, Bytes: 491000000, For: "2 GB machines",
+		Notes: "The smallest coding model that is still useful: single functions, shell one-liners, explaining a snippet. Apache 2.0. Weak at anything bigger. Context is limited to 4096 so it fits 2 GB.", Ctx: 4096, MinRAMGB: 2},
+	{ID: "qwen2.5-coder-3b-q4km", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 3B Instruct (Q4_K_M)", Repo: "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
 		Files: []string{"qwen2.5-coder-3b-instruct-q4_k_m.gguf"}, Bytes: 2104932800, For: "Test VMs, 4 GB RAM CPU nodes",
 		Notes: "Small and quick on CPU. Good for testing the pipeline; weak at multi-file code.", Ctx: 8192, MinRAMGB: 4},
-	{ID: "qwen2.5-coder-7b-q4km", Coding: true, Label: "Qwen2.5-Coder 7B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-7B-Instruct-GGUF",
+	{ID: "qwen2.5-coder-7b-q4km", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 7B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-7B-Instruct-GGUF",
 		Files: []string{"Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf"}, Bytes: 4683074336, For: "CPU nodes with 8 GB+ RAM",
 		Notes: "Solid for narrow tasks like one function and its tests.", Ctx: 8192, MinRAMGB: 8},
-	{ID: "qwen2.5-coder-14b-q4km", Coding: true, Label: "Qwen2.5-Coder 14B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-14B-Instruct-GGUF",
+	{ID: "qwen2.5-coder-14b-q4km", Coding: true, Hidden: true, Label: "Qwen2.5-Coder 14B Instruct (Q4_K_M)", Repo: "bartowski/Qwen2.5-Coder-14B-Instruct-GGUF",
 		Files: []string{"Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf"}, Bytes: 8988111072, For: "a 16 GB GPU, smaller model",
 		Notes: "Fits fully in 16 GB VRAM with room for context.", Ctx: 16384, MinRAMGB: 12},
 	{ID: "qwen3-coder-30b-a3b-q4km", Coding: true, Label: "Qwen3-Coder 30B-A3B Instruct (Q4_K_M)", Repo: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF",
@@ -78,9 +104,9 @@ var modelCatalog = []CatalogEntry{
 		Notes: "Google MoE, ~4B active per token, Apache 2.0. Strong general model; worth a second opinion in review. Reads images (Vision): the projector file is downloaded with it. Needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 24},
 	// Added 2026-11-27 to cover more hardware, from 4 GB machines to 128 GB servers. File names and sizes were read
 	// from the Hugging Face file listings (rounded to what the page shows, so Bytes is approximate).
-	{ID: "qwen3.5-2b-q4km", Label: "Qwen3.5 2B (Q4_K_M)", Repo: "unsloth/Qwen3.5-2B-GGUF",
+	{ID: "qwen3.5-2b-q4km", Coding: true, Label: "Qwen3.5 2B (Q4_K_M)", Repo: "unsloth/Qwen3.5-2B-GGUF",
 		Files: []string{"Qwen3.5-2B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 1948000000, For: "4 GB machines, Raspberry Pi class boards",
-		Notes: "Tiny chat model that reads images (Vision). Fine for quick questions and summaries; too small for real code. Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 4},
+		Notes: "Tiny chat model that reads images (Vision). Fine for quick questions, summaries and small scripts; too small for real multi-file code. The suggested pick on a 4 GB machine. Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 3},
 	{ID: "qwen3.5-4b-q4km", Coding: true, Label: "Qwen3.5 4B (Q4_K_M)", Repo: "unsloth/Qwen3.5-4B-GGUF",
 		Files: []string{"Qwen3.5-4B-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 3412000000, For: "CPU nodes with 6 GB+ RAM, 4 GB GPUs",
 		Notes: "Newer than Qwen2.5-Coder 3B and better at following instructions; reads images (Vision). Needs a current llama.cpp build.", Ctx: 8192, MinRAMGB: 6},
@@ -115,6 +141,22 @@ var modelCatalog = []CatalogEntry{
 		Files:  []string{"Q4_K_M/Qwen3.5-122B-A10B-Q4_K_M-00001-of-00003.gguf", "Q4_K_M/Qwen3.5-122B-A10B-Q4_K_M-00002-of-00003.gguf", "Q4_K_M/Qwen3.5-122B-A10B-Q4_K_M-00003-of-00003.gguf"},
 		MMProj: "mmproj-F16.gguf", Bytes: 77520000000, For: "a CPU server with 96 GB+ RAM",
 		Notes: "The biggest model here: ~10B active per token, so slower than the A3B models but stronger. Three files, downloaded together. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 96},
+	// DeepSeek V4.1 Flash (the 1017 weights), Unsloth GGUFs, added 2026-12-02 at the owner's request. Needs a llama.cpp
+	// build with DeepSeek V4.1 support: Unsloth's guide uses pull request #30817 and extra load arguments (see Notes).
+	// Not coding-flagged, so it is never suggested or placed on its own. File names and sizes are from the Hugging Face
+	// listing and the guide of that date, not checked against a stock llama.cpp build or on real hardware.
+	{ID: "deepseek-v4.1-flash-1017-ud-iq1s", Label: "DeepSeek V4.1 Flash 1017 (UD-IQ1_S, 1-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+		Files: []string{"UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00001-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00002-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00003-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00004-of-00005.gguf", "UD-IQ1_S/DeepSeek-V4.1-Flash-1017-UD-IQ1_S-00005-of-00005.gguf"},
+		Bytes: 233000000000, ResidentBytes: 122400000000, NeedsBuild: "llama.cpp PR #30817 (DeepSeek V4.1)", For: "a machine with 128 GB+ RAM and a fast SSD",
+		Notes: "552B mixture of experts, MIT, 1M context. 233 GB download; about 122 GB stays in memory, the rest (a lookup table) is read from disk. Needs a llama.cpp build with DeepSeek V4.1 support (Unsloth's guide uses PR #30817) and, in Load, the extra arguments --load-mode mmap --lazy-mode on. Smallest quality (about 83% agreement with the original).", Ctx: 16384, MinRAMGB: 128},
+	{ID: "deepseek-v4.1-flash-1017-ud-q2kxl", Label: "DeepSeek V4.1 Flash 1017 (UD-Q2_K_XL, 2-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+		Files: []string{"UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00001-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00002-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00003-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00004-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00005-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00006-of-00007.gguf", "UD-Q2_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q2_K_XL-00007-of-00007.gguf"},
+		Bytes: 334800000000, ResidentBytes: 199600000000, NeedsBuild: "llama.cpp PR #30817 (DeepSeek V4.1)", For: "a machine with 256 GB RAM (or RAM plus VRAM) and a fast SSD",
+		Notes: "552B mixture of experts, MIT, 1M context. The balanced pick: about 91% agreement with the original. 335 GB download; about 200 GB stays in memory, the rest is read from disk. Needs a llama.cpp build with DeepSeek V4.1 support (Unsloth's guide uses PR #30817) and, in Load, the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 208},
+	{ID: "deepseek-v4.1-flash-1017-ud-iq3xxs", Label: "DeepSeek V4.1 Flash 1017 (UD-IQ3_XXS, 3-bit)", Repo: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+		Files: []string{"UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00001-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00002-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00003-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00004-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00005-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00006-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00007-of-00007.gguf"},
+		Bytes: 394700000000, ResidentBytes: 233500000000, NeedsBuild: "llama.cpp PR #30817 (DeepSeek V4.1)", For: "a machine with 256 GB+ RAM (a 256 GB Mac Studio, for example) and a fast SSD",
+		Notes: "552B mixture of experts, MIT, 1M context. Better quality (about 95% agreement with the original). 395 GB download; about 234 GB stays in memory, the rest is read from disk. Needs a llama.cpp build with DeepSeek V4.1 support (Unsloth's guide uses PR #30817) and, in Load, the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 244},
 	// Embedding models: small, run on the CPU of any node with llama.cpp, used by /v1/embeddings and knowledge bases.
 	// File names and sizes are from the Hugging Face listings but not checked from the build box (it cannot reach Hugging Face).
 	{ID: "nomic-embed-text-v1.5-q8", Embedding: true, Label: "Nomic Embed Text v1.5 (Q8_0)", Repo: "nomic-ai/nomic-embed-text-v1.5-GGUF",
@@ -126,6 +168,18 @@ var modelCatalog = []CatalogEntry{
 	{ID: "qwen3-embedding-4b-q8", Embedding: true, Label: "Qwen3 Embedding 4B (Q8_0)", Repo: "Qwen/Qwen3-Embedding-4B-GGUF",
 		Files: []string{"Qwen3-Embedding-4B-Q8_0.gguf"}, Bytes: 4280000000, For: "embeddings and search, best quality",
 		Notes: "Larger Qwen3 embedding model for nodes with RAM to spare: better search results, slower to index. 2560 dimensions.", Ctx: 2048, MinRAMGB: 8},
+	{ID: "qwen3-embedding-8b-q8", Embedding: true, Label: "Qwen3 Embedding 8B (Q8_0)", Repo: "Qwen/Qwen3-Embedding-8B-GGUF",
+		Files: []string{"Qwen3-Embedding-8B-Q8_0.gguf"}, Bytes: 8050000000, For: "embeddings and search, top quality",
+		Notes: "The largest Qwen3 embedding model, Apache 2.0: the best search results of the set, slowest to index. Up to 4096 dimensions, 32k context.", Ctx: 2048, MinRAMGB: 16},
+	// Nemotron 3.5 Super VL: sizes and shard names read from the Hugging Face file tree on 2026-12-02.
+	{ID: "nemotron-3.5-super-vl-ud-q3kxl", Label: "NVIDIA Nemotron 3.5 Super VL 120B-A12B (UD-Q3_K_XL)", Repo: "unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF",
+		Files: []string{"UD-Q3_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q3_K_XL-00001-of-00003.gguf", "UD-Q3_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q3_K_XL-00002-of-00003.gguf", "UD-Q3_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q3_K_XL-00003-of-00003.gguf"}, MMProj: "mmproj-BF16.gguf",
+		Bytes: 67530000000, NeedsBuild: "recent llama.cpp main (Nemotron 3.5 Super VL)", For: "a machine with 96 GB+ RAM (or RAM plus VRAM)",
+		Notes: "120B mixture of experts with 12B active, reads images and video, 1M context, OpenMDW licence. 68 GB download including the vision projector. Unsloth's guide builds llama.cpp from main without naming a pull request, so check that the llama.cpp build on the node knows the model before loading. Video needs ffmpeg on the node.", Ctx: 16384, MinRAMGB: 96},
+	{ID: "nemotron-3.5-super-vl-ud-q4kxl", Label: "NVIDIA Nemotron 3.5 Super VL 120B-A12B (UD-Q4_K_XL)", Repo: "unsloth/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF",
+		Files: []string{"UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00001-of-00003.gguf", "UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00002-of-00003.gguf", "UD-Q4_K_XL/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-UD-Q4_K_XL-00003-of-00003.gguf"}, MMProj: "mmproj-BF16.gguf",
+		Bytes: 88630000000, NeedsBuild: "recent llama.cpp main (Nemotron 3.5 Super VL)", For: "a machine with 128 GB RAM (or RAM plus VRAM)",
+		Notes: "The better-quality pick of the same model. 89 GB download including the vision projector. Same llama.cpp requirement as the 3-bit one.", Ctx: 16384, MinRAMGB: 128},
 }
 
 // isEmbeddingName says whether a library model is an embedding model: the catalog says so, or its name does.

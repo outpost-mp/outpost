@@ -21,10 +21,10 @@ async def main():
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-        await pg.wait_for_selector("#nt-prompt"); await pg.wait_for_timeout(1500)
+        await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(1500)
         await pg.screenshot(path=E + f"chat/1-new-{scheme}.png")
-        await pg.fill("#nt-prompt", "Build a word counter CLI. ask me first about the details.")
-        await pg.click("#nt-go")
+        await pg.click("#pj-mode [data-mode=task]"); await pg.fill("#chat-text", "Build a word counter CLI. ask me first about the details.")
+        await pg.click("#chat-send")
         await wait_status(pg, ["Has questions"])
         await pg.wait_for_timeout(800)
         await pg.click(".opt >> text=Python"); await pg.click(".opt >> text=Case-insensitive"); await pg.click(".opt >> text=Top-N limit")

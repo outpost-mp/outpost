@@ -55,22 +55,32 @@ $('set-mem-on').onchange = (e) => saveSettings({ memory_on: e.target.checked }, 
 $('set-mem-suggest').onchange = (e) => saveSettings({ memory_suggest: e.target.checked }, e.target.checked ? 'Suggestions on' : 'Suggestions off');
 
 // A suggestion card under an answer. where is {chat: id} or {project: id}.
+// A suggestion that came from a 👎 note is a rule about how to answer, so it can go to instructions as
+// well as memory: in a project, instructions (the planner of its tasks reads them too) come first; in a
+// plain chat, memory (every chat reads it) does.
+function memRuleButtons(m, where) {
+  const keep = '<button class="small primary" data-mem-keep>Remember</button>';
+  if (!m.suggest_rule) return keep + '<button class="small" data-mem-editfirst>Edit first</button>';
+  const instr = `<button class="small" data-mem-instr title="${where.project ? 'Added to the project instructions' : 'Added to this chat\'s instructions'}">Add to ${where.project ? 'project' : 'chat'} instructions</button>`;
+  return (where.project ? instr.replace('class="small"', 'class="small primary"') + keep.replace(' primary', '') : keep + instr) + '<button class="small" data-mem-editfirst>Edit first</button>';
+}
 function memSuggestCard(m, where) {
   if (!m.suggest) return '';
   const key = where.chat ? `chat:${where.chat}` : `project:${where.project}`;
   const label = where.project ? 'Remember for this project' : 'Remember';
   return `<div class="mem-sug" data-mem-where="${esc(key)}" data-mem-msg="${esc(m.id)}"><div class="mem-sug-t">💡 ${label}: <b>“<span class="mem-sug-text">${esc(m.suggest)}</span>”</b></div>
-    <div class="mem-sug-acts"><button class="small primary" data-mem-keep>Remember</button><button class="small" data-mem-editfirst>Edit first</button><button class="small" data-mem-dismiss>Not this</button></div></div>`;
+    <div class="mem-sug-acts">${memRuleButtons(m, where)}<button class="small" data-mem-editfirst>Edit first</button><button class="small" data-mem-dismiss>Not this</button></div></div>`;
 }
 
-async function memAnswer(card, text) {
+async function memAnswer(card, text, target) {
   const [kind, id] = card.dataset.memWhere.split(':');
   const body = { msg: card.dataset.memMsg, text: text || '' };
   body[kind] = id;
+  if (target) body.target = target;
   try {
     await post('/api/memory/suggestion', body);
     card.remove();
-    toast(text ? 'Remembered. Settings → Memory lists everything.' : 'Not remembered');
+    toast(target ? 'Added to the instructions' : text ? 'Remembered. Settings → Memory lists everything.' : 'Not remembered');
     if (page === 'settings') loadMemory();
   } catch (e) { toast(e.message); }
 }
@@ -81,6 +91,7 @@ document.addEventListener('click', async (e) => {
   const card = t.closest('.mem-sug');
   if (card) {
     if (t.hasAttribute('data-mem-keep')) { memAnswer(card, card.querySelector('.mem-sug-text').textContent); return; }
+    if (t.hasAttribute('data-mem-instr')) { memAnswer(card, card.querySelector('.mem-sug-text').textContent, 'instructions'); return; }
     if (t.hasAttribute('data-mem-dismiss')) { memAnswer(card, ''); return; }
     if (t.hasAttribute('data-mem-editfirst')) {
       const cur = card.querySelector('.mem-sug-text').textContent;

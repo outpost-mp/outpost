@@ -6,7 +6,7 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 ## Tasks from a chat
 
-Two things hold your work: **chats** and **projects**. Any chat has an **Ask | Task** switch next to the model box. **Ask** talks to a model as before. **Task** runs your message as a task with the defaults from Settings (planner, review, caps): the plan, questions and result show as a line under your message, with **Review plan** or **Answer** when it waits for you. Starting a task opens it in a pane beside the chat (on a wide screen): the plan, questions, progress, files and result, with the same buttons as the task page, while the chat stays on the left. Close the pane with ✕, or open the task as a full page with ↗. On a narrow screen the line opens the task's own page, which has a **‹ Chat** link back. A task started from a chat with no project is unfiled and shows in the sidebar list; in a project's conversation it belongs to that project. **More options…** (next to Task) opens the full new-task form with your text filled in; that form is also reached at `#/new`. Messages that started a task are passed to later answers as "started as a task", so the chat keeps its thread. **Scheduled** lists your **saved chats**: requests kept to run again, by hand, on a schedule or through the API (the `Run saved tasks` token scope and `/api/templates/…` routes keep their names). Existing tasks, saved tasks, schedules, API routes (`/api/tasks…`) and tokens are unchanged; `POST /api/chats/{id}/task` and `POST /api/chats/task` also work for chats with no project.
+Two things hold your work: **chats** and **projects**. Any chat has an **Ask | Task** switch next to the model box. **Ask** talks to a model as before. **Task** runs your message as a task with the defaults from Settings (planner, review, caps): the plan, questions and result show as a line under your message, with **Review plan** or **Answer** when it waits for you. Starting a task opens it in a pane beside the chat (on a wide screen): the plan, questions, progress, files and result, with the same buttons as the task page, while the chat stays on the left. Close the pane with ✕, or open the task as a full page with ↗. On a narrow screen the line opens the task's own page, which has a **‹ Chat** link back. A task started from a chat with no project is unfiled and shows in the sidebar list; in a project's conversation it belongs to that project. Choosing **Task** shows the task controls under the box: a **Project** choice (in a new chat), **Attach** for starting files, a line saying what the planner will use with **Change options** (planner, Claude model, cap, peer review, tests first, mockups first, fix rounds, test limit, node label) and **Save for later**; in an empty chat, a few example tasks and your saved tasks appear too. The old New task page is gone: `#/new` opens Chat in Task mode (`#/new/<project>` opens that project's page). Messages that started a task are passed to later answers as "started as a task", so the chat keeps its thread. **Scheduled** lists your **saved chats**: requests kept to run again, by hand, on a schedule or through the API (the `Run saved tasks` token scope and `/api/templates/…` routes keep their names). Existing tasks, saved tasks, schedules, API routes (`/api/tasks…`) and tokens are unchanged; `POST /api/chats/{id}/task` and `POST /api/chats/task` also work for chats with no project.
 
 ## Using the web UI
 
@@ -32,7 +32,7 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
 
 The web UI is laid out like a chat app. The sidebar lists your tasks and chats in groups; a task in a project shows the
 project name on its second line. Pinned tasks sit above the groups. The top of the sidebar is one boxed **＋ New** button. It opens a small menu: **New chat**, **New project**, **New image** and **New 3D model**. A task is a mode of a chat now: see *Tasks from a chat* below. Under it are plain rows for **Chat**, **Projects** (with your pinned projects under it) and **Scheduled**.
-The bottom of the sidebar is one account row: your initial, your Outpost name and **Nodes: N** (an amber dot appears when any node is offline). Click it (or press Esc to close) for the menu: cluster status, **Nodes**, **Models**, **Spending**, **Settings**, **Users** (admins only), the version, **Search**, the licence and source links, and **Sign out**.
+**Nodes** and **Models** have their own rows under **Cluster**, just below Scheduled (Nodes shows an offline count and an update badge). The bottom of the sidebar is one account row: your initial, your Outpost name and **Nodes: N** (an amber dot appears when any node is offline). Click it (or press Esc to close) for the menu: cluster status, **Spending**, **Settings**, **Users** (admins only), the version, **Search**, the licence and source links, and **Sign out**.
 
 **Status icons.** Each row starts with an icon whose shape says the state (colour only backs it up): an amber ring
 with the right half filled is waiting on you (questions, plan ready); a green spinning arc is working; a dashed ring is
@@ -41,7 +41,7 @@ failed; a red ring with "!" is done but its tests fail; a gray ring with a squar
 check is done. A chat shows a speech bubble, with pulsing dots while it is answering. The same icons appear on the
 project page and at the top of a task.
 
-**Groups.** The sidebar is always grouped: Pinned, then one collapsible section per group, then **No group**. Inside
+**Groups.** The sidebar is always grouped: Pinned, then one collapsible section per group, then **No group** (until you make a first group, the rows simply sit under the search box and the **No group** heading is hidden). Inside
 each group the rows are ordered by status, newest first within the same status: waiting on you, working (and chats that
 are answering), waiting for project, paused, failed, done with failing tests, stopped, then done and idle chats together.
 A group is a named, coloured folder that holds tasks and chats
@@ -64,7 +64,7 @@ hidden by a filter you forgot about.
 
 Right-click a task in the sidebar (or press its **⋯** button, which is always shown on a phone) for
 **Open in new tab**, **Rename**, **Pin to top**, **Copy prompt**, **Copy link**, **Duplicate as new
-task** (fills the new-task box with the same prompt and options: planner, Claude model, cap, peer review, mockups-first, tests-first, fix rounds, test time limit, project and node label; attachments and pasted images are not copied, and a planner, project or label that no longer exists falls back to the current choice), **Stop** (while it
+task** (opens a chat in Task mode with the same prompt and options: planner, Claude model, cap, peer review, mockups-first, tests-first, fix rounds, test time limit, project and node label; attachments and pasted images are not copied, and a planner, project or label that no longer exists falls back to the current choice), **Stop** (while it
 runs), **Try again** (when it failed or was interrupted) and **Delete** (asks first; removes the
 task's conversation and files from the controller, nodes keep none). From the keyboard, focus a task
 and press Shift+F10 or the menu key for the menu, F2 to rename, or Delete to delete.
@@ -82,7 +82,7 @@ config file, diagnostics).
 
 Each task is a conversation:
 
-1. **You describe the task.** The line under the box says what *Plan it* will use (for example
+1. **You describe the task.** The line under the chat box (in Task mode) says what *Start task* will use (for example
    "Claude Sonnet 5.5 · cap $2 · peer review on"). **Change options** opens the planner, Claude model,
    spending cap, peer review, mockups-first, fix-round and test-time-limit controls.
 2. **The planner plans first and shows what it assumed.** When the request leaves open a choice that
@@ -182,7 +182,7 @@ rounds; each is a planner call and counts against the spending cap). Pages come 
 `preview_page`, the HTML files the round wrote, or a running app (`preview_command` plus a
 `http://127.0.0.1:…` `preview_url`, Linux and macOS nodes only). If no exec node has Chromium the thread
 says so and nothing else changes; install it on a node (for example `sudo apt install chromium`) and the
-Nodes page will list it. Tick **mockups first** under **Change options** on the new-task page to have the planner write 2 or 3 design
+Nodes page will list it. Tick **mockups first** under **Change options** in Task mode to have the planner write 2 or 3 design
 variants (`mockups/a.html`, `b.html`, `c.html`, written in parallel by different nodes) and show them side
 by side; **Build this one** starts a follow-up round that builds the real code from that variant, or reply
 to ask for different variants. Screenshots are kept with the task, not in the zip; nodes keep nothing.
@@ -236,6 +236,13 @@ not affected; an older llama.cpp build that does not take a schema simply answer
 may take 10 minutes. Change both per task under **Change options** (1 to 8 rounds; 5 to 60 minutes), or
 as a project default in the project's settings (⚙ on the project page).
 
+**Format or lint check.** A project can have one optional **Format or lint check** (project settings, next to the
+test command), for example `ruff check .` or `test -z "$(gofmt -l .)"`. It runs on the test node before the tests, in the same
+job: when it exits non-zero, the tests do not run, the run counts as failing, and the fix rounds get its output (and a note that
+the check is the first part of the command). It passes when it exits 0, so a command that only prints, like `gofmt -l`, needs the
+`test -z "$(...)"` wrapper. A project with no tests still runs the check. It is not a hook system: one command, run once per test
+round, and nothing runs when a file is written.
+
 **When the tests fail**, the planner gets its fix rounds (3 unless changed). Each round sees the test output and
 which files earlier rounds changed, and works as an agent (below). It treats the tests as the
 specification and only edits a test that is clearly wrong.
@@ -246,7 +253,7 @@ specification and only edits a test that is clearly wrong.
 form has unsaved changes, leaving the page (a sidebar link, the browser's back button, closing or
 reloading the tab) asks first: **Stay**, **Discard changes**, or **Save and leave** (plan and message
 editors only; Settings cards each keep their own Save button). Password, key and token fields are ignored.
-Text you type in the new-task box, a task's reply box and the "Something else…" answer boxes is kept as a
+Text you type in the chat box, a task's reply box and the "Something else…" answer boxes is kept as a
 draft in this browser only (never sent to the controller or the nodes), comes back when you return, and is
 cleared when you send it, delete the task, or press **Discard draft**. Drafts older than 30 days are dropped.
 
@@ -254,7 +261,7 @@ cleared when you send it, delete the task, or press **Discard draft**. Drafts ol
 
 Fix rounds and `investigate` subtasks get tools instead of one-shot answers:
 `list_files`, `read_file` (whole or a line range), `search` (regular expression), `write_file`,
-`run` and `ask_user`, plus `search_docs` when the project has searchable files (see below). The agent reads the failing test, opens the file it points at, changes it and
+`run` and `ask_user`. The agent reads the failing test, opens the file it points at, changes it and
 runs the tests again, the way you would at a terminal. Each run is limited to **30 tool calls and
 20 minutes** (time spent waiting for your answer does not count); at the limit the agent is asked
 for a short summary and the round continues with whatever it changed.
@@ -297,6 +304,11 @@ syntax colouring, and a download button per file (HTML, SVG, Markdown and Mermai
 keeps the previous copy (`tasks/<id>/rounds/<n>/`). A result card's **Changes** button shows a
 unified diff of that request against the files as they are now, and **Undo this request** (latest
 request only, once the task has stopped) puts the files back and removes files the request added.
+On an earlier request that is not the latest, **Rewind to after this request** puts every file back as it was
+once that request finished (the later requests are undone, newest first, from the same kept copies) and dims
+the later requests in the thread, as an edit does. **Rewind files only** does the same to the files but leaves
+the thread untouched, with a line saying what was put back. Only possible once the task has stopped, and only
+for requests that were followed by a request that changed files. Build outputs of the task are cleared.
 
 **Editing a message.** Hover one of your messages and click the pencil to edit it in place, like in
 Claude. Before the work starts (the planner is asking questions or the plan awaits approval) any of
@@ -324,10 +336,12 @@ cap. Design-variant (mockup) plans cannot be edited.
 Settings has a **Project instructions** box for standing rules, like a `CLAUDE.md` ("vendor all
 dependencies, no cgo, keep the web UI vanilla JS"). The text is copied into each task when you create it
 and goes at the top of every planner, worker, reviewer and fix prompt of that task. If the task's files
-contain an `OUTPOST.md` at the root, its text is added as well; a repository that has no `OUTPOST.md` but has an `AGENTS.md` or a `CLAUDE.md` (the first one with text, in that order) gets that file's rules instead. Both together are cut at 8,000 characters
+contain an `OUTPOST.md` at the root, its text is added as well; with no `OUTPOST.md` (or an empty one) an
+`AGENTS.md` is used, and failing that a `CLAUDE.md`, so a repo that already has one for another tool works
+as it is. Only the first file found is used. Both together are cut at 8,000 characters
 so a small local model keeps room for the code. Changing the box affects new tasks only.
 
-A project has its own **Instructions** box too (**Edit** in the project's menu: right-click the project, or press **⋯** on its card or page). **Draft from the code** above the box asks a model on a node to read the project's file list, README, build files and any existing rules and write a first set of rules into the box; nothing is saved until you press **Save**, and a project with a cloud planner has to pick a node first. For a task in that project they are added
+A project has its own **Instructions** box too (**Edit** in the project's menu: right-click the project, or press **⋯** on its card or page). For a task in that project they are added
 after the Settings rules (the same 8,000-character limit applies to all of it together).
 
 **Learning from failures.** When a task in a project finishes with its tests still failing, the planner
@@ -335,6 +349,12 @@ is asked once for a short general rule that would have avoided it ("use the test
 not add testify"). The rule appears under the project's instructions (**Edit** in the project's menu) as a suggestion: **Add to instructions** or
 **Dismiss**; nothing changes until you choose. The last 5 suggestions are kept. With Claude or OpenRouter
 this is one small call counted in the task's cost, and it is skipped if it would pass the cap.
+
+**Draft from the files.** In the project's Instructions dialog, **Draft from the files** has the project's
+planner read the file list and key files (README, build and package manifests, an existing instruction file) and
+write a first set of rules into the box, like `/init` in Claude Code. If the box already has text, the draft is
+added below it. Nothing is saved until you press **Save**, so edit freely. With Claude or OpenRouter as the planner
+this is one small call counted in spending. Untested with real local models.
 
 ### The project's searchable files
 
@@ -346,12 +366,14 @@ task log says how many were given. A task that plans with Claude or OpenRouter d
 documents never leave your machines; the log says so. A project's folder is not listed on the Artifacts page
 (it is reached from the project) and is deleted with the project. See [Artifacts](chat-and-api.md#artifacts-files-your-chats-can-search)
 for how files are stored and searched. Untested: real embedding models and how much the passages help real
-local planners. Agent-mode fix rounds and investigate subtasks search the files themselves with `search_docs`
-(not offered to a task that plans in the cloud).
+local planners. Fix rounds and investigate subtasks (agent mode) can search the files themselves with a
+`search_docs` tool, offered only when the project's searchable files hold something and the model reading
+the results runs on a node (not when the task's planner is Claude or OpenRouter and the planner itself is
+running the step).
 
 ### Tests first, context warnings and the model scorecard
 
-- **Tests first** (an option chip on the new-task form, first round of a new project only): the planner is told to
+- **Tests first** (an option under Change options in Task mode, first round of a new project only): the planner is told to
   make the first subtask write only the test files and to give a test command. Outpost then makes every other
   subtask depend on that one, so each worker is given the tests it must satisfy. If the plan has no test-only
   subtask or no test command, the planner is asked again. Saved tasks remember the option.
@@ -364,9 +386,9 @@ local planners. Agent-mode fix rounds and investigate subtasks search the files 
 
 ## Saved and scheduled tasks
 
-**Save for later** (next to *Change options* on the New task page) keeps the request and its options
+**Save for later** (next to *Change options* in the chat's Task mode) keeps the request and its options
 (planner, project, peer review, fix rounds, test limit, node label) as a saved task. Attached files and
-images are not kept. Saved tasks are listed under the starters: **Run now** starts one as if you typed
+images are not kept. Saved tasks are listed under the example tasks in an empty chat's Task mode: **Run now** starts one as if you typed
 it, **Edit first** puts it in the box to change, **Schedule…** runs it on a repeat by the controller's clock:
 every 1, 2, 3, 4, 6, 8 or 12 hours from a starting time (for example every 6 hours from 02:00 is 02:00,
 08:00, 14:00 and 20:00), every day, on chosen days (Mon to Fri, say), every week, or every month on a
@@ -432,7 +454,7 @@ Tasks without a project work as before, and existing tasks stay as they were. Th
 project deletes its tasks too (see the project menu below).
 
 **The Projects page** shows one card per project with its counts (waiting on you, working, idle,
-resolved); **＋ New project** opens a dialog that asks for a name; **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. Click a card to open the **project page**
+resolved) and when it last moved; with 6 or more projects a filter row (name search, *Waiting on you*, *Working*) appears above the cards; **＋ New project** opens a dialog that asks for a name; **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. Click a card to open the **project page**
 (`#/projects/<id>`):
 
 **Project menu.** Right-click a project (its card, its pinned row in the sidebar, or its name at the
@@ -450,7 +472,9 @@ something in them is waiting on you; the pin is stored on the controller, so it 
 - **Planner web search.** The Settings → Tasks → Planner box "Let the planner search the web" works with a Claude or
   OpenRouter planner (Claude's search tool, about $0.01 per search; OpenRouter's web plugin, about $0.004 per result).
   Either way the cost counts against the task cap. Local planners cannot search.
-- **The middle is a project conversation**, the same view as the Chat page (answers stream in, thinking is folded, images and documents attach with ＋, **Run code**, versions with Edit and Regenerate, research, notes and sources). It is a chat of the project, so it also gets the project's text and file tools. A project can have **several conversations**: they are listed in the Threads pane under **Conversations**, newest first, with **＋ New conversation**; the conversation on screen is in the address (`#/projects/<id>/chats/<chat>`) and the project's own address opens the most recent one. A conversation's **⋯** (in the pane or at the top of the conversation) renames it, deletes it, moves it to another project or takes it out of the project into Chat. Ask about the project or describe work: the project's
+- **The middle is the project chat**, the same view as the Chat page (answers stream in, thinking is folded, images and documents attach with ＋, **Run code**, versions with Edit and Regenerate, research, notes and sources). It is a chat of the project, so it also gets the project's text and file tools. A new project's first message starts it, and the project's own address always opens it.
+- **Threads.** The project chat answers quick questions itself. When you ask for something that needs its own back-and-forth (reviewing code, investigating a problem, designing a feature, a long explanation), its model starts a **thread** for it, like a Claude project does: a separate conversation of the project whose first message is the brief the model wrote. On a wide screen the new thread opens in the right pane and answers there while the project chat stays in the middle; a small **thread chip** under the answer (a curved connector, the thread's title and a live icon: a spinner while it works, a check when it has answered) opens it again later, and on a phone that line opens the thread in the main view. In the pane, **‹ Threads** (or Esc) goes back to the list, **↗** opens the thread in the middle and ✕ closes it. The project chat's model decides by itself in the same answer, so it costs no extra model call; a model that does not do this just answers in the project chat. **＋ New thread** (in the Threads pane or the conversation's header) starts one by hand. The project chat sees its newest threads and their latest answers. A thread cannot start threads of its own. In the project chat and its threads, a message's **Regenerate / Edit / Copy** buttons show when you point at it, with a relative time ("11m ago") under your messages. A thread's first message is labelled **Forwarded from project chat**, and tasks it started are listed in a status card under it (done, working, waiting) with their progress.
+- The Threads pane lists the **project chat** first and then its threads, newest first; the conversation on screen is in the address (`#/projects/<id>/chats/<chat>`, or `#/projects/<id>/pane/<chat>` for a thread in the pane). A conversation's **⋯** (in the pane or at the top of the conversation) renames it, deletes it, moves it to another project or takes it out of the project into Chat. Ask about the project or describe work: the project's
   planner (its own, chosen in the project's **Settings**, else the default planner in Settings → Tasks; Claude, OpenRouter or a node's model) answers
   with what it can see (the project's tasks and their results, the file list, the instructions) and
   starts tasks for work you ask for, at most 3 per answer. Each task it starts appears under its answer
@@ -498,13 +522,13 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   models deciding well what comes next.
   With a paid planner every tool round is a separate call, so an answer that
   reads files costs a few times more. The switch beside ＋ chooses what **Send** does: **Ask** (Enter; Shift+Enter adds a line, or Ctrl+Enter by the Chat send-key setting) talks it over with the model picked in the box beside it, by default **Project planner** (the project's planner, which may be Claude or OpenRouter) or any loaded model; **Task** skips the conversation and starts your message
-  as a task at once (the button says **Start task**; **More options…** opens the full new-task form with the project chosen); **Research** searches the web across nodes and saves the report to the project's Artifacts. Tasks
-  started elsewhere (the New task page, a schedule) are in the Threads pane.
+  as a task at once (the button says **Start task**; **Change options** is under the box); **Research** searches the web across nodes and saves the report to the project's Artifacts. Tasks
+  started elsewhere (a schedule, the API) are in the Threads pane.
   With Claude or OpenRouter each answer is one or more small paid calls, on the Spending page as
   "*project* · project chat"; an answer that would pass the monthly cap or cost more than the
   default task cap is refused with a note. A node planner waits for a free slot on its node.
   **Stop** cancels an answer in progress; **⚙ → Clear conversation** empties the first conversation, or deletes the one on screen when it is another (tasks are kept).
-  Conversations are kept with the chats on the controller (`chats/`) and are deleted with the project. **Make this a task…** in a conversation's menu opens the new-task form with the project chosen and the conversation as the request.
+  Conversations are kept with the chats on the controller (`chats/`) and are deleted with the project. **Make this a task…** in a conversation's menu opens Task mode with the project chosen and the conversation as the request.
 - **Threads** (top bar; the amber number is how many tasks wait on you) opens a panel on the right.
   At the top is a scrolling row of **Artifacts**: screenshots, build outputs, each finished task's
   **Result files**, files and folders you uploaded, the last pull request and the documents in the
@@ -582,6 +606,16 @@ with your request as the commit message, and pushed if *push* is on. An HTTPS to
 private key is stored encrypted with `secret.key`. With a `github.com` URL and a token with repo
 access, *open PR* also opens a pull request from that branch to the repository's default branch.
 Nothing is pulled after the first clone, so edits made on the remote afterwards are not seen.
+
+**Watching CI.** With *open PR* on, Outpost also watches the GitHub checks (check runs and commit statuses) on each
+commit it pushes, using the same token, every 30 seconds for up to 60 minutes; the token also needs read access to
+checks and Actions (a fine-grained token: Checks and Actions read-only), or the thread says it cannot see them and stops. A
+commit with no checks at all is dropped after 5 minutes. Events in the thread say when it is watching, when the checks
+passed, and when they failed. When a check fails, the task takes up to **2 fix attempts per request**: the planner reads
+the failing logs (the end of each, GitHub Actions job logs where they can be read), fixes the files, the tests run again,
+and the result is committed and pushed, which starts a new watch. Local models read CI logs poorly, hence the cap; after
+it the thread says the pull request needs a look. The fix is skipped if you started a follow-up or the branch moved on. The
+watch lives in the controller process, so it ends if the controller restarts. Not used for projects without a GitHub URL or token.
 
 **After a restart** (a controller update, for example), a task that was running on a local-model
 planner resumes by itself the moment its planner node reconnects with its model loaded; there is

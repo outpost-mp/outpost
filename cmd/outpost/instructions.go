@@ -18,14 +18,14 @@ func clipInstructions(s string) string {
 	return s
 }
 
-// instructionFileNames are the files at a project's root that hold standing
-// rules, in order of preference: the first one that has text is used, so a
-// repository that only has a CLAUDE.md or AGENTS.md still gets its rules followed.
-var instructionFileNames = []string{"OUTPOST.md", "AGENTS.md", "CLAUDE.md"}
+// instructionFiles are the files at the root of a project's files that hold its
+// standing rules, in order of preference: only the first one that has text is used,
+// so a repo that also keeps an AGENTS.md or CLAUDE.md for other tools works as it is.
+var instructionFiles = []string{"OUTPOST.md", "AGENTS.md", "CLAUDE.md"}
 
-// repoInstructionsFile returns the text of the first instruction file in dir.
+// repoInstructionsFile returns the text of the first non-empty instruction file in dir, or "".
 func repoInstructionsFile(dir string) string {
-	for _, name := range instructionFileNames {
+	for _, name := range instructionFiles {
 		if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
 			if f := strings.TrimSpace(string(b)); f != "" {
 				return f
@@ -36,8 +36,8 @@ func repoInstructionsFile(dir string) string {
 }
 
 // instructionsText is the task's standing rules: the text copied from
-// Settings when the task was created, then the OUTPOST.md (or else AGENTS.md,
-// or else CLAUDE.md) at the root of the task's files if there is one (a follow-up round on a project that has its
+// Settings when the task was created, then the OUTPOST.md (or else AGENTS.md, or else CLAUDE.md) at the root of the
+// task's files if there is one (a follow-up round on a project that has its
 // own). Projects can later replace the settings text with their own.
 func (t *Task) instructionsText() string {
 	t.mu.Lock()

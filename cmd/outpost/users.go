@@ -37,6 +37,7 @@ type User struct {
 	Paid       bool        `json:"paid,omitempty"` // permission: may use paid cloud models (Claude, OpenRouter)
 	InviteHash string      `json:"invite_hash,omitempty"`
 	InviteExp  time.Time   `json:"invite_exp,omitempty"`
+	Prefs      UserPrefs   `json:"prefs,omitempty"` // per-person defaults (userprefs.go)
 }
 
 func (u *User) isAdmin() bool { return u != nil && u.Role == roleAdmin }
@@ -278,7 +279,7 @@ func (c *Controller) revokeUserLocked(id string) {
 
 func (c *Controller) handleMe(w http.ResponseWriter, r *http.Request) {
 	u := c.me(r)
-	writeJSON(w, 200, map[string]any{"id": u.ID, "name": u.Name, "role": u.Role, "paid": u.Paid || u.isAdmin()})
+	writeJSON(w, 200, map[string]any{"id": u.ID, "name": u.Name, "role": u.Role, "paid": u.Paid || u.isAdmin(), "prefs": c.prefsView(u.ID)})
 }
 
 func (c *Controller) handleListUsers(w http.ResponseWriter, r *http.Request) {

@@ -69,9 +69,9 @@ function shRenderList() {
       <div class="btns">${stale ? `<button class="small primary" data-sh="reindex" data-id="${esc(s.id)}">Re-index</button>` : ''}<button class="small${stale ? '' : ' primary'}" data-sh="open" data-id="${esc(s.id)}">Open</button></div></div>`;
   }).join('');
   const body = rows ? `<div class="card sh-list">${rows}</div>`
-    : `<div class="card"><p><b>Nothing in Artifacts yet.</b></p><p class="sub wrap">Make a folder, drop in documents (PDF, Word, Excel, text, Markdown, CSV, code), and tick it in a chat to have the answer drawn from them. Projects keep theirs with the project.</p></div>`;
+    : `<div class="card sh-empty"><p><b>Drop files anywhere on this page to start</b></p><p class="sub wrap">PDF, Word, Excel, text, Markdown, CSV and code files go into a new folder, or <a href="#" data-sh="choose-first">choose files</a>. Tick the folder in a chat to have answers drawn from it. Projects keep theirs with the project.</p><input type="file" id="sh-file-first" multiple hidden></div>`;
   setHTML('sh-root', `<div class="sh-top"><h1>Artifacts</h1><span class="spacer"></span><button class="small primary" data-sh="new">＋ New folder</button></div>
-    <p class="sh-lead">Files your chats and tasks can search before they answer. They are kept on the controller, split into passages and indexed with a small embedding model on one of your nodes; the nodes keep none of it and nothing is sent to the cloud. Tick a folder in a chat to use it.</p>
+    <p class="sh-lead">Documents your chats and tasks can search before they answer. Kept on the controller only: nodes keep none of it and nothing is sent to the cloud.</p>
     ${shBanner(d.embed_ready)}${body}`);
 }
 
@@ -149,8 +149,7 @@ function shRenderHits() {
   setHTML('sh-d-hits', (shNote ? `<p class="sub wrap">${esc(shNote)}</p>` : '') + list);
 }
 
-async function shUpload(files) {
-  const id = pageArg;
+async function shUpload(files, id = pageArg) {
   let i = 0, failed = 0;
   for (const f of files) {
     i++;
@@ -216,6 +215,7 @@ document.addEventListener('click', async (e) => {
   e.preventDefault();
   try {
     if (act === 'choose') $('sh-file').click();
+    else if (act === 'choose-first') { const i = $('sh-file-first'); i.onchange = () => { const fs = [...i.files]; i.value = ''; if (fs.length) shDropFirst(fs); }; i.click(); }
     else if (act === 'open') location.hash = '#/stash/' + el.dataset.id;
     else if (act === 'all') { shAll = true; shRender(); }
     else if (act === 'passage') shOpenPassage(el.dataset.stash, el.dataset.index);
@@ -323,3 +323,33 @@ function shSources(m) {
 $('pj-stash-btn').onclick = async () => {
   try { const r = await post(`/api/projects/${encodeURIComponent(pageArg)}/stash`); location.hash = '#/stash/' + r.id; } catch (e) { toast(e.message, 5000); }
 };
+
+// The whole window takes files while Artifacts is showing: an open folder gets them; with no folder yet
+// they start one called Documents; with folders but none open, nothing is guessed (a toast says to open one).
+async function shDropFirst(files) {
+  try {
+    const s = await post('/api/stash', { name: 'Documents' });
+    location.hash = '#/stash/' + s.id;
+    await shUpload(files, s.id);
+  } catch (e) { toast(e.message, 5000); }
+}
+(() => {
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  const ov = $('drop-overlay-sh');
+  let depth = 0;
+  const hide = () => { depth = 0; ov.classList.add('hidden'); };
+  const on = () => page === 'stash' && !(typeof shList !== 'undefined' && shList && !pageArg && shList.stashes.length) ;
+  window.addEventListener('dragenter', (e) => { if (page !== 'stash' || !hasFiles(e)) return; e.preventDefault(); depth++; if (on()) ov.classList.remove('hidden'); });
+  window.addEventListener('dragover', (e) => { if (page !== 'stash' || !hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  window.addEventListener('dragleave', (e) => { if (page !== 'stash' || !hasFiles(e)) return; if (--depth <= 0) hide(); });
+  window.addEventListener('drop', (e) => {
+    if (page !== 'stash' || !hasFiles(e)) return;
+    e.preventDefault(); // never let the browser navigate to a dropped file
+    const fs = [...e.dataTransfer.files], listed = !pageArg;
+    hide();
+    if (!fs.length) return;
+    if (!listed) { shUpload(fs); return; }
+    if (shList && shList.stashes.length) { toast('Open a folder first, then drop the files on it.', 4000); return; }
+    shDropFirst(fs);
+  });
+})();

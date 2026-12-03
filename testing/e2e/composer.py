@@ -7,7 +7,7 @@ U = "https://127.0.0.1:18460"
 
 async def login(pg):
     await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-    await pg.wait_for_selector("#nt-prompt")
+    await pg.wait_for_selector("#chat-text")
 
 async def box(pg, sel):
     NL = "Shift+Enter"
@@ -52,8 +52,6 @@ async def main():
         await pg.evaluate("() => localStorage.removeItem('outpost.chatSendKey')")
         await pg.goto(U + "/#/chat"); await pg.reload(); await pg.wait_for_selector("#chat-text")
         await box(pg, "#chat-text")
-        await pg.goto(U + "/#/new"); await pg.wait_for_selector("#nt-prompt")
-        await box(pg, "#nt-prompt")
         assert not errors, errors
         print("ok")
         await b.close()

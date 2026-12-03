@@ -1,0 +1,643 @@
+package main
+
+// Command line client: `outpost status` and `outpost task list|get|run`. It talks to a controller over HTTPS with an
+// API token (OUTPOST_TOKEN) and needs no new server routes. The controller's certificate is self-signed, so the client
+// pins it by SHA-256 fingerprint (flag, OUTPOST_FINGERPRINT, or trust on first use with --trust).
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Exit codes of `outpost task run --wait` (and the other commands where they apply).
+const (
+	cliOK        = 0
+	cliFailed    = 1 // the task failed, was cancelled, or its tests fail
+	cliNeedsYou  = 2 // stopped for a person: questions to answer, or a plan to approve
+	cliConnError = 3 // connection, TLS, or token problem
+	cliTimeout   = 4 // --timeout passed; the task keeps running
+)
+
+type cliClient struct {
+	base   string
+	token  string
+	http   *http.Client
+	out    io.Writer
+	errOut io.Writer
+}
+
+type cliCommon struct {
+	controller  string
+	fingerprint string
+	trust       bool
+	asJSON      bool
+}
+
+func (cc *cliCommon) register(fs *flag.FlagSet) {
+	fs.StringVar(&cc.controller, "controller", os.Getenv("OUTPOST_CONTROLLER"), "controller URL, e.g. https://192.0.2.10:8443 (or OUTPOST_CONTROLLER)")
+	fs.StringVar(&cc.fingerprint, "fingerprint", os.Getenv("OUTPOST_FINGERPRINT"), "controller certificate SHA-256 fingerprint (or OUTPOST_FINGERPRINT)")
+	fs.BoolVar(&cc.trust, "trust", false, "remember the fingerprint the controller shows (trust on first use)")
+	fs.BoolVar(&cc.asJSON, "json", false, "print the raw JSON")
+}
+
+// knownControllersPath is where --trust remembers fingerprints, one "URL fingerprint" per line.
+func knownControllersPath() string {
+	if d, err := os.UserConfigDir(); err == nil {
+		return filepath.Join(d, "outpost", "known_controllers")
+	}
+	return ""
+}
+
+func readKnown(base string) string {
+	b, err := os.ReadFile(knownControllersPath())
+	if err != nil {
+		return ""
+	}
+	for _, ln := range strings.Split(string(b), "\n") {
+		f := strings.Fields(ln)
+		if len(f) == 2 && f[0] == base {
+			return strings.ToLower(f[1])
+		}
+	}
+	return ""
+}
+
+func saveKnown(base, fp string) error {
+	p := knownControllersPath()
+	if p == "" {
+		return errors.New("no config folder to save the fingerprint in")
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	var keep []string
+	if b, err := os.ReadFile(p); err == nil {
+		for _, ln := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			if f := strings.Fields(ln); len(f) == 2 && f[0] != base {
+				keep = append(keep, ln)
+			}
+		}
+	}
+	keep = append(keep, base+" "+fp)
+	return os.WriteFile(p, []byte(strings.Join(keep, "\n")+"\n"), 0o600)
+}
+
+// newCLIClient builds the client. A fingerprint pins the certificate; with none, the system's roots decide (a
+// certificate the owner installed), and when that fails the error shows the fingerprint to pin.
+func newCLIClient(cc cliCommon, out, errOut io.Writer) (*cliClient, int) {
+	token := strings.TrimSpace(os.Getenv("OUTPOST_TOKEN"))
+	base := strings.TrimRight(cc.controller, "/")
+	if base == "" || token == "" {
+		fmt.Fprintln(errOut, "error: set --controller (or OUTPOST_CONTROLLER) and the API token in OUTPOST_TOKEN (Settings → Security and tokens)")
+		return nil, cliConnError
+	}
+	if !strings.Contains(base, "://") {
+		base = "https://" + base
+	}
+	fp := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(cc.fingerprint), ":", ""))
+	if fp == "" {
+		fp = readKnown(base)
+	}
+	tr := &http.Transport{Proxy: nil}
+	if fp != "" {
+		tr.TLSClientConfig = pinnedTLS(fp)
+	} else if cc.trust {
+		got, err := fetchFingerprint(base)
+		if err != nil {
+			fmt.Fprintln(errOut, "error:", err)
+			return nil, cliConnError
+		}
+		if err := saveKnown(base, got); err != nil {
+			fmt.Fprintln(errOut, "error:", err)
+			return nil, cliConnError
+		}
+		fmt.Fprintf(errOut, "trusting %s with fingerprint %s (saved)\n", base, got)
+		tr.TLSClientConfig = pinnedTLS(got)
+	}
+	return &cliClient{base: base, token: token, http: &http.Client{Transport: tr, Timeout: 60 * time.Second}, out: out, errOut: errOut}, 0
+}
+
+// fetchFingerprint connects without verification and returns the server certificate's fingerprint.
+func fetchFingerprint(base string) (string, error) {
+	u, err := url.Parse(base)
+	if err != nil || u.Host == "" {
+		return "", errors.New("bad controller URL")
+	}
+	host := u.Host
+	if u.Port() == "" {
+		host += ":443"
+	}
+	conn, err := tls.Dial("tcp", host, &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	certs := conn.ConnectionState().PeerCertificates
+	if len(certs) == 0 {
+		return "", errors.New("no certificate")
+	}
+	return certFingerprint(certs[0].Raw), nil
+}
+
+// explain turns a TLS error into advice, including the fingerprint the controller showed.
+func (c *cliClient) explain(err error) error {
+	var uae x509.UnknownAuthorityError
+	var hv x509.HostnameError
+	if errors.As(err, &uae) || errors.As(err, &hv) || strings.Contains(err.Error(), "certificate") {
+		if fp, ferr := fetchFingerprint(c.base); ferr == nil {
+			return fmt.Errorf("%v\nthe controller's certificate fingerprint is %s; pass --fingerprint %s to trust it, or --trust to remember it", err, fp, fp)
+		}
+	}
+	return err
+}
+
+func (c *cliClient) do(method, path string, body io.Reader, ctype string) ([]byte, int, error) {
+	req, err := http.NewRequest(method, c.base+path, body)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, 0, c.explain(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 512<<20))
+	return b, resp.StatusCode, err
+}
+
+// getJSON decodes a JSON reply; a non-2xx status becomes the controller's error message.
+func (c *cliClient) getJSON(path string, v any) ([]byte, error) {
+	b, code, err := c.do("GET", path, nil, "")
+	if err != nil {
+		return nil, err
+	}
+	if code/100 != 2 {
+		return nil, apiError(code, b)
+	}
+	return b, json.Unmarshal(b, v)
+}
+
+func apiError(code int, b []byte) error {
+	var e struct{ Error string }
+	if json.Unmarshal(b, &e) == nil && e.Error != "" {
+		return fmt.Errorf("controller says (%d): %s", code, e.Error)
+	}
+	if code == 401 {
+		return errors.New("the controller refused the token (401): check OUTPOST_TOKEN")
+	}
+	return fmt.Errorf("controller answered %d", code)
+}
+
+// runCLI runs `status` or `task ...` and returns the process exit code.
+func runCLI(args []string, out, errOut io.Writer) int {
+	if len(args) == 0 {
+		return cliUsage(errOut)
+	}
+	switch args[0] {
+	case "status":
+		return cliStatus(args[1:], out, errOut)
+	case "task":
+		if len(args) < 2 {
+			return cliUsage(errOut)
+		}
+		switch args[1] {
+		case "list":
+			return cliTaskList(args[2:], out, errOut)
+		case "get":
+			return cliTaskGet(args[2:], out, errOut)
+		case "run":
+			return cliTaskRun(args[2:], out, errOut)
+		}
+	}
+	return cliUsage(errOut)
+}
+
+func cliUsage(w io.Writer) int {
+	fmt.Fprint(w, `usage:
+  outpost status [--json]
+  outpost task list [--all] [--json]
+  outpost task get ID [--files DIR] [--json]
+  outpost task run "PROMPT" [--project P] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h] [--json]
+
+common flags: --controller URL (OUTPOST_CONTROLLER), --fingerprint SHA256 (OUTPOST_FINGERPRINT), --trust
+the API token is read from OUTPOST_TOKEN only
+exit codes: 0 done, 1 failed, 2 needs a person (questions or plan approval), 3 connection or token error, 4 timeout
+`)
+	return 2
+}
+
+func cliStatus(args []string, out, errOut io.Writer) int {
+	var cc cliCommon
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	cc.register(fs)
+	if fs.Parse(args) != nil {
+		return 2
+	}
+	c, code := newCLIClient(cc, out, errOut)
+	if c == nil {
+		return code
+	}
+	var st struct {
+		Nodes []struct {
+			Name        string `json:"name"`
+			Online      bool   `json:"online"`
+			RunningJobs int    `json:"running_jobs"`
+			Heartbeat   *struct {
+				LoadedModel   string `json:"loaded_model"`
+				InferenceBusy int    `json:"inference_busy"`
+			} `json:"heartbeat"`
+		} `json:"nodes"`
+	}
+	raw, err := c.getJSON("/api/state", &st)
+	if err != nil {
+		fmt.Fprintln(errOut, "error:", err)
+		return cliConnError
+	}
+	var tasks []taskSummary
+	if _, err := c.getJSON("/api/tasks", &tasks); err != nil {
+		fmt.Fprintln(errOut, "error:", err)
+		return cliConnError
+	}
+	if cc.asJSON {
+		b, _ := json.Marshal(map[string]json.RawMessage{"state": raw, "tasks": cliJSON(tasks)})
+		fmt.Fprintln(out, string(b))
+		return cliOK
+	}
+	fmt.Fprintf(out, "%-20s %-8s %-40s %s\n", "NODE", "STATE", "MODEL", "BUSY")
+	for _, n := range st.Nodes {
+		state, model, busy := "offline", "-", "-"
+		if n.Online {
+			state = "online"
+			if n.Heartbeat != nil {
+				if n.Heartbeat.LoadedModel != "" {
+					model = n.Heartbeat.LoadedModel
+				}
+				if n.Heartbeat.InferenceBusy+n.RunningJobs > 0 {
+					busy = "yes"
+				} else {
+					busy = "no"
+				}
+			}
+		}
+		fmt.Fprintf(out, "%-20s %-8s %-40s %s\n", cliClip(n.Name, 20), state, cliClip(model, 40), busy)
+	}
+	active := 0
+	for _, t := range tasks {
+		switch t.Status {
+		case "done", "failed", "cancelled":
+		default:
+			active++
+		}
+	}
+	fmt.Fprintf(out, "\ntasks: %d active, %d total\n", active, len(tasks))
+	return cliOK
+}
+
+func cliJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
+
+func cliClip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+func cliTaskList(args []string, out, errOut io.Writer) int {
+	var cc cliCommon
+	fs := flag.NewFlagSet("task list", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	all := fs.Bool("all", false, "show every task, not just the newest 20")
+	cc.register(fs)
+	if fs.Parse(args) != nil {
+		return 2
+	}
+	c, code := newCLIClient(cc, out, errOut)
+	if c == nil {
+		return code
+	}
+	var tasks []taskSummary
+	raw, err := c.getJSON("/api/tasks", &tasks)
+	if err != nil {
+		fmt.Fprintln(errOut, "error:", err)
+		return cliConnError
+	}
+	if !*all && len(tasks) > 20 {
+		tasks = tasks[:20]
+	}
+	if cc.asJSON {
+		_ = raw
+		fmt.Fprintln(out, string(cliJSON(tasks)))
+		return cliOK
+	}
+	for _, t := range tasks {
+		tests := t.TestStatus
+		if tests == "" {
+			tests = "-"
+		}
+		fmt.Fprintf(out, "%-24s %-18s tests:%-8s %s\n", t.ID, t.Status, tests, cliClip(t.Title, 60))
+	}
+	return cliOK
+}
+
+// cliTaskView is the part of a task the CLI reads.
+type cliTaskView struct {
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	Status     string `json:"status"`
+	Error      string `json:"error"`
+	TestStatus string `json:"test_status"`
+	Plan       *struct {
+		Summary string `json:"summary"`
+	} `json:"plan"`
+	Events []struct {
+		Text string `json:"text"`
+	} `json:"events"`
+	Messages []struct {
+		Kind      string     `json:"kind"`
+		Text      string     `json:"text"`
+		Questions []Question `json:"questions"`
+	} `json:"messages"`
+}
+
+func cliTaskGet(args []string, out, errOut io.Writer) int {
+	var cc cliCommon
+	fs := flag.NewFlagSet("task get", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	files := fs.String("files", "", "unzip the task's files into this folder")
+	cc.register(fs)
+	id, rest := splitPrompt(args)
+	if fs.Parse(rest) != nil || id == "" {
+		fmt.Fprintln(errOut, "usage: outpost task get ID [--files DIR] [--json]")
+		return 2
+	}
+	c, code := newCLIClient(cc, out, errOut)
+	if c == nil {
+		return code
+	}
+	var t cliTaskView
+	raw, err := c.getJSON("/api/tasks/"+url.PathEscape(id), &t)
+	if err != nil {
+		fmt.Fprintln(errOut, "error:", err)
+		return cliConnError
+	}
+	if cc.asJSON {
+		fmt.Fprintln(out, string(raw))
+	} else {
+		fmt.Fprintf(out, "%s\nstatus: %s\ntests:  %s\n", t.Title, t.Status, firstNonEmpty(t.TestStatus, "-"))
+		if t.Error != "" {
+			fmt.Fprintf(out, "error:  %s\n", t.Error)
+		}
+		if t.Plan != nil && t.Plan.Summary != "" {
+			fmt.Fprintf(out, "plan:   %s\n", t.Plan.Summary)
+		}
+	}
+	if *files != "" {
+		if err := c.downloadFiles(id, *files); err != nil {
+			fmt.Fprintln(errOut, "error:", err)
+			return cliConnError
+		}
+		fmt.Fprintf(errOut, "files written to %s\n", *files)
+	}
+	return cliOK
+}
+
+// downloadFiles fetches the task's zip and unpacks it into dir, refusing names that escape it.
+func (c *cliClient) downloadFiles(id, dir string) error {
+	b, code, err := c.do("GET", "/api/tasks/"+url.PathEscape(id)+"/download", nil, "")
+	if err != nil {
+		return err
+	}
+	if code/100 != 2 {
+		return apiError(code, b)
+	}
+	return unzipSafe(b, dir)
+}
+
+func unzipSafe(b []byte, dir string) error {
+	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		return err
+	}
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	for _, f := range zr.File {
+		name := filepath.FromSlash(f.Name)
+		if filepath.IsAbs(name) || strings.HasPrefix(f.Name, "/") || strings.Contains(f.Name, "\\") {
+			return fmt.Errorf("unsafe path in zip: %s", f.Name)
+		}
+		for _, part := range strings.Split(f.Name, "/") {
+			if part == ".." {
+				return fmt.Errorf("unsafe path in zip: %s", f.Name)
+			}
+		}
+		dst := filepath.Join(root, name)
+		if dst != root && !strings.HasPrefix(dst, root+string(filepath.Separator)) {
+			return fmt.Errorf("unsafe path in zip: %s", f.Name)
+		}
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(dst, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if !f.FileInfo().Mode().IsRegular() {
+			continue // symlinks and the like are skipped
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		w, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			rc.Close()
+			return err
+		}
+		_, err = io.Copy(w, rc)
+		rc.Close()
+		w.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+func cliTaskRun(args []string, out, errOut io.Writer) int {
+	var cc cliCommon
+	fs := flag.NewFlagSet("task run", flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	project := fs.String("project", "", "project id")
+	planner := fs.String("planner", "", "planner: node:ID, auto, claude, openrouter (default: your default)")
+	var attach multiFlag
+	fs.Var(&attach, "attach", "a file to attach (repeatable)")
+	wait := fs.Bool("wait", false, "wait for the task to finish")
+	approve := fs.Bool("approve", false, "approve the plan when it is ready")
+	timeout := fs.Duration("timeout", 2*time.Hour, "with --wait: stop waiting after this long")
+	poll := fs.Duration("poll", 5*time.Second, "with --wait: how often to check")
+	cc.register(fs)
+	prompt, rest := splitPrompt(args)
+	if fs.Parse(rest) != nil || strings.TrimSpace(prompt) == "" {
+		fmt.Fprintln(errOut, `usage: outpost task run "PROMPT" [flags]`)
+		return 2
+	}
+	c, code := newCLIClient(cc, out, errOut)
+	if c == nil {
+		return code
+	}
+	payload, _ := json.Marshal(createReq{Prompt: prompt, Planner: *planner, Project: *project})
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("payload", string(payload))
+	for _, f := range attach {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			fmt.Fprintln(errOut, "error:", err)
+			return 2
+		}
+		fw, _ := mw.CreateFormFile("files", filepath.Base(f))
+		fw.Write(data)
+	}
+	mw.Close()
+	b, status, err := c.do("POST", "/api/tasks", &body, mw.FormDataContentType())
+	if err != nil {
+		fmt.Fprintln(errOut, "error:", err)
+		return cliConnError
+	}
+	if status/100 != 2 {
+		fmt.Fprintln(errOut, "error:", apiError(status, b))
+		if status == 401 || status == 403 {
+			return cliConnError
+		}
+		return cliFailed
+	}
+	var made struct{ ID string }
+	_ = json.Unmarshal(b, &made)
+	if cc.asJSON && !*wait {
+		fmt.Fprintln(out, string(b))
+		return cliOK
+	}
+	fmt.Fprintf(errOut, "task %s started\n", made.ID)
+	if !*wait {
+		fmt.Fprintln(out, made.ID)
+		return cliOK
+	}
+	return c.waitTask(made.ID, *approve, *timeout, *poll, cc.asJSON, out, errOut)
+}
+
+// splitPrompt takes the first argument that is not a flag (or a flag's value) as the prompt.
+func splitPrompt(args []string) (string, []string) {
+	withValue := map[string]bool{"project": true, "planner": true, "attach": true, "timeout": true, "poll": true,
+		"controller": true, "fingerprint": true, "files": true}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			name := strings.TrimLeft(a, "-")
+			if !strings.Contains(name, "=") && withValue[name] {
+				i++
+			}
+			continue
+		}
+		return a, append(append([]string{}, args[:i]...), args[i+1:]...)
+	}
+	return "", args
+}
+
+// waitTask polls until the task ends or needs a person, and maps the outcome to an exit code.
+func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duration, asJSON bool, out, errOut io.Writer) int {
+	deadline := time.Now().Add(timeout)
+	last, approved := "", false
+	for {
+		var t cliTaskView
+		raw, err := c.getJSON("/api/tasks/"+url.PathEscape(id), &t)
+		if err != nil {
+			fmt.Fprintln(errOut, "error:", err)
+			return cliConnError
+		}
+		if t.Status != last {
+			fmt.Fprintf(errOut, "%s: %s\n", time.Now().Format("15:04:05"), t.Status)
+			last = t.Status
+		}
+		switch t.Status {
+		case "awaiting_approval":
+			if approve && !approved {
+				approved = true
+				if b, code, err := c.do("POST", "/api/tasks/"+url.PathEscape(id)+"/approve", strings.NewReader("{}"), "application/json"); err != nil {
+					fmt.Fprintln(errOut, "error:", err)
+					return cliConnError
+				} else if code/100 != 2 {
+					fmt.Fprintln(errOut, "error:", apiError(code, b))
+					return cliFailed
+				}
+			} else if !approve {
+				fmt.Fprintf(errOut, "the plan is ready; approve it in the web UI or run again with --approve (task %s)\n", id)
+				return cliNeedsYou
+			}
+		case "awaiting_answers":
+			printQuestions(t, errOut)
+			fmt.Fprintf(errOut, "the planner asked questions; answer them in the web UI (task %s)\n", id)
+			return cliNeedsYou
+		case "done":
+			if asJSON {
+				fmt.Fprintln(out, string(raw))
+			} else {
+				fmt.Fprintf(out, "%s done, tests: %s\n", id, firstNonEmpty(t.TestStatus, "none"))
+			}
+			if t.TestStatus == "failing" {
+				return cliFailed
+			}
+			return cliOK
+		case "failed", "cancelled":
+			if asJSON {
+				fmt.Fprintln(out, string(raw))
+			} else {
+				fmt.Fprintf(out, "%s %s%s\n", id, t.Status, map[bool]string{true: ": " + t.Error, false: ""}[t.Error != ""])
+			}
+			return cliFailed
+		}
+		if time.Now().Add(poll).After(deadline) {
+			fmt.Fprintf(errOut, "timeout: task %s is still %s\n", id, t.Status)
+			return cliTimeout
+		}
+		time.Sleep(poll)
+	}
+}
+
+func printQuestions(t cliTaskView, w io.Writer) {
+	for i := len(t.Messages) - 1; i >= 0; i-- {
+		if m := t.Messages[i]; m.Kind == "questions" {
+			for _, q := range m.Questions {
+				fmt.Fprintf(w, "  ? %s %s\n", q.Question, strings.Join(q.Options, " / "))
+			}
+			return
+		}
+	}
+}

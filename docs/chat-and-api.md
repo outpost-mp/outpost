@@ -15,7 +15,8 @@ models show their reasoning folded away, and each answer notes the node, model a
 sends and Shift+Enter adds a line; in every message box a new line after `1.`, `-` or `*` continues the list (a new line on an empty item ends it, Tab and Shift+Tab indent and outdent a list line), a new line after an opening ``` adds the closing fence, typing `` ` ``, `*` or `_` over selected text wraps it, **Ctrl+B** / **Ctrl+I** make bold and italic, pasting a link over selected text makes a Markdown link, and the Up arrow in an empty box brings back the last text typed there (Settings → Appearance, or the key badge next to Send, switches to **Ctrl+Enter** sends; the choice is kept in this browser; on a phone Enter always adds a new line and the **Send** button sends; the model list shows just the chosen model with a **Change** link, and the page follows the on-screen keyboard), **Stop** ends a reply, and **Make this a task** copies the conversation into a new task, and the **Ask | Task** switch next to the model box runs a single message as a task (see `using-tasks.md`). Chats are
 kept on the controller (`chats/`, up to 500); a long chat sends only the newest messages that fit the
 model's context. Chat only uses a free model slot: while a task keeps every node busy, a message waits
-up to 5 minutes and then says so. It never interrupts task work and costs no Claude money, unless
+up to 5 minutes and then says so. With no node online and no model loaded (and no cloud key for a planner),
+nothing waits: Send says so at once and points to the Nodes page. It never interrupts task work and costs no Claude money, unless
 you turn on web search below.
 
 **The ＋ menu and skills.** The ＋ button left of the model box holds **Attach images or documents**, **Run code**
@@ -136,6 +137,12 @@ calling, get one search per lane instead. Each answer can take a while (up to 45
 up). Reports from local models are drafts: check the sources. Untested: live DuckDuckGo with several lanes
 (rate limits), real models, and more than one node running lanes at once.
 
+**How answers are shaped.** Every chat starts with a system message that asks the model to answer first, without greeting or filler, to say so when it is unsure instead of guessing, and it tells the model today's date (local models do not know it). Outpost also sends each model family's recommended sampler settings (temperature, top-p, top-k, min-p) from its model card when you did not choose any: Qwen, Gemma, gpt-oss, Devstral and Mistral, DeepSeek and Llama. An unknown model keeps llama-server's own defaults, and anything a tool or the API sends itself wins. After the first answer in a plain chat, the model that gave it is asked once for a 3 to 6 word title that replaces the cut-down first message; if that fails, or you renamed the chat meanwhile, the title stays as it is.
+
+**Long chats keep their start.** When a chat is longer than the model's context, the oldest messages used to be dropped silently. Now the part that is about to be cut is summarized once by the node that is answering (about 250 words, under a minute on a small model), and the notes go into the system message, so the model still knows the goals, names and decisions from the start. The cut moves in steps of four turns, so a new summary is made about once every four turns and the node's cached prompt stays valid in between. Answers that used a summary say so in their note line. If the summary cannot be made, the oldest messages are dropped as before. The messages themselves stay in the chat in full.
+
+**Waking an idle model.** A node that unloaded its model for idleness loads it back when you start typing in the chat box (once per 30 seconds, and only when no other node could answer right now), so the answer does not wait for the load. If you send before it is back, the answer area says *Loading the model on <node>*. Pinned nodes and models are woken the same way; project planner chats and Research are not. GPUs that stepped aside for a game are left alone. Older nodes ignore the request, so the first message waits for the load as before.
+
 **Day lines and jumping to the latest.** A line above the first message of each day says when it was
 (Today, Yesterday, the weekday, or the date). When you have scrolled well above the end of a long
 conversation, a round **↓** button appears above the message box and takes you back to the latest message.
@@ -146,6 +153,10 @@ there; under an answer, **Regenerate** asks again, **Try on…** asks again on a
 too). Nothing is thrown away: the earlier message or answer, and everything that followed it, stays as a
 version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
 goes). Only the version on screen is sent to the model. **Copy** copies a message's text.
+
+**Your messages.** Right-click one of your own messages (long-press on a phone) for **Copy message** and **Edit and resend**. Edit and resend is not offered while an answer is still running or on a message that started a task.
+
+**Reactions.** Right-click an answer (long-press on a phone) for a menu with 👍 ❤️ 🎉 (good) and 👎 😕 (bad), plus **Copy message** and **Copy message as Markdown**. Your reaction shows beside the answer's model line; click it to remove it. A bad reaction opens a small box with a few quick reasons and a free note; both are optional. The marks are saved with the chat on the controller (never on a node), and the next answers in that chat are told about the latest few, with the note, so the model avoids what you disliked and keeps what you liked. A note also offers a suggestion under the answer so the lesson sticks: in a project conversation the main button is **Add to project instructions** (the planner of the project's tasks reads them too) with **Remember** as the other choice; in a plain chat it is **Remember** (a Memory fact every chat reads) with **Add to chat instructions** beside it. Nothing is saved without a click, and memory suggestions must be on. Reactions in one chat do not reach other chats unless you add them to memory.
 
 **Instructions** (top bar) are standing rules for one chat, for example "Answer in Go. Short answers,
 code first.", added to the system prompt of every message in it (up to 4,000 characters) and shown as a
@@ -304,7 +315,7 @@ from the build machine; if a download fails, use *Add a model from Hugging Face*
 ### Artifacts: files your chats can search
 
 The **Artifacts** page (sidebar; called the Stash before 1.0.0) holds *folders*: named collections of *files* (PDF, Word, Excel, OpenDocument,
-text, Markdown, CSV and code files up to 50 MB each, or text you paste). Drop files on a folder or use *choose
+text, Markdown, CSV and code files up to 50 MB each, or text you paste). Drop files anywhere on the Artifacts page (into the open folder; with no folder yet they start one called *Documents*) or use *choose
 files*; each file is cut into passages of about 800 characters (a page number is kept for PDFs), embedded
 with the embedding model above and indexed. A folder holds up to 500 files and 200,000 passages in all
 (6,000 per file); there can be 50 folders.
@@ -459,6 +470,23 @@ Editors that send long prompts or many tools do better with a large local model.
 **Untested:** all of the editor configs above. The field names follow each editor's documentation and may
 have changed in your version; the server side is the same `/mcp` and `/v1` endpoints tested elsewhere.
 **Untested:** real Claude Code and Claude Desktop; tested with Go tests and curl on the local test rig.
+
+## Command line
+
+The same `outpost` binary is a client for a controller: check the cluster and run tasks from a terminal or a CI job. It uses an API token (Settings → Security and tokens, **Full access**) and adds no server routes.
+
+```sh
+export OUTPOST_TOKEN=...                        # the token; read only from the environment
+export OUTPOST_CONTROLLER=https://192.0.2.10:8443
+outpost status                                  # nodes (online, model, busy) and how many tasks are active
+outpost task list [--all]                       # your tasks, newest 20 unless --all
+outpost task get TASK_ID [--files DIR]          # status, tests, plan; --files unzips the task's files into DIR
+outpost task run "Add a --version flag" [--project ID] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h]
+```
+
+`--json` prints the raw reply. The controller's certificate is self-signed, so the client pins it: pass `--fingerprint SHA256` (or `OUTPOST_FINGERPRINT`; the value is on Settings → Security), or use `--trust` once to remember what the controller shows (kept in `known_controllers` in your user config folder). Without either, the error shows the fingerprint so you can check it. A certificate your system already trusts needs neither.
+
+`task run --wait` checks every 5 seconds and exits with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, or a plan to approve; add `--approve` to approve the plan on its own); **3** connection, certificate or token error; **4** `--timeout` passed (the task keeps running). A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
 
 ## Claude usage and the spending cap
 

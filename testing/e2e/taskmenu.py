@@ -23,7 +23,7 @@ async def main():
         # The UI's own confirm dialog (confirm.js) replaced the native one: accept it as it appears.
         await pg.add_init_script("new MutationObserver(() => { const b = document.querySelector('#modal-ask:not(.hidden) #ask-yes'); if (b) b.click(); }).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['class']})")
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
-        await pg.wait_for_selector("#nt-prompt")
+        await pg.wait_for_selector("#chat-text")
         ids = []
         for prompt in ["Say hello in Python.", "Write a dice roller CLI."]:
             r = await pg.evaluate("(p) => fetch('/api/tasks', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt: p})}).then(r => r.json())", prompt)
@@ -103,11 +103,11 @@ async def main():
         await menu.locator("[data-ctx=duplicate]").click()
         # (wait_for_function needs eval, which the CSP blocks; poll instead)
         for _ in range(20):
-            if await pg.evaluate("document.getElementById('nt-prompt').value === 'Write a dice roller CLI.' && document.getElementById('nt-prompt').offsetParent !== null"):
+            if await pg.evaluate("document.getElementById('chat-text').value === 'Write a dice roller CLI.' && document.getElementById('chat-text').offsetParent !== null"):
                 break
             await pg.wait_for_timeout(150)
         else:
-            raise SystemExit("duplicate did not fill the new-task box: " + repr(await pg.evaluate("[location.hash, document.getElementById('nt-prompt').value, document.getElementById('toast').textContent]")))
+            raise SystemExit("duplicate did not fill the new-task box: " + repr(await pg.evaluate("[location.hash, document.getElementById('chat-text').value, document.getElementById('toast').textContent]")))
 
         # delete from the menu (confirm accepted), then Delete key on a focused row
         before = await pg.locator(".side-task").count()
@@ -128,12 +128,20 @@ async def main():
         mp = await m.new_page()
         mp.on("pageerror", lambda e: errors.append(str(e)))
         await mp.goto(U + "/"); await mp.fill("#pw", open(E + "pw.txt").read().strip()); await mp.click("button[type=submit]")
-        await mp.wait_for_selector("#nt-prompt"); await mp.wait_for_timeout(2500)
+        await mp.wait_for_selector("#chat-text"); await mp.wait_for_timeout(2500)
         await mp.click("#side-open"); await mp.wait_for_timeout(400)
-        more = mp.locator(".side-task-more").first
+        more = mp.locator(".side-task:not(.side-chat) .side-task-more").first
         assert await more.is_visible(), "⋯ hidden on touch"
-        await more.tap()
-        await mp.locator("#task-ctx").wait_for(state="visible")
+        # the sidebar re-renders on every poll, which can swap the button between the tap and the menu opening: tap again until the menu shows
+        await mp.wait_for_function("() => document.getElementById('side').classList.contains('open')")
+        menu_m = mp.locator("#task-ctx")
+        for _ in range(6):
+            await mp.locator(".side-task:not(.side-chat) .side-task-more").first.tap()
+            try:
+                await menu_m.wait_for(state="visible", timeout=2000); break
+            except Exception:
+                pass
+        await menu_m.wait_for(state="visible", timeout=2000)
         await mp.screenshot(path=E + f"menu/{SCHEME}-phone.png")
         assert not errors, errors
         print("task menu ok:", SCHEME)

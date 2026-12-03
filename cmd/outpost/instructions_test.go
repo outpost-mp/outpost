@@ -43,24 +43,24 @@ func TestInstructionsInPrompts(t *testing.T) {
 	}
 }
 
-func TestInstructionsFileFallback(t *testing.T) {
+func TestInstructionFileFallback(t *testing.T) {
 	dir := t.TempDir()
-	if repoInstructionsFile(dir) != "" {
-		t.Fatal("empty dir should give nothing")
+	if got := repoInstructionsFile(dir); got != "" {
+		t.Fatalf("empty dir gave %q", got)
 	}
 	os.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte("from claude\n"), 0o644)
 	if got := repoInstructionsFile(dir); got != "from claude" {
-		t.Fatalf("CLAUDE.md alone: %q", got)
+		t.Fatalf("CLAUDE.md only: %q", got)
 	}
-	os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("from agents"), 0o644)
+	os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("from agents\n"), 0o644)
 	if got := repoInstructionsFile(dir); got != "from agents" {
-		t.Fatalf("AGENTS.md should beat CLAUDE.md: %q", got)
+		t.Fatalf("AGENTS.md beats CLAUDE.md: %q", got)
 	}
-	os.WriteFile(filepath.Join(dir, "OUTPOST.md"), []byte("  \n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "OUTPOST.md"), []byte("  \n"), 0o644) // blank: skipped
 	if got := repoInstructionsFile(dir); got != "from agents" {
 		t.Fatalf("blank OUTPOST.md should be skipped: %q", got)
 	}
-	os.WriteFile(filepath.Join(dir, "OUTPOST.md"), []byte("from outpost"), 0o644)
+	os.WriteFile(filepath.Join(dir, "OUTPOST.md"), []byte("from outpost\n"), 0o644)
 	if got := repoInstructionsFile(dir); got != "from outpost" {
 		t.Fatalf("OUTPOST.md first: %q", got)
 	}

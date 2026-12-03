@@ -55,7 +55,7 @@ type scope struct {
 
 // userAny are the routes a plain user may call without naming an item (what they return is already filtered).
 var userAny = map[string]bool{
-	"GET /api/me": true, "GET /api/state": true, "GET /api/state/events": true, "POST /api/logout": true,
+	"GET /api/me": true, "POST /api/me/prefs": true, "GET /api/state": true, "GET /api/state/events": true, "POST /api/logout": true,
 	"GET /api/sessions": true, "DELETE /api/sessions/{id}": true, "POST /api/sessions/logout-all": true,
 	"GET /api/apitokens": true, "POST /api/apitokens": true, "DELETE /api/apitokens/{id}": true,
 	"POST /api/password": true, "GET /api/scorecard": true, "GET /api/node-history": true,
@@ -63,7 +63,7 @@ var userAny = map[string]bool{
 	"GET /api/notifications": true, "GET /api/models": true,
 	"GET /api/placement": true, "GET /api/spending": true, "GET /api/openrouter/models": true,
 	"GET /api/images/models": true, "GET /api/images/settings": true,
-	"GET /api/tasks": true, "POST /api/tasks": true, "GET /api/chats": true, "POST /api/chats": true, "POST /api/chats/task": true,
+	"GET /api/tasks": true, "POST /api/tasks": true, "GET /api/chats": true, "POST /api/chats": true, "POST /api/chats/task": true, "POST /api/chats/warm": true,
 	"GET /api/projects": true, "POST /api/projects": true, "GET /api/templates": true, "POST /api/templates": true,
 	"GET /api/groups": true, "POST /api/groups": true, "GET /api/memory": true, "POST /api/memory": true,
 	"POST /api/memory/suggestion": true, "GET /api/stash": true, "POST /api/stash": true,

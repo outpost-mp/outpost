@@ -33,7 +33,7 @@ function groupTag(g, last) { return g ? `<span class="gtag gc-${esc(g.color)}"><
 function sideChatHTML(c, tagGroup, snip) {
   const cls = [page === 'chat' && pageArg === c.id ? 'active' : '', ctxChat === c.id ? 'menu-open' : ''].join(' ');
   return `<div class="side-task side-chat ${cls}" draggable="true" data-chat="${esc(c.id)}">
-    <a href="#/chat/${esc(c.id)}" class="side-task-link" draggable="false" title="${esc((c.busy ? 'Answering' : 'Chat') + ' · ' + ago(c.updated))}" aria-keyshortcuts="Shift+F10 Delete">
+    <a href="#/chat/${esc(c.id)}" class="side-task-link" draggable="false" title="${esc((c.busy ? (c.busy === 'waiting' ? 'Waiting for a node' : 'Answering') : 'Chat') + ' · ' + ago(c.updated))}" aria-keyshortcuts="Shift+F10 Delete">
       ${statusIcon(c.busy ? 'chatbusy' : 'chat')}
       <span class="side-task-text"><span class="side-task-title">${esc(c.title)}</span>
       ${sideMetaHTML(groupTag(tagGroup, true))}${snipHTML(snip)}</span></a>
@@ -78,9 +78,10 @@ function renderSideTasks(force) {
     const list = rest.filter((i) => i.g === id).sort(byStatus);
     const nd = list.filter((i) => i.t && taskTone(i.t) === 'needs').length;
     if ((!g || filtering) && !list.length) return '';
-    const closed = !!groupClosed[id || '_none'];
+    const bare = !g && !groups.length; // no groups yet: the "No group" header would only be noise
+    const closed = !bare && !!groupClosed[id || '_none'];
     const head = g ? groupHeadHTML(g, list.length, nd, closed)
-      : `<div class="gsec-h gc-none" data-gtoggle="_none" tabindex="0" role="button" aria-expanded="${!closed}"><span class="gchev" aria-hidden="true">${closed ? '▸' : '▾'}</span><i class="gsq" aria-hidden="true"></i><span class="gname">No group</span><span class="gct">${list.length}</span></div>`;
+      : bare ? '' : `<div class="gsec-h gc-none" data-gtoggle="_none" tabindex="0" role="button" aria-expanded="${!closed}"><span class="gchev" aria-hidden="true">${closed ? '▸' : '▾'}</span><i class="gsq" aria-hidden="true"></i><span class="gname">No group</span><span class="gct">${list.length}</span></div>`;
     const body = list.length ? list.map((i) => html(i, false)).join('') : (g ? `<p class="side-empty gempty">Drag a task or chat here.</p>` : '');
     return `<div class="gsec${closed ? ' closed' : ''}" data-gsec="${esc(id)}">${head}${body}</div>`;
   };

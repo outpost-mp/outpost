@@ -67,3 +67,29 @@ func TestSuggestCoding(t *testing.T) {
 		t.Fatal("limit not applied")
 	}
 }
+
+func TestResidentBytesShrinkTheFit(t *testing.T) {
+	var e CatalogEntry
+	for _, c := range modelCatalog {
+		if c.ID == "deepseek-v4.1-flash-1017-ud-iq1s" {
+			e = c
+		}
+	}
+	if e.ID == "" || e.NeedsBuild == "" || e.Coding || e.ResidentBytes <= 0 || e.ResidentBytes >= e.Bytes {
+		t.Fatalf("catalog entry %+v", e)
+	}
+	if got := memBytes(e.ID, e.Bytes); got != e.ResidentBytes {
+		t.Errorf("memBytes = %d, want the resident size %d", got, e.ResidentBytes)
+	}
+	if got := memBytes("qwen3.6-27b-q4km", 5); got != 5 {
+		t.Errorf("a model without a resident size keeps its file size, got %d", got)
+	}
+	const gib = 1 << 30
+	need := estimateModelBytes(memBytes(e.ID, e.Bytes), e.Ctx)
+	if fitOnNode(need, 0, 256*gib) != fitRAM || fitOnNode(need, 0, 96*gib) != fitNo {
+		t.Error("the 1-bit build should fit a 256 GiB machine but not a 96 GiB one")
+	}
+	if fitOnNode(estimateModelBytes(e.Bytes, e.Ctx), 0, 256*gib) != fitNo {
+		t.Error("by file size alone it would not fit, which is what resident bytes corrects")
+	}
+}

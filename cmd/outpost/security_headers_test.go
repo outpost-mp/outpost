@@ -25,7 +25,7 @@ func TestSecureHeadersOnRoutes(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(rc.method, rc.path, strings.NewReader("{}")))
 		for k, want := range map[string]string{
-			"X-Frame-Options":        "DENY",
+			"X-Frame-Options":        "SAMEORIGIN",
 			"X-Content-Type-Options": "nosniff",
 			"Referrer-Policy":        "no-referrer",
 		} {
@@ -34,7 +34,7 @@ func TestSecureHeadersOnRoutes(t *testing.T) {
 			}
 		}
 		csp := w.Header().Get("Content-Security-Policy")
-		for _, d := range []string{"default-src 'self'", "script-src 'self'", "style-src 'self'", "frame-ancestors 'none'", "base-uri 'none'"} {
+		for _, d := range []string{"default-src 'self'", "script-src 'self'", "style-src 'self'", "frame-ancestors 'self'", "base-uri 'none'"} {
 			if !strings.Contains(csp, d) {
 				t.Errorf("%s %s: CSP lacks %q: %s", rc.method, rc.path, d, csp)
 			}
