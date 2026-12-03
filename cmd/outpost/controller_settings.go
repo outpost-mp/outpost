@@ -60,6 +60,8 @@ type Settings struct {
 	GitHubCheckHours  int            `json:"github_check_hours,omitempty"`  // hours between release checks; 0 = default (6), minimum 1
 	GitHubRepo        string         `json:"github_repo,omitempty"`         // repository trusted for updates: owner/repo on github.com, else its full https:// (or http://) address; empty = ghDefaultRepo
 	UpdateHostKind    string         `json:"update_host_kind,omitempty"`    // server type of GitHubRepo: "" = by host name or ask the server, github | gitlab | gitea (update_source.go)
+	LlamaBuild        string         `json:"llama_build,omitempty"`         // llama.cpp build tag all nodes are held to (e.g. b6789); empty = the newest release, the default
+	LlamaRepo         string         `json:"llama_repo,omitempty"`          // GitHub owner/name llama.cpp builds are downloaded from; empty = ggml-org/llama.cpp
 	GitHubTokenEnc    string         `json:"github_token_enc,omitempty"`    // optional read-only token for a private repo; controller only
 	GitHubBranch      string         `json:"github_branch,omitempty"`       // update channel: "" = Stable releases, else a branch build slug (controller_ghupdate.go)
 	GitHubHoldVersion string         `json:"github_hold_version,omitempty"` // set by a rollback: auto-install skips this version and older
@@ -206,6 +208,7 @@ func (c *Controller) settingsView() map[string]any {
 		"github_updates": !c.settings.GitHubUpdatesOff, "github_auto_install": c.settings.GitHubAutoInstall, "github_check_hours": int(c.ghIntervalLocked() / time.Hour),
 		"sandbox":      effectiveSandbox(c.settings.Sandbox, ""),
 		"health_amber": healthAmberOf(c.settings), "health_red": healthRedOf(c.settings),
+		"llama_build": c.settings.LlamaBuild, "llama_repo": c.settings.LlamaRepo, "llama_repo_default": llamaDefaultRepo,
 		"idle_unload": c.settings.IdleUnload, "idle_unload_effective": formatIdleDuration(idleUnloadFor(c.settings.IdleUnload, "")),
 		"instructions": c.settings.Instructions, "chat_instructions": c.settings.ChatInstructions, "chat_personas": personasOrEmpty(c.settings.ChatPersonas), "api_cors_origins": c.settings.APICORSOrigins, "mcp_allow_paid": c.settings.MCPAllowPaid, "mcp_allow_approve": c.settings.MCPAllowApprove, "memory_on": !c.settings.MemoryOff, "memory_suggest": !c.settings.MemorySuggestOff, "backup_enabled": c.settings.BackupEnabled, "last_backup": c.lastBackup, "backup_dir": c.settings.BackupDir, "has_backup_pass": c.settings.BackupPassEnc != "",
 	}
@@ -269,12 +272,22 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		GitHubCheckHours *int           `json:"github_check_hours"` // 0 = default
 		GitHubRepo       *string        `json:"github_repo"`
 		UpdateHostKind   *string        `json:"update_host_kind"` // "" = automatic, github | gitlab | gitea
+		LlamaBuild       *string        `json:"llama_build"`      // "" = newest
+		LlamaRepo        *string        `json:"llama_repo"`       // "" = ggml-org/llama.cpp
 		GitHubToken      *string        `json:"github_token"`     // "" removes
 		IdleUnload       *string        `json:"idle_unload"`      // "" = default (1 hour)
 		Sandbox          *string        `json:"sandbox"`          // off | basic | strict
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		return
+	}
+	if req.LlamaBuild != nil && *req.LlamaBuild != "" && !llamaBuildRe.MatchString(strings.TrimSpace(*req.LlamaBuild)) {
+		writeJSON(w, 400, map[string]string{"error": "the llama.cpp build is a release tag such as b6789"})
+		return
+	}
+	if req.LlamaRepo != nil && *req.LlamaRepo != "" && !llamaRepoRe.MatchString(strings.TrimSpace(*req.LlamaRepo)) {
+		writeJSON(w, 400, map[string]string{"error": "the llama.cpp repository is a GitHub owner/name such as ggml-org/llama.cpp"})
 		return
 	}
 	if req.IdleUnload != nil && strings.TrimSpace(*req.IdleUnload) != "" {
@@ -526,6 +539,21 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		}
 		c.settings.HealthAmber, c.settings.HealthRed = a, r
 		c.healthLog().setThresholds(a, r)
+	}
+	if req.LlamaBuild != nil {
+		c.settings.LlamaBuild = strings.TrimSpace(*req.LlamaBuild)
+	}
+	if req.LlamaRepo != nil {
+		r := strings.TrimSpace(*req.LlamaRepo)
+		if r == llamaDefaultRepo {
+			r = ""
+		}
+		if r != c.settings.LlamaRepo {
+			c.settings.LlamaRepo = r
+			c.rtCache.mu.Lock()
+			c.rtCache.releases = nil // the list belongs to the old repository
+			c.rtCache.mu.Unlock()
+		}
 	}
 	idleChanged := false
 	if req.IdleUnload != nil {

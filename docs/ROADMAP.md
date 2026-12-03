@@ -63,6 +63,7 @@ Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 
 | 52 | Per-person defaults (multi-user): each person sets their own default planner, instructions for new chats and instructions for every task in Settings → Mine → Defaults (`POST /api/me/prefs`, stored on the user record in `users.json`); empty uses the cluster value. Tasks, saved tasks and schedules use their owner's defaults; the paid-model permission still applies | 1.0 | S | Built (this PR); untested on a real multi-user cluster |
 | 52 | Low-memory nodes: a 2 GB machine is offered something in every category: Qwen3.5 0.8B (chat, Vision) and Qwen2.5-Coder 0.5B (code) join the catalog with a 4096 context, and the fit estimate's fixed 600 MB overhead now shrinks for models under 1.6 GB (`overheadFor`). Qwen3.5 2B is flagged as a coding model so a 4 GB node has a suggestion again after the Qwen2.5-Coder hiding in row 51 | 1.0 | S | Built (this PR); untested on a real 2 GB machine: real memory use, speed and answer quality of these tiny models, and whether the default context holds |
 | 53 | Special-build models, owner's pick 2026-12-02 ("version check only"): checking showed Outpost already installs the newest official llama.cpp release on a node before every load (`loadPipeline` calls `installRuntimeOn` with no pinned build), so no new version gate was needed. Added: a failed load of a *Special build* model names what it needs and the llama.cpp build the node runs. **Not built:** a minimum-build field (no build numbers are known until the llama.cpp pull requests merge) and CI builds of unmerged pull requests (option 1, declined) | 1.0 | S | Built (this PR); untested on a real node |
+| 54 | llama.cpp source settings, owner's ask 2026-12-02: Settings → Updates can hold every node to one llama.cpp build (a tag such as b6789) and name the GitHub repository builds come from; empty (the default) keeps today's newest release from ggml-org/llama.cpp. A build that fails on a node is not fetched again for that node for an hour, and a model that will not load on a build installed just for it sends the node back to its previous build | 1.0 | M | Built (this PR); untested on a real node |
 
 Sizes: S is about a session of work, M two or three, L more than three. Each release ends with the build, test and zip routine described in `CLAUDE.md`.
 
@@ -310,7 +311,7 @@ When a task's artifacts include `outpost-<platform>` binaries, the result card o
 
 ---
 
-## Built since 0.8.0 (rows 25 to 53)
+## Built since 0.8.0 (rows 25 to 54)
 
 Dates are 2026-11 unless noted. Each row's user-facing behaviour is described on the topic pages; the notes here say what the row covers and where it changed an earlier row. **All of it is untested on the real cluster, real Windows and a real Mac** unless the owner has said otherwise; each row was covered by Go tests and the local e2e rig only, and the owner reviewed several UI changes.
 
@@ -391,6 +392,13 @@ Build plans for every open item below, and for the approved command line (row 37
 - **MCP client connectors** (item 8 of the 2026-11-20 list): skipped by the owner for now; do not build unless asked again.
 - **"load X" in chat**, **long stats history beyond one hour**, **audio (speech in and out)**, **task chains**, **priority queues**, **LAN discovery**, **Ollama or LM Studio as an engine**, **streamed tool calls on `/v1`**: noted as later, none approved.
 - Other candidates from the round 2 list (archive chats, a stateful `/v1` API, per-token limits, URL and YouTube documents, Escape handling) were proposed and are not recorded as approved; check before building.
+
+### 54. llama.cpp source settings (rows 13 and 53 touched)
+Asked 2026-12-02 after the README question "how do dependencies like llama.cpp get updated". The default is unchanged: the controller asks the repository for its newest release before each load and installs it if newer.
+- **Pin (`llama_build`)** holds every node to one tag; a node that cannot run it keeps its older ceiling (glibc case) or the build it has. A pin older than the recent list is fetched by tag. Pooled loads use the pin too.
+- **Repository (`llama_repo`)** is a GitHub `owner/name`. Release files must be named like llama.cpp's. Runtime records remember their repository so a build from another repository is never reused for the same tag.
+- **Fallback.** The node's own start-up check already refused a build that cannot run and left the node on its old build; now that failure is remembered (an hour per node, variant and build) instead of re-downloading the same build before every load. New: when a model fails to load (`llama-server exited`) on a build installed for that very load, the node goes back to the previous build, repeats the load once, and sends an *Update failed* notification; if the older build fails too, the node returns to the new build and the first error stands. Not covered: pooled loads, and the controller keeps only one archive per variant, so going back downloads the previous build again (it must still be in the recent release list or be found by tag).
+- Untested on real nodes; the rollback path has only unit tests for its pieces.
 
 ### Dropped (do not revive)
 

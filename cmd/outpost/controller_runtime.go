@@ -10,8 +10,11 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +110,7 @@ type RuntimeRec struct {
 	SHA256     string    `json:"sha256"`
 	Bytes      int64     `json:"bytes"`
 	Downloaded time.Time `json:"downloaded"`
+	Repo       string    `json:"repo,omitempty"` // the GitHub repository it came from; empty = llama.cpp's own (older records)
 }
 
 type ghRelease struct {
@@ -126,12 +130,17 @@ type blockedBuild struct {
 type runtimeCache struct {
 	mu       sync.Mutex
 	checked  time.Time
+	repo     string // the repository releases was fetched from
 	releases []ghRelease
 	locks    map[string]*sync.Mutex
 	ceiling  map[string]string       // node|variant -> newest build known to run on that node (older glibc)
 	cudaBad  map[string]time.Time    // node -> when a CUDA install last failed there
 	blocked  map[string]blockedBuild // node|variant|build -> this build needs a newer glibc and no older release can help
+	fresh    map[string]freshBuild   // node -> a build installed for the load now starting, and the one it replaced
 }
+
+// freshBuild is a llama.cpp build a node switched to for the current model load.
+type freshBuild struct{ variant, prev, build string }
 
 func (c *Controller) runtimeDir() string { return filepath.Join(c.dataDir, "runtime") }
 
@@ -151,18 +160,65 @@ func (c *Controller) loadRuntimes() {
 	}
 }
 
-// latestReleases lists recent llama.cpp releases (cached for an hour).
+// llamaDefaultRepo is where llama.cpp builds come from unless Settings names another repository.
+const llamaDefaultRepo = "ggml-org/llama.cpp"
+
+var (
+	llamaRepoRe  = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	llamaBuildRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$`)
+)
+
+// llamaRepo is the GitHub repository (owner/name) llama.cpp builds are taken from.
+func (c *Controller) llamaRepo() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r := c.settings.LlamaRepo; r != "" {
+		return r
+	}
+	return llamaDefaultRepo
+}
+
+// llamaPin is the build tag every node is held to, or "" for the newest release (the default).
+func (c *Controller) llamaPin() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.settings.LlamaBuild
+}
+
+// buildNumber reads the number in a llama.cpp tag such as b6789, or -1.
+func buildNumber(tag string) int {
+	n, err := strconv.Atoi(strings.TrimPrefix(tag, "b"))
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// olderOf returns the lower of two build tags when both are numbered, else a (the first wins).
+func olderOf(a, b string) string {
+	if na, nb := buildNumber(a), buildNumber(b); na >= 0 && nb >= 0 && nb < na {
+		return b
+	}
+	return a
+}
+
+func (c *Controller) ghAPIBase() string {
+	if u := os.Getenv("OUTPOST_GITHUB_API"); u != "" { // for testing against a stub
+		return strings.TrimRight(u, "/")
+	}
+	return "https://api.github.com"
+}
+
+// latestReleases lists recent llama.cpp releases (cached for an hour, per repository).
 func (c *Controller) latestReleases(ctx context.Context, force bool) ([]ghRelease, error) {
+	repo := c.llamaRepo()
 	rc := c.rtCache
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	if !force && rc.releases != nil && time.Since(rc.checked) < time.Hour {
+	if !force && rc.releases != nil && rc.repo == repo && time.Since(rc.checked) < time.Hour {
 		return rc.releases, nil
 	}
-	base := "https://api.github.com"
-	if u := os.Getenv("OUTPOST_GITHUB_API"); u != "" { // for testing against a stub
-		base = strings.TrimRight(u, "/")
-	}
+	base := c.ghAPIBase()
 	// The compatible-builds list does not depend on the upstream one, so fetch both at once.
 	var compat []ghRelease
 	done := make(chan struct{})
@@ -170,14 +226,37 @@ func (c *Controller) latestReleases(ctx context.Context, force bool) ([]ghReleas
 		defer close(done)
 		compat = c.fetchCompatReleases(ctx, base)
 	}()
-	rels, err := fetchGHReleases(ctx, base+"/repos/ggml-org/llama.cpp/releases?per_page=20")
+	rels, err := fetchGHReleases(ctx, base+"/repos/"+repo+"/releases?per_page=20")
 	<-done
 	if err != nil {
 		return nil, err
 	}
 	rels = mergeCompat(rels, compat)
-	rc.releases, rc.checked = rels, time.Now()
+	rc.releases, rc.checked, rc.repo = rels, time.Now(), repo
 	return rels, nil
+}
+
+// releaseByTag fetches one release, for a pinned build that has scrolled out of the recent list.
+func (c *Controller) releaseByTag(ctx context.Context, tag string) (ghRelease, error) {
+	req, _ := http.NewRequestWithContext(ctx, "GET", c.ghAPIBase()+"/repos/"+c.llamaRepo()+"/releases/tags/"+url.PathEscape(tag), nil)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "outpost/"+Version)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return ghRelease{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 404 {
+		return ghRelease{}, fmt.Errorf("%s has no release %s", c.llamaRepo(), tag)
+	}
+	if resp.StatusCode != 200 {
+		return ghRelease{}, fmt.Errorf("GitHub: %s", resp.Status)
+	}
+	var r ghRelease
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		return ghRelease{}, err
+	}
+	return r, nil
 }
 
 func fetchGHReleases(ctx context.Context, url string) ([]ghRelease, error) {
@@ -295,11 +374,14 @@ func (c *Controller) setRuntimeCeiling(node, variant, build string) {
 	c.rtCache.mu.Unlock()
 }
 
+// blockedFor is how long a build that failed on a node is not tried there again.
+const blockedFor = time.Hour
+
 func (c *Controller) runtimeBlocked(node, variant, build string) string {
 	c.rtCache.mu.Lock()
 	defer c.rtCache.mu.Unlock()
 	b := c.rtCache.blocked[node+"|"+variant+"|"+build]
-	if time.Since(b.at) > 10*time.Minute { // the OS may have been upgraded since
+	if time.Since(b.at) > blockedFor { // the OS may have been upgraded since
 		return ""
 	}
 	return b.msg
@@ -364,9 +446,13 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 	lk.Lock()
 	defer lk.Unlock()
 
+	repo := c.llamaRepo()
 	c.mu.Lock()
 	have := c.runtimes[variant]
 	c.mu.Unlock()
+	if have != nil && have.Repo != repo && !(have.Repo == "" && repo == llamaDefaultRepo) {
+		have = nil // downloaded from another repository: its tags mean something else
+	}
 	if have != nil && wantBuild != "" && have.Build == wantBuild {
 		return have, nil
 	}
@@ -382,6 +468,12 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 	if wantBuild != "" {
 		build = wantBuild
 		name, url, size = assetFor(rels, variant, wantBuild)
+		if name == "" { // an older tag than the recent list reaches: ask for it by name
+			if r, err := c.releaseByTag(ctx, wantBuild); err == nil {
+				rels = mergeCompat(append(append([]ghRelease(nil), rels...), r), c.fetchCompatReleases(ctx, c.ghAPIBase()))
+				name, url, size = assetFor(rels, variant, wantBuild)
+			}
+		}
 		if name == "" {
 			return nil, fmt.Errorf("llama.cpp %s has no %s build", wantBuild, variant)
 		}
@@ -425,7 +517,7 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 		}
 		size = msize
 	}
-	rec := &RuntimeRec{Variant: variant, Build: build, Archive: name, SHA256: sum, Bytes: size, Downloaded: time.Now()}
+	rec := &RuntimeRec{Variant: variant, Build: build, Archive: name, SHA256: sum, Bytes: size, Downloaded: time.Now(), Repo: repo}
 	b, _ := json.MarshalIndent(rec, "", "  ")
 	if err := writeFileAtomic(filepath.Join(dir, "runtime.json"), b, 0o644); err != nil {
 		return nil, err
@@ -472,4 +564,35 @@ func (c *Controller) handleCheckRuntime(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, 200, map[string]string{"latest": build})
+}
+
+func (c *Controller) setFreshBuild(node string, f *freshBuild) {
+	c.rtCache.mu.Lock()
+	defer c.rtCache.mu.Unlock()
+	if c.rtCache.fresh == nil {
+		c.rtCache.fresh = map[string]freshBuild{}
+	}
+	if f == nil {
+		delete(c.rtCache.fresh, node)
+		return
+	}
+	c.rtCache.fresh[node] = *f
+}
+
+// takeFreshBuild returns and forgets the build the node switched to during this load.
+func (c *Controller) takeFreshBuild(node string) *freshBuild {
+	c.rtCache.mu.Lock()
+	defer c.rtCache.mu.Unlock()
+	f, ok := c.rtCache.fresh[node]
+	delete(c.rtCache.fresh, node)
+	if !ok {
+		return nil
+	}
+	return &f
+}
+
+func (c *Controller) clearRuntimeBlocked(node, variant, build string) {
+	c.rtCache.mu.Lock()
+	delete(c.rtCache.blocked, node+"|"+variant+"|"+build)
+	c.rtCache.mu.Unlock()
 }

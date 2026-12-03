@@ -60,7 +60,15 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 	// the one that worked so later loads do not retry the newer ones.
 	explicit := build != ""
 	if !explicit {
+		// Settings can hold every node to one build; a node that cannot run that
+		// one is kept to the newer-than-it-can-run ceiling below it, as before.
 		build = c.runtimeCeiling(id, variant)
+		if pin := c.llamaPin(); pin != "" {
+			build = olderOf(pin, build)
+			if build == "" {
+				build = pin
+			}
+		}
 	}
 	for attempt := 0; ; attempt++ {
 		c.setNodeOp(id, OpStatus{Op: "runtime", Target: variant, State: "preparing"})
@@ -100,6 +108,9 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 			if attempt > 0 {
 				c.setRuntimeCeiling(id, variant, rt.Build)
 			}
+			if hello.Runtime != nil && hello.Runtime.Variant == variant && hello.Runtime.Build != rt.Build {
+				c.setFreshBuild(id, &freshBuild{variant: variant, prev: hello.Runtime.Build, build: rt.Build})
+			}
 			return nil
 		}
 		if variant == "win-x64-cuda" && !explicit {
@@ -109,6 +120,12 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 			variant, _ = nodeVariant(&hello)
 			build = ""
 			continue
+		}
+		if !explicit && !strings.Contains(err.Error(), "download:") {
+			// The build was fetched but did not install or start on this node (its own
+			// self-check refused it, which leaves the node on the build it had). Do not
+			// fetch and try the same build again before every load for the next hour.
+			c.setRuntimeBlocked(id, variant, rt.Build, fmt.Sprintf("llama.cpp %s did not run on %s: %v", rt.Build, c.nodeLabel(id), err))
 		}
 		if explicit || attempt >= 8 || !strings.HasPrefix(err.Error(), glibcTooOldMarker) {
 			return fmt.Errorf("installing llama.cpp on %s: %w", c.nodeLabel(id), err)
@@ -145,6 +162,9 @@ func compatReason(h *Hello) string {
 
 // poolBuild picks one llama.cpp build that all pool members can run.
 func (c *Controller) poolBuild(ctx context.Context, members []string) (string, error) {
+	if pin := c.llamaPin(); pin != "" {
+		return pin, nil // Settings hold every node to one build
+	}
 	var variants []string
 	seen := map[string]bool{}
 	c.mu.Lock()

@@ -66,6 +66,9 @@ async function loadSettings() {
   $('set-ghrepo').value = settings.github_repo || '';
   $('set-ghrepo').placeholder = settings.github_repo_default || 'https://github.com/markpruden/outpost';
   $('set-ghkind').value = settings.update_host_kind || '';
+  $('set-llbuild').value = settings.llama_build || '';
+  $('set-llrepo').value = settings.llama_repo || '';
+  $('set-llrepo').placeholder = settings.llama_repo_default || 'ggml-org/llama.cpp';
   ghHttpNote();
   $('set-ghtoken').value = ''; $('set-ghtest-out').textContent = '';
   $('set-ghtoken-state').innerHTML = settings.github_token_set ? '<span class="st-done">· token set</span>' : '<span class="muted">· not set</span>';
@@ -270,6 +273,12 @@ $('set-ghupd-save').onclick = async () => {
   if (tok) body.github_token = tok;
   $('set-ghtoken').value = '';
   saveSettings(body, 'Update settings saved');
+};
+$('set-ll-save').onclick = async () => {
+  const body = { llama_build: $('set-llbuild').value.trim(), llama_repo: $('set-llrepo').value.trim() };
+  const def = settings.llama_repo_default || 'ggml-org/llama.cpp';
+  if (body.llama_repo && body.llama_repo !== def && body.llama_repo !== (settings.llama_repo || def) && !await askConfirm('Download llama.cpp builds from ' + body.llama_repo + '? Whatever it publishes will run on your nodes.')) return;
+  saveSettings(body, 'llama.cpp settings saved');
 };
 $('set-ghtoken-clear').onclick = () => saveSettings({ github_token: '' }, 'Access token removed');
 function ghHttpNote() { $('set-ghrepo-http').classList.toggle('hidden', !/^\s*http:\/\//i.test($('set-ghrepo').value)); }

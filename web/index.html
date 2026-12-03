@@ -761,6 +761,16 @@
           <label class="check"><input type="checkbox" id="set-ghauto"> Install them automatically: idle nodes update first, then the controller once no task is working. Off means you click Update everything on the Nodes page. After a rollback, the version you left is skipped.</label>
           <div class="modal-foot"><button class="primary" id="set-ghupd-save">Save</button></div>
         </div>
+        <div class="section-head"><h2>llama.cpp builds</h2></div>
+        <div class="card">
+          <p class="hint">llama.cpp, the program that runs the models, is not inside Outpost's binary, so it updates without an Outpost release. By default the controller installs llama.cpp's newest release on a node before each model load. A build that cannot start on a machine leaves that machine on the build it had, and a model that will not load on a build installed just for it sends the machine back to its previous build (the newer one is not tried there again for an hour).</p>
+          <label for="set-llbuild">Hold every node to this build <span class="hint">(a release tag such as <code>b6789</code>; empty means always the newest, the default)</span></label>
+          <input id="set-llbuild" placeholder="newest" autocomplete="off" spellcheck="false">
+          <label for="set-llrepo">Download builds from <span class="hint">(a GitHub <code>owner/name</code>; empty uses <code>ggml-org/llama.cpp</code>)</span></label>
+          <input id="set-llrepo" placeholder="ggml-org/llama.cpp" autocomplete="off" spellcheck="false">
+          <div class="note warn"><b>Whatever this repository publishes runs on your nodes.</b> A repository must name its release files like llama.cpp's (<code>llama-&lt;tag&gt;-bin-ubuntu-x64.tar.gz</code> and so on). A node that cannot run a pinned build keeps the build it has.</div>
+          <div class="modal-foot"><button class="primary" id="set-ll-save">Save</button></div>
+        </div>
         </section>
         <section class="set-sec" data-admin id="set-maint">
           <h2 class="set-sec-title">Storage and backup</h2>
