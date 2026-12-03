@@ -110,6 +110,20 @@ Everything else (llama.cpp builds, models, the Go toolchain for test runs) is fe
 controller and copied to nodes. More detail, options, the tray icon and troubleshooting are in the
 [user guide](docs/install.md#install-starts-at-boot).
 
+## How updates and dependencies work
+
+Outpost ships as one binary, and it is built so that most things you depend on can change **without a new Outpost release**. Only the pieces that must be in the binary are inside it.
+
+| Piece | Where it lives | How it gets updated |
+| --- | --- | --- |
+| **Outpost itself** (controller, node, web UI) | One binary per platform. The web UI, the licence, Mermaid for diagrams and the Go libraries (vendored) are inside it. On Linux x64 it also carries `libgomp`, which llama.cpp needs and minimal installs lack. | The **Updates** tab. The controller checks this project's GitHub releases (or a repository you choose), verifies each download against `SHA256SUMS`, and updates idle nodes first, then itself. Every machine keeps the previous version, and a bad update rolls back by itself. |
+| **llama.cpp** (runs the models) | **Not in the binary.** The controller downloads the official llama.cpp release for each node's platform and GPU, once, and serves it to the nodes. | Automatically, with no Outpost update. Before a model loads, the controller looks at llama.cpp's newest release (the list is cached for an hour) and installs it on the node if it is newer. A node keeps the build it uses plus the previous one. If a newer build cannot be installed or does not run on that machine, the build that already worked stays. |
+| **Suggested models** | `catalog.json`, published with each Outpost release. | The controller fetches the newest list on top of the one built in: entries are updated and added, none removed, so new models appear on the Models page without updating Outpost. |
+| **Models** | Downloaded from Hugging Face onto the node (or copied from another node). | When you pick a model. Nothing is bundled. |
+| **Toolchains** (Go, OpenSCAD) | Downloaded by the controller, checked against their published SHA-256, pushed to the nodes that run commands. | When you install them from the Nodes page. |
+
+The practical result: a new llama.cpp release (support for a new model family, a speed-up) reaches your nodes the next time they load a model, while an Outpost release is only needed for changes to Outpost. Nodes keep no job data, so none of this touches your work. The details, including pointing the update check at another repository, automatic install and rollback, are in [updates, security and operations](docs/operations.md).
+
 ## Platform status
 
 Outpost is developed and tested on Linux. **Treat everything else as untested until you have tried it:**
