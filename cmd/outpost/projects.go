@@ -70,6 +70,10 @@ type Project struct {
 	// ConvChatID is the chat the project's conversation lives in (chat_project.go): the old single
 	// conversation (chat.json) copied into a Chat, or one made on first use.
 	ConvChatID string `json:"conv_chat_id,omitempty"`
+	// Members are the people the project is shared with (projectshare.go); MemberChats is each one's own
+	// project conversation, so conversations stay private to the person who had them.
+	Members     []ProjectMember   `json:"members,omitempty"`
+	MemberChats map[string]string `json:"member_chats,omitempty"`
 	// Events are short notices about changes to the project (projects_events.go).
 	Events []ProjectEvent `json:"events,omitempty"`
 
@@ -237,6 +241,9 @@ type projectView struct {
 	Pinned        bool                `json:"pinned"`
 	Files         int                 `json:"files"`
 	Tasks         int                 `json:"tasks"`
+	Role          string              `json:"role,omitempty"`      // "owner", "edit" or "use"; the people it is shared with see their own role
+	SharedBy      string              `json:"shared_by,omitempty"` // the owner's name, for a project shared with you
+	SharedWith    int                 `json:"shared_with,omitempty"`
 	Virtual       bool                `json:"virtual,omitempty"` // the Inbox (projects_inbox.go)
 }
 
@@ -251,18 +258,40 @@ func (c *Controller) projectViews(uid string) []projectView {
 	}
 	counts := map[string]int{}
 	for _, t := range c.tasks {
-		if t.ProjectID != "" {
+		if t.ProjectID != "" && owns(uid, t.Owner) { // your own tasks: other people's in a shared project are theirs
 			counts[t.ProjectID]++
 		}
 	}
+	all := make([]*Project, 0, len(c.projects))
+	for _, p := range c.projects {
+		all = append(all, p)
+	}
 	c.mu.Unlock()
+	for _, p := range all { // projects shared with this person
+		if !owns(uid, p.Owner) && c.projectAccess(uid, p) != "" {
+			ps = append(ps, p)
+		}
+	}
 	out := make([]projectView, 0, len(ps))
 	for _, p := range ps {
+		role := c.projectAccess(uid, p)
+		sharedBy := ""
+		if role != "owner" {
+			sharedBy = "admin"
+			if u := c.currentUser(p.Owner); u != nil {
+				sharedBy = u.Name
+			}
+		}
 		p.mu.Lock()
 		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, Review: p.Review,
 			TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
 			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR,
-			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, Tasks: counts[p.ID]})
+			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
+		if role != "owner" { // the owner's git credentials and settings are not the member's to see
+			v := &out[len(out)-1]
+			v.GitToken, v.GitKey, v.GitUser, v.GitPush, v.GitPR, v.SharedWith = false, false, "", false, false, 0
+			v.SharedBy = sharedBy
+		}
 		p.mu.Unlock()
 		out[len(out)-1].Files = countRepoFiles(p.repoDir()) // repocount.go
 	}
@@ -429,8 +458,15 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	p.mu.Lock()
-	oldInstr, oldPlanner := p.Instructions, p.Planner
+	oldInstr, oldPlanner, oldName := p.Instructions, p.Planner, p.Name
 	p.mu.Unlock()
+	if c.projectAccess(c.me(r).ID, p) != "owner" { // people it is shared with may change the settings, not the name, git or pin
+		if (strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != oldName) || req.GitURL != "" || req.GitBranch != nil || req.GitUser != nil ||
+			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.Pinned != nil {
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, change its git settings or pin it"})
+			return
+		}
+	}
 	if err := c.applyProjectReq(p, req); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return

@@ -95,6 +95,18 @@ func (c *Controller) claimProjectChat(projectID, chatID string) {
 	}
 	convCreateMu.Lock()
 	defer convCreateMu.Unlock()
+	if ch := c.getChat(chatID); ch != nil && !owns(ch.Owner, p.Owner) { // a person the project is shared with: their own project chat
+		p.mu.Lock()
+		if cur := p.MemberChats[ownerID(ch.Owner)]; cur == "" || c.getChat(cur) == nil {
+			if p.MemberChats == nil {
+				p.MemberChats = map[string]string{}
+			}
+			p.MemberChats[ownerID(ch.Owner)] = chatID
+		}
+		p.mu.Unlock()
+		_ = p.save()
+		return
+	}
 	if cur := p.mainChatID(); cur != "" && c.getChat(cur) != nil {
 		return
 	}
@@ -122,7 +134,7 @@ func (c *Controller) ensureMainChat(projectID string) {
 	c.chatMu.Lock()
 	for _, ch := range c.chats {
 		ch.mu.Lock()
-		ok := ch.ProjectID == projectID && ch.ParentID == ""
+		ok := ch.ProjectID == projectID && ch.ParentID == "" && owns(ch.Owner, p.Owner) // the owner's own, never a member's
 		at := ch.Created
 		ch.mu.Unlock()
 		if ok && (best == nil || at.Before(bestAt)) {
@@ -175,7 +187,7 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 
 // projectThreadsState lists the project's newest threads and their latest answers for the project
 // chat, after the owner's newest message.
-func (c *Controller) projectThreadsState(p *Project) string {
+func (c *Controller) projectThreadsState(p *Project, uid string) string {
 	type row struct {
 		title, id, state, last string
 		at                     time.Time
@@ -184,7 +196,7 @@ func (c *Controller) projectThreadsState(p *Project) string {
 	c.chatMu.Lock()
 	for _, ch := range c.chats {
 		ch.mu.Lock()
-		if ch.ProjectID == p.ID && ch.ParentID != "" {
+		if ch.ProjectID == p.ID && ch.ParentID != "" && owns(uid, ch.Owner) {
 			r := row{title: ch.Title, id: ch.ID, state: "answered", at: ch.Updated}
 			if ch.Busy != "" {
 				r.state = "working"

@@ -21,7 +21,7 @@ func ownerID(o string) string {
 	return o
 }
 
-func owns(uid, owner string) bool { return ownerID(owner) == uid }
+func owns(uid, owner string) bool { return ownerID(owner) == ownerID(uid) }
 
 // identify finds who a request is from without answering it: a session cookie or an API token. Nil if neither.
 func (c *Controller) identify(r *http.Request) *User {
@@ -55,7 +55,7 @@ type scope struct {
 
 // userAny are the routes a plain user may call without naming an item (what they return is already filtered).
 var userAny = map[string]bool{
-	"GET /api/me": true, "POST /api/me/prefs": true, "GET /api/state": true, "GET /api/state/events": true, "POST /api/logout": true,
+	"GET /api/me": true, "POST /api/me/prefs": true, "GET /api/users/names": true, "GET /api/state": true, "GET /api/state/events": true, "POST /api/logout": true,
 	"GET /api/sessions": true, "DELETE /api/sessions/{id}": true, "POST /api/sessions/logout-all": true,
 	"GET /api/apitokens": true, "POST /api/apitokens": true, "DELETE /api/apitokens/{id}": true,
 	"POST /api/password": true, "GET /api/scorecard": true, "GET /api/node-history": true,
@@ -202,6 +202,13 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 			writeJSON(w, 403, map[string]string{"error": "only an admin can do this"})
 			return
 		case scopeOwned:
+			if s.owned == "project" { // owners and the people it is shared with, by role (projectshare.go)
+				if !c.projectGate(w, u, pat, pathParam(pat, r.URL.Path, "id")) {
+					return
+				}
+				mux.ServeHTTP(w, r)
+				return
+			}
 			owner, ok := c.ownerOfItem(s.owned, pathParam(pat, r.URL.Path, "id"))
 			if ok && !owns(u.ID, owner) {
 				writeJSON(w, 404, map[string]string{"error": "not found"})
@@ -277,7 +284,7 @@ func (c *Controller) currentUser(id string) *User {
 // canUseProject reports whether the user may use the project: it exists and is theirs.
 func (c *Controller) canUseProject(u *User, id string) bool {
 	p := c.getProject(id)
-	return p != nil && owns(u.ID, p.Owner)
+	return p != nil && c.projectAccess(u.ID, p) != ""
 }
 
 // chatOwnerOf is the owner of a chat ("" when it is unknown, which counts as the admin's).

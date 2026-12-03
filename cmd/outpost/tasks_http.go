@@ -178,7 +178,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 			owner = ownerID(o)
 		}
 	}
-	if req.Project != "" && (proj == nil || (owner != "" && !owns(owner, proj.Owner))) {
+	if req.Project != "" && (proj == nil || (owner != "" && c.projectAccess(owner, proj) == "")) {
 		return nil, 404, errors.New("no such project")
 	}
 	if owner == "" && proj != nil {

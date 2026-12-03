@@ -42,6 +42,16 @@ another user's password; with `--clear` it prints a one-time link instead (add y
   task. A box left empty uses the cluster's value (Settings → Cluster, shown in grey), so nothing changes until someone sets one.
   A task, a saved task or a schedule uses its owner's defaults, and *Use for new chats* in a chat's instructions saves to your own
   defaults, not the cluster's. A person without the Paid permission cannot pick a paid planner (Claude, OpenRouter, Auto with API).
+- **Sharing a project**: the owner picks **Share…** in the project's ⋯ menu and adds people as **Can use** (chat, run tasks, read
+  and download files) or **Can edit** (also change the instructions and settings, and write files). The project's files,
+  instructions and searchable files are shared; **each person's conversations and tasks stay their own** (a person has their own
+  project conversation and sees only their own threads and tasks, and the owner's project chat is told only about the owner's own
+  tasks). Their tasks write to the shared files, one task runs in the project at a time. Only the owner renames, deletes,
+  duplicates, shares or changes git, and manages the searchable files (everyone's chats still search them). **Tasks of other
+  people never push or open pull requests with the owner's git token**: their rounds are committed in the project's repo only. A
+  person answers with the project's planner under their own paid-models permission and their own memory. Removing a person (or
+  disabling them) ends their access at once; their own conversations and tasks stay theirs. Deleting the project deletes
+  everyone's conversations in it. Admins can still open any item by its address.
 - **Spending**: a user sees only the cloud cost of their own tasks; admins see the whole ledger.
 - **Notifications**: the ntfy topic and the webhook are the admin's, so only admin-owned events go there. Other people's task events
   reach their own browser tabs.

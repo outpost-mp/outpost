@@ -53,11 +53,38 @@ function renderProjects() {
     const pills = [c.waiting ? `<span class="pill pj-needs">${c.waiting} waiting on you</span>` : '', c.working ? `<span class="pill pj-work">${c.working} working</span>` : '',
       c.idle ? `<span class="pill">${c.idle} idle</span>` : '', c.resolved ? `<span class="pill">${c.resolved} resolved</span>` : ''].join('');
     return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name">${p.pinned ? '<span class="pin-mark" aria-label="Pinned">📌</span>' : ''}▤ ${esc(p.name)}</span>
-      <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}${last ? ' · active ' + ago(last) : ''}</span>
+      <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}${last ? ' · active ' + ago(last) : ''}${pjIsOwner(p) ? (p.shared_with ? ' · 👥 shared with ' + p.shared_with : '') : ' · 👥 shared by ' + esc(p.shared_by || 'the owner')}</span>
       <span class="pj-card-pills">${pills || '<span class="muted">No tasks yet</span>'}</span></a>
       <button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
   }).join('');
   setHTML('projects-list', `<div class="pj-cards">${cards}${(projects || []).length ? '' : `<button class="pj-card pj-card-new" data-act="proj-new">＋ New project<span class="pj-card-sub">An empty folder, or a clone of a git repository</span></button>`}</div>`); // the header button covers it once there are cards
+}
+
+// ---------- sharing (projectshare.go) ----------
+const pjIsOwner = (p) => !p.role || p.role === 'owner';
+const pjCanEdit = (p) => pjIsOwner(p) || p.role === 'edit';
+async function openPjShare(id) {
+  const p = projectById(id); if (!p || !pjIsOwner(p)) return;
+  let rows, names;
+  try { [rows, names] = await Promise.all([api(`/api/projects/${encodeURIComponent(id)}/share`), api('/api/users/names')]); } catch (e) { toast(e.message, 4000); return; }
+  const left = names.filter((n) => !rows.some((r) => r.user_id === n.id));
+  const roleSel = (cur, attr) => `<select ${attr} aria-label="Access"><option value="use" ${cur === 'use' ? 'selected' : ''}>Can use</option><option value="edit" ${cur === 'edit' ? 'selected' : ''}>Can edit</option></select>`;
+  setHTML('pj-share-body', `<p class="hint">People you share with can chat and run tasks in <b>${esc(p.name)}</b> with its files and instructions. Their conversations and tasks stay their own. They can read every file in the project.</p>
+    ${left.length ? `<div class="share-add"><select id="pj-share-who" aria-label="Add a person"><option value="">Add a person…</option>${left.map((n) => `<option value="${esc(n.id)}">${esc(n.name)}</option>`).join('')}</select>${roleSel('use', 'id="pj-share-role"')}<button class="primary" id="pj-share-add">Add</button></div>` : '<p class="hint">Everyone on this controller already has access, or there is nobody else yet (add people under Users).</p>'}
+    <div class="share-row"><span class="grow"><b>${esc(me.name || 'You')}</b> <span class="muted">· you</span></span><span class="muted">Owner</span></div>
+    ${rows.map((r) => `<div class="share-row"><span class="grow"><b>${esc(r.name)}</b> <span class="muted">· added ${ago(r.added)}</span></span>${roleSel(r.role, `data-share-role="${esc(r.user_id)}"`)}<button class="small danger" data-share-rm="${esc(r.user_id)}">Remove</button></div>`).join('')}
+    <p class="hint share-note"><b>Can use:</b> chat, run tasks, read and download files. <b>Can edit:</b> also change instructions and settings, and write files. Only you can rename, delete, share or change git, and manage the searchable files. Tasks of other people never push to git. Deleting the project deletes everyone's conversations in it.</p>
+    <div class="modal-foot"><span class="spacer"></span><button class="primary" id="pj-share-done">Done</button></div>`);
+  const again = () => { closeModal('modal-pj-share'); return refresh().then(() => openPjShare(id)); };
+  const b = $('pj-share-body');
+  if ($('pj-share-add')) $('pj-share-add').onclick = async () => {
+    if (!$('pj-share-who').value) { toast('Pick a person'); return; }
+    try { await post(`/api/projects/${encodeURIComponent(id)}/share`, { user_id: $('pj-share-who').value, role: $('pj-share-role').value }); await again(); } catch (e) { toast(e.message, 4000); }
+  };
+  b.querySelectorAll('[data-share-role]').forEach((s) => { s.onchange = async () => { try { await post(`/api/projects/${encodeURIComponent(id)}/share`, { user_id: s.dataset.shareRole, role: s.value }); toast('Saved'); } catch (e) { toast(e.message, 4000); } }; });
+  b.querySelectorAll('[data-share-rm]').forEach((x) => { x.onclick = async () => { try { await api(`/api/projects/${encodeURIComponent(id)}/share/${encodeURIComponent(x.dataset.shareRm)}`, { method: 'DELETE' }); await again(); } catch (e) { toast(e.message, 4000); } }; });
+  $('pj-share-done').onclick = () => closeModal('modal-pj-share');
+  openModal('modal-pj-share');
 }
 
 // ---------- one project ----------
@@ -487,7 +514,8 @@ function renderProjectPage() {
   document.title = 'Outpost · ' + p.name;
   $('pj-name').textContent = p.name;
   setHTML('pj-switch', (projects || []).map((q) => `<option value="${esc(q.id)}" ${q.id === p.id ? 'selected' : ''}>${esc(q.name)}</option>`).join('') + '<option value="">All projects…</option>');
-  setHTML('pj-sub', `${p.files} file${p.files === 1 ? '' : 's'}${p.test_command ? ` · tests <code>${esc(p.test_command)}</code>` : ''}${p.git_url ? ` · git → <code>${esc(p.git_branch)}</code>${p.last_push ? ' · pushed ' + ago(p.last_push) : ''}` : ''}`);
+  $('pj-set-btn').classList.toggle('hidden', !pjCanEdit(p)); $('pj-stash-btn').classList.toggle('hidden', !pjIsOwner(p));
+  setHTML('pj-sub', `${p.files} file${p.files === 1 ? '' : 's'}${pjIsOwner(p) ? (p.shared_with ? ` · <span class="pill share-pill">Shared with ${p.shared_with}</span>` : '') : ` · <span class="pill share-pill">Shared by ${esc(p.shared_by || 'the owner')} · can ${p.role}</span>`}${p.test_command ? ` · tests <code>${esc(p.test_command)}</code>` : ''}${p.git_url ? ` · git → <code>${esc(p.git_branch)}</code>${p.last_push ? ' · pushed ' + ago(p.last_push) : ''}` : ''}`);
   const c = projectCounts(p.id);
   $('pj-threads-n').textContent = c.waiting || '';
   $('pj-threads-n').classList.toggle('hidden', !c.waiting);
@@ -738,12 +766,12 @@ function openPjSettings(id = pageArg) {
     <div class="row2"><div><label>Fix rounds</label>${sel('fix_rounds', [0, 1, 2, 3, 5, 8], p.fix_rounds, (v) => v, (state && state.default_fix_rounds) || 3)}</div><div><label>Test time limit</label>${sel('test_minutes', [0, 5, 10, 30, 60], p.test_minutes, (v) => v + ' min', (state && state.default_test_minutes) || 10)}</div></div>
     <label>Nodes <span class="hint">(tasks run only on nodes with this label; empty = any node)</span></label><input data-pf="node_label" data-id="${esc(p.id)}" value="${esc(p.node_label || '')}" placeholder="any label">
     <label class="toggle"><input type="checkbox" data-pf="review" data-id="${esc(p.id)}" ${p.review === false ? '' : 'checked'}> peer review</label>
-    ${p.git_url ? `<h4 class="pj-h4">Git</h4><p class="hint"><code>${esc(p.git_url)}</code> → branch <code>${esc(p.git_branch)}</code>${p.last_push ? ' · last push ' + ago(p.last_push) : ''}${p.last_pr ? ` · <a href="${esc(p.last_pr)}" target="_blank" rel="noopener">last pull request</a>` : ''}</p>
+    ${p.git_url && pjIsOwner(p) ? `<h4 class="pj-h4">Git</h4><p class="hint"><code>${esc(p.git_url)}</code> → branch <code>${esc(p.git_branch)}</code>${p.last_push ? ' · last push ' + ago(p.last_push) : ''}${p.last_pr ? ` · <a href="${esc(p.last_pr)}" target="_blank" rel="noopener">last pull request</a>` : ''}</p>
     <label class="toggle"><input type="checkbox" data-pf="git_push" data-id="${esc(p.id)}" ${p.git_push ? 'checked' : ''}> push each finished round to the branch</label>
     <label class="toggle"><input type="checkbox" data-pf="git_pr" data-id="${esc(p.id)}" ${p.git_pr ? 'checked' : ''}> also open a GitHub pull request</label>` : ''}
     <h4 class="pj-h4">Conversation</h4><p class="hint">The project conversation is answered by the planner chosen above (or, if left on default, the default planner in Settings → Tasks). With Claude or OpenRouter each answer is a small paid call, shown on the Spending page as "${esc(p.name)} · project chat".</p>
     <button class="small" data-act="proj-chat-clear" data-id="${esc(p.id)}">Clear conversation…</button>
-    <div class="modal-foot"><button class="danger" data-act="project-delete" data-id="${esc(p.id)}">Delete project…</button><span class="spacer"></span><button data-close>Cancel</button><button class="primary" data-act="project-save" data-id="${esc(p.id)}">Save</button></div>`);
+    <div class="modal-foot">${pjIsOwner(p) ? `<button class="danger" data-act="project-delete" data-id="${esc(p.id)}">Delete project…</button>` : ''}<span class="spacer"></span><button data-close>Cancel</button><button class="primary" data-act="project-save" data-id="${esc(p.id)}">Save</button></div>`);
   // The dialog body is built here, after the page-load binding of [data-close], so bind Cancel now.
   $('pj-set-body').querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal('modal-pj-settings'); });
   openModal('modal-pj-settings');
@@ -912,7 +940,7 @@ $('np-go').onclick = async () => {
 // ---------- Edit dialog: name and project instructions ----------
 function openPjEdit(id, focusName) {
   const p = projectById(id); if (!p) return;
-  setHTML('pj-edit-body', `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}">
+  setHTML('pj-edit-body', `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}" ${pjIsOwner(p) ? '' : 'readonly title="Only the owner can rename the project"'}>
     <label for="pj-edit-instr">Project instructions</label>
     <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files).</p>
     <textarea id="pj-edit-instr" rows="6" spellcheck="false" placeholder="e.g. Tests use pytest. Keep Python 3.9 compatible.">${esc(p.instructions || '')}</textarea>
@@ -963,19 +991,21 @@ function openProjMenu(id, x, y, from) {
   ctxProjId = id; ctxProjReturn = from || null;
   const item = (act, text, extra = '') => `<button role="menuitem" tabindex="-1" data-pctx="${act}" ${extra}>${text}</button>`;
   const m = $('proj-ctx');
+  const own = pjIsOwner(p), edit = pjCanEdit(p);
   m.innerHTML = [
     item('open-tab', 'Open in new tab'),
-    item('edit', 'Edit…<span class="kbd">F2</span>'),
-    item('pin', p.pinned ? 'Unpin from sidebar' : 'Pin to sidebar'),
+    edit ? item('edit', 'Edit…<span class="kbd">F2</span>') : '',
+    own ? item('pin', p.pinned ? 'Unpin from sidebar' : 'Pin to sidebar') : '',
+    own ? item('share', 'Share…') : '',
     '<hr>',
     item('new-task', 'New task in this project'),
-    item('duplicate', 'Duplicate'),
+    own ? item('duplicate', 'Duplicate') : '',
     item('copy-link', 'Copy link'),
     item('download', 'Download files (.zip)'),
-    item('settings', 'Settings…'),
+    edit ? item('settings', 'Settings…') : '',
     '<hr>',
     item('clear-chat', 'Clear conversation…'),
-    item('delete', 'Delete…<span class="kbd">Del</span>', 'class="danger"'),
+    own ? item('delete', 'Delete…<span class="kbd">Del</span>', 'class="danger"') : '',
   ].join('');
   m.setAttribute('aria-label', `Actions for ${p.name}`);
   m.classList.remove('hidden');
@@ -1011,12 +1041,13 @@ async function deleteProject(id) {
 
 async function runProjMenu(act, id) {
   const p = projectById(id);
-  closeProjMenu(!['edit', 'settings', 'duplicate'].includes(act));
+  closeProjMenu(!['edit', 'settings', 'duplicate', 'share'].includes(act));
   if (!p) return;
   try {
     switch (act) {
       case 'open-tab': openTab('#/projects/' + id); break;
       case 'edit': openPjEdit(id, false); break;
+      case 'share': openPjShare(id); break;
       case 'pin':
         await post(`/api/projects/${id}`, { pinned: !p.pinned }); p.pinned = !p.pinned;
         renderSidePins(); if (page === 'projects') renderProjects();

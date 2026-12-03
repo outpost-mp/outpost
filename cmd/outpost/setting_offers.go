@@ -297,7 +297,7 @@ func (c *Controller) handleSettingOffer(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, 404, map[string]string{"error": "no such project"})
 			return
 		}
-		s.chat = c.projectConvChat(s.project, true) // the card is on a message of the project's conversation chat
+		s.chat = c.projectConvChatFor(s.project, c.me(r).ID, true) // the card is on a message of the project's conversation chat
 	default:
 		writeJSON(w, 400, map[string]string{"error": "name the chat or project"})
 		return

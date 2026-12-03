@@ -381,12 +381,12 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		taskLive.changed("chat_" + ch.ID)
 	case req.Project != "":
 		p := c.getProject(req.Project)
-		if p == nil || !owns(c.me(r).ID, p.Owner) {
+		if p == nil || c.projectAccess(c.me(r).ID, p) == "" {
 			writeJSON(w, 404, map[string]string{"error": "no such project"})
 			return
 		}
-		// The suggestion is on a message of the project's conversation chat.
-		if ch := c.projectConvChat(p, false); ch != nil {
+		// The suggestion is on a message of the person's project conversation chat.
+		if ch := c.projectConvChatFor(p, c.me(r).ID, false); ch != nil {
 			ch.mu.Lock()
 			for i := range ch.Messages {
 				if ch.Messages[i].ID == req.Msg {

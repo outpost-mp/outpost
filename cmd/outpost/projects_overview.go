@@ -74,10 +74,11 @@ func (c *Controller) handleProjectOverview(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 404, map[string]string{"error": "no such project"})
 		return
 	}
+	me := c.me(r).ID
 	c.mu.Lock()
 	var list []*Task
 	for _, t := range c.tasks {
-		if t.ProjectID == p.ID {
+		if t.ProjectID == p.ID && owns(me, t.Owner) { // in a shared project everyone sees their own tasks
 			list = append(list, t)
 		}
 	}
@@ -127,7 +128,7 @@ func (c *Controller) handleProjectOverview(w http.ResponseWriter, r *http.Reques
 		files = files[:overviewMaxFiles]
 	}
 	out.Files = files
-	out.Chat = c.projectChatViewFor(p)
+	out.Chat = c.projectChatViewFor(p, c.me(r).ID)
 	out.Events = p.projectEventsCopy()
 	writeJSON(w, 200, out)
 }

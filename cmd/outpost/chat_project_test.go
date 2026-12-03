@@ -294,7 +294,7 @@ func TestMigrateProjectChats(t *testing.T) {
 		t.Fatalf("chat.json changed:\n%s", got)
 	}
 	// The page's view is the same conversation in its old shape.
-	v := c.projectChatViewFor(p)
+	v := c.projectChatViewFor(p, p.Owner)
 	if len(v.Messages) != 3 || v.Messages[1].Who != "Claude · Sonnet" || v.Messages[1].Tasks[0] != "task_1" || v.Messages[0].Time.IsZero() || v.Busy {
 		t.Fatalf("view %+v", v)
 	}
@@ -498,7 +498,7 @@ func TestProjectChatCloudPlanner(t *testing.T) {
 	if len(bodies()) < 1 || !strings.Contains(systemText(bodies()[0]), "[start task]") {
 		t.Fatal("the cloud planner did not get the project text")
 	}
-	v := c.projectChatViewFor(p)
+	v := c.projectChatViewFor(p, p.Owner)
 	if len(v.Messages) != 3 || v.Messages[2].Tasks[0] != tk.ID || v.Busy {
 		t.Fatalf("view %+v", v)
 	}
@@ -560,7 +560,7 @@ func TestProjectChatCompatTaskStopClear(t *testing.T) {
 	ch.mu.Lock()
 	ch.Busy = ""
 	ch.mu.Unlock()
-	if w := call(c.handleProjectChatClear, "DELETE", "/x", ""); w.Code != 200 || len(c.projectChatViewFor(p).Messages) != 0 {
+	if w := call(c.handleProjectChatClear, "DELETE", "/x", ""); w.Code != 200 || len(c.projectChatViewFor(p, p.Owner).Messages) != 0 {
 		t.Fatalf("clear %d", w.Code)
 	}
 }
