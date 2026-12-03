@@ -24,8 +24,30 @@
   try { const k = localStorage.getItem('outpost.settingsSec'); const i = links.findIndex((a) => a.dataset.sec === k); if (i >= 0) start = i; } catch (e) { /* storage blocked */ }
   show(start);
 })();
+// Mine → Defaults: the person's own planner and instructions; empty uses the cluster's (userprefs.go).
+async function loadPrefs() {
+  let p;
+  try { p = (await api('/api/me')).prefs; } catch (e) { return; }
+  if (!p) return;
+  if (!state) state = await api('/api/state').catch(() => null);
+  const cl = p.cluster_default_planner || 'claude';
+  $('pref-planner').innerHTML = `<option value="">Cluster default (${esc(cl === 'auto' ? 'Auto: best ready node' : cl === 'auto_api' ? 'Auto: nodes first, else API' : cl.startsWith('node:') ? 'a node' : cl)})</option>` + (state ? plannerOptions(p.default_planner) : '');
+  $('pref-chat').value = p.chat_instructions || '';
+  $('pref-chat').placeholder = p.cluster_chat_instructions ? 'Cluster default: ' + p.cluster_chat_instructions : 'Cluster default: none';
+  $('pref-task').value = p.task_instructions || '';
+  $('pref-task').placeholder = p.cluster_task_instructions ? 'Cluster default: ' + p.cluster_task_instructions : 'Cluster default: none';
+  $('pref-save').disabled = !p.has_account;
+  $('pref-save').title = p.has_account ? '' : 'There are no accounts yet; the defaults are under Cluster';
+}
+$('pref-save').onclick = async () => {
+  try {
+    await post('/api/me/prefs', { default_planner: $('pref-planner').value, chat_instructions: $('pref-chat').value, task_instructions: $('pref-task').value });
+    toast('Defaults saved'); loadPrefs();
+  } catch (err) { toast(err.message); }
+};
 async function loadSettings() {
   try { settings = await api('/api/settings'); } catch (e) { return; }
+  loadPrefs();
   if (settings.limited) { // a plain user: only their own memory, password, sessions and tokens
     loadMemory(); loadSecurity();
     return;

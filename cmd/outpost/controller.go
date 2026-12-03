@@ -421,6 +421,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /api/openrouter/models", c.auth(c.handleOpenRouterModels))
 	mux.HandleFunc("POST /api/password", c.auth(c.handleChangePassword))
 	mux.HandleFunc("GET /api/me", c.auth(c.handleMe))
+	mux.HandleFunc("POST /api/me/prefs", c.auth(c.handlePrefs))
 	mux.HandleFunc("GET /api/users", c.authAdmin(c.handleListUsers))
 	mux.HandleFunc("POST /api/users", c.authAdmin(c.handleCreateUser))
 	mux.HandleFunc("POST /api/users/{id}", c.authAdmin(c.handleUpdateUser))

@@ -36,8 +36,12 @@ another user's password; with `--clear` it prints a one-time link instead (add y
 - **Shared, read-only for users**: the cluster. Nodes and Models show everything but their controls are greyed out, and the
   controller refuses the requests (403). Users cannot add nodes, load or remove models, change update sources, certificates, backups,
   API keys, the Ready models settings or any other cluster setting.
-- **Settings** has two groups: **Mine** (memory, display, password, sessions, API tokens, connect a tool) for everyone, and
+- **Settings** has two groups: **Mine** (defaults, memory, display, password, sessions, API tokens, connect a tool) for everyone, and
   **Cluster (admins)** for the rest. Users see only the first.
+- **Defaults (Mine → Defaults)**: each person has their own default planner, instructions for new chats and instructions for every
+  task. A box left empty uses the cluster's value (Settings → Cluster, shown in grey), so nothing changes until someone sets one.
+  A task, a saved task or a schedule uses its owner's defaults, and *Use for new chats* in a chat's instructions saves to your own
+  defaults, not the cluster's. A person without the Paid permission cannot pick a paid planner (Claude, OpenRouter, Auto with API).
 - **Spending**: a user sees only the cloud cost of their own tasks; admins see the whole ledger.
 - **Notifications**: the ntfy topic and the webhook are the admin's, so only admin-owned events go there. Other people's task events
   reach their own browser tabs.

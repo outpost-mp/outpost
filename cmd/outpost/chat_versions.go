@@ -277,10 +277,7 @@ func (c *Controller) handleChatInstructions(w http.ResponseWriter, r *http.Reque
 	ch.saveLocked()
 	ch.mu.Unlock()
 	if req.Default {
-		c.mu.Lock()
-		c.settings.ChatInstructions = text
-		c.saveSettingsLocked()
-		c.mu.Unlock()
+		c.setChatInstrDefault(c.me(r).ID, text)
 	}
 	taskLive.changed("chat_" + ch.ID)
 	writeJSON(w, 200, map[string]bool{"ok": true})

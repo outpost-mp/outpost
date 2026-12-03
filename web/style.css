@@ -2076,3 +2076,4 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .taskopts .opts-grid { flex-wrap: wrap; min-width: 0; }
 .taskopts .opts-grid > *, .taskopts select { min-width: 0; max-width: 100%; }
 @media (max-width: 700px) { .taskopts .opts-grid .opt-field { flex: 1 1 100%; } }
+.pref-lbl { display: block; margin-top: 10px; }

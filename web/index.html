@@ -470,6 +470,7 @@
       <div class="settings set-layout">
         <nav class="set-nav" id="set-nav" aria-label="Settings sections">
           <span class="set-nav-h">Mine</span>
+          <a href="#set-defaults" data-sec="defaults">Defaults</a>
           <a href="#set-mem" data-sec="mem">Memory</a>
           <a href="#set-ui" data-sec="ui">Display</a>
           <a href="#set-sec" data-sec="sec">Security and tokens</a>
@@ -485,6 +486,20 @@
         <div class="set-main">
         <div class="set-search"><span class="ss-ico" aria-hidden="true">⌕</span><input id="set-q" type="search" placeholder="Search settings" autocomplete="off" aria-label="Search settings"><kbd class="ss-kbd" aria-hidden="true">/</kbd><button class="ss-x hidden" id="set-q-x" aria-label="Clear search">✕</button></div>
         <div class="ss-none hidden" id="set-none"></div>
+        <section class="set-sec" id="set-defaults">
+          <h2 class="set-sec-title">Defaults</h2>
+          <div class="card">
+            <p class="hint">Your own starting points. Leave a box empty to use the cluster's setting, shown in grey. Saved tasks and schedules you made use your defaults.</p>
+            <label for="pref-planner">Default planner</label>
+            <select id="pref-planner"></select>
+            <label for="pref-chat" class="pref-lbl">Instructions for new chats</label>
+            <textarea id="pref-chat" rows="3" maxlength="4000"></textarea>
+            <label for="pref-task" class="pref-lbl">Instructions for every task</label>
+            <textarea id="pref-task" rows="3" maxlength="8000"></textarea>
+            <p class="hint">A task's instructions are put at the top of every planner, worker, reviewer and fix prompt of tasks you create from now on.</p>
+            <div class="modal-foot"><button class="primary" id="pref-save">Save</button></div>
+          </div>
+        </section>
         <section class="set-sec" id="set-mem">
           <h2 class="set-sec-title">Memory</h2>
         <div class="card">
@@ -591,7 +606,7 @@
         <p class="hint">Switches and dropdowns on this page save as you change them; boxes you type into have their own Save button.</p>
         <div class="section-head"><h2>Planner</h2></div>
         <div class="card">
-          <label for="set-planner">Default planner</label><select id="set-planner"></select>
+          <label for="set-planner">Default planner (for everyone who has not set their own)</label><select id="set-planner"></select>
           <label>Order for Auto (local + API) <span class="hint">(tried top to bottom; untick to skip a provider)</span></label>
           <div id="set-autoorder" class="auto-order"></div>
           <label class="check"><input type="checkbox" id="set-websearch"> Let the planner search the web (Claude or OpenRouter planner only; about $0.01 per search on Claude, about $0.004 per result on OpenRouter; counted against the task cap)</label>
@@ -611,7 +626,7 @@
           <label class="check"><input type="checkbox" id="set-agent"> Agent mode: fixers and investigators read files, search, run commands and ask you questions, up to 30 tool calls and 20 minutes each. Off uses one request per fix.</label>
           <div class="modal-foot"><button class="primary" id="set-run-save">Save</button></div>
         </div>
-        <div class="section-head"><h2>Project instructions</h2></div>
+        <div class="section-head"><h2>Project instructions (for everyone who has not set their own)</h2></div>
         <div class="card">
           <p class="hint">Standing rules (like <code>CLAUDE.md</code>) put at the top of every planner, worker, reviewer and fix prompt of tasks you create from now on. A file named <code>OUTPOST.md</code> at the root of a task's files is added too. Keep it short; it is cut at 8,000 characters.</p>
           <textarea id="set-instr" rows="6" maxlength="8000" placeholder="e.g. Vendor all dependencies. No cgo. Keep the web UI vanilla JS."></textarea>
