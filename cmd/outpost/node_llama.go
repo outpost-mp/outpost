@@ -205,7 +205,8 @@ type llamaMgr struct {
 	lastErr  string
 	logTail  *tailBuf
 	stopping bool
-	gen      int // bumps on every start/stop so stale watchers exit
+	gen      int           // bumps on every start/stop so stale watchers exit
+	fwds     []*rpcForward // loopback forwarders to the helpers of a TLS pool (node_rpc_forward.go)
 
 	// idle unload: after idleAfter without a request the process is stopped and
 	// cold remembers what to load again when the next request arrives.
@@ -272,7 +273,10 @@ func (l *llamaMgr) stopProc() {
 	cmd, exited := l.cmd, l.exited
 	l.cmd, l.exited, l.ready, l.model = nil, nil, false, ""
 	l.gen++
+	fwds := l.fwds
+	l.fwds = nil
 	l.mu.Unlock()
+	stopRPCForwards(fwds)
 	if cmd != nil {
 		l.n.pushHeartbeat()
 	}
@@ -506,8 +510,17 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	if ml.GPULayers != "" {
 		args = append(args, "-ngl", ml.GPULayers)
 	}
-	if len(ml.RPC) > 0 {
-		args = append(args, "--rpc", strings.Join(ml.RPC, ","))
+	rpcAddrs := append([]string(nil), ml.RPC...) // plain helpers
+	var fwds []*rpcForward
+	if len(ml.RPCPeers) > 0 { // TLS helpers: llama-server talks to loopback forwarders
+		f, addrs, err := startRPCForwards(ml.RPCPeers)
+		if err != nil {
+			return err
+		}
+		fwds, rpcAddrs = f, append(rpcAddrs, addrs...)
+	}
+	if len(rpcAddrs) > 0 {
+		args = append(args, "--rpc", strings.Join(rpcAddrs, ","))
 	}
 	if !hasJinjaArg(ml.ExtraArgs) {
 		args = append(args, "--jinja") // the model's own chat template, which tool calling needs
@@ -520,15 +533,19 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	cmd.Stdout, cmd.Stderr = tail, tail
 	cmd.WaitDelay = 5 * time.Second // don't hang on output pipes a stray child keeps open
 	if err := cmd.Start(); err != nil {
+		stopRPCForwards(fwds)
 		return err
 	}
 	exited := make(chan struct{})
 	log.Printf("llama-server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
 	l.mu.Lock()
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
+	oldFwds := l.fwds
+	l.fwds = fwds
 	l.gen++
 	gen := l.gen
 	l.mu.Unlock()
+	stopRPCForwards(oldFwds)
 	go l.watch(cmd, exited, gen, rt, ml, modelPath, restarts)
 	return nil
 }

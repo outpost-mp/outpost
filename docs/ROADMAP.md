@@ -2,7 +2,7 @@
 
 This is the one document for what Outpost does, what was built when, what is proposed and what was dropped. The full behaviour of each feature is on the topic pages listed in [USER-GUIDE.md](USER-GUIDE.md); this page is the plan and the status. It replaces the separate roadmap and ideas lists that used to live outside the repo.
 
-Status (updated 2026-11-30): **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0; rows 24 and on are either proposals (24, 37) or built after 0.8.0 (25 to 36, 38 to 40, 44 to 50; see "Built since 0.8.0").** The release labels below (0.7, 0.8, 0.9, 1.0, 1.1) are the original 2026-10 grouping, which was folded into 0.8.0. The base version moved to **1.0.0** on 2026-11-28, at the owner's say-so, right before the multi-user work.
+Status (updated 2026-11-30): **Rows 1 to 4 shipped in 0.7.0; rows 5 to 23 shipped together in 0.8.0; rows 24 and on are either proposals (37) or built (24 in row 57) or built after 0.8.0 (25 to 36, 38 to 40, 44 to 50; see "Built since 0.8.0").** The release labels below (0.7, 0.8, 0.9, 1.0, 1.1) are the original 2026-10 grouping, which was folded into 0.8.0. The base version moved to **1.0.0** on 2026-11-28, at the owner's say-so, right before the multi-user work.
 Version policy: patch numbers go up automatically on every merge to main; the minor rolls after patch 19 (0.8.19 to 0.9.0); a major bump (1.0.0, 2.0.0) is chosen deliberately. Two-digit parts such as 0.10.0 are allowed. Threads never edit `const Version`.
 
 Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 0.8.0 on has been tested on the real cluster, real Windows or a real Mac**, apart from what the owner reports back; see the build notes below and [known-limits.md](known-limits.md).
@@ -67,6 +67,7 @@ Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 
 | 54 | llama.cpp source settings, owner's ask 2026-12-02: Settings → Updates can hold every node to one llama.cpp build (a tag such as b6789) and name the GitHub repository builds come from; empty (the default) keeps today's newest release from ggml-org/llama.cpp. A build that fails on a node is not fetched again for that node for an hour, and a model that will not load on a build installed just for it sends the node back to its previous build | 1.0 | M | Built (this PR); untested on a real node |
 | 55 | Ideas borrowed from Turnstone (reviewed 2026-12-04, owner approved three): **55a** Check cluster notes a node whose llama.cpp build differs from the pinned build (or from the build most nodes run); **55b** risk flags on agent commands; **55c** a per-project Agent commands setting (run all and flag risky, ask before risky, ask before every). `outpost doctor` and Check cluster already existed. Skipped: Slack/Discord gateway, SSO/Postgres, prompt optimizer, Python SDK, hash routing. | 1.0 | S | 55a built (#372); 55b built (#374: warning in the task log, nothing blocked); 55c built (this PR, per the owner's "build" on the mockup in build-shots/agent-command-policy; all three options kept); untested on a real cluster |
 | 56 | Streamed tool calls on `/v1` (plan C11, approved 2026-12-04): a streaming `/v1/chat/completions` request with tools now forwards each tool-call fragment as llama-server produces it (new `StreamTools` spec flag, node `job.output` stream `tools`, `tool` live events), instead of one chunk at the end; an older node still works through the end-of-stream fallback | 1.0 | S | Built (this PR); untested: real editors (Continue, Cursor) and a real model's tool-call stream |
+| 57 | Pooling over authenticated TLS (row 24, approved 2026-12-04): a helper's RPC server stays on loopback and is reached through the peer server (port 8444, ALPN `outpost-rpc/1`) over a pinned certificate with a per-helper pool token; the main node runs loopback forwarders for `--rpc` (`transfer/stream.go`, `node_rpc.go`, `node_rpc_forward.go`, `ModelLoad.RPCPeers`). Pools with an older node fall back to the plain gatekeeper port | 1.0 | L | Built (this PR); **untested on the real cluster**: speed cost of the TLS hop (measure with the controller-side pooled token rate before and after), Windows and macOS, a helper restart mid-pool |
 
 Sizes: S is about a session of work, M two or three, L more than three. Each release ends with the build, test and zip routine described in `CLAUDE.md`.
 
@@ -423,7 +424,7 @@ Asked 2026-12-02 after the README question "how do dependencies like llama.cpp g
 
 **Today:** pooling is opt-in (Settings, off by default) and documented as trusted-LAN only. A helper runs llama.cpp's `ggml-rpc-server` on loopback behind a gatekeeper on port 50052 that checks the source IP. There is no authentication and no encryption on that port. This was the response to the security audit finding (Mark, 2026-10-28: document as trusted-LAN-only and off by default; long term, tunnel it).
 
-**Proposal (not approved, not built):** remove the raw RPC port. Carry the RPC byte stream inside a connection that is already authenticated and encrypted, so a helper listens on loopback only and nothing else on the network can reach it.
+**Built as row 57 (2026-12-04), option 2 (direct node to node); the proposal as written:** remove the raw RPC port. Carry the RPC byte stream inside a connection that is already authenticated and encrypted, so a helper listens on loopback only and nothing else on the network can reach it.
 
 Two options:
 
@@ -438,7 +439,7 @@ Two options:
 - **Remaining exposure:** a compromised helper or main node still gets full RPC power over the other; the tunnel fixes the network attacker, not a rogue member.
 - **llama.cpp changes:** whether upstream adds RPC authentication or TLS makes the forwarders unnecessary.
 
-When this ships, the gatekeeper and its port go away and the "trusted LAN only" wording can be relaxed.
+The gatekeeper stays only as the fallback for pools that include a node on an older version. **Measure the speed cost on the cluster before relying on it** (snapshot node01 and node02 first).
 
 ---
 
