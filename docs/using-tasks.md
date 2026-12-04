@@ -288,7 +288,10 @@ for a short summary and the round continues with whatever it changed.
 - **Risky commands are flagged.** Before the agent runs a command, a simple rule check (no model) looks for
   a download piped into a shell, uploads and remote connections (`curl -d`, `scp`, `ssh`, `nc`), `git push`,
   `sudo`, reading secrets (`printenv`, `~/.ssh`) and deletes outside the project. A match adds a warning
-  to the task's log with the reason; the command still runs.
+  to the task's log with the reason. By default the command still runs. In **Project settings → Agent commands**
+  you can instead have the agent **ask before risky commands** or **before every command**: the question appears in
+  the task thread with **Run it** and **Skip it** (typing an answer skips the command and passes your words on).
+  A scheduled run nobody is watching skips such commands instead of waiting.
 - **Turn it off** in Settings (**Agent mode**): fix rounds and the planner go back to single
   requests, and the planner stops proposing investigate subtasks.
 
