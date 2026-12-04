@@ -276,11 +276,11 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		if !c.poolingOn() {
 			return errors.New("memory pooling is off; enable it under Settings first")
 		}
-		endpoints, err := c.startHelpers(ctx, id, pool, build)
+		endpoints, peers, err := c.startHelpers(ctx, id, pool, build)
 		if err != nil {
 			return err
 		}
-		ml.RPC = endpoints
+		ml.RPC, ml.RPCPeers = endpoints, peers
 	}
 	// 2. model files (and the draft model's, for speculative decoding)
 	if err := c.ensureModelOnNode(ctx, id, nc, m); err != nil {
