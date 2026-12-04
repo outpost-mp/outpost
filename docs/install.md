@@ -201,7 +201,7 @@ System Settings > Privacy & Security > Local Network if it is listed.
 **Check cluster.** Once nodes are added, **Check cluster** on the Nodes page tests every online node in one go:
 a 16-token call to its loaded model, an `echo` command (if commands are on), a connection from the controller to
 its file-sharing port, free disk on the models folder (warns under 10 GB), its clock against the controller's
-(warns past 30 s) and its version. Each problem comes with a sentence on what it breaks and, where there is one,
+(warns past 30 s), its version and its llama.cpp build (a node on a different build from the pinned one, or from the one most nodes run, gets a note). Each problem comes with a sentence on what it breaks and, where there is one,
 a command to fix it (for example opening the firewall port or turning on time sync). Offline nodes are listed but
 not tested. The check changes nothing and only the last run is kept, in memory.
 
