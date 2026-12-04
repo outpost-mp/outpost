@@ -386,7 +386,7 @@ A saved task can be marked **Headless**: every run is unattended (no questions, 
 
 ### Ideas not built or not decided
 
-Build plans for every open item below, and for the approved command line (row 37), per-person defaults and project sharing, are in [plans/2026-12-roadmap-plans.md](plans/2026-12-roadmap-plans.md) (2026-12-02). The controller-stored model release button (PR #65) and the macOS menu bar item (PR #67) were already built.
+Build plans for every open item below are in [plans/2026-12-roadmap-plans.md](plans/2026-12-roadmap-plans.md) (2026-12-02, refined 2026-12-04 with a ranked recommendation at the top). The approved items (rows 37, 52 and 53) are built, so their plans were removed from that file. The controller-stored model release button (PR #65) and the macOS menu bar item (PR #67) were already built.
 
 
 - **Read-only share link for a task** (idea 46 of the 2026-11-05 list): an expiring scoped link, default 24 hours, revocable. Low value for one person; not built.
