@@ -521,5 +521,6 @@ func (c *Controller) failTask(t *Task, err error) {
 	t.setStatus("failed")
 	c.notifyTask(t, "failed", err.Error())
 	go c.taskFinishedToChat(t)
+	go c.chainNext(t)
 	t.logf("error", "%v", err)
 }

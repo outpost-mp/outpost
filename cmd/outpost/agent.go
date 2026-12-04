@@ -370,6 +370,9 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		t.logf("warn", "%s: risky command (%s): %s", a.label, strings.Join(risks, "; "), firstLine(command, 160))
 	}
 	if !a.mayRun(ctx, command, risks) {
+		t.mu.Lock()
+		t.Declined = true
+		t.mu.Unlock()
 		return commandDeclined
 	}
 	execs := c.execNodesFor(t)
