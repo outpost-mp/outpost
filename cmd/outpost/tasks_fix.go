@@ -356,6 +356,7 @@ func (c *Controller) finishTask(t *Task) {
 	t.mu.Unlock()
 	c.notifyTask(t, "done", "Finished. Download the result from the task page.")
 	go c.taskFinishedToChat(t)
+	go c.chainNext(t)
 	t.mu.Lock()
 	learn := t.ProjectID != "" && t.TestStatus == "failing"
 	t.mu.Unlock()

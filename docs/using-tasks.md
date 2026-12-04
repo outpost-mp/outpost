@@ -412,6 +412,8 @@ run is still going. A run missed while the controller was off (a restart or an u
 when it comes back if it is less than an hour late, and the saved task says *Started late*; an older
 miss is skipped and noted as *Missed the run at …*.
 
+**Task chains.** A saved task can name another saved task of yours to run when one of its runs ends (`then` and `then_when` on `POST /api/templates/{id}`; the select in the Scheduled page's saved-task dialog is added after its mockup review). `then_when` is `passed` (the default: the task is done and its tests are not failing) or `always` (also after a failure; a cancelled task never goes on). The next task starts in its own project with that project's files, as any run would, and shows in its history as *chain* with the step it followed. A chain stops, and says why in the next saved task's history, when the next step is missing or someone else's, would run twice in the same chain, would be the 11th step, when schedules are paused, or when an agent command was not approved in the previous step. You cannot save a chain that leads back to itself; a Headless saved task can only be followed by another Headless one.
+
 **Headless saved tasks.** Tick **Headless** under **Edit request…** (Scheduled page) and every run of that
 saved task works like a scheduled one, however it starts: **Run now**, a schedule, or an outside call. The
 planner asks no questions, the plan approves itself, agent questions are answered by the agent itself, and

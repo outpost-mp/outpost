@@ -167,6 +167,11 @@ type Task struct {
 	// plan is approved on its own (templates.go). Template is the saved task.
 	Unattended bool   `json:"unattended,omitempty"`
 	Template   string `json:"template,omitempty"`
+	// Chain lists the saved tasks that already ran in this chain, this task's own last (chains.go).
+	Chain []string `json:"chain,omitempty"`
+	// Declined: the agent wanted to run a command that was not approved, so the work may be incomplete;
+	// a chain does not go on after such a task.
+	Declined bool `json:"declined,omitempty"`
 	// FromChat: the project conversation started it on the owner's behalf, so
 	// its first plan starts on its own unless something needs the owner
 	// (autoApproveHold in tasks_plan.go).
