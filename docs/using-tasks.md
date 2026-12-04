@@ -285,6 +285,10 @@ for a short summary and the round continues with whatever it changed.
 - **Cost.** The conversation is sent again on every step, so a long agent run costs more than a
   single request (the Claude system prompt and the conversation so far are cached). The spending
   cap is checked before every step. Ordinary subtasks are still written in one request each.
+- **Risky commands are flagged.** Before the agent runs a command, a simple rule check (no model) looks for
+  a download piped into a shell, uploads and remote connections (`curl -d`, `scp`, `ssh`, `nc`), `git push`,
+  `sudo`, reading secrets (`printenv`, `~/.ssh`) and deletes outside the project. A match adds a warning
+  to the task's log with the reason; the command still runs.
 - **Turn it off** in Settings (**Agent mode**): fix rounds and the planner go back to single
   requests, and the planner stops proposing investigate subtasks.
 

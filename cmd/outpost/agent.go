@@ -365,6 +365,9 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		t.logf("info", "%s: skipped a command outside the project (%s): %s", a.label, w, firstLine(command, 120))
 		return scopeRefusal(w)
 	}
+	if risks := commandRisks(command); len(risks) > 0 {
+		t.logf("warn", "%s: risky command (%s): %s", a.label, strings.Join(risks, "; "), firstLine(command, 160))
+	}
 	execs := c.execNodesFor(t)
 	if len(execs) == 0 {
 		return "error: no node has exec enabled, so commands cannot run. Reason from the code instead."
