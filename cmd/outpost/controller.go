@@ -154,7 +154,7 @@ type Controller struct {
 	nodes      map[string]*NodeRec
 	conns      map[string]*nodeConn
 	lastHB     map[string]*Heartbeat
-	hist       map[string]*nodeHist // last hour per node, memory only (nodehist.go)
+	hist       map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
 	lastSeen   map[string]time.Time
 	tokens     map[string]time.Time
 	usedTok    map[string]usedToken // token id -> who used it (so the Add node dialog can move on)
@@ -280,6 +280,7 @@ func runController(args []string) error {
 		return err
 	}
 	c.migratePooling()
+	c.loadHist()
 	allow, err := parseSetupAllow(*setupFrom)
 	if err != nil {
 		return err
@@ -312,6 +313,7 @@ func runController(args []string) error {
 	go c.templateLoop()
 	go c.modelVerifyLoop()
 	go c.stallLoop()
+	go c.histSaveLoop()
 	if c.localNodeOn() {
 		c.startLocalNode()
 	}

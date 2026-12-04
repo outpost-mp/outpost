@@ -163,8 +163,7 @@ The node's details (click its row on the Nodes page, or its › button) show a *
 value: the chart, the latest value and the range. Points are 30-second averages of the heartbeats; speed is the
 measured benchmark speed of the loaded model, so it shows a gap while no model is loaded. All charts share one time axis, so a point lines up across rows. Hover a chart for a marker and a tooltip with the value and the local time of the nearest step (for example "55% · 10:49 PM").
 
-The history is kept in the controller's memory only. Nothing is written to disk and nodes keep nothing, so a
-controller restart or update starts the charts empty again.
+The last hour (30-second points) is kept in the controller's memory only. Alongside it the controller keeps **seven days of 5-minute averages** per node (about 40 KB a node), saved to `nodehist.json` in its data folder every ten minutes and when it stops, so a restart or update keeps them (the last few minutes before a hard crash are lost). Nodes keep nothing. `GET /api/node-history?range=1h|24h|7d` returns them; the 24h and 7d switch in the node details is being added after a mockup review.
 
 **GPU temperature** is read on Linux from the GPU's hwmon sensor (AMD and Intel drivers). It shows next to the
 GPU on the card and as a chart, and turns red at 85 °C. On Linux NVIDIA cards are read with `nvidia-smi` (installed with the driver). Windows and
