@@ -130,6 +130,7 @@ func (c *Controller) runClusterCheck() {
 		}(row)
 	}
 	wg.Wait()
+	c.checkBuilds(rows)
 	c.check.mu.Lock()
 	now := time.Now()
 	c.check.Running, c.check.Ended = false, &now
@@ -288,4 +289,57 @@ func shortErr(err error) string {
 		s = s[:57] + "..."
 	}
 	return s
+}
+
+// buildNotes says which nodes run a llama.cpp build other than the one the
+// cluster should be on: the pinned build when one is set in Settings, otherwise
+// the build most online nodes run (the newest one on a tie). builds maps a node
+// ID to its installed build tag; nodes with no build installed are left out.
+func buildNotes(builds map[string]string, pin string) map[string]string {
+	want := pin
+	reason := "the pinned build"
+	if want == "" {
+		reason = "the build most nodes run"
+		count := map[string]int{}
+		for _, b := range builds {
+			count[b]++
+		}
+		for b, n := range count {
+			if want == "" || n > count[want] || (n == count[want] && buildNumber(b) > buildNumber(want)) {
+				want = b
+			}
+		}
+	}
+	out := map[string]string{}
+	if want == "" {
+		return out
+	}
+	for id, b := range builds {
+		if b != want {
+			out[id] = fmt.Sprintf("runs llama.cpp %s, not %s (%s). Models may load or speed differently there; open Settings, then Updates to bring every node to one build.", b, want, reason)
+		}
+	}
+	return out
+}
+
+// checkBuilds adds a note to every online node whose llama.cpp build differs
+// from the rest of the cluster (see buildNotes).
+func (c *Controller) checkBuilds(rows []*checkRow) {
+	builds := map[string]string{}
+	c.mu.Lock()
+	for _, row := range rows {
+		if !row.Online {
+			continue
+		}
+		if n := c.nodes[row.ID]; n != nil && n.Hello != nil && n.Hello.Runtime != nil && n.Hello.Runtime.Build != "" {
+			builds[row.ID] = n.Hello.Runtime.Build
+		}
+	}
+	c.mu.Unlock()
+	notes := buildNotes(builds, c.llamaPin())
+	for _, row := range rows {
+		if text, ok := notes[row.ID]; ok {
+			c.addNote(row, "warn", text, "")
+		}
+	}
 }
