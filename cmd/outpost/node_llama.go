@@ -636,6 +636,13 @@ const maxThinkKeep = 64 << 10
 // chatP is chat with an optional prompt-progress callback.
 // emit gets reasoning (thinking models) with reasoning true, the answer with false.
 func (l *llamaMgr) chatP(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress)) (*InferenceOutput, *ErrInfo) {
+	return l.chatT(ctx, spec, emit, prog, nil)
+}
+
+// chatT is chatP with an optional tool-call callback: tool gets every streamed
+// tool_calls fragment as llama-server sends it (OpenAI delta shape), so the
+// controller can pass them on to /v1 clients while the model is still writing.
+func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta)) (*InferenceOutput, *ErrInfo) {
 	if e := l.wake(spec.Model); e != nil {
 		return nil, e
 	}
@@ -734,7 +741,7 @@ func (l *llamaMgr) chatP(ctx context.Context, spec InferenceSpec, emit func(reas
 		log.Printf("llama-server refused the JSON schema (%s); answering without it", strings.TrimSpace(string(msg)))
 		spec.Params.JSONSchema = nil
 		cancelReq()
-		return l.chatP(outer, spec, emit, prog)
+		return l.chatT(outer, spec, emit, prog, tool)
 	}
 	if resp.StatusCode != 200 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -826,6 +833,9 @@ func (l *llamaMgr) chatP(ctx context.Context, spec InferenceSpec, emit func(reas
 				emit(false, *c.Delta.Content)
 			}
 			for _, tc := range c.Delta.ToolCalls { // arrives in pieces, keyed by index
+				if tool != nil {
+					tool(ToolDelta{Index: tc.Index, ID: tc.ID, Name: tc.Function.Name, Args: tc.Function.Arguments})
+				}
 				for len(calls) <= tc.Index {
 					calls = append(calls, WireToolCall{Type: "function"})
 				}
@@ -906,7 +916,16 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 	sw := newStreamer(n, jd.JobID, spec.Stream)
 	w, rw := sw.writer("tokens"), sw.writer("reasoning")
 	pw := sw.writer("progress")
-	out, e := n.llama.chatP(ctx, spec, func(reasoning bool, s string) {
+	var tool func(ToolDelta)
+	if spec.StreamTools {
+		// One JSON line per fragment; a controller that did not ask never gets this stream.
+		tw := sw.writer("tools")
+		tool = func(d ToolDelta) {
+			b, _ := json.Marshal(d)
+			_, _ = tw.Write(append(b, '\n'))
+		}
+	}
+	out, e := n.llama.chatT(ctx, spec, func(reasoning bool, s string) {
 		if reasoning {
 			_, _ = rw.Write([]byte(s))
 		} else {
@@ -916,7 +935,7 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 	}, func(p promptProgress) {
 		// "processed total cached ms" per report; the controller reads the last line
 		fmt.Fprintf(pw, "%d %d %d %d\n", p.Processed, p.Total, p.Cache, p.TimeMs)
-	})
+	}, tool)
 	sw.close()
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):

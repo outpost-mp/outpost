@@ -497,6 +497,19 @@ type InferenceSpec struct {
 	Params   InferenceParams `json:"params"`
 	Stream   bool            `json:"stream"`
 	Tools    []ToolDef       `json:"tools,omitempty"` // agent mode: tools the model may call
+	// StreamTools asks the node to send each tool-call fragment as it arrives (job.output
+	// stream "tools", one ToolDelta JSON per line). Only the /v1 streaming path sets it; nodes
+	// from before this field ignore it and the call list still comes with the final output.
+	StreamTools bool `json:"stream_tools,omitempty"`
+}
+
+// ToolDelta is one streamed fragment of a tool call, in llama-server's (and OpenAI's) delta shape:
+// Name and Args are pieces to append, ID arrives with the first piece.
+type ToolDelta struct {
+	Index int    `json:"i"`
+	ID    string `json:"id,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Args  string `json:"args,omitempty"`
 }
 
 type ChatMessage struct {

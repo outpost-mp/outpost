@@ -106,7 +106,7 @@ Row 24 has the design. Option 2 (direct node to node) with option 1 (controller 
 6. `docs/cluster.md`, `docs/ROADMAP.md` row 24.
 Tests: forwarder byte-exactness, wrong fingerprint refused, token single use, mixed-version refusal. Untested from here: speed, real pooling.
 
-### C8. Priority queues — M (was S), Sonnet (concurrency)
+### SKIPPED (owner, 2026-12-04) C8. Priority queues — M (was S), Sonnet (concurrency)
 Checked 2026-12-04: there is no shared queue. Each task runs its own dispatch loop (`tasks_dispatch.go`, `workerNodes` in `tasks_calls.go`) and takes free nodes first come; tasks in one project wait on a one-slot channel (`projects.go` `execTask`, `p.slot`), which has no order.
 1. `tasks.go`: `Task.Priority` (`high`, `normal`, `low`; empty = normal). Scheduled and Headless runs default to low.
 2. A controller-wide `demand` registry: each dispatch loop registers its ready subtasks with the task's priority and age. Before placing on a free node, a loop yields if a higher-priority task has ready work waiting (one check under one lock).
@@ -127,13 +127,13 @@ Tests: reply survives edit and regenerate; the feed never includes another membe
 4. Saved-task dialog in `web/`: a *Then run* select. `docs/using-tasks.md`.
 Tests: chain of three, `passed` stops on failure, loop guard, owner check (cannot chain to another person's saved task).
 
-### C13. Per-token limits — S, Sonnet (auth)
+### SKIPPED (owner, 2026-12-04) C13. Per-token limits — S, Sonnet (auth)
 1. `controller_auth.go`: `apiToken` gains `DailyUSD float64` and `DailyRequests int` (0 = no limit); counters in memory per token per day, reset at local midnight, not persisted (a restart resets them; say so in the docs).
 2. Check in the token middleware for `/v1`, Anthropic, Ollama and MCP routes (`openai_api.go`, `ollama_api.go`); cost from `spend.go`. Over the limit: 429 with a plain message.
 3. `web/settings.js`: two fields under Advanced in the token dialog. `docs/chat-and-api.md`.
 Tests: request limit, cost limit, reset, 429 body.
 
-### C9. LAN node discovery — M, Sonnet
+### SKIPPED (owner, 2026-12-04) C9. LAN node discovery — M, Sonnet
 `golang.org/x/net` is **not** vendored (only `x/sys`), so the responder is hand-written: a minimal DNS packer for one PTR, SRV, TXT (fingerprint) and A record over `net.ListenMulticastUDP` on 224.0.0.251:5353.
 1. `mdns.go` (new): responder (controller) and a 5-second browser (installer).
 2. Controller: off by default; Settings → Cluster toggle, because it announces the controller.
@@ -141,13 +141,13 @@ Tests: request limit, cost limit, reset, 429 body.
 4. `docs/install.md`.
 Tests: packet encode and decode round-trip, browser against an in-process responder. Untested: Windows and macOS multicast, VLANs, Windows firewall prompts.
 
-### C3. Read-only task share links (idea 46) — S, Sonnet (auth), UI
+### SKIPPED (owner, 2026-12-04) C3. Read-only task share links (idea 46) — S, Sonnet (auth), UI
 `share_links.go` (new): `shareLink{ID, TaskID, Owner, TokenHash, Expires}` in `share_links.json`; `POST /api/tasks/{id}/share` (owner) returns `https://…/s/<token>` (default 24 h, max 7 days); `DELETE` revokes. `GET /s/<token>` serves a minimal read-only page (prompt, plan, status, file tree, file view, zip) outside `/api/`, no session, constant-time token check, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. Never shows other people's messages, tokens, node addresses or command text from risk flags. Tests: expiry, revoke, no reach into other tasks or any `/api/` route.
 
-### C6. Speech in and out — M, Haiku, UI (flagged)
+### SKIPPED (owner, 2026-12-04) C6. Speech in and out — M, Haiku, UI (flagged)
 Browser only: a microphone button using the Web Speech API where it exists (Chrome, Edge, Safari) and *Read aloud* per answer with `speechSynthesis` (works in Firefox). Firefox has no recognition, so the owner would get only *Read aloud*. Files: `web/chat.js`, `web/style.css`. A later step (not planned) would run whisper.cpp on a node. Suggest building only *Read aloud* (S) if anything.
 
-### C10. Ollama or LM Studio as an engine — L (flagged: recommend drop)
+### SKIPPED (owner, 2026-12-04) C10. Ollama or LM Studio as an engine — L (flagged: recommend drop)
 An `engine` interface in `node_llama.go` with an OpenAI-compatible client beside llama-server. Fit checks, placement, pooling, draft models, KV-cache retries, MoE offload and the llama.cpp source settings (rows 46, 49, 54) would not apply to those nodes, and the engine is a runtime dependency Outpost does not install. Against the reliability and self-contained rules; build only if the owner already runs one of them and asks.
 
 ### Skipped
