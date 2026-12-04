@@ -763,6 +763,8 @@ function openPjSettings(id = pageArg) {
     <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}"><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
     <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" placeholder="none, e.g. go test ./...">
     <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" placeholder="none, e.g. ruff check .">
+    <label>Agent commands <span class="hint">(what the agent may run on a node; risky means a download piped into a shell, an upload or remote connection, <code>git push</code>, <code>sudo</code>, reading secrets. A scheduled run nobody watches skips what would need a question)</span></label>
+    <select data-pf="agent_commands" data-id="${esc(p.id)}">${[['', 'Run all, flag risky ones (default)'], ['ask_risky', 'Ask before risky commands'], ['ask_all', 'Ask before every command']].map(([v, w]) => `<option value="${v}" ${(p.agent_commands || '') === v ? 'selected' : ''}>${w}</option>`).join('')}</select>
     <div class="row2"><div><label>Fix rounds</label>${sel('fix_rounds', [0, 1, 2, 3, 5, 8], p.fix_rounds, (v) => v, (state && state.default_fix_rounds) || 3)}</div><div><label>Test time limit</label>${sel('test_minutes', [0, 5, 10, 30, 60], p.test_minutes, (v) => v + ' min', (state && state.default_test_minutes) || 10)}</div></div>
     <label>Nodes <span class="hint">(tasks run only on nodes with this label; empty = any node)</span></label><input data-pf="node_label" data-id="${esc(p.id)}" value="${esc(p.node_label || '')}" placeholder="any label">
     <label class="toggle"><input type="checkbox" data-pf="review" data-id="${esc(p.id)}" ${p.review === false ? '' : 'checked'}> peer review</label>
@@ -825,7 +827,7 @@ async function projectAction(act, el) {
     projects = (projects || []).filter((q) => q.id !== id); renderSidePins();
     if (page === 'project' && pageArg === id) location.hash = '#/projects';
   } else if (act === 'project-save') {
-    const body = { planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
+    const body = { planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
     if (f('git_push')) { body.git_push = f('git_push').checked; body.git_pr = f('git_pr').checked; }
     await post(`/api/projects/${id}`, body); toast('Saved'); closeModal('modal-pj-settings');
   } else if (act === 'project-suggest') {
