@@ -548,12 +548,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		if r == llamaDefaultRepo {
 			r = ""
 		}
-		if r != c.settings.LlamaRepo {
-			c.settings.LlamaRepo = r
-			c.rtCache.mu.Lock()
-			c.rtCache.releases = nil // the list belongs to the old repository
-			c.rtCache.mu.Unlock()
-		}
+		c.settings.LlamaRepo = r // latestReleases refetches when the repository differs from the cached list's
 	}
 	idleChanged := false
 	if req.IdleUnload != nil {
