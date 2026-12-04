@@ -38,6 +38,8 @@ type liveEvent struct {
 	Read  int `json:"read,omitempty"`
 	Total int `json:"total,omitempty"`
 	Left  int `json:"left,omitempty"`
+	// Tool is one streamed tool-call fragment (T "tool"); only /v1 streaming calls get these.
+	Tool *ToolDelta `json:"tool,omitempty"`
 }
 
 type liveCall struct {
@@ -249,6 +251,16 @@ func (h *liveHub) jobOutput(o JobOutput) {
 		if read, total, left, ok := parseProgress(o.Data); ok {
 			lc.read, lc.total, lc.left, lc.lastOut = read, total, left, time.Now()
 			h.broadcastLocked(lt, liveEvent{T: "progress", Call: lc.id, Read: read, Total: total, Left: left})
+		}
+		return
+	}
+	if o.Stream == "tools" {
+		for _, line := range strings.Split(o.Data, "\n") {
+			var d ToolDelta
+			if line != "" && json.Unmarshal([]byte(line), &d) == nil && d.Index >= 0 && d.Index < 64 {
+				lc.lastOut = time.Now()
+				h.broadcastLocked(lt, liveEvent{T: "tool", Call: lc.id, Tool: &d})
+			}
 		}
 		return
 	}

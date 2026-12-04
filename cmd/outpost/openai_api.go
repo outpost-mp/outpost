@@ -303,6 +303,7 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	done := make(chan result, 1)
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
+	spec.StreamTools = len(spec.Tools) > 0
 	go func() {
 		out, err := c.runInferenceJobLive(ctx, node, spec, "API: chat", chatTimeout, live)
 		live.End()
@@ -323,7 +324,13 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	}
 	chunk(map[string]any{"role": "assistant", "content": ""}, nil)
 	fl.Flush()
+	streamedTools := map[int]bool{} // tool-call indexes already announced to the client
 	forward := func(ev liveEvent) {
+		if ev.T == "tool" && ev.Tool != nil {
+			chunk(map[string]any{"tool_calls": []any{toolDeltaChunk(ev.Tool, !streamedTools[ev.Tool.Index])}}, nil)
+			streamedTools[ev.Tool.Index] = true
+			return
+		}
 		if ev.T != "delta" || ev.Text == "" {
 			return
 		}
@@ -358,11 +365,13 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 			}
 			finish := firstNonEmpty(res.out.FinishReason, "stop")
 			if len(res.out.ToolCalls) > 0 {
-				calls := make([]map[string]any, len(res.out.ToolCalls))
-				for i, tc := range res.out.ToolCalls {
-					calls[i] = map[string]any{"index": i, "id": tc.ID, "type": "function", "function": tc.Function}
+				if len(streamedTools) == 0 { // an older node: the calls only come with the final output
+					calls := make([]map[string]any, len(res.out.ToolCalls))
+					for i, tc := range res.out.ToolCalls {
+						calls[i] = map[string]any{"index": i, "id": tc.ID, "type": "function", "function": tc.Function}
+					}
+					chunk(map[string]any{"tool_calls": calls}, nil)
 				}
-				chunk(map[string]any{"tool_calls": calls}, nil)
 				finish = "tool_calls"
 			}
 			chunk(map[string]any{}, finish)
@@ -373,4 +382,21 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// toolDeltaChunk is one entry of a streamed delta's tool_calls list. The first fragment of a call
+// carries its id, type and name, later ones only the next piece of the arguments, as OpenAI clients expect.
+func toolDeltaChunk(d *ToolDelta, first bool) map[string]any {
+	fn := map[string]any{"arguments": d.Args}
+	if first || d.Name != "" {
+		fn["name"] = d.Name
+	}
+	m := map[string]any{"index": d.Index, "function": fn}
+	if first {
+		m["id"] = firstNonEmpty(d.ID, "call_"+randHex(12))
+		m["type"] = "function"
+	} else if d.ID != "" {
+		m["id"] = d.ID
+	}
+	return m
 }
