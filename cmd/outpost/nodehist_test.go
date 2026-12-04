@@ -74,3 +74,85 @@ func TestGPUTempFromHwmon(t *testing.T) {
 		t.Fatalf("got %d", got)
 	}
 }
+
+func TestNodeHistCoarseRingAveragesAndKeepsSevenDays(t *testing.T) {
+	var h nodeHist
+	t0 := time.Unix(1_800_000_000, 0).Truncate(histCoarseStep)
+	// 30 samples 10 s apart fall into one 5 minute point.
+	for i := 0; i < 30; i++ {
+		h.add(t0.Add(time.Duration(i)*10*time.Second), histPoint{CPU: float32(i), GPU: -1, VRAM: -1, Temp: -1, TPS: -1})
+	}
+	if len(h.coarse) != 1 || h.coarse[0].CPU != 14.5 {
+		t.Fatalf("coarse %+v", h.coarse)
+	}
+	for i := 1; i <= histCoarsePoints+50; i++ {
+		h.add(t0.Add(time.Duration(i)*histCoarseStep), histPoint{CPU: 1, GPU: -1, VRAM: -1, Temp: -1, TPS: -1})
+	}
+	if len(h.coarse) != histCoarsePoints || h.coarse[0].T != t0.Add(51*histCoarseStep).Unix() {
+		t.Fatalf("kept %d coarse points", len(h.coarse))
+	}
+	if len(h.pts) != 12 { // one point every 5 minutes fits 12 times into the hour the 30 s ring keeps
+		t.Fatalf("hour ring has %d points", len(h.pts))
+	}
+}
+
+func TestNodeHistoryRanges(t *testing.T) {
+	c := &Controller{nodes: map[string]*NodeRec{"a": {ID: "a"}}, lastHB: map[string]*Heartbeat{}}
+	now := time.Now()
+	c.mu.Lock()
+	for i := 0; i < 600; i++ { // 50 hours of 5 minute points
+		c.recordHistLocked("a", &Heartbeat{CPUPct: float64(i % 100)}, now.Add(-time.Duration(600-i)*histCoarseStep))
+	}
+	c.mu.Unlock()
+	get := func(q string) (int, int, string) {
+		rr := httptest.NewRecorder()
+		c.handleNodeHistory(rr, httptest.NewRequest("GET", "/api/node-history"+q, nil))
+		var v struct {
+			Step  int                    `json:"step"`
+			Range string                 `json:"range"`
+			Nodes map[string][]histPoint `json:"nodes"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v.Step, len(v.Nodes["a"]), v.Range
+	}
+	if step, n, r := get(""); step != 30 || n == 0 || n > histPoints || r != "1h" {
+		t.Fatalf("default: step %d points %d range %s", step, n, r)
+	}
+	if step, n, r := get("?range=24h"); step != 300 || n != 288 || r != "24h" {
+		t.Fatalf("24h: step %d points %d range %s", step, n, r)
+	}
+	if step, n, _ := get("?range=7d"); step != 300 || n != 600 {
+		t.Fatalf("7d: step %d points %d", step, n)
+	}
+	if _, _, r := get("?range=nonsense"); r != "1h" {
+		t.Fatalf("unknown range gave %s", r)
+	}
+}
+
+func TestNodeHistSaveAndLoad(t *testing.T) {
+	dir := t.TempDir()
+	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"a": {ID: "a"}}, lastHB: map[string]*Heartbeat{}}
+	now := time.Now()
+	c.mu.Lock()
+	c.recordHistLocked("a", &Heartbeat{CPUPct: 33}, now)
+	c.recordHistLocked("gone", &Heartbeat{CPUPct: 1}, now)
+	c.mu.Unlock()
+	c.saveHist()
+	c2 := &Controller{dataDir: dir, nodes: c.nodes}
+	c2.loadHist()
+	if h := c2.hist["a"]; h == nil || len(h.coarse) != 1 || h.coarse[0].CPU != 33 || len(h.pts) != 0 {
+		t.Fatalf("loaded %+v", c2.hist["a"])
+	}
+	if c2.hist["gone"] != nil {
+		t.Fatal("a node that no longer exists was saved")
+	}
+	// A corrupt file starts the charts empty instead of failing.
+	os.WriteFile(filepath.Join(dir, "nodehist.json"), []byte("{broken"), 0o600)
+	c3 := &Controller{dataDir: dir, nodes: c.nodes}
+	c3.loadHist()
+	if len(c3.hist) != 0 {
+		t.Fatalf("corrupt file loaded %v", c3.hist)
+	}
+}

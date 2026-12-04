@@ -58,6 +58,7 @@ func (c *Controller) handleSignals(srv *http.Server, done chan<- struct{}) {
 	defer cancel()
 	_ = srv.Shutdown(ctx)
 	c.flushTasks() // anything saved again while requests drained
+	c.saveHist()
 	log.Printf("controller stopped")
 	close(done)
 }
