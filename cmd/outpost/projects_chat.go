@@ -459,7 +459,15 @@ func (c *Controller) projectPlanner(p *Project, uid string) (planner, model, orM
 // answerProjectChat runs one answer and starts the tasks it asks for. The
 // planner may read the project's files first (projects_chat_tools.go).
 func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *projectChat) ProjectChatMsg {
-	planner, model, orModel, maxUSD, err := c.projectPlanner(p, p.Owner)
+	// Answer for the person who is talking: a member of a shared project has their own planner default,
+	// memory, paid-model permission and tasks, never the owner's (projectshare.go).
+	uid := p.Owner
+	if pc.conv != nil {
+		pc.conv.mu.Lock()
+		uid = pc.conv.Owner
+		pc.conv.mu.Unlock()
+	}
+	planner, model, orModel, maxUSD, err := c.projectPlanner(p, uid)
 	if err != nil {
 		return ProjectChatMsg{Error: err.Error()}
 	}
@@ -470,7 +478,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	repo, name := p.repoDir(), p.Name
 	p.mu.Unlock()
 	scope := offerScope{project: p, declinedFrom: pc.conv}
-	system := c.projectChatSystem(p) + projectThreadText(pc.conv) + c.offerPrompt(scope)
+	system := c.projectChatSystemFor(p, uid) + projectThreadText(pc.conv) + c.offerPrompt(scope)
 	user := projectChatTranscript(hist, projectChatHistory)
 	last := ""
 	for i := len(hist) - 1; i >= 0; i-- {
@@ -630,7 +638,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 					owner = append(owner, m.Text)
 				}
 			}
-			msg.Suggest = suggestMemory(ctx, memInfer, owner, c.mem().forScope(p.Owner, p.ID))
+			msg.Suggest = suggestMemory(ctx, memInfer, owner, c.mem().forScope(uid, p.ID))
 		}
 	}
 	return msg
@@ -659,9 +667,15 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		}
 	}
 	var failed []string
+	taskOwner := "" // the person whose conversation asked: their task, not the project owner's
+	if ch := c.getChat(chatID); ch != nil {
+		ch.mu.Lock()
+		taskOwner = ch.Owner
+		ch.mu.Unlock()
+	}
 	for _, prompt := range asks {
 		// The conversation already settled what to do, so the plan starts on its own (autoApproveHold).
-		t, _, terr := c.createTask(createReq{Prompt: prompt, Project: p.ID}, nil, createOpts{FromChat: true, ChatID: chatID})
+		t, _, terr := c.createTask(createReq{Prompt: prompt, Project: p.ID}, nil, createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner})
 		if terr != nil {
 			failed = append(failed, terr.Error())
 			continue
@@ -774,12 +788,15 @@ func sortTasksByCreated(list []*Task) {
 }
 
 // projectChatSystem describes the job and the project's current state.
-func (c *Controller) projectChatSystem(p *Project) string {
+func (c *Controller) projectChatSystem(p *Project) string { return c.projectChatSystemFor(p, p.Owner) }
+
+// projectChatSystemFor is the system prompt for one person's conversation: their memory and their own tasks.
+func (c *Controller) projectChatSystemFor(p *Project, uid string) string {
 	s := projectGuidance(p)
-	if m := c.memoryPrompt(p.Owner, p.ID); m != "" {
+	if m := c.memoryPrompt(uid, p.ID); m != "" {
 		s += m + "\n"
 	}
-	return s + c.projectState(p, p.Owner)
+	return s + c.projectState(p, uid)
 }
 
 // projectGuidance is the part of the project text that only changes when the owner edits the
