@@ -29,3 +29,19 @@ func TestCommandRisks(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsApproval(t *testing.T) {
+	risky := []string{"sends data out (curl)"}
+	for _, c := range []struct {
+		policy string
+		risks  []string
+		want   bool
+	}{{"", risky, false}, {"ask_risky", nil, false}, {"ask_risky", risky, true}, {"ask_all", nil, true}, {"bogus", risky, false}} {
+		if got := needsApproval(c.policy, c.risks); got != c.want {
+			t.Errorf("%q %v: got %v", c.policy, c.risks, got)
+		}
+	}
+	if normAgentCommands(" ask_all ") != "ask_all" || normAgentCommands("x") != "" {
+		t.Error("normAgentCommands")
+	}
+}

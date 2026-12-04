@@ -365,8 +365,12 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		t.logf("info", "%s: skipped a command outside the project (%s): %s", a.label, w, firstLine(command, 120))
 		return scopeRefusal(w)
 	}
-	if risks := commandRisks(command); len(risks) > 0 {
+	risks := commandRisks(command)
+	if len(risks) > 0 {
 		t.logf("warn", "%s: risky command (%s): %s", a.label, strings.Join(risks, "; "), firstLine(command, 160))
+	}
+	if !a.mayRun(ctx, command, risks) {
+		return commandDeclined
 	}
 	execs := c.execNodesFor(t)
 	if len(execs) == 0 {
@@ -821,7 +825,12 @@ func (a *agentRun) noteCall(call toolCall, out string) {
 	st := "ok"
 	if strings.HasPrefix(out, "skipped") {
 		st = "warn"
-		did = "skipped " + firstLine(s("command"), 80) + " (outside the project)"
+		did = "skipped " + firstLine(s("command"), 80)
+		if out == commandDeclined {
+			did += " (not approved)"
+		} else {
+			did += " (outside the project)"
+		}
 	} else if strings.HasPrefix(out, "error") {
 		st = "bad"
 		did += " (" + firstLine(out, 80) + ")"
