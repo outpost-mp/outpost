@@ -9,12 +9,14 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -160,6 +162,19 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 		}
 		fmt.Fprintf(&sum, "  %-24s %-8s %s\n", n.Name, st, v)
 	}
+	// Programs the controller itself runs: git problems are the most common "works on one machine" report.
+	fmt.Fprintf(&sum, "\nPrograms on the controller:\n  git: %s\n  ssh: %s\n", toolVersionLine("git", "--version"), toolVersionLine("ssh", "-V"))
+	if ents, _ := os.ReadDir(c.agentDir()); len(ents) > 0 {
+		var kept []string
+		for _, e := range ents {
+			if e.IsDir() && strings.HasPrefix(e.Name(), "state-before-") {
+				kept = append(kept, strings.TrimPrefix(e.Name(), "state-before-"))
+			}
+		}
+		if len(kept) > 0 {
+			fmt.Fprintf(&sum, "State copies kept from before updates to: %s\n", strings.Join(kept, ", "))
+		}
+	}
 	if notes := c.recoveredList(); len(notes) > 0 {
 		fmt.Fprintf(&sum, "\nRecovered at start-up:\n  %s\n", strings.Join(notes, "\n  "))
 	}
@@ -266,4 +281,24 @@ func safeName(s string) string {
 		return "node"
 	}
 	return s
+}
+
+// toolVersionLine runs a program's version command for the diagnostics summary: a short time limit, a bare
+// environment (only PATH), and the first line of what it prints.
+func toolVersionLine(name string, args ...string) string {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return "not installed"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput() // ssh -V prints to stderr
+	line := firstLine(strings.TrimSpace(string(out)), 200)
+	if line == "" && err != nil {
+		return "could not run (" + firstLine(err.Error(), 100) + ")"
+	}
+	return line
 }
