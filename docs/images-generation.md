@@ -1,13 +1,13 @@
 # Image generation (backend; the New image page follows)
 
 Nodes can make pictures with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)
-(MIT licence), installed and run by Outpost the way it handles llama.cpp: the controller keeps a copy of the
+(MIT license), installed and run by Outpost the way it handles llama.cpp: the controller keeps a copy of the
 release, a node downloads it, and the node starts `sd-server` for a picture and stops it after 3 idle
 minutes. The node keeps the runtime and the model files and deletes every picture as soon as the controller
 has it; results live on the controller under `generations/` and are removed after **30 days** or when they
 pass **5 GB** (oldest first; both limits can be changed, 0 means no limit; a result marked *keep* stays).
 
-Built-in models: FLUX.1 schnell (Apache-2.0), SDXL-Turbo (non-commercial licence, needs an accept click) and
+Built-in models: FLUX.1 schnell (Apache-2.0), SDXL-Turbo (non-commercial license, needs an accept click) and
 Z-Image Turbo (Apache-2.0). Model files download straight from Hugging Face to the node. The memory estimate
 knows that a picture model is several files and that its text encoders can wait in system RAM
 (`--offload-to-cpu`) while the picture is drawn; the real compute buffer a node reports after a run replaces
@@ -28,8 +28,8 @@ how many pictures, then **Generate**. **Change options** adds steps, cfg, a seed
 generations show the node and the step; **Stop** cancels them. Finished ones appear under **Results** with
 Download, **Variations** (same settings, new seeds), **Use prompt**, **Keep** (never deleted automatically),
 **Retry failed** and Delete; older ones sit in a compact grid. **Image models** at the bottom lists the models,
-their licence and which nodes they fit, and downloads one to a node of your choice. A model with a restricted
-licence asks for an accept click first. **Settings, Pictures** sets how long (default 30 days)
+their license and which nodes they fit, and downloads one to a node of your choice. A model with a restricted
+license asks for an accept click first. **Settings, Pictures** sets how long (default 30 days)
 and how much (default 5 GB) to keep. The **search box** above the results finds pictures by prompt, negative
 prompt, model, source or exact seed, among everything still kept (up to 500).
 

@@ -61,7 +61,7 @@ func localURL(u string) bool {
 
 func (t *Task) shotsDir() string { return filepath.Join(t.dir, "shots") }
 
-const noChromiumNote = "No exec node has Chromium or Chrome, so no screenshots were taken. Use Install Chromium on the Nodes page (one click on a Linux or Windows node), or install Chromium or Chrome on a node with exec enabled yourself."
+const noChromiumNote = "No node that runs commands has Chromium or Chrome, so no screenshots were taken. Use Install Chromium on the Nodes page (one click on a Linux or Windows node), or install Chromium or Chrome on a node with exec enabled yourself."
 
 // chromiumNode picks an exec node that reports Chromium or Chrome.
 func (c *Controller) chromiumNode() (string, ToolInfo, bool) {
@@ -158,7 +158,7 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 		var err error
 		if tg.URL != "" {
 			if n := c.nodeShell(node); n != shellSh {
-				return nil, errors.New("previewing a running app needs a Linux or macOS exec node with Chromium (this one uses " + n + ")")
+				return nil, errors.New("previewing a running app needs a Linux or macOS node that runs commands, with Chromium (this one uses " + n + ")")
 			}
 			out, files, err = c.runCollectJob(ctx, node, []string{"sh", "-c", appShotScript, "sh", bin, tg.Cmd, tg.URL}, inputs, srcs, []string{"shot-desktop.png", "shot-phone.png"}, t.Title+" · screenshots")
 			if err == nil && out.ExitCode != 0 {

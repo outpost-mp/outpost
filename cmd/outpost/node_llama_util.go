@@ -371,7 +371,7 @@ func chatPayload(msgs []ChatMessage) []any {
 }
 
 // hfAccessHint says what to do when Hugging Face refuses a download because the
-// file's repository is gated (401 or 403): accept its licence on huggingface.co and
+// file's repository is gated (401 or 403): accept its license on huggingface.co and
 // give Outpost a token. Empty for every other error.
 func hfAccessHint(err error, haveToken bool, url string) string {
 	msg := err.Error()
@@ -383,7 +383,7 @@ func hfAccessHint(err error, haveToken bool, url string) string {
 		repo = parts[0] + "/" + parts[1]
 	}
 	if haveToken {
-		return fmt.Sprintf(". The Hugging Face token was refused for %s: open huggingface.co/%s while signed in to the token's account and accept the licence, then try again", repo, repo)
+		return fmt.Sprintf(". The Hugging Face token was refused for %s: open huggingface.co/%s while signed in to the token's account and accept the license, then try again", repo, repo)
 	}
-	return fmt.Sprintf(". %s is gated: accept its licence on huggingface.co/%s, create a read token at huggingface.co/settings/tokens and save it in Outpost under Settings, API keys, Hugging Face, then try again", repo, repo)
+	return fmt.Sprintf(". %s is gated: accept its license on huggingface.co/%s, create a read token at huggingface.co/settings/tokens and save it in Outpost under Settings, API keys, Hugging Face, then try again", repo, repo)
 }

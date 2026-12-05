@@ -62,7 +62,7 @@ function imgRender() {
 
   // Licence gate.
   setHTML('img-accept', m && !m.accepted
-    ? `<div class="card gen-accept"><b>${esc(m.label)}</b> is released under <b>${esc(m.license)}</b>, which limits how you may use the pictures. <a href="${esc(m.license_url)}" target="_blank" rel="noopener">Read the licence</a>.
+    ? `<div class="card gen-accept"><b>${esc(m.label)}</b> is released under <b>${esc(m.license)}</b>, which limits how you may use the pictures. <a href="${esc(m.license_url)}" target="_blank" rel="noopener">Read the license</a>.
        <div class="card-actions"><button type="button" class="primary" data-act="accept" data-id="${esc(m.id)}">I have read it and accept</button></div></div>` : '');
 
   // Running generations.
@@ -127,7 +127,7 @@ function imgModelsCard() {
       const pct = o.bytes_total ? 100 * o.bytes_done / o.bytes_total : 0;
       return `<div class="prog"><span>${esc(n.name)}: ${esc(o.state)}${o.bytes_total ? ` ${bytes(o.bytes_done)} of ${bytes(o.bytes_total)}` : '…'}</span>${bar(pct, 'good')}</div>`;
     }).join('');
-    return `<div class="card gen-model"><div class="rowline"><b>${esc(m.label)}</b> ${m.kind === 'video' ? '<span class="pill st-running">video</span>' : ''}<span class="pill ${m.restricted ? 'st-warn' : 'st-pending'}" title="${m.restricted ? 'Limits how you may use the pictures' : 'Open licence'}">${esc(m.license)}</span>
+    return `<div class="card gen-model"><div class="rowline"><b>${esc(m.label)}</b> ${m.kind === 'video' ? '<span class="pill st-running">video</span>' : ''}<span class="pill ${m.restricted ? 'st-warn' : 'st-pending'}" title="${m.restricted ? 'Limits how you may use the pictures' : 'Open license'}">${esc(m.license)}</span>
         <span class="spacer"></span><span class="sub">${bytes(m.bytes)}</span></div>
       <div class="sub">${esc(m.about)}</div>
       <div class="sub">${fitTxt}${have.length ? ' · downloaded on ' + have.map((n) => esc(n.name)).join(', ') : ''}</div>${progress}

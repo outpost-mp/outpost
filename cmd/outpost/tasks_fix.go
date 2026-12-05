@@ -66,7 +66,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 				t.mu.Lock()
 				t.TestStatus = "skipped"
 				t.mu.Unlock()
-				t.logf("warn", "No exec node has %s, so the tests were not run. Install it on a node (Go can be installed from the Nodes tab).", c.missingToolsNote(execs, need))
+				t.logf("warn", "No node that runs commands has %s, so the tests were not run. Install it on a node (Go can be installed from the Nodes tab).", c.missingToolsNote(execs, need))
 				c.finishTask(t)
 				return
 			}

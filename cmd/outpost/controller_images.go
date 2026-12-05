@@ -945,7 +945,7 @@ func (c *Controller) newGen(req GenRequest, source string) (*GenRec, error) {
 	if def.Restricted && c.gens.settings.Accepted[def.ID].IsZero() {
 		c.gens.mu.Unlock()
 		c.mu.Unlock()
-		return nil, fmt.Errorf("%s has a restricted licence (%s); accept it first", def.Label, def.License)
+		return nil, fmt.Errorf("%s has a restricted license (%s); accept it first", def.Label, def.License)
 	}
 	nodes := c.genNodesFramesLocked(def, req.Width, req.Height, req.Frames)
 	c.gens.mu.Unlock()

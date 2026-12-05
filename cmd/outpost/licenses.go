@@ -9,7 +9,7 @@ import (
 )
 
 // Outpost is AGPL-3.0 (LICENSE). Section 13 asks that users of the web UI can get the source,
-// so the licence texts ship inside the binary and are served at /licenses.
+// so the license texts ship inside the binary and are served at /licenses.
 var licenseText = outpost.LicenseText
 
 var thirdPartyNotices = outpost.ThirdPartyNotices
