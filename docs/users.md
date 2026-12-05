@@ -69,7 +69,7 @@ saved data carry an owner; anything saved before 1.0.0 belongs to `admin`.
 Untested: Safari and Firefox, a real multi-person household, rollback to 0.x with several users (the others are ignored there).
 
 ## Where plain users' commands run
-Tasks, chat code runs and 3D renders started by a non-admin account only use exec nodes whose sandbox confines
+Tasks, chat code runs, task screenshots and 3D renders started by a non-admin account only use exec nodes whose sandbox confines
 files (Linux with Landlock). Windows and macOS nodes have no file sandbox yet, so they only run admins' commands.
 An admin can allow everyone's commands on such a node with the **everyone's commands** box in its footer on the
 Nodes page. If no node qualifies, the task log says so and the tests are skipped.

@@ -563,6 +563,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		}
 		var msg ChatMsg
 		var found *stashFound
+		var pj *projectCtx
 		switch {
 		case cloud:
 			started()
@@ -573,7 +574,8 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			sctx, f := c.withStash(ctx, c.projectStashIDs(stashIDs, proj), hist)
 			found = f
 			if proj != nil {
-				sctx = context.WithValue(sctx, projectCtxKey{}, c.newProjectCtx(ch, proj))
+				pj = c.newProjectCtx(ch, proj)
+				sctx = context.WithValue(sctx, projectCtxKey{}, pj)
 			}
 			msg = c.answerChatRun(sctx, ch.ID, pref, hist, askMem, run, started)
 		}
@@ -582,7 +584,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			switch {
 			case cloud:
 			case proj != nil:
-				c.applyProjectBlocks(ch, proj, &msg, scope)
+				c.applyProjectBlocks(ch, proj, &msg, scope, pj.tainted() || chatHasWebDocs(ch))
 			default:
 				msg.Text, msg.Offer = c.takeOffer(msg.Text, scope)
 			}

@@ -623,7 +623,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	if ws.problem != "" {
 		pr.note(clip(ws.problemNote(), 120))
 	}
-	msg := c.projectBlocks(p, pc.chatID, text, scope)
+	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || chatHasWebDocs(pc.conv))
 	msg.Who, msg.Cost, msg.Reads = who, cost, pr.Notes
 	if memInfer != nil && c.memorySuggestOn() {
 		pc.mu.Lock()
@@ -648,11 +648,14 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	return msg
 }
 
+// taintedHold is why a plan waits when the answer that asked for it read the web or a document from a link.
+const taintedHold = "this answer read web pages or a document from a link, so the plan waits for you"
+
 // projectBlocks takes the [start task] and [start research] blocks and any offer marker out of an
 // answer's text, starts the tasks (in the project, from conversation chatID) and returns the message
 // with what that changed. Research is only noted in msg.research: the caller starts it once the
 // answer is saved.
-func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerScope) ProjectChatMsg {
+func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerScope, tainted bool) ProjectChatMsg {
 	reply, asks := splitTaskBlocks(text)
 	reply, rq := splitResearchBlocks(reply)
 	reply, threads := splitThreadBlocks(reply)
@@ -678,9 +681,14 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		taskOwner = ch.Owner
 		ch.mu.Unlock()
 	}
+	hold := ""
+	if tainted {
+		hold = taintedHold
+	}
 	for _, prompt := range asks {
-		// The conversation already settled what to do, so the plan starts on its own (autoApproveHold).
-		t, _, terr := c.createTask(createReq{Prompt: prompt, Project: p.ID}, nil, createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner})
+		// The conversation already settled what to do, so the plan starts on its own (autoApproveHold),
+		// unless this answer read outside text: then the person approves the plan first.
+		t, _, terr := c.createTask(createReq{Prompt: prompt, Project: p.ID}, nil, createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold})
 		if terr != nil {
 			failed = append(failed, terr.Error())
 			continue
@@ -744,6 +752,7 @@ func (c *Controller) projectSearchOnce(ctx context.Context, last string, ws *web
 		return ""
 	}
 	ws.searches, ws.engine = ws.searches+1, engine
+	ws.taint()
 	if len(res) == 0 {
 		return ""
 	}

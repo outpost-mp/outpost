@@ -98,6 +98,7 @@ Each task is a conversation:
 3. **The plan appears as a card.** Approve it, adjust the cap, or reply with changes ("use SQLite
    instead", "drop the web UI") and it revises the plan. Nothing runs until you approve, except
    for a task the project conversation started for you (see Projects below) and scheduled runs.
+   If that answer had read web pages or a document added from a link, the plan waits for you too ("Waiting for you: this answer read web pages…").
    The card also says roughly how long the first pass will take, for example "about 9 min on 4
    nodes (writing 8 min, tests 1 min)", and each subtask shows "~3 min on gpu-desktop". The estimate
    assumes each subtask goes to the node where it would finish first (hard ones only to the strongest
