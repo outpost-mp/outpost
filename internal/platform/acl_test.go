@@ -36,3 +36,9 @@ func TestRemoveAndOwnerArgs(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+func TestResetTreeArgs(t *testing.T) {
+	if got := strings.Join(ResetTreeArgs(`C:\x`), " "); got != `C:\x /reset /T /C` {
+		t.Errorf("got %s", got)
+	}
+}
