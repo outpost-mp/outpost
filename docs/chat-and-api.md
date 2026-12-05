@@ -591,3 +591,5 @@ subtasks the nodes could not finish, fixing failing tests).
    work exactly as for Claude. If a call reports no cost, Outpost prices it from the model list.
 
 **How many chats.** Each person can have 500 active chats. Archived chats and the threads of a project do not count, so archiving old chats frees room.
+
+**A restart during an answer.** If the controller restarts while a chat is being answered, the answer is lost, and the chat shows "The controller restarted while this was being answered. Send it again." in its place. Your message is kept.

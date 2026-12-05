@@ -180,10 +180,18 @@ func (c *Controller) loadChats() {
 		if json.Unmarshal(b, ch) != nil || ch.ID+".json" != e.Name() {
 			continue
 		}
+		if n := len(ch.Messages); ch.Busy != "" && n > 0 && ch.Messages[n-1].Role == "user" {
+			// Saved while an answer was on its way and never finished: say so,
+			// so the message does not sit there unanswered without a word.
+			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "assistant", Error: chatRestartNote, At: time.Now()})
+		}
 		ch.dir, ch.Busy, ch.RunOn, ch.Research, ch.Prompt, ch.Reading, ch.Loading = c.chatsDir(), "", "", nil, nil, nil, ""
 		c.chats[ch.ID] = ch
 	}
 }
+
+// chatRestartNote stands in for an answer that a controller restart cut off.
+const chatRestartNote = "The controller restarted while this was being answered. Send it again."
 
 func (c *Controller) getChat(id string) *Chat {
 	c.chatMu.Lock()
