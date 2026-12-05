@@ -25,6 +25,8 @@ jobs:
           sudo apt-get update && sudo apt-get install -y openscad
           python3 -m pip install --user playwright
           python3 -m playwright install --with-deps chromium
+      - name: Controller under 10, 25 and 50 simulated nodes
+        run: go test -tags perf ./cmd/outpost -run TestControllerUnderManyNodes -v -timeout 5m
       - name: Browser scripts
         env:
           E2E_FULL: "1"   # also flow.py (the whole task flow, test-and-fix and review) and soak.py; about 5 more minutes
