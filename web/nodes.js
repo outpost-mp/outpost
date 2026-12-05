@@ -466,11 +466,23 @@ function nodeCard(n) {
 // The controller keeps 30 s averages of each node's CPU, RAM, GPU, VRAM, GPU
 // temperature and measured speed for an hour, in memory. The Nodes page fetches
 // them every 30 s and draws sparklines in the full card.
-let nodeHist = {}, nodeHistAt = 0, nodeHistBusy = false;
+// The details can also show 24 hours or 7 days (5-minute averages the controller saves to disk); the choice lasts until the page is reloaded.
+let nodeHist = {}, nodeHistAt = 0, nodeHistBusy = false, histRange = '1h', histStep = 30;
 function loadNodeHistory(force) {
-  if (nodeHistBusy || (!force && Date.now() - nodeHistAt < 30000)) return;
+  if (nodeHistBusy || (!force && Date.now() - nodeHistAt < (histRange === '1h' ? 30000 : 120000))) return;
   nodeHistBusy = true; nodeHistAt = Date.now();
-  api('/api/node-history').then((r) => { nodeHist = r.nodes || {}; if (page === 'nodes') renderNodes(); }).catch(() => {}).finally(() => { nodeHistBusy = false; });
+  const asked = histRange;
+  api('/api/node-history?range=' + asked).then((r) => {
+    if (asked !== histRange) return; // the switch moved on while this loaded
+    nodeHist = r.nodes || {}; histStep = r.step || 30;
+    if (page === 'nodes') renderNodes();
+  }).catch(() => {}).finally(() => { nodeHistBusy = false; });
+}
+function setHistRange(r) {
+  if (r === histRange) return;
+  histRange = r; nodeHist = {}; histStep = r === '1h' ? 30 : 300;
+  nodeHistBusy = false; loadNodeHistory(true);
+  if (page === 'nodes') renderNodes();
 }
 const HIST_SERIES = {
   cpu: { label: 'CPU', unit: '%', max: () => 100 },
@@ -486,8 +498,8 @@ function histHas(pts, key) { return pts.some((p) => p[key] >= 0); }
 // hour), so the first minutes after a restart are not squeezed into one corner.
 function spark(pts, key, h) {
   const s = HIST_SERIES[key], W = 120, lo = s.min || 0, hi = s.max(pts);
-  const end = pts.length ? pts[pts.length - 1].t + 30 : 0, start = Math.min(pts.length ? pts[0].t : end, end - 600);
-  const xs = (t) => Math.max(0, Math.min(W, (t + 15 - start) / (end - start) * W));
+  const half = histStep / 2, end = pts.length ? pts[pts.length - 1].t + histStep : 0, start = Math.min(pts.length ? pts[0].t : end, end - Math.max(600, histStep * 10));
+  const xs = (t) => Math.max(0, Math.min(W, (t + half - start) / (end - start) * W));
   const ys = (v) => h - 1 - Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * (h - 2);
   let line = '', fill = '', run = [];
   const flush = () => {
@@ -516,17 +528,18 @@ function spark(pts, key, h) {
     const pts = card && nodeHist[card.dataset.histNode];
     if (!pts || !pts.length) return hide();
     const r = w.getBoundingClientRect(), key = w.dataset.hk, start = +w.dataset.hs, end = +w.dataset.he;
-    const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), t = start + frac * (end - start) - 15;
+    const half = histStep / 2, frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), t = start + frac * (end - start) - half;
     let best = null;
     for (const p of pts) if (p[key] >= 0 && (!best || Math.abs(p.t - t) < Math.abs(best.t - t))) best = p;
-    if (!best || Math.abs(best.t - t) > 45) return hide();
+    if (!best || Math.abs(best.t - t) > histStep * 1.5) return hide();
     if (!tip) {
       tip = document.createElement('div'); tip.className = 'spark-tip'; mark = document.createElement('div'); mark.className = 'spark-mark';
       document.body.append(mark, tip);
     }
-    const x = r.left + (Math.max(0, Math.min(1, (best.t + 15 - start) / (end - start)))) * r.width;
+    const x = r.left + (Math.max(0, Math.min(1, (best.t + half - start) / (end - start)))) * r.width;
     mark.style.left = x + 'px'; mark.style.top = r.top + 'px'; mark.style.height = r.height + 'px'; mark.hidden = false;
-    tip.textContent = `${histFmt(key, best[key])} · ${new Date(best.t * 1000 + 15000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    const when = new Date(best.t * 1000 + half * 1000);
+    tip.textContent = `${histFmt(key, best[key])} · ${histRange === '1h' ? when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : when.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
     tip.hidden = false;
     const tw = tip.offsetWidth;
     tip.style.left = Math.max(4, Math.min(innerWidth - tw - 4, x - tw / 2)) + 'px';
@@ -541,13 +554,15 @@ const histFmt = (key, v) => v < 0 ? '—' : key === 'tps' ? v.toFixed(1) + HIST_
 function histBox(n) {
   const pts = nodeHist[n.id] || [];
   if (!n.online) return '';
-  if (pts.length < 2) return `<div class="hist-box"><div class="sub">Last hour: the charts start after a minute of heartbeats (kept in the controller's memory only).</div></div>`;
+  const sw = `<span class="hist-range" role="group" aria-label="Chart range">${[['1h', '1h'], ['24h', '24h'], ['7d', '7d']].map(([v, l]) => `<button type="button" class="pill${v === histRange ? ' on' : ''}" data-hist-range="${v}" aria-pressed="${v === histRange}">${l}</button>`).join('')}</span>`;
+  if (pts.length < 2) return `<div class="hist-box" data-hist-node="${esc(n.id)}"><div class="sub">${sw} The charts start after a minute of heartbeats (the last hour is kept in memory; longer ranges build up over time).</div></div>`;
   const span = Math.round((pts[pts.length - 1].t - pts[0].t) / 60);
+  const lead = histRange === '1h' ? `Last ${span < 59 ? span + ' min' : 'hour'} · 30-second averages` : histRange === '24h' ? 'Last 24 hours · 5-minute averages' : 'Last 7 days · 5-minute averages';
   const rows = Object.keys(HIST_SERIES).filter((k) => histHas(pts, k)).map((k) => {
     const vs = pts.map((p) => p[k]).filter((v) => v >= 0);
     return `<div class="hist-row"><span class="k">${HIST_SERIES[k].label}</span>${spark(pts, k, 30)}<span class="v">${histFmt(k, histLast(pts, k))}<span class="sub"> · ${histFmt(k, Math.min(...vs))}–${histFmt(k, Math.max(...vs))}</span></span></div>`;
   }).join('');
-  return `<div class="hist-box" data-hist-node="${esc(n.id)}"><div class="sub">Last ${span < 59 ? span + ' min' : 'hour'} · 30-second averages · latest, then the range</div>${rows}</div>`;
+  return `<div class="hist-box" data-hist-node="${esc(n.id)}"><div class="sub">${sw} ${lead} · latest, then the range</div>${rows}</div>`;
 }
 
 // Pause from the web UI (node_control.go applyPause). Older nodes only pause from their tray icon.
@@ -1132,4 +1147,9 @@ $('nf-sort').addEventListener('change', () => {
   nodeSort = $('nf-sort').value;
   try { localStorage.setItem('outpost.nodeSort', nodeSort); } catch (e) { /* storage blocked */ }
   renderNodes();
+});
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-hist-range]');
+  if (b) setHistRange(b.dataset.histRange);
 });
