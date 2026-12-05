@@ -29,7 +29,7 @@ async function chatOpen(id) {
 async function chatOpenProject(pid, id) {
   chatReset(); chatProject = pid; chatWant = id || '';
   chatPlaceholder();
-  $('chat-title').textContent = EMBED_PARENT ? 'New thread' : 'New conversation';
+  $('chat-title').textContent = EMBED_PARENT ? 'New thread' : 'New chat';
   pjModeSet('ask', true);
   chatChrome();
   fillChatNodes();
@@ -54,7 +54,7 @@ function chatChoices() {
   const auto = { id: 'auto', t: 'Auto (local, strongest free node)', s: 'The best free node picks up your message', tone: canAnswer ? 'on' : 'needs', note: '' };
   const research = { id: 'research', t: 'Research (across nodes)', s: 'Splits the question, searches the web on several nodes, writes a report with sources', tone: canAnswer ? 'on' : 'needs', note: 'web' };
   const lead = [auto, research];
-  if (chatProject) lead.unshift({ id: 'planner', t: pjPlannerLabel(), s: "Answers with this project's planner (Settings → Project → Planner)", tone: canAnswer || state.has_claude_key || state.has_openrouter_key ? 'on' : 'needs', note: 'planner' });
+  if (chatProject) lead.unshift({ id: 'planner', t: pjPlannerLabel(), s: "Answers with this project's planner (project settings → Planner)", tone: canAnswer || state.has_claude_key || state.has_openrouter_key ? 'on' : 'needs', note: 'planner' });
   return lead.concat(nodes.map((n) => {
     const h = n.heartbeat, busy = h.inference_busy > 0, paused = h.paused;
     return { id: n.id, t: h.loaded_model, s: nodeName(n), tone: busy || paused ? 'needs' : 'on', note: paused ? 'paused' : busy ? 'busy' : h.inference_ready === false ? 'loading' : 'local' };
@@ -138,7 +138,7 @@ async function chatLoad(id) {
   // A project conversation that last used research goes back to the planner: Research is chosen per message there.
   const want = chatProject && chatCur.node === 'research' ? 'planner' : chatCur.node;
   $('chat-node').value = [...$('chat-node').options].some((o) => o.value === want) ? want : (chatProject ? 'planner' : 'auto');
-  $('chat-title').textContent = chatCur.title || (chatProject ? 'Conversation' : 'Chat');
+  $('chat-title').textContent = chatCur.title || (chatProject ? 'Project chat' : 'Chat');
   chatRender();
   chatStream(id);
   if (chatProject && typeof pjConvChanged === 'function') pjConvChanged(chatCur);
@@ -201,7 +201,7 @@ async function chatRunToggle() {
   } catch (e) { toast(e.message); }
 }
 function chatRunHint(langs) {
-  if (!execCount()) { toast('Run code is on, but no online node allows commands. Turn on exec for a node on the Nodes page.', 6000); return; }
+  if (!execCount()) { toast('Run code is on, but no online node allows commands. Turn on Allow commands for a node on the Nodes page.', 6000); return; }
   toast(langs && langs.length ? `Run code on: the model can run ${langs.join(', ')}` : 'Run code on', 3500);
 }
 $('chat-run').onclick = chatRunToggle;
@@ -545,7 +545,7 @@ async function chatSend() {
   chatButtons();
 }
 $('chat-send').onclick = chatSend;
-// Desktop: Enter sends by default; Settings → Appearance (or the key badge by Send) switches to Ctrl+Enter. Shift+Enter is always a new line.
+// Desktop: Enter sends by default; Settings → Display (or the key badge by Send) switches to Ctrl+Enter. Shift+Enter is always a new line.
 const chatCtrlSend = () => { try { return localStorage.getItem('outpost.chatSendKey') === 'ctrl'; } catch (e) { return false; } };
 // Does this Enter keypress send? Shared by every composer (Chat, projects, task follow-ups) so the setting applies everywhere.
 function composerEnterSends(e) {
@@ -715,15 +715,14 @@ $('chat-stop').onclick = async () => { if (chatCur) { try { await post(`/api/cha
 $('chat-totask').onclick = () => {
   if (!chatCur) return;
   const lines = chatCur.messages.filter((m) => m.text).map((m) => `${m.role === 'user' ? 'Me' : 'Assistant'}: ${m.text}`);
-  openTaskForm({ prompt: 'Build this, based on the conversation below.\n\n' + lines.join('\n\n'), project: chatCur.project_id || '' }); // a conversation of a project starts its task in that project
+  openTaskForm({ prompt: 'Build this, based on the chat below.\n\n' + lines.join('\n\n'), project: chatCur.project_id || '' }); // a conversation of a project starts its task in that project
 };
 
 function chatPlaceholder() {
-  const send = chatCtrlSend() ? 'Ctrl+Enter sends, Enter adds a line' : 'Enter sends, Shift+Enter adds a line';
   const what = chatProject ? 'Ask about this project or describe work to do…' : 'Ask anything…';
-  $('chat-text').placeholder = chatTouch() ? what : `${what} (${send})`;
+  $('chat-text').placeholder = what; // the key badge by Send says which key sends
   $('chat-key').textContent = chatCtrlSend() ? 'Ctrl+Enter' : 'Enter';
-  $('chat-key').title = chatCtrlSend() ? 'Ctrl+Enter sends. Click to make Enter send instead.' : 'Enter sends. Click to require Ctrl+Enter instead.';
+  $('chat-key').title = chatCtrlSend() ? 'Ctrl+Enter sends, Enter adds a line. Click to make Enter send instead.' : 'Enter sends, Shift+Enter adds a line. Click to require Ctrl+Enter instead.';
 }
 chatPlaceholder();
 // Keep the page the size of what is really visible: Chrome on Android lets the keyboard cover the page,

@@ -39,7 +39,7 @@ function cadRender() {
   sel.value = nodes.some((n) => n.id === cur) ? cur : 'auto';
   const r = cadInfo.render_nodes || [];
   $('cad-optline').textContent = (r.length ? `Renders on ${r.join(', ')} (OpenSCAD, CPU)` : 'No node can render yet') +
-    ` · ${nodes.length ? nodes.length + ' node' + (nodes.length === 1 ? '' : 's') + ' with a model ready' : 'no node has a model loaded'} · kept like pictures (Settings)`;
+    ` · ${nodes.length ? nodes.length + ' node' + (nodes.length === 1 ? '' : 's') + ' with a model ready' : 'no node has a model loaded'} · kept like images (Settings)`;
   setHTML('cad-note', cadInfo.note ? `<div class="card note-card">${md(cadInfo.note)}</div>` : '');
 
   // Working now.

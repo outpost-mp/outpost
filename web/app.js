@@ -59,7 +59,7 @@ function bar(pct, cls = '') {
   const p = Math.max(0, Math.min(100, pct || 0));
   return `<div class="bar"><i class="${cls || (p > 85 ? 'hot' : '')} w${Math.round(p)}"></i></div>`;
 }
-const label = (s) => String(s || '').replace(/_/g, ' ');
+const label = (s) => { const t = s === 'cancelled' ? 'stopped' : String(s || '').replace(/_/g, ' '); return t.charAt(0).toUpperCase() + t.slice(1); }; // a status word in sentence case: Succeeded, Failed, Stopped
 const pill = (s, text) => `<span class="pill st-${esc(s)}">${esc(text || label(s))}</span>`;
 // setHTML only touches the DOM when content changed, so typing and focus survive polling.
 // Replace el's HTML only when it changed. While the owner has text selected inside el the

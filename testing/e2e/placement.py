@@ -21,7 +21,7 @@ async def main():
             await pg.wait_for_selector("#side-tasks")
             await pg.goto(U + "/#/models"); await pg.wait_for_selector(".place-card"); await pg.wait_for_timeout(600)
             txt = await pg.inner_text("#placement-card")
-            assert "Ready models" in txt and "Coding" in txt and "Pictures" in txt, txt
+            assert "Ready models" in txt and "Coding" in txt and "Images" in txt, txt
             if vw > 600:
                 await pg.evaluate("() => fetch('/api/placement', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({mode: 'auto'})})")
                 await pg.reload(); await pg.wait_for_selector(".place-card")

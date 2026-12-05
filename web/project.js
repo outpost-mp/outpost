@@ -69,7 +69,7 @@ async function openPjShare(id) {
   try { [rows, names] = await Promise.all([api(`/api/projects/${encodeURIComponent(id)}/share`), api('/api/users/names')]); } catch (e) { toast(e.message, 4000); return; }
   const left = names.filter((n) => !rows.some((r) => r.user_id === n.id));
   const roleSel = (cur, attr) => `<select ${attr} aria-label="Access"><option value="use" ${cur === 'use' ? 'selected' : ''}>Can use</option><option value="edit" ${cur === 'edit' ? 'selected' : ''}>Can edit</option></select>`;
-  setHTML('pj-share-body', `<p class="hint">People you share with can chat and run tasks in <b>${esc(p.name)}</b> with its files and instructions. Their conversations and tasks stay their own. They can read every file in the project.</p>
+  setHTML('pj-share-body', `<p class="hint">People you share with can chat and run tasks in <b>${esc(p.name)}</b> with its files and instructions. Their chats and tasks stay their own. They can read every file in the project.</p>
     ${left.length ? `<div class="share-add"><select id="pj-share-who" aria-label="Add a person"><option value="">Add a person…</option>${left.map((n) => `<option value="${esc(n.id)}">${esc(n.name)}</option>`).join('')}</select>${roleSel('use', 'id="pj-share-role"')}<button class="primary" id="pj-share-add">Add</button></div>` : '<p class="hint">Everyone on this controller already has access, or there is nobody else yet (add people under Users).</p>'}
     <div class="share-row"><span class="grow"><b>${esc(me.name || 'You')}</b> <span class="muted">· you</span></span><span class="muted">Owner</span></div>
     ${rows.map((r) => `<div class="share-row"><span class="grow"><b>${esc(r.name)}</b> <span class="muted">· added ${ago(r.added)}</span></span>${roleSel(r.role, `data-share-role="${esc(r.user_id)}"`)}<button class="small danger" data-share-rm="${esc(r.user_id)}">Remove</button></div>`).join('')}
@@ -487,7 +487,7 @@ function renderPjPanel(p) {
   const up = '<span class="spacer"></span><button class="link-btn" data-act="proj-art-up" title="Upload files or folders to this project, or open the ones already uploaded">Upload…</button>';
   const artsSec = arts.length ? `<section class="pj-sec arts">${head('arts', 'Artifacts', arts.length, up)}
       ${pjFolded.has('arts') ? '' : `<div class="pj-arts-wrap"><div class="pj-arts" id="pj-arts-row">${shown.map(pjArtCard).join('')}${arts.length > 4 ? `<button class="pj-acard pj-aall" data-act="proj-arts">View all ${arts.length}</button>` : ''}</div>
-        <button class="pj-ascroll prev" data-act="proj-arts-scroll" data-dir="-1" aria-label="Scroll artifacts left" tabindex="-1">‹</button><button class="pj-ascroll next" data-act="proj-arts-scroll" data-dir="1" aria-label="Scroll artifacts right" tabindex="-1">›</button></div>`}</section>`
+        <button class="pj-ascroll prev" data-act="proj-arts-scroll" data-dir="-1" aria-label="Scroll Artifacts left" tabindex="-1">‹</button><button class="pj-ascroll next" data-act="proj-arts-scroll" data-dir="1" aria-label="Scroll Artifacts right" tabindex="-1">›</button></div>`}</section>`
     : `<section class="pj-sec arts"><div class="pj-sec-h"><b>Artifacts</b><span class="pj-n">· 0</span>${up}</div><p class="pj-none">Screenshots, builds, result files, files you upload, pull requests and the project's <button class="link-btn" data-act="proj-stash">searchable files</button> show here.</p></section>`;
   const none = list.length ? '' : '<p class="pj-none">No tasks yet. Ask something in the project chat, or start it as a task.</p>';
   return `${artsSec}
@@ -662,9 +662,9 @@ function renderPjContext(p) {
   const add = (act, label) => `<button class="pj-cadd" data-act="${act}" title="${label}" aria-label="${label}">＋</button>`;
   const instrBody = instr
     ? `<button class="pj-crow" data-act="proj-ctx-instr"><span class="pj-chev"></span><svg class="pj-ci" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10v11H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="pj-cn">Project instructions</span><span class="pj-cp">${esc(instr.replace(/\s+/g, ' ').slice(0, 160))}</span></button>`
-    : '<p class="pj-cnote">No instructions yet. They are standing rules every task and the project conversation follow, such as the language, test style or what never to touch. <button class="link-btn" data-act="proj-ctx-instr">Add instructions</button></p>';
+    : '<p class="pj-cnote">No instructions yet. They are standing rules every task and the project chat follow, such as the language, test style or what never to touch. <button class="link-btn" data-act="proj-ctx-instr">Add instructions</button></p>';
   const memBody = (pjCtx.mem === null ? '<p class="pj-cnote">Loading…</p>' : mem.map((m) => `<div class="pj-crow mem"><span class="pj-chev"></span><svg class="pj-ci" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 5v3.2l2 1.3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="pj-cn wrap">${esc(m.text)}</span><span class="pj-cm">${esc(ago(m.created).replace(' ago', ''))}</span><button class="pj-rb" data-act="proj-ctx-forget" data-id="${esc(m.id)}" title="Forget" aria-label="Forget: ${esc(m.text)}">✕</button></div>`).join('')
-    + `<p class="pj-cnote">${memOff ? '<b>Memory is off</b> in Settings, so none of this is used now. ' : ''}${mem.length ? '' : 'Nothing remembered for this project yet. '}The project conversation and the planner of each task here start with these${shared ? `, plus ${shared} fact${shared === 1 ? '' : 's'} kept for everywhere` : ''}. <a href="#/settings">Settings → Memory</a></p>`);
+    + `<p class="pj-cnote">${memOff ? '<b>Memory is off</b> in Settings, so none of this is used now. ' : ''}${mem.length ? '' : 'Nothing remembered for this project yet. '}The project chat and the planner of each task here start with these${shared ? `, plus ${shared} fact${shared === 1 ? '' : 's'} kept for everywhere` : ''}. <a href="#/settings">Settings → Memory</a></p>`);
   const filesBody = files.length ? `<div class="pj-tree">${pjTree(files)}</div>${total > files.length ? `<p class="pj-cnote">Showing ${files.length} of ${total} files. Download the .zip for all of them.</p>` : ''}`
     : '<p class="pj-cnote">No files yet. Tasks write the project\'s files here; each task starts from them.</p>';
   const resBody = (ov && ov.stash_id && !st ? '<p class="pj-cnote">Loading…</p>' : res.map((r) => {
@@ -767,10 +767,10 @@ function openPjSettings(id = pageArg) {
   const p = projectById(id); if (!p) return;
   const sel = (k, opts, cur, word, dflt) => `<select data-pf="${k}" data-id="${esc(p.id)}">${opts.map((v) => `<option value="${v}" ${(cur || 0) === v ? 'selected' : ''}>${v ? word(v) : 'Default (' + word(dflt) + ')'}</option>`).join('')}</select>`;
   setHTML('pj-set-body', `<p class="hint">Defaults for tasks started in <b>${esc(p.name)}</b>. A task's own options still win.</p>
-    <label for="pj-set-planner">Planner <span class="hint">(plans tasks and answers the project conversation)</span></label>
+    <label for="pj-set-planner">Planner <span class="hint">(plans tasks and answers the project chat)</span></label>
     <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}"><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
-    <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" placeholder="none, e.g. go test ./...">
-    <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" placeholder="none, e.g. ruff check .">
+    <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" placeholder="none, for example go test ./...">
+    <label>Format or lint check <span class="hint">(optional; runs before the tests, and a failure goes to the fix rounds. It passes when it exits 0, so for gofmt use <code>test -z "$(gofmt -l .)"</code>)</span></label><input data-pf="format_command" data-id="${esc(p.id)}" value="${esc(p.format_command || '')}" placeholder="none, for example ruff check .">
     <label>Agent commands <span class="hint">(what the agent may run on a node; risky means a download piped into a shell, an upload or remote connection, <code>git push</code>, <code>sudo</code>, reading secrets. A scheduled run nobody watches skips what would need a question)</span></label>
     <select data-pf="agent_commands" data-id="${esc(p.id)}">${[['', 'Run all, flag risky ones (default)'], ['ask_risky', 'Ask before risky commands'], ['ask_all', 'Ask before every command']].map(([v, w]) => `<option value="${v}" ${(p.agent_commands || '') === v ? 'selected' : ''}>${w}</option>`).join('')}</select>
     <div class="row2"><div><label>Fix rounds</label>${sel('fix_rounds', [0, 1, 2, 3, 5, 8], p.fix_rounds, (v) => v, (state && state.default_fix_rounds) || 3)}</div><div><label>Test time limit</label>${sel('test_minutes', [0, 5, 10, 30, 60], p.test_minutes, (v) => v + ' min', (state && state.default_test_minutes) || 10)}</div></div>
@@ -790,8 +790,8 @@ function openPjSettings(id = pageArg) {
       <label class="toggle"><input type="checkbox" data-pf="cg_pr" data-id="${esc(p.id)}"> also open a GitHub pull request (needs an HTTPS token)</label>
       <p><button type="button" class="small primary" data-act="project-git-connect" data-id="${esc(p.id)}">Connect repository</button></p>
     </div>` : ''}
-    <h4 class="pj-h4">Conversation</h4><p class="hint">The project conversation is answered by the planner chosen above (or, if left on default, the default planner in Settings → Tasks). With Claude or OpenRouter each answer is a small paid call, shown on the Spending page as "${esc(p.name)} · project chat".</p>
-    <button class="small" data-act="proj-chat-clear" data-id="${esc(p.id)}">Clear conversation…</button>
+    <h4 class="pj-h4">Project chat</h4><p class="hint">The project chat is answered by the planner chosen above (or, if left on default, the default planner in Settings → Tasks). With Claude or OpenRouter each answer is a small paid call, shown on the Spending page as "${esc(p.name)} · project chat".</p>
+    <button class="small" data-act="proj-chat-clear" data-id="${esc(p.id)}">Clear project chat…</button>
     <div class="modal-foot">${pjIsOwner(p) ? `<button class="danger" data-act="project-delete" data-id="${esc(p.id)}">Delete project…</button>` : ''}<span class="spacer"></span><button data-close>Cancel</button><button class="primary" data-act="project-save" data-id="${esc(p.id)}">Save</button></div>`);
   // The dialog body is built here, after the page-load binding of [data-close], so bind Cancel now.
   $('pj-set-body').querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal('modal-pj-settings'); });
@@ -805,19 +805,19 @@ function openPjArts() {
   openModal('modal-pj-arts');
 }
 
-// Clear conversation…: empties the conversation on screen (the first one is kept, emptied; another one is deleted,
+// Clear project chat…: empties the conversation on screen (the first one is kept, emptied; another one is deleted,
 // since a chat cannot be emptied any other way). From the menu of a project that is not open, the first one.
 async function pjClearConv(pid) {
   const p = projectById(pid) || {};
   const shown = page === 'project' && pageArg === pid && chatProject === pid && chatCur ? chatCur : null;
   if (shown && shown.id !== p.conv_chat_id) {
-    if (!await askConfirm('Delete this conversation? The tasks it started are kept.', { danger: true, ok: 'Delete' })) return;
+    if (!await askConfirm('Delete this chat? The tasks it started are kept.', { danger: true, ok: 'Delete' })) return;
     await api(`/api/chats/${encodeURIComponent(shown.id)}`, { method: 'DELETE' });
-    toast('Conversation deleted'); pjConvAfterRemove(shown.id); return;
+    toast('Chat deleted'); pjConvAfterRemove(shown.id); return;
   }
-  if (!await askConfirm(`Clear ${p.name ? p.name + '\'s' : 'this project\'s'} conversation? The tasks it started are kept.`)) return;
+  if (!await askConfirm(`Clear ${p.name ? p.name + '\'s' : 'this project\'s'} chat? The tasks it started are kept.`)) return;
   await api(`/api/projects/${encodeURIComponent(pid)}/chat`, { method: 'DELETE' });
-  toast('Conversation cleared');
+  toast('Project chat cleared');
   if (page === 'project' && pageArg === pid) { pjConvsFetch(); if (chatCur && chatWant === p.conv_chat_id) chatLoad(chatCur.id); }
 }
 // A conversation went away (deleted or moved out of the project): drop it from the list and, when it was the one on
@@ -833,7 +833,7 @@ async function projectAction(act, el) {
   if (act === 'project-delete') {
     const pj = projectById(id) || {};
     const n = pj.tasks || 0;
-    if (!await askConfirm(`Delete the project ${pj.name ? '"' + pj.name + '"' : ''} and all its ${n ? n + ' task' + (n === 1 ? '' : 's') + ' and threads' : 'tasks and threads'}? Its files and conversation go too; its git remote is not touched.`)) return;
+    if (!await askConfirm(`Delete the project ${pj.name ? '"' + pj.name + '"' : ''} and all its ${n ? n + ' task' + (n === 1 ? '' : 's') + ' and threads' : 'tasks and threads'}? Its files and project chat go too; its git remote is not touched.`)) return;
     let arts = 0;
     try { arts = ((await api(`/api/projects/${id}/overview`)).artifacts || []).filter((a) => a.kind !== 'pr').length; } catch (e) {}
     let keep = false;
@@ -909,7 +909,7 @@ async function projPageAction(act, el) {
     case 'proj-ctx-instr': pjCloseAddMenu(); openPjEdit(pageArg); setTimeout(() => $('pj-edit-instr') && $('pj-edit-instr').focus(), 0); return;
     case 'proj-ctx-remember': {
       pjCloseAddMenu();
-      const text = await askText('Remember for this project', '', { ok: 'Remember', body: 'One short fact the project conversation and the planner of each task here should know, such as "The dice app must stay Python 3.9 compatible." Up to 300 characters.' });
+      const text = await askText('Remember for this project', '', { ok: 'Remember', body: 'One short fact the project chat and the planner of each task here should know, such as "The dice app must stay Python 3.9 compatible." Up to 300 characters.' });
       if (text === null || !String(text).trim()) return;
       await post('/api/memory', { text: String(text).trim(), project: pageArg, source: 'added by hand' });
       toast('Remembered'); pjCtxLoad(pageArg, true); return;
@@ -976,7 +976,7 @@ function openPjEdit(id, focusName) {
   setHTML('pj-edit-body', `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}" ${pjIsOwner(p) ? '' : 'readonly title="Only the owner can rename the project"'}>
     <label for="pj-edit-instr">Project instructions</label>
     <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files).</p>
-    <textarea id="pj-edit-instr" rows="6" spellcheck="false" placeholder="e.g. Tests use pytest. Keep Python 3.9 compatible.">${esc(p.instructions || '')}</textarea>
+    <textarea id="pj-edit-instr" rows="6" spellcheck="false" placeholder="For example: Tests use pytest. Keep Python 3.9 compatible.">${esc(p.instructions || '')}</textarea>
     <div class="draft-row"><button type="button" class="small" id="pj-edit-draft" title="The project's planner reads the files and writes a first draft here. Nothing is saved until you press Save.">Draft from the files</button><span class="hint" id="pj-edit-draft-note"></span></div>
     ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
     <div class="modal-foot"><span class="spacer"></span><button data-close-edit>Cancel</button><button class="primary" data-act="proj-edit-save" data-id="${esc(p.id)}">Save</button></div>`);
@@ -1037,7 +1037,7 @@ function openProjMenu(id, x, y, from) {
     item('download', 'Download files (.zip)'),
     edit ? item('settings', 'Settings…') : '',
     '<hr>',
-    item('clear-chat', 'Clear conversation…'),
+    item('clear-chat', 'Clear project chat…'),
     own ? item('delete', 'Delete…<span class="kbd">Del</span>', 'class="danger"') : '',
   ].join('');
   m.setAttribute('aria-label', `Actions for ${p.name}`);
@@ -1101,7 +1101,7 @@ async function runProjMenu(act, id) {
 async function duplicateProject(id, detach) {
   const r = await post(`/api/projects/${encodeURIComponent(id)}/duplicate`, { detach });
   await refresh();
-  toast(`Made ${r.name}: the files, settings and instructions are copied; tasks and the conversation are not` + (detach ? '; it is not connected to the repository' : ''), 4000);
+  toast(`Made ${r.name}: the files, settings and instructions are copied; tasks and the project chat are not` + (detach ? '; it is not connected to the repository' : ''), 4000);
   if (page === 'project') location.hash = '#/projects/' + r.id;
 }
 // A git project asks first: the copy would share the repository and its branch.

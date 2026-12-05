@@ -240,7 +240,7 @@ $('chat-skill').addEventListener('click', async (e) => {
     if (c.kind === 'image') {
       const [w, h] = $('sk-size').value.split('x').map(Number);
       await post('/api/images', { model: $('sk-model').value, prompt, width: w, height: h, count: +$('sk-count').value });
-      skillCardState = { kind: 'image', done: 'Queued', doneNote: 'It draws in the background. <a href="#/image">Open the pictures</a> to watch it and download the results.' };
+      skillCardState = { kind: 'image', done: 'Queued', doneNote: 'It draws in the background. <a href="#/image">Open the images</a> to watch it and download the results.' };
     } else {
       const r = await post('/api/cad', { prompt, node: 'auto', rounds: 4, check: true, read_links: !!(c.links && c.readLinks), lookup: !!c.lookup });
       cadSel = r.model.id; cadDetail = null;

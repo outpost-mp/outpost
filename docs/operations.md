@@ -158,7 +158,7 @@ cannot keep it crash-looping. Restart it after fixing the cause (see the control
 is blocked for 15 minutes (the page shows the failure count). It lists every signed-in browser with
 Sign out, and **Sign out everywhere**. **API tokens** are named, shown once, stored hashed, and sent
 as `Authorization: Bearer opt_…`. When you create one you choose what it can do: **Chat only** (the
-default), **Chat and pictures**, **MCP only**, **Run saved tasks** (starts a Headless saved task and reads its status, nothing else;
+default), **Chat and images**, **MCP only**, **Run saved tasks** (starts a Headless saved task and reads its status, nothing else;
 see [using tasks](using-tasks.md)), or **Full access**, which reaches any `/api/` endpoint a
 script needs (state, tasks and so on). Full-access tokens carry an amber **full access** label in the list.
 Tokens cannot manage tokens, sessions, the certificate or backups; only a browser sign-in can. A token
@@ -234,7 +234,7 @@ you fill it in (set it if you reach the controller by a name or IP different fro
   file from the controller reports the failure and keeps the partial file, so trying again continues it.
 - **Node health:** a node's card shows *Shaky* (amber) or *Unreliable* (red) when, in the last 7 days, it
   disconnected or could not take or finish work often (1 point per disconnect, 2 per refused or lost call;
-  5 points amber, 15 red; **Settings → Node health colours** changes the two numbers). Red nodes are handed work after all others. Planned restarts do not count as disconnects: an Outpost update or rollback, **Restart** from the web UI, and a restart from the controller or the tray icon. A machine that reboots or loses its network still counts. The record is `health.json` in the
+  5 points amber, 15 red; **Settings → Node health colors** changes the two numbers). Red nodes are handed work after all others. Planned restarts do not count as disconnects: an Outpost update or rollback, **Restart** from the web UI, and a restart from the controller or the tray icon. A machine that reboots or loses its network still counts. The record is `health.json` in the
   controller's data folder. A node's card has a **Reset health** button that forgets its recent events.
 
 ## Where things live

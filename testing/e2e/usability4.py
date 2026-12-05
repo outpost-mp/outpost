@@ -1,4 +1,4 @@
-# Monthly limit asked once when the first cloud key is saved, and schedule times shown on the browser's clock too.
+# Monthly cap asked once when the first cloud key is saved, and schedule times shown on the browser's clock too.
 # The key prompt is opened through the page's own function (the rig already has a key). Shots: run/shots/usability4/.
 import asyncio, os
 from playwright.async_api import async_playwright
@@ -20,7 +20,7 @@ async def main():
             await pg.evaluate("() => { settings.monthly_cap_usd = 0; settings.monthly_cap_asked = false; askMonthlyCap(); }")
             await pg.wait_for_selector("#modal-ask:not(.hidden)")
             assert (await pg.input_value("#ask-input")) == "25"
-            assert (await pg.inner_text("#ask-no")).strip() == "No limit"
+            assert (await pg.inner_text("#ask-no")).strip() == "No cap"
             await pg.screenshot(path=S + f"cap-prompt-{scheme}.png")
             await pg.click("#ask-yes")
             await pg.wait_for_timeout(600)

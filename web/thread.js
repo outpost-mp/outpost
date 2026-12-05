@@ -322,14 +322,14 @@ function planEditor(t, m) {
       <button class="msg-tool shown" data-act="task-pe-down" data-i="${i}" title="Move down" aria-label="Move down" ${i < p.subtasks.length - 1 ? '' : 'disabled'}>↓</button>
       <button class="msg-tool shown" data-act="task-pe-del" data-i="${i}" title="Delete subtask" aria-label="Delete subtask">✕</button></div>
       <label class="pe-f"><span>Files (comma separated)</span><input class="pe-s-files" value="${esc((s.files || []).join(', '))}" ${s.kind === 'investigate' ? 'placeholder="none: this subtask investigates"' : ''}></label>
-      <label class="pe-f"><span>Starts after (subtask ids: ${esc(s.id)} is this one)</span><input class="pe-s-deps" value="${esc((s.depends_on || []).join(', '))}" placeholder="e.g. s1, s2"></label>
+      <label class="pe-f"><span>Starts after (subtask ids: ${esc(s.id)} is this one)</span><input class="pe-s-deps" value="${esc((s.depends_on || []).join(', '))}" placeholder="For example: s1, s2"></label>
       <label class="pe-f"><span>Instructions</span><textarea class="pe-s-ins" rows="3">${esc(s.instructions)}</textarea></label></div>`).join('');
   return `<div class="card-msg plan live" id="plan-edit"><div class="card-head">Edit plan</div>
     ${inp('pe-title', p.title, 'Title')}<label class="pe-f"><span>Summary</span><textarea class="pe-summary" rows="2">${esc(p.summary)}</textarea></label>
     <div class="pe-row">${inp('pe-lang', p.language, 'Language')}${inp('pe-setup', p.setup_command, 'Setup command')}${inp('pe-test', p.test_command, 'Test command')}${inp('pe-build', p.build_command, 'Build command')}</div>
     ${inp('pe-arts', (p.artifacts || []).join(', '), 'Build outputs (comma separated)')}
     <div class="pe-subs">${subs}</div>
-    <div class="card-actions"><button class="small" data-act="task-pe-add">+ Add subtask</button></div>
+    <div class="card-actions"><button class="small" data-act="task-pe-add">＋ Add subtask</button></div>
     <div class="card-actions"><button data-act="task-pe-cancel">Cancel</button><button data-act="task-pe-save">Save</button>
       <button class="primary" data-act="task-pe-run">${wait ? 'Save and approve' : 'Save and re-run'}</button>
       <span class="hint">${wait ? 'The old plan stays above, dimmed.' : 'Re-running puts back the files from the last run and starts clean. The earlier run stays above.'}</span></div></div>`;
@@ -383,11 +383,11 @@ function pickModelsBlock(t) {
   const d = pickModels.data;
   const swaps = (d && d.swaps) || [], kept = (d && d.kept) || [];
   const allowed = kept.filter((k) => k.skip !== 'not allowed to change model').length + swaps.length;
-  const head = `<div class="pm-head"><label class="pm-check"><input type="checkbox" data-pm="on" ${pickModels.on ? 'checked' : ''}> <b>Pick models for each node</b></label><span class="spacer"></span><span class="hint">Only nodes with "Let tasks change my model" on</span></div>`;
+  const head = `<div class="pm-head"><label class="pm-check"><input type="checkbox" data-pm="on" ${pickModels.on ? 'checked' : ''}> <b>Pick models for each node</b></label><span class="spacer"></span><span class="hint">Only nodes with Model control set to Automatic</span></div>`;
   if (!pickModels.on) return `<div class="pm">${head}</div>`;
   let body;
   if (!d) body = '<p class="hint">Working out the best model for each node…</p>';
-  else if (!allowed) body = '<p class="hint">No node allows it yet. Turn on "Let tasks change my model" on a node\'s card on the Nodes page.</p>';
+  else if (!allowed) body = '<p class="hint">No node allows it yet. Set Model control to Automatic in a node\'s details on the Nodes page.</p>';
   else {
     const rows = swaps.map((s) => `<tr><td><b>${esc(s.node_name || s.node)}</b></td><td>${esc(s.label || s.model)}</td>
       <td>${s.download ? `<span class="pill st-loading">download ${bytes(s.bytes)}</span>` : '<span class="pill st-ready">on node</span>'}</td>
@@ -426,7 +426,7 @@ function planCard(t, m, live) {
   let actions = '';
   if (live) {
     const warn = [];
-    if (p.test_command && !t.exec_nodes) warn.push('No node has exec on, so the tests will be skipped.');
+    if (p.test_command && !t.exec_nodes) warn.push('No node allows commands, so the tests will be skipped.');
     if (!t.workers_online) warn.push('No node has a model ready; work waits until one does.');
     const est = (t.planner === 'claude' || t.planner === 'openrouter') && t.estimate_usd ? `Planning cost ${usd(t.cost_usd)}; the rest is estimated at about ${usd(Math.max(0, t.estimate_usd - t.cost_usd))}.` : '';
     const asmCh = asmChanges(m), asmN = Object.keys(asmCh).length;
@@ -524,9 +524,9 @@ function artifactsBlock(t) {
   if (!arts.length) return '';
   const links = arts.map((a) => `<a href="/api/tasks/${t.id}/artifact?path=${encodeURIComponent(a.path)}" data-act="view-file" data-path="${esc(a.path)}" data-art="1">${esc(a.path)} <span class="muted">(${bytes(a.bytes)})</span></a>`).join('');
   const publish = arts.some((a) => /^(.*\/)?outpost-(linux|darwin|windows)-(amd64|arm64)(\.exe)?$/.test(a.path))
-    ? '<button class="small" data-act="task-publish" title="Upload the outpost-&lt;platform&gt; binaries as releases. Updating the controller and nodes stays a click on the Nodes page.">Publish to Updates</button>' : '';
+    ? '<button class="small" data-act="task-publish" title="Upload the outpost-&lt;platform&gt; binaries as releases. Updating the controller and nodes stays a click on the Nodes page.">Publish release</button>' : '';
   return `<div class="changed"><span class="hint">Build outputs</span>${links}</div>
-    <div class="card-actions">${publish}<a href="/api/tasks/${t.id}/artifacts.zip"><button class="small">artifacts.zip</button></a><a href="/api/tasks/${t.id}/download?artifacts=1"><button class="small">Source and artifacts .zip</button></a></div>`;
+    <div class="card-actions">${publish}<a href="/api/tasks/${t.id}/artifacts.zip"><button class="small">artifacts.zip</button></a><a href="/api/tasks/${t.id}/download?artifacts=1"><button class="small">Source and build outputs .zip</button></a></div>`;
 }
 
 function resultCard(t, m) {
@@ -679,9 +679,9 @@ function renderComposer(t) {
   const box = $('tm-text');
   const modes = {
     awaiting_answers: ['Or answer in your own words…', 'Your reply goes to the planner with the questions above.'],
-    planning: ['Steer the planner, e.g. "use SQLite, keep it to one file"…', 'Sent after the planner\'s current answer. Use Send now to interrupt it instead.'],
+    planning: ['Steer the planner, for example "use SQLite, keep it to one file"…', 'Sent after the planner\'s current answer. Use Send now to interrupt it instead.'],
     awaiting_approval: ['Ask for changes to the plan…', 'The planner revises the plan; nothing runs until you approve.'],
-    running: ['Steer the work, e.g. "use SQLite, not JSON files"…', 'Notes apply to subtasks that start from now on, reviews and test fixes.'],
+    running: ['Steer the work, for example "use SQLite, not JSON files"…', 'Notes apply to subtasks that start from now on, reviews and test fixes.'],
     paused_cap: ['Steer the work…', 'Notes apply to the rest of this request.'],
     interrupted: ['Ask for something new…', 'Resume first to finish the current request; a message starts a new one on these files.'],
   };
@@ -972,7 +972,7 @@ async function taskAction(act, el) {
 // Zip the ticked files: a form post, so the browser streams the download.
 $('files-zip').onclick = () => {
   const paths = [...document.querySelectorAll('.fb-tick:checked')].map((c) => c.value);
-  if (!paths.length) { toast('Tick the files to zip first'); return; }
+  if (!paths.length) { toast('Select the files to zip first'); return; }
   const f = document.createElement('form');
   f.method = 'POST'; f.action = `/api/tasks/${curTask()}/zip`;
   const i = document.createElement('input');
