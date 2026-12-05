@@ -57,14 +57,14 @@ func TestChatVersions(t *testing.T) {
 		}
 		return strings.Join(s, "|")
 	}
-	ch := wait()
+	wait()
 	mu.Lock()
 	if sys := specs[0].Messages[0].Content; !strings.Contains(sys, "Answer in Go.") {
 		t.Fatalf("instructions not in system prompt: %q", sys)
 	}
 	mu.Unlock()
 	do("/api/chats/"+id+"/messages", `{"text":"two"}`)
-	ch = wait()
+	ch := wait()
 	if got := texts(ch); got != "one|echo: one|two|echo: two" {
 		t.Fatal(got)
 	}

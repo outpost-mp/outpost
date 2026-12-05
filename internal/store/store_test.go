@@ -280,3 +280,62 @@ func TestBackupKeepsModelRecordsButNotModelFiles(t *testing.T) {
 		t.Fatal("model file must stay out of a normal backup")
 	}
 }
+
+// A full backup (with the downloads) holds whole trees under models/, releases/ and runtime/. Restoring one,
+// into an empty folder or over a running controller's, used to stop partway at the first plain file there.
+func TestRestoreStagedFullBackup(t *testing.T) {
+	src := t.TempDir()
+	write := func(dir, name, body string) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(src, "settings.json", `{"v":1}`)
+	write(src, "releases/outpost-linux-amd64", "binary")
+	write(src, "runtime/linux-x64/b1/llama-server", "server")
+	write(src, "models/m/model.json", `{"name":"m"}`)
+	write(src, "models/m/m.gguf", "weights")
+	var buf bytes.Buffer
+	if err := WriteBackup(&buf, src, "pw", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"empty folder", "existing controller"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if name == "existing controller" {
+				write(dir, "settings.json", `{"v":2}`)
+				write(dir, "releases/outpost-linux-amd64", "older binary")
+				write(dir, "models/m/model.json", `{"name":"m","old":true}`)
+				write(dir, "models/other/other.gguf", "kept")
+			}
+			_, aside, err := RestoreStaged(bytes.NewReader(buf.Bytes()), dir, "pw")
+			if err != nil {
+				t.Fatalf("restore: %v", err)
+			}
+			for file, want := range map[string]string{
+				"settings.json": `{"v":1}`, "releases/outpost-linux-amd64": "binary", "runtime/linux-x64/b1/llama-server": "server",
+				"models/m/model.json": `{"name":"m"}`, "models/m/m.gguf": "weights",
+			} {
+				if b, err := os.ReadFile(filepath.Join(dir, file)); err != nil || string(b) != want {
+					t.Errorf("%s = %q (%v), want %q", file, b, err, want)
+				}
+			}
+			if name == "existing controller" {
+				if b, _ := os.ReadFile(filepath.Join(dir, "models/other/other.gguf")); string(b) != "kept" {
+					t.Error("a model the backup does not hold was not kept")
+				}
+				if b, _ := os.ReadFile(filepath.Join(aside, "models/m/model.json")); string(b) != `{"name":"m","old":true}` {
+					t.Errorf("the replaced model record was not moved aside (aside %q)", aside)
+				}
+				if b, _ := os.ReadFile(filepath.Join(aside, "settings.json")); string(b) != `{"v":2}` {
+					t.Error("the replaced settings were not moved aside")
+				}
+			}
+		})
+	}
+}

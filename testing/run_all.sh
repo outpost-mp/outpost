@@ -66,8 +66,10 @@ e2e() {
 	step "start the rig"
 	sh testing/e2e/run.sh up
 	# groups.py goes first: it expects no groups yet and drags rows in a short sidebar.
-	scripts="groups.py steer.py edit.py rerun.py taskmenu.py projmenu.py projfiles.py projdrop.py mobile.py dropzone.py projectnew.py chatpage.py chatsidebar.py sendkey.py composer.py keepsel.py placement.py users.py userscope.py chatthink.py chatmd.py schedules.py settingssearch.py tokenscope.py researchpane.py chatpane.py projthreads.py labsuite.py"
+	scripts="groups.py steer.py edit.py rerun.py taskmenu.py projmenu.py projfiles.py projdrop.py mobile.py dropzone.py projectnew.py chatpage.py chatsidebar.py sendkey.py composer.py keepsel.py placement.py users.py userscope.py chatthink.py chatmd.py schedules.py settingssearch.py tokenscope.py researchpane.py chatpane.py projthreads.py labsuite.py connectors.py"
 	if [ "${E2E_FULL:-}" = 1 ]; then scripts="$scripts flow.py soak.py"; fi
+	# update_rollback.py goes last: it uploads a higher version, which later scripts would show as an available update.
+	scripts="$scripts update_rollback.py"
 	for s in $scripts; do
 		step "e2e: $s"
 		python3 "testing/e2e/$s"
