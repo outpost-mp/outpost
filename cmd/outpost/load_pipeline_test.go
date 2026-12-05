@@ -213,12 +213,12 @@ func TestExecNodesSkipConfiguredHelper(t *testing.T) {
 func TestPoolRefusesNodeWithoutTLS(t *testing.T) {
 	c := loadTestController(t)
 	c.nodes["h"].Hello = &Hello{}
-	if err := c.checkPool("a", []string{"h"}); err == nil || !strings.Contains(err.Error(), "to pool memory") {
+	if err := c.checkPool("a", []string{"h"}); err == nil || err.Error() != "update "+displayName(c.nodes["h"])+" to pool memory" {
 		t.Fatalf("old helper: %v", err)
 	}
 	c.nodes["h"].Hello = c.nodes["a"].Hello
 	c.nodes["a"].Hello = &Hello{}
-	if err := c.checkPool("a", []string{"h"}); err == nil || !strings.Contains(err.Error(), "to pool memory") {
+	if err := c.checkPool("a", []string{"h"}); err == nil || err.Error() != "update "+displayName(c.nodes["a"])+" to pool memory" {
 		t.Fatalf("old main: %v", err)
 	}
 }
