@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -52,11 +54,18 @@ func ghStub(t *testing.T, badSum bool) (*httptest.Server, []byte) {
 	if badSum {
 		sums = hex.EncodeToString(make([]byte, 32)) + "  " + name + "\n"
 	}
+	// The stub signs its checksums with a key of its own, as the build workflow does (release_sign.go).
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	oldKey := releaseSigningKey
+	releaseSigningKey = base64.StdEncoding.EncodeToString(pub)
+	t.Cleanup(func() { releaseSigningKey = oldKey })
+	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(sums)))
 	mux := http.NewServeMux()
 	var srv *httptest.Server
 	mux.HandleFunc("/repos/"+ghDefaultRepo+"/releases/latest", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"tag_name":"v99.0.0","assets":[{"name":"SHA256SUMS","browser_download_url":"%s/dl/SHA256SUMS"},{"name":%q,"browser_download_url":"%s/dl/bin"}]}`, srv.URL, name, srv.URL)
+		fmt.Fprintf(w, `{"tag_name":"v99.0.0","assets":[{"name":"SHA256SUMS","browser_download_url":"%[1]s/dl/SHA256SUMS"},{"name":"SHA256SUMS.sig","browser_download_url":"%[1]s/dl/SHA256SUMS.sig"},{"name":%[2]q,"browser_download_url":"%[1]s/dl/bin"}]}`, srv.URL, name)
 	})
+	mux.HandleFunc("/dl/SHA256SUMS.sig", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(sig)) })
 	mux.HandleFunc("/dl/SHA256SUMS", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(sums)) })
 	mux.HandleFunc("/dl/bin", func(w http.ResponseWriter, r *http.Request) { w.Write(bin) })
 	srv = httptest.NewServer(mux)

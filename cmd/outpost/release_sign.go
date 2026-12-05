@@ -28,7 +28,7 @@ import (
 // releaseSigningKey is the public half of the signing key: 32 bytes, base64.
 // Empty means releases are not signed yet and nothing is checked. The build
 // workflow fails if its secret does not belong to this key.
-var releaseSigningKey = ""
+var releaseSigningKey = "D3uH2zcCT/GP+fE9GGHMKG20mTBMltSmYWKusUF6ZAA="
 
 const sumsSigName = "SHA256SUMS.sig"
 
