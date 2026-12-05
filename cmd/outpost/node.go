@@ -1049,7 +1049,7 @@ func (n *Node) runJob(jd JobDispatch) {
 			extraRO = append(extraRO, selfExe) // a helper must be able to run itself under Landlock
 		}
 		pol := buildSandboxPolicy(sandboxInput{Mode: mode, Dir: dir, ToolDir: n.toolchainDir(), CacheDir: cacheDir, StoreDir: n.pkgStoreDir(),
-			GoBin: n.goBinDirIfAny(), HostEnv: os.Environ(), ExtraRO: extraRO, Argv: spec.Argv, Env: spec.Env, Network: spec.Network})
+			GoBin: n.goBinDirIfAny(), HostEnv: os.Environ(), ExtraRO: extraRO, ExtraRW: filepath.SplitList(os.Getenv("OUTPOST_SANDBOX_EXTRA_RW")), Argv: spec.Argv, Env: spec.Env, Network: spec.Network})
 		_ = os.MkdirAll(pol.Tmp, 0o700)
 		if e := sandboxWrap(cmd, pol); e != nil {
 			fail(e)

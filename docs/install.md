@@ -495,6 +495,10 @@ node, with the reason and a one-click **Load**. How it is chosen:
    for file confinement; *strict* is refused on kernels that cannot do it, *basic* quietly does less.
    Tools installed in your home folder (`~/.cargo`, `nvm`) are hidden from commands: install them under `/usr/local`
    or `/opt`, or set `OUTPOST_SANDBOX_EXTRA_RO` (colon-separated folders) in the node's service environment.
+   Of `/dev`, commands see only `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`,
+   `/dev/ptmx`, `/dev/shm` and `/dev/pts`; disks, GPUs and other devices are out of reach. A test that needs the
+   GPU (CUDA, ROCm, Vulkan) fails in the sandbox unless you list its devices in `OUTPOST_SANDBOX_EXTRA_RW`
+   (colon-separated, for example `/dev/dri:/dev/kfd` or `/dev/nvidia0:/dev/nvidiactl:/dev/nvidia-uvm`).
    Test commands that start with a download step run with the network open for the whole step. If a build
    breaks and you suspect the sandbox, set the node to *off* and compare. Windows and macOS nodes run
    commands without a sandbox.

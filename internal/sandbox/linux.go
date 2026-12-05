@@ -338,7 +338,7 @@ func applyLandlock(p *Policy) error {
 		return nil
 	}
 	for _, d := range p.RW {
-		if d != "" {
+		if d != "" && !strings.HasPrefix(d, "/dev/") { // never create a missing device as a folder
 			_ = os.MkdirAll(d, 0o700)
 		}
 	}

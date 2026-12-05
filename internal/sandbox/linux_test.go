@@ -243,3 +243,46 @@ func TestSeccompProgramShape(t *testing.T) {
 		t.Errorf("jump offsets: %d %d", p[4].Jt, p[5].Jt)
 	}
 }
+
+// Commands keep the common device files but not the rest of /dev (T1-3).
+func TestSandboxDevNarrowed(t *testing.T) {
+	needLandlock(t)
+	ok := "echo x > /dev/null && head -c 4 /dev/urandom | wc -c && head -c 4 /dev/zero | wc -c"
+	if _, err := os.Stat("/dev/shm"); err == nil {
+		ok += " && f=/dev/shm/outpost-sb-$$ && echo y > $f && rm $f"
+	}
+	r, _ := runSandboxed(t, Basic, sh(ok+" && echo fine"))
+	if r.err != nil || r.exit != 0 || !strings.Contains(r.stdout, "fine") {
+		t.Fatalf("named devices should work: %+v", r)
+	}
+	// Only count a refusal for something the same command can do outside the sandbox; a non-root
+	// test user could not open these devices anyway, and that would prove nothing.
+	refused := map[string]string{}
+	if f, err := os.CreateTemp("/dev", "outpost-probe-"); err == nil {
+		f.Close()
+		os.Remove(f.Name())
+		refused["create in /dev"] = "touch /dev/outpost-sandbox-test"
+	}
+	for _, dev := range []string{"/dev/fuse", "/dev/net/tun", "/dev/kmsg", "/dev/loop0", "/dev/sda", "/dev/vda", "/dev/dri/card0"} {
+		if f, err := os.OpenFile(dev, os.O_RDWR, 0); err == nil {
+			f.Close()
+			refused["open "+dev] = "exec 3<>" + dev
+		}
+	}
+	if len(refused) == 0 {
+		t.Log("no device outside the named list can be opened by this user; only the allowed side was checked")
+	}
+	for name, script := range refused {
+		r, _ := runSandboxed(t, Basic, sh(script))
+		if r.err != nil {
+			t.Fatalf("%s: %v", name, r.err)
+		}
+		if r.exit == 0 {
+			t.Errorf("%s: should have been refused", name)
+		}
+	}
+	if _, err := os.Stat("/dev/outpost-sandbox-test"); err == nil {
+		os.Remove("/dev/outpost-sandbox-test")
+		t.Error("a sandboxed job created a file in /dev")
+	}
+}
