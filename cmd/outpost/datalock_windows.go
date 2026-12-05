@@ -10,12 +10,12 @@ package main
 //     rules and writable by SYSTEM and Administrators only;
 //   - everyone may list that folder and run outpost.exe (the tray and the sign-in Run key start it as the
 //     signed-in person), nothing more;
-//   - inside node\ only SYSTEM and Administrators may read (node.json holds the node's key), except that the
-//     person who installed it may list node\, read agent\ and read control.json, which is all the tray
-//     needs; an install from before this change has no such person on record, so every user keeps those
-//     three read rights until the install command is run again (a later install also takes back the
-//     rights given to all users);
-//   - the service ignores programs in agent\ whose owner is not SYSTEM, Administrators or that person.
+//   - inside node\ only SYSTEM and Administrators may read (node.json holds the node's key), except that
+//     every signed-in user may list node\, read agent\ and read control.json, which is all the tray
+//     needs (owner's decision: every account's tray works; control.json's token can move the node to
+//     another controller, which is the cost);
+//   - the service ignores programs in agent\ whose owner is not SYSTEM, Administrators or the account that
+//     ran the installer (recorded in tray-sid).
 //
 // Untested on a real Windows machine (see testing/README.md for the hand test).
 
@@ -114,16 +114,10 @@ func lockProgramFolder(data string) error {
 	// Programs already in agent\ that an ordinary account owns (planted before the lock) are removed: an
 	// owner can change the rules of their own file whatever the folder says.
 	removeUntrustedCopies(agent, readTraySID(data))
-	reader := platform.SIDUsers // installs from before tray-sid: every user keeps what the tray reads
-	if s := readTraySID(data); s != "" {
-		reader = s
-		// Rights an earlier run gave to all users (or to a previous installer) are taken back.
-		for _, p := range []string{data, agent, controlPath(data)} {
-			if fileExists(p) {
-				_ = platform.ICACLS(platform.RemoveArgs(p, platform.SIDUsers)...)
-			}
-		}
-	}
+	// Every signed-in user may list node\, read agent\ and read control.json, so every account's tray works
+	// (owner's decision 2026-12-05). control.json holds the tray's control token, which can move the node to
+	// another controller; that is the cost of letting any local account's tray work.
+	reader := platform.SIDUsers
 	var steps [][]string
 	if ownParent {
 		steps = append(steps, platform.GrantArgs(root, platform.SIDUsers, "(RX)")) // list the folder, nothing inherited
@@ -190,11 +184,7 @@ func grantTrayControlFile(data string) {
 	if os.Getenv("OUTPOST_SERVICE") != "1" {
 		return
 	}
-	reader := platform.SIDUsers
-	if s := readTraySID(data); s != "" {
-		reader = s
-	}
-	if err := platform.ICACLS(platform.GrantArgs(controlPath(data), reader, "(R)")...); err != nil {
+	if err := platform.ICACLS(platform.GrantArgs(controlPath(data), platform.SIDUsers, "(R)")...); err != nil {
 		log.Printf("tray control: %v", err)
 	}
 }
