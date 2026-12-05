@@ -156,10 +156,8 @@ func silentNode(t *testing.T, c *Controller, id string) {
 // A node that drops out mid-answer must not kill the chat: another node answers
 // from the history the controller holds.
 func TestChatNodeDropsMidReply(t *testing.T) {
-	oldG, oldT := nodeGoneGrace, nodeGoneTick
-	nodeGoneGrace, nodeGoneTick = 300*time.Millisecond, 50*time.Millisecond
-	defer func() { nodeGoneGrace, nodeGoneTick = oldG, oldT }()
 	c := twoNodeChat(t)
+	c.nodeGone = [2]time.Duration{300 * time.Millisecond, 50 * time.Millisecond} // set before any chat runs
 	var specs []InferenceSpec
 	var mu sync.Mutex
 	silentNode(t, c, "n")

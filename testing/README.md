@@ -61,6 +61,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `projpane.py` | Project pane: a task opens inside the Threads pane (address, ‹ Threads, ↗ full page, the project composer kept, the wider task width) and the Context tab (instructions, a memory note added and forgotten, Stash upload and removal, folds kept after reload); on a phone a task link opens the task page. Shots in `run/shots/projpane/`. |
 | `researchpane.py` | Research in a plain chat on a wide window runs in the right pane (lanes live, report, one link line in the chat, Esc and ✕ close); a narrow window keeps it inline. Shots in `run/shots/researchpane/`. |
 | `chatpane.py` | A thread chosen in the Threads list opens in the pane (a frame), the project chat stays in the middle; ‹ Threads, Esc and ✕ go back, ↗ opens it in the middle, the project chat's own row stays in the middle, narrow windows use the main view. Shots in `run/shots/chatpane/`. |
+| `waitmark.py` | The Threads pane marks a thread that waits on you (amber icon, "Waiting on you"); the list response is edited in the browser because the stub never asks a question. Light, dark and phone shots in `run/shots/waitmark/`. |
 | `projthreads.py` | Project threads: a new project's first message goes to the project chat, whose answer starts a thread (`[start thread]`); the thread opens in the pane and answers there, a card sits under the answer, the list has the project chat first, ＋ New thread starts one by hand with its parent, links out of the frame go to the page; on a phone the card opens the thread. Light, dark and phone shots in `run/shots/projthreads/`. |
 | `stashdrop.py` | Artifacts takes files anywhere on the page: an empty list starts a folder called Documents, an open folder gets the files, a list with folders but none open refuses with a hint. Run on a fresh rig. |
 | `projdrop.py` | Dragging files onto the project's Threads panel uploads them to the project's Artifacts (the panel shows a drop hint while dragging; a drop elsewhere does nothing). Shots in `run/shots/projdrop/`. |
@@ -130,6 +131,8 @@ WebSocket that executes the Chromium job locally. They use a headless Chromium f
 `/opt/pw-browsers` or `OUTPOST_TEST_CHROME=/path/to/chrome-headless-shell`, and skip without one.
 
 ## Lab checks (the real cluster)
+`testing/prompt_eval.py` (run by hand, not in the Gitea workflow; read-only) scores the model a node has loaded on the prompt probes in `testing/prompts/`: 30 questions with the tool a chat should call first (`tools`), and 20 planner requests checked for valid JSON, at most 12 subtasks and each file in one subtask (`planner`). It prints a table, saves a per-model `baseline.json` with `--save-baseline`, and exits 1 when a score drops more than 5 points against it. Needs `OUTPOST_LAB_URL`, `OUTPOST_LAB_TOKEN` and `OUTPOST_LAB_MODEL`. The offline half runs in every `go test` (`prompt_eval_test.go`).
+
 `testing/lab_assume.py` (run by hand, not in the Gitea workflow) compares planners on eight vague requests ("back up my
 photos"): once with the local planner (`auto`) and once with Claude if a key is saved. It never approves a plan, deletes its
 test tasks, and writes `lab-assume-report.html` (`OUTPOST_LAB_OUT`): planned at once or asked, the assumptions, time to a plan.

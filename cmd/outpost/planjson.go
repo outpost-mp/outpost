@@ -28,31 +28,54 @@ func (t *Task) cloudPlanner() bool {
 	return isCloudPlanner(t.Planner)
 }
 
-// planSchema accepts the three answers the planner may give: a plan,
-// questions, or a request for files from the project index.
-var planSchema = json.RawMessage(`{
-  "anyOf": [
-    {"type": "object", "required": ["title", "summary", "subtasks"], "properties": {
-      "title": {"type": "string"}, "summary": {"type": "string"}, "language": {"type": "string"},
-      "setup_command": {"type": "string"}, "test_command": {"type": "string"}, "build_command": {"type": "string"},
-      "artifacts": {"type": "array", "items": {"type": "string"}},
-      "preview_page": {"type": "string"}, "preview_command": {"type": "string"}, "preview_url": {"type": "string"},
-      "note": {"type": "string"},
-      "assumptions": {"type": "array", "items": {"type": "object", "required": ["topic", "choice"], "properties": {
-        "topic": {"type": "string"}, "choice": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}}},
-      "delete": {"type": "array", "items": {"type": "string"}},
-      "rename": {"type": "array", "items": {"type": "object", "required": ["from", "to"], "properties": {"from": {"type": "string"}, "to": {"type": "string"}}}},
-      "subtasks": {"type": "array", "items": {"type": "object", "required": ["id", "title", "files", "instructions"], "properties": {
-        "id": {"type": "string"}, "title": {"type": "string"},
-        "files": {"type": "array", "items": {"type": "string"}},
-        "depends_on": {"type": "array", "items": {"type": "string"}},
-        "difficulty": {"type": "string", "enum": ["easy", "normal", "hard"]},
-        "instructions": {"type": "string"}}}}}},
-    {"type": "object", "required": ["questions"], "properties": {
-      "questions": {"type": "array", "items": {"type": "object", "required": ["id", "question", "options"], "properties": {
-        "id": {"type": "string"}, "question": {"type": "string"},
-        "options": {"type": "array", "items": {"type": "string"}}, "multi": {"type": "boolean"}, "recommended": {"type": "array", "items": {"type": "string"}}}}},
-      "note": {"type": "string"}}},
-    {"type": "object", "required": ["need_files"], "properties": {"need_files": {"type": "array", "items": {"type": "string"}}}}
-  ]
-}`)
+// planSchemaFor builds the JSON schema for the answers the planner may give: a
+// plan always, questions only while the planner may still ask, and a request
+// for files only while the index is in use. Limits sit in the grammar, where a
+// small model cannot break them: at most 12 subtasks, 2 questions with 2 to 4
+// options, 6 assumptions. Subtasks may be empty (a plan that only deletes or
+// renames) and files may be empty (an investigate subtask), so those have no
+// minimum here; validatePlan still checks them.
+func planSchemaFor(mayAsk, wantFiles bool) json.RawMessage {
+	str := map[string]any{"type": "string"}
+	strs := map[string]any{"type": "array", "items": str}
+	obj := func(required []string, props map[string]any) map[string]any {
+		return map[string]any{"type": "object", "required": required, "properties": props}
+	}
+	plan := obj([]string{"title", "summary", "subtasks"}, map[string]any{
+		"title": str, "summary": str, "language": str,
+		"setup_command": str, "test_command": str, "build_command": str,
+		"artifacts":    strs,
+		"preview_page": str, "preview_command": str, "preview_url": str,
+		"note": str,
+		"assumptions": map[string]any{"type": "array", "maxItems": 6, "items": obj([]string{"topic", "choice"}, map[string]any{
+			"topic": str, "choice": str, "options": strs})},
+		"delete": strs,
+		"rename": map[string]any{"type": "array", "items": obj([]string{"from", "to"}, map[string]any{"from": str, "to": str})},
+		"subtasks": map[string]any{"type": "array", "maxItems": 12, "items": obj([]string{"id", "title", "files", "instructions"}, map[string]any{
+			"id": str, "title": str, "files": strs, "depends_on": strs, "kind": str,
+			"difficulty":   map[string]any{"type": "string", "enum": []string{"easy", "normal", "hard"}},
+			"instructions": str})},
+	})
+	branches := []any{plan}
+	if mayAsk {
+		branches = append(branches, obj([]string{"questions"}, map[string]any{
+			"questions": map[string]any{"type": "array", "maxItems": 2, "items": obj([]string{"id", "question", "options"}, map[string]any{
+				"id": str, "question": str,
+				"options": map[string]any{"type": "array", "minItems": 2, "maxItems": 4, "items": str},
+				"multi":   map[string]any{"type": "boolean"}, "recommended": strs})},
+			"note": str}))
+	}
+	if wantFiles {
+		branches = append(branches, obj([]string{"need_files"}, map[string]any{
+			"need_files": map[string]any{"type": "array", "maxItems": 12, "items": str}}))
+	}
+	var schema any = plan
+	if len(branches) > 1 {
+		schema = map[string]any{"anyOf": branches}
+	}
+	b, _ := json.Marshal(schema)
+	return b
+}
+
+// planSchema accepts all three answers (the old name, kept for callers that do not know the task's state).
+var planSchema = planSchemaFor(true, true)

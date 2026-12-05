@@ -30,7 +30,10 @@ const (
 	maxDocBytes     = 30 << 20 // one document as uploaded
 	maxDocText      = 400_000  // characters of text kept from one document
 	maxDocPages     = 500
-	maxXMLPartBytes = 64 << 20 // one unpacked XML part of a DOCX/XLSX/ODT
+	maxXMLPartBytes = 64 << 20  // one unpacked XML part of a DOCX/XLSX/ODT
+	maxXLSXSheets   = 200       // sheets read from one workbook
+	maxXLSXShared   = 2_000_000 // entries kept from a workbook's shared strings
+	maxXLSXUnpacked = 256 << 20 // unpacked bytes of sheet parts read from one workbook
 )
 
 // DocInfo describes what was read from a document; it is shown on the chip.
@@ -149,7 +152,8 @@ func docBlock(info DocInfo, text string) string {
 	if info.Kind == "xlsx" && info.Pages > 0 {
 		head += fmt.Sprintf(", %d sheets", info.Pages)
 	}
-	return head + "):\n<<<DOCUMENT>>>\n" + text + "\n<<<END DOCUMENT>>>"
+	// The document cannot close its own block: its text never holds the marker's opening characters.
+	return head + "):\n<<<DOCUMENT>>>\n" + strings.ReplaceAll(text, "<<<", "‹‹‹") + "\n<<<END DOCUMENT>>>"
 }
 
 // ---- PDF ----
@@ -294,6 +298,9 @@ type xlsxSheet struct {
 	RID  string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
 }
 
+// xlsxPartsRead counts sheet parts read (tests).
+var xlsxPartsRead int
+
 func xlsxText(data []byte) (string, int, error) {
 	zr, err := openZip(data, "Excel (.xlsx)")
 	if err != nil {
@@ -305,6 +312,8 @@ func xlsxText(data []byte) (string, int, error) {
 		dec := xml.NewDecoder(bytes.NewReader(part))
 		var cur strings.Builder
 		in, inT := false, false
+		sharedBytes := 0
+	sharedLoop:
 		for {
 			tok, err := dec.Token()
 			if err != nil {
@@ -320,6 +329,10 @@ func xlsxText(data []byte) (string, int, error) {
 				}
 			case xml.EndElement:
 				if t.Name.Local == "si" {
+					if len(shared) >= maxXLSXShared || sharedBytes > maxXMLPartBytes {
+						break sharedLoop // a list this long is not a document a person wrote
+					}
+					sharedBytes += cur.Len()
 					shared = append(shared, cur.String())
 					in = false
 				} else if t.Name.Local == "t" {
@@ -375,12 +388,27 @@ func xlsxText(data []byte) (string, int, error) {
 	if len(sheets) == 0 {
 		return "", 0, errors.New("the workbook has no sheets")
 	}
+	// Limits on the work one workbook may cause: the text limit ends the whole read (not just a sheet), a part is
+	// read once however many sheet entries name it, and the parts read may not unpack to more than
+	// maxXLSXUnpacked in all. XML compresses about 1000 to 1, so without these a small upload (or a document from
+	// a link) could keep the controller parsing for minutes.
 	var b strings.Builder
-	for _, sh := range sheets {
+	seen := map[string]bool{}
+	unpacked := 0
+	for i, sh := range sheets {
+		if b.Len() > maxDocText || i >= maxXLSXSheets || unpacked > maxXLSXUnpacked {
+			break
+		}
+		if seen[sh.file] {
+			continue
+		}
+		seen[sh.file] = true
 		part, err := zipPart(zr, sh.file)
 		if err != nil {
 			continue
 		}
+		unpacked += len(part)
+		xlsxPartsRead++
 		fmt.Fprintf(&b, "\n[sheet %s]\n", sh.name)
 		var ws struct {
 			Rows []struct {

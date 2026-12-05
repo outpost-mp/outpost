@@ -72,7 +72,7 @@ model and demo data, so the output text is canned, not real model output.
 
 Download the binary for each machine's platform from the [releases page](https://github.com/outpost-mp/outpost/releases):
 `outpost-linux-amd64`, `outpost-linux-arm64`, `outpost-darwin-amd64`, `outpost-darwin-arm64`
-or `outpost-windows-amd64.exe`. Release binaries are unsigned; see [docs/BUILDING.md](docs/BUILDING.md) to verify checksums or build from source.
+or `outpost-windows-amd64.exe`. The release checksums are signed and the install command checks them; the programs themselves are not code-signed (see [docs/BUILDING.md](docs/BUILDING.md) to verify downloads or build from source).
 
 ### Controller (Linux, systemd)
 
@@ -126,14 +126,14 @@ The practical result: a new llama.cpp release (support for a new model family, a
 
 ## Platform status
 
-Outpost is developed and tested on Linux. **Treat everything else as untested until you have tried it:**
+Outpost is developed and tested on Linux, mostly on a small home cluster plus a local test rig with a stub Claude API and a fake model server. It is written with Claude Code and has had only the maintainers' own security reviews (see [SECURITY.md](SECURITY.md)). **Treat everything else as untested until you have tried it:**
 
-- **Windows** (service install, tray icon, self-update, Defender exclusion, PowerShell test runs, GPU use from a service) has been built and unit-tested but never run on a real Windows machine.
+- **Windows** (service install, tray icon, self-update, Defender exclusion, PowerShell test runs, GPU use from a service) has been built and unit-tested but never run on a real Windows machine. Commands on Windows and macOS nodes are not confined, so plain users' commands stay off those nodes unless an admin allows them.
 - **macOS** (system service, menu bar item) has never run on a real Mac.
-- The newest features (the chat additions, the MCP, Anthropic and Ollama endpoints, 3D models, research mode, the revised UI layout) have only been exercised in the local test rig and in unit tests.
-- The current release has been tested against stub Claude and OpenRouter servers and a fake llama-server, **not on the real cluster** with real GPUs and transfer speeds. The live OpenRouter API was never called.
+- Real people sharing one controller (accounts, projects shared between them) is tested only in the rig.
+- The newest features (the MCP, Anthropic and Ollama endpoints, 3D models, research mode, memory pooling over TLS, the cluster tools in chat) have mostly been exercised only in the test rig and in unit tests; the live OpenRouter API was never called.
 
-The full list of known limits is in the [user guide](docs/known-limits.md).
+Take an encrypted backup (Settings) before you put real work in it, and keep it somewhere other than the controller. The full list of known limits is in the [user guide](docs/known-limits.md).
 
 ## Documentation
 

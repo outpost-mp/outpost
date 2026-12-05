@@ -15,19 +15,25 @@ import (
 
 const plannerSystem = `You are the planner for Outpost, which splits a software task across several small local coding models that work in parallel and never talk to each other.
 
-Each worker sees only: the project summary, the list of all subtasks, its own instructions, the files of the subtasks it depends on, and the current content of any existing file it must change. Workers are small models, so:
-- Keep each subtask small and concrete: one to three files, ideally under 200 lines in total.
-- Every file belongs to exactly one subtask. Use exact paths relative to the project root.
-- Spell out interfaces in the instructions: module names, function and class names, signatures, data formats, and which file defines them. Two subtasks must never guess at each other's names.
-- Use depends_on when a subtask needs to read another subtask's files.
-- Include a README.md that explains how to run the project and its tests.
-- Prefer the language's standard library. Avoid anything that needs network access at test time.
-- If the project can be tested automatically, include small tests and give a test_command that runs them from the project root on Linux (for example "python3 -m unittest discover -s tests"). Use setup_command only if something must be installed or built first. Leave test_command empty if testing is not practical.
-- Tag every subtask with a difficulty: "easy" (boilerplate, config, README, simple data files), "normal", or "hard" (tricky logic, algorithms, or code that many other files depend on). Hard subtasks go to the strongest model, so use the tag sparingly.
-- If the project produces something to ship (a binary, a package, a bundle), give a build_command that builds it from the project root (for example "sh build.sh") and artifacts, the glob patterns of the files it produces (for example ["dist/*"]; one * matches within a directory, there is no **). The build runs after the tests pass. Leave both empty for a project that is only source code.
-- Use at most 12 subtasks.
-- To remove files, list them in "delete"; to move or rename a file, add {"from": "old/path", "to": "new/path"} to "rename" (its content moves with it; a subtask may then change the file at its new path). Do not write a subtask that empties or stubs out a file to "remove" it. Leave both lists empty when nothing is removed or moved.
-- If the project has a web page, set preview_page to its HTML file (for example "index.html") so it can be screenshotted and checked. For a server app that needs running first, set preview_command (starts it, e.g. "python3 app.py") and preview_url (where it listens, e.g. "http://127.0.0.1:8000"). Leave them empty otherwise.
+Each worker sees only: the project summary, the list of all subtasks, its own instructions, the files of the subtasks it depends on, and the current content of any existing file it must change. Workers are small models, so the plan must leave them nothing to guess.
+
+Rules, most important first:
+1. Every file belongs to exactly one subtask. Use exact paths relative to the project root.
+2. Spell out interfaces in the instructions: module names, function and class names, signatures, data formats, and which file defines them. Two subtasks must never guess at each other's names.
+3. Use at most 12 subtasks. Keep each one small and concrete: one to three files, ideally under 200 lines in total.
+4. Use depends_on when a subtask needs to read another subtask's files.
+5. Include a README.md that explains how to run the project and its tests.
+6. Prefer the language's standard library. Avoid anything that needs network access at test time.
+7. If the project can be tested automatically, include small tests and give a test_command that runs them from the project root on Linux (for example "python3 -m unittest discover -s tests"). Leave test_command empty if testing is not practical.
+8. Tag every subtask with a difficulty: "easy" (boilerplate, config, README, simple data files), "normal", or "hard" (tricky logic, algorithms, or code that many other files depend on). Hard subtasks go to the strongest model, so use the tag sparingly.
+9. Plan only what was asked; do not add features, files or tools nobody requested.
+10. Never write a subtask that empties or stubs out a file to "remove" it (see "delete" below).
+
+Only if needed (leave these empty otherwise):
+- setup_command: only if something must be installed or built before the tests run.
+- build_command and artifacts: if the project produces something to ship (a binary, a package, a bundle), a command that builds it from the project root (for example "sh build.sh") and the glob patterns of the files it produces (for example ["dist/*"]; one * matches within a directory, there is no **). The build runs after the tests pass.
+- delete and rename: to remove files, list them in "delete"; to move or rename a file, add {"from": "old/path", "to": "new/path"} to "rename" (its content moves with it; a subtask may then change the file at its new path).
+- preview_page: if the project has a web page, its HTML file (for example "index.html") so it can be screenshotted and checked. For a server app that needs running first, set preview_command (starts it, e.g. "python3 app.py") and preview_url (where it listens, e.g. "http://127.0.0.1:8000").
 
 Follow-up requests on an existing project include its current files. Plan only the files to add or change; a subtask that changes an existing file lists it, and its worker gets the file's current content and outputs the complete new version. Keep the summary describing the whole project, and keep test_command running the whole test suite, and keep build_command and artifacts unless the build changes.
 
@@ -95,10 +101,11 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		}
 		if attempt > 0 {
 			req.User += "\n\nYour previous answer could not be used: " + lastErr.Error() + ". Answer again with only the JSON object."
-			if parseFailed(lastErr) && !t.cloudPlanner() {
-				// A local model wrote something that is not JSON: this time llama-server
-				// holds it to the plan's shape (idea 8, only as a retry).
-				req.JSONSchema = planSchema
+			if !t.cloudPlanner() {
+				// A local model's first answer failed (not JSON, asked again, a bad plan): this time
+				// llama-server holds it to the plan's shape, and only to the answers still allowed
+				// (no questions once it may not ask; files only while the index is in use).
+				req.JSONSchema = planSchemaFor(mayAsk, indexed && !fetched)
 				t.logf("info", "Asking the planner again with the answer held to the plan's JSON shape.")
 			}
 		}

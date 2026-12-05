@@ -246,6 +246,7 @@ type Heartbeat struct {
 	ModelsBytes       int64       `json:"models_bytes"`
 	LlamaError        string      `json:"llama_error,omitempty"`
 	RPCEndpoint       string      `json:"rpc_endpoint,omitempty"`        // set while lending memory
+	ImageServer       bool        `json:"image_server,omitempty"`        // the picture server (stable-diffusion.cpp, no API key) is running
 	Paused            bool        `json:"paused,omitempty"`              // no new work (set from the tray icon or the web UI)
 	PausedBy          string      `json:"paused_by,omitempty"`           // tray | web
 	PausedUntil       *time.Time  `json:"paused_until,omitempty"`        // a timed pause ends on its own then

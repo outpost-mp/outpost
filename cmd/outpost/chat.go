@@ -226,7 +226,35 @@ func (c *Controller) handleListChats(w http.ResponseWriter, r *http.Request) {
 	if f != "" && f != "all" && f != "none" {
 		c.ensureMainChat(f)
 	}
-	writeJSON(w, 200, c.chatSummariesArch(c.me(r).ID, f, r.URL.Query().Get("archived") == "1"))
+	uid := c.me(r).ID
+	list := c.chatSummariesArch(uid, f, r.URL.Query().Get("archived") == "1")
+	if p := c.getProject(f); p != nil && f != "all" && f != "none" {
+		c.markWaitingThreads(p, uid, list)
+	}
+	writeJSON(w, 200, list)
+}
+
+// markWaitingThreads adds "waiting": true to the threads of a project that wait on the owner (the last
+// answer ends with a question, or a task the thread started needs them), for the Threads pane.
+func (c *Controller) markWaitingThreads(p *Project, uid string, list []map[string]any) {
+	needs := c.threadsNeedingOwner(p, uid)
+	for _, m := range list {
+		id, _ := m["id"].(string)
+		if m["parent_id"] == nil || m["busy"] != "" {
+			continue
+		}
+		c.chatMu.Lock()
+		ch := c.chats[id]
+		c.chatMu.Unlock()
+		if ch == nil {
+			continue
+		}
+		ch.mu.Lock()
+		if threadStateLocked(ch, needs[id]) == "waiting on the owner" {
+			m["waiting"] = true
+		}
+		ch.mu.Unlock()
+	}
 }
 
 // chatSummaries is the chat list for the sidebar, newest first (also pushed

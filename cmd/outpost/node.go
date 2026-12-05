@@ -172,7 +172,7 @@ func runNode(args []string) error {
 	go n.verifyModelsBackground()
 	go n.llama.idleLoop(context.Background())
 	go n.sd.idleLoop(context.Background())
-	go n.autostartRPC()
+	n.rpc.ops.add(n.autostartRPC)
 	go n.pruneOldBuildsAtStart()
 	go keepAwake()
 	if n.local {
@@ -436,6 +436,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		if err != nil {
 			return err
 		}
+		var env Envelope // a fresh one each time: a message without a body must not inherit the last one's
 		if json.Unmarshal(msg, &env) != nil {
 			continue
 		}
@@ -522,14 +523,14 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "rpc.start":
 			var rs RPCStart
 			if json.Unmarshal(env.Body, &rs) == nil {
-				go n.rpc.start(rs)
+				n.rpc.ops.add(func() { n.rpc.start(rs) }) // in arrival order: a stop sent before a start must not run after it
 			}
 		case "rpc.stop":
-			go func() {
+			n.rpc.ops.add(func() {
 				n.rpc.stop(true)
 				n.pushHeartbeat()
 				n.opStatus("rpc", "serve", "done", 0, 0, "")
-			}()
+			})
 		case "model.wake":
 			go func() { // the controller saw the user start typing: load an idle-unloaded model back now
 				n.llama.wake("")
@@ -722,6 +723,7 @@ func (n *Node) buildHeartbeat() Heartbeat {
 		hb.InferenceRdy, hb.GPUYielding = false, true
 	}
 	hb.RPCEndpoint = n.rpc.current()
+	hb.ImageServer = n.sd != nil && n.sd.running()
 	hb.Paused, hb.PausedBy, hb.PausedUntil = n.pauseInfo()
 	n.mu.Lock()
 	hb.PackageStoreBytes = n.storeBytes

@@ -395,7 +395,19 @@ func (t *Task) subtask(id string) *SubtaskState {
 }
 
 func (c *Controller) subtaskPrompt(t *Task, spec PlanSubtask, budget int) string {
-	return c.subtaskPromptWith(t, spec, budget, true)
+	return c.subtaskPromptWith(t, spec, budget, true) + answerSkeleton(spec.Files)
+}
+
+// answerSkeleton ends a worker's prompt with the exact blocks to fill in, one per assigned file in
+// order. Small models copy a shape they are shown far more reliably than they follow a sentence
+// about it, and are less tempted to write a neighbour's file or return a fragment.
+func answerSkeleton(files []string) string {
+	var b strings.Builder
+	b.WriteString("\nAnswer with exactly these blocks, in this order, and nothing else. Replace each (complete file) line with the whole file:\n")
+	for _, f := range files {
+		fmt.Fprintf(&b, "<<<FILE %s>>>\n(complete file)\n<<<END>>>\n", f)
+	}
+	return b.String()
 }
 
 // subtaskPromptWith builds a worker prompt; withCurrent adds the current
@@ -555,7 +567,7 @@ func (c *Controller) plannerWritesSubtask(ctx context.Context, t *Task, spec Pla
 	if spec.Kind == "investigate" {
 		return c.investigate(ctx, t, spec, "")
 	}
-	user := c.subtaskPrompt(t, spec, c.plannerBudget(t)/2) + "\n\nCurrent project files:\n" + repoSnapshot(t.repoDir(), c.plannerBudget(t)/2)
+	user := c.subtaskPromptWith(t, spec, c.plannerBudget(t)/2, true) + "\n\nCurrent project files:\n" + repoSnapshot(t.repoDir(), c.plannerBudget(t)/2) + answerSkeleton(spec.Files)
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: plannerWriteSystem, User: user, MaxTokens: 16000, Temperature: 0.2, Label: "Writing " + spec.ID})
 	if err != nil {
 		return err
