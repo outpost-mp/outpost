@@ -83,6 +83,9 @@ func backupItems(dir string, big bool) ([]string, error) {
 	}
 	var out []string
 	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".restore-") || strings.HasPrefix(e.Name(), ".before-restore-") {
+			continue // a restore in progress, or what the last restore moved aside
+		}
 		if skip[e.Name()] || (!e.IsDir() && (backupSkipTop(e.Name()) || isBackupFile(e.Name()))) {
 			continue
 		}
@@ -90,6 +93,9 @@ func backupItems(dir string, big bool) ([]string, error) {
 	}
 	return out, nil
 }
+
+// BackupItems lists the top-level names of dir that a backup holds (big adds the re-downloadable folders).
+func BackupItems(dir string, big bool) ([]string, error) { return backupItems(dir, big) }
 
 type chunkWriter struct {
 	w    io.Writer
@@ -281,6 +287,19 @@ func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 	for _, it := range items {
 		if err := add(it); err != nil {
 			return err
+		}
+	}
+	if !big {
+		// The model files are left out, but each model's small record (which repository, which files, how it is
+		// stored) goes in, so a restored controller still lists its models and can fetch them again.
+		if subs, err := os.ReadDir(filepath.Join(dir, "models")); err == nil {
+			for _, d := range subs {
+				if d.IsDir() {
+					if err := add(filepath.Join("models", d.Name(), "model.json")); err != nil {
+						return err
+					}
+				}
+			}
 		}
 	}
 	if err := tw.Close(); err != nil {

@@ -128,6 +128,7 @@ type JobRec struct {
 }
 
 type Controller struct {
+	conn        connStore    // outside MCP servers for chat (connectors.go)
 	v1State     v1StateStore // stateful /v1/chat/completions (openai_state.go)
 	mu          sync.Mutex
 	inferStub   func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference

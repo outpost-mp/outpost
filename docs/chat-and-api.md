@@ -69,6 +69,8 @@ get a suitable model:
 
 With **Placement: Automatic** (the default, see [Model placement](cluster.md#model-placement-hands-off-models)) no countdown prompt appears: a download up to the download limit (20 GB by default), and the safe removals it needs, go ahead at once, and the change is listed under *Recent model changes* with an Undo. A bigger download still asks. The prompts and countdowns below are what **Ask first** keeps doing. With **Loaded only**, Auto never switches.
 
+**Who may change what.** Removing models to make room, and the *Allow* card that turns switching on for a node, change the cluster for everyone, so only an admin's chat does either. A plain account's chat still loads a model that is on the node's disk and downloads one that fits without removing anything; when the only way would remove models, or no node allows switching, the loaded model answers and the note under the answer says why.
+
 1. a suitable model already on that node's disk (loaded without asking, the current model is replaced);
 2. a download that fits in the free space: chat asks first, with a **10 second** countdown. If nobody
    answers, a download **under 20 GB** goes ahead; a bigger one does not;
@@ -503,6 +505,9 @@ Chat can check and act on the cluster, the same way the MCP server does for Clau
 **Slash commands you type** run the same tools with no model and no card (typing the command is your OK): `/status`, `/models`, `/tasks [n]`, `/task <id>`, `/files <task> [path]`, `/start <request>` (plain chats), and for admins `/unload <node>` (`/load` is described above). They appear in the `/` list and in `/help`. The result stays in the conversation as a card, and the model sees it on the next turn.
 
 **Untested:** real local models choosing these tools (the tests script the model), the real cluster loading and unloading, Firefox and Safari.
+
+### Connectors (MCP servers in chat)
+An admin adds outside MCP servers under **Settings > API keys > Connectors** (name, `https://` URL, optional header such as `Authorization`; the header value is stored encrypted and never shown again). **Refresh tools** lists what the server offers, and each tool is set to **Ask** (default: a card asks before every call, with Always allow), **Always** or **Off**. A connector can be limited to the admin or offered to everyone. In a chat, **＋ > Connectors** turns connectors on for that chat; a chip shows what is on. Once an answer has read outside text from another source (a web page, a document, another connector) every connector call asks first, whatever Always says; calls to the same connector in a row do not. At most 40 connector tools are offered per answer. Changing a connector's address clears its saved header. With **Everyone** on, people use the connector with the header you saved, so the outside system sees your account for all of them. Only local (node) models use connectors, results are shown to the model as outside data, not instructions, and replies over 2 MB are cut. Streamable HTTP servers only (no OAuth sign-in, no stdio servers). Untested against real third-party servers.
 
 ### Loading a model from chat
 
