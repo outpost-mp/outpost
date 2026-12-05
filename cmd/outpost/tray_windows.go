@@ -49,8 +49,15 @@ func trayDetachConsole(dataDir string) {
 	if n != 1 {
 		return
 	}
+	// The node's folder is not writable by the signed-in person (data-folder lock), so the tray's own log
+	// goes under their profile when that fails.
 	if f, err := openRotating(filepath.Join(dataDir, "tray.log"), logMaxBytes); err == nil {
 		log.SetOutput(f)
+	} else if la := os.Getenv("LOCALAPPDATA"); la != "" {
+		_ = os.MkdirAll(filepath.Join(la, "Outpost"), 0o700)
+		if f, err := openRotating(filepath.Join(la, "Outpost", "tray.log"), logMaxBytes); err == nil {
+			log.SetOutput(f)
+		}
 	}
 	if hwnd, _, _ := procGetConsoleWindow.Call(); hwnd != 0 {
 		procShowWindow.Call(hwnd, 0) // SW_HIDE
