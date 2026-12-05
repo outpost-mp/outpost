@@ -145,7 +145,7 @@ func (c *Controller) findThread(p *Project, uid, ref string) (*Chat, error) {
 
 // sendToThreads sends each follow-up into its thread. It returns the threads reached and a note for
 // the answer about those that could not be (shown to the owner, so the model's claim is checked).
-func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toThreadBlock) (ids []string, note string) {
+func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toThreadBlock, outside bool) (ids []string, note string) {
 	if par := c.getChat(parentID); par != nil {
 		par.mu.Lock()
 		parent := par.ParentID
@@ -161,7 +161,7 @@ func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toT
 			notes = append(notes, "Not sent: "+err.Error())
 			continue
 		}
-		c.queueToThread(th, ChatMsg{ID: newID("m"), Role: "user", Text: s.message, From: threadFrom, At: time.Now()})
+		c.queueToThread(th, ChatMsg{ID: newID("m"), Role: "user", Text: s.message, From: threadFrom, Outside: outside, At: time.Now()})
 		ids = append(ids, th.ID)
 	}
 	return ids, strings.Join(notes, "; ")
@@ -216,13 +216,16 @@ type threadBatch struct {
 	items []threadReport
 }
 
-type threadReport struct{ id, title, text, errText string }
+type threadReport struct {
+	id, title, text, errText string
+	outside                  bool // the thread's answer used outside text
+}
 
 // threadAnswered notes that a thread answered something the project chat sent it. The project chat
 // hears about it after threadReportWindow, together with any other thread that finishes meanwhile.
 func (c *Controller) threadAnswered(th *Chat, msg ChatMsg) {
 	th.mu.Lock()
-	r := threadReport{id: th.ID, title: th.Title, text: msg.Text, errText: msg.Error}
+	r := threadReport{id: th.ID, title: th.Title, text: msg.Text, errText: msg.Error, outside: msg.Outside}
 	parent := th.ParentID
 	th.mu.Unlock()
 	threadReports.Lock()
@@ -253,7 +256,11 @@ func (c *Controller) flushThreadReports(parent string) {
 		return
 	}
 	label, text := threadReportText(b.items)
-	c.continueProject(parent, label, text)
+	outside := false
+	for _, it := range b.items {
+		outside = outside || it.outside
+	}
+	c.continueProject(parent, label, text, outside)
 }
 
 // threadReportText is what the project chat is told, and the label the owner sees for it.

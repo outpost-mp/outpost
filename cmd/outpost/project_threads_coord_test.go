@@ -43,7 +43,7 @@ func projectWithThreads(t *testing.T, titles ...string) (*Controller, *Project, 
 	for _, ti := range titles {
 		blocks = append(blocks, threadBlock{title: ti, brief: "Look into " + ti})
 	}
-	ids, err := c.startProjectThreads(p, id, blocks)
+	ids, err := c.startProjectThreads(p, id, blocks, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestProjectChatSendsToThread(t *testing.T) {
 		t.Fatalf("%d threads, a duplicate was started", n)
 	}
 	// A thread cannot send into threads.
-	if ids, note := c.sendToThreads(p, th.ID, p.Owner, []toThreadBlock{{ref: "x", message: "y"}}); len(ids) != 0 || note == "" {
+	if ids, note := c.sendToThreads(p, th.ID, p.Owner, []toThreadBlock{{ref: "x", message: "y"}}, false); len(ids) != 0 || note == "" {
 		t.Fatalf("thread sent: %v %q", ids, note)
 	}
 }
