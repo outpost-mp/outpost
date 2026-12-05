@@ -33,7 +33,7 @@ func (c *Controller) handleSaveLoadProfile(w http.ResponseWriter, r *http.Reques
 		Parallel  int    `json:"parallel"`
 		CPUMoe    string `json:"cpu_moe"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}

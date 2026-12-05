@@ -120,3 +120,29 @@ func TestDisabledAccountSchedulesDoNotRun(t *testing.T) {
 		t.Fatalf("no run note about the disabled account: %+v", tp.Runs)
 	}
 }
+
+// Every read of a request body must have a size cap: without one a single
+// request (even from someone not signed in) can fill the controller's memory.
+func TestRequestBodiesAreCapped(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			if !strings.Contains(line, "r.Body") || strings.Contains(line, "MaxBytesReader") || strings.Contains(line, "LimitReader") ||
+				strings.Contains(line, "r.Body.Close") || strings.Contains(line, "r.Body != nil") || strings.Contains(strings.TrimSpace(line), "//") && strings.HasPrefix(strings.TrimSpace(line), "//") {
+				continue
+			}
+			// resp.Body, hr.Body and the like are answers from other servers, not requests.
+			if idx := strings.Index(line, "r.Body"); idx > 0 && (line[idx-1] >= 'a' && line[idx-1] <= 'z' || line[idx-1] >= 'A' && line[idx-1] <= 'Z' || line[idx-1] == '_') {
+				continue
+			}
+			t.Errorf("%s:%d reads r.Body without http.MaxBytesReader or io.LimitReader", f, i+1)
+		}
+	}
+}

@@ -283,7 +283,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		IdleUnload       *string        `json:"idle_unload"`      // "" = default (1 hour)
 		Sandbox          *string        `json:"sandbox"`          // off | basic | strict
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
 		return
 	}

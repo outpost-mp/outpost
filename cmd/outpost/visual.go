@@ -447,7 +447,7 @@ func (c *Controller) handlePickVariant(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Page string `json:"page"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "pick a variant"})
 		return
 	}

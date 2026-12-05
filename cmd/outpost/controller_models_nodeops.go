@@ -176,7 +176,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		Parallel  int      `json:"parallel"`
 		CPUMoe    string   `json:"cpu_moe"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || req.Name == "" {
 		writeJSON(w, 400, map[string]string{"error": "model name required"})
 		return
 	}

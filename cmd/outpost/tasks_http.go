@@ -588,7 +588,7 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 		KeepModels bool    `json:"keep_models"` // do not put the previous models back
 		ModelCapGB float64 `json:"model_cap_gb"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
 		writeJSON(w, 404, map[string]string{"error": "no such task"})
 		return
@@ -627,7 +627,7 @@ func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Feedback string `json:"feedback"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
 		writeJSON(w, 404, map[string]string{"error": "no such task"})
 		return
@@ -764,7 +764,7 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		CapUSD  float64 `json:"cap_usd"`
 		Planner string  `json:"planner"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
 		writeJSON(w, 404, map[string]string{"error": "no such task"})
 		return
