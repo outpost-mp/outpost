@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -22,15 +23,24 @@ var toolBrowse = agentTool{Name: "browse", Description: "Open a page of the proj
 // browseNodeFor picks an exec node that may run commands for t's owner, has Chromium, understands helper
 // jobs and runs commands through sh (the driver starts an app with sh -c; Windows is not supported).
 func (c *Controller) browseNodeFor(t *Task) (id string, chrome string, ok bool) {
+	return c.browseNodeForTarget(t, false)
+}
+
+// browseNodeForTarget is browseNodeFor; for an app target (needs localhost) it skips nodes whose strict sandbox
+// turns the network off with Landlock rules only ("tcp-rules" layer: no network namespace), which blocks
+// loopback too. File targets work everywhere.
+func (c *Controller) browseNodeForTarget(t *Task, app bool) (id string, chrome string, ok bool) {
 	for _, nid := range c.execNodesFor(t) {
 		c.mu.Lock()
 		self := c.nodeHasLocked(nid, "exec.self")
 		var os string
+		blocked := false
 		if n := c.nodes[nid]; n != nil && n.Hello != nil {
 			os = n.Hello.OS
+			blocked = app && effectiveSandbox(c.settings.Sandbox, n.Sandbox) == "strict" && slices.Contains(n.Hello.SandboxLayers, "tcp-rules")
 		}
 		c.mu.Unlock()
-		if !self || os == "windows" {
+		if !self || os == "windows" || blocked {
 			continue
 		}
 		tools, known := c.nodeTools(nid)
@@ -97,8 +107,13 @@ func (a *agentRun) browse(ctx context.Context, target string, actions any) strin
 		}
 		argv = append(argv, "--start", plan.PreviewCommand, "--wait-url", plan.PreviewURL)
 	}
-	node, chrome, ok := c.browseNodeFor(t)
+	node, chrome, ok := c.browseNodeForTarget(t, len(argv) > 0)
 	if !ok {
+		if len(argv) > 0 {
+			if _, _, anyOK := c.browseNodeFor(t); anyOK {
+				return "error: " + browseNoLocalNet
+			}
+		}
 		return "error: no exec node can run the browser. Reason from the code instead."
 	}
 	argv = append([]string{"--chrome", chrome, "--target", target, "--actions", raw}, argv...)
