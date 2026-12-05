@@ -44,6 +44,9 @@ jobs:
           echo "Building Outpost $V"
       - name: Vet and test
         run: go vet ./... && go test ./...
+      - name: Race detector
+        # A direct push to main skips ci.yml, so the release job runs the detector itself (the runner has gcc for cgo).
+        run: go test -race ./...
       - name: Build
         id: build
         run: |

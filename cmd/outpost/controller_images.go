@@ -290,6 +290,9 @@ func (c *Controller) ensureSDRuntime(ctx context.Context, variant string) (*Runt
 	if err != nil {
 		return nil, fmt.Errorf("download %s: %w", name, err)
 	}
+	if err := verifyDownload(filepath.Join(dir, name), name, sum, assetDigest(rels, name)); err != nil {
+		return nil, err
+	}
 	rec := &RuntimeRec{Variant: key, Build: build, Archive: name, SHA256: sum, Bytes: size, Downloaded: time.Now()}
 	b, _ := json.MarshalIndent(rec, "", "  ")
 	if err := writeFileAtomic(filepath.Join(dir, "runtime.json"), b, 0o644); err != nil {

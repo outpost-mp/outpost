@@ -231,7 +231,7 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 			if f.SHA256 != "" && !strings.EqualFold(hex.EncodeToString(sum[:]), f.SHA256) {
 				return out, fmt.Errorf("%s failed its SHA-256 check", f.Path)
 			}
-			if err := os.WriteFile(p, data, 0o644); err != nil {
+			if err := os.WriteFile(p, data, 0o600); err != nil {
 				return out, err
 			}
 		}

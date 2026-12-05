@@ -164,6 +164,8 @@ script needs (state, tasks and so on). Full-access tokens carry an amber **full 
 Tokens cannot manage tokens, sessions, the certificate or backups; only a browser sign-in can. A token
 made with **Chat only** works only on the OpenAI-compatible `/v1/` API (see [Chat and the API](chat-and-api.md)).
 
+**Behind a reverse proxy.** Every sign-in then looks like it comes from the proxy, so ten mistakes by anyone lock everyone out. Under **Reverse proxies to trust** list the proxy's address (or a range, one per line): a request from a listed proxy is counted against the address it reports in `X-Forwarded-For` (the right-most entry that is not itself a listed proxy, since the client can write the rest). With the list empty, the default, the header is ignored. The controller also closes connections that sit idle for 2 minutes and clears expired sign-ins and old failure records on its own, and task files (attachments, files, rounds, 3D models) are stored readable by the Outpost account only. When GitHub publishes a SHA-256 for a llama.cpp or stable-diffusion.cpp download, the controller checks the file against it and refuses a mismatch (releases without a published digest are used as before).
+
 **Browser hardening.** Every controller response carries `Content-Security-Policy` (scripts, styles and
 images only from the controller itself, no inline code), `X-Frame-Options: DENY`,
 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy` and a

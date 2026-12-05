@@ -375,6 +375,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 			delete(c.tokens, s)
 		}
 	}
+	c.sweepAuthLocked(now)
 	for id, u := range c.usedTok {
 		if now.Sub(u.At) > 2*joinTokenTTL {
 			delete(c.usedTok, id)
