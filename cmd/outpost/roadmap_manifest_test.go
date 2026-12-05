@@ -9,8 +9,9 @@ import (
 	"testing"
 )
 
-// The lab "features" stage (testing/lab_suite.py) maps every roadmap row to what tests it. A new row without a
-// manifest entry, or an entry for a row that no longer exists, fails here, so features cannot slip past the suite.
+// The lab "features" stage (testing/lab_suite.py) maps every roadmap item to what tests it. The numbered table in
+// docs/ROADMAP.md is frozen (its rows are keyed in testing/features/manifest.json); new items are one file each in
+// docs/roadmap/<slug>.md whose front matter holds the same mapping, so parallel PRs never edit the same line.
 func TestRoadmapRowsHaveManifestEntries(t *testing.T) {
 	root := filepath.Join("..", "..")
 	road, err := os.ReadFile(filepath.Join(root, "docs", "ROADMAP.md"))
@@ -57,31 +58,60 @@ func TestRoadmapRowsHaveManifestEntries(t *testing.T) {
 		}
 	}
 	stages := map[string]bool{"smoke": true, "inspect": true, "update": true, "pool": true}
-	for _, k := range keys {
-		r, ok := man.Rows[k]
-		if !ok {
-			t.Errorf("roadmap row %s has no entry in testing/features/manifest.json (add checks, e2e, stages or a manual reason)", k)
-			continue
+	validate := func(k string, checks, e2e, stg []string, manual string) {
+		if len(checks)+len(e2e)+len(stg) == 0 && strings.TrimSpace(manual) == "" {
+			t.Errorf("%s has no check and no manual reason", k)
 		}
-		if len(r.Checks)+len(r.E2E)+len(r.Stages) == 0 && strings.TrimSpace(r.Manual) == "" {
-			t.Errorf("manifest row %s has no check and no manual reason", k)
-		}
-		for _, c := range r.Checks {
+		for _, c := range checks {
 			if !ids[c] {
-				t.Errorf("manifest row %s names unknown check %q (testing/lab_checks)", k, c)
+				t.Errorf("%s names unknown check %q (testing/lab_checks)", k, c)
 			}
 		}
-		for _, e := range r.E2E {
+		for _, e := range e2e {
 			if _, err := os.Stat(filepath.Join(root, "testing", "e2e", e)); err != nil {
-				t.Errorf("manifest row %s names missing e2e script %s", k, e)
+				t.Errorf("%s names missing e2e script %s", k, e)
 			}
 		}
-		for _, s := range r.Stages {
+		for _, s := range stg {
 			if !stages[s] {
-				t.Errorf("manifest row %s names unknown stage %q", k, s)
+				t.Errorf("%s names unknown stage %q", k, s)
 			}
 		}
 	}
+	for _, k := range keys {
+		r, ok := man.Rows[k]
+		if !ok {
+			t.Errorf("roadmap table row %s has no manifest entry. The numbered table is frozen: do not add rows; add docs/roadmap/<name>.md instead (see docs/roadmap/README.md)", k)
+			continue
+		}
+		validate("manifest row "+k, r.Checks, r.E2E, r.Stages, r.Manual)
+	}
+	items, _ := filepath.Glob(filepath.Join(root, "docs", "roadmap", "*.md"))
+	nItems := 0
+	for _, f := range items {
+		name := filepath.Base(f)
+		if name == "README.md" {
+			continue
+		}
+		nItems++
+		slug := strings.TrimSuffix(name, ".md")
+		if !regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`).MatchString(slug) {
+			t.Errorf("docs/roadmap/%s: file name must be a lowercase-hyphen slug", name)
+		}
+		b, _ := os.ReadFile(f)
+		fm := parseItemFrontMatter(string(b))
+		if fm == nil {
+			t.Errorf("docs/roadmap/%s: missing front matter (--- block with title, status, size)", name)
+			continue
+		}
+		for _, req := range []string{"title", "status", "size"} {
+			if strings.TrimSpace(fm[req]) == "" {
+				t.Errorf("docs/roadmap/%s: front matter lacks %s", name, req)
+			}
+		}
+		validate("roadmap item "+slug, splitList(fm["checks"]), splitList(fm["e2e"]), splitList(fm["stages"]), fm["manual"])
+	}
+	t.Logf("%d legacy rows, %d named items", len(keys), nItems)
 	want := map[string]bool{}
 	for _, k := range keys {
 		want[k] = true
@@ -91,4 +121,33 @@ func TestRoadmapRowsHaveManifestEntries(t *testing.T) {
 			t.Errorf("manifest row %s is not in docs/ROADMAP.md any more", k)
 		}
 	}
+}
+
+// parseItemFrontMatter reads the "key: value" lines between the leading --- lines of a docs/roadmap item file.
+// testing/lab_suite.py parses the same format; keep them in step.
+func parseItemFrontMatter(s string) map[string]string {
+	if !strings.HasPrefix(s, "---\n") {
+		return nil
+	}
+	end := strings.Index(s[4:], "\n---")
+	if end < 0 {
+		return nil
+	}
+	fm := map[string]string{}
+	for _, line := range strings.Split(s[4:4+end], "\n") {
+		if k, v, ok := strings.Cut(line, ":"); ok {
+			fm[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		}
+	}
+	return fm
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

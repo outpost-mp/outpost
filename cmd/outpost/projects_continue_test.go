@@ -48,14 +48,14 @@ func TestContinueProjectAnswersAndCaps(t *testing.T) {
 	}
 	n := len(ch.Messages)
 	ch.mu.Unlock()
-	c.continueProject(ch.ID, "Task finished", "text")
+	c.continueProject(ch.ID, "Task finished", "text", false)
 	ch.mu.Lock()
 	if len(ch.Messages) != n {
 		t.Fatalf("a sixth continuation was added")
 	}
 	ch.Messages = ch.Messages[:2] // owner message + one reply
 	ch.mu.Unlock()
-	c.continueProject(ch.ID, "Task finished", "[From Outpost] done")
+	c.continueProject(ch.ID, "Task finished", "[From Outpost] done", false)
 	ch.mu.Lock()
 	last := ch.Messages[len(ch.Messages)-1]
 	ch.mu.Unlock()

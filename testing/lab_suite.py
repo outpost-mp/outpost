@@ -1,15 +1,14 @@
 """Lab stage "features": one check per roadmap row, run against a REAL controller (or the local e2e rig).
 
 Imported by testing/lab_smoke.py when OUTPOST_LAB_STAGES contains "features". The rows and what covers them are in
-testing/features/manifest.json; the checks are in testing/lab_checks/. Add a feature = add its roadmap row, add a manifest
-entry (CI fails until you do) and, where it can be tested over the API, a check.
+testing/features/manifest.json; the checks are in testing/lab_checks/. Add a feature = add docs/roadmap/<slug>.md (its front matter is the manifest entry; CI fails until it is valid) and, where it can be tested over the API, a check.
 
 Tiers (OUTPOST_LAB_TIERS, comma-separated, default "read"):
   read     reads only (model calls that store nothing included); runs on the nightly schedule
   write    makes throwaway "lab-test-<id>" chats, projects, saved tasks, memory, a group and the one test user
            "lab-test-user" (users cannot be deleted: it is left disabled), then deletes what it made. Hand-started only.
   cluster  loads a model on one node and puts back what was there. Hand-started only; take a snapshot first.
-Other variables: OUTPOST_LAB_ROWS (comma-separated roadmap rows to run, default all), OUTPOST_LAB_REPORT (write a
+Other variables: OUTPOST_LAB_ROWS (comma-separated legacy row numbers or item slugs to run, default all), OUTPOST_LAB_REPORT (write a
 markdown report to this path), OUTPOST_LAB_LOAD_NODE / OUTPOST_LAB_LOAD_MODEL (cluster tier), OUTPOST_LAB_DOC_URL (row 62).
 """
 import json
@@ -24,6 +23,32 @@ from lab_checks import CHECKS, Ctx, Skip, PREFIX, TIERS  # noqa: E402
 
 MANIFEST = os.path.join(HERE, "features", "manifest.json")
 STAGE_ROWS = {"smoke", "inspect", "update", "pool"}
+
+
+def _load_items():
+    """Rows from docs/roadmap/<slug>.md front matter (same format as roadmap_manifest_test.go parses), keyed by slug."""
+    out = {}
+    d = os.path.join(HERE, "..", "docs", "roadmap")
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if not f.endswith(".md") or f == "README.md":
+            continue
+        text = open(os.path.join(d, f), encoding="utf-8").read()
+        if not text.startswith("---\n") or "\n---" not in text[4:]:
+            continue
+        fm = {}
+        for line in text[4:text.index("\n---", 4)].split("\n"):
+            k, sep, v = line.partition(":")
+            if sep:
+                fm[k.strip()] = v.strip()
+        lst = lambda key: [p.strip() for p in fm.get(key, "").split(",") if p.strip()]
+        r = {"title": fm.get("title", f[:-3])}
+        for key in ("checks", "e2e", "stages"):
+            if lst(key):
+                r[key] = lst(key)
+        if fm.get("manual"):
+            r["manual"] = fm["manual"]
+        out[f[:-3]] = r
+    return out
 
 
 def _sweep(x):
@@ -54,6 +79,7 @@ def run(lab, state):
         return
     only = {r.strip() for r in os.environ.get("OUTPOST_LAB_ROWS", "").split(",") if r.strip()}
     rows = json.load(open(MANIFEST))["rows"]
+    rows.update(_load_items())
     lab_checks.load_all()
     x = Ctx(lab, state, time.strftime("%m%d-%H%M%S"))
     results = {}   # check id -> ("pass"|"fail"|"skip", note)

@@ -297,7 +297,9 @@ func projectCtxFrom(ctx context.Context) *projectCtx {
 }
 
 // tainted: the answer used text from outside the cluster (web look-ups). Nil-safe.
-func (pj *projectCtx) tainted() bool { return pj != nil && pj.ws.tainted() }
+func (pj *projectCtx) tainted() bool {
+	return pj != nil && (pj.ws.tainted() || pj.reads.outside)
+}
 
 func (pj *projectCtx) notes() []string {
 	if pj == nil || len(pj.reads.Notes) == 0 {
@@ -315,9 +317,10 @@ func (pj *projectCtx) memScope() string {
 
 func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	p.mu.Lock()
-	repo := p.repoDir()
+	repo, gitURL := p.repoDir(), p.GitURL
 	p.mu.Unlock()
 	pj := &projectCtx{p: p, owner: ch.Owner, state: "The project's current tasks and files (for your reference):" + c.projectState(p, ch.Owner), reads: newProjectReads(repo), ws: &webStats{}, webOn: c.projectWebOn()}
+	pj.reads.fromGit = gitURL != ""
 	if ch.ParentID == "" { // threads are read by the project chat only
 		pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
 	}
@@ -382,6 +385,7 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 	}
 	if files, names := namedFiles(pj.reads.repo, pj.last, ctxTok-maxOut); files != "" && h2[last].Role == "user" {
 		h2[last].Content += "\n\nProject files the owner's last message names:\n" + files
+		pj.reads.outside = pj.reads.outside || pj.reads.fromGit
 		for _, n := range names {
 			pj.reads.note("Read " + n)
 		}

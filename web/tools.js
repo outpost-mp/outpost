@@ -79,7 +79,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
   const strip = $(pre + '-imgs'), file = $(pre + '-file'), box = $(pre + '-text');
   function refresh() {
     setHTML(strip, items.map((it, i) => `<span class="img-chip"><img src="${it.data}" alt=""><button type="button" data-i="${i}" aria-label="Remove image">×</button></span>`).join('') +
-      docs.map((d, i) => `<span class="doc-chip${d.text != null ? ' pasted' : ''}"${d.text != null ? ` data-p="${i}" tabindex="0" role="button" title="Preview or edit"` : ''}><span aria-hidden="true">📄</span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${d.text != null ? d.text.split('\n').length + ' lines · ' : ''}${bytes(d.size)}</span><button type="button" data-d="${i}" aria-label="Remove ${esc(d.name)}">×</button></span>`).join(''));
+      docs.map((d, i) => `<span class="doc-chip${d.text != null ? ' pasted' : ''}"${d.text != null ? ` data-p="${i}" tabindex="0" role="button" title="Preview or edit"` : ''}><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${d.text != null ? d.text.split('\n').length + ' lines · ' : ''}${bytes(d.size)}</span><button type="button" data-d="${i}" aria-label="Remove ${esc(d.name)}">×</button></span>`).join(''));
     const w = items.length ? visionProblem(getPlanner()) : '';
     warnEl.textContent = w; warnEl.classList.toggle('hidden', !w);
   }

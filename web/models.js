@@ -118,7 +118,7 @@ function renderModels() {
     const m = have[c.id];
     const fits = catFits(c.id), ok = fits.filter((f) => f.fit !== 'no'), vr = fits.filter((f) => f.fit === 'vram');
     const fitTxt = !onlineN ? 'no nodes online' : `fits ${ok.length} of ${onlineN} online${vr.length ? ` · ${vr.length} in VRAM` : ''}`;
-    const noFit = onlineN > 0 && !ok.length, pc = noFit ? '' : ' primary'; // a model nothing online can run is not the call to action
+    const noFit = onlineN > 0 && !ok.length, pc = !noFit && recFor(c.id) ? ' primary' : ''; // blue only on the pick for this cluster: 40 blue buttons mean no call to action
     const fitTitle = fits.map((f) => `${f.name}: ${FIT_TEXT[f.fit]}`).join('\n');
     const embAct = c.embedding ? (m ? '<button class="small" disabled title="Nodes download it the first time it is used">In library</button>' : `<button class="small${pc}" data-act="catalog-add" data-id="${esc(c.id)}" data-storage="direct" title="Adds it to the library. A node downloads it the first time it is needed; it is never loaded as a chat model.">Add to library</button>`) : '';
     const act = c.embedding ? embAct : m ? (m.status === 'downloading' ? `<button class="small" disabled>Downloading ${m.bytes_total ? Math.floor(100 * m.bytes_done / m.bytes_total) : 0}%</button>`
