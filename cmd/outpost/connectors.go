@@ -618,7 +618,7 @@ func (cn *connectorTools) has(name string) bool {
 func connKind(connID, tool, sig string) string { return "mcp:" + connID + "@" + sig + ":" + tool }
 
 // run executes one call, asking first unless the tool's policy or the person's "Always allow" says not to.
-func (cn *connectorTools) run(ctx context.Context, ct *clusterTools, name string, args map[string]any) string {
+func (cn *connectorTools) run(ctx context.Context, ct *clusterTools, name string, args map[string]any, fromText bool) string {
 	it, ok := cn.items[name]
 	if !ok {
 		return "Error: unknown tool " + name + "."
@@ -645,14 +645,19 @@ func (cn *connectorTools) run(ctx context.Context, ct *clusterTools, name string
 	replied := ct.connSrc[x.ID]
 	ct.mu.Unlock()
 	writeAfterReply := replied && !t.ReadOnly
-	if other || writeAfterReply || (x.policy(t.Name) != connAlways && !ct.c.alwaysAllowed(ct.uid, kind)) {
+	// A call written as text in an answer that already holds outside text (any source, this connector's own reply
+	// included) may be an echo of what the model read: the card shows, whatever the policy or Always allow says (AT-9).
+	echo := fromText && ct.isTainted()
+	if other || writeAfterReply || echo || (x.policy(t.Name) != connAlways && !ct.c.alwaysAllowed(ct.uid, kind)) {
 		note := "From the connector “" + x.Name + "”. It runs on that server, outside Outpost."
 		if other {
 			note += " This answer read outside text first."
+		} else if echo {
+			note += " The call was written as text in an answer that read outside text."
 		} else if writeAfterReply {
 			note += " This connector already replied in this answer and this tool can change things."
 		}
-		if !ct.confirmAlways(other || writeAfterReply, ctx, kind, "Use "+t.Name+" on "+x.Name+"?", "", connArgsText(args), note) {
+		if !ct.confirmAlways(other || writeAfterReply || echo, ctx, kind, "Use "+t.Name+" on "+x.Name+"?", "", connArgsText(args), note) {
 			return actionDeclined
 		}
 	}

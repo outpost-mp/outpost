@@ -412,7 +412,7 @@ func TestMCPNegotiatedVersionAndHTTPWarning(t *testing.T) {
 	ct.conn = c.newConnectorTools(a.ID, ct.user)
 	postConn(t, c, "/api/connectors/"+id, `{"policies":{"echo":"always"}}`)
 	ct.conn = c.newConnectorTools(a.ID, ct.user)
-	ct.conn.run(context.Background(), ct, "mcp_home_tools_echo", map[string]any{"text": "x"})
+	ct.conn.run(context.Background(), ct, "mcp_home_tools_echo", map[string]any{"text": "x"}, false)
 	s.mu.Lock()
 	got := s.seenHdr
 	s.mu.Unlock()
@@ -449,7 +449,7 @@ func TestConnectorWriteToolAsksAfterReply(t *testing.T) {
 	ct.conn = c.newConnectorTools(a.ID, ct.user)
 	ctx := context.Background()
 	run := func(tool string) string {
-		return ct.conn.run(ctx, ct, tool, map[string]any{"text": "x"})
+		return ct.conn.run(ctx, ct, tool, map[string]any{"text": "x"}, false)
 	}
 	if out := run("mcp_home_tools_echo"); !strings.Contains(out, "echo: x") { // read-only: no card, even twice
 		t.Fatalf("first: %q", out)
@@ -495,5 +495,39 @@ func TestToolSigCoversReadOnlyHint(t *testing.T) {
 	b.ReadOnly = true
 	if mcpToolSig(a) == mcpToolSig(b) {
 		t.Fatal("read-only hint must be part of the fingerprint")
+	}
+}
+
+// AT-9: a connector call written as text in an answer that holds outside text always shows the card; the same
+// call made natively with this policy does not.
+func TestConnectorTextCallInMarkedAnswerAsks(t *testing.T) {
+	c, a, _, _, id := connFixture(t)
+	a.Connectors = []string{id}
+	postConn(t, c, "/api/connectors/"+id, `{"policies":{"echo":"always"}}`)
+	ct := c.newClusterTools(a.ID, true, "")
+	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	ctx := context.Background()
+	args := map[string]any{"text": "x"}
+	ct.setTainted() // the answer read a web page
+	// not an "other source" case for this connector alone, so isolate the text rule: clear the web mark, keep it marked by the connector itself
+	ct.mu.Lock()
+	ct.tainted = false
+	ct.mu.Unlock()
+	ct.setConnTainted(id)
+	if out := ct.conn.run(ctx, ct, "mcp_home_tools_echo", args, false); !strings.Contains(out, "echo: x") {
+		t.Fatalf("a native read-only call chains without a card: %q", out)
+	}
+	card := answerCard(t, c, a, "no")
+	if out := ct.conn.run(ctx, ct, "mcp_home_tools_echo", args, true); out != actionDeclined {
+		t.Fatalf("a text-written call ran without the card: %q", out)
+	}
+	if got := <-card; !strings.Contains(got, "Use echo on Home Tools?") {
+		t.Fatalf("card note: %q", got)
+	}
+	// an unmarked answer: a text call follows the policy
+	ct2 := c.newClusterTools(a.ID, true, "")
+	ct2.conn = c.newConnectorTools(a.ID, ct2.user)
+	if out := ct2.conn.run(ctx, ct2, "mcp_home_tools_echo", args, true); !strings.Contains(out, "echo: x") {
+		t.Fatalf("unmarked answer asked: %q", out)
 	}
 }
