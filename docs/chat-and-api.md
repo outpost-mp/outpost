@@ -6,6 +6,9 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 ## Chat and the OpenAI-compatible API
 
+### Slash commands and /help
+Type `/` in the chat box (plain chats and project conversations) to see the commands; arrow keys and Tab or Enter pick one, Esc closes the list. `/help` shows a card above the box with the commands, what the buttons around the box do, the keyboard shortcuts and tips for attachments; `/new` starts a new chat. Commands run in the browser and never call a model. Text that starts with `/` but is not a command is sent as an ordinary message. Commands are registered in `web/chatcmds.js` with `chatCommand(name, description, run, options)`, so the list and `/help` stay current as commands are added.
+
 **Chat** (sidebar) is a plain conversation with a model on your nodes, for quick questions that do not
 need a task. A new chat opens with two cards, **Auto (local, strongest free node)** and **Research**;
 **Pick a specific model…** under them lists each loaded model with *Any free node* (the chat goes to whichever
@@ -91,7 +94,7 @@ saved with the chat on the controller (`chats/<id>-images/`), shown again when y
 with the chat. A node gets them only inside the request, in memory, and keeps nothing. Later messages
 resend only the newest 3 images, so a long chat does not fill the model's context.
 
-**Documents in chats.** **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
+**Documents in chats.** **Add from link** in the ＋ menu fetches a web page (as readable text, named by its title), a PDF, or a Word, Excel, OpenDocument, CSV or text file from a link and adds it as one of the message's documents. Links to internal addresses are refused unless Settings allows them; YouTube captions are not read. **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
 together: PDF, Word (`.docx`), Excel (`.xlsx`), OpenDocument text (`.odt`), CSV, and plain-text or source files such as JSON, YAML, XML, logs, Markdown and code (read as UTF-8 text, as they are). You can drop files anywhere over the chat window, not only on the composer. The controller reads
 each into plain text when you send (a pure-Go reader, nothing to install): PDF text with `[page N]`
 marks, Word and ODT paragraphs and tables, each Excel sheet as tab-separated rows under `[sheet name]`

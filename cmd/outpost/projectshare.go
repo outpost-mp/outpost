@@ -71,6 +71,7 @@ var projectRouteNeeds = map[string]string{
 	"POST /api/projects/{id}/suggestions/{sid}/{act}": shareEdit,
 	"DELETE /api/projects/{id}":                       "owner",
 	"POST /api/projects/{id}/duplicate":               "owner",
+	"POST /api/projects/{id}/git":                     "owner",
 	"POST /api/projects/{id}/share":                   "owner",
 	"GET /api/projects/{id}/share":                    "owner",
 	"DELETE /api/projects/{id}/share/{uid}":           "owner",
