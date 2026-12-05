@@ -57,7 +57,9 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 		}
 		c.mu.Unlock()
 		if ok {
-			if u := c.identify(r); u != nil && !u.isAdmin() {
+			// Fail closed: a session or token whose account is gone or disabled
+			// (identify returns nil) is refused too, not treated as the admin.
+			if u := c.identify(r); u == nil || !u.isAdmin() {
 				writeJSON(w, 403, map[string]string{"error": "the MCP server works with the whole cluster's tasks, so only admins can use it"})
 				return
 			}

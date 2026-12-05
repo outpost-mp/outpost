@@ -98,6 +98,7 @@ Each task is a conversation:
 3. **The plan appears as a card.** Approve it, adjust the cap, or reply with changes ("use SQLite
    instead", "drop the web UI") and it revises the plan. Nothing runs until you approve, except
    for a task the project conversation started for you (see Projects below) and scheduled runs.
+   If that answer had read web pages or a document added from a link, the plan waits for you too ("Waiting for you: this answer read web pages…").
    The card also says roughly how long the first pass will take, for example "about 9 min on 4
    nodes (writing 8 min, tests 1 min)", and each subtask shows "~3 min on gpu-desktop". The estimate
    assumes each subtask goes to the node where it would finish first (hard ones only to the strongest
@@ -612,7 +613,7 @@ are refused.
 controller clones it (needs the `git` command on the controller VM, `sudo apt install git`). Each
 finished round is committed to the branch you choose (default `outpost`, created if missing),
 with your request as the commit message, and pushed if *push* is on. An HTTPS token or an SSH
-private key is stored encrypted with `secret.key`. With a `github.com` URL and a token with repo
+private key is stored encrypted with `secret.key`. A project that belongs to a plain user (not an admin) uses only the token or key pasted into it: never the SSH keys, SSH agent, saved git logins or `~/.gitconfig` of the account the controller runs as. An admin's project can still use that account's keys. Git hooks in a project's repository are never run on the controller. With a `github.com` URL and a token with repo
 access, *open PR* also opens a pull request from that branch to the repository's default branch.
 Nothing is pulled after the first clone, so edits made on the remote afterwards are not seen.
 

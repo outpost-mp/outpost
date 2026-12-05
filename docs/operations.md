@@ -49,7 +49,7 @@ GitHub API or on the cluster.
 **Which repository, and private repositories.** *Settings → Updates from a git host* has a **Repository
 to trust for updates** field. It takes a repository on **GitHub** (github.com or GitHub Enterprise),
 **GitLab** (gitlab.com or self-hosted) or **Gitea / Forgejo** (Codeberg or self-hosted): paste its web
-address (`https://github.com/markpruden/outpost`, `https://gitlab.example.local/team/tools/outpost`,
+address (`https://github.com/outpost-mp/outpost`, `https://gitlab.example.local/team/tools/outpost`,
 `https://gitea.example.local:3000/me/outpost`; pages after it such as `/releases` or `/-/releases` are
 ignored), its clone address (`git@host:owner/repo.git`), or plain `owner/repo` for github.com. Empty means
 the default. **Server type** is worked out from the name for github.com, gitlab.com and codeberg.org; for
@@ -182,9 +182,12 @@ are still on an older version, keep the old pin: the page lists them, and on eac
 connection attempt. Update nodes to 0.7.0 before replacing the certificate.
 
 **Settings → Backup.** *Download backup* gives one encrypted `.opb` file (AES-256-GCM, key from your
-passphrase with PBKDF2) holding settings, the encrypted Claude key and `secret.key`, node keys, the
-TLS certificate, API tokens, the spending ledger, all tasks, projects and Artifacts (documents and indexes). Models, runtimes and releases are left out unless you tick
-the box. The passphrase cannot be recovered. On a fresh machine:
+passphrase with PBKDF2) holding everything in the controller's data folder: accounts, settings, the encrypted
+Claude key and `secret.key`, node keys, the TLS certificate, API tokens, the spending ledger, all chats, tasks,
+projects, Artifacts (documents and indexes), groups, templates, memory, generated pictures and 3D models.
+Downloads that can be fetched again (models, llama.cpp builds, toolchains, releases) are left out unless you tick
+the box; program copies and the built-in node's own folder are never included. (Before this was fixed, chats,
+groups, templates, pictures and 3D models were missing from backups: make a new backup after updating.) The passphrase cannot be recovered. On a fresh machine:
 
 ```sh
 sudo outpost install controller --restore outpost-backup-….opb
@@ -292,6 +295,13 @@ prompt on a CPU) keeps answering its health check and is left alone.
 that node's Outpost log, its llama-server output or its tray log, and follows new lines while it is open. It
 works on every platform, including Linux nodes whose log otherwise only goes to journald. Nodes older than
 this feature cannot answer; update them first.
+
+**If the controller stops answering.** A watchdog inside the controller checks every 30 seconds that its
+internal locks can still be taken. If one cannot for 3 minutes, the controller writes what it was doing to
+`freeze-<date>-<time>.txt` in its data folder (the last 3 are kept), exits, and the service starts it again;
+running tasks pick up where they were. You get a notification (the *A node update or rollback failed* kind), and *Download
+diagnostics* includes the report. Please attach it to a bug report: it shows exactly where the controller was
+stuck. `OUTPOST_NO_WATCHDOG=1` in the service's environment switches the watchdog off.
 
 **Diagnostics for a bug report.** *Settings → Storage and backup → Download diagnostics* builds one zip in your
 browser: `summary.txt` (versions, nodes, uptime), the controller's recent log, settings, nodes and models

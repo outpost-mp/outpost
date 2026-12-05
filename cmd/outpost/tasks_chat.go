@@ -418,7 +418,7 @@ func (c *Controller) handleTaskAnswers(w http.ResponseWriter, r *http.Request) {
 		Answers map[string][]string `json:"answers"`
 		Note    string              `json:"note"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad answers"})
 		return
 	}
@@ -469,7 +469,7 @@ func (c *Controller) handleAgentAnswer(w http.ResponseWriter, r *http.Request) {
 		ID     string `json:"id"`
 		Answer string `json:"answer"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Answer) == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || strings.TrimSpace(req.Answer) == "" {
 		writeJSON(w, 400, map[string]string{"error": "write an answer"})
 		return
 	}

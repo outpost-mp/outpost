@@ -63,9 +63,10 @@ func (t *Task) shotsDir() string { return filepath.Join(t.dir, "shots") }
 
 const noChromiumNote = "No exec node has Chromium or Chrome, so no screenshots were taken. Use Install Chromium on the Nodes page (one click on a Linux or Windows node), or install Chromium or Chrome on a node with exec enabled yourself."
 
-// chromiumNode picks an exec node that reports Chromium or Chrome.
-func (c *Controller) chromiumNode() (string, ToolInfo, bool) {
-	for _, id := range c.execNodes() {
+// chromiumNodeFor picks an exec node that reports Chromium or Chrome and may
+// run commands for t's owner (execNodesFor: plain users only get file-sandboxed nodes).
+func (c *Controller) chromiumNodeFor(t *Task) (string, ToolInfo, bool) {
+	for _, id := range c.execNodesFor(t) {
 		tools, known := c.nodeTools(id)
 		if !known {
 			continue
@@ -135,8 +136,11 @@ func isPNG(b []byte) bool { return len(b) > 8 && string(b[1:4]) == "PNG" }
 
 // renderShots renders every target at both widths on a Chromium node.
 func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTarget) ([]Shot, error) {
-	node, tool, ok := c.chromiumNode()
+	node, tool, ok := c.chromiumNodeFor(t)
 	if !ok {
+		if _, _, any := c.chromiumNodeFor(nil); any {
+			return nil, errors.New("No node can run a browser safely for this account, so no screenshots were taken. An admin can allow it per node on the Nodes page.")
+		}
 		return nil, errors.New(noChromiumNote)
 	}
 	bin := tool.Path
@@ -447,7 +451,7 @@ func (c *Controller) handlePickVariant(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Page string `json:"page"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "pick a variant"})
 		return
 	}

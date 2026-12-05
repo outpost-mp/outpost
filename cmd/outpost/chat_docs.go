@@ -57,6 +57,7 @@ func readChatDocs(in []imageUpload) ([]chatDoc, error) {
 		if strings.TrimSpace(text) == "" && info.Warning == "" {
 			info.Warning = "No text was found in this file."
 		}
+		info.Web = u.Web
 		out = append(out, chatDoc{info, text})
 	}
 	return out, nil
@@ -80,6 +81,23 @@ func (ch *Chat) saveDocs(id string, docs []chatDoc) []DocInfo {
 		out = append(out, d.info)
 	}
 	return out
+}
+
+// chatHasWebDocs: some message of the chat has a document that came from a link.
+func chatHasWebDocs(ch *Chat) bool {
+	if ch == nil {
+		return false
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	for _, m := range ch.Messages {
+		for _, d := range m.Docs {
+			if d.Web {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // docText reads a document's saved text.

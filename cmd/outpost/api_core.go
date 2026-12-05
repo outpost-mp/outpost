@@ -144,3 +144,9 @@ func normCORSOrigins(in []string) []string {
 	}
 	return out
 }
+
+// maxJSONBody caps a small JSON request (settings, a message, an answer) for
+// handlers that have no reason to accept more. Without a cap one request,
+// including a sign-in attempt from someone not signed in, could make the
+// controller read an endless body into memory.
+const maxJSONBody = 4 << 20

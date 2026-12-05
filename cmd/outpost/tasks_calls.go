@@ -289,20 +289,37 @@ func (c *Controller) coolDown(node string, d time.Duration) {
 	c.mu.Unlock()
 }
 
+// execNodes lists the online nodes that may run commands now. A node that
+// lends memory to a pool, or runs a pooled model, is left out unless its sandbox
+// is strict (network off): llama.cpp's RPC server trusts whoever can reach it,
+// and in the default sandbox a command can reach 127.0.0.1.
 func (c *Controller) execNodes() []string {
+	out, _ := c.execNodesSplit()
+	return out
+}
+
+// execNodesSplit is execNodes plus the exec nodes left out because they pool memory.
+func (c *Controller) execNodesSplit() (out, pooled []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var out []string
 	for id := range c.conns {
-		if hb := c.lastHB[id]; hb != nil && hb.Paused {
+		hb := c.lastHB[id]
+		if hb != nil && hb.Paused {
 			continue
 		}
-		if n := c.nodes[id]; n != nil && n.ExecEnabled && n.Hours.open(time.Now()) {
-			out = append(out, id)
+		n := c.nodes[id]
+		if n == nil || !n.ExecEnabled || !n.Hours.open(time.Now()) {
+			continue
 		}
+		if (len(n.Pool) > 0 || (hb != nil && hb.RPCEndpoint != "")) && effectiveSandbox(c.settings.Sandbox, n.Sandbox) != "strict" {
+			pooled = append(pooled, id)
+			continue
+		}
+		out = append(out, id)
 	}
 	sort.Strings(out)
-	return out
+	sort.Strings(pooled)
+	return out, pooled
 }
 
 func (c *Controller) workerCounts() (int, int) { return len(c.workerNodes()), len(c.execNodes()) }

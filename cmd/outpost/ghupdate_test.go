@@ -131,7 +131,7 @@ func TestSetRollbackHold(t *testing.T) {
 func TestParseUpdateSource(t *testing.T) {
 	ok := []struct{ in, kind, want, wantKind string }{
 		{"", "", "https://github.com/" + ghDefaultRepo, kindGitHub},
-		{"https://github.com/markpruden/outpost", "", "https://github.com/markpruden/outpost", kindGitHub},
+		{"https://github.com/outpost-mp/outpost", "", "https://github.com/outpost-mp/outpost", kindGitHub},
 		{"https://github.com/me/my.repo.git", "", "https://github.com/me/my.repo", kindGitHub},
 		{"https://www.github.com/me/r/releases/tag/v1", "", "https://github.com/me/r", kindGitHub},
 		{"github.com/me/r/", "", "https://github.com/me/r", kindGitHub},

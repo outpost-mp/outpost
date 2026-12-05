@@ -568,6 +568,7 @@ func (c *Controller) runDue(now time.Time) {
 		late time.Time
 	}
 	var list []due
+	changed := false
 	c.mu.Lock()
 	if c.settings.SchedulesPaused {
 		c.mu.Unlock()
@@ -579,10 +580,18 @@ func (c *Controller) runDue(now time.Time) {
 		}
 		n := t.Schedule.next(now)
 		t.NextRun = &n
+		if c.activeUserLocked(ownerID(t.Owner)) == nil {
+			// Disabling an account stops its schedules too; they pick up
+			// again at the next time once the account is enabled.
+			t.addRunLocked(TplRun{At: now, Kind: "not_started", Note: "Did not start: the account that owns this saved task is disabled."})
+			t.lateFrom = time.Time{}
+			changed = true
+			continue
+		}
 		list = append(list, due{t.ID, t.Request, t.LastTask, t.lateFrom})
 		t.lateFrom = time.Time{}
 	}
-	if len(list) > 0 {
+	if len(list) > 0 || changed {
 		c.saveTemplatesLocked()
 	}
 	c.mu.Unlock()

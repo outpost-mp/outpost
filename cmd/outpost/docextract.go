@@ -42,6 +42,7 @@ type DocInfo struct {
 	Cut     bool   `json:"cut,omitempty"`     // the text was longer than maxDocText
 	Warning string `json:"warning,omitempty"` // e.g. no text layer
 	File    string `json:"file,omitempty"`    // where the text is kept (chat docs)
+	Web     bool   `json:"web,omitempty"`     // fetched from a link: text an outsider may have written
 }
 
 // docKind returns the kind for a file name, or "" when it is not a document.

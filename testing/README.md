@@ -93,6 +93,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `groups.py` | Sidebar groups: the single grouped list (status icons, status order), new group, dragging a task and a chat onto a group, Move to group, rename, colour, move, delete, and the phone sheet. Runs first: it expects a controller with no groups yet. |
 | `schedules.py` | Schedule dialog (every few hours, chosen days and refusing none, monthly on the 31st, the preview line) and the Scheduled page: sidebar count, Run now history, open row, Pause/Resume, Pause all banner, ⋯ menu (Edit request, Duplicate, Remove schedule, Escape), phone layout. |
 | `settingssearch.py` | Settings search: "api token" finds Security › API tokens first, no-match line, folded help opens on a match, Esc restores the open section, "/" focuses the box, Connect a tool tab opens for "ollama", the API keys pointer link, phone width. |
+| `labsuite.py` | The lab `features` stage (all three tiers) against the rig, then checks it left no `lab-test-` chats, projects, saved tasks, groups or memory behind and that the test user is disabled. |
 | `tokenscope.py` | Settings, Security: API token access is one choice (Chat only by default), each choice stores the right scope, Full access is stored as an empty scope like older tokens and is labelled "full access" in the list; light, dark and phone shots. Removes its tokens after. |
 | `shots.py` | Screenshots of every tab (needs a task id edited into the script). |
 | `soak.py` | No browser. Runs `SOAK_TASKS` tasks (default 8) through the API and, at random (`SOAK_SEED`), kills and restarts the node, the controller or both mid-task; every task must end `done`. Presses Resume for Claude tasks after a controller restart. Runs nightly in `.github/workflows/soak.yml`. |
@@ -127,6 +128,21 @@ It needs only Python 3 and two environment variables, so it also runs by hand:
 Optional: `OUTPOST_LAB_FINGERPRINT` (pin the self-signed certificate; the run prints the value to use),
 `OUTPOST_LAB_REQUIRE` (node names that must be online) and `OUTPOST_LAB_SKIP_CHAT=1`.
 
+**Full feature test (`features` stage).** `testing/lab_suite.py` runs one check per roadmap row. `testing/features/manifest.json`
+maps every row of `docs/ROADMAP.md` to its lab checks (`testing/lab_checks/*.py`, `@check("id", tier)`), its rig scripts, the
+other lab stages (`smoke`, `inspect`, `update`, `pool`) or a written reason it is manual. A Go test
+(`TestRoadmapRowsHaveManifestEntries`) fails when a row has no entry, so every new feature must say how it is tested.
+Run it by hand: `OUTPOST_LAB_STAGES=features OUTPOST_LAB_TIERS=read python3 testing/lab_smoke.py`.
+Tiers (`OUTPOST_LAB_TIERS`): **read** (default; reads, plus model calls that store nothing; safe nightly), **write** (throwaway
+`lab-test-<time>` chats, projects, saved tasks, memory, a group and one test user `lab-test-user` that is left disabled because users
+cannot be deleted; deleted again at the end; hand-started only) and **cluster** (loads `OUTPOST_LAB_LOAD_MODEL` on
+`OUTPOST_LAB_LOAD_NODE` and restores what was loaded; take a snapshot first; hand-started only). `OUTPOST_LAB_PASSWORD` (the admin
+password) lets it use routes that refuse API tokens (users, sessions, TLS, backup, config export); without it those checks are
+skipped, as is anything that needs a loaded model when none is loaded. `OUTPOST_LAB_ROWS=26,30` runs only those rows and
+`OUTPOST_LAB_REPORT=path.md` writes the per-row table (pass, fail, skipped, rig only, other stage, NO CHECK). Against the local
+rig, `python3 testing/e2e/labsuite.py` runs all tiers and checks nothing is left behind (it is in `run_all.sh e2e`).
+To add a feature: add its roadmap row, add its manifest entry, and add a check where the API can show it works.
+
 `.gitea/workflows/lab.yml` runs it on a LAN runner: a Gitea instance keeps a **pull mirror** of this repository
 and an `act_runner`/`gitea-runner` with the label `lab-runner` takes the job. It starts by hand or nightly, never on
 a push or pull request, so the cluster is not touched by every mirror sync. GitHub never runs it (it only reads
@@ -154,13 +170,20 @@ a loaded model within 5 minutes. A rollback holds auto-install at the version le
 (`POST /api/github-updates/hold`), even after a failure. It never updates the controller.
 **Stage `pool`** (`testing/lab_pool.py`) **changes two nodes**: set `OUTPOST_LAB_POOL_MAIN`, `OUTPOST_LAB_POOL_HELPER` and
 `OUTPOST_LAB_POOL_MODEL` (a ready library model, ideally too big for main alone; the workflow has matching inputs).
-Refused on a scheduled run; trusted LAN only (llama.cpp RPC has no authentication or encryption). It checks that a pooled
-load is refused while pooling is off, switches pooling on, loads the model on main with the helper lending
-(`OUTPOST_LAB_POOL_TIMEOUT`, default 1800 s), checks the helper's RPC port closes a connection from the runner at once
-(the main-node-only allow-list), gets one chat answer, then switches pooling off and checks the pool dissolves and the
-port closes. The pooling setting is put back and each node's own model is loaded again afterwards, even after a failure.
-Not covered: a helper or main restart mid-pool, more than one helper, Windows or macOS helpers.
-The inspect and update stages passed on the real cluster on 2026-11-22; the pool stage has run only against a stub controller; tray, phone, Windows install and real GPU loads are still by hand.
+Refused on a scheduled run. It checks that a pooled load is refused while pooling is off, switches pooling on, loads the
+model on main with the helper lending (`OUTPOST_LAB_POOL_TIMEOUT`, default 1800 s) and waits until main's load operation
+for that model turns ready *after* the request (the pool listing alone is not proof: the controller records the pool at
+once, and main may already be serving the same model unpooled). It then checks that nobody else can use the helper:
+for a **TLS pool** (both nodes report `peer.stream`), a pooling stream with a wrong token is closed without `OK` and the
+plain pool port 50052 is not open; for a **plain pool**, the helper's RPC port closes a connection from the runner at once
+(the main-node-only allow-list), and a TLS-capable pair that falls back to the plain path is a failure. It gets one chat
+answer, reports generation speed (tok/s) on a longer answer, then switches pooling off and checks the pool dissolves (and a
+plain pool's port closes). The pooling setting is put back and each node's own model is loaded again afterwards, even
+after a failure. For a fair load time, pick a model main is not already running.
+Not covered: a helper or main restart mid-pool, more than one helper, Windows or macOS helpers, revoking the TLS token
+when the pool ends (the runner never sees the real token).
+The inspect and update stages passed on the real cluster on 2026-11-22; the pool stage ran on the real cluster on 2026-12-05 with the old check, which passed main's existing unpooled model as the
+pool (fixed since; the new check has run only against a simulated controller); tray, phone, Windows install and real GPU loads are still by hand.
 
 ## Not covered by any script (test by hand)
 - Screenshots on the real nodes: Chromium on each platform (snap Chromium on Ubuntu, Chrome on Windows

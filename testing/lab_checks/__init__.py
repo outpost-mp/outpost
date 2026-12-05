@@ -1,0 +1,154 @@
+"""Registry for the feature checks of the lab "features" stage (testing/lab_suite.py).
+
+A check is a function decorated with @check("id", tier). It gets a Ctx and either returns (pass), raises Skip("why")
+(not applicable here, e.g. no model loaded) or raises AssertionError / any exception (fail). Tiers:
+  read     only reads from the cluster (model calls that store nothing included); safe on a schedule
+  write    makes throwaway items (names start with the run prefix) on the controller and deletes them again
+  cluster  changes node state (loads models) and puts it back; needs a snapshot first
+Every check id must appear in testing/features/manifest.json (testing/roadmap_manifest_test.go checks that in CI).
+"""
+import json
+import time
+
+CHECKS = {}   # id -> (tier, function)
+TIERS = ("read", "write", "cluster")
+PREFIX = "lab-test-"
+
+
+class Skip(Exception):
+    pass
+
+
+def check(cid, tier="read"):
+    assert tier in TIERS, tier
+
+    def deco(fn):
+        assert cid not in CHECKS, "duplicate check id " + cid
+        CHECKS[cid] = (tier, fn)
+        return fn
+    return deco
+
+
+class Ctx:
+    """What a check may use. `lab` is the lab_smoke module (call, say, fail, BASE, TOKEN, CTX)."""
+
+    def __init__(self, lab, state, run_id):
+        self.lab, self.state, self.run_id = lab, state, run_id
+        self.name = f"{PREFIX}{run_id}"
+        self._cleanups = []
+
+    def call(self, method, path, body=None, timeout=60):
+        return self.lab.call(method, path, body, timeout=timeout)
+
+    def ok(self, method, path, body=None, want=200, timeout=60):
+        code, res = self.call(method, path, body, timeout)
+        if code != want:
+            raise AssertionError(f"{method} {path} returned {code}, expected {want}: {str(res)[:200]}")
+        return res
+
+    def admin(self, method, path, body=None, timeout=60, want=200):
+        """Routes that refuse API tokens (users, sessions, TLS, backup, config export) need a sign-in:
+        set OUTPOST_LAB_PASSWORD (the admin password) or the check is skipped. Returns the JSON body."""
+        import os, urllib.request, urllib.error, http.cookiejar
+        pw = os.environ.get("OUTPOST_LAB_PASSWORD", "")
+        if not pw:
+            raise Skip("needs a sign-in: set OUTPOST_LAB_PASSWORD (admin password)")
+        if getattr(self, "_opener", None) is None:
+            self._opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=self.lab.CTX),
+                                                       urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+            code, res = self._session("POST", "/api/login", {"name": os.environ.get("OUTPOST_LAB_USER", ""), "password": pw})
+            if code != 200:
+                self._opener = None
+                raise AssertionError(f"sign-in returned {code}: {str(res)[:120]}")
+            self.later(lambda: self._session("POST", "/api/logout", {}), "sign out")
+        code, res = self._session(method, path, body, timeout)
+        if code != want:
+            raise AssertionError(f"{method} {path} (signed in) returned {code}, expected {want}: {str(res)[:200]}")
+        return res
+
+    def admin_raw(self, method, path, body=None, timeout=60):
+        self.admin("GET", "/api/me")  # signs in (or skips)
+        import urllib.request, urllib.error
+        req = urllib.request.Request(self.lab.BASE + path, data=None if body is None else json.dumps(body).encode(), method=method,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with self._opener.open(req, timeout=timeout) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def _session(self, method, path, body=None, timeout=60):
+        import urllib.request, urllib.error
+        req = urllib.request.Request(self.lab.BASE + path, data=None if body is None else json.dumps(body).encode(), method=method,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with self._opener.open(req, timeout=timeout) as r:
+                raw = r.read()
+                return r.status, json.loads(raw or b"null")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"null")
+            except ValueError:
+                return e.code, None
+
+    def later(self, fn, label=""):
+        """Run fn when the stage ends (newest first), even if a check failed."""
+        self._cleanups.append((label, fn))
+
+    def cleanup(self):
+        bad = []
+        while self._cleanups:
+            label, fn = self._cleanups.pop()
+            try:
+                fn()
+            except Exception as e:  # keep going: one stuck item must not leave the rest behind
+                bad.append(f"cleanup {label or fn}: {e}")
+        return bad
+
+    def online(self):
+        return [n for n in (self.state.get("nodes") or []) if n.get("online")]
+
+    def model_ready(self):
+        """True when some node has a model that answers (a chat or /v1 call can work)."""
+        code, res = self.call("GET", "/v1/models")
+        ids = [m.get("id") for m in ((res or {}).get("data") or [])] if code == 200 else []
+        return any(i and i != "auto" for i in ids)
+
+    def need_model(self):
+        if not self.model_ready():
+            raise Skip("no model is loaded on any node")
+
+    def v1(self, path, body, timeout=180):
+        code, res = self.call("POST", path, body, timeout)
+        if code != 200:
+            raise AssertionError(f"POST {path} returned {code}: {str(res)[:200]}")
+        return res
+
+    def raw(self, method, path, body=None, timeout=60, headers=None):
+        """Plain bytes (streams, downloads, HTML): returns (status, content_type, bytes)."""
+        import urllib.request, urllib.error
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.lab.BASE + path, data=data, method=method)
+        req.add_header("Authorization", "Bearer " + self.lab.TOKEN)
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        for k, v in (headers or {}).items():
+            req.add_header(k, v)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=self.lab.CTX) as r:
+                return r.status, r.headers.get("Content-Type", ""), r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers.get("Content-Type", ""), e.read()
+
+    def wait(self, what, test, timeout=180, every=2):
+        end = time.time() + timeout
+        while time.time() < end:
+            got = test()
+            if got:
+                return got
+            time.sleep(every)
+        raise AssertionError(f"{what}: not seen within {timeout} s")
+
+
+def load_all():
+    from . import core, apis, chat, projects, admin, cluster  # noqa: F401  (importing registers the checks)

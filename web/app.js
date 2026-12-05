@@ -361,7 +361,7 @@ function renderAll() {
   $('hdr-meta').textContent = `v${state.version}`;
   renderRecovered(); renderDiskWarning();
   $('hdr-meta').title = state.advertise;
-  $('src-link').href = `https://github.com/markpruden/outpost/tree/v${state.version}`; // AGPL section 13: source of the running version
+  $('src-link').href = `https://github.com/outpost-mp/outpost/tree/v${state.version}`; // AGPL section 13: source of the running version
   $('ctl-info').textContent = `Controller ${state.advertise} · ${state.platform} · certificate SHA-256 ${state.fingerprint}`;
   pollNotifications();
   renderBadges();

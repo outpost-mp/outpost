@@ -300,7 +300,7 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 		Name      string   `json:"name"`
 		Storage   string   `json:"storage"` // "direct" (default) or "controller"
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
 		return
 	}

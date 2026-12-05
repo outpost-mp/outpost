@@ -263,7 +263,7 @@ func TestMemberChatBlocksStartMemberTasks(t *testing.T) {
 	p.Planner = "node:n1"
 	ch := &Chat{ID: "chat_b", Owner: "uB", ProjectID: "pA", Messages: []ChatMsg{}, dir: c.chatsDir()}
 	c.chats = map[string]*Chat{ch.ID: ch}
-	msg := c.projectBlocks(p, ch.ID, "On it.\n[start task]\nadd a readme\n[/start task]", offerScope{project: p})
+	msg := c.projectBlocks(p, ch.ID, "On it.\n[start task]\nadd a readme\n[/start task]", offerScope{project: p}, false)
 	if len(msg.Tasks) != 1 {
 		t.Fatalf("task not started: %+v", msg)
 	}

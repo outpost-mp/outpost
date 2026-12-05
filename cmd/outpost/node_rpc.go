@@ -252,6 +252,14 @@ func (r *rpcMgr) launch(bin, bind string, cfg rpcConfig, restarts int) error {
 		log.Printf("RPC server exited (%v): %s", err, lastLines(tail.String(), 3))
 		if restarts < 5 {
 			time.Sleep(time.Duration(2+3*restarts) * time.Second)
+			// stop() during the wait (the pool ended, or another start took
+			// over) bumps gen: do not start lending again behind its back.
+			r.mu.Lock()
+			stopped := r.gen != gen
+			r.mu.Unlock()
+			if stopped {
+				return
+			}
 			if e := r.launch(bin, bind, cfg, restarts+1); e != nil {
 				log.Printf("RPC server restart failed: %v", e)
 			}
