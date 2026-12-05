@@ -267,7 +267,7 @@ func (c *Controller) startHelpers(ctx context.Context, main string, helpers []st
 			peers = append(peers, RPCPeer{Addr: net.JoinHostPort(hostOf(hc.addr), strconv.Itoa(helperHello.Peer.Port)),
 				Fingerprint: helperHello.Peer.Fingerprint, Token: rs.Token})
 		} else {
-			log.Printf("pooling: %s lends memory over the plain LAN port (the main node or the helper is on an older Outpost); update both for TLS", c.nodeLabel(h))
+			return nil, nil, fmt.Errorf("update %s to pool memory", c.nodeLabel(h))
 		}
 		if err := hc.send("rpc.start", rs); err != nil {
 			return nil, nil, err
@@ -319,6 +319,15 @@ func (c *Controller) checkPoolLocked(main string, pool []string) error {
 		}
 		if other := c.lendingToLocked(h); other != "" && other != main {
 			return fmt.Errorf("%s already lends its memory to %s", displayName(n), displayName(c.nodes[other]))
+		}
+		// No plain-TCP pooling: an older node cannot do TLS, so it must update first (T2-4).
+		if mn := c.nodes[main]; mn != nil {
+			if !poolTLSOK(mn.Hello, mn.Hello) {
+				return fmt.Errorf("update %s to pool memory", displayName(mn))
+			}
+		}
+		if !poolTLSOK(n.Hello, n.Hello) {
+			return fmt.Errorf("update %s to pool memory", displayName(n))
 		}
 		seen[h] = true
 	}
