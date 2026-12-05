@@ -37,6 +37,11 @@ base64 -d SHA256SUMS.sig > sig.bin
 openssl pkeyutl -verify -pubin -inkey pub.pem -rawin -in SHA256SUMS -sigfile sig.bin   # "Signature Verified Successfully"
 ```
 
+The private key is an environment secret (`OUTPOST_SIGNING_KEY` in the `release` environment, deployment
+branches limited to `main`), and `build.yml` runs only on `main` and names that environment. If you build releases from
+a fork, create the environment and add your own key the same way; a repository-wide secret can be read by a workflow
+on any branch.
+
 If the key above ever differs from `release_sign.go` in the source you trust, believe the source. The
 signature does not cover someone who can push to `main`, and the programs themselves stay unsigned.
 If you would rather not trust a download at all, **build from source** (below) and compare or just
