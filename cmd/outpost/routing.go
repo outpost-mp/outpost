@@ -481,7 +481,7 @@ func (c *Controller) handleSetModelTier(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		Tier string `json:"tier"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if req.Tier != "" && tierFromName(req.Tier) == 0 {
 		writeJSON(w, 400, map[string]string{"error": "tier must be small, medium or large"})
 		return
@@ -505,7 +505,7 @@ func (c *Controller) handleSetDifficulty(w http.ResponseWriter, r *http.Request)
 		Subtask    string `json:"subtask"`
 		Difficulty string `json:"difficulty"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
 		writeJSON(w, 404, map[string]string{"error": "no such task"})
 		return

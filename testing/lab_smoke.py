@@ -29,6 +29,8 @@ Environment:
   OUTPOST_LAB_UPDATE_TIMEOUT  (update) seconds each switch may take, default 600
                          "pool" CHANGES the cluster: memory pooling across two nodes
                          (testing/lab_pool.py, which lists its variables); refused on a scheduled run
+  "features" runs one check per roadmap row (testing/lab_suite.py, tiers read/write/cluster in OUTPOST_LAB_TIERS);
+                         read is the default and is safe on a schedule, write and cluster are refused on a schedule
   OUTPOST_LAB_SKIP_PEER  optional (inspect): node names the runner cannot reach on their sharing port
 Exit code 0 when every check passed, 1 otherwise. Only the Python standard library is used.
 """
@@ -201,18 +203,21 @@ def check_chat():
     models = [m.get("id") for m in (res.get("data") or [])]
     say("ok", f"/v1/models lists {len(models)} model(s): {', '.join(m for m in models if m)[:200]}")
     code, res = call("POST", "/v1/chat/completions", {
-        "model": "auto", "max_tokens": 32, "temperature": 0,
+        "model": "auto", "max_tokens": 1024, "temperature": 0,
         "messages": [{"role": "user", "content": "Reply with the single word: ok"}],
     }, timeout=180)
     if code != 200:
         fail(f"chat completion returned {code}: {res} (no model loaded, or every node busy?)")
         return
     try:
-        text = res["choices"][0]["message"]["content"]
+        msg = res["choices"][0]["message"]
+        text = msg["content"]
     except (KeyError, IndexError, TypeError):
         fail(f"chat completion had no answer: {res}")
         return
-    if not (text or "").strip():
+    if not (text or "").strip() and (msg.get("reasoning_content") or msg.get("reasoning") or "").strip():
+        say("warn", "chat completion had only thinking text within 1024 tokens (a reasoning model); no final answer")
+    elif not (text or "").strip():
         fail("chat completion answered with empty text")
     else:
         say("ok", f"chat completion answered: {text.strip()[:80]!r}")
@@ -220,9 +225,9 @@ def check_chat():
 
 if __name__ == "__main__":
     stages = {x.strip() for x in os.environ.get("OUTPOST_LAB_STAGES", "smoke").split(",") if x.strip()} or {"smoke"}
-    unknown = stages - {"smoke", "inspect", "update", "pool"}
+    unknown = stages - {"smoke", "inspect", "update", "pool", "features"}
     if unknown:
-        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool)", file=sys.stderr)
+        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, features)", file=sys.stderr)
         sys.exit(2)
     if stages & {"update", "pool"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
         print("stages update and pool change the cluster and never run on a schedule; start them by hand", file=sys.stderr)
@@ -244,4 +249,8 @@ if __name__ == "__main__":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import lab_pool
         lab_pool.run(sys.modules[__name__], state)
+    if "features" in stages:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import lab_suite
+        lab_suite.run(sys.modules[__name__], state)
     report()

@@ -276,6 +276,8 @@ document.addEventListener('change', async (e) => {
   if (sf) { setStorage(sf.dataset.storageFull, { storage_full: sf.value }, sf.value ? 'Over the limit: refuse' : 'Over the limit: remove old models'); return; }
   const sb = e.target.closest('[data-sandbox]');
   if (sb) { setSandbox(sb.dataset.sandbox, sb.value); return; }
+  const oe = e.target.closest('[data-openexec]');
+  if (oe) { setOpenExec(oe.dataset.openexec, oe.checked); return; }
   const cb = e.target.closest('[data-exec]');
   if (cb) setExec(cb.dataset.exec, cb.checked);
 });

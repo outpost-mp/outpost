@@ -5,7 +5,10 @@ node) with a second node (the helper) lending its memory, and unloads both nodes
 it runs. It runs only when OUTPOST_LAB_STAGES contains "pool"; the Gitea workflow offers it only on a
 manual "Run workflow", and lab_smoke.py refuses it on a scheduled run.
 
-llama.cpp's RPC protocol has no authentication or encryption: run this on a trusted LAN only.
+When main and helper are both on a version whose peer server carries pooling streams (hello.peer.stream),
+the controller pools over pinned TLS through the helper's model-transfer port and no RPC port opens.
+Otherwise it uses the plain pool port with a source-IP gatekeeper (llama.cpp's RPC protocol has no
+authentication or encryption of its own: plain pools are for trusted LANs only). Both paths are checked.
 
 Environment:
   OUTPOST_LAB_POOL_MAIN    name of the main node (required)
@@ -17,20 +20,26 @@ Environment:
 Steps, following /testing/README.md "Lab checks" and the pooling test plan:
   1. while pooling is off (if it is), a pooled load is refused
   2. pooling is switched on
-  3. the model is loaded on main with the helper lending: main reports it loaded and pooled with
-     the helper, the helper reports lending to main and an RPC address
-  4. from the runner (not the main node) a connection to the helper's RPC port is closed at once
-     by the gatekeeper (only the main node's address is allowed)
-  5. one short chat answer from the pooled model, with the time it took
-  6. pooling is switched off again: main unloads, the helper stops lending, the port closes
+  3. the model is loaded on main with the helper lending: the helper reports an address it lends on,
+     and main finishes a NEW load of the model (its load operation turns ready after the request; the
+     pool listing alone is not enough, since the controller records the pool as soon as it is asked
+     and main may already be running the same model unpooled)
+  4. from the runner (not the main node), nobody else can use the helper:
+     TLS: a stream with a wrong token is closed without "OK", and the plain pool port is not open;
+     plain: a connection to the helper's RPC port is closed at once by the gatekeeper
+  5. one short chat answer from the pooled model, then a longer answer for generation speed (tok/s)
+  6. pooling is switched off again: main unloads, the helper stops lending, a plain pool's port closes
 Afterwards the pooling setting is put back as it was and each node's own model (if it had one)
 is loaded again with its last load settings, even when a step failed.
 """
 import os
 import socket
+import ssl
 import time
 
 POLL = float(os.environ.get("OUTPOST_LAB_POLL", "5"))
+STREAM_PROTO = "outpost-rpc/1"  # transfer.StreamProto
+PLAIN_POOL_PORT = 50052  # the plain path's first choice (node_rpc.go)
 
 
 def _state(lab):
@@ -95,6 +104,80 @@ def _gatekeeper(lab, host, port):
         lab.say("ok", f"helper gatekeeper reset the runner's connection to port {port}")
     finally:
         s.close()
+
+
+def _peer(n):
+    return ((n or {}).get("hello") or {}).get("peer") or {}
+
+
+def _tls_capable(n):
+    p = _peer(n)
+    return bool(p.get("stream") and p.get("fingerprint") and p.get("port"))
+
+
+def _op(st, node_id):
+    return ((st.get("ops") or {}).get(node_id)) or {}
+
+
+def _stream_gate(lab, host, port):
+    """A TLS pool: a stream that presents a wrong token must be closed without "OK"."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE  # a negative test: what matters is that the helper refuses us
+    ctx.set_alpn_protocols([STREAM_PROTO])
+    try:
+        raw = socket.create_connection((host, port), timeout=8)
+    except OSError as e:
+        lab.say("warn", f"helper peer port {port} not reachable from the runner ({e}); token check not tested")
+        return
+    try:
+        s = ctx.wrap_socket(raw, server_hostname=host)
+    except (OSError, ssl.SSLError) as e:
+        raw.close()
+        lab.say("warn", f"TLS to the helper's peer port {port} failed ({e}); token check not tested")
+        return
+    try:
+        if s.selected_alpn_protocol() != STREAM_PROTO:
+            lab.fail(f"helper peer port {port} does not offer pooling streams ({STREAM_PROTO})")
+            return
+        s.settimeout(12)  # the server gives a token 10 s
+        s.sendall(b"lab-check-wrong-token\n")
+        try:
+            data = s.recv(16)
+        except socket.timeout:
+            lab.fail(f"helper peer port {port} kept a wrong-token stream open")
+            return
+        except (OSError, ssl.SSLError):
+            data = b""
+        if data.startswith(b"OK"):
+            lab.fail(f"helper peer port {port} accepted a stream with a wrong token")
+        else:
+            lab.say("ok", f"helper refused a pooling stream with a wrong token on port {port}")
+    finally:
+        s.close()
+
+
+def _gen_speed(lab, model):
+    """Generation speed of the pooled model on a longer answer (information, not pass/fail)."""
+    t0 = time.time()
+    code, res = lab.call("POST", "/v1/chat/completions", {
+        "model": model, "max_tokens": 200, "temperature": 0,
+        "messages": [{"role": "user", "content": "Count from 1 to 100 in words, separated by commas."}]},
+        timeout=900)
+    dt = time.time() - t0
+    if code != 200 or not isinstance(res, dict):
+        lab.say("warn", f"speed run returned {code}; no tok/s figure")
+        return
+    tm = res.get("timings") or {}  # the controller's figures from llama-server (openai_state.go v1Timings)
+    toks = tm.get("completion_tokens") or (res.get("usage") or {}).get("completion_tokens") or 0
+    gen = tm.get("tokens_per_second")
+    if gen:
+        lab.say("info", f"pooled generation: {gen:.1f} tok/s over {toks} tokens; wall time {dt:.1f} s")
+    elif toks and dt > 0:
+        lab.say("info", f"pooled generation: about {toks / dt:.1f} tok/s ({toks} tokens in {dt:.1f} s, "
+                        f"including the prompt)")
+    else:
+        lab.say("warn", "speed run gave no token count; no tok/s figure")
 
 
 def _port_closed(host, port):
@@ -178,7 +261,11 @@ def run(lab, st):
     lab.say("info", f"pool: {model} ({gb:.1f} GiB) on {main['name']} with {helper['name']} lending; "
                     f"pooling was {'on' if was_on else 'off'}; own models: "
                     f"{_loaded(main) or 'none'} / {_loaded(helper) or 'none'}")
+    tls = _tls_capable(main) and _tls_capable(helper)
+    lab.say("info", "pool path: " + ("pinned TLS through the peer port (both nodes support streams)" if tls else
+                                     "plain pool port with the IP gatekeeper (a node lacks stream support)"))
     ep_host = ep_port = None
+    plain_port = None  # a plain pool's RPC port, checked closed after the pool ends
     try:
         if not was_on:
             code, res = lab.call("POST", f"/api/nodes/{main['id']}/load", {"name": model, "pool": [helper["id"]]})
@@ -189,6 +276,10 @@ def run(lab, st):
                 return
             if not _set_pooling(lab, True):
                 return
+        # The controller lists the pool (pool_names, lending_to) as soon as it accepts the request, and
+        # main may already be serving this very model on its own, so those fields prove nothing. Only a
+        # model.load operation for this model that turned ready after the request does.
+        op_before = _op(_state(lab), main["id"]).get("updated")
         code, res = lab.call("POST", f"/api/nodes/{main['id']}/load", {"name": model, "pool": [helper["id"]]})
         if code != 200:
             lab.fail(f"pooled load returned {code}: {(res or {}).get('error', res)}")
@@ -198,11 +289,22 @@ def run(lab, st):
         def ready(st):
             m, h = _find(st, main["name"]), _find(st, helper["name"])
             hb = (m or {}).get("heartbeat") or {}
-            if (m or {}).get("heartbeat", {}).get("llama_error"):
+            op = _op(st, main["id"])
+            fresh = op.get("updated") != op_before
+            # Only the load's own failure ends the wait: the pipeline reports helper and runtime trouble
+            # as a failed model.load too (controller_models_nodeops.go), and a runtime step may retry.
+            if fresh and op.get("op") == "model.load" and op.get("target") == model and op.get("state") == "failed":
+                lab.fail(f"{main['name']}: pooled load failed: {op.get('error') or 'no detail'}")
+                return "error"
+            if fresh and hb.get("llama_error") and op.get("op") == "model.load":
                 lab.fail(f"{main['name']}: {hb.get('llama_error')}")
                 return "error"
+            if not (fresh and op.get("op") == "model.load" and op.get("target") == model
+                    and op.get("state") in ("ready", "done")):
+                return None
             if _loaded(m) == model and hb.get("inference_ready") and helper["name"] in (m.get("pool_names") or []) \
-                    and (h or {}).get("lending_to") == main["name"]:
+                    and (h or {}).get("lending_to") == main["name"] \
+                    and ((h or {}).get("heartbeat") or {}).get("rpc_endpoint"):
                 return h
             return None
 
@@ -211,11 +313,25 @@ def run(lab, st):
             return
         load_s = int(time.time() - started)
         ep_host, ep_port = _hostport((h.get("heartbeat") or {}).get("rpc_endpoint"))
-        if ep_port:
-            lab.say("ok", f"{helper['name']} lends memory on port {ep_port}")
+        peer_port = _peer(h).get("port")
+        if not ep_port:
+            lab.fail(f"{helper['name']} is lending but reports no address")
+        elif tls and ep_port == peer_port:
+            lab.say("ok", f"{helper['name']} lends memory through its peer port {ep_port} over TLS")
+            _stream_gate(lab, ep_host, ep_port)
+            if _port_closed(ep_host, PLAIN_POOL_PORT):
+                lab.say("ok", f"no plain pool port open on {helper['name']} (port {PLAIN_POOL_PORT} closed)")
+            else:
+                lab.fail(f"{helper['name']} has the plain pool port {PLAIN_POOL_PORT} open during a TLS pool")
+        elif tls:
+            lab.fail(f"both nodes support TLS pooling but {helper['name']} lends on port {ep_port}, "
+                     f"not its peer port {peer_port}: the pool fell back to the plain path")
+            plain_port = ep_port
             _gatekeeper(lab, ep_host, ep_port)
         else:
-            lab.fail(f"{helper['name']} is lending but reports no RPC address")
+            lab.say("ok", f"{helper['name']} lends memory on plain port {ep_port}")
+            plain_port = ep_port
+            _gatekeeper(lab, ep_host, ep_port)
         t0 = time.time()
         code, res = lab.call("POST", "/v1/chat/completions", {
             "model": model, "max_tokens": 32, "temperature": 0,
@@ -225,11 +341,10 @@ def run(lab, st):
                 text = res["choices"][0]["message"]["content"].strip()
             except (KeyError, IndexError, TypeError, AttributeError):
                 text = ""
-            toks = ((res or {}).get("usage") or {}).get("completion_tokens") or 0
             dt = time.time() - t0
             if text:
-                lab.say("ok", f"pooled model answered {text[:40]!r} in {dt:.1f} s "
-                              f"({toks / dt:.1f} tok/s incl. prompt); load took {load_s} s")
+                lab.say("ok", f"pooled model answered {text[:40]!r} in {dt:.1f} s; load took {load_s} s")
+                _gen_speed(lab, model)
             else:
                 lab.fail("pooled model answered with empty text")
         else:
@@ -241,12 +356,12 @@ def run(lab, st):
                   lambda st: (not (_find(st, helper["name"]) or {}).get("lending_to")
                               and not ((_find(st, helper["name"]) or {}).get("heartbeat") or {}).get("rpc_endpoint")
                               and _loaded(_find(st, main["name"])) != model) or None, 180)
-            if ep_port:
+            if plain_port:  # a TLS pool's peer port stays open: it also serves model transfers
                 time.sleep(3)
-                if _port_closed(ep_host, ep_port):
-                    lab.say("ok", f"helper RPC port {ep_port} closed")
+                if _port_closed(ep_host, plain_port):
+                    lab.say("ok", f"helper RPC port {plain_port} closed")
                 else:
-                    lab.fail(f"helper RPC port {ep_port} still open after the pool ended")
+                    lab.fail(f"helper RPC port {plain_port} still open after the pool ended")
         if was_on:
             _set_pooling(lab, True)
         lab.say("info", f"pooling setting put back to {'on' if was_on else 'off'}")

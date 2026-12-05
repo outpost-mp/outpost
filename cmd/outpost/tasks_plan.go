@@ -263,6 +263,8 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 // files are not, so those keep the approval step.
 func autoApproveHold(t *Task, p *Plan) string {
 	switch {
+	case t.HoldReason != "":
+		return t.HoldReason
 	case isCloudPlanner(t.Planner):
 		return "this plan uses a paid cloud planner, so it starts only when you approve the cost"
 	case len(p.Delete) > 0 || len(p.Rename) > 0:

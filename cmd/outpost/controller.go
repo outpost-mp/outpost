@@ -36,6 +36,7 @@ type NodeRec struct {
 	Name        string        `json:"name"`
 	KeyHash     string        `json:"key_hash"`
 	ExecEnabled bool          `json:"exec_enabled"`
+	OpenExec    bool          `json:"open_exec,omitempty"`   // let plain users' commands run here although the node has no file sandbox (Windows, macOS); admin only (unattended.go)
 	MaxJobs     int           `json:"max_jobs_override"`     // 0 = use the node's own value
 	Sandbox     string        `json:"sandbox,omitempty"`     // this node's sandbox mode; empty = the global setting
 	IdleUnload  string        `json:"idle_unload,omitempty"` // idle unload wait typed by the owner ("30m", "0"); empty = the global setting
@@ -254,6 +255,7 @@ func runController(args []string) error {
 	c.loadAPITokens()
 	c.loadSettings()
 	c.loadModels()
+	c.migrateModelCopies()
 	c.loadRuntimes()
 	c.loadGens()
 	c.loadCad()
@@ -299,6 +301,8 @@ func runController(args []string) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute, // idle keep-alive connections close; no write timeout, it would cut streams and downloads
 	}
+	go c.freezeWatchdog(os.Exit) // restart with a report if a lock is never given back (watchdog.go)
+	go c.noteFreezeReports()
 	go c.offlineSweeper()
 	go c.poolKeeper()
 	go c.backupLoop()
