@@ -150,7 +150,7 @@ Take an encrypted backup (Settings) before you put real work in it, and keep it 
 ## License
 
 Outpost is free software under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`);
-see [LICENSE](LICENSE). Copyright (C) 2026 Mark (markpruden). The web UI links to the source of the
+see [LICENSE](LICENSE). Copyright (C) 2026 outpost-mp. The web UI links to the source of the
 running version and to `/licenses`. Third-party licences, including the `libgomp` library bundled
 in Linux x86-64 builds, are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and in the
 [user guide](docs/USER-GUIDE.md#third-party-code-inside-the-binary). This is not legal advice.
