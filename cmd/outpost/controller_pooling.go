@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"time"
 )
 
 // Memory pooling (llama.cpp RPC) is off by default. llama.cpp's RPC protocol
@@ -52,12 +53,14 @@ func (c *Controller) disablePooling() {
 		unload bool
 	}
 	var todo []target
+	var cancelled []*pipeline
 	c.mu.Lock()
 	for id, n := range c.nodes {
 		pooled := len(n.Pool) > 0
 		if pooled {
 			if p := c.pipelines[id]; p != nil {
 				p.cancel()
+				cancelled = append(cancelled, p)
 			}
 			n.Pool, n.LoadPrefs = nil, nil
 		}
@@ -67,6 +70,9 @@ func (c *Controller) disablePooling() {
 	}
 	c.saveNodesLocked()
 	c.mu.Unlock()
+	for _, p := range cancelled {
+		waitPipeline(p, 5*time.Second) // their last send must come before our stop
+	}
 	for _, t := range todo {
 		if t.unload {
 			_ = t.conn.send("model.unload", struct{}{})

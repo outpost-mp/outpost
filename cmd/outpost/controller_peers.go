@@ -121,6 +121,9 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 	for _, p := range peers {
 		names = append(names, p.Name)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	log.Printf("node %s: copying %s from nodes %s", id, m.Name, strings.Join(names, ", "))
 	c.setNodeOp(id, OpStatus{Op: "model.push", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files), Detail: "from " + strings.Join(names, ", ")})
 	if err := nc.send("model.push", ModelPush{Name: m.Name, Files: m.Files, Peers: peers, PeerToken: token}); err != nil {

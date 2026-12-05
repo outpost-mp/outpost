@@ -75,6 +75,11 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 
 // waitNodeOp waits until the node reports a final state for op/target.
 func (c *Controller) waitNodeOp(ctx context.Context, nodeID, op, target string, timeout time.Duration) error {
+	return c.waitNodeOpState(ctx, nodeID, op, target, timeout, "done", "ready")
+}
+
+// waitNodeOpState is waitNodeOp with the states that count as success named by the caller.
+func (c *Controller) waitNodeOpState(ctx context.Context, nodeID, op, target string, timeout time.Duration, okStates ...string) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		c.mu.Lock()
@@ -82,11 +87,13 @@ func (c *Controller) waitNodeOp(ctx context.Context, nodeID, op, target string, 
 		online := c.conns[nodeID] != nil
 		c.mu.Unlock()
 		if st != nil && st.Op == op && st.Target == target {
-			switch st.State {
-			case "done", "ready":
-				return nil
-			case "failed":
+			if st.State == "failed" {
 				return errors.New(st.Error)
+			}
+			for _, ok := range okStates {
+				if st.State == ok {
+					return nil
+				}
 			}
 		}
 		if !online {
@@ -159,6 +166,9 @@ func (c *Controller) nodeHasModel(nodeID, name string) bool {
 	return false
 }
 
+// loadClaimHook is called between the first checks of a load request and its claim (tests only).
+var loadClaimHook func()
+
 // handleLoadModel runs the whole pipeline for a node in the background:
 // make sure llama.cpp is installed, push the model if missing, then load it.
 func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
@@ -219,8 +229,35 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	ml := ModelLoad{Name: req.Name, Ctx: req.Ctx, GPULayers: req.GPULayers, Threads: req.Threads, ExtraArgs: strings.Fields(req.ExtraArgs), CPUMoe: req.CPUMoe,
 		CacheType: req.CacheType, FlashAttn: req.FlashAttn, Draft: req.Draft, Parallel: req.Parallel}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &pipeline{cancel}
+	p := newPipeline(cancel)
+	// The checks above ran in separate locked sections; claim the node in one section that
+	// checks again, so two requests (or a request and the pool keeper) cannot both pass.
+	if loadClaimHook != nil {
+		loadClaimHook() // tests: something else claims the node or a helper right here
+	}
 	c.mu.Lock()
+	var refused string
+	switch {
+	case c.models[req.Name] == nil || c.models[req.Name].Status != "ready":
+		refused = "that model is not ready in the library yet"
+	case c.nodes[id] == nil || c.conns[id] == nil:
+		refused = "node is offline"
+	case c.pipelines[id] != nil:
+		refused = "this node is already setting up a model"
+	case len(req.Pool) > 0 && !c.poolingOnLocked():
+		refused = "memory pooling is off; enable it under Settings first (trusted networks only)"
+	default:
+		if err := c.checkPoolLocked(id, req.Pool); err != nil {
+			refused = err.Error()
+		}
+	}
+	if refused != "" {
+		c.mu.Unlock()
+		cancel()
+		writeJSON(w, 409, map[string]string{"error": refused})
+		return
+	}
+	n = c.nodes[id]
 	c.pipelines[id] = p
 	oldPool := n.Pool
 	n.LoadPrefs = &ml
@@ -246,7 +283,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) error {
+func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) (err error) {
 	c.mu.Lock()
 	n := c.nodes[id]
 	m := c.models[ml.Name]
@@ -276,6 +313,13 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		if !c.poolingOn() {
 			return errors.New("memory pooling is off; enable it under Settings first")
 		}
+		// From here helpers may be lending: when the load fails, stop them (the pool keeper
+		// starts them again on its next try) instead of leaving them lending until an unload.
+		defer func() {
+			if err != nil && ctx.Err() == nil { // a cancelled setup is stopped by whoever cancelled it
+				c.releaseHelpers(pool, nil)
+			}
+		}()
 		endpoints, peers, err := c.startHelpers(ctx, id, pool, build)
 		if err != nil {
 			return err
@@ -298,6 +342,9 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		}
 	}
 	// 3. load
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	if err := nc.send("model.load", ml); err != nil {
 		return err
@@ -324,6 +371,9 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, nc *nodeCon
 		return false
 	}
 	c.takeFreshBuild(id) // going back is not a fresh build
+	if ctx.Err() != nil {
+		return false
+	}
 	c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "loading"})
 	if err := nc.send("model.load", ml); err == nil {
 		if err = c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute); err == nil {
@@ -356,6 +406,9 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, nc *nodeC
 		for i, f := range m.Files {
 			files[i] = ModelFetchFile{ModelFile: f, URL: hfURL(m.Repo, m.HFFiles[i])}
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		c.setNodeOp(id, OpStatus{Op: "model.fetch", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files)})
 		if err := nc.send("model.fetch", ModelFetch{Name: m.Name, Files: files, Token: c.hfToken(), Reclaim: c.reclaimFor(id, m.Name)}); err != nil {
 			return err
@@ -365,6 +418,9 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, nc *nodeC
 		}
 	}
 	if !c.nodeHasModel(id, m.Name) && m.Storage != "direct" {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		c.setNodeOp(id, OpStatus{Op: "model.push", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files)})
 		if err := nc.send("model.push", ModelPush{Name: m.Name, Files: m.Files, Reclaim: c.reclaimFor(id, m.Name)}); err != nil {
 			return err
@@ -429,7 +485,8 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var pool []string
 	c.mu.Lock()
-	if p := c.pipelines[id]; p != nil {
+	p := c.pipelines[id]
+	if p != nil {
 		p.cancel() // stop a setup still in progress
 	}
 	if n := c.nodes[id]; n != nil {
@@ -438,6 +495,7 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 		c.saveNodesLocked()
 	}
 	c.mu.Unlock()
+	waitPipeline(p, 5*time.Second) // the setup may be mid-send: our stop must come after its last message
 	c.releaseHelpers(pool, nil)
 	c.sendToNode(w, id, "model.unload", struct{}{})
 }

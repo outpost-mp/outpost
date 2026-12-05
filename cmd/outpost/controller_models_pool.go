@@ -10,6 +10,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -99,6 +100,9 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 		}
 		if hello.Runtime != nil && hello.Runtime.Build == rt.Build && hello.Runtime.Variant == variant {
 			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if err := nc.send("runtime.install", RuntimeInstall{Build: rt.Build, Variant: variant, Archive: rt.Archive, SHA256: rt.SHA256, Bytes: rt.Bytes}); err != nil {
 			return err
@@ -253,6 +257,9 @@ func (c *Controller) startHelpers(ctx context.Context, main string, helpers []st
 		if hc == nil {
 			return nil, nil, fmt.Errorf("%s is offline", c.nodeLabel(h))
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err // cancelled by an unload: send nothing more
+		}
 		c.setNodeOp(h, OpStatus{Op: "rpc", Target: "serve", State: "starting"})
 		rs := RPCStart{Host: hostOf(hc.addr), Allow: []string{mainIP}, Threads: threads}
 		if poolTLSOK(mainHello, helperHello) {
@@ -265,7 +272,8 @@ func (c *Controller) startHelpers(ctx context.Context, main string, helpers []st
 		if err := hc.send("rpc.start", rs); err != nil {
 			return nil, nil, err
 		}
-		if err := c.waitNodeOp(ctx, h, "rpc", "serve", 2*time.Minute); err != nil {
+		// Only "ready" counts: "done" is what a helper reports after rpc.stop, which may still be the newest status.
+		if err := c.waitNodeOpState(ctx, h, "rpc", "serve", 2*time.Minute, "ready"); err != nil {
 			return nil, nil, fmt.Errorf("%s could not lend its memory: %w", c.nodeLabel(h), err)
 		}
 		c.mu.Lock()
@@ -288,6 +296,11 @@ func (c *Controller) startHelpers(ctx context.Context, main string, helpers []st
 func (c *Controller) checkPool(main string, pool []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.checkPoolLocked(main, pool)
+}
+
+// checkPoolLocked is checkPool with c.mu held.
+func (c *Controller) checkPoolLocked(main string, pool []string) error {
 	if lender := c.lendingToLocked(main); lender != "" {
 		return fmt.Errorf("this node lends its memory to %s; unload that model first", displayName(c.nodes[lender]))
 	}
@@ -381,7 +394,7 @@ func (c *Controller) poolKeeper() {
 			delete(c.poolStale, id)
 			last[id] = time.Now()
 			ctx, cancel := context.WithCancel(context.Background())
-			p := &pipeline{cancel}
+			p := newPipeline(cancel)
 			c.pipelines[id] = p
 			todo = append(todo, job{id, *n.LoadPrefs, ctx, p})
 		}
@@ -403,7 +416,11 @@ func (c *Controller) poolKeeper() {
 }
 
 // endPipeline clears a finished model setup (if it is still the current one).
-type pipeline struct{ cancel context.CancelFunc }
+type pipeline struct {
+	cancel context.CancelFunc
+	done   chan struct{} // closed when the setup goroutine is finished (nil in tests)
+	once   sync.Once
+}
 
 func (c *Controller) endPipeline(id string, p *pipeline) {
 	p.cancel()
@@ -412,6 +429,31 @@ func (c *Controller) endPipeline(id string, p *pipeline) {
 		delete(c.pipelines, id)
 	}
 	c.mu.Unlock()
+	p.finish()
+}
+
+// newPipeline makes the record of a model setup that can be cancelled and waited for.
+func newPipeline(cancel context.CancelFunc) *pipeline {
+	return &pipeline{cancel: cancel, done: make(chan struct{})}
+}
+
+// finish says the setup's goroutine has stopped sending to nodes.
+func (p *pipeline) finish() {
+	if p != nil && p.done != nil {
+		p.once.Do(func() { close(p.done) })
+	}
+}
+
+// waitPipeline waits (at most d) until a cancelled setup has stopped sending, so an unload
+// can send its own stop after it and not before a late "start lending" or "load" of the setup.
+func waitPipeline(p *pipeline, d time.Duration) {
+	if p == nil || p.done == nil {
+		return
+	}
+	select {
+	case <-p.done:
+	case <-time.After(d):
+	}
 }
 
 // validCPUMoe accepts "" (off), "all" or a layer count from 1 to 999.
