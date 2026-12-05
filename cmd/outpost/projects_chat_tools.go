@@ -194,6 +194,20 @@ func projectToolLoop(ctx context.Context, step projectStep, system, user string,
 			}
 			return nil, err
 		}
+		if len(resp.Calls) == 0 {
+			// A model that writes its call as text instead of using the tool field.
+			if tc, rest := textToolCalls(resp.Text, pr.tools()); len(tc) > 0 {
+				if final {
+					// No more reading allowed: never show raw call syntax as the answer.
+					if rest == "" {
+						rest = "I could not look at the project files for this one. Ask again, or name the file you mean."
+					}
+					resp.Text = rest
+					return resp, nil
+				}
+				resp.Calls, resp.Text = tc, rest
+			}
+		}
 		if len(resp.Calls) == 0 || final {
 			return resp, nil
 		}
