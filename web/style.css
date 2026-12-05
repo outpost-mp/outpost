@@ -2092,3 +2092,7 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 /* Chat window drop target: dashed outline and a label over the whole chat. */
 .chat-main { position: relative; }
 .chat-main.drop-on::after { content: 'Drop files to attach to this message'; position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--bg) 85%, transparent); font-weight: 600; pointer-events: none; }
+
+.doc-chip.pasted { cursor: pointer; }
+.doc-chip.pasted:hover { border-color: var(--accent, #4f8cff); }
+#paste-text { width: 100%; resize: vertical; min-height: 12em; }
