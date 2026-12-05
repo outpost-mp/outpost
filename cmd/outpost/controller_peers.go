@@ -132,7 +132,7 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 	err := c.waitNodeOp(ctx, id, "model.push", m.Name, 24*time.Hour)
 	if err != nil {
 		c.mu.Lock()
-		if st := c.nodeOps[id]; st != nil {
+		if st := c.opResultLocked(id, "model.push", m.Name); st != nil {
 			for _, bad := range st.BadPeers {
 				if c.peerBad == nil {
 					c.peerBad = map[string]time.Time{}
