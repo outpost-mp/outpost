@@ -464,12 +464,12 @@
    "title": "Security notes for multi-user",
    "manual": "Documentation only"
   },
-  "69#2": {
+  "76": {
    "title": "Project chat coordinates its threads",
    "e2e": [
     "projthreads.py"
    ],
-   "manual": "Never tried with a real local model"
+   "manual": "Tried once with qwen3-coder-30b through /v1 (6 and 7 of 8 prompts right); the new controller code is untested on the real cluster"
   },
   "70": {
    "title": "Commands only run where files are confined",
@@ -501,8 +501,8 @@
    "manual": "Covered by Go tests; no lab check"
   },
   "73": {
-   "title": "Screenshot and 3D-render node pickers follow the sandbox rule",
-   "manual": "Covered by Go tests (picker_rule_test.go); no lab check"
+   "title": "Screenshot and 3D-render node pickers follow the plain-user sandbox rule",
+   "manual": "Covered by Go tests; no lab check"
   },
   "73#2": {
    "title": "Docs and install audit",
