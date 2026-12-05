@@ -491,6 +491,22 @@
    "e2e": [
     "labsuite.py"
    ]
+  },
+  "71#2": {
+   "title": "Review fixes and freeze watchdog",
+   "manual": "Covered by Go tests (lock order, backup, request caps); no lab check"
+  },
+  "72#2": {
+   "title": "Outside text cannot start work without a click",
+   "manual": "Covered by Go tests; real local models untested"
+  },
+  "73": {
+   "title": "Screenshot and 3D render pickers follow the plain-user sandbox rule",
+   "manual": "Covered by Go tests; Windows and macOS nodes untested"
+  },
+  "74": {
+   "title": "Outside-text rule closed up (threads, git projects, planner pages, text calls)",
+   "manual": "Covered by Go tests; real local models untested"
   }
  }
 }
