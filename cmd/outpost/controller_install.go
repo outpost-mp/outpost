@@ -100,7 +100,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fetch() { curl -fsSk --pinnedpubkey "sha256//$PIN" "$1" -o "$2"; }
 echo "Downloading Outpost for $platform from $BASE ..."
-fetch "$BASE/install/sha256/$platform?t=` + q + `" "$tmp/sum" || { echo "The controller has no release for $platform. Upload it in the Updates tab." >&2; exit 1; }
+fetch "$BASE/install/sha256/$platform?t=` + q + `" "$tmp/sum" || { echo "The controller has no release for $platform. Upload it in Details of the update bar on the Nodes page." >&2; exit 1; }
 want=$(cat "$tmp/sum")
 fetch "$BASE/install/bin/$platform?t=` + q + `" "$tmp/outpost"
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/outpost" | cut -d' ' -f1); else got=$(shasum -a 256 "$tmp/outpost" | cut -d' ' -f1); fi
