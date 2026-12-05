@@ -179,6 +179,7 @@ as `Authorization: Bearer opt_…`. When you create one you choose what it can d
 default), **Chat and images**, **MCP only**, **Run saved tasks** (starts a Headless saved task and reads its status, nothing else;
 see [using tasks](using-tasks.md)), or **Full access**, which reaches any `/api/` endpoint a
 script needs (state, tasks and so on). Full-access tokens carry an amber **full access** label in the list.
+A plan that is **held for your click** (text from outside, such as a web page, was involved) is not approved by a token, not even a Full access one, unless you tick **May approve held plans** when you create the token (it appears once Full access is chosen; such tokens carry an **approves held plans** label). Tokens made before this option cannot approve held plans; make a new one if a script of yours needs to. The MCP server never approves a held plan.
 Tokens cannot manage tokens, sessions, the certificate or backups; only a browser sign-in can. A token
 made with **Chat only** works only on the OpenAI-compatible `/v1/` API (see [Chat and the API](chat-and-api.md)).
 

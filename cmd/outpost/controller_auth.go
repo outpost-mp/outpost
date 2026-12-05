@@ -43,7 +43,29 @@ type apiToken struct {
 	// status (templates.go); "" is full access.
 	Scope string `json:"scope,omitempty"`
 	Owner string `json:"owner,omitempty"` // user id; empty (saved before 1.0.0) is the admin
+	// ApproveHeld lets a full-access token approve a plan that is held for a click (Task.HoldReason: outside
+	// text was involved). Off unless chosen when the token was made, so tokens from before it cannot.
+	ApproveHeld bool `json:"approve_held,omitempty"`
 }
+
+// heldPlanBlocked reports whether this request may NOT approve a plan that is held for a click: it came
+// with an API token (no signed-in browser session) and that token was not given the right when it was made.
+func (c *Controller) heldPlanBlocked(r *http.Request) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ck, err := r.Cookie("outpost_session"); err == nil {
+		if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
+			return false
+		}
+	}
+	if i := c.bearerAPIToken(r); i >= 0 {
+		return !(c.apiTokens[i].ApproveHeld && c.apiTokens[i].Scope == "")
+	}
+	return false
+}
+
+// heldPlanRefusal is what a token without the right is told.
+const heldPlanRefusal = "this plan is held for a click because text from outside was involved; approve it in the web UI, or use a full-access token created with \"May approve held plans\""
 
 func clientIP(r *http.Request) string {
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -360,16 +382,23 @@ func (c *Controller) handleListAPITokens(w http.ResponseWriter, r *http.Request)
 		if u := c.userByIDLocked(o); u != nil {
 			ou = u.Name
 		}
-		out = append(out, map[string]any{"id": t.ID, "name": t.Name, "created": t.Created, "last_used": t.LastUsed, "scope": t.Scope, "owner": ou, "mine": o == me.ID})
+		out = append(out, map[string]any{"id": t.ID, "name": t.Name, "created": t.Created, "last_used": t.LastUsed, "scope": t.Scope, "owner": ou, "mine": o == me.ID, "approve_held": t.ApproveHeld})
 	}
 	c.mu.Unlock()
 	writeJSON(w, 200, out)
 }
 
 func (c *Controller) handleNewAPIToken(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Name, Scope string }
+	var req struct {
+		Name, Scope string
+		ApproveHeld bool `json:"approve_held"`
+	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	name := strings.TrimSpace(req.Name)
+	if req.ApproveHeld && req.Scope != "" {
+		writeJSON(w, 400, map[string]string{"error": "only a full-access token can approve held plans"})
+		return
+	}
 	if req.Scope != "" && req.Scope != "chat" && req.Scope != "images" && req.Scope != "mcp" && req.Scope != "run" {
 		writeJSON(w, 400, map[string]string{"error": "scope must be empty (full access), chat, images, mcp or run"})
 		return
@@ -385,7 +414,7 @@ func (c *Controller) handleNewAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "too many tokens; revoke some first"})
 		return
 	}
-	t := apiToken{ID: randHex(6), Name: name, Hash: hashAPIToken(secret), Created: time.Now(), Scope: req.Scope, Owner: c.me(r).ID}
+	t := apiToken{ID: randHex(6), Name: name, Hash: hashAPIToken(secret), Created: time.Now(), Scope: req.Scope, Owner: c.me(r).ID, ApproveHeld: req.ApproveHeld}
 	c.apiTokens = append(c.apiTokens, t)
 	c.saveAPITokensLocked()
 	c.mu.Unlock()

@@ -231,10 +231,10 @@ func TestCLIWaitRetriesFailedPolls(t *testing.T) {
 	}
 }
 
-// Held plans are never approved from a script; interrupted tasks wait only when they resume by themselves.
+// A held plan is approved only when the controller lets this token (it answers 403 otherwise); interrupted tasks wait only when they resume by themselves.
 func TestCLIHeldPlanAndInterrupted(t *testing.T) {
 	t.Setenv("OUTPOST_TOKEN", "tok")
-	var approves, gets int32
+	var approves, refused, gets int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/tasks", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"id": "task_1"}) })
 	mux.HandleFunc("GET /api/tasks/task_1", func(w http.ResponseWriter, r *http.Request) {
@@ -242,6 +242,11 @@ func TestCLIHeldPlanAndInterrupted(t *testing.T) {
 		writeJSON(w, 200, map[string]any{"id": "task_1", "status": testCLIStatus(i), "hold_reason": testCLIHold, "auto_resume": testCLIResume})
 	})
 	mux.HandleFunc("POST /api/tasks/task_1/approve", func(w http.ResponseWriter, r *http.Request) {
+		if testCLIHold != "" { // the controller refuses a token that was not given the right
+			atomic.AddInt32(&refused, 1)
+			writeJSON(w, 403, map[string]string{"error": heldPlanRefusal})
+			return
+		}
 		atomic.AddInt32(&approves, 1)
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
@@ -252,11 +257,14 @@ func TestCLIHeldPlanAndInterrupted(t *testing.T) {
 	run := func(args ...string) int { code, _, _ := runWith(t, append(args, base...)...); return code }
 
 	testCLIStatus, testCLIHold, testCLIResume = func(int32) string { return "awaiting_approval" }, "read a web page", false
-	if code := run("task", "run", "x", "--wait", "--approve", "--poll", "5ms"); code != cliNeedsYou || atomic.LoadInt32(&approves) != 0 {
-		t.Fatalf("held plan: exit %d, approves %d", code, approves)
+	if code := run("task", "run", "x", "--wait", "--poll", "5ms"); code != cliNeedsYou || atomic.LoadInt32(&refused) != 0 {
+		t.Fatalf("held plan without --approve: exit %d, refused %d", code, refused)
 	}
-	if code := run("task", "approve", "task_1"); code != cliNeedsYou || atomic.LoadInt32(&approves) != 0 {
-		t.Fatalf("approve of a held plan: exit %d, approves %d", code, approves)
+	if code := run("task", "run", "x", "--wait", "--approve", "--poll", "5ms"); code != cliNeedsYou || atomic.LoadInt32(&approves) != 0 || atomic.LoadInt32(&refused) != 1 {
+		t.Fatalf("held plan: exit %d, approves %d, refused %d", code, approves, refused)
+	}
+	if code := run("task", "approve", "task_1"); code != cliNeedsYou || atomic.LoadInt32(&approves) != 0 || atomic.LoadInt32(&refused) != 2 {
+		t.Fatalf("approve of a held plan: exit %d, approves %d, refused %d", code, approves, refused)
 	}
 	testCLIHold = ""
 	if code := run("task", "approve", "task_1"); code != cliOK || atomic.LoadInt32(&approves) != 1 {
