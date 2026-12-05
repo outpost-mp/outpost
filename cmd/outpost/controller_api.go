@@ -433,6 +433,7 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	nc := c.conns[id]
 	delete(c.nodes, id)
+	delete(c.opFinal, id)
 	delete(c.conns, id)
 	for _, other := range c.nodes {
 		kept := other.Pool[:0]

@@ -182,9 +182,10 @@ type Controller struct {
 	cad         *cadStore // 3D models (cad.go)
 	gens        *genStore // image generation: queue, stored results, settings (controller_images.go)
 	nodeOps     map[string]*nodeOpView
-	pipelines   map[string]*pipeline         // model setups in progress; cancel stops one
-	jobBlobs    map[string]map[string]string // job -> input path -> file on the controller, for nodes to download
-	peerBad     map[string]time.Time         // nodes skipped as model sources until then (served data failing its hash)
+	opFinal     map[string]map[string]OpStatus // node id, then op+"\x00"+target: the last final (done, ready, failed) status of each operation, so a later one on the same node cannot hide it from its waiter
+	pipelines   map[string]*pipeline           // model setups in progress; cancel stops one
+	jobBlobs    map[string]map[string]string   // job -> input path -> file on the controller, for nodes to download
+	peerBad     map[string]time.Time           // nodes skipped as model sources until then (served data failing its hash)
 	tasks       map[string]*Task
 	recovered   recoveredNotes           // damaged state files found at start-up (recovered.go)
 	asks        askWaiters               // node.ask requests waiting for their answer (node_ask.go)
