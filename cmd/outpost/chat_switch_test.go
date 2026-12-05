@@ -380,3 +380,76 @@ func TestNodeSettingDefaultsOn(t *testing.T) {
 		t.Fatalf("explicit off lost in a save/load round trip: %s", b)
 	}
 }
+
+// A plain account's chat never turns switching on for a node and never removes models to make room:
+// both change the cluster for everyone, so they are an admin's to decide.
+func TestChatSwitchPlainUserCannotAllowOrRemove(t *testing.T) {
+	hist := []ChatMessage{{Role: "system"}, {Role: "user", Content: "what is in this picture?", Images: []string{"data:image/png;base64,AA=="}}}
+	plain := []*User{{ID: adminID, Role: roleAdmin}, {ID: "u1", Name: "kim", Role: roleUser}}
+
+	// No node has opted in: no "Allow" card, and the node stays as it was.
+	c := switchCtl(bigCPU(), "")
+	c.dataDir = t.TempDir()
+	c.users = plain
+	c.nodes["n"].ChatSwitch = bp(false)
+	c.chats = map[string]*Chat{"c1": {ID: "c1", Owner: "u1"}}
+	need, note, abort := c.chatSwitch(context.Background(), "c1", "auto", hist)
+	if need != needVision || abort != nil || !strings.Contains(note, "an admin can turn that on") {
+		t.Fatalf("need %s abort %v note %q", need, abort, note)
+	}
+	if c.chats["c1"].Prompt != nil || c.nodes["n"].chatSwitchOn() {
+		t.Fatal("a plain account was offered, or got, a node setting")
+	}
+
+	// The node has opted in, but the only plan removes models: refused without a card.
+	var vis *CatalogEntry
+	cat := catalogNow()
+	for i := range cat {
+		if cat[i].MMProj != "" && (vis == nil || cat[i].Bytes < vis.Bytes) {
+			vis = &cat[i]
+		}
+	}
+	h := bigCPU()
+	h.ModelsFreeBytes = uint64(vis.Bytes - 1<<20)
+	c = switchCtl(h, "")
+	c.users = plain
+	c.chats = map[string]*Chat{"c1": {ID: "c1", Owner: "u1"}}
+	var on []ModelInfo
+	for _, id := range []string{"qwen2.5-coder-3b-q4km", "qwen2.5-coder-7b-q4km"} {
+		libModel(c, id, false)
+		on = append(on, ModelInfo{Name: id, Bytes: catalogEntry(id).Bytes})
+	}
+	c.nodes["n"].Hello.Models = on
+	removed := false
+	c.loadStub = func(ctx context.Context, p *chatLoadPlan) error { removed = true; return nil }
+	need, note, abort = c.chatSwitch(context.Background(), "c1", "auto", hist)
+	if need != needVision || abort != nil || !strings.Contains(note, "only an admin's chat may do") {
+		t.Fatalf("need %s abort %v note %q", need, abort, note)
+	}
+	if removed || c.chats["c1"].Prompt != nil {
+		t.Fatal("a plain account's chat went on to remove models")
+	}
+}
+
+func TestChatPromptAllowIsAdminOnly(t *testing.T) {
+	c := switchCtl(bigCPU(), "")
+	c.chats = map[string]*Chat{"c1": {ID: "c1", Owner: "u1"}}
+	ans := make(chan string, 1)
+	c.chatSw.prompts = map[string]chan string{"c1": ans}
+	for _, tc := range []struct {
+		role string
+		want int
+	}{{roleUser, 403}, {roleAdmin, 200}} {
+		r := httptest.NewRequest("POST", "/api/chats/c1/prompt", strings.NewReader(`{"action":"allow_all"}`))
+		r.SetPathValue("id", "c1")
+		c.withUser(r, &User{ID: "u1", Role: tc.role})
+		w := httptest.NewRecorder()
+		c.handleChatPrompt(w, r)
+		if w.Code != tc.want {
+			t.Fatalf("%s: got %d, want %d", tc.role, w.Code, tc.want)
+		}
+	}
+	if len(ans) != 1 {
+		t.Fatal("only the admin's answer should have been delivered")
+	}
+}
