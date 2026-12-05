@@ -7,6 +7,8 @@ Version policy: patch numbers go up automatically on every merge to main; the mi
 
 Rows 1 to 23 were approved by the owner on 2026-10-28 and built. **Nothing from 0.8.0 on has been tested on the real cluster, real Windows or a real Mac**, apart from what the owner reports back; see the build notes below and [known-limits.md](known-limits.md).
 
+> **The numbered table is frozen.** New work is one file per item in [roadmap/](roadmap/README.md) (`docs/roadmap/<name>.md`), so parallel PRs do not conflict. Do not add rows here.
+
 | # | Feature | Release | Size | Decision |
 | --- | --- | --- | --- | --- |
 | 1 | Windows service and code signing | 0.7 | L | Built in 0.7.0 |
