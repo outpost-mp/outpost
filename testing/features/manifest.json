@@ -492,17 +492,21 @@
     "labsuite.py"
    ]
   },
-  "72#2": {
-   "title": "Outside text cannot start work without a click",
-   "manual": "Covered by Go tests; no lab check yet"
-  },
   "71#2": {
    "title": "Review fixes and freeze watchdog",
-   "manual": "Covered by Go tests; watchdog stub-rig check (J-12) not built yet"
+   "manual": "Covered by Go tests; no lab check"
+  },
+  "72#2": {
+   "title": "Outside text cannot start work without a click",
+   "manual": "Covered by Go tests; no lab check"
   },
   "73": {
    "title": "Screenshot and 3D-render node pickers follow the sandbox rule",
    "manual": "Covered by Go tests (picker_rule_test.go); no lab check"
+  },
+  "73#2": {
+   "title": "Docs and install audit",
+   "manual": "Documentation and a doc-drift unit test; Windows and macOS install steps read, not run"
   }
  }
 }
