@@ -353,6 +353,11 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 // in front of the question instead.
 func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model string, hist []ChatMessage, ctxTok, maxOut int, run *codeRunner, pj *projectCtx) (*InferenceOutput, string, error) {
 	pj.reads.web = nil
+	for _, m := range hist {
+		if m.Role == "user" {
+			pj.ws.seedUserURLs(m.Content)
+		}
+	}
 	if pj.webOn {
 		pj.reads.web = func(call toolCall) string {
 			return c.runChatTool(ctx, wireCalls([]toolCall{call})[0], chatToolPageCap, pj.ws)
