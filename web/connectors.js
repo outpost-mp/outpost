@@ -13,10 +13,12 @@ function cnRender() {
   if (!host) return;
   if (!cnAdmin.length) { host.innerHTML = '<p class="sub">No connectors yet.</p>'; return; }
   host.innerHTML = cnAdmin.map((x) => {
-    const tools = (x.tools || []).map((t) => `<div class="cn-tool"><span class="cn-tname" title="${esc(t.description || '')}">${esc(t.name)}${t.read_only ? ' <span class="muted">· read-only hint</span>' : ''}</span>
+    const tools = (x.tools || []).map((t) => `<div class="cn-tool"><span class="cn-tname" title="${esc(t.description || '')}">${esc(t.name)}${t.read_only ? ' <span class="muted">· read-only hint</span>' : ''}${(x.changed || []).includes(t.name) ? ' <span class="cn-bad">· changed</span>' : ''}</span>
       <select data-cn-policy="${esc(x.id)}" data-tool="${esc(t.name)}" aria-label="Policy for ${esc(t.name)}">${CN_POLICY.map(([v, l]) => `<option value="${v}"${(x.policies[t.name] || 'ask') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`).join('');
     return `<details class="cn-row"><summary><b>${esc(x.name)}</b> <span class="muted">${esc(x.url)}</span>
-      ${x.error ? `<span class="cn-bad">${esc(x.error)}</span>` : `<span class="muted">· ${x.tools.length} tool${x.tools.length === 1 ? '' : 's'}</span>`}</summary>
+      ${x.error ? `<span class="cn-bad">${esc(x.error)}</span>` : `<span class="muted">· ${x.tools.length} tool${x.tools.length === 1 ? '' : 's'}</span>`}${(x.changed || []).length ? ' <span class="cn-bad">· changed, review</span>' : ''}</summary>
+      ${(x.changed || []).length ? `<p class="sub">The server changed ${(x.changed || []).map(esc).join(', ')} since you last set ${(x.changed || []).length === 1 ? 'it' : 'them'}. ${(x.changed || []).length === 1 ? 'It asks' : 'They ask'} before every call until you choose a setting again; saved "Always allow" choices for ${(x.changed || []).length === 1 ? 'it are' : 'them are'} gone.</p>` : ''}
+      ${x.warning ? `<p class="sub cn-bad">${esc(x.warning)}</p>` : ''}
       <label class="check"><input type="checkbox" data-cn-everyone="${esc(x.id)}"${x.everyone ? ' checked' : ''}> Everyone may use this connector (default: admins only)</label>
       ${x.has_header ? `<p class="sub">Sends the header <code>${esc(x.header_name || '')}</code> (value hidden). Type a new one below to replace it.</p>` : ''}
       <div class="btns u3"><input data-cn-hval="${esc(x.id)}" type="password" placeholder="${x.has_header ? 'New header value' : 'Header value'}" autocomplete="off" aria-label="Header value"><button type="button" data-cn-act="header" data-id="${esc(x.id)}">Save header</button></div>
@@ -37,7 +39,7 @@ if ($('cn-add')) {
       const v = await post('/api/connectors', body);
       cnKeep(v.id, v);
       ['cn-name', 'cn-url', 'cn-hname', 'cn-hval'].forEach((i) => { $(i).value = ''; });
-      toast(v.error ? 'Added, but the server did not answer: ' + v.error : `Added with ${v.tools.length} tools. Each one asks first.`, 5000);
+      toast(v.error ? 'Added, but the server did not answer: ' + v.error : `Added with ${v.tools.length} tools. Each one asks first.${v.warning ? ' ' + v.warning : ''}`, v.warning ? 8000 : 5000);
     } catch (e) { toast(e.message, 5000); }
   };
   $('cn-card').addEventListener('change', async (e) => {

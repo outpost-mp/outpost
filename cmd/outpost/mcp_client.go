@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,8 +26,11 @@ const (
 	mcpClientTimeout  = 60 * time.Second
 	mcpClientMaxReply = 2 << 20
 	mcpClientMaxTools = 200
-	mcpClientProto    = "2025-06-18"
+	mcpClientProto    = "2025-06-18" // what we offer first
 )
+
+// mcpKnownProtos are the protocol versions this client speaks; the server picks one in its initialize reply.
+var mcpKnownProtos = []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
 
 type mcpClient struct {
 	url        string
@@ -36,6 +40,7 @@ type mcpClient struct {
 
 	mu      sync.Mutex
 	session string
+	proto   string // negotiated; "" until initialize answers
 	ready   bool
 	nextID  int
 }
@@ -63,7 +68,11 @@ func (m *mcpClient) post(ctx context.Context, method string, params any, wantID 
 	m.nextID++
 	id := m.nextID
 	sess := m.session
+	proto := m.proto
 	m.mu.Unlock()
+	if proto == "" {
+		proto = mcpClientProto
+	}
 	msg := map[string]any{"jsonrpc": "2.0", "method": method}
 	if params != nil {
 		msg["params"] = params
@@ -78,7 +87,7 @@ func (m *mcpClient) post(ctx context.Context, method string, params any, wantID 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("MCP-Protocol-Version", mcpClientProto)
+	req.Header.Set("MCP-Protocol-Version", proto)
 	if sess != "" {
 		req.Header.Set("Mcp-Session-Id", sess)
 	}
@@ -179,12 +188,24 @@ func readSSEReply(r io.Reader, id int) ([]byte, error) {
 
 func (m *mcpClient) initialize(ctx context.Context) error {
 	m.mu.Lock()
-	m.session, m.ready = "", false
+	m.session, m.proto, m.ready = "", "", false
 	m.mu.Unlock()
-	_, err := m.post(ctx, "initialize", map[string]any{"protocolVersion": mcpClientProto, "capabilities": map[string]any{},
+	res, err := m.post(ctx, "initialize", map[string]any{"protocolVersion": mcpClientProto, "capabilities": map[string]any{},
 		"clientInfo": map[string]any{"name": "outpost", "version": Version}}, true)
 	if err != nil {
 		return err
+	}
+	var ir struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	_ = json.Unmarshal(res, &ir)
+	if ir.ProtocolVersion != "" {
+		if !slices.Contains(mcpKnownProtos, ir.ProtocolVersion) {
+			return fmt.Errorf("the server speaks MCP version %s, which Outpost does not support", ir.ProtocolVersion)
+		}
+		m.mu.Lock()
+		m.proto = ir.ProtocolVersion
+		m.mu.Unlock()
 	}
 	if _, err := m.post(ctx, "notifications/initialized", nil, false); err != nil {
 		return err
