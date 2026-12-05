@@ -66,6 +66,14 @@ next to each one if your version has it. Leaving them queued is harmless.
 You can also run the same check by hand from any machine with Python 3:
 `OUTPOST_LAB_URL=https://192.0.2.10:8443 OUTPOST_LAB_TOKEN=... python3 testing/lab_smoke.py`.
 
+## Full feature test
+**Actions → Lab → Run workflow** has a `stages` input (default `smoke,inspect,features`) and a `tiers` input for the `features`
+stage: `read` (the default, also the nightly run), `write` (creates and deletes throwaway `lab-test-` chats, projects and saved
+tasks, and one disabled test user, `lab-test-user`) and `cluster` (loads `load_model` on `load_node` and puts back what was
+there; snapshot that node first). Add the optional secret `OUTPOST_LAB_PASSWORD` (the admin password) so the checks for users,
+sessions, TLS and backup can sign in; without it they are skipped. The run ends with a table of every roadmap row: passed, failed,
+skipped, covered only by the local rig or another stage, or **NO CHECK**. Details and how to add a check: `testing/README.md`.
+
 ## Troubleshooting
 - **`unknown url type` / `400` with no body:** `OUTPOST_LAB_URL` lacks `https://` or says `http://`.
 - **`Cannot find: node in PATH`:** Node.js is missing on the runner; re-run the setup script (or `sudo apt-get install nodejs`).

@@ -1,0 +1,496 @@
+{
+ "_doc": "One entry per roadmap table row (a repeated number gets #2). checks = ids in testing/lab_checks; e2e = scripts in testing/e2e; stages = lab_smoke stages (smoke, inspect, update, pool); manual = why nothing automated covers it (or what stays manual). Rows with none of the first three need a manual reason. Keep in step with docs/ROADMAP.md: roadmap_manifest_test.go fails otherwise. For a repeated number the first row in the table is plain, the next is #2.",
+ "rows": {
+  "1": {
+   "title": "Windows service and signing",
+   "manual": "Needs a Windows machine (service, Defender, signing)"
+  },
+  "2": {
+   "title": "Login hardening, API tokens",
+   "checks": [
+    "core.sessions-audit"
+   ],
+   "e2e": [
+    "tokenscope.py"
+   ]
+  },
+  "3": {
+   "title": "Own TLS certificate",
+   "checks": [
+    "core.tls"
+   ]
+  },
+  "4": {
+   "title": "Backup and restore",
+   "checks": [
+    "admin.backup",
+    "core.config-export"
+   ]
+  },
+  "5": {
+   "title": "Benchmarks and routing",
+   "checks": [
+    "core.scorecard"
+   ]
+  },
+  "6": {
+   "title": "Best-of-N",
+   "manual": "Needs a real planner and several nodes with real model quality"
+  },
+  "7": {
+   "title": "Auto-resume",
+   "manual": "Needs restarting the controller mid-task; not done by the lab suite"
+  },
+  "8": {
+   "title": "File browser with diffs",
+   "e2e": [
+    "flow.py"
+   ]
+  },
+  "9": {
+   "title": "Live output",
+   "e2e": [
+    "flow.py"
+   ]
+  },
+  "10": {
+   "title": "Notifications",
+   "checks": [
+    "core.lists"
+   ],
+   "manual": "Phone pushes need the real ntfy topic"
+  },
+  "11": {
+   "title": "Projects, attachments, git export",
+   "checks": [
+    "project.files"
+   ],
+   "e2e": [
+    "projfiles.py"
+   ],
+   "manual": "Git push to a real remote is manual"
+  },
+  "12": {
+   "title": "Model picker per node",
+   "stages": [
+    "inspect"
+   ]
+  },
+  "13": {
+   "title": "Node-to-node transfers",
+   "stages": [
+    "inspect"
+   ],
+   "manual": "Transfer speed between machines is manual"
+  },
+  "14": {
+   "title": "macOS service and tray",
+   "stages": [
+    "inspect"
+   ],
+   "manual": "Mac service, tray and Local Network are checked by hand on a Mac"
+  },
+  "15": {
+   "title": "Toolchains on nodes",
+   "e2e": [
+    "nodetools.py"
+   ],
+   "manual": "Real installs per OS are manual"
+  },
+  "16": {
+   "title": "Build outputs and zips",
+   "e2e": [
+    "flow.py"
+   ]
+  },
+  "17": {
+   "title": "Large codebase index",
+   "manual": "No lab or rig check yet"
+  },
+  "18": {
+   "title": "Agent mode",
+   "manual": "Needs a real model; no lab or rig check yet"
+  },
+  "19": {
+   "title": "Images and screenshots",
+   "e2e": [
+    "chatimages.py"
+   ]
+  },
+  "20": {
+   "title": "UI mockups and visual checks",
+   "manual": "Needs an exec node with Chromium; no lab check yet"
+  },
+  "21": {
+   "title": "Project instructions",
+   "checks": [
+    "project.instructions"
+   ]
+  },
+  "22": {
+   "title": "Web lookups",
+   "e2e": [
+    "projectreads.py"
+   ],
+   "manual": "Real internet look-ups are manual"
+  },
+  "23": {
+   "title": "Publish a build",
+   "manual": "No lab or rig check yet"
+  },
+  "24": {
+   "title": "Tunnel pooling (design)",
+   "stages": [
+    "pool"
+   ]
+  },
+  "25": {
+   "title": "One workspace",
+   "checks": [
+    "core.web-ui",
+    "chat.lifecycle",
+    "project.conversation",
+    "chat.task-in-chat"
+   ]
+  },
+  "26": {
+   "title": "Users and sign-in",
+   "checks": [
+    "admin.user-lifecycle"
+   ],
+   "e2e": [
+    "users.py"
+   ],
+   "manual": "Signing in as the second person is manual (the lab has only a token)"
+  },
+  "27": {
+   "title": "Per-person data and route gate",
+   "e2e": [
+    "userscope.py"
+   ]
+  },
+  "28": {
+   "title": "Settings split Mine and Cluster",
+   "checks": [
+    "core.settings"
+   ],
+   "e2e": [
+    "settingssearch.py"
+   ]
+  },
+  "29": {
+   "title": "Paid cloud models permission",
+   "checks": [
+    "admin.user-lifecycle"
+   ]
+  },
+  "30": {
+   "title": "Hands-off placement, Pick best for all",
+   "checks": [
+    "core.placement",
+    "core.best-all-preview"
+   ],
+   "e2e": [
+    "placement.py"
+   ],
+   "manual": "Applying best-all on the real cluster is manual"
+  },
+  "31": {
+   "title": "Artifacts",
+   "checks": [
+    "project.artifacts"
+   ],
+   "e2e": [
+    "projfiles.py"
+   ]
+  },
+  "32": {
+   "title": "MCP server, Anthropic and Ollama APIs, embeddings",
+   "checks": [
+    "api.v1-models",
+    "api.ollama-anthropic-lists",
+    "api.anthropic-messages",
+    "api.ollama-chat",
+    "api.embeddings",
+    "api.mcp",
+    "api.chat-completion",
+    "api.chat-stream"
+   ],
+   "e2e": [
+    "embeddings.py"
+   ]
+  },
+  "33": {
+   "title": "Chat like Claude's",
+   "checks": [
+    "chat.lifecycle",
+    "chat.memory",
+    "chat.groups"
+   ],
+   "e2e": [
+    "chatversions.py"
+   ]
+  },
+  "34": {
+   "title": "Chat polish 2, disk-use view",
+   "checks": [
+    "core.storage"
+   ],
+   "e2e": [
+    "chatpolish.py"
+   ]
+  },
+  "35": {
+   "title": "Headless saved tasks",
+   "checks": [
+    "task.saved-and-chains"
+   ],
+   "e2e": [
+    "tokenscope.py"
+   ],
+   "manual": "Running one on the cluster is manual"
+  },
+  "36": {
+   "title": "Editor setup docs",
+   "manual": "Documentation only"
+  },
+  "37": {
+   "title": "Command line",
+   "manual": "No lab check yet (Go tests only)"
+  },
+  "38": {
+   "title": "2026-11-05 ideas list",
+   "checks": [
+    "core.spending",
+    "core.node-history"
+   ],
+   "e2e": [
+    "schedules.py"
+   ]
+  },
+  "39": {
+   "title": "Smaller additions",
+   "checks": [
+    "core.images-models",
+    "core.storage",
+    "core.node-details"
+   ],
+   "e2e": [
+    "gpucheck.py"
+   ],
+   "stages": [
+    "smoke"
+   ],
+   "manual": "3D models, image generation and Apple GPU are manual"
+  },
+  "40": {
+   "title": "Tasks pane in chat",
+   "checks": [
+    "chat.task-in-chat"
+   ],
+   "e2e": [
+    "chatpane.py"
+   ]
+  },
+  "41": {
+   "title": "Claude Code style task features",
+   "manual": "No lab or rig check yet"
+  },
+  "42": {
+   "title": "Built-in node",
+   "manual": "No lab or rig check yet"
+  },
+  "43": {
+   "title": "Project threads",
+   "checks": [
+    "project.conversation"
+   ],
+   "e2e": [
+    "projthreads.py"
+   ]
+  },
+  "44": {
+   "title": "Reactions on answers",
+   "checks": [
+    "chat.lifecycle"
+   ],
+   "e2e": [
+    "chatreact.py"
+   ]
+  },
+  "45": {
+   "title": "Answers like big chat apps",
+   "checks": [
+    "chat.lifecycle",
+    "api.chat-completion"
+   ],
+   "manual": "Answer quality is a human judgement"
+  },
+  "46": {
+   "title": "Speed by default",
+   "manual": "Needs real GPU hardware and a draft model"
+  },
+  "47": {
+   "title": "Long chats keep their start",
+   "manual": "Needs a long real conversation; no check yet"
+  },
+  "48": {
+   "title": "Warm up on typing",
+   "manual": "No lab check yet (needs an idle-unloaded node)"
+  },
+  "49": {
+   "title": "Big models by hardware class",
+   "manual": "Needs the real big-model hardware"
+  },
+  "50": {
+   "title": "DeepSeek V4.1 Flash in the catalog",
+   "checks": [
+    "core.catalog"
+   ]
+  },
+  "51": {
+   "title": "Model catalog update",
+   "checks": [
+    "core.catalog"
+   ]
+  },
+  "52": {
+   "title": "Per-person defaults",
+   "checks": [
+    "chat.prefs"
+   ],
+   "e2e": [
+    "userprefs.py"
+   ]
+  },
+  "53": {
+   "title": "Project sharing",
+   "checks": [
+    "admin.project-sharing"
+   ],
+   "e2e": [
+    "projectshare.py"
+   ]
+  },
+  "52#2": {
+   "title": "Low-memory nodes",
+   "checks": [
+    "core.catalog"
+   ]
+  },
+  "53#2": {
+   "title": "Special-build models",
+   "manual": "Decision only, nothing to run"
+  },
+  "54": {
+   "title": "llama.cpp source settings",
+   "checks": [
+    "core.settings"
+   ]
+  },
+  "55": {
+   "title": "Turnstone ideas (Check cluster notes)",
+   "stages": [
+    "smoke"
+   ]
+  },
+  "56": {
+   "title": "Streamed tool calls on /v1",
+   "checks": [
+    "api.stream-tools"
+   ]
+  },
+  "57": {
+   "title": "Pooling over authenticated TLS",
+   "stages": [
+    "pool"
+   ]
+  },
+  "58": {
+   "title": "Stats history past an hour",
+   "checks": [
+    "core.node-history"
+   ]
+  },
+  "59": {
+   "title": "Task chains",
+   "checks": [
+    "task.saved-and-chains"
+   ]
+  },
+  "60": {
+   "title": "Archive chats",
+   "checks": [
+    "chat.archive"
+   ]
+  },
+  "61": {
+   "title": "Load a model from chat",
+   "checks": [
+    "cluster.model-roundtrip"
+   ]
+  },
+  "62": {
+   "title": "Chat slash commands",
+   "e2e": [
+    "chatcmds.py"
+   ]
+  },
+  "63": {
+   "title": "Quoted replies and step lists",
+   "manual": "No lab or rig check yet"
+  },
+  "64": {
+   "title": "Stateful /v1 chat completions",
+   "manual": "No lab check yet (needs a model; add one to testing/lab_checks/apis.py)"
+  },
+  "65": {
+   "title": "Security hardening round",
+   "manual": "Covered by Go tests; no lab check"
+  },
+  "66": {
+   "title": "Cluster tools in chat",
+   "manual": "No lab check yet (the chat must call a tool; model dependent)"
+  },
+  "67": {
+   "title": "YouTube transcripts as documents",
+   "manual": "Needs the public internet; set OUTPOST_LAB_DOC_URL for row 62 only"
+  },
+  "68": {
+   "title": "Free the controller's copy of a model",
+   "manual": "Changes model storage; no lab check yet"
+  },
+  "69": {
+   "title": "Security notes for multi-user",
+   "manual": "Documentation only"
+  },
+  "69#2": {
+   "title": "Project chat coordinates its threads",
+   "e2e": [
+    "projthreads.py"
+   ],
+   "manual": "Never tried with a real local model"
+  },
+  "70": {
+   "title": "Commands only run where files are confined",
+   "manual": "Covered by Go tests; no lab check"
+  },
+  "62#2": {
+   "title": "URL documents",
+   "checks": [
+    "chat.doc-url"
+   ],
+   "manual": "Needs OUTPOST_LAB_DOC_URL"
+  },
+  "71": {
+   "title": "Sandboxed commands cannot reach node secrets",
+   "manual": "Covered by Go tests; no lab check"
+  },
+  "72": {
+   "title": "Full feature test",
+   "e2e": [
+    "labsuite.py"
+   ]
+  }
+ }
+}
