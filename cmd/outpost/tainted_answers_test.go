@@ -165,3 +165,19 @@ func TestGitProjectReadsAreOutsideText(t *testing.T) {
 		}
 	}
 }
+
+// The "internal addresses" setting only applies to admins' links.
+func TestWebPrivateAllowedForAdminsOnly(t *testing.T) {
+	c := chatController(t)
+	c.users = []*User{{ID: "u1", Name: "adm", Role: roleAdmin}, {ID: "u2", Name: "pat", Role: roleUser}}
+	if c.webPrivateAllowedFor("u1") || c.webPrivateAllowedFor("u2") {
+		t.Fatal("setting off: nobody")
+	}
+	c.settings.WebAllowPrivate = true
+	if !c.webPrivateAllowedFor("u1") || !c.webPrivateAllowedFor("") {
+		t.Fatal("admins may when it is on")
+	}
+	if c.webPrivateAllowedFor("u2") {
+		t.Fatal("a plain user must not reach internal addresses")
+	}
+}
