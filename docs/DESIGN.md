@@ -55,11 +55,12 @@ All of these exist in `web/style.css`. Reuse them. Do not add a one-off style fo
 | Hint text under a field | `.hint` or `.sub` (muted, 12 px) |
 | Empty state, whole page | a dashed card with one bold line and one muted line saying what to do next |
 | Empty state, inside a list | muted text: "No tasks yet." |
+| Primary action in a list | blue only on the one row Outpost recommends (Discover models); plain buttons on the rest |
 | Many items | a table or list with sticky filters, not a grid of cards (Nodes, Models, Updates are lists) |
 
 **A long list needs a plan.** Anything that can have more than 10 rows must have a filter or search once it passes about 8, a group or sort order, and a "Show more" instead of unlimited height. Check it with `testing/e2e/manynodes.py` (25 simulated nodes).
 
-**Icons.** Use the monochrome SVG set in `web/icons/` and plain text glyphs (＋ ✎ ⧉ ↩ ↻ ★ ▶). Color emoji are used for exactly two things: reactions on messages and file-type marks in the Attach menu and chips. Do not add new ones elsewhere. A button with only an icon has both a `title` and an `aria-label`. Write the plus sign as ＋.
+**Icons.** Monochrome only. Icons are SVG symbols in the sprite at the top of `web/index.html` (`i-clip`, `i-doc`, `i-pin`, `i-link`, `i-search`, `i-bulb`, `i-image`, `i-users`, `i-think`, `i-chat`, and the status icons); they take the text color, so they work in both themes. In a template write `<svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg>`. Plain text glyphs (＋ ✎ ⧉ ↩ ↻ ★ ▶) are fine too. **Color emoji are not used** in the UI. The one exception is the reaction picker on a message (👍 ❤️ 🎉 👎 😕), because the emoji is the content. A button with only an icon has both a `title` and an `aria-label`. Write the plus sign as ＋.
 
 ## 3. Tokens
 
@@ -110,7 +111,7 @@ All colors come from the `:root` variables in `style.css`: `--bg --panel --ink -
 
 `cmd/outpost/web_terms_test.go` runs with `go test ./...` in the existing CI `fast` job, so no separate job is needed.
 
-- **Banned words** in `web/*.js` and `web/index.html` (comments are skipped): licence, colour, grey, "e.g.", saved chat, "Settings ›", "on its card", exec-as-a-setting-name, "Publish to Updates", "Settings, Pictures", "Chat and pictures", and `class="send"`. The message names the word to write instead. Add a row to `bannedUI` when a new term is settled.
+- **Banned words** in `web/*.js` and `web/index.html` (comments are skipped): licence, colour, grey, "e.g.", saved chat, "Settings ›", "on its card", exec-as-a-setting-name, "Publish to Updates", "Settings, Pictures", "Chat and pictures", `class="send"` and color emoji (the reaction picker line in `chat.js` is exempt). The message names the word to write instead. Add a row to `bannedUI` when a new term is settled.
 - **No color fallbacks:** `var(--x, #hex)` in `style.css` fails the test.
 - **Theme contrast:** each text token on `--panel` and `--bg`, and `--accent-ink` on `--accent-fill`, must be at least 4.5:1 in light and dark.
 

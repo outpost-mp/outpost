@@ -52,8 +52,8 @@ function renderProjects() {
     const ts = projectTasks(p.id), last = ts.reduce((m, t) => (t.updated > m ? t.updated : m), '');
     const pills = [c.waiting ? `<span class="pill pj-needs">${c.waiting} waiting on you</span>` : '', c.working ? `<span class="pill pj-work">${c.working} working</span>` : '',
       c.idle ? `<span class="pill">${c.idle} idle</span>` : '', c.resolved ? `<span class="pill">${c.resolved} resolved</span>` : ''].join('');
-    return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name">${p.pinned ? '<span class="pin-mark" aria-label="Pinned">📌</span>' : ''}▤ ${esc(p.name)}</span>
-      <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}${last ? ' · active ' + ago(last) : ''}${pjIsOwner(p) ? (p.shared_with ? ' · 👥 shared with ' + p.shared_with : '') : ' · 👥 shared by ' + esc(p.shared_by || 'the owner')}</span>
+    return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name">${p.pinned ? '<span class="pin-mark" aria-label="Pinned"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-pin"/></svg></span>' : ''}▤ ${esc(p.name)}</span>
+      <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}${last ? ' · active ' + ago(last) : ''}${pjIsOwner(p) ? (p.shared_with ? ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared with ' + p.shared_with : '') : ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared by ' + esc(p.shared_by || 'the owner')}</span>
       <span class="pj-card-pills">${pills || '<span class="muted">No tasks yet</span>'}</span></a>
       <button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
   }).join('');
@@ -298,7 +298,7 @@ function pjKnownFiles() {
 // A project research run is a message of its own, kept while it works: its lanes show live with a Stop button.
 const RS_LIVE = ['planning', 'lanes', 'writing'];
 function pjRsLive(m) { return m.research && RS_LIVE.includes(m.research.stage) ? researchLive(m.research).replace('</div>', ' <button class="small" data-act="proj-chat-stop">Stop</button></div>') : ''; }
-function pjResearchHead(m) { return m.research && m.question ? `<div class="pj-rs-q">🔎 Research: ${esc(m.question)}</div>` : ''; }
+function pjResearchHead(m) { return m.research && m.question ? `<div class="pj-rs-q"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research: ${esc(m.question)}</div>` : ''; }
 function pjResearchSaved(m) { return m.saved ? `<div class="pj-rs-saved muted">Saved to the project's <a href="#" data-act="proj-open-stash">Artifacts</a> (searchable) as ${esc(m.saved)}, so tasks can use it.</div>` : ''; }
 // The planner could not answer (no key, no node): a way to pick another.
 function pjPlannerFix(m) {

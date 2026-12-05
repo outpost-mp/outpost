@@ -260,6 +260,7 @@ button.new-task[aria-expanded="true"] { border-color: var(--muted); }
 .page-plain { max-width: 1200px; width: 100%; margin: 0 auto; padding: 18px 28px 60px; }
 .spacer { flex: 1; }
 .side { --ico-on: var(--side); }
+.gly { width: 1.05em; height: 1.05em; vertical-align: -.17em; flex: none; display: inline-block; }
 .sico { width: 16px; height: 16px; flex: none; display: inline-block; overflow: visible; }
 .s-work { color: var(--work); } .s-needs { color: var(--needs); } .s-bad { color: var(--bad); } .s-idle { color: var(--idle); } .s-chat { color: var(--muted); }
 .sico.spin { animation: spin 1s linear infinite; transform-origin: 50% 50%; }

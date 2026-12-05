@@ -217,12 +217,12 @@ function researchLanes(r, live) {
   }).join('')}</ol>`;
 }
 function researchLive(r) {
-  return `<div class="rs-box"><div class="rs-h">🔎 Research <span class="muted">· ${esc(RS_STAGE[r.stage] || r.stage)}</span></div>${researchLanes(r, true)}</div>`;
+  return `<div class="rs-box"><div class="rs-h"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research <span class="muted">· ${esc(RS_STAGE[r.stage] || r.stage)}</span></div>${researchLanes(r, true)}</div>`;
 }
 // In a plain chat on a wide window the research runs in the right pane (chatPaneRender) and the chat keeps one line with a link.
 const chatRsPane = () => !chatProject && matchMedia('(min-width: 900px)').matches;
 function chatRsLine(stage, href, n) {
-  return `<div class="chat-answer"><a class="rs-line" href="${href}">🔎 Research${n ? `: ${n} sub-question${n === 1 ? '' : 's'}` : ''} · ${esc(RS_STAGE[stage] || stage)} <span class="muted">Open</span></a></div>`;
+  return `<div class="chat-answer"><a class="rs-line" href="${href}"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research${n ? `: ${n} sub-question${n === 1 ? '' : 's'}` : ''} · ${esc(RS_STAGE[stage] || stage)} <span class="muted">Open</span></a></div>`;
 }
 function chatPaneRender() {
   if (page !== 'chat' || paneRes === null || !chatCur) return;
@@ -231,14 +231,14 @@ function chatPaneRender() {
   if (chatCur.research) idx = -2; // running now
   else if (paneRes !== 'latest') idx = msgs.findIndex((x) => x.id === paneRes);
   if (idx === -1) for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].research) { idx = i; break; }
-  const asked = (end) => { const u = msgs.slice(0, end).reverse().find((x) => x.role === 'user'); return u ? `<div class="pj-rs-q">🔎 Research: ${esc(u.text)}</div>` : ''; };
+  const asked = (end) => { const u = msgs.slice(0, end).reverse().find((x) => x.role === 'user'); return u ? `<div class="pj-rs-q"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research: ${esc(u.text)}</div>` : ''; };
   let html;
   if (idx === -2) {
     const c = Object.values(chatLive)[0];
     html = asked(msgs.length) + researchLive(chatCur.research) + (c && c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : '');
   } else if (idx >= 0) {
     const m = msgs[idx], r = m.research;
-    html = asked(idx) + `<div class="rs-box"><div class="rs-h">🔎 Research <span class="muted">· ${esc(RS_STAGE[r.stage] || r.stage)}</span></div>${researchLanes(r, false)}</div>`
+    html = asked(idx) + `<div class="rs-box"><div class="rs-h"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research <span class="muted">· ${esc(RS_STAGE[r.stage] || r.stage)}</span></div>${researchLanes(r, false)}</div>`
       + (m.error ? `<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}</div>` : `<div class="chat-text md">${md(m.text || '')}</div>`);
   } else html = '<p class="muted pj-none">No research in this chat yet.</p>';
   setHTML('chat-pane-rs', html);
@@ -247,7 +247,7 @@ function researchCard(m) {
   const r = m.research;
   if (!r) return '';
   const n = (r.lanes || []).length;
-  return `<details class="rs-box rs-rec"><summary>🔎 Research: ${n} sub-question${n === 1 ? '' : 's'}${r.stage !== 'done' ? ' · ' + esc(RS_STAGE[r.stage] || r.stage) : ''}</summary>${researchLanes(r, false)}</details>`;
+  return `<details class="rs-box rs-rec"><summary><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research: ${n} sub-question${n === 1 ? '' : 's'}${r.stage !== 'done' ? ' · ' + esc(RS_STAGE[r.stage] || r.stage) : ''}</summary>${researchLanes(r, false)}</details>`;
 }
 
 // Code the model ran for an answer (chat_run.go): code, output and returned files.
@@ -304,7 +304,7 @@ function chatBubble(m, i, last) {
     const dsrc = (f) => `/api/chats/${encodeURIComponent(chatCur.id)}/doc?file=${encodeURIComponent(f)}`;
     const docs = (m.docs || []).length ? `<div class="bubble-docs">${m.docs.map((d) => {
       const what = [d.pages && `${d.pages} ${d.kind === 'xlsx' ? (d.pages === 1 ? 'sheet' : 'sheets') : (d.pages === 1 ? 'page' : 'pages')}`, `${(d.words || 0).toLocaleString()} words`, d.cut && 'cut to fit'].filter(Boolean).join(' · ');
-      return `<span class="doc-chip${d.warning ? ' warn' : ''}"><span aria-hidden="true">📄</span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${esc(what)}</span>${d.file ? ` <a href="${dsrc(d.file)}" target="_blank" rel="noopener">Text</a>` : ''}${d.warning ? `<span class="doc-w">${esc(d.warning)}</span>` : ''}</span>`;
+      return `<span class="doc-chip${d.warning ? ' warn' : ''}"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${esc(what)}</span>${d.file ? ` <a href="${dsrc(d.file)}" target="_blank" rel="noopener">Text</a>` : ''}${d.warning ? `<span class="doc-w">${esc(d.warning)}</span>` : ''}</span>`;
     }).join('')}</div>` : '';
     const started = (m.tasks || []).length; // a message that started a task (project conversations) is not answered, so it is not edited
     const acts = `<div class="chat-acts">${chatVer(m, busy)}${started ? '' : `<button data-edit="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Change this message and answer again">✎ Edit</button>`}<button data-copy-msg="${i}" title="Copy the text">⧉ Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one">↩ Reply</button>`}${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
@@ -423,7 +423,7 @@ function chatNeedTag(m) {
 const chatThinkOpen = {};
 function chatThinkFold(key, label, text) {
   if (!text) return '';
-  return `<details class="think" data-tk="${esc(key)}" ${chatThinkOpen[key] ? 'open' : ''}><summary>💭 ${esc(label)}</summary><div class="think-body">${esc(text)}</div></details>`;
+  return `<details class="think" data-tk="${esc(key)}" ${chatThinkOpen[key] ? 'open' : ''}><summary><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-think"/></svg> ${esc(label)}</summary><div class="think-body">${esc(text)}</div></details>`;
 }
 // The green working bar: fills for real while the prompt is read, otherwise sweeps. The live view is rebuilt every second, which
 // would restart the sweep at its offscreen start each time (a flicker); a negative delay set after each render (inline style attributes are blocked by the CSP) resumes it at the clock's phase.

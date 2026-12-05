@@ -165,7 +165,7 @@ Each task is a conversation:
    flag") and the planner plans only the files to add or change; workers get the current version
    of each file they change. Claude spend and the cap carry across follow-ups.
 
-**Images and screenshots.** Click **🖼 Image** in the composer (or paste or drop up to 5 PNG, JPEG, WebP
+**Images and screenshots.** Click **Image** in the composer (or paste or drop up to 5 PNG, JPEG, WebP
 or GIF images) to show the planner a screenshot of a bug or a design to match. They are kept with the task
 (not in the zip), sent only to the planner, and shown in the conversation. Claude always accepts images;
 an OpenRouter model must list image input (Outpost refuses a text-only one); a local planner needs a
@@ -579,7 +579,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   composer, as on its own page. **‹ Threads** goes back to the list, **↗** opens it as a full page, ✕
   closes the pane. The address is `#/projects/<project>/tasks/<task>`, so Back and links work. The pane
   keeps a separate, wider width while it shows a task (640 px by default, 380 to 1,200 px; drag the edge).
-- **Research in the pane (plain chats).** On a window 900 px or wider, choosing **Research** in a plain chat and sending opens the same right pane (`#/chat/<chat>/research`): the sub-question lanes run live there, then the report with its sources. The chat keeps one line (**🔎 Research: N sub-questions · Done · Open**) that reopens the pane; **Esc** or ✕ closes it. On a narrower window research stays inline in the chat, and project conversations keep their own Research switch and Threads pane.
+- **Research in the pane (plain chats).** On a window 900 px or wider, choosing **Research** in a plain chat and sending opens the same right pane (`#/chat/<chat>/research`): the sub-question lanes run live there, then the report with its sources. The chat keeps one line (**Research: N sub-questions · Done · Open**) that reopens the pane; **Esc** or ✕ closes it. On a narrower window research stays inline in the chat, and project conversations keep their own Research switch and Threads pane.
 - **Open a conversation in the pane.** On a wide window, clicking a conversation under **Conversations**
   in the Threads pane opens it inside the pane, with its messages and composer; the main view shows a
   note and **Show it here** or **＋ New conversation**. **‹ Threads** or **Esc** goes back to the list
@@ -602,11 +602,11 @@ something in them is waiting on you; the pin is stored on the controller, so it 
 - **Files** shows the project's file list; **⚙** holds the
   project's defaults, its git settings and **Delete project**; **.zip** downloads the files; **⋯** opens the project menu (Edit for the instructions, Pin to sidebar and the rest).
 
-**Attachments:** the 📎 button in the composer takes up to 50 MB in total. A `.zip` becomes the
+**Attachments:** the paperclip button in the composer takes up to 50 MB in total. A `.zip` becomes the
 task's starting files (one top-level folder is stripped). A PDF, Word (`.docx`), Excel (`.xlsx`) or
 OpenDocument (`.odt`) file is read into text (as in chat, see [chat-and-api.md](chat-and-api.md)) and
 kept as `attachments/<name>.txt`. Other files must be text. Documents and text files are shown to the
-planner as context, not to the writing nodes. Images go with the 🖼 Image button; other binary files
+planner as context, not to the writing nodes. Images go with the Image button; other binary files
 are refused.
 
 **Git:** give a project an HTTPS (`https://…`) or SSH (`ssh://…` or `git@host:path`) URL and the

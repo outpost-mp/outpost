@@ -27,6 +27,15 @@
 <symbol id="i-paused" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.1" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6.3 5.5v5M9.7 5.5v5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
 <symbol id="i-chat" viewBox="0 0 16 16"><path d="M3.2 2.6h9.6a1.2 1.2 0 0 1 1.2 1.2v6.2a1.2 1.2 0 0 1-1.2 1.2H8.2L5 14v-2.8H3.2A1.2 1.2 0 0 1 2 10V3.8a1.2 1.2 0 0 1 1.2-1.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
 <symbol id="i-chatbusy" viewBox="0 0 16 16"><path d="M3.2 2.6h9.6a1.2 1.2 0 0 1 1.2 1.2v6.2a1.2 1.2 0 0 1-1.2 1.2H8.2L5 14v-2.8H3.2A1.2 1.2 0 0 1 2 10V3.8a1.2 1.2 0 0 1 1.2-1.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><g fill="currentColor"><circle cx="5.2" cy="6.9" r="1"/><circle cx="8" cy="6.9" r="1"/><circle cx="10.8" cy="6.9" r="1"/></g></symbol>
+<symbol id="i-clip" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.6 7.4 7.3 11.7a2.4 2.4 0 0 1-3.4-3.4l5-5a1.6 1.6 0 0 1 2.3 2.3L6.4 9.4a.8.8 0 0 1-1.1-1.1L9 4.6"/></symbol>
+<symbol id="i-doc" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h5.5L12.5 5v9H4zM9.5 2v3h3M6 8.5h4.5M6 11h4.5"/></symbol>
+<symbol id="i-pin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.2" r="3"/><path d="M8 8.2V14"/></symbol>
+<symbol id="i-link" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.7.7M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.7-.7"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 14 14"/></symbol>
+<symbol id="i-bulb" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2a4 4 0 0 0-2.2 7.3c.4.3.7.8.7 1.3v.4h3v-.4c0-.5.3-1 .7-1.3A4 4 0 0 0 8 2zM6.5 13.2h3"/></symbol>
+<symbol id="i-image" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="1.6"/><circle cx="5.8" cy="6.6" r="1"/><path d="m2.6 12 3.6-3.4 2.4 2.2 1.6-1.4 3.2 2.6"/></symbol>
+<symbol id="i-users" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5.6" r="2.2"/><path d="M2 13c.3-2.2 1.9-3.4 4-3.4s3.7 1.2 4 3.4M10.6 3.6a2.2 2.2 0 0 1 0 4.2M11.4 9.8c1.4.4 2.4 1.5 2.6 3.2"/></symbol>
+<symbol id="i-think" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11.5h6.2a2.8 2.8 0 0 0 .4-5.6 3.6 3.6 0 0 0-6.9.8A2.4 2.4 0 0 0 5 11.5z"/></symbol>
 </defs></svg>
 
 <div id="login" class="card hidden">
@@ -219,7 +228,7 @@
             <div class="draft-note hidden" id="tm-draft">Draft restored · <button type="button" class="link-btn">Discard draft</button></div>
             <div class="img-strip" id="tm-imgs"></div>
             <div class="chat-bar">
-              <button type="button" class="tb attach-img" id="tm-attach" title="Attach screenshots or images. You can also paste or drop them.">🖼 <span class="hide-ph">Image</span></button><input type="file" id="tm-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+              <button type="button" class="tb attach-img" id="tm-attach" title="Attach screenshots or images. You can also paste or drop them."><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-image"/></svg> <span class="hide-ph">Image</span></button><input type="file" id="tm-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
               <span class="composer-hint" id="tm-hint"></span>
               <span class="grow"></span>
               <span class="composer-hint hidden" id="tm-img-warn"></span>
@@ -298,7 +307,7 @@
                 <textarea id="chat-text" rows="2" enterkeyhint="enter" placeholder="Ask anything…" aria-label="Message"></textarea>
                 <div class="chat-bar">
                   <span class="plus-wrap"><button type="button" class="tb chat-plus" id="chat-plus" aria-haspopup="menu" aria-expanded="false" title="Attach files, run code, or make an image or 3D model" aria-label="Add: attach files, run code, make an image or 3D model">＋</button><div class="plus-menu hidden" id="chat-plus-menu" role="menu"></div></span>
-                  <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true">📎</button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.docx,.xlsx,.odt,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.log,.md,.txt,.html,.css,.sql,.sh,.py,.js,.ts,.go,.rs,.java,.c,.cpp,.h,text/*" multiple hidden>
+                  <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.docx,.xlsx,.odt,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.log,.md,.txt,.html,.css,.sql,.sh,.py,.js,.ts,.go,.rs,.java,.c,.cpp,.h,text/*" multiple hidden>
                   <span class="chat-chips" id="chat-chips"></span>
                   <span class="pj-mode hidden" id="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="ask" aria-pressed="true" title="Send to the chat">Ask</button><button type="button" data-mode="task" aria-pressed="false" title="Run this message as a task on the cluster: planned, built on nodes and tested">Task</button><button type="button" data-mode="research" aria-pressed="false" title="Research across nodes; the report is saved to the project's Artifacts">Research</button></span>
                   <select id="chat-node" class="chat-pill" aria-label="Which node answers"></select>
@@ -312,7 +321,7 @@
                 <div class="taskopts hidden" id="chat-taskopts">
                   <div class="taskopts-row">
                     <select id="nt-project" class="chip-select" aria-label="Project" title="Start from a project's files"></select>
-                    <label class="chip-select attach" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)">📎 <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
+                    <label class="chip-select attach" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg> <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
                   </div>
                   <div class="optline"><span id="nt-optline"></span><button type="button" class="link-btn" id="nt-opt-toggle" aria-expanded="false" aria-controls="nt-opts">Change options</button><button type="button" class="link-btn" id="nt-save-tpl" title="Keep this request and its options to start again with one click, or on a schedule">Save for later</button></div>
                   <div class="card opts hidden" id="nt-opts">
@@ -1287,10 +1296,10 @@
 <div id="drop-overlay" class="hidden drop-overlay"><div><b>Drop to upload</b><span>Outpost binaries (outpost-&lt;platform&gt;) become releases</span></div></div>
 <div id="toast" class="hidden"></div>
 <div id="new-menu" class="ctx-menu hidden" role="menu" aria-label="New">
-  <button role="menuitem" tabindex="-1" data-new="chat"><span aria-hidden="true">💬</span> New chat</button>
+  <button role="menuitem" tabindex="-1" data-new="chat"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-chat"/></svg></span> New chat</button>
   <button role="menuitem" tabindex="-1" data-new="project"><span aria-hidden="true">▤</span> New project</button>
   <hr>
-  <button role="menuitem" tabindex="-1" data-new="image"><span aria-hidden="true">🖼</span> New image</button>
+  <button role="menuitem" tabindex="-1" data-new="image"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-image"/></svg></span> New image</button>
   <button role="menuitem" tabindex="-1" data-new="cad"><span aria-hidden="true">◇</span> New 3D model</button>
 </div>
 <div id="task-ctx" class="ctx-menu hidden" role="menu"></div>

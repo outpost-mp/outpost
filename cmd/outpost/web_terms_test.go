@@ -58,6 +58,22 @@ func TestWebUIBannedWords(t *testing.T) {
 	}
 }
 
+// Color emoji look different on every OS and ignore the theme: icons are SVG symbols (docs/DESIGN.md).
+// The reaction picker is the exception, because there the emoji is the content.
+func TestWebUIHasNoColorEmoji(t *testing.T) {
+	emoji := regexp.MustCompile("[\U0001F300-\U0001FAFF]")
+	for name, src := range webSources(t) {
+		for i, line := range strings.Split(src, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "//") || strings.Contains(line, "CHAT_GOOD") {
+				continue
+			}
+			if m := emoji.FindString(line); m != "" {
+				t.Errorf("web/%s:%d has the color emoji %s: use an SVG symbol from the sprite (docs/DESIGN.md)", name, i+1, m)
+			}
+		}
+	}
+}
+
 func TestStyleHasNoColorFallbacks(t *testing.T) {
 	b, err := os.ReadFile("../../web/style.css")
 	if err != nil {

@@ -454,7 +454,7 @@ function sideTaskHTML(t, projectName, tagGroup, snip) {
   const cls = [curTask() === t.id ? 'active' : '', ctxTaskId === t.id ? 'menu-open' : ''].join(' ');
   const title = renamingId === t.id
     ? `<input class="side-rename" id="side-rename" value="${esc(t.title)}" maxlength="120" aria-label="New name for this task">`
-    : `<span class="side-task-title">${t.pinned ? '<span class="pin-mark" aria-label="Pinned">📌</span>' : ''}${esc(t.title)}</span>`;
+    : `<span class="side-task-title">${t.pinned ? '<span class="pin-mark" aria-label="Pinned"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-pin"/></svg></span>' : ''}${esc(t.title)}</span>`;
   return `<div class="side-task ${cls}" draggable="true" data-task="${esc(t.id)}">
     <a href="#/tasks/${esc(t.id)}" class="side-task-link" draggable="false" title="${esc(statusWord(t) + (t.round > 1 ? ' · request ' + t.round : '') + ' · ' + ago(t.updated))}" aria-keyshortcuts="Shift+F10 F2 Delete">
       ${statusIcon(taskIconKey(t))}
