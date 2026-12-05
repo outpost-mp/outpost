@@ -476,6 +476,10 @@ Editors that send long prompts or many tools do better with a large local model.
 have changed in your version; the server side is the same `/mcp` and `/v1` endpoints tested elsewhere.
 **Untested:** real Claude Code and Claude Desktop; tested with Go tests and curl on the local test rig.
 
+### Loading a model from chat
+
+Admins can load a library model without leaving Chat. Under **Pick a specific model…** the button **Load another model…** opens the same dialog as the Nodes page, for the selected node (or the first online one). Typing `/load <model> [on <node>]` in the composer starts the load straight away with that node's saved load settings; `/load` alone opens the dialog. The model name may be partial (the shortest match wins). Other people see neither the button nor the command.
+
 ## Command line
 
 The same `outpost` binary is a client for a controller: check the cluster and run tasks from a terminal or a CI job. It uses an API token (Settings → Security and tokens, **Full access**) and adds no server routes.

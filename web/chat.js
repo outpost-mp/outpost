@@ -120,7 +120,7 @@ function chatPickRender() {
   }).join('');
   const picked = ch.slice(chatLeadCount()).concat(groups.filter((g) => g.nodes.length > 1).map((g) => ({ id: g.id, t: g.name, s: 'any free node' }))).find((c) => c.id === sel);
   const label = picked ? `${picked.t} · ${picked.s}` : '';
-  const specific = ready ? `<div class="mpick"><button type="button" class="link-btn" data-specific="1" aria-expanded="${chatSpecific}">${picked ? `Using ${esc(label)} · change…` : 'Pick a specific model…'}</button>${chatSpecific ? `<div class="mpick-list">${rows}</div>` : ''}</div>` : '';
+  const specific = ready ? `<div class="mpick"><button type="button" class="link-btn" data-specific="1" aria-expanded="${chatSpecific}">${picked ? `Using ${esc(label)} · change…` : 'Pick a specific model…'}</button>${chatSpecific ? `<div class="mpick-list">${rows}${chatLoadMore()}</div>` : ''}</div>` : '';
   setHTML('chat-msgs', pjEmptyHead() + `<div class="chat-pick-h"><span>Answer with</span><span class="grow"></span><span>${ready} ${ready === 1 ? 'model' : 'models'} ready</span></div><div class="chat-pick">${lead.join('')}${specific}</div>`
     + (pjMode === 'task' ? startersHTML() : '')
     + (ready ? '' : (setupCardHTML() || (() => {
@@ -445,9 +445,45 @@ function chatNothingReady() {
   const nodes = state.nodes.filter((n) => n.online);
   return !nodes.some((n) => (n.heartbeat && n.heartbeat.loaded_model) || n.chat_switch) && !state.has_claude_key && !state.has_openrouter_key;
 }
+// "Load another model…": admins only, opens the same dialog as the Nodes page for an online node.
+const chatCanLoad = () => !!(me && me.role === 'admin' && state && state.nodes.some((n) => n.online));
+function chatLoadMore() {
+  if (!chatCanLoad()) return '';
+  return `<div class="mpick-row"><span class="mpick-m">Not listed?</span><div class="mpick-chips"><button type="button" class="mpick-n" data-chat-load="1">Load another model…</button></div></div>`;
+}
+async function chatLoadModel(nodeId) {
+  if (!models) await api('/api/models').then((m) => { models = m; }).catch(() => {});
+  openLoad(nodeId);
+}
+// /load <model> [on <node>]: loads a library model on a node (admin only), or opens the dialog when only /load is typed.
+async function chatSlashLoad(text) {
+  if (!me || me.role !== 'admin') { toast('Only an admin can load models.'); return true; }
+  const online = state.nodes.filter((n) => n.online);
+  if (!online.length) { toast('No node is online to load a model on.'); return true; }
+  const m = text.match(/^\/load(?:\s+(.*?))?(?:\s+on\s+(\S.*))?$/i);
+  const want = ((m && m[1]) || '').trim().toLowerCase(), nodeWant = ((m && m[2]) || '').trim().toLowerCase();
+  let node = nodeWant ? online.find((n) => nodeName(n).toLowerCase() === nodeWant || n.id === nodeWant) : (online.find((n) => n.id === $('chat-node').value) || online[0]);
+  if (!node) { toast(`No online node called "${nodeWant}".`); return true; }
+  if (!models) await api('/api/models').then((x) => { models = x; }).catch(() => {});
+  const ready = (models && models.models || []).filter((x) => x.status === 'ready');
+  const hit = want && (ready.find((x) => x.name.toLowerCase() === want || (x.label || '').toLowerCase() === want)
+    || ready.filter((x) => (x.name + ' ' + (x.label || '')).toLowerCase().includes(want)).sort((a, b) => a.name.length - b.name.length)[0]);
+  if (!want) { openLoad(node.id); return true; }
+  if (!hit) { toast(`No model in the library matches "${want}". Opening the load dialog.`, 5000); openLoad(node.id); return true; }
+  const pref = Object.assign({}, node.load_prefs || {}, { name: hit.name });
+  try {
+    await post(`/api/nodes/${node.id}/load`, { name: hit.name, ctx: pref.ctx || 0, gpu_layers: pref.gpu_layers || '', threads: pref.threads || 0, extra_args: (pref.extra_args || []).join(' '),
+      cpu_moe: pref.cpu_moe || '', cache_type: pref.cache_type || '', flash_attn: pref.flash_attn || '', draft: pref.draft || '', parallel: pref.parallel || 0, pool: [] });
+    toast(`Loading ${hit.label || hit.name} on ${nodeName(node)}. It can take a minute or two to warm up; you can keep chatting with other models meanwhile.`, 7000);
+    $('chat-text').value = ''; $('chat-text').style.height = '';
+    refresh();
+  } catch (e) { toast(e.message); }
+  return true;
+}
 async function chatSend() {
   const text = $('chat-text').value.trim(), images = chatImg.payload(), docs = chatImg.docs();
   if (!text && !images.length && !docs.length) return;
+  if (/^\/load(\s|$)/i.test(text) && !images.length && !docs.length) { await chatSlashLoad(text); return; }
   if (pjMode === 'task') { await pjStartTask(text); return; } // Task: start it as a task (in the project, or unfiled for a plain chat)
   if (chatNothingReady()) { toast('No node is online with a model loaded. Add a node on the Nodes page first.', 5000); return; } // nothing could answer; don't queue
   $('chat-send').disabled = true;
@@ -501,7 +537,8 @@ const chatNew = () => {
 };
 $('chat-new').onclick = chatNew;
 $('chat-node').addEventListener('change', () => { if (chatProject) pjModeFromNode(); chatPickRender(); if (typeof chatImg !== 'undefined') chatImg.refresh(); });
-$('chat-msgs').addEventListener('click', (e) => { const sp = e.target.closest('[data-specific]'); if (sp) { chatSpecific = !chatSpecific; chatPickRender(); return; }
+$('chat-msgs').addEventListener('click', (e) => { const cl = e.target.closest('[data-chat-load]'); if (cl) { const n = state.nodes.filter((x) => x.online); const cur = n.find((x) => x.id === $('chat-node').value) || n[0]; if (cur) chatLoadModel(cur.id); return; }
+  const sp = e.target.closest('[data-specific]'); if (sp) { chatSpecific = !chatSpecific; chatPickRender(); return; }
   const b = e.target.closest('[data-model]'); if (b) { $('chat-node').value = b.dataset.model; if (chatProject) pjModeFromNode(); chatPickOpen = false; chatPickRender(); $('chat-text').focus(); return; }
   if (e.target.closest('#chat-pick-more')) { chatPickOpen = !chatPickOpen; chatPickRender(); return; }
   chatAct(e.target); });
