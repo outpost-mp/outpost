@@ -430,8 +430,9 @@ node, with the reason and a one-click **Load**. How it is chosen:
    pulling it from the controller. The controller supplies the expected SHA-256, the peers' certificate
    fingerprints and a one-time token; the node pins each peer's certificate, checks every chunk and then the
    whole file, and only a match is stored. A peer that sends bad data is skipped for an hour. If no peer
-   works, it falls back to Hugging Face or the controller as before. Models stored on the controller stay
-   there as an optional seed; **Release to a node** (Models tab) copies a stored model to the online node with
+   works, it falls back to Hugging Face or the controller as before. A model stored on the controller is freed
+   there automatically once a node has been sent it and reports holding it (unless another node is still being sent
+   it; **Settings → Models → Model copies on the controller** keeps the copy as well); **Release to a node** (Models tab) copies a stored model to the online node with
    the most free disk and then frees the controller's copy, so that node becomes the seed. `outpost install node` opens port 8444 in ufw, firewalld or (Windows, as
    administrator) Windows Firewall when one is active. Nodes started by hand may need that port opened.
 3. Tick **exec** on at least one node so tasks can run their tests.

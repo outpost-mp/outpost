@@ -77,6 +77,8 @@ type ChatMsg struct {
 	Cost     float64 `json:"cost_usd,omitempty"`
 	// Auto marks a message Outpost wrote on the owner's behalf (a task or research finished, projects_continue.go): the label shown instead of the text.
 	Auto string `json:"auto,omitempty"`
+	// From marks a user message the project chat sent into a thread on the owner's behalf ("project chat"; project_threads_coord.go).
+	From string `json:"from,omitempty"`
 	// Threads are the project threads this answer started (project_threads.go).
 	Threads  []string `json:"threads,omitempty"`
 	research string   // the research question this answer asked for, started after it is saved
@@ -590,12 +592,16 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		if msg.research != "" && proj != nil {
 			c.beginProjectResearchLocked(ch, proj, msg.research) // keeps the chat busy until the report is in
 		}
+		report := ch.ParentID != "" && routedFromProjectChat(ch.Messages)
 		ch.saveLocked()
 		ch.mu.Unlock()
 		if wantTitle {
 			c.maybeAutoTitle(ch, hist, msg.Text)
 		}
 		taskLive.changed("chat_" + ch.ID)
+		if report {
+			c.threadAnswered(ch, msg)
+		}
 	}()
 }
 

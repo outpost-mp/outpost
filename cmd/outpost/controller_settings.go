@@ -49,6 +49,7 @@ type Settings struct {
 	MCPAllowPaid        bool           `json:"mcp_allow_paid,omitempty"`  // tasks started over MCP may use Claude or OpenRouter (mcp_server.go); default local only
 	MCPAllowApprove     bool           `json:"mcp_allow_approve,omitempty"`
 	MemoryOff           bool           `json:"memory_off,omitempty"`          // memory.go: leave remembered facts out of chats and project conversations
+	KeepModelCopies     bool           `json:"keep_model_copies,omitempty"`   // keep the controller's copy of a model after a node holds it (default: free it)
 	MemorySuggestOff    bool           `json:"memory_suggest_off,omitempty"`  // memory.go: no "Remember …?" suggestions under answers   // MCP clients may approve plans; default the owner approves in the web UI
 	TrustedProxies      string         `json:"trusted_proxies,omitempty"`     // trustedproxy.go: reverse proxies whose X-Forwarded-For is believed
 	APICORSOrigins      []string       `json:"api_cors_origins,omitempty"`    // browser origins allowed to call /v1, /anthropic and /ollama (api_core.go)
@@ -213,7 +214,7 @@ func (c *Controller) settingsView() map[string]any {
 		"health_amber": healthAmberOf(c.settings), "health_red": healthRedOf(c.settings),
 		"llama_build": c.settings.LlamaBuild, "llama_repo": c.settings.LlamaRepo, "llama_repo_default": llamaDefaultRepo,
 		"idle_unload": c.settings.IdleUnload, "idle_unload_effective": formatIdleDuration(idleUnloadFor(c.settings.IdleUnload, "")),
-		"instructions": c.settings.Instructions, "chat_instructions": c.settings.ChatInstructions, "chat_personas": personasOrEmpty(c.settings.ChatPersonas), "api_cors_origins": c.settings.APICORSOrigins, "trusted_proxies": c.settings.TrustedProxies, "mcp_allow_paid": c.settings.MCPAllowPaid, "mcp_allow_approve": c.settings.MCPAllowApprove, "memory_on": !c.settings.MemoryOff, "memory_suggest": !c.settings.MemorySuggestOff, "backup_enabled": c.settings.BackupEnabled, "last_backup": c.lastBackup, "backup_dir": c.settings.BackupDir, "has_backup_pass": c.settings.BackupPassEnc != "",
+		"instructions": c.settings.Instructions, "chat_instructions": c.settings.ChatInstructions, "chat_personas": personasOrEmpty(c.settings.ChatPersonas), "api_cors_origins": c.settings.APICORSOrigins, "trusted_proxies": c.settings.TrustedProxies, "mcp_allow_paid": c.settings.MCPAllowPaid, "mcp_allow_approve": c.settings.MCPAllowApprove, "memory_on": !c.settings.MemoryOff, "memory_suggest": !c.settings.MemorySuggestOff, "keep_model_copies": c.settings.KeepModelCopies, "backup_enabled": c.settings.BackupEnabled, "last_backup": c.lastBackup, "backup_dir": c.settings.BackupDir, "has_backup_pass": c.settings.BackupPassEnc != "",
 	}
 	for k, x := range c.notifyView() {
 		v[k] = x
@@ -263,6 +264,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		MCPAllowPaid     *bool          `json:"mcp_allow_paid"`
 		MCPAllowApprove  *bool          `json:"mcp_allow_approve"`
 		MemoryOn         *bool          `json:"memory_on"`
+		KeepModelCopies  *bool          `json:"keep_model_copies"`
 		MemorySuggest    *bool          `json:"memory_suggest"`
 		WebSearch        *bool          `json:"web_search"`
 		ChatWebSearch    *bool          `json:"chat_web_search"`
@@ -465,6 +467,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.MemoryOn != nil {
 		c.settings.MemoryOff = !*req.MemoryOn
+	}
+	if req.KeepModelCopies != nil {
+		c.settings.KeepModelCopies = *req.KeepModelCopies
 	}
 	if req.MemorySuggest != nil {
 		c.settings.MemorySuggestOff = !*req.MemorySuggest

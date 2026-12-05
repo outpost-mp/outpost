@@ -4,7 +4,10 @@ package main
 // task started by hand, by a webhook or by a "Run saved tasks" token): nobody
 // is watching, so commands only run in a sandbox, and a run cannot go on forever.
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // unattendedMaxRun is the longest an unattended task may stay active; after
 // that it is stopped, the files written so far are kept and the run is noted.
@@ -21,21 +24,84 @@ func (c *Controller) execNodesFor(t *Task) []string {
 		return all
 	}
 	t.mu.Lock()
-	unattended := t.Unattended
+	unattended, owner := t.Unattended, t.Owner
 	t.mu.Unlock()
-	if !unattended {
-		return all
-	}
+	return c.filterExecNodes(all, owner, unattended)
+}
+
+// execNodesForOwner is execNodes for commands run on behalf of a person (chat
+// code runs, 3D renders): the sandbox rule for plain users applies.
+func (c *Controller) execNodesForOwner(owner string) []string {
+	return c.filterExecNodes(c.execNodes(), owner, false)
+}
+
+// filterExecNodes applies the sandbox rules to the exec nodes in all:
+//   - unattended work never runs on a node whose sandbox is off;
+//   - work for a plain user (not an admin) only runs on a node that confines
+//     files (Linux Landlock), unless an admin allowed that node to run
+//     everyone's commands without one (NodeRec.OpenExec). Windows and macOS
+//     nodes have no file confinement, so they stay admin-only by default.
+func (c *Controller) filterExecNodes(all []string, owner string, unattended bool) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	admin := c.ownerIsAdminLocked(owner)
 	var out []string
 	for _, id := range all {
 		n := c.nodes[id]
-		if n != nil && effectiveSandbox(c.settings.Sandbox, n.Sandbox) != "off" {
-			out = append(out, id)
+		if n == nil {
+			continue
 		}
+		if unattended && effectiveSandbox(c.settings.Sandbox, n.Sandbox) == "off" {
+			continue
+		}
+		if !admin && !n.OpenExec && !c.nodeConfinesLocked(n) {
+			continue
+		}
+		out = append(out, id)
 	}
 	return out
+}
+
+// ownerIsAdminLocked: an empty owner (saved before 1.0.0, or no accounts) is the admin.
+func (c *Controller) ownerIsAdminLocked(owner string) bool {
+	if owner == "" {
+		return true
+	}
+	return c.userByIDLocked(owner).isAdmin()
+}
+
+// nodeConfinesLocked reports whether commands on n are confined to their own
+// files: the sandbox is on and the node reported a Landlock layer.
+func (c *Controller) nodeConfinesLocked(n *NodeRec) bool {
+	if effectiveSandbox(c.settings.Sandbox, n.Sandbox) == "off" || n.Hello == nil {
+		return false
+	}
+	for _, l := range n.Hello.SandboxLayers {
+		if strings.HasPrefix(l, "landlock") {
+			return true
+		}
+	}
+	return false
+}
+
+// noExecNote is the log line for "no node can run commands for t": it says
+// whether the cause is the sandbox rule for plain users, so the person knows
+// to ask an admin.
+func (c *Controller) noExecNote(t *Task, what string) string {
+	if t != nil {
+		t.mu.Lock()
+		owner := t.Owner
+		t.mu.Unlock()
+		if len(c.execNodes()) > 0 {
+			c.mu.Lock()
+			admin := c.ownerIsAdminLocked(owner)
+			c.mu.Unlock()
+			if !admin {
+				return "No node can run commands safely for this account, so " + what + ". An admin can allow it per node on the Nodes page."
+			}
+		}
+	}
+	return "No node has exec enabled, so " + what + "."
 }
 
 // stopOverlongUnattended stops unattended tasks that have been active for more

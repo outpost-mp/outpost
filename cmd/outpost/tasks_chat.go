@@ -495,7 +495,7 @@ func resultText(t *Task) string {
 		s = fmt.Sprintf("Done, but the tests still fail after %d fix round(s). The last test output is below.", t.FixRounds)
 	case "skipped":
 		if t.Plan != nil && t.Plan.TestCommand != "" {
-			s = "Done. The tests were not run because no node has exec enabled."
+			s = "Done. The tests were not run because no node could run commands (see the task log)."
 		} else if len(t.Touched) == 0 {
 			s = "Done." // an investigation: nothing was written, so there is nothing to test
 		} else {

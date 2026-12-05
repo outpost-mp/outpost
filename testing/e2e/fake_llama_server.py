@@ -251,6 +251,20 @@ def agent_turn(self, body):
         # A thread (projthreads.py): answer the brief in full.
         stream_tool_calls(self, [], "I read the README. It is missing an install section and a usage example.")
         return
+    if "This is the project chat" in system and "[From Outpost, not the owner] A thread answered" in last_user:
+        # A thread the project chat briefed answered (projthreads.py): tell the owner what came out of it.
+        stream_tool_calls(self, [], "The README thread finished: it says the README is missing an install section.")
+        return
+    if "This is the project chat" in system and "also check the license" in last_user.lower():
+        # A follow-up for a thread that exists: send it there, do not start another (projthreads.py).
+        stream_tool_calls(self, [], "Passing that on to the README thread.\n\n"
+            "[to thread]\nThread: Review the README\nMessage: Also check the LICENSE file.\n[/to thread]")
+        return
+    if "This is the project chat" in system and "what did the readme thread find" in last_user.lower():
+        # Read the thread, then answer from it (projthreads.py).
+        if done == 0: stream_tool_calls(self, [("read_thread", {"thread": "Review the README"})], "")
+        else: stream_tool_calls(self, [], "From the thread: the README is missing an install section and a usage example.")
+        return
     if "This is the project chat" in system and "review the readme" in last_user.lower():
         # The project chat sends longer work to a thread (projthreads.py).
         stream_tool_calls(self, [], "That needs a closer look, so I started a thread for it.\n\n"

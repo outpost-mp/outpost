@@ -377,7 +377,8 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	}
 	execs := c.execNodesFor(t)
 	if len(execs) == 0 {
-		return "error: no node has exec enabled, so commands cannot run. Reason from the code instead."
+		note := c.noExecNote(t, "commands cannot run")
+		return "error: " + strings.ToLower(note[:1]) + note[1:] + " Reason from the code instead."
 	}
 	if need := toolsInCommand(command); len(need) > 0 {
 		capable := c.execNodesWith(execs, need)

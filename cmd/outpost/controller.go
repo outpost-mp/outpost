@@ -36,6 +36,7 @@ type NodeRec struct {
 	Name        string        `json:"name"`
 	KeyHash     string        `json:"key_hash"`
 	ExecEnabled bool          `json:"exec_enabled"`
+	OpenExec    bool          `json:"open_exec,omitempty"`   // let plain users' commands run here although the node has no file sandbox (Windows, macOS); admin only (unattended.go)
 	MaxJobs     int           `json:"max_jobs_override"`     // 0 = use the node's own value
 	Sandbox     string        `json:"sandbox,omitempty"`     // this node's sandbox mode; empty = the global setting
 	IdleUnload  string        `json:"idle_unload,omitempty"` // idle unload wait typed by the owner ("30m", "0"); empty = the global setting
