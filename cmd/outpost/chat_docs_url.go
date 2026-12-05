@@ -129,5 +129,5 @@ func (c *Controller) handleChatDocURL(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "the link had no text"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"name": name, "size": len(data), "data": "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(data)})
+	writeJSON(w, 200, map[string]any{"name": name, "size": len(data), "data": "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(data), "web": true})
 }
