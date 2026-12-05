@@ -501,8 +501,8 @@
    "manual": "Covered by Go tests; no lab check"
   },
   "73": {
-   "title": "Docs and install audit",
-   "manual": "Documentation and a doc-drift unit test; Windows and macOS install steps read, not run"
+   "title": "Screenshot and 3D-render pickers follow the plain-user sandbox rule",
+   "manual": "Covered by Go tests; no lab check"
   },
   "74": {
    "title": "UI consistency pass and design guide",
