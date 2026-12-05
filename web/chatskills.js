@@ -200,7 +200,7 @@ $('chat-text').addEventListener('keydown', (e) => {
   skillIntercept(e);
 }, true);
 $('chat-text').addEventListener('input', skillRender);
-document.querySelector('.chat-compose').addEventListener('click', (e) => {
+$('chat-text').closest('.chat-compose').addEventListener('click', (e) => {
   const chip = e.target.closest('[data-sk-chip]');
   if (chip) { if (chip.dataset.skChip === 'run') $('chat-run').click(); else if (chip.dataset.skChip === 'stash') shChatSet(shChatIds().filter((x) => x !== chip.dataset.id)); else skillSet(null); return; }
   const sug = e.target.closest('[data-sk-sug]');

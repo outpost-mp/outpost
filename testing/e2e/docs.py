@@ -62,7 +62,7 @@ async def main():
         await pg.set_input_files("#chat-file", [F + "lab-plan.pdf", F + "budget.xlsx"])
         await pg.wait_for_selector("#chat-imgs .doc-chip >> nth=1")
         await pg.fill("#chat-text", "Summarise these for me.")
-        await pg.locator(".chat-compose").screenshot(path=S + "composer-light.png")
+        await pg.locator(".chat-compose:has(#chat-text)").screenshot(path=S + "composer-light.png")
         await pg.click("#chat-send")
         await pg.wait_for_selector(".chat-answer .chat-text", timeout=60000); await idle(pg)
         ans = await pg.inner_text(".chat-answer .chat-text")
