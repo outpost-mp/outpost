@@ -27,7 +27,8 @@ const (
 // imageUpload is one attachment as the web UI sends it.
 type imageUpload struct {
 	Name string `json:"name"`
-	Data string `json:"data"` // base64, or a data: URI
+	Data string `json:"data"`          // base64, or a data: URI
+	Web  bool   `json:"web,omitempty"` // a document fetched from a link: outside text (DocInfo.Web)
 }
 
 var imageExt = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}

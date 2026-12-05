@@ -63,7 +63,25 @@ type webStats struct {
 	runs            int // run_code calls (chat_run.go)
 	engine          string
 	problem         string // first thing that went wrong, shown to the user
+	outside         bool   // the answer used text from outside the cluster (a search, a page read, a document from a link)
+	onTaint         func() // called once outside text is first used (cluster tools stop honouring Always allow)
 }
+
+// taint records that outside text is in this answer.
+func (s *webStats) taint() {
+	if s == nil {
+		return
+	}
+	first := !s.outside
+	s.outside = true
+	if first && s.onTaint != nil {
+		s.onTaint()
+	}
+}
+
+// tainted: this answer read something an outsider could have written. Such an
+// answer may not start work without a click (see projectBlocks, clusterTools.confirm).
+func (s *webStats) tainted() bool { return s != nil && (s.outside || s.searches+s.pages > 0) }
 
 func (s *webStats) note() string {
 	if s.searches == 0 && s.pages == 0 {
@@ -120,6 +138,7 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 		}
 		st.searches++
 		st.engine = engine
+		st.taint()
 		return searchClip(formatResults(res), capChars)
 	case "read_page":
 		// Always refuses internal addresses, whatever the pasted-links setting says: a search result
@@ -130,6 +149,7 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 			return "Error: the page could not be read (" + err.Error() + ")."
 		}
 		st.pages++
+		st.taint()
 		return searchClip(text, capChars)
 	}
 	return "Error: unknown tool " + call.Function.Name + "."
@@ -145,6 +165,12 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	st := &webStats{}
 	if ts.cluster == nil {
 		ts.cluster = clusterToolsFrom(ctx)
+	}
+	if ts.cluster != nil { // web results in this answer make the cluster tools ask even when Always allow is on
+		st.onTaint = ts.cluster.setTainted
+		if pj := projectCtxFrom(ctx); pj != nil {
+			pj.ws.onTaint = ts.cluster.setTainted
+		}
 	}
 	msgs := append([]ChatMessage(nil), fitHistory(hist, (ctxTok-maxOut)*3/2)...)
 	var tools []agentTool
@@ -298,6 +324,7 @@ func (c *Controller) searchOnce(ctx context.Context, hist []ChatMessage) ([]Chat
 		return hist, st
 	}
 	st.searches, st.engine = 1, engine
+	st.taint()
 	if len(res) == 0 {
 		return hist, st
 	}
