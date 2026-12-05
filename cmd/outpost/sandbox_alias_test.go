@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -12,6 +14,10 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "sandbox-child" {
 		runSandboxChild(os.Args[2:])
+		return
+	}
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "rpc-server") {
+		runFakeRPCServer(os.Args[1:]) // stands in for ggml-rpc-server in node_rpc_test.go
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "pdf-text" {
