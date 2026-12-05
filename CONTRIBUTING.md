@@ -65,7 +65,7 @@ standing preferences. It is checked into the repository and worth a read.
 - **Say what is untested.** Windows, macOS and a real GPU cluster cannot be tested in CI. Say in
   the pull request which parts you could not run.
 - **Docs travel with the code.** Update the matching page under `docs/` for any user-visible
-  change, and the row in `docs/ROADMAP.md` (a new feature takes the next free row number and an entry in `testing/features/manifest.json`; `roadmap_manifest_test.go` checks).
+  change, and the roadmap: a new feature or decision is its own file `docs/roadmap/<name>.md` (front matter holds title, status, size and how it is tested; see `docs/roadmap/README.md`). The numbered table in `docs/ROADMAP.md` is frozen, so never add a row or a number; `roadmap_manifest_test.go` checks.
 - **UI changes** need a mockup first (one self-contained HTML file), must work desktop-first,
   in light and dark, on a phone, and with more than ten nodes.
 
@@ -92,6 +92,6 @@ still true, so read the page you are changing.
 ## Pull requests
 
 Work on a branch and open a pull request against `main`. Keep it to one change, describe what you
-ran and what you could not, and name the roadmap rows you changed. CI must be green before it merges.
+ran and what you could not, and name the roadmap items you added or changed. CI must be green before it merges.
 By contributing you agree that your work is under the project's licence
 (`AGPL-3.0-only`, see [LICENSE](LICENSE)). Security problems go through [SECURITY.md](SECURITY.md), not a public issue.
