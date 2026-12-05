@@ -508,8 +508,7 @@
    "title": "Docs and install audit",
    "manual": "Documentation and a doc-drift unit test; Windows and macOS install steps read, not run"
   },
-  "73#2": {"title": "Docs and install audit (second row numbered 73)", "manual": "Documentation and a doc-drift unit test; Windows and macOS install steps read, not run"},
-  "78": {"title": "Node rolls itself back when a fresh update cannot connect", "manual": "Covered by Go tests (update_trial_test.go); the restart itself needs the lab update stage on a real node"}
- },
+  "78": {"title": "Node rolls itself back when a fresh update cannot connect", "manual": "Covered by Go tests (update_trial_test.go); the restart itself needs the lab update stage on a real node"},
   "79": {"title": "Signed release checksums", "manual": "Covered by Go tests (release_sign_test.go, with a signature made by the workflow script); the first signed release is checked by hand"}
+ }
 }
