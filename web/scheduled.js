@@ -44,6 +44,7 @@ function runLabel(r) {
   if (r.kind === 'skipped') return pill('skipped');
   if (r.kind === 'missed') return pill('skipped', 'missed');
   if (r.kind === 'not_started') return pill('failed', 'did not start');
+  if (r.kind === 'chain' && !r.status) return pill('cancelled', 'chain');
   return r.status ? pill(r.status) : pill('cancelled', 'deleted');
 }
 function runTook(r) {
@@ -104,6 +105,7 @@ function scRow(t) {
     : '<p class="hint">No runs yet.</p>';
   return row + `<div class="sc-detail">
     <div><h3>Request</h3><div class="sc-req">${esc(r.prompt)}</div><div class="sc-opts">${opts.join(' · ')}</div>
+      ${t.then ? `<p class="hint">Then runs <b>${esc(((state.templates || []).find((x) => x.id === t.then) || {}).name || 'a saved task that no longer exists')}</b> ${t.then_when === 'always' ? 'when this ends' : 'when this passes its tests'}.</p>` : ''}
       ${t.headless ? `<p class="hint">Headless. Run URL: <code>POST ${esc(location.origin)}/api/templates/${esc(t.id)}/run</code> with a <b>Run saved tasks</b> token.</p>` : ''}<div class="btns"><button class="small" data-act="sc-edit" data-id="${esc(t.id)}">Edit request…</button><button class="small" data-act="tpl-sched" data-id="${esc(t.id)}">${t.schedule ? 'Edit schedule…' : 'Schedule…'}</button></div></div>
     <div><h3>Last runs</h3>${hist}</div>
   </div>`;
@@ -163,13 +165,17 @@ function openTplEdit(id) {
   editTpl = (state.templates || []).find((t) => t.id === id);
   if (!editTpl) return;
   $('tpl-edit-name').value = editTpl.name; $('tpl-edit-prompt').value = editTpl.request.prompt; $('tpl-edit-headless').checked = !!editTpl.headless;
+  const others = (state.templates || []).filter((t) => t.id !== editTpl.id);
+  $('tpl-edit-then').innerHTML = '<option value="">Nothing (no chain)</option>' + others.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+  $('tpl-edit-then').value = editTpl.then || '';
+  $('tpl-edit-when').value = editTpl.then_when || 'passed';
   $('tpl-edit-err').classList.add('hidden');
   openModal('modal-tpl-edit');
   setTimeout(() => $('tpl-edit-prompt').focus(), 0);
 }
 $('tpl-edit-go').onclick = async () => {
   try {
-    await post(`/api/templates/${editTpl.id}`, { name: $('tpl-edit-name').value, request: { ...editTpl.request, prompt: $('tpl-edit-prompt').value }, headless: $('tpl-edit-headless').checked });
+    await post(`/api/templates/${editTpl.id}`, { name: $('tpl-edit-name').value, request: { ...editTpl.request, prompt: $('tpl-edit-prompt').value }, headless: $('tpl-edit-headless').checked, then: $('tpl-edit-then').value, then_when: $('tpl-edit-when').value });
     closeModal('modal-tpl-edit'); toast('Saved'); refresh();
   } catch (e) { $('tpl-edit-err').textContent = e.message; $('tpl-edit-err').classList.remove('hidden'); }
 };

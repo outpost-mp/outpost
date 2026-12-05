@@ -1,7 +1,7 @@
 package main
 
-// Documents in chat: the 📎 button takes PDF, DOCX, XLSX, ODT and CSV files
-// besides images. The controller reads each into text when the message is sent
+// Documents in chat: the 📎 button takes PDF, DOCX, XLSX, ODT, CSV, JSON and other
+// text or code files besides images. The controller reads each into text when the message is sent
 // (docextract.go) and keeps the text next to the chat (<chat>-docs/); the
 // message shows a chip with what was read, and the text goes to the model with
 // the message every time the conversation is answered.
@@ -34,8 +34,8 @@ func readChatDocs(in []imageUpload) ([]chatDoc, error) {
 	total := 0
 	for _, u := range in {
 		name := filepath.Base(strings.ReplaceAll(strings.TrimSpace(u.Name), "\\", "/"))
-		if docKind(name) == "" {
-			return nil, fmt.Errorf("%s: attach PDF, Word (.docx), Excel (.xlsx), OpenDocument (.odt) or CSV files", name)
+		if docKind(name) == "" && !isTextFile(name) {
+			return nil, fmt.Errorf("%s: attach PDF, Word, Excel, OpenDocument, CSV, JSON or other text and code files", name)
 		}
 		data := u.Data
 		if strings.HasPrefix(data, "data:") {

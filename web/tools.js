@@ -43,7 +43,7 @@ function visionProblem(planner) {
   return `${name} cannot read images. Load a Vision model (Qwen3.6 or Gemma 4 from the Models page) on that node, or plan with Claude or OpenRouter.`;
 }
 // Documents (chat only): read into text by the controller (docextract.go).
-const DOC_MAX = 5, DOC_EXT = /\.(pdf|docx|xlsx|odt|csv)$/i;
+const DOC_MAX = 5, DOC_EXT = /(\.(pdf|docx|xlsx|xlsm|odt|csv|tsv|txt|md|markdown|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|env|properties|xml|html?|css|svg|log|sql|sh|bash|zsh|ps1|bat|py|m?js|cjs|tsx?|jsx|go|rs|c|h|cc|cpp|hpp|java|kt|swift|rb|php|cs|lua|pl|r|scala|dart|vue|svelte|tex|rst|diff|patch|gradle|tf|proto|graphql|scad)|(^|\/)(dockerfile|makefile))$/i;
 function readDoc(file) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
@@ -69,7 +69,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
         try { docs.push(await readDoc(f)); } catch (e) { toast(e.message, 4000); }
         continue;
       }
-      if (!IMG_TYPES.includes(f.type)) { toast(`${f.name || 'That file'} is not ${withDocs ? 'an image or a PDF, DOCX, XLSX, ODT or CSV document' : 'a PNG, JPEG, WebP or GIF image'}`, 4000); continue; }
+      if (!IMG_TYPES.includes(f.type)) { toast(`${f.name || 'That file'} is not ${withDocs ? 'an image, a document (PDF, Word, Excel, CSV) or a text or code file such as JSON' : 'a PNG, JPEG, WebP or GIF image'}`, 4000); continue; }
       if (items.length >= IMG_MAX) { toast(`At most ${IMG_MAX} images per message`, 4000); break; }
       try { items.push(await readImage(f)); } catch (e) { toast(e.message, 4000); }
     }
@@ -84,8 +84,9 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
   const wanted = (f) => f.type.startsWith('image/') || (withDocs && DOC_EXT.test(f.name || ''));
   const box = $(pre + '-text');
   box.addEventListener('paste', (e) => { const fs = [...(e.clipboardData ? e.clipboardData.files : [])].filter(wanted); if (fs.length) { e.preventDefault(); add(fs); } });
-  const comp = box.closest('.composer, .chat-compose');
-  comp.addEventListener('dragover', (e) => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); comp.classList.add('drop-on'); } });
+  // Chat: the whole chat window takes drops, not just the composer.
+  const comp = (withDocs && box.closest('.chat-main')) || box.closest('.composer, .chat-compose');
+  comp.addEventListener('dragover', (e) => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; comp.classList.add('drop-on'); } });
   comp.addEventListener('dragleave', (e) => { if (!comp.contains(e.relatedTarget)) comp.classList.remove('drop-on'); });
   comp.addEventListener('drop', (e) => { comp.classList.remove('drop-on'); const fs = [...e.dataTransfer.files].filter(wanted); if (fs.length) { e.preventDefault(); add(fs); } });
   return { payload: () => items.map((i) => ({ name: i.name, data: i.data })), docs: () => docs.map((d) => ({ name: d.name, data: d.data })), clear: () => { items = []; docs = []; refresh(); }, refresh };
