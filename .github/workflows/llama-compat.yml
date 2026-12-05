@@ -67,6 +67,9 @@ jobs:
           state=$(gh release view "llama-compat-$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)
           if [ "$state" = "false" ] && [ "$FORCE" = "true" ]; then
             echo "llama-compat-$tag is published; rebuilding into it (force)"
+            # Back to a draft while the archives are replaced, so no controller sees archives that do not match the
+            # signed checksums; publish signs and publishes again.
+            gh release edit "llama-compat-$tag" --repo "$GITHUB_REPOSITORY" --draft=true
             echo "build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -218,6 +221,7 @@ jobs:
       - name: Sign the files of the published release
         env:
           GH_TOKEN: ${{ github.token }}
+          OUTPOST_SIGNING_KEY: ${{ secrets.OUTPOST_SIGNING_KEY }}
           TAG: ${{ inputs.tag }}
         run: |
           echo "$TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$' || { echo "give the llama.cpp tag, e.g. v1.1.0"; exit 1; }

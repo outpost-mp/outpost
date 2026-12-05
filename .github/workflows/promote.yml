@@ -72,17 +72,6 @@ jobs:
             printf '%s' "$JOBS" | jq -e --arg n "$need" 'any(.[]; .name==$n and .conclusion=="success")' >/dev/null \
               || { echo "::warning::CI job '$need' has not succeeded on dev's newest commit $DEV (run $RUN); nothing promoted tonight."; exit 0; }
           done
-          # The lab gate (off until the repository variable OUTPOST_REQUIRE_LAB is "true"): the lab posts the commit status
-          # lab/update = success on a dev commit after its update stage passed with the controller on that dev build
-          # (testing/lab_status.py, run by .gitea/workflows/lab.yml). Needs the secret OUTPOST_GITHUB_STATUS_TOKEN on the lab.
-          if [ "$REQUIRE_LAB" = true ]; then
-            LAB=$(gh api "repos/$GITHUB_REPOSITORY/commits/$DEV/status" --jq '[.statuses[]|select(.context=="lab/update")]|first|.state // "none"')
-            if [ "$LAB" != success ]; then
-              echo "::warning::The lab has not passed its update test on dev's newest commit $DEV (lab/update is '$LAB'); nothing promoted tonight. Run the lab update stage against the dev build, or run Promote by hand with skip_lab."
-              [ "$SKIP_LAB" = true ] || exit 0
-              echo "skip_lab is set: promoting without the lab test."
-            fi
-          fi
           # The soak runs from when CI first started on this commit, not from the commit's own date (anyone can set that).
           START=$(printf '%s' "$CI" | jq -r 'map(.created_at)|min')
           AGE=$(( ( $(date +%s) - $(date -d "$START" +%s) ) / 3600 ))
@@ -96,6 +85,20 @@ jobs:
             exit 1
           fi
           CODE=$(git diff --name-only "$MAIN" "$DEV" | grep -vE '^docs/|\.md$' | wc -l)
+          # The lab gate (documentation-only promotions publish no release and skip it; off until the repository variable OUTPOST_REQUIRE_LAB is "true"): the lab posts the commit status
+          # lab/update = success on a dev commit after its update stage passed with the controller on that dev build
+          # (testing/lab_status.py, run by .gitea/workflows/lab.yml). Needs the secret OUTPOST_GITHUB_STATUS_TOKEN on the lab.
+          if [ "$REQUIRE_LAB" = true ] && [ "$CODE" -gt 0 ]; then
+            LAB=$(gh api "repos/$GITHUB_REPOSITORY/commits/$DEV/status" --jq '[.statuses[]|select(.context=="lab/update")]|first|.state // "none"')
+            if [ "$LAB" != success ]; then
+              if [ "$SKIP_LAB" = true ]; then
+                echo "::warning::skip_lab is set: promoting without the lab update test (lab/update is '$LAB' on $DEV)."
+              else
+                echo "::warning::The lab has not passed its update test on dev's newest commit $DEV (lab/update is '$LAB'); nothing promoted tonight. Run the lab update stage against the dev build, or run Promote by hand with skip_lab."
+                exit 0
+              fi
+            fi
+          fi
           git push origin "$DEV:refs/heads/main"
           echo "Promoted dev ($DEV) to main."
           if [ "$CODE" -gt 0 ]; then
