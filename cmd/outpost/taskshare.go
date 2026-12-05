@@ -246,8 +246,10 @@ func (c *Controller) shareLookup(token string, countView bool) *Task {
 		for _, s := range c.shares {
 			if s.ID == found.ID {
 				s.Views++
+				if s.LastUsed == nil || now.Sub(*s.LastUsed) > time.Minute {
+					c.saveSharesLocked() // views are counted every time but saved at most once a minute
+				}
 				s.LastUsed = &now
-				c.saveSharesLocked()
 			}
 		}
 		c.shareMu.Unlock()
@@ -338,8 +340,10 @@ func shareMessages(t *Task) []shareMsg {
 		}
 		sm := shareMsg{Who: who}
 		switch m.Kind {
-		case "text", "answers", "steer", "error":
+		case "text", "answers", "steer":
 			sm.Text = m.Text
+		case "error":
+			sm.Text = "The task stopped with an error." // the detail can name nodes, models and paths
 		case "plan":
 			if m.Plan == nil {
 				continue
@@ -377,8 +381,8 @@ func (c *Controller) handleSharePage(w http.ResponseWriter, r *http.Request) {
 	if d.Title == "" {
 		d.Title = t.Prompt
 	}
-	if len(d.Title) > sharePageTitleLimit {
-		d.Title = d.Title[:sharePageTitleLimit] + "…"
+	if r := []rune(d.Title); len(r) > sharePageTitleLimit {
+		d.Title = string(r[:sharePageTitleLimit]) + "…"
 	}
 	if t.Ended != nil {
 		d.Ended = shareTimeStr(*t.Ended)
@@ -393,6 +397,9 @@ func (c *Controller) handleSharePage(w http.ResponseWriter, r *http.Request) {
 		if hasGitSegment(f.Path) {
 			continue
 		}
+		if len(d.Files) >= 2000 {
+			break
+		}
 		d.Files = append(d.Files, shareFile{f.Path, humanSize(f.Bytes)})
 	}
 	d.CanDownload = d.CanDownload && len(d.Files) > 0
@@ -403,7 +410,7 @@ func (c *Controller) handleSharePage(w http.ResponseWriter, r *http.Request) {
 
 func hasGitSegment(p string) bool {
 	for _, s := range strings.Split(filepath.ToSlash(p), "/") {
-		if s == ".git" {
+		if strings.EqualFold(strings.TrimRight(s, ". "), ".git") || strings.EqualFold(s, "git~1") {
 			return true
 		}
 	}
