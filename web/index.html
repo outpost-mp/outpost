@@ -1147,6 +1147,11 @@
     <label for="tpl-edit-prompt">Request</label>
     <textarea id="tpl-edit-prompt" rows="8"></textarea>
     <label class="toggle"><input type="checkbox" id="tpl-edit-headless"> <span><b>Headless</b>: runs without you. The planner asks no questions and the plan approves itself. Plans on a node (never a paid planner), commands run only on nodes with a sandbox on, and a run stops after 4 hours. A <b>Run saved tasks</b> token can start it.</span></label>
+    <label for="tpl-edit-then">Then run</label>
+    <select id="tpl-edit-then"></select>
+    <label for="tpl-edit-when">Run it when this task</label>
+    <select id="tpl-edit-when"><option value="passed">passed its tests</option><option value="always">ended, even if it failed</option></select>
+    <p class="hint" id="tpl-edit-chain-hint">A chain stops after 10 steps, if a step would repeat, or if a command was skipped (not approved) in the step before.</p>
     <p class="hint">The options (planner, project, peer review, fix rounds, node label) stay as saved. To change them, use <b>Edit first in New task</b> and save it again.</p>
     <div class="error-msg hidden" id="tpl-edit-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="tpl-edit-go">Save</button></div>
