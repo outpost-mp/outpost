@@ -32,10 +32,24 @@ func (c *Controller) releasePath(platform string) string {
 	return filepath.Join(c.releasesDir(), platform, "outpost"+exeSuffix(goos))
 }
 
+// releaseTempName reports whether name is one of the temporary files written into releases/ while a binary is
+// uploaded (.upload-*) or fetched from GitHub (.github-*).
+func releaseTempName(name string) bool {
+	return strings.HasPrefix(name, ".upload-") || strings.HasPrefix(name, ".github-")
+}
+
 func (c *Controller) loadReleases() {
 	c.releases = map[string]*Release{}
 	entries, _ := os.ReadDir(c.releasesDir())
 	for _, e := range entries {
+		if releaseTempName(e.Name()) && !e.IsDir() {
+			// An upload or a download from GitHub that a crash or power cut interrupted: nothing uses it at start,
+			// and each can be as large as a binary, so a few would fill the disk.
+			if os.Remove(filepath.Join(c.releasesDir(), e.Name())) == nil {
+				log.Printf("releases: removed the leftover temporary file %s", e.Name())
+			}
+			continue
+		}
 		b, err := os.ReadFile(filepath.Join(c.releasesDir(), e.Name(), "release.json"))
 		if err != nil {
 			continue
