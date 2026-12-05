@@ -194,7 +194,19 @@ sudo outpost install controller --restore outpost-backup-….opb
 ```
 
 (add `--force` to overwrite an existing controller's data; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
-prompt). Nodes reconnect on their own because the node keys and certificate come back unchanged.
+prompt). The backup is unpacked beside the data folder first and only put in place once all of it has been read,
+so a wrong passphrase or a damaged file changes nothing. With `--force` the running controller service is stopped
+first, and whatever was there (including files that were deleted after the backup) is moved to
+`.before-restore-<time>/` inside the data folder, not deleted; remove it once you are happy. A normal backup keeps
+each model's record (which repository, which files) but not the model files: after a restore those models show as
+failed with "click Retry" and download again. A backup is not a point-in-time snapshot: something written while it
+runs (a chat being answered) can be in it half old, half new. Nodes reconnect on their own because the node keys and certificate come back unchanged.
+
+**Before each controller update** the controller copies its small state files (settings, accounts, tokens, node
+list...) to `agent/state-before-<version>/` in the data folder, keeping the last two, and refuses to start the update
+if that copy fails. *Rollback* does not put them back by itself, because that would also undo changes made since
+(new users, new tokens). To undo by hand after a rollback: stop the controller, copy the files from the newest
+`state-before-<version>` over the data folder, start it.
 *Nightly backup* writes a copy to a folder on the controller (for example an NFS mount) about every
 24 hours and keeps the last 7. Its passphrase is stored encrypted with `secret.key`. Each copy is read back
 right after it is written (decrypted and unpacked in memory, nothing restored), and the Backup card says

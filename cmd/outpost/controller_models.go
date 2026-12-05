@@ -242,6 +242,10 @@ func (c *Controller) loadModels() {
 		if m.Status == "downloading" || m.Status == "resolving" {
 			m.Status, m.Error = "failed", "interrupted by a controller restart; click Retry to resume"
 		}
+		if m.Storage != "direct" && m.Status == "ready" && len(m.Files) > 0 && !modelFilesPresent(filepath.Join(c.modelsStoreDir(), e.Name()), m.Files) {
+			// A model record restored from a backup (the files are not in a normal backup) or files deleted by hand.
+			m.Status, m.Error = "failed", "the model files are missing on the controller; click Retry to download them again"
+		}
 		m.Vision = m.hasVision()
 		m.Embedding = isEmbeddingName(m.Name)
 		c.models[m.Name] = &m
@@ -734,4 +738,13 @@ func (c *Controller) handleHFFiles(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(out, func(i, j int) bool { return out[i].Bytes < out[j].Bytes })
 	sort.Strings(mmprojs)
 	writeJSON(w, 200, map[string]any{"repo": repo, "groups": out, "mmproj": mmprojs})
+}
+
+func modelFilesPresent(dir string, files []ModelFile) bool {
+	for _, f := range files {
+		if _, err := os.Stat(filepath.Join(dir, f.Path)); err != nil {
+			return false
+		}
+	}
+	return true
 }
