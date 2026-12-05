@@ -211,7 +211,7 @@ groups, templates, pictures and 3D models were missing from backups: make a new 
 sudo outpost install controller --restore outpost-backup-….opb
 ```
 
-(add `--force` to overwrite an existing controller's data; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
+(add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
 prompt). The backup is unpacked beside the data folder first and only put in place once all of it has been read,
 so a wrong passphrase or a damaged file changes nothing. With `--force` the running controller service is stopped
 first, and whatever was there (including files that were deleted after the backup) is moved to
