@@ -42,15 +42,17 @@ func TestExecNodesSkipPoolingNodes(t *testing.T) {
 		"main":    {ID: "main", ExecEnabled: true, Pool: []string{"lender"}},
 		"strict":  {ID: "strict", ExecEnabled: true, Pool: []string{"lender"}, Sandbox: "strict"},
 		"lenderS": {ID: "lenderS", ExecEnabled: true, Sandbox: "strict"},
+		"pics":    {ID: "pics", ExecEnabled: true},
+		"picsS":   {ID: "picsS", ExecEnabled: true, Sandbox: "strict"},
 	}
-	c.conns = map[string]*nodeConn{"plain": {}, "lender": {}, "main": {}, "strict": {}, "lenderS": {}}
-	c.lastHB = map[string]*Heartbeat{"plain": {}, "lender": {RPCEndpoint: "192.0.2.5:50052"}, "main": {}, "strict": {}, "lenderS": {RPCEndpoint: "192.0.2.6:50052"}}
+	c.conns = map[string]*nodeConn{"plain": {}, "lender": {}, "main": {}, "strict": {}, "lenderS": {}, "pics": {}, "picsS": {}}
+	c.lastHB = map[string]*Heartbeat{"plain": {}, "lender": {RPCEndpoint: "192.0.2.5:50052"}, "main": {}, "strict": {}, "lenderS": {RPCEndpoint: "192.0.2.6:50052"}, "pics": {ImageServer: true}, "picsS": {ImageServer: true}}
 	c.settings.Sandbox = "basic"
 	got, pooled := c.execNodesSplit()
-	if strings.Join(got, ",") != "lenderS,plain,strict" {
+	if strings.Join(got, ",") != "lenderS,picsS,plain,strict" {
 		t.Fatalf("exec nodes: %v", got)
 	}
-	if strings.Join(pooled, ",") != "lender,main" {
+	if strings.Join(pooled, ",") != "lender,main,pics" {
 		t.Fatalf("pooled: %v", pooled)
 	}
 }
