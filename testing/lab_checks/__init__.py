@@ -151,4 +151,4 @@ class Ctx:
 
 
 def load_all():
-    from . import core, apis, chat, projects, admin, cluster  # noqa: F401  (importing registers the checks)
+    from . import core, apis, chat, projects, admin, cluster, security  # noqa: F401  (importing registers the checks)

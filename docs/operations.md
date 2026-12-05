@@ -12,7 +12,15 @@ Every merge to `main` is built by GitHub Actions as the next patch version (0.8.
 (and when you click **Check now** in the Nodes page's update Details) and downloads the binaries for its own platform
 and for the platforms of the nodes it knows. Each file must match the release's `SHA256SUMS` and be an
 Outpost binary of that version, or it is discarded; accepted ones are kept exactly like a manual upload (listed under *Upload your own builds*), so **Update everything** and rollback work unchanged. `SHA256SUMS` catches
-corrupt downloads but is not signed, so it does not protect against a tampered repository. Under
+corrupt downloads. **Signed checksums:** the build workflow also signs `SHA256SUMS` with an Ed25519 key that is kept
+as a repository secret and publishes the signature as `SHA256SUMS.sig`. Once the matching public key is built into
+Outpost (`releaseSigningKey` in `cmd/outpost/release_sign.go`; the Updates tab then says "Releases must carry a valid
+signature"), a controller that follows the default repository refuses a release whose signature is missing or wrong, so
+changing a release's files is not enough to get a binary installed. It does not protect against someone who can push
+to `main` (the workflow signs what `main` builds), it is not code signing (Windows and macOS still see an unsigned
+program), and it is not checked for a repository you chose yourself or for a branch build. If you build your own
+releases from a fork, make your own key with the three lines at the top of `.github/sign-sums.sh`, or leave the key
+empty to keep unsigned releases. Under
 **Settings → Updates from a git host** you can switch the checks off, or switch on **Install them
 automatically**: idle nodes update first (busy ones are retried at the next check), then the
 controller (it waits up to 10 minutes for the nodes' downloads to finish first), and only when no task is planning, running or testing. **Update everything** on the Updates

@@ -245,6 +245,11 @@ func (c *Controller) checkGitHubRun(ctx context.Context) (latest string, fetched
 	if err != nil {
 		return latest, nil, err
 	}
+	if sumsSigRequired(src, branch) {
+		if err := checkSumsSig(ctx, src, rel.Tag, assets, sumBytes, token); err != nil {
+			return latest, nil, err
+		}
+	}
 	sums := parseSums(sumBytes)
 	if branch == "" { // a branch build never changes the suggested-models list
 		if err := c.updateCatalog(ctx, src, rel, latest, sums, token); err != nil {
@@ -489,7 +494,7 @@ func (c *Controller) ghViewLocked() map[string]any {
 	src := c.updShownLocked()
 	return map[string]any{
 		"check_hours": int(c.ghIntervalLocked() / time.Hour), "enabled": !c.settings.GitHubUpdatesOff, "auto_install": c.settings.GitHubAutoInstall,
-		"hold": c.settings.GitHubHoldVersion, "repo": src.URL(), "host": src.label(), "branch": c.settings.GitHubBranch,
+		"hold": c.settings.GitHubHoldVersion, "signed": sumsSigRequired(src, c.settings.GitHubBranch), "repo": src.URL(), "host": src.label(), "branch": c.settings.GitHubBranch,
 		"checked": s.Checked, "latest": s.Latest, "error": s.Error, "busy": s.Busy, "fetched": s.Fetched, "catalog": s.Catalog,
 	}
 }
