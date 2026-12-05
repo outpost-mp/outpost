@@ -2096,3 +2096,13 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .doc-chip.pasted { cursor: pointer; }
 .doc-chip.pasted:hover { border-color: var(--accent, #4f8cff); }
 #paste-text { width: 100%; resize: vertical; min-height: 12em; }
+/* Slash commands: the "/" list and the /help card (chatcmds.js) */
+.cmd-menu { display: grid; border: 1px solid var(--border); border-radius: 10px; background: var(--panel, var(--bg)); margin-bottom: 6px; overflow: hidden; max-height: 40vh; overflow-y: auto; }
+.cmd-opt { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; text-align: left; border: 0; background: none; color: inherit; padding: 7px 10px; font: inherit; cursor: pointer; }
+.cmd-opt.on, .cmd-opt:hover { background: var(--tint); }
+.help-card { max-height: 45vh; overflow-y: auto; gap: 4px; }
+.help-h { font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: 6px; }
+.help-row { display: grid; grid-template-columns: minmax(110px, 190px) minmax(0, 1fr); gap: 10px; font-size: 13px; }
+.help-card kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, monospace; background: var(--bg); }
+.help-tips { margin: 0; padding-left: 18px; }
+@media (max-width: 600px) { .help-row { grid-template-columns: minmax(0, 1fr); gap: 0; } }
