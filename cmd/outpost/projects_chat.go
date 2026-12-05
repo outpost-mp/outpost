@@ -572,6 +572,11 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
 	ws := &webStats{}
+	for _, m := range hist {
+		if m.Role == "user" {
+			ws.seedUserURLs(m.Text)
+		}
+	}
 	if webOn {
 		pr.web = func(call toolCall) string {
 			return c.runChatTool(ctx, wireCalls([]toolCall{call})[0], resCap, ws)

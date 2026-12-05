@@ -313,7 +313,9 @@ const actionDeclined = "The person did not approve this, so it was not done. Say
 
 // confirm shows the card and waits; the yes also covers a typed command.
 func (ct *clusterTools) confirm(ctx context.Context, kind, title, what, quote, note string) bool {
-	return ct.confirmAlways(ct.isTainted(), ctx, kind, title, what, quote, note)
+	// A chat with connectors on takes its tool descriptions from outside servers, so Always allow does not apply
+	// to cluster actions there either (AT-12).
+	return ct.confirmAlways(ct.isTainted() || ct.conn != nil, ctx, kind, title, what, quote, note)
 }
 
 // confirmAlways is confirm where the caller says whether "Always allow" must be ignored (outside text is in the answer).

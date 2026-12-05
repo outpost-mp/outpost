@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -65,6 +66,61 @@ type webStats struct {
 	problem         string // first thing that went wrong, shown to the user
 	outside         bool   // the answer used text from outside the cluster (a search, a page read, a document from a link)
 	onTaint         func() // called once outside text is first used (cluster tools stop honouring Always allow)
+	// AT-11: once the answer holds outside text, read_page opens only an address the person wrote or a search
+	// result of this answer gave. Private text could otherwise be sent out in an address.
+	userURLs, foundURLs map[string]bool
+}
+
+var pageURLRe = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `)\]]+`)
+
+// pageKey normalises an address for comparison: no fragment, no trailing slash or punctuation, lower-case host.
+func pageKey(raw string) string {
+	raw = strings.TrimRight(strings.TrimSpace(raw), ".,;:!?")
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	u.Fragment = ""
+	u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+	return strings.TrimRight(u.String(), "/")
+}
+
+// seedUserURLs records the addresses in the person's own messages.
+func (s *webStats) seedUserURLs(texts ...string) {
+	if s.userURLs == nil {
+		s.userURLs = map[string]bool{}
+	}
+	for _, t := range texts {
+		for _, m := range pageURLRe.FindAllString(t, -1) {
+			if k := pageKey(m); k != "" {
+				s.userURLs[k] = true
+			}
+		}
+	}
+}
+
+func (s *webStats) addFound(res []searchResult) {
+	if s.foundURLs == nil {
+		s.foundURLs = map[string]bool{}
+	}
+	for _, r := range res {
+		if k := pageKey(r.URL); k != "" {
+			s.foundURLs[k] = true
+		}
+	}
+}
+
+// pageBlocked: the answer holds outside text and the address is neither the person's nor from this answer's search.
+func (c *Controller) pageBlocked(ctx context.Context, st *webStats, raw string) bool {
+	marked := st.tainted() || projectCtxFrom(ctx).tainted()
+	if ct := clusterToolsFrom(ctx); ct != nil && ct.isTainted() {
+		marked = true
+	}
+	if !marked {
+		return false
+	}
+	k := pageKey(raw)
+	return k == "" || !(st.userURLs[k] || st.foundURLs[k])
 }
 
 // taint records that outside text is in this answer.
@@ -138,9 +194,13 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 		}
 		st.searches++
 		st.engine = engine
+		st.addFound(res)
 		st.taint()
 		return searchClip(formatResults(res), capChars)
 	case "read_page":
+		if c.pageBlocked(ctx, st, args.URL) {
+			return "Error: this answer already holds text from outside, so only an address the person wrote or one from this answer's search results can be opened. Ask the person to paste the address."
+		}
 		// Always refuses internal addresses, whatever the pasted-links setting says: a search result
 		// is untrusted and could tell the model to fetch something on the home network.
 		text, err := fetchPageText(ctx, args.URL, false)
@@ -163,6 +223,11 @@ func (c *Controller) chatWithTools(ctx context.Context, infer inferFn, hist []Ch
 
 func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []ChatMessage, ctxTok, maxOut int, ts chatToolset) (*InferenceOutput, *webStats, error) {
 	st := &webStats{}
+	for _, m := range hist {
+		if m.Role == "user" {
+			st.seedUserURLs(m.Content)
+		}
+	}
 	defer func() {
 		if st.tainted() {
 			outsideFrom(ctx).set()

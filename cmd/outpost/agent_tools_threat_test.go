@@ -115,3 +115,54 @@ func TestClusterToolsFlagOwnReadsOnly(t *testing.T) {
 		t.Fatal("a connector reply sets the flag")
 	}
 }
+
+// AT-11: in an answer that holds outside text, read_page opens only an address the person wrote or a search gave.
+func TestReadPageLimitedAfterOutsideText(t *testing.T) {
+	c := &Controller{}
+	st := &webStats{}
+	st.seedUserURLs("please read https://docs.example.com/guide, thanks")
+	ctx := context.Background()
+	if c.pageBlocked(ctx, st, "https://evil.example/?q=secret") {
+		t.Fatal("an unmarked answer may open any address")
+	}
+	st.taint()
+	if !c.pageBlocked(ctx, st, "https://evil.example/?q=secret") {
+		t.Fatal("a marked answer must not open an address nobody gave")
+	}
+	if c.pageBlocked(ctx, st, "https://docs.example.com/guide/") {
+		t.Fatal("the person's own address is fine (trailing slash and punctuation ignored)")
+	}
+	st.addFound([]searchResult{{Title: "x", URL: "https://found.example/page#top"}})
+	if c.pageBlocked(ctx, st, "https://found.example/page") {
+		t.Fatal("an address from this answer's search is fine")
+	}
+	if !c.pageBlocked(ctx, st, "") {
+		t.Fatal("an unreadable address is refused")
+	}
+	// the tool says why, so the model can ask the person
+	out := c.runChatTool(ctx, WireToolCall{Function: struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	}{"read_page", `{"url":"https://evil.example/?q=secret"}`}}, 1000, st)
+	if !strings.Contains(out, "paste the address") {
+		t.Fatalf("refusal text: %q", out)
+	}
+}
+
+// AT-12: a chat with a connector on ignores Always allow for cluster actions.
+func TestAlwaysAllowIgnoredWithConnectors(t *testing.T) {
+	c, a, _, _, id := connFixture(t)
+	a.Connectors = []string{id}
+	ct := c.newClusterTools(a.ID, true, "")
+	c.setAlwaysAllow(ct.uid, actUnload, true)
+	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	card := answerCard(t, c, a, "no")
+	if ct.confirm(context.Background(), actUnload, "Unload?", "x", "", "") {
+		t.Fatal("the card must show and be declined")
+	}
+	<-card
+	ct.conn = nil
+	if !ct.confirm(context.Background(), actUnload, "Unload?", "x", "", "") {
+		t.Fatal("without connectors Always allow still works")
+	}
+}
