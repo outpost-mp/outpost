@@ -666,7 +666,16 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	reply, rq := splitResearchBlocks(reply)
 	reply, threads := splitThreadBlocks(reply)
 	reply, sends := splitToThreadBlocks(reply)
-	reply = restore(reply)
+	reply, rq = restore(reply), restore(rq)
+	for i := range asks { // a block may hold a code example: put it back
+		asks[i] = restore(asks[i])
+	}
+	for i := range threads {
+		threads[i].title, threads[i].brief = restore(threads[i].title), restore(threads[i].brief)
+	}
+	for i := range sends {
+		sends[i].message = restore(sends[i].message)
+	}
 	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
 	reply, offer := c.takeOffer(reply, scope)
 	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: routed}

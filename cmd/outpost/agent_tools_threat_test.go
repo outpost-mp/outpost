@@ -67,18 +67,51 @@ func TestBlocksInsideFencesAreQuotation(t *testing.T) {
 	}
 }
 
-// AT-3: a finished task that read outside text marks its report; a plain one does not.
+// AT-3: a task held for outside text marks what reads it; a plain one does not.
 func TestTaskOutside(t *testing.T) {
-	c := &Controller{tasks: map[string]*Task{}, projects: map[string]*Project{}}
-	if c.taskOutside(&Task{}) {
+	c := &Controller{}
+	if c.taskOutside(&Task{}) || c.taskOutside(nil) {
 		t.Fatal("plain task")
 	}
 	if !c.taskOutside(&Task{HoldReason: plannerWebHold}) {
 		t.Fatal("held task")
 	}
-	c.projects["p1"] = &Project{ID: "p1", GitURL: "https://example.com/r.git"}
-	c.projects["p2"] = &Project{ID: "p2"}
-	if !c.taskOutside(&Task{ProjectID: "p1"}) || c.taskOutside(&Task{ProjectID: "p2"}) {
-		t.Fatal("git-cloned project only")
+}
+
+// A code example inside a block survives the quotation masking.
+func TestBlockWithCodeKeepsCode(t *testing.T) {
+	text := "[start task]\nadd this:\n```go\nfunc A() {}\n```\n[/start task]"
+	masked, restore := maskQuoted(text)
+	_, asks := splitTaskBlocks(masked)
+	if len(asks) != 1 {
+		t.Fatalf("block not read: %v", asks)
+	}
+	if got := restore(asks[0]); !strings.Contains(got, "func A() {}") || strings.Contains(got, "\x00") {
+		t.Fatalf("code lost: %q", got)
+	}
+}
+
+// The mark of the message being answered counts; older marks do not copy themselves forward.
+func TestLastUserOutside(t *testing.T) {
+	ch := &Chat{Messages: []ChatMsg{{Role: "user", Outside: true}, {Role: "assistant", Outside: true}, {Role: "user"}}}
+	if lastUserOutside(ch) {
+		t.Fatal("only the newest user message counts")
+	}
+	ch.Messages = append(ch.Messages, ChatMsg{Role: "assistant"}, ChatMsg{Role: "user", Outside: true})
+	if !lastUserOutside(ch) {
+		t.Fatal("marked brief")
+	}
+}
+
+// The cluster tools' own reads set the answer's flag; the mark inherited from history does not.
+func TestClusterToolsFlagOwnReadsOnly(t *testing.T) {
+	f := &outsideFlag{}
+	ct := &clusterTools{tainted: true, flag: f}
+	if f.get() {
+		t.Fatal("inherited mark must not set the flag")
+	}
+	ct.setConnTainted("conn1")
+	if !f.get() {
+		t.Fatal("a connector reply sets the flag")
 	}
 }

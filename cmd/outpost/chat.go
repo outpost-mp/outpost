@@ -624,7 +624,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		}
 		found.apply(&msg)
 		// The mark is saved on the answer in every chat (not only projects), so the next turns still ask first (AT-2).
-		msg.Outside = outFlag.get() || (proj != nil && (pj.tainted() || chatOutside(ch)))
+		// Only this answer's own reads and the message it answers count, never older marks: otherwise one mark would
+		// copy itself onto every later answer and never lapse.
+		msg.Outside = outFlag.get() || pj.tainted() || lastUserOutside(ch)
 		if pref != chatResearch && msg.Error == "" {
 			switch {
 			case cloud:
@@ -876,6 +878,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	if loadedModel := loaded; !smallModel(loadedModel) {
 		clusterOn := c.clusterToolsOn()
 		if ct = c.newClusterTools(chatID, pj == nil, node); ct != nil {
+			ct.flag = outsideFrom(ctx) // what this answer reads through the tools marks it (not the history's mark)
 			ct.noCluster = !clusterOn
 			ct.conn = c.newConnectorTools(chatID, ct.user) // outside MCP servers: only for a node's model, never a cloud one
 			if clusterOn || ct.conn != nil {
@@ -936,9 +939,6 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			lost = node
 		}
 		return ChatMsg{Role: "assistant", Node: name, Error: err.Error(), Note: note, Runs: run.done(), Reads: readsOf(pj, ct)}, lost
-	}
-	if ct != nil && ct.isTainted() { // a connector reply, a task that read outside text, a web look-up
-		outsideFrom(ctx).set()
 	}
 	text := out.Text
 	if out.FinishReason == "length" {

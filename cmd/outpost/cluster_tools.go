@@ -65,6 +65,7 @@ type clusterTools struct {
 	conn      *connectorTools
 	noCluster bool
 	connSrc   map[string]bool // connectors whose replies are in this answer
+	flag      *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
 }
 
 // newClusterTools is nil when the chat has no owner account that may use them or the setting is off.
@@ -97,6 +98,7 @@ func (ct *clusterTools) setTainted() {
 	ct.mu.Lock()
 	ct.tainted = true
 	ct.mu.Unlock()
+	ct.flag.set()
 }
 
 func (ct *clusterTools) isTainted() bool {
@@ -113,6 +115,7 @@ func (ct *clusterTools) setConnTainted(id string) {
 	}
 	ct.connSrc[id] = true
 	ct.mu.Unlock()
+	ct.flag.set()
 }
 
 // taintedApartFrom: outside text from a source other than this connector (the web, a document, another connector).

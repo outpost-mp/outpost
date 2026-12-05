@@ -130,6 +130,21 @@ func chatOutside(ch *Chat) bool {
 	return false
 }
 
+// lastUserOutside: the newest user message carries the mark (a thread brief or report from a marked answer).
+func lastUserOutside(ch *Chat) bool {
+	if ch == nil {
+		return false
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	for i := len(ch.Messages) - 1; i >= 0; i-- {
+		if ch.Messages[i].Role == "user" {
+			return ch.Messages[i].Outside
+		}
+	}
+	return false
+}
+
 // outsideTurns is how many user turns an answer's outside mark lasts: the next outsideTurns-1 requests still ask first.
 const outsideTurns = 3
 
