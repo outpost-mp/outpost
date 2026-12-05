@@ -20,6 +20,11 @@ The Linux sandbox tests (`internal/sandbox/linux_test.go`) run real sandboxed co
 
 Every pull request also runs `govulncheck` (informational: it reports, it does not block).
 
+`TestLockOrder` (`cmd/outpost/lockcheck_test.go`) reads the package's source and fails when a function
+takes a lock it already holds (through a helper such as `c.nodeLabel()` under `c.mu`) or when two places take
+the same two locks in opposite orders. Either one freezes the controller. A false alarm goes in
+`lockCheckAllow` in that file, with the reason.
+
 ## End-to-end rig (no model, no API key)
 `testing/e2e/run.sh up` builds with `-tags e2e`, starts a real controller and a real node on
 127.0.0.1, a stub Claude API (`mock_claude.py`, key `sk-test-key`) and a fake llama-server
