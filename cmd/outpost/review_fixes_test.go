@@ -80,3 +80,23 @@ func TestGitEnvPlainUserGetsNoAccountIdentity(t *testing.T) {
 		t.Errorf("admin case wrong: %s", joined)
 	}
 }
+
+// A former address of the repository must never be fetched from: GitHub only
+// redirects it while nobody else holds the old account name.
+func TestFormerRepoAddressesBecomeTheDefault(t *testing.T) {
+	for _, in := range []string{"markpruden/outpost", "https://github.com/64fedoras/outpost", "https://github.com/MarkPruden/outpost.git", "git@github.com:markpruden/outpost.git"} {
+		s, err := parseUpdateSource(in, "")
+		if err != nil {
+			t.Fatalf("%s: %v", in, err)
+		}
+		if s.Path != ghDefaultRepo || s.Host != "github.com" || s.stored() != "" {
+			t.Errorf("%s parsed as %s (stored %q), want the default", in, s.URL(), s.stored())
+		}
+	}
+	if s, _ := parseUpdateSource("https://gitea.example.local/markpruden/outpost", "gitea"); s.Host != "gitea.example.local" {
+		t.Errorf("another server's repository of the same name was rewritten: %s", s.URL())
+	}
+	if compatRepo() != ghDefaultRepo || strings.Contains(sourceURL, "markpruden") {
+		t.Error("llama.cpp builds or the source link still use a former address")
+	}
+}

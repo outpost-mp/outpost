@@ -71,7 +71,7 @@ async function loadSettings() {
   $('set-bestofn').value = settings.best_of_n || 'hard';
   $('set-instr').value = settings.instructions || '';
   $('set-ghrepo').value = settings.github_repo || '';
-  $('set-ghrepo').placeholder = settings.github_repo_default || 'https://github.com/markpruden/outpost';
+  $('set-ghrepo').placeholder = settings.github_repo_default || 'https://github.com/outpost-mp/outpost';
   $('set-ghkind').value = settings.update_host_kind || '';
   $('set-llbuild').value = settings.llama_build || '';
   $('set-llrepo').value = settings.llama_repo || '';
