@@ -491,6 +491,28 @@
    "e2e": [
     "labsuite.py"
    ]
+  },
+  "71#2": {
+   "title": "Review fixes and freeze watchdog",
+   "manual": "Covered by Go tests; no lab check"
+  },
+  "72#2": {
+   "title": "Outside text cannot start work without a click",
+   "manual": "Covered by Go tests; no lab check"
+  },
+  "73": {
+   "title": "Docs and install audit",
+   "manual": "Documentation and a doc-drift unit test; Windows and macOS install steps read, not run"
+  },
+  "74": {
+   "title": "MCP client connectors",
+   "e2e": [
+    "connectors.py"
+   ]
+  },
+  "73#2": {
+   "title": "Docs and install audit",
+   "manual": "Docs only; no check"
   }
  }
 }

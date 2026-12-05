@@ -76,7 +76,7 @@ or `outpost-windows-amd64.exe`. Release binaries are unsigned; see [docs/BUILDIN
 
 ### Controller (Linux, systemd)
 
-One paste that downloads the latest release for this machine (amd64 or arm64), checks it against the published `SHA256SUMS` and installs the controller:
+One paste that downloads the latest release for this machine (amd64 or arm64), checks it against the published `SHA256SUMS` and installs the controller (needs `curl`, `sudo` and systemd):
 
 ```bash
 A=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); B=https://github.com/outpost-mp/outpost/releases/latest/download; cd ~ && curl -fsSLO $B/outpost-linux-$A && curl -fsSL $B/SHA256SUMS | grep " outpost-linux-$A\$" | sha256sum -c - && sudo chmod +x ~/outpost-linux-$A && sudo ~/outpost-linux-$A install controller
@@ -88,7 +88,7 @@ Or, with the binary already on the machine (downloaded by hand or copied over):
 sudo chmod +x ~/outpost-linux-amd64 && sudo ~/outpost-linux-amd64 install controller
 ```
 
-Replace the address with the one your nodes will use to reach the controller. The first install sets
+The controller's address is detected automatically; add `--advertise https://HOST:8443` only if nodes must reach it by another name or address. If the machine runs a firewall (for example `sudo ufw allow 8443/tcp`), open the web UI port 8443 on it yourself: the install opens only the nodes' file-sharing port 8444, and only on nodes. The first install sets
 no password: open the web UI straight away and choose one on the "Set up Outpost" screen. Whoever
 opens it first sets the password, and by default only LAN addresses are accepted for this step.
 
@@ -116,7 +116,7 @@ Outpost ships as one binary, and it is built so that most things you depend on c
 
 | Piece | Where it lives | How it gets updated |
 | --- | --- | --- |
-| **Outpost itself** (controller, node, web UI) | One binary per platform. The web UI, the licence, Mermaid for diagrams and the Go libraries (vendored) are inside it. On Linux x64 it also carries `libgomp`, which llama.cpp needs and minimal installs lack. | The **Updates** tab. The controller checks this project's GitHub releases (or a repository you choose), verifies each download against `SHA256SUMS`, and updates idle nodes first, then itself. Every machine keeps the previous version, and a bad update rolls back by itself. |
+| **Outpost itself** (controller, node, web UI) | One binary per platform. The web UI, the licence, Mermaid for diagrams and the Go libraries (vendored) are inside it. On Linux x64 it also carries `libgomp`, which llama.cpp needs and minimal installs lack. | The update bar on the **Nodes** page. The controller checks this project's GitHub releases (or a repository you choose), verifies each download against `SHA256SUMS`, and updates idle nodes first, then itself. Every machine keeps the previous version, and a bad update rolls back by itself. |
 | **llama.cpp** (runs the models) | **Not in the binary.** The controller downloads the official llama.cpp release for each node's platform and GPU, once, and serves it to the nodes. | Automatically, with no Outpost update. Before a model loads, the controller looks at llama.cpp's newest release (the list is cached for an hour) and installs it on the node if it is newer. A node keeps the build it uses plus the previous one. If a newer build cannot be installed or does not run on that machine, the build that already worked stays, and a model that will not load on a freshly installed build sends the node back to its previous one. **Settings → Updates → llama.cpp builds** can hold nodes to one build or take builds from another GitHub repository; the default is the newest release. |
 | **Suggested models** | `catalog.json`, published with each Outpost release. | The controller fetches the newest list on top of the one built in: entries are updated and added, none removed, so new models appear on the Models page without updating Outpost. |
 | **Models** | Downloaded from Hugging Face onto the node (or copied from another node). | When you pick a model. Nothing is bundled. |
@@ -144,6 +144,7 @@ The full list of known limits is in the [user guide](docs/known-limits.md).
 | [docs/BUILDING.md](docs/BUILDING.md) | Verifying downloads, building from source |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Data folders, node connection, task lifecycle, update flow |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Roadmap and feature list: what was built, what is proposed or dropped, what is untested |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Changing the code: set-up, code map, rules, concurrency pitfalls, the doc checks |
 | [testing/README.md](testing/README.md) | The local test rig |
 
 ## License

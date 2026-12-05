@@ -530,7 +530,8 @@ func (cn *connectorTools) run(ctx context.Context, ct *clusterTools, name string
 	if cur := cn.c.connByID(x.ID); cur == nil || cur.policy(t.Name) == connOff {
 		return "Error: this tool has been switched off."
 	}
-	if x.policy(t.Name) != connAlways {
+	// The person's own "Always allow" for this exact connector tool still counts after outside text arrives (it is their per-tool grant); cluster actions do not get that.
+	if x.policy(t.Name) != connAlways && !ct.c.alwaysAllowed(ct.uid, connKind(x.ID, t.Name)) {
 		quote, _ := json.MarshalIndent(args, "", "  ")
 		q := string(quote)
 		if r := []rune(q); len(r) > 600 {
