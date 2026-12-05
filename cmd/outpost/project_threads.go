@@ -162,7 +162,7 @@ func (c *Controller) ensureMainChat(projectID string) {
 // startProjectThreads starts one thread per block from the project chat parentID: a new
 // conversation of the project with the brief as its first message, answered by the same choice
 // of model as the project chat. It returns the new threads' ids.
-func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []threadBlock) ([]string, error) {
+func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []threadBlock, outside bool) ([]string, error) {
 	par := c.getChat(parentID)
 	if par == nil {
 		return nil, errors.New("the project chat is gone")
@@ -190,7 +190,7 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 		c.chats[ch.ID] = ch
 		c.chatMu.Unlock()
 		ch.mu.Lock()
-		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: b.brief, From: threadFrom, At: now})
+		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: b.brief, From: threadFrom, Outside: outside, At: now})
 		c.beginAnswerLocked(ch, nil, 0) // unlocks ch.mu
 		ids = append(ids, ch.ID)
 	}

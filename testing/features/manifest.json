@@ -505,10 +505,16 @@
    "manual": "Covered by Go tests; no lab check"
   },
   "73#2": {
-   "title": "Docs and install audit",
+   "title": "Docs and install audit (second row numbered 73)",
    "manual": "Documentation and a doc-drift unit test; Windows and macOS install steps read, not run"
   },
-  "73#2": {"title": "Docs and install audit (second row numbered 73)", "manual": "Documentation and a doc-drift unit test; Windows and macOS install steps read, not run"},
-  "78": {"title": "Node rolls itself back when a fresh update cannot connect", "manual": "Covered by Go tests (update_trial_test.go); the restart itself needs the lab update stage on a real node"}
+  "78": {
+   "title": "Node rolls itself back when a fresh update cannot connect",
+   "manual": "Covered by Go tests (update_trial_test.go); the restart itself needs the lab update stage on a real node"
+  },
+  "74": {
+   "title": "Outside-text rule closed up (threads, git projects, planner pages, text calls)",
+   "manual": "Covered by Go tests; real local models untested"
+  }
  }
 }

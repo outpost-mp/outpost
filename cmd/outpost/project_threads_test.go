@@ -109,7 +109,7 @@ func TestProjectChatStartsThread(t *testing.T) {
 		t.Fatalf("state %q", s)
 	}
 	// A thread cannot start threads.
-	if _, err := c.startProjectThreads(p, th.ID, []threadBlock{{title: "x", brief: "y"}}); err == nil {
+	if _, err := c.startProjectThreads(p, th.ID, []threadBlock{{title: "x", brief: "y"}}, false); err == nil {
 		t.Fatal("a thread started a thread")
 	}
 }
