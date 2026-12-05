@@ -698,6 +698,11 @@
           <div class="hint" id="set-idle-now"></div>
           <div class="modal-foot"><button class="primary" id="set-idle-save">Save</button></div>
         </div>
+        <div class="section-head"><h2>Model copies on the controller</h2></div>
+        <div class="card">
+          <p class="hint">A model you chose to store on the controller is sent to a node when it first needs it. By default the controller then frees its copy: the node keeps the model and other nodes copy it from there over the LAN. It stays in the library and can be downloaded again from Hugging Face.</p>
+          <label class="check"><input type="checkbox" id="set-keep-copies"> Keep the controller's copy as well</label>
+        </div>
         <div class="section-head"><h2>Memory pooling</h2></div>
         <div class="card">
           <p class="hint"><b>Off by default. Trusted home or lab networks only.</b> Pooling lets nodes lend RAM and VRAM to a model on another node through llama.cpp's RPC mode. That traffic (model data and activations) crosses the LAN <b>unencrypted</b>, and the lending node has <b>no authentication</b> beyond allowing only the main node's IP address, which a hostile device on the same network can spoof. A lending node opens its pool port only while a pool is running and closes it when the pool ends. Turning pooling off dissolves every pool and unloads the pooled models.</p>
