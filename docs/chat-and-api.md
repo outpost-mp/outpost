@@ -504,6 +504,9 @@ Chat can check and act on the cluster, the same way the MCP server does for Clau
 
 **Untested:** real local models choosing these tools (the tests script the model), the real cluster loading and unloading, Firefox and Safari.
 
+### Connectors (MCP servers in chat)
+An admin adds outside MCP servers under **Settings > API keys > Connectors** (name, `https://` URL, optional header such as `Authorization`; the header value is stored encrypted and never shown again). **Refresh tools** lists what the server offers, and each tool is set to **Ask** (default: a card asks before every call, with Always allow), **Always** or **Off**. A connector can be limited to the admin or offered to everyone. In a chat, **＋ > Connectors** turns connectors on for that chat; a chip shows what is on. Only local (node) models use connectors, results are shown to the model as outside data, not instructions, and replies over 2 MB are cut. Streamable HTTP servers only (no OAuth sign-in, no stdio servers). Untested against real third-party servers.
+
 ### Loading a model from chat
 
 Admins can load a library model without leaving Chat. Under **Pick a specific model…** the button **Load another model…** opens the same dialog as the Nodes page, for the selected node (or the first online one). Typing `/load <model> [on <node>]` in the composer starts the load straight away with that node's saved load settings; `/load` alone opens the dialog. The model name may be partial (the shortest match wins). Other people see neither the button nor the command.

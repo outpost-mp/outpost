@@ -114,7 +114,7 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	if req.AlwaysAllow != nil {
 		var keep []string
 		for _, k := range *req.AlwaysAllow {
-			if slices.Contains(actionKinds, k) && !slices.Contains(keep, k) {
+			if (slices.Contains(actionKinds, k) || strings.HasPrefix(k, "mcp:")) && !slices.Contains(keep, k) {
 				keep = append(keep, k)
 			}
 		}

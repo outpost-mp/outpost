@@ -38,7 +38,8 @@ async function loadPrefs() {
   $('pref-task').placeholder = p.cluster_task_instructions ? 'Cluster default: ' + p.cluster_task_instructions : 'Cluster default: none';
   const kinds = { start_task: 'Start tasks', load_model: 'Load models', unload_model: 'Unload models' }, al = p.always_allow || [];
   $('pref-allow-row').classList.toggle('hidden', !al.length);
-  $('pref-allow').innerHTML = al.map((k) => `<span class="chip">${esc(kinds[k] || k)} <button type="button" class="link-btn" data-ask-again="${esc(k)}">Ask again</button></span>`).join(' ');
+  const kindLabel = (k) => kinds[k] || (k.startsWith('mcp:') ? 'Use ' + (k.split(':').slice(2).join(':') || 'a connector tool') : k);
+  $('pref-allow').innerHTML = al.map((k) => `<span class="chip">${esc(kindLabel(k))} <button type="button" class="link-btn" data-ask-again="${esc(k)}">Ask again</button></span>`).join(' ');
   $('pref-allow').onclick = async (e) => {
     const b = e.target.closest('[data-ask-again]'); if (!b) return;
     try { await post('/api/me/prefs', { always_allow: al.filter((k) => k !== b.dataset.askAgain) }); loadPrefs(); } catch (err) { toast(err.message); }

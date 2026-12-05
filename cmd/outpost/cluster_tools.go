@@ -59,6 +59,9 @@ type clusterTools struct {
 	mu     sync.Mutex
 	notes  []string
 	onNote func([]string)
+	// connectors: outside MCP servers (connectors.go). noCluster is set when only those are on (the cluster tools setting is off).
+	conn      *connectorTools
+	noCluster bool
 }
 
 // newClusterTools is nil when the chat has no owner account that may use them or the setting is off.
@@ -126,6 +129,9 @@ var clusterToolDefs = map[string]agentTool{
 
 // names of the tools this person's chat is offered, in order.
 func (ct *clusterTools) names() []string {
+	if ct.noCluster {
+		return nil
+	}
 	n := []string{"cluster_status", "list_models", "list_tasks", "task_status", "task_files"}
 	if ct.plain {
 		n = append(n, actStartTask)
@@ -141,10 +147,27 @@ func (ct *clusterTools) tools() []agentTool {
 	for _, n := range ct.names() {
 		out = append(out, clusterToolDefs[n])
 	}
+	if ct.conn != nil {
+		out = append(out, ct.conn.defs...)
+	}
 	return out
 }
 
-func (ct *clusterTools) has(name string) bool { return slices.Contains(ct.names(), name) }
+func (ct *clusterTools) has(name string) bool {
+	return slices.Contains(ct.names(), name) || ct.conn.has(name)
+}
+
+// system is the text added to the system message for these tools.
+func (ct *clusterTools) system() string {
+	s := ""
+	if !ct.noCluster {
+		s = clusterSystem
+	}
+	if ct.conn != nil {
+		s += connectorSystem
+	}
+	return s
+}
 
 func intArg(a map[string]any, k string) int {
 	switch v := a[k].(type) {
@@ -167,6 +190,9 @@ func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) st
 	}
 	if !ct.has(call.Name) {
 		return "Error: this tool is not available to the person you are talking to."
+	}
+	if ct.conn.has(call.Name) {
+		return searchClip(ct.conn.run(ctx, ct, call.Name, args), capChars)
 	}
 	text, _ := ct.exec(ctx, call.Name, args)
 	return searchClip(text, capChars)
@@ -262,7 +288,7 @@ func (c *Controller) alwaysAllowed(uid, kind string) bool {
 }
 
 func (c *Controller) setAlwaysAllow(uid, kind string, on bool) {
-	if !slices.Contains(actionKinds, kind) {
+	if !slices.Contains(actionKinds, kind) && !strings.HasPrefix(kind, "mcp:") {
 		return
 	}
 	c.mu.Lock()

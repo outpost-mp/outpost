@@ -159,7 +159,7 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		rounds = maxProjectToolRounds
 	}
 	if ts.cluster != nil {
-		msgs[0].Content += clusterSystem
+		msgs[0].Content += ts.cluster.system()
 		tools = append(tools, ts.cluster.tools()...)
 	}
 	if ts.run != nil {
