@@ -255,11 +255,22 @@ func TestSandboxDevNarrowed(t *testing.T) {
 	if r.err != nil || r.exit != 0 || !strings.Contains(r.stdout, "fine") {
 		t.Fatalf("named devices should work: %+v", r)
 	}
-	refused := map[string]string{"create in /dev": "touch /dev/outpost-sandbox-test"}
-	for _, dev := range []string{"/dev/kmsg", "/dev/mem", "/dev/sda", "/dev/vda", "/dev/nvme0n1", "/dev/loop0", "/dev/dri/card0"} {
-		if _, err := os.Stat(dev); err == nil {
-			refused["open "+dev] = "head -c 1 " + dev + " > /dev/null"
+	// Only count a refusal for something the same command can do outside the sandbox; a non-root
+	// test user could not open these devices anyway, and that would prove nothing.
+	refused := map[string]string{}
+	if f, err := os.CreateTemp("/dev", "outpost-probe-"); err == nil {
+		f.Close()
+		os.Remove(f.Name())
+		refused["create in /dev"] = "touch /dev/outpost-sandbox-test"
+	}
+	for _, dev := range []string{"/dev/fuse", "/dev/net/tun", "/dev/kmsg", "/dev/loop0", "/dev/sda", "/dev/vda", "/dev/dri/card0"} {
+		if f, err := os.OpenFile(dev, os.O_RDWR, 0); err == nil {
+			f.Close()
+			refused["open "+dev] = "exec 3<>" + dev
 		}
+	}
+	if len(refused) == 0 {
+		t.Log("no device outside the named list can be opened by this user; only the allowed side was checked")
 	}
 	for name, script := range refused {
 		r, _ := runSandboxed(t, Basic, sh(script))

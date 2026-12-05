@@ -148,7 +148,12 @@ func Build(in Input) *Policy {
 		p.RO = append(p.RO, in.StoreDir)
 	}
 	p.RW = append([]string{in.Dir, tmp, in.CacheDir}, sandboxDevRW...)
-	p.RW = append(p.RW, in.ExtraRW...)
+	for _, d := range in.ExtraRW {
+		// Absolute device files or folders only; "/" or "/dev" would undo the narrowing.
+		if d = filepath.Clean(d); filepath.IsAbs(d) && d != "/" && d != "/dev" {
+			p.RW = append(p.RW, d)
+		}
+	}
 	p.Net = in.Mode != Strict || in.Network == "allow"
 	p.Seccomp = in.Mode == Strict
 
