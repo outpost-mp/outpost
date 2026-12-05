@@ -36,3 +36,38 @@ func TestFreeControllerCopy(t *testing.T) {
 		t.Fatal("the stored file should be gone")
 	}
 }
+
+func TestFreeControllerCopyWaitsForQueuedSends(t *testing.T) {
+	c := chatController(t)
+	c.nodes["n"].Hello = &Hello{Models: []ModelInfo{{Name: "m1"}}}
+	c.models["m1"] = &ModelRec{Name: "m1", Repo: "org/repo", HFFiles: []string{"a.gguf"}, Storage: "controller", Status: "ready"}
+	os.MkdirAll(filepath.Join(c.modelsStoreDir(), "m1"), 0o755)
+	c.nodeOps = map[string]*nodeOpView{"other": {OpStatus: OpStatus{Op: "model.load", Target: "m1", State: "preparing"}}}
+	c.freeControllerCopy("n", "m1")
+	if c.models["m1"].Storage != "controller" {
+		t.Fatal("a queued load on another node must keep the controller's copy")
+	}
+}
+
+func TestMigrateModelCopiesKeepsExistingStoredModels(t *testing.T) {
+	c := chatController(t)
+	c.models["m1"] = &ModelRec{Name: "m1", Storage: "controller", Status: "ready"}
+	c.settings.KeepModelCopies = false
+	c.migrateModelCopies()
+	if !c.settings.KeepModelCopies || !c.settings.ModelCopiesAsked {
+		t.Fatalf("an install with stored models must keep copies: %+v", c.settings)
+	}
+	// The person can turn it off afterwards and it stays off.
+	c.settings.KeepModelCopies = false
+	c.migrateModelCopies()
+	if c.settings.KeepModelCopies {
+		t.Fatal("the check must run only once")
+	}
+	// A fresh install, or one with only direct models, gets the new default.
+	d := chatController(t)
+	d.models["m2"] = &ModelRec{Name: "m2", Storage: "direct", Status: "ready"}
+	d.migrateModelCopies()
+	if d.settings.KeepModelCopies || !d.settings.ModelCopiesAsked {
+		t.Fatalf("fresh install must keep the default: %+v", d.settings)
+	}
+}

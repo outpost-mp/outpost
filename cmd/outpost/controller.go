@@ -255,6 +255,7 @@ func runController(args []string) error {
 	c.loadAPITokens()
 	c.loadSettings()
 	c.loadModels()
+	c.migrateModelCopies()
 	c.loadRuntimes()
 	c.loadGens()
 	c.loadCad()

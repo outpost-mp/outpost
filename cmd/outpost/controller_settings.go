@@ -49,6 +49,7 @@ type Settings struct {
 	MCPAllowPaid        bool           `json:"mcp_allow_paid,omitempty"`  // tasks started over MCP may use Claude or OpenRouter (mcp_server.go); default local only
 	MCPAllowApprove     bool           `json:"mcp_allow_approve,omitempty"`
 	MemoryOff           bool           `json:"memory_off,omitempty"`          // memory.go: leave remembered facts out of chats and project conversations
+	ModelCopiesAsked    bool           `json:"model_copies_asked,omitempty"`  // the one-time upgrade check of KeepModelCopies has run (migrateModelCopies)
 	KeepModelCopies     bool           `json:"keep_model_copies,omitempty"`   // keep the controller's copy of a model after a node holds it (default: free it)
 	MemorySuggestOff    bool           `json:"memory_suggest_off,omitempty"`  // memory.go: no "Remember …?" suggestions under answers   // MCP clients may approve plans; default the owner approves in the web UI
 	TrustedProxies      string         `json:"trusted_proxies,omitempty"`     // trustedproxy.go: reverse proxies whose X-Forwarded-For is believed
@@ -106,6 +107,29 @@ func (c *Controller) loadSettings() {
 	}
 	if c.settings.DefaultCapUSD <= 0 {
 		c.settings.DefaultCapUSD = 2
+	}
+}
+
+// migrateModelCopies runs once, after the models are loaded. Before "free the controller's copy" existed, a model
+// stored on the controller stayed there; after updating, the new default would delete every such copy the first time
+// it reached a node, including a seed copy for a cluster without internet. So an install that already has stored
+// models keeps copying as before (change it under Settings → Models); a fresh install gets the new default.
+func (c *Controller) migrateModelCopies() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.settings.ModelCopiesAsked {
+		return
+	}
+	for _, m := range c.models {
+		if m.Storage != "direct" {
+			c.settings.KeepModelCopies = true
+			log.Printf("keeping model copies on the controller as before; change it under Settings → Models")
+			break
+		}
+	}
+	c.settings.ModelCopiesAsked = true
+	if err := c.saveSettingsLocked(); err != nil {
+		log.Printf("settings: %v", err)
 	}
 }
 

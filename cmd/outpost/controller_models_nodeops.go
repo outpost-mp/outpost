@@ -387,7 +387,7 @@ func (c *Controller) freeControllerCopy(nodeID, name string) {
 	m := c.models[name]
 	stored := m != nil && m.Storage != "direct" && m.Status == "ready" && m.Repo != ""
 	for id, op := range c.nodeOps { // another node is still being sent this model from the controller's files
-		if id != nodeID && op.Op == "model.push" && op.Target == name && op.State == "downloading" {
+		if id != nodeID && (op.Op == "model.push" || op.Op == "model.load") && op.Target == name && op.State != "ready" && op.State != "done" && op.State != "failed" {
 			stored = false
 		}
 	}
