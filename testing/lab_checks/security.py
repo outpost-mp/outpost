@@ -96,3 +96,62 @@ def exec_nodes_report(x):
             continue
         state = "opened to everyone's commands" if n.get("open_exec") else "admin-only"
         x.lab.say("info", f"{name}: no file sandbox here ({h.get('sandbox')}), so plain users' commands are {state}")
+
+
+def _plain_session(x):
+    """Sign in as lab-test-user with a fresh random password (an invite link sets it), disabled again at the end.
+    Returns a function (method, path) -> (status, json). Needs the admin sign-in (OUTPOST_LAB_PASSWORD)."""
+    import json, secrets, urllib.request, urllib.error, http.cookiejar
+    from .admin import USER
+    code, raw = x.admin_raw("POST", "/api/users", {"name": USER, "role": "user"})
+    if code == 409:  # left from an earlier run
+        users = x.admin("GET", "/api/users")
+        users = users.get("users", users) if isinstance(users, dict) else users
+        uid = [u for u in users if u.get("name") == USER][0]["id"]
+    else:
+        assert code == 200, f"creating the test user returned {code}"
+        uid = json.loads(raw)["user"]["id"]
+    x.later(lambda: x.admin("POST", f"/api/users/{uid}", {"disabled": True, "role": "user"}), "disable the test user")
+    x.admin("POST", f"/api/users/{uid}", {"disabled": False, "role": "user", "paid": False})
+    inv = x.admin("POST", f"/api/users/{uid}/invite", {})["invite"]
+    pw = secrets.token_urlsafe(18)
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=x.lab.CTX), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def call(method, path, body=None):
+        req = urllib.request.Request(x.lab.BASE + path, data=None if body is None else json.dumps(body).encode(), method=method, headers={"Content-Type": "application/json"})
+        try:
+            with opener.open(req, timeout=60) as r:
+                return r.status, json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"null")
+            except ValueError:
+                return e.code, None
+    code, res = call("POST", "/api/invite/" + inv.rsplit("/", 1)[1], {"password": pw})
+    assert code == 200, f"accepting the invite returned {code}: {res}"
+    code, res = call("GET", "/api/me")  # accepting the invite already signed this session in
+    assert code == 200 and res.get("role") == "user", f"the test user session is not a plain account: {code} {res}"
+    return call
+
+
+@check("security.plain-user-render-nodes", "account")
+def plain_user_render_nodes(x):
+    """A plain account is offered only the 3D render nodes that confine files or were opened by an admin (rows 70, 73)."""
+    admin_names = set(x.admin("GET", "/api/cad").get("render_nodes") or [])
+    if not admin_names:
+        raise Skip("no online exec node has OpenSCAD (install it from the Nodes page to test this)")
+    call = _plain_session(x)
+    code, res = call("GET", "/api/cad")
+    assert code == 200, f"/api/cad as the test user returned {code}"
+    plain_names = set(res.get("render_nodes") or [])
+    seen = 0
+    for n in x.ok("GET", "/api/state").get("nodes") or []:
+        name = n.get("name") or n.get("id")
+        if name not in admin_names:
+            continue
+        h = n.get("hello") or {}
+        confined = h.get("sandbox") not in ("", "off", None) and any(l.startswith("landlock") for l in (h.get("sandbox_layers") or []))
+        want = confined or bool(n.get("open_exec"))
+        assert (name in plain_names) == want, f"{name}: plain user {'sees' if name in plain_names else 'does not see'} it, expected {'to' if want else 'not to'} (confined={confined}, open_exec={bool(n.get('open_exec'))})"
+        seen += 1
+    assert seen, "no OpenSCAD node could be matched to the node list"
