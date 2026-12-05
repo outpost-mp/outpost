@@ -49,6 +49,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `userscope.py` | Two people on one controller: projects, memory and groups stay separate (also by id: 404), admin routes answer 403 for the user, the user's Settings shows only "Mine", Nodes and Models are read-only, no paid-models permission means a Claude task is refused; light, dark and phone screenshots. |
 | `keepsel.py` | Text selected on a project page survives the page refreshes and the page catches up when the selection is cleared. |
 | `chatcmds.py` | Slash commands in the Chat box: the "/" list, filtering, Esc, Enter picks, /help card (no message sent), unknown /word sent as text. |
+| `chatcluster.py` | Cluster commands in chat: `/status`, `/task` usage, `/models` run with no model and stay as cards; the "Let chats use cluster tools" setting is on by default. |
 | `composer.py` | Message box shortcuts in the Chat box: lists continue and end, Tab / Shift+Tab, closing code fence, wrap selection, Ctrl+B / Ctrl+I, link paste, Up arrow recall. |
 | `sendkey.py` | The Chat send-key setting (Enter or Ctrl+Enter) applies to the Chat box and the project conversation box. |
 | `projpane.py` | Project pane: a task opens inside the Threads pane (address, ‹ Threads, ↗ full page, the project composer kept, the wider task width) and the Context tab (instructions, a memory note added and forgotten, Stash upload and removal, folds kept after reload); on a phone a task link opens the task page. Shots in `run/shots/projpane/`. |
