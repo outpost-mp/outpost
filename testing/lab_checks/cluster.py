@@ -25,6 +25,8 @@ def model_roundtrip(x):
         raise Skip("set OUTPOST_LAB_LOAD_NODE and OUTPOST_LAB_LOAD_MODEL")
     n = _node(x, name)
     assert n and n.get("online"), f"node {name} is not online"
+    lib = {m.get("name"): m.get("status") for m in x.ok("GET", "/api/models").get("models") or []}
+    assert lib.get(model) == "ready", f"{model} is not ready in the library (status {lib.get(model)!r}); download it first"
     import lab_pool
     prefs = (n.get("prefs") or n.get("load_prefs") or {})
     had = _loaded(n)

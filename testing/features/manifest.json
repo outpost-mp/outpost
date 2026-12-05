@@ -1,5 +1,5 @@
 {
- "_doc": "One entry per roadmap table row (a repeated number gets #2). checks = ids in testing/lab_checks; e2e = scripts in testing/e2e; stages = lab_smoke stages (smoke, inspect, update, pool); manual = why nothing automated covers it (or what stays manual). Rows with none of the first three need a manual reason. Keep in step with docs/ROADMAP.md: roadmap_manifest_test.go fails otherwise.",
+ "_doc": "One entry per roadmap table row (a repeated number gets #2). checks = ids in testing/lab_checks; e2e = scripts in testing/e2e; stages = lab_smoke stages (smoke, inspect, update, pool); manual = why nothing automated covers it (or what stays manual). Rows with none of the first three need a manual reason. Keep in step with docs/ROADMAP.md: roadmap_manifest_test.go fails otherwise. For a repeated number the first row in the table is plain, the next is #2.",
  "rows": {
   "1": {
    "title": "Windows service and signing",
@@ -431,11 +431,62 @@
    ]
   },
   "62": {
+   "title": "Chat slash commands",
+   "e2e": [
+    "chatcmds.py"
+   ]
+  },
+  "63": {
+   "title": "Quoted replies and step lists",
+   "manual": "No lab or rig check yet"
+  },
+  "64": {
+   "title": "Stateful /v1 chat completions",
+   "manual": "No lab check yet (needs a model; add one to testing/lab_checks/apis.py)"
+  },
+  "65": {
+   "title": "Security hardening round",
+   "manual": "Covered by Go tests; no lab check"
+  },
+  "66": {
+   "title": "Cluster tools in chat",
+   "manual": "No lab check yet (the chat must call a tool; model dependent)"
+  },
+  "67": {
+   "title": "YouTube transcripts as documents",
+   "manual": "Needs the public internet; set OUTPOST_LAB_DOC_URL for row 62 only"
+  },
+  "68": {
+   "title": "Free the controller's copy of a model",
+   "manual": "Changes model storage; no lab check yet"
+  },
+  "69": {
+   "title": "Security notes for multi-user",
+   "manual": "Documentation only"
+  },
+  "69#2": {
+   "title": "Project chat coordinates its threads",
+   "e2e": [
+    "projthreads.py"
+   ],
+   "manual": "Never tried with a real local model"
+  },
+  "70": {
+   "title": "Commands only run where files are confined",
+   "manual": "Covered by Go tests; no lab check"
+  },
+  "62#2": {
    "title": "URL documents",
    "checks": [
     "chat.doc-url"
    ],
    "manual": "Needs OUTPOST_LAB_DOC_URL"
+  },
+  "71": {
+   "title": "Full feature test",
+   "e2e": [
+    "labsuite.py"
+   ]
   }
  }
 }
