@@ -164,6 +164,8 @@ type Controller struct {
 	sessions   map[string]time.Time
 	sessMeta   map[string]sessionMeta
 	apiTokens  []apiToken
+	shareMu    sync.Mutex   // shares (taskshare.go); never held while taking c.mu or a task's lock
+	shares     []*TaskShare // task_shares.json
 	loginFails map[string][]time.Time
 	jobs       map[string]*JobRec
 	jobOrder   []string
@@ -257,6 +259,7 @@ func runController(args []string) error {
 	c.loadReleases()
 	c.loadSessions()
 	c.loadAPITokens()
+	c.loadTaskShares()
 	c.loadSettings()
 	c.loadModels()
 	c.migrateModelCopies()
@@ -508,6 +511,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /api/tasks/{id}/shot", c.auth(c.handleTaskShot))
 	mux.HandleFunc("POST /api/tasks/{id}/pick", c.auth(c.handlePickVariant))
 	mux.HandleFunc("GET /api/tasks/{id}/download", c.auth(c.handleDownloadTask))
+	c.taskShareRoutes(mux) // taskshare.go: manage links (owner) and the public read-only pages
 	mux.HandleFunc("POST /v1/node/join", c.handleJoin)
 	mux.HandleFunc("GET /v1/node/ws", c.handleNodeWS)
 

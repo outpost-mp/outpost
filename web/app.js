@@ -489,6 +489,7 @@ function openTaskMenu(id, x, y, from, head) {
     '<hr>',
     item('copy-prompt', 'Copy prompt'),
     item('copy-link', 'Copy link'),
+    item('share', 'Share read-only link…'),
     item('duplicate', 'Duplicate as new task'),
     '<hr>',
     canStop(t) ? item('stop', 'Stop') : '',
@@ -588,6 +589,7 @@ async function runTaskMenu(act, id) {
       case 'pin': Object.assign(t, await post(`/api/tasks/${id}/meta`, { pinned: !t.pinned })); tasksSeq++; renderSideTasks(); toast(t.pinned ? 'Pinned' : 'Unpinned'); break;
       case 'copy-prompt': { const d = await api(`/api/tasks/${id}`); await copyText(d.prompt || ''); toast('Prompt copied'); break; }
       case 'copy-link': await copyText(taskLink(id)); toast('Link copied'); break;
+      case 'share': openShareDialog(id); break;
       case 'duplicate': {
         const d = await api(`/api/tasks/${id}`);
         // The same request with the same options; attachments and pasted images are not copied.

@@ -1005,6 +1005,20 @@
   </div>
 </div>
 
+<div id="modal-share" class="overlay hidden">
+  <div class="modal">
+    <h3>Share a read-only link</h3>
+    <p class="hint">Anyone who has the link can read this task's conversation, plan and files, without signing in, and download the files once the task has finished. They cannot change anything. Files and messages may contain private text: share it only with people you trust, and revoke it when done.</p>
+    <label for="share-days">Link expires</label>
+    <select id="share-days"><option value="1">in 1 day</option><option value="7" selected>in 7 days</option><option value="30">in 30 days</option><option value="0">never</option></select>
+    <div class="error-msg hidden" id="share-err"></div>
+    <div class="hidden" id="share-new"><label for="share-url">New link (shown once)</label><input id="share-url" readonly><div class="modal-foot"><button class="small" id="share-copy">Copy link</button></div></div>
+    <label>Links for this task</label>
+    <div id="share-list" class="hint">None yet.</div>
+    <div class="modal-foot"><button data-close>Close</button><button class="primary" id="share-make">Create link</button></div>
+  </div>
+</div>
+
 <div id="modal-clean" class="overlay hidden">
   <div class="modal">
     <h3>Clean up models on <span id="clean-node"></span></h3>
