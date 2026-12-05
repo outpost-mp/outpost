@@ -5,6 +5,8 @@ testing/features/manifest.json; the checks are in testing/lab_checks/. Add a fea
 
 Tiers (OUTPOST_LAB_TIERS, comma-separated, default "read"):
   read     reads only (model calls that store nothing included); runs on the nightly schedule
+  account  signs in as the one test user "lab-test-user" (reused every run, disabled again at the end) to check what a plain
+           account may do; needs OUTPOST_LAB_PASSWORD; runs on the nightly schedule
   write    makes throwaway "lab-test-<id>" chats, projects, saved tasks, memory, a group and the one test user
            "lab-test-user" (users cannot be deleted: it is left disabled), then deletes what it made. Hand-started only.
   cluster  loads a model on one node and puts back what was there. Hand-started only; take a snapshot first.

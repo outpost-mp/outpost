@@ -19,6 +19,7 @@ func TestHeartbeatFromLendingNodeDoesNotFreeze(t *testing.T) {
 	go func() {
 		c.handleNodeMessage("n", &Envelope{Type: "node.heartbeat", Body: hb})
 		c.mu.Lock() // and the lock is free again afterwards
+		//lint:ignore SA2001 taking the lock is the whole check
 		c.mu.Unlock()
 		close(done)
 	}()

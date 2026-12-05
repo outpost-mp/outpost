@@ -3,6 +3,7 @@
 A check is a function decorated with @check("id", tier). It gets a Ctx and either returns (pass), raises Skip("why")
 (not applicable here, e.g. no model loaded) or raises AssertionError / any exception (fail). Tiers:
   read     only reads from the cluster (model calls that store nothing included); safe on a schedule
+  account  signs in as the one test user "lab-test-user" (reused, disabled again at the end); safe on a schedule
   write    makes throwaway items (names start with the run prefix) on the controller and deletes them again
   cluster  changes node state (loads models) and puts it back; needs a snapshot first
 Every check id must appear in testing/features/manifest.json (testing/roadmap_manifest_test.go checks that in CI).
@@ -11,7 +12,7 @@ import json
 import time
 
 CHECKS = {}   # id -> (tier, function)
-TIERS = ("read", "write", "cluster")
+TIERS = ("read", "account", "write", "cluster")
 PREFIX = "lab-test-"
 
 

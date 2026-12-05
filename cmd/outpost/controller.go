@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -129,6 +128,7 @@ type JobRec struct {
 
 type Controller struct {
 	nodeGone    [2]time.Duration // tests only: grace and check interval for watchNodeGone (zero: the defaults)
+	conn        connStore        // outside MCP servers for chat (connectors.go)
 	v1State     v1StateStore     // stateful /v1/chat/completions (openai_state.go)
 	mu          sync.Mutex
 	inferStub   func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
@@ -340,19 +340,6 @@ func runController(args []string) error {
 		return nil
 	}
 	return err
-}
-
-func logRequests(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/state") || strings.HasPrefix(r.URL.Path, "/api/jobs/") && r.Method == "GET" {
-			h.ServeHTTP(w, r) // polled constantly; don't log
-			return
-		}
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/v1/") || strings.HasPrefix(r.URL.Path, "/anthropic/") || strings.HasPrefix(r.URL.Path, "/ollama/") {
-			log.Printf("%s %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
-		}
-		h.ServeHTTP(w, r)
-	})
 }
 
 // controllerRoutes is the controller's whole HTTP route table (the web UI, /api, /v1, the install scripts).

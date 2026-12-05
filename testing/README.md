@@ -45,6 +45,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `mobile.py` | The same pages at phone width. |
 | `usability1.py` | Usability batch 1: Adjust… on the plan card, Ask/Enter on the project composer, name-only New project dialog, Add node OS tabs; shots in `run/shots/usability1/`. |
 | `usability2.py` | First-run checklist on New task (Add a node / Pick a model buttons, card gone once a node has a model); shots in `run/shots/usability2/`. |
+| `update_rollback.py` | Update and rollback through the API, no browser: uploads the rig's own binary with a higher version string, updates the node, rolls it back, then updates and rolls back the controller; about 1 minute. Runs last in the standard set. |
 | `usability3.py` | Update everything: one primary button, per-machine buttons behind "Choose individually…", one Check button, folded uploads, badge matches the page; shots in `run/shots/usability3/`. |
 | `usability4.py` | Monthly limit asked once on the first cloud key (Set limit / No limit); Scheduled shows the browser clock when it differs; shots in `run/shots/usability4/`. |
 | `usability5.py` | Settings autosave: planner defaults, running tasks and free-disk cards have no Save button and save after a change (including reordering Auto); shots in `run/shots/usability5/`. |
@@ -93,6 +94,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `groups.py` | Sidebar groups: the single grouped list (status icons, status order), new group, dragging a task and a chat onto a group, Move to group, rename, colour, move, delete, and the phone sheet. Runs first: it expects a controller with no groups yet. |
 | `schedules.py` | Schedule dialog (every few hours, chosen days and refusing none, monthly on the 31st, the preview line) and the Scheduled page: sidebar count, Run now history, open row, Pause/Resume, Pause all banner, ⋯ menu (Edit request, Duplicate, Remove schedule, Escape), phone layout. |
 | `settingssearch.py` | Settings search: "api token" finds Security › API tokens first, no-match line, folded help opens on a match, Esc restores the open section, "/" focuses the box, Connect a tool tab opens for "ollama", the API keys pointer link, phone width. |
+| `connectors.py` | Connectors: add an outside MCP server (a stub in the script) in Settings → API keys, tools listed, the header value never shown, a per-tool policy saves, the chat ＋ menu switches it on with a chip and off again; light, dark, phone. |
 | `labsuite.py` | The lab `features` stage (all three tiers) against the rig, then checks it left no `lab-test-` chats, projects, saved tasks, groups or memory behind and that the test user is disabled. |
 | `tokenscope.py` | Settings, Security: API token access is one choice (Chat only by default), each choice stores the right scope, Full access is stored as an empty scope like older tokens and is labelled "full access" in the list; light, dark and phone shots. Removes its tokens after. |
 | `chatmd.py` | Chat answers drawn as markdown (headings, lists, table, code with Copy, links); HTML in an answer stays text. Screenshots before and after. |
@@ -145,7 +147,7 @@ maps every roadmap row (the frozen numbered table) and every `docs/roadmap/*.md`
 other lab stages (`smoke`, `inspect`, `update`, `pool`) or a written reason it is manual. A Go test
 (`TestRoadmapRowsHaveManifestEntries`) fails when a row has no entry, so every new feature must say how it is tested.
 Run it by hand: `OUTPOST_LAB_STAGES=features OUTPOST_LAB_TIERS=read python3 testing/lab_smoke.py`.
-Tiers (`OUTPOST_LAB_TIERS`): **read** (default; reads, plus model calls that store nothing; safe nightly), **write** (throwaway
+Tiers (`OUTPOST_LAB_TIERS`): **read** (reads, plus model calls that store nothing; safe nightly), **account** (nightly too: signs in as the test user `lab-test-user` with a fresh random password each run through an invite link, checks what a plain account may do, and disables the user again; needs `OUTPOST_LAB_PASSWORD`, no extra secret), **write** (throwaway
 `lab-test-<time>` chats, projects, saved tasks, memory, a group and one test user `lab-test-user` that is left disabled because users
 cannot be deleted; deleted again at the end; hand-started only) and **cluster** (loads `OUTPOST_LAB_LOAD_MODEL` on
 `OUTPOST_LAB_LOAD_NODE` and restores what was loaded; take a snapshot first; hand-started only). `OUTPOST_LAB_PASSWORD` (the admin

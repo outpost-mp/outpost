@@ -467,7 +467,7 @@ node, with the reason and a one-click **Load**. How it is chosen:
    setup command goes to a node that has the tool it starts with. For Go, click **Install Go** on the
    node you choose: the controller downloads the official release once, checks its SHA-256 and
    sends it; Outpost keeps it in its own data folder and puts it on the PATH of exec jobs. Windows exec nodes run commands in PowerShell, not `sh`.
-   **Chromium and OpenSCAD in one click.** When no exec node has Chromium (screenshots and visual review) or OpenSCAD
+   **Chromium and OpenSCAD in one click.** When no node that runs commands has Chromium (screenshots and visual review) or OpenSCAD
    (the New 3D model page), the Nodes page shows a notice with a recommended node (online, Linux before Windows,
    always taking work, most free disk) and an **Install** button; a drop-down picks another node, **Not now** hides the notice on that browser.
    Each exec node's tools line also has **Install**, **Reinstall** and **Remove** links for these tools; Remove deletes only the copy Outpost

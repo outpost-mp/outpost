@@ -292,6 +292,11 @@ previous save as `.bak`. If a file is damaged at start-up, the previous save is 
 at all is moved to `tasks/_damaged/` rather than vanishing. Either way a notice at the top of the web UI says what happened
 until you dismiss it.
 
+**Request log.** The controller logs one line per API call when the call ends, with its status and how long it took:
+`POST /api/chats/c1/send 200 1840ms from 192.0.2.7:51234`. Quick successful reads (a GET answered in under 50 ms) are left
+out, because the pages make many of them; start the controller with `OUTPOST_DEBUG=1` to log those too. A line that ends in
+a 4xx or 5xx status, or a large number of milliseconds, is the first thing to look for in a bug report.
+
 **Log size.** `node.log` and `tray.log` stay under 10 MB each; the previous 10 MB is kept as `node.log.old` /
 `tray.log.old`. Crash output from a node started by the tray or the macOS system service goes to `node-console.log`.
 

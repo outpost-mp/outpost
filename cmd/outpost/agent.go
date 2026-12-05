@@ -383,7 +383,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 	if need := toolsInCommand(command); len(need) > 0 {
 		capable := c.execNodesWith(execs, need)
 		if len(capable) == 0 {
-			return "error: no exec node has " + c.missingToolsNote(execs, need) + ". Reason from the code instead."
+			return "error: no node that runs commands has " + c.missingToolsNote(execs, need) + ". Reason from the code instead."
 		}
 		execs = capable
 	}

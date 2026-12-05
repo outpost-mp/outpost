@@ -502,8 +502,8 @@ func TestGenerationRefusals(t *testing.T) {
 	if _, err := c.newGen(GenRequest{Model: "flux1-schnell-q8", Prompt: "x", Count: 99}, "web"); err == nil {
 		t.Fatal("too many")
 	}
-	// A restricted licence needs an accept click first.
-	if _, err := c.newGen(GenRequest{Model: "sdxl-turbo", Prompt: "x"}, "web"); err == nil || !strings.Contains(err.Error(), "licence") {
+	// A restricted license needs an accept click first.
+	if _, err := c.newGen(GenRequest{Model: "sdxl-turbo", Prompt: "x"}, "web"); err == nil || !strings.Contains(err.Error(), "license") {
 		t.Fatalf("restricted model: %v", err)
 	}
 	m := genMux(c)
