@@ -8,8 +8,9 @@ name: Promote dev to main
 #   - dev does not change workflow files (the workflow token may not push those; a person promotes then);
 #   - the CI workflow (ci.yml, not another workflow with a job of the same name) ran on it and its jobs check, race
 #     and staticcheck succeeded (vulncheck is informational and not required).
-# It cannot run the lab update test (that lab is not reachable from GitHub); run that against the dev
-# prerelease before the night you want to ship.
+# It cannot run the lab update test (that lab is not reachable from GitHub). With the repository variable
+# OUTPOST_REQUIRE_LAB set to "true" it waits for the commit status lab/update the lab posts after its update
+# stage passed on that dev build; without the variable it does not look (see testing/lab_status.py).
 # A promotion that changes only documentation moves main but publishes no release.
 on:
   schedule:
@@ -19,10 +20,15 @@ on:
       min_age_hours:
         description: Hours the newest commit on dev must have been there
         default: '3'
+      skip_lab:
+        description: Promote even though the lab update test has not passed (only matters when OUTPOST_REQUIRE_LAB is true)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
   actions: write
+  statuses: read
 
 concurrency:
   group: promote
@@ -40,6 +46,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MIN_AGE_HOURS: ${{ inputs.min_age_hours || '3' }}
+          REQUIRE_LAB: ${{ vars.OUTPOST_REQUIRE_LAB }}
+          SKIP_LAB: ${{ inputs.skip_lab }}
         run: |
           set -eu
           case "$MIN_AGE_HOURS" in ''|*[!0-9]*) echo "::error::min_age_hours must be a whole number"; exit 1;; esac
@@ -77,6 +85,20 @@ jobs:
             exit 1
           fi
           CODE=$(git diff --name-only "$MAIN" "$DEV" | grep -vE '^docs/|\.md$' | wc -l)
+          # The lab gate (documentation-only promotions publish no release and skip it; off until the repository variable OUTPOST_REQUIRE_LAB is "true"): the lab posts the commit status
+          # lab/update = success on a dev commit after its update stage passed with the controller on that dev build
+          # (testing/lab_status.py, run by .gitea/workflows/lab.yml). Needs the secret OUTPOST_GITHUB_STATUS_TOKEN on the lab.
+          if [ "$REQUIRE_LAB" = true ] && [ "$CODE" -gt 0 ]; then
+            LAB=$(gh api "repos/$GITHUB_REPOSITORY/commits/$DEV/status" --jq '[.statuses[]|select(.context=="lab/update")]|first|.state // "none"')
+            if [ "$LAB" != success ]; then
+              if [ "$SKIP_LAB" = true ]; then
+                echo "::warning::skip_lab is set: promoting without the lab update test (lab/update is '$LAB' on $DEV)."
+              else
+                echo "::warning::The lab has not passed its update test on dev's newest commit $DEV (lab/update is '$LAB'); nothing promoted tonight. Run the lab update stage against the dev build, or run Promote by hand with skip_lab."
+                exit 0
+              fi
+            fi
+          fi
           git push origin "$DEV:refs/heads/main"
           echo "Promoted dev ($DEV) to main."
           if [ "$CODE" -gt 0 ]; then
