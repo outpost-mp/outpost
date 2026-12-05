@@ -148,7 +148,7 @@ func (c *Controller) saveCadLocked(rec *CadRec) {
 	}
 	rec.Updated = time.Now()
 	b, _ := json.MarshalIndent(rec, "", "  ")
-	_ = writeFileAtomic(filepath.Join(dir, "meta.json"), b, 0o644)
+	_ = writeFileAtomic(filepath.Join(dir, "meta.json"), b, 0o600)
 }
 
 func (c *Controller) cadUpdate(rec *CadRec, f func()) {
@@ -693,7 +693,7 @@ func (c *Controller) cadSaveCode(rec *CadRec, code string, params []CadParam, de
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(dir, "model.scad"), []byte(code), 0o644); err != nil {
+	if err := writeFileAtomic(filepath.Join(dir, "model.scad"), []byte(code), 0o600); err != nil {
 		return err
 	}
 	c.cadUpdate(rec, func() { rec.Params, rec.Overrides = params, defs })
@@ -711,11 +711,11 @@ func (c *Controller) cadSaveResult(rec *CadRec, code string, stl []byte, newCode
 		return err
 	}
 	if newCode {
-		if err := writeFileAtomic(filepath.Join(dir, "model.scad"), []byte(code), 0o644); err != nil {
+		if err := writeFileAtomic(filepath.Join(dir, "model.scad"), []byte(code), 0o600); err != nil {
 			return err
 		}
 	}
-	if err := writeFileAtomic(filepath.Join(dir, "model.stl"), stl, 0o644); err != nil {
+	if err := writeFileAtomic(filepath.Join(dir, "model.stl"), stl, 0o600); err != nil {
 		return err
 	}
 	params := cadParams(code)

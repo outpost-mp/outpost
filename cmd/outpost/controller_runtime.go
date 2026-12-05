@@ -116,10 +116,33 @@ type RuntimeRec struct {
 type ghRelease struct {
 	TagName string `json:"tag_name"`
 	Assets  []struct {
-		Name string `json:"name"`
-		Size int64  `json:"size"`
-		URL  string `json:"browser_download_url"`
+		Name   string `json:"name"`
+		Size   int64  `json:"size"`
+		URL    string `json:"browser_download_url"`
+		Digest string `json:"digest"` // "sha256:<hex>", published by GitHub for release assets uploaded since mid-2025
 	} `json:"assets"`
+}
+
+// assetDigest is the SHA-256 GitHub publishes for the asset called name ("" when the release has none).
+func assetDigest(rels []ghRelease, name string) string {
+	for _, r := range rels {
+		for _, a := range r.Assets {
+			if a.Name == name && strings.HasPrefix(a.Digest, "sha256:") {
+				return strings.ToLower(strings.TrimPrefix(a.Digest, "sha256:"))
+			}
+		}
+	}
+	return ""
+}
+
+// verifyDownload checks a downloaded file against the digest GitHub publishes for it. With no published digest
+// it passes (older releases have none); on a mismatch the file is removed so the next try starts clean.
+func verifyDownload(path, name, got, want string) error {
+	if want == "" || strings.EqualFold(got, want) {
+		return nil
+	}
+	os.Remove(path)
+	return fmt.Errorf("%s does not match the SHA-256 GitHub publishes for it (got %s, want %s); the download was removed", name, got, want)
 }
 
 type blockedBuild struct {
@@ -496,6 +519,9 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 	if err != nil {
 		return nil, fmt.Errorf("download %s: %w", name, err)
 	}
+	if err := verifyDownload(filepath.Join(dir, name), name, sum, assetDigest(rels, name)); err != nil {
+		return nil, err
+	}
 	if comp := companionFor(variant); comp != "" {
 		// The CUDA build needs its runtime libraries next to it: fold both zips into one archive.
 		curl, csize := findAssetNamed(rels, build, comp)
@@ -503,8 +529,12 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 			return nil, fmt.Errorf("llama.cpp %s has no %s", build, comp)
 		}
 		cpath := filepath.Join(dir, comp)
-		if _, err := downloadResumable(ctx, &http.Client{}, curl, "", cpath, csize, func(int64) {}); err != nil {
+		csum, err := downloadResumable(ctx, &http.Client{}, curl, "", cpath, csize, func(int64) {})
+		if err != nil {
 			return nil, fmt.Errorf("download %s: %w", comp, err)
+		}
+		if err := verifyDownload(cpath, comp, csum, assetDigest(rels, comp)); err != nil {
+			return nil, err
 		}
 		merged := filepath.Join(dir, "merged-"+name)
 		var msize int64
