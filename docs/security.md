@@ -51,7 +51,7 @@ a few people you invited.
   pooling traffic over authenticated TLS (row 57); nodes keep no job data after a job.
 - Files: task data is written readable by the Outpost account only (0600). Downloads of llama.cpp and stable-diffusion.cpp are
   checked against the SHA-256 GitHub publishes when there is one; models against the hash of the source.
-- Updates: SHA256SUMS from the same release (catches corruption, not a compromised release); builds are unsigned by decision.
+- Updates: SHA256SUMS from the same release, and an Ed25519 signature over it (`SHA256SUMS.sig`, made by the build workflow, checked by controllers that follow the default repository once the public key is built in; does not cover someone who can push to `main`). The binaries themselves are not code signed, by decision.
 
 ## Untested
 
