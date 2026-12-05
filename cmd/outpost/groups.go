@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type Group struct {
@@ -301,6 +302,8 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		Group *string `json:"group"`
 		// Project moves the chat into a project ("" takes it out; chat_project.go).
 		Project *string `json:"project_id"`
+		// Archived hides the chat from the sidebar (a chat in a project cannot be archived).
+		Archived *bool `json:"archived"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
@@ -327,21 +330,69 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ch.mu.Lock()
+	if req.Archived != nil && *req.Archived {
+		toProject := ch.ProjectID != ""
+		if req.Project != nil {
+			toProject = *req.Project != ""
+		}
+		if toProject {
+			ch.mu.Unlock()
+			writeJSON(w, 400, map[string]string{"error": "a chat in a project cannot be archived; the project keeps its conversations"})
+			return
+		}
+	}
 	if req.Title != nil {
 		ch.Title = title
 		ch.AutoTitle = false
+	}
+	if req.Archived != nil {
+		ch.Archived = *req.Archived
 	}
 	if req.Group != nil {
 		ch.GroupID = *req.Group
 	}
 	if req.Project != nil && ch.ProjectID != *req.Project {
 		ch.ProjectID = *req.Project
+		if ch.ProjectID != "" {
+			ch.Archived = false // a project conversation is never archived
+		}
 		if ch.ProjectID == "" && ch.Node == chatPlanner {
 			ch.Node = "auto" // the project's planner answers project conversations only
 		}
 	}
 	ch.saveLocked()
-	out := map[string]any{"id": ch.ID, "title": ch.Title, "group": ch.GroupID, "project_id": ch.ProjectID}
+	out := map[string]any{"id": ch.ID, "title": ch.Title, "group": ch.GroupID, "project_id": ch.ProjectID, "archived": ch.Archived}
 	ch.mu.Unlock()
 	writeJSON(w, 200, out)
+}
+
+// handleArchiveOlder archives the caller's chats outside any project that have had no new message for
+// the given number of days and are not answering. It is a button, never automatic.
+func (c *Controller) handleArchiveOlder(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Days int `json:"days"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil || req.Days < 1 || req.Days > 3650 {
+		writeJSON(w, 400, map[string]string{"error": "give a number of days from 1 to 3650"})
+		return
+	}
+	uid := c.me(r).ID
+	cut := time.Now().Add(-time.Duration(req.Days) * 24 * time.Hour)
+	c.chatMu.Lock()
+	var list []*Chat
+	for _, ch := range c.chats {
+		list = append(list, ch)
+	}
+	c.chatMu.Unlock()
+	n := 0
+	for _, ch := range list {
+		ch.mu.Lock()
+		if owns(uid, ch.Owner) && !ch.Archived && ch.Busy == "" && c.chatInFilter(ch, "none") && ch.Updated.Before(cut) {
+			ch.Archived = true
+			ch.saveLocked()
+			n++
+		}
+		ch.mu.Unlock()
+	}
+	writeJSON(w, 200, map[string]int{"archived": n})
 }
