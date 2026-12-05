@@ -567,6 +567,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		}
 	}
 	pr := newProjectReads(repo)
+	pr.fromGit = p.GitURL != ""
 	if pc.conv != nil && pc.conv.parentID() == "" { // threads are read by the project chat only
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
@@ -623,7 +624,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	if ws.problem != "" {
 		pr.note(clip(ws.problemNote(), 120))
 	}
-	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || chatHasWebDocs(pc.conv))
+	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	msg.Who, msg.Cost, msg.Reads = who, cost, pr.Notes
 	if memInfer != nil && c.memorySuggestOn() {
 		pc.mu.Lock()
@@ -647,6 +648,9 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	return msg
 }
+
+// plannerWebHold is why a plan waits when the planner was given pages fetched from addresses in the request.
+const plannerWebHold = "the planner read web pages named in the request, so the plan waits for you"
 
 // taintedHold is why a plan waits when the answer that asked for it read the web or a document from a link.
 const taintedHold = "this answer read web pages or a document from a link, so the plan waits for you"
@@ -699,14 +703,14 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		msg.Error = "could not start a task: " + strings.Join(failed, "; ")
 	}
 	if len(threads) > 0 {
-		ids, err := c.startProjectThreads(p, chatID, threads)
+		ids, err := c.startProjectThreads(p, chatID, threads, tainted)
 		msg.Threads = ids
 		if err != nil {
 			msg.Error = joinNotes(msg.Error, "could not start a thread: "+err.Error())
 		}
 	}
 	if len(sends) > 0 {
-		sent, notes := c.sendToThreads(p, chatID, taskOwner, sends)
+		sent, notes := c.sendToThreads(p, chatID, taskOwner, sends, tainted)
 		for _, id := range sent {
 			if !slices.Contains(msg.Threads, id) {
 				msg.Threads = append(msg.Threads, id)

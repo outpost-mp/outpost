@@ -132,8 +132,16 @@ build on disk.
 
 **Automatic rollback.** A freshly installed update is on trial for its first 90 seconds. If it starts more
 than three times without staying up that long (it crashes on start), it rolls back to the version that
-installed it by itself, as if you had pressed Roll back. A hang, or a node that cannot reach its controller,
-does not trigger it. Before updating a node the controller also checks that the node has about three times
+installed it by itself, as if you had pressed Roll back. A hang does not trigger it.
+
+A **node** has a second rule, because the usual bad update does not crash: it starts and then cannot talk to
+the controller, and the node would stay offline until someone logged in to it. A node's trial therefore ends
+on its first accepted connection, not after 90 seconds. If the new version has gone 10 minutes without one
+while the controller answered the whole time, the node goes back to the version before, reconnects, and the
+Updates tab shows the reason on that node ("could not connect to the controller for 10 minutes ..."). You
+also get an **Update rolled back** notification, and that version is held back from automatic installs, as
+after a failed rollout. A controller that is switched off, restarting or unreachable is never a reason to
+roll back: the node just keeps waiting. Before updating a node the controller also checks that the node has about three times
 the release size free, and refuses with the reason if not. The node's OS version and C library are not
 reported, so they are not checked.
 

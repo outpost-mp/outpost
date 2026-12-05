@@ -230,7 +230,11 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		}
 		if len(out.ToolCalls) == 0 && !final {
 			// Some models write a call as text ("[read_file][path:a.go][/read_file]"): run it instead of showing it.
-			if tc, rest := textToolCalls(out.Text, tools); len(tc) > 0 {
+			textTools := tools
+			if st.tainted() || projectCtxFrom(ctx).tainted() || (ts.cluster != nil && ts.cluster.isTainted()) {
+				textTools = withoutAskingTools(tools) // text in this answer came from outside: no action from a call it wrote as text
+			}
+			if tc, rest := textToolCalls(out.Text, textTools); len(tc) > 0 {
 				out.ToolCalls, out.Text = wireCalls(tc), rest
 			}
 		}

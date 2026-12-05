@@ -116,7 +116,7 @@ although it is imported directly; harmless.
 - Playwright selectors: starter cards also contain words like "Python"; scope with `.opt >> text=...`.
 
 ## Rules for Claude Code work here
-- **Never edit `const Version` for a patch.** `docs/ROADMAP.md` is the single roadmap and feature list (merged with the old features list on 2026-11-30); since 2026-11-30 Claude Code work may and should edit it in the same PR as the change: add or update the row (and its note under "Built since 0.8.0"), mark dropped ideas under "Dropped", and name the rows changed in the PR description.
+- **Never edit `const Version` for a patch.** `docs/ROADMAP.md` is the single roadmap and feature list (merged with the old features list on 2026-11-30); since 2026-11-30 Claude Code work may and should edit it in the same PR as the change: for new work add a file `docs/roadmap/<name>.md` (no numbered rows: the table is frozen at 73 so parallel PRs don't conflict; format in `docs/roadmap/README.md`), for older rows update the row (and its note under "Built since 0.8.0"), mark dropped ideas under "Dropped", and name the rows or items changed in the PR description.
 - **Single binary, no runtime dependencies.** Nodes keep no job data after a job (models and the agent binary are fine).
 - **No home-lab specifics** (IPs, subnets, hostnames, logins) in code, scripts, docs, tests or commits;
   use `192.0.2.x`, `example.local`, `admin`, and keep real values overridable defaults.
