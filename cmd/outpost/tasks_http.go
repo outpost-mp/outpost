@@ -506,21 +506,30 @@ func (c *Controller) handleDownloadTask(w http.ResponseWriter, r *http.Request) 
 		_ = writeZip(w, items)
 		return
 	}
+	zp, name, err := taskResultZip(t)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.zip"`, name))
+	http.ServeFile(w, r, zp)
+}
+
+// taskResultZip is the zip of the task's files (made on first use) and the name to download it as.
+func taskResultZip(t *Task) (path, name string, err error) {
 	zp := filepath.Join(t.dir, "result.zip")
 	if _, err := os.Stat(zp); err != nil {
 		if err := zipDir(t.repoDir(), zp); err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
-			return
+			return "", "", err
 		}
 	}
 	t.mu.Lock()
-	name := slug(t.Title)
+	name = slug(t.Title)
 	t.mu.Unlock()
 	if name == "" {
 		name = t.ID
 	}
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.zip"`, name))
-	http.ServeFile(w, r, zp)
+	return zp, name, nil
 }
 
 func slug(s string) string {
@@ -696,7 +705,8 @@ func (c *Controller) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
 	delete(c.tasks, t.ID)
 	c.mu.Unlock()
 	os.RemoveAll(t.dir)
-	c.spendDeleted(t.ID) // its cost stays on the Spending page, marked deleted
+	c.dropTaskShares(t.ID) // taskshare.go: its read-only links stop working
+	c.spendDeleted(t.ID)   // its cost stays on the Spending page, marked deleted
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
