@@ -101,6 +101,9 @@ func (c *Controller) noExecNote(t *Task, what string) string {
 			}
 		}
 	}
+	if _, pooled := c.execNodesSplit(); len(pooled) > 0 {
+		return "No node can run commands now, so " + what + ". Nodes that pool memory do not run commands unless their sandbox is strict."
+	}
 	return "No node has exec enabled, so " + what + "."
 }
 

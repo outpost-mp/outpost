@@ -483,6 +483,10 @@
    "manual": "Needs OUTPOST_LAB_DOC_URL"
   },
   "71": {
+   "title": "Sandboxed commands cannot reach node secrets",
+   "manual": "Covered by Go tests; no lab check"
+  },
+  "72": {
    "title": "Full feature test",
    "e2e": [
     "labsuite.py"

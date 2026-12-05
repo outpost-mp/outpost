@@ -206,6 +206,7 @@ type llamaMgr struct {
 	logTail  *tailBuf
 	stopping bool
 	gen      int           // bumps on every start/stop so stale watchers exit
+	key      string        // random key this llama-server was started with (LLAMA_API_KEY); commands in the exec sandbox on the same node cannot read it
 	fwds     []*rpcForward // loopback forwarders to the helpers of a TLS pool (node_rpc_forward.go)
 
 	// idle unload: after idleAfter without a request the process is stopped and
@@ -528,7 +529,8 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	args = append(args, ml.ExtraArgs...)
 	cmd := exec.Command(rt.ServerPath, args...)
 	cmd.Dir = filepath.Dir(rt.ServerPath)
-	cmd.Env = llamaEnv(filepath.Dir(rt.ServerPath))
+	key := randHex(16)
+	cmd.Env = llamaServerEnv(filepath.Dir(rt.ServerPath), key)
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
 	cmd.WaitDelay = 5 * time.Second // don't hang on output pipes a stray child keeps open
@@ -540,6 +542,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	log.Printf("llama-server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
 	l.mu.Lock()
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
+	l.key = key
 	oldFwds := l.fwds
 	l.fwds = fwds
 	l.gen++
@@ -586,6 +589,26 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int, rt *runti
 	time.Sleep(2 * time.Second)
 	if err := l.start(rt, ml, modelPath, restarts+1); err == nil {
 		_ = l.waitReady(15 * time.Minute)
+	}
+}
+
+// llamaServerEnv is the environment of a llama-server child: the library path
+// plus a random API key. The key goes in the environment, not on the command
+// line, because a command in the exec sandbox can read /proc/<pid>/cmdline of
+// the node's processes but not their environment. Without it a command could
+// call the server on 127.0.0.1 directly (free inference, other people's
+// prompts in flight, the RPC protocol).
+func llamaServerEnv(dir, key string) []string {
+	return append(llamaEnv(dir), "LLAMA_API_KEY="+key)
+}
+
+// authorize adds the server's key to a request the node makes to it.
+func (l *llamaMgr) authorize(req *http.Request) {
+	l.mu.Lock()
+	key := l.key
+	l.mu.Unlock()
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 }
 
@@ -738,6 +761,7 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 		return nil, errf("bad_request", false, "%v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	l.authorize(req)
 	start := time.Now()
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
