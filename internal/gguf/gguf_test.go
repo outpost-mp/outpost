@@ -216,3 +216,15 @@ func TestExpertBytesOf(t *testing.T) {
 		t.Error("dense or unknown model moves nothing")
 	}
 }
+
+// The layer count comes from the file and drives a loop, so an absurd one is refused.
+func TestGGUFShapeRefusesAbsurdLayerCount(t *testing.T) {
+	g := &ggufBuilder{}
+	g.str("general.architecture", "qwen2")
+	g.u32("qwen2.block_count", 4000000000)
+	g.u32("qwen2.embedding_length", 3584)
+	g.u32("qwen2.attention.head_count", 28)
+	if _, err := ReadShape(bytes.NewReader(g.bytes())); err == nil {
+		t.Fatal("a file claiming four billion layers was accepted")
+	}
+}

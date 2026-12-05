@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-var researchBlockRe = regexp.MustCompile(`(?is)\[start research\]\s*(.*?)\s*\[/start research\]`)
+var researchBlockRe = newActionBlock("start research", false)
 
 const projectResearchHelp = `
 

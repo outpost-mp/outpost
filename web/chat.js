@@ -14,7 +14,7 @@ const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
 const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
 const chatPhone = () => window.matchMedia('(max-width: 700px)').matches;
-function chatReset() { chatCur = null; chatLive = {}; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = false; chatPendingStash = []; }
+function chatReset() { chatCur = null; chatLive = {}; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
   pjModeSet('ask', true);
@@ -525,6 +525,7 @@ async function chatSend() {
       if (chatPendingInstr !== null) body.instructions = chatPendingInstr;
       if (chatPendingRun) body.run_code = true;
       if (chatPendingStash.length) body.stashes = chatPendingStash;
+      if (typeof cnPending !== 'undefined' && cnPending.length) body.connectors = cnPending;
       if (chatProject) body.project_id = chatProject;
       if (chatProject && EMBED_PARENT) body.parent_id = EMBED_PARENT; // a new thread in the pane
       const r = await post('/api/chats', body);

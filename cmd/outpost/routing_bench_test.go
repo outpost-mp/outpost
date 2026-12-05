@@ -1,0 +1,40 @@
+package main
+
+import (
+	"context"
+	"testing"
+)
+
+// A benchmark that gives up early (the model was unloaded between the check and
+// the run) must not leave the node marked as benchmarking.
+func TestBenchmarkGivingUpFreesTheNode(t *testing.T) {
+	c := &Controller{
+		conns: map[string]*nodeConn{"n": {}}, nodes: map[string]*NodeRec{"n": {ID: "n", Benching: true}},
+		lastHB:   map[string]*Heartbeat{"n": {InferenceRdy: true}}, // no model any more
+		reserved: map[string]int{"n": exclusive}, pipelines: map[string]*pipeline{},
+	}
+	func() {
+		defer c.benchDone("n")
+		c.benchmarkNode(context.Background(), "n") // returns at once: nothing is loaded
+	}()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.nodes["n"].Benching || c.reserved["n"] != 0 {
+		t.Fatalf("node still held: benching=%v reserved=%d", c.nodes["n"].Benching, c.reserved["n"])
+	}
+	c.lastHB["n"].LoadedModel = "m"
+	if why := c.benchBlockedLocked("n"); why != "" {
+		t.Fatalf("the node should be free for the next benchmark: %s", why)
+	}
+}
+
+func TestWebAddress(t *testing.T) {
+	for u, want := range map[string]bool{
+		"https://192.0.2.10:8443": true, "http://example.local:8443/": true,
+		"": false, "file:///etc/passwd": false, `C:\\Windows\\System32\\calc.exe`: false, "calc.exe": false, "https://": false, "javascript:alert(1)": false,
+	} {
+		if got := webAddress(u); got != want {
+			t.Errorf("webAddress(%q) = %v, want %v", u, got, want)
+		}
+	}
+}

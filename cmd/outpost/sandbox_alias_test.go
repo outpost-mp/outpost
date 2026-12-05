@@ -20,6 +20,10 @@ func TestMain(m *testing.M) {
 		runFakeLlamaServer(os.Args[1:]) // stands in for llama-server in node_llama_supersede_test.go
 		return
 	}
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "rpc-server") {
+		runFakeRPCServer(os.Args[1:]) // stands in for ggml-rpc-server in node_rpc_test.go
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "pdf-text" {
 		runPDFText()
 		return

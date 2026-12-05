@@ -1,0 +1,1 @@
+A recipe scaler: takes a recipe in YAML and multiplies the quantities.

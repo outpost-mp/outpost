@@ -1,0 +1,1 @@
+A log file analyzer that counts errors per hour.

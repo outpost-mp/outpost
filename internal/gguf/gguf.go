@@ -320,6 +320,9 @@ func activeFracFromTensors(meta map[string]ggufValue, tensors []ggufTensor) floa
 	return active / total
 }
 
+// maxLayers bounds the layer count a model file may claim.
+const maxLayers = 4096
+
 // shapeFromMeta works out the per-token KV cache size. Per-layer head counts
 // (arrays) are used when present; a layer with 0 KV heads has no cache
 // (recurrent layers in hybrid models). Hybrid models that only give
@@ -337,6 +340,9 @@ func shapeFromMeta(meta map[string]ggufValue) (*Shape, error) {
 	embd := k("embedding_length").num
 	if layers <= 0 || embd <= 0 {
 		return nil, fmt.Errorf("gguf: %s has no layer count or embedding length", arch)
+	}
+	if layers > maxLayers {
+		return nil, fmt.Errorf("gguf: %s claims %d layers", arch, layers) // the count comes from the file and drives a loop
 	}
 	at := func(v ggufValue, i int, def int64) int64 {
 		if len(v.nums) > i {
