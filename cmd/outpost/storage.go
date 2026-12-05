@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"outpost/internal/store"
 )
 
 const (
@@ -272,6 +274,9 @@ func (c *Controller) diskWarning() string {
 	c.storage.mu.Lock()
 	low := c.storage.low
 	c.storage.mu.Unlock()
+	if e := store.SaveFailing(); e != "" {
+		return "The controller cannot save its data (" + e + "). " + humanBytes(int64(diskFree(c.dataDir))) + " is free on its disk. Changes made now may be lost on restart."
+	}
 	if !low {
 		return ""
 	}

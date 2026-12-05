@@ -13,7 +13,7 @@ Every merge to `main` is built by GitHub Actions as the next patch version (0.8.
 and for the platforms of the nodes it knows. Each file must match the release's `SHA256SUMS` and be an
 Outpost binary of that version, or it is discarded; accepted ones are kept exactly like a manual upload (listed under *Upload your own builds*), so **Update everything** and rollback work unchanged. `SHA256SUMS` catches
 corrupt downloads. **Signed checksums:** the build workflow also signs `SHA256SUMS` with an Ed25519 key that is kept
-as a repository secret and publishes the signature as `SHA256SUMS.sig`. Once the matching public key is built into
+in the `release` environment of the repository (limited to `main`, so a workflow on another branch cannot read it) and publishes the signature as `SHA256SUMS.sig`. Once the matching public key is built into
 Outpost (`releaseSigningKey` in `cmd/outpost/release_sign.go`; the Updates tab then says "Releases must carry a valid
 signature"), a controller that follows the default repository refuses a release whose signature is missing or wrong, so
 changing a release's files is not enough to get a binary installed. It does not protect against someone who can push
@@ -320,7 +320,7 @@ tasks with Resume, as before).
 
 **Controller disk.** *Settings → Storage and backup → Storage* shows what uses the controller's disk (tasks,
 models, releases, llama.cpp builds, projects) and how much is free. Below 10% or 5 GB free, a red line at
-the top of every page says so and a *disk low* notification is sent once (it clears above 15%). Optionally,
+the top of every page says so and a *disk low* notification is sent once (it clears above 15%). If the controller cannot save its data at all (two saves in a row fail, for example on a full or read-only disk), the same line says so with the error and the free space; it clears after the next good save. Optionally,
 **Clean up tasks that finished more than N days ago** removes, once a day, their per-round copies (those
 rounds can then no longer be undone), screenshots and the cached result zip (rebuilt when you download it),
 and, if ticked, their build outputs. Conversations, the task's files and attachments always stay, and the

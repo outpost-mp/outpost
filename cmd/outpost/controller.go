@@ -154,24 +154,25 @@ type Controller struct {
 	setupAllow  []netip.Prefix // nil = private/LAN addresses only
 	setupMu     sync.Mutex     // makes "no password yet" + "set it" one step
 
-	nodes      map[string]*NodeRec
-	conns      map[string]*nodeConn
-	lastHB     map[string]*Heartbeat
-	hist       map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
-	lastSeen   map[string]time.Time
-	tokens     map[string]time.Time
-	usedTok    map[string]usedToken // token id -> who used it (so the Add node dialog can move on)
-	sessions   map[string]time.Time
-	sessMeta   map[string]sessionMeta
-	apiTokens  []apiToken
-	loginFails map[string][]time.Time
-	jobs       map[string]*JobRec
-	jobOrder   []string
-	releases   map[string]*Release
-	ghState    ghUpdateState
-	ghRunning  bool // the update loop was started (a real controller, not a unit test): only then may Add node trigger a check
-	ghWantAll  bool // set once Add node is used: the update check then keeps every platform's binary, not only the ones in use
-	updates    map[string]*UpdateStatus
+	nodes       map[string]*NodeRec
+	conns       map[string]*nodeConn
+	lastHB      map[string]*Heartbeat
+	hist        map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
+	lastSeen    map[string]time.Time
+	tokens      map[string]time.Time
+	usedTok     map[string]usedToken // token id -> who used it (so the Add node dialog can move on)
+	sessions    map[string]time.Time
+	sessMeta    map[string]sessionMeta
+	apiTokens   []apiToken
+	loginFails  map[string][]time.Time
+	jobs        map[string]*JobRec
+	jobOrder    []string
+	releases    map[string]*Release
+	ghState     ghUpdateState
+	ghRunning   bool // the update loop was started (a real controller, not a unit test): only then may Add node trigger a check
+	ghAllQueued bool // an Add node check is already waiting for a running check: more clicks do not queue another
+	ghWantAll   bool // set once Add node is used: the update check then keeps every platform's binary, not only the ones in use
+	updates     map[string]*UpdateStatus
 
 	settings    Settings
 	nt          notifier

@@ -283,7 +283,7 @@ for a short summary and the round continues with whatever it changed.
   screenshots). It is offered only when an exec node has Chromium (the **Install Chromium** button on the Nodes
   page), a Linux or macOS node new enough to run helper jobs, and, for plain users, the same file-sandbox rule as
   screenshots. The browser talks to the helper through a pipe (no debugging port other jobs could reach) and
-  cannot fetch anything beyond `localhost`. No pictures go to the model, no logins or cookies are kept, and it
+  cannot fetch anything beyond `localhost`: besides blocking names, the driver checks every request, so a page cannot reach a machine by its numeric address either (those requests are listed under failed requests as `blocked …`). No pictures go to the model, no logins or cookies are kept, and it
   does not run in chat, only in agent mode.
 - **`ask_user`** posts a question in the thread with optional buttons. Only that subtask waits;
   other subtasks keep going. A fix round has the whole task waiting. If the controller restarts

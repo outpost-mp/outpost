@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -220,5 +222,120 @@ func TestPoolRefusesNodeWithoutTLS(t *testing.T) {
 	c.nodes["a"].Hello = &Hello{}
 	if err := c.checkPool("a", []string{"h"}); err == nil || err.Error() != "update "+displayName(c.nodes["a"])+" to pool memory" {
 		t.Fatalf("old main: %v", err)
+	}
+}
+
+// A load a newer request replaced on the node ends its waiter at once, without a failure to show or send.
+func TestReplacedLoadEndsWaiterQuietly(t *testing.T) {
+	c := loadTestController(t)
+	c.nodeOps = map[string]*nodeOpView{}
+	c.setNodeOp("a", OpStatus{Op: "model.load", Target: "m", State: "loading"})
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		c.setNodeOp("a", OpStatus{Op: "model.load", Target: "m", State: "failed", Error: opReplaced})
+	}()
+	start := time.Now()
+	err := c.waitNodeOp(context.Background(), "a", "model.load", "m", time.Minute)
+	if err == nil || err.Error() != opReplaced {
+		t.Fatalf("waiter got %v, want the replaced reason", err)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("the waiter did not end promptly")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.nodeOps["a"].LastFailure != nil {
+		t.Fatal("a replaced load counted as a failure")
+	}
+}
+
+// The replaced report of an old load does not overwrite what another operation shows on the node card.
+func TestReplacedLoadKeepsOtherStatus(t *testing.T) {
+	c := loadTestController(t)
+	c.nodeOps = map[string]*nodeOpView{}
+	c.setNodeOp("a", OpStatus{Op: "model.load", Target: "other", State: "loading"})
+	c.setNodeOp("a", OpStatus{Op: "model.load", Target: "m", State: "failed", Error: opReplaced})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if st := c.nodeOps["a"]; st.Target != "other" || st.State != "loading" {
+		t.Fatalf("card status changed to %+v", st.OpStatus)
+	}
+	if r := c.opResultLocked("a", "model.load", "m"); r == nil || r.State != "failed" {
+		t.Fatalf("the replaced load's waiter would not see its result: %+v", r)
+	}
+}
+
+// Only the newest request being a load of the same model silences the replaced report on the node.
+func TestNewestLoadGuard(t *testing.T) {
+	l := &llamaMgr{}
+	l.beginLoad("m")
+	l.beginLoad("m") // a second load of the same model replaces the first and reports for itself
+	if !l.newestLoadIs("m") {
+		t.Fatal("newest load of m not recognised")
+	}
+	l.begin() // an unload or anything else
+	if l.newestLoadIs("m") {
+		t.Fatal("an unload after the load still counts as a newer load of m")
+	}
+	l.beginLoad("other")
+	if l.newestLoadIs("m") {
+		t.Fatal("a load of another model counts as a newer load of m")
+	}
+}
+
+// A failed pooled load stops its helpers; a cancelled one and a successful one do not.
+func TestHelpersReleasedAfterFailedLoad(t *testing.T) {
+	c := loadTestController(t)
+	got := recordingNode(t, c, "h")
+	live := context.Background()
+	c.releaseAfterFailedLoad(live, []string{"h"}, nil)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.releaseAfterFailedLoad(cancelled, []string{"h"}, context.Canceled)
+	time.Sleep(150 * time.Millisecond)
+	if msgs := got(); len(msgs) != 0 {
+		t.Fatalf("helper told %v after a success or a cancel", msgs)
+	}
+	c.releaseAfterFailedLoad(live, []string{"h"}, errors.New("boom"))
+	for i := 0; i < 100 && len(got()) == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if msgs := got(); len(msgs) != 1 || msgs[0] != "rpc.stop" {
+		t.Fatalf("helper messages after a failed load: %v", msgs)
+	}
+}
+
+// loadPipeline must keep releasing helpers through the tested function.
+func TestLoadPipelineReleasesHelpers(t *testing.T) {
+	src, err := os.ReadFile("controller_models_nodeops.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "defer func() { c.releaseAfterFailedLoad(ctx, pool, err) }()") {
+		t.Fatal("loadPipeline no longer releases helpers with releaseAfterFailedLoad")
+	}
+}
+
+// Removing a node forgets the last final status of its operations.
+func TestNodeRemovalClearsOpFinal(t *testing.T) {
+	c := loadTestController(t)
+	c.nodeOps = map[string]*nodeOpView{}
+	c.mu.Lock()
+	delete(c.conns, "b") // no live connection: handleNodeDelete would close it later
+	c.mu.Unlock()
+	c.setNodeOp("b", OpStatus{Op: "runtime", Target: "v", State: "done"})
+	c.mu.Lock()
+	if c.opFinal["b"] == nil {
+		c.mu.Unlock()
+		t.Fatal("setup: no final status recorded")
+	}
+	c.mu.Unlock()
+	req := httptest.NewRequest("DELETE", "/api/nodes/b", nil)
+	req.SetPathValue("id", "b")
+	c.handleNodeDelete(httptest.NewRecorder(), req)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.opFinal["b"]; ok {
+		t.Fatal("opFinal kept a removed node's results")
 	}
 }
