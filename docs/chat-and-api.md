@@ -105,6 +105,8 @@ node's context window, older documents are cut first and the newest message keep
 note to the model that the rest did not fit. Old `.doc` and `.xls` files are refused (save them as
 `.docx` or `.xlsx`). Encrypted or password-protected files are untested.
 
+**Long pastes.** Pasting more than about 4,000 characters or 60 lines into the Chat box attaches it as a text file (`pasted.json`, `pasted.py`, or `pasted.txt`, named from what it looks like) instead of filling the box. Anything you already typed stays as it is. Click the chip to read or edit the text, put it back into the message, or remove it; Ctrl+Z straight after the paste also puts it back inline. It counts toward the 5 documents and 25 MB per message.
+
 **Run code.** **Run code** in the ＋ menu (per chat, off by default, remembered with the chat and
 copied by **Branch**) lets the answering model run programs: Python, Go or a shell script, whichever an
 online node that allows commands (exec on) can run. Python needs `python3` (or `python`) already on that
