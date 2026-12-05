@@ -65,6 +65,7 @@ type clusterTools struct {
 	conn      *connectorTools
 	noCluster bool
 	connSrc   map[string]bool // connectors whose replies are in this answer
+	flag      *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
 }
 
 // newClusterTools is nil when the chat has no owner account that may use them or the setting is off.
@@ -97,6 +98,7 @@ func (ct *clusterTools) setTainted() {
 	ct.mu.Lock()
 	ct.tainted = true
 	ct.mu.Unlock()
+	ct.flag.set()
 }
 
 func (ct *clusterTools) isTainted() bool {
@@ -113,6 +115,7 @@ func (ct *clusterTools) setConnTainted(id string) {
 	}
 	ct.connSrc[id] = true
 	ct.mu.Unlock()
+	ct.flag.set()
 }
 
 // taintedApartFrom: outside text from a source other than this connector (the web, a document, another connector).
@@ -263,12 +266,18 @@ func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any)
 	case "task_status":
 		id := argStr(a, "task_id")
 		out, isErr := c.taskStatusFor(id, ct.uid, false)
+		if c.taskOutsideByID(id) { // the task read outside text; what it wrote may repeat it
+			ct.setTainted()
+		}
 		ct.note("Checked task " + id)
 		return out, !isErr
 	case "task_files":
 		id := argStr(a, "task_id")
 		if t := c.getTask(id); t == nil || !owns(ct.uid, t.Owner) {
 			return "no such task", false
+		}
+		if c.taskOutsideByID(id) {
+			ct.setTainted()
 		}
 		ct.note("Read files of task " + id)
 		out, isErr := c.mcpTool(ctx, "get_files", a)

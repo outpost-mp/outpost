@@ -133,7 +133,11 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		}
 		ref := firstNonEmpty(s("thread"), s("title"), s("id"))
 		pr.note("Read thread " + clip(ref, 50))
-		return clipText(pr.thread(ref), resCap)
+		out := pr.thread(ref)
+		if strings.Contains(out, threadOutsideNote) { // the thread read outside text: so did this answer now
+			pr.outside = true
+		}
+		return clipText(out, resCap)
 	case "list_files":
 		dir := readRel(s("dir"))
 		pr.note("Listed " + firstNonEmpty(dir, "the project"))

@@ -67,7 +67,7 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 	if status != "done" {
 		label = "Task " + status + ": " + title
 	}
-	c.continueProject(chat, label, taskDigest(t, id, title, status), false)
+	c.continueProject(chat, label, taskDigest(t, id, title, status), c.taskOutside(t))
 }
 
 // taskDigest is what the lead is told about a finished task: how it ended, what an investigation
