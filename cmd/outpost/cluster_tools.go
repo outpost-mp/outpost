@@ -60,6 +60,10 @@ type clusterTools struct {
 	mu      sync.Mutex
 	notes   []string
 	onNote  func([]string)
+	// connectors: outside MCP servers (connectors.go). noCluster is set when only those are on (the cluster tools setting is off).
+	conn      *connectorTools
+	noCluster bool
+	connSrc   map[string]bool // connectors whose replies are in this answer
 }
 
 // newClusterTools is nil when the chat has no owner account that may use them or the setting is off.
@@ -97,7 +101,32 @@ func (ct *clusterTools) setTainted() {
 func (ct *clusterTools) isTainted() bool {
 	ct.mu.Lock()
 	defer ct.mu.Unlock()
-	return ct.tainted
+	return ct.tainted || len(ct.connSrc) > 0
+}
+
+// setConnTainted marks the answer as holding outside text from one connector.
+func (ct *clusterTools) setConnTainted(id string) {
+	ct.mu.Lock()
+	if ct.connSrc == nil {
+		ct.connSrc = map[string]bool{}
+	}
+	ct.connSrc[id] = true
+	ct.mu.Unlock()
+}
+
+// taintedApartFrom: outside text from a source other than this connector (the web, a document, another connector).
+func (ct *clusterTools) taintedApartFrom(id string) bool {
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	if ct.tainted {
+		return true
+	}
+	for k := range ct.connSrc {
+		if k != id {
+			return true
+		}
+	}
+	return false
 }
 
 func (ct *clusterTools) note(s string) {
@@ -140,6 +169,9 @@ var clusterToolDefs = map[string]agentTool{
 
 // names of the tools this person's chat is offered, in order.
 func (ct *clusterTools) names() []string {
+	if ct.noCluster {
+		return nil
+	}
 	n := []string{"cluster_status", "list_models", "list_tasks", "task_status", "task_files"}
 	if ct.plain {
 		n = append(n, actStartTask)
@@ -155,10 +187,30 @@ func (ct *clusterTools) tools() []agentTool {
 	for _, n := range ct.names() {
 		out = append(out, clusterToolDefs[n])
 	}
+	if ct.conn != nil {
+		out = append(out, ct.conn.defs...)
+	}
 	return out
 }
 
-func (ct *clusterTools) has(name string) bool { return slices.Contains(ct.names(), name) }
+func (ct *clusterTools) has(name string) bool {
+	return slices.Contains(ct.names(), name) || ct.conn.has(name)
+}
+
+// system is the text added to the system message for these tools.
+func (ct *clusterTools) system() string {
+	s := ""
+	if !ct.noCluster {
+		s = clusterSystem
+	}
+	if ct.conn != nil {
+		s += connectorSystem
+		if ct.conn.leftOut > 0 {
+			ct.note(fmt.Sprintf("%d connector tools left out; switch some off in Settings", ct.conn.leftOut))
+		}
+	}
+	return s
+}
 
 func intArg(a map[string]any, k string) int {
 	switch v := a[k].(type) {
@@ -181,6 +233,9 @@ func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) st
 	}
 	if !ct.has(call.Name) {
 		return "Error: this tool is not available to the person you are talking to."
+	}
+	if ct.conn.has(call.Name) {
+		return searchClip(ct.conn.run(ctx, ct, call.Name, args), capChars)
 	}
 	text, _ := ct.exec(ctx, call.Name, args)
 	return searchClip(text, capChars)
@@ -246,7 +301,12 @@ const actionDeclined = "The person did not approve this, so it was not done. Say
 
 // confirm shows the card and waits; the yes also covers a typed command.
 func (ct *clusterTools) confirm(ctx context.Context, kind, title, what, quote, note string) bool {
-	if ct.asked || (!ct.isTainted() && ct.c.alwaysAllowed(ct.uid, kind)) {
+	return ct.confirmAlways(ct.isTainted(), ctx, kind, title, what, quote, note)
+}
+
+// confirmAlways is confirm where the caller says whether "Always allow" must be ignored (outside text is in the answer).
+func (ct *clusterTools) confirmAlways(ignoreAlways bool, ctx context.Context, kind, title, what, quote, note string) bool {
+	if ct.asked || (!ignoreAlways && ct.c.alwaysAllowed(ct.uid, kind)) {
 		return true
 	}
 	p := &ChatPrompt{State: "action", ID: newID("act"), Kind: kind, Title: title, What: what, Quote: quote, Note: note,
@@ -276,7 +336,7 @@ func (c *Controller) alwaysAllowed(uid, kind string) bool {
 }
 
 func (c *Controller) setAlwaysAllow(uid, kind string, on bool) {
-	if !slices.Contains(actionKinds, kind) {
+	if !slices.Contains(actionKinds, kind) && !strings.HasPrefix(kind, "mcp:") {
 		return
 	}
 	c.mu.Lock()

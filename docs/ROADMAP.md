@@ -418,7 +418,7 @@ Build plans for every open item below are in [plans/2026-12-roadmap-plans.md](pl
 
 
 - **Read-only share link for a task** (idea 46 of the 2026-11-05 list): an expiring scoped link, default 24 hours, revocable. Low value for one person; not built.
-- **MCP client connectors** (item 8 of the 2026-11-20 list): skipped by the owner for now; do not build unless asked again.
+- **MCP client connectors**: built, see `docs/roadmap/mcp-connectors.md`.
 - **Approved 2026-12-04** (plans in `plans/2026-12-roadmap-plans.md`, one PR each): streamed tool calls on `/v1` (row 56), archiving chats, long stats history, "load X" in chat, URL documents, pooling over authenticated TLS (row 24), quoted replies and step checklists, task chains.
 - **Skipped by the owner 2026-12-04, do not build unless asked again:** priority queues, per-token limits, LAN node discovery, read-only task share links (above), speech in and out, Ollama or LM Studio as an engine.
 - Other candidates from the round 2 list (archive chats, a stateful `/v1` API (both now built, rows 60 and 64), per-token limits, URL and YouTube documents (YouTube built, row 67), Escape handling (declined by the owner 2026-12-05, to avoid accidental stops)) were proposed and are not recorded as approved; check before building.

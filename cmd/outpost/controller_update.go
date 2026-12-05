@@ -212,6 +212,10 @@ func (c *Controller) handleUpdateController(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, 409, map[string]string{"error": "no newer release uploaded for " + thisPlatform()})
 		return
 	}
+	if err := c.saveStateBeforeUpdate(rel.Version); err != nil {
+		writeJSON(w, 500, map[string]string{"error": "the update was not started: " + err.Error()})
+		return
+	}
 	if _, err := installRelease(c.releasePath(rel.Platform), c.agentDir(), rel.Version, rel.SHA256); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return

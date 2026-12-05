@@ -35,7 +35,8 @@ func lockAnswers(mu *sync.Mutex, limit time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
 		mu.Lock()
-		mu.Unlock() //nolint:staticcheck // taking it is the whole check
+		//lint:ignore SA2001 taking the lock is the whole check
+		mu.Unlock()
 		close(done)
 	}()
 	select {
