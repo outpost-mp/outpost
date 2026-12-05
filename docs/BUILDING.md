@@ -86,8 +86,8 @@ will not match the official hash even from identical source. So: Linux and macOS
 matched against the release hashes if you use the same Go version and version number; Windows
 binaries usually will not.
 
-**Installing a self-built binary.** Updating through the **Updates** tab works the same as for a release:
-drop your `outpost-<os>-<arch>` files on the page. The version must be **higher** than the one running,
+**Installing a self-built binary.** Updating through the update bar on the **Nodes** page works the same as for a release:
+open its **Details** and drop your `outpost-<os>-<arch>` files on the page. The version must be **higher** than the one running,
 so build with an `OUTPOST_VERSION` above it (or bump the base for a deliberate release); an equal or lower
 version is ignored. To install fresh on a machine, copy the binary there and use the `install` command
 as in the Install section.

@@ -94,7 +94,7 @@ These are real gaps. Please do not treat them as fixed.
   shared build cache of its own task. Kernels without Landlock get a reduced sandbox in *basic* (reported on
   the node card) and a refused job in *strict*. **Windows and macOS nodes run commands unsandboxed**, with the
   node's own rights, as before: use an ordinary user, enable exec only on machines you can wipe and keep
-  valuables off them. The design for those platforms is in `design/sandbox-exec.md` in the project files.
+  valuables off them. The design for those platforms is not in this repository yet (roadmap row 70 only covers who may use unconfined nodes).
 - **File path checks do not follow symlinks.** Paths a job or request names are checked lexically to keep them inside
   the job workspace (`..` and absolute paths are refused). A symlink created inside a workspace (for
   example by a build command) is not resolved by that check, so it can point outside the workspace.
