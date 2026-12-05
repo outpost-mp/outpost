@@ -584,6 +584,14 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int, rt *runti
 		return
 	}
 	time.Sleep(2 * time.Second)
+	// An unload, another load or a switch to lending memory during the wait
+	// bumps gen: do not bring this model back behind its back.
+	l.mu.Lock()
+	replaced := l.gen != gen
+	l.mu.Unlock()
+	if replaced {
+		return
+	}
 	if err := l.start(rt, ml, modelPath, restarts+1); err == nil {
 		_ = l.waitReady(15 * time.Minute)
 	}
