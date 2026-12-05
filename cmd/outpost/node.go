@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,9 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,11 +43,13 @@ type NodeConfig struct {
 }
 
 type Node struct {
-	local    bool // built-in node run by the controller (controller_localnode.go)
-	dataDir  string
-	workRoot string
-	cfg      NodeConfig
-	fpMu     sync.RWMutex // guards cfg.Fingerprint (changes on a certificate swap)
+	trialNote     string // why a fresh update was rolled back, for the next Hello (update_trial.go)
+	trialNoteRead bool
+	local         bool // built-in node run by the controller (controller_localnode.go)
+	dataDir       string
+	workRoot      string
+	cfg           NodeConfig
+	fpMu          sync.RWMutex // guards cfg.Fingerprint (changes on a certificate swap)
 
 	mu          sync.Mutex
 	execEnabled bool
@@ -129,8 +134,8 @@ func runNode(args []string) error {
 		log.Printf("joined controller %s as %s; config saved to %s", cfg.Controller, cfg.NodeID, cfgPath)
 	}
 	if !n.local { // the built-in node runs the controller's binary and is updated with it
-		checkTrial(n.agentDir(), n.args) // roll back if a fresh update keeps crashing (update_trial.go)
-		go trialHealthy(n.agentDir())
+		checkTrial(n.agentDir(), n.args)   // roll back if a fresh update keeps crashing (update_trial.go)
+		go n.trialWatch()                  // or if it runs but cannot reach the controller
 		launchNewest(n.agentDir(), n.args) // switch to an installed update, if newer
 	}
 	// One node per data folder. During an update or restart the old process
@@ -229,6 +234,70 @@ func (n *Node) workspaceCount() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return len(n.wsLastUsed)
+}
+
+// trialWatch rolls a fresh update back when it runs but cannot complete a
+// connection to a controller that is there (update_trial.go). On Windows only
+// the child process watches, as in checkTrial.
+func (n *Node) trialWatch() {
+	if runtime.GOOS == "windows" && os.Getenv("OUTPOST_CHILD") != "1" {
+		return
+	}
+	go trialStayedUp(n.agentDir())
+	var since time.Time // start of the current unbroken stretch of "controller answers"
+	for {
+		time.Sleep(trialConnectCheck)
+		if _, ok := readTrial(n.agentDir()); !ok {
+			return
+		}
+		if !n.controllerReachable() {
+			since = time.Time{}
+			continue
+		}
+		if since.IsZero() {
+			since = time.Now()
+		}
+		target, ok := trialWatchStep(n.agentDir(), time.Since(since))
+		if !ok {
+			continue
+		}
+		n.llama.stop()
+		n.embed.stop()
+		restartInto(target.path, n.args)
+		log.Printf("update trial: restart into %s did not happen; exiting so the service manager starts the older version", target.version)
+		os.Exit(1)
+	}
+}
+
+// controllerReachable reports whether the controller answers a TLS handshake
+// with the pinned certificate. It sends no key and asks for nothing.
+func (n *Node) controllerReachable() bool {
+	u, err := url.Parse(n.cfg.Controller)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := u.Host
+	if u.Port() == "" {
+		host = net.JoinHostPort(u.Hostname(), "443")
+	}
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", host, pinnedTLS(n.pin()))
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
+// trialFailedNote is the "went back to the older version" line, reported to
+// the controller in every Hello of this run (the file is read once).
+func (n *Node) trialFailedNote() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !n.trialNoteRead {
+		n.trialNoteRead = true
+		n.trialNote = takeTrialFailed(n.agentDir())
+	}
+	return n.trialNote
 }
 
 var errRemoved = errors.New("node removed")
@@ -351,6 +420,9 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		return fmt.Errorf("controller refused: %v", wel.Error)
 	}
 	*welcomed = true
+	if !n.local {
+		trialConnected(n.agentDir()) // a fresh update has proved it can reach the controller
+	}
 	n.setOnline(true)
 	defer n.setOnline(false)
 	n.applySettings(wel.Settings)
@@ -579,10 +651,11 @@ func (n *Node) hello() Hello {
 		Models: n.listModels(), FreedNote: freedNote, FreedAt: freedAt, LimitNote: limitNote, LimitAt: limitAt, WorkFreeBytes: diskFree(n.workRoot), ModelsFreeBytes: diskFree(filepath.Join(n.dataDir, "models")),
 		MaxConcurrentJobs: autoMaxJobs(hw), ExecEnabled: execOn, RunningJobs: n.runningIDs(),
 		IntegratedGPUs: hw.Integrated, MissingDrivers: detectMissingDrivers(hw), VulkanAvailable: vulkanAvailable(), NvidiaDriver: nvidiaDriverVersion(), Glibc: localGlibc(), NoAVX2: cpuLacksAVX2(),
-		RollbackTo: previousVersion(n.agentDir()),
-		Paused:     n.isPaused(),
-		Features:   nodeFeatures,
-		Tools:      n.toolInventory(false), Shell: nodeShell(),
+		RollbackTo:  previousVersion(n.agentDir()),
+		TrialFailed: n.trialFailedNote(),
+		Paused:      n.isPaused(),
+		Features:    nodeFeatures,
+		Tools:       n.toolInventory(false), Shell: nodeShell(),
 		Sandbox: n.sandboxMode(), SandboxLayers: sandboxLayers(n.sandboxMode()),
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {

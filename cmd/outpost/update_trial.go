@@ -4,8 +4,9 @@ package main
 // until it has run for trialHealthyAfter. If it starts more than
 // trialMaxStarts times without getting that far (it crashes on start), it
 // rolls back to the version that installed it, the same way the Rollback
-// button does. Catches crash loops, not hangs: a node that cannot reach its
-// controller is not blamed on the update. State lives in agent/trial.json.
+// button does. That catches crash loops. A node has a second rule further
+// down: its trial ends on a connection, not on time. State lives in
+// agent/trial.json.
 
 import (
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"time"
 )
 
@@ -93,4 +95,84 @@ func trialHealthy(agentDir string) {
 		os.Remove(trialPath(agentDir))
 		log.Printf("update trial: %s has stayed up %s; it is the kept version", Version, trialHealthyAfter)
 	}
+}
+
+// ---- a node's trial also needs a connection ----
+//
+// Staying up is not enough for a node: the usual bad update does not crash,
+// it starts and then cannot talk to the controller, and the node stays
+// offline until someone logs in to it. So a node's trial ends on its first
+// accepted connection (trialConnected), and trialWatch rolls the node back
+// when the new version has had trialConnectWait without one although the
+// controller is there. A controller that is down or being updated is never a
+// reason to roll back: then the node just keeps waiting.
+
+var (
+	trialConnectWait  = 10 * time.Minute
+	trialConnectCheck = 30 * time.Second
+)
+
+// trialConnected ends the trial: this version reached the controller.
+func trialConnected(agentDir string) {
+	if t, ok := readTrial(agentDir); ok && t.To == Version {
+		os.Remove(trialPath(agentDir))
+		log.Printf("update trial: %s connected to the controller; it is the kept version", Version)
+	}
+}
+
+func trialFailedPath(agentDir string) string { return filepath.Join(agentDir, "trial_failed.json") }
+
+// noteTrialFailed leaves a line for the version the node goes back to, which
+// reports it to the controller in its next Hello (takeTrialFailed).
+func noteTrialFailed(agentDir, msg string) {
+	_ = writeFileAtomic(trialFailedPath(agentDir), []byte(msg), 0o644)
+}
+
+// takeTrialFailed returns the note once ("<failed version>\n<message>") and removes it.
+func takeTrialFailed(agentDir string) string {
+	b, err := os.ReadFile(trialFailedPath(agentDir))
+	if err != nil {
+		return ""
+	}
+	os.Remove(trialFailedPath(agentDir))
+	return string(b)
+}
+
+// trialStayedUp is the node's 90-second mark: the new version is not crash
+// looping, so later restarts (a reboot while the controller is away) start
+// the count again. The trial itself stays open until a connection.
+func trialStayedUp(agentDir string) {
+	time.Sleep(trialHealthyAfter)
+	if t, ok := readTrial(agentDir); ok && t.To == Version && t.Starts != 0 {
+		t.Starts = 0
+		writeTrial(agentDir, t)
+	}
+}
+
+// trialWatchStep is one look at the trial. reachableFor is how long the
+// controller has answered without a break while this version still had no
+// accepted connection. It returns the copy to go back to when the time is up.
+func trialWatchStep(agentDir string, reachableFor time.Duration) (agentCopy, bool) {
+	t, ok := readTrial(agentDir)
+	if !ok || t.To != Version {
+		return agentCopy{}, false // no trial, or it ended (connected, or a deliberate rollback)
+	}
+	if reachableFor < trialConnectWait {
+		return agentCopy{}, false
+	}
+	target, err := prepareRollback(agentDir, t.From) // also ends the trial and pins the old version
+	if err != nil {
+		log.Printf("update trial: %s cannot connect but cannot roll back to %s: %v", Version, t.From, err)
+		os.Remove(trialPath(agentDir)) // do not try again every 30 s
+		return agentCopy{}, false
+	}
+	msg := "Outpost " + Version + " could not connect to the controller for " + trialWaitText() +
+		" although the controller was reachable, so this node went back to " + t.From + "."
+	log.Printf("update trial: %s", msg)
+	noteTrialFailed(agentDir, Version+"\n"+msg)
+	return target, true
+}
+
+func trialWaitText() string {
+	return strconv.Itoa(int(trialConnectWait/time.Minute)) + " minutes"
 }
