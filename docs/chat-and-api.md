@@ -105,6 +105,8 @@ node's context window, older documents are cut first and the newest message keep
 note to the model that the rest did not fit. Old `.doc` and `.xls` files are refused (save them as
 `.docx` or `.xlsx`). Encrypted or password-protected files are untested.
 
+**Long pastes.** Pasting more than about 4,000 characters or 60 lines into the Chat box attaches it as a text file (`pasted.json`, `pasted.py`, or `pasted.txt`, named from what it looks like) instead of filling the box. Anything you already typed stays as it is. Click the chip to read or edit the text, put it back into the message, or remove it; Ctrl+Z straight after the paste also puts it back inline. It counts toward the 5 documents and 25 MB per message.
+
 **Run code.** **Run code** in the ＋ menu (per chat, off by default, remembered with the chat and
 copied by **Branch**) lets the answering model run programs: Python, Go or a shell script, whichever an
 online node that allows commands (exec on) can run. Python needs `python3` (or `python`) already on that
@@ -473,6 +475,10 @@ Editors that send long prompts or many tools do better with a large local model.
 **Untested:** all of the editor configs above. The field names follow each editor's documentation and may
 have changed in your version; the server side is the same `/mcp` and `/v1` endpoints tested elsewhere.
 **Untested:** real Claude Code and Claude Desktop; tested with Go tests and curl on the local test rig.
+
+### Loading a model from chat
+
+Admins can load a library model without leaving Chat. Under **Pick a specific model…** the button **Load another model…** opens the same dialog as the Nodes page, for the selected node (or the first online one). Typing `/load <model> [on <node>]` in the composer starts the load straight away with that node's saved load settings; `/load` alone opens the dialog. The model name may be partial (the shortest match wins). Other people see neither the button nor the command.
 
 ## Command line
 

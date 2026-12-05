@@ -52,12 +52,34 @@ function readDoc(file) {
     fr.readAsDataURL(file);
   });
 }
+// Long pastes become a text attachment instead of filling the box (chat only).
+const PASTE_CHARS = 4000, PASTE_LINES = 60;
+function pasteName(t, n) {
+  let ext = 'txt';
+  const h = t.trimStart();
+  if (/^[\[{]/.test(h)) { try { JSON.parse(t); ext = 'json'; } catch (e) {} }
+  if (ext === 'txt') {
+    if (/^#!.*\b(ba|z)?sh\b/.test(h)) ext = 'sh';
+    else if (/^package \w+/m.test(t) && /^func /m.test(t)) ext = 'go';
+    else if (/^\s*(def |class |import \w+|from \w+ import )/m.test(t) && !/[;{]\s*$/m.test(t)) ext = 'py';
+    else if (/^\s*(const |let |function |import .* from )/m.test(t)) ext = 'js';
+    else if (/^<\?xml|^<[a-z!][^>]*>/i.test(h)) ext = 'xml';
+    else if (/^[\w.-]+:\s*\S?.*\n(\s+[\w-]+:|- )/.test(h)) ext = 'yaml';
+    else if (/^# .+\n/.test(h) || /^\s*[-*] .+\n.*^\s*[-*] /m.test(t)) ext = 'md';
+  }
+  return `pasted${n > 1 ? '-' + n : ''}.${ext}`;
+}
+function textDataURL(t) {
+  const b = new TextEncoder().encode(t); let bin = '';
+  for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return 'data:text/plain;base64,' + btoa(bin);
+}
 function imageAttach(pre, getPlanner, warnEl, withDocs) {
   let items = [], docs = [];
-  const strip = $(pre + '-imgs'), file = $(pre + '-file');
+  const strip = $(pre + '-imgs'), file = $(pre + '-file'), box = $(pre + '-text');
   function refresh() {
     setHTML(strip, items.map((it, i) => `<span class="img-chip"><img src="${it.data}" alt=""><button type="button" data-i="${i}" aria-label="Remove image">×</button></span>`).join('') +
-      docs.map((d, i) => `<span class="doc-chip"><span aria-hidden="true">📄</span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${bytes(d.size)}</span><button type="button" data-d="${i}" aria-label="Remove ${esc(d.name)}">×</button></span>`).join(''));
+      docs.map((d, i) => `<span class="doc-chip${d.text != null ? ' pasted' : ''}"${d.text != null ? ` data-p="${i}" tabindex="0" role="button" title="Preview or edit"` : ''}><span aria-hidden="true">📄</span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${d.text != null ? d.text.split('\n').length + ' lines · ' : ''}${bytes(d.size)}</span><button type="button" data-d="${i}" aria-label="Remove ${esc(d.name)}">×</button></span>`).join(''));
     const w = items.length ? visionProblem(getPlanner()) : '';
     warnEl.textContent = w; warnEl.classList.toggle('hidden', !w);
   }
@@ -77,12 +99,55 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
   }
   $(pre + '-attach').onclick = () => file.click();
   file.onchange = () => { add([...file.files]); file.value = ''; };
+  function addPasted(t) {
+    if (docs.length >= DOC_MAX) return false;
+    const n = docs.filter((d) => d.text != null).length + 1;
+    docs.push({ name: pasteName(t, n), size: new Blob([t]).size, data: textDataURL(t), text: t });
+    refresh(); return true;
+  }
+  let lastPaste = null;
+  box.addEventListener('paste', (e) => {
+    if (!withDocs || !e.clipboardData || [...e.clipboardData.files].length) return;
+    const t = e.clipboardData.getData('text/plain');
+    if (t.length <= PASTE_CHARS && t.split('\n').length <= PASTE_LINES) return;
+    if (new Blob([t]).size > 5 * 1024 * 1024) return; // huge: leave it to the browser
+    if (addPasted(t)) { e.preventDefault(); lastPaste = { text: t, doc: docs[docs.length - 1], at: Date.now(), val: box.value }; }
+  });
+  // Ctrl+Z straight after a paste puts the text back inline.
+  box.addEventListener('keydown', (e) => {
+    if (!lastPaste || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'z') return;
+    const lp = lastPaste; lastPaste = null;
+    const i = docs.indexOf(lp.doc);
+    if (i < 0 || Date.now() - lp.at > 15000 || box.value !== lp.val) return;
+    e.preventDefault(); docs.splice(i, 1); refresh();
+    box.focus(); document.execCommand('insertText', false, lp.text);
+  });
+  box.addEventListener('input', () => { lastPaste = null; });
+  let editing = -1;
+  function openPaste(i) {
+    editing = i; $('paste-name').textContent = docs[i].name; $('paste-text').value = docs[i].text; openModal('modal-paste'); $('paste-text').focus();
+  }
+  if (withDocs) {
+  $('paste-save').onclick = () => {
+    const d = docs[editing]; if (!d) return closeModal('modal-paste');
+    const t = $('paste-text').value;
+    if (!t.trim()) docs.splice(editing, 1); else { d.text = t; d.size = new Blob([t]).size; d.data = textDataURL(t); }
+    closeModal('modal-paste'); refresh();
+  };
+  $('paste-inline').onclick = () => {
+    const d = docs[editing]; if (!d) return closeModal('modal-paste');
+    docs.splice(editing, 1); closeModal('modal-paste'); refresh();
+    box.focus(); document.execCommand('insertText', false, $('paste-text').value);
+  };
+  $('paste-remove').onclick = () => { docs.splice(editing, 1); closeModal('modal-paste'); refresh(); };
+  }
+  strip.addEventListener('click', (e) => { if (e.target.closest('button')) return; const c = e.target.closest('.doc-chip[data-p]'); if (c) openPaste(+c.dataset.p); });
+  strip.addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') return; const c = e.target.closest('.doc-chip[data-p]'); if (c && e.target === c) { e.preventDefault(); openPaste(+c.dataset.p); } });
   strip.onclick = (e) => {
     const b = e.target.closest('button[data-i]'); if (b) { items.splice(+b.dataset.i, 1); refresh(); return; }
     const d = e.target.closest('button[data-d]'); if (d) { docs.splice(+d.dataset.d, 1); refresh(); }
   };
   const wanted = (f) => f.type.startsWith('image/') || (withDocs && DOC_EXT.test(f.name || ''));
-  const box = $(pre + '-text');
   box.addEventListener('paste', (e) => { const fs = [...(e.clipboardData ? e.clipboardData.files : [])].filter(wanted); if (fs.length) { e.preventDefault(); add(fs); } });
   // Chat: the whole chat window takes drops, not just the composer.
   const comp = (withDocs && box.closest('.chat-main')) || box.closest('.composer, .chat-compose');

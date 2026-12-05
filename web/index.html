@@ -1182,6 +1182,19 @@
   </div>
 </div>
 
+<div id="modal-paste" class="overlay hidden">
+  <div class="modal">
+    <h3>Pasted text: <span id="paste-name" class="mono"></span></h3>
+    <p class="hint">Sent with your message as a file. Edit it here, or put it back into the message.</p>
+    <textarea id="paste-text" rows="16" class="mono" spellcheck="false" aria-label="Pasted text"></textarea>
+    <div class="modal-foot">
+      <button type="button" id="paste-remove" class="danger">Remove</button>
+      <button type="button" id="paste-inline">Put back in message</button>
+      <button type="button" id="paste-save" class="primary">Save</button>
+    </div>
+  </div>
+</div>
+
 <div id="modal-run" class="overlay hidden">
   <div class="modal">
     <h3>Run a command on <span id="run-node"></span></h3>
