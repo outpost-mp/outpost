@@ -8,14 +8,14 @@ import (
 func TestControllerUnitIsConfined(t *testing.T) {
 	u := unitText("controller", "Outpost controller", "root", "", []string{"controller", "--data", "/home/me/outpost data", "--listen", ":8443"})
 	for _, want := range []string{"NoNewPrivileges=yes", "ProtectSystem=full", "ProtectHome=read-only", "PrivateTmp=yes",
-		"ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectControlGroups=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes",
-		`ReadWritePaths=/home/me/outpost\x20data`} {
+		"ProtectKernelTunables=yes", "ProtectControlGroups=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes",
+		`ReadWritePaths="/home/me/outpost data"`} {
 		if !strings.Contains(u, want) {
 			t.Errorf("controller unit lacks %q:\n%s", want, u)
 		}
 	}
 	// The built-in node needs the GPU, so devices stay visible.
-	if strings.Contains(u, "PrivateDevices") {
+	if strings.Contains(u, "PrivateDevices") || strings.Contains(u, "ProtectKernelModules") {
 		t.Error("PrivateDevices would hide the GPU from the built-in node")
 	}
 	if i, j := strings.Index(u, "[Service]"), strings.Index(u, "ExecStart="); !(i >= 0 && j > i && strings.Index(u, "NoNewPrivileges") < j) {

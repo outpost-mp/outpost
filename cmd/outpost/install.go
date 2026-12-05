@@ -112,13 +112,12 @@ func systemdQuote(s string) string {
 // never gain privileges (setuid files, new capabilities). Everything it writes lives in its data folder,
 // which stays writable, as do /mnt, /srv, /var and /opt, so a backup folder on a mounted share keeps working
 // (a backup folder under /home needs a drop-in with ReadWritePaths=, see docs/operations.md). Left out on
-// purpose: PrivateDevices (the built-in node needs the GPU) and a dedicated user (file ownership, its own plan).
+// purpose: PrivateDevices and ProtectKernelModules (the built-in node's GPU driver may load a module on first use) and a dedicated user (file ownership, its own plan).
 const controllerHardening = `NoNewPrivileges=yes
 ProtectSystem=full
 ProtectHome=read-only
 PrivateTmp=yes
 ProtectKernelTunables=yes
-ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
@@ -139,7 +138,7 @@ func unitText(role, description, userName, home string, execArgs []string) strin
 		b.WriteString(controllerHardening)
 		for i, a := range execArgs { // a data folder under /home must stay writable
 			if a == "--data" && i+1 < len(execArgs) {
-				fmt.Fprintf(&b, "ReadWritePaths=%s\n", strings.ReplaceAll(execArgs[i+1], " ", `\x20`))
+				fmt.Fprintf(&b, "ReadWritePaths=%s\n", systemdQuote(strings.ReplaceAll(execArgs[i+1], "%", "%%")))
 			}
 		}
 	}
