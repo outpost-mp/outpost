@@ -292,6 +292,14 @@ An AI agent can use the cluster as its model backend, so the computing happens o
    `auto` (or a name from `GET /v1/models`).
 3. Revoke the token in the same place to cut the agent off.
 
+**Continuing an answer.** A client can skip resending its history: put the `id` of an earlier chat answer in
+`previous_response_id` and send only the new messages. Outpost puts the saved conversation in front (a system
+message in the new request replaces the saved one). Conversations are kept in the controller's memory only, for 24 hours
+and for the newest 200 answers, and only the token's owner can continue them, so after a restart or a long pause the
+answer is a 404 (`previous_response_id is unknown or has expired`) and the client sends the whole conversation
+again. `"store": false` keeps a request out. Every answer, with or without this, also carries a `timings` block
+(`prompt_tokens`, `cached_tokens`, `completion_tokens`, `tokens_per_second`; in a stream it is on the last chunk).
+
 Agents that call tools work when the model's own chat template supports tools (nodes start llama-server
 with `--jinja`; `tool_choice`, `top_p`, `seed`, penalties, `response_format` and
 `stream_options.include_usage` are passed through). Requests share free model slots with chat, so a busy
