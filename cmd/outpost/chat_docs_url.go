@@ -117,9 +117,7 @@ func (c *Controller) handleChatDocURL(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "paste a link"})
 		return
 	}
-	c.mu.Lock()
-	allow := c.settings.WebAllowPrivate
-	c.mu.Unlock()
+	allow := c.webPrivateAllowedFor(c.me(r).ID)
 	name, data, err := fetchURLDoc(r.Context(), req.URL, allow, maxChatDocBytes)
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
