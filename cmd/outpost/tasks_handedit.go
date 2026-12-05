@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -31,7 +30,7 @@ func (c *Controller) handleSaveTaskFile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	rel := cleanRel(req.Path)
-	if _, err := safeJoin(t.repoDir(), rel); err != nil || rel == "" || strings.HasPrefix(rel, ".git/") || rel == ".git" {
+	if _, err := safeJoin(t.repoDir(), rel); err != nil || rel == "" || inGitDir(rel) {
 		writeJSON(w, 400, map[string]string{"error": "bad path"})
 		return
 	}

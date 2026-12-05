@@ -31,7 +31,7 @@ func (c *Controller) handleRerunPlan(w http.ResponseWriter, r *http.Request) {
 		Mode   string  `json:"mode"`
 		CapUSD float64 `json:"cap_usd"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if req.Mode == "" {
 		req.Mode = "all"
 	}
