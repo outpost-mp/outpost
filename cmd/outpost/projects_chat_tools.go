@@ -56,6 +56,10 @@ type projectReads struct {
 	thread func(ref string) string
 	// onNote (may be nil) is told the chips so far whenever one is added.
 	onNote func([]string)
+	// fromGit: the project was cloned from a git address, so its files are text an outsider may have
+	// written; outside says one of them went into this answer (it is then treated like a web page).
+	fromGit bool
+	outside bool
 }
 
 // tools is what the model is offered: the read tools, plus the web tools when web search is on.
@@ -99,6 +103,9 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		return "error: the arguments are not a JSON object: " + err.Error()
 	}
 	s := func(k string) string { v, _ := args[k].(string); return v }
+	if pr.fromGit && call.Name != "read_thread" && call.Name != "web_search" && call.Name != "read_page" {
+		pr.outside = true
+	}
 	if pr.web != nil && (call.Name == "web_search" || call.Name == "read_page") {
 		switch call.Name {
 		case "web_search":
