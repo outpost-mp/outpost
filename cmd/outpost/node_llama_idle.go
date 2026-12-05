@@ -62,7 +62,7 @@ func (l *llamaMgr) goCold() (string, int) {
 
 // finishCold stops the process unless a newer request (a load, an unload) came in since goCold.
 func (l *llamaMgr) finishCold(epoch int) {
-	if _, ok := l.stopProcIf(epoch, false); ok {
+	if l.stopEpoch(epoch) {
 		l.n.resendHello()
 	}
 }
@@ -135,7 +135,7 @@ func (l *llamaMgr) wake(model string) *ErrInfo {
 	}
 	log.Printf("request for idle-unloaded model %s; loading it again", cold.Name)
 	if !l.loadAt(*cold, l.begin()) {
-		return nil // an unload or another load took over; it decides what happens next
+		return errf("inference_unavailable", true, "reloading %s was replaced by another load or an unload while it was starting; try again", cold.Name)
 	}
 	l.mu.Lock()
 	ready, msg := l.ready, l.lastErr

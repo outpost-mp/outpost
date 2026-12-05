@@ -206,7 +206,9 @@ type llamaMgr struct {
 	logTail  *tailBuf
 	stopping bool
 	gen      int           // bumps on every start/stop so stale watchers exit
-	epoch    int           // bumps on every request and every deliberate stop (not on a crash restart): a load that finds it changed was replaced
+	epoch    int           // bumps on every stop (not on a crash restart): a load that finds it changed was replaced
+	seq      int           // tickets handed out by begin, in arrival order
+	acted    int           // the newest ticket that stopped the server: older tickets are stale
 	key      string        // random key this llama-server was started with (LLAMA_API_KEY); commands in the exec sandbox on the same node cannot read it
 	fwds     []*rpcForward // loopback forwarders to the helpers of a TLS pool (node_rpc_forward.go)
 
@@ -267,31 +269,55 @@ func freePort() (int, error) {
 var errSuperseded = errors.New("replaced by a newer request")
 
 // begin takes a ticket for a new request: it is called in arrival order, before the work
-// is handed to a goroutine, so the newest request wins whatever order the goroutines run in.
+// is handed to a goroutine. When two requests both reach the point of stopping the server,
+// the newer ticket wins whatever order the goroutines run in. A request that fails early and
+// never stops anything does not disturb a load that is already running.
 func (l *llamaMgr) begin() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.epoch++
-	return l.epoch
+	l.seq++
+	return l.seq
 }
 
-// stop is a deliberate stop (unload, replace, shutdown): nothing is kept to reload.
-func (l *llamaMgr) stop() { l.stopProcIf(-1, true) }
+// stop is a deliberate stop (unload, replace, shutdown): nothing is kept to reload. Every
+// request that began before it is stale.
+func (l *llamaMgr) stop() { l.stopCore(nil, true, staleAll) }
 
 // stopIf is stop for a request that holds a ticket: it does nothing (and reports false) when
-// a newer request has begun since. On success it returns the new epoch.
-func (l *llamaMgr) stopIf(want int) (int, bool) { return l.stopProcIf(want, true) }
+// a newer ticket has already stopped the server. On success it returns the new epoch.
+func (l *llamaMgr) stopIf(ticket int) (int, bool) {
+	return l.stopCore(func() bool { return ticket > l.acted }, true, ticket)
+}
 
-func (l *llamaMgr) stopProc() { l.stopProcIf(-1, false) }
+// stopEpoch stops the server only if no stop has happened since epoch was read (the idle unload).
+func (l *llamaMgr) stopEpoch(epoch int) bool {
+	_, ok := l.stopCore(func() bool { return l.epoch == epoch }, false, -1)
+	return ok
+}
 
-// stopProcIf stops the process (and, with clearCold, forgets the idle-unloaded model) in one
-// locked step. want < 0 stops unconditionally.
-func (l *llamaMgr) stopProcIf(want int, clearCold bool) (int, bool) {
+// stopOwn is a load stopping its own server (to retry, or after a failure): it does nothing when
+// something else has stopped or replaced the server since epoch. It returns the new epoch.
+func (l *llamaMgr) stopOwn(epoch int) (int, bool) {
+	return l.stopCore(func() bool { return l.epoch == epoch }, true, -1)
+}
+
+// staleAll is the ticket value stop() passes: see stopCore.
+const staleAll = -2
+
+// stopCore stops the process (and, with clearCold, forgets the idle-unloaded model) in one
+// locked step when allowed (nil: always). ticket >= 0 records which request did it; staleAll marks every ticket issued so far stale; -1 changes nothing.
+func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (int, bool) {
 	l.mu.Lock()
-	if want >= 0 && l.epoch != want {
+	if allowed != nil && !allowed() {
 		e := l.epoch
 		l.mu.Unlock()
 		return e, false
+	}
+	switch {
+	case ticket == staleAll:
+		l.acted = l.seq // an unconditional stop makes every request that began before it stale
+	case ticket >= 0:
+		l.acted = ticket
 	}
 	if clearCold {
 		l.cold = nil
@@ -323,7 +349,7 @@ func (l *llamaMgr) stopProcIf(want int, clearCold bool) (int, bool) {
 // load is a request that takes its own ticket (boot autoload, idle wake).
 func (l *llamaMgr) load(ml ModelLoad) { l.loadAt(ml, l.begin()) }
 
-// loadAt runs a load for the request that holds ticket want. It reports false when a newer
+// loadAt runs a load for the request that holds ticket want (from begin). It reports false when a newer
 // request replaced it (nothing is reported to the controller then).
 func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	op := "model.load"
@@ -426,7 +452,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	}
 	if err != nil && (autoDraft || autoKV) {
 		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, err)
-		if epoch, ok = l.stopIf(epoch); !ok {
+		if epoch, ok = l.stopOwn(epoch); !ok {
 			return false
 		}
 		ml = plain
@@ -437,7 +463,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		}
 	}
 	if err != nil {
-		if _, ok := l.stopIf(epoch); !ok {
+		if _, ok := l.stopOwn(epoch); !ok {
 			return false
 		}
 		fail("%v", err)

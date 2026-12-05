@@ -57,9 +57,12 @@ func fakeLlamaProc(t *testing.T) (*llamaMgr, *runtimeRecord, string) {
 
 func TestLlamaStartSupersededLeavesNoProcess(t *testing.T) {
 	l, rt, pids := fakeLlamaProc(t)
-	e1 := l.begin()
-	l.begin() // a newer request arrived while the first was getting ready
-	err := l.start(rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", 0, e1)
+	e, ok := l.stopIf(l.begin())
+	if !ok {
+		t.Fatal("first request must be allowed to stop")
+	}
+	l.stop() // something else (a switch to lending, an unload) stopped the node meanwhile
+	err := l.start(rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", 0, e)
 	if !errors.Is(err, errSuperseded) {
 		t.Fatalf("want errSuperseded, got %v", err)
 	}
@@ -74,22 +77,26 @@ func TestLlamaStartSupersededLeavesNoProcess(t *testing.T) {
 
 func TestLlamaStopIfStaleKeepsNewerServer(t *testing.T) {
 	l, rt, pids := fakeLlamaProc(t)
-	e1 := l.begin()
-	if err := l.start(rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", 0, e1); err != nil {
+	t1 := l.begin()
+	t2 := l.begin()
+	e2, ok := l.stopIf(t2) // the newer request gets there first and starts its server
+	if !ok {
+		t.Fatal("newer request must stop")
+	}
+	if err := l.start(rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", 0, e2); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.waitReady(e1, 10*time.Second); err != nil {
+	if err := l.waitReady(e2, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	e2 := l.begin() // a newer request; the older one's stop must not touch the server
-	if _, ok := l.stopIf(e1); ok {
+	if _, ok := l.stopIf(t1); ok { // the older request wakes up late: it must not touch the server
 		t.Fatal("stopIf with an old ticket must do nothing")
 	}
 	if p := fakeAlive(t, pids); len(p) != 1 {
 		t.Fatalf("server should still run: %v", p)
 	}
-	if _, ok := l.stopIf(e2); !ok {
-		t.Fatal("stopIf with the current ticket must stop")
+	if _, ok := l.stopIf(l.begin()); !ok {
+		t.Fatal("a newer ticket must stop")
 	}
 	time.Sleep(200 * time.Millisecond)
 	if p := fakeAlive(t, pids); len(p) != 0 {
@@ -100,12 +107,14 @@ func TestLlamaStopIfStaleKeepsNewerServer(t *testing.T) {
 func TestLlamaWaitReadySuperseded(t *testing.T) {
 	l, rt, _ := fakeLlamaProc(t)
 	defer l.stop()
-	e1 := l.begin()
-	if err := l.start(rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", 0, e1); err != nil {
+	e, _ := l.stopIf(l.begin())
+	if err := l.start(rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", 0, e); err != nil {
 		t.Fatal(err)
 	}
-	l.begin() // replaced before the server answered
-	if err := l.waitReady(e1, 10*time.Second); !errors.Is(err, errSuperseded) {
+	if _, ok := l.stopIf(l.begin()); !ok { // replaced before the server answered
+		t.Fatal("newer request must stop")
+	}
+	if err := l.waitReady(e, 10*time.Second); !errors.Is(err, errSuperseded) {
 		t.Fatalf("want errSuperseded, got %v", err)
 	}
 	if _, ready, _, _ := l.status(); ready {
@@ -119,11 +128,42 @@ func TestLlamaUnloadAfterLoadWins(t *testing.T) {
 	l, _, _ := fakeLlamaProc(t)
 	loadTicket := l.begin()
 	unloadTicket := l.begin()
+	if _, ok := l.stopIf(unloadTicket); !ok {
+		t.Fatal("the unload holds the newest ticket")
+	}
 	if _, ok := l.stopIf(loadTicket); ok {
 		t.Fatal("the older load must be replaced by the later unload")
 	}
-	if _, ok := l.stopIf(unloadTicket); !ok {
-		t.Fatal("the unload holds the newest ticket")
+}
+
+// A newer request that fails early (it never stops the server) does not replace a load that
+// is already running.
+func TestLlamaRefusedRequestDoesNotDisturbRunningLoad(t *testing.T) {
+	l, rt, _ := fakeLlamaProc(t)
+	defer l.stop()
+	e, ok := l.stopIf(l.begin())
+	if !ok {
+		t.Fatal("stop refused")
+	}
+	if err := l.start(rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", 0, e); err != nil {
+		t.Fatal(err)
+	}
+	l.begin() // e.g. a load request that is refused ("inference is running", model missing)
+	if err := l.waitReady(e, 10*time.Second); err != nil {
+		t.Fatalf("the running load was disturbed: %v", err)
+	}
+}
+
+// An unconditional stop (lending memory, an update) makes every earlier request stale.
+func TestLlamaUnconditionalStopMakesEarlierRequestsStale(t *testing.T) {
+	l, _, _ := fakeLlamaProc(t)
+	ticket := l.begin()
+	l.stop()
+	if _, ok := l.stopIf(ticket); ok {
+		t.Fatal("a request that began before an unconditional stop must not proceed")
+	}
+	if _, ok := l.stopIf(l.begin()); !ok {
+		t.Fatal("a request that began after it may")
 	}
 }
 
@@ -146,4 +186,18 @@ func fakeAlive(t *testing.T, dir string) []int {
 		out = append(out, pid)
 	}
 	return out
+}
+
+// A load that stops its own failed server must not make a newer request (that has begun and is
+// still being checked) stale.
+func TestLlamaOwnStopKeepsNewerTicketValid(t *testing.T) {
+	l, _, _ := fakeLlamaProc(t)
+	e, _ := l.stopIf(l.begin())
+	newer := l.begin()
+	if _, ok := l.stopOwn(e); !ok {
+		t.Fatal("own stop refused")
+	}
+	if _, ok := l.stopIf(newer); !ok {
+		t.Fatal("a newer request was made stale by another load's own stop")
+	}
 }
