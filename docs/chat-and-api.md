@@ -166,6 +166,8 @@ with them (the setting is `chat_instructions`, kept with the other settings and 
 **Search chats**: the sidebar's "Search tasks and chats" box filters chats by title as you type and finds chats whose
 messages contain every word.
 
+**Archiving chats.** A chat's **⋯** menu has **Archive** (not for conversations inside a project; the project keeps those). An archived chat leaves the sidebar and the Chat page lists, but nothing is deleted: open **Filter → Archived chats** to see them, and use **Unarchive** in a chat's menu to bring it back. Sending a message to an archived chat (from a link, say) also brings it back. **Filter → Archive chats older than…** asks for a number of days and archives your chats outside projects that had no new message for that long, except one that is answering; nothing is ever archived automatically. Search in that view looks inside archived chats too. API: `POST /api/chats/{id}/meta` with `{"archived": true}`, `GET /api/chats?archived=1`, `POST /api/chats/archive-older` with `{"days": 30}`.
+
 **Moving a chat into a project.** A chat's **⋯** (its row in the sidebar, or the top of an open chat) has **Rename…**, **Move to project…** (pick a project; the chat then lives in its Threads pane and gets the project's planner, files and tools) and, inside a project, **Remove from project** (back to the sidebar) and **Move to another project…**. The chat keeps its messages, images and documents.
 
 

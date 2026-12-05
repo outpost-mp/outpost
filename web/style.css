@@ -1442,7 +1442,7 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .sf-btn.on { color: var(--ink); border-color: var(--accent); font-weight: 550; }
 .sf-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
 .sf-panel select { font-size: 12.5px; padding: 4px 6px; min-width: 0; }
-.sf-panel #sf-age { grid-column: 1 / -1; }
+.sf-panel #sf-age, .sf-panel #sf-show { grid-column: 1 / -1; }
 .sf-panel .link-btn { grid-column: 1 / -1; justify-self: start; font-size: 12px; }
 .side-snip { display: block; font-size: 11.5px; color: var(--muted); white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; margin-top: 1px; }
 .sf-count { padding-top: 2px; }

@@ -96,6 +96,9 @@ type Chat struct {
 	Updated   time.Time `json:"updated"`
 	Messages  []ChatMsg `json:"messages"`
 	GroupID   string    `json:"group_id,omitempty"` // sidebar group (groups.go)
+	// Archived chats leave the sidebar and the project lists; "Archived chats" in the sidebar filter shows them.
+	// Sending a message to one brings it back (see chatArchive in groups.go).
+	Archived bool `json:"archived,omitempty"`
 	// Instructions are this chat's standing rules, added to the system prompt.
 	Instructions string   `json:"instructions,omitempty"`
 	Busy         string   `json:"busy,omitempty"`      // "" | waiting | answering (not saved meaningfully; reset at load)
@@ -178,6 +181,7 @@ func (c *Controller) getChat(id string) *Chat {
 func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/chats", c.auth(c.handleListChats))
 	mux.HandleFunc("POST /api/chats", c.auth(c.handleNewChat))
+	mux.HandleFunc("POST /api/chats/archive-older", c.auth(c.handleArchiveOlder))
 	mux.HandleFunc("GET /api/chats/{id}", c.auth(c.handleGetChat))
 	mux.HandleFunc("DELETE /api/chats/{id}", c.auth(c.handleDeleteChat))
 	mux.HandleFunc("POST /api/chats/{id}/messages", c.auth(c.handleChatSend))
@@ -206,7 +210,7 @@ func (c *Controller) handleListChats(w http.ResponseWriter, r *http.Request) {
 	if f != "" && f != "all" && f != "none" {
 		c.ensureMainChat(f)
 	}
-	writeJSON(w, 200, c.chatSummariesFor(c.me(r).ID, f))
+	writeJSON(w, 200, c.chatSummariesArch(c.me(r).ID, f, r.URL.Query().Get("archived") == "1"))
 }
 
 // chatSummaries is the chat list for the sidebar, newest first (also pushed
@@ -214,12 +218,20 @@ func (c *Controller) handleListChats(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) chatSummaries(uid string) []map[string]any { return c.chatSummariesFor(uid, "") }
 
 func (c *Controller) chatSummariesFor(uid, filter string) []map[string]any {
+	return c.chatSummariesArch(uid, filter, false)
+}
+
+// chatSummariesArch lists the active chats, or with archived the archived ones only.
+func (c *Controller) chatSummariesArch(uid, filter string, archived bool) []map[string]any {
 	c.chatMu.Lock()
 	out := []map[string]any{}
 	for _, ch := range c.chats {
 		ch.mu.Lock()
-		if owns(uid, ch.Owner) && c.chatInFilter(ch, filter) {
+		if owns(uid, ch.Owner) && ch.Archived == archived && c.chatInFilter(ch, filter) {
 			m := map[string]any{"id": ch.ID, "title": ch.Title, "updated": ch.Updated, "busy": ch.Busy, "messages": len(ch.Messages), "group_id": ch.GroupID}
+			if ch.Archived {
+				m["archived"] = true
+			}
 			if ch.ProjectID != "" {
 				m["project_id"] = ch.ProjectID
 				if ch.ParentID != "" {
@@ -479,7 +491,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		timeout = researchTimeout
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	ch.Updated, ch.Busy, ch.cancel = time.Now(), "waiting", cancel
+	ch.Updated, ch.Busy, ch.cancel, ch.Archived = time.Now(), "waiting", cancel, false // an answer brings an archived chat back
 	hist := chatHistoryDocs(ch.Messages, ch.imageURI, ch.docText)
 	var proj *Project // set for a conversation of a project that still exists (chat_project.go)
 	if ch.ProjectID != "" {

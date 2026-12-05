@@ -63,7 +63,7 @@ var userAny = map[string]bool{
 	"GET /api/notifications": true, "GET /api/models": true,
 	"GET /api/placement": true, "GET /api/spending": true, "GET /api/openrouter/models": true,
 	"GET /api/images/models": true, "GET /api/images/settings": true,
-	"GET /api/tasks": true, "POST /api/tasks": true, "GET /api/chats": true, "POST /api/chats": true, "POST /api/chats/task": true, "POST /api/chats/warm": true,
+	"GET /api/tasks": true, "POST /api/tasks": true, "GET /api/chats": true, "POST /api/chats": true, "POST /api/chats/task": true, "POST /api/chats/warm": true, "POST /api/chats/archive-older": true,
 	"GET /api/projects": true, "POST /api/projects": true, "GET /api/templates": true, "POST /api/templates": true,
 	"GET /api/groups": true, "POST /api/groups": true, "GET /api/memory": true, "POST /api/memory": true,
 	"POST /api/memory/suggestion": true, "GET /api/stash": true, "POST /api/stash": true,
