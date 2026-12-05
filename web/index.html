@@ -597,6 +597,7 @@
             <label class="toggle"><input type="radio" name="tok-scope" value="mcp"> <span><b>MCP only</b>: the MCP server (<code>/mcp</code>) and nothing else. For Claude Code, Claude Desktop and other MCP clients.</span></label>
             <label class="toggle"><input type="radio" name="tok-scope" value="run"> <span><b>Run saved tasks</b>: start a <b>Headless</b> saved task and read how it is going (<code>POST /api/templates/&lt;id&gt;/run</code>, <code>GET …/status</code>) and nothing else. For webhooks, cron and CI.</span></label>
             <label class="toggle"><input type="radio" name="tok-scope" value="full"> <span><b>Full access</b>: everything you can do signed in, including settings, nodes, updates and tasks. Only for your own scripts.</span></label>
+            <label class="toggle hidden" id="tok-held-row"><input type="checkbox" id="tok-held"> <span><b>May approve held plans</b>: a plan is held for your click when text from outside (a web page, a file someone sent) was involved. Leave this off unless a script you trust must approve those too.</span></label>
           </div>
           <div class="note hidden u6" id="tok-new"></div>
         </div>

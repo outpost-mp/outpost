@@ -41,6 +41,21 @@ func (c *Controller) setNodeOp(nodeID string, st OpStatus) {
 // download or load first fails.
 func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 	prev := c.nodeOps[nodeID]
+	if st.Op == "model.load" && st.State == "failed" && st.Error == opReplaced {
+		// The node says a newer request replaced this load. It ends this load's waiter (through opFinal) but is
+		// no failure to show, count or notify about, and it must not overwrite what another operation shows now.
+		if c.opFinal == nil {
+			c.opFinal = map[string]map[string]OpStatus{}
+		}
+		if c.opFinal[nodeID] == nil {
+			c.opFinal[nodeID] = map[string]OpStatus{}
+		}
+		c.opFinal[nodeID][opKey(st.Op, st.Target)] = st
+		if prev != nil && prev.Op == st.Op && prev.Target == st.Target { // only the card of that same load, so it does not stay on "loading"
+			c.nodeOps[nodeID] = &nodeOpView{OpStatus: st, Updated: time.Now(), LastFailure: prev.LastFailure}
+		}
+		return
+	}
 	view := &nodeOpView{OpStatus: st, Updated: time.Now()}
 	if prev != nil {
 		view.LastFailure = prev.LastFailure
@@ -312,6 +327,14 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
+// releaseAfterFailedLoad stops the helpers of a pooled load that failed. A cancelled setup is stopped by
+// whoever cancelled it, and a load that worked keeps its helpers.
+func (c *Controller) releaseAfterFailedLoad(ctx context.Context, pool []string, err error) {
+	if err != nil && ctx.Err() == nil {
+		c.releaseHelpers(pool, nil)
+	}
+}
+
 func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) (err error) {
 	c.mu.Lock()
 	n := c.nodes[id]
@@ -344,11 +367,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		}
 		// From here helpers may be lending: when the load fails, stop them (the pool keeper
 		// starts them again on its next try) instead of leaving them lending until an unload.
-		defer func() {
-			if err != nil && ctx.Err() == nil { // a cancelled setup is stopped by whoever cancelled it
-				c.releaseHelpers(pool, nil)
-			}
-		}()
+		defer func() { c.releaseAfterFailedLoad(ctx, pool, err) }()
 		endpoints, peers, err := c.startHelpers(ctx, id, pool, build)
 		if err != nil {
 			return err

@@ -4,7 +4,8 @@ name: Build binaries
 # as release v<version>. No workflow artifact is uploaded: the release holds the binaries, and
 # artifacts only filled the Actions storage quota.
 # The nightly promotion (promote.yml) starts this workflow by hand on main, because a push made with the
-# workflow token does not trigger it; a hand-run on main publishes like a push, on any other branch it only checks the build.
+# workflow token does not trigger it; a hand-run on main publishes like a push. Other branches do not build here
+# (CI cross-builds them; build-branch.yml makes their binaries).
 # Every push gets the next patch version (see .github/next-version.sh), stamped into the build
 # workspace only; nothing is committed back, so there is no push loop and no merge conflict.
 on:
@@ -26,12 +27,17 @@ concurrency:
 
 jobs:
   build:
+    # Only main releases. The signing key lives in the `release` environment, which is limited to main in the
+    # repository settings (docs/BUILDING.md), so a workflow on any other branch cannot read it.
+    if: github.ref == 'refs/heads/main'
+    environment: release
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -71,14 +77,14 @@ jobs:
             echo "done=yes" >> "$GITHUB_OUTPUT"; echo "This commit is already released; not publishing again."
           fi
       - name: Sign the checksums
-        # Only this workflow, on main, sees the key. Branch builds are not signed.
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.tagged.outputs.done != 'yes')
+        # Only a job on main that names the `release` environment sees the key. Branch builds are not signed.
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && steps.tagged.outputs.done != 'yes')
         env:
           OUTPOST_SIGNING_KEY: ${{ secrets.OUTPOST_SIGNING_KEY }}
           V: ${{ steps.build.outputs.version }}
         run: sh .github/sign-sums.sh "dist/outpost-$V/bin"
       - name: Publish release (once per version)
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.tagged.outputs.done != 'yes')
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && steps.tagged.outputs.done != 'yes')
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.build.outputs.version }}

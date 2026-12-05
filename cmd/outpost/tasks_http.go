@@ -607,10 +607,17 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "the download cap must be 0 or more GB"})
 		return
 	}
+	blocked := c.heldPlanBlocked(r) // read before t.mu: it takes c.mu
 	t.mu.Lock()
 	if t.Status != "awaiting_approval" {
 		t.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "this task is not waiting for approval"})
+		return
+	}
+	if t.HoldReason != "" && blocked {
+		// The hold asks for a person: a script with an ordinary token must not click it away.
+		t.mu.Unlock()
+		writeJSON(w, 403, map[string]string{"error": heldPlanRefusal})
 		return
 	}
 	if req.CapUSD > 0 {

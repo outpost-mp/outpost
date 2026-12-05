@@ -194,9 +194,11 @@ func parseUpdateSource(in, kind string) (updSource, error) {
 }
 
 // notLegacy turns one of the repository's former github.com addresses into
-// the current one (see ghLegacyRepos).
+// the current one (see ghLegacyRepos), and the current one in any capitals
+// too: GitHub ignores case, so Outpost-MP/Outpost fetches the official
+// releases and must stay on the signed-release check (sumsSigRequired).
 func (s updSource) notLegacy() updSource {
-	if s.Host == "github.com" && isLegacyRepo(strings.TrimSuffix(s.Path, ".git")) {
+	if s.Host == "github.com" && (isLegacyRepo(strings.TrimSuffix(s.Path, ".git")) || strings.EqualFold(strings.TrimSuffix(s.Path, ".git"), ghDefaultRepo)) {
 		return defaultSource()
 	}
 	return s

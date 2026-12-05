@@ -214,7 +214,10 @@ the node's config and models from `~/.outpost/node` into the new folder, keeps t
 controller, and removes the old LaunchAgent. `sudo outpost uninstall node` removes the service and
 keeps the data. Because the node runs as root, commands run on it (when **Exec** is on for this node) also
 run as root. *Untested on a real Mac*, including whether llama.cpp can use the GPU through Metal from a
-system service. Running `outpost node --join <token>` in a terminal still works.
+system service. Running `outpost node --join <token>` in a terminal still works. A binary downloaded
+in a browser is blocked by Gatekeeper (unsigned); clear it with `xattr -d com.apple.quarantine <file>`. The one-paste
+command downloads with `curl`, which sets no quarantine flag, so it needs nothing. A step-by-step hand test is in
+`testing/README.md` (macOS hand test).
 
 While the node runs it keeps the Mac from idle-sleeping (it runs `caffeinate -i` tied to the node's own
 process, so it stops when the node stops). A sleeping Mac misses heartbeats and drops off the controller.

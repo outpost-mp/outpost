@@ -273,7 +273,7 @@ func (c *Controller) chatSystemFor(ch *Chat, p *Project) string {
 	if p == nil {
 		return c.chatSystemPrompt(ch.Instructions, ch.Owner) + reactionPrompt(ch)
 	}
-	return c.chatSystemPromptIn(ch.Instructions, p.ID, ch.Owner) + "\n\n" + projectGuidance(p) + projectThreadTextLocked(ch) + reactionPrompt(ch)
+	return c.chatSystemPromptIn(ch.Instructions, p.ID, ch.Owner) + "\n\n" + projectGuidance(p, ch.ParentID == "") + projectThreadTextLocked(ch) + reactionPrompt(ch)
 }
 
 // projectCtx is what one answer in a project conversation needs besides the chat: it travels in the
@@ -430,6 +430,14 @@ func (c *Controller) applyProjectBlocks(ch *Chat, p *Project, msg *ChatMsg, scop
 	if pm.Error != "" {
 		msg.Error = pm.Error
 	}
+	guardEmptyChat(msg)
+}
+
+// guardEmptyChat is guardEmptyAnswer for a chat message (which may also carry code runs).
+func guardEmptyChat(msg *ChatMsg) {
+	pm := ProjectChatMsg{Text: msg.Text, Tasks: msg.Tasks, Threads: msg.Threads, Offer: msg.Offer, Error: msg.Error, research: msg.research}
+	guardEmptyAnswer(&pm, len(msg.Runs))
+	msg.Error = pm.Error
 }
 
 // projectStashIDs is the chat's own stashes plus the project's.
