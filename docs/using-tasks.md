@@ -229,9 +229,14 @@ card before you approve. They are applied before the subtasks run, kept like any
 shown as "deleted" in **Changes**; **Undo** brings them back. A plan cannot delete or rename a file
 that one of its own subtasks writes.
 
-**When a local planner's plan is not valid JSON**, the next try asks llama-server to keep its answer
-to the plan's shape (a JSON schema). Only the retry is constrained, so models that plan well today are
-not affected; an older llama.cpp build that does not take a schema simply answers without it.
+**When a local planner's answer cannot be used** (not valid JSON, a plan that fails the checks, questions
+asked a second time), the next try asks llama-server to keep its answer to the plan's shape (a JSON
+schema), and only to the answers still allowed: no questions once it has asked or nobody is watching, a
+request for files only while the project index is in use, at most 12 subtasks and 6 assumptions, 2
+questions with 2 to 4 options. Only the retry is constrained, so models that plan well today are not
+affected; an older llama.cpp build that does not take a schema simply answers without it. Each worker's
+prompt ends with the exact file blocks to fill in, and a fix round that has a long test output sees the
+first failing test (pytest, unittest, go test, jest, cargo test) at the top, with "fix this one first".
 
 **Fix rounds and the test time limit.** By default the planner gets up to 3 fix rounds and one test run
 may take 10 minutes. Change both per task under **Change options** (1 to 8 rounds; 5 to 60 minutes), or

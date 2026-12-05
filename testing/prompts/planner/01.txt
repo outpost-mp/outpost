@@ -1,0 +1,1 @@
+A command line tool that converts a CSV file to JSON.

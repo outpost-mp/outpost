@@ -1,0 +1,147 @@
+[
+ {
+  "type": "function",
+  "function": {
+   "name": "cluster_status",
+   "description": "Returns the nodes online, the model each has loaded, whether it is busy, and how many tasks run or wait. Use when: asked about the nodes, what is loaded or how busy the cluster is. Not for: the models available to load (use list_models) or one task (use task_status).",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {}
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "list_models",
+   "description": "Returns the models in the library that are ready to load, with their size and which nodes have each loaded. Use when: asked what models exist or before load_model. Not for: what a node has loaded right now (use cluster_status).",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {}
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "list_tasks",
+   "description": "Returns the person's most recent tasks with id, title and status. Use when: asked what tasks exist or to find a task id. Not for: details of one task (use task_status).",
+   "parameters": {
+    "type": "object",
+    "required": [],
+    "properties": {
+     "limit": {
+      "type": "integer",
+      "description": "how many (default 10, at most 50)"
+     }
+    }
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "task_status",
+   "description": "Returns one task's state: questions waiting, the plan, subtask progress, test results and the result note. Use when: asked how a task is going. Not for: the list of tasks (use list_tasks) or its files (use task_files).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "task_id"
+    ],
+    "properties": {
+     "task_id": {
+      "type": "string",
+      "description": "task id from list_tasks, e.g. t_ab12cd"
+     }
+    }
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "task_files",
+   "description": "Returns the list of a task's files, or with path one file's text. Use when: asked what a task wrote or to show one of its files. Not for: progress or test results (use task_status).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "task_id"
+    ],
+    "properties": {
+     "task_id": {
+      "type": "string",
+      "description": "task id"
+     },
+     "path": {
+      "type": "string",
+      "description": "optional file path from the list"
+     }
+    }
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "start_task",
+   "description": "Starts a coding task on the cluster after the person says yes; a planner splits it for the nodes. Use when: the person asks to build or change code. Not for: questions, or checking a task (use task_status). Write the whole request, understandable on its own.",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "prompt"
+    ],
+    "properties": {
+     "prompt": {
+      "type": "string",
+      "description": "what to build or change, in full"
+     }
+    }
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "load_model",
+   "description": "Loads a library model on a node after the person says yes, replacing what it has loaded. Use when: asked to load or switch a model. Not for: listing models (use list_models).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "model",
+     "node"
+    ],
+    "properties": {
+     "model": {
+      "type": "string",
+      "description": "model name from list_models, e.g. qwen3-coder-30b"
+     },
+     "node": {
+      "type": "string",
+      "description": "node name from cluster_status"
+     }
+    }
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "unload_model",
+   "description": "Unloads the model a node has loaded after the person says yes; the file stays on disk. Use when: asked to free a node's memory. Not for: switching models (use load_model).",
+   "parameters": {
+    "type": "object",
+    "required": [
+     "node"
+    ],
+    "properties": {
+     "node": {
+      "type": "string",
+      "description": "node name from cluster_status"
+     }
+    }
+   }
+  }
+ }
+]
