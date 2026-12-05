@@ -75,6 +75,9 @@ func (c *Controller) routeBlocks(chatID string, asks []string, threads []threadB
 	if len(asks) == 0 {
 		return asks, threads, ""
 	}
+	if ch := c.getChat(chatID); ch == nil || ch.parentID() != "" {
+		return asks, threads, "" // a thread's own brief may ask for a review and still start a task: threads cannot start threads
+	}
 	text, auto := c.ownerAsk(chatID)
 	if auto != "" {
 		if strings.HasPrefix(auto, "Thread answered") || strings.HasSuffix(auto, "threads answered") {

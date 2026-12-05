@@ -325,6 +325,15 @@ func TestPromptEvalProjectRouting(t *testing.T) {
 		}
 	}
 	t.Logf("project routing: %d/%d", pass, len(cases))
+	// Inside a thread the same review message keeps its task: a thread cannot start threads.
+	c := chatController(t)
+	c.chatMu.Lock()
+	c.chats["chat_th"] = &Chat{ID: "chat_th", Owner: "admin", ProjectID: "proj_x", ParentID: "chat_main",
+		Messages: []ChatMsg{{ID: "m1", Role: "user", Text: "Review the parser module."}}}
+	c.chatMu.Unlock()
+	if tasks, threads, _ := c.routeBlocks("chat_th", []string{task}, nil); len(tasks) != 1 || len(threads) != 0 {
+		t.Errorf("in a thread: tasks %d threads %d, want 1 and 0", len(tasks), len(threads))
+	}
 }
 
 func TestPromptEvalReviewIntent(t *testing.T) {
