@@ -421,11 +421,12 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 		return err
 	}
 	var text string
+	warning := "" // set on the resource under the lock below: the page reads it while this runs
 	if r.Kind == "text" {
 		text = strings.TrimSpace(strings.ToValidUTF8(string(data), ""))
 		if len(text) > maxDocText {
 			text = text[:maxDocText]
-			r.Warning = "The file is longer than the text kept (400,000 characters); the rest was left out."
+			warning = "The file is longer than the text kept (400,000 characters); the rest was left out."
 		}
 	} else {
 		var info DocInfo
@@ -433,9 +434,9 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 		if err != nil {
 			return err
 		}
-		r.Warning = info.Warning
+		warning = info.Warning
 		if info.Cut {
-			r.Warning = firstNonEmpty(r.Warning, "The document is longer than the text kept (400,000 characters); the rest was left out.")
+			warning = firstNonEmpty(warning, "The document is longer than the text kept (400,000 characters); the rest was left out.")
 		}
 	}
 	s.mu.RLock()
@@ -447,14 +448,14 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 	}
 	if len(ps) > maxResourcePassages {
 		ps = ps[:maxResourcePassages]
-		r.Warning = firstNonEmpty(r.Warning, fmt.Sprintf("Only the first %d passages were kept.", maxResourcePassages))
+		warning = firstNonEmpty(warning, fmt.Sprintf("Only the first %d passages were kept.", maxResourcePassages))
 	}
 	s.mu.Lock()
 	if s.passageCount()+len(ps) > maxStashPassages {
 		s.mu.Unlock()
 		return fmt.Errorf("the stash would pass %d passages", maxStashPassages)
 	}
-	r.Total = len(ps)
+	r.Total, r.Warning = len(ps), warning
 	s.mu.Unlock()
 	var vecs []float32
 	model, dim := "", 0
