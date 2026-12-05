@@ -27,6 +27,10 @@ type ChatMsg struct {
 	Text   string    `json:"text"`
 	Images []string  `json:"images,omitempty"` // user: screenshots saved with the chat (chat_images.go)
 	Docs   []DocInfo `json:"docs,omitempty"`   // user: documents read into text (chat_docs.go)
+	// Outside: the text of this message came from, or an answer that read, text from outside the cluster (web
+	// pages, link documents, files of a cloned project). Messages a marked answer sends to threads, and thread
+	// reports, carry it so the next turn also asks before starting work (chatOutside).
+	Outside bool `json:"outside,omitempty"`
 	// ReplyTo is the id of an earlier message of this chat that the user quoted (the Reply menu item).
 	// The model gets that message's text as a "> quote" ahead of this one; edit and regenerate keep it.
 	ReplyTo string  `json:"reply_to,omitempty"`
@@ -577,11 +581,12 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			msg = c.answerChatRun(sctx, ch.ID, pref, hist, askMem, run, started)
 		}
 		found.apply(&msg)
+		msg.Outside = proj != nil && (pj.tainted() || chatOutside(ch))
 		if pref != chatResearch && msg.Error == "" {
 			switch {
 			case cloud:
 			case proj != nil:
-				c.applyProjectBlocks(ch, proj, &msg, scope, pj.tainted() || chatHasWebDocs(ch))
+				c.applyProjectBlocks(ch, proj, &msg, scope, pj.tainted() || chatOutside(ch))
 			default:
 				msg.Text, msg.Offer = c.takeOffer(msg.Text, scope)
 			}
