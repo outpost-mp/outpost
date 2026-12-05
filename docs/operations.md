@@ -320,7 +320,7 @@ tasks with Resume, as before).
 
 **Controller disk.** *Settings → Storage and backup → Storage* shows what uses the controller's disk (tasks,
 models, releases, llama.cpp builds, projects) and how much is free. Below 10% or 5 GB free, a red line at
-the top of every page says so and a *disk low* notification is sent once (it clears above 15%). Optionally,
+the top of every page says so and a *disk low* notification is sent once (it clears above 15%). If the controller cannot save its data at all (two saves in a row fail, for example on a full or read-only disk), the same line says so with the error and the free space; it clears after the next good save. Optionally,
 **Clean up tasks that finished more than N days ago** removes, once a day, their per-round copies (those
 rounds can then no longer be undone), screenshots and the cached result zip (rebuilt when you download it),
 and, if ticked, their build outputs. Conversations, the task's files and attachments always stay, and the
