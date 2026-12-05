@@ -92,8 +92,10 @@ class H(BaseHTTPRequestHandler):
             return self.agent_turn(body)
         reason, finish = "", "stop"
         system = body["messages"][0]["content"] if body["messages"][0]["role"] == "system" else ""
-        if "remember durable facts" in system:
-            # Memory suggestion (memory.go): one fact when the owner states one, else NONE.
+        if "remember durable facts" in system or "remember durable facts" in user:
+            # Memory suggestion (memory.go): one fact when the owner states one, else NONE. It may be the chat's own
+            # continuation (memoryOnChat), so the instruction can sit in the last user message: read only the owner's lines.
+            user = user.split("The owner's messages", 1)[-1]
             m = re.search(r"\bI (?:always )?(?:use|prefer) (.{3,60}?)\.(?:\s|$)", user)
             text = ("Prefers " + m.group(1).strip() + ".") if m else "NONE"
         elif "You plan web research" in system:
