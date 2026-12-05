@@ -72,7 +72,7 @@ func TestRPCForwardRefusesWrongTokenAndCertificate(t *testing.T) {
 	h := fakeHelper(t, "tok")
 	badTok, badFP := h, h
 	badTok.Token = "nope"
-	badFP.Fingerprint = "00" + h.Fingerprint[2:]
+	badFP.Fingerprint = otherFingerprint(h.Fingerprint)
 	for name, p := range map[string]RPCPeer{"token": badTok, "certificate": badFP} {
 		fwds, addrs, err := startRPCForwards([]RPCPeer{p})
 		if err != nil {
@@ -97,4 +97,12 @@ func TestModelLoadPooled(t *testing.T) {
 	if (ModelLoad{}).pooled() || !(ModelLoad{RPC: []string{"a:1"}}).pooled() || !(ModelLoad{RPCPeers: []RPCPeer{{}}}).pooled() {
 		t.Fatal("pooled() must see both plain and TLS helpers")
 	}
+}
+
+// otherFingerprint changes the first hex digit, so the result never equals fp (a fixed "00" prefix did, one time in 256).
+func otherFingerprint(fp string) string {
+	if fp[0] == 'a' {
+		return "b" + fp[1:]
+	}
+	return "a" + fp[1:]
 }

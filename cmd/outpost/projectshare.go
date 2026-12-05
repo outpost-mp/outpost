@@ -207,7 +207,7 @@ func (c *Controller) handleUserNames(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]string{}
 	me := c.me(r).ID
 	for _, u := range c.users {
-		if u.Disabled || u.ID == me || u.Pw.Hash == "" {
+		if u.Disabled || u.ID == me || (u.Pw.Hash == "" && u.InviteHash == "") {
 			continue
 		}
 		out = append(out, map[string]string{"id": u.ID, "name": u.Name})

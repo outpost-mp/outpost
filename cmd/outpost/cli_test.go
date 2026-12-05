@@ -182,3 +182,51 @@ func TestSplitPrompt(t *testing.T) {
 		t.Fatalf("%q %v", p, rest)
 	}
 }
+
+// A few failed polls in a row (a dropped connection, a controller restart) do not end --wait; a refused token does.
+func TestCLIWaitRetriesFailedPolls(t *testing.T) {
+	t.Setenv("OUTPOST_TOKEN", "tok")
+	var gets int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/tasks/task_1", func(w http.ResponseWriter, r *http.Request) {
+		if atomic.AddInt32(&gets, 1) <= 3 {
+			writeJSON(w, 502, map[string]string{"error": "restarting"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"id": "task_1", "status": "done", "test_status": "passed"})
+	})
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	var out, errOut bytes.Buffer
+	cc, code := newCLIClient(cliCommon{controller: srv.URL, fingerprint: fpOf(srv)}, &out, &errOut)
+	if code != 0 {
+		t.Fatal(errOut.String())
+	}
+	if got := cc.waitTask("task_1", false, time.Minute, 5*time.Millisecond, false, &out, &errOut); got != cliOK {
+		t.Fatalf("gave up on a few failed polls: exit %d (%s)", got, errOut.String())
+	}
+	atomic.StoreInt32(&gets, 0)
+	mux2 := http.NewServeMux()
+	mux2.HandleFunc("GET /api/tasks/task_1", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&gets, 1)
+		writeJSON(w, 401, map[string]string{"error": "bad token"})
+	})
+	srv2 := httptest.NewTLSServer(mux2)
+	defer srv2.Close()
+	cc.base, cc.http = srv2.URL, srv2.Client()
+	if got := cc.waitTask("task_1", false, time.Minute, 5*time.Millisecond, false, &out, &errOut); got != cliConnError || atomic.LoadInt32(&gets) != 1 {
+		t.Fatalf("a refused token should stop at once: exit %d after %d polls", got, gets)
+	}
+	atomic.StoreInt32(&gets, 0)
+	mux3 := http.NewServeMux()
+	mux3.HandleFunc("GET /api/tasks/task_1", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&gets, 1)
+		writeJSON(w, 500, map[string]string{"error": "down"})
+	})
+	srv3 := httptest.NewTLSServer(mux3)
+	defer srv3.Close()
+	cc.base, cc.http = srv3.URL, srv3.Client()
+	if got := cc.waitTask("task_1", false, time.Minute, 5*time.Millisecond, false, &out, &errOut); got != cliConnError || atomic.LoadInt32(&gets) != waitMaxFailures {
+		t.Fatalf("should give up after %d failures: exit %d after %d polls", waitMaxFailures, got, gets)
+	}
+}

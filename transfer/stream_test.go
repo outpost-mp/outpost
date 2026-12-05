@@ -55,7 +55,7 @@ func TestStreamRefusals(t *testing.T) {
 	if _, err := DialStream(r.Addr, r.Fingerprint, "wrong", 3*time.Second); err == nil {
 		t.Fatal("wrong token accepted")
 	}
-	if _, err := DialStream(r.Addr, "00"+r.Fingerprint[2:], "pool", 3*time.Second); err == nil {
+	if _, err := DialStream(r.Addr, otherFP(r.Fingerprint), "pool", 3*time.Second); err == nil {
 		t.Fatal("wrong certificate accepted")
 	}
 	r.srv.GrantStream("pool", 0) // revoked
@@ -77,4 +77,12 @@ func TestStreamRefusals(t *testing.T) {
 	if _, err := DialStream(r.Addr, r.Fingerprint, "bad\ntoken", time.Second); err == nil {
 		t.Fatal("newline in token accepted")
 	}
+}
+
+// otherFP changes the first hex digit, so the result never equals fp.
+func otherFP(fp string) string {
+	if fp[0] == 'a' {
+		return "b" + fp[1:]
+	}
+	return "a" + fp[1:]
 }
