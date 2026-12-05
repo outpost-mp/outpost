@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -174,7 +175,12 @@ func pathParam(pattern, path, name string) string {
 	ps, rs := strings.Split(strings.Trim(pp, "/"), "/"), strings.Split(strings.Trim(path, "/"), "/")
 	for i := range ps {
 		if i < len(rs) && ps[i] == "{"+name+"}" {
-			return rs[i]
+			// path is the escaped path, split the way the router splits it, so
+			// "%2F" inside an id cannot shift which segment is checked.
+			if v, err := url.PathUnescape(rs[i]); err == nil {
+				return v
+			}
+			return ""
 		}
 	}
 	return ""
@@ -203,13 +209,13 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 			return
 		case scopeOwned:
 			if s.owned == "project" { // owners and the people it is shared with, by role (projectshare.go)
-				if !c.projectGate(w, u, pat, pathParam(pat, r.URL.Path, "id")) {
+				if !c.projectGate(w, u, pat, pathParam(pat, r.URL.EscapedPath(), "id")) {
 					return
 				}
 				mux.ServeHTTP(w, r)
 				return
 			}
-			owner, ok := c.ownerOfItem(s.owned, pathParam(pat, r.URL.Path, "id"))
+			owner, ok := c.ownerOfItem(s.owned, pathParam(pat, r.URL.EscapedPath(), "id"))
 			if ok && !owns(u.ID, owner) {
 				writeJSON(w, 404, map[string]string{"error": "not found"})
 				return

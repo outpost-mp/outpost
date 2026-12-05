@@ -22,10 +22,9 @@ import (
 )
 
 const (
-	ghDefaultRepo   = "markpruden/outpost"
-	ghLegacyRepo    = "64fedoras/outpost" // the owner's former GitHub name; GitHub redirects it
-	ghCheckInterval = 6 * time.Hour       // default; Settings > Updates can change it
-	ghMinHours      = 1                   // shortest allowed, to stay clear of API rate limits
+	ghDefaultRepo   = "outpost-mp/outpost"
+	ghCheckInterval = 6 * time.Hour // default; Settings > Updates can change it
+	ghMinHours      = 1             // shortest allowed, to stay clear of API rate limits
 	ghMaxHours      = 24 * 30
 	ghFirstCheck    = 2 * time.Minute
 	maxSumsBytes    = 1 << 20
@@ -55,6 +54,21 @@ func (a ghAsset) downloadURL(authed bool) string {
 		return a.APIURL
 	}
 	return a.URL
+}
+
+// ghLegacyRepos are the repository's former addresses. GitHub redirects a
+// renamed repository only for as long as nobody else takes the old account
+// name, so nothing may keep fetching updates through them: a saved setting
+// that names one is read as the default.
+var ghLegacyRepos = []string{"markpruden/outpost", "64fedoras/outpost"}
+
+func isLegacyRepo(path string) bool {
+	for _, l := range ghLegacyRepos {
+		if strings.EqualFold(path, l) {
+			return true
+		}
+	}
+	return false
 }
 
 var ghOwnerRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}$`)

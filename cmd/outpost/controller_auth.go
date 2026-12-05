@@ -368,7 +368,7 @@ func (c *Controller) handleListAPITokens(w http.ResponseWriter, r *http.Request)
 
 func (c *Controller) handleNewAPIToken(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Name, Scope string }
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	name := strings.TrimSpace(req.Name)
 	if req.Scope != "" && req.Scope != "chat" && req.Scope != "images" && req.Scope != "mcp" && req.Scope != "run" {
 		writeJSON(w, 400, map[string]string{"error": "scope must be empty (full access), chat, images, mcp or run"})

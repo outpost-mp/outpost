@@ -47,7 +47,7 @@ a few people you invited.
 - Passwords: PBKDF2; invite links expire in 24 hours; the last admin cannot be demoted or disabled; an audit log (`audit.log`).
 - Browser: strict Content-Security-Policy with no inline code, `X-Frame-Options` (same-origin only, for the project pane),
   `nosniff`, no referrer. The controller closes idle connections after 2 minutes.
-- Nodes: pinned certificate fingerprint; sandboxed command execution (Landlock and seccomp on Linux, a Job Object on Windows);
+- Nodes: pinned certificate fingerprint; sandboxed command execution (Landlock and seccomp on Linux, a Job Object on Windows); commands started by a plain user only run on nodes that confine files (Linux), unless an admin ticks "everyone's commands" on a Windows or macOS node; the node's model server needs a random key that commands cannot read, and nodes that pool memory take no commands unless their sandbox is strict;
   pooling traffic over authenticated TLS (row 57); nodes keep no job data after a job.
 - Files: task data is written readable by the Outpost account only (0600). Downloads of llama.cpp and stable-diffusion.cpp are
   checked against the SHA-256 GitHub publishes when there is one; models against the hash of the source.

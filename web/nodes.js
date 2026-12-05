@@ -451,6 +451,7 @@ function nodeCard(n) {
     <div class="node-foot">
       <label class="toggle" title="Allow this node to run shell commands (needed for tests)"><input type="checkbox" data-exec="${n.id}" ${n.exec_enabled ? 'checked' : ''}> exec</label>
       ${sandboxPicker(n)}
+      ${openExecBox(n)}
       <span class="u20"></span>
       ${n.online && !paused && canPause(n) ? pausePicker(n) : ''}
       <button class="small" data-act="restart" data-id="${n.id}" ${n.online && !n.restarting ? '' : 'disabled'} title="Restart the Outpost service on this node">${n.restarting ? 'Restarting…' : 'Restart'}</button>
@@ -599,6 +600,16 @@ function sandboxPicker(n) {
   return `<label class="toggle" title="${esc(layers ? 'Enforced here: ' + layers : 'How commands run on this node. Default follows Settings.')}">sandbox
     <select data-sandbox="${n.id}">${sel('', 'default')}${sel('off', 'off')}${sel('basic', 'basic')}${sel('strict', 'strict')}</select>
     ${badge ? `<span class="muted">${esc(badge)}</span>` : ''}</label>`;
+}
+// Nodes with no file sandbox (Windows, macOS) only run admins' commands unless this is ticked.
+function openExecBox(n) {
+  if (!n.exec_enabled || !n.online) return '';
+  const h = n.hello || {};
+  if ((h.sandbox_layers || []).some((l) => l.startsWith('landlock'))) return '';
+  return `<label class="toggle" title="This node cannot confine commands to their own files. Tick to let every account's tasks run commands here anyway; otherwise only admins' tasks do."><input type="checkbox" data-openexec="${n.id}" ${n.open_exec ? 'checked' : ''}> everyone's commands</label>`;
+}
+async function setOpenExec(id, on) {
+  try { await post(`/api/nodes/${id}/settings`, { open_exec: on }); toast(on ? "Everyone's tasks may run commands here" : 'Only admins\' tasks run commands here'); refresh(); } catch (e) { toast(e.message); }
 }
 async function setSandbox(id, v) {
   try { await post(`/api/nodes/${id}/settings`, { sandbox: v }); toast('Sandbox ' + (v || 'default')); refresh(); } catch (e) { toast(e.message); }

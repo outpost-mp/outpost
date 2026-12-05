@@ -300,6 +300,7 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		Name         *string    `json:"name"`
 		ExecEnabled  *bool      `json:"exec_enabled"`
+		OpenExec     *bool      `json:"open_exec"` // plain users' commands may run without a file sandbox here
 		MaxJobs      *int       `json:"max_jobs_override"`
 		IdleUnload   *string    `json:"idle_unload"` // "" = use the global setting
 		Sandbox      *string    `json:"sandbox"`     // "" = use the global setting; off | basic | strict
@@ -314,7 +315,7 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 		TaskModels   *bool      `json:"task_models"`      // tasks may switch this node's model (tasks_models.go)
 		ModelControl *string    `json:"model_control"`    // "auto" or "manual": sets chat_switch and task_models together (placement.go)
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
 		return
 	}
@@ -373,6 +374,9 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.ExecEnabled != nil {
 		n.ExecEnabled = *req.ExecEnabled
+	}
+	if req.OpenExec != nil {
+		n.OpenExec = *req.OpenExec
 	}
 	if req.MaxJobs != nil && *req.MaxJobs >= 0 {
 		n.MaxJobs = *req.MaxJobs
@@ -455,7 +459,7 @@ func (c *Controller) handleNewJob(w http.ResponseWriter, r *http.Request) {
 		Collect   string `json:"collect"`
 		TimeoutS  int    `json:"timeout_s"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Command) == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || strings.TrimSpace(req.Command) == "" {
 		writeJSON(w, 400, map[string]string{"error": "command required"})
 		return
 	}

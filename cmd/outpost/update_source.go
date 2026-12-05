@@ -68,8 +68,8 @@ func (s updSource) URL() string { return s.Scheme + "://" + s.Host + "/" + s.Pat
 // before other hosts were supported read), the full address otherwise.
 func (s updSource) stored() string {
 	if s.Host == "github.com" && s.Scheme == "https" {
-		if s.Path == ghDefaultRepo || strings.EqualFold(s.Path, ghLegacyRepo) {
-			return "" // the old name still works through GitHub's redirect, but is saved as the default
+		if s.Path == ghDefaultRepo || isLegacyRepo(s.Path) {
+			return "" // a former name is saved as the default, never fetched from (see ghLegacyRepos)
 		}
 		return s.Path
 	}
@@ -187,9 +187,19 @@ func parseUpdateSource(in, kind string) (updSource, error) {
 		}
 		path[len(path)-1] = strings.TrimSuffix(path[len(path)-1], ".git")
 		src.Path = strings.Join(path, "/")
-		return src, nil
+		return src.notLegacy(), nil
 	}
-	return src.withKind(kind)
+	src, err := src.withKind(kind)
+	return src.notLegacy(), err
+}
+
+// notLegacy turns one of the repository's former github.com addresses into
+// the current one (see ghLegacyRepos).
+func (s updSource) notLegacy() updSource {
+	if s.Host == "github.com" && isLegacyRepo(strings.TrimSuffix(s.Path, ".git")) {
+		return defaultSource()
+	}
+	return s
 }
 
 // withKind fixes the server type and trims the path to what that server's repositories look

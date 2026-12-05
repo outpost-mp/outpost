@@ -132,6 +132,13 @@ func (c *Controller) chainNext(t *Task) {
 		stop("the next saved task belongs to someone else")
 		return
 	}
+	c.mu.Lock()
+	active := c.activeUserLocked(ownerID(nextOwner)) != nil
+	c.mu.Unlock()
+	if !active {
+		stop("the account that owns it is disabled")
+		return
+	}
 	tk, _, err := c.createTask(req, nil, createOpts{Template: then, Unattended: headless, Chain: append(chain, then)})
 	now := time.Now()
 	c.mu.Lock()
