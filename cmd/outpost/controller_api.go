@@ -300,6 +300,7 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		Name         *string    `json:"name"`
 		ExecEnabled  *bool      `json:"exec_enabled"`
+		OpenExec     *bool      `json:"open_exec"` // plain users' commands may run without a file sandbox here
 		MaxJobs      *int       `json:"max_jobs_override"`
 		IdleUnload   *string    `json:"idle_unload"` // "" = use the global setting
 		Sandbox      *string    `json:"sandbox"`     // "" = use the global setting; off | basic | strict
@@ -373,6 +374,9 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.ExecEnabled != nil {
 		n.ExecEnabled = *req.ExecEnabled
+	}
+	if req.OpenExec != nil {
+		n.OpenExec = *req.OpenExec
 	}
 	if req.MaxJobs != nil && *req.MaxJobs >= 0 {
 		n.MaxJobs = *req.MaxJobs
