@@ -243,3 +243,35 @@ func TestSeccompProgramShape(t *testing.T) {
 		t.Errorf("jump offsets: %d %d", p[4].Jt, p[5].Jt)
 	}
 }
+
+// Commands keep the common device files but not the rest of /dev (T1-3).
+func TestSandboxDevNarrowed(t *testing.T) {
+	needLandlock(t)
+	ok := "echo x > /dev/null && head -c 4 /dev/urandom | wc -c && head -c 4 /dev/zero | wc -c"
+	if _, err := os.Stat("/dev/shm"); err == nil {
+		ok += " && f=/dev/shm/outpost-sb-$$ && echo y > $f && rm $f"
+	}
+	r, _ := runSandboxed(t, Basic, sh(ok+" && echo fine"))
+	if r.err != nil || r.exit != 0 || !strings.Contains(r.stdout, "fine") {
+		t.Fatalf("named devices should work: %+v", r)
+	}
+	refused := map[string]string{"create in /dev": "touch /dev/outpost-sandbox-test"}
+	for _, dev := range []string{"/dev/kmsg", "/dev/mem", "/dev/sda", "/dev/vda", "/dev/nvme0n1", "/dev/loop0", "/dev/dri/card0"} {
+		if _, err := os.Stat(dev); err == nil {
+			refused["open "+dev] = "head -c 1 " + dev + " > /dev/null"
+		}
+	}
+	for name, script := range refused {
+		r, _ := runSandboxed(t, Basic, sh(script))
+		if r.err != nil {
+			t.Fatalf("%s: %v", name, r.err)
+		}
+		if r.exit == 0 {
+			t.Errorf("%s: should have been refused", name)
+		}
+	}
+	if _, err := os.Stat("/dev/outpost-sandbox-test"); err == nil {
+		os.Remove("/dev/outpost-sandbox-test")
+		t.Error("a sandboxed job created a file in /dev")
+	}
+}

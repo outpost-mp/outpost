@@ -13,6 +13,8 @@ See also [SECURITY.md](../SECURITY.md) for the security model and its limits (th
 - Outpost installs Go, Chromium and OpenSCAD on Linux and Windows (64-bit Intel/AMD) nodes only; on a Mac or an Arm machine they are detected, not installed. The Chromium and OpenSCAD downloads come with no publisher checksum (see install.md). The installs and PowerShell test runs are untested on real Windows.
 - Screenshots need a Chromium or Chrome that can run headless on the node. A snap-packaged Chromium may not
   be able to read Outpost's work folder, and a screenshot over 1 MiB (a very tall page) is not collected.
+- Sandboxed commands on Linux see only a few named devices in `/dev`. GPU tests need the node's GPU devices listed in
+  `OUTPOST_SANDBOX_EXTRA_RW` (see [install.md](install.md)); this has not been tried on a real GPU node.
 - The low-level job history (Home → Recent jobs) is kept in memory and clears on restart; tasks
   and their files are kept on disk.
 - Service install: systemd on Linux, the Outpost Node service on Windows (admin shell) and a

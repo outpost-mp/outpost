@@ -105,6 +105,14 @@ var sandboxSystemRO = []string{
 	"/etc/java-17-openjdk", "/etc/java-21-openjdk", "/etc/fonts", "/etc/magic", "/usr/local",
 }
 
+// sandboxDevRW are the device files and folders a command may use. The rest of /dev (disks, GPUs,
+// /dev/mem, input devices) stays out of reach; a node owner can add GPU devices with
+// OUTPOST_SANDBOX_EXTRA_RW.
+var sandboxDevRW = []string{
+	"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx",
+	"/dev/shm", "/dev/pts",
+}
+
 // Variables from the node's environment that a job may inherit: proxies,
 // certificate and locale settings, and Go's module settings.
 var sandboxPassEnv = []string{
@@ -122,6 +130,7 @@ type Input struct {
 	StoreDir string            // the node's clean package store, read-only; "" = none
 	HostEnv  []string          // the node's environment
 	ExtraRO  []string          // OUTPOST_SANDBOX_EXTRA_RO
+	ExtraRW  []string          // OUTPOST_SANDBOX_EXTRA_RW (e.g. GPU device files such as /dev/dri)
 	Argv     []string          // the command
 	Env      map[string]string // extra variables the job asked for
 	Network  string            // "allow" opens the network for this command in a strict sandbox
@@ -138,7 +147,8 @@ func Build(in Input) *Policy {
 	if in.StoreDir != "" {
 		p.RO = append(p.RO, in.StoreDir)
 	}
-	p.RW = []string{in.Dir, tmp, in.CacheDir, "/dev"}
+	p.RW = append([]string{in.Dir, tmp, in.CacheDir}, sandboxDevRW...)
+	p.RW = append(p.RW, in.ExtraRW...)
 	p.Net = in.Mode != Strict || in.Network == "allow"
 	p.Seccomp = in.Mode == Strict
 
