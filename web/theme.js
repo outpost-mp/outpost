@@ -1,6 +1,6 @@
 'use strict';
 // Runs in <head> before the page draws, so a chosen theme shows without a flash.
-// Settings → Appearance stores the choice in this browser only.
+// Settings → Display stores the choice in this browser only.
 (function () {
   try {
     var t = localStorage.getItem('outpost.theme');

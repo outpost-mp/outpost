@@ -29,7 +29,7 @@ async function chatOpen(id) {
 async function chatOpenProject(pid, id) {
   chatReset(); chatProject = pid; chatWant = id || '';
   chatPlaceholder();
-  $('chat-title').textContent = EMBED_PARENT ? 'New thread' : 'New conversation';
+  $('chat-title').textContent = EMBED_PARENT ? 'New thread' : 'New chat';
   pjModeSet('ask', true);
   chatChrome();
   fillChatNodes();
@@ -54,7 +54,7 @@ function chatChoices() {
   const auto = { id: 'auto', t: 'Auto (local, strongest free node)', s: 'The best free node picks up your message', tone: canAnswer ? 'on' : 'needs', note: '' };
   const research = { id: 'research', t: 'Research (across nodes)', s: 'Splits the question, searches the web on several nodes, writes a report with sources', tone: canAnswer ? 'on' : 'needs', note: 'web' };
   const lead = [auto, research];
-  if (chatProject) lead.unshift({ id: 'planner', t: pjPlannerLabel(), s: "Answers with this project's planner (Settings → Project → Planner)", tone: canAnswer || state.has_claude_key || state.has_openrouter_key ? 'on' : 'needs', note: 'planner' });
+  if (chatProject) lead.unshift({ id: 'planner', t: pjPlannerLabel(), s: "Answers with this project's planner (project settings → Planner)", tone: canAnswer || state.has_claude_key || state.has_openrouter_key ? 'on' : 'needs', note: 'planner' });
   return lead.concat(nodes.map((n) => {
     const h = n.heartbeat, busy = h.inference_busy > 0, paused = h.paused;
     return { id: n.id, t: h.loaded_model, s: nodeName(n), tone: busy || paused ? 'needs' : 'on', note: paused ? 'paused' : busy ? 'busy' : h.inference_ready === false ? 'loading' : 'local' };
@@ -138,7 +138,7 @@ async function chatLoad(id) {
   // A project conversation that last used research goes back to the planner: Research is chosen per message there.
   const want = chatProject && chatCur.node === 'research' ? 'planner' : chatCur.node;
   $('chat-node').value = [...$('chat-node').options].some((o) => o.value === want) ? want : (chatProject ? 'planner' : 'auto');
-  $('chat-title').textContent = chatCur.title || (chatProject ? 'Conversation' : 'Chat');
+  $('chat-title').textContent = chatCur.title || (chatProject ? 'Project chat' : 'Chat');
   chatRender();
   chatStream(id);
   if (chatProject && typeof pjConvChanged === 'function') pjConvChanged(chatCur);
@@ -201,7 +201,7 @@ async function chatRunToggle() {
   } catch (e) { toast(e.message); }
 }
 function chatRunHint(langs) {
-  if (!execCount()) { toast('Run code is on, but no online node allows commands. Turn on exec for a node on the Nodes page.', 6000); return; }
+  if (!execCount()) { toast('Run code is on, but no online node allows commands. Turn on Allow commands for a node on the Nodes page.', 6000); return; }
   toast(langs && langs.length ? `Run code on: the model can run ${langs.join(', ')}` : 'Run code on', 3500);
 }
 $('chat-run').onclick = chatRunToggle;
@@ -217,12 +217,12 @@ function researchLanes(r, live) {
   }).join('')}</ol>`;
 }
 function researchLive(r) {
-  return `<div class="rs-box"><div class="rs-h">🔎 Research <span class="muted">· ${esc(RS_STAGE[r.stage] || r.stage)}</span></div>${researchLanes(r, true)}</div>`;
+  return `<div class="rs-box"><div class="rs-h"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research <span class="muted">· ${esc(RS_STAGE[r.stage] || r.stage)}</span></div>${researchLanes(r, true)}</div>`;
 }
 // In a plain chat on a wide window the research runs in the right pane (chatPaneRender) and the chat keeps one line with a link.
 const chatRsPane = () => !chatProject && matchMedia('(min-width: 900px)').matches;
 function chatRsLine(stage, href, n) {
-  return `<div class="chat-answer"><a class="rs-line" href="${href}">🔎 Research${n ? `: ${n} sub-question${n === 1 ? '' : 's'}` : ''} · ${esc(RS_STAGE[stage] || stage)} <span class="muted">Open</span></a></div>`;
+  return `<div class="chat-answer"><a class="rs-line" href="${href}"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research${n ? `: ${n} sub-question${n === 1 ? '' : 's'}` : ''} · ${esc(RS_STAGE[stage] || stage)} <span class="muted">Open</span></a></div>`;
 }
 function chatPaneRender() {
   if (page !== 'chat' || paneRes === null || !chatCur) return;
@@ -231,14 +231,14 @@ function chatPaneRender() {
   if (chatCur.research) idx = -2; // running now
   else if (paneRes !== 'latest') idx = msgs.findIndex((x) => x.id === paneRes);
   if (idx === -1) for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].research) { idx = i; break; }
-  const asked = (end) => { const u = msgs.slice(0, end).reverse().find((x) => x.role === 'user'); return u ? `<div class="pj-rs-q">🔎 Research: ${esc(u.text)}</div>` : ''; };
+  const asked = (end) => { const u = msgs.slice(0, end).reverse().find((x) => x.role === 'user'); return u ? `<div class="pj-rs-q"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research: ${esc(u.text)}</div>` : ''; };
   let html;
   if (idx === -2) {
     const c = Object.values(chatLive)[0];
     html = asked(msgs.length) + researchLive(chatCur.research) + (c && c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : '');
   } else if (idx >= 0) {
     const m = msgs[idx], r = m.research;
-    html = asked(idx) + `<div class="rs-box"><div class="rs-h">🔎 Research <span class="muted">· ${esc(RS_STAGE[r.stage] || r.stage)}</span></div>${researchLanes(r, false)}</div>`
+    html = asked(idx) + `<div class="rs-box"><div class="rs-h"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research <span class="muted">· ${esc(RS_STAGE[r.stage] || r.stage)}</span></div>${researchLanes(r, false)}</div>`
       + (m.error ? `<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}</div>` : `<div class="chat-text md">${md(m.text || '')}</div>`);
   } else html = '<p class="muted pj-none">No research in this chat yet.</p>';
   setHTML('chat-pane-rs', html);
@@ -247,7 +247,7 @@ function researchCard(m) {
   const r = m.research;
   if (!r) return '';
   const n = (r.lanes || []).length;
-  return `<details class="rs-box rs-rec"><summary>🔎 Research: ${n} sub-question${n === 1 ? '' : 's'}${r.stage !== 'done' ? ' · ' + esc(RS_STAGE[r.stage] || r.stage) : ''}</summary>${researchLanes(r, false)}</details>`;
+  return `<details class="rs-box rs-rec"><summary><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research: ${n} sub-question${n === 1 ? '' : 's'}${r.stage !== 'done' ? ' · ' + esc(RS_STAGE[r.stage] || r.stage) : ''}</summary>${researchLanes(r, false)}</details>`;
 }
 
 // Code the model ran for an answer (chat_run.go): code, output and returned files.
@@ -304,7 +304,7 @@ function chatBubble(m, i, last) {
     const dsrc = (f) => `/api/chats/${encodeURIComponent(chatCur.id)}/doc?file=${encodeURIComponent(f)}`;
     const docs = (m.docs || []).length ? `<div class="bubble-docs">${m.docs.map((d) => {
       const what = [d.pages && `${d.pages} ${d.kind === 'xlsx' ? (d.pages === 1 ? 'sheet' : 'sheets') : (d.pages === 1 ? 'page' : 'pages')}`, `${(d.words || 0).toLocaleString()} words`, d.cut && 'cut to fit'].filter(Boolean).join(' · ');
-      return `<span class="doc-chip${d.warning ? ' warn' : ''}"><span aria-hidden="true">📄</span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${esc(what)}</span>${d.file ? ` <a href="${dsrc(d.file)}" target="_blank" rel="noopener">Text</a>` : ''}${d.warning ? `<span class="doc-w">${esc(d.warning)}</span>` : ''}</span>`;
+      return `<span class="doc-chip${d.warning ? ' warn' : ''}"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${esc(what)}</span>${d.file ? ` <a href="${dsrc(d.file)}" target="_blank" rel="noopener">Text</a>` : ''}${d.warning ? `<span class="doc-w">${esc(d.warning)}</span>` : ''}</span>`;
     }).join('')}</div>` : '';
     const started = (m.tasks || []).length; // a message that started a task (project conversations) is not answered, so it is not edited
     const acts = `<div class="chat-acts">${chatVer(m, busy)}${started ? '' : `<button data-edit="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Change this message and answer again">✎ Edit</button>`}<button data-copy-msg="${i}" title="Copy the text">⧉ Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one">↩ Reply</button>`}${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
@@ -423,7 +423,7 @@ function chatNeedTag(m) {
 const chatThinkOpen = {};
 function chatThinkFold(key, label, text) {
   if (!text) return '';
-  return `<details class="think" data-tk="${esc(key)}" ${chatThinkOpen[key] ? 'open' : ''}><summary>💭 ${esc(label)}</summary><div class="think-body">${esc(text)}</div></details>`;
+  return `<details class="think" data-tk="${esc(key)}" ${chatThinkOpen[key] ? 'open' : ''}><summary><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-think"/></svg> ${esc(label)}</summary><div class="think-body">${esc(text)}</div></details>`;
 }
 // The green working bar: fills for real while the prompt is read, otherwise sweeps. The live view is rebuilt every second, which
 // would restart the sweep at its offscreen start each time (a flicker); a negative delay set after each render (inline style attributes are blocked by the CSP) resumes it at the clock's phase.
@@ -546,7 +546,7 @@ async function chatSend() {
   chatButtons();
 }
 $('chat-send').onclick = chatSend;
-// Desktop: Enter sends by default; Settings → Appearance (or the key badge by Send) switches to Ctrl+Enter. Shift+Enter is always a new line.
+// Desktop: Enter sends by default; Settings → Display (or the key badge by Send) switches to Ctrl+Enter. Shift+Enter is always a new line.
 const chatCtrlSend = () => { try { return localStorage.getItem('outpost.chatSendKey') === 'ctrl'; } catch (e) { return false; } };
 // Does this Enter keypress send? Shared by every composer (Chat, projects, task follow-ups) so the setting applies everywhere.
 function composerEnterSends(e) {
@@ -716,15 +716,14 @@ $('chat-stop').onclick = async () => { if (chatCur) { try { await post(`/api/cha
 $('chat-totask').onclick = () => {
   if (!chatCur) return;
   const lines = chatCur.messages.filter((m) => m.text).map((m) => `${m.role === 'user' ? 'Me' : 'Assistant'}: ${m.text}`);
-  openTaskForm({ prompt: 'Build this, based on the conversation below.\n\n' + lines.join('\n\n'), project: chatCur.project_id || '' }); // a conversation of a project starts its task in that project
+  openTaskForm({ prompt: 'Build this, based on the chat below.\n\n' + lines.join('\n\n'), project: chatCur.project_id || '' }); // a conversation of a project starts its task in that project
 };
 
 function chatPlaceholder() {
-  const send = chatCtrlSend() ? 'Ctrl+Enter sends, Enter adds a line' : 'Enter sends, Shift+Enter adds a line';
   const what = chatProject ? 'Ask about this project or describe work to do…' : 'Ask anything…';
-  $('chat-text').placeholder = chatTouch() ? what : `${what} (${send})`;
+  $('chat-text').placeholder = what; // the key badge by Send says which key sends
   $('chat-key').textContent = chatCtrlSend() ? 'Ctrl+Enter' : 'Enter';
-  $('chat-key').title = chatCtrlSend() ? 'Ctrl+Enter sends. Click to make Enter send instead.' : 'Enter sends. Click to require Ctrl+Enter instead.';
+  $('chat-key').title = chatCtrlSend() ? 'Ctrl+Enter sends, Enter adds a line. Click to make Enter send instead.' : 'Enter sends, Shift+Enter adds a line. Click to require Ctrl+Enter instead.';
 }
 chatPlaceholder();
 // Keep the page the size of what is really visible: Chrome on Android lets the keyboard cover the page,

@@ -123,6 +123,7 @@ although it is imported directly; harmless.
 - **Favour reliability over new features.** Add a setting only if a wrong default costs real time, money or data.
 - **Say plainly what is untested.** Windows (service, tray, updates, Defender), macOS (the owner's Mac is Intel)
   and the real cluster cannot be tested from a cloud build box; list them in the PR.
+- **UI wording, components and tokens follow `docs/DESIGN.md`** (checked by `cmd/outpost/web_terms_test.go`).
 - **UI changes need a mockup first**, then the built UI shown before merge. A mockup is ONE self-contained
   HTML file with each image beside its notes (no PDF, no loose PNGs). UI is desktop first, clean, space
   efficient, and must work with more than 10 nodes. Check light, dark and phone width; screenshots of

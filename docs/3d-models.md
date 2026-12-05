@@ -51,7 +51,7 @@ Earlier models are listed below; click one to open it.
 
 Files live on the controller in `cad/<id>/` (`meta.json`, `model.scad`, `model.stl`). The render node gets the
 `.scad` inside an exec job and keeps nothing: the job folder is deleted once the STL is back. Models older than
-the picture retention days (Settings, Pictures, default 30) are deleted unless kept; the size cap for pictures
+the picture retention days (Settings → Images, default 30) are deleted unless kept; the size cap for pictures
 does not count them.
 
 API (same sign-in or API token): `GET /api/cad`, `POST /api/cad` (`{"prompt","node","rounds","check"}`),

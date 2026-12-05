@@ -106,7 +106,7 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 	}()
 	switch info.Kind {
 	case "pdf":
-		text, info.Pages, err = pdfText(data)
+		text, info.Pages, err = pdfTextSafe(data)
 		if err == nil && len(strings.Fields(pdfPageMark.ReplaceAllString(text, ""))) < max(3, info.Pages) {
 			info.Warning = "This PDF has little or no text layer (a scan?); only the text it has was read. Pages are not read as images."
 		}
