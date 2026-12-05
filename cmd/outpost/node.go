@@ -513,8 +513,11 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.load":
 			var ml ModelLoad
 			if json.Unmarshal(env.Body, &ml) == nil {
+				want := n.llama.begin() // the ticket is taken in arrival order, here, not in the goroutine
 				go func() {
-					n.llama.load(ml)
+					if !n.llama.loadAt(ml, want) {
+						return // replaced by a newer request, which saves its own state
+					}
 					if m, _, _, _ := n.llama.status(); m == ml.Name {
 						n.saveAutoload(&ml)
 					}
@@ -537,9 +540,11 @@ func (n *Node) sessionInner(welcomed *bool) error {
 				n.pushHeartbeat()
 			}()
 		case "model.unload":
+			want := n.llama.begin()
 			go func() {
-				n.llama.stop()
-				n.saveAutoload(nil)
+				if _, ok := n.llama.stopIf(want); ok { // a load that came in after this unload keeps its model
+					n.saveAutoload(nil)
+				}
 				n.opStatus("model.unload", "", "done", 0, 0, "")
 				n.resendHello()
 			}()

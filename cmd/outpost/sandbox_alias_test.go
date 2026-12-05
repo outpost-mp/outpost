@@ -16,6 +16,10 @@ func TestMain(m *testing.M) {
 		runSandboxChild(os.Args[2:])
 		return
 	}
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "llama-server") {
+		runFakeLlamaServer(os.Args[1:]) // stands in for llama-server in node_llama_supersede_test.go
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "browse-driver" {
 		os.Exit(runBrowseDriver(os.Args[2:]))
 	}

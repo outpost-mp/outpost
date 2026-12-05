@@ -44,25 +44,27 @@ func (l *llamaMgr) idleCheck(now time.Time) bool {
 		return false
 	}
 	idle := l.idleAfter
-	name := l.goCold()
+	name, epoch := l.goCold()
 	log.Printf("model %s was idle for %s; unloading it (it loads again on the next request)", name, formatIdleDuration(idle))
-	l.finishCold()
+	l.finishCold(epoch)
 	return true
 }
 
 // goCold remembers the loaded model for reloading and returns its name. It must be
 // called with l.mu held and releases it; finishCold then stops the process.
-func (l *llamaMgr) goCold() string {
+func (l *llamaMgr) goCold() (string, int) {
 	ml := l.opts
 	l.cold = &ml // set before stopping, so a request arriving now waits and reloads
-	name := l.model
+	name, epoch := l.model, l.epoch
 	l.mu.Unlock()
-	return name
+	return name, epoch
 }
 
-func (l *llamaMgr) finishCold() {
-	l.stopProc()
-	l.n.resendHello()
+// finishCold stops the process unless a newer request (a load, an unload) came in since goCold.
+func (l *llamaMgr) finishCold(epoch int) {
+	if l.stopEpoch(epoch) {
+		l.n.resendHello()
+	}
 }
 
 // errUnloadBusy and friends are the reasons unloadNow refuses; the tray shows them.
@@ -93,9 +95,9 @@ func (l *llamaMgr) unloadNow(why string) (string, error) {
 		l.mu.Unlock()
 		return "", errUnloadBusy
 	}
-	name := l.goCold()
+	name, epoch := l.goCold()
 	log.Printf("unloading model %s (%s); it loads again on the next request", name, why)
-	l.finishCold()
+	l.finishCold(epoch)
 	return name, nil
 }
 
@@ -132,7 +134,9 @@ func (l *llamaMgr) wake(model string) *ErrInfo {
 		return nil // another request already reloaded it
 	}
 	log.Printf("request for idle-unloaded model %s; loading it again", cold.Name)
-	l.load(*cold)
+	if !l.loadAt(*cold, l.begin()) {
+		return errf("inference_unavailable", true, "reloading %s was replaced by another load or an unload while it was starting; try again", cold.Name)
+	}
 	l.mu.Lock()
 	ready, msg := l.ready, l.lastErr
 	l.mu.Unlock()
