@@ -184,6 +184,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/chats/{id}/stop", c.auth(c.handleChatStop))
 	mux.HandleFunc("GET /api/chats/{id}/image", c.auth(c.handleChatImage))
 	mux.HandleFunc("GET /api/chats/{id}/doc", c.auth(c.handleChatDoc))
+	mux.HandleFunc("POST /api/chats/doc-url", c.auth(c.handleChatDocURL))
 	mux.HandleFunc("POST /api/chats/{id}/runcode", c.auth(c.handleChatRunCode))
 	mux.HandleFunc("POST /api/setting-offer", c.auth(c.handleSettingOffer))
 	mux.HandleFunc("POST /api/chats/{id}/stash", c.auth(c.handleChatStash))

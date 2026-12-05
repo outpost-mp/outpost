@@ -89,7 +89,11 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
   comp.addEventListener('dragover', (e) => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; comp.classList.add('drop-on'); } });
   comp.addEventListener('dragleave', (e) => { if (!comp.contains(e.relatedTarget)) comp.classList.remove('drop-on'); });
   comp.addEventListener('drop', (e) => { comp.classList.remove('drop-on'); const fs = [...e.dataTransfer.files].filter(wanted); if (fs.length) { e.preventDefault(); add(fs); } });
-  return { payload: () => items.map((i) => ({ name: i.name, data: i.data })), docs: () => docs.map((d) => ({ name: d.name, data: d.data })), clear: () => { items = []; docs = []; refresh(); }, refresh };
+  async function addLink(url) {
+    if (docs.length >= DOC_MAX) { toast(`At most ${DOC_MAX} documents per message`, 4000); return; }
+    try { docs.push(await post('/api/chats/doc-url', { url })); refresh(); } catch (e) { toast(e.message, 5000); }
+  }
+  return { addLink, payload: () => items.map((i) => ({ name: i.name, data: i.data })), docs: () => docs.map((d) => ({ name: d.name, data: d.data })), clear: () => { items = []; docs = []; refresh(); }, refresh };
 }
 const tmImg = imageAttach('tm', () => taskDetail && taskDetail.planner, $('tm-img-warn'));
 const chatImg = imageAttach('chat', () => { const v = $('chat-node').value || 'auto'; return v === 'auto' ? 'chat:auto' : 'node:' + v; }, $('chat-img-warn'), true);
