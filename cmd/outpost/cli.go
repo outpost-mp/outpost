@@ -571,17 +571,35 @@ func splitPrompt(args []string) (string, []string) {
 	return "", args
 }
 
+// waitMaxFailures is how many polls in a row may fail before --wait gives up.
+const waitMaxFailures = 5
+
 // waitTask polls until the task ends or needs a person, and maps the outcome to an exit code.
 func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duration, asJSON bool, out, errOut io.Writer) int {
 	deadline := time.Now().Add(timeout)
 	last, approved := "", false
+	failures := 0
 	for {
 		var t cliTaskView
-		raw, err := c.getJSON("/api/tasks/"+url.PathEscape(id), &t)
-		if err != nil {
-			fmt.Fprintln(errOut, "error:", err)
-			return cliConnError
+		raw, code, err := c.do("GET", "/api/tasks/"+url.PathEscape(id), nil, "")
+		if err == nil && code/100 != 2 {
+			err = apiError(code, raw)
+		} else if err == nil {
+			err = json.Unmarshal(raw, &t)
 		}
+		if err != nil {
+			// A dropped connection or a controller restart should not abandon a long task: keep polling through
+			// a few failures in a row. A refused token or a missing task will not get better, so it stops at once.
+			failures++
+			if failures >= waitMaxFailures || code == 401 || code == 403 || code == 404 || time.Now().Add(poll).After(deadline) {
+				fmt.Fprintln(errOut, "error:", err)
+				return cliConnError
+			}
+			fmt.Fprintf(errOut, "%s: could not reach the controller (%v); retrying\n", time.Now().Format("15:04:05"), err)
+			time.Sleep(poll)
+			continue
+		}
+		failures = 0
 		if t.Status != last {
 			fmt.Fprintf(errOut, "%s: %s\n", time.Now().Format("15:04:05"), t.Status)
 			last = t.Status

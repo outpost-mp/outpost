@@ -466,12 +466,13 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	p.mu.Lock()
-	oldInstr, oldPlanner, oldName := p.Instructions, p.Planner, p.Name
+	oldInstr, oldPlanner, oldName, oldAgent := p.Instructions, p.Planner, p.Name, p.AgentCommands
 	p.mu.Unlock()
 	if c.projectAccess(c.me(r).ID, p) != "owner" { // people it is shared with may change the settings, not the name, git or pin
 		if (strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != oldName) || req.GitURL != "" || req.GitBranch != nil || req.GitUser != nil ||
-			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.Pinned != nil {
-			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, change its git settings or pin it"})
+			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.Pinned != nil ||
+			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) {
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, change its git or Agent commands settings or pin it"})
 			return
 		}
 	}
