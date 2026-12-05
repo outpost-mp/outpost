@@ -154,13 +154,20 @@ a loaded model within 5 minutes. A rollback holds auto-install at the version le
 (`POST /api/github-updates/hold`), even after a failure. It never updates the controller.
 **Stage `pool`** (`testing/lab_pool.py`) **changes two nodes**: set `OUTPOST_LAB_POOL_MAIN`, `OUTPOST_LAB_POOL_HELPER` and
 `OUTPOST_LAB_POOL_MODEL` (a ready library model, ideally too big for main alone; the workflow has matching inputs).
-Refused on a scheduled run; trusted LAN only (llama.cpp RPC has no authentication or encryption). It checks that a pooled
-load is refused while pooling is off, switches pooling on, loads the model on main with the helper lending
-(`OUTPOST_LAB_POOL_TIMEOUT`, default 1800 s), checks the helper's RPC port closes a connection from the runner at once
-(the main-node-only allow-list), gets one chat answer, then switches pooling off and checks the pool dissolves and the
-port closes. The pooling setting is put back and each node's own model is loaded again afterwards, even after a failure.
-Not covered: a helper or main restart mid-pool, more than one helper, Windows or macOS helpers.
-The inspect and update stages passed on the real cluster on 2026-11-22; the pool stage has run only against a stub controller; tray, phone, Windows install and real GPU loads are still by hand.
+Refused on a scheduled run. It checks that a pooled load is refused while pooling is off, switches pooling on, loads the
+model on main with the helper lending (`OUTPOST_LAB_POOL_TIMEOUT`, default 1800 s) and waits until main's load operation
+for that model turns ready *after* the request (the pool listing alone is not proof: the controller records the pool at
+once, and main may already be serving the same model unpooled). It then checks that nobody else can use the helper:
+for a **TLS pool** (both nodes report `peer.stream`), a pooling stream with a wrong token is closed without `OK` and the
+plain pool port 50052 is not open; for a **plain pool**, the helper's RPC port closes a connection from the runner at once
+(the main-node-only allow-list), and a TLS-capable pair that falls back to the plain path is a failure. It gets one chat
+answer, reports generation speed (tok/s) on a longer answer, then switches pooling off and checks the pool dissolves (and a
+plain pool's port closes). The pooling setting is put back and each node's own model is loaded again afterwards, even
+after a failure. For a fair load time, pick a model main is not already running.
+Not covered: a helper or main restart mid-pool, more than one helper, Windows or macOS helpers, revoking the TLS token
+when the pool ends (the runner never sees the real token).
+The inspect and update stages passed on the real cluster on 2026-11-22; the pool stage ran on the real cluster on 2026-12-05 with the old check, which passed main's existing unpooled model as the
+pool (fixed since; the new check has run only against a simulated controller); tray, phone, Windows install and real GPU loads are still by hand.
 
 ## Not covered by any script (test by hand)
 - Screenshots on the real nodes: Chromium on each platform (snap Chromium on Ubuntu, Chrome on Windows
