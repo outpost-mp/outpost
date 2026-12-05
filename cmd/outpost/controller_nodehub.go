@@ -173,6 +173,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			readErr = err
 			return
 		}
+		var env Envelope // a fresh one each time: a message without a body must not inherit the last one's
 		if json.Unmarshal(msg, &env) != nil {
 			continue
 		}
@@ -209,7 +210,11 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			if hb.RPCEndpoint != "" && !c.poolingOnLocked() {
 				// A node is still lending (it resumed after a restart) while pooling is off.
 				if nc := c.conns[nodeID]; nc != nil {
-					log.Printf("pooling is off: telling %s to stop lending memory", c.nodeLabel(nodeID))
+					name := nodeID // not c.nodeLabel: c.mu is held here, and taking it again stops the whole controller
+					if n := c.nodes[nodeID]; n != nil {
+						name = displayName(n)
+					}
+					log.Printf("pooling is off: telling %s to stop lending memory", name)
 					go nc.send("rpc.stop", struct{}{})
 				}
 			}
@@ -219,9 +224,12 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 		if json.Unmarshal(env.Body, &o) != nil {
 			return
 		}
+		j := c.jobs[o.JobID]
+		if j != nil && j.NodeID != nodeID {
+			return // only the node a job was sent to may report on it
+		}
 		taskLive.jobOutput(o)
 		c.genJobOutput(o)
-		j := c.jobs[o.JobID]
 		if j == nil {
 			return
 		}
@@ -240,8 +248,8 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			return
 		}
 		j := c.jobs[res.JobID]
-		if j == nil {
-			return
+		if j == nil || j.NodeID != nodeID {
+			return // only the node a job was sent to may report on it
 		}
 		j.Result = &res
 		if j.Kind == "exec" {
