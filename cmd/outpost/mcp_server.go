@@ -442,6 +442,9 @@ func (c *Controller) clusterStatusFor(uid string, all bool) string {
 	for _, k := range keys {
 		parts = append(parts, fmt.Sprintf("%s %d", k, counts[k]))
 	}
+	if len(parts) == 0 {
+		parts = []string{"none"}
+	}
 	fmt.Fprintf(&sb, "Tasks: %s.", strings.Join(parts, ", "))
 	return sb.String()
 }

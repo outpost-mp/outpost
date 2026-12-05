@@ -396,7 +396,7 @@ func (c *Controller) listReadyModels() string {
 	var sb strings.Builder
 	for _, m := range ready {
 		fmt.Fprintf(&sb, "- %s (%s)", modelName(m), m.Name)
-		if m.BytesTotal > 0 {
+		if m.BytesTotal >= 1e8 {
 			fmt.Fprintf(&sb, ", %.1f GB", float64(m.BytesTotal)/1e9)
 		}
 		if m.Vision {

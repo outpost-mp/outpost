@@ -279,6 +279,7 @@ type chatReq struct {
 	Stashes      []string `json:"stashes"`    // new chats only: stashes to search
 	ProjectID    string   `json:"project_id"` // new chats only: a conversation of this project (chat_project.go)
 	ParentID     string   `json:"parent_id"`  // new chats only: a thread of this project chat (project_threads.go)
+	Command      bool     `json:"command"`    // new chats only: Text is a slash command; run it and keep the result, no model answers (chat_commands.go)
 }
 
 func (req *chatReq) check() error {
@@ -364,7 +365,11 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	if req.ProjectID != "" && req.ParentID == "" {
 		c.claimProjectChat(req.ProjectID, ch.ID)
 	}
-	c.startChatReplyAll(ch, req.Text, imgs, docs)
+	if req.Command {
+		c.appendCommand(r, ch, req.Text)
+	} else {
+		c.startChatReplyAll(ch, req.Text, imgs, docs)
+	}
 	writeJSON(w, 200, map[string]string{"id": ch.ID})
 }
 

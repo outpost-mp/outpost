@@ -479,6 +479,19 @@ Editors that send long prompts or many tools do better with a large local model.
 have changed in your version; the server side is the same `/mcp` and `/v1` endpoints tested elsewhere.
 **Untested:** real Claude Code and Claude Desktop; tested with Go tests and curl on the local test rig.
 
+### Cluster tools in chat
+
+Chat can check and act on the cluster, the same way the MCP server does for Claude Code (**Settings → Cluster → Let chats use cluster tools**, on by default; models of about 3B parameters and smaller get no tools).
+
+- **Runs at once**, shown as a chip under the answer: `cluster_status`, `list_models`, `list_tasks`, `task_status`, `task_files`. Everyone sees only their **own** tasks, admins included (the node and model lists are cluster-wide, as in the Nodes page).
+- **Asks first, in a card in the chat:** starting a task (`start_task`, plain chats only, always with the local Auto planner; the plan still waits for your approval), loading a library model on a node (`load_model`) and unloading a node's model (`unload_model`). The card is written by Outpost from the call's arguments, not from the model's words. Buttons: the action, **Skip**, **Always allow**. Nobody answering for 120 s counts as Skip, and the model is told not to try again. Always allow remembers the kind of action for you only, in every chat; undo it under **Settings → Defaults → Always allowed in chat** with **Ask again**.
+- **Admins only:** `load_model` and `unload_model` are not even offered to other people. They never download a model (only ready library models), never touch the node that is answering the chat, and refuse a node that is busy with a task.
+- A model that writes its call as text (`[cluster_status][/cluster_status]`) still runs it.
+
+**Slash commands you type** run the same tools with no model and no card (typing the command is your OK): `/status`, `/models`, `/tasks [n]`, `/task <id>`, `/files <task> [path]`, `/start <request>` (plain chats), and for admins `/unload <node>` (`/load` is described above). They appear in the `/` list and in `/help`. The result stays in the conversation as a card, and the model sees it on the next turn.
+
+**Untested:** real local models choosing these tools (the tests script the model), the real cluster loading and unloading, Firefox and Safari.
+
 ### Loading a model from chat
 
 Admins can load a library model without leaving Chat. Under **Pick a specific model…** the button **Load another model…** opens the same dialog as the Nodes page, for the selected node (or the first online one). Typing `/load <model> [on <node>]` in the composer starts the load straight away with that node's saved load settings; `/load` alone opens the dialog. The model name may be partial (the shortest match wins). Other people see neither the button nor the command.

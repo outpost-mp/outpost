@@ -134,7 +134,13 @@ func (c *Controller) handleChatCommand(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
 		return
 	}
-	text := strings.TrimSpace(req.Text)
+	c.appendCommand(r, ch, req.Text)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// appendCommand runs the command and adds it and its result to the chat.
+func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) {
+	text = strings.TrimSpace(text)
 	res := c.runCommand(r, ch, text)
 	now := time.Now()
 	ch.mu.Lock()
@@ -145,5 +151,4 @@ func (c *Controller) handleChatCommand(w http.ResponseWriter, r *http.Request) {
 	ch.saveLocked()
 	ch.mu.Unlock()
 	taskLive.changed("chat_" + ch.ID)
-	writeJSON(w, 200, map[string]bool{"ok": true})
 }

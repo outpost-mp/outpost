@@ -295,12 +295,13 @@ function chatBubble(m, i, last) {
     const ago = chatProject && m.at && typeof pjAgo === 'function' ? `<div class="pj-ago">${esc(pjAgo(m.at))}</div>` : '';
     return `<div class="bubble-row"><div class="bubble-col${chatProject ? ' pj-ucol' : ''}"><div class="bubble" data-mid="${esc(m.id)}">${esc(m.text)}${pics}${docs}</div>${acts}${fwd}${ago}</div></div>${pjTaskCards(m.tasks)}`;
   }
+  if (m.cmd) return chatCmdCard(m);
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
   const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version">↻ Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer">⧉ Copy</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here">⑂ Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
   if (!chatProject && m.research && chatRsPane()) return chatRsLine(m.research.stage, `#/chat/${chatCur.id}/research/${m.id}`, (m.research.lanes || []).length);
   const pj = chatProject; // project conversations add what the planner read, the research question and where it was saved, and the tasks it started
   if (m.error) return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}${pj ? pjPlannerFix(m) : ''}</div>${m.note ? `<div class="sub">${esc(m.note)}</div>` : ''}${acts}</div>${pjTaskCards(m.tasks)}`;
-  return `<div class="chat-answer${pj ? ' pj-answer' : ''}" data-mid="${esc(m.id)}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pj ? pjReads(m.reads) : ''}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta || m.react ? `<div class="sub">${meta}${m.react ? ` ${chatReactChip(m)}` : ''}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads) : ''}`;
+  return `<div class="chat-answer${pj ? ' pj-answer' : ''}" data-mid="${esc(m.id)}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${pjReads(m.reads)}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${meta || m.react ? `<div class="sub">${meta}${m.react ? ` ${chatReactChip(m)}` : ''}</div>` : ''}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads) : ''}`;
 }
 // A day line above the first message of each day: Today, Yesterday, the weekday this week, else the date.
 function chatDayLabel(at) {
@@ -352,9 +353,15 @@ function chatRender() {
 // The card shown while Auto gets a model: a question with a countdown, then a progress line.
 let chatPromptKey = '', chatPromptAt = 0, chatPromptTimer = 0;
 function chatPromptCard(p) {
-  const key = chatCur.id + '|' + p.state + '|' + p.model + '|' + p.deadline_ms;
+  const key = chatCur.id + '|' + p.state + '|' + p.model + '|' + p.deadline_ms + '|' + (p.id || '');
   if (key !== chatPromptKey) { chatPromptKey = key; chatPromptAt = Date.now(); }
   const size = bytes(p.bytes), where = `<b>${esc(p.node_name)}</b>`;
+  if (p.state === 'action') { // a chat tool wants to change the cluster (cluster_tools.go): yes, no or always
+    const yes = { start_task: 'Start task', load_model: 'Load it', unload_model: 'Unload it' }[p.kind] || 'Do it';
+    return `<div class="chat-prompt"><b>${esc(p.title)}</b>${p.what ? `<div class="act-what">${esc(p.what)}</div>` : ''}${p.quote ? `<div class="act-what act-quote">${esc(p.quote)}</div>` : ''}${p.note ? `<div class="act-note">${esc(p.note)}</div>` : ''}
+      <div class="status">Waiting <span id="chat-prompt-left">${p.seconds}</span> s for your OK, then skipping</div>
+      <div class="btns"><button class="btn p" data-prompt="yes">${yes}</button><button class="btn" data-prompt="no">Skip</button><button class="btn" data-prompt="always" title="Do this and stop asking for this kind of action. You can undo it under Settings → Defaults.">Always allow</button></div></div>`;
+  }
   if (p.state === 'allow') {
     const what = { vision: 'read images', coding: 'write code' }[p.need] || 'answer this';
     return `<div class="chat-prompt"><b>This needs a model that can ${esc(what)}.</b><div class="tag">Nothing loaded right now suits it. ${esc(p.label)} (${size}) fits on ${where}${p.download ? ' and would download first' : ' and is already there'}; it would replace what is loaded there. Chat may only do that on nodes you allow (Nodes → Details → Let chat switch models).</div>
@@ -370,13 +377,18 @@ function chatPromptCard(p) {
 }
 function chatPromptTick() {
   clearInterval(chatPromptTimer);
-  if (!chatCur || !chatCur.prompt || !['ask', 'allow'].includes(chatCur.prompt.state)) return;
+  if (!chatCur || !chatCur.prompt || !['ask', 'allow', 'action'].includes(chatCur.prompt.state)) return;
   const p = chatCur.prompt;
   chatPromptTimer = setInterval(() => {
     const el = document.getElementById('chat-prompt-left');
     if (!el) { clearInterval(chatPromptTimer); return; }
     el.textContent = Math.max(0, p.seconds - Math.floor((Date.now() - chatPromptAt) / 1000));
   }, 500);
+}
+// A slash command's result (chat_commands.go): a compact card, long lists cut to the first rows.
+function chatCmdCard(m) {
+  const lines = (m.text || '').split('\n'), shown = lines.slice(0, 14), more = lines.length - shown.length;
+  return `<div class="chat-answer" data-mid="${esc(m.id)}"><div class="chat-prompt cmd-card"><b>${esc(m.cmd)}</b> <span class="act-note">ran by you · no model involved</span><pre class="cmd-out">${esc(shown.join('\n'))}${more > 0 ? `\n… ${more} more` : ''}</pre>${more > 0 ? `<details><summary class="act-note">Show all ${lines.length} lines</summary><pre class="cmd-out">${esc(m.text)}</pre></details>` : ''}</div></div>`;
 }
 // "1,200 of 1,500 prompt tokens reused": how much of the prompt the node did not have to read again.
 function chatCacheTag(m) {
@@ -419,7 +431,7 @@ function chatRenderLive() {
   const calls = Object.values(chatLive);
   if (chatCur.research && chatRsPane()) { liveHTML(chatRsLine(chatCur.research.stage, `#/chat/${chatCur.id}/research`, (chatCur.research.lanes || []).length)); chatPaneRender(); return; }
   const rs = chatCur.research ? researchLive(chatCur.research) : '';
-  const reads = chatProject ? pjReads(chatCur.reading) : '';
+  const reads = pjReads(chatCur.reading);
   if (rs && (chatCur.research.stage !== 'writing' || !calls.length)) { liveHTML(rs); return; }
   if (chatCur.prompt) { liveHTML(chatPromptCard(chatCur.prompt)); chatPromptTick(); return; }
   if (chatCur.busy === 'running') { liveHTML(`<div class="chat-answer">${chatWorking('Running code', 'on ' + (chatCur.run_on || 'a node'))}${reads}</div>`); return; }
@@ -625,7 +637,7 @@ async function chatAct(t) {
     chatEditing = null;
     await chatDo('edit', { msg_id: el.dataset.editSend, text, node: $('chat-node').value });
   }
-  else if ((el = b('prompt'))) await chatDo('prompt', { action: el.dataset.prompt });
+  else if ((el = b('prompt'))) await chatDo('prompt', { action: el.dataset.prompt, id: (chatCur.prompt && chatCur.prompt.id) || '' });
   else if (b('continue')) await chatDo('messages', { text: 'Please continue from exactly where you stopped.', node: $('chat-node').value, images: [], docs: [] });
   else if ((el = b('regen'))) await chatDo('regenerate', { msg_id: el.dataset.regen });
   else if ((el = b('react-clear'))) { chatReactNote = null; await chatDo('react', { msg_id: el.dataset.reactClear, react: '' }); }
