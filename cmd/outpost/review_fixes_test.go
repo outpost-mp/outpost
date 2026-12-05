@@ -146,3 +146,52 @@ func TestRequestBodiesAreCapped(t *testing.T) {
 		}
 	}
 }
+
+func TestFreezeWatchdogRestartsAStuckController(t *testing.T) {
+	oldEvery, oldLimit := watchdogEvery, watchdogLimit
+	watchdogEvery, watchdogLimit = 10*time.Millisecond, 100*time.Millisecond
+	defer func() { watchdogEvery, watchdogLimit = oldEvery, oldLimit }()
+
+	// A healthy, busy lock is not a freeze.
+	c := &Controller{dataDir: t.TempDir()}
+	exited := make(chan int, 1)
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				c.mu.Lock()
+				time.Sleep(time.Millisecond)
+				c.mu.Unlock()
+			}
+		}
+	}()
+	go c.freezeWatchdog(func(code int) { exited <- code })
+	select {
+	case <-exited:
+		t.Fatal("the watchdog fired on a busy but healthy lock")
+	case <-time.After(400 * time.Millisecond):
+	}
+	close(stop)
+
+	// A lock that is never given back is.
+	c.chatMu.Lock()
+	select {
+	case code := <-exited:
+		if code == 0 {
+			t.Fatal("exit code 0 would not make the service manager restart it")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the watchdog did not fire on a stuck lock")
+	}
+	files, _ := filepath.Glob(filepath.Join(c.dataDir, "freeze-*.txt"))
+	if len(files) != 1 {
+		t.Fatalf("want one freeze report, got %d", len(files))
+	}
+	b, _ := os.ReadFile(files[0])
+	if !strings.Contains(string(b), "goroutine") || !strings.Contains(string(b), "chat list lock") {
+		t.Fatalf("the report does not say what was stuck:\n%.300s", b)
+	}
+}

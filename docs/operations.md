@@ -296,6 +296,13 @@ that node's Outpost log, its llama-server output or its tray log, and follows ne
 works on every platform, including Linux nodes whose log otherwise only goes to journald. Nodes older than
 this feature cannot answer; update them first.
 
+**If the controller stops answering.** A watchdog inside the controller checks every 30 seconds that its
+internal locks can still be taken. If one cannot for 3 minutes, the controller writes what it was doing to
+`freeze-<date>-<time>.txt` in its data folder (the last 3 are kept), exits, and the service starts it again;
+running tasks pick up where they were. You get a notification (the *A node update or rollback failed* kind), and *Download
+diagnostics* includes the report. Please attach it to a bug report: it shows exactly where the controller was
+stuck. `OUTPOST_NO_WATCHDOG=1` in the service's environment switches the watchdog off.
+
 **Diagnostics for a bug report.** *Settings → Storage and backup → Download diagnostics* builds one zip in your
 browser: `summary.txt` (versions, nodes, uptime), the controller's recent log, settings, nodes and models
 (every key, token, password, hash and URL replaced by `(removed)`), the event log of the 20 newest tasks and,

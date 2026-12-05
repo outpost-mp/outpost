@@ -14,6 +14,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -163,6 +165,14 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 	}
 	add("summary.txt", []byte(sum.String()))
 	add("controller.log", []byte(ctlLog.String()))
+	// Reports the freeze watchdog wrote before restarting the controller (watchdog.go).
+	if freezes, _ := filepath.Glob(filepath.Join(c.dataDir, "freeze-*.txt")); len(freezes) > 0 {
+		for _, f := range freezes {
+			if b, err := os.ReadFile(f); err == nil {
+				add(filepath.Base(f), b)
+			}
+		}
+	}
 	add("settings.json", redactedJSON(settings))
 	add("nodes.json", redactedJSON(nodes))
 	add("models.json", redactedJSON(models))
