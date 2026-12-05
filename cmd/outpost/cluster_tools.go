@@ -239,7 +239,9 @@ func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) st
 		return "Error: this tool is not available to the person you are talking to."
 	}
 	if ct.conn.has(call.Name) {
-		return searchClip(ct.conn.run(ctx, ct, call.Name, args), capChars)
+		// A call the model wrote as text (textToolCalls gives those the id "textN") may be an echo of a line it read.
+		fromText := strings.HasPrefix(call.ID, "text")
+		return searchClip(ct.conn.run(ctx, ct, call.Name, args, fromText), capChars)
 	}
 	text, _ := ct.exec(ctx, call.Name, args)
 	return searchClip(text, capChars)
