@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -182,8 +183,19 @@ func parseMacGPUsText(txt string) []GPUInfo {
 	return out
 }
 
+// cmdOutLimit is how long a hardware query (nvidia-smi, sysctl) may take; a hung one must not stop the node reporting.
+var cmdOutLimit = 15 * time.Second // generous: nvidia-smi can take seconds while the driver wakes
+
 func cmdOut(name string, args ...string) string {
-	b, err := exec.Command(name, args...).Output()
+	limit := cmdOutLimit
+	if name == "system_profiler" {
+		limit = 4 * cmdOutLimit // slow on a real Mac
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second // do not wait on a child that keeps the pipe open
+	b, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

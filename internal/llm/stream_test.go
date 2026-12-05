@@ -52,3 +52,45 @@ func TestStreamedToolCalls(t *testing.T) {
 		t.Fatalf("openrouter stream: %+v", calls)
 	}
 }
+
+// Web searches are billed per search; the streamed path must count them like the plain one.
+func TestStreamedClaudeCountsWebSearches(t *testing.T) {
+	in := strings.Join([]string{
+		`data: {"type":"message_start","message":{"usage":{"input_tokens":10}}}`,
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done."}}`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5,"server_tool_use":{"web_search_requests":2}}}`,
+		`data: {"type":"message_stop"}`, ``,
+	}, "\n\n")
+	r, err := readClaudeStream(strings.NewReader(in), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.WebSearches != 2 {
+		t.Fatalf("web searches = %d, want 2", r.WebSearches)
+	}
+}
+
+// A tool call index from the wire is never used as a slice position unchecked.
+func TestStreamedToolCallIndexIsBounded(t *testing.T) {
+	for _, idx := range []string{"-1", "100000000"} {
+		in := strings.Join([]string{
+			`data: {"choices":[{"delta":{"tool_calls":[{"index":` + idx + `,"id":"x","type":"function","function":{"name":"search","arguments":"{}"}}]}}]}`,
+			`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"search","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`,
+			`data: [DONE]`, ``,
+		}, "\n\n")
+		var out struct {
+			Choices []struct {
+				Message struct {
+					ToolCalls []WireToolCall `json:"tool_calls"`
+				} `json:"message"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal(readOpenRouterStream(strings.NewReader(in), nil), &out); err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Choices) != 1 || len(out.Choices[0].Message.ToolCalls) != 1 || out.Choices[0].Message.ToolCalls[0].ID != "c1" {
+			t.Fatalf("index %s: %+v", idx, out)
+		}
+	}
+}

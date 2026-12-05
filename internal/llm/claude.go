@@ -137,7 +137,7 @@ func CallClaude(ctx context.Context, key, model string, req Request) (*Response,
 				resp.Body.Close()
 				if serr == nil {
 					r.Model, r.ElapsedSecond = model, time.Since(start).Seconds()
-					r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead)
+					r.CostUSD = UsageCost(model, r.InTokens, r.OutTokens, r.CacheWrite, r.CacheRead) + float64(r.WebSearches)*WebSearchUSD
 					return r, nil
 				}
 				if ctx.Err() != nil {
@@ -340,7 +340,10 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 				} `json:"usage"`
 			} `json:"message"`
 			Usage struct {
-				Out int `json:"output_tokens"`
+				Out    int `json:"output_tokens"`
+				Server struct {
+					Searches int `json:"web_search_requests"`
+				} `json:"server_tool_use"`
 			} `json:"usage"`
 			Error struct {
 				Message string `json:"message"`
@@ -367,6 +370,9 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 			}
 		case "message_delta":
 			r.OutTokens = ev.Usage.Out
+			if n := ev.Usage.Server.Searches; n > r.WebSearches {
+				r.WebSearches = n // web searches cost money too; the count arrives with the final usage
+			}
 		case "message_stop":
 			done = true
 			return false
