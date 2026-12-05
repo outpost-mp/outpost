@@ -297,6 +297,7 @@ func runController(args []string) error {
 		Handler:           logRequests(secureHeaders(c.scopeGate(mux))),
 		TLSConfig:         &tls.Config{GetCertificate: c.getCertificate, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute, // idle keep-alive connections close; no write timeout, it would cut streams and downloads
 	}
 	go c.offlineSweeper()
 	go c.poolKeeper()

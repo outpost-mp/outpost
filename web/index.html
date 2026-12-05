@@ -567,6 +567,12 @@
           <label>Signed-in browsers</label>
           <div id="sessions-list"></div>
           <div class="modal-foot"><button class="danger" id="sess-all">Sign out everywhere</button></div>
+          <div data-admin>
+            <label for="sec-proxies">Reverse proxies to trust, one address or range per line, e.g. <code>192.0.2.5</code></label>
+            <textarea id="sec-proxies" rows="2" spellcheck="false" placeholder="Leave empty unless Outpost sits behind a reverse proxy"></textarea>
+            <p class="hint">Behind a proxy every sign-in looks like it comes from the proxy, so one person's mistakes lock everyone out. Listed proxies are believed when they say who the visitor is (<code>X-Forwarded-For</code>); no other request can set it.</p>
+            <div class="modal-foot"><button id="sec-proxies-save">Save proxies</button></div>
+          </div>
         </div>
         <div class="section-head"><h2>API tokens</h2></div>
         <div class="card">

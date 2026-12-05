@@ -76,7 +76,7 @@ func (t *Task) saveImages(imgs []llmImage) ([]string, error) {
 	for _, img := range imgs {
 		raw, _ := base64.StdEncoding.DecodeString(img.B64)
 		name := newID("img") + imageExt[img.Media]
-		if err := os.WriteFile(filepath.Join(t.imagesDir(), name), raw, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(t.imagesDir(), name), raw, 0o600); err != nil {
 			return nil, err
 		}
 		names = append(names, name)
