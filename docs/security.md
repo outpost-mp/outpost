@@ -1,0 +1,58 @@
+# Security notes (multi-user update, 2026-12-05)
+
+This page replaces the old standalone audit write-up for the multi-user release (1.0.0 and later). It is the
+maintainers' own reading of the code, not an outside audit, and it lists what each control rests on, so a change
+can be checked against it. Threat model: a home or lab network you trust more than the internet, one owner, and
+a few people you invited.
+
+## Who can do what
+
+| Caller | How it is recognised | What it can reach |
+| --- | --- | --- |
+| Admin (browser) | Session cookie (7 days, stored on the controller, hashed token id in the sessions list) | Every `/api/` route |
+| User (browser) | Same cookie; the session carries the user id | Only the routes in `userAny` and items they own (`userdata.go`) |
+| API token | `Authorization: Bearer opt_…`, stored hashed, owned by the person who made it | By scope: *chat*/*pictures* (the `/v1`, `/anthropic`, `/ollama` APIs), *mcp* (`/mcp`, admins only), *run* (headless saved tasks), *full* (acts as its owner on `/api/`) |
+| Node | Join code once, then a node id and secret over a pinned TLS connection | The node protocol only |
+
+## What the multi-user gate rests on
+
+1. **Fail closed.** `scopeRule` returns *admin only* for every `/api/` route not listed in `userAny` or matched as an owned item
+   (`/api/<kind>/{id}/…`). A new route is therefore admin-only until someone lists it. `scopeGate` runs before every handler.
+2. **Owned items.** Tasks, chats, projects, saved tasks, Artifacts, groups, pictures, 3D models and memories carry an owner.
+   Asking for another person's item answers 404, the same as a missing one. Projects add a role check for shared projects.
+3. **Lists are filtered by the handler**, not by the gate (`/api/state`, `/api/tasks`, `/api/chats`…): a new list route must filter
+   by owner itself. This is the part most likely to be forgotten; `userscope.py` (e2e) checks the existing ones.
+4. **Tokens act as their owner** and are removed when the owner is disabled. A *full* token cannot manage tokens, sessions,
+   certificates or backups.
+5. **The `/v1`, `/anthropic`, `/ollama` and `/mcp` APIs** are outside the `/api/` gate and use their own check (`authAPI`, the MCP
+   handler). The MCP server sees the whole cluster's tasks, so it refuses non-admins. The `/v1` APIs only run models; chats
+   continued with `previous_response_id` belong to the token's owner.
+6. **Paid cloud models** are refused for people without the permission, in the planner choice and in chat and web search.
+
+## Found while writing this page (not fixed here)
+
+- **`authAPI` does not look up whether the token's owner is still active.** Disabling a person deletes their tokens, so this is
+  not reachable today; a future "suspend without deleting tokens" feature must add the check.
+- **Any signed-in person can make the controller fetch a link** (`POST /api/chats/doc-url`, web look-ups). Private and loopback
+  addresses are refused unless an admin turns on *Allow links to internal addresses*; redirects are re-checked. With that
+  setting on, any user can read pages on the LAN through the controller.
+- **Admins see only their own items** by design; there is no everyone's-tasks view. The Users page is the only cross-person view.
+- **One shared model queue.** A person can fill the cluster with work; there are no per-person quotas or priorities (dropped by
+  the owner).
+- **Sign-in lockout is per address** (10 failures in 15 minutes). Behind a reverse proxy list the proxy under *Reverse proxies to
+  trust*, or everyone shares one bucket.
+
+## Other controls (summary)
+
+- Passwords: PBKDF2; invite links expire in 24 hours; the last admin cannot be demoted or disabled; an audit log (`audit.log`).
+- Browser: strict Content-Security-Policy with no inline code, `X-Frame-Options` (same-origin only, for the project pane),
+  `nosniff`, no referrer. The controller closes idle connections after 2 minutes.
+- Nodes: pinned certificate fingerprint; sandboxed command execution (Landlock and seccomp on Linux, a Job Object on Windows); commands started by a plain user only run on nodes that confine files (Linux), unless an admin ticks "everyone's commands" on a Windows or macOS node;
+  pooling traffic over authenticated TLS (row 57); nodes keep no job data after a job.
+- Files: task data is written readable by the Outpost account only (0600). Downloads of llama.cpp and stable-diffusion.cpp are
+  checked against the SHA-256 GitHub publishes when there is one; models against the hash of the source.
+- Updates: SHA256SUMS from the same release (catches corruption, not a compromised release); builds are unsigned by decision.
+
+## Untested
+
+A real multi-person household, a real reverse proxy, Windows and macOS nodes, and Firefox/Safari behaviour of the UI.

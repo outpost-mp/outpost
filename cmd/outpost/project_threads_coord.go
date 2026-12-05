@@ -1,0 +1,422 @@
+package main
+
+// The project chat as coordinator of its threads (project_threads.go starts them). Beyond starting a
+// thread, the project chat can:
+//
+//   - send a follow-up into a thread that already exists with a [to thread] block, matched by id or
+//     title, instead of starting a duplicate;
+//   - read a thread (its messages and the tasks it started) with the read_thread tool, or, for a model
+//     without tools, get the threads the owner's message names put in front of the question;
+//   - hear back when a thread it briefed (or sent a follow-up to) has answered: those answers are
+//     collected for threadReportWindow and the project chat is told once, so it can answer the owner
+//     with the combined result (the same "From Outpost" message that tasks and research use);
+//   - see which threads are waiting on the owner.
+//
+// A thread never writes these blocks or reports upward for what the owner typed into it directly.
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// threadReportWindow is how long answers of threads that finish close together are collected into one
+// message to the project chat.
+var threadReportWindow = 20 * time.Second
+
+const (
+	threadFrom       = "project chat" // ChatMsg.From of a message the project chat sent into a thread
+	maxThreadListed  = 10             // threads named in the project chat's state
+	maxThreadFull    = 3              // of those, how many show a long latest answer
+	threadReadMsgs   = 12             // messages read_thread returns
+	threadReadMsgLen = 1500           // characters of each
+)
+
+var (
+	toThreadBlockRe = regexp.MustCompile(`(?is)\[to thread\]\s*(.*?)\s*\[/to thread\]`)
+	toThreadRefRe   = regexp.MustCompile(`(?im)^\s*thread\s*:\s*(.+?)\s*$`)
+	toThreadMsgRe   = regexp.MustCompile(`(?is)(?:^|\n)\s*message\s*:\s*`)
+	threadMentionRe = regexp.MustCompile(`\s+`)
+	threadReadTool  = agentTool{Name: "read_thread", Description: "Read one of this project's threads: its recent messages and the tasks it started. Give the thread's title or id from the thread list.", Params: objSchema([]string{"thread"}, map[string]any{"thread": str("the thread's title or id")})}
+)
+
+const threadBlockHints = `
+To add something to a thread that already exists (a follow-up, a correction, one more thing to check), do not start a new thread; send it a message:
+[to thread]
+Thread: its title or id from the list below
+Message: what to tell it
+[/to thread]
+At most 3 per answer. To find out what a thread has done, use read_thread or the latest answers listed below.
+When threads you started or wrote to answer, a message marked "From Outpost" tells you. Then tell the owner briefly what came out of it (they can open each thread for the full answer), and send a follow-up only if one is clearly needed.
+`
+
+// projectThreadHelp is added to the tool help of the project chat.
+const projectThreadHelp = "\n\nread_thread shows one of the project's threads (its recent messages and the tasks it started); use it before you answer what a thread found or decided."
+
+type toThreadBlock struct{ ref, message string }
+
+// splitToThreadBlocks takes the [to thread] blocks out of an answer. A block needs both a Thread line
+// and a message.
+func splitToThreadBlocks(text string) (string, []toThreadBlock) {
+	var out []toThreadBlock
+	for _, m := range toThreadBlockRe.FindAllStringSubmatch(text, -1) {
+		body := strings.TrimSpace(m[1])
+		r := toThreadRefRe.FindStringSubmatchIndex(body)
+		if r == nil || len(out) >= maxChatThreads {
+			continue
+		}
+		ref := strings.TrimSpace(body[r[2]:r[3]])
+		rest := strings.TrimSpace(body[:r[0]] + body[r[1]:])
+		if loc := toThreadMsgRe.FindStringIndex(rest); loc != nil && strings.TrimSpace(rest[:loc[0]]) == "" {
+			rest = strings.TrimSpace(rest[loc[1]:])
+		}
+		if ref == "" || rest == "" {
+			continue
+		}
+		out = append(out, toThreadBlock{ref: ref, message: clip(rest, maxChatMsgChars)})
+	}
+	rest := strings.TrimSpace(toThreadBlockRe.ReplaceAllString(text, ""))
+	rest = regexp.MustCompile(`\n{3,}`).ReplaceAllString(rest, "\n\n")
+	return rest, out
+}
+
+// projectThreads lists the project's threads for one person.
+func (c *Controller) projectThreads(p *Project, uid string) []*Chat {
+	var out []*Chat
+	c.chatMu.Lock()
+	defer c.chatMu.Unlock()
+	for _, ch := range c.chats {
+		ch.mu.Lock()
+		ok := ch.ProjectID == p.ID && ch.ParentID != "" && owns(uid, ch.Owner)
+		ch.mu.Unlock()
+		if ok {
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
+// findThread finds a thread by id, then by exact title, then by a title that contains the words
+// given (when only one does). The error says what to do about no match or several.
+func (c *Controller) findThread(p *Project, uid, ref string) (*Chat, error) {
+	ref = strings.TrimSpace(ref)
+	ref = strings.Trim(ref, "\"'`*()[] ")
+	if i := strings.LastIndex(ref, "(chat_"); i >= 0 { // "Title (chat_...)" as the list shows it
+		ref = strings.Trim(ref[i+1:], ") ")
+	}
+	var all []*Chat
+	for _, ch := range c.projectThreads(p, uid) {
+		all = append(all, ch)
+	}
+	title := func(ch *Chat) string { ch.mu.Lock(); defer ch.mu.Unlock(); return ch.Title }
+	low := strings.ToLower(ref)
+	var exact, part []*Chat
+	for _, ch := range all {
+		if ch.ID == ref {
+			return ch, nil
+		}
+		t := strings.ToLower(title(ch))
+		switch {
+		case t == low:
+			exact = append(exact, ch)
+		case low != "" && strings.Contains(t, low):
+			part = append(part, ch)
+		}
+	}
+	for _, set := range [][]*Chat{exact, part} {
+		switch len(set) {
+		case 0:
+			continue
+		case 1:
+			return set[0], nil
+		}
+		names := make([]string, 0, len(set))
+		for _, ch := range set {
+			names = append(names, fmt.Sprintf("%q (%s)", title(ch), ch.ID))
+		}
+		sort.Strings(names)
+		return nil, fmt.Errorf("%q matches more than one thread: %s; use the id", ref, strings.Join(names, ", "))
+	}
+	return nil, fmt.Errorf("no thread called %q", ref)
+}
+
+// sendToThreads sends each follow-up into its thread. It returns the threads reached and a note for
+// the answer about those that could not be (shown to the owner, so the model's claim is checked).
+func (c *Controller) sendToThreads(p *Project, parentID, uid string, sends []toThreadBlock) (ids []string, note string) {
+	if par := c.getChat(parentID); par != nil {
+		par.mu.Lock()
+		parent := par.ParentID
+		par.mu.Unlock()
+		if parent != "" {
+			return nil, "a thread cannot send messages to other threads"
+		}
+	}
+	var notes []string
+	for _, s := range sends {
+		th, err := c.findThread(p, uid, s.ref)
+		if err != nil {
+			notes = append(notes, "Not sent: "+err.Error())
+			continue
+		}
+		c.queueToThread(th, ChatMsg{ID: newID("m"), Role: "user", Text: s.message, From: threadFrom, At: time.Now()})
+		ids = append(ids, th.ID)
+	}
+	return ids, strings.Join(notes, "; ")
+}
+
+// queueToThread adds a user message to a thread and answers it. A thread that is busy answering
+// something else gets it when that is done, in the background (the same wait as continueProject).
+func (c *Controller) queueToThread(th *Chat, msg ChatMsg) {
+	try := func() bool {
+		th.mu.Lock()
+		if th.Busy != "" {
+			th.mu.Unlock()
+			return false
+		}
+		msg.At = time.Now()
+		th.Messages = append(th.Messages, msg)
+		c.beginAnswerLocked(th, nil, 0) // unlocks th.mu
+		return true
+	}
+	if try() {
+		return
+	}
+	go func() {
+		for i := 0; i < 120; i++ {
+			time.Sleep(3 * time.Second)
+			if try() {
+				return
+			}
+		}
+	}()
+}
+
+// routedFromProjectChat reports whether the owner's latest own request in a thread (not counting
+// messages Outpost wrote after a task finished) was sent by the project chat. ch.mu is held.
+func routedFromProjectChat(msgs []ChatMsg) bool {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if m := msgs[i]; m.Role == "user" && m.Auto == "" {
+			return m.From == threadFrom
+		}
+	}
+	return false
+}
+
+// threadReports collects the answers of threads that finish close together, per project chat.
+var threadReports = struct {
+	sync.Mutex
+	m map[string]*threadBatch
+}{m: map[string]*threadBatch{}}
+
+type threadBatch struct {
+	c     *Controller
+	items []threadReport
+}
+
+type threadReport struct{ id, title, text, errText string }
+
+// threadAnswered notes that a thread answered something the project chat sent it. The project chat
+// hears about it after threadReportWindow, together with any other thread that finishes meanwhile.
+func (c *Controller) threadAnswered(th *Chat, msg ChatMsg) {
+	th.mu.Lock()
+	r := threadReport{id: th.ID, title: th.Title, text: msg.Text, errText: msg.Error}
+	parent := th.ParentID
+	th.mu.Unlock()
+	threadReports.Lock()
+	b := threadReports.m[parent]
+	if b == nil {
+		b = &threadBatch{c: c}
+		threadReports.m[parent] = b
+		time.AfterFunc(threadReportWindow, func() { c.flushThreadReports(parent) })
+	}
+	replaced := false
+	for i := range b.items {
+		if b.items[i].id == r.id {
+			b.items[i], replaced = r, true
+		}
+	}
+	if !replaced {
+		b.items = append(b.items, r)
+	}
+	threadReports.Unlock()
+}
+
+func (c *Controller) flushThreadReports(parent string) {
+	threadReports.Lock()
+	b := threadReports.m[parent]
+	delete(threadReports.m, parent)
+	threadReports.Unlock()
+	if b == nil || len(b.items) == 0 {
+		return
+	}
+	label, text := threadReportText(b.items)
+	c.continueProject(parent, label, text)
+}
+
+// threadReportText is what the project chat is told, and the label the owner sees for it.
+func threadReportText(items []threadReport) (label, text string) {
+	var sb strings.Builder
+	if len(items) == 1 {
+		label = "Thread answered: " + items[0].title
+		sb.WriteString("[From Outpost, not the owner] A thread answered.\n")
+	} else {
+		label = fmt.Sprintf("%d threads answered", len(items))
+		fmt.Fprintf(&sb, "[From Outpost, not the owner] %d threads answered.\n", len(items))
+	}
+	per := 6000 / len(items)
+	for _, it := range items {
+		if it.errText != "" {
+			fmt.Fprintf(&sb, "\nThread %q (%s) could not answer: %s\n", it.title, it.id, clip(it.errText, 400))
+			continue
+		}
+		fmt.Fprintf(&sb, "\nThread %q (%s) answered:\n%s\n", it.title, it.id, clip(strings.TrimSpace(it.text), per))
+	}
+	sb.WriteString("\nTell the owner briefly what came out of it (they can open each thread for the full answer). Send a thread a follow-up with [to thread] only if one is clearly needed; ask the owner only if a real decision is left.")
+	return label, sb.String()
+}
+
+// threadTranscript is what read_thread returns: the thread's state, its recent messages and the tasks
+// it started.
+func (c *Controller) threadTranscript(p *Project, uid, ref string) string {
+	th, err := c.findThread(p, uid, ref)
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	needs := c.threadsNeedingOwner(p, uid)
+	th.mu.Lock()
+	var b strings.Builder
+	state := threadStateLocked(th, needs[th.ID])
+	fmt.Fprintf(&b, "Thread %q (%s) [%s], %d messages.\n", th.Title, th.ID, state, len(th.Messages))
+	msgs := th.Messages
+	if len(msgs) > threadReadMsgs {
+		fmt.Fprintf(&b, "(showing the last %d)\n", threadReadMsgs)
+		msgs = msgs[len(msgs)-threadReadMsgs:]
+	}
+	for _, m := range msgs {
+		if m.Text == "" && m.Error == "" {
+			continue
+		}
+		who := "Owner"
+		switch {
+		case m.Role == "assistant":
+			who = "Thread"
+		case m.From != "":
+			who = "Project chat"
+		case m.Auto != "":
+			who = "Outpost"
+		}
+		text := m.Text
+		if m.Error != "" {
+			text = "(could not answer: " + m.Error + ")"
+		}
+		fmt.Fprintf(&b, "\n%s: %s\n", who, clip(text, threadReadMsgLen))
+	}
+	id := th.ID
+	th.mu.Unlock()
+	b.WriteString(c.threadTasksText(p, uid, id))
+	return b.String()
+}
+
+// threadTasksText lists the tasks a thread started.
+func (c *Controller) threadTasksText(p *Project, uid, chatID string) string {
+	c.mu.Lock()
+	var list []*Task
+	for _, t := range c.tasks {
+		if t.ProjectID == p.ID && t.ChatID == chatID && owns(uid, t.Owner) {
+			list = append(list, t)
+		}
+	}
+	c.mu.Unlock()
+	if len(list) == 0 {
+		return ""
+	}
+	sortTasksByCreated(list)
+	var b strings.Builder
+	b.WriteString("\nTasks this thread started:\n")
+	for _, t := range list {
+		t.mu.Lock()
+		s := t.summaryLocked()
+		f := t.feedLocked()
+		t.mu.Unlock()
+		state := s.Status
+		if s.NeedsYou {
+			state += ", waiting on the owner"
+		}
+		fmt.Fprintf(&b, "- %s (%s) [%s]\n", s.Title, s.ID, state)
+		if f.Result != "" {
+			fmt.Fprintf(&b, "  result: %s\n", clip(f.Result, 400))
+		}
+	}
+	return b.String()
+}
+
+// threadsNeedingOwner maps thread id to true for threads that started a task now waiting on the owner.
+func (c *Controller) threadsNeedingOwner(p *Project, uid string) map[string]bool {
+	out := map[string]bool{}
+	c.mu.Lock()
+	var list []*Task
+	for _, t := range c.tasks {
+		if t.ProjectID == p.ID && t.ChatID != "" && owns(uid, t.Owner) {
+			list = append(list, t)
+		}
+	}
+	c.mu.Unlock()
+	for _, t := range list {
+		t.mu.Lock()
+		if t.summaryLocked().NeedsYou {
+			out[t.ChatID] = true
+		}
+		t.mu.Unlock()
+	}
+	return out
+}
+
+// threadStateLocked is working, "waiting on the owner" (the last answer ends with a question, or a
+// task the thread started needs the owner) or answered. th.mu is held.
+func threadStateLocked(th *Chat, taskNeeds bool) string {
+	if th.Busy != "" {
+		return "working"
+	}
+	if taskNeeds {
+		return "waiting on the owner"
+	}
+	for i := len(th.Messages) - 1; i >= 0; i-- {
+		m := th.Messages[i]
+		if m.Role != "assistant" || m.Error != "" || m.Text == "" {
+			continue
+		}
+		if strings.HasSuffix(strings.TrimRight(strings.TrimSpace(m.Text), "*_` )\""), "?") {
+			return "waiting on the owner"
+		}
+		break
+	}
+	return "answered"
+}
+
+// namedThreads is the fallback for models without tools: the transcripts of the threads whose titles
+// the owner's message mentions, up to two.
+func (c *Controller) namedThreads(p *Project, uid, text string) string {
+	low := strings.ToLower(threadMentionRe.ReplaceAllString(text, " "))
+	var b strings.Builder
+	n := 0
+	for _, th := range c.projectThreads(p, uid) {
+		th.mu.Lock()
+		t := strings.ToLower(strings.TrimSpace(th.Title))
+		id := th.ID
+		th.mu.Unlock()
+		if t == "" || !(strings.Contains(low, t) || strings.Contains(low, id)) {
+			continue
+		}
+		b.WriteString("\n" + c.threadTranscript(p, uid, id) + "\n")
+		if n++; n == 2 {
+			break
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return "Threads the owner's last message names:\n" + b.String()
+}

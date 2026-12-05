@@ -1,0 +1,154 @@
+package main
+
+// Slash commands in chat (cluster_tools.go): the person types /status, /tasks, /unload node05 and the cluster
+// tools run at once, with no model involved. The typed command is the person's OK, so there is no ask card.
+// The command and its result stay in the conversation as a user message and an answer marked Cmd, so the
+// model sees them as context on the next turn. /load is handled in the browser (web/chat.js).
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+)
+
+type chatCommand struct {
+	Name  string `json:"name"`
+	Args  string `json:"args,omitempty"` // hint, such as "<task> [path]"
+	Desc  string `json:"desc"`
+	Admin bool   `json:"admin,omitempty"`
+	Tool  string `json:"-"` // the cluster tool it calls; "" for /load, which the browser runs
+}
+
+var chatCommands = []chatCommand{
+	{"status", "", "Nodes, loaded models, running tasks", false, "cluster_status"},
+	{"models", "", "Library models and where each is loaded", false, "list_models"},
+	{"tasks", "", "Your recent tasks", false, "list_tasks"},
+	{"task", "<id>", "One task: questions, plan, progress", false, "task_status"},
+	{"files", "<task> [path]", "A task's files, or one file", false, "task_files"},
+	{"start", "<request>", "Start a task with the local planner", false, actStartTask},
+	{"load", "<model> [on <node>]", "Load a library model on a node", true, ""},
+	{"unload", "<node>", "Unload a node's model", true, actUnload},
+}
+
+// commandsFor is the list this person sees: admin-only commands are left out for everyone else.
+func commandsFor(u *User) []chatCommand {
+	var out []chatCommand
+	for _, cmd := range chatCommands {
+		if !cmd.Admin || u.isAdmin() {
+			out = append(out, cmd)
+		}
+	}
+	return out
+}
+
+func (c *Controller) handleChatCommands(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, commandsFor(c.me(r)))
+}
+
+func commandHelp(u *User) string {
+	var sb strings.Builder
+	sb.WriteString("Commands you can type:\n")
+	for _, cmd := range commandsFor(u) {
+		fmt.Fprintf(&sb, "/%s %s - %s\n", cmd.Name, cmd.Args, cmd.Desc)
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+// runCommand runs a typed command as the chat's owner and returns the text to show.
+func (c *Controller) runCommand(r *http.Request, ch *Chat, text string) string {
+	line := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "/"))
+	name, rest, _ := strings.Cut(line, " ")
+	name, rest = strings.ToLower(name), strings.TrimSpace(rest)
+	var cmd *chatCommand
+	for i := range chatCommands {
+		if chatCommands[i].Name == name {
+			cmd = &chatCommands[i]
+		}
+	}
+	ct := c.newClusterTools(ch.ID, ch.ProjectID == "", "")
+	if ct == nil {
+		return "This conversation's owner has no active account, so commands cannot run."
+	}
+	if cmd == nil || cmd.Tool == "" {
+		return "There is no command /" + name + ".\n" + commandHelp(ct.user)
+	}
+	if cmd.Admin && !ct.admin {
+		return "Only an admin can use /" + name + "."
+	}
+	args := map[string]any{}
+	missing := func(what string) string { return "Usage: /" + name + " " + cmd.Args + "  (" + what + ")" }
+	switch name {
+	case "tasks":
+		if rest != "" {
+			args["limit"] = rest
+		}
+	case "task":
+		if rest == "" {
+			return missing("a task id from /tasks")
+		}
+		args["task_id"] = rest
+	case "files":
+		id, p, _ := strings.Cut(rest, " ")
+		if id == "" {
+			return missing("a task id, then optionally a file path")
+		}
+		args["task_id"], args["path"] = id, strings.TrimSpace(p)
+	case "start":
+		if ch.ProjectID != "" {
+			return "In a project conversation, ask the planner to start the task, or use the Task button."
+		}
+		if rest == "" {
+			return missing("what to build or change")
+		}
+		args["prompt"] = rest
+	case "unload":
+		if rest == "" {
+			return missing("a node name from /status")
+		}
+		args["node"] = rest
+	}
+	ct.asked = true
+	out, _ := ct.exec(r.Context(), cmd.Tool, args)
+	return searchClip(out, 6000)
+}
+
+// handleChatCommand POST /api/chats/{id}/command {text}: runs a slash command and adds it and its result to the chat.
+func (c *Controller) handleChatCommand(w http.ResponseWriter, r *http.Request) {
+	ch := c.getChat(r.PathValue("id"))
+	if ch == nil {
+		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		return
+	}
+	var req struct {
+		Text string `json:"text"`
+	}
+	if err := readJSONBody(w, r, &req); err != nil || !strings.HasPrefix(strings.TrimSpace(req.Text), "/") {
+		writeJSON(w, 400, map[string]string{"error": "a command starts with /"})
+		return
+	}
+	ch.mu.Lock()
+	busy := ch.Busy != ""
+	ch.mu.Unlock()
+	if busy {
+		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
+		return
+	}
+	c.appendCommand(r, ch, req.Text)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// appendCommand runs the command and adds it and its result to the chat.
+func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) {
+	text = strings.TrimSpace(text)
+	res := c.runCommand(r, ch, text)
+	now := time.Now()
+	ch.mu.Lock()
+	ch.Messages = append(ch.Messages,
+		ChatMsg{ID: newID("m"), Role: "user", Text: text, At: now},
+		ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: strings.Fields(text)[0], At: now})
+	ch.Updated = now
+	ch.saveLocked()
+	ch.mu.Unlock()
+	taskLive.changed("chat_" + ch.ID)
+}

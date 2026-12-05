@@ -36,6 +36,13 @@ async function loadPrefs() {
   $('pref-chat').placeholder = p.cluster_chat_instructions ? 'Cluster default: ' + p.cluster_chat_instructions : 'Cluster default: none';
   $('pref-task').value = p.task_instructions || '';
   $('pref-task').placeholder = p.cluster_task_instructions ? 'Cluster default: ' + p.cluster_task_instructions : 'Cluster default: none';
+  const kinds = { start_task: 'Start tasks', load_model: 'Load models', unload_model: 'Unload models' }, al = p.always_allow || [];
+  $('pref-allow-row').classList.toggle('hidden', !al.length);
+  $('pref-allow').innerHTML = al.map((k) => `<span class="chip">${esc(kinds[k] || k)} <button type="button" class="link-btn" data-ask-again="${esc(k)}">Ask again</button></span>`).join(' ');
+  $('pref-allow').onclick = async (e) => {
+    const b = e.target.closest('[data-ask-again]'); if (!b) return;
+    try { await post('/api/me/prefs', { always_allow: al.filter((k) => k !== b.dataset.askAgain) }); loadPrefs(); } catch (err) { toast(err.message); }
+  };
   $('pref-save').disabled = !p.has_account;
   $('pref-save').title = p.has_account ? '' : 'There are no accounts yet; the defaults are under Cluster';
 }
@@ -82,9 +89,10 @@ async function loadSettings() {
   $('set-sandbox').value = settings.sandbox || 'basic';
   $('set-idle-now').textContent = settings.idle_unload_effective ? 'Nodes unload after: ' + settings.idle_unload_effective + (settings.idle_unload ? '' : ' (default)') : '';
   $('set-pooling').checked = !!settings.pooling_enabled;
+  $('set-keep-copies').checked = !!settings.keep_model_copies;
   $('set-autofree').checked = settings.auto_free !== false;
   $('set-pooling-notice').classList.toggle('hidden', !settings.pooling_notice);
-  $('set-agent').checked = settings.agent_mode !== false; $('set-websearch').checked = !!settings.web_search; $('set-chatweb').checked = !!settings.chat_web_search; $('set-chatsearchwith').value = settings.chat_search_with || ''; $('set-webprivate').checked = !!settings.web_allow_private;
+  $('set-agent').checked = settings.agent_mode !== false; $('set-websearch').checked = !!settings.web_search; $('set-chatweb').checked = !!settings.chat_web_search; $('set-clustertools').checked = settings.chat_cluster_tools !== false; $('set-chatsearchwith').value = settings.chat_search_with || ''; $('set-webprivate').checked = !!settings.web_allow_private;
   if (!state) state = await api('/api/state').catch(() => null);
   if (state) $('set-planner').innerHTML = plannerOptions(settings.default_planner);
   renderAutoOrder(settings.auto_order || ['local', 'claude', 'openrouter']);
@@ -311,9 +319,10 @@ $('set-detailed').addEventListener('change', () => {
 $('set-localnode').addEventListener('change', () => saveSettings({ local_node: $('set-localnode').checked }, $('set-localnode').checked ? 'Starting the node on this controller' : 'Built-in node stopped'));
 $('set-wake').addEventListener('change', () => saveSettings({ wake_for_work: $('set-wake').checked }, $('set-wake').checked ? 'Nodes are woken for waiting tasks' : 'Automatic wake off'));
 $('set-idle-save').onclick = () => saveSettings({ idle_unload: $('set-idle').value.trim() }, 'Idle unload saved');
+$('set-keep-copies').onchange = (e) => saveSettings({ keep_model_copies: e.target.checked }, e.target.checked ? 'Controller copies kept' : 'Controller copies freed once a node has the model');
 $('set-pooling-save').onclick = () => saveSettings({ pooling_enabled: $('set-pooling').checked }, $('set-pooling').checked ? 'Pooling enabled' : 'Pooling off; pools dissolved');
 $('set-claude-save').onclick = () => saveSettings({ claude_model: $('set-model').value, default_cap_usd: parseFloat($('set-cap').value) || 0 }, 'Claude model and cap saved');
-$('set-save').onclick = () => saveSettings({ default_planner: $('set-planner').value, auto_order: autoOrderValue(), web_search: $('set-websearch').checked, chat_web_search: $('set-chatweb').checked, chat_search_with: $('set-chatsearchwith').value, web_allow_private: $('set-webprivate').checked }, 'Defaults saved');
+$('set-save').onclick = () => saveSettings({ default_planner: $('set-planner').value, auto_order: autoOrderValue(), web_search: $('set-websearch').checked, chat_web_search: $('set-chatweb').checked, chat_cluster_tools: $('set-clustertools').checked, chat_search_with: $('set-chatsearchwith').value, web_allow_private: $('set-webprivate').checked }, 'Defaults saved');
 // Cards made only of switches and dropdowns save themselves: no Save button to forget. Text boxes, keys and
 // numbers keep their Save button, because half-typed text must not be sent.
 function autosaveCard(btnId) {
@@ -384,6 +393,7 @@ function connectRender() {
   };
   document.querySelectorAll('#ct-tabs [data-ct]').forEach((b) => { b.classList.toggle('on', b.dataset.ct === connectTab); b.setAttribute('aria-selected', String(b.dataset.ct === connectTab)); });
   setHTML('ct-body', tabs[connectTab] || '');
+  if (settings && document.activeElement !== $('sec-proxies')) $('sec-proxies').value = settings.trusted_proxies || '';
   if (settings && document.activeElement !== $('ct-cors')) $('ct-cors').value = (settings.api_cors_origins || []).join('\n');
 }
 $('ct-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-ct]'); if (b) { connectTab = b.dataset.ct; connectRender(); } });
@@ -392,6 +402,7 @@ $('ct-body').addEventListener('change', (e) => {
   if (e.target.id === 'ct-mcp-approve') saveSettings({ mcp_allow_approve: e.target.checked }, e.target.checked ? 'MCP may approve plans' : 'You approve MCP plans');
 });
 $('ct-body').addEventListener('click', async (e) => { const b = e.target.closest('[data-copy-text]'); if (b) { await copyText(b.dataset.copyText); toast('Copied'); } });
+$('sec-proxies-save').onclick = () => saveSettings({ trusted_proxies: $('sec-proxies').value }, 'Proxies saved');
 $('ct-cors-save').onclick = () => saveSettings({ api_cors_origins: $('ct-cors').value.split(/\s+/).filter(Boolean) }, 'Origins saved');
 
 ['set-save', 'set-run-save', 'set-autofree-save'].forEach(autosaveCard);

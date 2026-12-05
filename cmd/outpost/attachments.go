@@ -146,7 +146,7 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(dir, name+".txt"), []byte(d.text), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, name+".txt"), []byte(d.text), 0o600); err != nil {
 				return err
 			}
 			t.Attachments = append(t.Attachments, Attachment{Name: name, Kind: "doc", Bytes: int64(len(f.Data)), Pages: d.info.Pages, Words: d.info.Words, Warning: d.info.Warning})
@@ -172,7 +172,7 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), f.Data, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), f.Data, 0o600); err != nil {
 			return err
 		}
 		t.Attachments = append(t.Attachments, Attachment{Name: name, Kind: "text", Bytes: int64(len(f.Data))})
@@ -250,7 +250,7 @@ func unpackAttachedZip(data []byte, dest string) (int, error) {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return n, err
 		}
-		if err := os.WriteFile(p, b, 0o644); err != nil {
+		if err := os.WriteFile(p, b, 0o600); err != nil {
 			return n, err
 		}
 		n++

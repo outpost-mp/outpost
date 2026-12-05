@@ -7,6 +7,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -15,6 +16,8 @@ type UserPrefs struct {
 	ChatInstructions *string `json:"chat_instructions,omitempty"` // nil = cluster default; "" is not used (cleared to nil)
 	TaskInstructions *string `json:"task_instructions,omitempty"`
 	DefaultPlanner   string  `json:"default_planner,omitempty"`
+	// AlwaysAllow are the kinds of cluster action the person said "Always allow" to on a chat card (cluster_tools.go).
+	AlwaysAllow []string `json:"always_allow,omitempty"`
 }
 
 // prefsFor returns the defaults that apply to the person: their own, else the cluster's.
@@ -57,9 +60,10 @@ func (c *Controller) setChatInstrDefault(uid, text string) {
 // handlePrefs sets the caller's own defaults; an empty string goes back to the cluster's value.
 func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ChatInstructions *string `json:"chat_instructions"`
-		TaskInstructions *string `json:"task_instructions"`
-		DefaultPlanner   *string `json:"default_planner"`
+		ChatInstructions *string   `json:"chat_instructions"`
+		TaskInstructions *string   `json:"task_instructions"`
+		DefaultPlanner   *string   `json:"default_planner"`
+		AlwaysAllow      *[]string `json:"always_allow"` // the whole list; only kinds of cluster action (cluster_tools.go)
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req) != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
@@ -107,6 +111,15 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	if req.DefaultPlanner != nil {
 		u.Prefs.DefaultPlanner = *req.DefaultPlanner
 	}
+	if req.AlwaysAllow != nil {
+		var keep []string
+		for _, k := range *req.AlwaysAllow {
+			if slices.Contains(actionKinds, k) && !slices.Contains(keep, k) {
+				keep = append(keep, k)
+			}
+		}
+		u.Prefs.AlwaysAllow = keep
+	}
 	c.saveUsersLocked()
 	c.mu.Unlock()
 	writeJSON(w, 200, c.prefsView(me.ID))
@@ -116,7 +129,7 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) prefsView(uid string) map[string]any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := map[string]any{"chat_instructions": "", "task_instructions": "", "default_planner": "",
+	out := map[string]any{"chat_instructions": "", "task_instructions": "", "default_planner": "", "always_allow": []string{},
 		"cluster_chat_instructions": c.settings.ChatInstructions, "cluster_task_instructions": c.settings.Instructions,
 		"cluster_default_planner": c.settings.DefaultPlanner}
 	if u := c.userByIDLocked(ownerID(uid)); u != nil {
@@ -125,6 +138,9 @@ func (c *Controller) prefsView(uid string) map[string]any {
 		}
 		if v := u.Prefs.TaskInstructions; v != nil {
 			out["task_instructions"] = *v
+		}
+		if len(u.Prefs.AlwaysAllow) > 0 {
+			out["always_allow"] = append([]string(nil), u.Prefs.AlwaysAllow...)
 		}
 		out["default_planner"] = u.Prefs.DefaultPlanner
 		out["has_account"] = true

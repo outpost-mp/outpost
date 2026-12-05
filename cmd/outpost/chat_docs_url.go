@@ -3,7 +3,8 @@ package main
 // "Add from link": the controller downloads a page or a PDF/Word/text file from a link and hands it
 // back as an upload (name plus base64 data), so it joins the message like a 📎 document and goes
 // through the same reader. It uses the web-lookup client: internal addresses are refused unless
-// Settings allows them, and redirects to them are refused too. YouTube captions are not read.
+// Settings allows them, and redirects to them are refused too. YouTube links give the video's captions
+// (chat_docs_youtube.go).
 
 import (
 	"context"
@@ -32,6 +33,9 @@ func fetchURLDoc(ctx context.Context, raw string, allowPrivate bool, maxBytes in
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*webTimeout)
 	defer cancel()
+	if name, data, ok, err := fetchYouTubeDoc(ctx, u, allowPrivate); ok {
+		return name, data, err
+	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 	req.Header.Set("User-Agent", "Outpost/"+Version+" (+chat link)")
 	req.Header.Set("Accept", "application/pdf,text/html,text/plain,text/markdown,application/json;q=0.8,*/*;q=0.1")

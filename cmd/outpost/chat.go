@@ -27,16 +27,19 @@ type ChatMsg struct {
 	Text   string    `json:"text"`
 	Images []string  `json:"images,omitempty"` // user: screenshots saved with the chat (chat_images.go)
 	Docs   []DocInfo `json:"docs,omitempty"`   // user: documents read into text (chat_docs.go)
-	Node   string    `json:"node,omitempty"`   // who answered
-	Model  string    `json:"model,omitempty"`  // the model that answered
-	TPS    float64   `json:"tok_s,omitempty"`
-	Prompt int       `json:"prompt_tokens,omitempty"` // tokens in the prompt of the last model call
-	Cached int       `json:"cached_tokens,omitempty"` // of those, how many the node reused from its cache
-	Cut    bool      `json:"cut,omitempty"`           // the answer stopped at the length limit (the UI offers Continue)
-	Think  string    `json:"think,omitempty"`         // a thinking model's thinking, shown folded; never sent back to the model
-	ThinkS int       `json:"think_s,omitempty"`       // about how many seconds it thought
-	Error  string    `json:"error,omitempty"`
-	Note   string    `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
+	// ReplyTo is the id of an earlier message of this chat that the user quoted (the Reply menu item).
+	// The model gets that message's text as a "> quote" ahead of this one; edit and regenerate keep it.
+	ReplyTo string  `json:"reply_to,omitempty"`
+	Node    string  `json:"node,omitempty"`  // who answered
+	Model   string  `json:"model,omitempty"` // the model that answered
+	TPS     float64 `json:"tok_s,omitempty"`
+	Prompt  int     `json:"prompt_tokens,omitempty"` // tokens in the prompt of the last model call
+	Cached  int     `json:"cached_tokens,omitempty"` // of those, how many the node reused from its cache
+	Cut     bool    `json:"cut,omitempty"`           // the answer stopped at the length limit (the UI offers Continue)
+	Think   string  `json:"think,omitempty"`         // a thinking model's thinking, shown folded; never sent back to the model
+	ThinkS  int     `json:"think_s,omitempty"`       // about how many seconds it thought
+	Error   string  `json:"error,omitempty"`
+	Note    string  `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
 	// Sources and Searched: the stash passages the answer was given and what was searched (stash_chat.go).
 	Sources  []StashSource `json:"sources,omitempty"`
 	Searched string        `json:"searched,omitempty"`
@@ -65,13 +68,17 @@ type ChatMsg struct {
 	// Project conversations (chat_project.go): tasks this answer started, the files and pages it
 	// looked at, a research report's question and the Stash resource it was saved as, and the
 	// cost of a cloud planner's answer. Old versions ignore them.
-	Tasks    []string `json:"tasks,omitempty"`
-	Reads    []string `json:"reads,omitempty"`
-	Question string   `json:"question,omitempty"`
-	Saved    string   `json:"saved,omitempty"`
-	Cost     float64  `json:"cost_usd,omitempty"`
+	Tasks []string `json:"tasks,omitempty"`
+	Reads []string `json:"reads,omitempty"`
+	// Cmd is the slash command this answer is the result of ("/status"); the result is the Text (chat_commands.go).
+	Cmd      string  `json:"cmd,omitempty"`
+	Question string  `json:"question,omitempty"`
+	Saved    string  `json:"saved,omitempty"`
+	Cost     float64 `json:"cost_usd,omitempty"`
 	// Auto marks a message Outpost wrote on the owner's behalf (a task or research finished, projects_continue.go): the label shown instead of the text.
 	Auto string `json:"auto,omitempty"`
+	// From marks a user message the project chat sent into a thread on the owner's behalf ("project chat"; project_threads_coord.go).
+	From string `json:"from,omitempty"`
 	// Threads are the project threads this answer started (project_threads.go).
 	Threads  []string `json:"threads,omitempty"`
 	research string   // the research question this answer asked for, started after it is saved
@@ -197,6 +204,8 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/chats/{id}/edit", c.auth(c.handleChatEdit))
 	mux.HandleFunc("POST /api/chats/warm", c.auth(c.handleChatWarm))
 	mux.HandleFunc("POST /api/chats/{id}/prompt", c.auth(c.handleChatPrompt))
+	mux.HandleFunc("POST /api/chats/{id}/command", c.auth(c.handleChatCommand))
+	mux.HandleFunc("GET /api/chat-commands", c.auth(c.handleChatCommands))
 	mux.HandleFunc("POST /api/chats/{id}/react", c.auth(c.handleChatReact))
 	mux.HandleFunc("POST /api/chats/{id}/regenerate", c.auth(c.handleChatRegenerate))
 	mux.HandleFunc("POST /api/chats/{id}/version", c.auth(c.handleChatVersion))
@@ -265,10 +274,11 @@ func (c *Controller) handleGetChat(w http.ResponseWriter, r *http.Request) {
 }
 
 type chatReq struct {
-	Text   string        `json:"text"`
-	Node   string        `json:"node"` // "auto" or a node id; empty keeps the chat's choice
-	Images []imageUpload `json:"images"`
-	Docs   []imageUpload `json:"docs"` // PDF, DOCX, XLSX, ODT, CSV (chat_docs.go)
+	Text    string        `json:"text"`
+	Node    string        `json:"node"` // "auto" or a node id; empty keeps the chat's choice
+	Images  []imageUpload `json:"images"`
+	Docs    []imageUpload `json:"docs"`     // PDF, DOCX, XLSX, ODT, CSV (chat_docs.go)
+	ReplyTo string        `json:"reply_to"` // a message of this chat to quote (follow-ups only)
 	// Instructions (new chats only): nil takes the default from Settings.
 	Instructions *string  `json:"instructions"`
 	RunCode      bool     `json:"run_code"`   // new chats only: start with Run code on
@@ -276,6 +286,7 @@ type chatReq struct {
 	Stashes      []string `json:"stashes"`    // new chats only: stashes to search
 	ProjectID    string   `json:"project_id"` // new chats only: a conversation of this project (chat_project.go)
 	ParentID     string   `json:"parent_id"`  // new chats only: a thread of this project chat (project_threads.go)
+	Command      bool     `json:"command"`    // new chats only: Text is a slash command; run it and keep the result, no model answers (chat_commands.go)
 }
 
 func (req *chatReq) check() error {
@@ -361,7 +372,11 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	if req.ProjectID != "" && req.ParentID == "" {
 		c.claimProjectChat(req.ProjectID, ch.ID)
 	}
-	c.startChatReplyAll(ch, req.Text, imgs, docs)
+	if req.Command {
+		c.appendCommand(r, ch, req.Text)
+	} else {
+		c.startChatReplyAll(ch, req.Text, imgs, docs, "")
+	}
 	writeJSON(w, 200, map[string]string{"id": ch.ID})
 }
 
@@ -403,7 +418,7 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		ch.needOverride = req.Need
 	}
 	ch.mu.Unlock()
-	if !c.startChatReplyAll(ch, req.Text, imgs, docs) {
+	if !c.startChatReplyAll(ch, req.Text, imgs, docs, req.ReplyTo) {
 		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
 		return
 	}
@@ -462,21 +477,24 @@ func (c *Controller) startChatReply(ch *Chat, text string) bool {
 }
 
 func (c *Controller) startChatReplyImgs(ch *Chat, text string, imgs []llmImage) bool {
-	return c.startChatReplyAll(ch, text, imgs, nil)
+	return c.startChatReplyAll(ch, text, imgs, nil, "")
 }
 
-func (c *Controller) startChatReplyAll(ch *Chat, text string, imgs []llmImage, docs []chatDoc) bool {
+func (c *Controller) startChatReplyAll(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string) bool {
 	ch.mu.Lock()
 	if ch.Busy != "" {
 		ch.mu.Unlock()
 		return false
+	}
+	if replyTo != "" && ch.msgIndex(replyTo) < 0 {
+		replyTo = "" // not a message of this chat
 	}
 	names, err := ch.saveImages(imgs)
 	if err != nil {
 		log.Printf("chat %s: saving images failed: %v", ch.ID, err)
 	}
 	id := newID("m")
-	ch.Messages = append(ch.Messages, ChatMsg{ID: id, Role: "user", Text: text, Images: names, Docs: ch.saveDocs(id, docs), At: time.Now()})
+	ch.Messages = append(ch.Messages, ChatMsg{ID: id, Role: "user", Text: text, Images: names, Docs: ch.saveDocs(id, docs), ReplyTo: replyTo, At: time.Now()})
 	c.beginAnswerLocked(ch, nil, 0)
 	return true
 }
@@ -574,12 +592,16 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		if msg.research != "" && proj != nil {
 			c.beginProjectResearchLocked(ch, proj, msg.research) // keeps the chat busy until the report is in
 		}
+		report := ch.ParentID != "" && routedFromProjectChat(ch.Messages)
 		ch.saveLocked()
 		ch.mu.Unlock()
 		if wantTitle {
 			c.maybeAutoTitle(ch, hist, msg.Text)
 		}
 		taskLive.changed("chat_" + ch.ID)
+		if report {
+			c.threadAnswered(ch, msg)
+		}
 	}()
 }
 
@@ -592,6 +614,31 @@ func chatHistory(msgs []ChatMsg) []ChatMessage { return chatHistoryWith(msgs, ni
 // images are left out of the call but stay in the chat.
 func chatHistoryWith(msgs []ChatMsg, load func(string) string) []ChatMessage {
 	return chatHistoryDocs(msgs, load, nil)
+}
+
+// quoteReply returns the "> quote" lines for a message that replies to the one with id, or "".
+func quoteReply(msgs []ChatMsg, id string) string {
+	if id == "" {
+		return ""
+	}
+	for _, q := range msgs {
+		if q.ID != id {
+			continue
+		}
+		t := strings.TrimSpace(strings.TrimSuffix(q.Text, cutOffMark))
+		if t == "" {
+			return ""
+		}
+		if r := []rune(t); len(r) > 600 {
+			t = string(r[:600]) + "…"
+		}
+		who := "the assistant's earlier message"
+		if q.Role == "user" {
+			who = "the user's earlier message"
+		}
+		return "(Replying to " + who + ":)\n> " + strings.ReplaceAll(t, "\n", "\n> ") + "\n\n"
+	}
+	return ""
 }
 
 // chatHistoryDocs also puts each message's documents (read through doc) after its text.
@@ -618,6 +665,7 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 		if text == "" {
 			text = "Describe this image."
 		}
+		text = quoteReply(msgs, m.ReplyTo) + text
 		for _, d := range m.Docs {
 			if doc != nil {
 				text += "\n\n" + docBlock(d, doc(d))
@@ -773,6 +821,13 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	hist, sumNote := c.withSummary(ctx, chatID, node, hist, ctxTok, maxOut)
 	pre := stashBriefFrom(ctx)
 	pj := projectCtxFrom(ctx) // nil in a plain chat, which builds its request exactly as before projects had chats
+	// The cluster tools (cluster_tools.go): what the owner may check or ask for. Small models get none.
+	var ct *clusterTools
+	if loadedModel := loaded; !smallModel(loadedModel) && c.clusterToolsOn() {
+		if ct = c.newClusterTools(chatID, pj == nil, node); ct != nil {
+			ctx = context.WithValue(ctx, clusterKey{}, ct)
+		}
+	}
 	if pj != nil {
 		// A project conversation: the stash passages and the project's tasks and files go after the
 		// newest message, so the prompt before it stays the same from turn to turn.
@@ -797,26 +852,34 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		brief, n2 := c.chatSearchBrief(ctx, chatID, hist)
 		note = joinNotes(note, n2)
 		hist = withSearchBrief(withSearchBrief(hist, brief), pre)
-		out, err = infer(ctx, InferenceSpec{Messages: fitHistory(hist, (ctxTok-maxOut)*3), Params: InferenceParams{MaxTokens: maxOut}})
+		if ct != nil {
+			out, _, err = c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, chatToolset{})
+			if errors.Is(err, errAgentUnsupported) {
+				out, err = nil, nil // this model cannot call tools: answer plainly
+			}
+		}
+		if out == nil && err == nil {
+			out, err = infer(ctx, InferenceSpec{Messages: fitHistory(hist, (ctxTok-maxOut)*3), Params: InferenceParams{MaxTokens: maxOut}})
+		}
 	}
 	note = joinNotes(note, thinkNote)
 	note = joinNotes(note, contNote)
 	note = joinNotes(note, sumNote)
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
-		return ChatMsg{Role: "assistant", Node: name, Error: "stopped", Runs: run.done(), Reads: pj.notes()}, ""
+		return ChatMsg{Role: "assistant", Node: name, Error: "stopped", Runs: run.done(), Reads: readsOf(pj, ct)}, ""
 	case err != nil:
 		if isNodeProblem(err) {
 			lost = node
 		}
-		return ChatMsg{Role: "assistant", Node: name, Error: err.Error(), Note: note, Runs: run.done(), Reads: pj.notes()}, lost
+		return ChatMsg{Role: "assistant", Node: name, Error: err.Error(), Note: note, Runs: run.done(), Reads: readsOf(pj, ct)}, lost
 	}
 	text := out.Text
 	if out.FinishReason == "length" {
 		text = cutOffText(text)
 	}
 	cut := out.FinishReason == "length" && strings.TrimSpace(out.Text) != ""
-	msg := ChatMsg{Role: "assistant", Text: text, Node: name, Model: out.Model, TPS: out.TokensPerSec, Note: note, Prompt: out.PromptTokens, Cached: out.CachedTokens, Cut: cut, Think: out.Reasoning, ThinkS: out.ThinkSecs, Reads: pj.notes()}
+	msg := ChatMsg{Role: "assistant", Text: text, Node: name, Model: out.Model, TPS: out.TokensPerSec, Note: note, Prompt: out.PromptTokens, Cached: out.CachedTokens, Cut: cut, Think: out.Reasoning, ThinkS: out.ThinkSecs, Reads: readsOf(pj, ct)}
 	c.noteChatNode(chatID, node, out.Model, out.PromptTokens)
 	if run != nil {
 		msg.Runs = run.done()
@@ -834,6 +897,11 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		msg.Suggest = suggestMemory(ctx, plain, owner, c.mem().forScope(c.chatOwnerOf(chatID), pj.memScope()))
 	}
 	return msg, ""
+}
+
+// readsOf is the chips under an answer: what the project tools looked at and what the cluster tools did.
+func readsOf(pj *projectCtx, ct *clusterTools) []string {
+	return append(pj.notes(), ct.allNotes()...)
 }
 
 // cutOffText marks an answer that hit the length limit. With no answer text at

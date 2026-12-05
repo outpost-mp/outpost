@@ -403,7 +403,10 @@ func (c *Controller) projectIDByName(p string) string {
 	return ""
 }
 
-func (c *Controller) mcpClusterStatus() string {
+func (c *Controller) mcpClusterStatus() string { return c.clusterStatusFor("", true) }
+
+// clusterStatusFor is cluster_status; with all false the task counts are the person's own (chat tools).
+func (c *Controller) clusterStatusFor(uid string, all bool) string {
 	var sb strings.Builder
 	nodes := c.workerNodes()
 	fmt.Fprintf(&sb, "%d node(s) online.\n", len(nodes))
@@ -425,7 +428,7 @@ func (c *Controller) mcpClusterStatus() string {
 		fmt.Fprintf(&sb, "- %s: %s (%s)\n", c.nodeLabel(id), model, state)
 	}
 	counts := map[string]int{}
-	for _, t := range c.allTasks() {
+	for _, t := range c.tasksFor(uid, all) {
 		t.mu.Lock()
 		counts[t.Status]++
 		t.mu.Unlock()
@@ -439,17 +442,23 @@ func (c *Controller) mcpClusterStatus() string {
 	for _, k := range keys {
 		parts = append(parts, fmt.Sprintf("%s %d", k, counts[k]))
 	}
+	if len(parts) == 0 {
+		parts = []string{"none"}
+	}
 	fmt.Fprintf(&sb, "Tasks: %s.", strings.Join(parts, ", "))
 	return sb.String()
 }
 
-func (c *Controller) mcpListTasks(n int) string {
+func (c *Controller) mcpListTasks(n int) string { return c.listTasksFor(n, "", true) }
+
+// listTasksFor is list_tasks; with all false only the person's own tasks.
+func (c *Controller) listTasksFor(n int, uid string, all bool) string {
 	type row struct {
 		id, title, status string
 		at                time.Time
 	}
 	var rows []row
-	for _, t := range c.allTasks() {
+	for _, t := range c.tasksFor(uid, all) {
 		t.mu.Lock()
 		rows = append(rows, row{t.ID, t.Title, t.Status, t.Created})
 		t.mu.Unlock()
@@ -468,8 +477,14 @@ func (c *Controller) mcpListTasks(n int) string {
 	return sb.String()
 }
 
-func (c *Controller) mcpTaskStatus(id string) (string, bool) {
+func (c *Controller) mcpTaskStatus(id string) (string, bool) { return c.taskStatusFor(id, "", true) }
+
+// taskStatusFor is task_status; with all false another person's task answers "no such task".
+func (c *Controller) taskStatusFor(id, uid string, all bool) (string, bool) {
 	t := c.getTask(id)
+	if t != nil && !all && !owns(uid, t.Owner) {
+		t = nil
+	}
 	if t == nil {
 		return "no such task", true
 	}
@@ -522,6 +537,21 @@ func (c *Controller) mcpTaskStatus(id string) (string, bool) {
 	}
 	fmt.Fprintf(&sb, "Web UI: %s", c.mcpLink("/tasks/"+t.ID))
 	return sb.String(), false
+}
+
+// tasksFor is every task, or only the person's own.
+func (c *Controller) tasksFor(uid string, all bool) []*Task {
+	ts := c.allTasks()
+	if all {
+		return ts
+	}
+	out := ts[:0:0]
+	for _, t := range ts {
+		if owns(uid, t.Owner) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // allTasks copies the task list so each task can be locked without c.mu held.
