@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/outpost-mp/outpost/security/advisories/new
+    about: Private report to the maintainers. Please do not open a public issue for security problems.
+  - name: User guide
+    url: https://github.com/outpost-mp/outpost/blob/main/docs/USER-GUIDE.md
+    about: Install, tasks, cluster, chat and API, operations and known limits.

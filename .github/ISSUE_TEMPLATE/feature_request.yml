@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest a change or a new feature.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check docs/ROADMAP.md and docs/roadmap/ first: the idea may be planned already, or listed under "Dropped" with the reason.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem or the job to be done, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+  - type: textarea
+    id: setup
+    attributes:
+      label: Your cluster
+      description: Roughly how many nodes, which systems, GPUs or CPU only.

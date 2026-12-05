@@ -1,0 +1,54 @@
+name: Bug report
+description: Something in Outpost does not work as the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems go through SECURITY.md (private reporting), not a public issue.
+        Leave out addresses, host names, logins and API keys from everything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: Outpost version
+      description: "`outpost version`, or the version shown on the Nodes page."
+      placeholder: "1.4.12"
+    validations:
+      required: true
+  - type: dropdown
+    id: role
+    attributes:
+      label: Where does it happen?
+      options:
+        - Controller or web UI
+        - Node
+        - Both
+        - Install or update
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and hardware
+      placeholder: "Ubuntu 24.04 x86-64, RTX 3060 12 GB"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: "Linux: `journalctl -u outpost-controller` or `-u outpost-node`. Windows and macOS: `node.log`. See docs/operations.md."
+      render: text
