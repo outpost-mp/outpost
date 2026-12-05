@@ -176,8 +176,14 @@ func (c *Controller) fetchForAddNode() {
 	}
 	c.ghWantAll = true
 	busy := c.ghState.Busy != ""
+	if c.ghAllQueued {
+		c.mu.Unlock()
+		return
+	}
+	c.ghAllQueued = true
 	c.mu.Unlock()
 	go func() {
+		defer func() { c.mu.Lock(); c.ghAllQueued = false; c.mu.Unlock() }()
 		// A check that is already running only fetches the platforms in use: wait for it, then run ours.
 		for i := 0; busy && i < 600; i++ {
 			time.Sleep(time.Second)
