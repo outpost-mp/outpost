@@ -40,6 +40,6 @@ lack it.
 
 ## Building and verifying
 
-Release binaries are unsigned; how to check their SHA-256 hashes, how to build from source
+Release binaries are not code-signed, but their checksums are signed; how to check both, how to build from source
 (`sh build.sh` or `.\build.ps1`, Go only, no network needed) and how to install your own build are in
 [docs/BUILDING.md](BUILDING.md).

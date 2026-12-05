@@ -10,10 +10,13 @@ other than your own LAN.
 
 - **A trusted LAN.** Every device on the network is assumed to be yours. Outpost is not meant to be
   put on the internet, on shared Wi-Fi or on a network with guests or untrusted devices.
-- **One admin.** There is a single administrator login for the web UI, chosen by you on first run.
-  There are no roles, no per-user permissions and no multi-tenant separation. Anyone signed in as the admin
-  (or holding one of its API tokens) can do everything the controller can do, including running commands on
-  every exec-enabled node.
+- **One owner, and a few people you invite.** The first account is an administrator, chosen by you on
+  first run. An administrator (or anyone holding an admin's full-access API token) can do everything the
+  controller can do, including running commands on every exec-enabled node. You can add accounts for
+  other people (roles *admin* and *user*, invite links): a plain user sees only their own chats, tasks,
+  projects and Artifacts, and their commands run only on nodes that confine files. This is separation
+  between people you trust to a degree, not a hostile multi-tenant service. How it is built and what it
+  rests on: [docs/security.md](docs/security.md) and [docs/users.md](docs/users.md).
 - **The controller is trusted.** It holds the settings, the encrypted Claude/OpenRouter keys, node keys,
   task history and releases. Whoever controls the controller machine controls the cluster.
 - **Nodes are disposable, low-privilege machines.** A node should run as an ordinary user (not root or
@@ -36,8 +39,8 @@ other than your own LAN.
 
 **Out of scope**
 
-- Attacks that need an already-hostile LAN, such as ARP or IP spoofing, passive sniffing of the
-  pooling port, or a rogue device on your network (see the pooling section below).
+- Attacks that need an already-hostile LAN, such as ARP or IP spoofing, or a rogue device on your
+  network, against the old plain-text pooling mode (see the pooling section below).
 - Anyone who already has admin access, root on the controller, or physical access to a machine.
 - Commands run by an exec-enabled node doing what they were told to do. This is the product's job;
   see "Known limits" for what is and is not isolated.
@@ -64,21 +67,25 @@ other than your own LAN.
   `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
   `Cross-Origin-Opener-Policy` and a restrictive `Permissions-Policy`. There is deliberately no HSTS
   because the certificate is self-signed by default.
-- **Memory pooling is off by default and LAN-only.** llama.cpp's RPC protocol has no authentication or
-  encryption. When you switch pooling on, the RPC server listens only on `127.0.0.1` behind a gatekeeper
-  that accepts the main node's IP address only, and only while a pool is running. This is a source-IP
-  check, not strong authentication, and pool traffic is clear text. Use it only on a network you trust.
-  A TLS tunnel for the pool is a design note (roadmap row 24), not built.
+- **Memory pooling is off by default.** llama.cpp's RPC protocol has no authentication or encryption of
+  its own, so Outpost never exposes it. Between updated nodes the pool runs over TLS with a pinned
+  certificate and a per-pool token. Only a helper that has not been updated falls back to a plain port
+  behind a source-IP check, which is clear text and spoofable on a hostile network: update every node,
+  or leave pooling off. A node that lends memory takes no commands unless its sandbox is strict.
 - **Encrypted backups.** Backups are AES-256-GCM with a key derived from your passphrase (PBKDF2). The
   passphrase cannot be recovered.
 - **Supply chain.** GitHub Actions in this repository are pinned to commit SHAs and kept current by
   Dependabot. Dependencies are vendored in `vendor/`. Releases are built by CI from `main`.
-- **Update verification.** The controller can fetch releases from this repository's GitHub releases and
-  checks each file against the release's `SHA256SUMS` and that it is an Outpost binary of the expected
-  version before accepting it. **Caveat:** `SHA256SUMS` is itself unsigned and comes from the same
-  place as the binaries, so it catches corrupt downloads, not a compromised GitHub account or release.
-  Keep **Install them automatically** off unless that account is locked down (hardware key or passkey
-  2FA, no stray write access). With it off, a person still presses the update button.
+- **Update verification.** The controller fetches releases from this repository's GitHub releases and
+  checks each file against the release's `SHA256SUMS`, that the checksums carry a valid Ed25519
+  signature (`SHA256SUMS.sig`, made by the build workflow with a key that is not in the repository, checked
+  against the public key built into the program), and that the file is an Outpost binary of the expected
+  version. A stolen GitHub token or an edited release page is therefore not enough to get a binary
+  installed. **Caveat:** anyone who can push to `main` gets their build signed, and a repository you point
+  the update check at yourself is checked by checksum only. Keep **Install them automatically** off unless
+  the GitHub account is locked down (hardware key or passkey 2FA, no stray write access). With it off, a
+  person still presses the update button. Nodes also roll themselves back to the previous version if a
+  fresh update cannot reconnect.
 
 ## Known limits
 
@@ -95,20 +102,21 @@ These are real gaps. Please do not treat them as fixed.
   the node card) and a refused job in *strict*. **Windows and macOS nodes run commands unsandboxed**, with the
   node's own rights, as before: use an ordinary user, enable exec only on machines you can wipe and keep
   valuables off them. The design for those platforms is not in this repository yet (roadmap row 70 only covers who may use unconfined nodes).
-- **File path checks do not follow symlinks.** Paths a job or request names are checked lexically to keep them inside
-  the job workspace (`..` and absolute paths are refused). A symlink created inside a workspace (for
-  example by a build command) is not resolved by that check, so it can point outside the workspace.
-  Archives Outpost unpacks itself skip or refuse symlinks. Resolving symlinks in the check is planned.
-- **Binaries are unsigned.** Release binaries are not code-signed or notarized (Windows
-  SmartScreen and Defender may complain; macOS Gatekeeper may too). Verify downloads against
-  `SHA256SUMS` and see [docs/BUILDING.md](docs/BUILDING.md) to build from source.
-- **Unsigned update checksums** (see above).
-- **Pooling is clear text and IP-based** (see above).
-- **Untested on real hardware.** Windows (service, Defender, updates), macOS, and the full 0.8.x feature set
-  have not been tested on a real cluster. Treat their security behaviour as unverified too.
-- **No third-party audit.** Nobody outside the project has reviewed the code. CI runs `govulncheck`
-  on every pull request and every push to `main` (known vulnerabilities in the Go standard library and
-  the vendored modules that Outpost calls); it reports and does not block a build.
+- **Text from outside is data, but a model can still be fooled.** Web pages, documents, git repositories
+  and tool results can contain instructions. A model that read such text cannot start a task's plan or
+  skip an action card on its own, but small local models follow injected text more readily than large
+  ones, so keep **Always allow** for tools you would approve blindly anyway.
+- **Binaries are not code-signed or notarized.** Windows SmartScreen and Defender may complain; macOS
+  Gatekeeper may too. The release checksums are signed (see above), the programs are not. Verify
+  downloads as described in [docs/BUILDING.md](docs/BUILDING.md), or build from source.
+- **Pooling with a node that is not updated is clear text and IP-based** (see above).
+- **Untested on real hardware.** Windows (service, Defender, updates), macOS, and many recent features
+  have only run in the local test rig, so treat their security behaviour as unverified too.
+- **Written by AI, reviewed by AI, no third-party audit.** The code is written with Claude Code, and the
+  maintainers' own reviews (a full-repository review on 2026-12-05 and weekly scans) are the only ones so
+  far; nobody outside the project has audited it. CI runs `govulncheck` on every pull request and weekly,
+  which reports known vulnerabilities in the Go standard library and vendored modules and does not block
+  a build.
 
 ## Hardening checklist for your install
 
