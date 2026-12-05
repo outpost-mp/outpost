@@ -82,7 +82,7 @@ func loadTestController(t *testing.T) *Controller {
 	c.settings.PoolingEnabled = &on
 	c.models["m"] = &ModelRec{Name: "m", Status: "ready"}
 	for _, id := range []string{"a", "b", "h"} {
-		c.nodes[id] = &NodeRec{ID: id}
+		c.nodes[id] = &NodeRec{ID: id, Hello: &Hello{Peer: &PeerInfo{Stream: true, Fingerprint: "ab", Port: 1}}}
 		c.conns[id] = &nodeConn{}
 	}
 	return c
@@ -206,5 +206,19 @@ func TestExecNodesSkipConfiguredHelper(t *testing.T) {
 	got, pooled := c.execNodesSplit()
 	if strings.Join(got, ",") != "main" || strings.Join(pooled, ",") != "helper" {
 		t.Fatalf("exec %v pooled %v", got, pooled)
+	}
+}
+
+// A node too old for TLS pooling is refused with a message that names it (T2-4).
+func TestPoolRefusesNodeWithoutTLS(t *testing.T) {
+	c := loadTestController(t)
+	c.nodes["h"].Hello = &Hello{}
+	if err := c.checkPool("a", []string{"h"}); err == nil || err.Error() != "update "+displayName(c.nodes["h"])+" to pool memory" {
+		t.Fatalf("old helper: %v", err)
+	}
+	c.nodes["h"].Hello = c.nodes["a"].Hello
+	c.nodes["a"].Hello = &Hello{}
+	if err := c.checkPool("a", []string{"h"}); err == nil || err.Error() != "update "+displayName(c.nodes["a"])+" to pool memory" {
+		t.Fatalf("old main: %v", err)
 	}
 }

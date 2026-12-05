@@ -228,6 +228,17 @@ func poolTLSOK(main, helper *Hello) bool {
 	return ok(main) && ok(helper)
 }
 
+// poolTLSBlockerLocked names the first node of a pool (main first) that cannot pool over TLS, or "".
+// Pooling is TLS-only (T2-4): such a node must be updated first.
+func (c *Controller) poolTLSBlockerLocked(main string, pool []string) string {
+	for _, id := range append([]string{main}, pool...) {
+		if n := c.nodes[id]; n != nil && !poolTLSOK(n.Hello, n.Hello) {
+			return displayName(n)
+		}
+	}
+	return ""
+}
+
 // startHelpers asks each helper to lend its memory to main and returns their RPC endpoints, and,
 // for helpers that lend over TLS, how main reaches them (peers; they are not in endpoints). A plain helper only accepts connections from main's address.
 func (c *Controller) startHelpers(ctx context.Context, main string, helpers []string, build string) ([]string, []RPCPeer, error) {
@@ -237,9 +248,13 @@ func (c *Controller) startHelpers(ctx context.Context, main string, helpers []st
 	if n := c.nodes[main]; n != nil {
 		mainHello = n.Hello
 	}
+	old := c.poolTLSBlockerLocked(main, helpers)
 	c.mu.Unlock()
 	if mainConn == nil {
 		return nil, nil, errors.New("main node is offline")
+	}
+	if old != "" {
+		return nil, nil, fmt.Errorf("update %s to pool memory", old)
 	}
 	mainIP := hostOf(mainConn.addr)
 	var endpoints []string
@@ -270,7 +285,7 @@ func (c *Controller) startHelpers(ctx context.Context, main string, helpers []st
 			peers = append(peers, RPCPeer{Addr: net.JoinHostPort(hostOf(hc.addr), strconv.Itoa(helperHello.Peer.Port)),
 				Fingerprint: helperHello.Peer.Fingerprint, Token: rs.Token})
 		} else {
-			log.Printf("pooling: %s lends memory over the plain LAN port (the main node or the helper is on an older Outpost); update both for TLS", c.nodeLabel(h))
+			return nil, nil, fmt.Errorf("update %s to pool memory", c.nodeLabel(h))
 		}
 		if err := hc.send("rpc.start", rs); err != nil {
 			return nil, nil, err
@@ -325,6 +340,11 @@ func (c *Controller) checkPoolLocked(main string, pool []string) error {
 		}
 		seen[h] = true
 	}
+	if len(pool) > 0 {
+		if old := c.poolTLSBlockerLocked(main, pool); old != "" {
+			return fmt.Errorf("update %s to pool memory", old)
+		}
+	}
 	return nil
 }
 
@@ -363,7 +383,9 @@ func (c *Controller) releaseHelpers(old, keep []string) {
 // members are online and the main node's model is not running, it loads it again.
 func (c *Controller) poolKeeper() {
 	last := map[string]time.Time{}
+	tlsWarned := map[string]bool{}
 	for range time.Tick(15 * time.Second) {
+		var warn [][3]string
 		type job struct {
 			id  string
 			ml  ModelLoad
@@ -394,6 +416,15 @@ func (c *Controller) poolKeeper() {
 			if !all || (!stale && time.Since(last[id]) < 90*time.Second) {
 				continue
 			}
+			if old := c.poolTLSBlockerLocked(id, n.Pool); old != "" {
+				// A pool saved before T2-4 with a node too old for TLS: say so once, don't retry.
+				if !tlsWarned[id] {
+					tlsWarned[id] = true
+					warn = append(warn, [3]string{id, n.LoadPrefs.Name, "update " + old + " to pool memory"})
+				}
+				continue
+			}
+			delete(tlsWarned, id)
 			delete(c.poolStale, id)
 			last[id] = time.Now()
 			ctx, cancel := context.WithCancel(context.Background())
@@ -402,6 +433,10 @@ func (c *Controller) poolKeeper() {
 			todo = append(todo, job{id, *n.LoadPrefs, ctx, p})
 		}
 		c.mu.Unlock()
+		for _, w := range warn {
+			log.Printf("pool keeper: %s: %s", c.nodeLabel(w[0]), w[2])
+			c.setNodeOp(w[0], OpStatus{Op: "model.load", Target: w[1], State: "failed", Error: w[2]})
+		}
 		for _, j := range todo {
 			go func(j job) {
 				defer c.endPipeline(j.id, j.p)
