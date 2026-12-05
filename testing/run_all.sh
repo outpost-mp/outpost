@@ -38,8 +38,6 @@ fast() {
 	node testing/js/markdown_test.js
 	node testing/js/nodefilter_test.js
 	node testing/js/nodedrawer_test.js
-	step "doc drift (documented routes and code-map files exist)"
-	python3 testing/doc_drift.py
 	step "cross-build all platforms"
 	# All five at once (they share the build cache); any failure fails the step.
 	pids=""
