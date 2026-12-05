@@ -128,7 +128,8 @@ type JobRec struct {
 }
 
 type Controller struct {
-	v1State     v1StateStore // stateful /v1/chat/completions (openai_state.go)
+	nodeGone    [2]time.Duration // tests only: grace and check interval for watchNodeGone (zero: the defaults)
+	v1State     v1StateStore     // stateful /v1/chat/completions (openai_state.go)
 	mu          sync.Mutex
 	inferStub   func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
 	loadStub    func(ctx context.Context, plan *chatLoadPlan) error                                              // tests: stands in for loading a model on a node (runChatLoad)
