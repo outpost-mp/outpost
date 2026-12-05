@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -43,19 +44,19 @@ func TestBrowseToolOfferedOnlyWithCapableNode(t *testing.T) {
 func TestBrowseRefusesBadInputsBeforeAnyJob(t *testing.T) {
 	a := &agentRun{c: chatController(t), t: &Task{}}
 	for _, target := range []string{"/etc/passwd", "../secret.html", "http://example.com/"} {
-		if out := a.browse(nil, target, nil); !strings.HasPrefix(out, "error:") {
+		if out := a.browse(context.TODO(), target, nil); !strings.HasPrefix(out, "error:") {
 			t.Errorf("%q: %s", target, out)
 		}
 	}
-	if out := a.browse(nil, "index.html", `[{"key":"F5"}]`); !strings.HasPrefix(out, "error:") {
+	if out := a.browse(context.TODO(), "index.html", `[{"key":"F5"}]`); !strings.HasPrefix(out, "error:") {
 		t.Errorf("bad action: %s", out)
 	}
 	// An app address needs the plan's preview command and must be that app's address.
-	if out := a.browse(nil, "http://localhost:3000/", nil); !strings.Contains(out, "no preview command") {
+	if out := a.browse(context.TODO(), "http://localhost:3000/", nil); !strings.Contains(out, "no preview command") {
 		t.Errorf("no preview: %s", out)
 	}
 	a.t.Plan = &Plan{PreviewCommand: "npm start", PreviewURL: "http://localhost:3000/"}
-	if out := a.browse(nil, "http://localhost:9999/", nil); !strings.Contains(out, "listens at") {
+	if out := a.browse(context.TODO(), "http://localhost:9999/", nil); !strings.Contains(out, "listens at") {
 		t.Errorf("other port: %s", out)
 	}
 }
