@@ -10,6 +10,9 @@ on:
   push:
     branches: [dev]
   workflow_dispatch:
+  schedule:
+    # Weekly, on main: an advisory published after a merge shows up here, not only on the next pull request.
+    - cron: '0 7 * * 1'
 
 permissions:
   contents: read
@@ -20,6 +23,7 @@ concurrency:
 
 jobs:
   check:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,6 +34,7 @@ jobs:
         run: sh testing/run_all.sh fast
 
   race:
+    if: github.event_name != 'schedule'
     # The race detector needs cgo; the runner has gcc. Catches data races the plain tests miss.
     runs-on: ubuntu-24.04
     steps:
