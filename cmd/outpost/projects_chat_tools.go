@@ -52,16 +52,22 @@ type projectReads struct {
 	Notes []string
 	// web runs web_search and read_page; nil when web search is off.
 	web func(call toolCall) string
+	// thread reads one of the project's threads for read_thread; nil outside project conversations (project_threads_coord.go).
+	thread func(ref string) string
 	// onNote (may be nil) is told the chips so far whenever one is added.
 	onNote func([]string)
 }
 
 // tools is what the model is offered: the read tools, plus the web tools when web search is on.
 func (pr *projectReads) tools() []agentTool {
-	if pr.web == nil {
-		return projectReadTools
+	t := projectReadTools
+	if pr.thread != nil {
+		t = append(append([]agentTool(nil), t...), threadReadTool)
 	}
-	return append(append([]agentTool(nil), projectReadTools...), chatWebTools...)
+	if pr.web == nil {
+		return t
+	}
+	return append(append([]agentTool(nil), t...), chatWebTools...)
 }
 
 func newProjectReads(repo string) *projectReads {
@@ -114,6 +120,13 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		return 0
 	}
 	switch call.Name {
+	case "read_thread":
+		if pr.thread == nil {
+			return "error: no such tool read_thread"
+		}
+		ref := firstNonEmpty(s("thread"), s("title"), s("id"))
+		pr.note("Read thread " + clip(ref, 50))
+		return clipText(pr.thread(ref), resCap)
 	case "list_files":
 		dir := readRel(s("dir"))
 		pr.note("Listed " + firstNonEmpty(dir, "the project"))

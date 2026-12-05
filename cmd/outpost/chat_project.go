@@ -280,6 +280,7 @@ func (c *Controller) chatSystemFor(ch *Chat, p *Project) string {
 // context to answerChatOnce.
 type projectCtx struct {
 	p     *Project
+	owner string // whose conversation it is
 	state string // tasks and files, put after the newest message
 	last  string // the owner's newest message as typed
 	reads *projectReads
@@ -313,10 +314,16 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	p.mu.Lock()
 	repo := p.repoDir()
 	p.mu.Unlock()
-	pj := &projectCtx{p: p, state: "The project's current tasks and files (for your reference):" + c.projectState(p, ch.Owner), reads: newProjectReads(repo), ws: &webStats{}, webOn: c.projectWebOn()}
+	pj := &projectCtx{p: p, owner: ch.Owner, state: "The project's current tasks and files (for your reference):" + c.projectState(p, ch.Owner), reads: newProjectReads(repo), ws: &webStats{}, webOn: c.projectWebOn()}
+	if ch.ParentID == "" { // threads are read by the project chat only
+		pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
+	}
 	pj.help = projectToolsHelp + projectNoWebHelp
 	if pj.webOn {
 		pj.help = projectToolsHelp + projectWebHelp + projectResearchHelp
+	}
+	if pj.reads.thread != nil {
+		pj.help += projectThreadHelp
 	}
 	ch.mu.Lock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
@@ -365,6 +372,11 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 		h2[0].Content += projectNoWebHelp
 	}
 	last := len(h2) - 1
+	if pj.reads.thread != nil && h2[last].Role == "user" {
+		if t := c.namedThreads(pj.p, pj.owner, pj.last); t != "" {
+			h2[last].Content += "\n\n" + t
+		}
+	}
 	if files, names := namedFiles(pj.reads.repo, pj.last, ctxTok-maxOut); files != "" && h2[last].Role == "user" {
 		h2[last].Content += "\n\nProject files the owner's last message names:\n" + files
 		for _, n := range names {
@@ -404,6 +416,7 @@ func (c *Controller) answerProjectCloud(ctx context.Context, ch *Chat, p *Projec
 func (c *Controller) applyProjectBlocks(ch *Chat, p *Project, msg *ChatMsg, scope offerScope) {
 	pm := c.projectBlocks(p, ch.ID, msg.Text, scope)
 	msg.Text, msg.Offer, msg.Tasks, msg.Threads, msg.research = pm.Text, pm.Offer, pm.Tasks, pm.Threads, pm.research
+	msg.Note = joinNotes(msg.Note, pm.Note)
 	if pm.Error != "" {
 		msg.Error = pm.Error
 	}

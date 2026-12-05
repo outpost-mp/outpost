@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -566,6 +567,9 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		}
 	}
 	pr := newProjectReads(repo)
+	if pc.conv != nil && pc.conv.parentID() == "" { // threads are read by the project chat only
+		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
+	}
 	ws := &webStats{}
 	if webOn {
 		pr.web = func(call toolCall) string {
@@ -652,6 +656,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	reply, asks := splitTaskBlocks(text)
 	reply, rq := splitResearchBlocks(reply)
 	reply, threads := splitThreadBlocks(reply)
+	reply, sends := splitToThreadBlocks(reply)
 	reply, offer := c.takeOffer(reply, scope)
 	msg := ProjectChatMsg{Text: reply, Offer: offer}
 	if rq != "" {
@@ -690,6 +695,18 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		msg.Threads = ids
 		if err != nil {
 			msg.Error = joinNotes(msg.Error, "could not start a thread: "+err.Error())
+		}
+	}
+	if len(sends) > 0 {
+		sent, notes := c.sendToThreads(p, chatID, taskOwner, sends)
+		for _, id := range sent {
+			if !slices.Contains(msg.Threads, id) {
+				msg.Threads = append(msg.Threads, id)
+			}
+		}
+		msg.Note = joinNotes(msg.Note, notes)
+		if msg.Text == "" && len(sent) > 0 && len(threads) == 0 {
+			msg.Text = "Sent your message to the thread:"
 		}
 	}
 	if msg.Text == "" && len(msg.Threads) > 0 {

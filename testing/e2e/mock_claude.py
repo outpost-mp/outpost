@@ -51,11 +51,28 @@ class H(BaseHTTPRequestHandler):
         sys0 = sys0 if isinstance(sys0, str) else " ".join(b.get("text", "") for b in sys0)
         last0 = body["messages"][-1]["content"]
         last0 = last0 if isinstance(last0, str) else " ".join(b.get("text", "") for b in last0 if isinstance(b, dict))
+        first0 = body["messages"][0]["content"]
+        first0 = first0 if isinstance(first0, str) else " ".join(b.get("text", "") for b in first0 if isinstance(b, dict))
+        lastq = first0.rsplit("Owner: ", 1)[-1]  # the project conversation arrives as one transcript; its last turn
         thread_text = None
         if "This is a thread of the project chat" in sys0:
             # A thread (projthreads.py): answer the brief in full.
             thread_text = "I read the README. It is missing an install section and a usage example."
-        elif "This is the project chat" in sys0 and "review the readme" in json.dumps(body["messages"]).lower():
+        elif "This is the project chat" in sys0 and "[From Outpost, not the owner] A thread answered" in lastq:
+            # A thread the project chat briefed answered: tell the owner what came out of it (projthreads.py).
+            thread_text = "The README thread finished: it says the README is missing an install section."
+        elif "This is the project chat" in sys0 and "also check the license" in lastq.lower():
+            # A follow-up for a thread that exists: send it there, do not start another (projthreads.py).
+            thread_text = ("Passing that on to the README thread.\n\n"
+                "[to thread]\nThread: Review the README\nMessage: Also check the LICENSE file.\n[/to thread]")
+        elif "This is the project chat" in sys0 and "what did the readme thread find" in lastq.lower():
+            # Read the thread with read_thread, then answer from it (projthreads.py).
+            got_result = any(isinstance(m["content"], list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in m["content"]) for m in body["messages"])
+            if not got_result:
+                return self.send(200, {"id": "msg_rt", "type": "message", "role": "assistant", "model": body["model"],
+                    "content": [tool_use(9, "read_thread", thread="Review the README")], "stop_reason": "tool_use", "usage": {"input_tokens": 900, "output_tokens": 40}})
+            thread_text = "From the thread: the README is missing an install section and a usage example."
+        elif "This is the project chat" in sys0 and "review the readme" in lastq.lower():
             # The project chat sends longer work to a thread (projthreads.py).
             thread_text = ("That needs a closer look, so I started a thread for it.\n\n"
                 "[start thread]\nTitle: Review the README\nBrief: Read README.md and list what is missing.\n[/start thread]")
