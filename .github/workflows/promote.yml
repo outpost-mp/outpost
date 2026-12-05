@@ -56,8 +56,9 @@ jobs:
           # from ci.yml, for this exact commit, on dev, started by a push or by hand.
           CI=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$DEV&branch=dev&per_page=30" \
             --jq '[.workflow_runs[]|select(.head_sha=="'"$DEV"'" and (.event=="push" or .event=="workflow_dispatch"))]|sort_by(.created_at)')
-          RUN=$(printf '%s' "$CI" | jq -r '[.[]|select(.status=="completed")]|last|.id // empty')
-          if [ -z "$RUN" ]; then echo "::warning::No finished CI run of ci.yml on dev's newest commit $DEV; nothing promoted tonight."; exit 0; fi
+          # The newest run decides: an older success must not count while a newer run (a re-run, a hand start) is unfinished.
+          RUN=$(printf '%s' "$CI" | jq -r 'last|select(.status=="completed")|.id // empty')
+          if [ -z "$RUN" ]; then echo "::warning::The newest CI run of ci.yml on dev's commit $DEV has not finished (or there is none); nothing promoted tonight."; exit 0; fi
           JOBS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[]' | jq -s '.')
           for need in check race staticcheck; do
             printf '%s' "$JOBS" | jq -e --arg n "$need" 'any(.[]; .name==$n and .conclusion=="success")' >/dev/null \
