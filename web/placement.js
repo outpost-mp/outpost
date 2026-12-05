@@ -2,7 +2,7 @@
 // Ready models card on the Models page (hands-off model placement, see placement.go). Plain script, no modules.
 
 let placement = null, placementAt = 0, placementBusy = false;
-const ROLE_NAMES = { coding: 'Coding', general: 'General', vision: 'Vision', embeddings: 'Embeddings', pictures: 'Pictures' };
+const ROLE_NAMES = { coding: 'Coding', general: 'General', vision: 'Vision', embeddings: 'Embeddings', pictures: 'Images' };
 const PLACE_ACTIONS = { load: 'Loaded', download: 'Downloaded and loaded', unload: 'Unloaded', remove: 'Removed' };
 
 async function loadPlacement(force) {

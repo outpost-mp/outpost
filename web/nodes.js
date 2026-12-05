@@ -449,7 +449,7 @@ function nodeCard(n) {
     ${storageBox(n)}
     ${toolsBox(n)}
     <div class="node-foot">
-      <label class="toggle" title="Allow this node to run shell commands (needed for tests)"><input type="checkbox" data-exec="${n.id}" ${n.exec_enabled ? 'checked' : ''}> exec</label>
+      <label class="toggle" title="Allow this node to run shell commands (needed for tests)"><input type="checkbox" data-exec="${n.id}" ${n.exec_enabled ? 'checked' : ''}> Allow commands</label>
       ${sandboxPicker(n)}
       ${openExecBox(n)}
       <span class="u20"></span>
@@ -606,7 +606,7 @@ function openExecBox(n) {
   if (!n.exec_enabled || !n.online) return '';
   const h = n.hello || {};
   if ((h.sandbox_layers || []).some((l) => l.startsWith('landlock'))) return '';
-  return `<label class="toggle" title="This node cannot confine commands to their own files. Tick to let every account's tasks run commands here anyway; otherwise only admins' tasks do."><input type="checkbox" data-openexec="${n.id}" ${n.open_exec ? 'checked' : ''}> everyone's commands</label>`;
+  return `<label class="toggle" title="This node cannot confine commands to their own files. Select to let every account's tasks run commands here anyway; otherwise only admins' tasks do."><input type="checkbox" data-openexec="${n.id}" ${n.open_exec ? 'checked' : ''}> everyone's commands</label>`;
 }
 async function setOpenExec(id, on) {
   try { await post(`/api/nodes/${id}/settings`, { open_exec: on }); toast(on ? "Everyone's tasks may run commands here" : 'Only admins\' tasks run commands here'); refresh(); } catch (e) { toast(e.message); }

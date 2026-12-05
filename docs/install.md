@@ -461,7 +461,7 @@ node, with the reason and a one-click **Load**. How it is chosen:
    it; **Settings → Models → Model copies on the controller** keeps the copy as well); **Release to a node** (Models tab) copies a stored model to the online node with
    the most free disk and then frees the controller's copy, so that node becomes the seed. `outpost install node` opens port 8444 in ufw, firewalld or (Windows, as
    administrator) Windows Firewall when one is active. Nodes started by hand may need that port opened.
-2. Tick **exec** on at least one node so tasks can run their tests.
+2. Turn on **Allow commands** on at least one node so tasks can run their tests.
    Exec nodes list the tools they have (Go, Python, Node, gcc, git, zip, Chromium; rescanned hourly)
    on their card. The planner is told what each node has and which shell it uses, and each test or
    setup command goes to a node that has the tool it starts with. For Go, click **Install Go** on the

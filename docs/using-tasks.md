@@ -74,7 +74,7 @@ and press Shift+F10 or the menu key for the menu, F2 to rename, or Delete to del
 On a phone, the task page has one top bar with the menu button in it, then one row with the cost ("$0.03 of $2"), Stop while it works and a **⋯** menu that also holds Files, Activity and Download. Cluster pages (Nodes, Models, Updates, Settings) are at
 the bottom of the sidebar. Switches and dropdowns in Settings (the planner defaults, running tasks, free disk space) save as you change them and have no Save button; text boxes, keys and numbers keep theirs. Settings shows one of nine sections at a time (the list on its left switches between them, and the last one you used is remembered): Tasks (planner, running tasks,
 project instructions, command sandbox), API keys (Claude, Brave Search, OpenRouter, Hugging Face), Models (idle unload, memory
-pooling, model scorecard), Nodes (health colours, Wake-on-LAN, free disk space), Pictures, Display and
+pooling, model scorecard), Nodes (health colors, Wake-on-LAN, free disk space), Images, Display and
 alerts (appearance, notifications), Updates, Security (password, sign-in, API tokens, Connect a tool, HTTPS certificate) and Storage and backup (storage, backup,
 config file, diagnostics).
 
@@ -147,7 +147,7 @@ Each task is a conversation:
    Updates**: each binary is checked (same hash as the build, a real Outpost binary whose platform matches
    its name) and uploaded as the release for that platform, like the upload in the Nodes page's update Details.
    Updating the controller and nodes stays your click there; a task never updates anything by itself. The **Files**
-   view has checkboxes and **Zip ticked files**.
+   view has checkboxes and **Zip selected files**.
    The file browser opens each file in a viewer that fits it: pictures as pictures, sound and video with
    a player, PDF, DOCX, XLSX and ODT as their text (a PDF also opens in a new tab), CSV and TSV as a
    table (the first 1000 rows), STL as a 3D model you can turn, HTML, SVG, Mermaid and Markdown as text
@@ -165,7 +165,7 @@ Each task is a conversation:
    flag") and the planner plans only the files to add or change; workers get the current version
    of each file they change. Claude spend and the cap carry across follow-ups.
 
-**Images and screenshots.** Click **🖼 Image** in the composer (or paste or drop up to 5 PNG, JPEG, WebP
+**Images and screenshots.** Click **Image** in the composer (or paste or drop up to 5 PNG, JPEG, WebP
 or GIF images) to show the planner a screenshot of a bug or a design to match. They are kept with the task
 (not in the zip), sent only to the planner, and shown in the conversation. Claude always accepts images;
 an OpenRouter model must list image input (Outpost refuses a text-only one); a local planner needs a
@@ -472,7 +472,7 @@ top of the project page), press its **⋯** button, hold a finger on it for half
 press Shift+F10 / the menu key on a focused one. It has **Open in new tab**, **Edit** (F2; the
 project's name, its instructions box and any suggested rules),
 **Pin to sidebar** / **Unpin from sidebar**, **New task in this project**, **Duplicate** (a new project named "… (copy)" with the same files, git history, settings and instructions; tasks, the conversation, suggested rules and the pin are not copied, pushing and pull requests start off, and it is refused while a task is working in the project; for a project with a git repository a dialog first warns that the copy would share the repository and its branch, and offers **Keep the repository attached** or **Disconnect the copy**, which makes it a plain folder with the same files but no git history or git settings), **Copy link**, **Download
-files (.zip)**, **Settings**, **Clear conversation** and **Delete** (Del). Delete asks whether you are sure you want to delete
+files (.zip)**, **Settings**, **Clear project chat** and **Delete** (Del). Delete asks whether you are sure you want to delete
 the project and all its tasks and threads. If the project has artifacts (task outputs, uploads, searchable files) a second question asks whether to delete them or **Keep in archive**: the uploads and task outputs move to `archive/projects/<name>-<id>/` in the controller's data folder (included in backups; there is no screen for browsing it yet) and the project's Stash stays as an ordinary Stash named "Archived: …". Escape in that question keeps them. A project with a task that is still working cannot be deleted; stop the task first. Pinned projects are listed under **Projects** in the sidebar, with an amber count when
 something in them is waiting on you; the pin is stored on the controller, so it shows on every device.
 
@@ -521,7 +521,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   as their own answer in the conversation, with **Stop** (which also stops an answer in progress); the
   report appears there when it is done and is saved to the project's **Artifacts** (searchable) as
   `Research - <question>.md`, so the project's tasks find it like any other searchable file. One run per project
-  at a time; a run cut off by a controller restart is marked stopped. **Clear conversation** waits until
+  at a time; a run cut off by a controller restart is marked stopped. **Clear project chat** waits until
   it finishes. **Untested:** real local models choosing when to research, and research on the real
   cluster (tested on the e2e rig with a stub model).
   **It keeps going.** When a task or a research run that the conversation started finishes, Outpost adds a
@@ -537,7 +537,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   With Claude or OpenRouter each answer is one or more small paid calls, on the Spending page as
   "*project* · project chat"; an answer that would pass the monthly cap or cost more than the
   default task cap is refused with a note. A node planner waits for a free slot on its node.
-  **Stop** cancels an answer in progress; **⚙ → Clear conversation** empties the first conversation, or deletes the one on screen when it is another (tasks are kept).
+  **Stop** cancels an answer in progress; **⚙ → Clear project chat** empties the first conversation, or deletes the one on screen when it is another (tasks are kept).
   Conversations are kept with the chats on the controller (`chats/`) and are deleted with the project. **Make this a task…** in a conversation's menu opens Task mode with the project chosen and the conversation as the request.
 - **Threads** (top bar; the amber number is how many tasks wait on you) opens a panel on the right.
   At the top is a scrolling row of **Artifacts**: screenshots, build outputs, each finished task's
@@ -579,7 +579,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   composer, as on its own page. **‹ Threads** goes back to the list, **↗** opens it as a full page, ✕
   closes the pane. The address is `#/projects/<project>/tasks/<task>`, so Back and links work. The pane
   keeps a separate, wider width while it shows a task (640 px by default, 380 to 1,200 px; drag the edge).
-- **Research in the pane (plain chats).** On a window 900 px or wider, choosing **Research** in a plain chat and sending opens the same right pane (`#/chat/<chat>/research`): the sub-question lanes run live there, then the report with its sources. The chat keeps one line (**🔎 Research: N sub-questions · Done · Open**) that reopens the pane; **Esc** or ✕ closes it. On a narrower window research stays inline in the chat, and project conversations keep their own Research switch and Threads pane.
+- **Research in the pane (plain chats).** On a window 900 px or wider, choosing **Research** in a plain chat and sending opens the same right pane (`#/chat/<chat>/research`): the sub-question lanes run live there, then the report with its sources. The chat keeps one line (**Research: N sub-questions · Done · Open**) that reopens the pane; **Esc** or ✕ closes it. On a narrower window research stays inline in the chat, and project conversations keep their own Research switch and Threads pane.
 - **Open a conversation in the pane.** On a wide window, clicking a conversation under **Conversations**
   in the Threads pane opens it inside the pane, with its messages and composer; the main view shows a
   note and **Show it here** or **＋ New conversation**. **‹ Threads** or **Esc** goes back to the list
@@ -602,11 +602,11 @@ something in them is waiting on you; the pin is stored on the controller, so it 
 - **Files** shows the project's file list; **⚙** holds the
   project's defaults, its git settings and **Delete project**; **.zip** downloads the files; **⋯** opens the project menu (Edit for the instructions, Pin to sidebar and the rest).
 
-**Attachments:** the 📎 button in the composer takes up to 50 MB in total. A `.zip` becomes the
+**Attachments:** the paperclip button in the composer takes up to 50 MB in total. A `.zip` becomes the
 task's starting files (one top-level folder is stripped). A PDF, Word (`.docx`), Excel (`.xlsx`) or
 OpenDocument (`.odt`) file is read into text (as in chat, see [chat-and-api.md](chat-and-api.md)) and
 kept as `attachments/<name>.txt`. Other files must be text. Documents and text files are shown to the
-planner as context, not to the writing nodes. Images go with the 🖼 Image button; other binary files
+planner as context, not to the writing nodes. Images go with the Image button; other binary files
 are refused.
 
 **Git:** give a project an HTTPS (`https://…`) or SSH (`ssh://…` or `git@host:path`) URL and the

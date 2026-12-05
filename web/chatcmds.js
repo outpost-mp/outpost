@@ -3,7 +3,7 @@
 // "/help" shows a card with the commands, the chat actions, the keyboard shortcuts and the attachment tips.
 // Everything here runs in the browser: no model is called and nothing is sent to a node.
 // Register a command with chatCommand(name, description, run, opts); it then shows in the "/" list and in /help by itself.
-//   opts.args  a short hint for what follows the name, e.g. '<node>'
+//   opts.args  a short hint for what follows the name, for example '<node>'
 //   opts.admin true hides the command from people who are not admins
 //   opts.when  optional () => bool, false hides the command (for example outside a project)
 // run(argText) is called with the text after the name. Unknown "/words" are sent as an ordinary message.

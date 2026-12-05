@@ -27,6 +27,15 @@
 <symbol id="i-paused" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.1" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6.3 5.5v5M9.7 5.5v5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
 <symbol id="i-chat" viewBox="0 0 16 16"><path d="M3.2 2.6h9.6a1.2 1.2 0 0 1 1.2 1.2v6.2a1.2 1.2 0 0 1-1.2 1.2H8.2L5 14v-2.8H3.2A1.2 1.2 0 0 1 2 10V3.8a1.2 1.2 0 0 1 1.2-1.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
 <symbol id="i-chatbusy" viewBox="0 0 16 16"><path d="M3.2 2.6h9.6a1.2 1.2 0 0 1 1.2 1.2v6.2a1.2 1.2 0 0 1-1.2 1.2H8.2L5 14v-2.8H3.2A1.2 1.2 0 0 1 2 10V3.8a1.2 1.2 0 0 1 1.2-1.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><g fill="currentColor"><circle cx="5.2" cy="6.9" r="1"/><circle cx="8" cy="6.9" r="1"/><circle cx="10.8" cy="6.9" r="1"/></g></symbol>
+<symbol id="i-clip" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.6 7.4 7.3 11.7a2.4 2.4 0 0 1-3.4-3.4l5-5a1.6 1.6 0 0 1 2.3 2.3L6.4 9.4a.8.8 0 0 1-1.1-1.1L9 4.6"/></symbol>
+<symbol id="i-doc" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h5.5L12.5 5v9H4zM9.5 2v3h3M6 8.5h4.5M6 11h4.5"/></symbol>
+<symbol id="i-pin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.2" r="3"/><path d="M8 8.2V14"/></symbol>
+<symbol id="i-link" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.7.7M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.7-.7"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 14 14"/></symbol>
+<symbol id="i-bulb" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2a4 4 0 0 0-2.2 7.3c.4.3.7.8.7 1.3v.4h3v-.4c0-.5.3-1 .7-1.3A4 4 0 0 0 8 2zM6.5 13.2h3"/></symbol>
+<symbol id="i-image" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="1.6"/><circle cx="5.8" cy="6.6" r="1"/><path d="m2.6 12 3.6-3.4 2.4 2.2 1.6-1.4 3.2 2.6"/></symbol>
+<symbol id="i-users" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5.6" r="2.2"/><path d="M2 13c.3-2.2 1.9-3.4 4-3.4s3.7 1.2 4 3.4M10.6 3.6a2.2 2.2 0 0 1 0 4.2M11.4 9.8c1.4.4 2.4 1.5 2.6 3.2"/></symbol>
+<symbol id="i-think" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11.5h6.2a2.8 2.8 0 0 0 .4-5.6 3.6 3.6 0 0 0-6.9.8A2.4 2.4 0 0 0 5 11.5z"/></symbol>
 </defs></svg>
 
 <div id="login" class="card hidden">
@@ -134,7 +143,7 @@
         <h1 class="new-title" id="img-title">What should the cluster draw?</h1>
         <p class="new-sub" id="img-sub"></p>
         <div class="composer big">
-          <textarea id="img-prompt" rows="3" placeholder="Describe the picture. For example: a lighthouse on a cliff at dusk, oil painting."></textarea>
+          <textarea id="img-prompt" aria-label="Describe the picture" rows="3" placeholder="Describe the picture. For example: a lighthouse on a cliff at dusk, oil painting."></textarea>
           <div class="composer-bar">
             <div class="kind-switch" role="group" aria-label="Kind"><button type="button" id="img-k-image" class="on" aria-pressed="true">Image</button><button type="button" id="img-k-video" aria-pressed="false">Video</button></div>
             <select id="img-model" class="chip-select" aria-label="Image model"></select>
@@ -143,9 +152,9 @@
               <option value="1024x768">1024 × 768 wide</option><option value="768x1024">768 × 1024 tall</option>
             </select>
             <select id="img-len" class="chip-select hidden" aria-label="Length of the clip"><option value="17">1 second</option><option value="33" selected>2 seconds</option><option value="65">4 seconds</option><option value="81">5 seconds</option></select>
-            <select id="img-count" class="chip-select" aria-label="How many pictures"></select>
+            <select id="img-count" class="chip-select" aria-label="How many images"></select>
             <span class="spacer"></span>
-            <button class="send" id="img-go">Generate</button>
+            <button class="primary" id="img-go">Generate</button>
           </div>
         </div>
         <div class="optline"><span id="img-optline"></span><button type="button" class="link-btn" id="img-opt-toggle" aria-expanded="false" aria-controls="img-opts">Change options</button></div>
@@ -160,7 +169,7 @@
         <div class="error-msg hidden" id="img-err"></div>
         <div id="img-accept"></div>
         <div id="img-busy"></div>
-        <input type="search" id="img-search" class="img-neg hidden" placeholder="Search your pictures: prompt, model or seed" aria-label="Search pictures" autocomplete="off">
+        <input type="search" id="img-search" class="img-neg hidden" placeholder="Search your images: prompt, model or seed" aria-label="Search images" autocomplete="off">
         <div id="img-results"></div>
         <div id="img-earlier"></div>
         <div class="section-head"><h2>Image and video models</h2></div>
@@ -174,13 +183,13 @@
         <h1 class="new-title">What should the cluster model?</h1>
         <p class="new-sub" id="cad-sub">The model writes an OpenSCAD file and a node renders it to STL. Best for precise parts and 3D printing.</p>
         <div class="composer big">
-          <textarea id="cad-prompt" rows="3" placeholder="Describe the part with its sizes. For example: a phone stand, 70 mm wide base, 65 degree backrest, 12 mm slot, M3 screw hole in the base."></textarea>
+          <textarea id="cad-prompt" aria-label="Describe the part" rows="3" placeholder="Describe the part with its sizes. For example: a phone stand, 70 mm wide base, 65 degree backrest, 12 mm slot, M3 screw hole in the base."></textarea>
           <div class="composer-bar">
             <select id="cad-node" class="chip-select" aria-label="Which node's model writes the file"></select>
             <select id="cad-check" class="chip-select" aria-label="Size check" title="After the first good render the model sees the measured size and may correct the file"><option value="1">Check the size: on</option><option value="0">Check the size: off</option></select>
             <select id="cad-rounds" class="chip-select" aria-label="Fix rounds" title="How many times the model may write or fix the file"><option value="2">Up to 2 rounds</option><option value="4" selected>Up to 4 rounds</option><option value="6">Up to 6 rounds</option><option value="8">Up to 8 rounds</option></select>
             <span class="spacer"></span>
-            <button class="send" id="cad-go">Design</button>
+            <button class="primary" id="cad-go">Design</button>
           </div>
         </div>
         <div class="optline"><span id="cad-optline"></span></div>
@@ -219,7 +228,7 @@
             <div class="draft-note hidden" id="tm-draft">Draft restored · <button type="button" class="link-btn">Discard draft</button></div>
             <div class="img-strip" id="tm-imgs"></div>
             <div class="chat-bar">
-              <button type="button" class="tb attach-img" id="tm-attach" title="Attach screenshots or images. You can also paste or drop them.">🖼 <span class="hide-ph">Image</span></button><input type="file" id="tm-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+              <button type="button" class="tb attach-img" id="tm-attach" title="Attach screenshots or images. You can also paste or drop them."><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-image"/></svg> <span class="hide-ph">Image</span></button><input type="file" id="tm-file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
               <span class="composer-hint" id="tm-hint"></span>
               <span class="grow"></span>
               <span class="composer-hint hidden" id="tm-img-warn"></span>
@@ -261,7 +270,7 @@
             <a class="icon-btn pj-full hidden" id="pj-pane-full" title="Open this task as a full page" aria-label="Open this task as a full page">↗</a>
             <button class="icon-btn" id="pj-panel-close" aria-label="Close the project pane">✕</button>
           </div>
-          <div class="pj-find" id="pj-find"><input type="search" id="pj-find-in" placeholder="Search threads" aria-label="Search this project's threads and conversations" autocomplete="off" spellcheck="false"></div>
+          <div class="pj-find" id="pj-find"><input type="search" id="pj-find-in" placeholder="Search threads" aria-label="Search this project's threads and chats" autocomplete="off" spellcheck="false"></div>
           <div class="pj-panel-b" id="pj-threads" role="tabpanel" aria-labelledby="pj-tab-threads"></div>
           <div class="pj-panel-b hidden" id="pj-context" role="tabpanel" aria-labelledby="pj-tab-context"></div>
           <iframe class="pj-frame hidden" id="pj-frame" title="Thread" data-chat=""></iframe>
@@ -298,13 +307,13 @@
                 <textarea id="chat-text" rows="2" enterkeyhint="enter" placeholder="Ask anything…" aria-label="Message"></textarea>
                 <div class="chat-bar">
                   <span class="plus-wrap"><button type="button" class="tb chat-plus" id="chat-plus" aria-haspopup="menu" aria-expanded="false" title="Attach files, run code, or make an image or 3D model" aria-label="Add: attach files, run code, make an image or 3D model">＋</button><div class="plus-menu hidden" id="chat-plus-menu" role="menu"></div></span>
-                  <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true">📎</button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.docx,.xlsx,.odt,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.log,.md,.txt,.html,.css,.sql,.sh,.py,.js,.ts,.go,.rs,.java,.c,.cpp,.h,text/*" multiple hidden>
+                  <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.docx,.xlsx,.odt,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.log,.md,.txt,.html,.css,.sql,.sh,.py,.js,.ts,.go,.rs,.java,.c,.cpp,.h,text/*" multiple hidden>
                   <span class="chat-chips" id="chat-chips"></span>
-                  <span class="pj-mode hidden" id="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="ask" aria-pressed="true" title="Send to the conversation">Ask</button><button type="button" data-mode="task" aria-pressed="false" title="Run this message as a task on the cluster: planned, built on nodes and tested">Task</button><button type="button" data-mode="research" aria-pressed="false" title="Research across nodes; the report is saved to the project's Artifacts">Research</button></span>
+                  <span class="pj-mode hidden" id="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="ask" aria-pressed="true" title="Send to the chat">Ask</button><button type="button" data-mode="task" aria-pressed="false" title="Run this message as a task on the cluster: planned, built on nodes and tested">Task</button><button type="button" data-mode="research" aria-pressed="false" title="Research across nodes; the report is saved to the project's Artifacts">Research</button></span>
                   <select id="chat-node" class="chat-pill" aria-label="Which node answers"></select>
                   <button type="button" class="hidden" id="chat-run" aria-pressed="false" tabindex="-1" aria-hidden="true">▶ Run code</button>
                   <span class="grow"></span>
-                  <button class="small hidden" id="chat-totask" title="Start a new task with this conversation as its request">Make this a task</button>
+                  <button class="small hidden" id="chat-totask" title="Start a new task with this chat as its request">Make this a task</button>
                   <button type="button" class="kbd kbd-btn hide-ph" id="chat-key">Enter</button>
                   <button class="small danger hidden" id="chat-stop">Stop</button>
                   <button class="primary" id="chat-send">Send</button>
@@ -312,7 +321,7 @@
                 <div class="taskopts hidden" id="chat-taskopts">
                   <div class="taskopts-row">
                     <select id="nt-project" class="chip-select" aria-label="Project" title="Start from a project's files"></select>
-                    <label class="chip-select attach" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)">📎 <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
+                    <label class="chip-select attach" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg> <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
                   </div>
                   <div class="optline"><span id="nt-optline"></span><button type="button" class="link-btn" id="nt-opt-toggle" aria-expanded="false" aria-controls="nt-opts">Change options</button><button type="button" class="link-btn" id="nt-save-tpl" title="Keep this request and its options to start again with one click, or on a schedule">Save for later</button></div>
                   <div class="card opts hidden" id="nt-opts">
@@ -322,7 +331,7 @@
                       <label class="chip-input" id="nt-cap-wrap" title="Spending cap for Claude on this task">cap $<input id="nt-cap" type="number" min="0.10" step="0.10" aria-label="Spending cap in US dollars"></label>
                       <label class="toggle" title="A second node checks each subtask and fixes mistakes"><input type="checkbox" id="nt-review" checked> peer review</label>
                       <label class="toggle" title="The plan starts with a subtask that writes the tests, and every other subtask must make them pass. Gives the fix rounds a fixed target."><input type="checkbox" id="nt-testfirst"> tests first</label>
-                      <label class="toggle" title="Plan 2 or 3 design variants of the page first, rendered side by side, and build the real code from the one you pick. Needs a node with exec and Chromium."><input type="checkbox" id="nt-mockup"> mockups first</label>
+                      <label class="toggle" title="Plan 2 or 3 design variants of the page first, rendered side by side, and build the real code from the one you pick. Needs a node that allows commands and has Chromium."><input type="checkbox" id="nt-mockup"> mockups first</label>
                       <label class="chip-input" title="How many times the planner tries to fix failing tests before giving you the result">fix rounds <select id="nt-fix" aria-label="Fix rounds"><option value="0">default</option><option>1</option><option>2</option><option>3</option><option>5</option><option>8</option></select></label>
                       <label class="chip-input" title="How long one test run may take">test limit <select id="nt-testmin" aria-label="Test time limit"><option value="0">default</option><option value="5">5 min</option><option value="10">10 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>
                       <label class="chip-input hidden" id="nt-label-wrap" title="Only nodes with this label write and review the code (labels are set on the Nodes page)">nodes <select id="nt-label" aria-label="Nodes with label"></select></label>
@@ -402,7 +411,7 @@
       <div class="section-head"><h2>Any model from Hugging Face</h2></div>
       <div class="card">
         <div class="btns u3">
-          <input id="hf-repo" placeholder="owner/repo, e.g. unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF" autocomplete="off">
+          <input id="hf-repo" aria-label="Hugging Face repository" placeholder="owner/repo, for example unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF" autocomplete="off">
           <button id="hf-list">List files</button>
         </div>
         <div class="u4" id="hf-files"></div>
@@ -453,10 +462,10 @@
     <!-- PROJECTS -->
     <section data-page="scheduled" class="hidden">
       <div class="sc-top">
-        <h1>Scheduled <span class="sub">saved chats</span></h1>
+        <h1>Scheduled <span class="sub">saved tasks</span></h1>
         <span class="spacer"></span>
         <button class="sc-switch" id="sc-pause-all" role="switch" aria-checked="false" title="Stops every schedule without changing them; Run now still works"><span class="knob" aria-hidden="true"></span> Pause all</button>
-        <button class="small primary" id="sc-new" title="Switch a chat to Task mode, write the request, then press Save for later">＋ New saved chat</button>
+        <button class="small primary" id="sc-new" title="Switch a chat to Task mode, write the request, then press Save for later">＋ New saved task</button>
       </div>
       <p class="sc-tz" id="sc-tz"></p>
       <div id="sc-banner"></div>
@@ -484,7 +493,7 @@
           <a href="#set-keys" data-sec="keys" data-admin>API keys</a>
           <a href="#set-modelsec" data-sec="model" data-admin>Models</a>
           <a href="#set-nodes" data-sec="nodes" data-admin>Nodes</a>
-          <a href="#set-pics" data-sec="pics" data-admin>Pictures</a>
+          <a href="#set-pics" data-sec="pics" data-admin>Images</a>
           <a href="#set-upd" data-sec="upd" data-admin>Updates</a>
           <a href="#set-maint" data-sec="maint" data-admin>Storage and backup</a>
         </nav>
@@ -494,7 +503,7 @@
         <section class="set-sec" id="set-defaults">
           <h2 class="set-sec-title">Defaults</h2>
           <div class="card">
-            <p class="hint">Your own starting points. Leave a box empty to use the cluster's setting, shown in grey. Saved tasks and schedules you made use your defaults.</p>
+            <p class="hint">Your own starting points. Leave a box empty to use the cluster's setting, shown in gray. Saved tasks and schedules you made use your defaults.</p>
             <label for="pref-planner">Default planner</label>
             <select id="pref-planner"></select>
             <label for="pref-chat" class="pref-lbl">Instructions for new chats</label>
@@ -509,14 +518,14 @@
         <section class="set-sec" id="set-mem">
           <h2 class="set-sec-title">Memory</h2>
         <div class="card">
-          <p class="hint">Short facts added to the start of every chat and project conversation. Outpost suggests them under answers; nothing is saved without your OK. Kept on the controller and in backups. When Claude or OpenRouter answers a project conversation, the facts for it are sent along. Suggestions come only from local models.</p>
+          <p class="hint">Short facts added to the start of every chat and project chat. Outpost suggests them under answers; nothing is saved without your OK. Kept on the controller and in backups. When Claude or OpenRouter answers a project conversation, the facts for it are sent along. Suggestions come only from local models.</p>
           <div data-admin>
-          <label class="check"><input type="checkbox" id="set-mem-on"> Use memory in chats, project conversations and project tasks</label>
+          <label class="check"><input type="checkbox" id="set-mem-on"> Use memory in chats, project chats and project tasks</label>
           <label class="check"><input type="checkbox" id="set-mem-suggest"> Suggest new memories after an answer (one small extra call on the same node)</label>
           </div>
           <div id="mem-list" class="mem-list"></div>
           <div class="mem-add">
-            <input id="mem-new" maxlength="300" placeholder="Add a fact, e.g. The home lab uses Gitea for CI mirrors." aria-label="New memory">
+            <input id="mem-new" maxlength="300" placeholder="Add a fact, for example The home lab uses Gitea for CI mirrors." aria-label="New memory">
             <select id="mem-new-scope" aria-label="Where it applies"></select>
             <button id="mem-add">＋ Add</button>
           </div>
@@ -539,7 +548,7 @@
           <label>Events</label>
           <div id="nf-events"></div>
           <label class="check u4"><input type="checkbox" id="nf-browser"> Browser notifications while an Outpost tab is open <span class="muted" id="nf-browser-state"></span></label>
-          <label for="nf-ntfy">ntfy topic URL <span class="muted">· e.g. https://ntfy.sh/my-topic, or your own ntfy server</span></label><input id="nf-ntfy" placeholder="https://ntfy.sh/my-topic" autocomplete="off">
+          <label for="nf-ntfy">ntfy topic URL <span class="muted">· for example https://ntfy.sh/my-topic, or your own ntfy server</span></label><input id="nf-ntfy" placeholder="https://ntfy.sh/my-topic" autocomplete="off">
           <label for="nf-ntfy-token">ntfy access token <span class="muted" id="nf-ntfy-token-state"></span></label><input id="nf-ntfy-token" type="password" autocomplete="off" placeholder="only for protected topics; blank keeps the saved one">
           <label for="nf-webhook">Webhook URL <span class="muted">· JSON POST: Home Assistant, Discord, anything that accepts one</span></label><input id="nf-webhook" placeholder="https://…" autocomplete="off">
           <label for="nf-public">Address used in links <span class="muted">· blank = the address you are using now</span></label><input id="nf-public" placeholder="https://192.0.2.10:8443" autocomplete="off">
@@ -569,7 +578,7 @@
           <div id="sessions-list"></div>
           <div class="modal-foot"><button class="danger" id="sess-all">Sign out everywhere</button></div>
           <div data-admin>
-            <label for="sec-proxies">Reverse proxies to trust, one address or range per line, e.g. <code>192.0.2.5</code></label>
+            <label for="sec-proxies">Reverse proxies to trust, one address or range per line, for example <code>192.0.2.5</code></label>
             <textarea id="sec-proxies" rows="2" spellcheck="false" placeholder="Leave empty unless Outpost sits behind a reverse proxy"></textarea>
             <p class="hint">Behind a proxy every sign-in looks like it comes from the proxy, so one person's mistakes lock everyone out. Listed proxies are believed when they say who the visitor is (<code>X-Forwarded-For</code>); no other request can set it.</p>
             <div class="modal-foot"><button id="sec-proxies-save">Save proxies</button></div>
@@ -577,14 +586,14 @@
         </div>
         <div class="section-head"><h2>API tokens</h2></div>
         <div class="card">
-          <p class="hint">For scripts and tools: <code>Authorization: Bearer …</code>. Each token can be limited to chat, MCP or pictures.</p>
+          <p class="hint">For scripts and tools: <code>Authorization: Bearer …</code>. Each token can be limited to chat, MCP or images.</p>
           <div id="tokens-list"></div>
           <p class="hint u3" id="agent-hint"></p>
-          <div class="btns u3"><input id="tok-name" placeholder="Token name, e.g. nightly script" autocomplete="off"><button id="tok-create">Create token</button></div>
+          <div class="btns u3"><input id="tok-name" placeholder="Token name, for example nightly script" autocomplete="off"><button id="tok-create">Create token</button></div>
           <div class="tok-scope u3" role="radiogroup" aria-labelledby="tok-scope-h">
             <span class="muted" id="tok-scope-h">What can this token do?</span>
             <label class="toggle"><input type="radio" name="tok-scope" value="chat" checked> <span><b>Chat only</b>: the OpenAI-compatible API (<code>/v1/chat/completions</code>, <code>/v1/models</code>) and nothing else. For editors and chat apps.</span></label>
-            <label class="toggle"><input type="radio" name="tok-scope" value="images"> <span><b>Chat and pictures</b>: like chat only, plus <code>/v1/images/generations</code> while the image API is on (Settings, Pictures).</span></label>
+            <label class="toggle"><input type="radio" name="tok-scope" value="images"> <span><b>Chat and images</b>: like chat only, plus <code>/v1/images/generations</code> while the image API is on (Settings → Images).</span></label>
             <label class="toggle"><input type="radio" name="tok-scope" value="mcp"> <span><b>MCP only</b>: the MCP server (<code>/mcp</code>) and nothing else. For Claude Code, Claude Desktop and other MCP clients.</span></label>
             <label class="toggle"><input type="radio" name="tok-scope" value="run"> <span><b>Run saved tasks</b>: start a <b>Headless</b> saved task and read how it is going (<code>POST /api/templates/&lt;id&gt;/run</code>, <code>GET …/status</code>) and nothing else. For webhooks, cron and CI.</span></label>
             <label class="toggle"><input type="radio" name="tok-scope" value="full"> <span><b>Full access</b>: everything you can do signed in, including settings, nodes, updates and tasks. Only for your own scripts.</span></label>
@@ -597,7 +606,7 @@
           <div class="ct-tabs" role="tablist" id="ct-tabs"><button role="tab" data-ct="openai" class="on">OpenAI API</button><button role="tab" data-ct="anthropic">Anthropic API</button><button role="tab" data-ct="ollama">Ollama API</button><button role="tab" data-ct="mcp">MCP</button></div>
           <div id="ct-body"></div>
           <div data-admin>
-          <label class="u5" for="ct-cors">Browser tools allowed to call these APIs (CORS), one origin per line, e.g. <code>http://localhost:3000</code></label>
+          <label class="u5" for="ct-cors">Browser tools allowed to call these APIs (CORS), one origin per line, for example <code>http://localhost:3000</code></label>
           <textarea id="ct-cors" rows="2" spellcheck="false" placeholder="Leave empty unless a tool runs in a browser tab"></textarea>
           <div class="modal-foot"><button id="ct-cors-save">Save origins</button></div>
           </div>
@@ -619,7 +628,7 @@
         <div class="section-head"><h2>Planner</h2></div>
         <div class="card">
           <label for="set-planner">Default planner (for everyone who has not set their own)</label><select id="set-planner"></select>
-          <label>Order for Auto (local + API) <span class="hint">(tried top to bottom; untick to skip a provider)</span></label>
+          <label>Order for Auto (local + API) <span class="hint">(tried top to bottom; clear the box to skip a provider)</span></label>
           <div id="set-autoorder" class="auto-order"></div>
           <label class="check"><input type="checkbox" id="set-websearch"> Let the planner search the web (Claude or OpenRouter planner only; about $0.01 per search on Claude, about $0.004 per result on OpenRouter; counted against the task cap)</label>
           <label class="check"><input type="checkbox" id="set-clustertools"> Let chats use cluster tools (check nodes, models and your tasks; ask before starting a task or loading or unloading a model)</label>
@@ -627,7 +636,7 @@
           <label class="check"><input type="checkbox" id="set-chatweb"> Let chats search the web (free with the local model; about $0.01 per search with Claude, counted in Spending and the monthly cap)</label>
           <label for="set-chatsearchwith">Search with</label>
           <select id="set-chatsearchwith"><option value="local">The local model itself (built-in DuckDuckGo search, free; Brave as failover)</option><option value="">Claude (Claude API key and the model above)</option><option value="openrouter">OpenRouter (OpenRouter key and its model, any model, including Claude Opus)</option></select>
-          <p class="hint">With this on, chats can use the web, and project conversations look up names they do not know with the free built-in search. <b>The local model itself</b> gets two tools, web_search and read_page, and the controller runs them while it answers (up to 4 rounds): searches go to DuckDuckGo, and to Brave if you saved a key below and DuckDuckGo is blocked. Pages are read as text, never from internal addresses. Models that cannot call tools reliably (or of about 3B parameters and smaller) search once and then answer. The other two options: each chat message first asks a cloud model to search the web and write a short sourced brief, which the local model then uses. Claude uses its own search tool (about $0.01 per search, up to 3). OpenRouter uses its web search plugin with the OpenRouter model chosen in the OpenRouter card (roughly $0.004 per result, billed by OpenRouter on top of the model cost). Needs the matching API key; without one, or if the search fails, the chat is still answered and a note says why the web was not used. Off by default.</p>
+          <p class="hint">With this on, chats can use the web, and project chats look up names they do not know with the free built-in search. <b>The local model itself</b> gets two tools, web_search and read_page, and the controller runs them while it answers (up to 4 rounds): searches go to DuckDuckGo, and to Brave if you saved a key below and DuckDuckGo is blocked. Pages are read as text, never from internal addresses. Models that cannot call tools reliably (or of about 3B parameters and smaller) search once and then answer. The other two options: each chat message first asks a cloud model to search the web and write a short sourced brief, which the local model then uses. Claude uses its own search tool (about $0.01 per search, up to 3). OpenRouter uses its web search plugin with the OpenRouter model chosen in the OpenRouter card (roughly $0.004 per result, billed by OpenRouter on top of the model cost). Needs the matching API key; without one, or if the search fails, the chat is still answered and a note says why the web was not used. Off by default.</p>
           <label class="check"><input type="checkbox" id="set-webprivate"> Allow pasted links to reach internal addresses (loopback, LAN). Off blocks them.</label>
           <div class="modal-foot"><button class="primary" id="set-save">Save defaults</button></div>
         </div>
@@ -643,19 +652,19 @@
         <div class="section-head"><h2>Project instructions (for everyone who has not set their own)</h2></div>
         <div class="card">
           <p class="hint">Standing rules (like <code>CLAUDE.md</code>) put at the top of every planner, worker, reviewer and fix prompt of tasks you create from now on. A file named <code>OUTPOST.md</code> at the root of a task's files is added too. Keep it short; it is cut at 8,000 characters.</p>
-          <textarea id="set-instr" rows="6" maxlength="8000" placeholder="e.g. Vendor all dependencies. No cgo. Keep the web UI vanilla JS."></textarea>
+          <textarea id="set-instr" rows="6" maxlength="8000" placeholder="For example: Vendor all dependencies. No cgo. Keep the web UI vanilla JS."></textarea>
           <div class="modal-foot"><button class="primary" id="set-instr-save">Save instructions</button></div>
         </div>
         <div class="section-head"><h2>Command sandbox</h2></div>
         <div class="card">
-          <p class="hint">How nodes run the commands tasks send them (tests, builds, fixes). <b>Basic</b>: a command can only change files in its own job folder, sees a cleaned-up environment and has no special rights; the network stays open. <b>Strict</b>: basic, with the network off unless the step downloads packages, and a deny list for dangerous system calls. <b>Off</b>: commands run with the node's own rights, as before. Linux nodes only for now; Windows and macOS nodes run commands unsandboxed. A node can override this on its card. If a build breaks and you suspect the sandbox, set it to Off to compare.</p>
+          <p class="hint">How nodes run the commands tasks send them (tests, builds, fixes). <b>Basic</b>: a command can only change files in its own job folder, sees a cleaned-up environment and has no special rights; the network stays open. <b>Strict</b>: basic, with the network off unless the step downloads packages, and a deny list for dangerous system calls. <b>Off</b>: commands run with the node's own rights, as before. Linux nodes only for now; Windows and macOS nodes run commands unsandboxed. A node can override this in its details on the Nodes page. If a build breaks and you suspect the sandbox, set it to Off to compare.</p>
           <select id="set-sandbox"><option value="basic">Basic (recommended)</option><option value="strict">Strict</option><option value="off">Off</option></select>
           <div class="modal-foot"><button class="primary" id="set-sandbox-save">Save</button></div>
         </div>
         </section>
         <section class="set-sec" data-admin id="set-keys">
           <h2 class="set-sec-title">API keys</h2>
-        <p class="hint ss-pointer">Keys Outpost uses to reach other services. Tokens that let your own scripts and tools reach Outpost are under <a href="#set-sec" data-goto="sec">Security › API tokens</a>.</p>
+        <p class="hint ss-pointer">Keys Outpost uses to reach other services. Tokens that let your own scripts and tools reach Outpost are under <a href="#set-sec" data-goto="sec">Settings → Security and tokens</a>.</p>
         <div class="section-head"><h2>Claude</h2></div>
         <div class="card">
           <p class="hint">Claude plans tasks, writes anything the local models cannot, and fixes failing tests. Use a separate API key for Outpost and set a monthly limit on it in the Claude Console as a backstop.</p>
@@ -679,7 +688,7 @@
           <label for="set-or-key">API key <span id="set-or-key-state"></span></label>
           <div class="btns u3"><input id="set-or-key" type="password" placeholder="sk-or-…" autocomplete="off"><button id="set-or-key-save">Save</button><button id="set-or-key-clear" class="danger">Remove</button></div>
           <label for="set-or-model">Model <span id="set-or-model-state" class="muted"></span></label>
-          <div class="btns u3"><input id="set-or-model" list="or-models" placeholder="e.g. anthropic/claude-sonnet-5-5" autocomplete="off"><button id="set-or-model-save">Save model</button></div>
+          <div class="btns u3"><input id="set-or-model" list="or-models" placeholder="For example: anthropic/claude-sonnet-5-5" autocomplete="off"><button id="set-or-model-save">Save model</button></div>
           <datalist id="or-models"></datalist>
         </div>
         <div class="section-head"><h2>Hugging Face</h2></div>
@@ -693,7 +702,7 @@
           <h2 class="set-sec-title">Models</h2>
         <div class="section-head"><h2>Idle unload</h2></div>
         <div class="card">
-          <p class="hint">A node stops its model after it has served nothing for this long, to give back its RAM or VRAM. The next request loads it again, which takes as long as a normal load. Pooled models are never unloaded. Type a time such as <code>30s</code>, <code>5m</code>, <code>1hr</code> or <code>2d</code>, or <code>0</code> for never. Empty means 1 hour. Each node can override this on its card.</p>
+          <p class="hint">A node stops its model after it has served nothing for this long, to give back its RAM or VRAM. The next request loads it again, which takes as long as a normal load. Pooled models are never unloaded. Type a time such as <code>30s</code>, <code>5m</code>, <code>1hr</code> or <code>2d</code>, or <code>0</code> for never. Empty means 1 hour. Each node can override this in its details on the Nodes page.</p>
           <input id="set-idle" type="text" placeholder="1hr" autocomplete="off" spellcheck="false">
           <div class="hint" id="set-idle-now"></div>
           <div class="modal-foot"><button class="primary" id="set-idle-save">Save</button></div>
@@ -718,7 +727,7 @@
         </section>
         <section class="set-sec" data-admin id="set-nodes">
           <h2 class="set-sec-title">Nodes</h2>
-        <div class="section-head"><h2>Node health colours</h2></div>
+        <div class="section-head"><h2>Node health colors</h2></div>
         <div class="card">
           <p class="hint">A node's health score adds up its disconnects (1 point each) and failed calls (2 points each) over the last 7 days. It turns <b>amber</b> at the first number and <b>red</b> at the second. Red nodes are given work last. The defaults are 5 and 15.</p>
           <div class="row2">
@@ -739,21 +748,21 @@
         </div>
         <div class="section-head"><h2>Free disk space</h2></div>
         <div class="card">
-          <p class="hint">When a node has too little disk space for a model it is about to receive, it deletes stored models to make room: the least recently used first, and only as many as needed. Models this controller holds a copy of go first; only if that is not enough does it delete models a node downloaded straight from Hugging Face (they download again when needed). It never deletes the loaded model, one set to reload, or one being copied. If that still would not make room, nothing is deleted and the load fails with the usual disk space message. Each cleanup is noted on the node's card and in its log.</p>
+          <p class="hint">When a node has too little disk space for a model it is about to receive, it deletes stored models to make room: the least recently used first, and only as many as needed. Models this controller holds a copy of go first; only if that is not enough does it delete models a node downloaded straight from Hugging Face (they download again when needed). It never deletes the loaded model, one set to reload, or one being copied. If that still would not make room, nothing is deleted and the load fails with the usual disk space message. Each cleanup is noted in the node's details and in its log.</p>
           <label class="check"><input type="checkbox" id="set-autofree"> Free disk space automatically when a node runs out</label>
           <div class="modal-foot"><button class="primary" id="set-autofree-save">Save</button></div>
         </div>
         </section>
         <section class="set-sec" data-admin id="set-pics">
-          <h2 class="set-sec-title">Pictures</h2>
-        <div class="section-head"><h2>Pictures</h2></div>
+          <h2 class="set-sec-title">Images</h2>
+        <div class="section-head"><h2>Images</h2></div>
         <div class="card">
-          <p class="hint">Pictures and clips made on the New image page are stored on this controller, never on the nodes. 3D models from the New 3D model page follow the same age limit. Old ones are deleted when they pass the age or the size limit below, whichever comes first. Pictures you mark Keep are never deleted automatically. Use <code>0</code> for no limit.</p>
+          <p class="hint">Images and clips made on the New image page are stored on this controller, never on the nodes. 3D models from the New 3D model page follow the same age limit. Old ones are deleted when they pass the age or the size limit below, whichever comes first. Pictures you mark Keep are never deleted automatically. Use <code>0</code> for no limit.</p>
           <div class="opts-grid">
-            <label class="chip-input">keep for <input id="set-img-days" type="number" min="0" max="3650" aria-label="Days to keep pictures"> days</label>
-            <label class="chip-input">at most <input id="set-img-gb" type="number" min="0" max="100000" aria-label="Gigabytes of pictures"> GB</label>
+            <label class="chip-input">keep for <input id="set-img-days" type="number" min="0" max="3650" aria-label="Days to keep images"> days</label>
+            <label class="chip-input">at most <input id="set-img-gb" type="number" min="0" max="100000" aria-label="Gigabytes of images"> GB</label>
           </div>
-          <label class="check"><input type="checkbox" id="set-img-pause"> Hold back new pictures and clips while a coding task is working</label>
+          <label class="check"><input type="checkbox" id="set-img-pause"> Hold back new images and clips while a coding task is working</label>
           <label class="check"><input type="checkbox" id="set-img-api"> Allow the image API (<code>POST /v1/images/generations</code>) for API tokens with full or picture access</label>
           <div class="hint" id="set-img-used"></div>
           <div class="modal-foot"><button class="primary" id="set-img-save">Save</button></div>
@@ -814,7 +823,7 @@
           <label class="check"><input type="checkbox" id="bk-large"> Include models, runtimes and releases (large)</label>
           <div class="modal-foot"><button class="primary" id="bk-download">Download backup</button></div>
           <label class="check u5"><input type="checkbox" id="bk-on"> Nightly backup to a folder on the controller (keeps the last 7)</label>
-          <label for="bk-dir">Folder (full path, e.g. an NFS mount)</label><input id="bk-dir" placeholder="/mnt/nas/outpost-backups">
+          <label for="bk-dir">Folder (full path, for example an NFS mount)</label><input id="bk-dir" placeholder="/mnt/nas/outpost-backups">
           <label for="bk-sched-pass">Passphrase for scheduled backups <span class="muted" id="bk-pass-state"></span></label><input id="bk-sched-pass" type="password" autocomplete="new-password" placeholder="leave blank to keep the saved one">
           <div class="modal-foot"><button id="bk-sched-save">Save schedule</button></div>
           <p class="hint hidden" id="bk-last"></p>
@@ -877,7 +886,7 @@
 <div id="modal-chat-export" class="overlay hidden">
   <div class="modal">
     <h3>Export this chat</h3>
-    <p class="hint">The conversation as it reads now (the current version of each message). Images and documents are listed by name, not included.</p>
+    <p class="hint">The chat as it reads now (the current version of each message). Images and documents are listed by name, not included.</p>
     <div class="export-opts">
       <button type="button" id="exp-md"><b>Markdown</b><span class="muted">.md, keeps code blocks and headings</span></button>
       <button type="button" id="exp-txt"><b>Plain text</b><span class="muted">.txt</span></button>
@@ -913,7 +922,7 @@
     </div>
     <p id="add-noplat" class="note hidden u7"></p>
     <details class="u6"><summary class="hint">Other ways: copy the binary yourself, or run over SSH</summary>
-    <label for="ssh-target">Run over SSH from this computer (optional, e.g. admin@192.0.2.11)</label>
+    <label for="ssh-target">Run over SSH from this computer (optional, for example admin@192.0.2.11)</label>
     <input id="ssh-target" placeholder="user@host" autocomplete="off">
     <label>Linux (with <code>outpost-linux-amd64</code> already in the node's home folder)</label>
     <div class="codebox"><span id="cmd-linux"></span><button data-copy="cmd-linux">Copy</button></div>
@@ -994,7 +1003,7 @@
 <div id="modal-pick" class="overlay hidden">
   <div class="modal">
     <h3>Load <span id="pick-model"></span> on…</h3>
-    <p class="hint">Loading replaces any model the node has loaded. Need to pool memory or change context size? Use Load model… on the node's card.</p>
+    <p class="hint">Loading replaces any model the node has loaded. Need to pool memory or change context size? Use Load model… in the node's details.</p>
     <div id="pick-list"></div>
     <div class="error-msg hidden" id="pick-err"></div>
     <div class="modal-foot"><button data-close>Close</button></div>
@@ -1108,7 +1117,7 @@
     <h3>Redo <span id="redo-title"></span></h3>
     <p class="hint">Writes this subtask again and then runs the tests (and fixes) again. The other subtasks and their files stay as they are.</p>
     <label for="redo-node">Who writes it</label><select id="redo-node"></select>
-    <label for="redo-note">Note for this try (optional)</label><textarea id="redo-note" rows="3" placeholder="e.g. Use argparse, not click."></textarea>
+    <label for="redo-note">Note for this try (optional)</label><textarea id="redo-note" rows="3" placeholder="For example: Use argparse, not click."></textarea>
     <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="redo-go">Redo</button></div>
   </div>
 </div>
@@ -1270,7 +1279,7 @@
         <textarea class="out code fb-editor hidden" id="fb-editor" spellcheck="false" aria-label="File contents"></textarea>
       </div>
     </div>
-    <div class="modal-foot"><a id="files-dl"><button class="primary">Download .zip</button></a><button id="files-zip" title="Tick files in the list first">Zip ticked files</button><button class="primary hidden" id="fb-up-f">Upload files</button><button class="hidden" id="fb-up-d">Upload folder</button><input type="file" id="fb-up-files" class="hidden" multiple><input type="file" id="fb-up-dir" class="hidden" multiple webkitdirectory><button data-close>Close</button></div>
+    <div class="modal-foot"><a id="files-dl"><button class="primary">Download .zip</button></a><button id="files-zip" title="Select files in the list first">Zip selected files</button><button class="primary hidden" id="fb-up-f">Upload files</button><button class="hidden" id="fb-up-d">Upload folder</button><input type="file" id="fb-up-files" class="hidden" multiple><input type="file" id="fb-up-dir" class="hidden" multiple webkitdirectory><button data-close>Close</button></div>
   </div>
 </div>
 
@@ -1287,10 +1296,10 @@
 <div id="drop-overlay" class="hidden drop-overlay"><div><b>Drop to upload</b><span>Outpost binaries (outpost-&lt;platform&gt;) become releases</span></div></div>
 <div id="toast" class="hidden"></div>
 <div id="new-menu" class="ctx-menu hidden" role="menu" aria-label="New">
-  <button role="menuitem" tabindex="-1" data-new="chat"><span aria-hidden="true">💬</span> New chat</button>
+  <button role="menuitem" tabindex="-1" data-new="chat"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-chat"/></svg></span> New chat</button>
   <button role="menuitem" tabindex="-1" data-new="project"><span aria-hidden="true">▤</span> New project</button>
   <hr>
-  <button role="menuitem" tabindex="-1" data-new="image"><span aria-hidden="true">🖼</span> New image</button>
+  <button role="menuitem" tabindex="-1" data-new="image"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-image"/></svg></span> New image</button>
   <button role="menuitem" tabindex="-1" data-new="cad"><span aria-hidden="true">◇</span> New 3D model</button>
 </div>
 <div id="task-ctx" class="ctx-menu hidden" role="menu"></div>

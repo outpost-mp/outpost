@@ -189,7 +189,7 @@ async function loadSecurity() {
     const lk = settings ? settings.locked_ips || [] : [];
     $('sec-lock').textContent = settings ? `${settings.login_failures} failed sign-in${settings.login_failures === 1 ? '' : 's'} in the last 15 minutes.` + (lk.length ? ` Locked out: ${lk.join(', ')}.` : '') + ' After 10 failures an address is blocked for 15 minutes.' : '';
     setHTML('sessions-list', ss.map((s) => `<div class="rowline"><span>${esc(s.ip || 'unknown')} · ${esc((s.ua || '').slice(0, 60))} <span class="muted">· signed in ${ago(s.created)}</span>${s.current ? ' ' + pill('done', 'this browser') : ''}</span>${s.current ? '' : `<button class="danger" data-sess="${esc(s.id)}">Sign out</button>`}</div>`).join('') || '<p class="muted">None</p>');
-    setHTML('tokens-list', tk.map((t) => `<div class="rowline"><span>${esc(t.name)}${t.scope === 'chat' ? ' ' + pill('ready', 'chat only') : t.scope === 'images' ? ' ' + pill('ready', 'chat and pictures') : t.scope === 'mcp' ? ' ' + pill('ready', 'MCP only') : t.scope === 'run' ? ' ' + pill('ready', 'run saved tasks') : ' ' + pill('warn', 'full access')} <span class="muted">${t.owner && !t.mine ? '· ' + esc(t.owner) + ' ' : ''}· created ${ago(t.created)}${t.last_used && !t.last_used.startsWith('0001') ? ' · last used ' + ago(t.last_used) : ' · never used'}</span></span><button class="danger" data-tok="${esc(t.id)}">Revoke</button></div>`).join('') || '<p class="muted">No tokens yet.</p>');
+    setHTML('tokens-list', tk.map((t) => `<div class="rowline"><span>${esc(t.name)}${t.scope === 'chat' ? ' ' + pill('ready', 'chat only') : t.scope === 'images' ? ' ' + pill('ready', 'chat and images') : t.scope === 'mcp' ? ' ' + pill('ready', 'MCP only') : t.scope === 'run' ? ' ' + pill('ready', 'run saved tasks') : ' ' + pill('warn', 'full access')} <span class="muted">${t.owner && !t.mine ? '· ' + esc(t.owner) + ' ' : ''}· created ${ago(t.created)}${t.last_used && !t.last_used.startsWith('0001') ? ' · last used ' + ago(t.last_used) : ' · never used'}</span></span><button class="danger" data-tok="${esc(t.id)}">Revoke</button></div>`).join('') || '<p class="muted">No tokens yet.</p>');
     setHTML('agent-hint', 'To connect an editor, agent or Claude Code, create a token (Chat only, or MCP only for MCP clients) and see <b>Connect a tool</b> below.');
     connectRender();
     if (!admin) return;
@@ -252,13 +252,13 @@ async function saveSettings(body, msg) {
 // Asked once, when the first cloud key is saved: money should have a limit before the first task, not after the bill.
 async function askMonthlyCap() {
   if (!settings || settings.monthly_cap_usd > 0 || settings.monthly_cap_asked) return;
-  const v = await askText('Set a monthly limit for cloud models?', '25', { ok: 'Set limit', no: 'No limit', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time under Spending.' });
+  const v = await askText('Set a monthly cap for cloud models?', '25', { ok: 'Set cap', no: 'No cap', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time under Spending.' });
   const n = v === null ? 0 : Number(String(v).replace(/^\$/, ''));
   try {
     const cap = Number.isFinite(n) && n > 0 ? n : 0;
     await post('/api/spending/cap', { cap_usd: cap });
     settings.monthly_cap_usd = cap; settings.monthly_cap_asked = true;
-    toast(n > 0 ? `Monthly limit set to $${n}` : 'No monthly limit. Set one any time under Spending.');
+    toast(n > 0 ? `Monthly cap set to $${n}` : 'No monthly cap. Set one any time under Spending.');
     refresh();
   } catch (e) { toast(e.message); }
 }
@@ -359,9 +359,9 @@ $('cfg-file').onchange = async () => {
 $('set-health-save').onclick = () => {
   const a = parseInt($('set-health-amber').value, 10), r = parseInt($('set-health-red').value, 10);
   if (!(a >= 1) || !(r > a)) return toast('Red must be more points than amber, and amber at least 1');
-  saveSettings({ health_amber: a, health_red: r }, 'Health colours saved');
+  saveSettings({ health_amber: a, health_red: r }, 'Health colors saved');
 };
-$('set-health-default').onclick = () => saveSettings({ health_amber: 5, health_red: 15 }, 'Health colours reset to 5 and 15');
+$('set-health-default').onclick = () => saveSettings({ health_amber: 5, health_red: 15 }, 'Health colors reset to 5 and 15');
 
 async function loadScorecard() {
   const r = await api('/api/scorecard').catch(() => null);
@@ -371,7 +371,7 @@ async function loadScorecard() {
     `<tr><td>${esc(x.model)}</td><td>${esc(x.language || '—')}</td><td>${x.subtasks}</td><td>${Math.round(100 * x.clean / x.subtasks)}%</td><td>${x.retries}</td><td>${x.review_fixed}</td></tr>`).join('')}</tbody></table></div>`);
 }
 
-// ---------- Settings → Connect a tool: snippets for the OpenAI, Anthropic and Ollama APIs ----------
+// ---------- Settings → Security and tokens → Connect a tool: snippets for the OpenAI, Anthropic and Ollama APIs ----------
 let connectTab = 'openai';
 function connectRender() {
   const o = esc(location.origin), box = (t) => `<div class="codebox"><span>${t}</span><button data-copy-text="${t.replace(/"/g, '&quot;')}">Copy</button></div>`;
