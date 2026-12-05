@@ -237,12 +237,20 @@ async function pjStartTask(text) {
 // button that answers it when it waits on you. The full detail is in the Threads pane.
 // A task opens beside its conversation (the route sends one a plain chat started to #/chat/<chat>/tasks/<id>).
 const pjTaskHref = (t) => '#/tasks/' + esc(t.id);
+// The plan's steps under a task card: waiting, working, done and failed, by title (open while the task works).
+const PJ_STEP_ICON = { pending: 'queued', running: 'work', reviewing: 'work', done: 'done', failed: 'failed' };
+function pjSteps(t, f) {
+  const st = (f && f.steps) || [];
+  if (st.length < 2) return '';
+  const done = st.filter((x) => x.status === 'done').length;
+  return `<details class="pj-steps" ${WORKING.includes(t.status) ? 'open' : ''}><summary>${done} of ${st.length} steps done</summary><ul>${st.map((x) => `<li>${statusIcon(PJ_STEP_ICON[x.status] || 'queued', x.status)}<span>${esc(x.title)}</span></li>`).join('')}</ul></details>`;
+}
 function pjTaskLine(t, f) {
   const tone = taskTone(t);
   const href = pjTaskHref(t);
   const act = t.needs_you ? `<a class="pj-open" href="${href}"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>` : '';
   return `<div class="pj-tline ${t.resolved ? 'resolved' : ''}">${statusIcon(taskIconKey(t))}<span class="pj-curve" aria-hidden="true"></span><a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
-    <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t))}</span>${WORKING.includes(t.status) && f ? pjStrip(f.subtasks, 'strip pj-mini') : ''}${act}</div>`;
+    <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t))}</span>${WORKING.includes(t.status) && f ? pjStrip(f.subtasks, 'strip pj-mini') : ''}${act}</div>${pjSteps(t, f)}`;
 }
 function pjTaskCards(ids) {
   if (!(ids || []).length) return '';

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -163,5 +164,61 @@ func TestAPICORS(t *testing.T) {
 	}
 	if rec := pre("http://localhost:3000"); rec.Header().Get("Access-Control-Allow-Origin") != "http://localhost:3000" {
 		t.Fatal("listed origin")
+	}
+}
+
+func TestV1PreviousResponse(t *testing.T) {
+	c, _, specs, mu := compatMux(t)
+	m := http.NewServeMux()
+	c.openAIRoutes(m)
+	hdr := map[string]string{"Authorization": "Bearer tok"}
+	post := func(body string, h map[string]string) (int, map[string]any) {
+		rec := send(m, "POST", "/v1/chat/completions", body, h)
+		var out map[string]any
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+	code, first := post(`{"model":"auto","messages":[{"role":"system","content":"Be brief."},{"role":"user","content":"one"}]}`, hdr)
+	if code != 200 || first["timings"] == nil {
+		t.Fatalf("first %d %v", code, first)
+	}
+	id, _ := first["id"].(string)
+	// Only the new message is sent; the node sees system, user, assistant, user.
+	code, _ = post(`{"model":"auto","previous_response_id":"`+id+`","messages":[{"role":"user","content":"two"}]}`, hdr)
+	if code != 200 {
+		t.Fatalf("second %d", code)
+	}
+	mu.Lock()
+	got := (*specs)[len(*specs)-1].Messages
+	mu.Unlock()
+	if len(got) != 4 || got[0].Role != "system" || got[1].Content != "one" || got[2].Role != "assistant" || got[3].Content != "two" {
+		t.Fatalf("history %+v", got)
+	}
+	// A new system message replaces the saved one.
+	post(`{"model":"auto","previous_response_id":"`+id+`","messages":[{"role":"system","content":"Be loud."},{"role":"user","content":"three"}]}`, hdr)
+	mu.Lock()
+	got = (*specs)[len(*specs)-1].Messages
+	mu.Unlock()
+	if len(got) != 4 || got[0].Content != "Be loud." {
+		t.Fatalf("system replaced %+v", got)
+	}
+	// Unknown ids, another person's answers and store:false all answer 404 the same way.
+	if code, _ := post(`{"model":"auto","previous_response_id":"chatcmpl-nope","messages":[{"role":"user","content":"x"}]}`, hdr); code != 404 {
+		t.Fatalf("unknown id: %d", code)
+	}
+	c.v1State.save("chatcmpl-theirs", "someone-else", []ChatMessage{{Role: "user", Content: "secret"}})
+	if code, _ := post(`{"model":"auto","previous_response_id":"chatcmpl-theirs","messages":[{"role":"user","content":"x"}]}`, hdr); code != 404 {
+		t.Fatalf("other owner: %d", code)
+	}
+	_, ns := post(`{"model":"auto","store":false,"messages":[{"role":"user","content":"x"}]}`, hdr)
+	if code, _ := post(`{"model":"auto","previous_response_id":"`+ns["id"].(string)+`","messages":[{"role":"user","content":"y"}]}`, hdr); code != 404 {
+		t.Fatalf("store false: %d", code)
+	}
+	// The cap keeps memory bounded.
+	for i := 0; i < v1StateMax+20; i++ {
+		c.v1State.save("id"+strconv.Itoa(i), "o", nil)
+	}
+	if len(c.v1State.m) > v1StateMax {
+		t.Fatalf("kept %d", len(c.v1State.m))
 	}
 }

@@ -94,7 +94,7 @@ saved with the chat on the controller (`chats/<id>-images/`), shown again when y
 with the chat. A node gets them only inside the request, in memory, and keeps nothing. Later messages
 resend only the newest 3 images, so a long chat does not fill the model's context.
 
-**Documents in chats.** **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
+**Documents in chats.** **Add from link** in the ＋ menu fetches a web page (as readable text, named by its title), a PDF, or a Word, Excel, OpenDocument, CSV or text file from a link and adds it as one of the message's documents. Links to internal addresses are refused unless Settings allows them; YouTube captions are not read. **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
 together: PDF, Word (`.docx`), Excel (`.xlsx`), OpenDocument text (`.odt`), CSV, and plain-text or source files such as JSON, YAML, XML, logs, Markdown and code (read as UTF-8 text, as they are). You can drop files anywhere over the chat window, not only on the composer. The controller reads
 each into plain text when you send (a pure-Go reader, nothing to install): PDF text with `[page N]`
 marks, Word and ODT paragraphs and tables, each Excel sheet as tab-separated rows under `[sheet name]`
@@ -292,6 +292,14 @@ An AI agent can use the cluster as its model backend, so the computing happens o
    `auto` (or a name from `GET /v1/models`).
 3. Revoke the token in the same place to cut the agent off.
 
+**Continuing an answer.** A client can skip resending its history: put the `id` of an earlier chat answer in
+`previous_response_id` and send only the new messages. Outpost puts the saved conversation in front (a system
+message in the new request replaces the saved one). Conversations are kept in the controller's memory only, for 24 hours
+and for the newest 200 answers, and only the token's owner can continue them, so after a restart or a long pause the
+answer is a 404 (`previous_response_id is unknown or has expired`) and the client sends the whole conversation
+again. `"store": false` keeps a request out. Every answer, with or without this, also carries a `timings` block
+(`prompt_tokens`, `cached_tokens`, `completion_tokens`, `tokens_per_second`; in a stream it is on the last chunk).
+
 Agents that call tools work when the model's own chat template supports tools (nodes start llama-server
 with `--jinja`; `tool_choice`, `top_p`, `seed`, penalties, `response_format` and
 `stream_options.include_usage` are passed through). Requests share free model slots with chat, so a busy
@@ -478,6 +486,10 @@ Editors that send long prompts or many tools do better with a large local model.
 **Untested:** all of the editor configs above. The field names follow each editor's documentation and may
 have changed in your version; the server side is the same `/mcp` and `/v1` endpoints tested elsewhere.
 **Untested:** real Claude Code and Claude Desktop; tested with Go tests and curl on the local test rig.
+
+### Quoted replies and step lists
+
+**↩ Reply** under any message quotes it in your next one: a bar above the box shows what you are replying to (✕ cancels it), the sent message shows the quote, and the model is given the quoted text as a `> quote` line ahead of your message. Editing the message or answering again keeps the quote. In a project conversation, each task card the planner started also lists the plan's steps by title with waiting, working, done and failed icons (open while the task works, "3 of 5 steps done" when folded). You only see the steps of your own tasks.
 
 ### Cluster tools in chat
 
