@@ -16,6 +16,9 @@ func TestMain(m *testing.M) {
 		runSandboxChild(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "browse-driver" {
+		os.Exit(runBrowseDriver(os.Args[2:]))
+	}
 	if strings.HasPrefix(filepath.Base(os.Args[0]), "rpc-server") {
 		runFakeRPCServer(os.Args[1:]) // stands in for ggml-rpc-server in node_rpc_test.go
 		return
