@@ -1013,3 +1013,36 @@ $('fb-editor').addEventListener('keydown', (e) => {
   if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '\t'); }
   if (e.key === 's' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('fb-save').click(); }
 });
+
+// Read-only share links (taskshare.go): make, copy and revoke the links of one task.
+let shareTask = null;
+async function renderShareList() {
+  const box = $('share-list');
+  try {
+    const list = await api(`/api/tasks/${shareTask}/shares`);
+    box.innerHTML = list.length ? list.map((s) => `<div class="row"><span>Made ${esc(ago(s.created))} ago · ${s.expires ? (s.expired ? 'expired' : 'expires ' + esc(new Date(s.expires).toLocaleDateString())) : 'never expires'} · ${s.views} view${s.views === 1 ? '' : 's'}${s.last_used ? ', last ' + esc(ago(s.last_used)) + ' ago' : ''}</span> <button class="small danger" data-share-revoke="${esc(s.id)}">Revoke</button></div>`).join('') : 'None yet.';
+  } catch (e) { box.textContent = 'Could not load the links: ' + e.message; }
+}
+function openShareDialog(id) {
+  shareTask = id;
+  $('share-new').classList.add('hidden'); $('share-url').value = ''; $('share-err').classList.add('hidden');
+  renderShareList();
+  openModal('modal-share');
+}
+$('share-make').addEventListener('click', async () => {
+  $('share-err').classList.add('hidden');
+  try {
+    const r = await post(`/api/tasks/${shareTask}/shares`, { expires_days: Number($('share-days').value) });
+    $('share-url').value = location.origin + r.path;
+    $('share-new').classList.remove('hidden');
+    $('share-url').select();
+    renderShareList();
+  } catch (e) { $('share-err').textContent = e.message; $('share-err').classList.remove('hidden'); }
+});
+$('share-copy').addEventListener('click', async () => { try { await copyText($('share-url').value); toast('Link copied'); } catch (e) { toast('Copy failed: ' + e.message); } });
+$('share-list').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-share-revoke]');
+  if (!b) return;
+  try { await api(`/api/tasks/${shareTask}/shares/${encodeURIComponent(b.dataset.shareRevoke)}`, { method: 'DELETE' }); toast('Link revoked'); renderShareList(); }
+  catch (er) { toast('Revoke failed: ' + er.message); }
+});

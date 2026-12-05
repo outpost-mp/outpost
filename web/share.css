@@ -1,0 +1,21 @@
+/* The public read-only task page (taskshare.go). Same tokens as the app; follows the system theme. */
+:root { color-scheme: light dark; --bg: #f6f6f3; --panel: #ffffff; --ink: #1c1c1a; --muted: #6b6b66; --line: #e3e2dc; --accent: #2a66d0; --code-bg: #15161a; --code-ink: #e6e6e1; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+@media (prefers-color-scheme: dark) { :root { --bg: #121314; --panel: #1b1c1e; --ink: #ececea; --muted: #9a9a95; --line: #2c2d30; --accent: #5b8ff0; --code-bg: #0c0d0f; } }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); }
+.share { max-width: 820px; margin: 0 auto; padding: 24px 16px 48px; }
+.share h1 { font-size: 20px; margin: 4px 0 8px; overflow-wrap: anywhere; }
+.share h2 { font-size: 15px; margin: 24px 0 8px; }
+.share h3 { font-size: 12px; margin: 0 0 4px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.note, .size { color: var(--muted); font-size: 12px; margin: 0; }
+.meta { color: var(--muted); margin: 0; }
+.chip { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink); font-size: 12px; }
+.mono, .files a { font-family: var(--mono); font-size: 12.5px; }
+.files { list-style: none; margin: 0 0 12px; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.files li { padding: 6px 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.files li:last-child { border-bottom: 0; }
+.btn { display: inline-block; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); text-decoration: none; }
+.msg { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 0 0 10px; }
+.msg .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg ol { margin: 6px 0 0; padding-left: 22px; }
+.code { background: var(--code-bg); color: var(--code-ink); font: 12.5px/1.45 var(--mono); padding: 12px 14px; border-radius: 10px; overflow-x: auto; white-space: pre; }

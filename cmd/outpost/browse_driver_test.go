@@ -5,11 +5,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -196,6 +200,63 @@ func TestBrowseDriverRealChromium(t *testing.T) {
 	}
 	if len(r.Console) == 0 || !strings.Contains(r.Console[0], "clicked") {
 		t.Fatalf("console %v", r.Console)
+	}
+}
+
+// B-0: the driver stops at once, with the reason, when this process cannot listen on loopback.
+func TestBrowseDriverFailsFastWhenLoopbackBlocked(t *testing.T) {
+	old := localListenProbe
+	localListenProbe = func() error { return errors.New("operation not permitted") }
+	defer func() { localListenProbe = old }()
+	var stderr bytes.Buffer
+	oldErr := os.Stderr
+	r, w, _ := os.Pipe()
+	os.Stderr = w
+	code := runBrowseDriver([]string{"--chrome", "/nonexistent", "--target", "http://localhost:3000/", "--start", "true", "--wait-url", "http://localhost:3000/"})
+	w.Close()
+	os.Stderr = oldErr
+	io.Copy(&stderr, r)
+	if code == 0 || !strings.Contains(stderr.String(), "strict sandbox blocks local network") {
+		t.Fatalf("code %d: %s", code, stderr.String())
+	}
+}
+
+// With a real Chromium: file and app targets both open under the strict sandbox with a network namespace
+// (checked 2026-12-05 for roadmap agent-browse-tool). Skipped where user namespaces are blocked.
+func TestBrowseDriverRealChromiumStrict(t *testing.T) {
+	chrome := os.Getenv("OUTPOST_TEST_CHROME")
+	if chrome == "" || runtime.GOOS != "linux" {
+		t.Skip("set OUTPOST_TEST_CHROME to a Chromium binary (Linux)")
+	}
+	if !slices.Contains(sandboxLayers(sandboxStrict), "netns") {
+		t.Skip("no network namespace here, so strict blocks localhost (the case the driver refuses)")
+	}
+	exe, _ := os.Executable()
+	for _, app := range []bool{false, true} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "index.html"), []byte(`<!doctype html><title>Demo</title><h1>Hi</h1>`), 0o644)
+		argv := []string{exe, "browse-driver", "--chrome", chrome, "--target", "index.html"}
+		if app {
+			ln, _ := net.Listen("tcp", "127.0.0.1:0")
+			port := ln.Addr().(*net.TCPAddr).Port
+			ln.Close()
+			addr := fmt.Sprintf("http://127.0.0.1:%d/", port)
+			argv = []string{exe, "browse-driver", "--chrome", chrome, "--target", addr + "index.html", "--start",
+				fmt.Sprintf("python3 -m http.server %d --bind 127.0.0.1", port), "--wait-url", addr}
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = dir
+		pol := buildSandboxPolicy(sandboxInput{Mode: sandboxStrict, Dir: dir, ToolDir: t.TempDir(), CacheDir: t.TempDir(), HostEnv: os.Environ(),
+			ExtraRO: []string{exe, filepath.Dir(filepath.Dir(chrome)), "/proc"}, Argv: argv})
+		_ = os.MkdirAll(pol.Tmp, 0o700)
+		if e := sandboxWrap(cmd, pol); e != nil {
+			t.Skipf("sandbox unavailable: %v", e)
+		}
+		var so, se bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &so, &se
+		if err := cmd.Run(); err != nil || !strings.Contains(so.String(), `"text":"# Hi"`) {
+			t.Fatalf("app=%v: %v\nstdout=%s\nstderr=%s", app, err, so.String(), se.String())
+		}
 	}
 }
 

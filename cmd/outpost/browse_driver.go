@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -485,6 +486,33 @@ func (p *browsePage) key(ctx context.Context, k string) error {
 	return nil
 }
 
+// browseNoLocalNet is what the model and the owner read when an app cannot start here: a strict sandbox that
+// could not use a network namespace blocks TCP with Landlock, localhost included.
+const browseNoLocalNet = "this node's strict sandbox blocks local network connections, so the app cannot be started or opened here. Open project files instead (such as index.html), or set this node's sandbox to basic"
+
+// localListenProbe checks that this process may listen on the loopback interface. A variable so tests can
+// stand in for a blocked sandbox.
+var localListenProbe = func() error {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	return l.Close()
+}
+
+// shortTempDir makes a folder with a short path for the browser's socket. Inside the exec sandbox TMPDIR is
+// under the job folder, whose path can be long; /dev/shm is writable there and short. Not found: use TMPDIR as is.
+func shortTempDir() (string, bool) {
+	if len(os.TempDir()) < 60 { // short enough already; /dev/shm is memory, so do not leave folders there needlessly
+		return "", false
+	}
+	if st, err := os.Stat("/dev/shm"); err != nil || !st.IsDir() {
+		return "", false
+	}
+	d, err := os.MkdirTemp("/dev/shm", "ob")
+	return d, err == nil
+}
+
 // ---- the subcommand ----
 
 // runBrowseDriver is `outpost browse-driver --chrome BIN --target T [--actions JSON] [--start CMD --wait-url URL]`.
@@ -512,6 +540,9 @@ func runBrowseDriver(args []string) int {
 		return fail("%v", err)
 	}
 	if *start != "" {
+		if err := localListenProbe(); err != nil {
+			return fail("%s", browseNoLocalNet)
+		}
 		if _, err := browseTarget(*waitURL, cwd); err != nil || !strings.HasPrefix(*waitURL, "http") {
 			return fail("--wait-url must be a local http address")
 		}
@@ -552,6 +583,10 @@ func runBrowseDriver(args []string) int {
 		"--disable-background-networking", "--user-data-dir=" + profile, "--window-size=1280,900",
 		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "about:blank"}
 	cmd := exec.CommandContext(context.Background(), *chrome, cargs...)
+	if tmp, ok := shortTempDir(); ok { // Chromium puts a unix socket in TMPDIR, and its path may not exceed about 100 characters
+		defer os.RemoveAll(tmp)
+		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
+	}
 	cmd.ExtraFiles = []*os.File{toChromeR, fromChromeW} // file descriptors 3 and 4 in the browser
 	setProcGroup(cmd)
 	if err := cmd.Start(); err != nil {

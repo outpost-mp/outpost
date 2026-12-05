@@ -283,7 +283,7 @@ for a short summary and the round continues with whatever it changed.
   screenshots). It is offered only when an exec node has Chromium (the **Install Chromium** button on the Nodes
   page), a Linux or macOS node new enough to run helper jobs, and, for plain users, the same file-sandbox rule as
   screenshots. The browser talks to the helper through a pipe (no debugging port other jobs could reach) and
-  cannot fetch anything beyond `localhost`: besides blocking names, the driver checks every request, so a page cannot reach a machine by its numeric address either (those requests are listed under failed requests as `blocked …`). No pictures go to the model, no logins or cookies are kept, and it
+  cannot fetch anything beyond `localhost`: besides blocking names, the driver checks every request, so a page cannot reach a machine by its numeric address either (those requests are listed under failed requests as `blocked …`). Opening the app's address needs working loopback: a node whose strict sandbox could not get a network namespace (it blocks TCP with kernel rules, localhost included) is skipped for app targets, and the agent is told to open project files instead; file targets work in every sandbox mode. No pictures go to the model, no logins or cookies are kept, and it
   does not run in chat, only in agent mode.
 - **`ask_user`** posts a question in the thread with optional buttons. Only that subtask waits;
   other subtasks keep going. A fix round has the whole task waiting. If the controller restarts
@@ -406,6 +406,8 @@ running the step).
 - **Model scorecard** (Settings): per model and language, how many subtasks it wrote, how many were *clean*
   (accepted on the first try, not changed by the reviewer, and the task's tests passed without a fix round),
   retries and reviewer changes. Counted when a task finishes. It is for your information; routing does not use it.
+
+- **Read-only share links:** the task's ⋯ menu has "Share read-only link…". Pick an expiry (1, 7 (default) or 30 days, or never), create the link and copy it; it is shown once. Anyone who has it can read the conversation, plan titles and files in a plain page without signing in, and download the .zip once the task has finished; they cannot change anything. The page leaves out the activity log, test and build output, costs, models and nodes, but the messages and files themselves may hold private text, so share it only with people you trust. The dialog lists the task's links with views and last use, and Revoke ends one at once. Only the task's owner or an admin can make links (a script token cannot), a task can have 20, and deleting the task, disabling its owner or letting the link expire all end it. Create and revoke are in the audit log.
 
 ## Saved and scheduled tasks
 
