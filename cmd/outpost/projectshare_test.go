@@ -277,3 +277,25 @@ func TestMemberChatBlocksStartMemberTasks(t *testing.T) {
 		t.Fatalf("the member's prompt shows the wrong tasks:\n%s", s)
 	}
 }
+
+// Only the owner changes the Agent commands policy (it limits what the owner's project may run); a member who
+// can edit keeps the setting as it is, and a pending invite can be picked in the share dialog.
+func TestAgentCommandsOwnerOnlyAndPendingInvites(t *testing.T) {
+	c, call := shareFixture(t)
+	c.users = append(c.users, &User{ID: "uE", Name: "Pending", Role: roleUser, InviteHash: "x"})
+	if code, _ := call("C", "POST", "/api/projects/pA", `{"agent_commands":"ask_all"}`); code != 403 {
+		t.Fatalf("a member changed the policy: %d", code)
+	}
+	if code, _ := call("C", "POST", "/api/projects/pA", `{"agent_commands":""}`); code != 200 {
+		t.Fatalf("leaving the policy as it is should save: %d", code)
+	}
+	if code, _ := call("A", "POST", "/api/projects/pA", `{"agent_commands":"ask_all"}`); code != 200 {
+		t.Fatalf("the owner could not set it: %d", code)
+	}
+	if code, _ := call("C", "POST", "/api/projects/pA", `{"agent_commands":""}`); code != 403 {
+		t.Fatalf("a member relaxed the policy: %d", code)
+	}
+	if _, body := call("B", "GET", "/api/users/names", ""); !strings.Contains(body, "Pending") {
+		t.Fatalf("pending invite missing from the share dialog: %s", body)
+	}
+}
