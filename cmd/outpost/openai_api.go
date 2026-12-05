@@ -144,6 +144,8 @@ type v1Request struct {
 	StreamOptions    struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options"`
+	PreviousResponseID string `json:"previous_response_id"` // continue an earlier answer (openai_state.go)
+	Store              *bool  `json:"store"`                // false: do not keep this answer for continuing
 }
 
 func (m v1Message) toChat() (ChatMessage, error) {
@@ -236,6 +238,24 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 		oaiError(w, 400, "invalid_request_error", err.Error())
 		return
 	}
+	owner := ""
+	if u := c.identify(r); u != nil {
+		owner = u.ID
+	}
+	if req.PreviousResponseID != "" {
+		saved, err := c.v1State.history(req.PreviousResponseID, owner)
+		if err != nil {
+			oaiError(w, 404, "invalid_request_error", err.Error())
+			return
+		}
+		spec.Messages = v1WithHistory(saved, spec.Messages)
+	}
+	history := spec.Messages // what the answer continues, kept for the next turn
+	keep := func(out *InferenceOutput, id string) {
+		if req.Store == nil || *req.Store {
+			c.v1State.save(id, owner, append(append([]ChatMessage(nil), history...), v1AssistantMessage(out)))
+		}
+	}
 	model := strings.TrimSpace(req.Model)
 	if model == "outpost" {
 		model = "auto"
@@ -280,7 +300,8 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 			msg["tool_calls"] = out.ToolCalls
 			finish = "tool_calls"
 		}
-		writeJSON(w, 200, map[string]any{"id": id, "object": "chat.completion", "created": created, "model": out.Model,
+		keep(out, id)
+		writeJSON(w, 200, map[string]any{"id": id, "object": "chat.completion", "created": created, "model": out.Model, "timings": v1Timings(out),
 			"choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": finish}},
 			"usage": map[string]any{"prompt_tokens": out.PromptTokens, "completion_tokens": out.OutputTokens, "total_tokens": out.PromptTokens + out.OutputTokens,
 				"prompt_tokens_details": map[string]int{"cached_tokens": out.CachedTokens}}})
@@ -374,7 +395,10 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 				}
 				finish = "tool_calls"
 			}
-			chunk(map[string]any{}, finish)
+			keep(res.out, id)
+			b, _ := json.Marshal(map[string]any{"id": id, "object": "chat.completion.chunk", "created": created, "model": modelName,
+				"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}}, "timings": v1Timings(res.out)})
+			fmt.Fprintf(w, "data: %s\n\n", b)
 			fmt.Fprint(w, "data: [DONE]\n\n")
 			fl.Flush()
 			return
