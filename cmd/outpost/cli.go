@@ -239,7 +239,7 @@ func cliUsage(w io.Writer) int {
   outpost task list [--all] [--json]
   outpost task get ID [--files DIR] [--json]
   outpost task cancel ID
-  outpost task approve ID   (a plan held for a click is never approved from here)
+  outpost task approve ID   (a plan held for a click needs a token made with "May approve held plans")
   outpost task run "PROMPT" [--project P] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h] [--json]
 
 common flags: --controller URL (OUTPOST_CONTROLLER), --fingerprint SHA256 (OUTPOST_FINGERPRINT), --trust
@@ -656,9 +656,8 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 		}
 		switch t.Status {
 		case "awaiting_approval":
-			if t.HoldReason != "" {
-				// The hold exists because outside text was involved: a script must not click it away.
-				fmt.Fprintf(errOut, "the plan is held for a click: %s\napprove it in the web UI (task %s); --approve never approves a held plan\n", t.HoldReason, id)
+			if t.HoldReason != "" && !approve {
+				fmt.Fprintf(errOut, "the plan is held for a click: %s\napprove it in the web UI (task %s)\n", t.HoldReason, id)
 				return cliNeedsYou
 			}
 			if approve && !approved {
@@ -666,6 +665,10 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 				if b, code, err := c.do("POST", "/api/tasks/"+url.PathEscape(id)+"/approve", strings.NewReader("{}"), "application/json"); err != nil {
 					fmt.Fprintln(errOut, "error:", err)
 					return cliConnError
+				} else if code == 403 && t.HoldReason != "" {
+					// The controller decides: only a token made with "May approve held plans" gets past a hold.
+					fmt.Fprintf(errOut, "the plan is held for a click: %s\n%v (task %s)\n", t.HoldReason, apiError(code, b), id)
+					return cliNeedsYou
 				} else if code/100 != 2 {
 					fmt.Fprintln(errOut, "error:", apiError(code, b))
 					return cliFailed
@@ -738,21 +741,14 @@ func cliTaskAct(verb string, args []string, out, errOut io.Writer) int {
 	if c == nil {
 		return code
 	}
-	if verb == "approve" {
-		var t cliTaskView
-		if _, err := c.getJSON("/api/tasks/"+url.PathEscape(id), &t); err != nil {
-			fmt.Fprintln(errOut, "error:", err)
-			return cliConnError
-		}
-		if t.HoldReason != "" {
-			fmt.Fprintf(errOut, "the plan is held for a click: %s\napprove it in the web UI (task %s)\n", t.HoldReason, id)
-			return cliNeedsYou
-		}
-	}
 	b, status, err := c.do("POST", "/api/tasks/"+url.PathEscape(id)+"/"+verb, strings.NewReader("{}"), "application/json")
 	if err != nil {
 		fmt.Fprintln(errOut, "error:", err)
 		return cliConnError
+	}
+	if status == 403 && verb == "approve" {
+		fmt.Fprintln(errOut, apiError(status, b)) // a held plan and a token without the right: a person is needed
+		return cliNeedsYou
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))
