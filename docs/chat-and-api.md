@@ -92,7 +92,7 @@ with the chat. A node gets them only inside the request, in memory, and keeps no
 resend only the newest 3 images, so a long chat does not fill the model's context.
 
 **Documents in chats.** **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
-together: PDF, Word (`.docx`), Excel (`.xlsx`), OpenDocument text (`.odt`) and CSV. The controller reads
+together: PDF, Word (`.docx`), Excel (`.xlsx`), OpenDocument text (`.odt`), CSV, and plain-text or source files such as JSON, YAML, XML, logs, Markdown and code (read as UTF-8 text, as they are). You can drop files anywhere over the chat window, not only on the composer. The controller reads
 each into plain text when you send (a pure-Go reader, nothing to install): PDF text with `[page N]`
 marks, Word and ODT paragraphs and tables, each Excel sheet as tab-separated rows under `[sheet name]`
 (formulas as their last saved values), CSV as it is. The message shows a chip per document with its
