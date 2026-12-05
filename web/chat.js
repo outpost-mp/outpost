@@ -308,7 +308,7 @@ function chatBubble(m, i, last) {
     }).join('')}</div>` : '';
     const started = (m.tasks || []).length; // a message that started a task (project conversations) is not answered, so it is not edited
     const acts = `<div class="chat-acts">${chatVer(m, busy)}${started ? '' : `<button data-edit="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Change this message and answer again">✎ Edit</button>`}<button data-copy-msg="${i}" title="Copy the text">⧉ Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one">↩ Reply</button>`}${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
-    const fwd = chatProject && chatCur.parent_id && i === 0 ? `<div class="pj-fwd">${EMBED ? 'Forwarded from project chat' : `<a href="#/projects/${esc(chatProject)}/chats/${esc(chatCur.parent_id)}">Forwarded from project chat</a>`} ⤴</div>` : '';
+    const fwd = chatProject && chatCur.parent_id && (i === 0 || m.from) ? `<div class="pj-fwd">${EMBED ? 'Forwarded from project chat' : `<a href="#/projects/${esc(chatProject)}/chats/${esc(chatCur.parent_id)}">Forwarded from project chat</a>`} ⤴</div>` : '';
     const ago = chatProject && m.at && typeof pjAgo === 'function' ? `<div class="pj-ago">${esc(pjAgo(m.at))}</div>` : '';
     return `<div class="bubble-row"><div class="bubble-col${chatProject ? ' pj-ucol' : ''}"><div class="bubble" data-mid="${esc(m.id)}">${chatQuoteHTML(m)}${esc(m.text)}${pics}${docs}</div>${acts}${fwd}${ago}</div></div>${pjTaskCards(m.tasks)}`;
   }

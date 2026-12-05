@@ -33,7 +33,8 @@ Title: short name
 Brief: the owner's request in full and what to report back
 [/start thread]
 At most 3 per answer; say in one line what you started. Use [start task] when files should change.
-`
+Before you start a thread, check the thread list: if one already covers it, send that thread a message instead.
+` + threadBlockHints
 
 // projectInThreadGuidance is added to a thread's system prompt.
 const projectInThreadGuidance = `
@@ -77,6 +78,12 @@ func (ch *Chat) projectID() string {
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
 	return ch.ProjectID
+}
+
+func (ch *Chat) parentID() string {
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	return ch.ParentID
 }
 
 // mainChatID is the project chat's id ("" before the first message).
@@ -183,53 +190,52 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 		c.chats[ch.ID] = ch
 		c.chatMu.Unlock()
 		ch.mu.Lock()
-		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: b.brief, At: now})
+		ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: b.brief, From: threadFrom, At: now})
 		c.beginAnswerLocked(ch, nil, 0) // unlocks ch.mu
 		ids = append(ids, ch.ID)
 	}
 	return ids, nil
 }
 
-// projectThreadsState lists the project's newest threads and their latest answers for the project
-// chat, after the owner's newest message.
+// projectThreadsState lists the project's newest threads for the project chat, after the owner's newest
+// message: id, state (working, waiting on the owner, answered) and the latest answer, longer for the
+// newest few.
 func (c *Controller) projectThreadsState(p *Project, uid string) string {
 	type row struct {
 		title, id, state, last string
 		at                     time.Time
 	}
+	needs := c.threadsNeedingOwner(p, uid)
 	var rows []row
-	c.chatMu.Lock()
-	for _, ch := range c.chats {
+	for _, ch := range c.projectThreads(p, uid) {
 		ch.mu.Lock()
-		if ch.ProjectID == p.ID && ch.ParentID != "" && owns(uid, ch.Owner) {
-			r := row{title: ch.Title, id: ch.ID, state: "answered", at: ch.Updated}
-			if ch.Busy != "" {
-				r.state = "working"
+		r := row{title: ch.Title, id: ch.ID, state: threadStateLocked(ch, needs[ch.ID]), at: ch.Updated}
+		for i := len(ch.Messages) - 1; i >= 0; i-- {
+			if m := ch.Messages[i]; m.Role == "assistant" && m.Error == "" && m.Text != "" {
+				r.last = m.Text
+				break
 			}
-			for i := len(ch.Messages) - 1; i >= 0; i-- {
-				if m := ch.Messages[i]; m.Role == "assistant" && m.Error == "" && m.Text != "" {
-					r.last = m.Text
-					break
-				}
-			}
-			rows = append(rows, r)
 		}
 		ch.mu.Unlock()
+		rows = append(rows, r)
 	}
-	c.chatMu.Unlock()
 	if len(rows) == 0 {
 		return ""
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].at.After(rows[j].at) })
-	if len(rows) > 5 {
-		rows = rows[:5]
+	if len(rows) > maxThreadListed {
+		rows = rows[:maxThreadListed]
 	}
 	var b strings.Builder
 	b.WriteString("\nThreads in this project (newest first):\n")
-	for _, r := range rows {
+	for i, r := range rows {
 		fmt.Fprintf(&b, "- %s (%s) [%s]\n", r.title, r.id, r.state)
 		if r.last != "" {
-			fmt.Fprintf(&b, "  latest answer: %s\n", clip(oneLine(r.last), 400))
+			n := 400
+			if i < maxThreadFull {
+				n = 1200
+			}
+			fmt.Fprintf(&b, "  latest answer: %s\n", clip(oneLine(r.last), n))
 		}
 	}
 	return b.String()
