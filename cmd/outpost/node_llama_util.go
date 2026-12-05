@@ -29,6 +29,10 @@ func (n *Node) saveAutoload(ml *ModelLoad) {
 		os.Remove(n.autoloadPath())
 		return
 	}
+	if len(ml.RPCPeers) > 0 { // a TLS pool's tokens stay off the disk; the controller restarts pooled models itself
+		os.Remove(n.autoloadPath())
+		return
+	}
 	_ = os.MkdirAll(n.llamaDir(), 0o755)
 	b, _ := json.Marshal(ml)
 	_ = writeFileAtomic(n.autoloadPath(), b, 0o644)
@@ -46,7 +50,7 @@ func (n *Node) autoload() {
 	if n.currentRuntime() == nil {
 		return
 	}
-	if len(ml.RPC) > 0 {
+	if ml.pooled() {
 		return // pooled models are started by the controller once the helpers are back
 	}
 	if _, err := n.modelManifest(ml.Name); err != nil {

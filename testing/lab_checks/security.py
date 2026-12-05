@@ -1,0 +1,98 @@
+"""Security checks for the 2026-12 review fixes (docs/roadmap/lab-security-checks.md).
+llama-needs-key runs one read-only probe command on a node and exec-nodes-report only reads, so both are safe on the nightly schedule (read tier);
+open-exec-switch flips one setting and puts it back (write tier)."""
+from . import check, Skip
+
+PROBE = '''import re, sys, urllib.request, urllib.error
+ports = set()
+for f in ("/proc/net/tcp",):
+    try:
+        for line in open(f).read().splitlines()[1:]:
+            p = line.split()
+            if p[3] == "0A" and p[1].startswith("0100007F:"):
+                ports.add(int(p[1].split(":")[1], 16))
+    except OSError:
+        pass
+print("listeners", len(ports))
+for port in sorted(ports):
+    req = urllib.request.Request("http://127.0.0.1:%d/v1/chat/completions" % port, data=b'{"messages":[{"role":"user","content":"hi"}],"max_tokens":1}', headers={"Content-Type": "application/json"})
+    try:
+        code = urllib.request.urlopen(req, timeout=5).status
+    except urllib.error.HTTPError as e:
+        code = e.code
+    except Exception:
+        code = 0
+    print("port", port, code)
+'''
+
+
+def _exec_nodes(x):
+    return [n for n in x.online() if n.get("exec_enabled")]
+
+
+@check("security.llama-needs-key")
+def llama_needs_key(x):
+    """A process on the node itself cannot use llama-server without the key (row 71)."""
+    for n in _exec_nodes(x):
+        hb = n.get("heartbeat") or {}
+        if not (hb.get("loaded_model") and hb.get("inference_ready")):
+            continue
+        body = {"command": "python3 probe.py", "input_name": "probe.py", "input_text": PROBE, "timeout_s": 60}
+
+        def start():
+            code, res = x.call("POST", f"/api/nodes/{n['id']}/jobs", body)
+            if code == 409 and "busy" in str(res):
+                return None  # at its job limit: try again shortly
+            assert code == 200, f"starting the probe returned {code}: {str(res)[:150]}"
+            return res
+        try:
+            jid = x.wait("a free job slot on " + (n.get("name") or n["id"]), start, 90, 5)["job_id"]
+        except AssertionError:
+            raise Skip(f"{n.get('name')} stayed busy")
+
+        def done():
+            j = x.ok("GET", f"/api/jobs/{jid}")
+            return j if j.get("status") not in ("dispatched", "running") else None
+        job = x.wait("probe job on " + (n.get("name") or n["id"]), done, 90, 2)
+        out = (job.get("exec_output") or {}).get("stdout_tail", "")
+        if "listeners" not in out:
+            raise Skip(f"python3 is not available on {n.get('name')}: {((job.get('exec_output') or {}).get('stderr_tail') or '')[:80]}")
+        lines = [l.split() for l in out.splitlines() if l.startswith("port ")]
+        assert lines, f"no loopback service answered on {n.get('name')}: {out[:200]}"
+        bad = [l for l in lines if l[-1] == "200"]
+        assert not bad, f"{n.get('name')}: a loopback service answered a chat call with no key: {bad}"
+        return
+    raise Skip("no exec node has a loaded model")
+
+
+@check("security.open-exec-switch", "write")
+def open_exec_switch(x):
+    """The per-node 'everyone's commands' switch saves and reads back, then is put back (row 70)."""
+    nodes = _exec_nodes(x)
+    if not nodes:
+        raise Skip("no online node has exec enabled")
+    n = nodes[0]
+    was = bool(n.get("open_exec"))
+    x.later(lambda: x.ok("POST", f"/api/nodes/{n['id']}/settings", {"open_exec": was}), "restore open_exec")
+    x.ok("POST", f"/api/nodes/{n['id']}/settings", {"open_exec": not was})
+    now = [m for m in x.ok("GET", "/api/state").get("nodes") or [] if m["id"] == n["id"]][0]
+    assert bool(now.get("open_exec")) == (not was), now.get("open_exec")
+
+
+@check("security.exec-nodes-report")
+def exec_nodes_report(x):
+    """Every exec node reports its sandbox. Nodes with no file sandbox (Windows, macOS) are admin-only unless opened (rows 70, 71)."""
+    nodes = _exec_nodes(x)
+    if not nodes:
+        raise Skip("no online node has exec enabled")
+    for n in nodes:
+        h = n.get("hello") or {}
+        name = n.get("name") or n["id"]
+        if not h.get("sandbox"):
+            x.lab.say("warn", f"{name}: runs an older Outpost that does not report its sandbox")
+            continue
+        confined = any(l.startswith("landlock") for l in (h.get("sandbox_layers") or []))
+        if confined:
+            continue
+        state = "opened to everyone's commands" if n.get("open_exec") else "admin-only"
+        x.lab.say("info", f"{name}: no file sandbox here ({h.get('sandbox')}), so plain users' commands are {state}")

@@ -176,7 +176,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		Parallel  int      `json:"parallel"`
 		CPUMoe    string   `json:"cpu_moe"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || req.Name == "" {
 		writeJSON(w, 400, map[string]string{"error": "model name required"})
 		return
 	}
@@ -276,11 +276,11 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		if !c.poolingOn() {
 			return errors.New("memory pooling is off; enable it under Settings first")
 		}
-		endpoints, err := c.startHelpers(ctx, id, pool, build)
+		endpoints, peers, err := c.startHelpers(ctx, id, pool, build)
 		if err != nil {
 			return err
 		}
-		ml.RPC = endpoints
+		ml.RPC, ml.RPCPeers = endpoints, peers
 	}
 	// 2. model files (and the draft model's, for speculative decoding)
 	if err := c.ensureModelOnNode(ctx, id, nc, m); err != nil {
@@ -372,8 +372,34 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, nc *nodeC
 		if err := c.waitNodeOp(ctx, id, "model.push", m.Name, 24*time.Hour); err != nil {
 			return fmt.Errorf("copying the model: %w", err)
 		}
+		c.freeControllerCopy(id, m.Name)
 	}
 	return nil
+}
+
+// freeControllerCopy drops the controller's stored copy of a model once a node reports holding it, unless
+// Settings → Models says to keep copies. The node becomes the seed (other nodes copy from it over the LAN) and
+// the model stays in the library as a download from Hugging Face. Only a model with a Hugging Face source is
+// ever stored on the controller, so nothing is lost that cannot be fetched again.
+func (c *Controller) freeControllerCopy(nodeID, name string) {
+	c.mu.Lock()
+	keep := c.settings.KeepModelCopies
+	m := c.models[name]
+	stored := m != nil && m.Storage != "direct" && m.Status == "ready" && m.Repo != ""
+	for id, op := range c.nodeOps { // another node is still being sent this model from the controller's files
+		if id != nodeID && (op.Op == "model.push" || op.Op == "model.load") && op.Target == name && op.State != "ready" && op.State != "done" && op.State != "failed" {
+			stored = false
+		}
+	}
+	c.mu.Unlock()
+	if keep || !stored || !c.nodeHasModel(nodeID, name) {
+		return
+	}
+	if err := c.unstoreModel(name); err != nil {
+		log.Printf("freeing the controller's copy of %s: %v", name, err)
+		return
+	}
+	log.Printf("freed the controller's copy of %s: node %s holds it now", name, c.nodeLabel(nodeID))
 }
 
 func totalBytes(fs []ModelFile) int64 {

@@ -64,6 +64,19 @@ async def main():
             await until(pg, f"chatCur && chatCur.id === '{main_id}'")  # still the project chat in the middle
             await pg.wait_for_timeout(600)
             await pg.screenshot(path=OUT + f"thread-open-{scheme}.png")
+            # the project chat coordinates: a follow-up goes into the existing thread (no duplicate), and it can read the thread
+            await pg.fill("#chat-text", "Tell the README thread to also check the LICENSE")
+            await pg.click("#chat-send")
+            await until(pg, f"chatCur && chatCur.id === '{main_id}' && chatCur.messages.some((m) => m.role === 'assistant' && (m.text || '').includes('Passing that on'))")
+            assert "[to thread]" not in await pg.inner_text("#chat-msgs")
+            ths = await pg.evaluate("(p) => fetch('/api/chats?project=' + p).then(r => r.json())", pid)
+            assert [c["id"] for c in ths if c.get("parent_id")] == [th], ths  # still one thread
+            msgs = (await pg.evaluate("(id) => fetch('/api/chats/' + id).then(r => r.json())", th))["messages"]
+            assert any(m.get("from") == "project chat" and "LICENSE" in m["text"] for m in msgs), msgs
+            await pg.fill("#chat-text", "What did the README thread find?")
+            await pg.click("#chat-send")
+            await until(pg, "chatCur && chatCur.messages.some((m) => (m.text || '').includes('From the thread: the README is missing'))")
+            assert any("Read thread" in r for m in (await pg.evaluate("chatCur.messages")) for r in (m.get("reads") or [])), "a Read thread chip"
             # the list: project chat first, then the thread
             await pg.click("#pj-pane-back")
             await until(pg, f"location.hash === '#/projects/{pid}'")

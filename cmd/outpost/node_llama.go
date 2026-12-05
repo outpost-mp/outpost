@@ -205,7 +205,9 @@ type llamaMgr struct {
 	lastErr  string
 	logTail  *tailBuf
 	stopping bool
-	gen      int // bumps on every start/stop so stale watchers exit
+	gen      int           // bumps on every start/stop so stale watchers exit
+	key      string        // random key this llama-server was started with (LLAMA_API_KEY); commands in the exec sandbox on the same node cannot read it
+	fwds     []*rpcForward // loopback forwarders to the helpers of a TLS pool (node_rpc_forward.go)
 
 	// idle unload: after idleAfter without a request the process is stopped and
 	// cold remembers what to load again when the next request arrives.
@@ -272,7 +274,10 @@ func (l *llamaMgr) stopProc() {
 	cmd, exited := l.cmd, l.exited
 	l.cmd, l.exited, l.ready, l.model = nil, nil, false, ""
 	l.gen++
+	fwds := l.fwds
+	l.fwds = nil
 	l.mu.Unlock()
+	stopRPCForwards(fwds)
 	if cmd != nil {
 		l.n.pushHeartbeat()
 	}
@@ -506,8 +511,17 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	if ml.GPULayers != "" {
 		args = append(args, "-ngl", ml.GPULayers)
 	}
-	if len(ml.RPC) > 0 {
-		args = append(args, "--rpc", strings.Join(ml.RPC, ","))
+	rpcAddrs := append([]string(nil), ml.RPC...) // plain helpers
+	var fwds []*rpcForward
+	if len(ml.RPCPeers) > 0 { // TLS helpers: llama-server talks to loopback forwarders
+		f, addrs, err := startRPCForwards(ml.RPCPeers)
+		if err != nil {
+			return err
+		}
+		fwds, rpcAddrs = f, append(rpcAddrs, addrs...)
+	}
+	if len(rpcAddrs) > 0 {
+		args = append(args, "--rpc", strings.Join(rpcAddrs, ","))
 	}
 	if !hasJinjaArg(ml.ExtraArgs) {
 		args = append(args, "--jinja") // the model's own chat template, which tool calling needs
@@ -515,20 +529,26 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	args = append(args, ml.ExtraArgs...)
 	cmd := exec.Command(rt.ServerPath, args...)
 	cmd.Dir = filepath.Dir(rt.ServerPath)
-	cmd.Env = llamaEnv(filepath.Dir(rt.ServerPath))
+	key := randHex(16)
+	cmd.Env = llamaServerEnv(filepath.Dir(rt.ServerPath), key)
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
 	cmd.WaitDelay = 5 * time.Second // don't hang on output pipes a stray child keeps open
 	if err := cmd.Start(); err != nil {
+		stopRPCForwards(fwds)
 		return err
 	}
 	exited := make(chan struct{})
 	log.Printf("llama-server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
 	l.mu.Lock()
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
+	l.key = key
+	oldFwds := l.fwds
+	l.fwds = fwds
 	l.gen++
 	gen := l.gen
 	l.mu.Unlock()
+	stopRPCForwards(oldFwds)
 	go l.watch(cmd, exited, gen, rt, ml, modelPath, restarts)
 	return nil
 }
@@ -567,8 +587,36 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int, rt *runti
 		return
 	}
 	time.Sleep(2 * time.Second)
+	// An unload, another load or a switch to lending memory during the wait
+	// bumps gen: do not bring this model back behind its back.
+	l.mu.Lock()
+	replaced := l.gen != gen
+	l.mu.Unlock()
+	if replaced {
+		return
+	}
 	if err := l.start(rt, ml, modelPath, restarts+1); err == nil {
 		_ = l.waitReady(15 * time.Minute)
+	}
+}
+
+// llamaServerEnv is the environment of a llama-server child: the library path
+// plus a random API key. The key goes in the environment, not on the command
+// line, because a command in the exec sandbox can read /proc/<pid>/cmdline of
+// the node's processes but not their environment. Without it a command could
+// call the server on 127.0.0.1 directly (free inference, other people's
+// prompts in flight, the RPC protocol).
+func llamaServerEnv(dir, key string) []string {
+	return append(llamaEnv(dir), "LLAMA_API_KEY="+key)
+}
+
+// authorize adds the server's key to a request the node makes to it.
+func (l *llamaMgr) authorize(req *http.Request) {
+	l.mu.Lock()
+	key := l.key
+	l.mu.Unlock()
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
 	}
 }
 
@@ -636,6 +684,13 @@ const maxThinkKeep = 64 << 10
 // chatP is chat with an optional prompt-progress callback.
 // emit gets reasoning (thinking models) with reasoning true, the answer with false.
 func (l *llamaMgr) chatP(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress)) (*InferenceOutput, *ErrInfo) {
+	return l.chatT(ctx, spec, emit, prog, nil)
+}
+
+// chatT is chatP with an optional tool-call callback: tool gets every streamed
+// tool_calls fragment as llama-server sends it (OpenAI delta shape), so the
+// controller can pass them on to /v1 clients while the model is still writing.
+func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta)) (*InferenceOutput, *ErrInfo) {
 	if e := l.wake(spec.Model); e != nil {
 		return nil, e
 	}
@@ -714,6 +769,7 @@ func (l *llamaMgr) chatP(ctx context.Context, spec InferenceSpec, emit func(reas
 		return nil, errf("bad_request", false, "%v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	l.authorize(req)
 	start := time.Now()
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -734,7 +790,7 @@ func (l *llamaMgr) chatP(ctx context.Context, spec InferenceSpec, emit func(reas
 		log.Printf("llama-server refused the JSON schema (%s); answering without it", strings.TrimSpace(string(msg)))
 		spec.Params.JSONSchema = nil
 		cancelReq()
-		return l.chatP(outer, spec, emit, prog)
+		return l.chatT(outer, spec, emit, prog, tool)
 	}
 	if resp.StatusCode != 200 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -826,6 +882,9 @@ func (l *llamaMgr) chatP(ctx context.Context, spec InferenceSpec, emit func(reas
 				emit(false, *c.Delta.Content)
 			}
 			for _, tc := range c.Delta.ToolCalls { // arrives in pieces, keyed by index
+				if tool != nil {
+					tool(ToolDelta{Index: tc.Index, ID: tc.ID, Name: tc.Function.Name, Args: tc.Function.Arguments})
+				}
 				for len(calls) <= tc.Index {
 					calls = append(calls, WireToolCall{Type: "function"})
 				}
@@ -906,7 +965,16 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 	sw := newStreamer(n, jd.JobID, spec.Stream)
 	w, rw := sw.writer("tokens"), sw.writer("reasoning")
 	pw := sw.writer("progress")
-	out, e := n.llama.chatP(ctx, spec, func(reasoning bool, s string) {
+	var tool func(ToolDelta)
+	if spec.StreamTools {
+		// One JSON line per fragment; a controller that did not ask never gets this stream.
+		tw := sw.writer("tools")
+		tool = func(d ToolDelta) {
+			b, _ := json.Marshal(d)
+			_, _ = tw.Write(append(b, '\n'))
+		}
+	}
+	out, e := n.llama.chatT(ctx, spec, func(reasoning bool, s string) {
 		if reasoning {
 			_, _ = rw.Write([]byte(s))
 		} else {
@@ -916,7 +984,7 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 	}, func(p promptProgress) {
 		// "processed total cached ms" per report; the controller reads the last line
 		fmt.Fprintf(pw, "%d %d %d %d\n", p.Processed, p.Total, p.Cache, p.TimeMs)
-	})
+	}, tool)
 	sw.close()
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):

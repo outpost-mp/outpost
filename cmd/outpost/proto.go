@@ -163,7 +163,8 @@ type Hello struct {
 	MetalFailed       string       `json:"metal_failed,omitempty"`    // the Metal build did not start, so the CPU build is used
 	NoAVX2            bool         `json:"no_avx2,omitempty"`         // x86-64 CPU without AVX2: upstream macOS x64 llama.cpp crashes on it
 	LoadedModel       string       `json:"loaded_model"`
-	RollbackTo        string       `json:"rollback_to,omitempty"` // previous installed Outpost version
+	RollbackTo        string       `json:"rollback_to,omitempty"`  // previous installed Outpost version
+	TrialFailed       string       `json:"trial_failed,omitempty"` // set once after an update that could not connect rolled itself back (update_trial.go)
 	Paused            bool         `json:"paused,omitempty"`
 	Features          []string     `json:"features,omitempty"`       // newer messages this node understands (nodeFeatures)
 	Tools             []ToolInfo   `json:"tools,omitempty"`          // developer tools found, rescanned hourly
@@ -184,6 +185,8 @@ type Hello struct {
 type PeerInfo struct {
 	Port        int    `json:"port"`
 	Fingerprint string `json:"fingerprint"`
+	// Stream: the peer server also carries pooling (RPC) streams (transfer.StreamProto), so a pool can use TLS.
+	Stream bool `json:"stream,omitempty"`
 }
 
 // PeerSource is one node a model can be copied from.
@@ -442,8 +445,11 @@ type ModelLoad struct {
 	Threads   int      `json:"threads"`
 	GPULayers string   `json:"gpu_layers"` // "", "auto", "all" or a number
 	ExtraArgs []string `json:"extra_args"`
-	RPC       []string `json:"rpc,omitempty"`    // helper nodes' RPC servers (host:port) to pool memory from
-	MMProj    string   `json:"mmproj,omitempty"` // set by the node: vision projector file of the model, passed as --mmproj
+	RPC       []string `json:"rpc,omitempty"` // helper nodes' RPC servers (host:port) to pool memory from
+	// RPCPeers are the helpers that lend over pinned TLS: each is reached through its peer server with
+	// a pool token, via a loopback forwarder (node_rpc_forward.go). RPC lists the plain ones only.
+	RPCPeers []RPCPeer `json:"rpc_peers,omitempty"`
+	MMProj   string    `json:"mmproj,omitempty"` // set by the node: vision projector file of the model, passed as --mmproj
 	// CacheType quantises the KV cache: "" (16-bit), "q8_0" or "q4_0".
 	CacheType string `json:"cache_type,omitempty"`
 	// FlashAttn is "" (llama.cpp decides), "on" or "off".
@@ -457,12 +463,26 @@ type ModelLoad struct {
 	DraftPath string `json:"draft_path,omitempty"` // set by the node
 }
 
+// pooled says the model's memory is pooled from other nodes.
+func (ml ModelLoad) pooled() bool { return len(ml.RPC)+len(ml.RPCPeers) > 0 }
+
+// RPCPeer is one helper of a TLS pool, as the main node reaches it.
+type RPCPeer struct {
+	Addr        string `json:"addr"`        // the helper's peer server, host:port
+	Fingerprint string `json:"fingerprint"` // its pinned certificate
+	Token       string `json:"token"`       // the pool's stream token
+}
+
 // RPCStart asks a node to lend its memory: run llama.cpp's RPC server.
 type RPCStart struct {
 	Host    string   `json:"host"`  // address the node is reached at on the LAN
 	Port    int      `json:"port"`  // 0 = choose
 	Allow   []string `json:"allow"` // only these IPs (the main node) may connect
 	Threads int      `json:"threads"`
+	// TLS: lend through the peer server instead of a LAN port. The RPC server listens on loopback
+	// only, and the main node must present Token over a pinned TLS stream. Allow and Port are unused.
+	TLS   bool   `json:"tls,omitempty"`
+	Token string `json:"token,omitempty"`
 }
 
 type ModelRemove struct {
@@ -497,6 +517,19 @@ type InferenceSpec struct {
 	Params   InferenceParams `json:"params"`
 	Stream   bool            `json:"stream"`
 	Tools    []ToolDef       `json:"tools,omitempty"` // agent mode: tools the model may call
+	// StreamTools asks the node to send each tool-call fragment as it arrives (job.output
+	// stream "tools", one ToolDelta JSON per line). Only the /v1 streaming path sets it; nodes
+	// from before this field ignore it and the call list still comes with the final output.
+	StreamTools bool `json:"stream_tools,omitempty"`
+}
+
+// ToolDelta is one streamed fragment of a tool call, in llama-server's (and OpenAI's) delta shape:
+// Name and Args are pieces to append, ID arrives with the first piece.
+type ToolDelta struct {
+	Index int    `json:"i"`
+	ID    string `json:"id,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Args  string `json:"args,omitempty"`
 }
 
 type ChatMessage struct {

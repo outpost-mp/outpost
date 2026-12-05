@@ -1,9 +1,9 @@
-// New image page and the Pictures card in Settings. Loaded after app.js (uses its helpers).
+// New image page and the Images card in Settings. Loaded after app.js (uses its helpers).
 // No inline styles anywhere (the CSP forbids them): sizes and progress use the w0..w100 classes.
 let imgQuery = '', imgModels = null, imgGens = [], imgTimer = null, imgBusyNow = false, imgSet = null, imgKind = 'image';
 const imgSizes = { image: [['512x512', '512 × 512'], ['768x768', '768 × 768'], ['1024x1024', '1024 × 1024'], ['1024x768', '1024 × 768 wide'], ['768x1024', '768 × 1024 tall']],
   video: [['832x480', '832 × 480 wide'], ['480x832', '480 × 832 tall'], ['640x360', '640 × 360 small']] };
-const imgCounts = { image: [[1, '1 picture'], [2, '2 pictures'], [4, '4 pictures'], [8, '8 pictures']], video: [[1, '1 clip'], [2, '2 clips']] };
+const imgCounts = { image: [[1, '1 image'], [2, '2 images'], [4, '4 images'], [8, '8 images']], video: [[1, '1 clip'], [2, '2 clips']] };
 const imgIsVideo = (g) => g.kind === 'video';
 
 function imgRoute(p) {
@@ -86,7 +86,7 @@ function imgRender() {
       : `<a class="gen-shot" href="/api/images/${esc(g.id)}/files/${i.index}" target="_blank" rel="noopener" title="${esc(g.prompt)}"><img src="/api/images/${esc(g.id)}/files/${i.index}" alt="${esc(g.prompt)}" loading="lazy"></a>`).join('')).join('') + '</div>' : '');
 
   $('img-search').classList.toggle('hidden', !imgGens.length && !imgQuery);
-  if (!fin.length && imgQuery) setHTML('img-results', '<p class="muted">No pictures match.</p>');
+  if (!fin.length && imgQuery) setHTML('img-results', '<p class="muted">No images match.</p>');
   imgModelsCard();
 }
 
@@ -107,7 +107,7 @@ function imgCard(g) {
       <button type="button" class="small" data-act="again" data-id="${esc(g.id)}" title="Same settings, new random seeds">Variations</button>
       <button type="button" class="small" data-act="reuse" data-id="${esc(g.id)}" title="Put this prompt and these settings back in the box">Use prompt</button>
       ${failed ? `<button type="button" class="small" data-act="retry" data-id="${esc(g.id)}">Retry failed</button>` : ''}
-      <button type="button" class="small" data-act="keep" data-id="${esc(g.id)}" data-keep="${g.keep ? '' : '1'}" title="Kept pictures are never deleted automatically">${g.keep ? '★ Kept' : '☆ Keep'}</button>
+      <button type="button" class="small" data-act="keep" data-id="${esc(g.id)}" data-keep="${g.keep ? '' : '1'}" title="Kept images are never deleted automatically">${g.keep ? '★ Kept' : '☆ Keep'}</button>
       <button type="button" class="small" data-act="del" data-id="${esc(g.id)}">Delete</button>
     </div></div>`;
 }
@@ -147,7 +147,7 @@ document.addEventListener('click', async (e) => {
       case 'cancel': await post(`/api/images/${id}/cancel`); break;
       case 'retry': await post(`/api/images/${id}/retry`); break;
       case 'keep': await post(`/api/images/${id}/keep`, { keep: !!b.dataset.keep }); break;
-      case 'del': if (!await askConfirm('Delete these pictures?')) return; await api(`/api/images/${id}`, { method: 'DELETE' }); break;
+      case 'del': if (!await askConfirm('Delete these images?')) return; await api(`/api/images/${id}`, { method: 'DELETE' }); break;
       case 'again': if (g) { await post('/api/images', { model: g.model, prompt: g.prompt, negative: g.negative, width: g.width, height: g.height, steps: g.steps, cfg: g.cfg, sampler: g.sampler, count: g.count, frames: g.frames, fps: g.fps }); toast('Queued'); } break;
       case 'reuse': if (g) {
         $('img-prompt').value = g.prompt; $('img-neg').value = g.negative || '';
@@ -200,7 +200,7 @@ async function imgLoadSettings() {
 $('set-img-save').onclick = async () => {
   try {
     imgSet = await post('/api/images/settings', { retention_days: +$('set-img-days').value || 0, max_gb: +$('set-img-gb').value || 0, api_enabled: $('set-img-api').checked, pause_for_tasks: $('set-img-pause').checked });
-    toast('Picture limits saved'); imgLoadSettings();
+    toast('Image limits saved'); imgLoadSettings();
   } catch (e) { toast(e.message); }
 };
 

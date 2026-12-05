@@ -6,6 +6,9 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 ## Chat and the OpenAI-compatible API
 
+### Slash commands and /help
+Type `/` in the chat box (plain chats and project conversations) to see the commands; arrow keys and Tab or Enter pick one, Esc closes the list. `/help` shows a card above the box with the commands, what the buttons around the box do, the keyboard shortcuts and tips for attachments; `/new` starts a new chat. Commands run in the browser and never call a model. Text that starts with `/` but is not a command is sent as an ordinary message. Commands are registered in `web/chatcmds.js` with `chatCommand(name, description, run, options)`, so the list and `/help` stay current as commands are added.
+
 **Chat** (sidebar) is a plain conversation with a model on your nodes, for quick questions that do not
 need a task. A new chat opens with two cards, **Auto (local, strongest free node)** and **Research**;
 **Pick a specific model…** under them lists each loaded model with *Any free node* (the chat goes to whichever
@@ -91,8 +94,8 @@ saved with the chat on the controller (`chats/<id>-images/`), shown again when y
 with the chat. A node gets them only inside the request, in memory, and keeps nothing. Later messages
 resend only the newest 3 images, so a long chat does not fill the model's context.
 
-**Documents in chats.** **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
-together: PDF, Word (`.docx`), Excel (`.xlsx`), OpenDocument text (`.odt`) and CSV. The controller reads
+**Documents in chats.** **Add from link** in the ＋ menu fetches a web page (as readable text, named by its title), a PDF, or a Word, Excel, OpenDocument, CSV or text file from a link and adds it as one of the message's documents. Links to internal addresses are refused unless Settings allows them; A **YouTube link** gives the video's captions as a text document (title, link, then the text in 30-second paragraphs with the time at the start; a person-written English track is preferred, then English automatic captions, then the first track). This reads YouTube's watch page without a key, so it is best effort: a video with no captions, or a change in YouTube's page, gives a plain error, and the caption address is only followed on youtube.com. **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
+together: PDF, Word (`.docx`), Excel (`.xlsx`), OpenDocument text (`.odt`), CSV, and plain-text or source files such as JSON, YAML, XML, logs, Markdown and code (read as UTF-8 text, as they are). You can drop files anywhere over the chat window, not only on the composer. The controller reads
 each into plain text when you send (a pure-Go reader, nothing to install): PDF text with `[page N]`
 marks, Word and ODT paragraphs and tables, each Excel sheet as tab-separated rows under `[sheet name]`
 (formulas as their last saved values), CSV as it is. The message shows a chip per document with its
@@ -104,6 +107,8 @@ scanned PDF has no text layer and is not read as images (the chip warns "a scan?
 node's context window, older documents are cut first and the newest message keeps the most, with a
 note to the model that the rest did not fit. Old `.doc` and `.xls` files are refused (save them as
 `.docx` or `.xlsx`). Encrypted or password-protected files are untested.
+
+**Long pastes.** Pasting more than about 4,000 characters or 60 lines into the Chat box attaches it as a text file (`pasted.json`, `pasted.py`, or `pasted.txt`, named from what it looks like) instead of filling the box. Anything you already typed stays as it is. Click the chip to read or edit the text, put it back into the message, or remove it; Ctrl+Z straight after the paste also puts it back inline. It counts toward the 5 documents and 25 MB per message.
 
 **Run code.** **Run code** in the ＋ menu (per chat, off by default, remembered with the chat and
 copied by **Branch**) lets the answering model run programs: Python, Go or a shell script, whichever an
@@ -165,6 +170,8 @@ with them (the setting is `chat_instructions`, kept with the other settings and 
 
 **Search chats**: the sidebar's "Search tasks and chats" box filters chats by title as you type and finds chats whose
 messages contain every word.
+
+**Archiving chats.** A chat's **⋯** menu has **Archive** (not for conversations inside a project; the project keeps those). An archived chat leaves the sidebar and the Chat page lists, but nothing is deleted: open **Filter → Archived chats** to see them, and use **Unarchive** in a chat's menu to bring it back. Sending a message to an archived chat (from a link, say) also brings it back. **Filter → Archive chats older than…** asks for a number of days and archives your chats outside projects that had no new message for that long, except one that is answering; nothing is ever archived automatically. Search in that view looks inside archived chats too. API: `POST /api/chats/{id}/meta` with `{"archived": true}`, `GET /api/chats?archived=1`, `POST /api/chats/archive-older` with `{"days": 30}`.
 
 **Moving a chat into a project.** A chat's **⋯** (its row in the sidebar, or the top of an open chat) has **Rename…**, **Move to project…** (pick a project; the chat then lives in its Threads pane and gets the project's planner, files and tools) and, inside a project, **Remove from project** (back to the sidebar) and **Move to another project…**. The chat keeps its messages, images and documents.
 
@@ -267,8 +274,9 @@ API key:   an API token from Settings → API tokens
 model:     auto   (or the name of a loaded model, from GET /v1/models)
 ```
 
-`POST /v1/chat/completions` supports streaming, `max_tokens`, `stop`, tools (tool calls are sent in one
-piece at the end of a stream), image parts as `data:` URIs for vision models, and `reasoning_content`
+`POST /v1/chat/completions` supports streaming, `max_tokens`, `stop`, tools (tool calls stream as the model
+writes them, id and name first, then the arguments in pieces, so editors can show them live; a node that is
+still on an older version sends them in one piece at the end), image parts as `data:` URIs for vision models, and `reasoning_content`
 for thinking models. A model name that no ready node has loaded returns 404; when every node is busy a
 request waits up to 2 minutes for a free slot, then returns 503. Choose **Chat only** when you create a
 token for a tool: such a token works on `/v1/` and nothing else. The controller's certificate is
@@ -283,6 +291,14 @@ An AI agent can use the cluster as its model backend, so the computing happens o
    (`https://<controller>:8443/v1`, also shown under API tokens), the token as API key, and the model
    `auto` (or a name from `GET /v1/models`).
 3. Revoke the token in the same place to cut the agent off.
+
+**Continuing an answer.** A client can skip resending its history: put the `id` of an earlier chat answer in
+`previous_response_id` and send only the new messages. Outpost puts the saved conversation in front (a system
+message in the new request replaces the saved one). Conversations are kept in the controller's memory only, for 24 hours
+and for the newest 200 answers, and only the token's owner can continue them, so after a restart or a long pause the
+answer is a 404 (`previous_response_id is unknown or has expired`) and the client sends the whole conversation
+again. `"store": false` keeps a request out. Every answer, with or without this, also carries a `timings` block
+(`prompt_tokens`, `cached_tokens`, `completion_tokens`, `tokens_per_second`; in a stream it is on the last chunk).
 
 Agents that call tools work when the model's own chat template supports tools (nodes start llama-server
 with `--jinja`; `tool_choice`, `top_p`, `seed`, penalties, `response_format` and
@@ -470,6 +486,27 @@ Editors that send long prompts or many tools do better with a large local model.
 **Untested:** all of the editor configs above. The field names follow each editor's documentation and may
 have changed in your version; the server side is the same `/mcp` and `/v1` endpoints tested elsewhere.
 **Untested:** real Claude Code and Claude Desktop; tested with Go tests and curl on the local test rig.
+
+### Quoted replies and step lists
+
+**↩ Reply** under any message quotes it in your next one: a bar above the box shows what you are replying to (✕ cancels it), the sent message shows the quote, and the model is given the quoted text as a `> quote` line ahead of your message. Editing the message or answering again keeps the quote. In a project conversation, each task card the planner started also lists the plan's steps by title with waiting, working, done and failed icons (open while the task works, "3 of 5 steps done" when folded). You only see the steps of your own tasks.
+
+### Cluster tools in chat
+
+Chat can check and act on the cluster, the same way the MCP server does for Claude Code (**Settings → Cluster → Let chats use cluster tools**, on by default; models of about 3B parameters and smaller get no tools).
+
+- **Runs at once**, shown as a chip under the answer: `cluster_status`, `list_models`, `list_tasks`, `task_status`, `task_files`. Everyone sees only their **own** tasks, admins included (the node and model lists are cluster-wide, as in the Nodes page).
+- **Asks first, in a card in the chat:** starting a task (`start_task`, plain chats only, always with the local Auto planner; the plan still waits for your approval), loading a library model on a node (`load_model`) and unloading a node's model (`unload_model`). The card is written by Outpost from the call's arguments, not from the model's words. Buttons: the action, **Skip**, **Always allow**. Nobody answering for 120 s counts as Skip, and the model is told not to try again. Always allow remembers the kind of action for you only, in every chat; undo it under **Settings → Defaults → Always allowed in chat** with **Ask again**. The card shows anyway, whatever Always allow says, in an answer that used web search, read a page, or has a document added from a link: that text could have been written by a stranger.
+- **Admins only:** `load_model` and `unload_model` are not even offered to other people. They never download a model (only ready library models), never touch the node that is answering the chat, and refuse a node that is busy with a task.
+- A model that writes its call as text (`[cluster_status][/cluster_status]`) still runs it.
+
+**Slash commands you type** run the same tools with no model and no card (typing the command is your OK): `/status`, `/models`, `/tasks [n]`, `/task <id>`, `/files <task> [path]`, `/start <request>` (plain chats), and for admins `/unload <node>` (`/load` is described above). They appear in the `/` list and in `/help`. The result stays in the conversation as a card, and the model sees it on the next turn.
+
+**Untested:** real local models choosing these tools (the tests script the model), the real cluster loading and unloading, Firefox and Safari.
+
+### Loading a model from chat
+
+Admins can load a library model without leaving Chat. Under **Pick a specific model…** the button **Load another model…** opens the same dialog as the Nodes page, for the selected node (or the first online one). Typing `/load <model> [on <node>]` in the composer starts the load straight away with that node's saved load settings; `/load` alone opens the dialog. The model name may be partial (the shortest match wins). Other people see neither the button nor the command.
 
 ## Command line
 

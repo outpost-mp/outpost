@@ -83,7 +83,11 @@ func TestProjectOverview(t *testing.T) {
 			{Role: "assistant", Kind: "shots", Time: now, Shots: []Shot{{Page: "index.html", Desktop: "index-desktop.png"}}},
 			{Role: "assistant", Kind: "result", Text: "Built it.", Time: now}}}
 	c.tasks["task_b"] = &Task{ID: "task_b", Prompt: "second\nmore", ProjectID: p.ID, Status: "running", Created: now, dir: t.TempDir(),
-		Subtasks: []*SubtaskState{{Status: "done"}, {Status: "running"}}}
+		Plan:     &Plan{Subtasks: []PlanSubtask{{ID: "s1", Title: "Write the parser"}, {ID: "s2", Title: "Write the tests"}, {ID: "s3", Title: "Docs"}}},
+		Subtasks: []*SubtaskState{{ID: "s1", Status: "done"}, {ID: "s2", Status: "running"}}}
+	c.tasks["task_theirs"] = &Task{ID: "task_theirs", ProjectID: p.ID, Owner: "u_someone_else", Status: "running", Created: now, dir: t.TempDir(),
+		Plan:     &Plan{Subtasks: []PlanSubtask{{ID: "s1", Title: "Secret step"}}},
+		Subtasks: []*SubtaskState{{ID: "s1", Status: "running"}}}
 	c.tasks["task_other"] = &Task{ID: "task_other", Status: "done", Created: now, dir: t.TempDir()}
 	st, err := c.projectStash(p, true)
 	if err != nil {
@@ -112,6 +116,12 @@ func TestProjectOverview(t *testing.T) {
 	}
 	if got := strings.Join(ov.Feed[1].Subtasks, ","); got != "done,running" {
 		t.Fatalf("subtasks: %s", got)
+	}
+	if st := ov.Feed[1].Steps; len(st) != 3 || st[0] != (feedStep{"Write the parser", "done"}) || st[1].Status != "running" || st[2] != (feedStep{"Docs", "pending"}) {
+		t.Fatalf("steps: %+v", st)
+	}
+	if strings.Contains(w.Body.String(), "Secret step") {
+		t.Fatal("another member's task leaked into the feed")
 	}
 	kinds := map[string]string{}
 	for _, a := range ov.Artifacts {

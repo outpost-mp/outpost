@@ -211,37 +211,62 @@ func hostOf(addr string) string {
 	return h
 }
 
-// startHelpers asks each helper to lend its memory to main and returns their
-// RPC endpoints. Each helper only accepts connections from main's address.
-func (c *Controller) startHelpers(ctx context.Context, main string, helpers []string, build string) ([]string, error) {
+// poolTLSOK says whether a helper can lend its memory over pinned TLS through its peer server:
+// both the main node (which reaches it through a forwarder) and the helper must be on a version
+// whose peer server carries streams. Otherwise the pool uses the plain LAN port, as before.
+func poolTLSOK(main, helper *Hello) bool {
+	ok := func(h *Hello) bool {
+		return h != nil && h.Peer != nil && h.Peer.Stream && h.Peer.Fingerprint != "" && h.Peer.Port > 0
+	}
+	return ok(main) && ok(helper)
+}
+
+// startHelpers asks each helper to lend its memory to main and returns their RPC endpoints, and,
+// for helpers that lend over TLS, how main reaches them (peers; they are not in endpoints). A plain helper only accepts connections from main's address.
+func (c *Controller) startHelpers(ctx context.Context, main string, helpers []string, build string) ([]string, []RPCPeer, error) {
 	c.mu.Lock()
 	mainConn := c.conns[main]
+	var mainHello *Hello
+	if n := c.nodes[main]; n != nil {
+		mainHello = n.Hello
+	}
 	c.mu.Unlock()
 	if mainConn == nil {
-		return nil, errors.New("main node is offline")
+		return nil, nil, errors.New("main node is offline")
 	}
 	mainIP := hostOf(mainConn.addr)
 	var endpoints []string
+	var peers []RPCPeer
 	for _, h := range helpers {
 		if err := c.installRuntimeOn(ctx, h, build); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		c.mu.Lock()
 		hc := c.conns[h]
 		threads := 0
+		var helperHello *Hello
 		if n := c.nodes[h]; n != nil && n.Hello != nil {
 			threads = n.Hello.CPU.Threads
+			helperHello = n.Hello
 		}
 		c.mu.Unlock()
 		if hc == nil {
-			return nil, fmt.Errorf("%s is offline", c.nodeLabel(h))
+			return nil, nil, fmt.Errorf("%s is offline", c.nodeLabel(h))
 		}
 		c.setNodeOp(h, OpStatus{Op: "rpc", Target: "serve", State: "starting"})
-		if err := hc.send("rpc.start", RPCStart{Host: hostOf(hc.addr), Allow: []string{mainIP}, Threads: threads}); err != nil {
-			return nil, err
+		rs := RPCStart{Host: hostOf(hc.addr), Allow: []string{mainIP}, Threads: threads}
+		if poolTLSOK(mainHello, helperHello) {
+			rs = RPCStart{Host: hostOf(hc.addr), Threads: threads, TLS: true, Token: randHex(24)}
+			peers = append(peers, RPCPeer{Addr: net.JoinHostPort(hostOf(hc.addr), strconv.Itoa(helperHello.Peer.Port)),
+				Fingerprint: helperHello.Peer.Fingerprint, Token: rs.Token})
+		} else {
+			log.Printf("pooling: %s lends memory over the plain LAN port (the main node or the helper is on an older Outpost); update both for TLS", c.nodeLabel(h))
+		}
+		if err := hc.send("rpc.start", rs); err != nil {
+			return nil, nil, err
 		}
 		if err := c.waitNodeOp(ctx, h, "rpc", "serve", 2*time.Minute); err != nil {
-			return nil, fmt.Errorf("%s could not lend its memory: %w", c.nodeLabel(h), err)
+			return nil, nil, fmt.Errorf("%s could not lend its memory: %w", c.nodeLabel(h), err)
 		}
 		c.mu.Lock()
 		ep := ""
@@ -250,11 +275,13 @@ func (c *Controller) startHelpers(ctx context.Context, main string, helpers []st
 		}
 		c.mu.Unlock()
 		if ep == "" {
-			return nil, fmt.Errorf("%s started lending but reported no address", c.nodeLabel(h))
+			return nil, nil, fmt.Errorf("%s started lending but reported no address", c.nodeLabel(h))
 		}
-		endpoints = append(endpoints, ep)
+		if !rs.TLS { // a TLS helper is reached through RPCPeers, not by this address
+			endpoints = append(endpoints, ep)
+		}
 	}
-	return endpoints, nil
+	return endpoints, peers, nil
 }
 
 // checkPool validates a requested pool for main.

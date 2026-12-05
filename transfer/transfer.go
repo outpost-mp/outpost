@@ -117,9 +117,14 @@ type Server struct {
 	Cert    tls.Certificate
 	Chunk   int64 // chunk size for the hash list; 0 = ChunkSize
 
-	mu     sync.Mutex
-	tokens map[string]time.Time
-	hashes map[string]*hashList
+	// Stream, when set, takes over a connection that presented a granted stream token
+	// (see stream.go). It owns the connection and must close it.
+	Stream func(net.Conn)
+
+	mu        sync.Mutex
+	tokens    map[string]time.Time
+	streamTok map[string]time.Time
+	hashes    map[string]*hashList
 }
 
 type hashList struct {
@@ -253,16 +258,6 @@ func (s *Server) chunkList(path string) (*ChunkList, error) {
 	s.hashes[path] = &hashList{size: st.Size(), mtime: st.ModTime(), hs: hs}
 	s.mu.Unlock()
 	return &ChunkList{Size: st.Size(), Chunk: chunk, Hashes: hs}, nil
-}
-
-// Serve serves TLS on l until it is closed.
-func (s *Server) Serve(l net.Listener) error {
-	srv := &http.Server{
-		Handler:           s.Handler(),
-		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{s.Cert}, MinVersion: tls.VersionTLS12},
-		ReadHeaderTimeout: 15 * time.Second,
-	}
-	return srv.ServeTLS(l, "", "")
 }
 
 // ---------- client ----------

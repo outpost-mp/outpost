@@ -6,10 +6,35 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 ## Install (starts at boot)
 
-Linux with systemd. Copy the binary to each machine, then install it as a service. Re-running an
-install is safe: it updates the service and keeps existing data and passwords.
+Copy the binary to each machine, then install it as a service. Re-running an install is safe: it
+updates the service and keeps existing data and passwords.
+
+### Before you start
+
+| | Controller (one per cluster) | Node (as many as you like) |
+| --- | --- | --- |
+| Systems | Linux with systemd, amd64 or arm64. On macOS or Windows it only runs in the foreground (`outpost controller`), with no service. | Linux with systemd (amd64, arm64), Windows (amd64), macOS (Intel or Apple Silicon) |
+| Rights | `sudo` | `sudo` on Linux and macOS, an **Administrator** PowerShell on Windows |
+| Network | Port **8443** (web UI and nodes), reachable from your browser and every node | Port **8444** to the other machines (models are copied between nodes), and outbound access to the controller |
+| Needs | `curl` for the one-paste install | Nothing else; the controller supplies llama.cpp, models and tools |
+
+The installer opens port 8444 on nodes in ufw, firewalld or Windows Firewall when one is active. It
+does **not** open 8443 on the controller: if the controller has a firewall, allow it yourself
+(`sudo ufw allow 8443/tcp`). Nodes reach the controller by the address it advertises, so give the
+controller a fixed address (a DHCP reservation or a DNS name). Outpost contacts
+GitHub and Hugging Face for releases, llama.cpp and models, and Claude, OpenRouter or web search only if you
+turn them on.
 
 ### Controller
+
+On the controller machine, one paste downloads the latest release, checks it against the published
+`SHA256SUMS` and installs it (the command picks the amd64 or arm64 file for the machine):
+
+```bash
+A=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); B=https://github.com/outpost-mp/outpost/releases/latest/download; cd ~ && curl -fsSLO $B/outpost-linux-$A && curl -fsSL $B/SHA256SUMS | grep " outpost-linux-$A\$" | sha256sum -c - && sudo chmod +x ~/outpost-linux-$A && sudo ~/outpost-linux-$A install controller
+```
+
+Or copy a binary you already have to the machine and install it from your own computer:
 
 ```bash
 scp outpost-linux-amd64 admin@controller.example.local:~/
@@ -201,7 +226,7 @@ System Settings > Privacy & Security > Local Network if it is listed.
 **Check cluster.** Once nodes are added, **Check cluster** on the Nodes page tests every online node in one go:
 a 16-token call to its loaded model, an `echo` command (if commands are on), a connection from the controller to
 its file-sharing port, free disk on the models folder (warns under 10 GB), its clock against the controller's
-(warns past 30 s) and its version. Each problem comes with a sentence on what it breaks and, where there is one,
+(warns past 30 s), its version and its llama.cpp build (a node on a different build from the pinned one, or from the one most nodes run, gets a note). Each problem comes with a sentence on what it breaks and, where there is one,
 a command to fix it (for example opening the firewall port or turning on time sync). Offline nodes are listed but
 not tested. The check changes nothing and only the last run is kept, in memory.
 
@@ -282,7 +307,8 @@ can check detection without joining.
 
 ## First run
 
-Until a node has a model ready, the empty chat window (the page Outpost opens on) shows a short checklist in its centre: **Add a node** (opens the join command) or **Use this controller** (runs a node on the controller's own machine, see cluster.md), **Pick a model for <node>** (the same best-fit picker as on the Nodes page) and an optional cloud key (not needed, a node plans for free). Done steps are ticked Each step you have not done has a ✕ to dismiss it (remembered in this browser). The card disappears once a node has a model ready or every step is dismissed.
+In order: open the controller's web UI and set the admin password (see above), add a node, load a model on it,
+then use Chat. Until a node has a model ready, the empty chat window (the page Outpost opens on) shows a short checklist in its centre: **Add a node** (opens the join command) or **Use this controller** (runs a node on the controller's own machine, see cluster.md), **Pick a model for <node>** (the same best-fit picker as on the Nodes page) and an optional cloud key (not needed, a node plans for free). Done steps are ticked. Each step you have not done has a ✕ to dismiss it (remembered in this browser). The card disappears once a node has a model ready or every step is dismissed.
 
 **Which model to pick.** The **Models** page sizes every built-in model against your nodes and lists the ones
 that fit first, so you rarely need this list. Roughly, by the memory a model can use (VRAM on a GPU, RAM on a
@@ -323,7 +349,7 @@ and the **▾** next to it has **Add · nodes download** and **Store on controll
 whatever those nodes had loaded). **Load on…** opens a node picker (fit per node, and which model it
 would replace). A built-in model that is not in the library yet has **Add and load on…**, which adds it
 (nodes download it) and loads it in one step. A **Recommended** tag shows which node a model is the pick for.
-2. **Nodes** (sidebar): a one-line summary on top (online, models loaded, jobs, total speed, free VRAM,
+1. **Nodes** (sidebar): a one-line summary on top (online, models loaded, jobs, total speed, free VRAM,
 nodes that need attention), then one row per node, grouped into Needs attention, Healthy and Offline:
 name with an update chip when a newer version is available, OS and version, the loaded model, CPU, RAM,
 VRAM and disk bars, speed, a fix button for the first problem (failed load, model error, paused, no Vulkan,
@@ -430,11 +456,12 @@ node, with the reason and a one-click **Load**. How it is chosen:
    pulling it from the controller. The controller supplies the expected SHA-256, the peers' certificate
    fingerprints and a one-time token; the node pins each peer's certificate, checks every chunk and then the
    whole file, and only a match is stored. A peer that sends bad data is skipped for an hour. If no peer
-   works, it falls back to Hugging Face or the controller as before. Models stored on the controller stay
-   there as an optional seed; **Release to a node** (Models tab) copies a stored model to the online node with
+   works, it falls back to Hugging Face or the controller as before. A model stored on the controller is freed
+   there automatically once a node has been sent it and reports holding it (unless another node is still being sent
+   it; **Settings → Models → Model copies on the controller** keeps the copy as well); **Release to a node** (Models tab) copies a stored model to the online node with
    the most free disk and then frees the controller's copy, so that node becomes the seed. `outpost install node` opens port 8444 in ufw, firewalld or (Windows, as
    administrator) Windows Firewall when one is active. Nodes started by hand may need that port opened.
-3. Tick **exec** on at least one node so tasks can run their tests.
+2. Turn on **Allow commands** on at least one node so tasks can run their tests.
    Exec nodes list the tools they have (Go, Python, Node, gcc, git, zip, Chromium; rescanned hourly)
    on their card. The planner is told what each node has and which shell it uses, and each test or
    setup command goes to a node that has the tool it starts with. For Go, click **Install Go** on the
@@ -469,7 +496,7 @@ node, with the reason and a one-click **Load**. How it is chosen:
    Test commands that start with a download step run with the network open for the whole step. If a build
    breaks and you suspect the sandbox, set the node to *off* and compare. Windows and macOS nodes run
    commands without a sandbox.
-4. **Settings:** add a Claude API key if you want Claude as the planner (recommended), or an
-   OpenRouter key to plan with any model OpenRouter offers.
-5. **New task:** in Chat, switch to **Task**, describe what to build and click **Start task**. See below.
+3. **Settings (optional):** add a Claude API key to use Claude as the planner, or an OpenRouter key to plan with any
+   model OpenRouter offers. Without a key a local model on one of your nodes plans for free.
+4. **New task:** in Chat, switch to **Task**, describe what to build and click **Start task**. See [Using tasks](using-tasks.md).
 

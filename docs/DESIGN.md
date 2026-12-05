@@ -1,0 +1,121 @@
+# Outpost web UI design guide
+
+Rules for anyone adding or changing the web UI in `web/`. They describe what the UI already does, so a new screen looks like it was always there. The review behind them is in the project files (`reviews/ui-consistency-review.md`). Desktop first, clean and space efficient, and it must work with more than 10 nodes and on a phone.
+
+Two of these rules are enforced by `cmd/outpost/web_terms_test.go`, which runs in CI on every pull request (see [Automatic checks](#automatic-checks)).
+
+## 1. Words
+
+**Names for things.** Use one name for one thing, everywhere: labels, toasts, hints, error text, docs.
+
+| Say | Not | Notes |
+| --- | --- | --- |
+| **chat** | conversation, thread (for a chat) | A **project** has one **project chat** and many **threads**. A thread is work started from the project chat. |
+| **task** | job (for user work) | **Job** is only for a single call or command sent to a node (Recent jobs). |
+| **saved task** | saved chat, template | Listed on the Scheduled page. |
+| **Artifacts** | Stash, Resources, knowledge base | Capital A when it names the page or feature. Folders and files inside it are **searchable files** in a project. |
+| **images** | pictures (as a feature name) | Settings → Images, "Chat and images" token, the Images role. A prompt may still say "Describe the picture". |
+| **Allow commands** | exec, exec-enabled node | The node setting that lets a node run commands. Say "a node that allows commands". |
+| **cap** | limit (for money) | The monthly **cap** and a task's spending **cap**. **Limit** is for storage, size and time. |
+| **node** | machine, worker, host | In update tables "machine" is allowed because it includes the controller. |
+| **model control** | | Automatic or Manual, in a node's details. |
+| **details** | card (for a node) | Nodes are rows with a details panel, not cards. |
+
+**Needs you** is the term for anything waiting on the person. (The project panels still say "Waiting on you"; use **Needs you** in new UI.)
+
+**Spelling and style.**
+- US English: color, license, gray, canceled in prose (the status word is **Stopped**).
+- Sentence case for every label, button and heading. Proper nouns and the product name keep their capitals. Section titles drawn in small capitals by CSS (`.section-head h2`) are still written in sentence case.
+- Write **for example**, never "e.g.". Write **select**, not "tick".
+- Settings paths read **Settings → Section**, for example "Settings → Security and tokens". Use the section name as it appears in the Settings sidebar. Never mention a screen that no longer exists: "the node's card", "the Updates tab".
+- Numbers: "1 image", "2 images". Use the real unit and a space: "16 GB", "8 tokens/s".
+- Placeholders show what to type and may include an example ("For example: nightly script"). A placeholder never replaces a label: give every input a visible label or an `aria-label`.
+
+**Buttons.**
+- Start with a verb: **Save**, **Add node**, **Load on…**, **Download .zip**, **Check now**. Use the object when it is not obvious: **Save instructions**, not just **Save**, when two forms share a page.
+- A button that opens a dialog before acting ends with an ellipsis: **Rename…**, **Delete…**, **Move to project…**. The dialog's action button repeats the verb without the ellipsis.
+- A dialog has **Cancel** on the left and the action on the right. Use **Cancel**, not Close, when nothing has been done yet. **Close** is only for read-only panels and the **×**. **Done** ends a multi-step flow.
+- Destructive actions are `button.danger` (red text) and always confirm with `askConfirm`, naming what is lost and what is kept: "Delete this task, its chat and its files?".
+- Toasts are short and past tense: "Chat deleted", "Settings saved", "Link copied". A failure reads "Rename failed: reason".
+- Never ask the person to read a status in lower-case code words. `label()` in `app.js` turns an API status into **Succeeded**, **Failed**, **Stopped**, and so on.
+
+## 2. Components
+
+All of these exist in `web/style.css`. Reuse them. Do not add a one-off style for something the list covers.
+
+| Need | Use |
+| --- | --- |
+| Primary action (one per view or dialog) | `button.primary` (solid blue) |
+| Other actions | plain `button`, or `button.small` in dense rows |
+| Dangerous action | `button.danger` |
+| A page's title and tools | `.section-head` (small upper-case muted title, optional muted `.sub`, `.spacer`, buttons on the right). Artifacts and Scheduled use `h1` styled the same way. |
+| A group of related controls | `.card` (panel color, 1 px `--line` border, 10 px radius) |
+| Status | `pill('state')` from `app.js`, never a hand-written span |
+| Count in the sidebar | `.badge` (`.badge.warn` for attention, `.badge.upd` for updates) |
+| Hint text under a field | `.hint` or `.sub` (muted, 12 px) |
+| Empty state, whole page | a dashed card with one bold line and one muted line saying what to do next |
+| Empty state, inside a list | muted text: "No tasks yet." |
+| Primary action in a list | blue only on the one row Outpost recommends (Discover models); plain buttons on the rest |
+| Many items | a table or list with sticky filters, not a grid of cards (Nodes, Models, Updates are lists) |
+
+**A long list needs a plan.** Anything that can have more than 10 rows must have a filter or search once it passes about 8, a group or sort order, and a "Show more" instead of unlimited height. Check it with `testing/e2e/manynodes.py` (25 simulated nodes).
+
+**Icons.** Monochrome only. Icons are SVG symbols in the sprite at the top of `web/index.html` (`i-clip`, `i-doc`, `i-pin`, `i-link`, `i-search`, `i-bulb`, `i-image`, `i-users`, `i-think`, `i-chat`, and the status icons); they take the text color, so they work in both themes. In a template write `<svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg>`. Plain text glyphs (＋ ✎ ⧉ ↩ ↻ ★ ▶) are fine too. **Color emoji are not used** in the UI. The one exception is the reaction picker on a message (👍 ❤️ 🎉 👎 😕), because the emoji is the content. A button with only an icon has both a `title` and an `aria-label`. Write the plus sign as ＋.
+
+## 3. Tokens
+
+All colors come from the `:root` variables in `style.css`: `--bg --panel --ink --muted --line --accent --accent-fill --accent-ink --good --warn --bad --tint --bar --side`. The dark theme redefines them. Rules:
+
+- Never write a hex color in a rule. Never write a `var(--x, #hex)` fallback: the token always exists. Use `color-mix(in srgb, var(--x) 15%, var(--panel))` for a tint.
+- Never use an undefined token. (`--border`, `--surface-2` and `--text` once were, and silently drew nothing.)
+- Text on `--accent-fill` is `--accent-ink`. Text on `--warn` is `--warn-ink` (white in light, near-black in dark).
+- Every text token must reach 4.5:1 on `--panel` and `--bg` in both themes. A test checks this.
+- Do not rely on color alone: a status has a word or a symbol too.
+
+**Type scale** (px): 11 (pills, badges), 12 (hints, table headers, small buttons), 13 (body in dense panels), 14 (body), 15 (card titles), 18 (page titles on phones), 20–22 (empty-page headings and big numbers). Some older rules use 11.5, 12.5 and 13.5; do not add more half sizes.
+
+**Radius** (px): 6 (chips, small inputs), 8 (buttons and fields), 10 (cards), 12 (large cards), 999 (pills and badges).
+
+**Spacing:** 4, 8, 12, 14, 18, 24.
+
+## 4. Behavior
+
+- **Loading:** show the last known data at once and update it in place. For a slow action, disable the button and change its label to "Working…" or "Saving…". Never leave a blank panel.
+- **Errors:** say what failed and what to try. "Could not list branches: reason". Never show a raw status code or a stack trace. A toast for a passing error, an inline note (`.note.warn`) for one the person has to act on.
+- **Empty:** see Components. Say what the page is for and how to fill it, in one sentence.
+- **Confirm** every delete, restore, rollback, restart and bulk action. Do not confirm saves or toggles.
+- **Unsaved edits** in a settings form or a draft are guarded by `guard.js` (leaving the page asks first).
+- **Keyboard:** every action has a keyboard path. Menus open with Shift+F10, F2 renames, Del deletes, Esc closes the top-most dialog or pane, Ctrl+K opens the command palette.
+- **Live updates:** state arrives by server push; do not add timers that redraw a whole page, and keep scroll position and open details when a list redraws.
+
+## 5. Responsive
+
+- Breakpoints: 900 px (the task and chat panes become full pages) and 640 px (phone: the sidebar becomes a drawer, tables drop their least important columns).
+- Check every new screen at 1440, 900 and 390 px wide, in light and dark. Nothing may scroll sideways. Tap targets are at least 32 px high on a phone.
+- On a phone, put one icon for one action in the top bar. Do not repeat the same ＋ in the page header.
+
+## 6. Accessibility
+
+- Every input has a label or `aria-label`. Placeholders are examples, not labels.
+- Dialogs trap focus, close on Esc and return focus to the button that opened them (`dialogs.js` and `confirm.js` do this; use them).
+- Group toggles have `role="group"` and `aria-pressed`. Status changes that appear without a click use `role="status"`.
+- Use real `button` and `a` elements. A clickable `div` must have `role="button"` and `tabindex="0"`.
+
+## 7. Process
+
+- A new screen or a new pattern needs a mockup first (one HTML file, each image beside its notes, click to enlarge). A change that follows this guide needs none.
+- Update the matching page under `docs/` for any wording a person can see (Settings names, button labels).
+- When the guide and the UI disagree, fix the UI, or change this guide in the same pull request and say so.
+
+## Automatic checks
+
+`cmd/outpost/web_terms_test.go` runs with `go test ./...` in the existing CI `fast` job, so no separate job is needed.
+
+- **Banned words** in `web/*.js` and `web/index.html` (comments are skipped): licence, colour, grey, "e.g.", saved chat, "Settings ›", "on its card", exec-as-a-setting-name, "Publish to Updates", "Settings, Pictures", "Chat and pictures", `class="send"` and color emoji (the reaction picker line in `chat.js` is exempt). The message names the word to write instead. Add a row to `bannedUI` when a new term is settled.
+- **No color fallbacks:** `var(--x, #hex)` in `style.css` fails the test.
+- **Theme contrast:** each text token on `--panel` and `--bg`, and `--accent-ink` on `--accent-fill`, must be at least 4.5:1 in light and dark.
+
+Ideas that need a browser and are not automated yet, each a small Playwright script run by `sh testing/run_all.sh e2e`:
+
+1. Walk every page at 1440, 900 and 390 px in both themes and fail on horizontal scroll, a button with no accessible name, or an input with no label (the review used exactly this check and found three).
+2. Run `manynodes.py` at 25 and 50 nodes and fail when a page is taller than a fixed limit without a "Show more".

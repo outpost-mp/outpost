@@ -280,6 +280,7 @@ func (c *Controller) chatSystemFor(ch *Chat, p *Project) string {
 // context to answerChatOnce.
 type projectCtx struct {
 	p     *Project
+	owner string // whose conversation it is
 	state string // tasks and files, put after the newest message
 	last  string // the owner's newest message as typed
 	reads *projectReads
@@ -293,6 +294,11 @@ type projectCtxKey struct{}
 func projectCtxFrom(ctx context.Context) *projectCtx {
 	pj, _ := ctx.Value(projectCtxKey{}).(*projectCtx)
 	return pj
+}
+
+// tainted: the answer used text from outside the cluster (web look-ups). Nil-safe.
+func (pj *projectCtx) tainted() bool {
+	return pj != nil && (pj.ws.tainted() || pj.reads.outside)
 }
 
 func (pj *projectCtx) notes() []string {
@@ -311,12 +317,19 @@ func (pj *projectCtx) memScope() string {
 
 func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	p.mu.Lock()
-	repo := p.repoDir()
+	repo, gitURL := p.repoDir(), p.GitURL
 	p.mu.Unlock()
-	pj := &projectCtx{p: p, state: "The project's current tasks and files (for your reference):" + c.projectState(p, ch.Owner), reads: newProjectReads(repo), ws: &webStats{}, webOn: c.projectWebOn()}
+	pj := &projectCtx{p: p, owner: ch.Owner, state: "The project's current tasks and files (for your reference):" + c.projectState(p, ch.Owner), reads: newProjectReads(repo), ws: &webStats{}, webOn: c.projectWebOn()}
+	pj.reads.fromGit = gitURL != ""
+	if ch.ParentID == "" { // threads are read by the project chat only
+		pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
+	}
 	pj.help = projectToolsHelp + projectNoWebHelp
 	if pj.webOn {
 		pj.help = projectToolsHelp + projectWebHelp + projectResearchHelp
+	}
+	if pj.reads.thread != nil {
+		pj.help += projectThreadHelp
 	}
 	ch.mu.Lock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
@@ -365,8 +378,14 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 		h2[0].Content += projectNoWebHelp
 	}
 	last := len(h2) - 1
+	if pj.reads.thread != nil && h2[last].Role == "user" {
+		if t := c.namedThreads(pj.p, pj.owner, pj.last); t != "" {
+			h2[last].Content += "\n\n" + t
+		}
+	}
 	if files, names := namedFiles(pj.reads.repo, pj.last, ctxTok-maxOut); files != "" && h2[last].Role == "user" {
 		h2[last].Content += "\n\nProject files the owner's last message names:\n" + files
+		pj.reads.outside = pj.reads.outside || pj.reads.fromGit
 		for _, n := range names {
 			pj.reads.note("Read " + n)
 		}
@@ -375,6 +394,9 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 		var st *webStats
 		h2, st = c.searchOnce(ctx, h2)
 		note = st.note()
+		if st.tainted() {
+			pj.ws.taint()
+		}
 	}
 	out, err := infer(ctx, InferenceSpec{Messages: fitHistory(h2, (ctxTok-maxOut)*3), Params: InferenceParams{MaxTokens: maxOut}})
 	return out, note, err
@@ -401,9 +423,10 @@ func (c *Controller) answerProjectCloud(ctx context.Context, ch *Chat, p *Projec
 
 // applyProjectBlocks takes the task and research blocks out of an answer written through the chat
 // engine and starts the tasks.
-func (c *Controller) applyProjectBlocks(ch *Chat, p *Project, msg *ChatMsg, scope offerScope) {
-	pm := c.projectBlocks(p, ch.ID, msg.Text, scope)
+func (c *Controller) applyProjectBlocks(ch *Chat, p *Project, msg *ChatMsg, scope offerScope, tainted bool) {
+	pm := c.projectBlocks(p, ch.ID, msg.Text, scope, tainted)
 	msg.Text, msg.Offer, msg.Tasks, msg.Threads, msg.research = pm.Text, pm.Offer, pm.Tasks, pm.Threads, pm.research
+	msg.Note = joinNotes(msg.Note, pm.Note)
 	if pm.Error != "" {
 		msg.Error = pm.Error
 	}

@@ -43,10 +43,16 @@ function skillSet(k) {
   const t = $('chat-text'); if (k) t.placeholder = SKILLS[k].hint; else if (typeof chatPlaceholder === 'function') chatPlaceholder();
   t.focus();
 }
+// Add from link: the controller fetches the page or PDF and it joins the message like an attached document.
+async function chatAddLink() {
+  const url = await askText('Add a document from a link', '', { body: 'A web page, PDF, Word, Excel or text file. The controller downloads it; it is read like an attached file.', ok: 'Add' });
+  if (url && url.trim()) { toast('Fetching…', 1500); await chatImg.addLink(url.trim()); }
+}
 function skillMenuClose() { $('chat-plus-menu').classList.add('hidden'); $('chat-plus').setAttribute('aria-expanded', 'false'); }
 function skillMenuRender() {
   const run = $('chat-run').classList.contains('on');
-  setHTML('chat-plus-menu', `<button type="button" role="menuitem" data-sk-menu="attach"><span aria-hidden="true">📎</span> Attach images or documents</button>
+  setHTML('chat-plus-menu', `<button type="button" role="menuitem" data-sk-menu="attach"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></span> Attach images or documents</button>
+    <button type="button" role="menuitem" data-sk-menu="link"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-link"/></svg></span> Add from link</button>
     <button type="button" role="menuitem" data-sk-menu="run" aria-pressed="${run}"><span aria-hidden="true">▶</span> Run code${run ? ' <span class="muted">· on</span>' : ''}</button>
     <button type="button" role="menuitem" data-sk-menu="stash"><span aria-hidden="true">▦</span> Search artifacts${shChatIds().length ? ` <span class="muted">· ${shChatIds().length} on</span>` : ''}</button>
     ${chatProject ? '' : `<hr><div class="menu-h">Skills</div>
@@ -64,6 +70,7 @@ $('chat-plus-menu').addEventListener('click', (e) => {
   skillMenuClose();
   const k = b.dataset.skMenu;
   if (k === 'attach') $('chat-attach').click();
+  else if (k === 'link') chatAddLink();
   else if (k === 'run') $('chat-run').click();
   else if (k === 'stash') shPickOpen();
   else skillSet(k);
@@ -233,7 +240,7 @@ $('chat-skill').addEventListener('click', async (e) => {
     if (c.kind === 'image') {
       const [w, h] = $('sk-size').value.split('x').map(Number);
       await post('/api/images', { model: $('sk-model').value, prompt, width: w, height: h, count: +$('sk-count').value });
-      skillCardState = { kind: 'image', done: 'Queued', doneNote: 'It draws in the background. <a href="#/image">Open the pictures</a> to watch it and download the results.' };
+      skillCardState = { kind: 'image', done: 'Queued', doneNote: 'It draws in the background. <a href="#/image">Open the images</a> to watch it and download the results.' };
     } else {
       const r = await post('/api/cad', { prompt, node: 'auto', rounds: 4, check: true, read_links: !!(c.links && c.readLinks), lookup: !!c.lookup });
       cadSel = r.model.id; cadDetail = null;

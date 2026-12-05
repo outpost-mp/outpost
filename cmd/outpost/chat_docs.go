@@ -1,7 +1,7 @@
 package main
 
-// Documents in chat: the 📎 button takes PDF, DOCX, XLSX, ODT and CSV files
-// besides images. The controller reads each into text when the message is sent
+// Documents in chat: the 📎 button takes PDF, DOCX, XLSX, ODT, CSV, JSON and other
+// text or code files besides images. The controller reads each into text when the message is sent
 // (docextract.go) and keeps the text next to the chat (<chat>-docs/); the
 // message shows a chip with what was read, and the text goes to the model with
 // the message every time the conversation is answered.
@@ -34,8 +34,8 @@ func readChatDocs(in []imageUpload) ([]chatDoc, error) {
 	total := 0
 	for _, u := range in {
 		name := filepath.Base(strings.ReplaceAll(strings.TrimSpace(u.Name), "\\", "/"))
-		if docKind(name) == "" {
-			return nil, fmt.Errorf("%s: attach PDF, Word (.docx), Excel (.xlsx), OpenDocument (.odt) or CSV files", name)
+		if docKind(name) == "" && !isTextFile(name) {
+			return nil, fmt.Errorf("%s: attach PDF, Word, Excel, OpenDocument, CSV, JSON or other text and code files", name)
 		}
 		data := u.Data
 		if strings.HasPrefix(data, "data:") {
@@ -57,6 +57,7 @@ func readChatDocs(in []imageUpload) ([]chatDoc, error) {
 		if strings.TrimSpace(text) == "" && info.Warning == "" {
 			info.Warning = "No text was found in this file."
 		}
+		info.Web = u.Web
 		out = append(out, chatDoc{info, text})
 	}
 	return out, nil
@@ -80,6 +81,42 @@ func (ch *Chat) saveDocs(id string, docs []chatDoc) []DocInfo {
 		out = append(out, d.info)
 	}
 	return out
+}
+
+// chatHasWebDocs: some message of the chat has a document that came from a link.
+func chatHasWebDocs(ch *Chat) bool {
+	if ch == nil {
+		return false
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	for _, m := range ch.Messages {
+		for _, d := range m.Docs {
+			if d.Web {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// chatOutside: this turn may not start work on its own: the chat has a document added from a link, or
+// the newest user message carries outside text (a thread brief or report from a marked answer).
+func chatOutside(ch *Chat) bool {
+	if ch == nil {
+		return false
+	}
+	if chatHasWebDocs(ch) {
+		return true
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	for i := len(ch.Messages) - 1; i >= 0; i-- {
+		if ch.Messages[i].Role == "user" {
+			return ch.Messages[i].Outside
+		}
+	}
+	return false
 }
 
 // docText reads a document's saved text.

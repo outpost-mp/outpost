@@ -129,7 +129,7 @@ func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, weights int64, allowA
 // It returns "all", a layer count, or "" when the model fits, is dense, or the user chose.
 func autoMoE(shape *gguf.Shape, weights int64, ml ModelLoad, vram uint64) string {
 	if shape == nil || shape.ExpertBytes <= 0 || shape.Layers <= 0 || weights <= 0 || vram == 0 ||
-		ml.GPULayers == "0" || ml.CPUMoe != "" || hasMoeArg(ml.ExtraArgs) || len(ml.RPC) > 0 {
+		ml.GPULayers == "0" || ml.CPUMoe != "" || hasMoeArg(ml.ExtraArgs) || ml.pooled() {
 		return ""
 	}
 	ctx := ml.Ctx

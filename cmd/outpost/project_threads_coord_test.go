@@ -1,0 +1,235 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestSplitToThreadBlocks(t *testing.T) {
+	text := "Passing it on.\n\n[to thread]\nThread: Review the README\nMessage: also check the LICENSE\nand the NOTICE.\n[/to thread]\n" +
+		"[TO THREAD]\nthread: chat_abc\nsay hello\n[/to thread]\n" +
+		"[to thread]\nMessage: no thread named\n[/to thread]\n[to thread]\nThread: only a name\n[/to thread]"
+	rest, got := splitToThreadBlocks(text)
+	if rest != "Passing it on." {
+		t.Fatalf("rest %q", rest)
+	}
+	if len(got) != 2 {
+		t.Fatalf("%d blocks: %+v", len(got), got)
+	}
+	if got[0].ref != "Review the README" || got[0].message != "also check the LICENSE\nand the NOTICE." {
+		t.Fatalf("first %+v", got[0])
+	}
+	if got[1].ref != "chat_abc" || got[1].message != "say hello" {
+		t.Fatalf("second %+v", got[1])
+	}
+}
+
+// projectWithThreads makes a project chat that has started the given threads, all idle.
+func projectWithThreads(t *testing.T, titles ...string) (*Controller, *Project, *Chat, []*Chat, *[]InferenceSpec) {
+	t.Helper()
+	c := chatController(t)
+	p := testProjectIn(t, c, "proj_c", "coord")
+	specs := new([]InferenceSpec)
+	var mu sync.Mutex
+	fakeInferNode(t, c, "n", specs, &mu)
+	m := chatMux(c)
+	id := newChatID(t, chatDo(m, "POST", "/api/chats", `{"project_id":"proj_c","text":"hello"}`))
+	main := c.getChat(id)
+	waitChatIdle(t, main, 2)
+	var blocks []threadBlock
+	for _, ti := range titles {
+		blocks = append(blocks, threadBlock{title: ti, brief: "Look into " + ti})
+	}
+	ids, err := c.startProjectThreads(p, id, blocks, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ths []*Chat
+	for _, tid := range ids {
+		th := c.getChat(tid)
+		waitChatIdle(t, th, 2)
+		ths = append(ths, th)
+	}
+	return c, p, main, ths, specs
+}
+
+func TestFindThread(t *testing.T) {
+	c, p, _, ths, _ := projectWithThreads(t, "Review the README", "Review the parser", "Speed test")
+	for ref, want := range map[string]string{
+		ths[2].ID:                        ths[2].ID,
+		"speed test":                     ths[2].ID,
+		"parser":                         ths[1].ID,
+		"\"Review the README\"":          ths[0].ID,
+		"Speed test (" + ths[2].ID + ")": ths[2].ID,
+	} {
+		th, err := c.findThread(p, p.Owner, ref)
+		if err != nil || th.ID != want {
+			t.Fatalf("%q: %v %v", ref, th, err)
+		}
+	}
+	if _, err := c.findThread(p, p.Owner, "review"); err == nil || !strings.Contains(err.Error(), "more than one") {
+		t.Fatalf("ambiguous: %v", err)
+	}
+	if _, err := c.findThread(p, p.Owner, "nothing like it"); err == nil || !strings.Contains(err.Error(), "no thread") {
+		t.Fatalf("none: %v", err)
+	}
+	if _, err := c.findThread(p, p.Owner, ""); err == nil {
+		t.Fatal("empty reference matched")
+	}
+}
+
+// A [to thread] block sends a follow-up into the existing thread (no duplicate), marks it as coming
+// from the project chat, and a block that matches nothing is noted on the answer.
+func TestProjectChatSendsToThread(t *testing.T) {
+	old := threadReportWindow
+	threadReportWindow = time.Hour // keep the report out of this test
+	defer func() { threadReportWindow = old }()
+	c, p, main, ths, _ := projectWithThreads(t, "Review the README")
+	m := chatMux(c)
+	body, _ := json.Marshal(map[string]any{"text": "[to thread]\nThread: review the readme\nMessage: also check the LICENSE\n[/to thread]\n[to thread]\nThread: ghost\nMessage: hi\n[/to thread]"})
+	chatDo(m, "POST", "/api/chats/"+main.ID+"/messages", string(body))
+	waitChatIdle(t, main, 4)
+	th := ths[0]
+	waitChatIdle(t, th, 4)
+	th.mu.Lock()
+	sent := th.Messages[2]
+	th.mu.Unlock()
+	if sent.Role != "user" || sent.From != threadFrom || sent.Text != "also check the LICENSE" {
+		t.Fatalf("follow-up %+v", sent)
+	}
+	main.mu.Lock()
+	ans := main.Messages[3]
+	main.mu.Unlock()
+	if len(ans.Threads) != 1 || ans.Threads[0] != th.ID || strings.Contains(ans.Text, "[to thread]") {
+		t.Fatalf("answer %+v", ans)
+	}
+	if !strings.Contains(ans.Note, `Not sent: no thread called "ghost"`) {
+		t.Fatalf("note %q", ans.Note)
+	}
+	if n := len(c.projectThreads(p, p.Owner)); n != 1 {
+		t.Fatalf("%d threads, a duplicate was started", n)
+	}
+	// A thread cannot send into threads.
+	if ids, note := c.sendToThreads(p, th.ID, p.Owner, []toThreadBlock{{ref: "x", message: "y"}}, false); len(ids) != 0 || note == "" {
+		t.Fatalf("thread sent: %v %q", ids, note)
+	}
+}
+
+// Threads that answer close together reach the project chat as one message; what the owner types into
+// a thread does not report upward.
+func TestThreadAnswersReportedOnce(t *testing.T) {
+	old := threadReportWindow
+	threadReportWindow = 1500 * time.Millisecond
+	defer func() { threadReportWindow = old }()
+	c, p, main, ths, _ := projectWithThreads(t, "First look", "Second look")
+	waitFor := func(n int) {
+		t.Helper()
+		for i := 0; i < 500; i++ {
+			main.mu.Lock()
+			busy, got := main.Busy, len(main.Messages)
+			main.mu.Unlock()
+			if busy == "" && got == n {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("project chat never reached %d messages", n)
+	}
+	waitFor(4) // hello + answer, then one report + its answer
+	time.Sleep(2500 * time.Millisecond)
+	main.mu.Lock()
+	n := len(main.Messages)
+	rep := main.Messages[2]
+	main.mu.Unlock()
+	if n != 4 {
+		main.mu.Lock()
+		for _, m := range main.Messages {
+			t.Logf("%s auto=%q %q", m.Role, m.Auto, clip(m.Text, 60))
+		}
+		main.mu.Unlock()
+		t.Fatalf("%d messages, want one combined report", n)
+	}
+	if rep.Role != "user" || rep.Auto != "2 threads answered" || !strings.Contains(rep.Text, "First look") || !strings.Contains(rep.Text, "Second look") || !strings.Contains(rep.Text, "From Outpost") {
+		t.Fatalf("report %+v", rep)
+	}
+	// The owner types into a thread: no report.
+	chatDo(chatMux(c), "POST", "/api/chats/"+ths[0].ID+"/messages", `{"text":"thanks, one more thing"}`)
+	waitChatIdle(t, ths[0], 4)
+	time.Sleep(2500 * time.Millisecond)
+	main.mu.Lock()
+	n = len(main.Messages)
+	main.mu.Unlock()
+	if n != 4 {
+		t.Fatalf("an owner message in a thread reported upward (%d messages)", n)
+	}
+	_ = p
+}
+
+func TestThreadReportText(t *testing.T) {
+	l, txt := threadReportText([]threadReport{{id: "chat_1", title: "A", text: "found x"}})
+	if l != "Thread answered: A" || !strings.Contains(txt, "found x") || !strings.Contains(txt, "chat_1") {
+		t.Fatalf("%q %q", l, txt)
+	}
+	l, txt = threadReportText([]threadReport{{id: "chat_1", title: "A", text: "found x"}, {id: "chat_2", title: "B", errText: "no node"}})
+	if l != "2 threads answered" || !strings.Contains(txt, "could not answer: no node") {
+		t.Fatalf("%q %q", l, txt)
+	}
+}
+
+func TestRoutedFromProjectChat(t *testing.T) {
+	u := func(from, auto string) ChatMsg { return ChatMsg{Role: "user", From: from, Auto: auto} }
+	a := ChatMsg{Role: "assistant"}
+	for _, c := range []struct {
+		msgs []ChatMsg
+		want bool
+	}{
+		{[]ChatMsg{u(threadFrom, ""), a}, true},
+		{[]ChatMsg{u(threadFrom, ""), a, u("", "Task finished"), a}, true}, // a task's report keeps the routing
+		{[]ChatMsg{u(threadFrom, ""), a, u("", ""), a}, false},             // the owner took over
+		{[]ChatMsg{u("", ""), a}, false},
+	} {
+		if got := routedFromProjectChat(c.msgs); got != c.want {
+			t.Fatalf("%+v: %v", c.msgs, got)
+		}
+	}
+}
+
+// read_thread and the fallback show what a thread holds; the state notes a thread that asked a question.
+func TestReadThreadAndState(t *testing.T) {
+	c, p, _, ths, _ := projectWithThreads(t, "Review the README", "Speed test")
+	th := ths[0]
+	th.mu.Lock()
+	th.Messages = append(th.Messages, ChatMsg{Role: "user", Text: "which file first?"}, ChatMsg{Role: "assistant", Text: "Should I start with the **README**?"})
+	th.mu.Unlock()
+	out := c.threadTranscript(p, p.Owner, "readme")
+	for _, want := range []string{"Review the README", "waiting on the owner", "Look into Review the README", "Should I start"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	if s := c.threadTranscript(p, p.Owner, "ghost"); !strings.HasPrefix(s, "error: no thread") {
+		t.Fatalf("%q", s)
+	}
+	st := c.projectThreadsState(p, p.Owner)
+	if !strings.Contains(st, "Review the README ("+th.ID+") [waiting on the owner]") || !strings.Contains(st, "Speed test ("+ths[1].ID+") [answered]") {
+		t.Fatalf("state:\n%s", st)
+	}
+	if got := c.namedThreads(p, p.Owner, "what did the speed test thread find?"); !strings.Contains(got, "Look into Speed test") || strings.Contains(got, "Should I start") {
+		t.Fatalf("named: %q", got)
+	}
+	if c.namedThreads(p, p.Owner, "unrelated question") != "" {
+		t.Fatal("named threads for an unrelated question")
+	}
+	// The tool reaches the same text, and only the project chat has it.
+	pr := &projectReads{thread: func(ref string) string { return c.threadTranscript(p, p.Owner, ref) }}
+	names := map[string]bool{}
+	for _, tl := range pr.tools() {
+		names[tl.Name] = true
+	}
+	if !names["read_thread"] || (&projectReads{}).tools()[len((&projectReads{}).tools())-1].Name == "read_thread" {
+		t.Fatalf("tools %v", names)
+	}
+}

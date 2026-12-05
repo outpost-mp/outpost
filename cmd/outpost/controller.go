@@ -36,6 +36,7 @@ type NodeRec struct {
 	Name        string        `json:"name"`
 	KeyHash     string        `json:"key_hash"`
 	ExecEnabled bool          `json:"exec_enabled"`
+	OpenExec    bool          `json:"open_exec,omitempty"`   // let plain users' commands run here although the node has no file sandbox (Windows, macOS); admin only (unattended.go)
 	MaxJobs     int           `json:"max_jobs_override"`     // 0 = use the node's own value
 	Sandbox     string        `json:"sandbox,omitempty"`     // this node's sandbox mode; empty = the global setting
 	IdleUnload  string        `json:"idle_unload,omitempty"` // idle unload wait typed by the owner ("30m", "0"); empty = the global setting
@@ -127,6 +128,7 @@ type JobRec struct {
 }
 
 type Controller struct {
+	v1State     v1StateStore // stateful /v1/chat/completions (openai_state.go)
 	mu          sync.Mutex
 	inferStub   func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
 	loadStub    func(ctx context.Context, plan *chatLoadPlan) error                                              // tests: stands in for loading a model on a node (runChatLoad)
@@ -154,7 +156,7 @@ type Controller struct {
 	nodes      map[string]*NodeRec
 	conns      map[string]*nodeConn
 	lastHB     map[string]*Heartbeat
-	hist       map[string]*nodeHist // last hour per node, memory only (nodehist.go)
+	hist       map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
 	lastSeen   map[string]time.Time
 	tokens     map[string]time.Time
 	usedTok    map[string]usedToken // token id -> who used it (so the Add node dialog can move on)
@@ -253,6 +255,7 @@ func runController(args []string) error {
 	c.loadAPITokens()
 	c.loadSettings()
 	c.loadModels()
+	c.migrateModelCopies()
 	c.loadRuntimes()
 	c.loadGens()
 	c.loadCad()
@@ -280,6 +283,7 @@ func runController(args []string) error {
 		return err
 	}
 	c.migratePooling()
+	c.loadHist()
 	allow, err := parseSetupAllow(*setupFrom)
 	if err != nil {
 		return err
@@ -295,7 +299,10 @@ func runController(args []string) error {
 		Handler:           logRequests(secureHeaders(c.scopeGate(mux))),
 		TLSConfig:         &tls.Config{GetCertificate: c.getCertificate, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute, // idle keep-alive connections close; no write timeout, it would cut streams and downloads
 	}
+	go c.freezeWatchdog(os.Exit) // restart with a report if a lock is never given back (watchdog.go)
+	go c.noteFreezeReports()
 	go c.offlineSweeper()
 	go c.poolKeeper()
 	go c.backupLoop()
@@ -312,6 +319,7 @@ func runController(args []string) error {
 	go c.templateLoop()
 	go c.modelVerifyLoop()
 	go c.stallLoop()
+	go c.histSaveLoop()
 	if c.localNodeOn() {
 		c.startLocalNode()
 	}

@@ -58,7 +58,7 @@ func (c *Controller) handleBackup(w http.ResponseWriter, r *http.Request) {
 		Passphrase string `json:"passphrase"`
 		Big        bool   `json:"include_large"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if len(req.Passphrase) < 8 {
 		writeJSON(w, 400, map[string]string{"error": "the passphrase needs 8 or more characters"})
 		return
@@ -81,7 +81,7 @@ func (c *Controller) handleBackupSchedule(w http.ResponseWriter, r *http.Request
 		Dir        string `json:"dir"`
 		Passphrase string `json:"passphrase"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	req.Dir = strings.TrimSpace(req.Dir)
 	if req.Enabled {
 		if req.Dir == "" || !filepath.IsAbs(req.Dir) {

@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -459,7 +460,15 @@ func (c *Controller) projectPlanner(p *Project, uid string) (planner, model, orM
 // answerProjectChat runs one answer and starts the tasks it asks for. The
 // planner may read the project's files first (projects_chat_tools.go).
 func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *projectChat) ProjectChatMsg {
-	planner, model, orModel, maxUSD, err := c.projectPlanner(p, p.Owner)
+	// Answer for the person who is talking: a member of a shared project has their own planner default,
+	// memory, paid-model permission and tasks, never the owner's (projectshare.go).
+	uid := p.Owner
+	if pc.conv != nil {
+		pc.conv.mu.Lock()
+		uid = pc.conv.Owner
+		pc.conv.mu.Unlock()
+	}
+	planner, model, orModel, maxUSD, err := c.projectPlanner(p, uid)
 	if err != nil {
 		return ProjectChatMsg{Error: err.Error()}
 	}
@@ -470,7 +479,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	repo, name := p.repoDir(), p.Name
 	p.mu.Unlock()
 	scope := offerScope{project: p, declinedFrom: pc.conv}
-	system := c.projectChatSystem(p) + projectThreadText(pc.conv) + c.offerPrompt(scope)
+	system := c.projectChatSystemFor(p, uid) + projectThreadText(pc.conv) + c.offerPrompt(scope)
 	user := projectChatTranscript(hist, projectChatHistory)
 	last := ""
 	for i := len(hist) - 1; i >= 0; i-- {
@@ -558,6 +567,10 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		}
 	}
 	pr := newProjectReads(repo)
+	pr.fromGit = p.GitURL != ""
+	if pc.conv != nil && pc.conv.parentID() == "" { // threads are read by the project chat only
+		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
+	}
 	ws := &webStats{}
 	if webOn {
 		pr.web = func(call toolCall) string {
@@ -611,7 +624,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	if ws.problem != "" {
 		pr.note(clip(ws.problemNote(), 120))
 	}
-	msg := c.projectBlocks(p, pc.chatID, text, scope)
+	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
 	msg.Who, msg.Cost, msg.Reads = who, cost, pr.Notes
 	if memInfer != nil && c.memorySuggestOn() {
 		pc.mu.Lock()
@@ -630,20 +643,27 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 					owner = append(owner, m.Text)
 				}
 			}
-			msg.Suggest = suggestMemory(ctx, memInfer, owner, c.mem().forScope(p.Owner, p.ID))
+			msg.Suggest = suggestMemory(ctx, memInfer, owner, c.mem().forScope(uid, p.ID))
 		}
 	}
 	return msg
 }
 
+// plannerWebHold is why a plan waits when the planner was given pages fetched from addresses in the request.
+const plannerWebHold = "the planner read web pages named in the request, so the plan waits for you"
+
+// taintedHold is why a plan waits when the answer that asked for it read the web or a document from a link.
+const taintedHold = "this answer read web pages or a document from a link, so the plan waits for you"
+
 // projectBlocks takes the [start task] and [start research] blocks and any offer marker out of an
 // answer's text, starts the tasks (in the project, from conversation chatID) and returns the message
 // with what that changed. Research is only noted in msg.research: the caller starts it once the
 // answer is saved.
-func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerScope) ProjectChatMsg {
+func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerScope, tainted bool) ProjectChatMsg {
 	reply, asks := splitTaskBlocks(text)
 	reply, rq := splitResearchBlocks(reply)
 	reply, threads := splitThreadBlocks(reply)
+	reply, sends := splitToThreadBlocks(reply)
 	reply, offer := c.takeOffer(reply, scope)
 	msg := ProjectChatMsg{Text: reply, Offer: offer}
 	if rq != "" {
@@ -659,9 +679,20 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		}
 	}
 	var failed []string
+	taskOwner := "" // the person whose conversation asked: their task, not the project owner's
+	if ch := c.getChat(chatID); ch != nil {
+		ch.mu.Lock()
+		taskOwner = ch.Owner
+		ch.mu.Unlock()
+	}
+	hold := ""
+	if tainted {
+		hold = taintedHold
+	}
 	for _, prompt := range asks {
-		// The conversation already settled what to do, so the plan starts on its own (autoApproveHold).
-		t, _, terr := c.createTask(createReq{Prompt: prompt, Project: p.ID}, nil, createOpts{FromChat: true, ChatID: chatID})
+		// The conversation already settled what to do, so the plan starts on its own (autoApproveHold),
+		// unless this answer read outside text: then the person approves the plan first.
+		t, _, terr := c.createTask(createReq{Prompt: prompt, Project: p.ID}, nil, createOpts{FromChat: true, ChatID: chatID, Owner: taskOwner, HoldReason: hold})
 		if terr != nil {
 			failed = append(failed, terr.Error())
 			continue
@@ -672,10 +703,22 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		msg.Error = "could not start a task: " + strings.Join(failed, "; ")
 	}
 	if len(threads) > 0 {
-		ids, err := c.startProjectThreads(p, chatID, threads)
+		ids, err := c.startProjectThreads(p, chatID, threads, tainted)
 		msg.Threads = ids
 		if err != nil {
 			msg.Error = joinNotes(msg.Error, "could not start a thread: "+err.Error())
+		}
+	}
+	if len(sends) > 0 {
+		sent, notes := c.sendToThreads(p, chatID, taskOwner, sends, tainted)
+		for _, id := range sent {
+			if !slices.Contains(msg.Threads, id) {
+				msg.Threads = append(msg.Threads, id)
+			}
+		}
+		msg.Note = joinNotes(msg.Note, notes)
+		if msg.Text == "" && len(sent) > 0 && len(threads) == 0 {
+			msg.Text = "Sent your message to the thread:"
 		}
 	}
 	if msg.Text == "" && len(msg.Threads) > 0 {
@@ -713,6 +756,7 @@ func (c *Controller) projectSearchOnce(ctx context.Context, last string, ws *web
 		return ""
 	}
 	ws.searches, ws.engine = ws.searches+1, engine
+	ws.taint()
 	if len(res) == 0 {
 		return ""
 	}
@@ -774,12 +818,15 @@ func sortTasksByCreated(list []*Task) {
 }
 
 // projectChatSystem describes the job and the project's current state.
-func (c *Controller) projectChatSystem(p *Project) string {
+func (c *Controller) projectChatSystem(p *Project) string { return c.projectChatSystemFor(p, p.Owner) }
+
+// projectChatSystemFor is the system prompt for one person's conversation: their memory and their own tasks.
+func (c *Controller) projectChatSystemFor(p *Project, uid string) string {
 	s := projectGuidance(p)
-	if m := c.memoryPrompt(p.Owner, p.ID); m != "" {
+	if m := c.memoryPrompt(uid, p.ID); m != "" {
 		s += m + "\n"
 	}
-	return s + c.projectState(p, p.Owner)
+	return s + c.projectState(p, uid)
 }
 
 // projectGuidance is the part of the project text that only changes when the owner edits the

@@ -53,6 +53,7 @@ type embedMgr struct {
 	model    string
 	lastUsed time.Time
 	watching bool
+	key      string // LLAMA_API_KEY of the running server (see llamaServerEnv)
 }
 
 func newEmbedMgr(n *Node) *embedMgr { return &embedMgr{n: n} }
@@ -105,7 +106,8 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 		"-c", strconv.Itoa(embedCtx), "-b", strconv.Itoa(embedCtx), "-ub", strconv.Itoa(embedCtx), "-np", "1", "-ngl", "0", "-a", model}
 	cmd := exec.Command(rt.ServerPath, args...)
 	cmd.Dir = filepath.Dir(rt.ServerPath)
-	cmd.Env = llamaEnv(filepath.Dir(rt.ServerPath))
+	key := randHex(16)
+	cmd.Env = llamaServerEnv(filepath.Dir(rt.ServerPath), key)
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
 	cmd.WaitDelay = 5 * time.Second
@@ -116,7 +118,7 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 	go func() { _ = cmd.Wait(); close(exited) }() // Wait runs once, here
 	log.Printf("embedding server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
 	e.mu.Lock()
-	e.cmd, e.exited, e.port, e.model, e.lastUsed = cmd, exited, port, model, time.Now()
+	e.cmd, e.exited, e.port, e.model, e.lastUsed, e.key = cmd, exited, port, model, time.Now(), key
 	startWatch := !e.watching
 	e.watching = true
 	e.mu.Unlock()
@@ -190,6 +192,11 @@ func (e *embedMgr) embed(ctx context.Context, model string, texts []string) (*Em
 	defer cancel()
 	req, _ := http.NewRequestWithContext(cctx, "POST", "http://127.0.0.1:"+strconv.Itoa(port)+"/v1/embeddings", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	e.mu.Lock()
+	if e.key != "" {
+		req.Header.Set("Authorization", "Bearer "+e.key)
+	}
+	e.mu.Unlock()
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

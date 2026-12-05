@@ -56,7 +56,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			t.mu.Lock()
 			t.TestStatus = "skipped"
 			t.mu.Unlock()
-			t.logf("warn", "No node has exec enabled, so the tests were not run. Enable exec on a node to test automatically.")
+			t.logf("warn", "%s Enable exec on a node to test automatically.", c.noExecNote(t, "the tests were not run"))
 			c.finishTask(t)
 			return
 		}
@@ -356,6 +356,7 @@ func (c *Controller) finishTask(t *Task) {
 	t.mu.Unlock()
 	c.notifyTask(t, "done", "Finished. Download the result from the task page.")
 	go c.taskFinishedToChat(t)
+	go c.chainNext(t)
 	t.mu.Lock()
 	learn := t.ProjectID != "" && t.TestStatus == "failing"
 	t.mu.Unlock()

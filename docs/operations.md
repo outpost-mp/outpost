@@ -6,13 +6,21 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 ## Updating
 
-Every merge to `main` is built by GitHub Actions as the next patch version (0.8.1, 0.8.2, ...; after patch 19 the minor rolls, so 0.8.19 is followed by 0.9.0) and published as a release `v<version>` with the five binaries, a zip and `SHA256SUMS`, so each build shows up as a newer version in the Updates tab. Major versions (1.0) are set by hand in `cmd/outpost/proto.go`, and versions compare numerically (0.8.10 is newer than 0.8.9) in `cmd/outpost/proto.go`.
+Every merge to `main` is built by GitHub Actions as the next patch version (0.8.1, 0.8.2, ...; after patch 19 the minor rolls, so 0.8.19 is followed by 0.9.0) and published as a release `v<version>` with the five binaries, a zip and `SHA256SUMS`, so each build shows up as a newer version in the update bar on the Nodes page. Major versions (1.0) are set by hand in `cmd/outpost/proto.go`, and versions compare numerically (0.8.10 is newer than 0.8.9) in `cmd/outpost/proto.go`.
 
 **From GitHub, GitLab or Gitea (on by default).** The controller checks the update repository's latest release (this project's GitHub repository unless you set another, see below) every 6 hours by default (Settings > Updates, "How often to check": hourly to weekly)
 (and when you click **Check now** in the Nodes page's update Details) and downloads the binaries for its own platform
 and for the platforms of the nodes it knows. Each file must match the release's `SHA256SUMS` and be an
 Outpost binary of that version, or it is discarded; accepted ones are kept exactly like a manual upload (listed under *Upload your own builds*), so **Update everything** and rollback work unchanged. `SHA256SUMS` catches
-corrupt downloads but is not signed, so it does not protect against a tampered repository. Under
+corrupt downloads. **Signed checksums:** the build workflow also signs `SHA256SUMS` with an Ed25519 key that is kept
+as a repository secret and publishes the signature as `SHA256SUMS.sig`. Once the matching public key is built into
+Outpost (`releaseSigningKey` in `cmd/outpost/release_sign.go`; the Updates tab then says "Releases must carry a valid
+signature"), a controller that follows the default repository refuses a release whose signature is missing or wrong, so
+changing a release's files is not enough to get a binary installed. It does not protect against someone who can push
+to `main` (the workflow signs what `main` builds), it is not code signing (Windows and macOS still see an unsigned
+program), and it is not checked for a repository you chose yourself or for a branch build. If you build your own
+releases from a fork, make your own key with the three lines at the top of `.github/sign-sums.sh`, or leave the key
+empty to keep unsigned releases. Under
 **Settings → Updates from a git host** you can switch the checks off, or switch on **Install them
 automatically**: idle nodes update first (busy ones are retried at the next check), then the
 controller (it waits up to 10 minutes for the nodes' downloads to finish first), and only when no task is planning, running or testing. **Update everything** on the Updates
@@ -49,7 +57,7 @@ GitHub API or on the cluster.
 **Which repository, and private repositories.** *Settings → Updates from a git host* has a **Repository
 to trust for updates** field. It takes a repository on **GitHub** (github.com or GitHub Enterprise),
 **GitLab** (gitlab.com or self-hosted) or **Gitea / Forgejo** (Codeberg or self-hosted): paste its web
-address (`https://github.com/markpruden/outpost`, `https://gitlab.example.local/team/tools/outpost`,
+address (`https://github.com/outpost-mp/outpost`, `https://gitlab.example.local/team/tools/outpost`,
 `https://gitea.example.local:3000/me/outpost`; pages after it such as `/releases` or `/-/releases` are
 ignored), its clone address (`git@host:owner/repo.git`), or plain `owner/repo` for github.com. Empty means
 the default. **Server type** is worked out from the name for github.com, gitlab.com and codeberg.org; for
@@ -126,14 +134,22 @@ before it is suggested. Turning off GitHub checks (Settings) turns this off too.
 ### Rolling back
 
 Every machine keeps the last few Outpost versions it has run in its data folder (`agent/`). On the
-**Updates** tab, **Roll back to vX** restarts the controller or a node on the previous version, and it
+**Details** of the update bar on the Nodes page, **Roll back to vX** restarts the controller or a node on the previous version, and it
 stays there across reboots until you install an update. Each node also keeps its previous llama.cpp
 build on disk.
 
 **Automatic rollback.** A freshly installed update is on trial for its first 90 seconds. If it starts more
 than three times without staying up that long (it crashes on start), it rolls back to the version that
-installed it by itself, as if you had pressed Roll back. A hang, or a node that cannot reach its controller,
-does not trigger it. Before updating a node the controller also checks that the node has about three times
+installed it by itself, as if you had pressed Roll back. A hang does not trigger it.
+
+A **node** has a second rule, because the usual bad update does not crash: it starts and then cannot talk to
+the controller, and the node would stay offline until someone logged in to it. A node's trial therefore ends
+on its first accepted connection, not after 90 seconds. If the new version has gone 10 minutes without one
+while the controller answered the whole time, the node goes back to the version before, reconnects, and the
+Updates tab shows the reason on that node ("could not connect to the controller for 10 minutes ..."). You
+also get an **Update rolled back** notification, and that version is held back from automatic installs, as
+after a failed rollout. A controller that is switched off, restarting or unreachable is never a reason to
+roll back: the node just keeps waiting. Before updating a node the controller also checks that the node has about three times
 the release size free, and refuses with the reason if not. The node's OS version and C library are not
 reported, so they are not checked.
 
@@ -158,11 +174,13 @@ cannot keep it crash-looping. Restart it after fixing the cause (see the control
 is blocked for 15 minutes (the page shows the failure count). It lists every signed-in browser with
 Sign out, and **Sign out everywhere**. **API tokens** are named, shown once, stored hashed, and sent
 as `Authorization: Bearer opt_…`. When you create one you choose what it can do: **Chat only** (the
-default), **Chat and pictures**, **MCP only**, **Run saved tasks** (starts a Headless saved task and reads its status, nothing else;
+default), **Chat and images**, **MCP only**, **Run saved tasks** (starts a Headless saved task and reads its status, nothing else;
 see [using tasks](using-tasks.md)), or **Full access**, which reaches any `/api/` endpoint a
 script needs (state, tasks and so on). Full-access tokens carry an amber **full access** label in the list.
 Tokens cannot manage tokens, sessions, the certificate or backups; only a browser sign-in can. A token
 made with **Chat only** works only on the OpenAI-compatible `/v1/` API (see [Chat and the API](chat-and-api.md)).
+
+**Behind a reverse proxy.** Every sign-in then looks like it comes from the proxy, so ten mistakes by anyone lock everyone out. Under **Reverse proxies to trust** list the proxy's address (or a range, one per line): a request from a listed proxy is counted against the address it reports in `X-Forwarded-For` (the right-most entry that is not itself a listed proxy, since the client can write the rest). With the list empty, the default, the header is ignored. The controller also closes connections that sit idle for 2 minutes and clears expired sign-ins and old failure records on its own, and task files (attachments, files, rounds, 3D models) are stored readable by the Outpost account only. When GitHub publishes a SHA-256 for a llama.cpp or stable-diffusion.cpp download, the controller checks the file against it and refuses a mismatch (releases without a published digest are used as before).
 
 **Browser hardening.** Every controller response carries `Content-Security-Policy` (scripts, styles and
 images only from the controller itself, no inline code), `X-Frame-Options: DENY`,
@@ -180,9 +198,12 @@ are still on an older version, keep the old pin: the page lists them, and on eac
 connection attempt. Update nodes to 0.7.0 before replacing the certificate.
 
 **Settings → Backup.** *Download backup* gives one encrypted `.opb` file (AES-256-GCM, key from your
-passphrase with PBKDF2) holding settings, the encrypted Claude key and `secret.key`, node keys, the
-TLS certificate, API tokens, the spending ledger, all tasks, projects and Artifacts (documents and indexes). Models, runtimes and releases are left out unless you tick
-the box. The passphrase cannot be recovered. On a fresh machine:
+passphrase with PBKDF2) holding everything in the controller's data folder: accounts, settings, the encrypted
+Claude key and `secret.key`, node keys, the TLS certificate, API tokens, the spending ledger, all chats, tasks,
+projects, Artifacts (documents and indexes), groups, templates, memory, generated pictures and 3D models.
+Downloads that can be fetched again (models, llama.cpp builds, toolchains, releases) are left out unless you tick
+the box; program copies and the built-in node's own folder are never included. (Before this was fixed, chats,
+groups, templates, pictures and 3D models were missing from backups: make a new backup after updating.) The passphrase cannot be recovered. On a fresh machine:
 
 ```sh
 sudo outpost install controller --restore outpost-backup-….opb
@@ -232,7 +253,7 @@ you fill it in (set it if you reach the controller by a name or IP different fro
   file from the controller reports the failure and keeps the partial file, so trying again continues it.
 - **Node health:** a node's card shows *Shaky* (amber) or *Unreliable* (red) when, in the last 7 days, it
   disconnected or could not take or finish work often (1 point per disconnect, 2 per refused or lost call;
-  5 points amber, 15 red; **Settings → Node health colours** changes the two numbers). Red nodes are handed work after all others. Planned restarts do not count as disconnects: an Outpost update or rollback, **Restart** from the web UI, and a restart from the controller or the tray icon. A machine that reboots or loses its network still counts. The record is `health.json` in the
+  5 points amber, 15 red; **Settings → Node health colors** changes the two numbers). Red nodes are handed work after all others. Planned restarts do not count as disconnects: an Outpost update or rollback, **Restart** from the web UI, and a restart from the controller or the tray icon. A machine that reboots or loses its network still counts. The record is `health.json` in the
   controller's data folder. A node's card has a **Reset health** button that forgets its recent events.
 
 ## Where things live
@@ -290,6 +311,13 @@ prompt on a CPU) keeps answering its health check and is left alone.
 that node's Outpost log, its llama-server output or its tray log, and follows new lines while it is open. It
 works on every platform, including Linux nodes whose log otherwise only goes to journald. Nodes older than
 this feature cannot answer; update them first.
+
+**If the controller stops answering.** A watchdog inside the controller checks every 30 seconds that its
+internal locks can still be taken. If one cannot for 3 minutes, the controller writes what it was doing to
+`freeze-<date>-<time>.txt` in its data folder (the last 3 are kept), exits, and the service starts it again;
+running tasks pick up where they were. You get a notification (the *A node update or rollback failed* kind), and *Download
+diagnostics* includes the report. Please attach it to a bug report: it shows exactly where the controller was
+stuck. `OUTPOST_NO_WATCHDOG=1` in the service's environment switches the watchdog off.
 
 **Diagnostics for a bug report.** *Settings → Storage and backup → Download diagnostics* builds one zip in your
 browser: `summary.txt` (versions, nodes, uptime), the controller's recent log, settings, nodes and models

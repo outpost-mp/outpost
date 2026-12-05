@@ -115,6 +115,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if u := c.updates[n.ID]; u != nil && u.State != "done" && compareVersions(hello.AgentVersion, u.Version) >= 0 {
 		c.updates[n.ID] = &UpdateStatus{Version: hello.AgentVersion, State: "done", Updated: time.Now()}
 	}
+	trialNote := c.trialFailedLocked(n, hello.TrialFailed)
 	c.conns[n.ID] = nc
 	c.lastSeen[n.ID] = time.Now()
 	n.LastAddr = nc.addr
@@ -139,6 +140,9 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	log.Printf("node %s (%s, %s/%s) connected from %s", n.ID, hello.Hostname, hello.OS, hello.Arch, r.RemoteAddr)
 	c.clearRepin(n.ID)
+	if trialNote != "" {
+		go c.deliverNotification("update_failed", "Update rolled back", trialNote, "")
+	}
 
 	if err := nc.send("node.welcome", Welcome{Accepted: true, Protocol: proto, Settings: settings}); err != nil {
 		return
@@ -173,6 +177,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			readErr = err
 			return
 		}
+		var env Envelope // a fresh one each time: a message without a body must not inherit the last one's
 		if json.Unmarshal(msg, &env) != nil {
 			continue
 		}
@@ -209,7 +214,11 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			if hb.RPCEndpoint != "" && !c.poolingOnLocked() {
 				// A node is still lending (it resumed after a restart) while pooling is off.
 				if nc := c.conns[nodeID]; nc != nil {
-					log.Printf("pooling is off: telling %s to stop lending memory", c.nodeLabel(nodeID))
+					name := nodeID // not c.nodeLabel: c.mu is held here, and taking it again stops the whole controller
+					if n := c.nodes[nodeID]; n != nil {
+						name = displayName(n)
+					}
+					log.Printf("pooling is off: telling %s to stop lending memory", name)
 					go nc.send("rpc.stop", struct{}{})
 				}
 			}
@@ -219,9 +228,12 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 		if json.Unmarshal(env.Body, &o) != nil {
 			return
 		}
+		j := c.jobs[o.JobID]
+		if j != nil && j.NodeID != nodeID {
+			return // only the node a job was sent to may report on it
+		}
 		taskLive.jobOutput(o)
 		c.genJobOutput(o)
-		j := c.jobs[o.JobID]
 		if j == nil {
 			return
 		}
@@ -240,8 +252,8 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			return
 		}
 		j := c.jobs[res.JobID]
-		if j == nil {
-			return
+		if j == nil || j.NodeID != nodeID {
+			return // only the node a job was sent to may report on it
 		}
 		j.Result = &res
 		if j.Kind == "exec" {
@@ -375,10 +387,31 @@ func (c *Controller) sweepOnce(now time.Time) {
 			delete(c.tokens, s)
 		}
 	}
+	c.sweepAuthLocked(now)
 	for id, u := range c.usedTok {
 		if now.Sub(u.At) > 2*joinTokenTTL {
 			delete(c.usedTok, id)
 		}
 	}
 	c.mu.Unlock()
+}
+
+// trialFailedLocked records that a node tried an update, could not connect on
+// it and went back on its own (update_trial.go): the Updates page shows why,
+// and that version is held so an automatic install does not send it again.
+// report is "<failed version>\n<message>". Returns the line to notify with.
+func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
+	failedVer, msg, ok := strings.Cut(report, "\n")
+	if !ok || msg == "" || failedVer == "" {
+		return ""
+	}
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	c.updates[n.ID] = &UpdateStatus{Version: failedVer, State: "failed", Error: msg, Updated: time.Now()}
+	if compareVersions(failedVer, Version) <= 0 { // a node cannot hold back a version nobody has sent
+		c.holdAfterRollbackLocked(failedVer)
+	}
+	log.Printf("node %s: %s", n.ID, msg)
+	return displayName(n) + ": " + msg
 }

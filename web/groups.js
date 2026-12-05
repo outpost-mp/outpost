@@ -5,7 +5,7 @@
 // Tasks and chats both live in it. Move an item into a group by dragging its row onto
 // a group, or from the row's menu: Move to group ▸.
 
-let groups = [], sideChats = [], groupsAt = 0, sideSeq = 0, groupsPushed = false; // groupsPushed: the state stream carries groups and chats
+let groups = [], sideChats = [], sideArchived = [], groupsAt = 0, sideSeq = 0, groupsPushed = false; // groupsPushed: the state stream carries groups and chats
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 let groupClosed = (() => { try { return JSON.parse(lsGet('outpost.groupclosed') || '{}') || {}; } catch (e) { return {}; } })();
@@ -13,7 +13,7 @@ let sideDragging = false, addingGroup = false, pendingMove = null, renamingGroup
 const GROUP_COLORS = ['blue', 'green', 'purple', 'amber', 'red', 'teal'];
 const groupById = (id) => groups.find((g) => g.id === id);
 // A chat is looked up among the sidebar's (plain) chats, a project's conversations in its Threads pane, and the one on screen.
-const chatById = (id) => sideChats.find((c) => c.id === id) || (typeof pjConvs !== 'undefined' && pjConvs.find((c) => c.id === id)) || (typeof chatCur !== 'undefined' && chatCur && chatCur.id === id ? chatCur : null);
+const chatById = (id) => sideChats.find((c) => c.id === id) || sideArchived.find((c) => c.id === id) || (typeof pjConvs !== 'undefined' && pjConvs.find((c) => c.id === id)) || (typeof chatCur !== 'undefined' && chatCur && chatCur.id === id ? chatCur : null);
 
 // refreshGroups fetches the group list and the chat list for the sidebar (at most every 2.5 s unless forced).
 // On the state stream they arrive with the state instead; this is the polling fallback.
@@ -21,10 +21,12 @@ async function refreshGroups(force) {
   if (!force && Date.now() - groupsAt < 2500) return;
   groupsAt = Date.now();
   const seq = sideSeq;
-  const [g, c] = await Promise.all([api('/api/groups').catch(() => null), api('/api/chats').catch(() => null)]);
+  const showArch = $('sf-show') && $('sf-show').value === 'archived';
+  const [g, c, a] = await Promise.all([api('/api/groups').catch(() => null), api('/api/chats').catch(() => null), showArch ? api('/api/chats?archived=1').catch(() => null) : null]);
   if (seq !== sideSeq) return; // an edit happened meanwhile; the next poll has it
   if (g) groups = g;
   if (c) sideChats = c;
+  if (a) sideArchived = a;
   renderSideTasks();
 }
 
@@ -54,6 +56,11 @@ function groupHeadHTML(g, count, needs, closed) {
 function renderSideTasks(force) {
   if (!tasks || ((renamingId || renamingGroupId) && !force) || sideDragging) return;
   renderGroupBar();
+  if ($('sf-show').value === 'archived') { // only the archived chats, newest first; Unarchive is in each row's menu
+    const list = sideArchived.map((c) => ({ c, g: '', time: new Date(c.updated).getTime() })).filter(sfKeep).sort((a, b) => b.time - a.time);
+    setHTML('side-tasks', `<p class="side-empty sf-count" role="status">${list.length ? `${list.length} archived chat${list.length === 1 ? '' : 's'}` : 'No archived chats.'} <button class="link-btn" data-sf-clear>Show active</button></p>` + list.map((i) => sideChatHTML(i.c, null, sfSnippet('chat', i.c.id))).join(''));
+    return;
+  }
   if (!tasks.length && !sideChats.length && !groups.length) { setHTML('side-tasks', `<p class="side-empty">Tasks and chats you start show up here.</p>`); return; }
   const pnames = {};
   (projects || []).forEach((p) => { pnames[p.id] = p.name; });
@@ -98,7 +105,7 @@ function renderSideTasks(force) {
 // across reloads, so no task stays hidden by a forgotten filter.
 let sfQ = '', sfHits = new Map(), sfSeq = 0, sfTimer = null;
 const sfWords = () => sfQ.toLowerCase().replace(/"/g, ' ').split(/\s+/).filter(Boolean);
-function sfActive() { return !!(sfQ.trim() || $('sf-status').value || $('sf-project').value || $('sf-age').value); }
+function sfActive() { return !!(sfQ.trim() || $('sf-status').value || $('sf-project').value || $('sf-age').value || $('sf-show').value); }
 function sfSnippet(kind, id) { const h = sfQ.trim() && sfHits.get(kind + ':' + id); return h && h.snippet ? h.snippet : ''; }
 function snipHTML(s) { return s ? `<span class="side-snip">${esc(s)}</span>` : ''; }
 function sfCountText(n) { return n ? `${n} match${n === 1 ? '' : 'es'}` : 'Nothing matches. <button class="link-btn" data-sf-clear>Clear search and filters</button>'; }
@@ -132,7 +139,7 @@ function sfProjectOptions() {
   sel.value = [...sel.options].some((o) => o.value === v) ? v : '';
 }
 function sfBadge() {
-  const n = ['sf-status', 'sf-project', 'sf-age'].filter((id) => $(id).value).length;
+  const n = ['sf-status', 'sf-project', 'sf-age', 'sf-show'].filter((id) => $(id).value).length;
   const b = $('sf-toggle');
   b.textContent = n ? `Filter · ${n}` : 'Filter';
   b.classList.toggle('on', n > 0);
@@ -153,8 +160,20 @@ function sideSearch(q) {
   sfFetch();
   $('sf-q').focus();
 }
+async function archiveOlder() {
+  const v = await askText('Archive chats older than how many days?', '30', { ok: 'Archive', body: 'Only chats outside projects with no new message for that long. They leave the sidebar; Archived chats in this filter shows them and brings any back.' });
+  if (v === null) return;
+  const days = parseInt(v, 10);
+  if (!(days >= 1)) { toast('Enter a number of days, 1 or more'); return; }
+  try {
+    sideSeq++;
+    const r = await post('/api/chats/archive-older', { days });
+    toast(r.archived ? `Archived ${r.archived} chat${r.archived === 1 ? '' : 's'}` : 'No chats are that old');
+    refreshGroups(true);
+  } catch (e) { toast(e.message); }
+}
 function sfClear() {
-  ['sf-status', 'sf-project', 'sf-age'].forEach((id) => { $(id).value = ''; });
+  ['sf-status', 'sf-project', 'sf-age', 'sf-show'].forEach((id) => { $(id).value = ''; });
   $('sf-q').value = ''; sfQ = ''; sfHits = new Map(); sfSeq++;
   sfBadge(); renderSideTasks(true);
 }
@@ -172,6 +191,8 @@ function sfClear() {
     if (show) $('sf-status').focus();
   });
   ['sf-status', 'sf-project', 'sf-age'].forEach((id) => $(id).addEventListener('change', () => { sfBadge(); renderSideTasks(true); }));
+  $('sf-show').addEventListener('change', () => { sfBadge(); if ($('sf-show').value === 'archived') refreshGroups(true); renderSideTasks(true); });
+  $('sf-archive-older').addEventListener('click', archiveOlder);
   $('sf-clear').addEventListener('click', sfClear);
   $('side-tasks').addEventListener('click', (e) => { if (e.target.closest('[data-sf-clear]')) sfClear(); });
 })();
@@ -249,6 +270,7 @@ function openChatMenu(id, x, y, from) {
     item('project', (inProject ? 'Move to another project…' : 'Move to project…') + '<span class="hint-r">▸</span>', 'aria-haspopup="menu"'),
     inProject ? item('unproject', 'Remove from project') : '',
     inProject && typeof chatCur !== 'undefined' && chatCur && chatCur.id === id && chatCur.messages.some((x) => x.role === 'assistant' && x.text) ? item('totask', 'Make this a task…') : '',
+    inProject ? '' : item(c.archived ? 'unarchive' : 'archive', c.archived ? 'Unarchive' : 'Archive'),
     item('copy-link', 'Copy link'), '<hr>', item('delete', 'Delete…<span class="kbd">Del</span>', 'class="danger"')].join('');
   m.setAttribute('aria-label', `Actions for ${c.title}`);
   m.dataset.kind = 'chat'; m.dataset.id = id;
@@ -419,11 +441,18 @@ async function runGroupCtx(act, kind, id) {
       else if (act === 'rename') await renameChat(id);
       else if (act === 'totask') $('chat-totask').click();
       else if (act === 'unproject') await moveChatToProject(id, '');
+      else if (act === 'archive' || act === 'unarchive') {
+        sideSeq++;
+        await post(`/api/chats/${id}/meta`, { archived: act === 'archive' });
+        if (c) { c.archived = act === 'archive'; if (c.archived) { sideChats = sideChats.filter((x) => x.id !== id); if (!sideArchived.some((x) => x.id === id)) sideArchived.unshift(c); } else { sideArchived = sideArchived.filter((x) => x.id !== id); if (!sideChats.some((x) => x.id === id)) sideChats.unshift(c); } }
+        toast(act === 'archive' ? 'Archived. Find it under Filter → Archived chats.' : 'Brought back');
+        renderSideTasks(true);
+      }
       else if (act === 'delete') {
         if (!await askConfirm('Delete this chat?', { danger: true, ok: 'Delete' })) return;
         sideSeq++;
         await api(`/api/chats/${id}`, { method: 'DELETE' });
-        sideChats = sideChats.filter((x) => x.id !== id);
+        sideChats = sideChats.filter((x) => x.id !== id); sideArchived = sideArchived.filter((x) => x.id !== id);
         if (page === 'chat' && pageArg === id) location.hash = '#/chat';
         if (page === 'project' && typeof pjConvAfterRemove === 'function') pjConvAfterRemove(id);
         toast('Chat deleted'); renderSideTasks(true);

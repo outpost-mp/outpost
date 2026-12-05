@@ -22,7 +22,7 @@ Gitea 1.2x.** Menu names may differ a little on your version; the ideas do not. 
 
 ## 1. Mirror the repository into Gitea
 The lab workflow lives in this repository (`.gitea/workflows/lab.yml`). Gitea needs a copy of it:
-1. In Gitea: **+ → New Migration → GitHub** (or **Git**), clone address `https://github.com/markpruden/outpost.git`
+1. In Gitea: **+ → New Migration → GitHub** (or **Git**), clone address `https://github.com/outpost-mp/outpost.git`
    (or your own fork's address), tick **This repository will be a mirror**, and create it.
 2. Open the mirror's **Settings → Repository → Mirror Settings** and set the **sync interval**, for example `10m`
    (Gitea has a lowest allowed value; use the lowest it accepts). Syncing is one small fetch and never starts a run.
@@ -65,6 +65,14 @@ next to each one if your version has it. Leaving them queued is harmless.
 `.gitea/workflows/lab.yml` in your own fork to change that), never on a sync. A healthy run ends with every step `[ok]`.
 You can also run the same check by hand from any machine with Python 3:
 `OUTPOST_LAB_URL=https://192.0.2.10:8443 OUTPOST_LAB_TOKEN=... python3 testing/lab_smoke.py`.
+
+## Full feature test
+**Actions → Lab → Run workflow** has a `stages` input (default `smoke,inspect,features`) and a `tiers` input for the `features`
+stage: `read` (the default, also the nightly run), `write` (creates and deletes throwaway `lab-test-` chats, projects and saved
+tasks, and one disabled test user, `lab-test-user`) and `cluster` (loads `load_model` on `load_node` and puts back what was
+there; snapshot that node first). Add the optional secret `OUTPOST_LAB_PASSWORD` (the admin password) so the checks for users,
+sessions, TLS and backup can sign in; without it they are skipped. The run ends with a table of every roadmap row: passed, failed,
+skipped, covered only by the local rig or another stage, or **NO CHECK**. Details and how to add a check: `testing/README.md`.
 
 ## Troubleshooting
 - **`unknown url type` / `400` with no body:** `OUTPOST_LAB_URL` lacks `https://` or says `http://`.

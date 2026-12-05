@@ -20,61 +20,65 @@ import (
 // keys, Hugging Face token) are encrypted with AES-256-GCM using <data>/secret.key, so they never
 // sit in plain text in the settings file or in backups of it alone.
 type Settings struct {
-	AnthropicKeyEnc   string         `json:"anthropic_key_enc,omitempty"`
-	HFTokenEnc        string         `json:"hf_token_enc,omitempty"`
-	ClaudeModel       string         `json:"claude_model"`
-	DefaultCapUSD     float64        `json:"default_cap_usd"`
-	MonthlyCapAsked   bool           `json:"monthly_cap_asked,omitempty"` // the first-key prompt for a monthly cap was answered (set by the Spending cap call)
-	MonthlyCapUSD     float64        `json:"monthly_cap_usd,omitempty"`   // all cloud planner calls in a calendar month; 0 = off (spend.go)
-	LocalNode         bool           `json:"local_node,omitempty"`        // run a node on this controller (controller_localnode.go)
-	WakeForWork       bool           `json:"wake_for_work,omitempty"`     // Wake-on-LAN offline nodes when a task waits for a worker (wol.go)
-	DefaultPlanner    string         `json:"default_planner"`             // "claude", "openrouter" or "node:<id>"
-	SchedulesPaused   bool           `json:"schedules_paused,omitempty"`  // Pause all on the Scheduled page (templates.go)
-	AutoOrder         []string       `json:"auto_order,omitempty"`        // providers "Auto (local + API)" tries, in order: local, claude, openrouter; empty = all three in that order
-	OpenRouterKeyEnc  string         `json:"openrouter_key_enc,omitempty"`
-	OpenRouterModel   string         `json:"openrouter_model,omitempty"`
-	BraveKeyEnc       string         `json:"brave_key_enc,omitempty"`     // Brave Search API key: failover for the built-in web search
-	ChatWebSearch     bool           `json:"chat_web_search,omitempty"`   // chats get a Claude web search brief first (paid per search)
-	ChatSearchWith    string         `json:"chat_search_with,omitempty"`  // "" (Claude), "openrouter" or "local" (the model calls built-in search tools): who runs the chat search
-	WebSearch         bool           `json:"web_search,omitempty"`        // Claude or OpenRouter planner may search the web (paid per search)
-	WebAllowPrivate   bool           `json:"web_allow_private,omitempty"` // pasted links may reach internal addresses
-	BackupEnabled     bool           `json:"backup_enabled,omitempty"`
-	BackupDir         string         `json:"backup_dir,omitempty"`
-	BackupPassEnc     string         `json:"backup_pass_enc,omitempty"`
-	AutoResumeOff     bool           `json:"auto_resume_off,omitempty"` // default is on
-	BestOfN           string         `json:"best_of_n,omitempty"`       // "off", "hard" (default) or "all": extra copies of subtasks on idle nodes, a judge picks one
-	AgentOff          bool           `json:"agent_off,omitempty"`       // fixers and investigators use single-shot requests instead of tools
-	Instructions      string         `json:"instructions,omitempty"`    // standing rules copied into every new task (OUTPOST.md text)
-	MCPAllowPaid      bool           `json:"mcp_allow_paid,omitempty"`  // tasks started over MCP may use Claude or OpenRouter (mcp_server.go); default local only
-	MCPAllowApprove   bool           `json:"mcp_allow_approve,omitempty"`
-	MemoryOff         bool           `json:"memory_off,omitempty"`          // memory.go: leave remembered facts out of chats and project conversations
-	MemorySuggestOff  bool           `json:"memory_suggest_off,omitempty"`  // memory.go: no "Remember …?" suggestions under answers   // MCP clients may approve plans; default the owner approves in the web UI
-	APICORSOrigins    []string       `json:"api_cors_origins,omitempty"`    // browser origins allowed to call /v1, /anthropic and /ollama (api_core.go)
-	ChatInstructions  string         `json:"chat_instructions,omitempty"`   // default instructions for new chats (chat_versions.go)
-	ChatPersonas      []ChatPersona  `json:"chat_personas,omitempty"`       // named instruction sets a chat can start from (chat_personas.go)
-	PoolingEnabled    *bool          `json:"pooling_enabled,omitempty"`     // memory pooling (llama.cpp RPC); nil until decided, then off unless a pool already existed
-	PoolingNotice     bool           `json:"pooling_notice,omitempty"`      // pooling was switched on by the upgrade because a pool existed; shown once
-	AutoFreeOff       bool           `json:"auto_free_off,omitempty"`       // default is on: a node short of disk space deletes least recently used models the controller can copy back
-	GitHubUpdatesOff  bool           `json:"github_updates_off,omitempty"`  // default is on: check this repo's releases and download newer binaries
-	GitHubAutoInstall bool           `json:"github_auto_install,omitempty"` // also update idle nodes and the controller by itself
-	GitHubCheckHours  int            `json:"github_check_hours,omitempty"`  // hours between release checks; 0 = default (6), minimum 1
-	GitHubRepo        string         `json:"github_repo,omitempty"`         // repository trusted for updates: owner/repo on github.com, else its full https:// (or http://) address; empty = ghDefaultRepo
-	UpdateHostKind    string         `json:"update_host_kind,omitempty"`    // server type of GitHubRepo: "" = by host name or ask the server, github | gitlab | gitea (update_source.go)
-	LlamaBuild        string         `json:"llama_build,omitempty"`         // llama.cpp build tag all nodes are held to (e.g. b6789); empty = the newest release, the default
-	LlamaRepo         string         `json:"llama_repo,omitempty"`          // GitHub owner/name llama.cpp builds are downloaded from; empty = ggml-org/llama.cpp
-	GitHubTokenEnc    string         `json:"github_token_enc,omitempty"`    // optional read-only token for a private repo; controller only
-	GitHubBranch      string         `json:"github_branch,omitempty"`       // update channel: "" = Stable releases, else a branch build slug (controller_ghupdate.go)
-	GitHubHoldVersion string         `json:"github_hold_version,omitempty"` // set by a rollback: auto-install skips this version and older
-	Sandbox           string         `json:"sandbox,omitempty"`             // default sandbox for exec jobs on nodes: off | basic | strict; empty = basic
-	HealthAmber       int            `json:"health_amber,omitempty"`        // node health: points for amber (0 = default 5)
-	HealthRed         int            `json:"health_red,omitempty"`          // node health: points for red (0 = default 15)
-	IdleUnload        string         `json:"idle_unload,omitempty"`         // default idle unload wait for nodes, as typed ("1hr", "30m", "0" = never); empty = 1 hour
-	CleanupDays       int            `json:"cleanup_days,omitempty"`        // remove old round copies, screenshots and result zips of tasks finished this many days ago (0 = never)
-	CleanupBuilds     bool           `json:"cleanup_builds,omitempty"`      // also remove their build outputs
-	Placement         string         `json:"placement,omitempty"`           // model placement mode: "" or "auto", "ask" or "loaded" (placement.go)
-	PlacementAutoGB   int            `json:"placement_auto_gb,omitempty"`   // biggest download started without asking in auto mode; 0 = 20
-	Roles             []RoleCfg      `json:"roles,omitempty"`               // the Ready models lineup (placement.go)
-	Notify            NotifySettings `json:"notify"`
+	AnthropicKeyEnc     string         `json:"anthropic_key_enc,omitempty"`
+	HFTokenEnc          string         `json:"hf_token_enc,omitempty"`
+	ClaudeModel         string         `json:"claude_model"`
+	DefaultCapUSD       float64        `json:"default_cap_usd"`
+	MonthlyCapAsked     bool           `json:"monthly_cap_asked,omitempty"` // the first-key prompt for a monthly cap was answered (set by the Spending cap call)
+	MonthlyCapUSD       float64        `json:"monthly_cap_usd,omitempty"`   // all cloud planner calls in a calendar month; 0 = off (spend.go)
+	LocalNode           bool           `json:"local_node,omitempty"`        // run a node on this controller (controller_localnode.go)
+	WakeForWork         bool           `json:"wake_for_work,omitempty"`     // Wake-on-LAN offline nodes when a task waits for a worker (wol.go)
+	DefaultPlanner      string         `json:"default_planner"`             // "claude", "openrouter" or "node:<id>"
+	SchedulesPaused     bool           `json:"schedules_paused,omitempty"`  // Pause all on the Scheduled page (templates.go)
+	AutoOrder           []string       `json:"auto_order,omitempty"`        // providers "Auto (local + API)" tries, in order: local, claude, openrouter; empty = all three in that order
+	OpenRouterKeyEnc    string         `json:"openrouter_key_enc,omitempty"`
+	OpenRouterModel     string         `json:"openrouter_model,omitempty"`
+	BraveKeyEnc         string         `json:"brave_key_enc,omitempty"`          // Brave Search API key: failover for the built-in web search
+	ChatClusterToolsOff bool           `json:"chat_cluster_tools_off,omitempty"` // chats may not use the cluster tools (cluster_tools.go); on by default
+	ChatWebSearch       bool           `json:"chat_web_search,omitempty"`        // chats get a Claude web search brief first (paid per search)
+	ChatSearchWith      string         `json:"chat_search_with,omitempty"`       // "" (Claude), "openrouter" or "local" (the model calls built-in search tools): who runs the chat search
+	WebSearch           bool           `json:"web_search,omitempty"`             // Claude or OpenRouter planner may search the web (paid per search)
+	WebAllowPrivate     bool           `json:"web_allow_private,omitempty"`      // pasted links may reach internal addresses
+	BackupEnabled       bool           `json:"backup_enabled,omitempty"`
+	BackupDir           string         `json:"backup_dir,omitempty"`
+	BackupPassEnc       string         `json:"backup_pass_enc,omitempty"`
+	AutoResumeOff       bool           `json:"auto_resume_off,omitempty"` // default is on
+	BestOfN             string         `json:"best_of_n,omitempty"`       // "off", "hard" (default) or "all": extra copies of subtasks on idle nodes, a judge picks one
+	AgentOff            bool           `json:"agent_off,omitempty"`       // fixers and investigators use single-shot requests instead of tools
+	Instructions        string         `json:"instructions,omitempty"`    // standing rules copied into every new task (OUTPOST.md text)
+	MCPAllowPaid        bool           `json:"mcp_allow_paid,omitempty"`  // tasks started over MCP may use Claude or OpenRouter (mcp_server.go); default local only
+	MCPAllowApprove     bool           `json:"mcp_allow_approve,omitempty"`
+	MemoryOff           bool           `json:"memory_off,omitempty"`          // memory.go: leave remembered facts out of chats and project conversations
+	ModelCopiesAsked    bool           `json:"model_copies_asked,omitempty"`  // the one-time upgrade check of KeepModelCopies has run (migrateModelCopies)
+	KeepModelCopies     bool           `json:"keep_model_copies,omitempty"`   // keep the controller's copy of a model after a node holds it (default: free it)
+	MemorySuggestOff    bool           `json:"memory_suggest_off,omitempty"`  // memory.go: no "Remember …?" suggestions under answers   // MCP clients may approve plans; default the owner approves in the web UI
+	TrustedProxies      string         `json:"trusted_proxies,omitempty"`     // trustedproxy.go: reverse proxies whose X-Forwarded-For is believed
+	APICORSOrigins      []string       `json:"api_cors_origins,omitempty"`    // browser origins allowed to call /v1, /anthropic and /ollama (api_core.go)
+	ChatInstructions    string         `json:"chat_instructions,omitempty"`   // default instructions for new chats (chat_versions.go)
+	ChatPersonas        []ChatPersona  `json:"chat_personas,omitempty"`       // named instruction sets a chat can start from (chat_personas.go)
+	PoolingEnabled      *bool          `json:"pooling_enabled,omitempty"`     // memory pooling (llama.cpp RPC); nil until decided, then off unless a pool already existed
+	PoolingNotice       bool           `json:"pooling_notice,omitempty"`      // pooling was switched on by the upgrade because a pool existed; shown once
+	AutoFreeOff         bool           `json:"auto_free_off,omitempty"`       // default is on: a node short of disk space deletes least recently used models the controller can copy back
+	GitHubUpdatesOff    bool           `json:"github_updates_off,omitempty"`  // default is on: check this repo's releases and download newer binaries
+	GitHubAutoInstall   bool           `json:"github_auto_install,omitempty"` // also update idle nodes and the controller by itself
+	GitHubCheckHours    int            `json:"github_check_hours,omitempty"`  // hours between release checks; 0 = default (6), minimum 1
+	GitHubRepo          string         `json:"github_repo,omitempty"`         // repository trusted for updates: owner/repo on github.com, else its full https:// (or http://) address; empty = ghDefaultRepo
+	UpdateHostKind      string         `json:"update_host_kind,omitempty"`    // server type of GitHubRepo: "" = by host name or ask the server, github | gitlab | gitea (update_source.go)
+	LlamaBuild          string         `json:"llama_build,omitempty"`         // llama.cpp build tag all nodes are held to (e.g. b6789); empty = the newest release, the default
+	LlamaRepo           string         `json:"llama_repo,omitempty"`          // GitHub owner/name llama.cpp builds are downloaded from; empty = ggml-org/llama.cpp
+	GitHubTokenEnc      string         `json:"github_token_enc,omitempty"`    // optional read-only token for a private repo; controller only
+	GitHubBranch        string         `json:"github_branch,omitempty"`       // update channel: "" = Stable releases, else a branch build slug (controller_ghupdate.go)
+	GitHubHoldVersion   string         `json:"github_hold_version,omitempty"` // set by a rollback: auto-install skips this version and older
+	Sandbox             string         `json:"sandbox,omitempty"`             // default sandbox for exec jobs on nodes: off | basic | strict; empty = basic
+	HealthAmber         int            `json:"health_amber,omitempty"`        // node health: points for amber (0 = default 5)
+	HealthRed           int            `json:"health_red,omitempty"`          // node health: points for red (0 = default 15)
+	IdleUnload          string         `json:"idle_unload,omitempty"`         // default idle unload wait for nodes, as typed ("1hr", "30m", "0" = never); empty = 1 hour
+	CleanupDays         int            `json:"cleanup_days,omitempty"`        // remove old round copies, screenshots and result zips of tasks finished this many days ago (0 = never)
+	CleanupBuilds       bool           `json:"cleanup_builds,omitempty"`      // also remove their build outputs
+	Placement           string         `json:"placement,omitempty"`           // model placement mode: "" or "auto", "ask" or "loaded" (placement.go)
+	PlacementAutoGB     int            `json:"placement_auto_gb,omitempty"`   // biggest download started without asking in auto mode; 0 = 20
+	Roles               []RoleCfg      `json:"roles,omitempty"`               // the Ready models lineup (placement.go)
+	Notify              NotifySettings `json:"notify"`
 }
 
 func defaultSettings() Settings {
@@ -97,11 +101,35 @@ func (c *Controller) loadSettings() {
 	} else if usedBak {
 		c.noteRecovered("settings.json was damaged; loaded the previous copy")
 	}
+	c.settings.TrustedProxies = setTrustedProxies(c.settings.TrustedProxies)
 	if _, ok := claudePrices[c.settings.ClaudeModel]; !ok {
 		c.settings.ClaudeModel = "claude-sonnet-5-5"
 	}
 	if c.settings.DefaultCapUSD <= 0 {
 		c.settings.DefaultCapUSD = 2
+	}
+}
+
+// migrateModelCopies runs once, after the models are loaded. Before "free the controller's copy" existed, a model
+// stored on the controller stayed there; after updating, the new default would delete every such copy the first time
+// it reached a node, including a seed copy for a cluster without internet. So an install that already has stored
+// models keeps copying as before (change it under Settings → Models); a fresh install gets the new default.
+func (c *Controller) migrateModelCopies() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.settings.ModelCopiesAsked {
+		return
+	}
+	for _, m := range c.models {
+		if m.Storage != "direct" {
+			c.settings.KeepModelCopies = true
+			log.Printf("keeping model copies on the controller as before; change it under Settings → Models")
+			break
+		}
+	}
+	c.settings.ModelCopiesAsked = true
+	if err := c.saveSettingsLocked(); err != nil {
+		log.Printf("settings: %v", err)
 	}
 }
 
@@ -202,7 +230,7 @@ func (c *Controller) settingsView() map[string]any {
 		"claude_models": models, "login_failures": fails, "locked_ips": locked,
 		"wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
 		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
-		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate,
+		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate,
 		"auto_free": !c.settings.AutoFreeOff, "pooling_enabled": c.poolingOnLocked(), "pooling_notice": c.settings.PoolingNotice,
 		"github_repo": c.updShownLocked().URL(), "update_host": c.updShownLocked().label(), "github_repo_default": defaultSource().URL(), "update_host_kind": c.settings.UpdateHostKind, "github_token_set": c.settings.GitHubTokenEnc != "",
 		"github_updates": !c.settings.GitHubUpdatesOff, "github_auto_install": c.settings.GitHubAutoInstall, "github_check_hours": int(c.ghIntervalLocked() / time.Hour),
@@ -210,7 +238,7 @@ func (c *Controller) settingsView() map[string]any {
 		"health_amber": healthAmberOf(c.settings), "health_red": healthRedOf(c.settings),
 		"llama_build": c.settings.LlamaBuild, "llama_repo": c.settings.LlamaRepo, "llama_repo_default": llamaDefaultRepo,
 		"idle_unload": c.settings.IdleUnload, "idle_unload_effective": formatIdleDuration(idleUnloadFor(c.settings.IdleUnload, "")),
-		"instructions": c.settings.Instructions, "chat_instructions": c.settings.ChatInstructions, "chat_personas": personasOrEmpty(c.settings.ChatPersonas), "api_cors_origins": c.settings.APICORSOrigins, "mcp_allow_paid": c.settings.MCPAllowPaid, "mcp_allow_approve": c.settings.MCPAllowApprove, "memory_on": !c.settings.MemoryOff, "memory_suggest": !c.settings.MemorySuggestOff, "backup_enabled": c.settings.BackupEnabled, "last_backup": c.lastBackup, "backup_dir": c.settings.BackupDir, "has_backup_pass": c.settings.BackupPassEnc != "",
+		"instructions": c.settings.Instructions, "chat_instructions": c.settings.ChatInstructions, "chat_personas": personasOrEmpty(c.settings.ChatPersonas), "api_cors_origins": c.settings.APICORSOrigins, "trusted_proxies": c.settings.TrustedProxies, "mcp_allow_paid": c.settings.MCPAllowPaid, "mcp_allow_approve": c.settings.MCPAllowApprove, "memory_on": !c.settings.MemoryOff, "memory_suggest": !c.settings.MemorySuggestOff, "keep_model_copies": c.settings.KeepModelCopies, "backup_enabled": c.settings.BackupEnabled, "last_backup": c.lastBackup, "backup_dir": c.settings.BackupDir, "has_backup_pass": c.settings.BackupPassEnc != "",
 	}
 	for k, x := range c.notifyView() {
 		v[k] = x
@@ -256,12 +284,15 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		ChatInstr        *string        `json:"chat_instructions"`
 		ChatPersonas     *[]ChatPersona `json:"chat_personas"` // the whole list; replaces it
 		CORSOrigins      *[]string      `json:"api_cors_origins"`
+		TrustedProxies   *string        `json:"trusted_proxies"`
 		MCPAllowPaid     *bool          `json:"mcp_allow_paid"`
 		MCPAllowApprove  *bool          `json:"mcp_allow_approve"`
 		MemoryOn         *bool          `json:"memory_on"`
+		KeepModelCopies  *bool          `json:"keep_model_copies"`
 		MemorySuggest    *bool          `json:"memory_suggest"`
 		WebSearch        *bool          `json:"web_search"`
 		ChatWebSearch    *bool          `json:"chat_web_search"`
+		ChatClusterTools *bool          `json:"chat_cluster_tools"`
 		ChatSearchWith   *string        `json:"chat_search_with"`
 		AgentMode        *bool          `json:"agent_mode"`
 		WebAllowPrivate  *bool          `json:"web_allow_private"`
@@ -278,7 +309,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		IdleUnload       *string        `json:"idle_unload"`      // "" = default (1 hour)
 		Sandbox          *string        `json:"sandbox"`          // off | basic | strict
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
 		return
 	}
@@ -461,8 +492,14 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	if req.MemoryOn != nil {
 		c.settings.MemoryOff = !*req.MemoryOn
 	}
+	if req.KeepModelCopies != nil {
+		c.settings.KeepModelCopies = *req.KeepModelCopies
+	}
 	if req.MemorySuggest != nil {
 		c.settings.MemorySuggestOff = !*req.MemorySuggest
+	}
+	if req.TrustedProxies != nil {
+		c.settings.TrustedProxies = setTrustedProxies(*req.TrustedProxies)
 	}
 	if req.CORSOrigins != nil {
 		c.settings.APICORSOrigins = normCORSOrigins(*req.CORSOrigins)
@@ -475,6 +512,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.WebSearch != nil {
 		c.settings.WebSearch = *req.WebSearch
+	}
+	if req.ChatClusterTools != nil {
+		c.settings.ChatClusterToolsOff = !*req.ChatClusterTools
 	}
 	if req.ChatWebSearch != nil {
 		c.settings.ChatWebSearch = *req.ChatWebSearch
@@ -548,12 +588,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		if r == llamaDefaultRepo {
 			r = ""
 		}
-		if r != c.settings.LlamaRepo {
-			c.settings.LlamaRepo = r
-			c.rtCache.mu.Lock()
-			c.rtCache.releases = nil // the list belongs to the old repository
-			c.rtCache.mu.Unlock()
-		}
+		c.settings.LlamaRepo = r // latestReleases refetches when the repository differs from the cached list's
 	}
 	idleChanged := false
 	if req.IdleUnload != nil {

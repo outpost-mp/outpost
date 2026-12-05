@@ -7,10 +7,10 @@ One entry point, `sh testing/run_all.sh`:
 | --- | --- |
 | `sh testing/run_all.sh` (or `fast`) | A `gofmt` check, `go vet`, all unit tests, `node --check` on every `web/*.js`, and a build for all five platforms. |
 | `sh testing/run_all.sh race` | Unit tests with the race detector (needs gcc). |
-| `sh testing/run_all.sh e2e` | Starts the local rig, runs the browser scripts below (`groups`, `steer`, `edit`, `rerun`, `taskmenu`, `projmenu`, `mobile`, `dropzone`, `projectnew`, `chatpage`, `chatsidebar`, `sendkey`, `keepsel`), stops the rig. Needs Python Playwright; it stops with an error if that is missing instead of skipping. `E2E_FULL=1` adds `flow.py` (about 4 minutes) and `soak.py`. |
+| `sh testing/run_all.sh e2e` | Starts the local rig, runs the standard set of browser scripts (the `scripts=` list in `run_all.sh`; each is described below), stops the rig. Needs Python Playwright; it stops with an error if that is missing instead of skipping. `E2E_FULL=1` adds `flow.py` (about 4 minutes) and `soak.py`. |
 | `sh testing/run_all.sh all` | `fast`, then `race`, then `e2e`. |
 
-CI runs `fast` and `race` on every pull request. `e2e` is run by hand (the nightly soak workflow runs `soak.py`).
+CI runs `fast`, `race` and an informational `govulncheck` on every pull request. `e2e` is run by hand and nightly by `.github/workflows/e2e.yml` (the standard set below); `.github/workflows/soak.yml` runs `soak.py` nightly.
 Tests live beside the code they cover and are named for it; a test checks that no new file is named after a pull request number.
 
 ## Unit tests
@@ -19,6 +19,11 @@ The Linux sandbox tests (`internal/sandbox/linux_test.go`) run real sandboxed co
     CGO_ENABLED=1 go test -race ./...     # also run on every pull request
 
 Every pull request also runs `govulncheck` (informational: it reports, it does not block).
+
+`TestLockOrder` (`cmd/outpost/lockcheck_test.go`) reads the package's source and fails when a function
+takes a lock it already holds (through a helper such as `c.nodeLabel()` under `c.mu`) or when two places take
+the same two locks in opposite orders. Either one freezes the controller. A false alarm goes in
+`lockCheckAllow` in that file, with the reason.
 
 ## End-to-end rig (no model, no API key)
 `testing/e2e/run.sh up` builds with `-tags e2e`, starts a real controller and a real node on
@@ -48,6 +53,8 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `users.py` | Users: the admin adds a user and gets a one-time link; the new user chooses a password and lands as a plain user (no Users link, 403 on admin routes); sign-in asks for a name; the link works once; disabling signs the user out; activity list; light, dark and phone screenshots. |
 | `userscope.py` | Two people on one controller: projects, memory and groups stay separate (also by id: 404), admin routes answer 403 for the user, the user's Settings shows only "Mine", Nodes and Models are read-only, no paid-models permission means a Claude task is refused; light, dark and phone screenshots. |
 | `keepsel.py` | Text selected on a project page survives the page refreshes and the page catches up when the selection is cleared. |
+| `chatcmds.py` | Slash commands in the Chat box: the "/" list, filtering, Esc, Enter picks, /help card (no message sent), unknown /word sent as text. |
+| `chatcluster.py` | Cluster commands in chat: `/status`, `/task` usage, `/models` run with no model and stay as cards; the "Let chats use cluster tools" setting is on by default. |
 | `composer.py` | Message box shortcuts in the Chat box: lists continue and end, Tab / Shift+Tab, closing code fence, wrap selection, Ctrl+B / Ctrl+I, link paste, Up arrow recall. |
 | `sendkey.py` | The Chat send-key setting (Enter or Ctrl+Enter) applies to the Chat box and the project conversation box. |
 | `projpane.py` | Project pane: a task opens inside the Threads pane (address, ‹ Threads, ↗ full page, the project composer kept, the wider task width) and the Context tab (instructions, a memory note added and forgotten, Stash upload and removal, folds kept after reload); on a phone a task link opens the task page. Shots in `run/shots/projpane/`. |
@@ -82,10 +89,24 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `nodetools.py` | Nodes page notices "No node has Chromium/OpenSCAD": recommended node, Install posts the right request, Not now hides it. State is patched in the browser; nothing is downloaded. |
 | `gpucheck.py` | GPU speed check line in a node's details (slower, faster, skipped) and the Re-check request. The node's GPU and check result are patched in the browser. |
 | `chatimages.py` | Chat screenshots: `novision` checks the warning and refusal with the text-only rig model; `vision` (after adding `mmproj-F16.gguf` to `run/ctl/models/tiny-test/model.json` `hf_files` and restarting the controller) sends a pasted image and checks the thumbnail and that the fake server got it. |
+| `chatpaste.py` | Long paste in the Chat composer becomes a text chip (typed text stays), the edit dialog saves and removes, Ctrl+Z puts the text back inline. |
 | `groups.py` | Sidebar groups: the single grouped list (status icons, status order), new group, dragging a task and a chat onto a group, Move to group, rename, colour, move, delete, and the phone sheet. Runs first: it expects a controller with no groups yet. |
 | `schedules.py` | Schedule dialog (every few hours, chosen days and refusing none, monthly on the 31st, the preview line) and the Scheduled page: sidebar count, Run now history, open row, Pause/Resume, Pause all banner, ⋯ menu (Edit request, Duplicate, Remove schedule, Escape), phone layout. |
 | `settingssearch.py` | Settings search: "api token" finds Security › API tokens first, no-match line, folded help opens on a match, Esc restores the open section, "/" focuses the box, Connect a tool tab opens for "ollama", the API keys pointer link, phone width. |
+| `labsuite.py` | The lab `features` stage (all three tiers) against the rig, then checks it left no `lab-test-` chats, projects, saved tasks, groups or memory behind and that the test user is disabled. |
 | `tokenscope.py` | Settings, Security: API token access is one choice (Chat only by default), each choice stores the right scope, Full access is stored as an empty scope like older tokens and is labelled "full access" in the list; light, dark and phone shots. Removes its tokens after. |
+| `chatmd.py` | Chat answers drawn as markdown (headings, lists, table, code with Copy, links); HTML in an answer stays text. Screenshots before and after. |
+| `chatpicker.py` | The chat model picker with many simulated nodes: one card per model, "Pick a specific model…", a chat sent to "this model, any free node". |
+| `chatreact.py` | Reactions on answers: react, note a bad one, clear it; the next answer is told. |
+| `chatskills.py` | Chat skills: slim sidebar, the ＋ menu, skill chip, suggestion and confirm card, the Run code switch. |
+| `dropzone.py` | Drag and drop of release binaries onto the update bar's Details panel. |
+| `manynodes.py` | Not a test: helper that the "many nodes" scripts import to simulate N nodes in the browser. |
+| `nodesscale.py` | Nodes page with many simulated nodes: filter bar, summary strip, update chips, compact rows, details panel. |
+| `projectshare.py` | Project sharing between two people: the Share dialog, roles, own project conversation, losing access when unshared. |
+| `projmenu.py` | The project menu: right click, ⋯ buttons, keyboard, Edit, Pin, copy link, delete, long press on a phone. |
+| `scalepages.py` | The update table and Models page with many simulated nodes: grouped rows, holders list, summarised fit badges. |
+| `settingsphone.py` | Settings shows one section at a time; the phone task header folds Files, Activity and Delete into ⋯. Needs a task (run `flow.py` first). |
+| `userprefs.py` | Per-person defaults under Settings, Mine: own planner and instructions, empty goes back to the cluster value. |
 | `shots.py` | Screenshots of every tab (needs a task id edited into the script). |
 | `soak.py` | No browser. Runs `SOAK_TASKS` tasks (default 8) through the API and, at random (`SOAK_SEED`), kills and restarts the node, the controller or both mid-task; every task must end `done`. Presses Resume for Claude tasks after a controller restart. Runs nightly in `.github/workflows/soak.yml`. |
 
@@ -119,6 +140,21 @@ It needs only Python 3 and two environment variables, so it also runs by hand:
 Optional: `OUTPOST_LAB_FINGERPRINT` (pin the self-signed certificate; the run prints the value to use),
 `OUTPOST_LAB_REQUIRE` (node names that must be online) and `OUTPOST_LAB_SKIP_CHAT=1`.
 
+**Full feature test (`features` stage).** `testing/lab_suite.py` runs one check per roadmap row. `testing/features/manifest.json`
+maps every roadmap row (the frozen numbered table) and every `docs/roadmap/*.md` item to its lab checks (`testing/lab_checks/*.py`, `@check("id", tier)`), its rig scripts, the
+other lab stages (`smoke`, `inspect`, `update`, `pool`) or a written reason it is manual. A Go test
+(`TestRoadmapRowsHaveManifestEntries`) fails when a row has no entry, so every new feature must say how it is tested.
+Run it by hand: `OUTPOST_LAB_STAGES=features OUTPOST_LAB_TIERS=read python3 testing/lab_smoke.py`.
+Tiers (`OUTPOST_LAB_TIERS`): **read** (default; reads, plus model calls that store nothing; safe nightly), **write** (throwaway
+`lab-test-<time>` chats, projects, saved tasks, memory, a group and one test user `lab-test-user` that is left disabled because users
+cannot be deleted; deleted again at the end; hand-started only) and **cluster** (loads `OUTPOST_LAB_LOAD_MODEL` on
+`OUTPOST_LAB_LOAD_NODE` and restores what was loaded; take a snapshot first; hand-started only). `OUTPOST_LAB_PASSWORD` (the admin
+password) lets it use routes that refuse API tokens (users, sessions, TLS, backup, config export); without it those checks are
+skipped, as is anything that needs a loaded model when none is loaded. `OUTPOST_LAB_ROWS=26,chat-cluster-tools` runs only those rows or items and
+`OUTPOST_LAB_REPORT=path.md` writes the per-row table (pass, fail, skipped, rig only, other stage, NO CHECK). Against the local
+rig, `python3 testing/e2e/labsuite.py` runs all tiers and checks nothing is left behind (it is in `run_all.sh e2e`).
+To add a feature: add `docs/roadmap/<name>.md` (its front matter is the manifest entry; the numbered rows in `testing/features/manifest.json` are frozen), and add a check where the API can show it works.
+
 `.gitea/workflows/lab.yml` runs it on a LAN runner: a Gitea instance keeps a **pull mirror** of this repository
 and an `act_runner`/`gitea-runner` with the label `lab-runner` takes the job. It starts by hand or nightly, never on
 a push or pull request, so the cluster is not touched by every mirror sync. GitHub never runs it (it only reads
@@ -146,13 +182,20 @@ a loaded model within 5 minutes. A rollback holds auto-install at the version le
 (`POST /api/github-updates/hold`), even after a failure. It never updates the controller.
 **Stage `pool`** (`testing/lab_pool.py`) **changes two nodes**: set `OUTPOST_LAB_POOL_MAIN`, `OUTPOST_LAB_POOL_HELPER` and
 `OUTPOST_LAB_POOL_MODEL` (a ready library model, ideally too big for main alone; the workflow has matching inputs).
-Refused on a scheduled run; trusted LAN only (llama.cpp RPC has no authentication or encryption). It checks that a pooled
-load is refused while pooling is off, switches pooling on, loads the model on main with the helper lending
-(`OUTPOST_LAB_POOL_TIMEOUT`, default 1800 s), checks the helper's RPC port closes a connection from the runner at once
-(the main-node-only allow-list), gets one chat answer, then switches pooling off and checks the pool dissolves and the
-port closes. The pooling setting is put back and each node's own model is loaded again afterwards, even after a failure.
-Not covered: a helper or main restart mid-pool, more than one helper, Windows or macOS helpers.
-The inspect and update stages passed on the real cluster on 2026-11-22; the pool stage has run only against a stub controller; tray, phone, Windows install and real GPU loads are still by hand.
+Refused on a scheduled run. It checks that a pooled load is refused while pooling is off, switches pooling on, loads the
+model on main with the helper lending (`OUTPOST_LAB_POOL_TIMEOUT`, default 1800 s) and waits until main's load operation
+for that model turns ready *after* the request (the pool listing alone is not proof: the controller records the pool at
+once, and main may already be serving the same model unpooled). It then checks that nobody else can use the helper:
+for a **TLS pool** (both nodes report `peer.stream`), a pooling stream with a wrong token is closed without `OK` and the
+plain pool port 50052 is not open; for a **plain pool**, the helper's RPC port closes a connection from the runner at once
+(the main-node-only allow-list), and a TLS-capable pair that falls back to the plain path is a failure. It gets one chat
+answer, reports generation speed (tok/s) on a longer answer, then switches pooling off and checks the pool dissolves (and a
+plain pool's port closes). The pooling setting is put back and each node's own model is loaded again afterwards, even
+after a failure. For a fair load time, pick a model main is not already running.
+Not covered: a helper or main restart mid-pool, more than one helper, Windows or macOS helpers, revoking the TLS token
+when the pool ends (the runner never sees the real token).
+The inspect and update stages passed on the real cluster on 2026-11-22; the pool stage ran on the real cluster on 2026-12-05 with the old check, which passed main's existing unpooled model as the
+pool (fixed since; the new check has run only against a simulated controller); tray, phone, Windows install and real GPU loads are still by hand.
 
 ## Not covered by any script (test by hand)
 - Screenshots on the real nodes: Chromium on each platform (snap Chromium on Ubuntu, Chrome on Windows

@@ -148,7 +148,7 @@ func (c *Controller) saveCadLocked(rec *CadRec) {
 	}
 	rec.Updated = time.Now()
 	b, _ := json.MarshalIndent(rec, "", "  ")
-	_ = writeFileAtomic(filepath.Join(dir, "meta.json"), b, 0o644)
+	_ = writeFileAtomic(filepath.Join(dir, "meta.json"), b, 0o600)
 }
 
 func (c *Controller) cadUpdate(rec *CadRec, f func()) {
@@ -387,9 +387,11 @@ func (c *Controller) cadLLM(ctx context.Context, rec *CadRec, msgs []ChatMessage
 	return out.Text, nil
 }
 
-// openscadNode picks an exec node that reports OpenSCAD.
-func (c *Controller) openscadNode() (string, ToolInfo, bool) {
-	for _, id := range c.execNodes() {
+// openscadNodeFor picks an exec node that reports OpenSCAD and may run commands
+// for owner (OpenSCAD reads files with import, surface and include, so a plain
+// user only gets file-sandboxed nodes: execNodesForOwner).
+func (c *Controller) openscadNodeFor(owner string) (string, ToolInfo, bool) {
+	for _, id := range c.execNodesForOwner(owner) {
 		tools, known := c.nodeTools(id)
 		if !known {
 			continue
@@ -403,10 +405,19 @@ func (c *Controller) openscadNode() (string, ToolInfo, bool) {
 	return "", ToolInfo{}, false
 }
 
-// cadRenderNames lists the online exec nodes with OpenSCAD, for the page.
-func (c *Controller) cadRenderNames() []string {
+// noOpenSCADFor is the message when owner has no OpenSCAD node: the sandbox rule when
+// a node has it but may not run this person's commands.
+func (c *Controller) noOpenSCADFor(owner string) string {
+	if _, _, any := c.openscadNodeFor(""); any {
+		return "No node can run OpenSCAD safely for this account. An admin can allow it per node on the Nodes page."
+	}
+	return noOpenSCADNote
+}
+
+// cadRenderNames lists the online exec nodes with OpenSCAD that owner may use, for the page.
+func (c *Controller) cadRenderNames(owner string) []string {
 	var out []string
-	for _, id := range c.execNodes() {
+	for _, id := range c.execNodesForOwner(owner) {
 		if tools, known := c.nodeTools(id); known && hasTool(tools, "openscad") {
 			out = append(out, c.nodeLabel(id))
 		}
@@ -437,9 +448,9 @@ func (c *Controller) cadRender(ctx context.Context, rec *CadRec, code string, de
 	if c.cad.renderStub != nil {
 		return c.cad.renderStub(ctx, code, defs)
 	}
-	node, tool, ok := c.openscadNode()
+	node, tool, ok := c.openscadNodeFor(rec.Owner)
 	if !ok {
-		return nil, "", errors.New(noOpenSCADNote)
+		return nil, "", errors.New(c.noOpenSCADFor(rec.Owner))
 	}
 	bin := tool.Path
 	if bin == "" {
@@ -693,7 +704,7 @@ func (c *Controller) cadSaveCode(rec *CadRec, code string, params []CadParam, de
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(dir, "model.scad"), []byte(code), 0o644); err != nil {
+	if err := writeFileAtomic(filepath.Join(dir, "model.scad"), []byte(code), 0o600); err != nil {
 		return err
 	}
 	c.cadUpdate(rec, func() { rec.Params, rec.Overrides = params, defs })
@@ -711,11 +722,11 @@ func (c *Controller) cadSaveResult(rec *CadRec, code string, stl []byte, newCode
 		return err
 	}
 	if newCode {
-		if err := writeFileAtomic(filepath.Join(dir, "model.scad"), []byte(code), 0o644); err != nil {
+		if err := writeFileAtomic(filepath.Join(dir, "model.scad"), []byte(code), 0o600); err != nil {
 			return err
 		}
 	}
-	if err := writeFileAtomic(filepath.Join(dir, "model.stl"), stl, 0o644); err != nil {
+	if err := writeFileAtomic(filepath.Join(dir, "model.stl"), stl, 0o600); err != nil {
 		return err
 	}
 	params := cadParams(code)
@@ -806,7 +817,7 @@ func (c *Controller) handleListCad(w http.ResponseWriter, r *http.Request) {
 		c.mu.Unlock()
 		nodes = append(nodes, cadModelNode{ID: id, Name: c.nodeLabel(id), Model: model})
 	}
-	render := c.cadRenderNames()
+	render := c.cadRenderNames(c.me(r).ID)
 	c.cad.mu.Lock()
 	list := make([]CadRec, 0, len(c.cad.recs))
 	me := c.me(r).ID
@@ -875,9 +886,10 @@ func (c *Controller) handleNewCad(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "the description is too long"})
 		return
 	}
+	me := c.me(r).ID
 	if c.cad.renderStub == nil {
-		if _, _, ok := c.openscadNode(); !ok {
-			writeJSON(w, 409, map[string]string{"error": noOpenSCADNote})
+		if _, _, ok := c.openscadNodeFor(me); !ok {
+			writeJSON(w, 409, map[string]string{"error": c.noOpenSCADFor(me)})
 			return
 		}
 	}

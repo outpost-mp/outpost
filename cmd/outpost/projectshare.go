@@ -71,6 +71,7 @@ var projectRouteNeeds = map[string]string{
 	"POST /api/projects/{id}/suggestions/{sid}/{act}": shareEdit,
 	"DELETE /api/projects/{id}":                       "owner",
 	"POST /api/projects/{id}/duplicate":               "owner",
+	"POST /api/projects/{id}/git":                     "owner",
 	"POST /api/projects/{id}/share":                   "owner",
 	"GET /api/projects/{id}/share":                    "owner",
 	"DELETE /api/projects/{id}/share/{uid}":           "owner",
@@ -207,7 +208,7 @@ func (c *Controller) handleUserNames(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]string{}
 	me := c.me(r).ID
 	for _, u := range c.users {
-		if u.Disabled || u.ID == me || u.Pw.Hash == "" {
+		if u.Disabled || u.ID == me || (u.Pw.Hash == "" && u.InviteHash == "") {
 			continue
 		}
 		out = append(out, map[string]string{"id": u.ID, "name": u.Name})

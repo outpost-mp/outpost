@@ -55,6 +55,9 @@ type Project struct {
 	// FormatCommand is a format or lint check (for example `test -z "$(gofmt -l .)"`) run before the
 	// tests; a non-zero exit counts as a failing test run, so the fix rounds see its output.
 	FormatCommand string `json:"format_command,omitempty"`
+	// AgentCommands is what the agent may run on a node: "" runs everything and flags risky commands
+	// (the default), "ask_risky" asks before a risky one, "ask_all" asks before every command (agent_risk.go).
+	AgentCommands string `json:"agent_commands,omitempty"`
 	FixRounds     int    `json:"fix_rounds,omitempty"`   // fix rounds after failing tests; 0 = default (3)
 	TestMinutes   int    `json:"test_minutes,omitempty"` // time limit for one test run; 0 = default (10)
 	NodeLabel     string `json:"node_label,omitempty"`   // tasks run only on nodes with this label; "" = any node
@@ -223,6 +226,7 @@ type projectView struct {
 	Review        *bool               `json:"review"`
 	TestCommand   string              `json:"test_command"`
 	FormatCommand string              `json:"format_command"`
+	AgentCommands string              `json:"agent_commands"`
 	FixRounds     int                 `json:"fix_rounds"`
 	TestMinutes   int                 `json:"test_minutes"`
 	NodeLabel     string              `json:"node_label"`
@@ -284,7 +288,7 @@ func (c *Controller) projectViews(uid string) []projectView {
 		}
 		p.mu.Lock()
 		out = append(out, projectView{ID: p.ID, Name: p.Name, Created: p.Created, Planner: p.Planner, Review: p.Review,
-			TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
+			TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds, TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instr: p.Instructions, Suggest: append([]ProjectSuggestion(nil), p.Suggestions...), GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser,
 			GitToken: p.GitTokenEnc != "", GitKey: p.GitKeyEnc != "", GitPush: p.GitPush, GitPR: p.GitPR,
 			LastPush: p.LastPush, LastPR: p.LastPR, Pinned: p.Pinned, Tasks: counts[p.ID], Role: role, SharedWith: len(p.Members)})
 		if role != "owner" { // the owner's git credentials and settings are not the member's to see
@@ -304,6 +308,7 @@ func (c *Controller) projectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects", c.auth(c.handleCreateProject))
 	mux.HandleFunc("POST /api/projects/{id}", c.auth(c.handleUpdateProject))
 	mux.HandleFunc("DELETE /api/projects/{id}", c.auth(c.handleDeleteProject))
+	mux.HandleFunc("POST /api/projects/{id}/git", c.auth(c.handleConnectGit))
 	mux.HandleFunc("POST /api/projects/{id}/stash", c.auth(c.handleProjectStash))
 	mux.HandleFunc("POST /api/projects/{id}/draft-instructions", c.auth(c.handleDraftInstructions))
 	mux.HandleFunc("POST /api/projects/{id}/duplicate", c.auth(c.handleDuplicateProject))
@@ -319,6 +324,7 @@ type projectReq struct {
 	Review        *bool   `json:"review"`
 	TestCommand   *string `json:"test_command"`
 	FormatCommand *string `json:"format_command"`
+	AgentCommands *string `json:"agent_commands"`
 	FixRounds     *int    `json:"fix_rounds"`
 	TestMinutes   *int    `json:"test_minutes"`
 	NodeLabel     *string `json:"node_label"`
@@ -352,6 +358,9 @@ func (c *Controller) applyProjectReq(p *Project, req projectReq) error {
 	}
 	if req.FormatCommand != nil {
 		p.FormatCommand = strings.TrimSpace(*req.FormatCommand)
+	}
+	if req.AgentCommands != nil {
+		p.AgentCommands = normAgentCommands(*req.AgentCommands)
 	}
 	if req.FixRounds != nil {
 		p.FixRounds = clampFixRounds(*req.FixRounds)
@@ -458,12 +467,13 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	p.mu.Lock()
-	oldInstr, oldPlanner, oldName := p.Instructions, p.Planner, p.Name
+	oldInstr, oldPlanner, oldName, oldAgent := p.Instructions, p.Planner, p.Name, p.AgentCommands
 	p.mu.Unlock()
 	if c.projectAccess(c.me(r).ID, p) != "owner" { // people it is shared with may change the settings, not the name, git or pin
 		if (strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != oldName) || req.GitURL != "" || req.GitBranch != nil || req.GitUser != nil ||
-			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.Pinned != nil {
-			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, change its git settings or pin it"})
+			req.GitToken != nil || req.GitSSHKey != nil || req.GitPush != nil || req.GitPR != nil || req.Pinned != nil ||
+			(req.AgentCommands != nil && normAgentCommands(*req.AgentCommands) != oldAgent) {
+			writeJSON(w, 403, map[string]string{"error": "only the project's owner can rename it, change its git or Agent commands settings or pin it"})
 			return
 		}
 	}
@@ -638,7 +648,7 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 	}
 	p.mu.Lock()
 	cp := &Project{Schema: projectSchema, Owner: c.me(r).ID, ID: newID("proj"), Created: time.Now(), slot: make(chan struct{}, 1),
-		Name: copyName(p.Name), Planner: p.Planner, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, FixRounds: p.FixRounds,
+		Name: copyName(p.Name), Planner: p.Planner, TestCommand: p.TestCommand, FormatCommand: p.FormatCommand, AgentCommands: p.AgentCommands, FixRounds: p.FixRounds,
 		TestMinutes: p.TestMinutes, NodeLabel: p.NodeLabel, Instructions: p.Instructions,
 		GitURL: p.GitURL, GitBranch: p.GitBranch, GitBase: p.GitBase, GitUser: p.GitUser, GitTokenEnc: p.GitTokenEnc, GitKeyEnc: p.GitKeyEnc}
 	if p.Review != nil {

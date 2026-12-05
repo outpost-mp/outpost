@@ -53,9 +53,9 @@ func (n *Node) startPeerServer() {
 		log.Printf("peer sharing disabled: %v", err)
 		return
 	}
-	srv := &transfer.Server{Cert: cert, Resolve: n.resolvePeerFile}
+	srv := &transfer.Server{Cert: cert, Resolve: n.resolvePeerFile, Stream: n.rpc.serveStream}
 	n.peer.mu.Lock()
-	n.peer.srv, n.peer.info = srv, &PeerInfo{Port: l.Addr().(*net.TCPAddr).Port, Fingerprint: fp}
+	n.peer.srv, n.peer.info = srv, &PeerInfo{Port: l.Addr().(*net.TCPAddr).Port, Fingerprint: fp, Stream: true}
 	n.peer.mu.Unlock()
 	log.Printf("sharing models with other nodes on port %d", port)
 	go func() { log.Printf("peer server stopped: %v", srv.Serve(l)) }()
@@ -108,3 +108,14 @@ func (n *Node) fetchFromPeers(mp ModelPush, f ModelFile, dst string, progress fu
 	})
 	return res.Bad, err
 }
+
+func (n *Node) peerGrantStream(token string, ttl time.Duration) {
+	n.peer.mu.Lock()
+	srv := n.peer.srv
+	n.peer.mu.Unlock()
+	if srv != nil {
+		srv.GrantStream(token, ttl)
+	}
+}
+
+func (n *Node) peerRevokeStream(token string) { n.peerGrantStream(token, 0) }

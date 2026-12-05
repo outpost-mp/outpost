@@ -17,7 +17,8 @@ import (
 // waitChatIdle waits until the chat is not answering and has n messages.
 func waitChatIdle(t *testing.T, ch *Chat, n int) {
 	t.Helper()
-	for i := 0; i < 500; i++ {
+	// 30 s: the race detector on a busy runner needs more than the 5 s this used to wait.
+	for i := 0; i < 3000; i++ {
 		ch.mu.Lock()
 		busy, got := ch.Busy, len(ch.Messages)
 		ch.mu.Unlock()
@@ -219,7 +220,7 @@ func TestProjectChatPrefixStable(t *testing.T) {
 	for _, tl := range firsts[0].Tools {
 		names = append(names, tl.Function.Name)
 	}
-	if strings.Join(names, ",") != "list_files,read_file,search,outline" {
+	if strings.Join(names, ",") != "list_files,read_file,search,outline,read_thread" {
 		t.Fatalf("project tools %v", names)
 	}
 	u0, u1 := firsts[0].Messages[1].Content, firsts[1].Messages[len(firsts[1].Messages)-1].Content

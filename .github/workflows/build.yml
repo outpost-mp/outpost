@@ -44,6 +44,9 @@ jobs:
           echo "Building Outpost $V"
       - name: Vet and test
         run: go vet ./... && go test ./...
+      - name: Race detector
+        # A direct push to main skips ci.yml, so the release job runs the detector itself (the runner has gcc for cgo).
+        run: go test -race ./...
       - name: Build
         id: build
         run: |
@@ -58,6 +61,13 @@ jobs:
           # The stamped binary must report the stamped version, and the updater must be able to read it.
           ./dist/outpost-$V/bin/outpost-linux-amd64 version | grep -F "$V"
           grep -aF "OUTPOST_BUILD_INFO|$V|" dist/outpost-$V/bin/outpost-linux-amd64 >/dev/null
+      - name: Sign the checksums
+        # Only this workflow, on main, sees the key. Branch builds are not signed.
+        if: github.event_name == 'push'
+        env:
+          OUTPOST_SIGNING_KEY: ${{ secrets.OUTPOST_SIGNING_KEY }}
+          V: ${{ steps.build.outputs.version }}
+        run: sh .github/sign-sums.sh "dist/outpost-$V/bin"
       - name: Publish release (once per version)
         if: github.event_name == 'push'
         env:

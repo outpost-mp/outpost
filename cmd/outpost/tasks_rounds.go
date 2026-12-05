@@ -63,7 +63,7 @@ func (t *Task) snapshot(rel string) error {
 		if err := os.MkdirAll(filepath.Dir(keep), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(keep, old, 0o644); err != nil {
+		if err := os.WriteFile(keep, old, 0o600); err != nil {
 			return err
 		}
 		m.Files[rel] = "modified"
@@ -76,7 +76,7 @@ func (t *Task) snapshot(rel string) error {
 		return err
 	}
 	b, _ := json.Marshal(m)
-	return writeFileAtomic(filepath.Join(dir, "manifest.json"), b, 0o644)
+	return writeFileAtomic(filepath.Join(dir, "manifest.json"), b, 0o600)
 }
 
 // writeFile writes a project file, keeping its previous content for the round.
@@ -251,7 +251,7 @@ func (t *Task) undoRound(n int) (int, error) {
 			if err := os.MkdirAll(filepath.Dir(cur), 0o755); err != nil {
 				return count, err
 			}
-			if err := os.WriteFile(cur, b, 0o644); err != nil {
+			if err := os.WriteFile(cur, b, 0o600); err != nil {
 				return count, err
 			}
 		}

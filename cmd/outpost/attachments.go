@@ -146,7 +146,7 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(dir, name+".txt"), []byte(d.text), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, name+".txt"), []byte(d.text), 0o600); err != nil {
 				return err
 			}
 			t.Attachments = append(t.Attachments, Attachment{Name: name, Kind: "doc", Bytes: int64(len(f.Data)), Pages: d.info.Pages, Words: d.info.Words, Warning: d.info.Warning})
@@ -172,7 +172,7 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), f.Data, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), f.Data, 0o600); err != nil {
 			return err
 		}
 		t.Attachments = append(t.Attachments, Attachment{Name: name, Kind: "text", Bytes: int64(len(f.Data))})
@@ -185,10 +185,17 @@ func looksLikeText(b []byte) bool {
 }
 
 // inGitDir reports whether a slash path has a .git component. Files there can run code
-// (hooks, config), so neither models nor archives may write them.
+// (hooks, config), so neither models, archives nor the editor may write them.
+// It also catches the spellings that Windows and macOS file systems treat as
+// the same folder: other letter case, trailing dots or spaces (".git."), the
+// short name "GIT~1", and an NTFS stream suffix (".git::$INDEX_ALLOCATION").
 func inGitDir(rel string) bool {
 	for _, seg := range strings.Split(strings.ReplaceAll(rel, "\\", "/"), "/") {
-		if strings.EqualFold(seg, ".git") {
+		if i := strings.IndexByte(seg, ':'); i >= 0 {
+			seg = seg[:i]
+		}
+		seg = strings.ToLower(strings.TrimRight(seg, ". "))
+		if seg == ".git" || (strings.HasPrefix(seg, "git~") && len(seg) > 4 && strings.Trim(seg[4:], "0123456789") == "") {
 			return true
 		}
 	}
@@ -250,7 +257,7 @@ func unpackAttachedZip(data []byte, dest string) (int, error) {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return n, err
 		}
-		if err := os.WriteFile(p, b, 0o644); err != nil {
+		if err := os.WriteFile(p, b, 0o600); err != nil {
 			return n, err
 		}
 		n++

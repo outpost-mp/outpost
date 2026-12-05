@@ -143,6 +143,7 @@ function renderGitHub() {
     const mode = !g.enabled ? 'Automatic checks are off (manual only; Settings)' : g.auto_install ? `Checks every ${every} and installs automatically` : `Checks every ${every}; you press Update everything`;
     t = `${mode}. ` + (g.repo ? `Repository: ${g.repo} (${g.host}). ` : '') + (g.checked && g.checked > '2000' ? `Last checked ${ago(g.checked)}${g.latest ? ', latest is v' + g.latest : ''}.` : 'Not checked yet.');
     if (g.hold) t += ` Auto-install skips v${g.hold} and older after a rollback.`;
+    if (g.signed) t += ' Releases must carry a valid signature.';
     t += g.catalog ? ` Suggested models: list from v${g.catalog}.` : ' Suggested models: the list built into this version.';
   }
   $('gh-info').textContent = t;

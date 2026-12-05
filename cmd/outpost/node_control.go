@@ -314,7 +314,7 @@ func (n *Node) controlStatus() controlStatus {
 	n.mu.Unlock()
 	st.ModelCold = n.llama.coldModel()
 	n.llama.mu.Lock()
-	st.Pooled = n.llama.cmd != nil && len(n.llama.opts.RPC) > 0
+	st.Pooled = n.llama.cmd != nil && n.llama.opts.pooled()
 	n.llama.mu.Unlock()
 	return st
 }

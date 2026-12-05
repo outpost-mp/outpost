@@ -74,7 +74,7 @@ and press Shift+F10 or the menu key for the menu, F2 to rename, or Delete to del
 On a phone, the task page has one top bar with the menu button in it, then one row with the cost ("$0.03 of $2"), Stop while it works and a **⋯** menu that also holds Files, Activity and Download. Cluster pages (Nodes, Models, Updates, Settings) are at
 the bottom of the sidebar. Switches and dropdowns in Settings (the planner defaults, running tasks, free disk space) save as you change them and have no Save button; text boxes, keys and numbers keep theirs. Settings shows one of nine sections at a time (the list on its left switches between them, and the last one you used is remembered): Tasks (planner, running tasks,
 project instructions, command sandbox), API keys (Claude, Brave Search, OpenRouter, Hugging Face), Models (idle unload, memory
-pooling, model scorecard), Nodes (health colours, Wake-on-LAN, free disk space), Pictures, Display and
+pooling, model scorecard), Nodes (health colors, Wake-on-LAN, free disk space), Images, Display and
 alerts (appearance, notifications), Updates, Security (password, sign-in, API tokens, Connect a tool, HTTPS certificate) and Storage and backup (storage, backup,
 config file, diagnostics).
 
@@ -98,6 +98,7 @@ Each task is a conversation:
 3. **The plan appears as a card.** Approve it, adjust the cap, or reply with changes ("use SQLite
    instead", "drop the web UI") and it revises the plan. Nothing runs until you approve, except
    for a task the project conversation started for you (see Projects below) and scheduled runs.
+   If that answer had read web pages or a document added from a link, the plan waits for you too ("Waiting for you: this answer read web pages…").
    The card also says roughly how long the first pass will take, for example "about 9 min on 4
    nodes (writing 8 min, tests 1 min)", and each subtask shows "~3 min on gpu-desktop". The estimate
    assumes each subtask goes to the node where it would finish first (hard ones only to the strongest
@@ -146,7 +147,7 @@ Each task is a conversation:
    Updates**: each binary is checked (same hash as the build, a real Outpost binary whose platform matches
    its name) and uploaded as the release for that platform, like the upload in the Nodes page's update Details.
    Updating the controller and nodes stays your click there; a task never updates anything by itself. The **Files**
-   view has checkboxes and **Zip ticked files**.
+   view has checkboxes and **Zip selected files**.
    The file browser opens each file in a viewer that fits it: pictures as pictures, sound and video with
    a player, PDF, DOCX, XLSX and ODT as their text (a PDF also opens in a new tab), CSV and TSV as a
    table (the first 1000 rows), STL as a 3D model you can turn, HTML, SVG, Mermaid and Markdown as text
@@ -164,7 +165,7 @@ Each task is a conversation:
    flag") and the planner plans only the files to add or change; workers get the current version
    of each file they change. Claude spend and the cap carry across follow-ups.
 
-**Images and screenshots.** Click **🖼 Image** in the composer (or paste or drop up to 5 PNG, JPEG, WebP
+**Images and screenshots.** Click **Image** in the composer (or paste or drop up to 5 PNG, JPEG, WebP
 or GIF images) to show the planner a screenshot of a bug or a design to match. They are kept with the task
 (not in the zip), sent only to the planner, and shown in the conversation. Claude always accepts images;
 an OpenRouter model must list image input (Outpost refuses a text-only one); a local planner needs a
@@ -285,6 +286,13 @@ for a short summary and the round continues with whatever it changed.
 - **Cost.** The conversation is sent again on every step, so a long agent run costs more than a
   single request (the Claude system prompt and the conversation so far are cached). The spending
   cap is checked before every step. Ordinary subtasks are still written in one request each.
+- **Risky commands are flagged.** Before the agent runs a command, a simple rule check (no model) looks for
+  a download piped into a shell, uploads and remote connections (`curl -d`, `scp`, `ssh`, `nc`), `git push`,
+  `sudo`, reading secrets (`printenv`, `~/.ssh`) and deletes outside the project. A match adds a warning
+  to the task's log with the reason. By default the command still runs. In **Project settings → Agent commands**
+  you can instead have the agent **ask before risky commands** or **before every command**: the question appears in
+  the task thread with **Run it** and **Skip it** (typing an answer skips the command and passes your words on).
+  A scheduled run nobody is watching skips such commands instead of waiting.
 - **Turn it off** in Settings (**Agent mode**): fix rounds and the planner go back to single
   requests, and the planner stops proposing investigate subtasks.
 
@@ -405,6 +413,8 @@ run is still going. A run missed while the controller was off (a restart or an u
 when it comes back if it is less than an hour late, and the saved task says *Started late*; an older
 miss is skipped and noted as *Missed the run at …*.
 
+**Task chains.** A saved task can name another saved task of yours to run when one of its runs ends (`then` and `then_when` on `POST /api/templates/{id}`; the **Edit request…** dialog on the Scheduled page has the **Then run** and **Run it when this task** selects). `then_when` is `passed` (the default: the task is done and its tests are not failing) or `always` (also after a failure; a cancelled task never goes on). The next task starts in its own project with that project's files, as any run would, and shows in its history as *chain* with the step it followed. A chain stops, and says why in the next saved task's history, when the next step is missing or someone else's, would run twice in the same chain, would be the 11th step, when schedules are paused, or when an agent command was not approved in the previous step. You cannot save a chain that leads back to itself; a Headless saved task can only be followed by another Headless one.
+
 **Headless saved tasks.** Tick **Headless** under **Edit request…** (Scheduled page) and every run of that
 saved task works like a scheduled one, however it starts: **Run now**, a schedule, or an outside call. The
 planner asks no questions, the plan approves itself, agent questions are answered by the agent itself, and
@@ -454,7 +464,7 @@ Tasks without a project work as before, and existing tasks stay as they were. Th
 project deletes its tasks too (see the project menu below).
 
 **The Projects page** shows one card per project with its counts (waiting on you, working, idle,
-resolved) and when it last moved; with 6 or more projects a filter row (name search, *Waiting on you*, *Working*) appears above the cards; **＋ New project** opens a dialog that asks for a name; **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. Click a card to open the **project page**
+resolved) and when it last moved; with 6 or more projects a filter row (name search, *Waiting on you*, *Working*) appears above the cards; **＋ New project** opens a dialog that asks for a name; **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. A project made as a plain folder can be connected later: open its settings (**⚙**), and under **Git** choose **Connect a git repository…**. The repository is cloned, and the project's current files are laid over it as uncommitted changes on the working branch; it is refused while a task is working. A connected project cannot be re-pointed (duplicate it and choose **Disconnect the copy**). Click a card to open the **project page**
 (`#/projects/<id>`):
 
 **Project menu.** Right-click a project (its card, its pinned row in the sidebar, or its name at the
@@ -462,7 +472,7 @@ top of the project page), press its **⋯** button, hold a finger on it for half
 press Shift+F10 / the menu key on a focused one. It has **Open in new tab**, **Edit** (F2; the
 project's name, its instructions box and any suggested rules),
 **Pin to sidebar** / **Unpin from sidebar**, **New task in this project**, **Duplicate** (a new project named "… (copy)" with the same files, git history, settings and instructions; tasks, the conversation, suggested rules and the pin are not copied, pushing and pull requests start off, and it is refused while a task is working in the project; for a project with a git repository a dialog first warns that the copy would share the repository and its branch, and offers **Keep the repository attached** or **Disconnect the copy**, which makes it a plain folder with the same files but no git history or git settings), **Copy link**, **Download
-files (.zip)**, **Settings**, **Clear conversation** and **Delete** (Del). Delete asks whether you are sure you want to delete
+files (.zip)**, **Settings**, **Clear project chat** and **Delete** (Del). Delete asks whether you are sure you want to delete
 the project and all its tasks and threads. If the project has artifacts (task outputs, uploads, searchable files) a second question asks whether to delete them or **Keep in archive**: the uploads and task outputs move to `archive/projects/<name>-<id>/` in the controller's data folder (included in backups; there is no screen for browsing it yet) and the project's Stash stays as an ordinary Stash named "Archived: …". Escape in that question keeps them. A project with a task that is still working cannot be deleted; stop the task first. Pinned projects are listed under **Projects** in the sidebar, with an amber count when
 something in them is waiting on you; the pin is stored on the controller, so it shows on every device.
 
@@ -473,7 +483,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   OpenRouter planner (Claude's search tool, about $0.01 per search; OpenRouter's web plugin, about $0.004 per result).
   Either way the cost counts against the task cap. Local planners cannot search.
 - **The middle is the project chat**, the same view as the Chat page (answers stream in, thinking is folded, images and documents attach with ＋, **Run code**, versions with Edit and Regenerate, research, notes and sources). It is a chat of the project, so it also gets the project's text and file tools. A new project's first message starts it, and the project's own address always opens it.
-- **Threads.** The project chat answers quick questions itself. When you ask for something that needs its own back-and-forth (reviewing code, investigating a problem, designing a feature, a long explanation), its model starts a **thread** for it, like a Claude project does: a separate conversation of the project whose first message is the brief the model wrote. On a wide screen the new thread opens in the right pane and answers there while the project chat stays in the middle; a small **thread chip** under the answer (a curved connector, the thread's title and a live icon: a spinner while it works, a check when it has answered) opens it again later, and on a phone that line opens the thread in the main view. In the pane, **‹ Threads** (or Esc) goes back to the list, **↗** opens the thread in the middle and ✕ closes it. The project chat's model decides by itself in the same answer, so it costs no extra model call; a model that does not do this just answers in the project chat. **＋ New thread** (in the Threads pane or the conversation's header) starts one by hand. The project chat sees its newest threads and their latest answers. A thread cannot start threads of its own. In the project chat and its threads, a message's **Regenerate / Edit / Copy** buttons show when you point at it, with a relative time ("11m ago") under your messages. A thread's first message is labelled **Forwarded from project chat**, and tasks it started are listed in a status card under it (done, working, waiting) with their progress.
+- **Threads.** The project chat answers quick questions itself. When you ask for something that needs its own back-and-forth (reviewing code, investigating a problem, designing a feature, a long explanation), its model starts a **thread** for it, like a Claude project does: a separate conversation of the project whose first message is the brief the model wrote. On a wide screen the new thread opens in the right pane and answers there while the project chat stays in the middle; a small **thread chip** under the answer (a curved connector, the thread's title and a live icon: a spinner while it works, a check when it has answered) opens it again later, and on a phone that line opens the thread in the main view. In the pane, **‹ Threads** (or Esc) goes back to the list, **↗** opens the thread in the middle and ✕ closes it. The project chat's model decides by itself in the same answer, so it costs no extra model call; a model that does not do this just answers in the project chat. **＋ New thread** (in the Threads pane or the conversation's header) starts one by hand. The project chat sees its ten newest threads, whether each is working, waiting on you (its last answer ends with a question, or a task it started needs you) or answered, and the latest answer of each. It can also **send a follow-up into a thread that already exists** ("tell the README thread to also check the LICENSE") instead of starting a duplicate; the follow-up shows in that thread labelled **Forwarded from project chat**. If it names a thread that does not exist, or two match, a note under its answer says nothing was sent. To say what a thread found, it **reads the thread** (its recent messages and the tasks it started; a model without tools gets the threads whose titles you name put in front of your question). When a thread answers something the project chat gave it, the project chat is told (answers that arrive within 20 seconds of each other are combined into one message, labelled "Thread answered" or "3 threads answered") and tells you what came out of it, like it already does for tasks and research; things you type into a thread yourself are not reported upward. A thread cannot start threads or message other threads. In the project chat and its threads, a message's **Regenerate / Edit / Copy** buttons show when you point at it, with a relative time ("11m ago") under your messages. A thread's first message is labelled **Forwarded from project chat**, and tasks it started are listed in a status card under it (done, working, waiting) with their progress.
 - The Threads pane lists the **project chat** first and then its threads, newest first; the conversation on screen is in the address (`#/projects/<id>/chats/<chat>`, or `#/projects/<id>/pane/<chat>` for a thread in the pane). A conversation's **⋯** (in the pane or at the top of the conversation) renames it, deletes it, moves it to another project or takes it out of the project into Chat. Ask about the project or describe work: the project's
   planner (its own, chosen in the project's **Settings**, else the default planner in Settings → Tasks; Claude, OpenRouter or a node's model) answers
   with what it can see (the project's tasks and their results, the file list, the instructions) and
@@ -511,7 +521,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   as their own answer in the conversation, with **Stop** (which also stops an answer in progress); the
   report appears there when it is done and is saved to the project's **Artifacts** (searchable) as
   `Research - <question>.md`, so the project's tasks find it like any other searchable file. One run per project
-  at a time; a run cut off by a controller restart is marked stopped. **Clear conversation** waits until
+  at a time; a run cut off by a controller restart is marked stopped. **Clear project chat** waits until
   it finishes. **Untested:** real local models choosing when to research, and research on the real
   cluster (tested on the e2e rig with a stub model).
   **It keeps going.** When a task or a research run that the conversation started finishes, Outpost adds a
@@ -527,7 +537,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   With Claude or OpenRouter each answer is one or more small paid calls, on the Spending page as
   "*project* · project chat"; an answer that would pass the monthly cap or cost more than the
   default task cap is refused with a note. A node planner waits for a free slot on its node.
-  **Stop** cancels an answer in progress; **⚙ → Clear conversation** empties the first conversation, or deletes the one on screen when it is another (tasks are kept).
+  **Stop** cancels an answer in progress; **⚙ → Clear project chat** empties the first conversation, or deletes the one on screen when it is another (tasks are kept).
   Conversations are kept with the chats on the controller (`chats/`) and are deleted with the project. **Make this a task…** in a conversation's menu opens Task mode with the project chosen and the conversation as the request.
 - **Threads** (top bar; the amber number is how many tasks wait on you) opens a panel on the right.
   At the top is a scrolling row of **Artifacts**: screenshots, build outputs, each finished task's
@@ -569,7 +579,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   composer, as on its own page. **‹ Threads** goes back to the list, **↗** opens it as a full page, ✕
   closes the pane. The address is `#/projects/<project>/tasks/<task>`, so Back and links work. The pane
   keeps a separate, wider width while it shows a task (640 px by default, 380 to 1,200 px; drag the edge).
-- **Research in the pane (plain chats).** On a window 900 px or wider, choosing **Research** in a plain chat and sending opens the same right pane (`#/chat/<chat>/research`): the sub-question lanes run live there, then the report with its sources. The chat keeps one line (**🔎 Research: N sub-questions · Done · Open**) that reopens the pane; **Esc** or ✕ closes it. On a narrower window research stays inline in the chat, and project conversations keep their own Research switch and Threads pane.
+- **Research in the pane (plain chats).** On a window 900 px or wider, choosing **Research** in a plain chat and sending opens the same right pane (`#/chat/<chat>/research`): the sub-question lanes run live there, then the report with its sources. The chat keeps one line (**Research: N sub-questions · Done · Open**) that reopens the pane; **Esc** or ✕ closes it. On a narrower window research stays inline in the chat, and project conversations keep their own Research switch and Threads pane.
 - **Open a conversation in the pane.** On a wide window, clicking a conversation under **Conversations**
   in the Threads pane opens it inside the pane, with its messages and composer; the main view shows a
   note and **Show it here** or **＋ New conversation**. **‹ Threads** or **Esc** goes back to the list
@@ -592,18 +602,18 @@ something in them is waiting on you; the pin is stored on the controller, so it 
 - **Files** shows the project's file list; **⚙** holds the
   project's defaults, its git settings and **Delete project**; **.zip** downloads the files; **⋯** opens the project menu (Edit for the instructions, Pin to sidebar and the rest).
 
-**Attachments:** the 📎 button in the composer takes up to 50 MB in total. A `.zip` becomes the
+**Attachments:** the paperclip button in the composer takes up to 50 MB in total. A `.zip` becomes the
 task's starting files (one top-level folder is stripped). A PDF, Word (`.docx`), Excel (`.xlsx`) or
 OpenDocument (`.odt`) file is read into text (as in chat, see [chat-and-api.md](chat-and-api.md)) and
 kept as `attachments/<name>.txt`. Other files must be text. Documents and text files are shown to the
-planner as context, not to the writing nodes. Images go with the 🖼 Image button; other binary files
+planner as context, not to the writing nodes. Images go with the Image button; other binary files
 are refused.
 
 **Git:** give a project an HTTPS (`https://…`) or SSH (`ssh://…` or `git@host:path`) URL and the
 controller clones it (needs the `git` command on the controller VM, `sudo apt install git`). Each
 finished round is committed to the branch you choose (default `outpost`, created if missing),
 with your request as the commit message, and pushed if *push* is on. An HTTPS token or an SSH
-private key is stored encrypted with `secret.key`. With a `github.com` URL and a token with repo
+private key is stored encrypted with `secret.key`. A project that belongs to a plain user (not an admin) uses only the token or key pasted into it: never the SSH keys, SSH agent, saved git logins or `~/.gitconfig` of the account the controller runs as. An admin's project can still use that account's keys. Git hooks in a project's repository are never run on the controller. With a `github.com` URL and a token with repo
 access, *open PR* also opens a pull request from that branch to the repository's default branch.
 Nothing is pulled after the first clone, so edits made on the remote afterwards are not seen.
 

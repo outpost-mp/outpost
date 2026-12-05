@@ -52,16 +52,26 @@ type projectReads struct {
 	Notes []string
 	// web runs web_search and read_page; nil when web search is off.
 	web func(call toolCall) string
+	// thread reads one of the project's threads for read_thread; nil outside project conversations (project_threads_coord.go).
+	thread func(ref string) string
 	// onNote (may be nil) is told the chips so far whenever one is added.
 	onNote func([]string)
+	// fromGit: the project was cloned from a git address, so its files are text an outsider may have
+	// written; outside says one of them went into this answer (it is then treated like a web page).
+	fromGit bool
+	outside bool
 }
 
 // tools is what the model is offered: the read tools, plus the web tools when web search is on.
 func (pr *projectReads) tools() []agentTool {
-	if pr.web == nil {
-		return projectReadTools
+	t := projectReadTools
+	if pr.thread != nil {
+		t = append(append([]agentTool(nil), t...), threadReadTool)
 	}
-	return append(append([]agentTool(nil), projectReadTools...), chatWebTools...)
+	if pr.web == nil {
+		return t
+	}
+	return append(append([]agentTool(nil), t...), chatWebTools...)
 }
 
 func newProjectReads(repo string) *projectReads {
@@ -93,6 +103,9 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		return "error: the arguments are not a JSON object: " + err.Error()
 	}
 	s := func(k string) string { v, _ := args[k].(string); return v }
+	if pr.fromGit && call.Name != "read_thread" && call.Name != "web_search" && call.Name != "read_page" {
+		pr.outside = true
+	}
 	if pr.web != nil && (call.Name == "web_search" || call.Name == "read_page") {
 		switch call.Name {
 		case "web_search":
@@ -114,6 +127,13 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		return 0
 	}
 	switch call.Name {
+	case "read_thread":
+		if pr.thread == nil {
+			return "error: no such tool read_thread"
+		}
+		ref := firstNonEmpty(s("thread"), s("title"), s("id"))
+		pr.note("Read thread " + clip(ref, 50))
+		return clipText(pr.thread(ref), resCap)
 	case "list_files":
 		dir := readRel(s("dir"))
 		pr.note("Listed " + firstNonEmpty(dir, "the project"))
@@ -193,6 +213,20 @@ func projectToolLoop(ctx context.Context, step projectStep, system, user string,
 				continue
 			}
 			return nil, err
+		}
+		if len(resp.Calls) == 0 {
+			// A model that writes its call as text instead of using the tool field.
+			if tc, rest := textToolCalls(resp.Text, pr.tools()); len(tc) > 0 {
+				if final {
+					// No more reading allowed: never show raw call syntax as the answer.
+					if rest == "" {
+						rest = "I could not look at the project files for this one. Ask again, or name the file you mean."
+					}
+					resp.Text = rest
+					return resp, nil
+				}
+				resp.Calls, resp.Text = tc, rest
+			}
 		}
 		if len(resp.Calls) == 0 || final {
 			return resp, nil

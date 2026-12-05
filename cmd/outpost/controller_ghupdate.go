@@ -22,10 +22,9 @@ import (
 )
 
 const (
-	ghDefaultRepo   = "markpruden/outpost"
-	ghLegacyRepo    = "64fedoras/outpost" // the owner's former GitHub name; GitHub redirects it
-	ghCheckInterval = 6 * time.Hour       // default; Settings > Updates can change it
-	ghMinHours      = 1                   // shortest allowed, to stay clear of API rate limits
+	ghDefaultRepo   = "outpost-mp/outpost"
+	ghCheckInterval = 6 * time.Hour // default; Settings > Updates can change it
+	ghMinHours      = 1             // shortest allowed, to stay clear of API rate limits
 	ghMaxHours      = 24 * 30
 	ghFirstCheck    = 2 * time.Minute
 	maxSumsBytes    = 1 << 20
@@ -55,6 +54,21 @@ func (a ghAsset) downloadURL(authed bool) string {
 		return a.APIURL
 	}
 	return a.URL
+}
+
+// ghLegacyRepos are the repository's former addresses. GitHub redirects a
+// renamed repository only for as long as nobody else takes the old account
+// name, so nothing may keep fetching updates through them: a saved setting
+// that names one is read as the default.
+var ghLegacyRepos = []string{"markpruden/outpost", "64fedoras/outpost"}
+
+func isLegacyRepo(path string) bool {
+	for _, l := range ghLegacyRepos {
+		if strings.EqualFold(path, l) {
+			return true
+		}
+	}
+	return false
 }
 
 var ghOwnerRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}$`)
@@ -230,6 +244,11 @@ func (c *Controller) checkGitHubRun(ctx context.Context) (latest string, fetched
 	sr.Body.Close()
 	if err != nil {
 		return latest, nil, err
+	}
+	if sumsSigRequired(src, branch) {
+		if err := checkSumsSig(ctx, src, rel.Tag, assets, sumBytes, token); err != nil {
+			return latest, nil, err
+		}
 	}
 	sums := parseSums(sumBytes)
 	if branch == "" { // a branch build never changes the suggested-models list
@@ -475,7 +494,7 @@ func (c *Controller) ghViewLocked() map[string]any {
 	src := c.updShownLocked()
 	return map[string]any{
 		"check_hours": int(c.ghIntervalLocked() / time.Hour), "enabled": !c.settings.GitHubUpdatesOff, "auto_install": c.settings.GitHubAutoInstall,
-		"hold": c.settings.GitHubHoldVersion, "repo": src.URL(), "host": src.label(), "branch": c.settings.GitHubBranch,
+		"hold": c.settings.GitHubHoldVersion, "signed": sumsSigRequired(src, c.settings.GitHubBranch), "repo": src.URL(), "host": src.label(), "branch": c.settings.GitHubBranch,
 		"checked": s.Checked, "latest": s.Latest, "error": s.Error, "busy": s.Busy, "fetched": s.Fetched, "catalog": s.Catalog,
 	}
 }

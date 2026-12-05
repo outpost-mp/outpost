@@ -90,7 +90,7 @@ func (c *Controller) newCodeRunner(ch *Chat, onRun func(string)) *codeRunner {
 	for _, m := range ch.Messages {
 		for _, d := range m.Docs {
 			name := d.Name
-			if d.Kind != "csv" {
+			if d.Kind != "csv" && d.Kind != "text" {
 				name += ".txt"
 			}
 			name = "files/" + strings.ReplaceAll(filepath.Base(name), " ", "_")
@@ -119,7 +119,11 @@ func (r *codeRunner) langs() map[string][]string {
 	if r.stub != nil {
 		return map[string][]string{"python": {"stub"}}
 	}
-	for _, id := range r.c.execNodes() {
+	execs := r.c.execNodes()
+	if r.ch != nil {
+		execs = r.c.execNodesForOwner(r.ch.Owner)
+	}
+	for _, id := range execs {
 		tools, known := r.c.nodeTools(id)
 		for lang, l := range runLangs {
 			switch {

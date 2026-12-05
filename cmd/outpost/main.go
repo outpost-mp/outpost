@@ -73,6 +73,8 @@ func main() {
 		err = runResetPassword(os.Args[2:])
 	case "sandbox-child":
 		runSandboxChild(os.Args[2:])
+	case "pdf-text":
+		runPDFText()
 	case "tray":
 		err = runTray(os.Args[2:])
 	case "service":

@@ -253,3 +253,49 @@ func TestMemberTaskNeverPushes(t *testing.T) {
 		t.Fatalf("the owner's task did not push: %q", got)
 	}
 }
+
+// A task started by a [start task] block in a member's own project chat is the member's task, not the owner's
+// (the owner's tasks may push with the owner's git token), and the chat's prompt holds the member's tasks only.
+func TestMemberChatBlocksStartMemberTasks(t *testing.T) {
+	c, _ := shareFixture(t)
+	p := c.projects["pA"]
+	c.nodes = map[string]*NodeRec{"n1": {ID: "n1", Name: "n1"}}
+	p.Planner = "node:n1"
+	ch := &Chat{ID: "chat_b", Owner: "uB", ProjectID: "pA", Messages: []ChatMsg{}, dir: c.chatsDir()}
+	c.chats = map[string]*Chat{ch.ID: ch}
+	msg := c.projectBlocks(p, ch.ID, "On it.\n[start task]\nadd a readme\n[/start task]", offerScope{project: p}, false)
+	if len(msg.Tasks) != 1 {
+		t.Fatalf("task not started: %+v", msg)
+	}
+	c.mu.Lock()
+	owner := c.tasks[msg.Tasks[0]].Owner
+	c.mu.Unlock()
+	if !owns("uB", owner) {
+		t.Fatalf("the member's task belongs to %q, not the member", owner)
+	}
+	if s := c.projectChatSystemFor(p, "uB"); strings.Contains(s, "owner task") || !strings.Contains(s, "member task") {
+		t.Fatalf("the member's prompt shows the wrong tasks:\n%s", s)
+	}
+}
+
+// Only the owner changes the Agent commands policy (it limits what the owner's project may run); a member who
+// can edit keeps the setting as it is, and a pending invite can be picked in the share dialog.
+func TestAgentCommandsOwnerOnlyAndPendingInvites(t *testing.T) {
+	c, call := shareFixture(t)
+	c.users = append(c.users, &User{ID: "uE", Name: "Pending", Role: roleUser, InviteHash: "x"})
+	if code, _ := call("C", "POST", "/api/projects/pA", `{"agent_commands":"ask_all"}`); code != 403 {
+		t.Fatalf("a member changed the policy: %d", code)
+	}
+	if code, _ := call("C", "POST", "/api/projects/pA", `{"agent_commands":""}`); code != 200 {
+		t.Fatalf("leaving the policy as it is should save: %d", code)
+	}
+	if code, _ := call("A", "POST", "/api/projects/pA", `{"agent_commands":"ask_all"}`); code != 200 {
+		t.Fatalf("the owner could not set it: %d", code)
+	}
+	if code, _ := call("C", "POST", "/api/projects/pA", `{"agent_commands":""}`); code != 403 {
+		t.Fatalf("a member relaxed the policy: %d", code)
+	}
+	if _, body := call("B", "GET", "/api/users/names", ""); !strings.Contains(body, "Pending") {
+		t.Fatalf("pending invite missing from the share dialog: %s", body)
+	}
+}

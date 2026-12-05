@@ -38,7 +38,7 @@ func (l *llamaMgr) coldModel() string {
 // never unloaded: its helpers would have to be restarted by the controller.
 func (l *llamaMgr) idleCheck(now time.Time) bool {
 	l.mu.Lock()
-	if l.idleAfter <= 0 || l.cmd == nil || !l.ready || l.busy > 0 || len(l.opts.RPC) > 0 ||
+	if l.idleAfter <= 0 || l.cmd == nil || !l.ready || l.busy > 0 || l.opts.pooled() ||
 		now.Sub(l.lastUsed) < l.idleAfter {
 		l.mu.Unlock()
 		return false
@@ -83,7 +83,7 @@ func (l *llamaMgr) unloadNow(why string) (string, error) {
 	case l.cmd == nil:
 		l.mu.Unlock()
 		return "", errUnloadNothing
-	case len(l.opts.RPC) > 0:
+	case l.opts.pooled():
 		l.mu.Unlock()
 		return "", errUnloadPooled
 	case !l.ready:

@@ -161,11 +161,13 @@ func (c *Controller) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 
 // createOpts are how a task was started when not by hand.
 type createOpts struct {
-	Owner      string // the user who starts it; empty: the project's or the saved task's owner (a schedule), else the admin
-	Unattended bool   // a schedule started it: no questions, the plan is approved on its own
-	Template   string // the saved task it came from
-	FromChat   bool   // the project conversation started it: its first plan starts on its own (autoApproveHold)
-	ChatID     string // the conversation that started it
+	Owner      string   // the user who starts it; empty: the project's or the saved task's owner (a schedule), else the admin
+	Unattended bool     // a schedule started it: no questions, the plan is approved on its own
+	Template   string   // the saved task it came from
+	FromChat   bool     // the project conversation started it: its first plan starts on its own (autoApproveHold)
+	HoldReason string   // when set, the first plan waits for the owner anyway (Task.HoldReason)
+	ChatID     string   // the conversation that started it
+	Chain      []string // saved tasks already run in this chain (chains.go)
 }
 
 // createTask starts a task from a request; the int is the HTTP status for an error.
@@ -241,7 +243,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	review := req.Review == nil || *req.Review
 	t = &Task{Owner: owner, ProjectID: req.Project, ID: newID("task"), Prompt: strings.TrimSpace(req.Prompt), Planner: req.Planner, ClaudeModel: req.ClaudeModel, ORModel: req.ORModel, Review: review,
 		Instructions: joinInstructions(set.Instructions, projectInstructions(proj)), Mockup: req.Mockup, TestFirst: req.TestFirst, MaxFix: clampFixRounds(req.FixRounds), TestMinutes: clampTestMinutes(req.TestMinutes), CapUSD: req.CapUSD, Status: "planning", Created: time.Now(), Subtasks: []*SubtaskState{}, Events: []TaskEvent{}, Round: 1,
-		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, ChatID: opt.ChatID}
+		NodeLabel: normLabel(req.NodeLabel), Unattended: opt.Unattended, Template: opt.Template, FromChat: opt.FromChat, HoldReason: opt.HoldReason, ChatID: opt.ChatID, Chain: opt.Chain}
 	t.dir = filepath.Join(c.tasksDir(), t.ID)
 	if proj != nil {
 		t.repo = proj.repoDir()
@@ -587,7 +589,7 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 		KeepModels bool    `json:"keep_models"` // do not put the previous models back
 		ModelCapGB float64 `json:"model_cap_gb"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
 		writeJSON(w, 404, map[string]string{"error": "no such task"})
 		return
@@ -626,7 +628,7 @@ func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Feedback string `json:"feedback"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
 		writeJSON(w, 404, map[string]string{"error": "no such task"})
 		return
@@ -763,7 +765,7 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		CapUSD  float64 `json:"cap_usd"`
 		Planner string  `json:"planner"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
 		writeJSON(w, 404, map[string]string{"error": "no such task"})
 		return

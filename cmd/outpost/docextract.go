@@ -42,6 +42,7 @@ type DocInfo struct {
 	Cut     bool   `json:"cut,omitempty"`     // the text was longer than maxDocText
 	Warning string `json:"warning,omitempty"` // e.g. no text layer
 	File    string `json:"file,omitempty"`    // where the text is kept (chat docs)
+	Web     bool   `json:"web,omitempty"`     // fetched from a link: text an outsider may have written
 }
 
 // docKind returns the kind for a file name, or "" when it is not a document.
@@ -61,6 +62,22 @@ func docKind(name string) string {
 	return ""
 }
 
+// textExts are plain-text and source files the chat reads as they are (JSON, YAML, logs, code). Kind "text".
+var textExts = map[string]bool{}
+
+func init() {
+	for _, e := range strings.Fields(`.txt .md .markdown .json .jsonl .ndjson .yaml .yml .toml .ini .cfg .conf .env .properties .xml .html .htm .css .svg .log .sql .sh .bash .zsh .ps1 .bat
+		.py .js .mjs .cjs .ts .tsx .jsx .go .rs .c .h .cc .cpp .hpp .java .kt .swift .rb .php .cs .lua .pl .r .scala .dart .vue .svelte .tex .rst .diff .patch .gradle .tf .proto .graphql .scad`) {
+		textExts[e] = true
+	}
+}
+
+// isTextFile reports whether name is a plain-text or source file the chat can read as text.
+func isTextFile(name string) bool {
+	base := strings.ToLower(path.Base(name))
+	return textExts[path.Ext(base)] || base == "dockerfile" || base == "makefile"
+}
+
 var pdfPageMark = regexp.MustCompile(`\[page \d+\]`)
 
 // docMarks are the [page N] and [sheet X] lines the readers add; they are not counted as words.
@@ -76,6 +93,9 @@ func extractDocument(name string, data []byte) (text string, info DocInfo, err e
 // extractDocumentMax is extractDocument with its own limits on the file size and on the text kept (the Stash reads bigger files).
 func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text string, info DocInfo, err error) {
 	info = DocInfo{Name: name, Kind: docKind(name)}
+	if info.Kind == "" && isTextFile(name) {
+		info.Kind = "text"
+	}
 	if len(data) > maxBytes {
 		return "", info, fmt.Errorf("%s is larger than %d MB", name, maxBytes>>20)
 	}
@@ -86,7 +106,7 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 	}()
 	switch info.Kind {
 	case "pdf":
-		text, info.Pages, err = pdfText(data)
+		text, info.Pages, err = pdfTextSafe(data)
 		if err == nil && len(strings.Fields(pdfPageMark.ReplaceAllString(text, ""))) < max(3, info.Pages) {
 			info.Warning = "This PDF has little or no text layer (a scan?); only the text it has was read. Pages are not read as images."
 		}
@@ -98,6 +118,12 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 		text, info.Pages, err = xlsxText(data)
 	case "csv":
 		text, err = csvText(name, data)
+	case "text":
+		if !utf8.Valid(data) {
+			err = errors.New(name + " is not UTF-8 text")
+		} else {
+			text = string(data)
+		}
 	default:
 		err = errNotDoc
 	}

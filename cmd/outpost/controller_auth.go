@@ -48,9 +48,30 @@ type apiToken struct {
 func clientIP(r *http.Request) string {
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		h = r.RemoteAddr
 	}
-	return h
+	return forwardedClient(h, r.Header.Get("X-Forwarded-For"))
+}
+
+// sweepAuthLocked drops expired sessions and old failed-sign-in records; must hold c.mu. They are otherwise only
+// removed when touched, which is harmless but never frees an address that never came back.
+func (c *Controller) sweepAuthLocked(now time.Time) {
+	changed := false
+	for tok, exp := range c.sessions {
+		if now.After(exp) {
+			delete(c.sessions, tok)
+			delete(c.sessMeta, tok)
+			changed = true
+		}
+	}
+	if changed {
+		c.saveSessionsLocked()
+	}
+	for ip, ts := range c.loginFails {
+		if len(ts) == 0 || now.Sub(ts[len(ts)-1]) >= lockoutWindow {
+			delete(c.loginFails, ip)
+		}
+	}
 }
 
 // lockedLocked reports whether ip is locked out; must hold c.mu.
@@ -347,7 +368,7 @@ func (c *Controller) handleListAPITokens(w http.ResponseWriter, r *http.Request)
 
 func (c *Controller) handleNewAPIToken(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Name, Scope string }
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	name := strings.TrimSpace(req.Name)
 	if req.Scope != "" && req.Scope != "chat" && req.Scope != "images" && req.Scope != "mcp" && req.Scope != "run" {
 		writeJSON(w, 400, map[string]string{"error": "scope must be empty (full access), chat, images, mcp or run"})

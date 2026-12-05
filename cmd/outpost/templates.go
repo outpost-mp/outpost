@@ -76,6 +76,8 @@ type Template struct {
 	Paused   *time.Time `json:"paused,omitempty"`    // the schedule is kept but does not run; when it was paused
 	Headless bool       `json:"headless,omitempty"`  // every run, scheduled or started by hand or a token, is unattended: no questions, the plan approves itself
 	Runs     []TplRun   `json:"runs,omitempty"`      // the last maxTplRuns runs, newest first
+	Then     string     `json:"then,omitempty"`      // another saved task of the same person that starts when a run of this one ends (chains.go)
+	ThenWhen string     `json:"then_when,omitempty"` // "passed" (the default: done, tests not failing) or "always" (also after a failure)
 
 	lateFrom time.Time // memory only: a run missed while the controller was off, caught up by runDue
 }
@@ -308,6 +310,8 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 		Request  createReq `json:"request"`
 		Schedule *Schedule `json:"schedule"`
 		Headless bool      `json:"headless"`
+		Then     string    `json:"then"`
+		ThenWhen string    `json:"then_when"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
@@ -338,6 +342,12 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 	if err := c.setSchedule(t, req.Schedule); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
+	}
+	if req.Then != "" {
+		if err := c.setThen(t, req.Then, req.ThenWhen); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	c.mu.Lock()
 	if len(c.templates) >= maxTemplates {
@@ -371,10 +381,12 @@ func (c *Controller) setSchedule(t *Template, s *Schedule) error {
 func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name     *string    `json:"name"`
-		Schedule *Schedule  `json:"schedule"` // {"every": ""} clears it
-		Request  *createReq `json:"request"`  // replaces the saved request
-		Paused   *bool      `json:"paused"`   // pause or resume the schedule
-		Headless *bool      `json:"headless"` // runs unattended (see Template.Headless)
+		Schedule *Schedule  `json:"schedule"`  // {"every": ""} clears it
+		Request  *createReq `json:"request"`   // replaces the saved request
+		Paused   *bool      `json:"paused"`    // pause or resume the schedule
+		Headless *bool      `json:"headless"`  // runs unattended (see Template.Headless)
+		Then     *string    `json:"then"`      // the saved task to run next; "" clears the chain
+		ThenWhen *string    `json:"then_when"` // passed or always
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
@@ -423,6 +435,19 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 		cp.Headless = *req.Headless
+	}
+	if req.Then != nil || req.ThenWhen != nil {
+		then, when := cp.Then, cp.ThenWhen
+		if req.Then != nil {
+			then = *req.Then
+		}
+		if req.ThenWhen != nil {
+			when = *req.ThenWhen
+		}
+		if err := c.setThen(&cp, then, when); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	if req.Paused != nil {
 		switch {
@@ -543,6 +568,7 @@ func (c *Controller) runDue(now time.Time) {
 		late time.Time
 	}
 	var list []due
+	changed := false
 	c.mu.Lock()
 	if c.settings.SchedulesPaused {
 		c.mu.Unlock()
@@ -554,10 +580,18 @@ func (c *Controller) runDue(now time.Time) {
 		}
 		n := t.Schedule.next(now)
 		t.NextRun = &n
+		if c.activeUserLocked(ownerID(t.Owner)) == nil {
+			// Disabling an account stops its schedules too; they pick up
+			// again at the next time once the account is enabled.
+			t.addRunLocked(TplRun{At: now, Kind: "not_started", Note: "Did not start: the account that owns this saved task is disabled."})
+			t.lateFrom = time.Time{}
+			changed = true
+			continue
+		}
 		list = append(list, due{t.ID, t.Request, t.LastTask, t.lateFrom})
 		t.lateFrom = time.Time{}
 	}
-	if len(list) > 0 {
+	if len(list) > 0 || changed {
 		c.saveTemplatesLocked()
 	}
 	c.mu.Unlock()

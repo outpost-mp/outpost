@@ -53,7 +53,14 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	t.mu.Unlock()
 	budget := c.plannerBudget(t)
 	user := c.plannerPrompt(t, budget, nil)
-	user += c.webContext(ctx, c.roundURLs(t))
+	if web := c.webContext(ctx, c.roundURLs(t)); strings.TrimSpace(web) != "" {
+		user += web
+		t.mu.Lock() // pages an outsider wrote went into the planner's prompt: the owner approves the plan first
+		if t.HoldReason == "" {
+			t.HoldReason = plannerWebHold
+		}
+		t.mu.Unlock()
+	}
 	user += c.stashContext(ctx, t)
 	user += c.taskMemory(t)
 	c.mu.Lock()
@@ -263,6 +270,8 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 // files are not, so those keep the approval step.
 func autoApproveHold(t *Task, p *Plan) string {
 	switch {
+	case t.HoldReason != "":
+		return t.HoldReason
 	case isCloudPlanner(t.Planner):
 		return "this plan uses a paid cloud planner, so it starts only when you approve the cost"
 	case len(p.Delete) > 0 || len(p.Rename) > 0:
@@ -521,5 +530,6 @@ func (c *Controller) failTask(t *Task, err error) {
 	t.setStatus("failed")
 	c.notifyTask(t, "failed", err.Error())
 	go c.taskFinishedToChat(t)
+	go c.chainNext(t)
 	t.logf("error", "%v", err)
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -58,13 +59,13 @@ var userAny = map[string]bool{
 	"GET /api/me": true, "POST /api/me/prefs": true, "GET /api/users/names": true, "GET /api/state": true, "GET /api/state/events": true, "POST /api/logout": true,
 	"GET /api/sessions": true, "DELETE /api/sessions/{id}": true, "POST /api/sessions/logout-all": true,
 	"GET /api/apitokens": true, "POST /api/apitokens": true, "DELETE /api/apitokens/{id}": true,
-	"POST /api/password": true, "GET /api/scorecard": true, "GET /api/node-history": true,
+	"POST /api/password": true, "GET /api/scorecard": true, "GET /api/node-history": true, "POST /api/chats/doc-url": true,
 	"GET /api/cluster/check": true, "GET /api/search": true, "GET /api/settings": true,
 	"GET /api/notifications": true, "GET /api/models": true,
 	"GET /api/placement": true, "GET /api/spending": true, "GET /api/openrouter/models": true,
 	"GET /api/images/models": true, "GET /api/images/settings": true,
-	"GET /api/tasks": true, "POST /api/tasks": true, "GET /api/chats": true, "POST /api/chats": true, "POST /api/chats/task": true, "POST /api/chats/warm": true,
-	"GET /api/projects": true, "POST /api/projects": true, "GET /api/templates": true, "POST /api/templates": true,
+	"GET /api/tasks": true, "POST /api/tasks": true, "GET /api/chats": true, "POST /api/chats": true, "POST /api/chats/task": true, "POST /api/chats/warm": true, "POST /api/chats/archive-older": true,
+	"GET /api/chat-commands": true, "GET /api/projects": true, "POST /api/projects": true, "GET /api/templates": true, "POST /api/templates": true,
 	"GET /api/groups": true, "POST /api/groups": true, "GET /api/memory": true, "POST /api/memory": true,
 	"POST /api/memory/suggestion": true, "GET /api/stash": true, "POST /api/stash": true,
 	"GET /api/images": true, "POST /api/images": true, "GET /api/cad": true, "POST /api/cad": true,
@@ -174,7 +175,12 @@ func pathParam(pattern, path, name string) string {
 	ps, rs := strings.Split(strings.Trim(pp, "/"), "/"), strings.Split(strings.Trim(path, "/"), "/")
 	for i := range ps {
 		if i < len(rs) && ps[i] == "{"+name+"}" {
-			return rs[i]
+			// path is the escaped path, split the way the router splits it, so
+			// "%2F" inside an id cannot shift which segment is checked.
+			if v, err := url.PathUnescape(rs[i]); err == nil {
+				return v
+			}
+			return ""
 		}
 	}
 	return ""
@@ -203,13 +209,13 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 			return
 		case scopeOwned:
 			if s.owned == "project" { // owners and the people it is shared with, by role (projectshare.go)
-				if !c.projectGate(w, u, pat, pathParam(pat, r.URL.Path, "id")) {
+				if !c.projectGate(w, u, pat, pathParam(pat, r.URL.EscapedPath(), "id")) {
 					return
 				}
 				mux.ServeHTTP(w, r)
 				return
 			}
-			owner, ok := c.ownerOfItem(s.owned, pathParam(pat, r.URL.Path, "id"))
+			owner, ok := c.ownerOfItem(s.owned, pathParam(pat, r.URL.EscapedPath(), "id"))
 			if ok && !owns(u.ID, owner) {
 				writeJSON(w, 404, map[string]string{"error": "not found"})
 				return

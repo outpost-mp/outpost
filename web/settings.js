@@ -36,6 +36,13 @@ async function loadPrefs() {
   $('pref-chat').placeholder = p.cluster_chat_instructions ? 'Cluster default: ' + p.cluster_chat_instructions : 'Cluster default: none';
   $('pref-task').value = p.task_instructions || '';
   $('pref-task').placeholder = p.cluster_task_instructions ? 'Cluster default: ' + p.cluster_task_instructions : 'Cluster default: none';
+  const kinds = { start_task: 'Start tasks', load_model: 'Load models', unload_model: 'Unload models' }, al = p.always_allow || [];
+  $('pref-allow-row').classList.toggle('hidden', !al.length);
+  $('pref-allow').innerHTML = al.map((k) => `<span class="chip">${esc(kinds[k] || k)} <button type="button" class="link-btn" data-ask-again="${esc(k)}">Ask again</button></span>`).join(' ');
+  $('pref-allow').onclick = async (e) => {
+    const b = e.target.closest('[data-ask-again]'); if (!b) return;
+    try { await post('/api/me/prefs', { always_allow: al.filter((k) => k !== b.dataset.askAgain) }); loadPrefs(); } catch (err) { toast(err.message); }
+  };
   $('pref-save').disabled = !p.has_account;
   $('pref-save').title = p.has_account ? '' : 'There are no accounts yet; the defaults are under Cluster';
 }
@@ -64,7 +71,7 @@ async function loadSettings() {
   $('set-bestofn').value = settings.best_of_n || 'hard';
   $('set-instr').value = settings.instructions || '';
   $('set-ghrepo').value = settings.github_repo || '';
-  $('set-ghrepo').placeholder = settings.github_repo_default || 'https://github.com/markpruden/outpost';
+  $('set-ghrepo').placeholder = settings.github_repo_default || 'https://github.com/outpost-mp/outpost';
   $('set-ghkind').value = settings.update_host_kind || '';
   $('set-llbuild').value = settings.llama_build || '';
   $('set-llrepo').value = settings.llama_repo || '';
@@ -82,9 +89,10 @@ async function loadSettings() {
   $('set-sandbox').value = settings.sandbox || 'basic';
   $('set-idle-now').textContent = settings.idle_unload_effective ? 'Nodes unload after: ' + settings.idle_unload_effective + (settings.idle_unload ? '' : ' (default)') : '';
   $('set-pooling').checked = !!settings.pooling_enabled;
+  $('set-keep-copies').checked = !!settings.keep_model_copies;
   $('set-autofree').checked = settings.auto_free !== false;
   $('set-pooling-notice').classList.toggle('hidden', !settings.pooling_notice);
-  $('set-agent').checked = settings.agent_mode !== false; $('set-websearch').checked = !!settings.web_search; $('set-chatweb').checked = !!settings.chat_web_search; $('set-chatsearchwith').value = settings.chat_search_with || ''; $('set-webprivate').checked = !!settings.web_allow_private;
+  $('set-agent').checked = settings.agent_mode !== false; $('set-websearch').checked = !!settings.web_search; $('set-chatweb').checked = !!settings.chat_web_search; $('set-clustertools').checked = settings.chat_cluster_tools !== false; $('set-chatsearchwith').value = settings.chat_search_with || ''; $('set-webprivate').checked = !!settings.web_allow_private;
   if (!state) state = await api('/api/state').catch(() => null);
   if (state) $('set-planner').innerHTML = plannerOptions(settings.default_planner);
   renderAutoOrder(settings.auto_order || ['local', 'claude', 'openrouter']);
@@ -181,7 +189,7 @@ async function loadSecurity() {
     const lk = settings ? settings.locked_ips || [] : [];
     $('sec-lock').textContent = settings ? `${settings.login_failures} failed sign-in${settings.login_failures === 1 ? '' : 's'} in the last 15 minutes.` + (lk.length ? ` Locked out: ${lk.join(', ')}.` : '') + ' After 10 failures an address is blocked for 15 minutes.' : '';
     setHTML('sessions-list', ss.map((s) => `<div class="rowline"><span>${esc(s.ip || 'unknown')} · ${esc((s.ua || '').slice(0, 60))} <span class="muted">· signed in ${ago(s.created)}</span>${s.current ? ' ' + pill('done', 'this browser') : ''}</span>${s.current ? '' : `<button class="danger" data-sess="${esc(s.id)}">Sign out</button>`}</div>`).join('') || '<p class="muted">None</p>');
-    setHTML('tokens-list', tk.map((t) => `<div class="rowline"><span>${esc(t.name)}${t.scope === 'chat' ? ' ' + pill('ready', 'chat only') : t.scope === 'images' ? ' ' + pill('ready', 'chat and pictures') : t.scope === 'mcp' ? ' ' + pill('ready', 'MCP only') : t.scope === 'run' ? ' ' + pill('ready', 'run saved tasks') : ' ' + pill('warn', 'full access')} <span class="muted">${t.owner && !t.mine ? '· ' + esc(t.owner) + ' ' : ''}· created ${ago(t.created)}${t.last_used && !t.last_used.startsWith('0001') ? ' · last used ' + ago(t.last_used) : ' · never used'}</span></span><button class="danger" data-tok="${esc(t.id)}">Revoke</button></div>`).join('') || '<p class="muted">No tokens yet.</p>');
+    setHTML('tokens-list', tk.map((t) => `<div class="rowline"><span>${esc(t.name)}${t.scope === 'chat' ? ' ' + pill('ready', 'chat only') : t.scope === 'images' ? ' ' + pill('ready', 'chat and images') : t.scope === 'mcp' ? ' ' + pill('ready', 'MCP only') : t.scope === 'run' ? ' ' + pill('ready', 'run saved tasks') : ' ' + pill('warn', 'full access')} <span class="muted">${t.owner && !t.mine ? '· ' + esc(t.owner) + ' ' : ''}· created ${ago(t.created)}${t.last_used && !t.last_used.startsWith('0001') ? ' · last used ' + ago(t.last_used) : ' · never used'}</span></span><button class="danger" data-tok="${esc(t.id)}">Revoke</button></div>`).join('') || '<p class="muted">No tokens yet.</p>');
     setHTML('agent-hint', 'To connect an editor, agent or Claude Code, create a token (Chat only, or MCP only for MCP clients) and see <b>Connect a tool</b> below.');
     connectRender();
     if (!admin) return;
@@ -244,13 +252,13 @@ async function saveSettings(body, msg) {
 // Asked once, when the first cloud key is saved: money should have a limit before the first task, not after the bill.
 async function askMonthlyCap() {
   if (!settings || settings.monthly_cap_usd > 0 || settings.monthly_cap_asked) return;
-  const v = await askText('Set a monthly limit for cloud models?', '25', { ok: 'Set limit', no: 'No limit', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time under Spending.' });
+  const v = await askText('Set a monthly cap for cloud models?', '25', { ok: 'Set cap', no: 'No cap', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time under Spending.' });
   const n = v === null ? 0 : Number(String(v).replace(/^\$/, ''));
   try {
     const cap = Number.isFinite(n) && n > 0 ? n : 0;
     await post('/api/spending/cap', { cap_usd: cap });
     settings.monthly_cap_usd = cap; settings.monthly_cap_asked = true;
-    toast(n > 0 ? `Monthly limit set to $${n}` : 'No monthly limit. Set one any time under Spending.');
+    toast(n > 0 ? `Monthly cap set to $${n}` : 'No monthly cap. Set one any time under Spending.');
     refresh();
   } catch (e) { toast(e.message); }
 }
@@ -311,9 +319,10 @@ $('set-detailed').addEventListener('change', () => {
 $('set-localnode').addEventListener('change', () => saveSettings({ local_node: $('set-localnode').checked }, $('set-localnode').checked ? 'Starting the node on this controller' : 'Built-in node stopped'));
 $('set-wake').addEventListener('change', () => saveSettings({ wake_for_work: $('set-wake').checked }, $('set-wake').checked ? 'Nodes are woken for waiting tasks' : 'Automatic wake off'));
 $('set-idle-save').onclick = () => saveSettings({ idle_unload: $('set-idle').value.trim() }, 'Idle unload saved');
+$('set-keep-copies').onchange = (e) => saveSettings({ keep_model_copies: e.target.checked }, e.target.checked ? 'Controller copies kept' : 'Controller copies freed once a node has the model');
 $('set-pooling-save').onclick = () => saveSettings({ pooling_enabled: $('set-pooling').checked }, $('set-pooling').checked ? 'Pooling enabled' : 'Pooling off; pools dissolved');
 $('set-claude-save').onclick = () => saveSettings({ claude_model: $('set-model').value, default_cap_usd: parseFloat($('set-cap').value) || 0 }, 'Claude model and cap saved');
-$('set-save').onclick = () => saveSettings({ default_planner: $('set-planner').value, auto_order: autoOrderValue(), web_search: $('set-websearch').checked, chat_web_search: $('set-chatweb').checked, chat_search_with: $('set-chatsearchwith').value, web_allow_private: $('set-webprivate').checked }, 'Defaults saved');
+$('set-save').onclick = () => saveSettings({ default_planner: $('set-planner').value, auto_order: autoOrderValue(), web_search: $('set-websearch').checked, chat_web_search: $('set-chatweb').checked, chat_cluster_tools: $('set-clustertools').checked, chat_search_with: $('set-chatsearchwith').value, web_allow_private: $('set-webprivate').checked }, 'Defaults saved');
 // Cards made only of switches and dropdowns save themselves: no Save button to forget. Text boxes, keys and
 // numbers keep their Save button, because half-typed text must not be sent.
 function autosaveCard(btnId) {
@@ -350,9 +359,9 @@ $('cfg-file').onchange = async () => {
 $('set-health-save').onclick = () => {
   const a = parseInt($('set-health-amber').value, 10), r = parseInt($('set-health-red').value, 10);
   if (!(a >= 1) || !(r > a)) return toast('Red must be more points than amber, and amber at least 1');
-  saveSettings({ health_amber: a, health_red: r }, 'Health colours saved');
+  saveSettings({ health_amber: a, health_red: r }, 'Health colors saved');
 };
-$('set-health-default').onclick = () => saveSettings({ health_amber: 5, health_red: 15 }, 'Health colours reset to 5 and 15');
+$('set-health-default').onclick = () => saveSettings({ health_amber: 5, health_red: 15 }, 'Health colors reset to 5 and 15');
 
 async function loadScorecard() {
   const r = await api('/api/scorecard').catch(() => null);
@@ -362,7 +371,7 @@ async function loadScorecard() {
     `<tr><td>${esc(x.model)}</td><td>${esc(x.language || '—')}</td><td>${x.subtasks}</td><td>${Math.round(100 * x.clean / x.subtasks)}%</td><td>${x.retries}</td><td>${x.review_fixed}</td></tr>`).join('')}</tbody></table></div>`);
 }
 
-// ---------- Settings → Connect a tool: snippets for the OpenAI, Anthropic and Ollama APIs ----------
+// ---------- Settings → Security and tokens → Connect a tool: snippets for the OpenAI, Anthropic and Ollama APIs ----------
 let connectTab = 'openai';
 function connectRender() {
   const o = esc(location.origin), box = (t) => `<div class="codebox"><span>${t}</span><button data-copy-text="${t.replace(/"/g, '&quot;')}">Copy</button></div>`;
@@ -384,6 +393,7 @@ function connectRender() {
   };
   document.querySelectorAll('#ct-tabs [data-ct]').forEach((b) => { b.classList.toggle('on', b.dataset.ct === connectTab); b.setAttribute('aria-selected', String(b.dataset.ct === connectTab)); });
   setHTML('ct-body', tabs[connectTab] || '');
+  if (settings && document.activeElement !== $('sec-proxies')) $('sec-proxies').value = settings.trusted_proxies || '';
   if (settings && document.activeElement !== $('ct-cors')) $('ct-cors').value = (settings.api_cors_origins || []).join('\n');
 }
 $('ct-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-ct]'); if (b) { connectTab = b.dataset.ct; connectRender(); } });
@@ -392,6 +402,7 @@ $('ct-body').addEventListener('change', (e) => {
   if (e.target.id === 'ct-mcp-approve') saveSettings({ mcp_allow_approve: e.target.checked }, e.target.checked ? 'MCP may approve plans' : 'You approve MCP plans');
 });
 $('ct-body').addEventListener('click', async (e) => { const b = e.target.closest('[data-copy-text]'); if (b) { await copyText(b.dataset.copyText); toast('Copied'); } });
+$('sec-proxies-save').onclick = () => saveSettings({ trusted_proxies: $('sec-proxies').value }, 'Proxies saved');
 $('ct-cors-save').onclick = () => saveSettings({ api_cors_origins: $('ct-cors').value.split(/\s+/).filter(Boolean) }, 'Origins saved');
 
 ['set-save', 'set-run-save', 'set-autofree-save'].forEach(autosaveCard);

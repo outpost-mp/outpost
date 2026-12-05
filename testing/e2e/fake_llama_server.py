@@ -73,6 +73,11 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.send_header("content-type","application/json"); self.end_headers(); self.wfile.write(b'{"status":"ok"}')
     def do_POST(self):
+        # A real llama-server started with LLAMA_API_KEY refuses calls without the key
+        # (the node sends it; commands in the exec sandbox must not be able to).
+        key = os.environ.get("LLAMA_API_KEY", "")
+        if key and self.headers.get("Authorization") != "Bearer " + key:
+            self.send_response(401); self.end_headers(); self.wfile.write(b'{"error":"unauthorized"}'); return
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         if self.path.endswith("/embeddings"):
             return self.embeddings(body)
@@ -250,6 +255,20 @@ def agent_turn(self, body):
     if "This is a thread of the project chat" in system:
         # A thread (projthreads.py): answer the brief in full.
         stream_tool_calls(self, [], "I read the README. It is missing an install section and a usage example.")
+        return
+    if "This is the project chat" in system and "[From Outpost, not the owner] A thread answered" in last_user:
+        # A thread the project chat briefed answered (projthreads.py): tell the owner what came out of it.
+        stream_tool_calls(self, [], "The README thread finished: it says the README is missing an install section.")
+        return
+    if "This is the project chat" in system and "also check the license" in last_user.lower():
+        # A follow-up for a thread that exists: send it there, do not start another (projthreads.py).
+        stream_tool_calls(self, [], "Passing that on to the README thread.\n\n"
+            "[to thread]\nThread: Review the README\nMessage: Also check the LICENSE file.\n[/to thread]")
+        return
+    if "This is the project chat" in system and "what did the readme thread find" in last_user.lower():
+        # Read the thread, then answer from it (projthreads.py).
+        if done == 0: stream_tool_calls(self, [("read_thread", {"thread": "Review the README"})], "")
+        else: stream_tool_calls(self, [], "From the thread: the README is missing an install section and a usage example.")
         return
     if "This is the project chat" in system and "review the readme" in last_user.lower():
         # The project chat sends longer work to a thread (projthreads.py).

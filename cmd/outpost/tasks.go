@@ -167,10 +167,18 @@ type Task struct {
 	// plan is approved on its own (templates.go). Template is the saved task.
 	Unattended bool   `json:"unattended,omitempty"`
 	Template   string `json:"template,omitempty"`
+	// Chain lists the saved tasks that already ran in this chain, this task's own last (chains.go).
+	Chain []string `json:"chain,omitempty"`
+	// Declined: the agent wanted to run a command that was not approved, so the work may be incomplete;
+	// a chain does not go on after such a task.
+	Declined bool `json:"declined,omitempty"`
 	// FromChat: the project conversation started it on the owner's behalf, so
 	// its first plan starts on its own unless something needs the owner
 	// (autoApproveHold in tasks_plan.go).
 	FromChat bool `json:"from_chat,omitempty"`
+	// HoldReason: the plan waits for the owner for this reason even when it could start on its own (the
+	// answer that asked for the task read web pages or other outside text; tasks_plan.go autoApproveHold).
+	HoldReason string `json:"hold_reason,omitempty"`
 	// Per-node models (tasks_models.go): load a best-fit model on each opted-in
 	// node before work starts, and put the previous ones back afterwards unless
 	// KeepModels. ModelSwaps is what was done, saved so a resume does not redo it.
@@ -216,7 +224,7 @@ func (t *Task) saveLocked() {
 		log.Printf("task %s: save failed, keeping the last saved copy: %v", t.ID, err)
 		return
 	}
-	if err := writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o644); err != nil {
+	if err := writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o600); err != nil {
 		log.Printf("task %s: save failed: %v", t.ID, err)
 	}
 }

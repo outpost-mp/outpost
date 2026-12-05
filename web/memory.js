@@ -68,7 +68,7 @@ function memSuggestCard(m, where) {
   if (!m.suggest) return '';
   const key = where.chat ? `chat:${where.chat}` : `project:${where.project}`;
   const label = where.project ? 'Remember for this project' : 'Remember';
-  return `<div class="mem-sug" data-mem-where="${esc(key)}" data-mem-msg="${esc(m.id)}"><div class="mem-sug-t">💡 ${label}: <b>“<span class="mem-sug-text">${esc(m.suggest)}</span>”</b></div>
+  return `<div class="mem-sug" data-mem-where="${esc(key)}" data-mem-msg="${esc(m.id)}"><div class="mem-sug-t"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-bulb"/></svg> ${label}: <b>“<span class="mem-sug-text">${esc(m.suggest)}</span>”</b></div>
     <div class="mem-sug-acts">${memRuleButtons(m, where)}<button class="small" data-mem-editfirst>Edit first</button><button class="small" data-mem-dismiss>Not this</button></div></div>`;
 }
 
@@ -95,7 +95,7 @@ document.addEventListener('click', async (e) => {
     if (t.hasAttribute('data-mem-dismiss')) { memAnswer(card, ''); return; }
     if (t.hasAttribute('data-mem-editfirst')) {
       const cur = card.querySelector('.mem-sug-text').textContent;
-      setHTML(card, `<div class="mem-sug-t">💡 Remember:</div><div class="mem-edit"><input class="mem-sug-input" maxlength="300" value="${esc(cur)}" aria-label="Fact to remember"></div><div class="mem-sug-acts"><button class="small primary" data-mem-keepedit>Remember</button><button class="small" data-mem-dismiss>Not this</button></div>`);
+      setHTML(card, `<div class="mem-sug-t"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-bulb"/></svg> Remember:</div><div class="mem-edit"><input class="mem-sug-input" maxlength="300" value="${esc(cur)}" aria-label="Fact to remember"></div><div class="mem-sug-acts"><button class="small primary" data-mem-keepedit>Remember</button><button class="small" data-mem-dismiss>Not this</button></div>`);
       card.querySelector('input').focus();
       return;
     }

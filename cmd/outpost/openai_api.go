@@ -144,6 +144,8 @@ type v1Request struct {
 	StreamOptions    struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options"`
+	PreviousResponseID string `json:"previous_response_id"` // continue an earlier answer (openai_state.go)
+	Store              *bool  `json:"store"`                // false: do not keep this answer for continuing
 }
 
 func (m v1Message) toChat() (ChatMessage, error) {
@@ -236,6 +238,24 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 		oaiError(w, 400, "invalid_request_error", err.Error())
 		return
 	}
+	owner := ""
+	if u := c.identify(r); u != nil {
+		owner = u.ID
+	}
+	if req.PreviousResponseID != "" {
+		saved, err := c.v1State.history(req.PreviousResponseID, owner)
+		if err != nil {
+			oaiError(w, 404, "invalid_request_error", err.Error())
+			return
+		}
+		spec.Messages = v1WithHistory(saved, spec.Messages)
+	}
+	history := spec.Messages // what the answer continues, kept for the next turn
+	keep := func(out *InferenceOutput, id string) {
+		if req.Store == nil || *req.Store {
+			c.v1State.save(id, owner, append(append([]ChatMessage(nil), history...), v1AssistantMessage(out)))
+		}
+	}
 	model := strings.TrimSpace(req.Model)
 	if model == "outpost" {
 		model = "auto"
@@ -280,7 +300,8 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 			msg["tool_calls"] = out.ToolCalls
 			finish = "tool_calls"
 		}
-		writeJSON(w, 200, map[string]any{"id": id, "object": "chat.completion", "created": created, "model": out.Model,
+		keep(out, id)
+		writeJSON(w, 200, map[string]any{"id": id, "object": "chat.completion", "created": created, "model": out.Model, "timings": v1Timings(out),
 			"choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": finish}},
 			"usage": map[string]any{"prompt_tokens": out.PromptTokens, "completion_tokens": out.OutputTokens, "total_tokens": out.PromptTokens + out.OutputTokens,
 				"prompt_tokens_details": map[string]int{"cached_tokens": out.CachedTokens}}})
@@ -303,6 +324,7 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	done := make(chan result, 1)
 	ctx, stop := context.WithCancel(r.Context())
 	defer stop()
+	spec.StreamTools = len(spec.Tools) > 0
 	go func() {
 		out, err := c.runInferenceJobLive(ctx, node, spec, "API: chat", chatTimeout, live)
 		live.End()
@@ -323,7 +345,13 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	}
 	chunk(map[string]any{"role": "assistant", "content": ""}, nil)
 	fl.Flush()
+	streamedTools := map[int]bool{} // tool-call indexes already announced to the client
 	forward := func(ev liveEvent) {
+		if ev.T == "tool" && ev.Tool != nil {
+			chunk(map[string]any{"tool_calls": []any{toolDeltaChunk(ev.Tool, !streamedTools[ev.Tool.Index])}}, nil)
+			streamedTools[ev.Tool.Index] = true
+			return
+		}
 		if ev.T != "delta" || ev.Text == "" {
 			return
 		}
@@ -358,14 +386,19 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 			}
 			finish := firstNonEmpty(res.out.FinishReason, "stop")
 			if len(res.out.ToolCalls) > 0 {
-				calls := make([]map[string]any, len(res.out.ToolCalls))
-				for i, tc := range res.out.ToolCalls {
-					calls[i] = map[string]any{"index": i, "id": tc.ID, "type": "function", "function": tc.Function}
+				if len(streamedTools) == 0 { // an older node: the calls only come with the final output
+					calls := make([]map[string]any, len(res.out.ToolCalls))
+					for i, tc := range res.out.ToolCalls {
+						calls[i] = map[string]any{"index": i, "id": tc.ID, "type": "function", "function": tc.Function}
+					}
+					chunk(map[string]any{"tool_calls": calls}, nil)
 				}
-				chunk(map[string]any{"tool_calls": calls}, nil)
 				finish = "tool_calls"
 			}
-			chunk(map[string]any{}, finish)
+			keep(res.out, id)
+			b, _ := json.Marshal(map[string]any{"id": id, "object": "chat.completion.chunk", "created": created, "model": modelName,
+				"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": finish}}, "timings": v1Timings(res.out)})
+			fmt.Fprintf(w, "data: %s\n\n", b)
 			fmt.Fprint(w, "data: [DONE]\n\n")
 			fl.Flush()
 			return
@@ -373,4 +406,21 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// toolDeltaChunk is one entry of a streamed delta's tool_calls list. The first fragment of a call
+// carries its id, type and name, later ones only the next piece of the arguments, as OpenAI clients expect.
+func toolDeltaChunk(d *ToolDelta, first bool) map[string]any {
+	fn := map[string]any{"arguments": d.Args}
+	if first || d.Name != "" {
+		fn["name"] = d.Name
+	}
+	m := map[string]any{"index": d.Index, "function": fn}
+	if first {
+		m["id"] = firstNonEmpty(d.ID, "call_"+randHex(12))
+		m["type"] = "function"
+	} else if d.ID != "" {
+		m["id"] = d.ID
+	}
+	return m
 }

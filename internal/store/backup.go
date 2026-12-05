@@ -34,13 +34,62 @@ const (
 	backupIter  = 300000
 )
 
-// Small state files always included; the big directories only on request.
+// What a backup holds. Everything in the data folder is included unless it is
+// named here, so a new kind of state (chats, groups, templates, pictures) is
+// in the backup the day it is added instead of the day someone remembers this
+// list. backupBigDirs are downloads that can be fetched again; they are only
+// included on request. backupNever is never worth restoring: copies of the
+// program, the built-in node's own folder (models and caches), locks.
 var (
-	backupFiles = []string{"admin.json", "users.json", "audit.log", "settings.json", "nodes.json", "sessions.json", "sessions.json.meta",
-		"api_tokens.json", "secret.key", "tls.crt", "tls.key", "tls_repin.json", "spend.json", "local-usage.json", "memory.json"}
-	backupDirs    = []string{"tasks", "projects", "stash"}
-	backupBigDirs = []string{"models", "runtimes", "releases"}
+	backupBigDirs = []string{"models", "runtime", "runtimes", "releases", "toolchains"}
+	backupNever   = []string{"agent", "local-node", "node.lock", "controller.lock"}
 )
+
+// backupSkipTop reports top-level files that are leftovers of an interrupted
+// write (".settings.json.tmp-123" from WriteFileAtomic) or locks. Inside the
+// folders nothing is skipped by name: a project's Cargo.lock is the person's file.
+func backupSkipTop(name string) bool {
+	if strings.HasPrefix(name, ".") && strings.Contains(name, ".tmp-") {
+		return true
+	}
+	for _, suf := range []string{".part", ".tmp", ".lock"} {
+		if strings.HasSuffix(name, suf) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBackupFile reports a backup or a half-written one. A nightly-backup
+// folder set inside the data folder must not be swallowed by the next backup.
+func isBackupFile(name string) bool {
+	return strings.HasSuffix(name, ".opb") || strings.HasSuffix(name, ".opb.part")
+}
+
+// backupItems lists the top-level names of dir that go into a backup, sorted.
+func backupItems(dir string, big bool) ([]string, error) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	skip := map[string]bool{}
+	for _, n := range backupNever {
+		skip[n] = true
+	}
+	if !big {
+		for _, n := range backupBigDirs {
+			skip[n] = true
+		}
+	}
+	var out []string
+	for _, e := range ents {
+		if skip[e.Name()] || (!e.IsDir() && (backupSkipTop(e.Name()) || isBackupFile(e.Name()))) {
+			continue
+		}
+		out = append(out, e.Name())
+	}
+	return out, nil
+}
 
 type chunkWriter struct {
 	w    io.Writer
@@ -174,6 +223,13 @@ func newBackupReader(r io.Reader, pass string) (io.Reader, error) {
 	return &chunkReader{r: br, gcm: gcm}, nil
 }
 
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
 // WriteBackup writes the encrypted archive of dir to w.
 func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 	ew, err := newBackupWriter(w, pass)
@@ -190,7 +246,7 @@ func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 				}
 				return err
 			}
-			if !d.Type().IsRegular() {
+			if !d.Type().IsRegular() || isBackupFile(d.Name()) {
 				return nil
 			}
 			info, err := d.Info()
@@ -207,14 +263,20 @@ func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 				return err
 			}
 			defer f.Close()
-			_, err = io.Copy(tw, f)
+			// Exactly Size bytes: a file that grows while it is read (audit.log,
+			// a chat being answered) must not fail the whole backup with
+			// "write too long", and one that shrinks is padded so the archive
+			// stays readable.
+			n, err := io.Copy(tw, io.LimitReader(f, h.Size))
+			if err == nil && n < h.Size {
+				_, err = io.CopyN(tw, zeroReader{}, h.Size-n)
+			}
 			return err
 		})
 	}
-	items := append([]string{}, backupFiles...)
-	items = append(items, backupDirs...)
-	if big {
-		items = append(items, backupBigDirs...)
+	items, err := backupItems(dir, big)
+	if err != nil {
+		return err
 	}
 	for _, it := range items {
 		if err := add(it); err != nil {

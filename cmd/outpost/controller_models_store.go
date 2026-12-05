@@ -245,7 +245,7 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		Node string `json:"node"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	c.mu.Lock()
 	m := c.models[name]
 	c.mu.Unlock()

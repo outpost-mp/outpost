@@ -365,9 +365,20 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		t.logf("info", "%s: skipped a command outside the project (%s): %s", a.label, w, firstLine(command, 120))
 		return scopeRefusal(w)
 	}
+	risks := commandRisks(command)
+	if len(risks) > 0 {
+		t.logf("warn", "%s: risky command (%s): %s", a.label, strings.Join(risks, "; "), firstLine(command, 160))
+	}
+	if !a.mayRun(ctx, command, risks) {
+		t.mu.Lock()
+		t.Declined = true
+		t.mu.Unlock()
+		return commandDeclined
+	}
 	execs := c.execNodesFor(t)
 	if len(execs) == 0 {
-		return "error: no node has exec enabled, so commands cannot run. Reason from the code instead."
+		note := c.noExecNote(t, "commands cannot run")
+		return "error: " + strings.ToLower(note[:1]) + note[1:] + " Reason from the code instead."
 	}
 	if need := toolsInCommand(command); len(need) > 0 {
 		capable := c.execNodesWith(execs, need)
@@ -818,7 +829,12 @@ func (a *agentRun) noteCall(call toolCall, out string) {
 	st := "ok"
 	if strings.HasPrefix(out, "skipped") {
 		st = "warn"
-		did = "skipped " + firstLine(s("command"), 80) + " (outside the project)"
+		did = "skipped " + firstLine(s("command"), 80)
+		if out == commandDeclined {
+			did += " (not approved)"
+		} else {
+			did += " (outside the project)"
+		}
 	} else if strings.HasPrefix(out, "error") {
 		st = "bad"
 		did += " (" + firstLine(out, 80) + ")"

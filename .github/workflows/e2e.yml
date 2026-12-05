@@ -1,0 +1,36 @@
+name: E2E
+
+# Nightly: the browser scripts of testing/run_all.sh e2e against the local rig (real controller and node,
+# stub Claude, fake llama-server). They are not run on pull requests because they need Chromium and take
+# several minutes; a red night means a change broke the UI flows, so read the log before the next release.
+on:
+  schedule:
+    - cron: "43 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Playwright and OpenSCAD
+        run: |
+          sudo apt-get update && sudo apt-get install -y openscad
+          python3 -m pip install --user playwright
+          python3 -m playwright install --with-deps chromium
+      - name: Browser scripts
+        env:
+          E2E_FULL: "1"   # also flow.py (the whole task flow, test-and-fix and review) and soak.py; about 5 more minutes
+        run: sh testing/run_all.sh e2e
+      - name: Logs
+        if: always()
+        run: |
+          tail -n 200 testing/e2e/run/ctl.log || true
+          tail -n 200 testing/e2e/run/node.log || true

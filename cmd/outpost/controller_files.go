@@ -231,7 +231,7 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 			if f.SHA256 != "" && !strings.EqualFold(hex.EncodeToString(sum[:]), f.SHA256) {
 				return out, fmt.Errorf("%s failed its SHA-256 check", f.Path)
 			}
-			if err := os.WriteFile(p, data, 0o644); err != nil {
+			if err := os.WriteFile(p, data, 0o600); err != nil {
 				return out, err
 			}
 		}
@@ -272,7 +272,7 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 	}
 	execs := c.execNodesFor(t)
 	if len(execs) == 0 {
-		return skip("No node has exec enabled, so the build was not run.")
+		return skip("%s", c.noExecNote(t, "the build was not run"))
 	}
 	if need := toolsInCommand(chain); len(need) > 0 {
 		capable := c.execNodesWith(execs, need)

@@ -10,14 +10,25 @@ name: Lab
 # Secrets (the mirror's Settings, Actions, Secrets; never in the repository):
 #   OUTPOST_LAB_URL          controller address, e.g. https://192.0.2.10:8443
 #   OUTPOST_LAB_TOKEN        an API token from the controller's Settings, API tokens
+#   OUTPOST_LAB_PASSWORD     optional: the admin password; the features stage needs it for routes that refuse API tokens
+#                            (users, sessions, TLS, backup); those checks are skipped without it
 #   OUTPOST_LAB_FINGERPRINT  optional: the controller certificate's SHA-256 (Settings shows it)
 # See testing/README.md, "Lab checks".
 on:
   workflow_dispatch:
     inputs:
       stages:
-        description: "Stages: smoke, inspect (read-only); update restarts one node three times; pool tests memory pooling on two nodes"
-        default: "smoke,inspect"
+        description: "Stages: smoke, inspect, features (read-only by default); update restarts one node three times; pool tests memory pooling on two nodes"
+        default: "smoke,inspect,features"
+      tiers:
+        description: "For the features stage: read (default, safe), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first)"
+        default: "read"
+      load_node:
+        description: "For the features stage, cluster tier: node to load a model on, then restore"
+        default: ""
+      load_model:
+        description: "For the features stage, cluster tier: library model to load"
+        default: ""
       update_node:
         description: "For the update stage: name of the spare node to update, roll back and update again"
         default: ""
@@ -45,9 +56,17 @@ jobs:
           OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
           OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
           # Scheduled runs have no inputs, so they fall back to the read-only default.
-          OUTPOST_LAB_STAGES: ${{ github.event.inputs.stages || 'smoke,inspect' }}
+          OUTPOST_LAB_STAGES: ${{ github.event.inputs.stages || 'smoke,inspect,features' }}
+          OUTPOST_LAB_TIERS: ${{ github.event.inputs.tiers || 'read' }}
+          OUTPOST_LAB_PASSWORD: ${{ secrets.OUTPOST_LAB_PASSWORD }}
+          OUTPOST_LAB_LOAD_NODE: ${{ github.event.inputs.load_node }}
+          OUTPOST_LAB_LOAD_MODEL: ${{ github.event.inputs.load_model }}
+          OUTPOST_LAB_REPORT: feature-report.md
           OUTPOST_LAB_UPDATE_NODE: ${{ github.event.inputs.update_node }}
           OUTPOST_LAB_POOL_MAIN: ${{ github.event.inputs.pool_main }}
           OUTPOST_LAB_POOL_HELPER: ${{ github.event.inputs.pool_helper }}
           OUTPOST_LAB_POOL_MODEL: ${{ github.event.inputs.pool_model }}
         run: python3 testing/lab_smoke.py
+      - name: Feature report
+        if: always()
+        run: cat feature-report.md 2>/dev/null || true

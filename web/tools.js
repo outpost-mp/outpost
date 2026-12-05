@@ -43,7 +43,7 @@ function visionProblem(planner) {
   return `${name} cannot read images. Load a Vision model (Qwen3.6 or Gemma 4 from the Models page) on that node, or plan with Claude or OpenRouter.`;
 }
 // Documents (chat only): read into text by the controller (docextract.go).
-const DOC_MAX = 5, DOC_EXT = /\.(pdf|docx|xlsx|odt|csv)$/i;
+const DOC_MAX = 5, DOC_EXT = /(\.(pdf|docx|xlsx|xlsm|odt|csv|tsv|txt|md|markdown|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|env|properties|xml|html?|css|svg|log|sql|sh|bash|zsh|ps1|bat|py|m?js|cjs|tsx?|jsx|go|rs|c|h|cc|cpp|hpp|java|kt|swift|rb|php|cs|lua|pl|r|scala|dart|vue|svelte|tex|rst|diff|patch|gradle|tf|proto|graphql|scad)|(^|\/)(dockerfile|makefile))$/i;
 function readDoc(file) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
@@ -52,12 +52,34 @@ function readDoc(file) {
     fr.readAsDataURL(file);
   });
 }
+// Long pastes become a text attachment instead of filling the box (chat only).
+const PASTE_CHARS = 4000, PASTE_LINES = 60;
+function pasteName(t, n) {
+  let ext = 'txt';
+  const h = t.trimStart();
+  if (/^[\[{]/.test(h)) { try { JSON.parse(t); ext = 'json'; } catch (e) {} }
+  if (ext === 'txt') {
+    if (/^#!.*\b(ba|z)?sh\b/.test(h)) ext = 'sh';
+    else if (/^package \w+/m.test(t) && /^func /m.test(t)) ext = 'go';
+    else if (/^\s*(def |class |import \w+|from \w+ import )/m.test(t) && !/[;{]\s*$/m.test(t)) ext = 'py';
+    else if (/^\s*(const |let |function |import .* from )/m.test(t)) ext = 'js';
+    else if (/^<\?xml|^<[a-z!][^>]*>/i.test(h)) ext = 'xml';
+    else if (/^[\w.-]+:\s*\S?.*\n(\s+[\w-]+:|- )/.test(h)) ext = 'yaml';
+    else if (/^# .+\n/.test(h) || /^\s*[-*] .+\n.*^\s*[-*] /m.test(t)) ext = 'md';
+  }
+  return `pasted${n > 1 ? '-' + n : ''}.${ext}`;
+}
+function textDataURL(t) {
+  const b = new TextEncoder().encode(t); let bin = '';
+  for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return 'data:text/plain;base64,' + btoa(bin);
+}
 function imageAttach(pre, getPlanner, warnEl, withDocs) {
   let items = [], docs = [];
-  const strip = $(pre + '-imgs'), file = $(pre + '-file');
+  const strip = $(pre + '-imgs'), file = $(pre + '-file'), box = $(pre + '-text');
   function refresh() {
     setHTML(strip, items.map((it, i) => `<span class="img-chip"><img src="${it.data}" alt=""><button type="button" data-i="${i}" aria-label="Remove image">×</button></span>`).join('') +
-      docs.map((d, i) => `<span class="doc-chip"><span aria-hidden="true">📄</span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${bytes(d.size)}</span><button type="button" data-d="${i}" aria-label="Remove ${esc(d.name)}">×</button></span>`).join(''));
+      docs.map((d, i) => `<span class="doc-chip${d.text != null ? ' pasted' : ''}"${d.text != null ? ` data-p="${i}" tabindex="0" role="button" title="Preview or edit"` : ''}><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${d.text != null ? d.text.split('\n').length + ' lines · ' : ''}${bytes(d.size)}</span><button type="button" data-d="${i}" aria-label="Remove ${esc(d.name)}">×</button></span>`).join(''));
     const w = items.length ? visionProblem(getPlanner()) : '';
     warnEl.textContent = w; warnEl.classList.toggle('hidden', !w);
   }
@@ -69,7 +91,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
         try { docs.push(await readDoc(f)); } catch (e) { toast(e.message, 4000); }
         continue;
       }
-      if (!IMG_TYPES.includes(f.type)) { toast(`${f.name || 'That file'} is not ${withDocs ? 'an image or a PDF, DOCX, XLSX, ODT or CSV document' : 'a PNG, JPEG, WebP or GIF image'}`, 4000); continue; }
+      if (!IMG_TYPES.includes(f.type)) { toast(`${f.name || 'That file'} is not ${withDocs ? 'an image, a document (PDF, Word, Excel, CSV) or a text or code file such as JSON' : 'a PNG, JPEG, WebP or GIF image'}`, 4000); continue; }
       if (items.length >= IMG_MAX) { toast(`At most ${IMG_MAX} images per message`, 4000); break; }
       try { items.push(await readImage(f)); } catch (e) { toast(e.message, 4000); }
     }
@@ -77,18 +99,66 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
   }
   $(pre + '-attach').onclick = () => file.click();
   file.onchange = () => { add([...file.files]); file.value = ''; };
+  function addPasted(t) {
+    if (docs.length >= DOC_MAX) return false;
+    const n = docs.filter((d) => d.text != null).length + 1;
+    docs.push({ name: pasteName(t, n), size: new Blob([t]).size, data: textDataURL(t), text: t });
+    refresh(); return true;
+  }
+  let lastPaste = null;
+  box.addEventListener('paste', (e) => {
+    if (!withDocs || !e.clipboardData || [...e.clipboardData.files].length) return;
+    const t = e.clipboardData.getData('text/plain');
+    if (t.length <= PASTE_CHARS && t.split('\n').length <= PASTE_LINES) return;
+    if (new Blob([t]).size > 5 * 1024 * 1024) return; // huge: leave it to the browser
+    if (addPasted(t)) { e.preventDefault(); lastPaste = { text: t, doc: docs[docs.length - 1], at: Date.now(), val: box.value }; }
+  });
+  // Ctrl+Z straight after a paste puts the text back inline.
+  box.addEventListener('keydown', (e) => {
+    if (!lastPaste || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'z') return;
+    const lp = lastPaste; lastPaste = null;
+    const i = docs.indexOf(lp.doc);
+    if (i < 0 || Date.now() - lp.at > 15000 || box.value !== lp.val) return;
+    e.preventDefault(); docs.splice(i, 1); refresh();
+    box.focus(); document.execCommand('insertText', false, lp.text);
+  });
+  box.addEventListener('input', () => { lastPaste = null; });
+  let editing = -1;
+  function openPaste(i) {
+    editing = i; $('paste-name').textContent = docs[i].name; $('paste-text').value = docs[i].text; openModal('modal-paste'); $('paste-text').focus();
+  }
+  if (withDocs) {
+  $('paste-save').onclick = () => {
+    const d = docs[editing]; if (!d) return closeModal('modal-paste');
+    const t = $('paste-text').value;
+    if (!t.trim()) docs.splice(editing, 1); else { d.text = t; d.size = new Blob([t]).size; d.data = textDataURL(t); }
+    closeModal('modal-paste'); refresh();
+  };
+  $('paste-inline').onclick = () => {
+    const d = docs[editing]; if (!d) return closeModal('modal-paste');
+    docs.splice(editing, 1); closeModal('modal-paste'); refresh();
+    box.focus(); document.execCommand('insertText', false, $('paste-text').value);
+  };
+  $('paste-remove').onclick = () => { docs.splice(editing, 1); closeModal('modal-paste'); refresh(); };
+  }
+  strip.addEventListener('click', (e) => { if (e.target.closest('button')) return; const c = e.target.closest('.doc-chip[data-p]'); if (c) openPaste(+c.dataset.p); });
+  strip.addEventListener('keydown', (e) => { if (e.key !== 'Enter' && e.key !== ' ') return; const c = e.target.closest('.doc-chip[data-p]'); if (c && e.target === c) { e.preventDefault(); openPaste(+c.dataset.p); } });
   strip.onclick = (e) => {
     const b = e.target.closest('button[data-i]'); if (b) { items.splice(+b.dataset.i, 1); refresh(); return; }
     const d = e.target.closest('button[data-d]'); if (d) { docs.splice(+d.dataset.d, 1); refresh(); }
   };
   const wanted = (f) => f.type.startsWith('image/') || (withDocs && DOC_EXT.test(f.name || ''));
-  const box = $(pre + '-text');
   box.addEventListener('paste', (e) => { const fs = [...(e.clipboardData ? e.clipboardData.files : [])].filter(wanted); if (fs.length) { e.preventDefault(); add(fs); } });
-  const comp = box.closest('.composer, .chat-compose');
-  comp.addEventListener('dragover', (e) => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); comp.classList.add('drop-on'); } });
+  // Chat: the whole chat window takes drops, not just the composer.
+  const comp = (withDocs && box.closest('.chat-main')) || box.closest('.composer, .chat-compose');
+  comp.addEventListener('dragover', (e) => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; comp.classList.add('drop-on'); } });
   comp.addEventListener('dragleave', (e) => { if (!comp.contains(e.relatedTarget)) comp.classList.remove('drop-on'); });
   comp.addEventListener('drop', (e) => { comp.classList.remove('drop-on'); const fs = [...e.dataTransfer.files].filter(wanted); if (fs.length) { e.preventDefault(); add(fs); } });
-  return { payload: () => items.map((i) => ({ name: i.name, data: i.data })), docs: () => docs.map((d) => ({ name: d.name, data: d.data })), clear: () => { items = []; docs = []; refresh(); }, refresh };
+  async function addLink(url) {
+    if (docs.length >= DOC_MAX) { toast(`At most ${DOC_MAX} documents per message`, 4000); return; }
+    try { docs.push(await post('/api/chats/doc-url', { url })); refresh(); } catch (e) { toast(e.message, 5000); }
+  }
+  return { addLink, payload: () => items.map((i) => ({ name: i.name, data: i.data })), docs: () => docs.map((d) => ({ name: d.name, data: d.data, web: d.web || undefined })), clear: () => { items = []; docs = []; refresh(); }, refresh };
 }
 const tmImg = imageAttach('tm', () => taskDetail && taskDetail.planner, $('tm-img-warn'));
 const chatImg = imageAttach('chat', () => { const v = $('chat-node').value || 'auto'; return v === 'auto' ? 'chat:auto' : 'node:' + v; }, $('chat-img-warn'), true);

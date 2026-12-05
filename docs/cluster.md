@@ -74,7 +74,7 @@ earlier version, and later fixes to these files are replaced, so check the test 
 the task on the controller (`tasks/<id>/rounds/<n>/bestof/`) and are deleted with it. Tasks that ran before this
 change have no saved versions. Tested with stub nodes and a faked comparison in the UI, not on a real cluster.
 
-### Pooling memory (experimental, off by default, trusted LANs only)
+### Pooling memory (experimental, off by default)
 
 Pooling is **off by default**. Read the security model below before switching it on; it is meant for a
 home or lab network where you trust every device. To enable it, open **Settings > Memory pooling**,
@@ -87,9 +87,13 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
 
 - Helpers stop their own model while lending. Their card says **Lending memory to X**.
 - Every machine in the pool runs the same llama.cpp build; Outpost installs it.
-- A helper listens on its pool port (50052 or the next free one) **only while a pool is running**, and
-  closes it when the pool ends. With pooling off, no node starts the RPC server or opens that port, and
-  the installer does not open it in any firewall (only the model-transfer port is opened).
+- **Over TLS (when both nodes are on a version that supports it):** the helper's RPC server listens on
+  `127.0.0.1` only. The main node reaches it through the helper's model-transfer port (8444) over a TLS
+  connection pinned to the helper's certificate, and must present a token the controller made for that
+  pool. No extra port opens, so nothing needs a new firewall rule.
+- **Older nodes:** a helper that cannot do TLS (or a main node that cannot) listens on its pool port
+  (50052 or the next free one) **only while a pool is running**, as before, and the controller log says so.
+  With pooling off, no node starts the RPC server or opens a port, and the installer opens no pool port.
 - Pools come back on their own: if a helper or the main node restarts or reboots, the controller
   loads the pooled model again once everyone is online (usually within 15 seconds).
 - **Unload** on the main node ends the pool and frees the helpers. Switching pooling off in Settings
@@ -97,21 +101,22 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
 - **Upgrading:** if a pool was already configured when you upgraded, pooling is left on so it keeps
   working, and Settings shows a notice. Every other install starts with pooling off.
 
-**Security model for pooling.** llama.cpp's RPC protocol has no authentication and no encryption.
-Outpost keeps the RPC server on `127.0.0.1` and puts a small gatekeeper in front of it that accepts
-connections only from the main node's IP address and logs every refused connection. That is all the
-protection there is:
+**Security model for pooling.** llama.cpp's RPC protocol has no authentication and no encryption of its
+own, so Outpost never exposes it:
 
-- The allow-list is a source-IP check. On a hostile network, a device can spoof or take over that address.
-- Everything that crosses the pool (model weights and activations) travels in clear text on your LAN.
-- Anyone who gets past the check can make the helper allocate memory and run tensor operations.
-
-So use pooling only on a network you trust, never across the internet or an untrusted Wi-Fi, and keep
-the pool port closed to everything else with your firewall. A tunnel over the nodes' authenticated TLS
-connection is planned (roadmap row 24) but not built.
+- **TLS pools** (both nodes updated): the connection is encrypted, the helper's certificate is pinned, and
+  a pool token is required, so another device on the network can neither read the traffic nor use the
+  helper. The token is made per helper when the pool starts, stops working when the pool ends, and is kept
+  in memory (and in the helper's `rpc.json`, readable only by the node's account, so a helper that restarts
+  can resume). A compromised node that is already in the pool still has full RPC power over the other one.
+- **Plain pools** (a node not yet updated): a gatekeeper on the pool port accepts connections only from the
+  main node's IP address. That is a source-IP check, which a hostile network can spoof, and everything
+  that crosses the pool (weights and activations) travels in clear text. Use plain pools only on a network
+  you trust and keep the pool port closed to everything else with your firewall. Updating every node
+  switches the next pool to TLS by itself.
 
 Expect slower generation than a single machine. Every token crosses your network, so wired
-gigabit or faster is best. Use it for models that would not fit otherwise, not for speed.
+gigabit or faster is best. TLS adds a little work per message; its cost on the real cluster has not been measured yet. Use it for models that would not fit otherwise, not for speed.
 
 ## Model placement (hands-off models)
 
@@ -120,7 +125,7 @@ Outpost can keep the right models loaded by itself, so you (and anyone else who 
 - **Automatic** (the default): chat and the API load, download and, when a node is short of space, remove models without a countdown prompt. A download up to the *download limit* (20 GB by default) starts at once; a bigger one still asks first. The removal rules are the ones in [Chat](chat-and-api.md): one model of each kind is always kept, nothing used in the last 24 hours is removed, at most 2 per message and 3 per node per day.
 - **Ask first**: the earlier behaviour, with a countdown prompt before every download.
 - **Loaded only**: nothing is switched; whatever is loaded answers.
-- **Roles.** Coding, General, Vision, Embeddings and Pictures. A role marked *Always ready* is filled on an idle node that has no model loaded (never by replacing a model that is serving something); *On demand* roles load when something asks. A role can be Auto (the best fit for the cluster) or pinned to one model.
+- **Roles.** Coding, General, Vision, Embeddings and Images. A role marked *Always ready* is filled on an idle node that has no model loaded (never by replacing a model that is serving something); *On demand* roles load when something asks. A role can be Auto (the best fit for the cluster) or pinned to one model.
 - **Manual nodes.** A node whose *Model control* is Manual (both "Let chat switch models here" and "Let tasks pick models here" off) is never changed. Its model stays what you loaded.
 - **Recent model changes** lists every automatic load, download and removal with the reason (a chat message, a task, "kept ready", an API request) and an **Undo** that puts the previous model back. The log keeps the last 200 changes in `placement_log.json` on the controller.
 - **The API waits instead of failing.** A request to `/v1/chat/completions` for a library model that is not loaded now loads it on an idle node (in Automatic mode) instead of returning 404, up to the download limit.
@@ -158,8 +163,7 @@ The node's details (click its row on the Nodes page, or its › button) show a *
 value: the chart, the latest value and the range. Points are 30-second averages of the heartbeats; speed is the
 measured benchmark speed of the loaded model, so it shows a gap while no model is loaded. All charts share one time axis, so a point lines up across rows. Hover a chart for a marker and a tooltip with the value and the local time of the nearest step (for example "55% · 10:49 PM").
 
-The history is kept in the controller's memory only. Nothing is written to disk and nodes keep nothing, so a
-controller restart or update starts the charts empty again.
+The last hour (30-second points) is kept in the controller's memory only. Alongside it the controller keeps **seven days of 5-minute averages** per node (about 40 KB a node), saved to `nodehist.json` in its data folder every ten minutes and when it stops, so a restart or update keeps them (the last few minutes before a hard crash are lost). Nodes keep nothing. `GET /api/node-history?range=1h|24h|7d` returns them; in the node details, the **1h / 24h / 7d** buttons above the charts switch between the last hour and the saved averages (the hover tooltip then shows the weekday and time).
 
 **GPU temperature** is read on Linux from the GPU's hwmon sensor (AMD and Intel drivers). It shows next to the
 GPU on the card and as a chart, and turns red at 85 °C. On Linux NVIDIA cards are read with `nvidia-smi` (installed with the driver). Windows and

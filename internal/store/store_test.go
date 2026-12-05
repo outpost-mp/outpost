@@ -70,6 +70,16 @@ func TestBackupRoundTrip(t *testing.T) {
 	must("secret.key", "0123456789abcdef0123456789abcdef")
 	must("tasks/t1/task.json", "task")
 	must("models/big.gguf", "weights")
+	// State added after the first backup code was written must be in too:
+	// the list is "everything except", not "only these".
+	must("chats/c1/chat.json", "chat")
+	must("groups.json", "[]")
+	must("something-new/state.json", "{}")
+	must("agent/outpost-1.0.0", "program copy")
+	must("local-node/models/m.gguf", "weights")
+	must("nightly/outpost-backup-1.opb", "older backup")
+	must("settings.json.tmp", "half written")
+	must("projects/p1/files/Cargo.lock", "a person's file, kept")
 	big := strings.Repeat("x", 3*BackupChunk+17) // spans several encrypted chunks
 	must("tasks/t1/big.txt", big)
 
@@ -82,8 +92,18 @@ func TestBackupRoundTrip(t *testing.T) {
 	}
 	dst := t.TempDir()
 	n, err := RestoreBackup(bytes.NewReader(buf.Bytes()), dst, "hunter2hunter2")
-	if err != nil || n != 4 {
+	if err != nil || n != 8 {
 		t.Fatalf("restore: %d files, %v", n, err)
+	}
+	for _, want := range []string{"chats/c1/chat.json", "groups.json", "something-new/state.json", "projects/p1/files/Cargo.lock"} {
+		if _, err := os.Stat(filepath.Join(dst, want)); err != nil {
+			t.Fatalf("%s is missing from the backup", want)
+		}
+	}
+	for _, not := range []string{"agent/outpost-1.0.0", "local-node/models/m.gguf", "nightly/outpost-backup-1.opb", "settings.json.tmp"} {
+		if _, err := os.Stat(filepath.Join(dst, not)); err == nil {
+			t.Fatalf("%s should not be in a backup", not)
+		}
 	}
 	if b, _ := os.ReadFile(filepath.Join(dst, "tasks/t1/big.txt")); string(b) != big {
 		t.Fatal("large file corrupted")

@@ -435,6 +435,13 @@ type ChatPrompt struct {
 	AutoGo   bool        `json:"auto_go,omitempty"` // goes ahead when the countdown ends (else falls back)
 	Loaded   string      `json:"loaded,omitempty"`  // the loaded model that would answer instead
 	Text     string      `json:"text,omitempty"`
+	// State "action" (cluster_tools.go): a chat tool wants to change the cluster and waits for yes, no or always.
+	ID    string `json:"id,omitempty"` // must come back with the answer, so a late click on an old card cannot approve a new one
+	Kind  string `json:"kind,omitempty"`
+	Title string `json:"title,omitempty"`
+	What  string `json:"what,omitempty"`
+	Quote string `json:"quote,omitempty"`
+	Note  string `json:"note,omitempty"`
 }
 
 func (c *Controller) setChatPrompt(chatID string, p *ChatPrompt) {
@@ -682,9 +689,30 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Action string `json:"action"`
+		ID     string `json:"id"`
 	}
-	if err := readJSONBody(w, r, &req); err != nil || (req.Action != "go" && req.Action != "loaded" && req.Action != "cancel" && req.Action != "allow_node" && req.Action != "allow_all") {
-		writeJSON(w, 400, map[string]string{"error": "action must be go, loaded, cancel, allow_node or allow_all"})
+	if err := readJSONBody(w, r, &req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		return
+	}
+	action := req.Action
+	switch action {
+	case "go", "loaded", "cancel", "allow_node", "allow_all":
+	case "yes", "no", "always":
+		// An action card (cluster_tools.go): the answer must name the card it is for.
+		ch := c.getChat(r.PathValue("id"))
+		var cur *ChatPrompt
+		if ch != nil {
+			ch.mu.Lock()
+			cur = ch.Prompt
+			ch.mu.Unlock()
+		}
+		if cur == nil || cur.State != "action" || cur.ID == "" || cur.ID != req.ID {
+			writeJSON(w, 409, map[string]string{"error": "that question is no longer waiting (it may have timed out)"})
+			return
+		}
+	default:
+		writeJSON(w, 400, map[string]string{"error": "action must be go, loaded, cancel, allow_node, allow_all, yes, no or always"})
 		return
 	}
 	id := r.PathValue("id")
@@ -696,7 +724,7 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	select {
-	case ans <- req.Action:
+	case ans <- action:
 	default:
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})

@@ -305,7 +305,7 @@ func (c *Controller) handleInstallToolchain(w http.ResponseWriter, r *http.Reque
 		Tool string `json:"tool"`
 		Libs bool   `json:"libs"`
 	}
-	if json.NewDecoder(r.Body).Decode(&req) != nil || req.Tool == "" {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req) != nil || req.Tool == "" {
 		writeJSON(w, 400, map[string]string{"error": "tool required"})
 		return
 	}
