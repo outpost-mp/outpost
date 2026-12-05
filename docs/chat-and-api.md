@@ -69,6 +69,8 @@ get a suitable model:
 
 With **Placement: Automatic** (the default, see [Model placement](cluster.md#model-placement-hands-off-models)) no countdown prompt appears: a download up to the download limit (20 GB by default), and the safe removals it needs, go ahead at once, and the change is listed under *Recent model changes* with an Undo. A bigger download still asks. The prompts and countdowns below are what **Ask first** keeps doing. With **Loaded only**, Auto never switches.
 
+**Who may change what.** Removing models to make room, and the *Allow* card that turns switching on for a node, change the cluster for everyone, so only an admin's chat does either. A plain account's chat still loads a model that is on the node's disk and downloads one that fits without removing anything; when the only way would remove models, or no node allows switching, the loaded model answers and the note under the answer says why.
+
 1. a suitable model already on that node's disk (loaded without asking, the current model is replaced);
 2. a download that fits in the free space: chat asks first, with a **10 second** countdown. If nobody
    answers, a download **under 20 GB** goes ahead; a bigger one does not;

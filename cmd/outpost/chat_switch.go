@@ -502,7 +502,18 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 			return need, "", nil // a suitable model is loaded: nothing to do
 		}
 	}
+	// Turning switching on for a node, and removing models to make room, change the cluster for everyone:
+	// only an admin's chat may do either. Other people's chats still switch among what an admin allowed.
+	c.mu.Lock()
+	admin := c.ownerIsAdminLocked(ch.Owner)
+	c.mu.Unlock()
 	plan, why := c.planChatLoad(need)
+	if plan == nil && why == whyNoOptIn && !admin {
+		return need, fmt.Sprintf("Wanted a %s model; no node lets chat switch models (an admin can turn that on on the Nodes page), so the loaded model answered.", need), nil
+	}
+	if plan != nil && len(plan.Removals) > 0 && !admin {
+		return need, fmt.Sprintf("Wanted %s for this %s message, but making room for it would remove other models, which only an admin's chat may do; the loaded model answered.", plan.Label, need), nil
+	}
 	if plan == nil && why == whyNoOptIn && mode == placeAuto {
 		// Every node is on Manual model control: nothing to ask, nothing to switch.
 		return need, fmt.Sprintf("Wanted a %s model; every node is set to Manual model control, so the loaded model answered.", need), nil
@@ -697,7 +708,12 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	action := req.Action
 	switch action {
-	case "go", "loaded", "cancel", "allow_node", "allow_all":
+	case "go", "loaded", "cancel":
+	case "allow_node", "allow_all":
+		if !c.me(r).isAdmin() { // a node setting: never from a plain account, whatever card is open
+			writeJSON(w, 403, map[string]string{"error": "only an admin can let chat switch models on a node"})
+			return
+		}
 	case "yes", "no", "always":
 		// An action card (cluster_tools.go): the answer must name the card it is for.
 		ch := c.getChat(r.PathValue("id"))
