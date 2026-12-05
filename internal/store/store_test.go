@@ -339,3 +339,22 @@ func TestRestoreStagedFullBackup(t *testing.T) {
 		})
 	}
 }
+
+func TestSaveFailingNeedsTwoInARow(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "missing", "x.json")
+	_ = WriteFileAtomic(bad, []byte("{}"), 0o600)
+	if SaveFailing() != "" {
+		t.Fatal("one failure should not raise the banner")
+	}
+	_ = WriteFileAtomic(bad, []byte("{}"), 0o600)
+	if SaveFailing() == "" {
+		t.Fatal("two failures should")
+	}
+	if err := WriteFileAtomic(filepath.Join(dir, "ok.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if SaveFailing() != "" {
+		t.Fatal("a good save clears it")
+	}
+}
