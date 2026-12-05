@@ -106,7 +106,25 @@ func systemdQuote(s string) string {
 	return s
 }
 
-func writeUnit(role, description, userName, home string, execArgs []string) error {
+// controllerHardening is added to the controller's systemd unit. The controller reads files and pages
+// from people and the internet and runs git, so a parsing bug should not be a free hand on the machine:
+// the system folders and the home folders become read-only for it, it gets a private /tmp and it can
+// never gain privileges (setuid files, new capabilities). Everything it writes lives in its data folder,
+// which stays writable, as do /mnt, /srv, /var and /opt, so a backup folder on a mounted share keeps working
+// (a backup folder under /home needs a drop-in with ReadWritePaths=, see docs/operations.md). Left out on
+// purpose: PrivateDevices and ProtectKernelModules (the built-in node's GPU driver may load a module on first use) and a dedicated user (file ownership, its own plan).
+const controllerHardening = `NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+`
+
+// unitText is the systemd unit for a role.
+func unitText(role, description, userName, home string, execArgs []string) string {
 	parts := []string{installedBinary}
 	for _, a := range execArgs {
 		parts = append(parts, systemdQuote(a))
@@ -116,9 +134,21 @@ func writeUnit(role, description, userName, home string, execArgs []string) erro
 	if userName != "" && userName != "root" {
 		fmt.Fprintf(&b, "User=%s\nEnvironment=HOME=%s\n", userName, home)
 	}
+	if role == "controller" {
+		b.WriteString(controllerHardening)
+		for i, a := range execArgs { // a data folder under /home must stay writable
+			if a == "--data" && i+1 < len(execArgs) {
+				fmt.Fprintf(&b, "ReadWritePaths=%s\n", systemdQuote(strings.ReplaceAll(execArgs[i+1], "%", "%%")))
+			}
+		}
+	}
 	// Exit code 75 is a deliberate quit from the tray icon: stay stopped.
 	fmt.Fprintf(&b, "ExecStart=%s\nRestart=always\nRestartSec=3\nRestartPreventExitStatus=%d\n\n[Install]\nWantedBy=multi-user.target\n", strings.Join(parts, " "), exitQuit)
-	if err := os.WriteFile(unitPath(role), []byte(b.String()), 0o644); err != nil {
+	return b.String()
+}
+
+func writeUnit(role, description, userName, home string, execArgs []string) error {
+	if err := os.WriteFile(unitPath(role), []byte(unitText(role, description, userName, home, execArgs)), 0o644); err != nil {
 		return err
 	}
 	for _, c := range [][]string{{"daemon-reload"}, {"enable", "outpost-" + role}, {"restart", "outpost-" + role}} {

@@ -41,6 +41,8 @@ scp outpost-linux-amd64 admin@controller.example.local:~/
 ssh -t admin@controller.example.local 'sudo chmod +x ~/outpost-linux-amd64 && sudo ~/outpost-linux-amd64 install controller'
 ```
 
+The controller's systemd service is confined: the system folders (`/usr`, `/etc`, `/boot`) and home folders are read-only for it, it has a private `/tmp`, and it cannot gain privileges, so a flaw in something it reads cannot easily become a change to the machine. Its data folder stays writable, and so do `/mnt`, `/srv`, `/var` and `/opt`. If you back up to a folder under `/home` or `/root`, run `sudo systemctl edit outpost-controller` and add `[Service]` then `ReadWritePaths=/that/folder` (see operations.md). It still runs as root (the built-in node and updates need that for now), and a machine installed before this keeps its old unit until you run the install command again (your data and passwords are kept).
+
 The controller's address is detected automatically (its first LAN IP plus the listen port), so you do not need to type one. If nodes must reach it by a different address (a DNS name, a NAT or a different network), add `--advertise https://HOST:8443`.
 
 A first install sets **no password** and prints or logs none. Open the web UI right away, accept the
@@ -52,7 +54,7 @@ accepted for this step; to allow others add `--setup-allow-from 203.0.113.0/24,1
 
 ### Nodes
 
-**One paste (easiest).** Upload the binary for each platform you use once in **Details** on the **Nodes** page (the update bar). On the
+**One paste (easiest).** The controller needs the program for the node's system. Opening **Add node** makes it download all five from the latest signed release (a few seconds; the dialog lists any still missing), so a fresh controller needs nothing uploaded. With update checks off, or from a private fork, upload the binaries once in **Details** on the **Nodes** page (the update bar) instead. On the
 **Nodes** tab click **Add node**: the dialog shows a ready-to-paste command with the controller
 address and a join code already filled in, for the OS of the browser you are using (the **Linux / macOS** and **Windows** tabs switch). On Linux or macOS run
 
@@ -160,7 +162,7 @@ Defender exclusion for `C:\ProgramData\outpost` (and prints how to undo it; skip
 `--no-defender-exclusion`). The tray icon starts when you sign in and talks to the service;
 **Quit Outpost** there stops the service (it stays stopped until the next boot), and while it is
 stopped the tray shows **Start Outpost**, which starts it again without an admin prompt (the
-installer lets signed-in users start and stop this one service). Remove it with
+installer lets signed-in users start and stop this one service). The installer also makes `C:\ProgramData\outpost` writable by SYSTEM and administrators only, because the service runs the newest program in its `agent` folder as SYSTEM; other accounts can list the folder and run `outpost.exe`, and only the account that ran the installer can read what the tray needs (if you install from a separate administrator account, that account's tray works and your everyday account's does not). A node installed earlier gets the same restriction the first time its service starts after an update. Remove it with
 `outpost.exe uninstall node` (admin; data and models are kept).
 
 `--no-service` installs the old per-user mode instead: a background process with a tray icon that

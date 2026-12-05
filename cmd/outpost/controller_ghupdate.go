@@ -140,8 +140,60 @@ func releaseFileName(platform string) string {
 	return "outpost-" + platform + exeSuffix(goos)
 }
 
+// allPlatforms are the five programs a release carries; Add node needs each one on the controller
+// because the one-paste command downloads the node's program from the controller.
+var allPlatforms = []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64"}
+
+func otherPlatforms(all []string, skip string) []string {
+	var out []string
+	for _, p := range all {
+		if p != skip {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// fetchForAddNode runs when the Add node dialog asks for a code: a fresh controller only holds its own
+// platform's program (the update check fetches the platforms in use), so the one-paste command would fail
+// for a first Windows, Mac or Arm node. It makes the update check fetch all five from the signed release.
+// It does nothing when update checks are off, when everything is here, or when a check is already running.
+func (c *Controller) fetchForAddNode() {
+	c.mu.Lock()
+	missing := false
+	for _, p := range allPlatforms {
+		if c.releases[p] == nil {
+			missing = true
+		}
+	}
+	off := c.settings.GitHubUpdatesOff
+	// A check that failed a moment ago is not repeated by every click: a platform that cannot be fetched
+	// (a branch build without it, a bad checksum) would otherwise be downloaded again each time.
+	failedLately := c.ghState.Error != "" && time.Since(c.ghState.Checked) < 10*time.Minute
+	if !missing || off || !c.ghRunning || failedLately {
+		c.mu.Unlock()
+		return
+	}
+	c.ghWantAll = true
+	busy := c.ghState.Busy != ""
+	c.mu.Unlock()
+	go func() {
+		// A check that is already running only fetches the platforms in use: wait for it, then run ours.
+		for i := 0; busy && i < 600; i++ {
+			time.Sleep(time.Second)
+			c.mu.Lock()
+			busy = c.ghState.Busy != ""
+			c.mu.Unlock()
+		}
+		_, _ = c.checkGitHub(context.Background())
+	}()
+}
+
 // neededPlatformsLocked lists the platforms worth downloading: this controller's and every known node's.
 func (c *Controller) neededPlatformsLocked() []string {
+	if c.ghWantAll {
+		return append([]string{thisPlatform()}, otherPlatforms(allPlatforms, thisPlatform())...)
+	}
 	seen := map[string]bool{thisPlatform(): true}
 	out := []string{thisPlatform()}
 	for _, n := range c.nodes {
