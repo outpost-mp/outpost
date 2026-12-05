@@ -17,6 +17,8 @@ var (
 	// [read_file] [path:README.md] [start_line:1] [/read_file]
 	bracketCallRe = regexp.MustCompile(`(?s)\[(\w+)\]((?:\s*\[\w+\s*[:=][^\]]*\])*)\s*(?:\[/\w+\])?`)
 	bracketArgRe  = regexp.MustCompile(`\[(\w+)\s*[:=]\s*([^\]]*)\]`)
+	// [read_thread] Thread: Review the README (chat_ab12) [/read_thread]: the only argument as plain text between the tags
+	plainCallRe = regexp.MustCompile(`(?s)\[(\w+)\]\s*(?:(\w+)\s*[:=]\s*)?([^\[\]]*?)\s*\[/(\w+)\]`)
 	// <tool_call>{"name":"read_file","arguments":{...}}</tool_call>
 	tagCallRe = regexp.MustCompile(`(?s)<tool_call>\s*(.*?)\s*(?:</tool_call>|$)`)
 )
@@ -59,8 +61,12 @@ func textSegments(text string) (segs []string, protected []bool) {
 // model quotes may contain call syntax) and at most maxTextCalls run.
 func textToolCalls(text string, tools []agentTool) (calls []toolCall, rest string) {
 	known := map[string]bool{}
+	sole := map[string]string{} // tools with exactly one required argument: its name
 	for _, t := range tools {
 		known[t.Name] = true
+		if req, _ := t.Params["required"].([]string); len(req) == 1 {
+			sole[t.Name] = req[0]
+		}
 	}
 	add := func(name string, args map[string]any) bool {
 		if len(calls) >= maxTextCalls {
@@ -89,6 +95,17 @@ func textToolCalls(text string, tools []agentTool) (calls []toolCall, rest strin
 				v.Args = map[string]any{}
 			}
 			if !add(v.Name, v.Args) {
+				return m
+			}
+			return ""
+		})
+		seg = plainCallRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := plainCallRe.FindStringSubmatch(m)
+			arg, ok := sole[sub[1]]
+			if !ok || sub[4] != sub[1] || strings.TrimSpace(sub[3]) == "" || strings.Contains(sub[3], "[") {
+				return m
+			}
+			if !add(sub[1], map[string]any{arg: strings.TrimSpace(sub[3])}) {
 				return m
 			}
 			return ""

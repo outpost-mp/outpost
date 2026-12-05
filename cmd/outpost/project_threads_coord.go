@@ -49,6 +49,7 @@ To add something to a thread that already exists (a follow-up, a correction, one
 Thread: its title or id from the list below
 Message: what to tell it
 [/to thread]
+If the owner's message continues what an existing thread is working on ("also", "one more thing about those"), send it to that thread with [to thread]; reading the thread is not a reply.
 At most 3 per answer. To find out what a thread has done, use read_thread or the latest answers listed below.
 When threads you started or wrote to answer, a message marked "From Outpost" tells you. Then tell the owner briefly what came out of it (they can open each thread for the full answer), and send a follow-up only if one is clearly needed.
 `
@@ -281,7 +282,7 @@ func threadReportText(items []threadReport) (label, text string) {
 		}
 		fmt.Fprintf(&sb, "\nThread %q (%s) answered:\n%s\n", it.title, it.id, clip(strings.TrimSpace(it.text), per))
 	}
-	sb.WriteString("\nTell the owner briefly what came out of it (they can open each thread for the full answer). Send a thread a follow-up with [to thread] only if one is clearly needed; ask the owner only if a real decision is left.")
+	sb.WriteString("\nTell the owner briefly what came out of it (they can open each thread for the full answer). Send a thread a follow-up with [to thread] only if one is clearly needed; ask the owner only if a real decision is left. Do not start tasks or promise file changes that the owner has not asked for; report what the thread found.")
 	return label, sb.String()
 }
 
