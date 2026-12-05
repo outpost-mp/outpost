@@ -337,7 +337,7 @@ diagnostics* includes the report. Please attach it to a bug report: it shows exa
 stuck. `OUTPOST_NO_WATCHDOG=1` in the service's environment switches the watchdog off.
 
 **Diagnostics for a bug report.** *Settings → Storage and backup → Download diagnostics* builds one zip in your
-browser: `summary.txt` (versions, nodes, uptime), the controller's recent log, settings, nodes and models
+browser: `summary.txt` (versions, nodes, uptime, the controller's `git` and `ssh` versions), the controller's recent log, settings, nodes and models
 (every key, token, password, hash and URL replaced by `(removed)`), the event log of the 20 newest tasks and,
 if ticked, the node, llama-server and tray logs of every online node. Task prompts are left out unless you tick
 that box. Nothing is sent anywhere.
