@@ -95,14 +95,14 @@ func objSchema(required []string, props map[string]any) map[string]any {
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 
 var (
-	toolReadFile = agentTool{Name: "read_file", Description: "Read a text file from the project. Use start_line and end_line to read part of a large file.",
-		Params: objSchema([]string{"path"}, map[string]any{"path": str("path relative to the project root"),
+	toolReadFile = agentTool{Name: "read_file", Description: "Returns the text of one project file. Use when: you know the path and need its content (start_line and end_line read part of a big file). Not for: finding which file has something (use search) or seeing what exists (use list_files).",
+		Params: objSchema([]string{"path"}, map[string]any{"path": str("path relative to the project root, e.g. src/app.go"),
 			"start_line": map[string]any{"type": "integer", "description": "first line to return (1-based, optional)"},
 			"end_line":   map[string]any{"type": "integer", "description": "last line to return (optional)"}})}
-	toolListFiles = agentTool{Name: "list_files", Description: "List the project's files with their sizes, optionally only below one directory.",
-		Params: objSchema(nil, map[string]any{"dir": str("directory relative to the project root (optional)")})}
-	toolSearch = agentTool{Name: "search", Description: "Search the project's text files for a regular expression (or plain text). Returns file:line: text.",
-		Params: objSchema([]string{"pattern"}, map[string]any{"pattern": str("regular expression or plain text"), "dir": str("limit to this directory (optional)")})}
+	toolListFiles = agentTool{Name: "list_files", Description: "Returns the project's files with their sizes. Use when: you need to see what exists or a file's exact path. Not for: reading content (use read_file) or finding text (use search).",
+		Params: objSchema(nil, map[string]any{"dir": str("directory relative to the project root, e.g. src (optional)")})}
+	toolSearch = agentTool{Name: "search", Description: "Returns file:line: text for every match of a regular expression or plain text. Use when: you need to find where a name or phrase is used. Not for: reading a whole file (use read_file).",
+		Params: objSchema([]string{"pattern"}, map[string]any{"pattern": str("regular expression or plain text, e.g. func handle"), "dir": str("limit to this directory (optional)")})}
 	toolSearchDocs = agentTool{Name: "search_docs", Description: "Search the project's own documents (the searchable files kept with the project: specs, manuals, notes) and return the best matching passages with their file names. Use it for questions the code cannot answer.",
 		Params: objSchema([]string{"query"}, map[string]any{"query": str("what to look for, in plain words")})}
 	toolWriteFile = agentTool{Name: "write_file", Description: "Create or replace a project file with its complete new content.",
@@ -681,6 +681,7 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	if len(shown) > 8000 {
 		shown = "…" + shown[len(shown)-8000:]
 	}
+	shown = withFocus(output, shown)
 	fmt.Fprintf(&b, "\nTest output:\n%s\n", shown)
 	if len(history) > 0 {
 		b.WriteString("\nEarlier fix rounds (the tests still failed after each):\n")

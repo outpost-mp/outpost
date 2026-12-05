@@ -128,6 +128,8 @@ WebSocket that executes the Chromium job locally. They use a headless Chromium f
 `/opt/pw-browsers` or `OUTPOST_TEST_CHROME=/path/to/chrome-headless-shell`, and skip without one.
 
 ## Lab checks (the real cluster)
+`testing/prompt_eval.py` (run by hand, not in the Gitea workflow; read-only) scores the model a node has loaded on the prompt probes in `testing/prompts/`: 30 questions with the tool a chat should call first (`tools`), and 20 planner requests checked for valid JSON, at most 12 subtasks and each file in one subtask (`planner`). It prints a table, saves a per-model `baseline.json` with `--save-baseline`, and exits 1 when a score drops more than 5 points against it. Needs `OUTPOST_LAB_URL`, `OUTPOST_LAB_TOKEN` and `OUTPOST_LAB_MODEL`. The offline half runs in every `go test` (`prompt_eval_test.go`).
+
 `testing/lab_assume.py` (run by hand, not in the Gitea workflow) compares planners on eight vague requests ("back up my
 photos"): once with the local planner (`auto`) and once with Claude if a key is saved. It never approves a plan, deletes its
 test tasks, and writes `lab-assume-report.html` (`OUTPOST_LAB_OUT`): planned at once or asked, the assumptions, time to a plan.

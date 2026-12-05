@@ -1,0 +1,1 @@
+A Rust program that counts word frequencies in a text file.

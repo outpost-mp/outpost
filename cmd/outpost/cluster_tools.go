@@ -36,8 +36,9 @@ var actionKinds = []string{actStartTask, actLoadModel, actUnload}
 
 // clusterSystem is added to the system message when the cluster tools are on.
 const clusterSystem = "\n\nYou can look at the cluster and act on it with tools (cluster_status, list_models, list_tasks, task_status, task_files, and for some people start_task, load_model, unload_model). " +
-	"Use them when the person asks about the nodes, models or their tasks, or asks you to load, unload or start something. Anything that changes the cluster asks the person first, so say what you are about to do and call the tool; " +
-	"never claim a change you did not get a result for, and if the person said no, do not try again. Only use the models and nodes the tools list."
+	"Call a tool only when the person asks about the nodes, models or their tasks, or asks you to load, unload or start something; answer everything else directly. " +
+	"Anything that changes the cluster asks the person first: say in one line what you are about to do, then call the tool. " +
+	"Never claim a change you did not get a result for. If the person said no, do not try again. Use only model and node names the tools returned."
 
 type clusterKey struct{}
 
@@ -122,19 +123,19 @@ func (ct *clusterTools) allNotes() []string {
 }
 
 var clusterToolDefs = map[string]agentTool{
-	"cluster_status": {Name: "cluster_status", Description: "Nodes online, the model each has loaded and whether it is busy, and how many tasks are running or waiting.", Params: objSchema(nil, map[string]any{})},
-	"list_models":    {Name: "list_models", Description: "The models in the library that are ready to load, with their size and which nodes have each one loaded.", Params: objSchema(nil, map[string]any{})},
-	"list_tasks": {Name: "list_tasks", Description: "The person's most recent tasks with their status.",
+	"cluster_status": {Name: "cluster_status", Description: "Returns the nodes online, the model each has loaded, whether it is busy, and how many tasks run or wait. Use when: asked about the nodes, what is loaded or how busy the cluster is. Not for: the models available to load (use list_models) or one task (use task_status).", Params: objSchema(nil, map[string]any{})},
+	"list_models":    {Name: "list_models", Description: "Returns the models in the library that are ready to load, with their size and which nodes have each loaded. Use when: asked what models exist or before load_model. Not for: what a node has loaded right now (use cluster_status).", Params: objSchema(nil, map[string]any{})},
+	"list_tasks": {Name: "list_tasks", Description: "Returns the person's most recent tasks with id, title and status. Use when: asked what tasks exist or to find a task id. Not for: details of one task (use task_status).",
 		Params: objSchema(nil, map[string]any{"limit": map[string]any{"type": "integer", "description": "how many (default 10, at most 50)"}})},
-	"task_status": {Name: "task_status", Description: "Status of one of the person's tasks: questions waiting, the plan, subtask progress, test results and the result note.",
-		Params: objSchema([]string{"task_id"}, map[string]any{"task_id": str("task id from list_tasks")})},
-	"task_files": {Name: "task_files", Description: "Without path: the list of a task's files. With path: that file's text.",
+	"task_status": {Name: "task_status", Description: "Returns one task's state: questions waiting, the plan, subtask progress, test results and the result note. Use when: asked how a task is going. Not for: the list of tasks (use list_tasks) or its files (use task_files).",
+		Params: objSchema([]string{"task_id"}, map[string]any{"task_id": str("task id from list_tasks, e.g. t_ab12cd")})},
+	"task_files": {Name: "task_files", Description: "Returns the list of a task's files, or with path one file's text. Use when: asked what a task wrote or to show one of its files. Not for: progress or test results (use task_status).",
 		Params: objSchema([]string{"task_id"}, map[string]any{"task_id": str("task id"), "path": str("optional file path from the list")})},
-	actStartTask: {Name: actStartTask, Description: "Start a coding task on the cluster (the person is asked first). A local planner splits it into subtasks that nodes write in parallel. Write the whole request, understandable on its own.",
-		Params: objSchema([]string{"prompt"}, map[string]any{"prompt": str("what to build or change, in full")})},
-	actLoadModel: {Name: actLoadModel, Description: "Load a model from the library on a node (the person is asked first). It replaces what the node has loaded. Use names from list_models and cluster_status.",
-		Params: objSchema([]string{"model", "node"}, map[string]any{"model": str("model name or label from list_models"), "node": str("node name from cluster_status")})},
-	actUnload: {Name: actUnload, Description: "Unload the model a node has loaded (the person is asked first). The model file stays on disk.",
+	actStartTask: {Name: actStartTask, Description: "Starts a coding task on the cluster after the person says yes; a planner splits it for the nodes. Use when: the person asks to build or change code. Not for: questions, or checking a task (use task_status). Write the whole request, understandable on its own.",
+		Params: objSchema([]string{"prompt"}, map[string]any{"prompt": str("what to build or change, in full, e.g. a Python CLI that converts CSV to JSON, with tests")})},
+	actLoadModel: {Name: actLoadModel, Description: "Loads a library model on a node after the person says yes, replacing what it has loaded. Use when: asked to load or switch a model. Not for: listing models (use list_models). Use names from list_models and cluster_status.",
+		Params: objSchema([]string{"model", "node"}, map[string]any{"model": str("model name from list_models, e.g. qwen3-coder-30b"), "node": str("node name from cluster_status")})},
+	actUnload: {Name: actUnload, Description: "Unloads the model a node has loaded after the person says yes; the file stays on disk. Use when: asked to free a node's memory. Not for: switching models (use load_model).",
 		Params: objSchema([]string{"node"}, map[string]any{"node": str("node name from cluster_status")})},
 }
 

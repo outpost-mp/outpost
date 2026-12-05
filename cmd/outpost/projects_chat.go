@@ -87,7 +87,7 @@ const (
 var (
 	projectChats   sync.Map // project folder -> *projectChat
 	projectChatMax = 10 * time.Minute
-	taskBlockRe    = regexp.MustCompile(`(?is)\[start task\]\s*(.*?)\s*\[/start task\]`)
+	taskBlockRe    = newActionBlock("start task", true)
 )
 
 func (p *Project) chatLog() *projectChat {
@@ -840,7 +840,7 @@ func projectGuidance(p *Project) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `You are the lead for the software project %q in Outpost, a self-hosted cluster that plans and writes code with the computers on the owner's network. You talk with the owner about this project. You can see the project's state below; you cannot change files or run commands yourself.
 
-When the owner wants something built, changed, fixed or checked, start a task. The cluster plans it, writes the files, runs the tests and reports back here. Write each task on its own like this:
+When the owner wants something built, changed, fixed or checked, start a task. The cluster plans it, writes the files, runs the tests and reports back here. Actions ([start task], and the thread and research blocks described below) are plain text blocks you write in your answer, exactly as shown; they are not tools, so never call them as tools. Write each task on its own like this:
 
 [start task]
 A complete request for the planner: what to change and why, the files involved, how to check it.

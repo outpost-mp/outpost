@@ -36,11 +36,11 @@ const (
 )
 
 var (
-	toThreadBlockRe = regexp.MustCompile(`(?is)\[to thread\]\s*(.*?)\s*\[/to thread\]`)
+	toThreadBlockRe = newActionBlock("to thread", false)
 	toThreadRefRe   = regexp.MustCompile(`(?im)^\s*thread\s*:\s*(.+?)\s*$`)
 	toThreadMsgRe   = regexp.MustCompile(`(?is)(?:^|\n)\s*message\s*:\s*`)
 	threadMentionRe = regexp.MustCompile(`\s+`)
-	threadReadTool  = agentTool{Name: "read_thread", Description: "Read one of this project's threads: its recent messages and the tasks it started. Give the thread's title or id from the thread list.", Params: objSchema([]string{"thread"}, map[string]any{"thread": str("the thread's title or id")})}
+	threadReadTool  = agentTool{Name: "read_thread", Description: "Returns one project thread's recent messages and the tasks it started. Use when: asked what a thread found or decided. Not for: sending it something (write a [to thread] block).", Params: objSchema([]string{"thread"}, map[string]any{"thread": str("the thread's title or id from the thread list, e.g. Review the README")})}
 )
 
 const threadBlockHints = `

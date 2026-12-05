@@ -21,7 +21,82 @@ var (
 	plainCallRe = regexp.MustCompile(`(?s)\[(\w+)\]\s*(?:(\w+)\s*[:=]\s*)?([^\[\]]*?)\s*\[/(\w+)\]`)
 	// <tool_call>{"name":"read_file","arguments":{...}}</tool_call>
 	tagCallRe = regexp.MustCompile(`(?s)<tool_call>\s*(.*?)\s*(?:</tool_call>|$)`)
+	// <function=read_file><parameter=path>README.md</parameter></function> (Qwen3-coder's own format),
+	// with or without a <tool_call> wrapper around it
+	xmlFuncRe      = regexp.MustCompile(`(?s)<function=(\w+)>(.*?)</function>`)
+	xmlParamRe     = regexp.MustCompile(`(?s)<parameter=(\w+)>\s*(.*?)\s*</parameter>`)
+	emptyWrapperRe = regexp.MustCompile(`<tool_call>\s*</tool_call>`)
+	// read_file(path="README.md", start_line=1) alone on its line, optionally in [ ]
+	pyCallRe = regexp.MustCompile(`(?m)^[ \t]*\[?(\w+)\(([^()\n]*)\)\]?[ \t]*$`)
+	pyArgRe  = regexp.MustCompile(`(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,\s]+)`)
 )
+
+// jsonCall reads {"name": ..., "arguments": {...}} as models write it: the arguments may be called
+// "parameters" and may be a JSON string holding the object.
+func jsonCall(raw string) (name string, args map[string]any, ok bool) {
+	var v struct {
+		Name       string          `json:"name"`
+		Arguments  json.RawMessage `json:"arguments"`
+		Parameters json.RawMessage `json:"parameters"`
+	}
+	if json.Unmarshal([]byte(raw), &v) != nil || v.Name == "" {
+		return "", nil, false
+	}
+	a := v.Arguments
+	if len(a) == 0 {
+		a = v.Parameters
+	}
+	args = map[string]any{}
+	if len(a) > 0 && string(a) != "null" {
+		if json.Unmarshal(a, &args) != nil {
+			var str string // the arguments written as a string holding JSON
+			if json.Unmarshal(a, &str) != nil || json.Unmarshal([]byte(str), &args) != nil {
+				return "", nil, false
+			}
+		}
+	}
+	return v.Name, args, true
+}
+
+// wholeAnswerJSON returns the answer with a single wrapping code fence removed, so an answer that is
+// only a JSON call ({"name": ..., "arguments": ...}), plain or fenced, can be read as one.
+func wholeAnswerJSON(text string) string {
+	t := strings.TrimSpace(text)
+	if strings.HasPrefix(t, "```") && strings.HasSuffix(t, "```") && strings.Count(t, "```") == 2 {
+		t = strings.TrimSpace(t[3 : len(t)-3])
+		if i := strings.Index(t, "\n"); i >= 0 && !strings.HasPrefix(t, "{") {
+			t = strings.TrimSpace(t[i+1:]) // the language tag line
+		}
+	}
+	if strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}") {
+		return t
+	}
+	return ""
+}
+
+// pyArgValue turns the text after "=" in a call written like code into a JSON value.
+func pyArgValue(v string) any {
+	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+		if v[0] == '"' {
+			var s string
+			if json.Unmarshal([]byte(v), &s) == nil {
+				return s
+			}
+		}
+		return v[1 : len(v)-1]
+	}
+	switch v {
+	case "true", "True":
+		return true
+	case "false", "False":
+		return false
+	}
+	var n float64
+	if json.Unmarshal([]byte(v), &n) == nil {
+		return n
+	}
+	return v
+}
 
 // maxTextCalls is how many calls written as text one answer may run.
 const maxTextCalls = 5
@@ -76,6 +151,12 @@ func textToolCalls(text string, tools []agentTool) (calls []toolCall, rest strin
 		calls = append(calls, toolCall{ID: fmt.Sprintf("text%d", len(calls)+1), Name: name, Args: string(b)})
 		return true
 	}
+	// An answer that is only a JSON call: {"name": "read_file", "arguments": {...}}.
+	if whole := wholeAnswerJSON(text); whole != "" {
+		if name, args, ok := jsonCall(whole); ok && known[name] && add(name, args) {
+			return calls, ""
+		}
+	}
 	segs, prot := textSegments(text)
 	var out strings.Builder
 	for i, seg := range segs {
@@ -83,18 +164,48 @@ func textToolCalls(text string, tools []agentTool) (calls []toolCall, rest strin
 			out.WriteString(seg)
 			continue
 		}
-		seg = tagCallRe.ReplaceAllStringFunc(seg, func(m string) string {
-			var v struct {
-				Name string         `json:"name"`
-				Args map[string]any `json:"arguments"`
-			}
-			if json.Unmarshal([]byte(tagCallRe.FindStringSubmatch(m)[1]), &v) != nil || !known[v.Name] {
+		seg = xmlFuncRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := xmlFuncRe.FindStringSubmatch(m)
+			if !known[sub[1]] {
 				return m
 			}
-			if v.Args == nil {
-				v.Args = map[string]any{}
+			args := map[string]any{}
+			for _, p := range xmlParamRe.FindAllStringSubmatch(sub[2], -1) {
+				args[p[1]] = p[2] // text; the tools read numbers given as text (intArg)
 			}
-			if !add(v.Name, v.Args) {
+			if !add(sub[1], args) {
+				return m
+			}
+			return ""
+		})
+		seg = emptyWrapperRe.ReplaceAllString(seg, "")
+		seg = tagCallRe.ReplaceAllStringFunc(seg, func(m string) string {
+			name, args, ok := jsonCall(tagCallRe.FindStringSubmatch(m)[1])
+			if !ok || !known[name] {
+				return m
+			}
+			if !add(name, args) {
+				return m
+			}
+			return ""
+		})
+		seg = pyCallRe.ReplaceAllStringFunc(seg, func(m string) string {
+			sub := pyCallRe.FindStringSubmatch(m)
+			if !known[sub[1]] {
+				return m
+			}
+			args := map[string]any{}
+			for _, a := range pyArgRe.FindAllStringSubmatch(sub[2], -1) {
+				args[a[1]] = pyArgValue(a[2])
+			}
+			if len(args) == 0 {
+				if arg, ok := sole[sub[1]]; ok && strings.TrimSpace(sub[2]) != "" {
+					args[arg] = pyArgValue(strings.TrimSpace(sub[2]))
+				} else if strings.TrimSpace(sub[2]) != "" {
+					return m // arguments we cannot read: leave it as text
+				}
+			}
+			if !add(sub[1], args) {
 				return m
 			}
 			return ""
