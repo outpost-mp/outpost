@@ -166,11 +166,18 @@ func installController(args []string) error {
 	advertise := fsf.String("advertise", "", "URL nodes use to reach the controller, e.g. https://192.0.2.10:8443")
 	restore := fsf.String("restore", "", "restore this backup file (.opb) into the data directory first")
 	force := fsf.Bool("force", false, "with --restore: overwrite an existing controller's data")
+	noService := fsf.Bool("no-service", false, "with --restore: only restore the data; do not install the program or the service (for tests and for restoring into a folder to inspect)")
 	setupFrom := fsf.String("setup-allow-from", "", "who may choose the first admin password: comma-separated CIDRs, or \"any\" (default: private/LAN addresses only)")
 	_ = fsf.Parse(args)
 
 	if _, err := parseSetupAllow(*setupFrom); err != nil {
 		return err
+	}
+	if *noService {
+		if *restore == "" {
+			return errors.New("--no-service goes with --restore")
+		}
+		return runRestore(*restore, *data, *force)
 	}
 	if err := copySelfToBin(); err != nil {
 		return err

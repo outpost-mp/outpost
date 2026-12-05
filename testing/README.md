@@ -45,6 +45,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `mobile.py` | The same pages at phone width. |
 | `usability1.py` | Usability batch 1: Adjust… on the plan card, Ask/Enter on the project composer, name-only New project dialog, Add node OS tabs; shots in `run/shots/usability1/`. |
 | `usability2.py` | First-run checklist on New task (Add a node / Pick a model buttons, card gone once a node has a model); shots in `run/shots/usability2/`. |
+| `backup_restore.py` | Backup and restore round trip through the API, no browser: creates a chat, project, group and memory entry, downloads a backup, restores it into an empty folder with `install controller --restore FILE --no-service`, starts a second controller on it (port 18461) and compares the ids, a chat's messages and the admin password; a wrong passphrase restores nothing. |
 | `update_rollback.py` | Update and rollback through the API, no browser: uploads the rig's own binary with a higher version string, updates the node, rolls it back, then updates and rolls back the controller; about 1 minute. Runs last in the standard set. |
 | `usability3.py` | Update everything: one primary button, per-machine buttons behind "Choose individually…", one Check button, folded uploads, badge matches the page; shots in `run/shots/usability3/`. |
 | `usability4.py` | Monthly limit asked once on the first cloud key (Set limit / No limit); Scheduled shows the browser clock when it differs; shots in `run/shots/usability4/`. |

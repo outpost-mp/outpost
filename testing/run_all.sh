@@ -69,7 +69,7 @@ e2e() {
 	scripts="groups.py steer.py edit.py rerun.py taskmenu.py projmenu.py projfiles.py projdrop.py mobile.py dropzone.py projectnew.py chatpage.py chatsidebar.py sendkey.py composer.py keepsel.py placement.py users.py userscope.py chatthink.py chatmd.py schedules.py settingssearch.py tokenscope.py researchpane.py chatpane.py projthreads.py labsuite.py connectors.py"
 	if [ "${E2E_FULL:-}" = 1 ]; then scripts="$scripts flow.py soak.py"; fi
 	# update_rollback.py goes last: it uploads a higher version, which later scripts would show as an available update.
-	scripts="$scripts update_rollback.py"
+	scripts="$scripts backup_restore.py update_rollback.py"
 	for s in $scripts; do
 		step "e2e: $s"
 		python3 "testing/e2e/$s"
