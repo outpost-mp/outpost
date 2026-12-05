@@ -270,7 +270,7 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &pipeline{cancel}
+	p := newPipeline(cancel)
 	if push {
 		c.pipelines[id] = p
 	}

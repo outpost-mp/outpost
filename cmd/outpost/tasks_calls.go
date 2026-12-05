@@ -312,7 +312,7 @@ func (c *Controller) execNodesSplit() (out, pooled []string) {
 		if n == nil || !n.ExecEnabled || !n.Hours.open(time.Now()) {
 			continue
 		}
-		if (len(n.Pool) > 0 || (hb != nil && (hb.RPCEndpoint != "" || hb.ImageServer))) && effectiveSandbox(c.settings.Sandbox, n.Sandbox) != "strict" {
+		if (len(n.Pool) > 0 || (hb != nil && (hb.RPCEndpoint != "" || hb.ImageServer)) || c.lendingToLocked(id) != "") && effectiveSandbox(c.settings.Sandbox, n.Sandbox) != "strict" {
 			pooled = append(pooled, id)
 			continue
 		}

@@ -357,7 +357,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 		return ctx.Err()
 	}
 	pctx, cancel := context.WithCancel(ctx)
-	p := &pipeline{cancel}
+	p := newPipeline(cancel)
 	n := c.nodes[id]
 	m := c.models[ml.Name]
 	switch {
