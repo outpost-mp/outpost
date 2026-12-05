@@ -8,6 +8,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
 	"sync"
 )
 
@@ -134,3 +135,10 @@ func (it *menuItem) Enable()           { it.set(func() { it.disabled = false }) 
 func (it *menuItem) Disable()          { it.set(func() { it.disabled = true }) }
 func (it *menuItem) Check()            { it.set(func() { it.checked = true }) }
 func (it *menuItem) Uncheck()          { it.set(func() { it.checked = false }) }
+
+// webAddress reports whether u is an http or https address. The tray hands the
+// controller's address to the system's opener, which would run a file path.
+func webAddress(u string) bool {
+	p, err := url.Parse(u)
+	return err == nil && (p.Scheme == "http" || p.Scheme == "https") && p.Host != ""
+}

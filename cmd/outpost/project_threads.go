@@ -20,7 +20,7 @@ import (
 const maxChatThreads = 3 // threads one answer may start
 
 var (
-	threadBlockRe = regexp.MustCompile(`(?is)\[start thread\]\s*(.*?)\s*\[/start thread\]`)
+	threadBlockRe = newActionBlock("start thread", true)
 	threadTitleRe = regexp.MustCompile(`(?im)^\s*title\s*:\s*(.+?)\s*$`)
 	threadBriefRe = regexp.MustCompile(`(?is)^\s*brief\s*:\s*`)
 )

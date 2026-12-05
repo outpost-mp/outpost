@@ -171,7 +171,7 @@ var toolRecInfo = []struct{ tool, why, size string }{
 	{"openscad", "The New 3D model page needs OpenSCAD to render files.", "about 60 MB"},
 }
 
-// toolRecsLocked lists the tools no exec node has, with the nodes that could
+// toolRecsLocked lists the tools no node that runs commands has, with the nodes that could
 // install them. Caller holds c.mu. Nothing is listed until an exec node exists.
 func (c *Controller) toolRecsLocked() []toolRec {
 	type cand struct {
@@ -231,7 +231,7 @@ func (c *Controller) toolRecsLocked() []toolRec {
 			r.Nodes = append(r.Nodes, toolCand{cd.id, cd.name})
 		}
 		if len(r.Nodes) == 0 {
-			r.Reason = "No online exec node can take it (Linux or Windows, 64-bit Intel/AMD)."
+			r.Reason = "No online node that runs commands can take it (Linux or Windows, 64-bit Intel/AMD)."
 		}
 		out = append(out, r)
 	}

@@ -1,0 +1,1 @@
+A Flask app that stores notes in SQLite with a small HTML page.

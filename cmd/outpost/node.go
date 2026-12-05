@@ -723,6 +723,7 @@ func (n *Node) buildHeartbeat() Heartbeat {
 		hb.InferenceRdy, hb.GPUYielding = false, true
 	}
 	hb.RPCEndpoint = n.rpc.current()
+	hb.ImageServer = n.sd != nil && n.sd.running()
 	hb.Paused, hb.PausedBy, hb.PausedUntil = n.pauseInfo()
 	n.mu.Lock()
 	hb.PackageStoreBytes = n.storeBytes

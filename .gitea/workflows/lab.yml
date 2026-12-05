@@ -21,8 +21,8 @@ on:
         description: "Stages: smoke, inspect, features (read-only by default); update restarts one node three times; pool tests memory pooling on two nodes"
         default: "smoke,inspect,features"
       tiers:
-        description: "For the features stage: read (default, safe), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first)"
-        default: "read"
+        description: "For the features stage: read and account (default, safe; account signs in as the disabled test user lab-test-user and needs the OUTPOST_LAB_PASSWORD secret), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first)"
+        default: "read,account"
       load_node:
         description: "For the features stage, cluster tier: node to load a model on, then restore"
         default: ""
@@ -57,7 +57,7 @@ jobs:
           OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
           # Scheduled runs have no inputs, so they fall back to the read-only default.
           OUTPOST_LAB_STAGES: ${{ github.event.inputs.stages || 'smoke,inspect,features' }}
-          OUTPOST_LAB_TIERS: ${{ github.event.inputs.tiers || 'read' }}
+          OUTPOST_LAB_TIERS: ${{ github.event.inputs.tiers || 'read,account' }}
           OUTPOST_LAB_PASSWORD: ${{ secrets.OUTPOST_LAB_PASSWORD }}
           OUTPOST_LAB_LOAD_NODE: ${{ github.event.inputs.load_node }}
           OUTPOST_LAB_LOAD_MODEL: ${{ github.event.inputs.load_model }}

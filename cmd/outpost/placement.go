@@ -395,8 +395,9 @@ func (c *Controller) ensureModelReady(ctx context.Context, model string) error {
 		}
 	}
 	m := c.models[model]
+	ready := m != nil && m.Status == "ready"
 	c.mu.Unlock()
-	if m == nil || m.Status != "ready" {
+	if !ready {
 		return nil
 	}
 	plan := c.planNamedModel(model)
@@ -559,10 +560,16 @@ func (c *Controller) handlePlacementUndo(w http.ResponseWriter, r *http.Request)
 			c.place.events[i].Undone = true
 		}
 	}
-	b, _ := json.Marshal(c.place.events)
+	if c.dataDir != "" {
+		b, _ := json.Marshal(c.place.events)
+		_ = writeFileAtomic(c.placeLogPath(), b, 0o600) // inside the lock, as recordPlace does, so an older list is never saved last
+	}
 	c.place.mu.Unlock()
-	_ = writeFileAtomic(c.placeLogPath(), b, 0o600)
-	c.recordPlace(PlaceEvent{Node: ev.Node, Action: "load", Model: orNothing(ev.Prev), Why: fmt.Sprintf("undo of %s", ev.Action)})
+	back := orNothing(ev.Prev) // what the node holds after the undo
+	if ev.Action == "unload" {
+		back = ev.Model
+	}
+	c.recordPlace(PlaceEvent{Node: ev.Node, Action: "load", Model: back, Why: fmt.Sprintf("undo of %s", ev.Action)})
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

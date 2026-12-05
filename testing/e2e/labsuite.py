@@ -11,7 +11,7 @@ def call(path, body=None):
 call("/api/login", {"password": pw})
 tok = call("/api/apitokens", {"name": "lab suite e2e", "scope": ""})["token"]
 env = dict(os.environ, OUTPOST_LAB_URL=U, OUTPOST_LAB_TOKEN=tok, OUTPOST_LAB_PASSWORD=pw, OUTPOST_LAB_STAGES="features",
-           OUTPOST_LAB_TIERS="read,write,cluster", OUTPOST_LAB_REPORT=E + "lab-report.md")
+           OUTPOST_LAB_TIERS="read,account,write,cluster", OUTPOST_LAB_REPORT=E + "lab-report.md")
 here = os.path.dirname(os.path.abspath(__file__))
 r = subprocess.run([sys.executable, os.path.join(here, "..", "lab_smoke.py")], env=env)
 assert r.returncode == 0, "the features stage failed on the rig"

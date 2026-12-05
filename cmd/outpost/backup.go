@@ -50,6 +50,9 @@ func runRestore(file, dir string, force bool) error {
 	}
 	n, aside, err := restoreStaged(f, dir, pass)
 	if err != nil {
+		if aside != "" {
+			return fmt.Errorf("%w (the restore stopped partway; what it had already replaced is in %s)", err, aside)
+		}
 		return err
 	}
 	fmt.Printf("Restored %d files into %s. Nodes reconnect on their own: their keys and the TLS certificate are unchanged.\n", n, dir)

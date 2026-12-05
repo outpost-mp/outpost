@@ -1,0 +1,30 @@
+{"q": "Which nodes are online right now?", "tool": "cluster_status"}
+{"q": "Is node02 busy?", "tool": "cluster_status"}
+{"q": "What is loaded on the GPU machine?", "tool": "cluster_status"}
+{"q": "How loaded is the cluster?", "tool": "cluster_status"}
+{"q": "Are any of my machines offline?", "tool": "cluster_status"}
+{"q": "What models can I load?", "tool": "list_models"}
+{"q": "Which models are in the library?", "tool": "list_models"}
+{"q": "Do we have a coding model downloaded?", "tool": "list_models"}
+{"q": "How big is the biggest model we have?", "tool": "list_models"}
+{"q": "What tasks have I run lately?", "tool": "list_tasks"}
+{"q": "List my last 5 tasks.", "tool": "list_tasks"}
+{"q": "Which of my tasks failed?", "tool": "list_tasks"}
+{"q": "Show me my recent work.", "tool": "list_tasks"}
+{"q": "How is task t_ab12cd going?", "tool": "task_status"}
+{"q": "Did the tests pass for t_9f3a10?", "tool": "task_status"}
+{"q": "Is t_77aa01 waiting on me for anything?", "tool": "task_status"}
+{"q": "What did task t_ab12cd conclude?", "tool": "task_status"}
+{"q": "What files did task t_ab12cd write?", "tool": "task_files"}
+{"q": "Show me main.py from task t_9f3a10.", "tool": "task_files"}
+{"q": "Let me read the README that t_77aa01 made.", "tool": "task_files"}
+{"q": "Build a Python script that renames photos by date, with tests.", "tool": "start_task"}
+{"q": "Please write a small Go CLI that converts CSV to JSON.", "tool": "start_task"}
+{"q": "Make a to-do web page with local storage.", "tool": "start_task"}
+{"q": "Add a --verbose flag to my backup script, as a new task.", "tool": "start_task"}
+{"q": "Load qwen3-coder-30b on node02.", "tool": "load_model"}
+{"q": "Switch node01 to the 7B model.", "tool": "load_model"}
+{"q": "Put llama-3.1-8b on the gaming node.", "tool": "load_model"}
+{"q": "Unload the model on node02.", "tool": "unload_model"}
+{"q": "Free up memory on node01.", "tool": "unload_model"}
+{"q": "What is the capital of France?", "tool": ""}

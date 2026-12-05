@@ -24,7 +24,7 @@ const (
 	maxProjectReadNotes  = 20 // chips kept on one answer
 )
 
-var toolOutline = agentTool{Name: "outline", Description: "Show the declarations (functions, types, classes) of one file, or of every file below a directory, without their bodies. Cheaper than reading whole files.",
+var toolOutline = agentTool{Name: "outline", Description: "Returns the declarations (functions, types, classes) of one file or of every file below a directory, without bodies. Use when: you want the shape of the code cheaply. Not for: the code itself (use read_file).",
 	Params: objSchema(nil, map[string]any{"path": str("file or directory relative to the project root (optional: the whole project)")})}
 
 var projectReadTools = []agentTool{toolListFiles, toolReadFile, toolSearch, toolOutline}

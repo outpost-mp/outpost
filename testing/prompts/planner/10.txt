@@ -1,0 +1,1 @@
+A bash script that backs up a folder to a dated tar.gz and keeps the last 7.

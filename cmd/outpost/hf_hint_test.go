@@ -12,7 +12,7 @@ func TestHFAccessHint(t *testing.T) {
 	if h := hfAccessHint(e, false, url); !strings.Contains(h, "black-forest-labs/FLUX.1-schnell is gated") || !strings.Contains(h, "token") {
 		t.Fatalf("no token: %q", h)
 	}
-	if h := hfAccessHint(e, true, url); !strings.Contains(h, "accept the licence") {
+	if h := hfAccessHint(e, true, url); !strings.Contains(h, "accept the license") {
 		t.Fatalf("with token: %q", h)
 	}
 	if h := hfAccessHint(errors.New("Hugging Face: 404 Not Found"), false, url); h != "" {
