@@ -268,8 +268,18 @@ func trustedCopies(in []agentCopy) []agentCopy {
 
 // selectTarget returns the copy this process should switch to, if any.
 func selectTarget(agentDir string) (agentCopy, bool) {
-	copies := trustedCopies(installedCopies(agentDir))
+	all := installedCopies(agentDir)
+	copies := trustedCopies(all)
 	if pin := readPin(agentDir); pin != "" {
+		// A pinned copy the service does not trust (planted or foreign-owned) is never started, and the
+		// rollback state around it is left alone for a person to look at.
+		if len(copies) != len(all) {
+			for _, c := range all {
+				if c.version == pin && !trustedCopy(c.path) {
+					return agentCopy{}, false
+				}
+			}
+		}
 		var pinned *agentCopy
 		newer := false
 		for i := range copies {

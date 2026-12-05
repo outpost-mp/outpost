@@ -27,3 +27,16 @@ func GrantArgs(path, sid, perm string) []string {
 	}
 	return []string{path, "/grant", sid + ":" + perm}
 }
+
+// RemoveArgs takes away every grant that sid has on path (icacls /remove:g).
+func RemoveArgs(path, sid string) []string {
+	if len(sid) > 0 && sid[0] != '*' {
+		sid = "*" + sid
+	}
+	return []string{path, "/remove:g", sid}
+}
+
+// SetOwnerArgs makes sid the owner of dir and everything under it, continuing past errors.
+func SetOwnerArgs(dir, sid string) []string {
+	return []string{dir, "/setowner", sid, "/T", "/C"}
+}

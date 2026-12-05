@@ -66,6 +66,7 @@ func installNodeWindows(args []string) error {
 	exe := filepath.Join(filepath.Dir(*data), "outpost.exe")
 	if !strings.EqualFold(filepath.Clean(self), filepath.Clean(exe)) {
 		tmp := exe + ".new"
+		_ = os.Remove(tmp) // a file left there by someone else would keep its owner
 		if err := copyFile(self, tmp, 0o755); err != nil {
 			return fmt.Errorf("copy to %s: %w", exe, err)
 		}

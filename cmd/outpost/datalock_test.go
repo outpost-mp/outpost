@@ -39,3 +39,26 @@ func TestSelectTargetSkipsUntrustedCopies(t *testing.T) {
 		t.Fatalf("no copy is trusted, but %s was chosen", c.version)
 	}
 }
+
+// A pinned rollback copy the service does not trust must not be started and must not cost the rollback
+// state (the pin and held/ stay for a person to look at).
+func TestUntrustedPinnedCopyKeepsRollbackState(t *testing.T) {
+	agent := t.TempDir()
+	for _, v := range []string{"99.0.0", "98.0.0"} {
+		os.WriteFile(filepath.Join(agent, agentBinaryName(v)), []byte("x"), 0o755)
+	}
+	os.WriteFile(pinPath(agent), []byte("98.0.0\n"), 0o644)
+	os.MkdirAll(heldDir(agent), 0o755)
+	old := trustedCopy
+	defer func() { trustedCopy = old }()
+	trustedCopy = func(p string) bool { return filepath.Base(p) != agentBinaryName("98.0.0") }
+	if c, ok := selectTarget(agent); ok {
+		t.Fatalf("started %s although the pinned copy is untrusted", c.version)
+	}
+	if _, err := os.Stat(pinPath(agent)); err != nil {
+		t.Fatal("the pin was deleted")
+	}
+	if _, err := os.Stat(heldDir(agent)); err != nil {
+		t.Fatal("held/ was deleted")
+	}
+}
