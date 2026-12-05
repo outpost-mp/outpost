@@ -73,6 +73,11 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.send_header("content-type","application/json"); self.end_headers(); self.wfile.write(b'{"status":"ok"}')
     def do_POST(self):
+        # A real llama-server started with LLAMA_API_KEY refuses calls without the key
+        # (the node sends it; commands in the exec sandbox must not be able to).
+        key = os.environ.get("LLAMA_API_KEY", "")
+        if key and self.headers.get("Authorization") != "Bearer " + key:
+            self.send_response(401); self.end_headers(); self.wfile.write(b'{"error":"unauthorized"}'); return
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         if self.path.endswith("/embeddings"):
             return self.embeddings(body)
