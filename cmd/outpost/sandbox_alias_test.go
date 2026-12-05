@@ -14,6 +14,10 @@ func TestMain(m *testing.M) {
 		runSandboxChild(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "pdf-text" {
+		runPDFText()
+		return
+	}
 	// Tests delete their temporary folders as soon as they end; a state file
 	// still being written in the background would break that, so tests write
 	// in place. asyncwrite_test.go tests the background writer directly.

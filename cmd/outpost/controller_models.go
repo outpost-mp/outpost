@@ -426,6 +426,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec) {
 		return
 	}
 	c.setModelProgress(m, 0, total)
+	wants := hfWantSums(ctx, m.Repo, token, m.HFFiles) // "" where Hugging Face publishes none (small files) or the lookup failed
 	var files []ModelFile
 	var before int64
 	for i, f := range m.HFFiles {
@@ -436,6 +437,11 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec) {
 		})
 		if err != nil {
 			fail(err)
+			return
+		}
+		if wants[i] != "" && !strings.EqualFold(sum, wants[i]) {
+			os.Remove(dst)
+			fail(fmt.Errorf("%s does not match the checksum Hugging Face publishes for it; the file was removed, click Retry", local))
 			return
 		}
 		before += sizes[i]
@@ -747,4 +753,26 @@ func modelFilesPresent(dir string, files []ModelFile) bool {
 		}
 	}
 	return true
+}
+
+// hfWantSums returns the SHA-256 Hugging Face publishes for each of files (large LFS files carry it in the tree
+// listing), "" for a file without one. When the listing cannot be read it returns all "": a download is then
+// checked only for its size, as before, instead of failing because the API is down.
+func hfWantSums(ctx context.Context, repo, token string, files []string) []string {
+	out := make([]string, len(files))
+	tree, err := hfTree(ctx, repo, token)
+	if err != nil {
+		log.Printf("model checksums for %s not checked: %v", repo, err)
+		return out
+	}
+	by := map[string]string{}
+	for _, e := range tree {
+		if e.LFS != nil {
+			by[e.Path] = e.LFS.OID
+		}
+	}
+	for i, f := range files {
+		out[i] = by[f]
+	}
+	return out
 }

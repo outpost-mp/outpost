@@ -22,7 +22,7 @@ const FB_TYPES = [
 const fbType = (path) => (FB_TYPES.find(([, re]) => re.test(path)) || ['text'])[0];
 
 // The tree: folders as headings, files as links. opts.src is 'file' (a project file, with
-// a tick box for "Zip ticked files"), 'art' (a build output) or 'up' (an upload); build
+// a tick box for "Zip selected files"), 'art' (a build output) or 'up' (an upload); build
 // outputs and uploads can be deleted, a file or a whole folder at a time.
 function fbTree(list, opts) {
   const { src, depth0 = 0, del = false } = opts;
@@ -36,7 +36,7 @@ function fbTree(list, opts) {
       const k = parts.slice(0, i + 1).join('/');
       if (!seen.has(k)) { seen.add(k); out.push(`<div class="fb-dir fb-row pl${Math.min(i + depth0, 20)}"><span>${esc(d)}/</span>${delBtn(k, true)}</div>`); }
     });
-    const tick = src === 'file' ? `<input type="checkbox" class="fb-tick" value="${esc(f.path)}" aria-label="Tick ${esc(f.path)}">` : '';
+    const tick = src === 'file' ? `<input type="checkbox" class="fb-tick" value="${esc(f.path)}" aria-label="Select ${esc(f.path)}">` : '';
     out.push(`<div class="fb-row pl${Math.min(parts.length - 1 + depth0, 20)}">${tick}<a href="#" data-act="${act}" data-path="${esc(f.path)}"${src === 'art' ? ' data-art="1"' : ''}>${esc(parts[parts.length - 1])} <span class="muted">(${bytes(f.bytes)})</span></a>${delBtn(f.path, false)}</div>`);
     return out.join('');
   }).join('');
