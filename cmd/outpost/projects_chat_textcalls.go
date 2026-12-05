@@ -255,3 +255,29 @@ func withoutAskingTools(tools []agentTool) []agentTool {
 	}
 	return out
 }
+
+// maskQuoted swaps the fenced code and quoted lines of text for placeholders so block parsers do not read
+// blocks inside them (the same rule textToolCalls uses). restore puts the text back.
+func maskQuoted(text string) (string, func(string) string) {
+	segs, prot := textSegments(text)
+	var out strings.Builder
+	saved := map[string]string{}
+	for i, s := range segs {
+		if !prot[i] {
+			out.WriteString(s)
+			continue
+		}
+		key := fmt.Sprintf("\x00q%d\x00", i)
+		saved[key] = s
+		out.WriteString(key)
+	}
+	if len(saved) == 0 {
+		return text, func(s string) string { return s }
+	}
+	return out.String(), func(s string) string {
+		for k, v := range saved {
+			s = strings.Replace(s, k, v, 1)
+		}
+		return s
+	}
+}

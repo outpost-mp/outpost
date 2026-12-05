@@ -26,6 +26,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -39,6 +40,19 @@ jobs:
           # Branch name as a short slug: lower case, a-z 0-9 and -, at most 12 characters.
           SLUG=$(printf '%s' "$BRANCH" | tr 'A-Z/_' 'a-z--' | tr -cd 'a-z0-9-' | cut -c1-12 | sed 's/^-*//; s/-*$//')
           [ -n "$SLUG" ] || { echo "branch name has no usable characters"; exit 1; }
+          # Two branches can give one slug (Dev, dev_, dev/, or the same first 12 characters). The branch named exactly
+          # like the slug owns it; any other branch whose slug collides is refused, so a build is never published
+          # under another branch's name.
+          slug() { printf '%s' "$1" | tr 'A-Z/_' 'a-z--' | tr -cd 'a-z0-9-' | cut -c1-12 | sed 's/^-*//; s/-*$//'; }
+          HEADS=$(git ls-remote --heads origin) || { echo "::error::could not list the branches to check the build name"; exit 1; }
+          if [ "$SLUG" != "$BRANCH" ]; then
+            case "$SLUG" in dev|main|stable) echo "::error::branch $BRANCH would publish as the $SLUG channel; rename it"; exit 1;; esac
+            OTHERS=$(printf '%s\n' "$HEADS" | sed -n 's|^.*refs/heads/||p')
+            for other in $OTHERS; do
+              [ "$other" = "$BRANCH" ] && continue
+              if [ "$(slug "$other")" = "$SLUG" ]; then echo "::error::branch $BRANCH has the same build name ($SLUG) as the branch $other; rename one"; exit 1; fi
+            done
+          fi
           V="$(sh .github/next-version.sh)-$SLUG.$RUN"
           sed -i "s/^const Version = \".*\"/const Version = \"$V\"/" cmd/outpost/proto.go
           echo "OUTPOST_VERSION=$V" >> "$GITHUB_ENV"

@@ -134,7 +134,7 @@ func (l *llamaMgr) wake(model string) *ErrInfo {
 		return nil // another request already reloaded it
 	}
 	log.Printf("request for idle-unloaded model %s; loading it again", cold.Name)
-	if !l.loadAt(*cold, l.begin()) {
+	if !l.loadAt(*cold, l.beginLoad(cold.Name)) {
 		return errf("inference_unavailable", true, "reloading %s was replaced by another load or an unload while it was starting; try again", cold.Name)
 	}
 	l.mu.Lock()

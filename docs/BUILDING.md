@@ -37,6 +37,21 @@ base64 -d SHA256SUMS.sig > sig.bin
 openssl pkeyutl -verify -pubin -inkey pub.pem -rawin -in SHA256SUMS -sigfile sig.bin   # "Signature Verified Successfully"
 ```
 
+The private key is an environment secret (`OUTPOST_SIGNING_KEY` in the `release` environment, deployment
+branches limited to `main`), and `build.yml` runs only on `main` and names that environment. If you build releases from
+a fork, create the environment and add your own key the same way; a repository-wide secret can be read by a workflow
+on any branch.
+
+The same key signs the compatible llama.cpp builds (`llama-compat.yml`, `SHA256SUMS` and `SHA256SUMS.sig` next to the
+archives of each `llama-compat-<tag>` release). For a release made before that, run the workflow by hand on `main` with
+**sign_only** and the llama.cpp tag.
+
+**Promotion and the lab.** `promote.yml` does not require the lab update test unless the repository variable
+`OUTPOST_REQUIRE_LAB` is `true`. To use it, put the secret `OUTPOST_GITHUB_STATUS_TOKEN` (a fine-grained GitHub token for this
+repository only, "Commit statuses: Read and write") on the lab's Gitea; a lab run that includes the `update` stage and passes then
+marks the dev build's commit `lab/update` (`testing/lab_status.py`). A newer dev commit needs a new lab run before the next
+promotion; the Promote workflow's `skip_lab` input overrides it.
+
 If the key above ever differs from `release_sign.go` in the source you trust, believe the source. The
 signature does not cover someone who can push to `main`, and the programs themselves stay unsigned.
 If you would rather not trust a download at all, **build from source** (below) and compare or just

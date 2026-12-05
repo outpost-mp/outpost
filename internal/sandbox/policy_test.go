@@ -133,3 +133,19 @@ func TestExtraROTakesAFile(t *testing.T) {
 		t.Fatalf("RO %v does not hold %s", p.RO, exe)
 	}
 }
+
+func TestPolicyDevIsNarrow(t *testing.T) {
+	p := Build(Input{Mode: Basic, Dir: "/w", CacheDir: "/c", ExtraRW: []string{"/dev/dri", "/", "/dev/", "dev", ""}})
+	has := map[string]bool{}
+	for _, rw := range p.RW {
+		has[rw] = true
+	}
+	if has["/dev"] || has["/dev/"] || has["/"] || has["dev"] || has["."] {
+		t.Fatal("the whole of /dev is writable")
+	}
+	for _, want := range []string{"/dev/null", "/dev/urandom", "/dev/shm", "/dev/pts", "/dev/dri"} {
+		if !has[want] {
+			t.Errorf("missing %s in %v", want, p.RW)
+		}
+	}
+}

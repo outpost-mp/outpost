@@ -40,3 +40,10 @@ func RemoveArgs(path, sid string) []string {
 func SetOwnerArgs(dir, sid string) []string {
 	return []string{dir, "/setowner", sid, "/T", "/C"}
 }
+
+// ResetTreeArgs replaces every rule on dir and everything under it with the rules inherited from its
+// parent (icacls /reset), continuing past errors. It removes explicit rules that another account set,
+// which /grant:r alone keeps (/grant:r replaces only the named accounts' rules).
+func ResetTreeArgs(dir string) []string {
+	return []string{dir, "/reset", "/T", "/C"}
+}

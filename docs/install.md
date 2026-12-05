@@ -214,7 +214,10 @@ the node's config and models from `~/.outpost/node` into the new folder, keeps t
 controller, and removes the old LaunchAgent. `sudo outpost uninstall node` removes the service and
 keeps the data. Because the node runs as root, commands run on it (when **Exec** is on for this node) also
 run as root. *Untested on a real Mac*, including whether llama.cpp can use the GPU through Metal from a
-system service. Running `outpost node --join <token>` in a terminal still works.
+system service. Running `outpost node --join <token>` in a terminal still works. A binary downloaded
+in a browser is blocked by Gatekeeper (unsigned); clear it with `xattr -d com.apple.quarantine <file>`. The one-paste
+command downloads with `curl`, which sets no quarantine flag, so it needs nothing. A step-by-step hand test is in
+`testing/README.md` (macOS hand test).
 
 While the node runs it keeps the Mac from idle-sleeping (it runs `caffeinate -i` tied to the node's own
 process, so it stops when the node stops). A sleeping Mac misses heartbeats and drops off the controller.
@@ -495,6 +498,10 @@ node, with the reason and a one-click **Load**. How it is chosen:
    for file confinement; *strict* is refused on kernels that cannot do it, *basic* quietly does less.
    Tools installed in your home folder (`~/.cargo`, `nvm`) are hidden from commands: install them under `/usr/local`
    or `/opt`, or set `OUTPOST_SANDBOX_EXTRA_RO` (colon-separated folders) in the node's service environment.
+   Of `/dev`, commands see only `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`,
+   `/dev/ptmx`, `/dev/shm` and `/dev/pts`; disks, GPUs and other devices are out of reach. A test that needs the
+   GPU (CUDA, ROCm, Vulkan) fails in the sandbox unless you list its devices in `OUTPOST_SANDBOX_EXTRA_RW`
+   (colon-separated, for example `/dev/dri:/dev/kfd` or `/dev/nvidia0:/dev/nvidiactl:/dev/nvidia-uvm`).
    Test commands that start with a download step run with the network open for the whole step. If a build
    breaks and you suspect the sandbox, set the node to *off* and compare. Windows and macOS nodes run
    commands without a sandbox.

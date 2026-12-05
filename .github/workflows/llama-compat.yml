@@ -20,6 +20,10 @@ on:
       tag:
         description: llama.cpp release tag to build (default is the latest, e.g. b12633 or v1.0.0)
         required: false
+      sign_only:
+        description: only sign the files of the already published release for `tag` (for builds made before signing existed); builds nothing
+        type: boolean
+        default: false
       force:
         description: rebuild and re-upload every build into an already published release (to add a new build variant)
         type: boolean
@@ -37,10 +41,12 @@ env:
 
 jobs:
   check:
+    if: ${{ !inputs.sign_only }}
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.t.outputs.tag }}
       build: ${{ steps.t.outputs.build }}
+      commit: ${{ steps.t.outputs.commit }}
     steps:
       - id: t
         env:
@@ -52,9 +58,18 @@ jobs:
           [ -n "$tag" ] || tag=$(gh api repos/ggml-org/llama.cpp/releases/latest --jq .tag_name)
           echo "$tag" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$' || { echo "unexpected llama.cpp tag: $tag"; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # The commit the tag points at now. The build steps check out the same commit, so a tag that is moved
+          # between this check and the build fails the run instead of shipping other code; it is also written into
+          # the release notes so a build can be traced to the source it came from.
+          commit=$(gh api "repos/ggml-org/llama.cpp/commits/$tag" --jq .sha)
+          echo "$commit" | grep -Eq '^[0-9a-f]{40}$' || { echo "could not read the commit of llama.cpp $tag"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
           state=$(gh release view "llama-compat-$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)
           if [ "$state" = "false" ] && [ "$FORCE" = "true" ]; then
             echo "llama-compat-$tag is published; rebuilding into it (force)"
+            # Back to a draft while the archives are replaced, so no controller sees archives that do not match the
+            # signed checksums; publish signs and publishes again.
+            gh release edit "llama-compat-$tag" --repo "$GITHUB_REPOSITORY" --draft=true
             echo "build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -67,7 +82,7 @@ jobs:
           [ "$state" = "true" ] && gh release delete "llama-compat-$tag" --repo "$GITHUB_REPOSITORY" --yes
           gh release create "llama-compat-$tag" --repo "$GITHUB_REPOSITORY" --draft --prerelease --target "$GITHUB_SHA" \
             --title "llama.cpp $tag, compatible builds" \
-            --notes "Builds of llama.cpp $tag for machines the upstream release does not run on: Ubuntu 22.04 arm64 (glibc 2.35, e.g. Jetson on JetPack 6) and Intel Macs without AVX2. Outpost picks these automatically; there is nothing to download by hand."
+            --notes "Builds of llama.cpp $tag for machines the upstream release does not run on: Ubuntu 22.04 arm64 (glibc 2.35, e.g. Jetson on JetPack 6) and Intel Macs without AVX2. Outpost picks these automatically; there is nothing to download by hand. Source: github.com/ggml-org/llama.cpp at commit $commit."
           echo "build=true" >> "$GITHUB_OUTPUT"
 
   build:
@@ -88,7 +103,11 @@ jobs:
       - name: Get llama.cpp
         env:
           TAG: ${{ needs.check.outputs.tag }}
-        run: git clone --depth 1 --branch "$TAG" https://github.com/ggml-org/llama.cpp.git llama.cpp
+          COMMIT: ${{ needs.check.outputs.commit }}
+        run: |
+          git clone --depth 1 --branch "$TAG" https://github.com/ggml-org/llama.cpp.git llama.cpp
+          got=$(git -C llama.cpp rev-parse HEAD)
+          [ "$got" = "$COMMIT" ] || { echo "llama.cpp $TAG is now at $got, not $COMMIT: the tag moved during this run"; exit 1; }
 
       - name: Build (Ubuntu 22.04 arm64)
         if: matrix.name == 'ubuntu22-arm64'
@@ -170,11 +189,40 @@ jobs:
 
   publish:
     needs: [check, build]
-    if: needs.check.outputs.build == 'true'
+    # Only main signs: the signing key is in the `release` environment, limited to main in the repository settings.
+    if: needs.check.outputs.build == 'true' && github.ref == 'refs/heads/main'
+    environment: release
     runs-on: ubuntu-24.04
     steps:
-      - name: Publish the release (all builds succeeded)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sign the builds (SHA256SUMS and SHA256SUMS.sig)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTPOST_SIGNING_KEY: ${{ secrets.OUTPOST_SIGNING_KEY }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: sh .github/sign-release-assets.sh "llama-compat-$TAG" 'llama-*'
+      - name: Publish the release (all builds succeeded and are signed)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
         run: gh release edit "llama-compat-$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+
+  sign:
+    # For releases published before signing existed: run by hand with sign_only and the llama.cpp tag.
+    if: inputs.sign_only && github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sign the files of the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTPOST_SIGNING_KEY: ${{ secrets.OUTPOST_SIGNING_KEY }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "$TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$' || { echo "give the llama.cpp tag, e.g. v1.1.0"; exit 1; }
+          sh .github/sign-release-assets.sh "llama-compat-$TAG" 'llama-*'

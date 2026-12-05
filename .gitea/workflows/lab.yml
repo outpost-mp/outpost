@@ -13,6 +13,10 @@ name: Lab
 #   OUTPOST_LAB_PASSWORD     optional: the admin password; the features stage needs it for routes that refuse API tokens
 #                            (users, sessions, TLS, backup); those checks are skipped without it
 #   OUTPOST_LAB_FINGERPRINT  optional: the controller certificate's SHA-256 (Settings shows it)
+#   OUTPOST_GITHUB_STATUS_TOKEN  optional: a fine-grained GitHub token for this repository only with "Commit statuses:
+#                            Read and write". With it, a passed run that included the update stage marks the dev commit the
+#                            controller runs as lab/update = success, which promote.yml requires when the GitHub repository
+#                            variable OUTPOST_REQUIRE_LAB is "true". Without it nothing is posted.
 # See testing/README.md, "Lab checks".
 on:
   workflow_dispatch:
@@ -70,3 +74,10 @@ jobs:
       - name: Feature report
         if: always()
         run: cat feature-report.md 2>/dev/null || true
+      - name: Mark the dev commit as lab-tested (update stage only)
+        if: success() && contains(github.event.inputs.stages, 'update')
+        env:
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
+          OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
+          OUTPOST_GITHUB_STATUS_TOKEN: ${{ secrets.OUTPOST_GITHUB_STATUS_TOKEN }}
+        run: python3 testing/lab_status.py

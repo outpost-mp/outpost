@@ -7,13 +7,17 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +43,7 @@ type Connector struct {
 	Tools      []mcpToolInfo     `json:"tools,omitempty"`
 	Refreshed  time.Time         `json:"refreshed,omitempty"`
 	Error      string            `json:"error,omitempty"`
+	Changed    []string          `json:"changed,omitempty"` // tools whose description or schema changed on a refresh: back to Ask until reviewed
 }
 
 type connStore struct {
@@ -116,6 +121,8 @@ type connectorView struct {
 	Tools      []mcpToolInfo     `json:"tools"`
 	Refreshed  time.Time         `json:"refreshed,omitempty"`
 	Error      string            `json:"error,omitempty"`
+	Changed    []string          `json:"changed,omitempty"`
+	Warning    string            `json:"warning,omitempty"`
 }
 
 func viewOf(x *Connector) connectorView {
@@ -129,7 +136,40 @@ func viewOf(x *Connector) connectorView {
 		tools[i] = t
 	}
 	return connectorView{ID: x.ID, Name: x.Name, URL: x.URL, HeaderName: x.HeaderName, HasHeader: x.HeaderEnc != "", Everyone: x.Everyone,
-		Policies: pol, Tools: tools, Refreshed: x.Refreshed, Error: x.Error}
+		Policies: pol, Tools: tools, Refreshed: x.Refreshed, Error: x.Error, Changed: x.Changed, Warning: connWarning(x)}
+}
+
+// connWarning: a header sent over plain http to another machine travels unencrypted.
+func connWarning(x *Connector) string {
+	u, err := url.Parse(x.URL)
+	if err != nil || u.Scheme != "http" || x.HeaderEnc == "" {
+		return ""
+	}
+	if ip := net.ParseIP(u.Hostname()); u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()) {
+		return ""
+	}
+	return "The address is plain http://, so the header is not encrypted on the way."
+}
+
+// mcpToolSig is a short fingerprint of what a tool says it is and takes. When it changes, a standing "always"
+// for the tool no longer applies: the admin and each person must say yes again.
+func mcpToolSig(t mcpToolInfo) string {
+	sch, _ := json.Marshal(t.Schema) // map keys are sorted, so the encoding is canonical
+	ro := "w"
+	if t.ReadOnly { // the hint decides whether a tool may chain after a reply, so flipping it is a change too
+		ro = "r"
+	}
+	h := sha256.Sum256([]byte(t.Description + "\x00" + string(sch) + "\x00" + ro))
+	return hex.EncodeToString(h[:])[:12]
+}
+
+func connToolByName(tools []mcpToolInfo, name string) (mcpToolInfo, bool) {
+	for _, t := range tools {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return mcpToolInfo{}, false
 }
 
 // connectorsFor lists the connectors a person may use.
@@ -225,6 +265,7 @@ func (c *Controller) applyConnReq(x *Connector, req connReq) error {
 			default:
 				return fmt.Errorf("policy for %s must be ask, always or off", tool)
 			}
+			x.Changed = slices.DeleteFunc(slices.Clone(x.Changed), func(n string) bool { return n == tool }) // reviewed
 		}
 	}
 	if x.Name == "" {
@@ -253,23 +294,65 @@ func (c *Controller) refreshConnector(ctx context.Context, id string) {
 	if err != nil {
 		errMsg = err.Error()
 	}
+	c.applyRefresh(id, tools, errMsg)
+	c.pruneConnAllowed()
+}
+
+func (c *Controller) applyRefresh(id string, tools []mcpToolInfo, errMsg string) {
 	c.conn.mu.Lock()
 	defer c.conn.mu.Unlock()
 	for _, y := range c.conn.items {
 		if y.ID == id {
 			if errMsg == "" {
 				sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
+				changed := slices.Clone(y.Changed)
+				for _, nt := range tools {
+					// A tool that already existed and now says or takes something else drops a standing "always".
+					if ot, had := connToolByName(y.Tools, nt.Name); had && mcpToolSig(ot) != mcpToolSig(nt) {
+						if y.Policies[nt.Name] == connAlways {
+							delete(y.Policies, nt.Name)
+						}
+						if !slices.Contains(changed, nt.Name) {
+							changed = append(changed, nt.Name)
+						}
+					}
+				}
 				y.Tools = tools
 				for t := range y.Policies { // a policy for a tool the server no longer has goes away
 					if !hasMCPTool(tools, t) {
 						delete(y.Policies, t)
 					}
 				}
+				y.Changed = slices.DeleteFunc(changed, func(n string) bool { return !hasMCPTool(tools, n) })
 			}
 			y.Error, y.Refreshed = errMsg, time.Now()
 		}
 	}
 	_ = c.connSaveLocked()
+}
+
+// pruneConnAllowed drops saved "Always allow" keys of connector tools that are gone or whose fingerprint changed.
+func (c *Controller) pruneConnAllowed() {
+	c.conn.mu.Lock()
+	c.connLoadLocked()
+	valid := map[string]bool{}
+	for _, x := range c.conn.items {
+		for _, t := range x.Tools {
+			valid[connKind(x.ID, t.Name, mcpToolSig(t))] = true
+		}
+	}
+	c.conn.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	dirty := false
+	for _, u := range c.users {
+		n := len(u.Prefs.AlwaysAllow)
+		u.Prefs.AlwaysAllow = slices.DeleteFunc(u.Prefs.AlwaysAllow, func(k string) bool { return strings.HasPrefix(k, "mcp:") && !valid[k] })
+		dirty = dirty || len(u.Prefs.AlwaysAllow) != n
+	}
+	if dirty {
+		c.saveUsersLocked()
+	}
 }
 
 func hasMCPTool(tools []mcpToolInfo, name string) bool {
@@ -389,6 +472,7 @@ func (c *Controller) handleDeleteConnector(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	c.pruneConnAllowed()
 	c.audit(r, "connector.delete", name)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -531,32 +615,49 @@ func (cn *connectorTools) has(name string) bool {
 	return ok
 }
 
-func connKind(connID, tool string) string { return "mcp:" + connID + ":" + tool }
+func connKind(connID, tool, sig string) string { return "mcp:" + connID + "@" + sig + ":" + tool }
 
 // run executes one call, asking first unless the tool's policy or the person's "Always allow" says not to.
-func (cn *connectorTools) run(ctx context.Context, ct *clusterTools, name string, args map[string]any) string {
+func (cn *connectorTools) run(ctx context.Context, ct *clusterTools, name string, args map[string]any, fromText bool) string {
 	it, ok := cn.items[name]
 	if !ok {
 		return "Error: unknown tool " + name + "."
 	}
-	x, t := it.conn, it.tool
-	if cur := cn.c.connByID(x.ID); cur == nil || cur.policy(t.Name) == connOff {
+	x := it.conn
+	cur := cn.c.connByID(x.ID)
+	if cur == nil || cur.policy(it.tool.Name) == connOff {
 		return "Error: this tool has been switched off."
 	}
+	// Judge the tool as it is now: if the server changed it since this answer began, the old description
+	// is not what the person was shown, so the standing "always" does not carry over.
+	t, found := connToolByName(cur.Tools, it.tool.Name)
+	if !found {
+		return "Error: the connector no longer offers this tool."
+	}
+	x = cur
+	kind := connKind(x.ID, t.Name, mcpToolSig(t))
 	// A call that leaves Outpost is never silent once the answer read outside text from another source
 	// (the web, a document, another connector): that text could be steering the model.
 	other := ct.taintedApartFrom(x.ID)
-	if other || (x.policy(t.Name) != connAlways && !ct.c.alwaysAllowed(ct.uid, connKind(x.ID, t.Name))) {
-		quote, _ := json.MarshalIndent(args, "", "  ")
-		q := string(quote)
-		if r := []rune(q); len(r) > 600 {
-			q = string(r[:600]) + "…"
-		}
+	// Once this connector has answered in this answer, its text may steer the model too: a tool that can change
+	// things (the server's own hint is false or missing) asks again whatever "always" says. Read-only tools chain.
+	ct.mu.Lock()
+	replied := ct.connSrc[x.ID]
+	ct.mu.Unlock()
+	writeAfterReply := replied && !t.ReadOnly
+	// A call written as text in an answer that already holds outside text (any source, this connector's own reply
+	// included) may be an echo of what the model read: the card shows, whatever the policy or Always allow says (AT-9).
+	echo := fromText && ct.isTainted()
+	if other || writeAfterReply || echo || (x.policy(t.Name) != connAlways && !ct.c.alwaysAllowed(ct.uid, kind)) {
 		note := "From the connector “" + x.Name + "”. It runs on that server, outside Outpost."
 		if other {
 			note += " This answer read outside text first."
+		} else if echo {
+			note += " The call was written as text in an answer that read outside text."
+		} else if writeAfterReply {
+			note += " This connector already replied in this answer and this tool can change things."
 		}
-		if !ct.confirmAlways(other, ctx, connKind(x.ID, t.Name), "Use "+t.Name+" on "+x.Name+"?", "", q, note) {
+		if !ct.confirmAlways(other || writeAfterReply || echo, ctx, kind, "Use "+t.Name+" on "+x.Name+"?", "", connArgsText(args), note) {
 			return actionDeclined
 		}
 	}
@@ -578,6 +679,39 @@ func (cn *connectorTools) run(ctx context.Context, ct *clusterTools, name string
 		prefix = "The outside server " + x.Name + " reported an error:\n"
 	}
 	return prefix + text
+}
+
+// connArgsText shows every argument on the approval card: long values are cut one by one, never a whole key
+// (a model steered by outside text could otherwise hide "to" or "url" behind a long first value).
+func connArgsText(args map[string]any) string {
+	const perValue, total = 400, 4000
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString("{")
+	for i, k := range keys {
+		vb, _ := json.Marshal(args[k])
+		v := []rune(string(vb))
+		val := string(v)
+		if len(v) > perValue {
+			val = string(v[:perValue]) + fmt.Sprintf("… (%d more characters)", len(v)-perValue)
+		}
+		kb, _ := json.Marshal(k)
+		line := "\n  " + string(kb) + ": " + val
+		if i < len(keys)-1 {
+			line += ","
+		}
+		if b.Len()+len(line) > total {
+			b.WriteString("\n  … and more: " + clipText(strings.Join(keys[i:], ", "), 600))
+			break
+		}
+		b.WriteString(line)
+	}
+	b.WriteString("\n}")
+	return b.String()
 }
 
 // connSameOrigin: scheme, host and port match.

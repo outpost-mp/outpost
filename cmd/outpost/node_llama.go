@@ -195,6 +195,7 @@ func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress
 type llamaMgr struct {
 	n        *Node
 	mu       sync.Mutex
+	newest   string // model named by the newest ticket when it was a load ("" for any other request)
 	cmd      *exec.Cmd
 	exited   chan struct{} // closed by watch once cmd.Wait returns (Wait must run only once)
 	port     int
@@ -266,7 +267,11 @@ func freePort() (int, error) {
 
 // errSuperseded says a load was replaced by a newer request (another load, an unload, lending
 // memory) while it was running. It stops quietly: the newer request owns the node now.
-var errSuperseded = errors.New("replaced by a newer request")
+var errSuperseded = errors.New(opReplaced)
+
+// opReplaced is the reason a load reports when a newer request replaced it. The controller treats
+// exactly this text as quiet: it ends the load's waiter but is not a failure to show or notify about.
+const opReplaced = "replaced by a newer request"
 
 // begin takes a ticket for a new request: it is called in arrival order, before the work
 // is handed to a goroutine. When two requests both reach the point of stopping the server,
@@ -276,7 +281,24 @@ func (l *llamaMgr) begin() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.seq++
+	l.newest = ""
 	return l.seq
+}
+
+// beginLoad is begin for a load of model name.
+func (l *llamaMgr) beginLoad(name string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seq++
+	l.newest = name
+	return l.seq
+}
+
+// newestLoadIs reports whether the newest request is a load of model name (it reports its own result).
+func (l *llamaMgr) newestLoadIs(name string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.newest == name
 }
 
 // stop is a deliberate stop (unload, replace, shutdown): nothing is kept to reload. Every
@@ -347,7 +369,7 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 }
 
 // load is a request that takes its own ticket (boot autoload, idle wake).
-func (l *llamaMgr) load(ml ModelLoad) { l.loadAt(ml, l.begin()) }
+func (l *llamaMgr) load(ml ModelLoad) { l.loadAt(ml, l.beginLoad(ml.Name)) }
 
 // loadAt runs a load for the request that holds ticket want (from begin). It reports false when a newer
 // request replaced it (nothing is reported to the controller then).

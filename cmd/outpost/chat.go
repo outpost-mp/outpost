@@ -594,6 +594,8 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		ch.mu.Unlock()
 		taskLive.changed("chat_" + ch.ID)
 	})
+	outFlag := &outsideFlag{}
+	ctx = context.WithValue(ctx, outsideKey{}, outFlag) // set by whatever reads outside text in this answer
 	go func() {
 		defer cancel()
 		started := func() {
@@ -621,12 +623,15 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			msg = c.answerChatRun(sctx, ch.ID, pref, hist, askMem, run, started)
 		}
 		found.apply(&msg)
-		msg.Outside = proj != nil && (pj.tainted() || chatOutside(ch))
+		// The mark is saved on the answer in every chat (not only projects), so the next turns still ask first (AT-2).
+		// Only this answer's own reads and the message it answers count, never older marks: otherwise one mark would
+		// copy itself onto every later answer and never lapse.
+		msg.Outside = outFlag.get() || pj.tainted() || lastUserOutside(ch)
 		if pref != chatResearch && msg.Error == "" {
 			switch {
 			case cloud:
 			case proj != nil:
-				c.applyProjectBlocks(ch, proj, &msg, scope, pj.tainted() || chatOutside(ch))
+				c.applyProjectBlocks(ch, proj, &msg, scope, outFlag.get() || pj.tainted() || chatOutside(ch))
 			default:
 				msg.Text, msg.Offer = c.takeOffer(msg.Text, scope)
 			}
@@ -873,6 +878,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	if loadedModel := loaded; !smallModel(loadedModel) {
 		clusterOn := c.clusterToolsOn()
 		if ct = c.newClusterTools(chatID, pj == nil, node); ct != nil {
+			ct.flag = outsideFrom(ctx) // what this answer reads through the tools marks it (not the history's mark)
 			ct.noCluster = !clusterOn
 			ct.conn = c.newConnectorTools(chatID, ct.user) // outside MCP servers: only for a node's model, never a cloud one
 			if clusterOn || ct.conn != nil {
@@ -905,6 +911,12 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	default:
 		brief, n2 := c.chatSearchBrief(ctx, chatID, hist)
 		note = joinNotes(note, n2)
+		if brief != "" { // web text from a cloud search is in this answer (AT-6)
+			outsideFrom(ctx).set()
+			if ct != nil {
+				ct.setTainted()
+			}
+		}
 		hist = withSearchBrief(withSearchBrief(hist, brief), pre)
 		if ct != nil {
 			out, _, err = c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, chatToolset{})

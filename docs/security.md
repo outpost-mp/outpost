@@ -34,8 +34,8 @@ a few people you invited.
 - **`authAPI` does not look up whether the token's owner is still active.** Disabling a person deletes their tokens, so this is
   not reachable today; a future "suspend without deleting tokens" feature must add the check.
 - **Any signed-in person can make the controller fetch a link** (`POST /api/chats/doc-url`, web look-ups). Private and loopback
-  addresses are refused unless an admin turns on *Allow links to internal addresses*; redirects are re-checked. With that
-  setting on, any user can read pages on the LAN through the controller.
+  addresses are refused unless an admin turns on *Allow links to internal addresses*, and then only for admins' own links
+  (a plain user's links are always refused); redirects are re-checked.
 - **Admins see only their own items** by design; there is no everyone's-tasks view. The Users page is the only cross-person view.
 - **One shared model queue.** A person can fill the cluster with work; there are no per-person quotas or priorities (dropped by
   the owner).

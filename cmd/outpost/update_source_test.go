@@ -255,3 +255,27 @@ func TestUpdateCheckInterval(t *testing.T) {
 		t.Fatalf("reset: %v", c.ghInterval())
 	}
 }
+
+// GitHub ignores case in repository names, so the official repository in any capitals is the default source,
+// which keeps the signature check on and is saved as "default".
+func TestOfficialRepoAnyCaseIsSigned(t *testing.T) {
+	for _, in := range []string{"Outpost-MP/outpost", "outpost-mp/Outpost", "https://github.com/OUTPOST-MP/OUTPOST", "https://github.com/outpost-mp/outpost.git", "github.com/Outpost-MP/Outpost/"} {
+		src, err := parseUpdateSource(in, "")
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		if src != defaultSource() {
+			t.Errorf("%q parsed to %+v, want the default source", in, src)
+		}
+		if !sumsSigRequired(src, "") {
+			t.Errorf("%q: signature not required", in)
+		}
+		if src.stored() != "" {
+			t.Errorf("%q is stored as %q, want the default (empty)", in, src.stored())
+		}
+	}
+	other, err := parseUpdateSource("outpost-mp/outpost-fork", "")
+	if err != nil || other == defaultSource() || sumsSigRequired(other, "") {
+		t.Errorf("a different repository must stay a custom source: %+v %v", other, err)
+	}
+}

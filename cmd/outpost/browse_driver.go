@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -306,6 +307,20 @@ func (p *browsePage) pump(ctx context.Context) {
 					}
 					p.console = append(p.console, "uncaught: "+d)
 				}
+			case "Fetch.requestPaused":
+				var e struct {
+					RequestID string `json:"requestId"`
+					Request   struct {
+						URL string `json:"url"`
+					} `json:"request"`
+				}
+				if json.Unmarshal(ev.Params, &e) == nil {
+					ok := browseURLAllowed(e.Request.URL)
+					if !ok && len(p.failed) < browseKeepLogs {
+						p.failed = append(p.failed, "blocked "+clipText(e.Request.URL, 200))
+					}
+					go p.answerPaused(ctx, e.RequestID, ok)
+				}
 			case "Network.loadingFailed":
 				var e struct {
 					ErrorText string `json:"errorText"`
@@ -328,6 +343,31 @@ func (p *browsePage) pump(ctx context.Context) {
 			p.mu.Unlock()
 		}
 	}
+}
+
+// browseURLAllowed is the page's network rule: local files, inline data and the machine itself only.
+// --host-resolver-rules blocks names, but not addresses written as numbers, so every request is checked.
+func browseURLAllowed(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "file", "data", "blob", "about":
+		return true
+	case "http", "https", "ws", "wss":
+		h := strings.ToLower(u.Hostname())
+		return h == "localhost" || h == "127.0.0.1"
+	}
+	return false
+}
+
+func (p *browsePage) answerPaused(ctx context.Context, id string, ok bool) {
+	if ok {
+		_, _ = p.c.call(ctx, p.session, "Fetch.continueRequest", map[string]any{"requestId": id})
+		return
+	}
+	_, _ = p.c.call(ctx, p.session, "Fetch.failRequest", map[string]any{"requestId": id, "errorReason": "BlockedByClient"})
 }
 
 func (p *browsePage) settle(ctx context.Context, d time.Duration) {
@@ -365,6 +405,9 @@ func browseRun(ctx context.Context, c *cdpClient, pageURL string, acts []browseA
 		if _, err := c.call(ctx, p.session, m, nil); err != nil {
 			return nil, err
 		}
+	}
+	if _, err := c.call(ctx, p.session, "Fetch.enable", map[string]any{"patterns": []map[string]string{{"urlPattern": "*"}}}); err != nil {
+		return nil, err
 	}
 	if _, err := c.call(ctx, p.session, "Page.navigate", map[string]any{"url": pageURL}); err != nil {
 		return nil, err
@@ -412,7 +455,7 @@ func browseRun(ctx context.Context, c *cdpClient, pageURL string, acts []browseA
 	if err := json.Unmarshal([]byte(snap), &s); err != nil {
 		return nil, fmt.Errorf("could not read the page: %v", err)
 	}
-	out.Title, out.URL, out.Text = s.Title, s.URL, s.Text
+	out.Title, out.URL, out.Text = clipText(s.Title, 300), clipText(s.URL, 2000), s.Text
 	if len(out.Text) > browseMaxText { // the node keeps only the last 64 KiB of output, so stay well under it
 		out.Text = out.Text[:browseMaxText] + "\n…(page text cut)"
 	}
@@ -443,6 +486,33 @@ func (p *browsePage) key(ctx context.Context, k string) error {
 	return nil
 }
 
+// browseNoLocalNet is what the model and the owner read when an app cannot start here: a strict sandbox that
+// could not use a network namespace blocks TCP with Landlock, localhost included.
+const browseNoLocalNet = "this node's strict sandbox blocks local network connections, so the app cannot be started or opened here. Open project files instead (such as index.html), or set this node's sandbox to basic"
+
+// localListenProbe checks that this process may listen on the loopback interface. A variable so tests can
+// stand in for a blocked sandbox.
+var localListenProbe = func() error {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	return l.Close()
+}
+
+// shortTempDir makes a folder with a short path for the browser's socket. Inside the exec sandbox TMPDIR is
+// under the job folder, whose path can be long; /dev/shm is writable there and short. Not found: use TMPDIR as is.
+func shortTempDir() (string, bool) {
+	if len(os.TempDir()) < 60 { // short enough already; /dev/shm is memory, so do not leave folders there needlessly
+		return "", false
+	}
+	if st, err := os.Stat("/dev/shm"); err != nil || !st.IsDir() {
+		return "", false
+	}
+	d, err := os.MkdirTemp("/dev/shm", "ob")
+	return d, err == nil
+}
+
 // ---- the subcommand ----
 
 // runBrowseDriver is `outpost browse-driver --chrome BIN --target T [--actions JSON] [--start CMD --wait-url URL]`.
@@ -470,6 +540,9 @@ func runBrowseDriver(args []string) int {
 		return fail("%v", err)
 	}
 	if *start != "" {
+		if err := localListenProbe(); err != nil {
+			return fail("%s", browseNoLocalNet)
+		}
 		if _, err := browseTarget(*waitURL, cwd); err != nil || !strings.HasPrefix(*waitURL, "http") {
 			return fail("--wait-url must be a local http address")
 		}
@@ -510,6 +583,10 @@ func runBrowseDriver(args []string) int {
 		"--disable-background-networking", "--user-data-dir=" + profile, "--window-size=1280,900",
 		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "about:blank"}
 	cmd := exec.CommandContext(context.Background(), *chrome, cargs...)
+	if tmp, ok := shortTempDir(); ok { // Chromium puts a unix socket in TMPDIR, and its path may not exceed about 100 characters
+		defer os.RemoveAll(tmp)
+		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
+	}
 	cmd.ExtraFiles = []*os.File{toChromeR, fromChromeW} // file descriptors 3 and 4 in the browser
 	setProcGroup(cmd)
 	if err := cmd.Start(); err != nil {
@@ -524,7 +601,10 @@ func runBrowseDriver(args []string) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	b, _ := json.Marshal(res)
-	fmt.Println(string(b))
+	// Without HTML escaping: "<" as \u003c would make a page full of markup six times longer and push
+	// the answer past what the node keeps of a command's output.
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(res)
 	return 0
 }

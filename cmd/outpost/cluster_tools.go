@@ -65,6 +65,7 @@ type clusterTools struct {
 	conn      *connectorTools
 	noCluster bool
 	connSrc   map[string]bool // connectors whose replies are in this answer
+	flag      *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
 }
 
 // newClusterTools is nil when the chat has no owner account that may use them or the setting is off.
@@ -97,6 +98,7 @@ func (ct *clusterTools) setTainted() {
 	ct.mu.Lock()
 	ct.tainted = true
 	ct.mu.Unlock()
+	ct.flag.set()
 }
 
 func (ct *clusterTools) isTainted() bool {
@@ -113,6 +115,7 @@ func (ct *clusterTools) setConnTainted(id string) {
 	}
 	ct.connSrc[id] = true
 	ct.mu.Unlock()
+	ct.flag.set()
 }
 
 // taintedApartFrom: outside text from a source other than this connector (the web, a document, another connector).
@@ -236,7 +239,9 @@ func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) st
 		return "Error: this tool is not available to the person you are talking to."
 	}
 	if ct.conn.has(call.Name) {
-		return searchClip(ct.conn.run(ctx, ct, call.Name, args), capChars)
+		// A call the model wrote as text (textToolCalls gives those the id "textN") may be an echo of a line it read.
+		fromText := strings.HasPrefix(call.ID, "text")
+		return searchClip(ct.conn.run(ctx, ct, call.Name, args, fromText), capChars)
 	}
 	text, _ := ct.exec(ctx, call.Name, args)
 	return searchClip(text, capChars)
@@ -263,12 +268,18 @@ func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any)
 	case "task_status":
 		id := argStr(a, "task_id")
 		out, isErr := c.taskStatusFor(id, ct.uid, false)
+		if c.taskOutsideByID(id) { // the task read outside text; what it wrote may repeat it
+			ct.setTainted()
+		}
 		ct.note("Checked task " + id)
 		return out, !isErr
 	case "task_files":
 		id := argStr(a, "task_id")
 		if t := c.getTask(id); t == nil || !owns(ct.uid, t.Owner) {
 			return "no such task", false
+		}
+		if c.taskOutsideByID(id) {
+			ct.setTainted()
 		}
 		ct.note("Read files of task " + id)
 		out, isErr := c.mcpTool(ctx, "get_files", a)
@@ -302,7 +313,9 @@ const actionDeclined = "The person did not approve this, so it was not done. Say
 
 // confirm shows the card and waits; the yes also covers a typed command.
 func (ct *clusterTools) confirm(ctx context.Context, kind, title, what, quote, note string) bool {
-	return ct.confirmAlways(ct.isTainted(), ctx, kind, title, what, quote, note)
+	// A chat with connectors on takes its tool descriptions from outside servers, so Always allow does not apply
+	// to cluster actions there either (AT-12).
+	return ct.confirmAlways(ct.isTainted() || ct.conn != nil, ctx, kind, title, what, quote, note)
 }
 
 // confirmAlways is confirm where the caller says whether "Always allow" must be ignored (outside text is in the answer).

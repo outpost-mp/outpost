@@ -13,19 +13,51 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 )
 
 // WriteFileAtomic replaces path with b. The file gets mode (subject to umask
 // on creation, then set exactly with Chmod).
 func WriteFileAtomic(path string, b []byte, mode os.FileMode) error {
-	return writeAtomic(path, b, mode, false)
+	return noteSave(writeAtomic(path, b, mode, false))
 }
 
 // WriteFileAtomicBackup is WriteFileAtomic that first keeps the current file as
 // path+".bak", so a file damaged later (by the disk, or a bug) can still be
 // recovered from the previous save. See loadJSONWithBackup.
 func WriteFileAtomicBackup(path string, b []byte, mode os.FileMode) error {
-	return writeAtomic(path, b, mode, true)
+	return noteSave(writeAtomic(path, b, mode, true))
+}
+
+var saveState struct {
+	mu    sync.Mutex
+	fails int
+	err   string
+}
+
+// noteSave counts consecutive failed saves so the web UI can say that the
+// controller cannot save (disk full, read-only disk) instead of only logging it.
+func noteSave(err error) error {
+	saveState.mu.Lock()
+	defer saveState.mu.Unlock()
+	if err == nil {
+		saveState.fails, saveState.err = 0, ""
+	} else {
+		saveState.fails++
+		saveState.err = err.Error()
+	}
+	return err
+}
+
+// SaveFailing reports the last error once at least two saves in a row failed
+// (one failure can be a passing glitch); it is empty after any good save.
+func SaveFailing() string {
+	saveState.mu.Lock()
+	defer saveState.mu.Unlock()
+	if saveState.fails >= 2 {
+		return saveState.err
+	}
+	return ""
 }
 
 func writeAtomic(path string, b []byte, mode os.FileMode, backup bool) error {

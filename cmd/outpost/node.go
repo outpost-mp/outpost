@@ -513,10 +513,15 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.load":
 			var ml ModelLoad
 			if json.Unmarshal(env.Body, &ml) == nil {
-				want := n.llama.begin() // the ticket is taken in arrival order, here, not in the goroutine
+				want := n.llama.beginLoad(ml.Name) // the ticket is taken in arrival order, here, not in the goroutine
 				go func() {
 					if !n.llama.loadAt(ml, want) {
-						return // replaced by a newer request, which saves its own state
+						// Replaced by a newer request, which saves its own state. Tell the controller's waiter,
+						// unless the newer request is a load of this same model: that one reports its own result.
+						if !n.llama.newestLoadIs(ml.Name) {
+							n.opStatus("model.load", ml.Name, "failed", 0, 0, opReplaced)
+						}
+						return
 					}
 					if m, _, _, _ := n.llama.status(); m == ml.Name {
 						n.saveAutoload(&ml)
@@ -1049,7 +1054,7 @@ func (n *Node) runJob(jd JobDispatch) {
 			extraRO = append(extraRO, selfExe) // a helper must be able to run itself under Landlock
 		}
 		pol := buildSandboxPolicy(sandboxInput{Mode: mode, Dir: dir, ToolDir: n.toolchainDir(), CacheDir: cacheDir, StoreDir: n.pkgStoreDir(),
-			GoBin: n.goBinDirIfAny(), HostEnv: os.Environ(), ExtraRO: extraRO, Argv: spec.Argv, Env: spec.Env, Network: spec.Network})
+			GoBin: n.goBinDirIfAny(), HostEnv: os.Environ(), ExtraRO: extraRO, ExtraRW: filepath.SplitList(os.Getenv("OUTPOST_SANDBOX_EXTRA_RW")), Argv: spec.Argv, Env: spec.Env, Network: spec.Network})
 		_ = os.MkdirAll(pol.Tmp, 0o700)
 		if e := sandboxWrap(cmd, pol); e != nil {
 			fail(e)

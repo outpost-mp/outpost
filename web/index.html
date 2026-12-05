@@ -597,6 +597,7 @@
             <label class="toggle"><input type="radio" name="tok-scope" value="mcp"> <span><b>MCP only</b>: the MCP server (<code>/mcp</code>) and nothing else. For Claude Code, Claude Desktop and other MCP clients.</span></label>
             <label class="toggle"><input type="radio" name="tok-scope" value="run"> <span><b>Run saved tasks</b>: start a <b>Headless</b> saved task and read how it is going (<code>POST /api/templates/&lt;id&gt;/run</code>, <code>GET …/status</code>) and nothing else. For webhooks, cron and CI.</span></label>
             <label class="toggle"><input type="radio" name="tok-scope" value="full"> <span><b>Full access</b>: everything you can do signed in, including settings, nodes, updates and tasks. Only for your own scripts.</span></label>
+            <label class="toggle hidden" id="tok-held-row"><input type="checkbox" id="tok-held"> <span><b>May approve held plans</b>: a plan is held for your click when text from outside (a web page, a file someone sent) was involved. Leave this off unless a script you trust must approve those too.</span></label>
           </div>
           <div class="note hidden u6" id="tok-new"></div>
         </div>
@@ -637,7 +638,7 @@
           <label for="set-chatsearchwith">Search with</label>
           <select id="set-chatsearchwith"><option value="local">The local model itself (built-in DuckDuckGo search, free; Brave as failover)</option><option value="">Claude (Claude API key and the model above)</option><option value="openrouter">OpenRouter (OpenRouter key and its model, any model, including Claude Opus)</option></select>
           <p class="hint">With this on, chats can use the web, and project chats look up names they do not know with the free built-in search. <b>The local model itself</b> gets two tools, web_search and read_page, and the controller runs them while it answers (up to 4 rounds): searches go to DuckDuckGo, and to Brave if you saved a key below and DuckDuckGo is blocked. Pages are read as text, never from internal addresses. Models that cannot call tools reliably (or of about 3B parameters and smaller) search once and then answer. The other two options: each chat message first asks a cloud model to search the web and write a short sourced brief, which the local model then uses. Claude uses its own search tool (about $0.01 per search, up to 3). OpenRouter uses its web search plugin with the OpenRouter model chosen in the OpenRouter card (roughly $0.004 per result, billed by OpenRouter on top of the model cost). Needs the matching API key; without one, or if the search fails, the chat is still answered and a note says why the web was not used. Off by default.</p>
-          <label class="check"><input type="checkbox" id="set-webprivate"> Allow pasted links to reach internal addresses (loopback, LAN). Off blocks them.</label>
+          <label class="check"><input type="checkbox" id="set-webprivate"> Allow admins' pasted links to reach internal addresses (loopback, LAN). Other accounts are always blocked.</label>
           <div class="modal-foot"><button class="primary" id="set-save">Save defaults</button></div>
         </div>
         <div class="section-head"><h2>Running tasks</h2></div>
@@ -1002,6 +1003,20 @@
     </details>
     <div class="error-msg hidden" id="load-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button id="load-prof-save" type="button">Save these settings…</button><button class="primary" id="load-go">Load</button></div>
+  </div>
+</div>
+
+<div id="modal-share" class="overlay hidden">
+  <div class="modal">
+    <h3>Share a read-only link</h3>
+    <p class="hint">Anyone who has the link can read this task's conversation, plan and files, without signing in, and download the files once the task has finished. They cannot change anything. Files and messages may contain private text: share it only with people you trust, and revoke it when done.</p>
+    <label for="share-days">Link expires</label>
+    <select id="share-days"><option value="1">in 1 day</option><option value="7" selected>in 7 days</option><option value="30">in 30 days</option><option value="0">never</option></select>
+    <div class="error-msg hidden" id="share-err"></div>
+    <div class="hidden" id="share-new"><label for="share-url">New link (shown once)</label><input id="share-url" readonly><div class="modal-foot"><button class="small" id="share-copy">Copy link</button></div></div>
+    <label>Links for this task</label>
+    <div id="share-list" class="hint">None yet.</div>
+    <div class="modal-foot"><button data-close>Close</button><button class="primary" id="share-make">Create link</button></div>
   </div>
 </div>
 

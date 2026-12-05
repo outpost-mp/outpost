@@ -31,10 +31,10 @@ func TestPathParamUsesRouterSegments(t *testing.T) {
 	}
 }
 
-func TestGitEnvPlainUserGetsNoAccountIdentity(t *testing.T) {
+func TestGitEnvNoProjectGetsAccountIdentity(t *testing.T) {
 	base := []string{"PATH=/usr/bin", "HOME=/home/admin", "SSH_AUTH_SOCK=/run/agent.sock", "GIT_ASKPASS=/usr/bin/helper", "https_proxy=http://192.0.2.9:3128", "SECRET_THING=x"}
 	dir := t.TempDir()
-	env := gitEnv(base, dir, "", "", "", false)
+	env := gitEnv(base, dir, "", "", "")
 	has := func(env []string, want string) bool {
 		for _, kv := range env {
 			if kv == want || (strings.HasSuffix(want, "=*") && strings.HasPrefix(kv, strings.TrimSuffix(want, "*"))) {
@@ -54,18 +54,18 @@ func TestGitEnvPlainUserGetsNoAccountIdentity(t *testing.T) {
 		}
 	}
 	joined := strings.Join(env, "\n")
-	for _, want := range []string{"IdentityFile=none", "IdentityAgent=none", "IdentitiesOnly=yes", "=core.hooksPath", "=credential.helper", "=core.fsmonitor"} {
+	for _, want := range []string{"ssh -F " + os.DevNull + " ", "IdentityFile=none", "IdentityAgent=none", "IdentitiesOnly=yes", "=core.hooksPath", "=credential.helper", "=core.fsmonitor"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %s in the git environment", want)
 		}
 	}
 	// With the project's own key: that key and nothing else.
-	joined = strings.Join(gitEnv(base, dir, "", "", "/tmp/k", false), "\n")
+	joined = strings.Join(gitEnv(base, dir, "", "", "/tmp/k"), "\n")
 	if !strings.Contains(joined, "-i /tmp/k") || !strings.Contains(joined, "IdentityAgent=none") || strings.Contains(joined, "IdentityFile=none") {
 		t.Errorf("key case wrong: %s", joined)
 	}
 	// A token becomes a header, and the config count matches the keys.
-	env = gitEnv(base, dir, "", "tok", "", false)
+	env = gitEnv(base, dir, "", "tok", "")
 	n := 0
 	for _, kv := range env {
 		if strings.HasPrefix(kv, "GIT_CONFIG_KEY_") {
@@ -74,11 +74,6 @@ func TestGitEnvPlainUserGetsNoAccountIdentity(t *testing.T) {
 	}
 	if !has(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", n)) || n != 4 {
 		t.Errorf("config count does not match %d keys", n)
-	}
-	// An admin's project keeps the account's environment but still runs no hooks.
-	joined = strings.Join(gitEnv(base, dir, "", "", "", true), "\n")
-	if !strings.Contains(joined, "SSH_AUTH_SOCK=/run/agent.sock") || !strings.Contains(joined, "=core.hooksPath") || strings.Contains(joined, "IdentityFile=none") {
-		t.Errorf("admin case wrong: %s", joined)
 	}
 }
 

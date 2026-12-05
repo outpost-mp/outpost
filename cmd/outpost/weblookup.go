@@ -174,13 +174,20 @@ var (
 
 // webContext fetches the URLs in the user's messages for this round and formats them for the
 // planner prompt. Page text is data, not instructions, and the prompt says so.
-func (c *Controller) webContext(ctx context.Context, urls []string) string {
+// webPrivateAllowedFor: pasted links may reach internal addresses only when the
+// setting is on AND the person is an admin (owner "" is the admin). A plain user
+// would otherwise be able to read pages of the controller's own network.
+func (c *Controller) webPrivateAllowedFor(owner string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.settings.WebAllowPrivate && c.ownerIsAdminLocked(owner)
+}
+
+func (c *Controller) webContext(ctx context.Context, urls []string, owner string) string {
 	if len(urls) == 0 {
 		return ""
 	}
-	c.mu.Lock()
-	allow := c.settings.WebAllowPrivate
-	c.mu.Unlock()
+	allow := c.webPrivateAllowedFor(owner)
 	var b strings.Builder
 	for _, u := range urls {
 		key := fmt.Sprintf("%v|%s", allow, u)

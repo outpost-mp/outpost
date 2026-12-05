@@ -17,6 +17,10 @@ package main
 //   - the service ignores programs in agent\ whose owner is not SYSTEM, Administrators or the account that
 //     ran the installer (recorded in tray-sid).
 //
+// Known limits: a program in agent\ that SYSTEM owns but an ordinary account rewrote through a planted rule
+// before the lock existed cannot be told apart; nor can a file such an account creates in the instant between
+// noting the untrusted programs and taking ownership.
+//
 // Untested on a real Windows machine (see testing/README.md for the hand test).
 
 import (
@@ -30,7 +34,7 @@ import (
 )
 
 const (
-	aclMarker  = ".acl-v1"  // written after a successful lock; the service locks again only when it is missing
+	aclMarker  = ".acl-v2"  // written after a successful lock; the service locks again only when it is missing (v2: explicit rules are cleared too)
 	traySIDKey = "tray-sid" // the SID of the person who ran the installer, one line
 )
 
@@ -108,11 +112,30 @@ func lockProgramFolder(data string) error {
 	if err := os.MkdirAll(agent, 0o700); err != nil {
 		return err
 	}
+	// Another local account may have made this folder before Outpost was installed and, as its owner, set
+	// explicit rules for itself on it or on anything inside it. /grant:r keeps such rules, and programs the
+	// service writes later would inherit them. So, in this order:
+	//  1. programs in agent\ that an untrusted account owns are noted, and the whole tree is given to
+	//     Administrators, so the earlier owner can no longer change any rule;
+	//  2. every rule in the tree is reset to what it inherits (this drops the explicit rules), and the root
+	//     is cut off from C:\ProgramData and given to SYSTEM and Administrators only;
+	//  3. the noted programs, and anything an ordinary account created while the root briefly inherited
+	//     C:\ProgramData's rules in step 2, are removed (the owner check runs again before the last
+	//     setowner below).
+	planted := untrustedCopies(agent, readTraySID(data))
+	if err := platform.ICACLS(platform.SetOwnerArgs(root, platform.SIDAdmins)...); err != nil {
+		log.Printf("service: taking ownership of %s: %v", root, err)
+	}
+	if err := platform.ICACLS(platform.ResetTreeArgs(root)...); err != nil {
+		log.Printf("service: clearing the rules under %s: %v", root, err)
+	}
 	if err := platform.ICACLS(platform.LockTreeArgs(root)...); err != nil {
 		return err
 	}
-	// Programs already in agent\ that an ordinary account owns (planted before the lock) are removed: an
-	// owner can change the rules of their own file whatever the folder says.
+	for _, p := range planted {
+		log.Printf("service: removing %s: its owner was not SYSTEM, Administrators or the installing account", p)
+		_ = os.Remove(p)
+	}
 	removeUntrustedCopies(agent, readTraySID(data))
 	// Every signed-in user may list node\, read agent\ and read control.json, so every account's tray works
 	// (owner's decision 2026-12-05). control.json holds the tray's control token, which can move the node to
@@ -143,17 +166,26 @@ func lockProgramFolder(data string) error {
 	return os.WriteFile(filepath.Join(data, aclMarker), []byte("1\n"), 0o600)
 }
 
-// removeUntrustedCopies deletes programs in agent\ whose owner is not SYSTEM, Administrators or the installing account.
-func removeUntrustedCopies(agent, installer string) {
+// untrustedCopies lists programs in agent\ whose owner is not SYSTEM, Administrators or the installing account.
+func untrustedCopies(agent, installer string) []string {
 	var extra []string
 	if installer != "" {
 		extra = append(extra, installer)
 	}
+	var out []string
 	for _, c := range installedCopies(agent) {
 		if !platform.OwnerTrusted(c.path, extra...) {
-			log.Printf("service: removing %s: its owner is not SYSTEM, Administrators or the installing account", c.path)
-			_ = os.Remove(c.path)
+			out = append(out, c.path)
 		}
+	}
+	return out
+}
+
+// removeUntrustedCopies deletes those programs.
+func removeUntrustedCopies(agent, installer string) {
+	for _, p := range untrustedCopies(agent, installer) {
+		log.Printf("service: removing %s: its owner is not SYSTEM, Administrators or the installing account", p)
+		_ = os.Remove(p)
 	}
 }
 
