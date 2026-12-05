@@ -169,6 +169,8 @@ type Controller struct {
 	jobOrder   []string
 	releases   map[string]*Release
 	ghState    ghUpdateState
+	ghRunning  bool // the update loop was started (a real controller, not a unit test): only then may Add node trigger a check
+	ghWantAll  bool // set once Add node is used: the update check then keeps every platform's binary, not only the ones in use
 	updates    map[string]*UpdateStatus
 
 	settings    Settings
@@ -310,6 +312,9 @@ func runController(args []string) error {
 	go c.storageLoop()
 	go c.digestLoop()
 	go c.weeklyLoop()
+	c.mu.Lock()
+	c.ghRunning = true
+	c.mu.Unlock()
 	go c.ghLoop()
 	go c.benchLoop()
 	go c.placementLoop(context.Background())
