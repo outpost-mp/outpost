@@ -1,0 +1,525 @@
+package main
+
+// Cluster tools for chat: the same cluster questions and actions the MCP server offers (mcp_server.go),
+// as tool calls a chat model can make, and as slash commands a person types (chat_commands.go).
+//
+// Reading tools run at once and show as a chip under the answer. Tools that change the cluster
+// (start a task, load or unload a model) put a card in the chat and run only on the person's click;
+// nobody answering counts as no. A typed slash command is the person's own OK, so it runs without a card.
+// The chat acts as its owner: everybody sees only their own tasks, and loading and unloading are for
+// admins, whose tools the other people are never offered. See docs/chat-and-api.md.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const clusterAskTimeout = 120 * time.Second
+
+// Kinds of action that need the person's OK, and that "Always allow" can remember.
+const (
+	actStartTask = "start_task"
+	actLoadModel = "load_model"
+	actUnload    = "unload_model"
+)
+
+var actionKinds = []string{actStartTask, actLoadModel, actUnload}
+
+// clusterSystem is added to the system message when the cluster tools are on.
+const clusterSystem = "\n\nYou can look at the cluster and act on it with tools (cluster_status, list_models, list_tasks, task_status, task_files, and for some people start_task, load_model, unload_model). " +
+	"Use them when the person asks about the nodes, models or their tasks, or asks you to load, unload or start something. Anything that changes the cluster asks the person first, so say what you are about to do and call the tool; " +
+	"never claim a change you did not get a result for, and if the person said no, do not try again. Only use the models and nodes the tools list."
+
+type clusterKey struct{}
+
+func clusterToolsFrom(ctx context.Context) *clusterTools {
+	ct, _ := ctx.Value(clusterKey{}).(*clusterTools)
+	return ct
+}
+
+// clusterTools is what one chat answer (or one typed command) may do, and what it did.
+type clusterTools struct {
+	c      *Controller
+	chatID string
+	user   *User
+	uid    string
+	admin  bool
+	plain  bool   // a plain chat: start_task is offered (project chats start tasks with their own blocks)
+	node   string // the node answering this chat; it can never be unloaded or loaded over from here
+	asked  bool   // a typed command: the person already said yes
+	mu     sync.Mutex
+	notes  []string
+	onNote func([]string)
+}
+
+// newClusterTools is nil when the chat has no owner account that may use them or the setting is off.
+func (c *Controller) newClusterTools(chatID string, plain bool, node string) *clusterTools {
+	owner := c.chatOwnerOf(chatID)
+	u := c.currentUser(ownerID(owner))
+	if u == nil {
+		return nil
+	}
+	ct := &clusterTools{c: c, chatID: chatID, user: u, uid: ownerID(owner), admin: u.isAdmin(), plain: plain, node: node}
+	ct.onNote = func(n []string) {
+		if ch := c.getChat(chatID); ch != nil {
+			ch.mu.Lock()
+			ch.Reading = n
+			ch.mu.Unlock()
+			taskLive.changed("chat_" + chatID)
+		}
+	}
+	return ct
+}
+
+func (c *Controller) clusterToolsOn() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.settings.ChatClusterToolsOff
+}
+
+func (ct *clusterTools) note(s string) {
+	ct.mu.Lock()
+	if len(ct.notes) < maxProjectReadNotes {
+		ct.notes = append(ct.notes, s)
+	}
+	n := append([]string(nil), ct.notes...)
+	ct.mu.Unlock()
+	if ct.onNote != nil {
+		ct.onNote(n)
+	}
+}
+
+func (ct *clusterTools) allNotes() []string {
+	if ct == nil {
+		return nil
+	}
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	return append([]string(nil), ct.notes...)
+}
+
+var clusterToolDefs = map[string]agentTool{
+	"cluster_status": {Name: "cluster_status", Description: "Nodes online, the model each has loaded and whether it is busy, and how many tasks are running or waiting.", Params: objSchema(nil, map[string]any{})},
+	"list_models":    {Name: "list_models", Description: "The models in the library that are ready to load, with their size and which nodes have each one loaded.", Params: objSchema(nil, map[string]any{})},
+	"list_tasks": {Name: "list_tasks", Description: "The person's most recent tasks with their status.",
+		Params: objSchema(nil, map[string]any{"limit": map[string]any{"type": "integer", "description": "how many (default 10, at most 50)"}})},
+	"task_status": {Name: "task_status", Description: "Status of one of the person's tasks: questions waiting, the plan, subtask progress, test results and the result note.",
+		Params: objSchema([]string{"task_id"}, map[string]any{"task_id": str("task id from list_tasks")})},
+	"task_files": {Name: "task_files", Description: "Without path: the list of a task's files. With path: that file's text.",
+		Params: objSchema([]string{"task_id"}, map[string]any{"task_id": str("task id"), "path": str("optional file path from the list")})},
+	actStartTask: {Name: actStartTask, Description: "Start a coding task on the cluster (the person is asked first). A local planner splits it into subtasks that nodes write in parallel. Write the whole request, understandable on its own.",
+		Params: objSchema([]string{"prompt"}, map[string]any{"prompt": str("what to build or change, in full")})},
+	actLoadModel: {Name: actLoadModel, Description: "Load a model from the library on a node (the person is asked first). It replaces what the node has loaded. Use names from list_models and cluster_status.",
+		Params: objSchema([]string{"model", "node"}, map[string]any{"model": str("model name or label from list_models"), "node": str("node name from cluster_status")})},
+	actUnload: {Name: actUnload, Description: "Unload the model a node has loaded (the person is asked first). The model file stays on disk.",
+		Params: objSchema([]string{"node"}, map[string]any{"node": str("node name from cluster_status")})},
+}
+
+// names of the tools this person's chat is offered, in order.
+func (ct *clusterTools) names() []string {
+	n := []string{"cluster_status", "list_models", "list_tasks", "task_status", "task_files"}
+	if ct.plain {
+		n = append(n, actStartTask)
+	}
+	if ct.admin {
+		n = append(n, actLoadModel, actUnload)
+	}
+	return n
+}
+
+func (ct *clusterTools) tools() []agentTool {
+	var out []agentTool
+	for _, n := range ct.names() {
+		out = append(out, clusterToolDefs[n])
+	}
+	return out
+}
+
+func (ct *clusterTools) has(name string) bool { return slices.Contains(ct.names(), name) }
+
+func intArg(a map[string]any, k string) int {
+	switch v := a[k].(type) {
+	case float64:
+		return int(v)
+	case string:
+		var i int
+		fmt.Sscan(v, &i)
+		return i
+	}
+	return 0
+}
+
+// run is one tool call from the model: it asks first when the tool changes the cluster, and returns
+// the text the model sees.
+func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) string {
+	var args map[string]any
+	if err := json.Unmarshal([]byte(call.Args), &args); err != nil {
+		return "error: the arguments are not a JSON object: " + err.Error()
+	}
+	if !ct.has(call.Name) {
+		return "Error: this tool is not available to the person you are talking to."
+	}
+	text, _ := ct.exec(ctx, call.Name, args)
+	return searchClip(text, capChars)
+}
+
+// exec runs a tool by name; the bool is false when it failed or was not allowed. ct.asked says a typed
+// command already had the person's OK.
+func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any) (string, bool) {
+	c := ct.c
+	switch name {
+	case "cluster_status":
+		ct.note("Checked cluster status")
+		return c.clusterStatusFor(ct.uid, ct.admin), true
+	case "list_models":
+		ct.note("Listed models")
+		return c.listReadyModels(), true
+	case "list_tasks":
+		n := 10
+		if k := intArg(a, "limit"); k > 0 {
+			n = min(k, 50)
+		}
+		ct.note("Listed your tasks")
+		return c.listTasksFor(n, ct.uid, false), true
+	case "task_status":
+		id := argStr(a, "task_id")
+		out, isErr := c.taskStatusFor(id, ct.uid, false)
+		ct.note("Checked task " + id)
+		return out, !isErr
+	case "task_files":
+		id := argStr(a, "task_id")
+		if t := c.getTask(id); t == nil || !owns(ct.uid, t.Owner) {
+			return "no such task", false
+		}
+		ct.note("Read files of task " + id)
+		out, isErr := c.mcpTool(ctx, "get_files", a)
+		return out, !isErr
+	case actStartTask:
+		prompt := argStr(a, "prompt")
+		if !ct.plain && !ct.asked {
+			return "Starting a task is not offered in this conversation.", false
+		}
+		if prompt == "" {
+			return "prompt is required", false
+		}
+		if !ct.confirm(ctx, actStartTask, "Start a task?", "", prompt, "Planner: a local model (Auto). The plan still waits for your approval before nodes write anything.") {
+			return actionDeclined, false
+		}
+		t, _, err := c.createTask(createReq{Prompt: prompt, Planner: "auto"}, nil, createOpts{Owner: ct.uid})
+		if err != nil {
+			return "could not start the task: " + err.Error(), false
+		}
+		ct.note("Started task " + t.ID)
+		return fmt.Sprintf("Started task %s. A local planner works on the plan first; it may ask questions, and the plan waits for the person's approval. Web UI: %s", t.ID, c.mcpLink("/tasks/"+t.ID)), true
+	case actLoadModel:
+		return ct.loadModel(ctx, argStr(a, "model"), argStr(a, "node"))
+	case actUnload:
+		return ct.unloadModel(ctx, argStr(a, "node"))
+	}
+	return "unknown tool " + name, false
+}
+
+const actionDeclined = "The person did not approve this, so it was not done. Say so in your answer and do not try again."
+
+// confirm shows the card and waits; the yes also covers a typed command.
+func (ct *clusterTools) confirm(ctx context.Context, kind, title, what, quote, note string) bool {
+	if ct.asked || ct.c.alwaysAllowed(ct.uid, kind) {
+		return true
+	}
+	p := &ChatPrompt{State: "action", ID: newID("act"), Kind: kind, Title: title, What: what, Quote: quote, Note: note,
+		Seconds: int(clusterAskTimeout / time.Second), Deadline: time.Now().Add(clusterAskTimeout).UnixMilli()}
+	ans := ct.c.askChat(ctx, ct.chatID, p, clusterAskTimeout)
+	ct.c.setChatPrompt(ct.chatID, nil)
+	switch ans {
+	case "yes":
+		return true
+	case "always":
+		ct.c.setAlwaysAllow(ct.uid, kind, true)
+		return true
+	}
+	ct.note("Skipped: " + strings.ToLower(strings.TrimSuffix(title, "?")) + " (you said no)")
+	return false
+}
+
+// ---- who may skip the card ----
+
+func (c *Controller) alwaysAllowed(uid, kind string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if u := c.userByIDLocked(ownerID(uid)); u != nil {
+		return slices.Contains(u.Prefs.AlwaysAllow, kind)
+	}
+	return false
+}
+
+func (c *Controller) setAlwaysAllow(uid, kind string, on bool) {
+	if !slices.Contains(actionKinds, kind) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	u := c.userByIDLocked(ownerID(uid))
+	if u == nil {
+		return
+	}
+	has := slices.Contains(u.Prefs.AlwaysAllow, kind)
+	switch {
+	case on && !has:
+		u.Prefs.AlwaysAllow = append(u.Prefs.AlwaysAllow, kind)
+	case !on && has:
+		u.Prefs.AlwaysAllow = slices.DeleteFunc(u.Prefs.AlwaysAllow, func(k string) bool { return k == kind })
+	default:
+		return
+	}
+	c.saveUsersLocked()
+}
+
+// ---- names to ids ----
+
+// findOnlineNode finds an online node by name or id; an ambiguous or unknown name says what is available.
+func (c *Controller) findOnlineNode(name string) (string, string) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	type cand struct{ id, label string }
+	var all []cand
+	c.mu.Lock()
+	for id, n := range c.nodes {
+		if c.conns[id] != nil {
+			all = append(all, cand{id, displayName(n)})
+		}
+	}
+	c.mu.Unlock()
+	sort.Slice(all, func(i, j int) bool { return all[i].label < all[j].label })
+	var names []string
+	for _, a := range all {
+		names = append(names, a.label)
+	}
+	if name == "" {
+		return "", "Name a node. Online: " + strings.Join(names, ", ")
+	}
+	for _, a := range all {
+		if strings.ToLower(a.label) == name || a.id == name {
+			return a.id, ""
+		}
+	}
+	var hits []cand
+	for _, a := range all {
+		if strings.Contains(strings.ToLower(a.label), name) {
+			hits = append(hits, a)
+		}
+	}
+	if len(hits) == 1 {
+		return hits[0].id, ""
+	}
+	if len(hits) > 1 {
+		var hn []string
+		for _, h := range hits {
+			hn = append(hn, h.label)
+		}
+		return "", "More than one node matches \"" + name + "\": " + strings.Join(hn, ", ")
+	}
+	return "", "No online node called \"" + name + "\". Online: " + strings.Join(names, ", ")
+}
+
+func modelName(m *ModelRec) string { return firstNonEmpty(m.Label, m.Name) }
+
+// findReadyModel finds a ready library model by name or label.
+func (c *Controller) findReadyModel(name string) (*ModelRec, string) {
+	want := strings.ToLower(strings.TrimSpace(name))
+	c.mu.Lock()
+	var ready []*ModelRec
+	for _, m := range c.models {
+		if m.Status == "ready" && !m.Embedding {
+			ready = append(ready, m)
+		}
+	}
+	c.mu.Unlock()
+	sort.Slice(ready, func(i, j int) bool { return ready[i].Name < ready[j].Name })
+	if want == "" {
+		return nil, "Name a model from list_models."
+	}
+	for _, m := range ready {
+		if strings.ToLower(m.Name) == want || strings.ToLower(m.Label) == want {
+			return m, ""
+		}
+	}
+	var hits []*ModelRec
+	for _, m := range ready {
+		if strings.Contains(strings.ToLower(m.Name+" "+m.Label), want) {
+			hits = append(hits, m)
+		}
+	}
+	if len(hits) == 1 {
+		return hits[0], ""
+	}
+	if len(hits) > 1 {
+		sort.Slice(hits, func(i, j int) bool { return len(hits[i].Name) < len(hits[j].Name) })
+		var hn []string
+		for _, h := range hits[:min(len(hits), 6)] {
+			hn = append(hn, modelName(h))
+		}
+		return nil, "More than one model matches \"" + name + "\": " + strings.Join(hn, ", ") + ". Use the full name."
+	}
+	return nil, "No ready model in the library matches \"" + name + "\"; this tool never downloads models."
+}
+
+// listReadyModels is list_models.
+func (c *Controller) listReadyModels() string {
+	c.mu.Lock()
+	var ready []*ModelRec
+	for _, m := range c.models {
+		if m.Status == "ready" && !m.Embedding {
+			ready = append(ready, m)
+		}
+	}
+	on := map[string][]string{} // model file -> nodes that have it loaded
+	for id, hb := range c.lastHB {
+		if hb != nil && hb.LoadedModel != "" && c.conns[id] != nil {
+			if n := c.nodes[id]; n != nil {
+				on[hb.LoadedModel] = append(on[hb.LoadedModel], displayName(n))
+			}
+		}
+	}
+	c.mu.Unlock()
+	if len(ready) == 0 {
+		return "No models are ready in the library."
+	}
+	sort.Slice(ready, func(i, j int) bool { return ready[i].Name < ready[j].Name })
+	var sb strings.Builder
+	for _, m := range ready {
+		fmt.Fprintf(&sb, "- %s (%s)", modelName(m), m.Name)
+		if m.BytesTotal > 0 {
+			fmt.Fprintf(&sb, ", %.1f GB", float64(m.BytesTotal)/1e9)
+		}
+		if m.Vision {
+			sb.WriteString(", reads images")
+		}
+		if n := on[m.Name]; len(n) > 0 {
+			sort.Strings(n)
+			sb.WriteString(", loaded on " + strings.Join(n, ", "))
+		}
+		sb.WriteString("\n")
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+// ---- load and unload (admins only, through the handlers the Load and Unload buttons use) ----
+
+// localCall runs one of the node handlers in process as the given person.
+func (c *Controller) localCall(u *User, method, path string, body any) (int, []byte) {
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(method, path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	c.withUser(req, u)
+	m := http.NewServeMux()
+	m.HandleFunc("POST /api/nodes/{id}/load", c.handleLoadModel)
+	m.HandleFunc("POST /api/nodes/{id}/unload", c.handleUnloadModel)
+	rec := httptest.NewRecorder()
+	m.ServeHTTP(rec, req)
+	return rec.Code, rec.Body.Bytes()
+}
+
+// nodeBlocked says why a node must not be loaded over or unloaded from this chat, or "".
+func (ct *clusterTools) nodeBlocked(id string) string {
+	if id == ct.node {
+		return "That node is answering this conversation right now, so its model cannot be changed from here."
+	}
+	ct.c.mu.Lock()
+	busy := ct.c.reserved[id] > 0
+	ct.c.mu.Unlock()
+	if busy {
+		return "That node is working on a task or another answer right now; try again when it is free."
+	}
+	return ""
+}
+
+func (ct *clusterTools) loadedOn(id string) string {
+	ct.c.mu.Lock()
+	defer ct.c.mu.Unlock()
+	if hb := ct.c.lastHB[id]; hb != nil {
+		return hb.LoadedModel
+	}
+	return ""
+}
+
+func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (string, bool) {
+	if !ct.admin {
+		return "Only an admin can load models.", false
+	}
+	m, why := ct.c.findReadyModel(model)
+	if m == nil {
+		return why, false
+	}
+	id, why := ct.c.findOnlineNode(node)
+	if id == "" {
+		return why, false
+	}
+	if why := ct.nodeBlocked(id); why != "" {
+		return why, false
+	}
+	label, nodeName := modelName(m), ct.c.nodeLabel(id)
+	if cur := ct.loadedOn(id); cur == m.Name {
+		return label + " is already loaded on " + nodeName + ".", true
+	}
+	what := fmt.Sprintf("Load %s on %s", label, nodeName)
+	if m.BytesTotal > 0 {
+		what += fmt.Sprintf(" (%.1f GB)", float64(m.BytesTotal)/1e9)
+	}
+	note := "The library copies it to the node first if the node does not have it."
+	if cur := ct.loadedOn(id); cur != "" {
+		note = "It replaces what is loaded there now (" + cur + "). The file stays on the node. " + note
+	}
+	if !ct.confirm(ctx, actLoadModel, "Load a model on "+nodeName+"?", what, "", note) {
+		return actionDeclined, false
+	}
+	body := map[string]any{"name": m.Name}
+	ct.c.mu.Lock()
+	if n := ct.c.nodes[id]; n != nil && n.LoadPrefs != nil {
+		p := n.LoadPrefs
+		body["ctx"], body["gpu_layers"], body["threads"], body["extra_args"] = p.Ctx, p.GPULayers, p.Threads, strings.Join(p.ExtraArgs, " ")
+		body["cpu_moe"], body["cache_type"], body["flash_attn"], body["draft"], body["parallel"] = p.CPUMoe, p.CacheType, p.FlashAttn, p.Draft, p.Parallel
+	}
+	ct.c.mu.Unlock()
+	body["pool"] = []string{}
+	code, b := ct.c.localCall(ct.user, "POST", "/api/nodes/"+id+"/load", body)
+	if code != 200 {
+		return "could not load: " + errText(b), false
+	}
+	ct.note("Started loading " + label + " on " + nodeName + " (you allowed it)")
+	return fmt.Sprintf("Started loading %s on %s. It takes a minute or two (longer if it must be copied first); cluster_status shows when it is ready.", label, nodeName), true
+}
+
+func (ct *clusterTools) unloadModel(ctx context.Context, node string) (string, bool) {
+	if !ct.admin {
+		return "Only an admin can unload models.", false
+	}
+	id, why := ct.c.findOnlineNode(node)
+	if id == "" {
+		return why, false
+	}
+	nodeName := ct.c.nodeLabel(id)
+	cur := ct.loadedOn(id)
+	if cur == "" {
+		return "Nothing is loaded on " + nodeName + ".", true
+	}
+	if why := ct.nodeBlocked(id); why != "" {
+		return why, false
+	}
+	if !ct.confirm(ctx, actUnload, "Unload the model on "+nodeName+"?", "Unload "+cur+" from "+nodeName, "", "The model file stays on the node, so loading it again is quick.") {
+		return actionDeclined, false
+	}
+	code, b := ct.c.localCall(ct.user, "POST", "/api/nodes/"+id+"/unload", map[string]any{})
+	if code != 200 {
+		return "could not unload: " + errText(b), false
+	}
+	ct.note("Unloaded " + cur + " from " + nodeName + " (you allowed it)")
+	return "Unloaded " + cur + " from " + nodeName + ".", true
+}
