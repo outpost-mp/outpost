@@ -308,6 +308,7 @@ func (c *Controller) projectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects", c.auth(c.handleCreateProject))
 	mux.HandleFunc("POST /api/projects/{id}", c.auth(c.handleUpdateProject))
 	mux.HandleFunc("DELETE /api/projects/{id}", c.auth(c.handleDeleteProject))
+	mux.HandleFunc("POST /api/projects/{id}/git", c.auth(c.handleConnectGit))
 	mux.HandleFunc("POST /api/projects/{id}/stash", c.auth(c.handleProjectStash))
 	mux.HandleFunc("POST /api/projects/{id}/draft-instructions", c.auth(c.handleDraftInstructions))
 	mux.HandleFunc("POST /api/projects/{id}/duplicate", c.auth(c.handleDuplicateProject))

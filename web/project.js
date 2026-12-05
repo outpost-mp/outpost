@@ -771,6 +771,17 @@ function openPjSettings(id = pageArg) {
     ${p.git_url && pjIsOwner(p) ? `<h4 class="pj-h4">Git</h4><p class="hint"><code>${esc(p.git_url)}</code> → branch <code>${esc(p.git_branch)}</code>${p.last_push ? ' · last push ' + ago(p.last_push) : ''}${p.last_pr ? ` · <a href="${esc(p.last_pr)}" target="_blank" rel="noopener">last pull request</a>` : ''}</p>
     <label class="toggle"><input type="checkbox" data-pf="git_push" data-id="${esc(p.id)}" ${p.git_push ? 'checked' : ''}> push each finished round to the branch</label>
     <label class="toggle"><input type="checkbox" data-pf="git_pr" data-id="${esc(p.id)}" ${p.git_pr ? 'checked' : ''}> also open a GitHub pull request</label>` : ''}
+    ${!p.git_url && pjIsOwner(p) ? `<h4 class="pj-h4">Git</h4><p class="hint">Not connected to a repository. <button type="button" class="link-btn" data-act="project-git-show" data-id="${esc(p.id)}">Connect a git repository…</button></p>
+    <div class="hidden" data-cg="${esc(p.id)}">
+      <p class="hint">The repository is cloned, and this project's current files are laid over it as changes on the working branch. Nothing is pushed until you turn that on.</p>
+      <label>Git URL <span class="hint">(https://… or ssh://… or git@host:path)</span></label><input data-pf="cg_url" data-id="${esc(p.id)}" placeholder="https://github.com/me/repo.git" autocomplete="off">
+      <label>Branch to commit to <span class="hint">(created if missing; default outpost)</span></label><input data-pf="cg_branch" data-id="${esc(p.id)}" placeholder="outpost">
+      <label>HTTPS token <span class="hint">(optional; stored encrypted)</span></label><input data-pf="cg_token" data-id="${esc(p.id)}" type="password" autocomplete="off">
+      <label>or SSH private key <span class="hint">(optional; stored encrypted)</span></label><textarea rows="3" data-pf="cg_key" data-id="${esc(p.id)}" autocomplete="off"></textarea>
+      <label class="toggle"><input type="checkbox" data-pf="cg_push" data-id="${esc(p.id)}"> push each finished round to the branch</label>
+      <label class="toggle"><input type="checkbox" data-pf="cg_pr" data-id="${esc(p.id)}"> also open a GitHub pull request (needs an HTTPS token)</label>
+      <p><button type="button" class="small primary" data-act="project-git-connect" data-id="${esc(p.id)}">Connect repository</button></p>
+    </div>` : ''}
     <h4 class="pj-h4">Conversation</h4><p class="hint">The project conversation is answered by the planner chosen above (or, if left on default, the default planner in Settings → Tasks). With Claude or OpenRouter each answer is a small paid call, shown on the Spending page as "${esc(p.name)} · project chat".</p>
     <button class="small" data-act="proj-chat-clear" data-id="${esc(p.id)}">Clear conversation…</button>
     <div class="modal-foot">${pjIsOwner(p) ? `<button class="danger" data-act="project-delete" data-id="${esc(p.id)}">Delete project…</button>` : ''}<span class="spacer"></span><button data-close>Cancel</button><button class="primary" data-act="project-save" data-id="${esc(p.id)}">Save</button></div>`);
@@ -826,6 +837,18 @@ async function projectAction(act, el) {
     closeModal('modal-pj-settings'); closeModal('modal-pj-edit');
     projects = (projects || []).filter((q) => q.id !== id); renderSidePins();
     if (page === 'project' && pageArg === id) location.hash = '#/projects';
+  } else if (act === 'project-git-show') {
+    document.querySelector(`#modal-pj-settings [data-cg="${id}"]`).classList.remove('hidden'); el.closest('p').classList.add('hidden');
+    f('cg_url').focus();
+  } else if (act === 'project-git-connect') {
+    const url = f('cg_url').value.trim();
+    if (!url) { toast('Give the repository URL', 4000); return; }
+    el.disabled = true; toast('Cloning the repository…', 3000);
+    try {
+      await post(`/api/projects/${id}/git`, { git_url: url, git_branch: f('cg_branch').value.trim(), git_token: f('cg_token').value, git_ssh_key: f('cg_key').value, git_push: f('cg_push').checked, git_pr: f('cg_pr').checked });
+    } catch (x) { el.disabled = false; toast(x.message, 6000); return; }
+    toast('Connected to the repository', 4000); closeModal('modal-pj-settings');
+    projects = await api('/api/projects'); refresh();
   } else if (act === 'project-save') {
     const body = { planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
     if (f('git_push')) { body.git_push = f('git_push').checked; body.git_pr = f('git_pr').checked; }

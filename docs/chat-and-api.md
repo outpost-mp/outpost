@@ -6,6 +6,9 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 ## Chat and the OpenAI-compatible API
 
+### Slash commands and /help
+Type `/` in the chat box (plain chats and project conversations) to see the commands; arrow keys and Tab or Enter pick one, Esc closes the list. `/help` shows a card above the box with the commands, what the buttons around the box do, the keyboard shortcuts and tips for attachments; `/new` starts a new chat. Commands run in the browser and never call a model. Text that starts with `/` but is not a command is sent as an ordinary message. Commands are registered in `web/chatcmds.js` with `chatCommand(name, description, run, options)`, so the list and `/help` stay current as commands are added.
+
 **Chat** (sidebar) is a plain conversation with a model on your nodes, for quick questions that do not
 need a task. A new chat opens with two cards, **Auto (local, strongest free node)** and **Research**;
 **Pick a specific model…** under them lists each loaded model with *Any free node* (the chat goes to whichever
