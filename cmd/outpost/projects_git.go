@@ -88,7 +88,7 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 		}
 		msg := firstLine(lastGitLines(s, 3), 400)
 		if keyFile == "" && token == "" && (strings.Contains(s, "Permission denied (publickey") || strings.Contains(s, "could not read Username")) {
-			msg += " (this project has no token or SSH key of its own; add one in the project's git settings)"
+			msg += " (this project has no token or SSH key of its own; paste a token or deploy key under the project's settings, Git)"
 		}
 		return s, fmt.Errorf("git %s failed: %s", args[0], msg)
 	}
