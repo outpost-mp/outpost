@@ -223,6 +223,13 @@ func newBackupReader(r io.Reader, pass string) (io.Reader, error) {
 	return &chunkReader{r: br, gcm: gcm}, nil
 }
 
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
 // WriteBackup writes the encrypted archive of dir to w.
 func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 	ew, err := newBackupWriter(w, pass)
@@ -256,7 +263,14 @@ func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 				return err
 			}
 			defer f.Close()
-			_, err = io.Copy(tw, f)
+			// Exactly Size bytes: a file that grows while it is read (audit.log,
+			// a chat being answered) must not fail the whole backup with
+			// "write too long", and one that shrinks is padded so the archive
+			// stays readable.
+			n, err := io.Copy(tw, io.LimitReader(f, h.Size))
+			if err == nil && n < h.Size {
+				_, err = io.CopyN(tw, zeroReader{}, h.Size-n)
+			}
 			return err
 		})
 	}
