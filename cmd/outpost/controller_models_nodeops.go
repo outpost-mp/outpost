@@ -56,6 +56,19 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 		view.LastFailure = nil
 	}
 	c.nodeOps[nodeID] = view
+	key := opKey(st.Op, st.Target)
+	switch st.State {
+	case "done", "ready", "failed":
+		if c.opFinal == nil {
+			c.opFinal = map[string]map[string]OpStatus{}
+		}
+		if c.opFinal[nodeID] == nil {
+			c.opFinal[nodeID] = map[string]OpStatus{}
+		}
+		c.opFinal[nodeID][key] = st
+	default:
+		delete(c.opFinal[nodeID], key) // a new run of this operation: its old result is stale
+	}
 	if st.State != "failed" || !(st.Op == "model.load" || st.Op == "model.push" || st.Op == "runtime") {
 		return
 	}
@@ -73,6 +86,22 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 	go c.deliverNotification("model_failed", "Model failed", fmt.Sprintf("%s %s on %s failed: %s", verb, st.Target, name, firstNonEmpty(st.Error, "no reason given")), "")
 }
 
+func opKey(op, target string) string { return op + "\x00" + target }
+
+// opResultLocked is the newest status of op/target on a node: the node's current status when it
+// is for that operation, else the last final status recorded for it (another operation on the
+// same node may have replaced the current one before its waiter looked). c.mu must be held.
+func (c *Controller) opResultLocked(nodeID, op, target string) *OpStatus {
+	if st := c.nodeOps[nodeID]; st != nil && st.Op == op && st.Target == target {
+		s := st.OpStatus
+		return &s
+	}
+	if f, ok := c.opFinal[nodeID][opKey(op, target)]; ok {
+		return &f
+	}
+	return nil
+}
+
 // waitNodeOp waits until the node reports a final state for op/target.
 func (c *Controller) waitNodeOp(ctx context.Context, nodeID, op, target string, timeout time.Duration) error {
 	return c.waitNodeOpState(ctx, nodeID, op, target, timeout, "done", "ready")
@@ -83,10 +112,10 @@ func (c *Controller) waitNodeOpState(ctx context.Context, nodeID, op, target str
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		c.mu.Lock()
-		st := c.nodeOps[nodeID]
+		st := c.opResultLocked(nodeID, op, target)
 		online := c.conns[nodeID] != nil
 		c.mu.Unlock()
-		if st != nil && st.Op == op && st.Target == target {
+		if st != nil {
 			if st.State == "failed" {
 				return errors.New(st.Error)
 			}
