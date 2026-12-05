@@ -252,9 +252,23 @@ func readPin(agentDir string) string {
 	return strings.TrimSpace(string(b))
 }
 
+// trustedCopy says whether a program in agent/ may be started. Always true except in the Windows service,
+// which skips programs owned by an ordinary account (datalock_windows.go).
+var trustedCopy = func(path string) bool { return true }
+
+func trustedCopies(in []agentCopy) []agentCopy {
+	out := in[:0:0]
+	for _, c := range in {
+		if trustedCopy(c.path) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // selectTarget returns the copy this process should switch to, if any.
 func selectTarget(agentDir string) (agentCopy, bool) {
-	copies := installedCopies(agentDir)
+	copies := trustedCopies(installedCopies(agentDir))
 	if pin := readPin(agentDir); pin != "" {
 		var pinned *agentCopy
 		newer := false

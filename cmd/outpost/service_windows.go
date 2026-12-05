@@ -44,6 +44,7 @@ func runService(args []string) error {
 		log.SetOutput(lf)
 		serviceLog = lf
 	}
+	ensureProgramFolderLocked(*data)
 	return svc.Run(serviceName, &nodeService{data: *data})
 }
 

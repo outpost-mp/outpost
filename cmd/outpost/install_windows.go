@@ -80,6 +80,12 @@ func installNodeWindows(args []string) error {
 		openPeerPortWindows()
 	}
 	if asService {
+		// Before the Defender exclusion and the service: only SYSTEM and administrators may write here
+		// (full review P2-16), or any local account could plant a program that runs as SYSTEM.
+		recordInstallingUser(*data)
+		if err := lockProgramFolder(*data); err != nil {
+			fmt.Printf("Could not restrict %s to administrators (%v).\nOther accounts on this PC may be able to write there; fix the folder's permissions by hand.\n", filepath.Dir(*data), err)
+		}
 		if !*noDefender {
 			addDefenderExclusion(filepath.Dir(*data))
 		}
