@@ -103,14 +103,19 @@ func (c *Controller) claimProjectChat(projectID, chatID string) {
 	convCreateMu.Lock()
 	defer convCreateMu.Unlock()
 	if ch := c.getChat(chatID); ch != nil && !owns(ch.Owner, p.Owner) { // a person the project is shared with: their own project chat
+		// The chat list holds c.chatMu while it asks each project for its chat (p.mu), so p.mu must never
+		// be held while looking a chat up: read, look up, then write (convCreateMu keeps this one at a time).
 		p.mu.Lock()
-		if cur := p.MemberChats[ownerID(ch.Owner)]; cur == "" || c.getChat(cur) == nil {
+		cur := p.MemberChats[ownerID(ch.Owner)]
+		p.mu.Unlock()
+		if cur == "" || c.getChat(cur) == nil {
+			p.mu.Lock()
 			if p.MemberChats == nil {
 				p.MemberChats = map[string]string{}
 			}
 			p.MemberChats[ownerID(ch.Owner)] = chatID
+			p.mu.Unlock()
 		}
-		p.mu.Unlock()
 		_ = p.save()
 		return
 	}

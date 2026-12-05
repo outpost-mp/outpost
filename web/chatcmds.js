@@ -32,7 +32,8 @@ function chatCommandRun(text) {
 function cmdMatches() {
   const v = $('chat-text').value;
   if (!/^\/[\w-]*$/.test(v)) return [];
-  return chatCommandsNow().filter((c) => c.name.startsWith(v.slice(1).toLowerCase()));
+  const q = v.slice(1).toLowerCase();
+  return chatCommandsNow().filter((c) => c.name.startsWith(q)).sort((a, b) => (b.name === q) - (a.name === q)); // a full name comes first, so /task is not taken for /tasks
 }
 function cmdMenuClose() { cmdMenuOpen = false; const m = $('chat-cmd-menu'); m.classList.add('hidden'); m.innerHTML = ''; $('chat-text').removeAttribute('aria-activedescendant'); }
 function cmdMenuRender() {
@@ -106,3 +107,30 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defau
 chatCommand('help', 'Show the commands, chat actions, keys and attachment tips', () => { if ($('chat-cmd').firstChild) chatHelpClose(); else chatHelpShow(); });
 chatCommand('new', 'Start a new chat', () => chatNew());
 chatCommand('load', 'Load a model on a node (opens the dialog when no name is given)', (arg) => chatSlashLoad('/load' + (arg ? ' ' + arg : '')), { args: '[model] [on <node>]', admin: true });
+
+// Cluster commands (cluster_tools.go, chat_commands.go): the server runs them as you, with no model and no ask card.
+// The command and its result stay in the conversation, so the model sees them on the next turn.
+async function chatServerCommand(name, arg) {
+  const text = '/' + name + (arg ? ' ' + arg : '');
+  try {
+    if (!chatCur) {
+      const body = { text, command: true };
+      if (chatProject) body.project_id = chatProject;
+      if (chatProject && EMBED_PARENT) body.parent_id = EMBED_PARENT;
+      const r = await post('/api/chats', body);
+      if (EMBED) { location.replace(`#/projects/${chatProject}/chats/${r.id}`); embedTell({ thread: r.id }); return; }
+      location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id;
+      return;
+    }
+    await post(`/api/chats/${chatCur.id}/command`, { text });
+    await chatLoad(chatCur.id);
+    if (chatProject) chatListChanged();
+  } catch (e) { toast(e.message); }
+}
+chatCommand('status', 'Nodes, loaded models, running tasks', (a) => chatServerCommand('status', a));
+chatCommand('models', 'Library models and where each is loaded', (a) => chatServerCommand('models', a));
+chatCommand('tasks', 'Your recent tasks', (a) => chatServerCommand('tasks', a), { args: '[how many]' });
+chatCommand('task', 'One task: questions, plan, progress', (a) => chatServerCommand('task', a), { args: '<id>' });
+chatCommand('files', "A task's files, or one file", (a) => chatServerCommand('files', a), { args: '<task> [path]' });
+chatCommand('start', 'Start a task with the local planner', (a) => chatServerCommand('start', a), { args: '<request>', when: () => !chatProject });
+chatCommand('unload', "Unload a node's model", (a) => chatServerCommand('unload', a), { args: '<node>', admin: true });
