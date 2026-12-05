@@ -38,7 +38,8 @@ func TestWorkflowActionsArePinned(t *testing.T) {
 }
 
 // The signing key lives in the `release` environment (limited to main in the repository settings), so the only
-// workflow that signs must run on main only and name that environment; nothing else may touch the secret.
+// workflows that sign (build.yml and llama-compat.yml) must name that environment on every job that reads the
+// key and run it on main only; nothing else may touch the secret.
 func TestSigningKeyOnlyInReleaseJob(t *testing.T) {
 	files, _ := filepath.Glob("../../.github/workflows/*.yml")
 	if len(files) == 0 {
@@ -46,15 +47,27 @@ func TestSigningKeyOnlyInReleaseJob(t *testing.T) {
 	}
 	for _, f := range files {
 		b, _ := os.ReadFile(f)
+		name := filepath.Base(f)
 		has := strings.Contains(string(b), "secrets.OUTPOST_SIGNING_KEY")
-		if filepath.Base(f) != "build.yml" {
+		if name != "build.yml" && name != "llama-compat.yml" {
 			if has {
-				t.Errorf("%s reads the signing key; only build.yml may", filepath.Base(f))
+				t.Errorf("%s reads the signing key; only build.yml and llama-compat.yml may", name)
 			}
 			continue
 		}
-		if !has || !strings.Contains(string(b), "environment: release") || !strings.Contains(string(b), "if: github.ref == 'refs/heads/main'") {
-			t.Errorf("build.yml must run only on main (if: github.ref == 'refs/heads/main') in environment: release")
+		if !has {
+			t.Errorf("%s no longer signs", name)
+			continue
+		}
+		// Every job that reads the key: its block (up to the next job) must have `environment: release` and a main-only if.
+		jobs := regexp.MustCompile(`(?m)^  [a-z-]+:\n`).Split(string(b), -1)
+		for _, j := range jobs {
+			if !strings.Contains(j, "secrets.OUTPOST_SIGNING_KEY") {
+				continue
+			}
+			if !strings.Contains(j, "environment: release") || !strings.Contains(j, "github.ref == 'refs/heads/main'") {
+				t.Errorf("%s: a job reads the signing key without `environment: release` and a main-only `if`", name)
+			}
 		}
 	}
 }

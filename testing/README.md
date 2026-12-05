@@ -203,6 +203,8 @@ when the pool ends (the runner never sees the real token).
 The inspect and update stages passed on the real cluster on 2026-11-22; the pool stage ran on the real cluster on 2026-12-05 with the old check, which passed main's existing unpooled model as the
 pool (fixed since; the new check has run only against a simulated controller); tray, phone, Windows install and real GPU loads are still by hand.
 
+`testing/lab_status.py` runs as the last step of the Gitea lab workflow after a run whose stages included `update` passed: with the secret `OUTPOST_GITHUB_STATUS_TOKEN` it posts the commit status `lab/update` on the dev build's commit, which `promote.yml` requires when the repository variable `OUTPOST_REQUIRE_LAB` is `true` (docs/BUILDING.md). Without the secret it does nothing.
+
 ## Not covered by any script (test by hand)
 - Screenshots on the real nodes: Chromium on each platform (snap Chromium on Ubuntu, Chrome on Windows
   and macOS), the 390 px phone width in new headless mode, and `preview_command` apps.

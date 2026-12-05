@@ -20,6 +20,10 @@ on:
       tag:
         description: llama.cpp release tag to build (default is the latest, e.g. b12633 or v1.0.0)
         required: false
+      sign_only:
+        description: only sign the files of the already published release for `tag` (for builds made before signing existed); builds nothing
+        type: boolean
+        default: false
       force:
         description: rebuild and re-upload every build into an already published release (to add a new build variant)
         type: boolean
@@ -37,6 +41,7 @@ env:
 
 jobs:
   check:
+    if: ${{ !inputs.sign_only }}
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.t.outputs.tag }}
@@ -181,11 +186,39 @@ jobs:
 
   publish:
     needs: [check, build]
-    if: needs.check.outputs.build == 'true'
+    # Only main signs: the signing key is in the `release` environment, limited to main in the repository settings.
+    if: needs.check.outputs.build == 'true' && github.ref == 'refs/heads/main'
+    environment: release
     runs-on: ubuntu-24.04
     steps:
-      - name: Publish the release (all builds succeeded)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sign the builds (SHA256SUMS and SHA256SUMS.sig)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTPOST_SIGNING_KEY: ${{ secrets.OUTPOST_SIGNING_KEY }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: sh .github/sign-release-assets.sh "llama-compat-$TAG" 'llama-*'
+      - name: Publish the release (all builds succeeded and are signed)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
         run: gh release edit "llama-compat-$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+
+  sign:
+    # For releases published before signing existed: run by hand with sign_only and the llama.cpp tag.
+    if: inputs.sign_only && github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sign the files of the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "$TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$' || { echo "give the llama.cpp tag, e.g. v1.1.0"; exit 1; }
+          sh .github/sign-release-assets.sh "llama-compat-$TAG" 'llama-*'
