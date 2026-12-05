@@ -104,6 +104,9 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		// Mark the install as started before asking for it: the wait below would otherwise read the
+		// result of an earlier install of this variant (another build) as this one's.
+		c.setNodeOp(id, OpStatus{Op: "runtime", Target: variant, State: "downloading", BytesTotal: rt.Bytes})
 		if err := nc.send("runtime.install", RuntimeInstall{Build: rt.Build, Variant: variant, Archive: rt.Archive, SHA256: rt.SHA256, Bytes: rt.Bytes}); err != nil {
 			return err
 		}

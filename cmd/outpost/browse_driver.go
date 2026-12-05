@@ -412,7 +412,7 @@ func browseRun(ctx context.Context, c *cdpClient, pageURL string, acts []browseA
 	if err := json.Unmarshal([]byte(snap), &s); err != nil {
 		return nil, fmt.Errorf("could not read the page: %v", err)
 	}
-	out.Title, out.URL, out.Text = s.Title, s.URL, s.Text
+	out.Title, out.URL, out.Text = clipText(s.Title, 300), clipText(s.URL, 2000), s.Text
 	if len(out.Text) > browseMaxText { // the node keeps only the last 64 KiB of output, so stay well under it
 		out.Text = out.Text[:browseMaxText] + "\n…(page text cut)"
 	}
@@ -524,7 +524,10 @@ func runBrowseDriver(args []string) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	b, _ := json.Marshal(res)
-	fmt.Println(string(b))
+	// Without HTML escaping: "<" as \u003c would make a page full of markup six times longer and push
+	// the answer past what the node keeps of a command's output.
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(res)
 	return 0
 }
