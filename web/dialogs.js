@@ -65,9 +65,10 @@ async function pollAddToken() {
     if (addToken.id !== before) showAddToken(note);
     // The controller may be downloading the other systems' programs; show them as they arrive.
     const st = await api(`/api/tokens/${addToken.id}`);
+    const was = addFetching;
     addFetching = !!st.fetching;
     if (st.platforms && st.platforms.join() !== (addToken.platforms || []).join()) { addToken.platforms = st.platforms; addOsRender(); }
-    else if (addFetching) addOsRender();
+    else if (addFetching !== was) addOsRender();
   } catch (e) {}
   addTimer = setTimeout(pollAddToken, 3000);
 }

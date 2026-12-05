@@ -62,11 +62,18 @@ func TestFetchForAddNode(t *testing.T) {
 		t.Fatal("fetched although update checks are off")
 	}
 
-	busy := newC()
+	busy := newC() // a check is running: remember to fetch everything, and do it once that check ends
 	busy.ghState.Busy = "checking"
 	busy.fetchForAddNode()
-	if busy.ghWantAll {
-		t.Fatal("started a second check while one was running")
+	if !busy.ghWantAll {
+		t.Fatal("did not ask for every platform while a check was running")
+	}
+
+	failed := newC() // a check that failed a moment ago is not repeated by every click
+	failed.ghState.Error, failed.ghState.Checked = "boom", time.Now()
+	failed.fetchForAddNode()
+	if failed.ghWantAll {
+		t.Fatal("retried straight after a failed check")
 	}
 
 	full := newC()

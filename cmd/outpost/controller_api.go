@@ -224,7 +224,7 @@ func (c *Controller) handleNewToken(w http.ResponseWriter, r *http.Request) {
 	tok := encodeJoinToken(c.advertise, c.fingerprintNow(), secret)
 	c.fetchForAddNode()
 	c.mu.Lock()
-	fetching := c.ghWantAll && c.ghState.Error == ""
+	fetching := c.ghWantAll && !c.settings.GitHubUpdatesOff && c.ghState.Error == ""
 	c.mu.Unlock()
 	cmds := c.installCommands(tok)
 	writeJSON(w, 200, map[string]any{
@@ -260,7 +260,7 @@ func (c *Controller) handleTokenStatus(w http.ResponseWriter, r *http.Request) {
 		plats = append(plats, p)
 	}
 	sort.Strings(plats)
-	busy := c.ghState.Busy
+	busy := c.ghWantAll && c.ghState.Busy != "" // the other systems' programs are being fetched
 	if u, ok := c.usedTok[id]; ok {
 		writeJSON(w, 200, map[string]any{"status": "used", "node": u.Node, "at": u.At, "platforms": plats, "fetching": busy})
 		return

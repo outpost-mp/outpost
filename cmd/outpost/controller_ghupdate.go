@@ -167,13 +167,26 @@ func (c *Controller) fetchForAddNode() {
 		}
 	}
 	off := c.settings.GitHubUpdatesOff
-	if !missing || off || !c.ghRunning || c.ghState.Busy != "" {
+	// A check that failed a moment ago is not repeated by every click: a platform that cannot be fetched
+	// (a branch build without it, a bad checksum) would otherwise be downloaded again each time.
+	failedLately := c.ghState.Error != "" && time.Since(c.ghState.Checked) < 10*time.Minute
+	if !missing || off || !c.ghRunning || failedLately {
 		c.mu.Unlock()
 		return
 	}
 	c.ghWantAll = true
+	busy := c.ghState.Busy != ""
 	c.mu.Unlock()
-	go func() { _, _ = c.checkGitHub(context.Background()) }()
+	go func() {
+		// A check that is already running only fetches the platforms in use: wait for it, then run ours.
+		for i := 0; busy && i < 600; i++ {
+			time.Sleep(time.Second)
+			c.mu.Lock()
+			busy = c.ghState.Busy != ""
+			c.mu.Unlock()
+		}
+		_, _ = c.checkGitHub(context.Background())
+	}()
 }
 
 // neededPlatformsLocked lists the platforms worth downloading: this controller's and every known node's.
