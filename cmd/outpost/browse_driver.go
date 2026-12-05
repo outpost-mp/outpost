@@ -461,6 +461,9 @@ var localListenProbe = func() error {
 // shortTempDir makes a folder with a short path for the browser's socket. Inside the exec sandbox TMPDIR is
 // under the job folder, whose path can be long; /dev/shm is writable there and short. Not found: use TMPDIR as is.
 func shortTempDir() (string, bool) {
+	if len(os.TempDir()) < 60 { // short enough already; /dev/shm is memory, so do not leave folders there needlessly
+		return "", false
+	}
 	if st, err := os.Stat("/dev/shm"); err != nil || !st.IsDir() {
 		return "", false
 	}

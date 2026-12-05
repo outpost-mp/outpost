@@ -155,7 +155,11 @@ func connWarning(x *Connector) string {
 // for the tool no longer applies: the admin and each person must say yes again.
 func mcpToolSig(t mcpToolInfo) string {
 	sch, _ := json.Marshal(t.Schema) // map keys are sorted, so the encoding is canonical
-	h := sha256.Sum256([]byte(t.Description + "\x00" + string(sch)))
+	ro := "w"
+	if t.ReadOnly { // the hint decides whether a tool may chain after a reply, so flipping it is a change too
+		ro = "r"
+	}
+	h := sha256.Sum256([]byte(t.Description + "\x00" + string(sch) + "\x00" + ro))
 	return hex.EncodeToString(h[:])[:12]
 }
 
@@ -696,7 +700,7 @@ func connArgsText(args map[string]any) string {
 			line += ","
 		}
 		if b.Len()+len(line) > total {
-			b.WriteString("\n  … and more: " + strings.Join(keys[i:], ", "))
+			b.WriteString("\n  … and more: " + clipText(strings.Join(keys[i:], ", "), 600))
 			break
 		}
 		b.WriteString(line)

@@ -487,3 +487,13 @@ func TestConnectorCardShowsEveryArgument(t *testing.T) {
 		t.Fatalf("cap: %d\n%.200s", len(got), got)
 	}
 }
+
+// Flipping the server's read-only hint counts as a change: it decides whether a tool may chain after a reply.
+func TestToolSigCoversReadOnlyHint(t *testing.T) {
+	a := mcpToolInfo{Name: "x", Description: "d"}
+	b := a
+	b.ReadOnly = true
+	if mcpToolSig(a) == mcpToolSig(b) {
+		t.Fatal("read-only hint must be part of the fingerprint")
+	}
+}
