@@ -272,7 +272,7 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 	}
 	execs := c.execNodesFor(t)
 	if len(execs) == 0 {
-		return skip("No node has exec enabled, so the build was not run.")
+		return skip("%s", c.noExecNote(t, "the build was not run"))
 	}
 	if need := toolsInCommand(chain); len(need) > 0 {
 		capable := c.execNodesWith(execs, need)
