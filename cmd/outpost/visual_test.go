@@ -102,7 +102,7 @@ func TestChromeArgs(t *testing.T) {
 func TestNoChromiumNode(t *testing.T) {
 	c := &Controller{conns: map[string]*nodeConn{"a": {}}, lastHB: map[string]*Heartbeat{},
 		nodes: map[string]*NodeRec{"a": {ID: "a", ExecEnabled: true, Hello: &Hello{Shell: shellSh, Tools: []ToolInfo{{Name: "go"}}}}}}
-	if _, _, ok := c.chromiumNode(); ok {
+	if _, _, ok := c.chromiumNodeFor(nil); ok {
 		t.Fatal("a node without Chromium must not be chosen")
 	}
 	tk := shotTask(t)
@@ -112,7 +112,7 @@ func TestNoChromiumNode(t *testing.T) {
 		t.Fatalf("want the Chromium note, got %v", err)
 	}
 	c.nodes["a"].Hello.Tools = append(c.nodes["a"].Hello.Tools, ToolInfo{Name: "chromium", Cmd: "chromium", Path: "/usr/bin/chromium"})
-	if id, tl, ok := c.chromiumNode(); !ok || id != "a" || tl.Path != "/usr/bin/chromium" {
+	if id, tl, ok := c.chromiumNodeFor(nil); !ok || id != "a" || tl.Path != "/usr/bin/chromium" {
 		t.Fatalf("chromium node: %v %v %v", id, tl, ok)
 	}
 }
