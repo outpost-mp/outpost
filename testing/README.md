@@ -146,7 +146,7 @@ maps every roadmap row (the frozen numbered table) and every `docs/roadmap/*.md`
 other lab stages (`smoke`, `inspect`, `update`, `pool`) or a written reason it is manual. A Go test
 (`TestRoadmapRowsHaveManifestEntries`) fails when a row has no entry, so every new feature must say how it is tested.
 Run it by hand: `OUTPOST_LAB_STAGES=features OUTPOST_LAB_TIERS=read python3 testing/lab_smoke.py`.
-Tiers (`OUTPOST_LAB_TIERS`): **read** (default; reads, plus model calls that store nothing; safe nightly), **write** (throwaway
+Tiers (`OUTPOST_LAB_TIERS`): **read** (reads, plus model calls that store nothing; safe nightly), **account** (nightly too: signs in as the test user `lab-test-user` with a fresh random password each run through an invite link, checks what a plain account may do, and disables the user again; needs `OUTPOST_LAB_PASSWORD`, no extra secret), **write** (throwaway
 `lab-test-<time>` chats, projects, saved tasks, memory, a group and one test user `lab-test-user` that is left disabled because users
 cannot be deleted; deleted again at the end; hand-started only) and **cluster** (loads `OUTPOST_LAB_LOAD_MODEL` on
 `OUTPOST_LAB_LOAD_NODE` and restores what was loaded; take a snapshot first; hand-started only). `OUTPOST_LAB_PASSWORD` (the admin
