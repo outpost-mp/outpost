@@ -28,11 +28,19 @@ type feedRequest struct {
 
 // feedTask is one task in the project feed: what was asked, and the subtask
 // states for the progress strip (the task list carries the status itself).
+type feedStep struct {
+	Title  string `json:"title"`
+	Status string `json:"status"` // pending | running | reviewing | done | failed
+}
+
+const maxFeedSteps = 30
+
 type feedTask struct {
 	ID       string        `json:"id"`
 	Created  time.Time     `json:"created"`
 	Requests []feedRequest `json:"requests"`
 	Subtasks []string      `json:"subtasks"`
+	Steps    []feedStep    `json:"steps,omitempty"`  // the plan's subtasks by title, for the checklist under a task card in the project chat
 	Result   string        `json:"result,omitempty"` // the last round's result note
 	PR       string        `json:"pr,omitempty"`     // the pull request the task's git export opened, newest
 }
@@ -153,6 +161,22 @@ func (t *Task) feedLocked() feedTask {
 	}
 	for _, st := range t.Subtasks {
 		f.Subtasks = append(f.Subtasks, st.Status)
+	}
+	if t.Plan != nil {
+		state := map[string]string{}
+		for _, st := range t.Subtasks {
+			state[st.ID] = st.Status
+		}
+		for _, ps := range t.Plan.Subtasks {
+			if len(f.Steps) >= maxFeedSteps {
+				break
+			}
+			stt := state[ps.ID]
+			if stt == "" {
+				stt = "pending"
+			}
+			f.Steps = append(f.Steps, feedStep{Title: clip(ps.Title, 120), Status: stt})
+		}
 	}
 	return f
 }

@@ -120,9 +120,9 @@ func (c *Controller) handleChatEdit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "no such message"})
 		return
 	}
-	imgs, docs := ch.Messages[i].Images, ch.Messages[i].Docs
+	imgs, docs, replyTo := ch.Messages[i].Images, ch.Messages[i].Docs, ch.Messages[i].ReplyTo
 	all := ch.cutTail(i)
-	ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Images: imgs, Docs: docs, At: time.Now(), Alts: all, Ver: len(all)})
+	ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Images: imgs, Docs: docs, ReplyTo: replyTo, At: time.Now(), Alts: all, Ver: len(all)})
 	if req.Node != "" {
 		ch.setNodeLocked(req.Node)
 	}

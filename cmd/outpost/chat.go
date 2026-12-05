@@ -27,16 +27,19 @@ type ChatMsg struct {
 	Text   string    `json:"text"`
 	Images []string  `json:"images,omitempty"` // user: screenshots saved with the chat (chat_images.go)
 	Docs   []DocInfo `json:"docs,omitempty"`   // user: documents read into text (chat_docs.go)
-	Node   string    `json:"node,omitempty"`   // who answered
-	Model  string    `json:"model,omitempty"`  // the model that answered
-	TPS    float64   `json:"tok_s,omitempty"`
-	Prompt int       `json:"prompt_tokens,omitempty"` // tokens in the prompt of the last model call
-	Cached int       `json:"cached_tokens,omitempty"` // of those, how many the node reused from its cache
-	Cut    bool      `json:"cut,omitempty"`           // the answer stopped at the length limit (the UI offers Continue)
-	Think  string    `json:"think,omitempty"`         // a thinking model's thinking, shown folded; never sent back to the model
-	ThinkS int       `json:"think_s,omitempty"`       // about how many seconds it thought
-	Error  string    `json:"error,omitempty"`
-	Note   string    `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
+	// ReplyTo is the id of an earlier message of this chat that the user quoted (the Reply menu item).
+	// The model gets that message's text as a "> quote" ahead of this one; edit and regenerate keep it.
+	ReplyTo string  `json:"reply_to,omitempty"`
+	Node    string  `json:"node,omitempty"`  // who answered
+	Model   string  `json:"model,omitempty"` // the model that answered
+	TPS     float64 `json:"tok_s,omitempty"`
+	Prompt  int     `json:"prompt_tokens,omitempty"` // tokens in the prompt of the last model call
+	Cached  int     `json:"cached_tokens,omitempty"` // of those, how many the node reused from its cache
+	Cut     bool    `json:"cut,omitempty"`           // the answer stopped at the length limit (the UI offers Continue)
+	Think   string  `json:"think,omitempty"`         // a thinking model's thinking, shown folded; never sent back to the model
+	ThinkS  int     `json:"think_s,omitempty"`       // about how many seconds it thought
+	Error   string  `json:"error,omitempty"`
+	Note    string  `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
 	// Sources and Searched: the stash passages the answer was given and what was searched (stash_chat.go).
 	Sources  []StashSource `json:"sources,omitempty"`
 	Searched string        `json:"searched,omitempty"`
@@ -265,10 +268,11 @@ func (c *Controller) handleGetChat(w http.ResponseWriter, r *http.Request) {
 }
 
 type chatReq struct {
-	Text   string        `json:"text"`
-	Node   string        `json:"node"` // "auto" or a node id; empty keeps the chat's choice
-	Images []imageUpload `json:"images"`
-	Docs   []imageUpload `json:"docs"` // PDF, DOCX, XLSX, ODT, CSV (chat_docs.go)
+	Text    string        `json:"text"`
+	Node    string        `json:"node"` // "auto" or a node id; empty keeps the chat's choice
+	Images  []imageUpload `json:"images"`
+	Docs    []imageUpload `json:"docs"`     // PDF, DOCX, XLSX, ODT, CSV (chat_docs.go)
+	ReplyTo string        `json:"reply_to"` // a message of this chat to quote (follow-ups only)
 	// Instructions (new chats only): nil takes the default from Settings.
 	Instructions *string  `json:"instructions"`
 	RunCode      bool     `json:"run_code"`   // new chats only: start with Run code on
@@ -361,7 +365,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	if req.ProjectID != "" && req.ParentID == "" {
 		c.claimProjectChat(req.ProjectID, ch.ID)
 	}
-	c.startChatReplyAll(ch, req.Text, imgs, docs)
+	c.startChatReplyAll(ch, req.Text, imgs, docs, "")
 	writeJSON(w, 200, map[string]string{"id": ch.ID})
 }
 
@@ -403,7 +407,7 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		ch.needOverride = req.Need
 	}
 	ch.mu.Unlock()
-	if !c.startChatReplyAll(ch, req.Text, imgs, docs) {
+	if !c.startChatReplyAll(ch, req.Text, imgs, docs, req.ReplyTo) {
 		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
 		return
 	}
@@ -462,21 +466,24 @@ func (c *Controller) startChatReply(ch *Chat, text string) bool {
 }
 
 func (c *Controller) startChatReplyImgs(ch *Chat, text string, imgs []llmImage) bool {
-	return c.startChatReplyAll(ch, text, imgs, nil)
+	return c.startChatReplyAll(ch, text, imgs, nil, "")
 }
 
-func (c *Controller) startChatReplyAll(ch *Chat, text string, imgs []llmImage, docs []chatDoc) bool {
+func (c *Controller) startChatReplyAll(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string) bool {
 	ch.mu.Lock()
 	if ch.Busy != "" {
 		ch.mu.Unlock()
 		return false
+	}
+	if replyTo != "" && ch.msgIndex(replyTo) < 0 {
+		replyTo = "" // not a message of this chat
 	}
 	names, err := ch.saveImages(imgs)
 	if err != nil {
 		log.Printf("chat %s: saving images failed: %v", ch.ID, err)
 	}
 	id := newID("m")
-	ch.Messages = append(ch.Messages, ChatMsg{ID: id, Role: "user", Text: text, Images: names, Docs: ch.saveDocs(id, docs), At: time.Now()})
+	ch.Messages = append(ch.Messages, ChatMsg{ID: id, Role: "user", Text: text, Images: names, Docs: ch.saveDocs(id, docs), ReplyTo: replyTo, At: time.Now()})
 	c.beginAnswerLocked(ch, nil, 0)
 	return true
 }
@@ -594,6 +601,31 @@ func chatHistoryWith(msgs []ChatMsg, load func(string) string) []ChatMessage {
 	return chatHistoryDocs(msgs, load, nil)
 }
 
+// quoteReply returns the "> quote" lines for a message that replies to the one with id, or "".
+func quoteReply(msgs []ChatMsg, id string) string {
+	if id == "" {
+		return ""
+	}
+	for _, q := range msgs {
+		if q.ID != id {
+			continue
+		}
+		t := strings.TrimSpace(strings.TrimSuffix(q.Text, cutOffMark))
+		if t == "" {
+			return ""
+		}
+		if r := []rune(t); len(r) > 600 {
+			t = string(r[:600]) + "…"
+		}
+		who := "the assistant's earlier message"
+		if q.Role == "user" {
+			who = "the user's earlier message"
+		}
+		return "(Replying to " + who + ":)\n> " + strings.ReplaceAll(t, "\n", "\n> ") + "\n\n"
+	}
+	return ""
+}
+
 // chatHistoryDocs also puts each message's documents (read through doc) after its text.
 func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo) string) []ChatMessage {
 	out := []ChatMessage{{Role: "system", Content: chatBase()}}
@@ -618,6 +650,7 @@ func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo)
 		if text == "" {
 			text = "Describe this image."
 		}
+		text = quoteReply(msgs, m.ReplyTo) + text
 		for _, d := range m.Docs {
 			if doc != nil {
 				text += "\n\n" + docBlock(d, doc(d))
