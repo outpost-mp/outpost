@@ -391,6 +391,7 @@ function connectRender() {
   };
   document.querySelectorAll('#ct-tabs [data-ct]').forEach((b) => { b.classList.toggle('on', b.dataset.ct === connectTab); b.setAttribute('aria-selected', String(b.dataset.ct === connectTab)); });
   setHTML('ct-body', tabs[connectTab] || '');
+  if (settings && document.activeElement !== $('sec-proxies')) $('sec-proxies').value = settings.trusted_proxies || '';
   if (settings && document.activeElement !== $('ct-cors')) $('ct-cors').value = (settings.api_cors_origins || []).join('\n');
 }
 $('ct-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-ct]'); if (b) { connectTab = b.dataset.ct; connectRender(); } });
@@ -399,6 +400,7 @@ $('ct-body').addEventListener('change', (e) => {
   if (e.target.id === 'ct-mcp-approve') saveSettings({ mcp_allow_approve: e.target.checked }, e.target.checked ? 'MCP may approve plans' : 'You approve MCP plans');
 });
 $('ct-body').addEventListener('click', async (e) => { const b = e.target.closest('[data-copy-text]'); if (b) { await copyText(b.dataset.copyText); toast('Copied'); } });
+$('sec-proxies-save').onclick = () => saveSettings({ trusted_proxies: $('sec-proxies').value }, 'Proxies saved');
 $('ct-cors-save').onclick = () => saveSettings({ api_cors_origins: $('ct-cors').value.split(/\s+/).filter(Boolean) }, 'Origins saved');
 
 ['set-save', 'set-run-save', 'set-autofree-save'].forEach(autosaveCard);

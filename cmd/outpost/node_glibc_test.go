@@ -25,9 +25,10 @@ func TestOlderBuild(t *testing.T) {
 		r := ghRelease{TagName: tag}
 		if has {
 			r.Assets = append(r.Assets, struct {
-				Name string `json:"name"`
-				Size int64  `json:"size"`
-				URL  string `json:"browser_download_url"`
+				Name   string `json:"name"`
+				Size   int64  `json:"size"`
+				URL    string `json:"browser_download_url"`
+				Digest string `json:"digest"`
 			}{Name: "llama-" + tag + "-bin-ubuntu-arm64.tar.gz"})
 		}
 		return r
