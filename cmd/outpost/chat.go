@@ -112,11 +112,12 @@ type Chat struct {
 	Archived bool `json:"archived,omitempty"`
 	// Instructions are this chat's standing rules, added to the system prompt.
 	Instructions string   `json:"instructions,omitempty"`
-	Busy         string   `json:"busy,omitempty"`      // "" | waiting | answering (not saved meaningfully; reset at load)
-	MemTries     int      `json:"mem_tries,omitempty"` // answers that asked for a memory suggestion (memory.go)
-	RunCode      bool     `json:"run_code,omitempty"`  // the model may run code on an exec node (chat_run.go)
-	RunOn        string   `json:"run_on,omitempty"`    // while Busy is "running": the node running it
-	Stashes      []string `json:"stashes,omitempty"`   // stashes searched before each answer (stash_chat.go)
+	Busy         string   `json:"busy,omitempty"`       // "" | waiting | answering (not saved meaningfully; reset at load)
+	MemTries     int      `json:"mem_tries,omitempty"`  // answers that asked for a memory suggestion (memory.go)
+	Connectors   []string `json:"connectors,omitempty"` // connectors (connectors.go) this chat may use
+	RunCode      bool     `json:"run_code,omitempty"`   // the model may run code on an exec node (chat_run.go)
+	RunOn        string   `json:"run_on,omitempty"`     // while Busy is "running": the node running it
+	Stashes      []string `json:"stashes,omitempty"`    // stashes searched before each answer (stash_chat.go)
 	// OffersDeclined are setting offers the owner said Not now to here (setting_offers.go).
 	OffersDeclined []string `json:"offers_declined,omitempty"`
 	// Research is the live state of a research answer while it works (research.go).
@@ -147,7 +148,8 @@ var (
 
 const (
 	maxChatMsgChars = 32000
-	maxChats        = 500
+	maxChats        = 500   // active chats one person may have (archived chats and project threads do not count)
+	maxChatsStore   = 20000 // chats of every kind the controller holds for everyone together
 )
 
 func (c *Controller) chatsDir() string { return filepath.Join(c.dataDir, "chats") }
@@ -209,6 +211,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/chats/warm", c.auth(c.handleChatWarm))
 	mux.HandleFunc("POST /api/chats/{id}/prompt", c.auth(c.handleChatPrompt))
 	mux.HandleFunc("POST /api/chats/{id}/command", c.auth(c.handleChatCommand))
+	c.connectorRoutes(mux)
 	mux.HandleFunc("GET /api/chat-commands", c.auth(c.handleChatCommands))
 	mux.HandleFunc("POST /api/chats/{id}/react", c.auth(c.handleChatReact))
 	mux.HandleFunc("POST /api/chats/{id}/regenerate", c.auth(c.handleChatRegenerate))
@@ -224,7 +227,35 @@ func (c *Controller) handleListChats(w http.ResponseWriter, r *http.Request) {
 	if f != "" && f != "all" && f != "none" {
 		c.ensureMainChat(f)
 	}
-	writeJSON(w, 200, c.chatSummariesArch(c.me(r).ID, f, r.URL.Query().Get("archived") == "1"))
+	uid := c.me(r).ID
+	list := c.chatSummariesArch(uid, f, r.URL.Query().Get("archived") == "1")
+	if p := c.getProject(f); p != nil && f != "all" && f != "none" {
+		c.markWaitingThreads(p, uid, list)
+	}
+	writeJSON(w, 200, list)
+}
+
+// markWaitingThreads adds "waiting": true to the threads of a project that wait on the owner (the last
+// answer ends with a question, or a task the thread started needs them), for the Threads pane.
+func (c *Controller) markWaitingThreads(p *Project, uid string, list []map[string]any) {
+	needs := c.threadsNeedingOwner(p, uid)
+	for _, m := range list {
+		id, _ := m["id"].(string)
+		if m["parent_id"] == nil || m["busy"] != "" {
+			continue
+		}
+		c.chatMu.Lock()
+		ch := c.chats[id]
+		c.chatMu.Unlock()
+		if ch == nil {
+			continue
+		}
+		ch.mu.Lock()
+		if threadStateLocked(ch, needs[id]) == "waiting on the owner" {
+			m["waiting"] = true
+		}
+		ch.mu.Unlock()
+	}
 }
 
 // chatSummaries is the chat list for the sidebar, newest first (also pushed
@@ -288,6 +319,7 @@ type chatReq struct {
 	RunCode      bool     `json:"run_code"`   // new chats only: start with Run code on
 	Need         string   `json:"need"`       // coding | vision | general: answer for this need (Auto only)
 	Stashes      []string `json:"stashes"`    // new chats only: stashes to search
+	Connectors   []string `json:"connectors"` // new chats only: connectors to use (connectors.go)
 	ProjectID    string   `json:"project_id"` // new chats only: a conversation of this project (chat_project.go)
 	ParentID     string   `json:"parent_id"`  // new chats only: a thread of this project chat (project_threads.go)
 	Command      bool     `json:"command"`    // new chats only: Text is a slash command; run it and keep the result, no model answers (chat_commands.go)
@@ -359,16 +391,16 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := time.Now()
-	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, ParentID: req.ParentID, Title: chatTitle(firstNonEmpty(req.Text, "Image")), AutoTitle: req.ProjectID == "" && req.ParentID == "", Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, RunCode: req.RunCode, Stashes: c.validStashIDsFor(c.me(r).ID, req.Stashes), Created: now, Updated: now, dir: c.chatsDir()}
+	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, ParentID: req.ParentID, Title: chatTitle(firstNonEmpty(req.Text, "Image")), AutoTitle: req.ProjectID == "" && req.ParentID == "", Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, RunCode: req.RunCode, Stashes: c.validStashIDsFor(c.me(r).ID, req.Stashes), Connectors: c.validConnectorIDs(c.me(r), req.Connectors), Created: now, Updated: now, dir: c.chatsDir()}
 	if req.Instructions != nil {
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	} else {
 		ch.Instructions, _, _ = c.prefsFor(ch.Owner)
 	}
 	c.chatMu.Lock()
-	if len(c.chats) >= maxChats {
+	if err := c.chatRoomLocked(ch.Owner, ch.ParentID != ""); err != nil {
 		c.chatMu.Unlock()
-		writeJSON(w, 400, map[string]string{"error": "too many chats; delete some first"})
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
 	c.chats[ch.ID] = ch
@@ -830,9 +862,16 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	pj := projectCtxFrom(ctx) // nil in a plain chat, which builds its request exactly as before projects had chats
 	// The cluster tools (cluster_tools.go): what the owner may check or ask for. Small models get none.
 	var ct *clusterTools
-	if loadedModel := loaded; !smallModel(loadedModel) && c.clusterToolsOn() {
+	if loadedModel := loaded; !smallModel(loadedModel) {
+		clusterOn := c.clusterToolsOn()
 		if ct = c.newClusterTools(chatID, pj == nil, node); ct != nil {
-			ctx = context.WithValue(ctx, clusterKey{}, ct)
+			ct.noCluster = !clusterOn
+			ct.conn = c.newConnectorTools(chatID, ct.user) // outside MCP servers: only for a node's model, never a cloud one
+			if clusterOn || ct.conn != nil {
+				ctx = context.WithValue(ctx, clusterKey{}, ct)
+			} else {
+				ct = nil
+			}
 		}
 	}
 	if pj != nil {
@@ -1031,4 +1070,34 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+// chatRoomLocked says whether owner may have one more chat; the caller holds c.chatMu. The limit is per person
+// and counts what the sidebar shows: archived chats and project threads are left out, so archiving frees room
+// and one person cannot use up everyone's. A second, much higher limit covers the whole store.
+func (c *Controller) chatRoomLocked(owner string, thread bool) error {
+	if len(c.chats) >= maxChatsStore {
+		return errors.New("the controller holds too many chats; delete some first")
+	}
+	if thread {
+		return nil
+	}
+	n := 0
+	for _, ch := range c.chats {
+		if ch.Owner != owner || ch.ParentID != "" { // both set once, when the chat is made
+			continue
+		}
+		archived := false
+		if ch.mu.TryLock() { // a chat that is busy right now counts as active; never wait for it here
+			archived = ch.Archived
+			ch.mu.Unlock()
+		}
+		if !archived {
+			n++
+		}
+	}
+	if n >= maxChats {
+		return errors.New("too many chats; archive or delete some first")
+	}
+	return nil
 }

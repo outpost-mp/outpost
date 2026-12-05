@@ -25,7 +25,7 @@ async def main():
                 st["tool_recs"] = [
                     {"tool": "chromium", "label": "Chromium", "why": "Screenshots and visual review of web tasks need Chromium.", "size": "about 170 MB",
                      "nodes": [{"id": nid, "name": "Node01"}, {"id": "other", "name": "Node03"}]},
-                    {"tool": "openscad", "label": "OpenSCAD", "why": "The New 3D model page needs OpenSCAD to render files.", "size": "about 60 MB", "nodes": [], "reason": "No online exec node can take it (Linux or Windows, 64-bit Intel/AMD)."}]
+                    {"tool": "openscad", "label": "OpenSCAD", "why": "The New 3D model page needs OpenSCAD to render files.", "size": "about 60 MB", "nodes": [], "reason": "No online node that runs commands can take it (Linux or Windows, 64-bit Intel/AMD)."}]
                 await r.fulfill(response=resp, json=st)
             async def toolchain(r):
                 if r.request.method == "POST":

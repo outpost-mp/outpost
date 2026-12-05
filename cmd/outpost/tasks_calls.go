@@ -298,7 +298,8 @@ func (c *Controller) execNodes() []string {
 	return out
 }
 
-// execNodesSplit is execNodes plus the exec nodes left out because they pool memory.
+// execNodesSplit is execNodes plus the exec nodes left out because they pool memory or run the picture server
+// (it has no API key, so a command on the node could queue or cancel picture jobs).
 func (c *Controller) execNodesSplit() (out, pooled []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -311,7 +312,7 @@ func (c *Controller) execNodesSplit() (out, pooled []string) {
 		if n == nil || !n.ExecEnabled || !n.Hours.open(time.Now()) {
 			continue
 		}
-		if (len(n.Pool) > 0 || (hb != nil && hb.RPCEndpoint != "") || c.lendingToLocked(id) != "") && effectiveSandbox(c.settings.Sandbox, n.Sandbox) != "strict" {
+		if (len(n.Pool) > 0 || (hb != nil && (hb.RPCEndpoint != "" || hb.ImageServer)) || c.lendingToLocked(id) != "") && effectiveSandbox(c.settings.Sandbox, n.Sandbox) != "strict" {
 			pooled = append(pooled, id)
 			continue
 		}

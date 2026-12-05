@@ -1,0 +1,1 @@
+A Python module that parses simple INI files, with unit tests.

@@ -38,6 +38,12 @@ func RestoreStaged(r io.Reader, dir, pass string) (int, string, error) {
 		moved = true
 		return os.Rename(from, filepath.Join(aside, toName))
 	}
+	kept := func() string { // on an error too, so the caller can say where the old copies went
+		if moved {
+			return aside
+		}
+		return ""
+	}
 	restored := map[string]bool{}
 	ents, _ := os.ReadDir(stage)
 	for _, e := range ents {
@@ -48,7 +54,7 @@ func RestoreStaged(r io.Reader, dir, pass string) (int, string, error) {
 		for _, name := range cur {
 			if !restored[name] {
 				if err := move(filepath.Join(dir, name), name); err != nil {
-					return n, "", fmt.Errorf("moving %s aside: %w", name, err)
+					return n, kept(), fmt.Errorf("moving %s aside: %w", name, err)
 				}
 			}
 		}
@@ -61,24 +67,22 @@ func RestoreStaged(r io.Reader, dir, pass string) (int, string, error) {
 		dst := filepath.Join(dir, e.Name())
 		src := filepath.Join(stage, e.Name())
 		if cache[e.Name()] && e.IsDir() {
-			// Merge: a model's record replaces the one on disk, its big files stay.
-			subs, _ := os.ReadDir(src)
-			for _, sub := range subs {
-				if err := move(filepath.Join(dst, sub.Name(), "model.json"), filepath.Join(e.Name(), sub.Name(), "model.json")); err != nil {
-					return n, "", err
-				}
-				_ = os.MkdirAll(filepath.Join(dst, sub.Name()), 0o700)
-				if err := mergeInto(filepath.Join(src, sub.Name()), filepath.Join(dst, sub.Name())); err != nil {
-					return n, "", err
-				}
+			// Merge: a restored file replaces the one on disk (a model's record is moved aside first, like other
+			// state), and everything else in the cache stays. A full backup holds whole trees here (model files,
+			// llama.cpp builds, release binaries), so the merge walks them; a normal one only holds model records.
+			if err := os.MkdirAll(dst, 0o700); err != nil {
+				return n, kept(), err
+			}
+			if err := mergeInto(src, dst, e.Name(), move); err != nil {
+				return n, kept(), fmt.Errorf("putting %s in place: %w", e.Name(), err)
 			}
 			continue
 		}
 		if err := move(dst, e.Name()); err != nil {
-			return n, "", fmt.Errorf("moving %s aside: %w", e.Name(), err)
+			return n, kept(), fmt.Errorf("moving %s aside: %w", e.Name(), err)
 		}
 		if err := os.Rename(src, dst); err != nil {
-			return n, "", fmt.Errorf("putting %s in place: %w", e.Name(), err)
+			return n, kept(), fmt.Errorf("putting %s in place: %w", e.Name(), err)
 		}
 	}
 	if !moved {
@@ -87,13 +91,40 @@ func RestoreStaged(r io.Reader, dir, pass string) (int, string, error) {
 	return n, aside, nil
 }
 
-func mergeInto(src, dst string) error {
+// mergeInto moves the files under src into dst, keeping what dst holds besides. rel is dst's path below the data
+// folder; a model.json that is about to be replaced goes through move (to the before-restore folder) first.
+func mergeInto(src, dst, rel string, move func(from, toName string) error) error {
 	ents, err := os.ReadDir(src)
 	if err != nil {
 		return err
 	}
 	for _, e := range ents {
-		if err := os.Rename(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+		s, d, r := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name()), filepath.Join(rel, e.Name())
+		if e.IsDir() {
+			if fi, err := os.Lstat(d); err == nil && !fi.IsDir() {
+				if err := os.Remove(d); err != nil { // a file where the backup has a folder
+					return err
+				}
+			}
+			if err := os.MkdirAll(d, 0o700); err != nil {
+				return err
+			}
+			if err := mergeInto(s, d, r, move); err != nil {
+				return err
+			}
+			continue
+		}
+		if fi, err := os.Lstat(d); err == nil && fi.IsDir() {
+			if err := os.RemoveAll(d); err != nil { // a folder where the backup has a file
+				return err
+			}
+		}
+		if e.Name() == "model.json" {
+			if err := move(d, r); err != nil {
+				return err
+			}
+		}
+		if err := os.Rename(s, d); err != nil {
 			return err
 		}
 	}

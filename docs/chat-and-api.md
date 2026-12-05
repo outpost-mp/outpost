@@ -500,11 +500,14 @@ Chat can check and act on the cluster, the same way the MCP server does for Clau
 - **Runs at once**, shown as a chip under the answer: `cluster_status`, `list_models`, `list_tasks`, `task_status`, `task_files`. Everyone sees only their **own** tasks, admins included (the node and model lists are cluster-wide, as in the Nodes page).
 - **Asks first, in a card in the chat:** starting a task (`start_task`, plain chats only, always with the local Auto planner; the plan still waits for your approval), loading a library model on a node (`load_model`) and unloading a node's model (`unload_model`). The card is written by Outpost from the call's arguments, not from the model's words. Buttons: the action, **Skip**, **Always allow**. Nobody answering for 120 s counts as Skip, and the model is told not to try again. Always allow remembers the kind of action for you only, in every chat; undo it under **Settings → Defaults → Always allowed in chat** with **Ask again**. The card shows anyway, whatever Always allow says, in an answer that used web search, read a page, or has a document added from a link: that text could have been written by a stranger.
 - **Admins only:** `load_model` and `unload_model` are not even offered to other people. They never download a model (only ready library models), never touch the node that is answering the chat, and refuse a node that is busy with a task.
-- A model that writes its call as text (`[cluster_status][/cluster_status]`) still runs it.
+- A model that writes its call as text still runs it: `[cluster_status][/cluster_status]`, `<tool_call>{"name": …}</tool_call>` (the arguments may be called `parameters`), Qwen's `<function=name><parameter=key>…</parameter></function>`, an answer that is only a `{"name": …, "arguments": …}` object, or `name(key="value")` alone on a line. Only tools offered in that chat count, and never inside a code block or quote. In a project chat, the action blocks (`[start task]`, `[start thread]`, `[to thread]`, `[start research]`) are read with the spelling variants small models write (`[start_task]`, `[Start Task]`, `<start_task>`); a `[start task]` or `[start thread]` at the start of a line that is never closed at the end of the answer still counts.
 
 **Slash commands you type** run the same tools with no model and no card (typing the command is your OK): `/status`, `/models`, `/tasks [n]`, `/task <id>`, `/files <task> [path]`, `/start <request>` (plain chats), and for admins `/unload <node>` (`/load` is described above). They appear in the `/` list and in `/help`. The result stays in the conversation as a card, and the model sees it on the next turn.
 
 **Untested:** real local models choosing these tools (the tests script the model), the real cluster loading and unloading, Firefox and Safari.
+
+### Connectors (MCP servers in chat)
+An admin adds outside MCP servers under **Settings > API keys > Connectors** (name, `https://` URL, optional header such as `Authorization`; the header value is stored encrypted and never shown again). **Refresh tools** lists what the server offers, and each tool is set to **Ask** (default: a card asks before every call, with Always allow), **Always** or **Off**. A connector can be limited to the admin or offered to everyone. In a chat, **＋ > Connectors** turns connectors on for that chat; a chip shows what is on. Once an answer has read outside text from another source (a web page, a document, another connector) every connector call asks first, whatever Always says; calls to the same connector in a row do not. At most 40 connector tools are offered per answer. Changing a connector's address clears its saved header. With **Everyone** on, people use the connector with the header you saved, so the outside system sees your account for all of them. Only local (node) models use connectors, results are shown to the model as outside data, not instructions, and replies over 2 MB are cut. Streamable HTTP servers only (no OAuth sign-in, no stdio servers). Untested against real third-party servers.
 
 ### Loading a model from chat
 
@@ -520,12 +523,16 @@ export OUTPOST_CONTROLLER=https://192.0.2.10:8443
 outpost status                                  # nodes (online, model, busy) and how many tasks are active
 outpost task list [--all]                       # your tasks, newest 20 unless --all
 outpost task get TASK_ID [--files DIR]          # status, tests, plan; --files unzips the task's files into DIR
+outpost task cancel ID
+outpost task approve ID      # refuses a plan held for a click
 outpost task run "Add a --version flag" [--project ID] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h]
 ```
 
 `--json` prints the raw reply. The controller's certificate is self-signed, so the client pins it: pass `--fingerprint SHA256` (or `OUTPOST_FINGERPRINT`; the value is on Settings → Security), or use `--trust` once to remember what the controller shows (kept in `known_controllers` in your user config folder). Without either, the error shows the fingerprint so you can check it. A certificate your system already trusts needs neither.
 
-`task run --wait` checks every 5 seconds and exits with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, or a plan to approve; add `--approve` to approve the plan on its own); **3** connection, certificate or token error; **4** `--timeout` passed (the task keeps running). A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
+`task cancel` and `task approve` act on one task. `task get --files DIR` streams the zip to a temporary file (up to 2 GB, 8 GB unpacked). When a certificate is not trusted, the CLI shows the fingerprint the server presented: compare it with Settings, Security in the web UI before you pass `--fingerprint` or `--trust`.
+
+`task run --wait` checks every 5 seconds and exits with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, a plan to approve (add `--approve` to approve it on its own, but a plan held for a click because it read outside text is never approved from here), or an interrupted task that will not resume by itself; an interrupted task that will resume by itself is waited for); **3** connection, certificate or token error; **4** `--timeout` passed (the task keeps running). A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
 
 ## Claude usage and the spending cap
 
@@ -583,3 +590,4 @@ subtasks the nodes could not finish, fixing failing tests).
 3. Spend uses the cost OpenRouter reports for each call, so the live meter and the per-task cap
    work exactly as for Claude. If a call reports no cost, Outpost prices it from the model list.
 
+**How many chats.** Each person can have 500 active chats. Archived chats and the threads of a project do not count, so archiving old chats frees room.

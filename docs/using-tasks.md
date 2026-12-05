@@ -32,7 +32,7 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
 
 The web UI is laid out like a chat app. The sidebar lists your tasks and chats in groups; a task in a project shows the
 project name on its second line. Pinned tasks sit above the groups. The top of the sidebar is one boxed **＋ New** button. It opens a small menu: **New chat**, **New project**, **New image** and **New 3D model**. A task is a mode of a chat now: see *Tasks from a chat* below. Under it are plain rows for **Chat**, **Projects** (with your pinned projects under it) and **Scheduled**.
-**Nodes** and **Models** have their own rows under **Cluster**, just below Scheduled (Nodes shows an offline count and an update badge). The bottom of the sidebar is one account row: your initial, your Outpost name and **Nodes: N** (an amber dot appears when any node is offline). Click it (or press Esc to close) for the menu: cluster status, **Spending**, **Settings**, **Users** (admins only), the version, **Search**, the licence and source links, and **Sign out**.
+**Nodes** and **Models** have their own rows under **Cluster**, just below Scheduled (Nodes shows an offline count and an update badge). The bottom of the sidebar is one account row: your initial, your Outpost name and **Nodes: N** (an amber dot appears when any node is offline). Click it (or press Esc to close) for the menu: cluster status, **Spending**, **Settings**, **Users** (admins only), the version, **Search**, the license and source links, and **Sign out**.
 
 **Status icons.** Each row starts with an icon whose shape says the state (colour only backs it up): an amber ring
 with the right half filled is waiting on you (questions, plan ready); a green spinning arc is working; a dashed ring is
@@ -229,9 +229,14 @@ card before you approve. They are applied before the subtasks run, kept like any
 shown as "deleted" in **Changes**; **Undo** brings them back. A plan cannot delete or rename a file
 that one of its own subtasks writes.
 
-**When a local planner's plan is not valid JSON**, the next try asks llama-server to keep its answer
-to the plan's shape (a JSON schema). Only the retry is constrained, so models that plan well today are
-not affected; an older llama.cpp build that does not take a schema simply answers without it.
+**When a local planner's answer cannot be used** (not valid JSON, a plan that fails the checks, questions
+asked a second time), the next try asks llama-server to keep its answer to the plan's shape (a JSON
+schema), and only to the answers still allowed: no questions once it has asked or nobody is watching, a
+request for files only while the project index is in use, at most 12 subtasks and 6 assumptions, 2
+questions with 2 to 4 options. Only the retry is constrained, so models that plan well today are not
+affected; an older llama.cpp build that does not take a schema simply answers without it. Each worker's
+prompt ends with the exact file blocks to fill in, and a fix round that has a long test output sees the
+first failing test (pytest, unittest, go test, jest, cargo test) at the top, with "fix this one first".
 
 **Fix rounds and the test time limit.** By default the planner gets up to 3 fix rounds and one test run
 may take 10 minutes. Change both per task under **Change options** (1 to 8 rounds; 5 to 60 minutes), or
@@ -269,7 +274,17 @@ for a short summary and the round continues with whatever it changed.
 
 - **`run`** executes a command on an exec-enabled node with a fresh copy of the project, on a node
   that has the tools the command names (see the Nodes tab). Nothing persists between runs, so the
-  agent chains steps with `&&`. With no exec node the agent is told so and reads the code instead.
+  agent chains steps with `&&`. With no node that runs commands the agent is told so and reads the code instead.
+- **`browse`** opens a page of the project in headless Chromium on an exec node and returns it as text: every
+  link, button and field has a number in square brackets, plus the console errors and failed requests. The agent
+  passes `actions` (click or type by number, press Enter, wait; at most 20) to use the page. Each call starts
+  fresh, so it repeats earlier actions and adds the next one. It opens a project file such as `index.html`, or the
+  app's own address when the plan has a preview command (the controller starts that command first, as for
+  screenshots). It is offered only when an exec node has Chromium (the **Install Chromium** button on the Nodes
+  page), a Linux or macOS node new enough to run helper jobs, and, for plain users, the same file-sandbox rule as
+  screenshots. The browser talks to the helper through a pipe (no debugging port other jobs could reach) and
+  cannot fetch anything beyond `localhost`. No pictures go to the model, no logins or cookies are kept, and it
+  does not run in chat, only in agent mode.
 - **`ask_user`** posts a question in the thread with optional buttons. Only that subtask waits;
   other subtasks keep going. A fix round has the whole task waiting. If the controller restarts
   while a question is open, resuming the task starts that step again.
@@ -484,7 +499,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   Either way the cost counts against the task cap. Local planners cannot search.
 - **The middle is the project chat**, the same view as the Chat page (answers stream in, thinking is folded, images and documents attach with ＋, **Run code**, versions with Edit and Regenerate, research, notes and sources). It is a chat of the project, so it also gets the project's text and file tools. A new project's first message starts it, and the project's own address always opens it.
 - **Threads.** The project chat answers quick questions itself. When you ask for something that needs its own back-and-forth (reviewing code, investigating a problem, designing a feature, a long explanation), its model starts a **thread** for it, like a Claude project does: a separate conversation of the project whose first message is the brief the model wrote. On a wide screen the new thread opens in the right pane and answers there while the project chat stays in the middle; a small **thread chip** under the answer (a curved connector, the thread's title and a live icon: a spinner while it works, a check when it has answered) opens it again later, and on a phone that line opens the thread in the main view. In the pane, **‹ Threads** (or Esc) goes back to the list, **↗** opens the thread in the middle and ✕ closes it. The project chat's model decides by itself in the same answer, so it costs no extra model call; a model that does not do this just answers in the project chat. **＋ New thread** (in the Threads pane or the conversation's header) starts one by hand. The project chat sees its ten newest threads, whether each is working, waiting on you (its last answer ends with a question, or a task it started needs you) or answered, and the latest answer of each. It can also **send a follow-up into a thread that already exists** ("tell the README thread to also check the LICENSE") instead of starting a duplicate; the follow-up shows in that thread labelled **Forwarded from project chat**. If it names a thread that does not exist, or two match, a note under its answer says nothing was sent. To say what a thread found, it **reads the thread** (its recent messages and the tasks it started; a model without tools gets the threads whose titles you name put in front of your question). When a thread answers something the project chat gave it, the project chat is told (answers that arrive within 20 seconds of each other are combined into one message, labelled "Thread answered" or "3 threads answered") and tells you what came out of it, like it already does for tasks and research; things you type into a thread yourself are not reported upward. A thread cannot start threads or message other threads. In the project chat and its threads, a message's **Regenerate / Edit / Copy** buttons show when you point at it, with a relative time ("11m ago") under your messages. A thread's first message is labelled **Forwarded from project chat**, and tasks it started are listed in a status card under it (done, working, waiting) with their progress.
-- The Threads pane lists the **project chat** first and then its threads, newest first; the conversation on screen is in the address (`#/projects/<id>/chats/<chat>`, or `#/projects/<id>/pane/<chat>` for a thread in the pane). A conversation's **⋯** (in the pane or at the top of the conversation) renames it, deletes it, moves it to another project or takes it out of the project into Chat. Ask about the project or describe work: the project's
+- The Threads pane lists the **project chat** first and then its threads, newest first; a thread that waits on you (its last answer ends with a question, or a task it started needs you) shows the amber waiting icon and the line **Waiting on you**; the conversation on screen is in the address (`#/projects/<id>/chats/<chat>`, or `#/projects/<id>/pane/<chat>` for a thread in the pane). A conversation's **⋯** (in the pane or at the top of the conversation) renames it, deletes it, moves it to another project or takes it out of the project into Chat. Ask about the project or describe work: the project's
   planner (its own, chosen in the project's **Settings**, else the default planner in Settings → Tasks; Claude, OpenRouter or a node's model) answers
   with what it can see (the project's tasks and their results, the file list, the instructions) and
   starts tasks for work you ask for, at most 3 per answer. Each task it starts appears under its answer

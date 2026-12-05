@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math/rand"
 	"net/http"
@@ -233,7 +234,7 @@ func (c *Controller) sdReleases(ctx context.Context, force bool) ([]ghRelease, e
 		return nil, fmt.Errorf("GitHub: %s", resp.Status)
 	}
 	var rels []ghRelease
-	if err := json.NewDecoder(resp.Body).Decode(&rels); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&rels); err != nil {
 		return nil, err
 	}
 	rc.releases, rc.checked = rels, time.Now()
@@ -948,7 +949,7 @@ func (c *Controller) newGen(req GenRequest, source string) (*GenRec, error) {
 	if def.Restricted && c.gens.settings.Accepted[def.ID].IsZero() {
 		c.gens.mu.Unlock()
 		c.mu.Unlock()
-		return nil, fmt.Errorf("%s has a restricted licence (%s); accept it first", def.Label, def.License)
+		return nil, fmt.Errorf("%s has a restricted license (%s); accept it first", def.Label, def.License)
 	}
 	nodes := c.genNodesFramesLocked(def, req.Width, req.Height, req.Frames)
 	c.gens.mu.Unlock()

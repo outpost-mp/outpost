@@ -246,6 +246,7 @@ type Heartbeat struct {
 	ModelsBytes       int64       `json:"models_bytes"`
 	LlamaError        string      `json:"llama_error,omitempty"`
 	RPCEndpoint       string      `json:"rpc_endpoint,omitempty"`        // set while lending memory
+	ImageServer       bool        `json:"image_server,omitempty"`        // the picture server (stable-diffusion.cpp, no API key) is running
 	Paused            bool        `json:"paused,omitempty"`              // no new work (set from the tray icon or the web UI)
 	PausedBy          string      `json:"paused_by,omitempty"`           // tray | web
 	PausedUntil       *time.Time  `json:"paused_until,omitempty"`        // a timed pause ends on its own then
@@ -298,6 +299,9 @@ type ExecSpec struct {
 	Env     map[string]string `json:"env,omitempty"`
 	Stream  bool              `json:"stream"`
 	Network string            `json:"network,omitempty"` // "allow" opens the network for this command in a strict sandbox; "" = the mode's default
+	// Self runs the node's own binary with this hidden subcommand in front of Argv (a built-in helper such as
+	// "browse-driver"); only the controller's own code sets it, and the node refuses names it does not list.
+	Self string `json:"self,omitempty"`
 }
 
 type ExecOutput struct {
@@ -585,4 +589,4 @@ type NodePause struct {
 
 // nodeFeatures lists the controller-to-node messages added after 0.8.0, so the
 // controller can tell an older node apart instead of waiting for no answer.
-var nodeFeatures = []string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit"}
+var nodeFeatures = []string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self"}

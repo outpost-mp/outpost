@@ -120,10 +120,25 @@ func (c *Controller) runChatJob(ctx context.Context, node, name string, spec Inf
 	return out, err
 }
 
+// nodeGoneTimes are the grace and the check interval for watchNodeGone. A test
+// shortens them on its own controller (c.nodeGone); package variables here were
+// written by one test while another test's watcher was still reading them.
+func (c *Controller) nodeGoneTimes() (grace, tick time.Duration) {
+	grace, tick = nodeGoneGrace, nodeGoneTick
+	if c.nodeGone[0] > 0 {
+		grace = c.nodeGone[0]
+	}
+	if c.nodeGone[1] > 0 {
+		tick = c.nodeGone[1]
+	}
+	return
+}
+
 // watchNodeGone calls gone once the node has had no connection for nodeGoneGrace.
 func (c *Controller) watchNodeGone(ctx context.Context, node string, gone func()) {
 	var since time.Time
-	t := time.NewTicker(nodeGoneTick)
+	grace, tick := c.nodeGoneTimes()
+	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
 		select {
@@ -138,7 +153,7 @@ func (c *Controller) watchNodeGone(ctx context.Context, node string, gone func()
 				since = time.Time{}
 			case since.IsZero():
 				since = now
-			case now.Sub(since) >= nodeGoneGrace:
+			case now.Sub(since) >= grace:
 				gone()
 				return
 			}

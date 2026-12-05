@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Every vendored module must have its licence in THIRD_PARTY_NOTICES.txt (run scripts/gen_notices.sh).
+// Every vendored module must have its license in THIRD_PARTY_NOTICES.txt (run scripts/gen_notices.sh).
 func TestNoticesCoverVendoredModules(t *testing.T) {
 	mods, err := os.ReadFile("../../vendor/modules.txt")
 	if err != nil {
@@ -36,6 +36,6 @@ func TestLicensesEndpoint(t *testing.T) {
 	handleLicenses(rec, httptest.NewRequest("GET", "/licenses", nil))
 	b := rec.Body.String()
 	if !strings.Contains(b, "GNU AFFERO GENERAL PUBLIC LICENSE") || !strings.Contains(b, sourceURL+"/tree/v"+Version) {
-		t.Error("licence page incomplete")
+		t.Error("license page incomplete")
 	}
 }

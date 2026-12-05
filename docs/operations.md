@@ -268,6 +268,17 @@ you fill it in (set it if you reach the controller by a name or IP different fro
   5 points amber, 15 red; **Settings → Node health colors** changes the two numbers). Red nodes are handed work after all others. Planned restarts do not count as disconnects: an Outpost update or rollback, **Restart** from the web UI, and a restart from the controller or the tray icon. A machine that reboots or loses its network still counts. The record is `health.json` in the
   controller's data folder. A node's card has a **Reset health** button that forgets its recent events.
 
+### Backing up to a folder under /home
+
+The controller's systemd service is confined (see install.md): `/usr`, `/etc` and home folders are read-only for it. A backup folder on a mount such as `/mnt/backups` works as is. A folder under `/home` or `/root` needs permission: run `sudo systemctl edit outpost-controller` and add
+
+```
+[Service]
+ReadWritePaths=/home/me/backups
+```
+
+then `sudo systemctl restart outpost-controller`. Without it the backup fails with "read-only file system". The one-click Chromium libraries install on the built-in node also fails (it runs `apt-get`); run the command it shows by hand.
+
 ## Where things live
 
 | | Controller (`/var/lib/outpost/controller`) | Node (`~/.outpost/node`) |
@@ -291,6 +302,11 @@ never half of each. `settings.json`, `nodes.json`, `project.json`, `task.json` a
 previous save as `.bak`. If a file is damaged at start-up, the previous save is loaded instead; a task that cannot be read
 at all is moved to `tasks/_damaged/` rather than vanishing. Either way a notice at the top of the web UI says what happened
 until you dismiss it.
+
+**Request log.** The controller logs one line per API call when the call ends, with its status and how long it took:
+`POST /api/chats/c1/send 200 1840ms from 192.0.2.7:51234`. Quick successful reads (a GET answered in under 50 ms) are left
+out, because the pages make many of them; start the controller with `OUTPOST_DEBUG=1` to log those too. A line that ends in
+a 4xx or 5xx status, or a large number of milliseconds, is the first thing to look for in a bug report.
 
 **Log size.** `node.log` and `tray.log` stay under 10 MB each; the previous 10 MB is kept as `node.log.old` /
 `tray.log.old`. Crash output from a node started by the tray or the macOS system service goes to `node-console.log`.
@@ -332,7 +348,7 @@ diagnostics* includes the report. Please attach it to a bug report: it shows exa
 stuck. `OUTPOST_NO_WATCHDOG=1` in the service's environment switches the watchdog off.
 
 **Diagnostics for a bug report.** *Settings → Storage and backup → Download diagnostics* builds one zip in your
-browser: `summary.txt` (versions, nodes, uptime), the controller's recent log, settings, nodes and models
+browser: `summary.txt` (versions, nodes, uptime, the controller's `git` and `ssh` versions), the controller's recent log, settings, nodes and models
 (every key, token, password, hash and URL replaced by `(removed)`), the event log of the 20 newest tasks and,
 if ticked, the node, llama-server and tray logs of every online node. Task prompts are left out unless you tick
 that box. Nothing is sent anywhere.

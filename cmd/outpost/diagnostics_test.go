@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -187,5 +188,16 @@ func TestDiagnosticsZip(t *testing.T) {
 	}
 	if !strings.Contains(all["tasks/t1.txt"], "planned") || !strings.Contains(all["summary.txt"], "alpha") {
 		t.Fatalf("task or summary incomplete:\n%s\n%s", all["tasks/t1.txt"], all["summary.txt"])
+	}
+}
+
+func TestToolVersionLine(t *testing.T) {
+	if got := toolVersionLine("definitely-not-a-program-xyz", "--version"); got != "not installed" {
+		t.Errorf("missing program: %q", got)
+	}
+	if _, err := exec.LookPath("git"); err == nil {
+		if got := toolVersionLine("git", "--version"); !strings.HasPrefix(got, "git version") {
+			t.Errorf("git: %q", got)
+		}
 	}
 }

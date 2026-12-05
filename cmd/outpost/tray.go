@@ -57,7 +57,7 @@ func runTray(args []string) error {
 	data := fsf.String("data", defaultDataDir("node"), "the node's data directory")
 	service := fsf.Bool("service", false, "the node runs as a Windows service")
 	_ = fsf.Parse(args)
-	if _, err := os.Stat(filepath.Join(*data, "node.json")); err != nil {
+	if !dirHasFile(*data, "node.json") {
 		return fmt.Errorf("no node config in %s; join first with `outpost install node --join TOKEN` (or --data DIR)", *data)
 	}
 	traySwitchToNewest(*data, args)
@@ -108,7 +108,7 @@ func (t *trayApp) onReady() {
 			case <-t.mUnload.ClickedCh:
 				t.unload()
 			case <-t.mWeb.ClickedCh:
-				if st := t.status(); st != nil && st.Controller != "" {
+				if st := t.status(); st != nil && webAddress(st.Controller) {
 					openURL(st.Controller)
 				}
 			case <-t.mJoin.ClickedCh:
@@ -415,4 +415,20 @@ func consoleLogPath(logPath string) string {
 // openNodeConsoleLog starts node-console.log afresh for a new node process.
 func openNodeConsoleLog(dataDir string) (*os.File, error) {
 	return os.OpenFile(consoleLogPath(nodeLogPath(dataDir)), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+}
+
+// dirHasFile reports whether dir lists a file called name. It needs only the right to list the folder, not
+// to read the file: on a Windows node the tray (running as the signed-in person) may list the node's folder
+// but not open node.json, which holds the node's key.
+func dirHasFile(dir, name string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Name() == name && !e.IsDir() {
+			return true
+		}
+	}
+	return false
 }

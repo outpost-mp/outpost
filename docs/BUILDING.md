@@ -4,8 +4,8 @@ Moved out of the README; the README and user guide link here.
 
 ## Verifying downloads and unsigned binaries
 
-Outpost's release binaries are **not code-signed**. Nothing here claims otherwise, and signing is
-still an open decision. What that means in practice:
+Outpost's release binaries are **not code-signed** (no Windows or Apple certificate); only the release
+checksums are signed. What that means in practice:
 
 - **Windows** shows a SmartScreen warning ("Windows protected your PC") for an unsigned exe that was
   downloaded from the internet. Choose **More info → Run anyway**, or right-click the file →
@@ -24,9 +24,23 @@ grep outpost-darwin-arm64 SHA256SUMS | shasum -a 256 -c  # macOS
 (Get-FileHash .\outpost-windows-amd64.exe -Algorithm SHA256).Hash   # compare with the line in SHA256SUMS
 ```
 
-A matching hash proves the file is the one published with the release; it does not prove who
-published it (`SHA256SUMS` is not signed either). If you would rather not trust a download at all,
-**build from source** (below) and compare or just use your own build.
+A matching hash proves the file is the one published with the release. To also prove who published
+it, check the signature on `SHA256SUMS`: each release carries `SHA256SUMS.sig`, an Ed25519 signature
+made by the build workflow with a key that is not in the repository. The matching public key is built
+into every controller (`releaseSigningKey` in `cmd/outpost/release_sign.go`) and is the one below; the
+in-app update checks it for you. By hand, with OpenSSL 3:
+
+```bash
+(printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; echo 'D3uH2zcCT/GP+fE9GGHMKG20mTBMltSmYWKusUF6ZAA=' | base64 -d) > pub.der
+openssl pkey -pubin -inform DER -in pub.der -out pub.pem
+base64 -d SHA256SUMS.sig > sig.bin
+openssl pkeyutl -verify -pubin -inkey pub.pem -rawin -in SHA256SUMS -sigfile sig.bin   # "Signature Verified Successfully"
+```
+
+If the key above ever differs from `release_sign.go` in the source you trust, believe the source. The
+signature does not cover someone who can push to `main`, and the programs themselves stay unsigned.
+If you would rather not trust a download at all, **build from source** (below) and compare or just
+use your own build.
 
 ## Build from source
 

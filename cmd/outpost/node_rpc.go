@@ -10,6 +10,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -43,9 +44,25 @@ type rpcMgr struct {
 	endpoint string
 	token    string // the TLS pool's stream token, while lending that way
 	gen      int
+
+	ops     opQueue                               // rpc.start / rpc.stop / resume, one at a time and in arrival order
+	opMu    sync.Mutex                            // a start or a stop runs from beginning to end before the next one
+	grant   func(token string, ttl time.Duration) // peerGrantStream; a field so tests can watch it
+	tokStop chan struct{}                         // ends the goroutine that renews the token's grant
 }
 
-func newRPCMgr(n *Node) *rpcMgr { return &rpcMgr{n: n} }
+func newRPCMgr(n *Node) *rpcMgr {
+	r := &rpcMgr{n: n}
+	r.grant = n.peerGrantStream
+	return r
+}
+
+// errRPCSuperseded says a launch lost to a stop or another start while it was starting.
+var errRPCSuperseded = errors.New("lending was stopped or restarted while the RPC server was starting")
+
+// poolRegrantEvery is how often a TLS pool's stream token is granted again, so it never
+// runs out while the node still lends (a variable so a test can shorten it).
+var poolRegrantEvery = time.Hour
 
 func (n *Node) rpcConfigPath() string { return filepath.Join(n.llamaDir(), "rpc.json") }
 
@@ -83,6 +100,8 @@ func portFree(host string, port int) bool {
 // start launches the RPC server (stopping this node's own model first) and
 // reports op "rpc" ready with the endpoint in Detail.
 func (r *rpcMgr) start(rs RPCStart) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
 	n := r.n
 	fail := func(format string, a ...any) {
 		msg := fmt.Sprintf(format, a...)
@@ -109,10 +128,13 @@ func (r *rpcMgr) start(rs RPCStart) {
 	// Lending memory replaces this node's own model.
 	n.llama.stop()
 	n.saveAutoload(nil)
-	r.stop(false)
+	r.stopInner(false)
+	r.mu.Lock()
+	wantGen := r.gen
+	r.mu.Unlock()
 
 	if rs.TLS {
-		r.startTLS(bin, rs)
+		r.startTLS(bin, rs, wantGen)
 		return
 	}
 
@@ -154,7 +176,7 @@ func (r *rpcMgr) start(rs RPCStart) {
 		return
 	}
 	cfg := rpcConfig{Host: rs.Host, Port: port, Allow: rs.Allow, Threads: threads}
-	if err := r.launch(bin, bind, cfg, 0); err != nil {
+	if err := r.launch(bin, bind, cfg, 0, wantGen); err != nil {
 		fail("%v", err)
 		return
 	}
@@ -167,7 +189,10 @@ func (r *rpcMgr) start(rs RPCStart) {
 
 // launch starts ggml-rpc-server on 127.0.0.1 and, the first time, the
 // gatekeeper on bind:cfg.Port that forwards only connections from cfg.Allow.
-func (r *rpcMgr) launch(bin, bind string, cfg rpcConfig, restarts int) error {
+// wantGen is the generation the caller started under: when a stop or another start
+// moved r.gen meanwhile, the new process is killed and errRPCSuperseded returned,
+// so no stray RPC server keeps lending memory.
+func (r *rpcMgr) launch(bin, bind string, cfg rpcConfig, restarts, wantGen int) error {
 	local := 0
 	for p := 50152; p < 50300; p++ {
 		if portFree("127.0.0.1", p) {
@@ -210,6 +235,7 @@ func (r *rpcMgr) launch(bin, bind string, cfg rpcConfig, restarts int) error {
 	r.mu.Lock()
 	gate := r.gate
 	r.mu.Unlock()
+	opened := false
 	if cfg.TLS {
 		// No LAN port: the RPC server stays on loopback and serveStream (below) is its only way in.
 		if pi := r.n.peerInfo(); pi != nil {
@@ -222,16 +248,27 @@ func (r *rpcMgr) launch(bin, bind string, cfg rpcConfig, restarts int) error {
 			_ = cmd.Wait()
 			return fmt.Errorf("cannot listen on port %d: %v", cfg.Port, err)
 		}
-		gate = ln
-		go r.serveGate(ln, cfg.Allow)
+		gate, opened = ln, true
 	}
 	r.mu.Lock()
+	if r.gen != wantGen {
+		r.mu.Unlock()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait() // the watcher below has not started, so this is the only Wait
+		if opened {
+			gate.Close()
+		}
+		return errRPCSuperseded
+	}
 	r.gate, r.target = gate, addr
 	exited := make(chan struct{})
 	r.cmd, r.exited, r.endpoint = cmd, exited, endpoint
 	r.gen++
 	gen := r.gen
 	r.mu.Unlock()
+	if opened {
+		go r.serveGate(gate, cfg.Allow)
+	}
 	if cfg.TLS {
 		log.Printf("lending memory: RPC server on loopback, reached only through the peer server at %s over pinned TLS (%d threads)", endpoint, cfg.Threads)
 	} else {
@@ -260,7 +297,7 @@ func (r *rpcMgr) launch(bin, bind string, cfg rpcConfig, restarts int) error {
 			if stopped {
 				return
 			}
-			if e := r.launch(bin, bind, cfg, restarts+1); e != nil {
+			if e := r.launch(bin, bind, cfg, restarts+1, gen); e != nil && !errors.Is(e, errRPCSuperseded) {
 				log.Printf("RPC server restart failed: %v", e)
 			}
 		}
@@ -271,9 +308,20 @@ func (r *rpcMgr) launch(bin, bind string, cfg rpcConfig, restarts int) error {
 
 // stop ends lending. forget also removes the saved config (no autostart).
 func (r *rpcMgr) stop(forget bool) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+	r.stopInner(forget)
+}
+
+// stopInner is stop for callers that already hold opMu.
+func (r *rpcMgr) stopInner(forget bool) {
 	r.mu.Lock()
 	cmd, exited, gate, tok := r.cmd, r.exited, r.gate, r.token
 	r.cmd, r.exited, r.endpoint, r.gate, r.token = nil, nil, "", nil, ""
+	if r.tokStop != nil {
+		close(r.tokStop)
+		r.tokStop = nil
+	}
 	r.gen++
 	r.mu.Unlock()
 	if tok != "" {
@@ -377,7 +425,7 @@ const poolTokenTTL = 24 * time.Hour
 // startTLS lends memory through the peer server: the RPC server listens on loopback only
 // (launch starts it that way) and a main node that presents the pool's token reaches it
 // through serveStream. Nothing new listens on the network.
-func (r *rpcMgr) startTLS(bin string, rs RPCStart) {
+func (r *rpcMgr) startTLS(bin string, rs RPCStart, wantGen int) {
 	n := r.n
 	fail := func(format string, a ...any) {
 		msg := fmt.Sprintf(format, a...)
@@ -399,19 +447,52 @@ func (r *rpcMgr) startTLS(bin string, rs RPCStart) {
 	r.mu.Lock()
 	r.token = rs.Token
 	r.mu.Unlock()
-	if err := r.launch(bin, "", cfg, 0); err != nil {
+	if err := r.launch(bin, "", cfg, 0, wantGen); err != nil {
 		r.mu.Lock()
-		r.token = ""
+		if r.token == rs.Token {
+			r.token = ""
+		}
 		r.mu.Unlock()
 		fail("%v", err)
 		return
 	}
-	n.peerGrantStream(rs.Token, poolTokenTTL)
+	r.grant(rs.Token, poolTokenTTL)
+	r.keepGranted(rs.Token)
 	b, _ := json.Marshal(cfg)
 	_ = writeFileAtomic(n.rpcConfigPath(), b, 0o600) // holds the token
 	n.pushHeartbeat()
 	n.resendHello()
 	n.opStatus("rpc", "serve", "ready", 0, 0, "")
+}
+
+// keepGranted renews the pool's stream token every poolRegrantEvery while this lending
+// lasts: a main node that reloads its model a day later must still get in. stop clears
+// the token under the same lock first, so a renewal cannot undo the revoke that follows.
+func (r *rpcMgr) keepGranted(tok string) {
+	stop := make(chan struct{})
+	r.mu.Lock()
+	if r.tokStop != nil {
+		close(r.tokStop)
+	}
+	r.tokStop = stop
+	every := poolRegrantEvery
+	r.mu.Unlock()
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				r.mu.Lock()
+				if r.token == tok && r.tokStop == stop {
+					r.grant(tok, poolTokenTTL)
+				}
+				r.mu.Unlock()
+			}
+		}
+	}()
 }
 
 // serveStream takes a connection that passed the peer server's token check and pipes it to

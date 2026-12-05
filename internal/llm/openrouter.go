@@ -352,6 +352,9 @@ func (e *openRouterError) Error() string {
 	return fmt.Sprintf("OpenRouter %d: %s", e.Status, e.Message)
 }
 
+// maxStreamToolCalls bounds the tool calls one streamed answer may carry.
+const maxStreamToolCalls = 64
+
 // readOpenRouterStream reads a streamed chat completion, sending text to live,
 // and returns the equivalent non-streamed JSON body so the caller parses one shape.
 // A stream that ends without a finish reason yields an error body.
@@ -397,6 +400,9 @@ func readOpenRouterStream(body io.Reader, live Sink) []byte {
 				live.Write(c.Delta.Content)
 			}
 			for _, tc := range c.Delta.ToolCalls { // pieces keyed by index
+				if tc.Index < 0 || tc.Index >= maxStreamToolCalls {
+					continue // an index from the wire is never trusted as a slice position
+				}
 				for len(calls) <= tc.Index {
 					calls = append(calls, WireToolCall{Type: "function"})
 				}

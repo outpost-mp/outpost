@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const fixSystem = `You are the lead engineer integrating code written by several small models. The project's tests fail. Find the cause and fix it. Change as few files as needed; you may also add missing files.
+const fixSystem = `You are the lead engineer integrating code written by several small models. The project's tests fail. Find the cause and fix it. Change as few files as needed; you may also add missing files. When the output starts with "First failure", fix that failure first.
 
 The tests describe the intended behaviour: fix the code to match them, and change a test only when the test itself is clearly wrong. If earlier fix rounds are listed and the tests still fail, their approach did not work; look for a different cause instead of repeating it.
 
@@ -66,7 +66,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 				t.mu.Lock()
 				t.TestStatus = "skipped"
 				t.mu.Unlock()
-				t.logf("warn", "No exec node has %s, so the tests were not run. Install it on a node (Go can be installed from the Nodes tab).", c.missingToolsNote(execs, need))
+				t.logf("warn", "No node that runs commands has %s, so the tests were not run. Install it on a node (Go can be installed from the Nodes tab).", c.missingToolsNote(execs, need))
 				c.finishTask(t)
 				return
 			}
@@ -219,6 +219,7 @@ func (c *Controller) fixOnce(ctx context.Context, t *Task, plan *Plan, shownCmd,
 	if limit := budget / 3; len(shown) > limit && limit > 0 {
 		shown = "…" + shown[len(shown)-limit:]
 	}
+	shown = withFocus(output, shown)
 	var earlier strings.Builder
 	if len(history) > 0 {
 		earlier.WriteString("\n\nEarlier fix rounds (the tests still failed after each):\n")

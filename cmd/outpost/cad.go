@@ -47,7 +47,7 @@ const (
 
 var cadTemp = 0.2 // steady code, little invention
 
-const noOpenSCADNote = "No exec node has OpenSCAD, so nothing can be rendered. Use Install OpenSCAD on the Nodes page (one click on a Linux or Windows node), or install it on a node with exec enabled yourself (`brew install --cask openscad` on a Mac)."
+const noOpenSCADNote = "No node that runs commands has OpenSCAD, so nothing can be rendered. Use Install OpenSCAD on the Nodes page (one click on a Linux or Windows node), or install it on a node with exec enabled yourself (`brew install --cask openscad` on a Mac)."
 
 // CadParam is one numeric or true/false top-level variable of the file.
 type CadParam struct {
@@ -929,6 +929,7 @@ func (c *Controller) handleCadAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec.Asks = append(rec.Asks, CadTurn{Text: strings.TrimSpace(req.Text), At: time.Now()})
+	rec.Status = "queued" // taken in the same locked section as the busy check, so a double click starts one run
 	c.cad.mu.Unlock()
 	kind := "ask"
 	if c.cadCode(rec.ID) == "" {
@@ -963,6 +964,7 @@ func (c *Controller) handleCadParams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec.Overrides = defs
+	rec.Status = "queued" // as in handleCadAsk
 	c.cad.mu.Unlock()
 	c.startCad(rec, cadJob{kind: "params"})
 	c.writeCad(w, 202, rec)

@@ -691,6 +691,22 @@
           <div class="btns u3"><input id="set-or-model" list="or-models" placeholder="For example: anthropic/claude-sonnet-5-5" autocomplete="off"><button id="set-or-model-save">Save model</button></div>
           <datalist id="or-models"></datalist>
         </div>
+        <div class="section-head"><h2>Connectors</h2></div>
+        <div class="card" id="cn-card">
+          <p class="hint">Outside MCP servers your chats can use, for example a home automation hub or a notes app. Add the server's address (<code>https://…</code>) and, if it needs one, a header such as <code>Authorization: Bearer …</code>. Each tool asks the person first unless you set it to <b>Always</b>; a person turns a connector on per chat from the ＋ menu. Only chats answered by a model on your nodes get connector tools, so what a server returns never goes to a paid cloud model. The calls come from the controller, not from nodes.</p>
+          <div id="cn-list"></div>
+          <div class="cn-add">
+            <div class="row2">
+              <div><label for="cn-name">Name</label><input id="cn-name" placeholder="Home hub" autocomplete="off"></div>
+              <div><label for="cn-url">Address</label><input id="cn-url" placeholder="https://192.0.2.20:8123/mcp" autocomplete="off" spellcheck="false"></div>
+            </div>
+            <div class="row2">
+              <div><label for="cn-hname">Header name (optional)</label><input id="cn-hname" placeholder="Authorization" autocomplete="off" spellcheck="false"></div>
+              <div><label for="cn-hval">Header value (optional)</label><input id="cn-hval" type="password" placeholder="Bearer …" autocomplete="off"></div>
+            </div>
+            <div class="modal-foot"><button class="primary" id="cn-add">Add connector</button></div>
+          </div>
+        </div>
         <div class="section-head"><h2>Hugging Face</h2></div>
         <div class="card">
           <p class="hint">Only needed for gated models (accept the model's license on huggingface.co first).</p>
@@ -1367,6 +1383,7 @@
 <script src="chatskills.js"></script>
 <script src="chatcmds.js"></script>
 <script src="chatpolish.js"></script>
+<script src="connectors.js"></script>
 <script src="boot.js"></script>
 </body>
 </html>

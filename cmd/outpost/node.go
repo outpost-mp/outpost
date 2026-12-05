@@ -172,7 +172,7 @@ func runNode(args []string) error {
 	go n.verifyModelsBackground()
 	go n.llama.idleLoop(context.Background())
 	go n.sd.idleLoop(context.Background())
-	go n.autostartRPC()
+	n.rpc.ops.add(n.autostartRPC)
 	go n.pruneOldBuildsAtStart()
 	go keepAwake()
 	if n.local {
@@ -436,6 +436,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		if err != nil {
 			return err
 		}
+		var env Envelope // a fresh one each time: a message without a body must not inherit the last one's
 		if json.Unmarshal(msg, &env) != nil {
 			continue
 		}
@@ -512,8 +513,11 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.load":
 			var ml ModelLoad
 			if json.Unmarshal(env.Body, &ml) == nil {
+				want := n.llama.begin() // the ticket is taken in arrival order, here, not in the goroutine
 				go func() {
-					n.llama.load(ml)
+					if !n.llama.loadAt(ml, want) {
+						return // replaced by a newer request, which saves its own state
+					}
 					if m, _, _, _ := n.llama.status(); m == ml.Name {
 						n.saveAutoload(&ml)
 					}
@@ -522,23 +526,25 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "rpc.start":
 			var rs RPCStart
 			if json.Unmarshal(env.Body, &rs) == nil {
-				go n.rpc.start(rs)
+				n.rpc.ops.add(func() { n.rpc.start(rs) }) // in arrival order: a stop sent before a start must not run after it
 			}
 		case "rpc.stop":
-			go func() {
+			n.rpc.ops.add(func() {
 				n.rpc.stop(true)
 				n.pushHeartbeat()
 				n.opStatus("rpc", "serve", "done", 0, 0, "")
-			}()
+			})
 		case "model.wake":
 			go func() { // the controller saw the user start typing: load an idle-unloaded model back now
 				n.llama.wake("")
 				n.pushHeartbeat()
 			}()
 		case "model.unload":
+			want := n.llama.begin()
 			go func() {
-				n.llama.stop()
-				n.saveAutoload(nil)
+				if _, ok := n.llama.stopIf(want); ok { // a load that came in after this unload keeps its model
+					n.saveAutoload(nil)
+				}
 				n.opStatus("model.unload", "", "done", 0, 0, "")
 				n.resendHello()
 			}()
@@ -722,6 +728,7 @@ func (n *Node) buildHeartbeat() Heartbeat {
 		hb.InferenceRdy, hb.GPUYielding = false, true
 	}
 	hb.RPCEndpoint = n.rpc.current()
+	hb.ImageServer = n.sd != nil && n.sd.running()
 	hb.Paused, hb.PausedBy, hb.PausedUntil = n.pauseInfo()
 	n.mu.Lock()
 	hb.PackageStoreBytes = n.storeBytes
@@ -1005,6 +1012,19 @@ func (n *Node) runJob(jd JobDispatch) {
 		fail(errf("bad_request", false, "exec spec needs argv"))
 		return
 	}
+	var selfExe string
+	if spec.Self != "" {
+		if !execSelfAllowed[spec.Self] {
+			fail(errf("bad_request", false, "unknown helper"))
+			return
+		}
+		selfExe, _ = os.Executable()
+		if selfExe == "" {
+			fail(errf("exec_not_found", false, "this node cannot find its own binary"))
+			return
+		}
+		spec.Argv = append([]string{selfExe, spec.Self}, spec.Argv...)
+	}
 	if _, err := exec.LookPath(spec.Argv[0]); err != nil {
 		fail(errf("exec_not_found", false, "%s not found on this node", spec.Argv[0]))
 		return
@@ -1024,8 +1044,12 @@ func (n *Node) runJob(jd JobDispatch) {
 	cmd.WaitDelay = 5 * time.Second
 	netOn := true
 	if mode != sandboxOff {
+		extraRO := filepath.SplitList(os.Getenv("OUTPOST_SANDBOX_EXTRA_RO"))
+		if selfExe != "" {
+			extraRO = append(extraRO, selfExe) // a helper must be able to run itself under Landlock
+		}
 		pol := buildSandboxPolicy(sandboxInput{Mode: mode, Dir: dir, ToolDir: n.toolchainDir(), CacheDir: cacheDir, StoreDir: n.pkgStoreDir(),
-			GoBin: n.goBinDirIfAny(), HostEnv: os.Environ(), ExtraRO: filepath.SplitList(os.Getenv("OUTPOST_SANDBOX_EXTRA_RO")), Argv: spec.Argv, Env: spec.Env, Network: spec.Network})
+			GoBin: n.goBinDirIfAny(), HostEnv: os.Environ(), ExtraRO: extraRO, Argv: spec.Argv, Env: spec.Env, Network: spec.Network})
 		_ = os.MkdirAll(pol.Tmp, 0o700)
 		if e := sandboxWrap(cmd, pol); e != nil {
 			fail(e)
@@ -1227,3 +1251,6 @@ func (n *Node) advertisedRAM(total uint64) uint64 {
 	}
 	return total
 }
+
+// execSelfAllowed names the helpers a controller may ask a node to run from its own binary (ExecSpec.Self).
+var execSelfAllowed = map[string]bool{"browse-driver": true}

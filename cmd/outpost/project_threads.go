@@ -20,7 +20,7 @@ import (
 const maxChatThreads = 3 // threads one answer may start
 
 var (
-	threadBlockRe = regexp.MustCompile(`(?is)\[start thread\]\s*(.*?)\s*\[/start thread\]`)
+	threadBlockRe = newActionBlock("start thread", true)
 	threadTitleRe = regexp.MustCompile(`(?im)^\s*title\s*:\s*(.+?)\s*$`)
 	threadBriefRe = regexp.MustCompile(`(?is)^\s*brief\s*:\s*`)
 )
@@ -183,9 +183,9 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 		ch := &Chat{ID: newID("chat"), Owner: owner, Title: b.title, Node: node, ProjectID: p.ID, ParentID: parentID,
 			RunCode: runCode, Instructions: instr, Stashes: stashes, Created: now, Updated: now, dir: c.chatsDir()}
 		c.chatMu.Lock()
-		if len(c.chats) >= maxChats {
+		if err := c.chatRoomLocked(owner, true); err != nil {
 			c.chatMu.Unlock()
-			return ids, errors.New("too many chats; delete some first")
+			return ids, err
 		}
 		c.chats[ch.ID] = ch
 		c.chatMu.Unlock()

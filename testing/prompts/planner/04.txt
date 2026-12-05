@@ -1,0 +1,1 @@
+A Go HTTP server with a /health endpoint and tests.
