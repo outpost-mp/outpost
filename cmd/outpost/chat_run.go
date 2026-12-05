@@ -90,7 +90,7 @@ func (c *Controller) newCodeRunner(ch *Chat, onRun func(string)) *codeRunner {
 	for _, m := range ch.Messages {
 		for _, d := range m.Docs {
 			name := d.Name
-			if d.Kind != "csv" {
+			if d.Kind != "csv" && d.Kind != "text" {
 				name += ".txt"
 			}
 			name = "files/" + strings.ReplaceAll(filepath.Base(name), " ", "_")
