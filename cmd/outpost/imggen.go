@@ -38,7 +38,7 @@ type ImageModelDef struct {
 	About      string         `json:"about"`
 	License    string         `json:"license"`
 	LicenseURL string         `json:"license_url"`
-	Restricted bool           `json:"restricted"` // the licence limits use (non-commercial, research): needs an accept click
+	Restricted bool           `json:"restricted"` // the license limits use (non-commercial, research): needs an accept click
 	Files      []ImageFileDef `json:"files"`
 	// Defaults the Create form starts from.
 	Size      int     `json:"size"`             // default width and height (video: the width)
@@ -84,7 +84,7 @@ var imageCatalog = []ImageModelDef{
 		License: "Apache-2.0", LicenseURL: "https://huggingface.co/black-forest-labs/FLUX.1-schnell",
 		Files: []ImageFileDef{
 			{Flag: "--diffusion-model", Repo: "leejet/FLUX.1-schnell-gguf", Match: "q8_0.gguf", Bytes: 12_700 << 20},
-			{Flag: "--vae", Repo: "Comfy-Org/z_image_turbo", Match: "ae.safetensors", Bytes: 335 << 20, Aux: true}, // the same FLUX autoencoder, from a repository that needs no licence click
+			{Flag: "--vae", Repo: "Comfy-Org/z_image_turbo", Match: "ae.safetensors", Bytes: 335 << 20, Aux: true}, // the same FLUX autoencoder, from a repository that needs no license click
 			{Flag: "--clip_l", Repo: "comfyanonymous/flux_text_encoders", Match: "clip_l.safetensors", Bytes: 246 << 20, Aux: true},
 			{Flag: "--t5xxl", Repo: "comfyanonymous/flux_text_encoders", Match: "t5xxl_fp16.safetensors", Bytes: 9_800 << 20, Aux: true},
 		},
@@ -93,7 +93,7 @@ var imageCatalog = []ImageModelDef{
 	{
 		ID: "sdxl-turbo", Label: "SDXL-Turbo", Kind: genImage,
 		About:   "One file, 1 to 4 steps: very quick drafts at 512 to 1024 pixels. Works on small GPUs and, slowly, on CPUs.",
-		License: "Stability AI non-commercial research licence", LicenseURL: "https://huggingface.co/stabilityai/sdxl-turbo", Restricted: true,
+		License: "Stability AI non-commercial research license", LicenseURL: "https://huggingface.co/stabilityai/sdxl-turbo", Restricted: true,
 		Files: []ImageFileDef{
 			{Flag: "-m", Repo: "stabilityai/sdxl-turbo", Match: "sd_xl_turbo_1.0_fp16.safetensors", Bytes: 6_900 << 20},
 		},
