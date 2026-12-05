@@ -238,6 +238,8 @@ func (n *Node) startControl() {
 		ln.Close()
 		return
 	}
+	ensureProgramFolderLockedByNode(n.dataDir)
+	grantTrayControlFile(n.dataDir) // Windows service: the tray runs as another account and must read it
 	// The macOS node runs as root (install_launchd.go); hand the control file
 	// to the signed-in user whose menu bar item drives it.
 	if uid, err := strconv.Atoi(os.Getenv("OUTPOST_TRAY_UID")); err == nil && uid > 0 {

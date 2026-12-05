@@ -275,6 +275,16 @@ for a short summary and the round continues with whatever it changed.
 - **`run`** executes a command on an exec-enabled node with a fresh copy of the project, on a node
   that has the tools the command names (see the Nodes tab). Nothing persists between runs, so the
   agent chains steps with `&&`. With no node that runs commands the agent is told so and reads the code instead.
+- **`browse`** opens a page of the project in headless Chromium on an exec node and returns it as text: every
+  link, button and field has a number in square brackets, plus the console errors and failed requests. The agent
+  passes `actions` (click or type by number, press Enter, wait; at most 20) to use the page. Each call starts
+  fresh, so it repeats earlier actions and adds the next one. It opens a project file such as `index.html`, or the
+  app's own address when the plan has a preview command (the controller starts that command first, as for
+  screenshots). It is offered only when an exec node has Chromium (the **Install Chromium** button on the Nodes
+  page), a Linux or macOS node new enough to run helper jobs, and, for plain users, the same file-sandbox rule as
+  screenshots. The browser talks to the helper through a pipe (no debugging port other jobs could reach) and
+  cannot fetch anything beyond `localhost`. No pictures go to the model, no logins or cookies are kept, and it
+  does not run in chat, only in agent mode.
 - **`ask_user`** posts a question in the thread with optional buttons. Only that subtask waits;
   other subtasks keep going. A fix round has the whole task waiting. If the controller restarts
   while a question is open, resuming the task starts that step again.

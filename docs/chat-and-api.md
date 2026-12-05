@@ -586,3 +586,4 @@ subtasks the nodes could not finish, fixing failing tests).
 3. Spend uses the cost OpenRouter reports for each call, so the live meter and the per-task cap
    work exactly as for Claude. If a call reports no cost, Outpost prices it from the model list.
 
+**How many chats.** Each person can have 500 active chats. Archived chats and the threads of a project do not count, so archiving old chats frees room.

@@ -214,6 +214,8 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		return fmt.Sprintf("wrote %s (%d bytes)", p, len(content))
 	case "run":
 		return a.run(ctx, strings.TrimSpace(s("command")))
+	case "browse":
+		return a.browse(ctx, s("target"), args["actions"])
 	case "ask_user":
 		var opts []string
 		if arr, ok := args["options"].([]any); ok {
@@ -691,7 +693,7 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	}
 	b.WriteString("\nProject files:\n" + clipText(listFilesText(t.repoDir(), ""), 6000))
 	b.WriteString(t.steeringText())
-	tools := c.withDocsTool(t, "", []agentTool{toolListFiles, toolReadFile, toolSearch, toolWriteFile, toolAppendFile, toolRun, toolAskUser})
+	tools := c.withBrowseTool(t, c.withDocsTool(t, "", []agentTool{toolListFiles, toolReadFile, toolSearch, toolWriteFile, toolAppendFile, toolRun, toolAskUser}))
 	a := c.newAgent(t, "", fmt.Sprintf("Fix round %d", round+1), agentFixSystem+c.toolsPrompt(), b.String(), "", tools)
 	if err := a.loop(ctx); err != nil {
 		return nil, err
@@ -740,7 +742,7 @@ func (c *Controller) investigate(ctx context.Context, t *Task, spec PlanSubtask,
 	b.WriteString(c.dependencyReports(t, spec))
 	b.WriteString("\nProject files:\n" + clipText(listFilesText(t.repoDir(), ""), 6000))
 	b.WriteString(t.steeringText())
-	tools := c.withDocsTool(t, node, []agentTool{toolListFiles, toolReadFile, toolSearch, toolRun, toolAskUser})
+	tools := c.withBrowseTool(t, c.withDocsTool(t, node, []agentTool{toolListFiles, toolReadFile, toolSearch, toolRun, toolAskUser}))
 	label := fmt.Sprintf("%s · %s", t.Title, spec.ID)
 	who := "the planner"
 	if node != "" {
@@ -817,6 +819,8 @@ func (a *agentRun) noteCall(call toolCall, out string) {
 		doing, did = "editing "+s("path"), "edited "+s("path")
 	case "run":
 		doing, did = "running "+firstLine(s("command"), 80), "ran "+firstLine(s("command"), 80)
+	case "browse":
+		doing, did = "opening "+firstLine(s("target"), 80)+" in a browser", "opened "+firstLine(s("target"), 80)+" in a browser"
 	case "ask_user":
 		doing, did = "waiting for your answer", "asked you a question"
 	default:

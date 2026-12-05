@@ -162,7 +162,7 @@ Defender exclusion for `C:\ProgramData\outpost` (and prints how to undo it; skip
 `--no-defender-exclusion`). The tray icon starts when you sign in and talks to the service;
 **Quit Outpost** there stops the service (it stays stopped until the next boot), and while it is
 stopped the tray shows **Start Outpost**, which starts it again without an admin prompt (the
-installer lets signed-in users start and stop this one service). Remove it with
+installer lets signed-in users start and stop this one service). The installer also makes `C:\ProgramData\outpost` writable by SYSTEM and administrators only, because the service runs the newest program in its `agent` folder as SYSTEM; other accounts can list the folder and run `outpost.exe`, and only the account that ran the installer can read what the tray needs (if you install from a separate administrator account, that account's tray works and your everyday account's does not). A node installed earlier gets the same restriction the first time its service starts after an update. Remove it with
 `outpost.exe uninstall node` (admin; data and models are kept).
 
 `--no-service` installs the old per-user mode instead: a background process with a tray icon that

@@ -82,6 +82,7 @@ func (s *nodeService) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<
 
 func (s *nodeService) loop(stop <-chan struct{}) {
 	agentDir := filepath.Join(s.data, "agent")
+	ensureProgramFolderLocked(s.data) // after the service reports Running: the manager only waits 30 s to start
 	// The child's output comes back through a pipe and goes into the
 	// service's own rotating node.log, so only one process writes that file
 	// (Windows cannot rename a file another process holds open).
