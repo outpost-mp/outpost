@@ -48,6 +48,8 @@ type chatToolset struct {
 	// it has web set; help is added to the system message in place of the plain web-search text.
 	project *projectReads
 	help    string
+	// cluster (cluster_tools.go): the cluster tools; taken from the context when nil.
+	cluster *clusterTools
 }
 
 // smallModelRe matches file names of models of 3B parameters or fewer (qwen2.5-3b, llama-3.2-1b, 0.5b).
@@ -141,6 +143,9 @@ func (c *Controller) chatWithTools(ctx context.Context, infer inferFn, hist []Ch
 
 func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []ChatMessage, ctxTok, maxOut int, ts chatToolset) (*InferenceOutput, *webStats, error) {
 	st := &webStats{}
+	if ts.cluster == nil {
+		ts.cluster = clusterToolsFrom(ctx)
+	}
 	msgs := append([]ChatMessage(nil), fitHistory(hist, (ctxTok-maxOut)*3/2)...)
 	var tools []agentTool
 	rounds := maxChatToolRounds
@@ -152,6 +157,10 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		msgs[0].Content += ts.help
 		tools = append(tools, ts.project.tools()...)
 		rounds = maxProjectToolRounds
+	}
+	if ts.cluster != nil {
+		msgs[0].Content += clusterSystem
+		tools = append(tools, ts.cluster.tools()...)
 	}
 	if ts.run != nil {
 		msgs[0].Content += chatRunSystem
@@ -193,6 +202,12 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 			}
 			return nil, st, err
 		}
+		if len(out.ToolCalls) == 0 && !final {
+			// Some models write a call as text ("[read_file][path:a.go][/read_file]"): run it instead of showing it.
+			if tc, rest := textToolCalls(out.Text, tools); len(tc) > 0 {
+				out.ToolCalls, out.Text = wireCalls(tc), rest
+			}
+		}
 		if len(out.ToolCalls) == 0 || final {
 			return out, st, nil
 		}
@@ -207,6 +222,9 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 			case i >= maxChatToolCalls:
 			case !known[call.Function.Name]:
 				res = "Error: unknown tool " + call.Function.Name + "."
+			case ts.cluster != nil && ts.cluster.has(call.Function.Name):
+				res = ts.cluster.run(ctx, toolCall{ID: call.ID, Name: call.Function.Name, Args: call.Function.Arguments}, capChars)
+				st.runs++
 			case call.Function.Name == "run_code":
 				res = searchClip(ts.run.run(ctx, call.Function.Arguments), capChars)
 				st.runs++
