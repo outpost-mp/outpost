@@ -94,7 +94,7 @@ saved with the chat on the controller (`chats/<id>-images/`), shown again when y
 with the chat. A node gets them only inside the request, in memory, and keeps nothing. Later messages
 resend only the newest 3 images, so a long chat does not fill the model's context.
 
-**Documents in chats.** **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
+**Documents in chats.** **Add from link** in the ＋ menu fetches a web page (as readable text, named by its title), a PDF, or a Word, Excel, OpenDocument, CSV or text file from a link and adds it as one of the message's documents. Links to internal addresses are refused unless Settings allows them; YouTube captions are not read. **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
 together: PDF, Word (`.docx`), Excel (`.xlsx`), OpenDocument text (`.odt`), CSV, and plain-text or source files such as JSON, YAML, XML, logs, Markdown and code (read as UTF-8 text, as they are). You can drop files anywhere over the chat window, not only on the composer. The controller reads
 each into plain text when you send (a pure-Go reader, nothing to install): PDF text with `[page N]`
 marks, Word and ODT paragraphs and tables, each Excel sheet as tab-separated rows under `[sheet name]`

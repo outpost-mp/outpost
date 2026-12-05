@@ -58,7 +58,7 @@ var userAny = map[string]bool{
 	"GET /api/me": true, "POST /api/me/prefs": true, "GET /api/users/names": true, "GET /api/state": true, "GET /api/state/events": true, "POST /api/logout": true,
 	"GET /api/sessions": true, "DELETE /api/sessions/{id}": true, "POST /api/sessions/logout-all": true,
 	"GET /api/apitokens": true, "POST /api/apitokens": true, "DELETE /api/apitokens/{id}": true,
-	"POST /api/password": true, "GET /api/scorecard": true, "GET /api/node-history": true,
+	"POST /api/password": true, "GET /api/scorecard": true, "GET /api/node-history": true, "POST /api/chats/doc-url": true,
 	"GET /api/cluster/check": true, "GET /api/search": true, "GET /api/settings": true,
 	"GET /api/notifications": true, "GET /api/models": true,
 	"GET /api/placement": true, "GET /api/spending": true, "GET /api/openrouter/models": true,
