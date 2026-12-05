@@ -491,6 +491,14 @@
    "e2e": [
     "labsuite.py"
    ]
+  },
+  "72#2": {
+   "title": "Outside text cannot start work without a click",
+   "manual": "Covered by Go tests; no lab check yet"
+  },
+  "71#2": {
+   "title": "Review fixes and freeze watchdog",
+   "manual": "Covered by Go tests; watchdog stub-rig check (J-12) not built yet"
   }
  }
 }

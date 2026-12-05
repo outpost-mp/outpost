@@ -115,6 +115,11 @@ Playwright and Chromium are expected to be installed (`pip install playwright &&
 WebSocket that executes the Chromium job locally. They use a headless Chromium found under
 `/opt/pw-browsers` or `OUTPOST_TEST_CHROME=/path/to/chrome-headless-shell`, and skip without one.
 
+## Doc drift
+`python3 testing/doc_drift.py` (part of `run_all.sh fast`, so CI runs it) fails when a route written as `METHOD /path` in `docs/*.md`
+is not registered in the controller, or a file named in the CLAUDE.md code map does not exist. Intentional gaps go in
+`testing/doc_drift_allow.txt` (`route GET /x` or `file name.go`).
+
 ## Lab checks (the real cluster)
 `testing/lab_assume.py` (run by hand, not in the Gitea workflow) compares planners on eight vague requests ("back up my
 photos"): once with the local planner (`auto`) and once with Claude if a key is saved. It never approves a plan, deletes its
