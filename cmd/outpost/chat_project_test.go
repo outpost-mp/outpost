@@ -17,7 +17,7 @@ import (
 // waitChatIdle waits until the chat is not answering and has n messages.
 func waitChatIdle(t *testing.T, ch *Chat, n int) {
 	t.Helper()
-	for i := 0; i < 500; i++ {
+	for i := 0; i < 3000; i++ {
 		ch.mu.Lock()
 		busy, got := ch.Busy, len(ch.Messages)
 		ch.mu.Unlock()

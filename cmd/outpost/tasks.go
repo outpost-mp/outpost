@@ -221,7 +221,7 @@ func (t *Task) saveLocked() {
 		log.Printf("task %s: save failed, keeping the last saved copy: %v", t.ID, err)
 		return
 	}
-	if err := writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o644); err != nil {
+	if err := writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o600); err != nil {
 		log.Printf("task %s: save failed: %v", t.ID, err)
 	}
 }
