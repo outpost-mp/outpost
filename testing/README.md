@@ -142,7 +142,7 @@ Optional: `OUTPOST_LAB_FINGERPRINT` (pin the self-signed certificate; the run pr
 `OUTPOST_LAB_REQUIRE` (node names that must be online) and `OUTPOST_LAB_SKIP_CHAT=1`.
 
 **Full feature test (`features` stage).** `testing/lab_suite.py` runs one check per roadmap row. `testing/features/manifest.json`
-maps every row of `docs/ROADMAP.md` to its lab checks (`testing/lab_checks/*.py`, `@check("id", tier)`), its rig scripts, the
+maps every roadmap row (the frozen numbered table) and every `docs/roadmap/*.md` item to its lab checks (`testing/lab_checks/*.py`, `@check("id", tier)`), its rig scripts, the
 other lab stages (`smoke`, `inspect`, `update`, `pool`) or a written reason it is manual. A Go test
 (`TestRoadmapRowsHaveManifestEntries`) fails when a row has no entry, so every new feature must say how it is tested.
 Run it by hand: `OUTPOST_LAB_STAGES=features OUTPOST_LAB_TIERS=read python3 testing/lab_smoke.py`.
@@ -151,10 +151,10 @@ Tiers (`OUTPOST_LAB_TIERS`): **read** (default; reads, plus model calls that sto
 cannot be deleted; deleted again at the end; hand-started only) and **cluster** (loads `OUTPOST_LAB_LOAD_MODEL` on
 `OUTPOST_LAB_LOAD_NODE` and restores what was loaded; take a snapshot first; hand-started only). `OUTPOST_LAB_PASSWORD` (the admin
 password) lets it use routes that refuse API tokens (users, sessions, TLS, backup, config export); without it those checks are
-skipped, as is anything that needs a loaded model when none is loaded. `OUTPOST_LAB_ROWS=26,30` runs only those rows and
+skipped, as is anything that needs a loaded model when none is loaded. `OUTPOST_LAB_ROWS=26,chat-cluster-tools` runs only those rows or items and
 `OUTPOST_LAB_REPORT=path.md` writes the per-row table (pass, fail, skipped, rig only, other stage, NO CHECK). Against the local
 rig, `python3 testing/e2e/labsuite.py` runs all tiers and checks nothing is left behind (it is in `run_all.sh e2e`).
-To add a feature: add its roadmap row, add its manifest entry, and add a check where the API can show it works.
+To add a feature: add `docs/roadmap/<name>.md` (its front matter is the manifest entry; the numbered rows in `testing/features/manifest.json` are frozen), and add a check where the API can show it works.
 
 `.gitea/workflows/lab.yml` runs it on a LAN runner: a Gitea instance keeps a **pull mirror** of this repository
 and an `act_runner`/`gitea-runner` with the label `lab-runner` takes the job. It starts by hand or nightly, never on

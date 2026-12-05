@@ -100,6 +100,25 @@ func chatHasWebDocs(ch *Chat) bool {
 	return false
 }
 
+// chatOutside: this turn may not start work on its own: the chat has a document added from a link, or
+// the newest user message carries outside text (a thread brief or report from a marked answer).
+func chatOutside(ch *Chat) bool {
+	if ch == nil {
+		return false
+	}
+	if chatHasWebDocs(ch) {
+		return true
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	for i := len(ch.Messages) - 1; i >= 0; i-- {
+		if ch.Messages[i].Role == "user" {
+			return ch.Messages[i].Outside
+		}
+	}
+	return false
+}
+
 // docText reads a document's saved text.
 func (ch *Chat) docText(d DocInfo) string {
 	if d.File == "" || strings.ContainsAny(d.File, `/\`) {

@@ -34,7 +34,7 @@ func autoSteps(msgs []ChatMsg) int {
 
 // continueProject adds an Outpost message (label is shown, text goes to the model) to the
 // project's conversation and answers it. It waits while the conversation is busy.
-func (c *Controller) continueProject(chatID, label, text string) {
+func (c *Controller) continueProject(chatID, label, text string, outside bool) {
 	ch := c.getChat(chatID)
 	if ch == nil || ch.ProjectID == "" || c.getProject(ch.ProjectID) == nil {
 		return
@@ -46,7 +46,7 @@ func (c *Controller) continueProject(chatID, label, text string) {
 				ch.mu.Unlock()
 				return
 			}
-			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Auto: label, At: time.Now()})
+			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Auto: label, Outside: outside, At: time.Now()})
 			c.beginAnswerLocked(ch, nil, 0)
 			return
 		}
@@ -67,7 +67,7 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 	if status != "done" {
 		label = "Task " + status + ": " + title
 	}
-	c.continueProject(chat, label, taskDigest(t, id, title, status))
+	c.continueProject(chat, label, taskDigest(t, id, title, status), false)
 }
 
 // taskDigest is what the lead is told about a finished task: how it ended, what an investigation
@@ -106,5 +106,5 @@ func (c *Controller) researchFinishedToChat(chatID, question, saved string) {
 		text += " and saved in the project's Stash as " + saved
 	}
 	text += ".\n\n" + continueAsk
-	c.continueProject(chatID, "Research finished", text)
+	c.continueProject(chatID, "Research finished", text, true)
 }

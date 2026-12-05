@@ -73,7 +73,7 @@ func (c *Controller) newClusterTools(chatID string, plain bool, node string) *cl
 		return nil
 	}
 	ct := &clusterTools{c: c, chatID: chatID, user: u, uid: ownerID(owner), admin: u.isAdmin(), plain: plain, node: node}
-	ct.tainted = chatHasWebDocs(c.getChat(chatID))
+	ct.tainted = chatOutside(c.getChat(chatID))
 	ct.onNote = func(n []string) {
 		if ch := c.getChat(chatID); ch != nil {
 			ch.mu.Lock()

@@ -1,5 +1,5 @@
 {
- "_doc": "One entry per roadmap table row (a repeated number gets #2). checks = ids in testing/lab_checks; e2e = scripts in testing/e2e; stages = lab_smoke stages (smoke, inspect, update, pool); manual = why nothing automated covers it (or what stays manual). Rows with none of the first three need a manual reason. Keep in step with docs/ROADMAP.md: roadmap_manifest_test.go fails otherwise. For a repeated number the first row in the table is plain, the next is #2.",
+ "_doc": "One entry per roadmap table row (a repeated number gets #2). FROZEN: new items are docs/roadmap/<slug>.md, not rows here. checks = ids in testing/lab_checks; e2e = scripts in testing/e2e; stages = lab_smoke stages (smoke, inspect, update, pool); manual = why nothing automated covers it (or what stays manual). Rows with none of the first three need a manual reason. Keep in step with docs/ROADMAP.md: roadmap_manifest_test.go fails otherwise. For a repeated number the first row in the table is plain, the next is #2.",
  "rows": {
   "1": {
    "title": "Windows service and signing",
@@ -512,11 +512,9 @@
    "title": "Node rolls itself back when a fresh update cannot connect",
    "manual": "Covered by Go tests (update_trial_test.go); the restart itself needs the lab update stage on a real node"
   },
-  "79": {
-   "title": "MCP client connectors",
-   "e2e": [
-    "connectors.py"
-   ]
+  "74": {
+   "title": "Outside-text rule closed up (threads, git projects, planner pages, text calls)",
+   "manual": "Covered by Go tests; real local models untested"
   }
  }
 }
