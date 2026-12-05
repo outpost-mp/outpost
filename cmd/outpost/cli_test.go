@@ -241,7 +241,10 @@ func TestCLIHeldPlanAndInterrupted(t *testing.T) {
 		i := atomic.AddInt32(&gets, 1)
 		writeJSON(w, 200, map[string]any{"id": "task_1", "status": testCLIStatus(i), "hold_reason": testCLIHold, "auto_resume": testCLIResume})
 	})
-	mux.HandleFunc("POST /api/tasks/task_1/approve", func(w http.ResponseWriter, r *http.Request) { atomic.AddInt32(&approves, 1); writeJSON(w, 200, map[string]bool{"ok": true}) })
+	mux.HandleFunc("POST /api/tasks/task_1/approve", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&approves, 1)
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /api/tasks/task_1/cancel", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
 	srv := httptest.NewTLSServer(mux)
 	defer srv.Close()
