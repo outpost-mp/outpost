@@ -85,3 +85,35 @@ func TestFetchForAddNode(t *testing.T) {
 		t.Fatal("fetched although every platform is already here")
 	}
 }
+
+// Several clicks while a check is running queue one wait, not one each; the flag clears when it is done.
+func TestFetchForAddNodeQueuesOnce(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("uses the test binary as an ELF")
+	}
+	srv, _ := ghStub(t, false)
+	t.Setenv("OUTPOST_GITHUB_API", srv.URL)
+	c := &Controller{dataDir: t.TempDir(), releases: map[string]*Release{}, nodes: map[string]*NodeRec{}, ghRunning: true}
+	c.ghState.Busy = "checking"
+	for i := 0; i < 5; i++ {
+		c.fetchForAddNode()
+	}
+	c.mu.Lock()
+	queued := c.ghAllQueued
+	c.ghState.Busy = ""
+	c.mu.Unlock()
+	if !queued {
+		t.Fatal("the first click did not queue a check")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		c.mu.Lock()
+		q := c.ghAllQueued
+		c.mu.Unlock()
+		if !q {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("ghAllQueued was not cleared after the queued check ran")
+}

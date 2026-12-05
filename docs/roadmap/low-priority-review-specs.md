@@ -1,0 +1,7 @@
+---
+title: Small fixes from Fable's review (M3-4, M3-6, M3-7) and missing pooling tests
+status: Built (this PR); untested on the real cluster
+size: S
+manual: Unit tests cover each part (browse_driver_test.go, addnode_fetch_test.go, load_pipeline_test.go); nothing was run on real nodes or a real Chromium.
+---
+Four small items from `reviews/fable-full-review.md` and the concurrency review. **M3-4:** the text browser turns on `Fetch.enable` and fails every request whose scheme is not `file`, `data`, `blob` or `about` and whose host is not `localhost` or `127.0.0.1`, so a project page cannot reach a LAN address written as numbers (`browseURLAllowed` in `cmd/outpost/browse_driver.go`); blocked requests show under "Failed requests". **M3-6:** `fetchForAddNode` keeps one flag (`ghAllQueued`) so several Add node clicks queue a single update check. **M3-7:** a load that a newer request replaced on the node now reports `failed: replaced by a newer request` (`opReplaced`), unless the newest request is a load of the same model; the controller ends that load's wait at once and does not show, count or notify it as a failure (`recordNodeOpLocked`). **Tests:** helper release after a failed pooled load (`releaseAfterFailedLoad`) and node removal clearing `opFinal`. M3-5 (hold the plan for a click when an API token approves) is built by another thread. Untested: a real Chromium with a page that asks for a LAN address, and a real tray unload during a load.

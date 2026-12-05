@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -59,7 +60,20 @@ func TestParseBrowseActions(t *testing.T) {
 // fakeBrowser answers the CDP calls the driver makes, over the same zero-terminated pipe protocol.
 type fakeBrowser struct {
 	clicked bool
+	lan     bool // send a request for a numeric LAN address and a local one after navigating
+	mu      sync.Mutex
 	seen    []string
+}
+
+func (f *fakeBrowser) saw(m string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.seen {
+		if s == m {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeBrowser) serve(t *testing.T, fromDriver *os.File, toDriver *os.File) {
@@ -78,7 +92,9 @@ func (f *fakeBrowser) serve(t *testing.T, fromDriver *os.File, toDriver *os.File
 		if json.Unmarshal(bytes.TrimRight(line, "\x00"), &m) != nil {
 			continue
 		}
+		f.mu.Lock()
 		f.seen = append(f.seen, m.Method)
+		f.mu.Unlock()
 		result := map[string]any{}
 		switch m.Method {
 		case "Target.createTarget":
@@ -89,6 +105,11 @@ func (f *fakeBrowser) serve(t *testing.T, fromDriver *os.File, toDriver *os.File
 			send(map[string]any{"id": m.ID, "result": result})
 			send(map[string]any{"method": "Runtime.consoleAPICalled", "params": map[string]any{"type": "error", "args": []any{map[string]any{"value": "boom"}}}})
 			send(map[string]any{"method": "Network.loadingFailed", "params": map[string]any{"errorText": "net::ERR_NAME_NOT_RESOLVED"}})
+			if f.lan {
+				for i, u := range []string{"http://192.0.2.7/x", "http://127.0.0.1:8080/ok", "file:///x/app.js"} {
+					send(map[string]any{"method": "Fetch.requestPaused", "params": map[string]any{"requestId": fmt.Sprint("r", i), "request": map[string]any{"url": u}}})
+				}
+			}
 			send(map[string]any{"method": "Page.loadEventFired", "params": map[string]any{}})
 			continue
 		case "Runtime.evaluate":
@@ -115,9 +136,13 @@ func (f *fakeBrowser) serve(t *testing.T, fromDriver *os.File, toDriver *os.File
 
 func fakeRun(t *testing.T, acts []browseAction) (*browseResult, *fakeBrowser) {
 	t.Helper()
+	return fakeRunWith(t, &fakeBrowser{}, acts)
+}
+
+func fakeRunWith(t *testing.T, fb *fakeBrowser, acts []browseAction) (*browseResult, *fakeBrowser) {
+	t.Helper()
 	toBR, toBW, _ := os.Pipe()
 	fromBR, fromBW, _ := os.Pipe()
-	fb := &fakeBrowser{}
 	go fb.serve(t, toBR, fromBW)
 	defer func() { toBW.Close(); fromBW.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -232,5 +257,41 @@ func TestBrowseDriverRealChromiumStrict(t *testing.T) {
 		if err := cmd.Run(); err != nil || !strings.Contains(so.String(), `"text":"# Hi"`) {
 			t.Fatalf("app=%v: %v\nstdout=%s\nstderr=%s", app, err, so.String(), se.String())
 		}
+	}
+}
+
+func TestBrowseURLAllowed(t *testing.T) {
+	for u, want := range map[string]bool{
+		"file:///x/index.html": true, "data:text/html,hi": true, "blob:null/1": true,
+		"http://localhost:3000/": true, "http://127.0.0.1/": true, "https://LOCALHOST/": true,
+		"http://192.0.2.7/": false, "http://example.com/": false, "http://127.0.0.1.example.com/": false,
+		"http://localhost@192.0.2.7/": false, "ftp://localhost/": false, "http://[::ffff:192.0.2.7]/": false,
+	} {
+		if got := browseURLAllowed(u); got != want {
+			t.Errorf("%s: got %v want %v", u, got, want)
+		}
+	}
+}
+
+func TestBrowseBlocksNumericLANRequests(t *testing.T) {
+	res, fb := fakeRunWith(t, &fakeBrowser{lan: true}, nil)
+	deadline := time.Now().Add(3 * time.Second)
+	for !(fb.saw("Fetch.failRequest") && fb.saw("Fetch.continueRequest")) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !fb.saw("Fetch.failRequest") || !fb.saw("Fetch.continueRequest") {
+		t.Fatalf("expected one blocked and one allowed request, saw %v", fb.seen)
+	}
+	found := false
+	for _, f := range res.FailedRequests {
+		if strings.Contains(f, "blocked http://192.0.2.7/x") {
+			found = true
+		}
+		if strings.Contains(f, "127.0.0.1") || strings.Contains(f, "file:") {
+			t.Errorf("allowed request listed as failed: %s", f)
+		}
+	}
+	if !found {
+		t.Errorf("blocked request missing from failed requests: %v", res.FailedRequests)
 	}
 }

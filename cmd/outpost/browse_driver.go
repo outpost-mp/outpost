@@ -307,6 +307,20 @@ func (p *browsePage) pump(ctx context.Context) {
 					}
 					p.console = append(p.console, "uncaught: "+d)
 				}
+			case "Fetch.requestPaused":
+				var e struct {
+					RequestID string `json:"requestId"`
+					Request   struct {
+						URL string `json:"url"`
+					} `json:"request"`
+				}
+				if json.Unmarshal(ev.Params, &e) == nil {
+					ok := browseURLAllowed(e.Request.URL)
+					if !ok && len(p.failed) < browseKeepLogs {
+						p.failed = append(p.failed, "blocked "+clipText(e.Request.URL, 200))
+					}
+					go p.answerPaused(ctx, e.RequestID, ok)
+				}
 			case "Network.loadingFailed":
 				var e struct {
 					ErrorText string `json:"errorText"`
@@ -329,6 +343,31 @@ func (p *browsePage) pump(ctx context.Context) {
 			p.mu.Unlock()
 		}
 	}
+}
+
+// browseURLAllowed is the page's network rule: local files, inline data and the machine itself only.
+// --host-resolver-rules blocks names, but not addresses written as numbers, so every request is checked.
+func browseURLAllowed(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "file", "data", "blob", "about":
+		return true
+	case "http", "https", "ws", "wss":
+		h := strings.ToLower(u.Hostname())
+		return h == "localhost" || h == "127.0.0.1"
+	}
+	return false
+}
+
+func (p *browsePage) answerPaused(ctx context.Context, id string, ok bool) {
+	if ok {
+		_, _ = p.c.call(ctx, p.session, "Fetch.continueRequest", map[string]any{"requestId": id})
+		return
+	}
+	_, _ = p.c.call(ctx, p.session, "Fetch.failRequest", map[string]any{"requestId": id, "errorReason": "BlockedByClient"})
 }
 
 func (p *browsePage) settle(ctx context.Context, d time.Duration) {
@@ -366,6 +405,9 @@ func browseRun(ctx context.Context, c *cdpClient, pageURL string, acts []browseA
 		if _, err := c.call(ctx, p.session, m, nil); err != nil {
 			return nil, err
 		}
+	}
+	if _, err := c.call(ctx, p.session, "Fetch.enable", map[string]any{"patterns": []map[string]string{{"urlPattern": "*"}}}); err != nil {
+		return nil, err
 	}
 	if _, err := c.call(ctx, p.session, "Page.navigate", map[string]any{"url": pageURL}); err != nil {
 		return nil, err
