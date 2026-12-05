@@ -337,6 +337,14 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		if !allowApprove {
 			return "Plans started from MCP wait for the owner's approval in the web UI: " + c.mcpLink("/tasks/"+id) + " (Settings can let MCP approve). Poll task_status.", true
 		}
+		if t := c.getTask(id); t != nil {
+			t.mu.Lock()
+			held := t.HoldReason
+			t.mu.Unlock()
+			if held != "" { // held for a click: never approved from MCP, whatever the setting says
+				return "This plan is held for the owner's click (" + held + "). Approve it in the web UI: " + c.mcpLink("/tasks/"+id), true
+			}
+		}
 		code, b := c.mcpLocal("POST", "/api/tasks/"+url.PathEscape(id)+"/approve", map[string]any{})
 		if code != 200 {
 			return "could not approve: " + errText(b), true
