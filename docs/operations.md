@@ -41,6 +41,8 @@ things: online nodes that can update now, plus the controller. Your own binaries
 is fine because the restart is its last step. Only tested against stub nodes; a Windows node as the first node, the
 real restart path and Windows are untested.
 
+**Dev builds and the nightly promotion.** Pull requests merge into the `dev` branch, and every push to `dev` is built as a prerelease (below). Once a night (02:30 Indianapolis) the *Promote dev to main* workflow moves `main` up to `dev` if dev's newest commit is at least three hours old and every CI job on it passed; that is what publishes the stable release the install command and automatic updates follow. A promotion that changes only documentation publishes nothing, and one that changes workflow files must be done by a person. It does not run the lab update test, which only the owner's network can reach: run it against the dev build the day before a release you care about. To follow dev yourself, pick it under **Update channel** below.
+
 **Following a branch.** In Details, under *Where updates come from*, there is an **Update channel** dropdown. *Stable*
 is the normal behaviour above. The other entries are branches that have a build on GitHub; the list is read
 from the update repository each time you open the dropdown. Picking one makes the controller follow that branch's newest

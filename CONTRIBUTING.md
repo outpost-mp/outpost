@@ -91,7 +91,7 @@ still true, so read the page you are changing.
 
 ## Pull requests
 
-Work on a branch and open a pull request against `main`. Keep it to one change, describe what you
+Work on a branch and open a pull request against `dev`. A nightly workflow promotes `dev` to `main` (the stable release) once CI is green; every push to `dev` is also built as a prerelease you can follow from the Updates tab. Keep it to one change, describe what you
 ran and what you could not, and name the roadmap items you added or changed. CI must be green before it merges.
 By contributing you agree that your work is under the project's licence
 (`AGPL-3.0-only`, see [LICENSE](LICENSE)). Security problems go through [SECURITY.md](SECURITY.md), not a public issue.
