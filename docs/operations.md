@@ -182,9 +182,12 @@ are still on an older version, keep the old pin: the page lists them, and on eac
 connection attempt. Update nodes to 0.7.0 before replacing the certificate.
 
 **Settings → Backup.** *Download backup* gives one encrypted `.opb` file (AES-256-GCM, key from your
-passphrase with PBKDF2) holding settings, the encrypted Claude key and `secret.key`, node keys, the
-TLS certificate, API tokens, the spending ledger, all tasks, projects and Artifacts (documents and indexes). Models, runtimes and releases are left out unless you tick
-the box. The passphrase cannot be recovered. On a fresh machine:
+passphrase with PBKDF2) holding everything in the controller's data folder: accounts, settings, the encrypted
+Claude key and `secret.key`, node keys, the TLS certificate, API tokens, the spending ledger, all chats, tasks,
+projects, Artifacts (documents and indexes), groups, templates, memory, generated pictures and 3D models.
+Downloads that can be fetched again (models, llama.cpp builds, toolchains, releases) are left out unless you tick
+the box; program copies and the built-in node's own folder are never included. (Before this was fixed, chats,
+groups, templates, pictures and 3D models were missing from backups: make a new backup after updating.) The passphrase cannot be recovered. On a fresh machine:
 
 ```sh
 sudo outpost install controller --restore outpost-backup-….opb
