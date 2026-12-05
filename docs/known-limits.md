@@ -15,7 +15,7 @@ See also [SECURITY.md](../SECURITY.md) for the security model and its limits (th
   be able to read Outpost's work folder, and a screenshot over 1 MiB (a very tall page) is not collected.
 - The low-level job history (Home → Recent jobs) is kept in memory and clears on restart; tasks
   and their files are kept on disk.
-- Service install: systemd on Linux, the Outpost Node service on Windows (admin shell) and a per-user
+- Service install: systemd on Linux, the Outpost Node service on Windows (admin shell) and a
   LaunchDaemon (root system service) on macOS, because macOS blocks login items from the local network.
   The macOS menu bar item is built but has never run on a real Mac; whether Metal works from the system
   service is untested.
@@ -40,7 +40,7 @@ See also [SECURITY.md](../SECURITY.md) for the security model and its limits (th
   machine was actually woken. "Only when the PC has been idle" is not built; working hours are clock times.
 - Chat and the `/v1` API are tested against a fake node only, never with a real llama-server, a real
   editor plugin or a thinking model. Streamed tool calls arrive whole at the end, not piece by piece.
-- Version 0.8.0 is **untested on the real cluster** (nodes, GPUs, real transfer speeds), on real Windows
+- Everything built since 0.8.0 is **untested on the real cluster** (nodes, GPUs, real transfer speeds), on real Windows
   (service, PowerShell test runs, Go install, Defender) and on a real Mac. It was tested against stub
   Claude and OpenRouter servers and fake llama-server and Chromium. The live OpenRouter API was never
   called.

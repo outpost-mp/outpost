@@ -9,7 +9,7 @@ You describe a task in the web UI; a planner (Claude API, or a local model on a 
 subtasks, asks questions if unclear, shows a plan to approve; nodes write the files in parallel; the
 controller reviews, runs tests on an exec-enabled node, fixes failures, and offers a zip.
 
-Read `README.md` (short overview) and `docs/USER-GUIDE.md` (index of the topic pages `docs/install.md`, `using-tasks.md`, `cluster.md`, `chat-and-api.md`, `operations.md`, `known-limits.md`: full user-facing behaviour) and `docs/ROADMAP.md` (roadmap and feature list: rows 1 to 40, what was built, proposed and dropped) for what was built (rows 1 to 23, all
+Read `README.md` (short overview) and `docs/USER-GUIDE.md` (index of the topic pages `docs/install.md`, `using-tasks.md`, `cluster.md`, `chat-and-api.md`, `operations.md`, `known-limits.md`: full user-facing behaviour) and `docs/ROADMAP.md` (roadmap and feature list: rows 1 to 73, what was built, proposed and dropped) for what was built (rows 1 to 23, all
 shipped by 0.8.0) and the notes on what is untested.
 `docs/ARCHITECTURE.md` explains the data folders, node connection, task lifecycle and update flow.
 
@@ -40,7 +40,7 @@ sh winres/gen.sh                         # regenerate rsrc_windows_amd64.syso af
 sh testing/e2e/run.sh up                 # full local rig with stub Claude + fake llama-server
 sh scripts/gen_notices.sh                # regenerate THIRD_PARTY_NOTICES.txt from vendor/ and bundled/
 ```
-CI (`.github/workflows/ci.yml`) runs `fast` and `race` on every pull request. `e2e` is run by hand.
+CI (`.github/workflows/ci.yml`) runs `fast`, `race` and an informational `govulncheck` on every pull request. `e2e` runs by hand and nightly (`.github/workflows/e2e.yml`).
 
 ### Stub rig and e2e runs
 - `sh testing/e2e/run.sh up` builds with `-tags e2e` and starts a real controller and node on 127.0.0.1
@@ -76,12 +76,12 @@ although it is imported directly; harmless.
    GitHub Actions (`.github/workflows/build.yml`) does this on every push to `main`: it runs vet and
    tests, builds the five binaries (unsigned) and creates release
    `v<version>` with the zip and binaries the first time a version appears. It bumps nothing.
-5. The owner uploads the five binaries in the web UI's Updates tab, updates the controller, then each node.
+5. The owner uploads the five binaries in the web UI (the update bar on the Nodes page, **Details**), updates the controller, then each node.
    Rollback is a button there. The controller finds the version of an uploaded binary through the
    `OUTPOST_BUILD_INFO|<version>|` string (`buildInfo` in `cmd/outpost/proto.go`, regex in `cmd/outpost/update.go`), so `Version`
    must stay a plain string constant.
 
-## Code map (package main lives in `cmd/outpost/`; file names below are relative to it unless marked repo root. `transfer/` and `internal/` packages and the root embed package `outpost` compile into the same binary)
+## Code map (not exhaustive: `CONTRIBUTING.md` has the fuller one; package main lives in `cmd/outpost/`; file names below are relative to it unless marked repo root. `transfer/` and `internal/` packages and the root embed package `outpost` compile into the same binary)
 | Area | Files |
 | --- | --- |
 | Entry, flags, TLS | `main.go` (usage, data dirs, self-signed cert, fingerprint pinning `pinnedTLS`), `proto.go` (wire types, `Version`) |
@@ -134,6 +134,7 @@ although it is imported directly; harmless.
   (docs, CLAUDE.md) can be merged right away. CI stamps the version and builds the release on each merge to `main`.
 
 ## Status
+- **Now (2026-12-05):** base version 1.0.0, every roadmap row from 25 to 73 built (row 24, authenticated pooling, is the only proposal left), multi-user accounts, chat cluster tools and the command line client shipped. All of it is untested on the real cluster, real Windows and real Macs unless a row says otherwise. The sections below are history. `CONTRIBUTING.md` has the current code map and the doc-drift check (`docs_drift_test.go`: links, named files, env vars, routes, e2e script table).
 - v0.8.0 is one combined release: roadmap rows 5 to 23 (the features originally grouped as 0.8, 0.9, 1.0 and 1.1) on top of 0.7.3, kept under 0.8.0 at the owner's request. Gaps and deviations are listed in `docs/ROADMAP.md` ("0.8.0 build notes"). **Everything in it is untested on the real cluster**, and the Windows (PowerShell test runs, Go install) and macOS (LaunchAgent) parts are untested on real machines. New code is in `routing.go`, `bestofn.go`, `tasks_autoresume.go`, `tasks_rounds.go`, `tasks_live.go`, `notify.go`, `projects*.go`, `attachments.go`, `model_fit.go`, `controller_peers.go`, `node_peer.go`, `transfer/`, `install_launchd.go`, `toolchain.go`, `controller_toolchain.go`, `controller_files.go`, `node_artifacts.go`, `codeindex.go`, `agent.go`, `tasks_images.go`, `visual.go`, `instructions.go`, `weblookup.go`.
 - v0.7.3 adds OpenRouter as a second cloud planner (`internal/llm/openrouter.go`); the live OpenRouter API is **untested** (no key in the build environment), only a stub (`OUTPOST_OPENROUTER_URL`).
 - v0.7.1 sends task work to the node with the biggest loaded model first and gives fix rounds memory of earlier rounds plus test-named files first.
@@ -142,5 +143,5 @@ although it is imported directly; harmless.
   is untested on real Windows**; the owner was about to try it and may report `node.log`
   (`C:\ProgramData\outpost\node\node.log`). Defender can still block web-UI updates of an unsigned exe;
   the documented workaround is `Add-MpPreference -ExclusionPath 'C:\ProgramData\outpost'`.
-- The tray icon exists for Linux (desktop sessions) and Windows; macOS has a LaunchAgent but no menu bar icon (needs cgo and a Mac).
-- Next: the owner tries 0.8.0 on the cluster and reports what breaks.
+- The tray icon exists for Linux (desktop sessions) and Windows; macOS has a root LaunchDaemon plus a menu bar item drawn by an embedded `osascript` helper (`tray_darwin.js`, never run on a real Mac).
+- Next: the owner tries the newest release on the cluster and reports what breaks.
