@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestInGitDirSpellings(t *testing.T) {
@@ -98,5 +99,24 @@ func TestFormerRepoAddressesBecomeTheDefault(t *testing.T) {
 	}
 	if compatRepo() != ghDefaultRepo || strings.Contains(sourceURL, "markpruden") {
 		t.Error("llama.cpp builds or the source link still use a former address")
+	}
+}
+
+func TestDisabledAccountSchedulesDoNotRun(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}, projects: map[string]*Project{}}
+	c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin}, {ID: "u2", Name: "pat", Role: roleUser, Disabled: true}}
+	past := time.Now().Add(-time.Minute)
+	c.templates = []*Template{{ID: "tp1", Name: "nightly", Owner: "u2", Request: createReq{Prompt: "x", Planner: "auto"},
+		Schedule: &Schedule{Every: "daily", At: "02:00"}, NextRun: &past}}
+	c.runDue(time.Now())
+	if len(c.tasks) != 0 {
+		t.Fatalf("a disabled account's schedule started %d task(s)", len(c.tasks))
+	}
+	tp := c.templates[0]
+	if tp.NextRun == nil || !tp.NextRun.After(time.Now()) {
+		t.Fatal("the next run was not moved on")
+	}
+	if len(tp.Runs) == 0 || !strings.Contains(tp.Runs[len(tp.Runs)-1].Note, "disabled") {
+		t.Fatalf("no run note about the disabled account: %+v", tp.Runs)
 	}
 }
