@@ -26,7 +26,6 @@ func parseProxyList(s string) (nets []*net.IPNet, kept []string) {
 			bits := 128
 			if ip.To4() != nil {
 				bits = 32
-				ip = ip.To4()
 			}
 			f += "/" + strconv.Itoa(bits)
 		}
