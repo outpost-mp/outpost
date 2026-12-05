@@ -122,3 +122,16 @@ func TestTaskDocAttachment(t *testing.T) {
 		t.Fatal("broken PDF accepted")
 	}
 }
+
+func TestExtractTextFiles(t *testing.T) {
+	text, info, err := extractDocument("data.json", []byte(`{"a": 1}`))
+	if err != nil || info.Kind != "text" || text != `{"a": 1}` {
+		t.Fatalf("json: %q %+v %v", text, info, err)
+	}
+	if !isTextFile("Dockerfile") || !isTextFile("x.YAML") || isTextFile("x.exe") {
+		t.Fatal("isTextFile")
+	}
+	if _, _, err := extractDocument("bad.log", []byte{0xff, 0xfe, 0x00}); err == nil {
+		t.Fatal("binary should be refused")
+	}
+}
