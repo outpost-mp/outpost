@@ -64,3 +64,47 @@ def saved_and_chains(x):
     code, res = x.call("POST", f"/api/templates/{a['id']}", {"then": b["id"]})
     assert code == 400, f"a chain loop was accepted ({code}: {str(res)[:120]})"
     assert x.ok("GET", f"/api/templates/{a['id']}/status")["status"] == "never_run"
+
+
+def _clean_project(x, pid):
+    """Delete a project even while its tasks run: cancel the active ones, wait, then delete (the controller answers 409 until they stop)."""
+    import time
+    for _ in range(30):
+        code, res = x.call("DELETE", f"/api/projects/{pid}")
+        if code in (200, 404):
+            return
+        if code != 409:
+            raise AssertionError(f"delete project {pid}: {code} {str(res)[:120]}")
+        for t in (x.call("GET", "/api/tasks")[1] or []):
+            if t.get("project_id") == pid and t.get("status") not in ("done", "failed", "cancelled", "interrupted", "awaiting_answers", "awaiting_approval", "paused_cap"):
+                x.call("POST", f"/api/tasks/{t['id']}/cancel", {})
+        time.sleep(3)
+    raise AssertionError(f"project {pid} still has running tasks after 90 s")
+
+
+@check("project.thread-routing", "write")
+def thread_routing(x):
+    """A review request in the project chat starts a thread, not a task; a follow-up goes to that thread (probe of 2026-12-05)."""
+    x.need_model()
+    pid = x.ok("POST", "/api/projects", {"name": f"{x.name} routing"})["id"]
+    x.later(lambda: _clean_project(x, pid), "delete project " + pid)
+
+    def idle(cid, n):
+        return x.wait("the project chat's answer", lambda: (lambda c: c if not c.get("busy") and len(c.get("messages") or []) >= n else None)(x.ok("GET", f"/api/chats/{cid}")), 300)
+
+    main = x.ok("POST", "/api/chats", {"project_id": pid, "node": "auto",
+                                       "text": "Please review the whole parser module and write up how it handles errors, with examples."})["id"]
+    x.later(lambda: x.call("DELETE", f"/api/chats/{main}"), "delete project chat")
+    ans = idle(main, 2)["messages"][1]
+    assert (ans.get("text") or "").strip() or ans.get("threads"), "the answer is empty"
+    assert ans.get("text", "").strip() != "Started:", "bare 'Started:' answer"
+    assert not ans.get("tasks"), f"a review request started a task: {ans.get('tasks')}"
+    assert ans.get("threads"), f"no thread was started; the model wrote: {(ans.get('text') or '')[:200]}"
+    assert "[start" not in (ans.get("text") or ""), "a raw block is shown in the answer"
+    th = ans["threads"][0]
+    x.ok("POST", f"/api/chats/{main}/messages", {"text": "Tell the review thread to also check the LICENSE file."})
+    c = idle(main, 4)
+    threads = [t for t in x.ok("GET", f"/api/chats?project={pid}") if t.get("parent_id") == main]
+    assert len(threads) == 1, f"the follow-up made {len(threads)} threads, want 1"
+    t = x.ok("GET", f"/api/chats/{th}")
+    assert any(m.get("from") == "project chat" and m.get("role") == "user" for m in t.get("messages") or []), "the thread got no follow-up"

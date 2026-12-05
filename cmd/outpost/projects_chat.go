@@ -625,6 +625,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 		pr.note(clip(ws.problemNote(), 120))
 	}
 	msg := c.projectBlocks(p, pc.chatID, text, scope, ws.tainted() || pr.outside || chatOutside(pc.conv))
+	guardEmptyAnswer(&msg, 0)
 	msg.Who, msg.Cost, msg.Reads = who, cost, pr.Notes
 	if memInfer != nil && c.memorySuggestOn() {
 		pc.mu.Lock()
@@ -664,8 +665,9 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	reply, rq := splitResearchBlocks(reply)
 	reply, threads := splitThreadBlocks(reply)
 	reply, sends := splitToThreadBlocks(reply)
+	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
 	reply, offer := c.takeOffer(reply, scope)
-	msg := ProjectChatMsg{Text: reply, Offer: offer}
+	msg := ProjectChatMsg{Text: reply, Offer: offer, Note: routed}
 	if rq != "" {
 		if c.projectWebOn() {
 			msg.research = rq
@@ -725,7 +727,10 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		msg.Text = "Started a thread for this:"
 	}
 	if msg.Text == "" && len(msg.Tasks) > 0 {
-		msg.Text = "Started:"
+		msg.Text = "Started a task for this:"
+		if len(msg.Tasks) > 1 {
+			msg.Text = fmt.Sprintf("Started %d tasks:", len(msg.Tasks))
+		}
 	}
 	if msg.Text == "" && msg.research != "" {
 		msg.Text = "Starting research on: " + msg.research
@@ -822,7 +827,7 @@ func (c *Controller) projectChatSystem(p *Project) string { return c.projectChat
 
 // projectChatSystemFor is the system prompt for one person's conversation: their memory and their own tasks.
 func (c *Controller) projectChatSystemFor(p *Project, uid string) string {
-	s := projectGuidance(p)
+	s := projectGuidance(p, true)
 	if m := c.memoryPrompt(uid, p.ID); m != "" {
 		s += m + "\n"
 	}
@@ -833,14 +838,14 @@ func (c *Controller) projectChatSystemFor(p *Project, uid string) string {
 // project: the lead's job, the [start task] rules, test command, git and the project instructions.
 // In a project conversation it goes in the system prompt, where a stable prefix keeps the model's
 // prompt cache.
-func projectGuidance(p *Project) string {
+func projectGuidance(p *Project, main bool) string {
 	p.mu.Lock()
 	name, instr, test, gitURL, branch := p.Name, p.Instructions, p.TestCommand, p.GitURL, p.GitBranch
 	p.mu.Unlock()
 	var b strings.Builder
 	fmt.Fprintf(&b, `You are the lead for the software project %q in Outpost, a self-hosted cluster that plans and writes code with the computers on the owner's network. You talk with the owner about this project. You can see the project's state below; you cannot change files or run commands yourself.
 
-When the owner wants something built, changed, fixed or checked, start a task. The cluster plans it, writes the files, runs the tests and reports back here. Actions ([start task], and the thread and research blocks described below) are plain text blocks you write in your answer, exactly as shown; they are not tools, so never call them as tools. Write each task on its own like this:
+%sWhen the owner wants files built, changed or fixed, start a task. The cluster plans it, writes the files, runs the tests and reports back here. Actions ([start task], and the thread and research blocks described below) are plain text blocks you write in your answer, exactly as shown; they are not tools, so never call them as tools. Write each task on its own like this:
 
 [start task]
 A complete request for the planner: what to change and why, the files involved, how to check it.
@@ -849,7 +854,7 @@ A complete request for the planner: what to change and why, the files involved, 
 Rules: start a task only when the owner asks for work or agrees to your suggestion; answer questions directly. One task per independent piece of work, at most %d; they run one at a time in the order you write them. Do not start a task that repeats one that is already waiting or working. Keep answers short and plain, and say what you started.
 
 When a task or research you started finishes, a message marked "From Outpost" tells you what came out of it. Then keep working on the owner's original request with it: start the next step if it is clear, and ask the owner only if a real decision is left. Do not just repeat the findings back.
-`, name, maxChatTasks)
+`, name, routeGuidanceFor(main), maxChatTasks)
 	if test != "" {
 		fmt.Fprintf(&b, "\nTest command: %s\n", test)
 	}

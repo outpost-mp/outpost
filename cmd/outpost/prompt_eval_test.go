@@ -277,3 +277,105 @@ func TestPromptEvalToolDescriptions(t *testing.T) {
 		}
 	}
 }
+
+// Project chat routing: what the 2026-12-05 real-model probe saw (qwen3-coder wrote [start task] for
+// every request) and what must come out: reviews go to a thread, builds stay tasks, a thread's report
+// starts nothing, and an answer with nothing in it is an error. The model's text and the owner's message
+// are the inputs; no model is called.
+func TestPromptEvalProjectRouting(t *testing.T) {
+	task := "Create a parser module that handles errors and write examples."
+	cases := []struct {
+		name, owner, auto string
+		wantTasks         int
+		wantThreads       int
+	}{
+		{"review parser", "Please review the whole parser module and write up how it handles errors, with examples.", "", 0, 1},
+		{"investigate", "Investigate why the dice rolls repeat.", "", 0, 1},
+		{"explain", "Explain how the controller picks a node.", "", 0, 1},
+		{"look into", "Look into the slow startup and tell me what you find.", "", 0, 1},
+		{"audit", "Audit the auth code for problems.", "", 0, 1},
+		{"build", "Add a --verbose flag to the CLI.", "", 1, 0},
+		{"review then fix", "Review the parser and fix the bugs you find.", "", 1, 0},
+		{"create", "Create a parser module for the config files.", "", 1, 0},
+		{"report from thread", "", "Thread answered: Review the README", 0, 0},
+		{"reports from threads", "", "2 threads answered", 0, 0},
+		{"report from task keeps next step", "", "Task finished: Add tests", 1, 0},
+	}
+	pass := 0
+	for i, tc := range cases {
+		c := chatController(t)
+		id := fmt.Sprintf("chat_route%d", i)
+		ch := &Chat{ID: id, Owner: "admin", ProjectID: "proj_x"}
+		if tc.owner != "" {
+			ch.Messages = []ChatMsg{{ID: "m1", Role: "user", Text: tc.owner}}
+		} else {
+			ch.Messages = []ChatMsg{{ID: "m0", Role: "user", Text: "Review the README."}, {ID: "m1", Role: "assistant", Text: "ok"}, {ID: "m2", Role: "user", Text: "report", Auto: tc.auto}}
+		}
+		c.chatMu.Lock()
+		c.chats[id] = ch
+		c.chatMu.Unlock()
+		tasks, threads, note := c.routeBlocks(id, []string{task}, nil)
+		if len(tasks) == tc.wantTasks && len(threads) == tc.wantThreads {
+			pass++
+		} else {
+			t.Errorf("%s: tasks %d threads %d, want %d and %d (note %q)", tc.name, len(tasks), len(threads), tc.wantTasks, tc.wantThreads, note)
+		}
+		if tc.wantThreads == 1 && threads != nil && (!strings.Contains(threads[0].brief, "parser") && !strings.Contains(threads[0].brief, "Create a parser")) {
+			t.Errorf("%s: brief %q lost the request", tc.name, threads[0].brief)
+		}
+	}
+	t.Logf("project routing: %d/%d", pass, len(cases))
+}
+
+func TestPromptEvalReviewIntent(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"Please review the whole parser module and write up how it handles errors": true,
+		"What is the project called?":                     false,
+		"Review this and make sure nothing breaks":        false, // "make": stays a task, the safe side
+		"Compare the two parsers and say which is faster": true,
+		"Fix the failing test":                            false,
+		"Add error handling to the parser":                false,
+		"Why does startup take so long on Windows?":       true,
+		"Write a test for the dice roller":                false,
+	} {
+		if got := reviewIntent(msg); got != want {
+			t.Errorf("reviewIntent(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}
+
+// The main project chat's prompt shows the choice (with the thread example) before the task rules; a
+// thread gets no routing text; "checked" no longer sends reviews to tasks.
+func TestPromptEvalProjectGuidance(t *testing.T) {
+	p := &Project{Name: "dice"}
+	main, thread := projectGuidance(p, true), projectGuidance(p, false)
+	i, j := strings.Index(main, "[start thread]"), strings.Index(main, "[start task]\nA complete")
+	if i < 0 || j < 0 || i > j {
+		t.Fatalf("thread example at %d, task block at %d", i, j)
+	}
+	if strings.Contains(main, "fixed or checked") || strings.Contains(thread, "[start thread]") {
+		t.Fatal("main still says checked, or a thread gets the thread example")
+	}
+}
+
+func TestPromptEvalEmptyAnswerGuard(t *testing.T) {
+	for name, tc := range map[string]struct {
+		m    ProjectChatMsg
+		runs int
+		bad  bool
+	}{
+		"empty":        {ProjectChatMsg{}, 0, true},
+		"blank":        {ProjectChatMsg{Text: "  \n"}, 0, true},
+		"text":         {ProjectChatMsg{Text: "ok"}, 0, false},
+		"task":         {ProjectChatMsg{Tasks: []string{"t1"}}, 0, false},
+		"thread":       {ProjectChatMsg{Threads: []string{"c1"}}, 0, false},
+		"code run":     {ProjectChatMsg{}, 1, false},
+		"already fail": {ProjectChatMsg{Error: "stopped"}, 0, false},
+	} {
+		m := tc.m
+		guardEmptyAnswer(&m, tc.runs)
+		if (m.Error == emptyAnswerError) != tc.bad {
+			t.Errorf("%s: error %q", name, m.Error)
+		}
+	}
+}
