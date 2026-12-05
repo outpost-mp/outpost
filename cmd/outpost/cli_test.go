@@ -230,3 +230,79 @@ func TestCLIWaitRetriesFailedPolls(t *testing.T) {
 		t.Fatalf("should give up after %d failures: exit %d after %d polls", waitMaxFailures, got, gets)
 	}
 }
+
+// Held plans are never approved from a script; interrupted tasks wait only when they resume by themselves.
+func TestCLIHeldPlanAndInterrupted(t *testing.T) {
+	t.Setenv("OUTPOST_TOKEN", "tok")
+	var approves, gets int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/tasks", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"id": "task_1"}) })
+	mux.HandleFunc("GET /api/tasks/task_1", func(w http.ResponseWriter, r *http.Request) {
+		i := atomic.AddInt32(&gets, 1)
+		writeJSON(w, 200, map[string]any{"id": "task_1", "status": testCLIStatus(i), "hold_reason": testCLIHold, "auto_resume": testCLIResume})
+	})
+	mux.HandleFunc("POST /api/tasks/task_1/approve", func(w http.ResponseWriter, r *http.Request) { atomic.AddInt32(&approves, 1); writeJSON(w, 200, map[string]bool{"ok": true}) })
+	mux.HandleFunc("POST /api/tasks/task_1/cancel", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	base := []string{"--controller", srv.URL, "--fingerprint", fpOf(srv)}
+	run := func(args ...string) int { code, _, _ := runWith(t, append(args, base...)...); return code }
+
+	testCLIStatus, testCLIHold, testCLIResume = func(int32) string { return "awaiting_approval" }, "read a web page", false
+	if code := run("task", "run", "x", "--wait", "--approve", "--poll", "5ms"); code != cliNeedsYou || atomic.LoadInt32(&approves) != 0 {
+		t.Fatalf("held plan: exit %d, approves %d", code, approves)
+	}
+	if code := run("task", "approve", "task_1"); code != cliNeedsYou || atomic.LoadInt32(&approves) != 0 {
+		t.Fatalf("approve of a held plan: exit %d, approves %d", code, approves)
+	}
+	testCLIHold = ""
+	if code := run("task", "approve", "task_1"); code != cliOK || atomic.LoadInt32(&approves) != 1 {
+		t.Fatalf("approve: exit %d, approves %d", code, approves)
+	}
+	if code := run("task", "cancel", "task_1"); code != cliOK {
+		t.Fatalf("cancel: exit %d", code)
+	}
+	testCLIStatus = func(int32) string { return "interrupted" }
+	if code := run("task", "run", "x", "--wait", "--poll", "5ms"); code != cliNeedsYou {
+		t.Fatalf("interrupted, no auto resume: exit %d", code)
+	}
+	testCLIResume = true
+	testCLIStatus = func(i int32) string {
+		if i < 4 {
+			return "interrupted"
+		}
+		return "done"
+	}
+	atomic.StoreInt32(&gets, 0)
+	if code := run("task", "run", "x", "--wait", "--poll", "5ms"); code != cliOK {
+		t.Fatalf("interrupted with auto resume: exit %d", code)
+	}
+}
+
+var (
+	testCLIStatus func(int32) string
+	testCLIHold   string
+	testCLIResume bool
+)
+
+// A zip that declares more unpacked bytes than the cap is refused before anything is written.
+func TestCLIZipTooBig(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, _ := zw.Create("a.txt")
+	w.Write([]byte("x"))
+	zw.Close()
+	if err := unzipSafe(buf.Bytes(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	old := cliMaxUnpacked
+	cliMaxUnpacked = 0
+	defer func() { cliMaxUnpacked = old }()
+	dir := t.TempDir()
+	if err := unzipSafe(buf.Bytes(), dir); err == nil {
+		t.Fatal("over the cap must be refused")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a.txt")); err == nil {
+		t.Fatal("nothing may be written")
+	}
+}
