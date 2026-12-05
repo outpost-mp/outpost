@@ -131,7 +131,7 @@ although it is imported directly; harmless.
 - Update the matching `docs/` topic page for user-visible changes.
 - **Git:** work on a branch, open a PR automatically when it is ready (attribution block per the project
   instructions), and merge when done unless it is a UI the owner wants to see first. Text-only changes
-  (docs, CLAUDE.md) can be merged right away. CI stamps the version and builds the release on each merge to `main`.
+  (docs, CLAUDE.md) can be merged right away. **Open PRs against `dev`, not `main`** (owner's decision 2026-12-05): every push to `dev` builds a branch prerelease (`Build branch`) that the owner's nodes follow in the Updates tab, and `promote.yml` moves `main` up to `dev` nightly (02:30 Indianapolis) when CI is green and the newest commit is 3 hours old; only then does CI stamp the version and build the stable release. A fix that must reach everyone at once goes to `dev` too, then run the Promote workflow by hand. Never push to `main` directly.
 
 ## Status
 - **Now (2026-12-05):** base version 1.0.0, every roadmap row from 25 to 73 built (row 24, authenticated pooling, is the only proposal left), multi-user accounts, chat cluster tools and the command line client shipped. All of it is untested on the real cluster, real Windows and real Macs unless a row says otherwise. The sections below are history. `CONTRIBUTING.md` has the current code map and the doc-drift check (`docs_drift_test.go`: links, named files, env vars, routes, e2e script table).
