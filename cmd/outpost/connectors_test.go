@@ -240,3 +240,75 @@ func TestMCPClientLimits(t *testing.T) {
 		t.Fatalf("redirect: %v", err)
 	}
 }
+
+func TestConnectorOutsideTextAlwaysAsks(t *testing.T) {
+	c, a, _, s, id := connFixture(t)
+	a.Connectors = []string{id}
+	mux := connMux(c)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/connectors/"+id, strings.NewReader(`{"policies":{"echo":"always"}}`)))
+	ct := c.newClusterTools(a.ID, true, "")
+	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	call := toolCall{Name: "mcp_home_tools_echo", Args: `{"text":"hi"}`}
+	ctx := context.Background()
+	// Same connector twice, policy always: no card.
+	for i := 0; i < 2; i++ {
+		if out := ct.run(ctx, call, 2000); !strings.Contains(out, "echo: hi") {
+			t.Fatalf("call %d asked or failed: %q", i, out)
+		}
+	}
+	if s.calls != 2 {
+		t.Fatalf("calls %d", s.calls)
+	}
+	// Outside text from the web first: the card shows even though the policy is always. Declined, nothing runs.
+	ct2 := c.newClusterTools(a.ID, true, "")
+	ct2.conn = ct.conn
+	ct2.setTainted()
+	card := answerCard(t, c, a, "no")
+	if out := ct2.run(ctx, call, 2000); out != actionDeclined {
+		t.Fatalf("web taint: %q", out)
+	}
+	if got := <-card; !strings.Contains(got, "read outside text first") && !strings.Contains(got, "Use echo") {
+		t.Fatalf("card %q", got)
+	}
+	if s.calls != 2 {
+		t.Fatalf("ran after a declined card: %d", s.calls)
+	}
+	// Another connector's reply counts as outside text too.
+	ct3 := c.newClusterTools(a.ID, true, "")
+	ct3.conn = ct.conn
+	ct3.setConnTainted("some-other-connector")
+	card = answerCard(t, c, a, "no")
+	if out := ct3.run(ctx, call, 2000); out != actionDeclined {
+		t.Fatalf("other connector taint: %q", out)
+	}
+	<-card
+}
+
+func TestConnectorLimitsAndAddressChange(t *testing.T) {
+	c, a, _, _, id := connFixture(t)
+	a.Connectors = []string{id}
+	c.conn.mu.Lock()
+	for _, it := range c.conn.items {
+		for i := 0; i < 60; i++ {
+			it.Tools = append(it.Tools, mcpToolInfo{Name: fmt.Sprintf("t%d", i), Description: "d"})
+		}
+	}
+	c.conn.mu.Unlock()
+	x := c.connByID(id)
+	cn := c.newConnectorTools(a.ID, c.currentUser(ownerID(c.chatOwnerOf(a.ID))))
+	if cn == nil || len(cn.defs) != maxChatConnTools || cn.leftOut != len(x.Tools)-maxChatConnTools {
+		t.Fatalf("cap: %v", cn)
+	}
+	// Changing the address drops the saved header unless a new one comes with it.
+	if x.HeaderEnc == "" {
+		t.Fatal("fixture has no header")
+	}
+	newURL := "https://other.example.com/mcp"
+	if err := c.applyConnReq(x, connReq{URL: &newURL}); err != nil {
+		t.Fatal(err)
+	}
+	if x.HeaderEnc != "" {
+		t.Fatal("header kept for a new address")
+	}
+}
