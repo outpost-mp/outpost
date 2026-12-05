@@ -108,7 +108,7 @@ func (t *trayApp) onReady() {
 			case <-t.mUnload.ClickedCh:
 				t.unload()
 			case <-t.mWeb.ClickedCh:
-				if st := t.status(); st != nil && st.Controller != "" {
+				if st := t.status(); st != nil && webAddress(st.Controller) {
 					openURL(st.Controller)
 				}
 			case <-t.mJoin.ClickedCh:

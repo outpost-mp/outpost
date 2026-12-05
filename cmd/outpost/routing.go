@@ -372,14 +372,22 @@ func (c *Controller) startBenchmark(id string) error {
 	n.Benching = true
 	c.mu.Unlock()
 	go func() {
-		defer func() {
-			c.mu.Lock()
-			delete(c.reserved, id)
-			c.mu.Unlock()
-		}()
+		defer c.benchDone(id)
 		c.benchmarkNode(context.Background(), id)
 	}()
 	return nil
+}
+
+// benchDone frees the node after a benchmark, however it ended. benchmarkNode
+// returns early when the model was unloaded meanwhile; without this the node
+// stayed "a benchmark is already running" until the controller restarted.
+func (c *Controller) benchDone(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.reserved, id)
+	if n := c.nodes[id]; n != nil {
+		n.Benching = false
+	}
 }
 
 // lightBench says whether to use the small benchmark: after a failure on this
