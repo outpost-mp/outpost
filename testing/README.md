@@ -209,7 +209,7 @@ pool (fixed since; the new check has run only against a simulated controller); t
 - Windows: tray icon, install, web-UI update (needs a real Windows machine; Defender behaviour).
 - Windows data-folder lock (review P2-16, `datalock_windows.go`), on a PC with a second standard account: after `install node` from an admin PowerShell, (1) as the standard account, creating a file in `C:\ProgramData\outpost` and in `C:\ProgramData\outpost\node\agent` must fail, and so must opening `C:\ProgramData\outpost\node\node.json`; (2) as the installing admin, the tray icon still shows status, Pause and Quit still work and **Start Outpost** works after Quit; (3) an update from the web UI still installs and the node comes back on the new version (`node.log` shows no "ignoring ... its owner is not" line); (4) on an install from before the lock, restart the service once and check `node.log` says the folder is now writable by SYSTEM and administrators only; (5) `icacls C:\ProgramData\outpost` lists only SYSTEM, Administrators and Users (read, no inherit). (6) before installing on a clean PC, as the standard account create `C:\ProgramData\outpost\node\agent` and run `icacls C:\ProgramData\outpost\node\agent /grant <account>:(OI)(CI)F`; install as the admin, then `icacls` on that folder and on `C:\ProgramData\outpost` must not list the standard account, and creating a file in `agent` as that account must fail.
 - Real GPUs and Vulkan/ROCm builds of llama.cpp, memory pooling across machines (including the off-by-default Settings switch against a real ggml-rpc-server).
-- macOS (builds only).
+- macOS: see [macOS hand test](#macos-hand-test-m1-mac-mini) below.
 - Linux sandbox on the real nodes: Ubuntu 24.04 restricts unprivileged user namespaces with AppArmor (strict then falls back to Landlock TCP rules on kernel 6.7+, or refuses); check a node installed with `sudo` (root) and one run as an ordinary user, the node card badge, `go build`/`go test` with an Outpost-installed Go and a distro Go, git, Chromium screenshots (`visual.go` runs under the sandbox and may need `OUTPOST_SANDBOX_EXTRA_RO` or sandbox off on that node), and a test step with a download.
 - Real Claude API cost figures.
 
@@ -229,3 +229,59 @@ pool (fixed since; the new check has run only against a simulated controller); t
 - Phone home-screen install (iPhone Safari and Android Chrome) against the controller's self-signed certificate: does it open full screen with the icon, or only as a bookmark? The live state stream through a reverse proxy, if one is ever put in front of the controller (it should fall back to polling within about 8 seconds).
 - Screen reader pass (NVDA on Windows, VoiceOver on a Mac or iPhone): dialogs announced with their titles, task status announcements, the Ctrl+K search box.
 - The catalog update from a real release: the first release built with this change carries `catalog.json`; a controller on that version or later should show "Suggested models: list from v…" in the Nodes page's update Details after its next check.
+
+## macOS hand test (M1 Mac mini)
+
+Needs a real Mac on the same network as the controller (written for the Apple Silicon Mac mini; an Intel Mac
+works the same except steps 6 and 7 differ). Takes about 20 minutes plus one model load. Nothing here is
+tested yet: the macOS service, menu bar item and Metal use have never run on a real Mac. Use Terminal, an admin
+account, and the controller's web UI in any browser. If a step fails, send back what the step says to send,
+plus the macOS version (`sw_vers`) and `uname -m`.
+
+1. **Add node dialog.** In the controller UI open **Nodes → Add node**. The dialog should list all five programs
+   as present (it fetches them from the signed release when it opens; wait a minute if some are missing). Pick
+   the **Linux / macOS** tab and copy the command. *Send back:* a screenshot of the dialog if a program stays missing.
+2. **One-paste install.** Paste it into Terminal. Expect: "Downloading Outpost for darwin-arm64", a password
+   prompt for `sudo`, then a message that the service was installed and the node joined. The node appears
+   on the Nodes page within about 30 seconds. *Gatekeeper:* `curl` downloads carry no quarantine flag, so **no
+   "cannot be opened" dialog** should appear. If one does, that is a bug: send a screenshot and the output of
+   `xattr /usr/local/bin/outpost`. *Send back on failure:* the Terminal output and
+   `/Library/Application Support/outpost/node/node.log`.
+3. **Browser-downloaded binary (Gatekeeper, optional).** Download `outpost-darwin-arm64` from the GitHub release in
+   Safari or Chrome, then run `chmod +x ~/Downloads/outpost-darwin-arm64 && ~/Downloads/outpost-darwin-arm64 version`.
+   Expect macOS to refuse it (unsigned by decision). `xattr -d com.apple.quarantine ~/Downloads/outpost-darwin-arm64`
+   clears it (as `docs/BUILDING.md` says). *Send back:* the exact wording of the dialog.
+4. **Service.** `sudo launchctl print system/io.outpost.node | head` shows the service running, and
+   `ls /Library/LaunchDaemons/io.outpost.node.plist` exists. Restart the Mac and wait without signing in: the node
+   should come back on the Nodes page by itself. *Send back:* `node.log` and `node-console.log` from
+   `/Library/Application Support/outpost/node`.
+5. **Local Network.** The node card must show **online** (not "never connected"), and `node.log` must not say
+   `no route to host`. Then add a second machine to the cluster and use **Check cluster**: the Mac's file-sharing port
+   (8444) check should pass both ways. macOS 15 and later may or may not show a "find devices on local networks"
+   prompt; click **Allow** if it does and say so. Also check **System Settings → Privacy & Security → Local
+   Network** for `outpost`. *Send back:* a screenshot of that list and the Check cluster result.
+6. **Keep-awake.** `pgrep -fl caffeinate` shows a `caffeinate -i -w <pid>` process. Leave the Mac idle for 30
+   minutes (display may sleep); the node must stay online. Then leave it overnight and note whether the node
+   dropped off. `pmset -g assertions | grep -i prevent` should list a PreventUserIdleSystemSleep hold by caffeinate.
+   *Send back:* the time it dropped, and `pmset -g log | tail -50` if it did.
+7. **Metal GPU and speed.** On the node's Details the GPU should read as the Apple GPU with the machine's RAM as
+   memory. Load a small model (a 3B to 8B GGUF, fully loaded on the GPU) from the Models page and chat. Expect the
+   GPU meter to move while it answers (the 2026-11-29 test on 1.0.13 saw about 27 tok/s on this machine; far
+   below that or no GPU activity means Metal is not working from the system service). Run the GPU speed check
+   if offered. *Send back:* tok/s, a screenshot of the node card during a reply, and the llama-server lines in
+   the node's log (Nodes → the node → Logs).
+8. **Menu bar item.** After install, the menu bar should show an Outpost item for the signed-in user. Open
+   it: status, Pause and Quit should work, and **Start Outpost** after Quit should ask for an administrator password
+   and bring the node back. *Send back:* a screenshot and `tray.log` from **Settings → Storage and backup →
+   Download diagnostics** (the zip includes node logs).
+9. **Update and rollback.** On the Nodes page, with a newer version available, click the update bar's primary
+   button. The Mac should go offline briefly and return on the new version without a prompt. Then in **Details**
+   click **Roll back to vX**: the node should return on the old version. *Send back:* both versions and
+   `node.log` around the restart if the node does not return.
+10. **Uninstall.** `sudo outpost uninstall node` prints that the service was removed and data kept. The node goes
+    offline in the UI, `pgrep -fl outpost` shows nothing, and `/Library/LaunchDaemons/io.outpost.node.plist` is
+    gone while `/Library/Application Support/outpost/node` and `/usr/local/bin/outpost` stay. Re-running the
+    install from step 2 should join the same node again. Remove the node card in the UI at the end.
+    *Send back:* the command's output and `launchctl print system/io.outpost.node` if it is still listed.
+
+Report the results as a numbered list (pass, fail or skipped for each step).
