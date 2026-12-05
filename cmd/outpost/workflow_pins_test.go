@@ -36,3 +36,25 @@ func TestWorkflowActionsArePinned(t *testing.T) {
 		}
 	}
 }
+
+// The signing key lives in the `release` environment (limited to main in the repository settings), so the only
+// workflow that signs must run on main only and name that environment; nothing else may touch the secret.
+func TestSigningKeyOnlyInReleaseJob(t *testing.T) {
+	files, _ := filepath.Glob("../../.github/workflows/*.yml")
+	if len(files) == 0 {
+		t.Skip("no workflows next to the tests")
+	}
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		has := strings.Contains(string(b), "secrets.OUTPOST_SIGNING_KEY")
+		if filepath.Base(f) != "build.yml" {
+			if has {
+				t.Errorf("%s reads the signing key; only build.yml may", filepath.Base(f))
+			}
+			continue
+		}
+		if !has || !strings.Contains(string(b), "environment: release") || !strings.Contains(string(b), "if: github.ref == 'refs/heads/main'") {
+			t.Errorf("build.yml must run only on main (if: github.ref == 'refs/heads/main') in environment: release")
+		}
+	}
+}
