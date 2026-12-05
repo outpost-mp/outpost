@@ -6,7 +6,8 @@ name: Promote dev to main
 #   - dev has commits main does not, and main has none that dev lacks (a fast-forward, nothing is rewritten);
 #   - CI on the newest commit on dev started at least MIN_AGE_HOURS ago (a soak, so a bad merge can be reverted first);
 #   - dev does not change workflow files (the workflow token may not push those; a person promotes then);
-#   - the CI jobs check, race and staticcheck succeeded on it (vulncheck is informational and not required).
+#   - the CI workflow (ci.yml, not another workflow with a job of the same name) ran on it and its jobs check, race
+#     and staticcheck succeeded (vulncheck is informational and not required).
 # It cannot run the lab update test (that lab is not reachable from GitHub); run that against the dev
 # prerelease before the night you want to ship.
 # A promotion that changes only documentation moves main but publishes no release.
@@ -22,7 +23,6 @@ on:
 permissions:
   contents: write
   actions: write
-  checks: read
 
 concurrency:
   group: promote
@@ -51,22 +51,29 @@ jobs:
             echo "::error::main has commits that dev lacks, so this is not a fast-forward. Merge main into dev (a pull request into dev), then promote."
             exit 1
           fi
-          # Only the jobs CI runs on pull requests and on dev decide (vulncheck is informational in ci.yml: an
-          # advisory in the Go library must not stop every release, so it is reported but not required).
-          RUNS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$DEV/check-runs?per_page=100" --jq '.check_runs[]|select(.app.slug=="github-actions")' | jq -s '.')
+          # Only the jobs of ci.yml itself decide (vulncheck is informational there: an advisory in the Go library must
+          # not stop every release). Another workflow with a job called `check` must not count, so the runs are read
+          # from ci.yml, for this exact commit, on dev, started by a push or by hand.
+          CI=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$DEV&branch=dev&per_page=30" \
+            --jq '[.workflow_runs[]|select(.head_sha=="'"$DEV"'" and (.event=="push" or .event=="workflow_dispatch"))]|sort_by(.created_at)')
+          # The newest run decides: an older success must not count while a newer run (a re-run, a hand start) is unfinished.
+          RUN=$(printf '%s' "$CI" | jq -r 'last|select(.status=="completed")|.id // empty')
+          if [ -z "$RUN" ]; then echo "::warning::The newest CI run of ci.yml on dev's commit $DEV has not finished (or there is none); nothing promoted tonight."; exit 0; fi
+          JOBS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[]' | jq -s '.')
           for need in check race staticcheck; do
-            printf '%s' "$RUNS" | jq -e --arg n "$need" 'any(.[]; .name==$n and .conclusion=="success")' >/dev/null \
-              || { echo "::warning::CI job '$need' has not succeeded on dev's newest commit $DEV; nothing promoted tonight."; exit 0; }
+            printf '%s' "$JOBS" | jq -e --arg n "$need" 'any(.[]; .name==$n and .conclusion=="success")' >/dev/null \
+              || { echo "::warning::CI job '$need' has not succeeded on dev's newest commit $DEV (run $RUN); nothing promoted tonight."; exit 0; }
           done
           # The soak runs from when CI first started on this commit, not from the commit's own date (anyone can set that).
-          START=$(printf '%s' "$RUNS" | jq -r '[.[]|select(.name=="check")|.started_at]|min')
+          START=$(printf '%s' "$CI" | jq -r 'map(.created_at)|min')
           AGE=$(( ( $(date +%s) - $(date -d "$START" +%s) ) / 3600 ))
           if [ "$AGE" -lt "$MIN_AGE_HOURS" ]; then
             echo "CI on dev's newest commit started $AGE h ago; waiting for $MIN_AGE_HOURS h. Nothing promoted tonight."
             exit 0
           fi
           if git diff --name-only "$MAIN" "$DEV" | grep -q '^\.github/workflows/'; then
-            echo "::error::dev changes workflow files, which the workflow token may not push. Promote by hand: git push origin origin/dev:main from a checkout with your own login."
+            echo "::error::dev changes workflow files, which the workflow token may not push. Promote by hand, naming the commit that was checked (CI and the soak passed for $DEV only, not for anything merged after it): git fetch origin && git push origin $DEV:refs/heads/main"
+            echo "After that push, run 'Build binaries' on main by hand: a push made with your own login starts it, but check that it did."
             exit 1
           fi
           CODE=$(git diff --name-only "$MAIN" "$DEV" | grep -vE '^docs/|\.md$' | wc -l)
@@ -74,7 +81,15 @@ jobs:
           echo "Promoted dev ($DEV) to main."
           if [ "$CODE" -gt 0 ]; then
             # A push made with the workflow token does not start build.yml, so start it here; it publishes and signs.
-            for i in 1 2 3; do gh workflow run build.yml --ref main && break; sleep $((i * 10)); done
+            STARTED=no
+            for i in 1 2 3; do
+              if gh workflow run build.yml --ref main; then STARTED=yes; break; fi
+              sleep $((i * 10))
+            done
+            if [ "$STARTED" != yes ]; then
+              echo "::error::main was moved to $DEV but the release build did not start. Run 'Build binaries' on main by hand (Actions, Run workflow); it is safe to run at any time."
+              exit 1
+            fi
             echo "Started the release build."
           else
             echo "Only documentation changed: no release is built."
