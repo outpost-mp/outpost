@@ -163,7 +163,8 @@ type Hello struct {
 	MetalFailed       string       `json:"metal_failed,omitempty"`    // the Metal build did not start, so the CPU build is used
 	NoAVX2            bool         `json:"no_avx2,omitempty"`         // x86-64 CPU without AVX2: upstream macOS x64 llama.cpp crashes on it
 	LoadedModel       string       `json:"loaded_model"`
-	RollbackTo        string       `json:"rollback_to,omitempty"` // previous installed Outpost version
+	RollbackTo        string       `json:"rollback_to,omitempty"`  // previous installed Outpost version
+	TrialFailed       string       `json:"trial_failed,omitempty"` // set once after an update that could not connect rolled itself back (update_trial.go)
 	Paused            bool         `json:"paused,omitempty"`
 	Features          []string     `json:"features,omitempty"`       // newer messages this node understands (nodeFeatures)
 	Tools             []ToolInfo   `json:"tools,omitempty"`          // developer tools found, rescanned hourly
