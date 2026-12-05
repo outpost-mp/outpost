@@ -105,7 +105,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 				// A local model's first answer failed (not JSON, asked again, a bad plan): this time
 				// llama-server holds it to the plan's shape, and only to the answers still allowed
 				// (no questions once it may not ask; files only while the index is in use).
-				req.JSONSchema = planSchemaFor(mayAsk && !t.Unattended, indexed && !fetched)
+				req.JSONSchema = planSchemaFor(mayAsk, indexed && !fetched)
 				t.logf("info", "Asking the planner again with the answer held to the plan's JSON shape.")
 			}
 		}

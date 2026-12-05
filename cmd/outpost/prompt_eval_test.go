@@ -115,6 +115,7 @@ func TestPromptEvalActionBlocks(t *testing.T) {
 		{"thread unclosed", "[start_thread]\nTitle: Review\nBrief: look at the README", nil, 1, 0},
 		{"to thread", "[to_thread]\nThread: Review\nMessage: also check docs\n[/to_thread]", nil, 0, 1},
 		{"to thread needs close", "[to thread]\nThread: Review\nMessage: also check docs", nil, 0, 0},
+		{"prose line starting with the tag", "[start task] blocks are how I start work.", nil, 0, 0},
 		{"two tasks", "[start task]\nOne\n[/start task]\n[start task]\nTwo\n[/start task]", []string{"One", "Two"}, 0, 0},
 	}
 	pass := 0
@@ -153,6 +154,9 @@ func TestPromptEvalPlanSchema(t *testing.T) {
 		if !json.Valid(raw) || branches(raw) != c.want {
 			t.Errorf("ask=%v files=%v: %d branches, want %d", c.ask, c.files, branches(raw), c.want)
 		}
+	}
+	if !strings.Contains(string(planSchemaFor(false, false)), `"kind"`) {
+		t.Error("an investigate subtask cannot be written under the schema")
 	}
 	plan := string(planSchemaFor(false, false))
 	for _, want := range []string{`"maxItems":12`, `"enum":["easy","normal","hard"]`, `"maxItems":6`} {
@@ -215,6 +219,8 @@ func TestPromptEvalFailureFocus(t *testing.T) {
 			[]string{"test_one", "1 != 2", "FAILED (failures=2)"}, false},
 		{"pytest", pad(70) + "_______ test_a _______\n\n    assert 1 == 2\nE   assert 1 == 2\n_______ test_b _______\n    assert 3 == 4\n=== 2 failed in 0.1s ===\n",
 			[]string{"test_a", "assert 1 == 2", "2 failed"}, false},
+		{"go nested subtest", pad(70) + "--- FAIL: TestA (0.00s)\n    --- FAIL: TestA/sub (0.00s)\n        a_test.go:9: nested\n--- FAIL: TestB (0.00s)\nFAIL\nFAIL\tx\t0.01s\n",
+			[]string{"TestA/sub", "nested"}, false},
 		{"jest", pad(70) + "  ● adds numbers\n\n    expect(received).toBe(expected)\n\n  ● subtracts\n    nope\nTests:       2 failed, 3 passed, 5 total\n",
 			[]string{"adds numbers", "toBe", "2 failed"}, false},
 		{"cargo", pad(70) + "---- tests::a stdout ----\nthread panicked at 'left == right'\n---- tests::b stdout ----\nother\ntest result: FAILED. 1 passed; 2 failed\n",

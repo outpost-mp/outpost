@@ -16,7 +16,7 @@ type actionBlock struct {
 }
 
 // newActionBlock builds the reader for the block called name ("start task"). A missing closing tag is
-// accepted only when unclosedOK, and then only for an opening tag that starts a line.
+// accepted only when unclosedOK, and then only for an opening tag that is alone on its line.
 func newActionBlock(name string, unclosedOK bool) *actionBlock {
 	words := strings.Fields(name)
 	for i := range words {
@@ -27,7 +27,7 @@ func newActionBlock(name string, unclosedOK bool) *actionBlock {
 	closeTag := `(?:\[|<)\s*/\s*` + n + `\s*(?:\]|>)`
 	b := &actionBlock{closed: regexp.MustCompile(`(?is)` + open + `\s*(.*?)\s*` + closeTag)}
 	if unclosedOK {
-		b.unclosed = regexp.MustCompile(`(?ims)^[ \t]*` + open + `\s*(.*?)\s*\z`)
+		b.unclosed = regexp.MustCompile(`(?ims)^[ \t]*` + open + `[ \t]*\n\s*(.*?)\s*\z`)
 	}
 	return b
 }

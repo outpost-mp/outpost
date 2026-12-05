@@ -7,7 +7,10 @@ package main
 
 import "strings"
 
-const focusMaxLines = 60
+const (
+	focusMaxLines = 60
+	focusMaxChars = 4000
+)
 
 // failureFocus returns the first failure's block (at most focusMaxLines lines) plus the summary line,
 // or "" when the output is short or the runner is not recognised.
@@ -38,8 +41,8 @@ func failureFocus(output string) string {
 		switch {
 		case strings.HasPrefix(t, "FAIL\t") || t == "FAIL": // go test
 			return true
-		case strings.HasPrefix(t, "FAILED (") || strings.HasPrefix(t, "Ran ") && strings.Contains(t, " test"): // unittest
-			return strings.HasPrefix(t, "FAILED (")
+		case strings.HasPrefix(t, "FAILED ("): // unittest
+			return true
 		case strings.HasPrefix(t, "=") && strings.Contains(t, " failed") && strings.HasSuffix(t, "="): // pytest
 			return true
 		case strings.HasPrefix(t, "Tests:") && strings.Contains(t, "failed"): // jest
@@ -60,14 +63,19 @@ func failureFocus(output string) string {
 	if start < 0 {
 		return ""
 	}
+	indent := func(l string) int { return len(l) - len(strings.TrimLeft(l, " \t")) }
 	end := start + 1
 	for end < len(lines) && end-start < focusMaxLines {
-		if end > start && isStart(lines[end]) { // the next failure begins
+		// the next failure begins; a nested one ("    --- FAIL: TestA/sub") belongs to this block
+		if isStart(lines[end]) && indent(lines[end]) <= indent(lines[start]) {
 			break
 		}
 		end++
 	}
 	out := strings.TrimRight(strings.Join(lines[start:end], "\n"), "\n")
+	if len(out) > focusMaxChars {
+		out = out[:focusMaxChars] + "…"
+	}
 	if summary != "" {
 		out += "\n…\n" + summary
 	}

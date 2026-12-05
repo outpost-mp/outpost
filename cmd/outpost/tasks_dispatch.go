@@ -567,7 +567,7 @@ func (c *Controller) plannerWritesSubtask(ctx context.Context, t *Task, spec Pla
 	if spec.Kind == "investigate" {
 		return c.investigate(ctx, t, spec, "")
 	}
-	user := c.subtaskPrompt(t, spec, c.plannerBudget(t)/2) + "\n\nCurrent project files:\n" + repoSnapshot(t.repoDir(), c.plannerBudget(t)/2)
+	user := c.subtaskPromptWith(t, spec, c.plannerBudget(t)/2, true) + "\n\nCurrent project files:\n" + repoSnapshot(t.repoDir(), c.plannerBudget(t)/2) + answerSkeleton(spec.Files)
 	resp, err := c.plannerCall(ctx, t, llmRequest{System: plannerWriteSystem, User: user, MaxTokens: 16000, Temperature: 0.2, Label: "Writing " + spec.ID})
 	if err != nil {
 		return err
