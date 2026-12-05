@@ -523,12 +523,16 @@ export OUTPOST_CONTROLLER=https://192.0.2.10:8443
 outpost status                                  # nodes (online, model, busy) and how many tasks are active
 outpost task list [--all]                       # your tasks, newest 20 unless --all
 outpost task get TASK_ID [--files DIR]          # status, tests, plan; --files unzips the task's files into DIR
+outpost task cancel ID
+outpost task approve ID      # refuses a plan held for a click
 outpost task run "Add a --version flag" [--project ID] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h]
 ```
 
 `--json` prints the raw reply. The controller's certificate is self-signed, so the client pins it: pass `--fingerprint SHA256` (or `OUTPOST_FINGERPRINT`; the value is on Settings → Security), or use `--trust` once to remember what the controller shows (kept in `known_controllers` in your user config folder). Without either, the error shows the fingerprint so you can check it. A certificate your system already trusts needs neither.
 
-`task run --wait` checks every 5 seconds and exits with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, or a plan to approve; add `--approve` to approve the plan on its own); **3** connection, certificate or token error; **4** `--timeout` passed (the task keeps running). A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
+`task cancel` and `task approve` act on one task. `task get --files DIR` streams the zip to a temporary file (up to 2 GB, 8 GB unpacked). When a certificate is not trusted, the CLI shows the fingerprint the server presented: compare it with Settings, Security in the web UI before you pass `--fingerprint` or `--trust`.
+
+`task run --wait` checks every 5 seconds and exits with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, a plan to approve (add `--approve` to approve it on its own, but a plan held for a click because it read outside text is never approved from here), or an interrupted task that will not resume by itself; an interrupted task that will resume by itself is waited for); **3** connection, certificate or token error; **4** `--timeout` passed (the task keeps running). A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
 
 ## Claude usage and the spending cap
 

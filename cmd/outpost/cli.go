@@ -7,6 +7,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -125,7 +126,7 @@ func newCLIClient(cc cliCommon, out, errOut io.Writer) (*cliClient, int) {
 			fmt.Fprintln(errOut, "error:", err)
 			return nil, cliConnError
 		}
-		fmt.Fprintf(errOut, "trusting %s with fingerprint %s (saved)\n", base, got)
+		fmt.Fprintf(errOut, "trusting the server at %s with fingerprint %s (saved). Compare it with Settings, Security in the web UI\n", base, got)
 		tr.TLSClientConfig = pinnedTLS(got)
 	}
 	return &cliClient{base: base, token: token, http: &http.Client{Transport: tr, Timeout: 60 * time.Second}, out: out, errOut: errOut}, 0
@@ -159,7 +160,7 @@ func (c *cliClient) explain(err error) error {
 	var hv x509.HostnameError
 	if errors.As(err, &uae) || errors.As(err, &hv) || strings.Contains(err.Error(), "certificate") {
 		if fp, ferr := fetchFingerprint(c.base); ferr == nil {
-			return fmt.Errorf("%v\nthe controller's certificate fingerprint is %s; pass --fingerprint %s to trust it, or --trust to remember it", err, fp, fp)
+			return fmt.Errorf("%v\nthe server at %s shows fingerprint %s. Compare it with Settings, Security in the web UI before you pass --fingerprint %s or --trust", err, c.base, fp, fp)
 		}
 	}
 	return err
@@ -225,6 +226,8 @@ func runCLI(args []string, out, errOut io.Writer) int {
 			return cliTaskGet(args[2:], out, errOut)
 		case "run":
 			return cliTaskRun(args[2:], out, errOut)
+		case "cancel", "approve":
+			return cliTaskAct(args[1], args[2:], out, errOut)
 		}
 	}
 	return cliUsage(errOut)
@@ -235,6 +238,8 @@ func cliUsage(w io.Writer) int {
   outpost status [--json]
   outpost task list [--all] [--json]
   outpost task get ID [--files DIR] [--json]
+  outpost task cancel ID
+  outpost task approve ID   (a plan held for a click is never approved from here)
   outpost task run "PROMPT" [--project P] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h] [--json]
 
 common flags: --controller URL (OUTPOST_CONTROLLER), --fingerprint SHA256 (OUTPOST_FINGERPRINT), --trust
@@ -365,6 +370,8 @@ type cliTaskView struct {
 	Status     string `json:"status"`
 	Error      string `json:"error"`
 	TestStatus string `json:"test_status"`
+	AutoResume bool   `json:"auto_resume"`
+	HoldReason string `json:"hold_reason"`
 	Plan       *struct {
 		Summary string `json:"summary"`
 	} `json:"plan"`
@@ -420,22 +427,65 @@ func cliTaskGet(args []string, out, errOut io.Writer) int {
 	return cliOK
 }
 
-// downloadFiles fetches the task's zip and unpacks it into dir, refusing names that escape it.
+// Limits for `task get --files`: the zip is streamed to a temporary file, never held in memory.
+const cliMaxZip = 2 << 30
+
+var cliMaxUnpacked uint64 = 8 << 30 // a variable so a test can lower it
+
+// downloadFiles fetches the task's zip and unpacks it into dir, refusing names that escape it. It uses its
+// own client without the 60 s limit (a big result on a slow link takes longer), with a 30 minute deadline.
 func (c *cliClient) downloadFiles(id, dir string) error {
-	b, code, err := c.do("GET", "/api/tasks/"+url.PathEscape(id)+"/download", nil, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", c.base+"/api/tasks/"+url.PathEscape(id)+"/download", nil)
 	if err != nil {
 		return err
 	}
-	if code/100 != 2 {
-		return apiError(code, b)
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	long := *c.http
+	long.Timeout = 0
+	resp, err := long.Do(req)
+	if err != nil {
+		return c.explain(err)
 	}
-	return unzipSafe(b, dir)
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return apiError(resp.StatusCode, b)
+	}
+	tmp, err := os.CreateTemp("", "outpost-files-*.zip")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	n, err := io.Copy(tmp, io.LimitReader(resp.Body, cliMaxZip+1))
+	if err != nil {
+		return err
+	}
+	if n > cliMaxZip {
+		return errors.New("the download is larger than 2 GB; open the task in the web UI instead")
+	}
+	return unzipFile(tmp, n, dir)
 }
 
 func unzipSafe(b []byte, dir string) error {
-	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	return unzipReader(bytes.NewReader(b), int64(len(b)), dir)
+}
+
+func unzipFile(f *os.File, size int64, dir string) error { return unzipReader(f, size, dir) }
+
+func unzipReader(r io.ReaderAt, size int64, dir string) error {
+	zr, err := zip.NewReader(r, size)
 	if err != nil {
 		return err
+	}
+	var total uint64
+	for _, f := range zr.File {
+		total += f.UncompressedSize64
+	}
+	if total > cliMaxUnpacked {
+		return errors.New("the files unpack to more than 8 GB; refusing")
 	}
 	root, err := filepath.Abs(dir)
 	if err != nil {
@@ -577,7 +627,7 @@ const waitMaxFailures = 5
 // waitTask polls until the task ends or needs a person, and maps the outcome to an exit code.
 func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duration, asJSON bool, out, errOut io.Writer) int {
 	deadline := time.Now().Add(timeout)
-	last, approved := "", false
+	last, approved, noted := "", false, false
 	failures := 0
 	for {
 		var t cliTaskView
@@ -606,6 +656,11 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 		}
 		switch t.Status {
 		case "awaiting_approval":
+			if t.HoldReason != "" {
+				// The hold exists because outside text was involved: a script must not click it away.
+				fmt.Fprintf(errOut, "the plan is held for a click: %s\napprove it in the web UI (task %s); --approve never approves a held plan\n", t.HoldReason, id)
+				return cliNeedsYou
+			}
 			if approve && !approved {
 				approved = true
 				if b, code, err := c.do("POST", "/api/tasks/"+url.PathEscape(id)+"/approve", strings.NewReader("{}"), "application/json"); err != nil {
@@ -618,6 +673,15 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 			} else if !approve {
 				fmt.Fprintf(errOut, "the plan is ready; approve it in the web UI or run again with --approve (task %s)\n", id)
 				return cliNeedsYou
+			}
+		case "interrupted":
+			if !t.AutoResume {
+				fmt.Fprintf(errOut, "task %s was interrupted; resume it in the web UI\n", id)
+				return cliNeedsYou
+			}
+			if !noted {
+				noted = true
+				fmt.Fprintln(errOut, "interrupted, will resume by itself")
 			}
 		case "awaiting_answers":
 			printQuestions(t, errOut)
@@ -658,4 +722,42 @@ func printQuestions(t cliTaskView, w io.Writer) {
 			return
 		}
 	}
+}
+
+// cliTaskAct runs `task cancel ID` or `task approve ID`.
+func cliTaskAct(verb string, args []string, out, errOut io.Writer) int {
+	var cc cliCommon
+	fs := flag.NewFlagSet("task "+verb, flag.ContinueOnError)
+	fs.SetOutput(errOut)
+	cc.register(fs)
+	id, rest := splitPrompt(args)
+	if fs.Parse(rest) != nil || id == "" {
+		return cliUsage(errOut)
+	}
+	c, code := newCLIClient(cc, out, errOut)
+	if c == nil {
+		return code
+	}
+	if verb == "approve" {
+		var t cliTaskView
+		if _, err := c.getJSON("/api/tasks/"+url.PathEscape(id), &t); err != nil {
+			fmt.Fprintln(errOut, "error:", err)
+			return cliConnError
+		}
+		if t.HoldReason != "" {
+			fmt.Fprintf(errOut, "the plan is held for a click: %s\napprove it in the web UI (task %s)\n", t.HoldReason, id)
+			return cliNeedsYou
+		}
+	}
+	b, status, err := c.do("POST", "/api/tasks/"+url.PathEscape(id)+"/"+verb, strings.NewReader("{}"), "application/json")
+	if err != nil {
+		fmt.Fprintln(errOut, "error:", err)
+		return cliConnError
+	}
+	if status/100 != 2 {
+		fmt.Fprintln(errOut, "error:", apiError(status, b))
+		return cliFailed
+	}
+	fmt.Fprintf(out, "%s: %s sent\n", id, verb)
+	return cliOK
 }
