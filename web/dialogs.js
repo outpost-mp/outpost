@@ -3,6 +3,7 @@
 
 // ---------- add node ----------
 let addToken = null;
+let addFetching = false; // the controller is downloading the other systems' programs
 function renderAddCmds() {
   if (!addToken) return;
   const target = $('ssh-target').value.trim();
@@ -39,11 +40,12 @@ function addOsRender() {
   const have = (addToken && addToken.platforms) || [];
   const want = addOs === 'win' ? ['windows-amd64'] : ['linux-amd64', 'linux-arm64', 'darwin-amd64', 'darwin-arm64'];
   const missing = want.filter((p) => !have.includes(p)), np = $('add-noplat');
-  np.textContent = missing.length ? `The one-paste command only works for platforms whose binary is uploaded in the Details panel of the Nodes page. Missing: ${missing.join(', ')}.` : '';
+  np.textContent = missing.length ? `The one-paste command needs each system's program on this controller. Missing: ${missing.join(', ')}. ${addFetching ? 'The controller is downloading them from the latest release; this updates by itself.' : 'Upload them in the Details panel of the Nodes page.'}` : '';
   np.classList.toggle('hidden', !missing.length);
 }
 document.querySelectorAll('[data-addos]').forEach((b) => { b.onclick = () => { addOs = b.dataset.addos; addOsRender(); }; });
 function showAddToken(note) {
+  if (addToken.fetching !== undefined) addFetching = !!addToken.fetching;
   renderAddCmds();
   $('cmd-win').textContent = '.\\' + addToken.windows.replace(/^outpost\.exe/, 'outpost-windows-amd64.exe');
   $('cmd-mac').textContent = 'chmod +x ./outpost-darwin-arm64 && sudo ./outpost-darwin-arm64 ' + addToken.macos.replace(/^outpost /, '');
@@ -61,6 +63,11 @@ async function pollAddToken() {
     const before = addToken && addToken.id;
     const note = await freshAddToken();
     if (addToken.id !== before) showAddToken(note);
+    // The controller may be downloading the other systems' programs; show them as they arrive.
+    const st = await api(`/api/tokens/${addToken.id}`);
+    addFetching = !!st.fetching;
+    if (st.platforms && st.platforms.join() !== (addToken.platforms || []).join()) { addToken.platforms = st.platforms; addOsRender(); }
+    else if (addFetching) addOsRender();
   } catch (e) {}
   addTimer = setTimeout(pollAddToken, 3000);
 }
