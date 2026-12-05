@@ -1,0 +1,231 @@
+package main
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// Doc-vs-code drift checks. They are mechanical and cheap: a doc that names a file, a link, an
+// environment variable, an HTTP route or a test script that does not exist fails here, so the docs
+// cannot silently fall behind a rename. They cannot tell whether a sentence is still true; that is
+// what review is for. When one fails, fix the doc (or, for an example name on purpose, the
+// allow-lists below).
+
+// docsExamples are names the docs use as examples, not as files of this repository.
+var docsExamples = map[string]bool{
+	"pasted.py": true, "wordcount/core.py": true, "core.py": true,
+}
+
+// docsRoutesNotBuilt are routes the docs mention only to say they do not exist.
+var docsRoutesNotBuilt = map[string]bool{
+	"/v1/images/edits": true,
+}
+
+type repoFiles struct {
+	root  string
+	all   map[string]bool // slash paths relative to root
+	base  map[string]bool // base names
+	code  string          // concatenated source (tests included), scripts and workflows
+	docs  []string        // markdown files that are checked
+	roots []string
+}
+
+func loadRepoFiles(t *testing.T) *repoFiles {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "README.md")); err != nil {
+		t.Skip("not run from a full checkout")
+	}
+	r := &repoFiles{root: root, all: map[string]bool{}, base: map[string]bool{}}
+	var code strings.Builder
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			switch rel {
+			case ".git", "vendor", "node_modules", "testing/e2e/run":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		r.all[rel] = true
+		r.base[d.Name()] = true
+		ext := filepath.Ext(rel)
+		if strings.HasPrefix(rel, "docs/") {
+			return nil
+		}
+		switch ext {
+		case ".go", ".sh", ".py", ".yml", ".ps1", ".js":
+			b, err := os.ReadFile(p)
+			if err == nil {
+				code.Write(b)
+				code.WriteByte('\n')
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.code = code.String()
+	for rel := range r.all {
+		if strings.HasSuffix(rel, ".md") && (!strings.Contains(rel, "/") || strings.HasPrefix(rel, "docs/") || strings.HasPrefix(rel, "testing/")) {
+			if strings.HasPrefix(rel, "docs/plans/") || strings.HasPrefix(rel, "docs/images/") {
+				continue
+			}
+			r.docs = append(r.docs, rel)
+		}
+	}
+	sort.Strings(r.docs)
+	return r
+}
+
+func (r *repoFiles) read(t *testing.T, rel string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestDocsLinksResolve(t *testing.T) {
+	r := loadRepoFiles(t)
+	link := regexp.MustCompile(`\]\(([^)#\s]+)(?:#[^)]*)?\)`)
+	for _, doc := range r.docs {
+		for _, m := range link.FindAllStringSubmatch(r.read(t, doc), -1) {
+			l := m[1]
+			if strings.HasPrefix(l, "http") || strings.HasPrefix(l, "mailto:") {
+				continue
+			}
+			target := filepath.ToSlash(filepath.Join(filepath.Dir(doc), l))
+			if !r.all[target] && !r.all[strings.TrimSuffix(target, "/")+"/"] {
+				// a link to a folder is fine when something lives in it
+				isDir := false
+				for f := range r.all {
+					if strings.HasPrefix(f, strings.TrimSuffix(target, "/")+"/") {
+						isDir = true
+						break
+					}
+				}
+				if !isDir {
+					t.Errorf("%s: link to %q goes nowhere", doc, l)
+				}
+			}
+		}
+	}
+}
+
+func TestDocsNamedFilesExist(t *testing.T) {
+	r := loadRepoFiles(t)
+	name := regexp.MustCompile("`([A-Za-z0-9_./-]+\\.(?:go|js|py|sh|ps1|yml))`")
+	for _, doc := range r.docs {
+		for _, m := range name.FindAllStringSubmatch(r.read(t, doc), -1) {
+			n := strings.TrimPrefix(m[1], "./")
+			if docsExamples[n] {
+				continue
+			}
+			if r.all[n] || r.all["cmd/outpost/"+n] || r.all[filepath.ToSlash(filepath.Join(filepath.Dir(doc), n))] {
+				continue
+			}
+			if !strings.Contains(n, "/") && r.base[n] {
+				continue
+			}
+			t.Errorf("%s names `%s`, which is not in the repository", doc, n)
+		}
+	}
+}
+
+func TestDocsEnvVarsExist(t *testing.T) {
+	r := loadRepoFiles(t)
+	env := regexp.MustCompile(`\bOUTPOST_[A-Z0-9_]+\b`)
+	for _, doc := range r.docs {
+		seen := map[string]bool{}
+		for _, v := range env.FindAllString(r.read(t, doc), -1) {
+			if seen[v] || strings.HasSuffix(v, "_") {
+				continue
+			}
+			seen[v] = true
+			if !strings.Contains(r.code, v) {
+				t.Errorf("%s mentions %s, which no code or script reads", doc, v)
+			}
+		}
+	}
+}
+
+func TestDocsRoutesExist(t *testing.T) {
+	r := loadRepoFiles(t)
+	route := regexp.MustCompile("`(?:GET |POST |PUT |DELETE |PATCH )?(/(?:api|v1)/[A-Za-z0-9_/{}.-]*)`")
+	for _, doc := range r.docs {
+		if doc == "docs/ROADMAP.md" {
+			continue // history: rows name routes that later moved
+		}
+		seen := map[string]bool{}
+		for _, m := range route.FindAllStringSubmatch(r.read(t, doc), -1) {
+			p := strings.TrimRight(m[1], "/.")
+			if seen[p] || docsRoutesNotBuilt[p] || strings.HasSuffix(m[1], "...") {
+				continue
+			}
+			seen[p] = true
+			prefix := regexp.MustCompile(`/\{[^}]*\}.*$`).ReplaceAllString(p, "")
+			if !strings.Contains(r.code, p) && !strings.Contains(r.code, prefix) {
+				t.Errorf("%s mentions route %s, which the code does not serve", doc, p)
+			}
+		}
+	}
+}
+
+func TestRoadmapRowsAreUnique(t *testing.T) {
+	r := loadRepoFiles(t)
+	row := regexp.MustCompile(`(?m)^\| (\d+) \|`)
+	seen := map[string]bool{}
+	for _, m := range row.FindAllStringSubmatch(r.read(t, "docs/ROADMAP.md"), -1) {
+		if seen[m[1]] {
+			t.Errorf("docs/ROADMAP.md has two rows numbered %s (take the next free number)", m[1])
+		}
+		seen[m[1]] = true
+	}
+}
+
+func TestE2EScriptsAreDocumented(t *testing.T) {
+	r := loadRepoFiles(t)
+	readme := r.read(t, "testing/README.md")
+	for f := range r.all {
+		if strings.HasPrefix(f, "testing/e2e/") && strings.HasSuffix(f, ".py") && strings.Count(f, "/") == 2 {
+			if !strings.Contains(readme, "`"+filepath.Base(f)) {
+				t.Errorf("testing/README.md has no row for %s", f)
+			}
+		}
+	}
+}
+
+func TestTopLevelCommandsAreDocumented(t *testing.T) {
+	r := loadRepoFiles(t)
+	usageText := r.read(t, "cmd/outpost/main.go")
+	// every command that usage() lists for people (not the internal ones) is in the user docs
+	var docs strings.Builder
+	for _, d := range r.docs {
+		if strings.HasPrefix(d, "docs/") || d == "README.md" {
+			docs.WriteString(r.read(t, d))
+		}
+	}
+	for _, c := range []string{"install", "uninstall", "reset-password", "repin", "licenses", "hwinfo", "doctor", "status", "tray"} {
+		if !strings.Contains(usageText, "outpost "+c) && !strings.Contains(usageText, c) {
+			t.Errorf("main.go no longer mentions the %q command; update this list", c)
+		}
+		if !strings.Contains(docs.String(), "outpost "+c) && !strings.Contains(docs.String(), "outpost.exe "+c) && c != "tray" && c != "licenses" {
+			t.Errorf("no page under docs/ documents `outpost %s`", c)
+		}
+	}
+}

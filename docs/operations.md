@@ -6,7 +6,7 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 ## Updating
 
-Every merge to `main` is built by GitHub Actions as the next patch version (0.8.1, 0.8.2, ...; after patch 19 the minor rolls, so 0.8.19 is followed by 0.9.0) and published as a release `v<version>` with the five binaries, a zip and `SHA256SUMS`, so each build shows up as a newer version in the Updates tab. Major versions (1.0) are set by hand in `cmd/outpost/proto.go`, and versions compare numerically (0.8.10 is newer than 0.8.9) in `cmd/outpost/proto.go`.
+Every merge to `main` is built by GitHub Actions as the next patch version (0.8.1, 0.8.2, ...; after patch 19 the minor rolls, so 0.8.19 is followed by 0.9.0) and published as a release `v<version>` with the five binaries, a zip and `SHA256SUMS`, so each build shows up as a newer version in the update bar on the Nodes page. Major versions (1.0) are set by hand in `cmd/outpost/proto.go`, and versions compare numerically (0.8.10 is newer than 0.8.9) in `cmd/outpost/proto.go`.
 
 **From GitHub, GitLab or Gitea (on by default).** The controller checks the update repository's latest release (this project's GitHub repository unless you set another, see below) every 6 hours by default (Settings > Updates, "How often to check": hourly to weekly)
 (and when you click **Check now** in the Nodes page's update Details) and downloads the binaries for its own platform
@@ -126,7 +126,7 @@ before it is suggested. Turning off GitHub checks (Settings) turns this off too.
 ### Rolling back
 
 Every machine keeps the last few Outpost versions it has run in its data folder (`agent/`). On the
-**Updates** tab, **Roll back to vX** restarts the controller or a node on the previous version, and it
+**Details** of the update bar on the Nodes page, **Roll back to vX** restarts the controller or a node on the previous version, and it
 stays there across reboots until you install an update. Each node also keeps its previous llama.cpp
 build on disk.
 

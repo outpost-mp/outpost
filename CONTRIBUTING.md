@@ -1,0 +1,98 @@
+# Contributing to Outpost
+
+Outpost is one Go binary (`outpost controller` and `outpost node`) with a plain-JavaScript web UI
+embedded in it. This page is for someone who wants to change the code. For what the program does,
+start with the [README](README.md) and the [user guide](docs/USER-GUIDE.md); for how the pieces fit,
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); for what is built, planned or dropped,
+[docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Set up and check your work
+
+You need Go (the version in `go.mod`) and `sh`. All dependencies are in `vendor/`, so a build needs
+no network. Nothing else is needed for the unit tests.
+
+```sh
+go vet ./... && go test ./...            # unit tests (a few minutes)
+sh testing/run_all.sh                    # what CI runs first: gofmt, vet, tests, JS syntax, five-platform build
+sh testing/run_all.sh race               # the same tests with the race detector (needs gcc)
+sh testing/e2e/run.sh up                 # a real controller and node on 127.0.0.1 with a stub Claude and a fake model
+sh testing/run_all.sh e2e                # the browser scripts against that rig (needs Python Playwright)
+sh build.sh                              # all five platforms (linux and darwin amd64/arm64, windows amd64)
+```
+
+`testing/README.md` describes the rig and every browser script. Pull requests run `fast`, `race`
+and an informational `govulncheck`; the browser scripts run nightly and by hand.
+
+## Where things are
+
+The program is `package main` in `cmd/outpost/`. Files are grouped by name prefix. Each controller
+or node area has its own prefix, and each test file sits beside the file it tests.
+
+| Prefix or file | What lives there |
+| --- | --- |
+| `main.go`, `proto.go` | Commands and usage, TLS and fingerprint pinning, the wire types between controller and node, `const Version` (the base only; CI stamps the real one) |
+| `controller.go`, `controller_*.go` | The controller: routes (`runController`), state and persistence, node WebSocket hub (`controller_nodehub.go`), models and runtimes, updates (`controller_update.go`, `controller_ghupdate.go`), pooling, TLS swap, the one-paste installer (`controller_install.go`) |
+| `controller_auth.go`, `users.go`, `userdata.go`, `trustedproxy.go` | Sign-in, lockout, sessions, API tokens, accounts and roles. `userdata.go` decides which route a plain user may call (`scopeRule`); anything not listed there is refused |
+| `tasks*.go`, `agent*.go`, `routing.go`, `bestofn*.go` | Tasks: model, planner (`tasks_plan.go`), dispatch loop (`tasks_dispatch.go`), review, test and fix rounds, the agent tool loop, routing by node speed and model |
+| `chat*.go`, `cluster_tools.go`, `openai_*.go`, `anthropic_api.go`, `ollama_api.go`, `mcp_server.go` | Chat, its tools and commands, and the OpenAI, Anthropic, Ollama and MCP endpoints |
+| `projects*.go`, `project_*.go`, `attachments.go`, `stash*.go`, `memory.go` | Projects, their conversations and threads, git export, artifacts and documents, memory |
+| `node.go`, `node_*.go`, `hw*.go` | The node: connection, jobs, command execution, llama-server and stable-diffusion supervision, model files, peer copies, storage, hardware detection |
+| `install*.go`, `service_windows.go`, `relaunch_*.go`, `tray*.go`, `update*.go` | Services (systemd, Windows service, macOS LaunchDaemon), tray icons, self-update and rollback |
+| `backup.go`, `internal/store` | Encrypted backups, safe file writes |
+| `cli.go`, `doctor.go`, `diagnostics.go` | The `outpost status` / `task` client, `outpost doctor`, diagnostics download |
+| `cad.go`, `imggen.go`, `research.go`, `weblookup.go`, `websearch.go`, `visual.go` | 3D models, image generation, research mode, web look-ups, screenshots for visual review |
+| `internal/llm` | Claude and OpenRouter clients, prices, request and tool types |
+| `internal/sandbox` | The command sandbox (Linux Landlock and seccomp, Windows job object). The node runs its own binary as `sandbox-child` |
+| `internal/gguf`, `internal/platform` | GGUF header parsing, per-OS helpers (disk, process groups, node lock, firewall text) |
+| `transfer/` | The peer file server on port 8444 |
+| `web/` | The UI: plain script files loaded in order by `index.html` (`theme.js`, `guard.js`, `app.js`, one file per page, `boot.js` last). No build step, no modules. A new file must be added to `index.html` (`web_scripts_test.go` checks) |
+| `embed.go`, `bundled/` | The root package that embeds `web/`, the licence, the notices and libgomp |
+| `docs/`, `testing/`, `scripts/`, `.github/` | Documentation, the rig and lab scripts, helper scripts, CI and release workflows |
+
+`CLAUDE.md` holds the same information in a form aimed at AI coding tools, with the owner's
+standing preferences. It is checked into the repository and worth a read.
+
+## Rules that keep the project working
+
+- **One binary, no runtime dependencies.** Nodes keep no job data after a job (models, llama.cpp
+  and the Outpost binary are fine). Do not add a dependency without vendoring it: run
+  `go mod tidy && go mod vendor` and then `sh scripts/gen_notices.sh`, or `TestNoticesCoverVendoredModules` fails.
+- **Do not edit `const Version` for a patch.** CI numbers every merge to `main`. Only the owner
+  makes a major bump.
+- **No home-lab specifics** (real addresses, host names, logins) anywhere in the repository. Use
+  `192.0.2.x`, `example.local` and `admin` in docs, UI text and tests, and keep real values overridable.
+- **Reliability over features.** Add a setting only if a wrong default would cost real time, money or data.
+- **Say what is untested.** Windows, macOS and a real GPU cluster cannot be tested in CI. Say in
+  the pull request which parts you could not run.
+- **Docs travel with the code.** Update the matching page under `docs/` for any user-visible
+  change, and the row in `docs/ROADMAP.md` (a new feature takes the next free row number).
+- **UI changes** need a mockup first (one self-contained HTML file), must work desktop-first,
+  in light and dark, on a phone, and with more than ten nodes.
+
+### Concurrency rules (a mistake freezes the controller)
+
+- Never take `t.mu`, `ch.mu`, `p.mu` or `c.chatMu` while holding `c.mu`. The order is
+  `convCreateMu`, then `chatMu`, then `ch.mu`, then `p.mu` and `c.mu`.
+  `TestLockOrder` (`lockcheck_test.go`) reads the source and fails on a violation.
+- `exec.Cmd.Wait` may only be called once. Supervisors own an `exited` channel that `watch()` closes
+  after `Wait`; `stop()` waits on it.
+- Anything a plain user can reach needs a line in `scopeRule` (`userdata.go`); check the owner of
+  the item, not only that the person is signed in.
+- On Windows a running exe cannot be replaced. Never run the node's child loop inside the process
+  that is being replaced; see `relaunch_windows.go` and `docs/ARCHITECTURE.md`.
+
+## Doc checks
+
+`docs_drift_test.go` runs with the other unit tests and fails when a doc and the code disagree
+in a way a machine can see: a markdown link that goes nowhere, a file named in backticks that does not exist,
+an `OUTPOST_*` variable or an `/api` or `/v1` route that nothing reads or serves, a duplicate row number in the
+roadmap, or a browser script missing from `testing/README.md`. If it fails after your change, fix the doc. If a name is a
+deliberate example, add it to the allow-lists at the top of the test file. It cannot tell whether a sentence is
+still true, so read the page you are changing.
+
+## Pull requests
+
+Work on a branch and open a pull request against `main`. Keep it to one change, describe what you
+ran and what you could not, and name the roadmap rows you changed. CI must be green before it merges.
+By contributing you agree that your work is under the project's licence
+(`AGPL-3.0-only`, see [LICENSE](LICENSE)). Security problems go through [SECURITY.md](SECURITY.md), not a public issue.

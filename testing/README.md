@@ -7,10 +7,10 @@ One entry point, `sh testing/run_all.sh`:
 | --- | --- |
 | `sh testing/run_all.sh` (or `fast`) | A `gofmt` check, `go vet`, all unit tests, `node --check` on every `web/*.js`, and a build for all five platforms. |
 | `sh testing/run_all.sh race` | Unit tests with the race detector (needs gcc). |
-| `sh testing/run_all.sh e2e` | Starts the local rig, runs the browser scripts below (`groups`, `steer`, `edit`, `rerun`, `taskmenu`, `projmenu`, `mobile`, `dropzone`, `projectnew`, `chatpage`, `chatsidebar`, `sendkey`, `keepsel`), stops the rig. Needs Python Playwright; it stops with an error if that is missing instead of skipping. `E2E_FULL=1` adds `flow.py` (about 4 minutes) and `soak.py`. |
+| `sh testing/run_all.sh e2e` | Starts the local rig, runs the standard set of browser scripts (the `scripts=` list in `run_all.sh`; each is described below), stops the rig. Needs Python Playwright; it stops with an error if that is missing instead of skipping. `E2E_FULL=1` adds `flow.py` (about 4 minutes) and `soak.py`. |
 | `sh testing/run_all.sh all` | `fast`, then `race`, then `e2e`. |
 
-CI runs `fast` and `race` on every pull request. `e2e` is run by hand (the nightly soak workflow runs `soak.py`).
+CI runs `fast`, `race` and an informational `govulncheck` on every pull request. `e2e` is run by hand and nightly by `.github/workflows/e2e.yml` (the standard set below); `.github/workflows/soak.yml` runs `soak.py` nightly.
 Tests live beside the code they cover and are named for it; a test checks that no new file is named after a pull request number.
 
 ## Unit tests
@@ -94,6 +94,18 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `schedules.py` | Schedule dialog (every few hours, chosen days and refusing none, monthly on the 31st, the preview line) and the Scheduled page: sidebar count, Run now history, open row, Pause/Resume, Pause all banner, ⋯ menu (Edit request, Duplicate, Remove schedule, Escape), phone layout. |
 | `settingssearch.py` | Settings search: "api token" finds Security › API tokens first, no-match line, folded help opens on a match, Esc restores the open section, "/" focuses the box, Connect a tool tab opens for "ollama", the API keys pointer link, phone width. |
 | `tokenscope.py` | Settings, Security: API token access is one choice (Chat only by default), each choice stores the right scope, Full access is stored as an empty scope like older tokens and is labelled "full access" in the list; light, dark and phone shots. Removes its tokens after. |
+| `chatmd.py` | Chat answers drawn as markdown (headings, lists, table, code with Copy, links); HTML in an answer stays text. Screenshots before and after. |
+| `chatpicker.py` | The chat model picker with many simulated nodes: one card per model, "Pick a specific model…", a chat sent to "this model, any free node". |
+| `chatreact.py` | Reactions on answers: react, note a bad one, clear it; the next answer is told. |
+| `chatskills.py` | Chat skills: slim sidebar, the ＋ menu, skill chip, suggestion and confirm card, the Run code switch. |
+| `dropzone.py` | Drag and drop of release binaries onto the update bar's Details panel. |
+| `manynodes.py` | Not a test: helper that the "many nodes" scripts import to simulate N nodes in the browser. |
+| `nodesscale.py` | Nodes page with many simulated nodes: filter bar, summary strip, update chips, compact rows, details panel. |
+| `projectshare.py` | Project sharing between two people: the Share dialog, roles, own project conversation, losing access when unshared. |
+| `projmenu.py` | The project menu: right click, ⋯ buttons, keyboard, Edit, Pin, copy link, delete, long press on a phone. |
+| `scalepages.py` | The update table and Models page with many simulated nodes: grouped rows, holders list, summarised fit badges. |
+| `settingsphone.py` | Settings shows one section at a time; the phone task header folds Files, Activity and Delete into ⋯. Needs a task (run `flow.py` first). |
+| `userprefs.py` | Per-person defaults under Settings, Mine: own planner and instructions, empty goes back to the cluster value. |
 | `shots.py` | Screenshots of every tab (needs a task id edited into the script). |
 | `soak.py` | No browser. Runs `SOAK_TASKS` tasks (default 8) through the API and, at random (`SOAK_SEED`), kills and restarts the node, the controller or both mid-task; every task must end `done`. Presses Resume for Claude tasks after a controller restart. Runs nightly in `.github/workflows/soak.yml`. |
 
