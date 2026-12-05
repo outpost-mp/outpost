@@ -174,3 +174,109 @@ func TestWriteFileAtomicBackupRefusesEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRestoreStagedLeavesFolderAloneWhenBackupIsBad(t *testing.T) {
+	src := t.TempDir()
+	os.WriteFile(filepath.Join(src, "admin.json"), []byte("new"), 0o600)
+	var buf bytes.Buffer
+	if err := WriteBackup(&buf, src, "hunter2hunter2", false); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	os.WriteFile(filepath.Join(dst, "admin.json"), []byte("old"), 0o600)
+	if _, _, err := RestoreStaged(bytes.NewReader(buf.Bytes()), dst, "wrong-passphrase"); err == nil {
+		t.Fatal("wrong passphrase must fail")
+	}
+	cut := buf.Bytes()[:buf.Len()-40]
+	if _, _, err := RestoreStaged(bytes.NewReader(cut), dst, "hunter2hunter2"); err == nil {
+		t.Fatal("a cut-off backup must fail")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dst, "admin.json")); string(b) != "old" {
+		t.Fatalf("folder changed by a failed restore: %q", b)
+	}
+	ents, _ := os.ReadDir(dst)
+	if len(ents) != 1 {
+		t.Fatalf("leftovers after a failed restore: %v", ents)
+	}
+}
+
+func TestRestoreStagedMovesStaleStateAsideAndKeepsCaches(t *testing.T) {
+	src := t.TempDir()
+	w := func(root, p, s string) {
+		full := filepath.Join(root, p)
+		os.MkdirAll(filepath.Dir(full), 0o700)
+		os.WriteFile(full, []byte(s), 0o600)
+	}
+	w(src, "admin.json", "backup")
+	w(src, "chats/c1/chat.json", "chat")
+	w(src, "models/m1/model.json", "record-from-backup")
+	var buf bytes.Buffer
+	if err := WriteBackup(&buf, src, "hunter2hunter2", false); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	w(dst, "admin.json", "old")
+	w(dst, "stale.json", "deleted after the backup")
+	w(dst, "agent/outpost-1.0.0", "program copy")
+	w(dst, "models/m1/big.gguf", "weights")
+	w(dst, "models/m1/model.json", "record-on-disk")
+	n, aside, err := RestoreStaged(bytes.NewReader(buf.Bytes()), dst, "hunter2hunter2")
+	if err != nil || n != 3 || aside == "" {
+		t.Fatalf("restore: n=%d aside=%q err=%v", n, aside, err)
+	}
+	rd := func(p string) string { b, _ := os.ReadFile(filepath.Join(dst, p)); return string(b) }
+	if rd("admin.json") != "backup" || rd("chats/c1/chat.json") != "chat" {
+		t.Fatal("restored files are not in place")
+	}
+	if _, err := os.Stat(filepath.Join(dst, "stale.json")); err == nil {
+		t.Fatal("a file the backup does not hold must be moved aside")
+	}
+	if b, _ := os.ReadFile(filepath.Join(aside, "stale.json")); string(b) != "deleted after the backup" {
+		t.Fatal("stale file was not kept in the aside folder")
+	}
+	if b, _ := os.ReadFile(filepath.Join(aside, "admin.json")); string(b) != "old" {
+		t.Fatal("old admin.json was not kept")
+	}
+	if rd("agent/outpost-1.0.0") != "program copy" || rd("models/m1/big.gguf") != "weights" {
+		t.Fatal("caches must stay in place")
+	}
+	if rd("models/m1/model.json") != "record-from-backup" {
+		t.Fatal("the model record must come from the backup")
+	}
+	// A backup taken now must not swallow the restore folders.
+	var again bytes.Buffer
+	if err := WriteBackup(&again, dst, "hunter2hunter2", false); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := BackupItems(dst, false)
+	for _, it := range items {
+		if strings.HasPrefix(it, ".before-restore-") || strings.HasPrefix(it, ".restore-") {
+			t.Fatalf("%s must not be backed up", it)
+		}
+	}
+}
+
+func TestBackupKeepsModelRecordsButNotModelFiles(t *testing.T) {
+	src := t.TempDir()
+	w := func(p, s string) {
+		full := filepath.Join(src, p)
+		os.MkdirAll(filepath.Dir(full), 0o700)
+		os.WriteFile(full, []byte(s), 0o600)
+	}
+	w("models/m1/model.json", "{}")
+	w("models/m1/a.gguf", "weights")
+	var buf bytes.Buffer
+	if err := WriteBackup(&buf, src, "hunter2hunter2", false); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if _, err := RestoreBackup(bytes.NewReader(buf.Bytes()), dst, "hunter2hunter2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "models/m1/model.json")); err != nil {
+		t.Fatal("model record missing")
+	}
+	if _, err := os.Stat(filepath.Join(dst, "models/m1/a.gguf")); err == nil {
+		t.Fatal("model file must stay out of a normal backup")
+	}
+}

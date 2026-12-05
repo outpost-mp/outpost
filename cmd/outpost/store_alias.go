@@ -11,6 +11,8 @@ var (
 	errBothDamaged        = store.ErrBothDamaged
 	writeBackup           = store.WriteBackup
 	restoreBackup         = store.RestoreBackup
+	restoreStaged         = store.RestoreStaged
+	backupItems           = store.BackupItems
 	verifyBackup          = store.VerifyBackup
 	errBadBackup          = store.ErrBadBackup
 )

@@ -62,6 +62,9 @@ func (c *Controller) restartIntoRelease(rel *Release, tag string) error {
 	if c.restartHook != nil {
 		return c.restartHook(rel)
 	}
+	if err := c.saveStateBeforeUpdate(rel.Version); err != nil {
+		return fmt.Errorf("the controller update was not started: %w", err)
+	}
 	if _, err := installRelease(c.releasePath(rel.Platform), c.agentDir(), rel.Version, rel.SHA256); err != nil {
 		return err
 	}

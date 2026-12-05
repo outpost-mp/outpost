@@ -7,7 +7,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -43,11 +45,17 @@ func runRestore(file, dir string, force bool) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	n, err := restoreBackup(f, dir, pass)
+	if force {
+		stopControllerService() // a running controller would write its old state back over the restore
+	}
+	n, aside, err := restoreStaged(f, dir, pass)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Restored %d files into %s. Nodes reconnect on their own: their keys and the TLS certificate are unchanged.\n", n, dir)
+	if aside != "" {
+		fmt.Printf("What was there before is kept in %s (delete it once you are happy with the restore).\n", aside)
+	}
 	return nil
 }
 
@@ -228,4 +236,62 @@ func (c *Controller) backupLoop() {
 		c.scheduledBackup()
 		time.Sleep(time.Hour)
 	}
+}
+
+// stopControllerService stops a running outpost-controller service before a restore over its data folder
+// (Linux with systemd; elsewhere or when there is no such service this does nothing). The install that follows
+// starts it again.
+func stopControllerService() {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	if out, err := exec.Command("systemctl", "stop", "outpost-controller").CombinedOutput(); err != nil {
+		log.Printf("restore: could not stop outpost-controller (%v: %s); stop the controller yourself first if it runs", err, strings.TrimSpace(string(out)))
+	}
+}
+
+// saveStateBeforeUpdate copies the controller's small state files (settings, accounts, tokens, node list...)
+// into agent/state-before-<version>/ before an update is installed, keeping the last two, so that a bad update
+// that rewrote them in a newer shape can be undone by hand (docs/operations.md). An error stops the update.
+func (c *Controller) saveStateBeforeUpdate(version string) error {
+	c.files.flush()
+	items, err := backupItems(c.dataDir, false)
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(c.agentDir(), "state-before-"+version)
+	tmp := dst + ".part"
+	os.RemoveAll(tmp)
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return err
+	}
+	for _, name := range items {
+		fi, err := os.Lstat(filepath.Join(c.dataDir, name))
+		if err != nil || !fi.Mode().IsRegular() {
+			continue // folders (chats, projects...) are not copied here: a new version adds to them, it does not reshape them
+		}
+		if err := copyFile(filepath.Join(c.dataDir, name), filepath.Join(tmp, name), 0o600); err != nil {
+			os.RemoveAll(tmp)
+			return fmt.Errorf("copying %s before the update: %w", name, err)
+		}
+	}
+	os.RemoveAll(dst)
+	if err := os.Rename(tmp, dst); err != nil {
+		return err
+	}
+	ents, _ := os.ReadDir(c.agentDir())
+	var olds []string
+	for _, e := range ents {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "state-before-") && e.Name() != "state-before-"+version {
+			olds = append(olds, e.Name())
+		}
+	}
+	sort.Slice(olds, func(i, j int) bool {
+		return compareVersions(strings.TrimPrefix(olds[i], "state-before-"), strings.TrimPrefix(olds[j], "state-before-")) < 0
+	})
+	for len(olds) > 1 {
+		os.RemoveAll(filepath.Join(c.agentDir(), olds[0]))
+		olds = olds[1:]
+	}
+	return nil
 }
