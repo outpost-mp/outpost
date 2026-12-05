@@ -206,6 +206,7 @@ type llamaMgr struct {
 	logTail  *tailBuf
 	stopping bool
 	gen      int           // bumps on every start/stop so stale watchers exit
+	epoch    int           // bumps on every request and every deliberate stop (not on a crash restart): a load that finds it changed was replaced
 	key      string        // random key this llama-server was started with (LLAMA_API_KEY); commands in the exec sandbox on the same node cannot read it
 	fwds     []*rpcForward // loopback forwarders to the helpers of a TLS pool (node_rpc_forward.go)
 
@@ -261,19 +262,45 @@ func freePort() (int, error) {
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
-// stop is a deliberate stop (unload, replace, shutdown): nothing is kept to reload.
-func (l *llamaMgr) stop() {
+// errSuperseded says a load was replaced by a newer request (another load, an unload, lending
+// memory) while it was running. It stops quietly: the newer request owns the node now.
+var errSuperseded = errors.New("replaced by a newer request")
+
+// begin takes a ticket for a new request: it is called in arrival order, before the work
+// is handed to a goroutine, so the newest request wins whatever order the goroutines run in.
+func (l *llamaMgr) begin() int {
 	l.mu.Lock()
-	l.cold = nil
-	l.mu.Unlock()
-	l.stopProc()
+	defer l.mu.Unlock()
+	l.epoch++
+	return l.epoch
 }
 
-func (l *llamaMgr) stopProc() {
+// stop is a deliberate stop (unload, replace, shutdown): nothing is kept to reload.
+func (l *llamaMgr) stop() { l.stopProcIf(-1, true) }
+
+// stopIf is stop for a request that holds a ticket: it does nothing (and reports false) when
+// a newer request has begun since. On success it returns the new epoch.
+func (l *llamaMgr) stopIf(want int) (int, bool) { return l.stopProcIf(want, true) }
+
+func (l *llamaMgr) stopProc() { l.stopProcIf(-1, false) }
+
+// stopProcIf stops the process (and, with clearCold, forgets the idle-unloaded model) in one
+// locked step. want < 0 stops unconditionally.
+func (l *llamaMgr) stopProcIf(want int, clearCold bool) (int, bool) {
 	l.mu.Lock()
+	if want >= 0 && l.epoch != want {
+		e := l.epoch
+		l.mu.Unlock()
+		return e, false
+	}
+	if clearCold {
+		l.cold = nil
+	}
 	cmd, exited := l.cmd, l.exited
 	l.cmd, l.exited, l.ready, l.model = nil, nil, false, ""
 	l.gen++
+	l.epoch++
+	epoch := l.epoch
 	fwds := l.fwds
 	l.fwds = nil
 	l.mu.Unlock()
@@ -290,9 +317,15 @@ func (l *llamaMgr) stopProc() {
 			<-exited
 		}
 	}
+	return epoch, true
 }
 
-func (l *llamaMgr) load(ml ModelLoad) {
+// load is a request that takes its own ticket (boot autoload, idle wake).
+func (l *llamaMgr) load(ml ModelLoad) { l.loadAt(ml, l.begin()) }
+
+// loadAt runs a load for the request that holds ticket want. It reports false when a newer
+// request replaced it (nothing is reported to the controller then).
+func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	op := "model.load"
 	fail := func(format string, a ...any) {
 		msg := fmt.Sprintf(format, a...)
@@ -305,25 +338,29 @@ func (l *llamaMgr) load(ml ModelLoad) {
 	rt := l.n.currentRuntime()
 	if rt == nil {
 		fail("llama.cpp is not installed on this node yet")
-		return
+		return true
 	}
 	m, err := l.n.modelManifest(ml.Name)
 	if err != nil {
 		fail("model %s is not on this node", ml.Name)
-		return
+		return true
 	}
 	l.mu.Lock()
 	busy := l.busy
 	l.mu.Unlock()
 	if busy > 0 {
 		fail("inference is running; try again when the node is idle")
-		return
+		return true
 	}
 	if err := l.n.verifyModel(ml.Name); err != nil {
 		fail("model %s failed its integrity check: %v", ml.Name, err)
-		return
+		return true
 	}
-	l.stop()
+	epoch, ok := l.stopIf(want)
+	if !ok {
+		log.Printf("load %s: replaced by a newer request before it started", ml.Name)
+		return false
+	}
 	l.touch()
 	l.n.touchModel(ml.Name)
 	files := make([]string, 0, len(m.Files))
@@ -337,7 +374,7 @@ func (l *llamaMgr) load(ml ModelLoad) {
 	}
 	if len(files) == 0 {
 		fail("model %s has no model file", ml.Name)
-		return
+		return true
 	}
 	sort.Strings(files) // split models: llama.cpp is given the first part
 	modelPath := filepath.Join(l.n.modelsDir(), ml.Name, files[0])
@@ -346,7 +383,7 @@ func (l *llamaMgr) load(ml ModelLoad) {
 		p, err := l.n.mainModelPath(ml.Draft)
 		if err != nil {
 			fail("draft model %s: %v", ml.Draft, err)
-			return
+			return true
 		}
 		l.n.touchModel(ml.Draft)
 		ml.DraftPath = p
@@ -382,34 +419,52 @@ func (l *llamaMgr) load(ml ModelLoad) {
 	}
 	l.n.applyKVFit(&ml, modelPath, weights, true)
 	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe
-	err = l.startAndWait(rt, ml, modelPath, op)
+	err = l.startAndWait(rt, ml, modelPath, op, epoch)
+	if err != nil && errors.Is(err, errSuperseded) {
+		log.Printf("load %s: replaced by a newer request", ml.Name)
+		return false
+	}
 	if err != nil && (autoDraft || autoKV) {
 		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, err)
-		l.stop()
+		if epoch, ok = l.stopIf(epoch); !ok {
+			return false
+		}
 		ml = plain
 		l.n.applyKVFit(&ml, modelPath, weights, false)
-		err = l.startAndWait(rt, ml, modelPath, op)
+		err = l.startAndWait(rt, ml, modelPath, op, epoch)
+		if errors.Is(err, errSuperseded) {
+			return false
+		}
 	}
 	if err != nil {
-		l.stop()
+		if _, ok := l.stopIf(epoch); !ok {
+			return false
+		}
 		fail("%v", err)
-		return
+		return true
+	}
+	l.mu.Lock()
+	current := l.epoch == epoch
+	l.mu.Unlock()
+	if !current {
+		return false // replaced between "ready" and now
 	}
 	log.Printf("model %s loaded", ml.Name)
 	l.touch()
 	l.n.pushHeartbeat()
 	l.n.opStatus(op, ml.Name, "ready", 0, 0, "")
 	l.n.resendHello()
+	return true
 }
 
 // startAndWait starts llama-server for a load and waits until it answers.
-func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op string) error {
-	if err := l.start(rt, ml, modelPath, 0); err != nil {
+func (l *llamaMgr) startAndWait(rt *runtimeRecord, ml ModelLoad, modelPath, op string, epoch int) error {
+	if err := l.start(rt, ml, modelPath, 0, epoch); err != nil {
 		return err
 	}
 	l.n.opStatus(op, ml.Name, "loading", 0, 0, "")
 	l.n.pushHeartbeat()
-	return l.waitReady(15 * time.Minute)
+	return l.waitReady(epoch, 15*time.Minute)
 }
 
 // hasDraftArg reports whether the extra arguments already choose a draft model.
@@ -486,7 +541,9 @@ func hasJinjaArg(args []string) bool {
 	return false
 }
 
-func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, restarts int) error {
+// start launches llama-server for the request that holds epoch. When another request or a stop
+// got in first, the new process is killed again and errSuperseded returned.
+func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, restarts, epoch int) error {
 	port, err := freePort()
 	if err != nil {
 		return err
@@ -541,6 +598,13 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	exited := make(chan struct{})
 	log.Printf("llama-server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
 	l.mu.Lock()
+	if l.epoch != epoch {
+		l.mu.Unlock()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait() // watch has not started for this process, so this is the only Wait
+		stopRPCForwards(fwds)
+		return errSuperseded
+	}
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
 	l.key = key
 	oldFwds := l.fwds
@@ -549,12 +613,12 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	gen := l.gen
 	l.mu.Unlock()
 	stopRPCForwards(oldFwds)
-	go l.watch(cmd, exited, gen, rt, ml, modelPath, restarts)
+	go l.watch(cmd, exited, gen, epoch, rt, ml, modelPath, restarts)
 	return nil
 }
 
 // watch restarts llama-server if it exits unexpectedly (3 tries).
-func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int, rt *runtimeRecord, ml ModelLoad, modelPath string, restarts int) {
+func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt *runtimeRecord, ml ModelLoad, modelPath string, restarts int) {
 	err := cmd.Wait()
 	close(exited)
 	l.mu.Lock()
@@ -567,23 +631,27 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int, rt *runti
 		tail = lastLines(l.logTail.String(), 4)
 	}
 	l.cmd, l.exited, l.ready = nil, nil, false
-	l.lastErr = fmt.Sprintf("llama-server exited (%v): %s", err, tail)
+	lastErr := fmt.Sprintf("llama-server exited (%v): %s", err, tail)
 	if strings.Contains(fmt.Sprint(err), "illegal instruction") {
-		l.lastErr += ". This CPU lacks an instruction set (usually AVX2) that this llama.cpp build needs. Outpost's compatible build handles this: restart the node on the latest Outpost, and the controller installs it on the next load"
+		lastErr += ". This CPU lacks an instruction set (usually AVX2) that this llama.cpp build needs. Outpost's compatible build handles this: restart the node on the latest Outpost, and the controller installs it on the next load"
 	}
+	l.lastErr = lastErr
 	l.mu.Unlock()
-	log.Printf("%s", l.lastErr)
+	log.Printf("%s", lastErr)
 	if restarts >= 3 && rt != nil && rt.Variant == "macos-x64-compat-metal" {
 		// The Metal build keeps failing: stop asking for it, so the next load installs the CPU build.
 		l.n.mu.Lock()
 		l.n.metalFailed = "the Metal build did not work on this Mac"
 		l.n.mu.Unlock()
-		l.lastErr += ". The Metal build did not work on this Mac, so Outpost switched this node back to the CPU build; load the model again"
-		log.Printf("%s", l.lastErr)
+		lastErr += ". The Metal build did not work on this Mac, so Outpost switched this node back to the CPU build; load the model again"
+		l.mu.Lock()
+		l.lastErr = lastErr
+		l.mu.Unlock()
+		log.Printf("%s", lastErr)
 		l.n.resendHello()
 	}
 	if restarts >= 3 {
-		l.n.opStatus("model.load", ml.Name, "failed", 0, 0, l.lastErr)
+		l.n.opStatus("model.load", ml.Name, "failed", 0, 0, lastErr)
 		return
 	}
 	time.Sleep(2 * time.Second)
@@ -595,8 +663,8 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int, rt *runti
 	if replaced {
 		return
 	}
-	if err := l.start(rt, ml, modelPath, restarts+1); err == nil {
-		_ = l.waitReady(15 * time.Minute)
+	if err := l.start(rt, ml, modelPath, restarts+1, epoch); err == nil {
+		_ = l.waitReady(epoch, 15*time.Minute)
 	}
 }
 
@@ -626,13 +694,20 @@ func (l *llamaMgr) baseURL() string {
 	return fmt.Sprintf("http://127.0.0.1:%d", l.port)
 }
 
-func (l *llamaMgr) waitReady(timeout time.Duration) error {
+// waitReady waits until the server started for the request that holds epoch answers. It
+// gives up with errSuperseded as soon as another request or a stop has come in, so it
+// never reports another load's server as its own.
+func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 	start := time.Now()
 	deadline := start.Add(timeout)
 	client := &http.Client{Timeout: 3 * time.Second}
 	for time.Now().Before(deadline) {
 		l.mu.Lock()
-		running, tail := l.cmd != nil, l.logTail
+		if l.epoch != epoch {
+			l.mu.Unlock()
+			return errSuperseded
+		}
+		running, tail, port := l.cmd != nil, l.logTail, l.port
 		l.mu.Unlock()
 		if !running {
 			msg := "llama-server stopped while loading"
@@ -641,12 +716,16 @@ func (l *llamaMgr) waitReady(timeout time.Duration) error {
 			}
 			return errors.New(msg)
 		}
-		resp, err := client.Get(l.baseURL() + "/health")
+		resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
 		if err == nil {
 			ok := resp.StatusCode == 200
 			resp.Body.Close()
 			if ok {
 				l.mu.Lock()
+				if l.epoch != epoch {
+					l.mu.Unlock()
+					return errSuperseded
+				}
 				l.ready = true
 				l.mu.Unlock()
 				return nil
