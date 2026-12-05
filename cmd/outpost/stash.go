@@ -393,7 +393,15 @@ func (c *Controller) stashWork(s *Stash) {
 		s.curRes, s.cancel = r.ID, cancel
 		r.Status, r.Done, r.Error = resIndexing, 0, ""
 		s.mu.Unlock()
-		err := c.stashIndexResource(ctx, s, r)
+		err := func() (err error) {
+			defer func() { // this runs in a background goroutine: a panic here would stop the whole controller
+				if p := recover(); p != nil {
+					log.Printf("artifacts: indexing %s failed unexpectedly: %v", r.Name, p)
+					err = fmt.Errorf("indexing failed unexpectedly (%v)", p)
+				}
+			}()
+			return c.stashIndexResource(ctx, s, r)
+		}()
 		cancel()
 		s.mu.Lock()
 		if err != nil && r.Status != resReady {

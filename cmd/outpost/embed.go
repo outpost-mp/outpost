@@ -208,14 +208,29 @@ func (c *Controller) runEmbedJob(ctx context.Context, nodeID, model string, text
 		if err := json.Unmarshal(res.Output, &out); err != nil {
 			return nil, err
 		}
-		if len(out.Vectors) != len(texts) {
-			return nil, fmt.Errorf("the node returned %d vectors for %d texts", len(out.Vectors), len(texts))
+		if err := checkEmbedShape(out.Vectors, len(texts)); err != nil {
+			return nil, err
 		}
 		return &out, nil
 	case <-ctx.Done():
 		c.cancelJob(job.JobID)
 		return nil, ctx.Err()
 	}
+}
+
+// checkEmbedShape refuses a node's embedding result unless it holds one vector per text and all vectors have
+// the same sensible length. The search index stores them as one block and slices it by that length, so a
+// faulty node returning ragged or empty vectors would otherwise make a later search read past the end.
+func checkEmbedShape(vecs [][]float32, want int) error {
+	if len(vecs) != want {
+		return fmt.Errorf("the node returned %d vectors for %d texts", len(vecs), want)
+	}
+	for _, v := range vecs {
+		if len(v) == 0 || len(v) > 8192 || len(v) != len(vecs[0]) {
+			return fmt.Errorf("the node returned embedding vectors of unusable or mixed lengths (%d and %d)", len(vecs[0]), len(v))
+		}
+	}
+	return nil
 }
 
 // normalize scales v to length 1 (a zero vector is left alone).
