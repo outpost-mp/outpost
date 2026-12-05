@@ -41,6 +41,8 @@ scp outpost-linux-amd64 admin@controller.example.local:~/
 ssh -t admin@controller.example.local 'sudo chmod +x ~/outpost-linux-amd64 && sudo ~/outpost-linux-amd64 install controller'
 ```
 
+The controller's systemd service is confined: the system folders (`/usr`, `/etc`, `/boot`) and home folders are read-only for it, it has a private `/tmp`, and it cannot gain privileges, so a flaw in something it reads cannot easily become a change to the machine. Its data folder stays writable, and so do `/mnt`, `/srv`, `/var` and `/opt`. If you back up to a folder under `/home` or `/root`, run `sudo systemctl edit outpost-controller` and add `[Service]` then `ReadWritePaths=/that/folder` (see operations.md). It still runs as root (the built-in node and updates need that for now), and a machine installed before this keeps its old unit until you run the install command again (your data and passwords are kept).
+
 The controller's address is detected automatically (its first LAN IP plus the listen port), so you do not need to type one. If nodes must reach it by a different address (a DNS name, a NAT or a different network), add `--advertise https://HOST:8443`.
 
 A first install sets **no password** and prints or logs none. Open the web UI right away, accept the

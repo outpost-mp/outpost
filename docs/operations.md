@@ -268,6 +268,17 @@ you fill it in (set it if you reach the controller by a name or IP different fro
   5 points amber, 15 red; **Settings → Node health colors** changes the two numbers). Red nodes are handed work after all others. Planned restarts do not count as disconnects: an Outpost update or rollback, **Restart** from the web UI, and a restart from the controller or the tray icon. A machine that reboots or loses its network still counts. The record is `health.json` in the
   controller's data folder. A node's card has a **Reset health** button that forgets its recent events.
 
+### Backing up to a folder under /home
+
+The controller's systemd service is confined (see install.md): `/usr`, `/etc` and home folders are read-only for it. A backup folder on a mount such as `/mnt/backups` works as is. A folder under `/home` or `/root` needs permission: run `sudo systemctl edit outpost-controller` and add
+
+```
+[Service]
+ReadWritePaths=/home/me/backups
+```
+
+then `sudo systemctl restart outpost-controller`. Without it the backup fails with "read-only file system". The one-click Chromium libraries install on the built-in node also fails (it runs `apt-get`); run the command it shows by hand.
+
 ## Where things live
 
 | | Controller (`/var/lib/outpost/controller`) | Node (`~/.outpost/node`) |
