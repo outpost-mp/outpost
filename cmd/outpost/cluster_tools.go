@@ -48,17 +48,18 @@ func clusterToolsFrom(ctx context.Context) *clusterTools {
 
 // clusterTools is what one chat answer (or one typed command) may do, and what it did.
 type clusterTools struct {
-	c      *Controller
-	chatID string
-	user   *User
-	uid    string
-	admin  bool
-	plain  bool   // a plain chat: start_task is offered (project chats start tasks with their own blocks)
-	node   string // the node answering this chat; it can never be unloaded or loaded over from here
-	asked  bool   // a typed command: the person already said yes
-	mu     sync.Mutex
-	notes  []string
-	onNote func([]string)
+	c       *Controller
+	chatID  string
+	user    *User
+	uid     string
+	admin   bool
+	plain   bool   // a plain chat: start_task is offered (project chats start tasks with their own blocks)
+	node    string // the node answering this chat; it can never be unloaded or loaded over from here
+	asked   bool   // a typed command: the person already said yes
+	tainted bool   // outside text (web, a document from a link) is in this answer: Always allow is ignored
+	mu      sync.Mutex
+	notes   []string
+	onNote  func([]string)
 }
 
 // newClusterTools is nil when the chat has no owner account that may use them or the setting is off.
@@ -69,6 +70,7 @@ func (c *Controller) newClusterTools(chatID string, plain bool, node string) *cl
 		return nil
 	}
 	ct := &clusterTools{c: c, chatID: chatID, user: u, uid: ownerID(owner), admin: u.isAdmin(), plain: plain, node: node}
+	ct.tainted = chatHasWebDocs(c.getChat(chatID))
 	ct.onNote = func(n []string) {
 		if ch := c.getChat(chatID); ch != nil {
 			ch.mu.Lock()
@@ -84,6 +86,18 @@ func (c *Controller) clusterToolsOn() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return !c.settings.ChatClusterToolsOff
+}
+
+func (ct *clusterTools) setTainted() {
+	ct.mu.Lock()
+	ct.tainted = true
+	ct.mu.Unlock()
+}
+
+func (ct *clusterTools) isTainted() bool {
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	return ct.tainted
 }
 
 func (ct *clusterTools) note(s string) {
@@ -232,7 +246,7 @@ const actionDeclined = "The person did not approve this, so it was not done. Say
 
 // confirm shows the card and waits; the yes also covers a typed command.
 func (ct *clusterTools) confirm(ctx context.Context, kind, title, what, quote, note string) bool {
-	if ct.asked || ct.c.alwaysAllowed(ct.uid, kind) {
+	if ct.asked || (!ct.isTainted() && ct.c.alwaysAllowed(ct.uid, kind)) {
 		return true
 	}
 	p := &ChatPrompt{State: "action", ID: newID("act"), Kind: kind, Title: title, What: what, Quote: quote, Note: note,

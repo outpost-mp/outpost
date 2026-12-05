@@ -158,7 +158,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
     if (docs.length >= DOC_MAX) { toast(`At most ${DOC_MAX} documents per message`, 4000); return; }
     try { docs.push(await post('/api/chats/doc-url', { url })); refresh(); } catch (e) { toast(e.message, 5000); }
   }
-  return { addLink, payload: () => items.map((i) => ({ name: i.name, data: i.data })), docs: () => docs.map((d) => ({ name: d.name, data: d.data })), clear: () => { items = []; docs = []; refresh(); }, refresh };
+  return { addLink, payload: () => items.map((i) => ({ name: i.name, data: i.data })), docs: () => docs.map((d) => ({ name: d.name, data: d.data, web: d.web || undefined })), clear: () => { items = []; docs = []; refresh(); }, refresh };
 }
 const tmImg = imageAttach('tm', () => taskDetail && taskDetail.planner, $('tm-img-warn'));
 const chatImg = imageAttach('chat', () => { const v = $('chat-node').value || 'auto'; return v === 'auto' ? 'chat:auto' : 'node:' + v; }, $('chat-img-warn'), true);

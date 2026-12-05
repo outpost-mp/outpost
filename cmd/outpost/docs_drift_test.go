@@ -186,18 +186,6 @@ func TestDocsRoutesExist(t *testing.T) {
 	}
 }
 
-func TestRoadmapRowsAreUnique(t *testing.T) {
-	r := loadRepoFiles(t)
-	row := regexp.MustCompile(`(?m)^\| (\d+) \|`)
-	seen := map[string]bool{}
-	for _, m := range row.FindAllStringSubmatch(r.read(t, "docs/ROADMAP.md"), -1) {
-		if seen[m[1]] {
-			t.Errorf("docs/ROADMAP.md has two rows numbered %s (take the next free number)", m[1])
-		}
-		seen[m[1]] = true
-	}
-}
-
 func TestE2EScriptsAreDocumented(t *testing.T) {
 	r := loadRepoFiles(t)
 	readme := r.read(t, "testing/README.md")

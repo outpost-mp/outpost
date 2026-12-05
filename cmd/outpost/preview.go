@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"outpost"
@@ -109,7 +108,7 @@ func (c *Controller) handleProjectSaveFile(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	rel := readRel(req.Path)
-	if rel == "" || strings.HasPrefix(rel, ".git/") || rel == ".git" {
+	if rel == "" || inGitDir(rel) {
 		writeJSON(w, 400, map[string]string{"error": "give a file name inside the project"})
 		return
 	}

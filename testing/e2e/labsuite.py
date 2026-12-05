@@ -1,0 +1,27 @@
+# The lab "features" stage (testing/lab_suite.py) against the local rig, all tiers, then checks it left nothing behind.
+# Run after `sh testing/e2e/run.sh up`. The one test user "lab-test-user" stays, disabled (users cannot be deleted).
+import json, os, ssl, subprocess, sys, urllib.request, http.cookiejar
+E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
+U = "https://127.0.0.1:18460"
+pw = open(E + "pw.txt").read().strip()
+op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+def call(path, body=None):
+    r = urllib.request.Request(U + path, json.dumps(body).encode() if body is not None else None, {"Content-Type": "application/json"})
+    return json.load(op.open(r))
+call("/api/login", {"password": pw})
+tok = call("/api/apitokens", {"name": "lab suite e2e", "scope": ""})["token"]
+env = dict(os.environ, OUTPOST_LAB_URL=U, OUTPOST_LAB_TOKEN=tok, OUTPOST_LAB_PASSWORD=pw, OUTPOST_LAB_STAGES="features",
+           OUTPOST_LAB_TIERS="read,write,cluster", OUTPOST_LAB_REPORT=E + "lab-report.md")
+here = os.path.dirname(os.path.abspath(__file__))
+r = subprocess.run([sys.executable, os.path.join(here, "..", "lab_smoke.py")], env=env)
+assert r.returncode == 0, "the features stage failed on the rig"
+left = []
+for path, key in (("/api/chats", "title"), ("/api/projects", "name"), ("/api/templates", "name"), ("/api/groups", "name")):
+    left += [i[key] for i in call(path) if i.get(key, "").startswith("lab-test-")]
+left += [m["text"] for m in call("/api/memory")["memories"] if m["text"].startswith("lab-test-")]
+assert not left, f"left behind: {left}"
+users = call("/api/users"); users = users.get("users", users) if isinstance(users, dict) else users
+t = [u for u in users if u["name"] == "lab-test-user"]
+assert t and t[0].get("disabled"), "the test user should be left disabled"
+assert "| 26 |" in open(E + "lab-report.md").read()
+print("labsuite ok")

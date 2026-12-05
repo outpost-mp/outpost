@@ -59,20 +59,9 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 	p.mu.Lock()
 	user, tokEnc, keyEnc := p.GitUser, p.GitTokenEnc, p.GitKeyEnc
 	p.mu.Unlock()
-	protocols := "https:ssh"
-	if allowLocalGit {
-		protocols += ":file"
-	}
-	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL="+protocols, "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C")
 	token, _ := c.decrypt(tokEnc)
 	token = strings.TrimSpace(token)
-	if token != "" {
-		if user == "" {
-			user = "x-access-token"
-		}
-		auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
-		env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+auth)
-	}
+	keyFile := ""
 	if key, _ := c.decrypt(keyEnc); strings.TrimSpace(key) != "" {
 		kf, err := os.CreateTemp("", "outpost-key-*")
 		if err != nil {
@@ -82,11 +71,9 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 		_ = kf.Chmod(0o600)
 		_, _ = kf.WriteString(key)
 		kf.Close()
-		kh := filepath.Join(p.dir, "known_hosts")
-		env = append(env, "GIT_SSH_COMMAND=ssh -i "+kf.Name()+" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="+kh)
-	} else {
-		env = append(env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="+filepath.Join(p.dir, "known_hosts"))
+		keyFile = kf.Name()
 	}
+	env := gitEnv(os.Environ(), p.dir, user, token, keyFile, c.projectOwnerIsAdmin(p))
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir, cmd.Env = dir, env
 	out, err := cmd.CombinedOutput()
@@ -102,6 +89,90 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 		return s, fmt.Errorf("git %s failed: %s", args[0], firstLine(lastGitLines(s, 3), 400))
 	}
 	return s, nil
+}
+
+// projectOwnerIsAdmin reports whether the project belongs to an admin (an
+// empty owner, from before accounts existed, is the admin).
+func (c *Controller) projectOwnerIsAdmin(p *Project) bool {
+	p.mu.Lock()
+	owner := p.Owner
+	p.mu.Unlock()
+	if owner == "" || owner == adminID {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	u := c.userByIDLocked(owner)
+	return u != nil && u.isAdmin()
+}
+
+// gitEnvKeep are the variables of the controller's own environment that git
+// may see in a plain user's project: where programs are, the proxy, the
+// certificate store, and what Windows needs to start a program at all.
+var gitEnvKeep = map[string]bool{"PATH": true, "LANG": true, "HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true, "ALL_PROXY": true,
+	"SSL_CERT_FILE": true, "SSL_CERT_DIR": true, "GIT_SSL_CAINFO": true, "SYSTEMROOT": true, "SYSTEMDRIVE": true, "TEMP": true, "TMP": true, "TMPDIR": true,
+	"PATHEXT": true, "COMSPEC": true, "WINDIR": true, "PROGRAMFILES": true, "PROGRAMDATA": true}
+
+// gitEnv builds the environment for one git call in the project stored in dir.
+//
+// A project of a plain user must not borrow the identity of the account the
+// controller runs as: not its SSH keys or agent, not its saved git logins,
+// not its ~/.gitconfig. So for those projects the environment is built from a
+// short allow-list, HOME points into the project's own folder, the global
+// config is switched off and ssh is told to offer no identity but the
+// project's own key. An admin's project keeps the account's environment (the
+// admin installed Outpost under that account and could use those keys anyway).
+// For everyone: no prompts, no hooks, no file-system monitor program, only
+// https and ssh remotes.
+func gitEnv(base []string, dir, user, token, keyFile string, ownerAdmin bool) []string {
+	var env []string
+	if ownerAdmin {
+		env = append(env, base...)
+	} else {
+		for _, kv := range base {
+			k, _, _ := strings.Cut(kv, "=")
+			if gitEnvKeep[strings.ToUpper(k)] {
+				env = append(env, kv)
+			}
+		}
+		home := filepath.Join(dir, ".githome")
+		_ = os.MkdirAll(home, 0o700)
+		env = append(env, "HOME="+home, "USERPROFILE="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
+			"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ASKPASS=", "SSH_ASKPASS=")
+	}
+	protocols := "https:ssh"
+	if allowLocalGit {
+		protocols += ":file"
+	}
+	env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL="+protocols, "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=C")
+
+	// Per-call config. Hooks and the fsmonitor setting can name programs, and
+	// a repo's files are written by models and by people the project is shared
+	// with, so neither may run on the controller.
+	cfg := [][2]string{{"core.hooksPath", os.DevNull}, {"core.fsmonitor", "false"}}
+	if !ownerAdmin {
+		cfg = append(cfg, [2]string{"credential.helper", ""})
+	}
+	if token != "" {
+		if user == "" {
+			user = "x-access-token"
+		}
+		auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
+		cfg = append(cfg, [2]string{"http.extraHeader", "Authorization: Basic " + auth})
+	}
+	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(cfg)))
+	for i, kv := range cfg {
+		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, kv[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, kv[1]))
+	}
+
+	ssh := "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + filepath.Join(dir, "known_hosts")
+	switch {
+	case keyFile != "":
+		ssh += " -i " + keyFile + " -o IdentitiesOnly=yes -o IdentityAgent=none"
+	case !ownerAdmin:
+		ssh += " -o IdentitiesOnly=yes -o IdentityFile=none -o IdentityAgent=none"
+	}
+	return append(env, "GIT_SSH_COMMAND="+ssh)
 }
 
 func lastGitLines(s string, n int) string {

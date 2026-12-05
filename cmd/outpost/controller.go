@@ -300,6 +300,8 @@ func runController(args []string) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute, // idle keep-alive connections close; no write timeout, it would cut streams and downloads
 	}
+	go c.freezeWatchdog(os.Exit) // restart with a report if a lock is never given back (watchdog.go)
+	go c.noteFreezeReports()
 	go c.offlineSweeper()
 	go c.poolKeeper()
 	go c.backupLoop()

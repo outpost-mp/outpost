@@ -9,7 +9,7 @@ You describe a task in the web UI; a planner (Claude API, or a local model on a 
 subtasks, asks questions if unclear, shows a plan to approve; nodes write the files in parallel; the
 controller reviews, runs tests on an exec-enabled node, fixes failures, and offers a zip.
 
-Read `README.md` (short overview) and `docs/USER-GUIDE.md` (index of the topic pages `docs/install.md`, `using-tasks.md`, `cluster.md`, `chat-and-api.md`, `operations.md`, `known-limits.md`: full user-facing behaviour) and `docs/ROADMAP.md` (roadmap and feature list: rows 1 to 75, what was built, proposed and dropped) for what was built (rows 1 to 23, all
+Read `README.md` (short overview) and `docs/USER-GUIDE.md` (index of the topic pages `docs/install.md`, `using-tasks.md`, `cluster.md`, `chat-and-api.md`, `operations.md`, `known-limits.md`: full user-facing behaviour) and `docs/ROADMAP.md` (roadmap and feature list: rows 1 to 73, what was built, proposed and dropped) for what was built (rows 1 to 23, all
 shipped by 0.8.0) and the notes on what is untested.
 `docs/ARCHITECTURE.md` explains the data folders, node connection, task lifecycle and update flow.
 
@@ -133,7 +133,7 @@ although it is imported directly; harmless.
   (docs, CLAUDE.md) can be merged right away. CI stamps the version and builds the release on each merge to `main`.
 
 ## Status
-- **Now (2026-12-05):** base version 1.0.0, every roadmap row from 25 to 75 built (row 24, authenticated pooling, is the only proposal left), multi-user accounts, chat cluster tools and the command line client shipped. All of it is untested on the real cluster, real Windows and real Macs unless a row says otherwise. The sections below are history. `CONTRIBUTING.md` has the current code map and the doc-drift check (`docs_drift_test.go`: links, named files, env vars, routes, roadmap row numbers, e2e script table).
+- **Now (2026-12-05):** base version 1.0.0, every roadmap row from 25 to 73 built (row 24, authenticated pooling, is the only proposal left), multi-user accounts, chat cluster tools and the command line client shipped. All of it is untested on the real cluster, real Windows and real Macs unless a row says otherwise. The sections below are history. `CONTRIBUTING.md` has the current code map and the doc-drift check (`docs_drift_test.go`: links, named files, env vars, routes, e2e script table).
 - v0.8.0 is one combined release: roadmap rows 5 to 23 (the features originally grouped as 0.8, 0.9, 1.0 and 1.1) on top of 0.7.3, kept under 0.8.0 at the owner's request. Gaps and deviations are listed in `docs/ROADMAP.md` ("0.8.0 build notes"). **Everything in it is untested on the real cluster**, and the Windows (PowerShell test runs, Go install) and macOS (LaunchAgent) parts are untested on real machines. New code is in `routing.go`, `bestofn.go`, `tasks_autoresume.go`, `tasks_rounds.go`, `tasks_live.go`, `notify.go`, `projects*.go`, `attachments.go`, `model_fit.go`, `controller_peers.go`, `node_peer.go`, `transfer/`, `install_launchd.go`, `toolchain.go`, `controller_toolchain.go`, `controller_files.go`, `node_artifacts.go`, `codeindex.go`, `agent.go`, `tasks_images.go`, `visual.go`, `instructions.go`, `weblookup.go`.
 - v0.7.3 adds OpenRouter as a second cloud planner (`internal/llm/openrouter.go`); the live OpenRouter API is **untested** (no key in the build environment), only a stub (`OUTPOST_OPENROUTER_URL`).
 - v0.7.1 sends task work to the node with the biggest loaded model first and gives fix rounds memory of earlier rounds plus test-named files first.

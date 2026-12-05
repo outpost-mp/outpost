@@ -296,6 +296,9 @@ func projectCtxFrom(ctx context.Context) *projectCtx {
 	return pj
 }
 
+// tainted: the answer used text from outside the cluster (web look-ups). Nil-safe.
+func (pj *projectCtx) tainted() bool { return pj != nil && pj.ws.tainted() }
+
 func (pj *projectCtx) notes() []string {
 	if pj == nil || len(pj.reads.Notes) == 0 {
 		return nil
@@ -387,6 +390,9 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 		var st *webStats
 		h2, st = c.searchOnce(ctx, h2)
 		note = st.note()
+		if st.tainted() {
+			pj.ws.taint()
+		}
 	}
 	out, err := infer(ctx, InferenceSpec{Messages: fitHistory(h2, (ctxTok-maxOut)*3), Params: InferenceParams{MaxTokens: maxOut}})
 	return out, note, err
@@ -413,8 +419,8 @@ func (c *Controller) answerProjectCloud(ctx context.Context, ch *Chat, p *Projec
 
 // applyProjectBlocks takes the task and research blocks out of an answer written through the chat
 // engine and starts the tasks.
-func (c *Controller) applyProjectBlocks(ch *Chat, p *Project, msg *ChatMsg, scope offerScope) {
-	pm := c.projectBlocks(p, ch.ID, msg.Text, scope)
+func (c *Controller) applyProjectBlocks(ch *Chat, p *Project, msg *ChatMsg, scope offerScope, tainted bool) {
+	pm := c.projectBlocks(p, ch.ID, msg.Text, scope, tainted)
 	msg.Text, msg.Offer, msg.Tasks, msg.Threads, msg.research = pm.Text, pm.Offer, pm.Tasks, pm.Threads, pm.research
 	msg.Note = joinNotes(msg.Note, pm.Note)
 	if pm.Error != "" {

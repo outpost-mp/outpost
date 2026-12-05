@@ -185,10 +185,17 @@ func looksLikeText(b []byte) bool {
 }
 
 // inGitDir reports whether a slash path has a .git component. Files there can run code
-// (hooks, config), so neither models nor archives may write them.
+// (hooks, config), so neither models, archives nor the editor may write them.
+// It also catches the spellings that Windows and macOS file systems treat as
+// the same folder: other letter case, trailing dots or spaces (".git."), the
+// short name "GIT~1", and an NTFS stream suffix (".git::$INDEX_ALLOCATION").
 func inGitDir(rel string) bool {
 	for _, seg := range strings.Split(strings.ReplaceAll(rel, "\\", "/"), "/") {
-		if strings.EqualFold(seg, ".git") {
+		if i := strings.IndexByte(seg, ':'); i >= 0 {
+			seg = seg[:i]
+		}
+		seg = strings.ToLower(strings.TrimRight(seg, ". "))
+		if seg == ".git" || (strings.HasPrefix(seg, "git~") && len(seg) > 4 && strings.Trim(seg[4:], "0123456789") == "") {
 			return true
 		}
 	}

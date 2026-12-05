@@ -315,7 +315,7 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 		TaskModels   *bool      `json:"task_models"`      // tasks may switch this node's model (tasks_models.go)
 		ModelControl *string    `json:"model_control"`    // "auto" or "manual": sets chat_switch and task_models together (placement.go)
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
 		return
 	}
@@ -459,7 +459,7 @@ func (c *Controller) handleNewJob(w http.ResponseWriter, r *http.Request) {
 		Collect   string `json:"collect"`
 		TimeoutS  int    `json:"timeout_s"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Command) == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || strings.TrimSpace(req.Command) == "" {
 		writeJSON(w, 400, map[string]string{"error": "command required"})
 		return
 	}

@@ -65,7 +65,7 @@ standing preferences. It is checked into the repository and worth a read.
 - **Say what is untested.** Windows, macOS and a real GPU cluster cannot be tested in CI. Say in
   the pull request which parts you could not run.
 - **Docs travel with the code.** Update the matching page under `docs/` for any user-visible
-  change, and the row in `docs/ROADMAP.md` (a new feature takes the next free row number).
+  change, and the row in `docs/ROADMAP.md` (a new feature takes the next free row number and an entry in `testing/features/manifest.json`; `roadmap_manifest_test.go` checks).
 - **UI changes** need a mockup first (one self-contained HTML file), must work desktop-first,
   in light and dark, on a phone, and with more than ten nodes.
 
@@ -85,8 +85,7 @@ standing preferences. It is checked into the repository and worth a read.
 
 `docs_drift_test.go` runs with the other unit tests and fails when a doc and the code disagree
 in a way a machine can see: a markdown link that goes nowhere, a file named in backticks that does not exist,
-an `OUTPOST_*` variable or an `/api` or `/v1` route that nothing reads or serves, a duplicate row number in the
-roadmap, or a browser script missing from `testing/README.md`. If it fails after your change, fix the doc. If a name is a
+an `OUTPOST_*` variable or an `/api` or `/v1` route that nothing reads or serves, or a browser script missing from `testing/README.md`. If it fails after your change, fix the doc. If a name is a
 deliberate example, add it to the allow-lists at the top of the test file. It cannot tell whether a sentence is
 still true, so read the page you are changing.
 
