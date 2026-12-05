@@ -222,6 +222,10 @@ func (c *Controller) handleNewToken(w http.ResponseWriter, r *http.Request) {
 	c.tokens[secret] = exp
 	c.mu.Unlock()
 	tok := encodeJoinToken(c.advertise, c.fingerprintNow(), secret)
+	c.fetchForAddNode()
+	c.mu.Lock()
+	fetching := c.ghWantAll && !c.settings.GitHubUpdatesOff && c.ghState.Error == ""
+	c.mu.Unlock()
 	cmds := c.installCommands(tok)
 	writeJSON(w, 200, map[string]any{
 		"id":        tokenID(secret),
@@ -233,6 +237,7 @@ func (c *Controller) handleNewToken(w http.ResponseWriter, r *http.Request) {
 		"curl_unix": cmds["curl_unix"],
 		"curl_win":  cmds["curl_win"],
 		"platforms": c.releasePlatforms(),
+		"fetching":  fetching,
 	})
 }
 
@@ -250,17 +255,23 @@ func (c *Controller) handleTokenStatus(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	plats := make([]string, 0, len(c.releases)) // the dialog shows which programs are still missing
+	for p := range c.releases {
+		plats = append(plats, p)
+	}
+	sort.Strings(plats)
+	busy := c.ghWantAll && c.ghState.Busy != "" // the other systems' programs are being fetched
 	if u, ok := c.usedTok[id]; ok {
-		writeJSON(w, 200, map[string]any{"status": "used", "node": u.Node, "at": u.At})
+		writeJSON(w, 200, map[string]any{"status": "used", "node": u.Node, "at": u.At, "platforms": plats, "fetching": busy})
 		return
 	}
 	for s, exp := range c.tokens {
 		if tokenID(s) == id && time.Now().Before(exp) {
-			writeJSON(w, 200, map[string]any{"status": "valid", "expires": exp})
+			writeJSON(w, 200, map[string]any{"status": "valid", "expires": exp, "platforms": plats, "fetching": busy})
 			return
 		}
 	}
-	writeJSON(w, 200, map[string]any{"status": "expired"})
+	writeJSON(w, 200, map[string]any{"status": "expired", "platforms": plats, "fetching": busy})
 }
 
 // nodeSettingsLocked is what a node is told: the exec switch, the heartbeat and
