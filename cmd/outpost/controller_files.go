@@ -98,7 +98,12 @@ func (c *Controller) handleServeJobInput(w http.ResponseWriter, r *http.Request)
 // runExecJobFiles is runExecJob with blob inputs, collected output files and
 // the job's result files returned.
 func (c *Controller) runExecJobFiles(ctx context.Context, nodeID string, argv []string, inputs []FileEntry, srcs map[string]string, collect []string, label string, timeout time.Duration) (*ExecOutput, *JobResult, error) {
-	spec, _ := json.Marshal(ExecSpec{Argv: argv, Stream: true, Network: execNetwork(argv)})
+	return c.runExecSpecFiles(ctx, nodeID, ExecSpec{Argv: argv, Stream: true, Network: execNetwork(argv)}, inputs, srcs, collect, label, timeout)
+}
+
+// runExecSpecFiles is runExecJobFiles for a spec the caller built (a built-in helper sets Self).
+func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es ExecSpec, inputs []FileEntry, srcs map[string]string, collect []string, label string, timeout time.Duration) (*ExecOutput, *JobResult, error) {
+	spec, _ := json.Marshal(es)
 	job := &JobDispatch{JobID: newID("job"), Kind: "exec", TimeoutS: int(timeout.Seconds()), Inputs: inputs, Collect: collect, Spec: spec, CacheScope: cacheScopeOf(ctx)}
 	if len(srcs) > 0 {
 		c.mu.Lock()

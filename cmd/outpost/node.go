@@ -1005,6 +1005,19 @@ func (n *Node) runJob(jd JobDispatch) {
 		fail(errf("bad_request", false, "exec spec needs argv"))
 		return
 	}
+	var selfExe string
+	if spec.Self != "" {
+		if !execSelfAllowed[spec.Self] {
+			fail(errf("bad_request", false, "unknown helper"))
+			return
+		}
+		selfExe, _ = os.Executable()
+		if selfExe == "" {
+			fail(errf("exec_not_found", false, "this node cannot find its own binary"))
+			return
+		}
+		spec.Argv = append([]string{selfExe, spec.Self}, spec.Argv...)
+	}
 	if _, err := exec.LookPath(spec.Argv[0]); err != nil {
 		fail(errf("exec_not_found", false, "%s not found on this node", spec.Argv[0]))
 		return
@@ -1024,8 +1037,12 @@ func (n *Node) runJob(jd JobDispatch) {
 	cmd.WaitDelay = 5 * time.Second
 	netOn := true
 	if mode != sandboxOff {
+		extraRO := filepath.SplitList(os.Getenv("OUTPOST_SANDBOX_EXTRA_RO"))
+		if selfExe != "" {
+			extraRO = append(extraRO, selfExe) // a helper must be able to run itself under Landlock
+		}
 		pol := buildSandboxPolicy(sandboxInput{Mode: mode, Dir: dir, ToolDir: n.toolchainDir(), CacheDir: cacheDir, StoreDir: n.pkgStoreDir(),
-			GoBin: n.goBinDirIfAny(), HostEnv: os.Environ(), ExtraRO: filepath.SplitList(os.Getenv("OUTPOST_SANDBOX_EXTRA_RO")), Argv: spec.Argv, Env: spec.Env, Network: spec.Network})
+			GoBin: n.goBinDirIfAny(), HostEnv: os.Environ(), ExtraRO: extraRO, Argv: spec.Argv, Env: spec.Env, Network: spec.Network})
 		_ = os.MkdirAll(pol.Tmp, 0o700)
 		if e := sandboxWrap(cmd, pol); e != nil {
 			fail(e)
@@ -1227,3 +1244,6 @@ func (n *Node) advertisedRAM(total uint64) uint64 {
 	}
 	return total
 }
+
+// execSelfAllowed names the helpers a controller may ask a node to run from its own binary (ExecSpec.Self).
+var execSelfAllowed = map[string]bool{"browse-driver": true}

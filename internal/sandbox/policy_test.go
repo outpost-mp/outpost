@@ -124,3 +124,12 @@ func TestGoProxyFromStore(t *testing.T) {
 		t.Errorf("FileURL = %s", u)
 	}
 }
+
+// A helper binary (the node's own executable) passed in ExtraRO lands in the read list as a file.
+func TestExtraROTakesAFile(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "outpost")
+	p := Build(Input{Mode: Strict, Dir: "/data/work/ws1", ExtraRO: []string{exe}, Argv: []string{exe, "browse-driver"}})
+	if !slices.Contains(p.RO, exe) {
+		t.Fatalf("RO %v does not hold %s", p.RO, exe)
+	}
+}

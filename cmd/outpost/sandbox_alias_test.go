@@ -14,6 +14,9 @@ func TestMain(m *testing.M) {
 		runSandboxChild(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "browse-driver" {
+		os.Exit(runBrowseDriver(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "pdf-text" {
 		runPDFText()
 		return
