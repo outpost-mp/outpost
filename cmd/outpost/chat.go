@@ -148,7 +148,8 @@ var (
 
 const (
 	maxChatMsgChars = 32000
-	maxChats        = 500
+	maxChats        = 500   // active chats one person may have (archived chats and project threads do not count)
+	maxChatsStore   = 20000 // chats of every kind the controller holds for everyone together
 )
 
 func (c *Controller) chatsDir() string { return filepath.Join(c.dataDir, "chats") }
@@ -397,9 +398,9 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		ch.Instructions, _, _ = c.prefsFor(ch.Owner)
 	}
 	c.chatMu.Lock()
-	if len(c.chats) >= maxChats {
+	if err := c.chatRoomLocked(ch.Owner, ch.ParentID != ""); err != nil {
 		c.chatMu.Unlock()
-		writeJSON(w, 400, map[string]string{"error": "too many chats; delete some first"})
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
 	c.chats[ch.ID] = ch
@@ -1069,4 +1070,34 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+// chatRoomLocked says whether owner may have one more chat; the caller holds c.chatMu. The limit is per person
+// and counts what the sidebar shows: archived chats and project threads are left out, so archiving frees room
+// and one person cannot use up everyone's. A second, much higher limit covers the whole store.
+func (c *Controller) chatRoomLocked(owner string, thread bool) error {
+	if len(c.chats) >= maxChatsStore {
+		return errors.New("the controller holds too many chats; delete some first")
+	}
+	if thread {
+		return nil
+	}
+	n := 0
+	for _, ch := range c.chats {
+		if ch.Owner != owner || ch.ParentID != "" { // both set once, when the chat is made
+			continue
+		}
+		archived := false
+		if ch.mu.TryLock() { // a chat that is busy right now counts as active; never wait for it here
+			archived = ch.Archived
+			ch.mu.Unlock()
+		}
+		if !archived {
+			n++
+		}
+	}
+	if n >= maxChats {
+		return errors.New("too many chats; archive or delete some first")
+	}
+	return nil
 }

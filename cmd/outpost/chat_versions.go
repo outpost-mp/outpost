@@ -236,10 +236,10 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 	}
 	ch.mu.Unlock()
 	c.chatMu.Lock()
-	if len(c.chats) >= maxChats {
+	if err := c.chatRoomLocked(nc.Owner, false); err != nil {
 		c.chatMu.Unlock()
 		os.RemoveAll(filepath.Join(nc.dir, nc.ID+"-images"))
-		writeJSON(w, 400, map[string]string{"error": "too many chats; delete some first"})
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
 	c.chats[nc.ID] = nc

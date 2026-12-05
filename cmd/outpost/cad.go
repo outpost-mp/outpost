@@ -929,6 +929,7 @@ func (c *Controller) handleCadAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec.Asks = append(rec.Asks, CadTurn{Text: strings.TrimSpace(req.Text), At: time.Now()})
+	rec.Status = "queued" // taken in the same locked section as the busy check, so a double click starts one run
 	c.cad.mu.Unlock()
 	kind := "ask"
 	if c.cadCode(rec.ID) == "" {
@@ -963,6 +964,7 @@ func (c *Controller) handleCadParams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec.Overrides = defs
+	rec.Status = "queued" // as in handleCadAsk
 	c.cad.mu.Unlock()
 	c.startCad(rec, cadJob{kind: "params"})
 	c.writeCad(w, 202, rec)

@@ -363,9 +363,9 @@ func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
 		ch.Node = "auto"
 	}
 	c.chatMu.Lock()
-	if len(c.chats) >= maxChats {
+	if err := c.chatRoomLocked(ch.Owner, false); err != nil {
 		c.chatMu.Unlock()
-		writeJSON(w, 400, map[string]string{"error": "too many chats; delete some first"})
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
 	c.chats[ch.ID] = ch
