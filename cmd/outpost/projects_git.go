@@ -86,7 +86,11 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 		if ctx.Err() != nil {
 			return s, fmt.Errorf("git %s timed out", args[0])
 		}
-		return s, fmt.Errorf("git %s failed: %s", args[0], firstLine(lastGitLines(s, 3), 400))
+		msg := firstLine(lastGitLines(s, 3), 400)
+		if keyFile == "" && token == "" && (strings.Contains(s, "Permission denied (publickey") || strings.Contains(s, "could not read Username")) {
+			msg += " (this project has no token or SSH key of its own; add one in the project's git settings)"
+		}
+		return s, fmt.Errorf("git %s failed: %s", args[0], msg)
 	}
 	return s, nil
 }
@@ -142,7 +146,8 @@ func gitEnv(base []string, dir, user, token, keyFile string) []string {
 		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, kv[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, kv[1]))
 	}
 
-	ssh := "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + filepath.Join(dir, "known_hosts")
+	// -F: the account's ~/.ssh/config is found through passwd, not $HOME, and could add its own keys or a ProxyCommand.
+	ssh := "ssh -F " + os.DevNull + " -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + filepath.Join(dir, "known_hosts")
 	switch {
 	case keyFile != "":
 		ssh += " -i " + keyFile + " -o IdentitiesOnly=yes -o IdentityAgent=none"

@@ -54,7 +54,7 @@ func TestGitEnvNoProjectGetsAccountIdentity(t *testing.T) {
 		}
 	}
 	joined := strings.Join(env, "\n")
-	for _, want := range []string{"IdentityFile=none", "IdentityAgent=none", "IdentitiesOnly=yes", "=core.hooksPath", "=credential.helper", "=core.fsmonitor"} {
+	for _, want := range []string{"ssh -F " + os.DevNull + " ", "IdentityFile=none", "IdentityAgent=none", "IdentitiesOnly=yes", "=core.hooksPath", "=credential.helper", "=core.fsmonitor"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %s in the git environment", want)
 		}
