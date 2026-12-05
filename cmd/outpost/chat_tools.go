@@ -163,6 +163,11 @@ func (c *Controller) chatWithTools(ctx context.Context, infer inferFn, hist []Ch
 
 func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []ChatMessage, ctxTok, maxOut int, ts chatToolset) (*InferenceOutput, *webStats, error) {
 	st := &webStats{}
+	defer func() {
+		if st.tainted() {
+			outsideFrom(ctx).set()
+		}
+	}()
 	if ts.cluster == nil {
 		ts.cluster = clusterToolsFrom(ctx)
 	}
@@ -329,6 +334,7 @@ func (c *Controller) searchOnce(ctx context.Context, hist []ChatMessage) ([]Chat
 	}
 	st.searches, st.engine = 1, engine
 	st.taint()
+	outsideFrom(ctx).set()
 	if len(res) == 0 {
 		return hist, st
 	}

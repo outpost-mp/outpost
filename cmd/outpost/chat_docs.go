@@ -7,12 +7,14 @@ package main
 // the message every time the conversation is answered.
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
 
 const (
@@ -111,13 +113,44 @@ func chatOutside(ch *Chat) bool {
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
+	// Outside text read in one answer is still in the history on the next turns: the mark of any message
+	// within the last outsideTurns user turns counts (AT-2), not only the newest user message's.
+	turns := 0
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
-		if ch.Messages[i].Role == "user" {
-			return ch.Messages[i].Outside
+		m := ch.Messages[i]
+		if m.Outside {
+			return true
+		}
+		if m.Role == "user" {
+			if turns++; turns >= outsideTurns {
+				break
+			}
 		}
 	}
 	return false
 }
+
+// outsideTurns is how many user turns an answer's outside mark lasts: the next outsideTurns-1 requests still ask first.
+const outsideTurns = 3
+
+// outsideFlag records, for one answer, that it used outside text (a web look-up, a connector reply, a cloud
+// search brief). chat.go copies it onto the saved message so the next turns see it (chatOutside).
+type outsideFlag struct{ v atomic.Bool }
+
+type outsideKey struct{}
+
+func outsideFrom(ctx context.Context) *outsideFlag {
+	f, _ := ctx.Value(outsideKey{}).(*outsideFlag)
+	return f
+}
+
+func (f *outsideFlag) set() {
+	if f != nil {
+		f.v.Store(true)
+	}
+}
+
+func (f *outsideFlag) get() bool { return f != nil && f.v.Load() }
 
 // docText reads a document's saved text.
 func (ch *Chat) docText(d DocInfo) string {

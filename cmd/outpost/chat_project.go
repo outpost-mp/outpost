@@ -323,6 +323,7 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	pj.reads.fromGit = gitURL != ""
 	if ch.ParentID == "" { // threads are read by the project chat only
 		pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
+		pj.reads.outside = c.threadsOutside(p, ch.Owner) // the thread list in the prompt quotes their latest answers
 	}
 	pj.help = projectToolsHelp + projectNoWebHelp
 	if pj.webOn {

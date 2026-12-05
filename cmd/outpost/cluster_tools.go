@@ -263,12 +263,18 @@ func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any)
 	case "task_status":
 		id := argStr(a, "task_id")
 		out, isErr := c.taskStatusFor(id, ct.uid, false)
+		if c.taskOutsideByID(id) { // the task read outside text; what it wrote may repeat it
+			ct.setTainted()
+		}
 		ct.note("Checked task " + id)
 		return out, !isErr
 	case "task_files":
 		id := argStr(a, "task_id")
 		if t := c.getTask(id); t == nil || !owns(ct.uid, t.Owner) {
 			return "no such task", false
+		}
+		if c.taskOutsideByID(id) {
+			ct.setTainted()
 		}
 		ct.note("Read files of task " + id)
 		out, isErr := c.mcpTool(ctx, "get_files", a)
