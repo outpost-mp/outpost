@@ -20,7 +20,7 @@ import (
 )
 
 // installableTools are the tools the one-click button can install.
-var installableTools = map[string]string{"go": "Go", "chromium": "Chromium", "openscad": "OpenSCAD"}
+var installableTools = map[string]string{"go": "Go", "chromium": "Chromium", "openscad": "OpenSCAD", "uv": "uv"}
 
 // openscadVersion is the stable release Outpost installs; newer builds are
 // development snapshots only.
@@ -57,6 +57,9 @@ func toolPlatformOK(tool, goos, goarch string) error {
 func (c *Controller) ensureToolArchive(ctx context.Context, tool, goos, goarch string) (*GoRec, error) {
 	if tool == "go" {
 		return c.ensureGo(ctx, goos, goarch)
+	}
+	if tool == "uv" {
+		return c.ensureUV(ctx, goos, goarch)
 	}
 	if err := toolPlatformOK(tool, goos, goarch); err != nil {
 		return nil, err
@@ -145,6 +148,9 @@ func (c *Controller) ensureToolArchive(ctx context.Context, tool, goos, goarch s
 }
 
 func sameToolPlatform(tool, name, goos string) bool {
+	if tool == "uv" {
+		return false // one pinned release per platform; ensureUV keeps its own files
+	}
 	if tool == "chromium" {
 		return strings.HasPrefix(name, "chrome-"+map[string]string{"linux": "linux64", "windows": "win64"}[goos]+"-")
 	}

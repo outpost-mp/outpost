@@ -58,6 +58,9 @@ type toolSpec struct {
 var toolSpecs = []toolSpec{
 	{name: "go", cmds: []string{"go"}, versionArg: []string{"version"}},
 	{name: "python", cmds: []string{"python3", "python"}, versionArg: []string{"--version"}},
+	// uv (Astral) makes Python virtual environments and installs packages with no
+	// python3-venv or pip on the node. Outpost installs it on demand (toolreg.go).
+	{name: "uv", cmds: []string{"uv"}, versionArg: []string{"--version"}},
 	{name: "node", cmds: []string{"node"}, versionArg: []string{"--version"}},
 	{name: "gcc", cmds: []string{"gcc", "cc"}, versionArg: []string{"--version"}},
 	{name: "git", cmds: []string{"git"}, versionArg: []string{"--version"}},
@@ -79,6 +82,7 @@ var toolSpecs = []toolSpec{
 var toolAliases = map[string]string{
 	"go": "go", "gofmt": "go",
 	"python": "python", "python3": "python", "py": "python", "pip": "python", "pip3": "python", "pytest": "python",
+	"uv": "uv", "uvx": "uv",
 	"node": "node", "npm": "node", "npx": "node", "yarn": "node",
 	"gcc": "gcc", "g++": "gcc", "cc": "gcc",
 	"git": "git", "zip": "zip",
@@ -176,7 +180,7 @@ func (n *Node) goBinDir() string { return filepath.Join(n.toolchainDir(), "go", 
 func (n *Node) managedToolDirs() []string {
 	r := n.toolchainDir()
 	return []string{n.goBinDir(), filepath.Join(r, "chromium", "bin"), filepath.Join(r, "chromium", "chrome-linux64"), filepath.Join(r, "chromium", "chrome-win64"),
-		filepath.Join(r, "openscad", "bin"), filepath.Join(r, "openscad")}
+		filepath.Join(r, "openscad", "bin"), filepath.Join(r, "openscad"), filepath.Join(r, "uv", "bin")}
 }
 
 type toolCache struct {
