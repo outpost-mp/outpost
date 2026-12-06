@@ -199,6 +199,8 @@ func toolSpecFor(name string) toolSpec {
 func toolTestPath(tool, dir string) string {
 	win := runtime.GOOS == "windows"
 	switch {
+	case tool == "uv":
+		return filepath.Join(dir, "bin", "uv"+exeSuffix(runtime.GOOS))
 	case tool == "chromium" && win:
 		return filepath.Join(dir, "chrome-win64", "chrome.exe")
 	case tool == "chromium":
@@ -219,6 +221,9 @@ func toolTestPath(tool, dir string) string {
 
 // unpackTool unpacks an archive downloaded for tool into stage.
 func unpackTool(tool, archive, stage string) error {
+	if tool == "uv" {
+		return unpackUV(archive, stage)
+	}
 	if strings.HasSuffix(archive, ".zip") {
 		if err := extractZip(archive, stage); err != nil {
 			return err
