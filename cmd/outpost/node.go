@@ -43,7 +43,9 @@ type NodeConfig struct {
 }
 
 type Node struct {
-	trialNote     string // why a fresh update was rolled back, for the next Hello (update_trial.go)
+	specMu        sync.Mutex                 // guards speccheck.json and specHelp (node_speccheck.go)
+	specHelp      map[string]map[string]bool // llama-server path -> speculative types its --help lists
+	trialNote     string                     // why a fresh update was rolled back, for the next Hello (update_trial.go)
 	trialNoteRead bool
 	local         bool // built-in node run by the controller (controller_localnode.go)
 	dataDir       string
@@ -685,6 +687,7 @@ func (n *Node) hello() Hello {
 		}
 		h.GPUCheck = n.currentGPUCheck(hw.checkGPUs())
 		h.GPUTrials = n.gpuTrials(hw.checkGPUs())
+		h.SpecChecks = n.specChecks()
 	}
 	if rt := n.currentSD(); rt != nil {
 		h.SDRuntime = &rt.RuntimeInfo

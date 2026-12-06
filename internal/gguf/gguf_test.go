@@ -228,3 +228,27 @@ func TestGGUFShapeRefusesAbsurdLayerCount(t *testing.T) {
 		t.Fatal("a file claiming four billion layers was accepted")
 	}
 }
+
+func TestGGUFShapeNextN(t *testing.T) {
+	for _, tc := range []struct {
+		set  bool
+		want int
+	}{{false, 0}, {true, 1}} {
+		g := &ggufBuilder{}
+		g.str("general.architecture", "qwen2")
+		g.u32("qwen2.block_count", 4)
+		g.u32("qwen2.embedding_length", 512)
+		g.u32("qwen2.attention.head_count", 8)
+		g.u32("qwen2.attention.head_count_kv", 2)
+		if tc.set {
+			g.u32("qwen2.nextn_predict_layers", 1)
+		}
+		s, err := ReadShape(bytes.NewReader(g.bytes()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.NextN != tc.want {
+			t.Fatalf("set=%v: NextN %d, want %d", tc.set, s.NextN, tc.want)
+		}
+	}
+}
