@@ -193,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		http.ServeContent(w, r, "", st.ModTime(), f)
 	})
+	mux.HandleFunc("GET /v1/speed", s.speedHandler)
 	mux.HandleFunc("GET /v1/chunks/{id...}", func(w http.ResponseWriter, r *http.Request) {
 		p, ok := s.lookup(w, r)
 		if !ok {

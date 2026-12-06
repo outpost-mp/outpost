@@ -187,6 +187,7 @@ type Controller struct {
 	cad         *cadStore // 3D models (cad.go)
 	gens        *genStore // image generation: queue, stored results, settings (controller_images.go)
 	nodeOps     map[string]*nodeOpView
+	links       linkBook                       // measured speed and delay between nodes (controller_links.go), in memory only
 	tunes       map[string]*tuneRun            // node id -> the last "Tune this model" run (controller_tune.go), in memory only
 	opFinal     map[string]map[string]OpStatus // node id, then op+"\x00"+target: the last final (done, ready, failed) status of each operation, so a later one on the same node cannot hide it from its waiter
 	pipelines   map[string]*pipeline           // model setups in progress; cancel stops one
@@ -453,6 +454,8 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/nodes/{id}/load", c.auth(c.handleLoadModel))
 	mux.HandleFunc("POST /api/nodes/{id}/benchmark", c.auth(c.handleBenchmarkNode))
 	mux.HandleFunc("POST /api/nodes/{id}/gpu-recheck", c.auth(c.handleGPURecheck))
+	mux.HandleFunc("POST /api/links/test", c.auth(c.handleLinkTest))
+	mux.HandleFunc("GET /api/links", c.auth(c.handleGetLinks))
 	mux.HandleFunc("POST /api/nodes/{id}/tune", c.auth(c.handleStartTune))
 	mux.HandleFunc("GET /api/nodes/{id}/tune", c.auth(c.handleGetTune))
 	mux.HandleFunc("POST /api/nodes/{id}/tune/cancel", c.auth(c.handleCancelTune))

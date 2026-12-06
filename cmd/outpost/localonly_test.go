@@ -26,6 +26,7 @@ var outboundReviewed = map[string]string{
 	"cmd/outpost/projects_git.go":     "git remote: host checked with netguard.CheckHost",
 	"cmd/outpost/weblookup.go":        "web look-ups: dialer wrapped with netguard.DialContext",
 	"cmd/outpost/wol.go":              "Wake-on-LAN broadcast on the local network",
+	"transfer/link.go":                "link test between cluster nodes, pinned peers on the local network",
 	"transfer/stream.go":              "peer-to-peer model transfer, pinned peers on the local network",
 	"transfer/transfer.go":            "peer-to-peer model transfer, pinned peers on the local network",
 }
