@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 )
 
 const draftSystem = `You write the standing instructions for a coding project, like the file that coding assistants read before they touch a project. You are given the project's file list and the text of its key files. Write a short Markdown list of rules for the people and models who will change this code. Cover only what you can see in the files:
@@ -73,68 +72,17 @@ func cleanDraft(s string) string {
 
 // draftInstructions asks the project's planner for the text.
 func (c *Controller) draftInstructions(ctx context.Context, p *Project, uid string) (string, error) {
-	planner, model, orModel, maxUSD, err := c.projectPlanner(p, uid)
-	if err != nil {
-		return "", err
-	}
 	p.mu.Lock()
 	repo, name := p.repoDir(), p.Name
 	p.mu.Unlock()
-	budget, maxOut := 16000, 1500
-	var step func(ctx context.Context, req llmRequest) (*llmResponse, error)
-	if isCloudPlanner(planner) {
-		step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
-			var est float64
-			if planner == "openrouter" {
-				_ = openRouterCatalog().Refresh(ctx, c.openRouterKey(), false)
-				est = openRouterEstimate(orModel, req.Size(), req.MaxTokens)
-			} else {
-				est = estimateCost(model, req.Size(), req.MaxTokens)
-			}
-			if limit, spent := c.monthlyCap(); limit > 0 && spent+est > limit {
-				return nil, errors.New("this call would pass the monthly spending cap")
-			}
-			if maxUSD > 0 && est > maxUSD {
-				return nil, errors.New("this call would cost more than the default task cap")
-			}
-			var resp *llmResponse
-			var err error
-			if planner == "openrouter" {
-				resp, err = callOpenRouter(ctx, c.openRouterKey(), orModel, req)
-			} else {
-				resp, err = callClaude(ctx, c.anthropicKey(), model, req)
-			}
-			if err != nil {
-				return nil, err
-			}
-			_ = c.recordSpendFor(planner, "projdraft_"+p.ID, name+" · instructions draft", c.spendPlannerLabel(planner, model, orModel), resp)
-			return resp, nil
-		}
-	} else {
-		node, aerr := c.acquireModelNode(ctx, strings.TrimPrefix(planner, "node:"), "", chatWait)
-		if aerr != nil {
-			return "", aerr
-		}
-		defer c.releaseNode(node)
-		ctxTok := c.nodeCtx(node)
-		maxOut = min(maxOut, ctxTok/3)
-		budget = min(budget, max((ctxTok-maxOut)*3-len(draftSystem)-1500, 3000))
-		step = func(ctx context.Context, req llmRequest) (*llmResponse, error) {
-			spec := InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: req.System}, {Role: "user", Content: req.User}}, Params: InferenceParams{MaxTokens: req.MaxTokens}}
-			out, err := c.runInferenceJob(ctx, node, spec, "Instructions draft", 5*time.Minute)
-			if err != nil {
-				return nil, err
-			}
-			return &llmResponse{Text: out.Text}, nil
-		}
-	}
-	user := draftPrompt(repo, budget)
-	if user == "" {
+	resp, err := c.projectComplete(ctx, p, uid, projectCall{
+		Spend: "projdraft_" + p.ID, SpendLabel: name + " · instructions draft", Job: "Instructions draft", Label: "Drafting project instructions",
+		System: draftSystem, Budget: 16000, MaxOut: 1500, Temperature: 0.2,
+		User: func(budget int) string { return draftPrompt(repo, budget) },
+	})
+	if errors.Is(err, errNoPromptText) {
 		return "", errors.New("the project has no files yet: add some first, then draft the instructions")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
-	defer cancel()
-	resp, err := step(ctx, llmRequest{System: draftSystem, User: user, MaxTokens: maxOut, Temperature: 0.2, Label: "Drafting project instructions"})
 	if err != nil {
 		return "", err
 	}

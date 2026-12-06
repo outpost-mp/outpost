@@ -192,12 +192,17 @@ function pjModeSet(mode, quiet) {
   const node = $('chat-node');
   if (mode === 'research' && node.value !== 'research') { pjPrevNode = node.value; node.value = 'research'; }
   else if (mode !== 'research' && node.value === 'research') node.value = [...node.options].some((o) => o.value === pjPrevNode) && pjPrevNode !== 'research' ? pjPrevNode : chatProject ? 'planner' : 'auto';
-  pjMode = mode;
+  pjMode = mode; pjResearchOpt();
   document.querySelectorAll('#pj-mode [data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   $('chat-send').textContent = mode === 'task' ? 'Start task' : mode === 'research' ? 'Research' : 'Send';
   $('chat-taskopts').classList.toggle('hidden', mode !== 'task');
   if (mode === 'task') renderTaskOpts();
   if (!quiet) { if (!chatCur) chatPickRender(); $('chat-text').focus(); }
+}
+// In a project the Research tab is the way to pick research, so the model box lists it only while it is on.
+function pjResearchOpt() {
+  const o = [...$('chat-node').options].find((x) => x.value === 'research');
+  if (o) o.hidden = !!chatProject && pjMode !== 'research';
 }
 // Picking Research in the model box is the same as the Research switch.
 function pjModeFromNode() {
@@ -209,7 +214,7 @@ $('pj-mode').addEventListener('click', (e) => { const b = e.target.closest('[dat
 // Task: start the message as a task in this project, with the project's settings, and record it in the conversation.
 async function pjStartTask(text) {
   if (!text) return;
-  if (chatImg.docs().length) { toast('Documents go with Ask. To give a task files, use Attach under the box', 5000); return; }
+  if (chatImg.docs().length) { toast('Documents go with Ask. To give a task files, use ＋ then Attach in Task mode', 5000); return; }
   $('chat-send').disabled = true;
   try {
     const body = taskBody(text);
@@ -763,10 +768,16 @@ function renderPjFiles(p) {
 function openPjFiles() { const p = projectById(pageArg); if (!p) return; $('pj-files-zip').href = `/api/projects/${encodeURIComponent(p.id)}/download`; renderPjFiles(p); openModal('modal-pj-files'); }
 $('pj-files-btn').onclick = openPjFiles;
 
-function openPjSettings(id = pageArg) {
+function openPjSettings(id = pageArg, focus) {
   const p = projectById(id); if (!p) return;
   const sel = (k, opts, cur, word, dflt) => `<select data-pf="${k}" data-id="${esc(p.id)}">${opts.map((v) => `<option value="${v}" ${(cur || 0) === v ? 'selected' : ''}>${v ? word(v) : 'Default (' + word(dflt) + ')'}</option>`).join('')}</select>`;
-  setHTML('pj-set-body', `<p class="hint">Defaults for tasks started in <b>${esc(p.name)}</b>. A task's own options still win.</p>
+  setHTML('pj-set-body', `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}" ${pjIsOwner(p) ? '' : 'readonly title="Only the owner can rename the project"'}>
+    <label for="pj-edit-instr">Project instructions</label>
+    <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files).</p>
+    <textarea id="pj-edit-instr" rows="6" spellcheck="false" placeholder="For example: Tests use pytest. Keep Python 3.9 compatible.">${esc(p.instructions || '')}</textarea>
+    <div class="draft-row"><button type="button" class="small" id="pj-edit-draft" title="The project's planner reads the files and writes a first draft here. Nothing is saved until you press Save.">Draft from the files</button><span class="hint" id="pj-edit-draft-note"></span></div>
+    ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
+    <h4 class="pj-h4">Task defaults</h4><p class="hint">Defaults for tasks started in <b>${esc(p.name)}</b>. A task's own options still win.</p>
     <label for="pj-set-planner">Planner <span class="hint">(plans tasks and answers the project chat)</span></label>
     <select id="pj-set-planner" data-pf="planner" data-id="${esc(p.id)}"><option value="">Default planner (set in Settings → Tasks)</option>${plannerOptions(p.planner || '__none__')}</select>
     <label>Test command</label><input data-pf="test_command" data-id="${esc(p.id)}" value="${esc(p.test_command)}" placeholder="none, for example go test ./...">
@@ -778,7 +789,11 @@ function openPjSettings(id = pageArg) {
     <label class="toggle"><input type="checkbox" data-pf="review" data-id="${esc(p.id)}" ${p.review === false ? '' : 'checked'}> peer review</label>
     ${p.git_url && pjIsOwner(p) ? `<h4 class="pj-h4">Git</h4><p class="hint"><code>${esc(p.git_url)}</code> → branch <code>${esc(p.git_branch)}</code>${p.last_push ? ' · last push ' + ago(p.last_push) : ''}${p.last_pr ? ` · <a href="${esc(p.last_pr)}" target="_blank" rel="noopener">last pull request</a>` : ''}</p>
     <label class="toggle"><input type="checkbox" data-pf="git_push" data-id="${esc(p.id)}" ${p.git_push ? 'checked' : ''}> push each finished round to the branch</label>
-    <label class="toggle"><input type="checkbox" data-pf="git_pr" data-id="${esc(p.id)}" ${p.git_pr ? 'checked' : ''}> also open a GitHub pull request</label>` : ''}
+    <label class="toggle"><input type="checkbox" data-pf="git_pr" data-id="${esc(p.id)}" ${p.git_pr ? 'checked' : ''}> also open a GitHub pull request</label>
+    ${/^https:\/\/(www\.)?github\.com\//i.test(p.git_url) ? `<h4 class="pj-h4">Review a pull request</h4><p class="hint">Paste a pull request from this repository. The project's planner reads the changes and writes a draft review here: a model on your cluster, or Claude or OpenRouter if you chose one (then the changes are sent to that service). Nothing is posted to GitHub unless you press Post, and the draft is not kept anywhere.</p>
+    <div class="pr-row"><input data-pf="pr_url" data-id="${esc(p.id)}" placeholder="https://github.com/owner/repo/pull/12" autocomplete="off" aria-label="Pull request address"><button type="button" class="small primary" data-act="pr-review-draft" data-id="${esc(p.id)}">Draft a review</button></div>
+    <div class="hidden" data-prbox="${esc(p.id)}"><p class="hint" data-pf="pr_note" data-id="${esc(p.id)}"></p><textarea rows="12" data-pf="pr_text" data-id="${esc(p.id)}" aria-label="Draft review" spellcheck="false"></textarea>
+    <p><button type="button" class="small" data-act="pr-review-post" data-id="${esc(p.id)}" title="Needs the project's GitHub token with permission to comment">Post as a comment on GitHub…</button></p></div>` : ''}` : ''}
     ${!p.git_url && pjIsOwner(p) ? `<h4 class="pj-h4">Git</h4><p class="hint">Not connected to a repository. <button type="button" class="link-btn" data-act="project-git-show" data-id="${esc(p.id)}">Connect a git repository…</button></p>
     <div class="hidden" data-cg="${esc(p.id)}">
       <p class="hint">The repository is cloned, and this project's current files are laid over it as changes on the working branch. Nothing is pushed until you turn that on.</p>
@@ -795,7 +810,20 @@ function openPjSettings(id = pageArg) {
     <div class="modal-foot">${pjIsOwner(p) ? `<button class="danger" data-act="project-delete" data-id="${esc(p.id)}">Delete project…</button>` : ''}<span class="spacer"></span><button data-close>Cancel</button><button class="primary" data-act="project-save" data-id="${esc(p.id)}">Save</button></div>`);
   // The dialog body is built here, after the page-load binding of [data-close], so bind Cancel now.
   $('pj-set-body').querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal('modal-pj-settings'); });
+  $('pj-edit-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pj-set-body').querySelector('[data-act=project-save]').click(); } };
+  $('pj-edit-draft').onclick = async () => {
+    const btn = $('pj-edit-draft'), note = $('pj-edit-draft-note');
+    btn.disabled = true; note.textContent = 'Reading the files…';
+    try {
+      const r = await post('/api/projects/' + encodeURIComponent(p.id) + '/draft-instructions', {});
+      const ta = $('pj-edit-instr');
+      ta.value = ta.value.trim() ? ta.value.trim() + '\n\n' + r.text : r.text;
+      note.textContent = 'Draft added. Edit it, then Save.';
+    } catch (e) { note.textContent = e.message; }
+    btn.disabled = false;
+  };
   openModal('modal-pj-settings');
+  if (focus) { const el = $(focus === 'name' ? 'pj-edit-name' : 'pj-edit-instr'); el.focus(); if (focus === 'name') el.select(); }
 }
 $('pj-set-btn').onclick = () => openPjSettings();
 
@@ -842,9 +870,30 @@ async function projectAction(act, el) {
       keep = !await askShow({ title: `This project has ${arts} artifact${arts === 1 ? '' : 's'} (outputs, uploads, searchable files). Delete them too?`, body: 'Keep them in an archive moves the uploads and task outputs to the archive folder on the controller and keeps the searchable files as their own folder under Artifacts.', yes: 'Delete artifacts', no: 'Keep in archive', danger: true });
     }
     await api(`/api/projects/${id}${keep ? '?artifacts=archive' : ''}`, { method: 'DELETE' }); toast(keep ? 'Project deleted, artifacts archived' : 'Project deleted');
-    closeModal('modal-pj-settings'); closeModal('modal-pj-edit');
+    closeModal('modal-pj-settings');
     projects = (projects || []).filter((q) => q.id !== id); renderSidePins();
     if (page === 'project' && pageArg === id) location.hash = '#/projects';
+  } else if (act === 'pr-review-draft') {
+    const url = f('pr_url').value.trim();
+    if (!url) { toast('Paste a pull request address', 4000); return; }
+    el.disabled = true; el.textContent = 'Drafting…'; toast('Reading the pull request and writing a draft. On a slow node this can take a few minutes.', 6000);
+    try {
+      const r = await post(`/api/projects/${id}/pr-review`, { url });
+      f('pr_text').value = r.draft; f('pr_note').textContent = `${r.title} · ${r.files} file${r.files === 1 ? '' : 's'}${r.cut ? ' · the diff was too big, so the model saw only part of it' : ''}. A model's draft: read and edit it before posting.`;
+      const bx = document.querySelector(`#modal-pj-settings [data-prbox="${id}"]`); bx.classList.remove('hidden'); bx.dataset.url = url; // Post goes to the address that was reviewed
+    } catch (x) { toast(x.message, 8000); }
+    el.disabled = false; el.textContent = 'Draft a review';
+  } else if (act === 'pr-review-post') {
+    const text = f('pr_text').value.trim();
+    if (!text) { toast('The draft is empty', 4000); return; }
+    const target = el.closest('[data-prbox]').dataset.url;
+    if (!await askConfirm(`Post this as a comment on ${target}? Anyone who can see the pull request will see it, under the name of the account the project's GitHub token belongs to.`)) return;
+    el.disabled = true;
+    try {
+      const r = await post(`/api/projects/${id}/pr-review/post`, { url: target, body: text });
+      toast('Posted' + (r.url ? ': ' + r.url : ''), 7000);
+    } catch (x) { toast(x.message, 8000); }
+    el.disabled = false;
   } else if (act === 'project-git-show') {
     document.querySelector(`#modal-pj-settings [data-cg="${id}"]`).classList.remove('hidden'); el.closest('p').classList.add('hidden');
     f('cg_url').focus();
@@ -858,17 +907,22 @@ async function projectAction(act, el) {
     toast('Connected to the repository', 4000); closeModal('modal-pj-settings');
     projects = await api('/api/projects'); refresh();
   } else if (act === 'project-save') {
-    const body = { planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
+    const name = $('pj-edit-name').value.trim();
+    if (!name) { toast('Give the project a name'); $('pj-edit-name').focus(); return; }
+    const body = { instructions: $('pj-edit-instr').value, planner: f('planner').value, test_command: f('test_command').value, format_command: f('format_command').value, agent_commands: f('agent_commands').value, review: f('review').checked, fix_rounds: +f('fix_rounds').value, test_minutes: +f('test_minutes').value, node_label: f('node_label').value };
     if (f('git_push')) { body.git_push = f('git_push').checked; body.git_pr = f('git_pr').checked; }
-    await post(`/api/projects/${id}`, body); toast('Saved'); closeModal('modal-pj-settings');
+    if (pjIsOwner(projectById(id) || {})) body.name = name;
+    await post(`/api/projects/${id}`, body);
+    const pj = projectById(id); if (pj) { pj.instructions = body.instructions; if (body.name) pj.name = body.name; }
+    toast('Saved'); closeModal('modal-pj-settings'); renderSidePins(); renderProjects(); renderSideTasks();
   } else if (act === 'project-suggest') {
     await post(`/api/projects/${id}/suggestions/${encodeURIComponent(el.dataset.sid)}/${el.dataset.do}`, {});
     toast(el.dataset.do === 'add' ? 'Added to the instructions' : 'Dismissed');
-    // Show the new instructions in the open Edit dialog; a name typed there is kept.
-    if (!$('modal-pj-edit').classList.contains('hidden')) {
+    // Show the new instructions in the open Settings dialog; a name typed there is kept.
+    if (!$('modal-pj-settings').classList.contains('hidden')) {
       const name = $('pj-edit-name').value;
       projects = await api('/api/projects');
-      openPjEdit(id); $('pj-edit-name').value = name;
+      openPjSettings(id); $('pj-edit-name').value = name;
     }
     refresh();
   } else if (act === 'project-use') {
@@ -942,13 +996,6 @@ async function projPageAction(act, el) {
     case 'proj-open-stash': $('pj-stash-btn').click(); return;
     case 'proj-chat-clear': closeModal('modal-pj-settings'); await pjClearConv(id); return;
     case 'proj-edit': closeModal('modal-pj-files'); openPjEdit(id); return;
-    case 'proj-edit-save': {
-      const name = $('pj-edit-name').value.trim();
-      if (!name) { toast('Give the project a name'); $('pj-edit-name').focus(); return; }
-      await post(`/api/projects/${id}`, { name, instructions: $('pj-edit-instr').value });
-      const p = projectById(id); if (p) { p.name = name; p.instructions = $('pj-edit-instr').value; }
-      closeModal('modal-pj-edit'); toast('Saved'); renderSidePins(); renderProjects(); renderSideTasks(); return;
-    }
   }
 }
 
@@ -970,33 +1017,8 @@ $('np-go').onclick = async () => {
   $('np-go').disabled = false; $('np-go').textContent = 'Create project';
 };
 
-// ---------- Edit dialog: name and project instructions ----------
-function openPjEdit(id, focusName) {
-  const p = projectById(id); if (!p) return;
-  setHTML('pj-edit-body', `<label for="pj-edit-name">Name</label><input id="pj-edit-name" maxlength="120" value="${esc(p.name)}" ${pjIsOwner(p) ? '' : 'readonly title="Only the owner can rename the project"'}>
-    <label for="pj-edit-instr">Project instructions</label>
-    <p class="hint">Standing rules for every task in this project, added after the ones in Settings (and before an <code>OUTPOST.md</code>, <code>AGENTS.md</code> or <code>CLAUDE.md</code> in the files).</p>
-    <textarea id="pj-edit-instr" rows="6" spellcheck="false" placeholder="For example: Tests use pytest. Keep Python 3.9 compatible.">${esc(p.instructions || '')}</textarea>
-    <div class="draft-row"><button type="button" class="small" id="pj-edit-draft" title="The project's planner reads the files and writes a first draft here. Nothing is saved until you press Save.">Draft from the files</button><span class="hint" id="pj-edit-draft-note"></span></div>
-    ${(p.suggestions || []).map((s) => `<div class="note u6 nv-note"><span class="nv-grow"><b>Suggested after a failed task:</b> ${esc(s.text)} <span class="muted">(${esc(s.task_title || '')})</span></span><button class="small primary" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="add">Add to instructions</button><button class="small" data-act="project-suggest" data-id="${esc(p.id)}" data-sid="${esc(s.id)}" data-do="dismiss">Dismiss</button></div>`).join('')}
-    <div class="modal-foot"><span class="spacer"></span><button data-close-edit>Cancel</button><button class="primary" data-act="proj-edit-save" data-id="${esc(p.id)}">Save</button></div>`);
-  $('pj-edit-body').querySelector('[data-close-edit]').onclick = () => closeModal('modal-pj-edit');
-  $('pj-edit-name').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pj-edit-body').querySelector('[data-act=proj-edit-save]').click(); } };
-  $('pj-edit-draft').onclick = async () => {
-    const btn = $('pj-edit-draft'), note = $('pj-edit-draft-note');
-    btn.disabled = true; note.textContent = 'Reading the files…';
-    try {
-      const r = await post('/api/projects/' + encodeURIComponent(id) + '/draft-instructions', {});
-      const ta = $('pj-edit-instr');
-      ta.value = ta.value.trim() ? ta.value.trim() + '\n\n' + r.text : r.text;
-      note.textContent = 'Draft added. Edit it, then Save.';
-    } catch (e) { note.textContent = e.message; }
-    btn.disabled = false;
-  };
-  openModal('modal-pj-edit');
-  const f = focusName ? $('pj-edit-name') : $('pj-edit-instr');
-  f.focus(); if (focusName) f.select();
-}
+// Name and instructions live in the Settings dialog; these keep the old entry points.
+function openPjEdit(id, focusName) { openPjSettings(id, focusName ? 'name' : 'instr'); }
 
 // ---------- pinned projects in the sidebar ----------
 function renderSidePins() {
@@ -1015,7 +1037,7 @@ function renderSidePins() {
 // ---------- project context menu ----------
 // Right-click a project (its card, its pinned row in the sidebar, or the title
 // on its page), press its ⋯ button, hold a finger on it, or press Shift+F10 /
-// the menu key on a focused one. F2 opens Edit and Delete deletes directly.
+// the menu key on a focused one. F2 opens Settings and Delete deletes directly.
 let ctxProjId = null, ctxProjReturn = null;
 function openProjMenu(id, x, y, from) {
   const p = projectById(id);
@@ -1027,7 +1049,7 @@ function openProjMenu(id, x, y, from) {
   const own = pjIsOwner(p), edit = pjCanEdit(p);
   m.innerHTML = [
     item('open-tab', 'Open in new tab'),
-    edit ? item('edit', 'Edit…<span class="kbd">F2</span>') : '',
+    edit ? item('settings', 'Settings…<span class="kbd">F2</span>') : '',
     own ? item('pin', p.pinned ? 'Unpin from sidebar' : 'Pin to sidebar') : '',
     own ? item('share', 'Share…') : '',
     '<hr>',
@@ -1035,7 +1057,6 @@ function openProjMenu(id, x, y, from) {
     own ? item('duplicate', 'Duplicate') : '',
     item('copy-link', 'Copy link'),
     item('download', 'Download files (.zip)'),
-    edit ? item('settings', 'Settings…') : '',
     '<hr>',
     item('clear-chat', 'Clear project chat…'),
     own ? item('delete', 'Delete…<span class="kbd">Del</span>', 'class="danger"') : '',
@@ -1074,12 +1095,11 @@ async function deleteProject(id) {
 
 async function runProjMenu(act, id) {
   const p = projectById(id);
-  closeProjMenu(!['edit', 'settings', 'duplicate', 'share'].includes(act));
+  closeProjMenu(!['settings', 'duplicate', 'share'].includes(act));
   if (!p) return;
   try {
     switch (act) {
       case 'open-tab': openTab('#/projects/' + id); break;
-      case 'edit': openPjEdit(id, false); break;
       case 'share': openPjShare(id); break;
       case 'pin':
         await post(`/api/projects/${id}`, { pinned: !p.pinned }); p.pinned = !p.pinned;
@@ -1090,7 +1110,7 @@ async function runProjMenu(act, id) {
       case 'duplicate': if (p.git_url) openPjDup(p); else await duplicateProject(id, false); break;
       case 'copy-link': await copyText(projLink(id)); toast('Link copied'); break;
       case 'download': location.href = `/api/projects/${encodeURIComponent(id)}/download`; break;
-      case 'settings': openPjSettings(id); break;
+      case 'settings': openPjSettings(id, 'instr'); break;
       case 'clear-chat': await pjClearConv(id); break;
       case 'delete': await deleteProject(id); break;
     }
@@ -1140,7 +1160,7 @@ function openPjDup(p) {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
       const el = e.target.closest('[data-proj]');
       if (!el || !e.target.matches('.side-pin-link, .pj-card-link')) return;
-      if (e.key === 'F2') { e.preventDefault(); openPjEdit(el.dataset.proj, true); }
+      if (e.key === 'F2') { e.preventDefault(); openPjSettings(el.dataset.proj, 'name'); }
       else if (e.key === 'Delete') { e.preventDefault(); deleteProject(el.dataset.proj); }
     });
   });

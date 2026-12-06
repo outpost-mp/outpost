@@ -280,7 +280,7 @@ func (c *Controller) runBuild(ctx context.Context, t *Task) bool {
 		return skip("%s", c.noExecNote(t, "the build was not run"))
 	}
 	if need := toolsInCommand(chain); len(need) > 0 {
-		capable := c.execNodesWith(execs, need)
+		capable := c.execNodesWithAuto(ctx, t, execs, need)
 		if len(capable) == 0 {
 			return skip("No node that runs commands has %s, so the build was not run.", c.missingToolsNote(execs, need))
 		}

@@ -1045,6 +1045,7 @@ html.embed #app { grid-template-columns: minmax(0, 1fr); }
 .pj-cards-under { display: flex; flex-direction: column; gap: 8px; }
 .chat-msgs > .pj-empty { margin: auto auto 0; padding: 0 8px; max-width: 560px; }
 .chat-msgs > .pj-empty ~ .chat-pick-h { margin-top: 14px; }
+.chat-msgs > .pj-empty ~ .chat-ready { margin: 14px auto auto; text-align: center; }
 .pj-mode { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); }
 .pj-mode button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; padding: 2px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
 .chat-wrap.panel-open { display: grid; grid-template-columns: minmax(0, 1fr) min(var(--pj-panel-w, 640px), 55vw); }
@@ -2147,3 +2148,19 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .doc-chip progress { flex-basis: 100%; width: 100%; height: 4px; accent-color: var(--accent); }
 @keyframes mic-pulse { 50% { opacity: .4; } }
 @media (prefers-reduced-motion: reduce) { .tb.chat-mic.rec .gly { animation: none; } }
+/* result tables in small panels (Tune this model, link test) */
+table.mini { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+table.mini th, table.mini td { padding: 3px 8px 3px 0; text-align: left; border-bottom: 1px solid var(--line); }
+table.mini tr.good td { font-weight: 600; }
+
+.advisor { margin: 0 0 18px; }
+.advisor summary { cursor: pointer; }
+.advisor-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.advisor-list li { padding: 6px 0; border-top: 1px solid var(--border); }
+.advisor-list li:first-child { border-top: 0; }
+.pr-row { display: flex; gap: 8px; align-items: center; }
+.pr-row input { flex: 1; min-width: 0; }
+#modal-pj-settings textarea[data-pf="pr_text"] { width: 100%; font-family: var(--mono, monospace); font-size: 12px; }
+.try-item { border-top: 1px solid var(--line); padding: 8px 0; }
+.try-item summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.try-st { margin-left: auto; }

@@ -239,6 +239,8 @@ func (n *Node) cacheEnv(dir string, network bool) []string {
 		"GOMODCACHE=" + filepath.Join(dir, "gomod"),
 		"npm_config_cache=" + filepath.Join(dir, "npm"),
 		"PIP_CACHE_DIR=" + filepath.Join(dir, "pip"),
+		"UV_CACHE_DIR=" + filepath.Join(dir, "uv"), "UV_PYTHON_INSTALL_DIR=" + filepath.Join(dir, "uv-python"),
+		"UV_LINK_MODE=copy", "UV_PYTHON_PREFERENCE=system",
 	}
 	if px := sandbox.GoProxy(n.pkgStoreDir(), os.Getenv("GOPROXY"), network); px != "" {
 		env = append(env, "GOPROXY="+px)

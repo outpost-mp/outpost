@@ -327,7 +327,8 @@ type spendView struct {
 	CapUSD     float64         `json:"cap_usd"`
 	Paused     int             `json:"paused"` // tasks waiting at the monthly cap
 	Current    bool            `json:"current"`
-	Local      LocalMonth      `json:"local"` // the cluster's own models this month (localusage.go)
+	Local      LocalMonth      `json:"local"`            // the cluster's own models this month (localusage.go)
+	Energy     *energyView     `json:"energy,omitempty"` // admins only: the whole cluster's estimated electricity (energy.go)
 }
 
 // spendViewFor is the spending page for a month. With a user id (a plain user) it shows only that person's tasks and
@@ -444,10 +445,15 @@ func (c *Controller) spendViewFor(month string, now time.Time, forUser ...string
 
 func (c *Controller) handleSpending(w http.ResponseWriter, r *http.Request) {
 	uid := ""
-	if me := c.me(r); !me.isAdmin() {
+	me := c.me(r)
+	if !me.isAdmin() {
 		uid = me.ID
 	}
-	writeJSON(w, 200, c.spendViewFor(r.URL.Query().Get("month"), time.Now(), uid))
+	v := c.spendViewFor(r.URL.Query().Get("month"), time.Now(), uid)
+	if me.isAdmin() {
+		v.Energy = c.energyViewFor(v.Month)
+	}
+	writeJSON(w, 200, v)
 }
 
 // handleSpendingCap sets the monthly cap; 0 turns it off.

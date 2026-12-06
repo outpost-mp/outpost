@@ -38,7 +38,11 @@ openssl pkeyutl -verify -pubin -inkey pub.pem -rawin -in SHA256SUMS -sigfile sig
 ```
 
 The private key is an environment secret (`OUTPOST_SIGNING_KEY` in the `release` environment, deployment
-branches limited to `main`), and `build.yml` runs only on `main` and names that environment. If you build releases from
+branches limited to `main`), and `build.yml` runs only on `main`. It has two jobs: `build` runs the commit's own code
+(vet, tests, `build.sh`) with no environment and no secrets, and ends by making a **draft** release `v<version>`; `sign`
+(environment `release`) checks out only the signing scripts, runs no Go, build or tests, makes `SHA256SUMS` itself over the
+binaries and `catalog.json` it downloads from the draft, signs it and publishes the draft. A draft left by a failed run is
+replaced by the next run. `TestSigningKeyOnlyInReleaseJob` and `TestBuildJobHasNoSecrets` guard this. If you build releases from
 a fork, create the environment and add your own key the same way; a repository-wide secret can be read by a workflow
 on any branch.
 

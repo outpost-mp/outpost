@@ -78,6 +78,7 @@ func (n *Node) currentGPUCheck(gpus []GPUInfo) *GPUCheck {
 // clearGPUCheck forgets the result, so the next load checks again.
 func (n *Node) clearGPUCheck() {
 	_ = os.Remove(n.gpuCheckFile())
+	n.clearSpecVerdicts()
 	go n.resendHello()
 }
 

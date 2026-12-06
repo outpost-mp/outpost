@@ -138,6 +138,8 @@ type Controller struct {
 	spend       *spendLedger // cloud spending ledger (spend.go); use spendLedger()
 	spendOnce   sync.Once
 	cmp         *compareStore // side-by-side comparisons (compare.go); use compares()
+	tryOnce     sync.Once
+	tryo        *tryoutStore
 	cmpOnce     sync.Once
 	local       *localUsage // local model usage per day (localusage.go); use localUsage()
 	localOnce   sync.Once
@@ -157,6 +159,7 @@ type Controller struct {
 	nodes       map[string]*NodeRec
 	conns       map[string]*nodeConn
 	lastHB      map[string]*Heartbeat
+	energy      *energyLedger        // see energy.go (guarded by mu)
 	hist        map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
 	lastSeen    map[string]time.Time
 	tokens      map[string]time.Time
@@ -185,6 +188,8 @@ type Controller struct {
 	cad         *cadStore // 3D models (cad.go)
 	gens        *genStore // image generation: queue, stored results, settings (controller_images.go)
 	nodeOps     map[string]*nodeOpView
+	links       linkBook                       // measured speed and delay between nodes (controller_links.go), in memory only
+	tunes       map[string]*tuneRun            // node id -> the last "Tune this model" run (controller_tune.go), in memory only
 	opFinal     map[string]map[string]OpStatus // node id, then op+"\x00"+target: the last final (done, ready, failed) status of each operation, so a later one on the same node cannot hide it from its waiter
 	pipelines   map[string]*pipeline           // model setups in progress; cancel stops one
 	jobBlobs    map[string]map[string]string   // job -> input path -> file on the controller, for nodes to download
@@ -292,6 +297,7 @@ func runController(args []string) error {
 	}
 	c.migratePooling()
 	c.loadHist()
+	c.loadEnergy()
 	allow, err := parseSetupAllow(*setupFrom)
 	if err != nil {
 		return err
@@ -360,6 +366,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /licenses", handleLicenses)
 	previewRoutes(mux) // preview.go: the sandboxed live-preview frame
 	mux.HandleFunc("GET /healthz", c.handleHealth)
+	mux.HandleFunc("GET /metrics", c.auth(c.handleMetrics)) // admin only: metrics.go
 	mux.HandleFunc("POST /api/login", c.handleLogin)
 	mux.HandleFunc("GET /api/setup", c.handleSetupStatus)
 	mux.HandleFunc("POST /api/setup", c.handleSetup)
@@ -449,6 +456,11 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/nodes/{id}/load", c.auth(c.handleLoadModel))
 	mux.HandleFunc("POST /api/nodes/{id}/benchmark", c.auth(c.handleBenchmarkNode))
 	mux.HandleFunc("POST /api/nodes/{id}/gpu-recheck", c.auth(c.handleGPURecheck))
+	mux.HandleFunc("POST /api/links/test", c.auth(c.handleLinkTest))
+	mux.HandleFunc("GET /api/links", c.auth(c.handleGetLinks))
+	mux.HandleFunc("POST /api/nodes/{id}/tune", c.auth(c.handleStartTune))
+	mux.HandleFunc("GET /api/nodes/{id}/tune", c.auth(c.handleGetTune))
+	mux.HandleFunc("POST /api/nodes/{id}/tune/cancel", c.auth(c.handleCancelTune))
 	mux.HandleFunc("POST /api/nodes/{id}/health/reset", c.auth(c.handleResetHealth))
 	mux.HandleFunc("POST /api/nodes/{id}/profiles", c.auth(c.handleSaveLoadProfile))
 	mux.HandleFunc("DELETE /api/nodes/{id}/profiles/{name}", c.auth(c.handleDeleteLoadProfile))
@@ -463,6 +475,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	c.placementRoutes(mux)
 	c.stashRoutes(mux)
 	c.compareRoutes(mux)
+	c.tryoutRoutes(mux)
 	c.groupRoutes(mux)
 	c.templateRoutes(mux)
 	c.openAIRoutes(mux)
@@ -477,6 +490,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/tasks/{id}", c.auth(c.handleDeleteTask))
 	mux.HandleFunc("GET /api/spending", c.auth(c.handleSpending))
 	mux.HandleFunc("POST /api/spending/cap", c.authSession(c.handleSpendingCap))
+	mux.HandleFunc("POST /api/spending/power-price", c.authSession(c.handlePowerPrice))
 	mux.HandleFunc("POST /api/tasks/{id}/meta", c.auth(c.handleTaskMeta))
 	mux.HandleFunc("POST /api/tasks/{id}/approve", c.auth(c.handleApproveTask))
 	mux.HandleFunc("GET /api/tasks/{id}/model-plan", c.auth(c.handleTaskModelPlan))

@@ -203,6 +203,7 @@ type llamaMgr struct {
 	opts     ModelLoad
 	ready    bool
 	busy     int
+	served   int // requests ever taken by chatT: lets a timing run notice that something else used the server
 	lastErr  string
 	logTail  *tailBuf
 	stopping bool
@@ -400,6 +401,10 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		fail("inference is running; try again when the node is idle")
 		return true
 	}
+	if l.n.tuning() {
+		fail("this node is being tuned; try again in a few minutes")
+		return true
+	}
 	if err := l.n.verifyModel(ml.Name); err != nil {
 		fail("model %s failed its integrity check: %v", ml.Name, err)
 		return true
@@ -436,9 +441,23 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		l.n.touchModel(ml.Draft)
 		ml.DraftPath = p
 	}
+	// A tensor split is an opt-in for two or more GPUs in this machine: it needs flash attention and a
+	// 16-bit cache, and none of the automatic settings below. Anything else drops it. If llama-server
+	// will not start with it, the load is repeated by layers.
+	var beforeSplit *ModelLoad
+	if ml.SplitMode != "" {
+		if tensorSplitOK(ml, discreteGPUs(detectHardware().GPUs)) {
+			orig := ml
+			beforeSplit = &orig
+			ml.FlashAttn, ml.CacheType = "on", ""
+		} else {
+			log.Printf("load %s: tensor split ignored (it needs two or more GPUs, no pool and a GPU run)", ml.Name)
+			ml.SplitMode = ""
+		}
+	}
 	// Nobody chose a draft model: use a small one of the same family that is already on this node.
 	autoDraft := false
-	if ml.Draft == "" && ml.GPULayers != "0" && !hasDraftArg(ml.ExtraArgs) {
+	if ml.Draft == "" && ml.GPULayers != "0" && !hasDraftArg(ml.ExtraArgs) && ml.SplitMode == "" {
 		if d := autoDraftFor(l.n.listModels(), ml.Name); d != "" {
 			if p, err := l.n.mainModelPath(d); err == nil {
 				ml.Draft, ml.DraftPath, autoDraft = d, p, true
@@ -458,24 +477,45 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	// Settings chosen here, not by the user (the draft model, an 8-bit cache), are tried first;
 	// if llama-server will not start with them, the load is repeated without them.
 	plain := ml
+	plain.SpecType = "" // the node alone decides this; a value from the controller is not trusted
+	ml.SpecType = ""
 	if autoDraft {
 		plain.Draft, plain.DraftPath = "", ""
+	}
+	if beforeSplit != nil {
+		plain.SplitMode, plain.FlashAttn, plain.CacheType = "", beforeSplit.FlashAttn, beforeSplit.CacheType
 	}
 	var weights int64
 	for _, f := range m.Files {
 		weights += f.Bytes
 	}
-	l.n.applyKVFit(&ml, modelPath, weights, true)
+	// Drafting without a draft model (MTP, n-gram): used where an earlier speed check found it faster,
+	// and timed once after this load when there is no verdict yet.
+	specTyp, specK := l.n.specCandidate(rt, ml, modelPath, weights)
+	autoSpec, trySpec := false, false
+	if specTyp != "" {
+		if v := l.n.savedSpecVerdict(specK, rt.Build); v == nil {
+			trySpec = true
+		} else if v.Keep {
+			ml.SpecType, autoSpec = specTyp, true
+		}
+	}
+	if beforeSplit == nil {
+		l.n.applyKVFit(&ml, modelPath, weights, true)
+	}
 	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
 	if err != nil && errors.Is(err, errSuperseded) {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
 		return false
 	}
-	if err != nil && (autoDraft || autoKV) {
+	if err != nil && (autoDraft || autoKV || autoSpec || beforeSplit != nil) {
 		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, err)
 		if epoch, ok = l.stopOwn(epoch); !ok {
 			return false
+		}
+		if beforeSplit != nil {
+			log.Printf("load %s: tensor split did not start (%v); loading by layers instead", ml.Name, err)
 		}
 		ml = plain
 		l.n.applyKVFit(&ml, modelPath, weights, false)
@@ -483,6 +523,18 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		if errors.Is(err, errSuperseded) {
 			return false
 		}
+		if err == nil && autoSpec {
+			// it started without drafting but not with it: stop trying until a newer llama.cpp build
+			l.n.saveSpecVerdict(specK, specVerdict{Model: ml.Name, Type: specTyp, Note: specNoStart, Build: rt.Build, At: time.Now()})
+		}
+	} else if trySpec {
+		var terr error
+		ml, epoch, terr = l.specTrial(rt, ml, modelPath, op, epoch, specTyp, specK)
+		if errors.Is(terr, errSuperseded) {
+			log.Printf("load %s: replaced by a newer request", ml.Name)
+			return false
+		}
+		err = terr
 	}
 	if err != nil {
 		if _, ok := l.stopOwn(epoch); !ok {
@@ -540,6 +592,15 @@ func servingArgs(ml ModelLoad) []string {
 			a = append(a, "--cpu-moe")
 		case ml.CPUMoe != "":
 			a = append(a, "--n-cpu-moe", ml.CPUMoe)
+		}
+	}
+	if ml.SplitMode == "tensor" {
+		a = append(a, "-sm", "tensor")
+	}
+	if ml.SpecType != "" && ml.DraftPath == "" {
+		a = append(a, "--spec-type", ml.SpecType)
+		if ml.SpecType == specTypeMTP {
+			a = append(a, "--spec-draft-n-max", "3")
 		}
 	}
 	if ml.DraftPath != "" {
@@ -846,6 +907,7 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 		return nil, errf("model_missing", true, "node has %s loaded, not %s", cur, spec.Model)
 	}
 	l.busy++
+	l.served++
 	l.lastUsed = time.Now()
 	model := l.model
 	l.mu.Unlock()
@@ -1138,4 +1200,21 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 		res.Status = "succeeded"
 		res.Output, _ = json.Marshal(out)
 	}
+}
+
+// discreteGPUs are the GPUs a llama.cpp build can use for a split: not integrated, not Apple, with a backend.
+func discreteGPUs(gpus []GPUInfo) []GPUInfo {
+	var out []GPUInfo
+	for _, g := range gpus {
+		if !g.Integrated && g.Vendor != "apple" && g.Backend != "" {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// tensorSplitOK says whether a tensor split makes sense for this load: two or more GPUs, a run on the
+// GPUs, no pool, and no compressed cache or flash attention switched off.
+func tensorSplitOK(ml ModelLoad, gpus []GPUInfo) bool {
+	return ml.SplitMode == "tensor" && len(gpus) >= 2 && ml.GPULayers != "0" && !ml.pooled() && ml.FlashAttn != "off" && ml.CacheType == "" && !hasMoeArg(ml.ExtraArgs)
 }

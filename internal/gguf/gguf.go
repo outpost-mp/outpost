@@ -29,6 +29,10 @@ type Shape struct {
 	// can keep in system RAM (--cpu-moe, --n-cpu-moe) while the rest stays on the
 	// GPU. 0 for dense models and when unknown.
 	ExpertBytes int64 `json:"expert_bytes,omitempty"`
+	// NextN is the number of multi-token-prediction layers stored in the file
+	// (<arch>.nextn_predict_layers): above 0 means llama.cpp can draft with the model
+	// itself (--spec-type draft-mtp). 0 when absent.
+	NextN int `json:"nextn,omitempty"`
 }
 
 // ExpertBytesOf is how much of a model file llama.cpp moves to system RAM when
@@ -357,7 +361,7 @@ func shapeFromMeta(meta map[string]ggufValue) (*Shape, error) {
 	keyLen, valLen := k("attention.key_length").num, k("attention.value_length").num
 	interval := int(k("full_attention_interval").num)
 	pattern := k("attention.sliding_window_pattern").nums
-	s := &Shape{Arch: arch, Layers: layers, TrainCtx: int(k("context_length").num), SWAWindow: int(k("attention.sliding_window").num)}
+	s := &Shape{Arch: arch, Layers: layers, TrainCtx: int(k("context_length").num), SWAWindow: int(k("attention.sliding_window").num), NextN: int(k("nextn_predict_layers").num)}
 	for i := 0; i < layers; i++ {
 		h := at(heads, i, 0)
 		kv := at(kvHeads, i, h)

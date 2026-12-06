@@ -285,7 +285,7 @@ func (c *Controller) nodeSettingsLocked(n *NodeRec) NodeSettings {
 	return NodeSettings{HeartbeatS: heartbeatSeconds, ExecEnabled: n.ExecEnabled,
 		IdleUnloadS: int(idle / time.Second), YieldGPU: n.yieldOn(),
 		Sandbox:      effectiveSandbox(c.settings.Sandbox, n.Sandbox),
-		StorageLimit: int64(n.StorageLimitGB * (1 << 30)), StorageFull: n.StorageFull}
+		StorageLimit: int64(n.StorageLimitGB * (1 << 30)), StorageFull: n.StorageFull, LocalOnly: c.settings.LocalOnly}
 }
 
 // pushNodeSettings sends every connected node its settings again.

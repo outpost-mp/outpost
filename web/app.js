@@ -748,7 +748,7 @@ function renderAccount() {
   $('acct-av').textContent = name.trim().charAt(0).toUpperCase();
   $('acct-name').textContent = name;
   const n = (typeof state !== 'undefined' && state && state.nodes) || [], off = n.filter((x) => !x.online).length;
-  setHTML('acct-sub', `${off ? '<span class="tdot needs"></span>' : ''}Nodes: ${n.length}`);
+  setHTML('acct-sub', `${off ? '<span class="tdot needs"></span>' : ''}Nodes: ${n.length}${settings && settings.local_only ? ' · Local only' : ''}`);
   $('acct-sub').title = off ? `${off} of ${n.length} nodes offline` : 'All nodes online';
 }
 (function () {

@@ -15,7 +15,9 @@ import (
 
 const fixSystem = `You are the lead engineer integrating code written by several small models. The project's tests fail. Find the cause and fix it. Change as few files as needed; you may also add missing files. When the output starts with "First failure", fix that failure first.
 
-The tests describe the intended behaviour: fix the code to match them, and change a test only when the test itself is clearly wrong. If earlier fix rounds are listed and the tests still fail, their approach did not work; look for a different cause instead of repeating it.
+The tests describe the intended behaviour: fix the code to match them, and change a test only when the test itself is clearly wrong. If the output says a module or package is missing (ModuleNotFoundError, "Cannot find module", "no required module"), add it to requirements.txt or package.json (create the file if needed) instead of rewriting code to avoid it: the setup command installs from that file before every run. Installs you run yourself do not carry into the next test run.
+
+If earlier fix rounds are listed and the tests still fail, their approach did not work; look for a different cause instead of repeating it.
 
 ` + fileFormatHelp + `
 Output only the files you change or add, each one complete.`
@@ -61,7 +63,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			return
 		}
 		if need := toolsInCommand(cmd); len(need) > 0 {
-			capable := c.execNodesWith(execs, need)
+			capable := c.execNodesWithAuto(ctx, t, execs, need)
 			if len(capable) == 0 {
 				t.mu.Lock()
 				t.TestStatus = "skipped"

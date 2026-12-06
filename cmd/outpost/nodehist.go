@@ -133,6 +133,7 @@ func (c *Controller) recordHistLocked(id string, hb *Heartbeat, now time.Time) {
 		hello, bench = n.Hello, n.Bench
 	}
 	h.add(now, histSample(hello, hb, bench))
+	c.recordEnergyLocked(id, hb, now)
 }
 
 // handleNodeHistory returns every node's history, oldest point first: ?range=1h (the default,
@@ -210,6 +211,7 @@ func (c *Controller) loadHist() {
 
 // saveHist writes the 5 minute points of every node that still exists.
 func (c *Controller) saveHist() {
+	c.saveEnergy()
 	if c.dataDir == "" {
 		return
 	}

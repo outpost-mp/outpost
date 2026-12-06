@@ -72,7 +72,7 @@ func TestSandboxPolicyRoundTrip(t *testing.T) {
 }
 
 func TestNeedsNetwork(t *testing.T) {
-	yes := []string{"go mod download", "cd x && npm ci", "pip install -r requirements.txt", "git clone https://x/y", "sh -c go get example.com/x"}
+	yes := []string{"go mod download", "cd x && npm ci", "pip install -r requirements.txt", "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt", "uv pip install pytest", "uv venv && uv pip install -r requirements.txt", "git clone https://x/y", "sh -c go get example.com/x"}
 	no := []string{"go test ./...", "go build ./...", "pytest -q", "ls", "make test"}
 	for _, c := range yes {
 		if !NeedsNetwork([]string{c}) {
@@ -146,6 +146,17 @@ func TestPolicyDevIsNarrow(t *testing.T) {
 	for _, want := range []string{"/dev/null", "/dev/urandom", "/dev/shm", "/dev/pts", "/dev/dri"} {
 		if !has[want] {
 			t.Errorf("missing %s in %v", want, p.RW)
+		}
+	}
+}
+
+func TestToolBinsAndUVCacheInTaskCache(t *testing.T) {
+	cache := t.TempDir()
+	p := Build(Input{Mode: Basic, Dir: t.TempDir(), CacheDir: cache, ToolBins: []string{"/data/toolchains/uv/bin"}})
+	env := strings.Join(p.Env, "\n")
+	for _, want := range []string{"PATH=/data/toolchains/uv/bin:", "UV_CACHE_DIR=" + filepath.Join(cache, "uv"), "UV_PYTHON_INSTALL_DIR=" + filepath.Join(cache, "uv-python")} {
+		if !strings.Contains(env, want) {
+			t.Errorf("env lacks %q", want)
 		}
 	}
 }

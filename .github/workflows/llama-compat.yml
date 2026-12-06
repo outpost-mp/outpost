@@ -196,6 +196,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          sparse-checkout: |
+            .github/sign-sums.sh
+            .github/sign-release-assets.sh
+            cmd/outpost/release_sign.go
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Sign the builds (SHA256SUMS and SHA256SUMS.sig)
         env:
@@ -217,6 +222,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          sparse-checkout: |
+            .github/sign-sums.sh
+            .github/sign-release-assets.sh
+            cmd/outpost/release_sign.go
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Sign the files of the published release
         env:

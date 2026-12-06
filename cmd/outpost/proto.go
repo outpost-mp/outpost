@@ -155,6 +155,7 @@ type Hello struct {
 	VulkanAvailable   bool         `json:"vulkan_available"`
 	Glibc             string       `json:"glibc,omitempty"`           // Linux: this machine's glibc version, e.g. "2.35"
 	GPUCheck          *GPUCheck    `json:"gpu_check,omitempty"`       // GPU vs CPU speed on the installed build (node_gpucheck.go)
+	SpecChecks        []SpecCheck  `json:"spec_checks,omitempty"`     // verdicts on MTP / n-gram drafting per model (node_speccheck.go)
 	NvidiaDriver      string       `json:"nvidia_driver,omitempty"`   // installed NVIDIA driver version (Windows), decides whether the CUDA build is tried
 	IntegratedGPUs    []GPUInfo    `json:"integrated_gpus,omitempty"` // Intel iGPUs and AMD APUs, also listed next to a discrete GPU (then unused); kept apart from GPUs so they never count as VRAM
 	MissingDrivers    []GPUInfo    `json:"missing_drivers,omitempty"` // Linux: GPUs (discrete or integrated) with no Vulkan driver installed, so they sit unused
@@ -221,6 +222,8 @@ type NodeSettings struct {
 	// "" removes least recently used models the controller offers (Reclaim.Names
 	// and Direct), "refuse" fails the copy and deletes nothing.
 	StorageFull string `json:"storage_full,omitempty"`
+	// LocalOnly turns the node's own local-only guard on: no connection outside the local network (internal/netguard).
+	LocalOnly bool `json:"local_only,omitempty"`
 }
 
 type Welcome struct {
@@ -236,6 +239,7 @@ type Heartbeat struct {
 	RAMTotalBytes     uint64      `json:"ram_total_bytes"`
 	SwapUsedBytes     uint64      `json:"swap_used_bytes"`
 	GPUUtilPct        []int       `json:"gpu_util_pct"`
+	PowerW            float64     `json:"power_w,omitempty"`    // measured draw of the parts that report it (graphics cards, CPU package on Linux); 0 = unknown. Not the wall power
 	GPUTempC          []int       `json:"gpu_temp_c,omitempty"` // per GPU, °C; 0 = no sensor (Linux AMD and Intel via hwmon only)
 	VRAMUsedBytes     []uint64    `json:"vram_used_bytes"`
 	RunningJobs       []string    `json:"running_jobs"`
@@ -463,8 +467,24 @@ type ModelLoad struct {
 	Draft string `json:"draft,omitempty"`
 	// CPUMoe keeps mixture-of-experts weights in system RAM: "" (off), "all"
 	// (--cpu-moe) or a layer count N (--n-cpu-moe N: the experts of the first N layers).
-	CPUMoe    string `json:"cpu_moe,omitempty"`
+	CPUMoe string `json:"cpu_moe,omitempty"`
+	// SplitMode is how a node with two or more GPUs divides the model between them: "" (llama.cpp's
+	// default, by layers) or "tensor" (every layer split across the GPUs, experimental; opt-in).
+	SplitMode string `json:"split_mode,omitempty"`
 	DraftPath string `json:"draft_path,omitempty"` // set by the node
+	// SpecType is set by the node only (node_speccheck.go): "draft-mtp" or "ngram-mod" once a
+	// speed check showed it is faster for this model here. Never taken from the controller.
+	SpecType string `json:"spec_type,omitempty"`
+}
+
+// SpecCheck is a node's verdict on drafting without a draft model for one model (node_speccheck.go).
+type SpecCheck struct {
+	Model    string  `json:"model"`
+	Type     string  `json:"type"`
+	Keep     bool    `json:"keep"`
+	SpecTPS  float64 `json:"spec_tps,omitempty"`
+	PlainTPS float64 `json:"plain_tps,omitempty"`
+	Note     string  `json:"note,omitempty"`
 }
 
 // pooled says the model's memory is pooled from other nodes.
@@ -589,4 +609,4 @@ type NodePause struct {
 
 // nodeFeatures lists the controller-to-node messages added after 0.8.0, so the
 // controller can tell an older node apart instead of waiting for no answer.
-var nodeFeatures = []string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "job.transcribe"}
+var nodeFeatures = []string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe"}
