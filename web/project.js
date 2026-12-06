@@ -192,12 +192,17 @@ function pjModeSet(mode, quiet) {
   const node = $('chat-node');
   if (mode === 'research' && node.value !== 'research') { pjPrevNode = node.value; node.value = 'research'; }
   else if (mode !== 'research' && node.value === 'research') node.value = [...node.options].some((o) => o.value === pjPrevNode) && pjPrevNode !== 'research' ? pjPrevNode : chatProject ? 'planner' : 'auto';
-  pjMode = mode;
+  pjMode = mode; pjResearchOpt();
   document.querySelectorAll('#pj-mode [data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   $('chat-send').textContent = mode === 'task' ? 'Start task' : mode === 'research' ? 'Research' : 'Send';
   $('chat-taskopts').classList.toggle('hidden', mode !== 'task');
   if (mode === 'task') renderTaskOpts();
   if (!quiet) { if (!chatCur) chatPickRender(); $('chat-text').focus(); }
+}
+// In a project the Research tab is the way to pick research, so the model box lists it only while it is on.
+function pjResearchOpt() {
+  const o = [...$('chat-node').options].find((x) => x.value === 'research');
+  if (o) o.hidden = !!chatProject && pjMode !== 'research';
 }
 // Picking Research in the model box is the same as the Research switch.
 function pjModeFromNode() {

@@ -78,6 +78,7 @@ function fillChatNodes() {
   setHTML('chat-node', chatChoices().map((c) => `<option value="${esc(c.id)}">${esc(c.id === 'auto' || c.id === 'research' || c.id === 'planner' ? c.t : `${c.t} on ${c.s}`)}</option>`)
     .concat(groups.map((g) => `<option value="${esc(g.id)}">${esc(g.name)} (any of ${g.nodes.length} nodes)</option>`)).join(''));
   $('chat-node').value = [...$('chat-node').options].some((o) => o.value === cur) ? cur : (chatProject ? 'planner' : 'auto');
+  if (typeof pjResearchOpt === 'function') pjResearchOpt();
   if (!chatCur && chatVisible()) chatPickRender();
 }
 // Empty state: one card per way to answer; picking one sets the model box under the composer.
@@ -121,7 +122,10 @@ function chatPickRender() {
   const picked = ch.slice(chatLeadCount()).concat(groups.filter((g) => g.nodes.length > 1).map((g) => ({ id: g.id, t: g.name, s: 'any free node' }))).find((c) => c.id === sel);
   const label = picked ? `${picked.t} · ${picked.s}` : '';
   const specific = ready ? `<div class="mpick"><button type="button" class="link-btn" data-specific="1" aria-expanded="${chatSpecific}">${picked ? `Using ${esc(label)} · change…` : 'Pick a specific model…'}</button>${chatSpecific ? `<div class="mpick-list">${rows}${chatLoadMore()}</div>` : ''}</div>` : '';
-  setHTML('chat-msgs', pjEmptyHead() + `<div class="chat-pick-h"><span>Answer with</span><span class="grow"></span><span>${ready} ${ready === 1 ? 'model' : 'models'} ready</span></div><div class="chat-pick">${lead.join('')}${specific}</div>`
+  // A project page picks who answers in the box under the text (Ask | Task | Research and the model list), so it shows no cards.
+  const pickHTML = chatProject ? `<p class="hint chat-ready">${ready} ${ready === 1 ? 'model' : 'models'} ready</p>`
+    : `<div class="chat-pick-h"><span>Answer with</span><span class="grow"></span><span>${ready} ${ready === 1 ? 'model' : 'models'} ready</span></div><div class="chat-pick">${lead.join('')}${specific}</div>`;
+  setHTML('chat-msgs', pjEmptyHead() + pickHTML
     + (pjMode === 'task' ? startersHTML() : '')
     + (ready ? '' : (setupCardHTML() || (() => {
       const first = (state ? state.nodes : []).find((n) => n.online);
