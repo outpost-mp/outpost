@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // Settings live in <data>/settings.json. Secrets (Claude and OpenRouter API
@@ -26,6 +28,7 @@ type Settings struct {
 	DefaultCapUSD       float64        `json:"default_cap_usd"`
 	MonthlyCapAsked     bool           `json:"monthly_cap_asked,omitempty"` // the first-key prompt for a monthly cap was answered (set by the Spending cap call)
 	MonthlyCapUSD       float64        `json:"monthly_cap_usd,omitempty"`   // all cloud planner calls in a calendar month; 0 = off (spend.go)
+	LocalOnly           bool           `json:"local_only,omitempty"`        // local-only mode: no connection leaves the local network (internal/netguard)
 	LocalNode           bool           `json:"local_node,omitempty"`        // run a node on this controller (controller_localnode.go)
 	WakeForWork         bool           `json:"wake_for_work,omitempty"`     // Wake-on-LAN offline nodes when a task waits for a worker (wol.go)
 	DefaultPlanner      string         `json:"default_planner"`             // "claude", "openrouter" or "node:<id>"
@@ -101,6 +104,7 @@ func (c *Controller) loadSettings() {
 	} else if usedBak {
 		c.noteRecovered("settings.json was damaged; loaded the previous copy")
 	}
+	netguard.SetOn(c.settings.LocalOnly)
 	c.settings.TrustedProxies = setTrustedProxies(c.settings.TrustedProxies)
 	if _, ok := claudePrices[c.settings.ClaudeModel]; !ok {
 		c.settings.ClaudeModel = "claude-sonnet-5-5"
@@ -228,7 +232,7 @@ func (c *Controller) settingsView() map[string]any {
 		"openrouter_label": openRouterLabel(c.settings.OpenRouterModel),
 		"default_cap_usd":  c.settings.DefaultCapUSD, "default_planner": c.settings.DefaultPlanner, "auto_order": normAutoOrder(c.settings.AutoOrder), "monthly_cap_usd": c.settings.MonthlyCapUSD, "monthly_cap_asked": c.settings.MonthlyCapAsked,
 		"claude_models": models, "login_failures": fails, "locked_ips": locked,
-		"wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
+		"local_only": c.settings.LocalOnly, "wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
 		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
 		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate,
 		"auto_free": !c.settings.AutoFreeOff, "pooling_enabled": c.poolingOnLocked(), "pooling_notice": c.settings.PoolingNotice,
@@ -260,6 +264,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		HFToken         *string   `json:"hf_token"`
 		ClaudeModel     *string   `json:"claude_model"`
 		DefaultCapUSD   *float64  `json:"default_cap_usd"`
+		LocalOnly       *bool     `json:"local_only"`
 		WakeForWork     *bool     `json:"wake_for_work"`
 		LocalNode       *bool     `json:"local_node"`
 		DefaultPlanner  *string   `json:"default_planner"`
@@ -464,6 +469,12 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 			c.settings.ClaudeModel = *req.ClaudeModel
 		}
 	}
+	localOnlyChanged := false
+	if req.LocalOnly != nil && *req.LocalOnly != c.settings.LocalOnly {
+		c.settings.LocalOnly = *req.LocalOnly
+		netguard.SetOn(c.settings.LocalOnly)
+		localOnlyChanged = true
+	}
 	if req.WakeForWork != nil {
 		c.settings.WakeForWork = *req.WakeForWork
 	}
@@ -590,7 +601,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		}
 		c.settings.LlamaRepo = r // latestReleases refetches when the repository differs from the cached list's
 	}
-	idleChanged := false
+	idleChanged := localOnlyChanged
 	if req.IdleUnload != nil {
 		c.settings.IdleUnload = strings.TrimSpace(*req.IdleUnload)
 		idleChanged = true

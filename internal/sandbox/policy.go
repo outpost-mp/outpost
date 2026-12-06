@@ -230,7 +230,7 @@ func LooksDenied(exit int, stdout, stderr string) bool {
 
 // networkCommandRe finds commands that need to download something. Used by the
 // controller to turn the network on for those steps only.
-var networkCommandRe = regexp.MustCompile(`(?i)\b(go (get|mod download|mod tidy|install|work sync)|npm (i|install|ci|add|update)|npx |pnpm (i|install|add)|yarn( install| add)?|pip3? (install|download)|python3? -m pip|poetry install|cargo (fetch|build|install|add)|apt(-get)? |git (clone|fetch|pull|ls-remote)|curl |wget |bundle install|composer install|mvn |gradle|dotnet restore)\b`)
+var networkCommandRe = regexp.MustCompile(`(?i)\b(go (get|mod download|mod tidy|install|work sync)|npm (i|install|ci|add|update)|npx |pnpm (i|install|add)|yarn( install| add)?|pip3? (install|download)|uv (pip|sync|add)|python3? -m pip|poetry install|cargo (fetch|build|install|add)|apt(-get)? |git (clone|fetch|pull|ls-remote)|curl |wget |bundle install|composer install|mvn |gradle|dotnet restore)\b`)
 
 func NeedsNetwork(argv []string) bool {
 	return networkCommandRe.MatchString(strings.Join(argv, " "))

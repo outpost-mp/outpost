@@ -19,6 +19,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 func usage() {
@@ -59,6 +61,7 @@ func main() {
 		os.Exit(2)
 	}
 	logToFileFromEnv()
+	netguard.Install() // local-only mode (Settings → Security): guards http.DefaultTransport
 	var err error
 	switch os.Args[1] {
 	case "controller":

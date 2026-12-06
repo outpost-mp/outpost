@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 const configExportFormat = 1
@@ -102,6 +104,7 @@ func (c *Controller) applyConfigImport(e *configExport) (settings, templates, la
 		return 0, 0, 0, fmt.Errorf("settings: %w", err)
 	}
 	c.settings = next
+	netguard.SetOn(next.LocalOnly) // an imported file can carry the switch; handleConfigImport pushes it to the nodes
 	settings = len(e.Settings)
 	for _, t := range e.Templates {
 		if t == nil || t.ID == "" {
@@ -147,5 +150,6 @@ func (c *Controller) handleConfigImport(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
+	c.pushNodeSettings()
 	writeJSON(w, 200, map[string]int{"settings": s, "templates": t, "labels": l})
 }

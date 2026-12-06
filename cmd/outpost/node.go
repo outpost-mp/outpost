@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"outpost/internal/netguard"
 )
 
 const (
@@ -630,6 +631,7 @@ func (n *Node) applySettings(s NodeSettings) {
 	n.llama.setIdleAfter(time.Duration(s.IdleUnloadS) * time.Second)
 	n.llama.setYield(s.YieldGPU)
 	n.storageMax, n.storageFull = s.StorageLimit, s.StorageFull
+	netguard.SetOn(s.LocalOnly)
 }
 
 func (n *Node) runningIDs() []string {
@@ -1060,7 +1062,7 @@ func (n *Node) runJob(jd JobDispatch) {
 			extraRO = append(extraRO, selfExe) // a helper must be able to run itself under Landlock
 		}
 		pol := buildSandboxPolicy(sandboxInput{Mode: mode, Dir: dir, ToolDir: n.toolchainDir(), CacheDir: cacheDir, StoreDir: n.pkgStoreDir(),
-			GoBin: n.goBinDirIfAny(), HostEnv: os.Environ(), ExtraRO: extraRO, ExtraRW: filepath.SplitList(os.Getenv("OUTPOST_SANDBOX_EXTRA_RW")), Argv: spec.Argv, Env: spec.Env, Network: spec.Network})
+			GoBin: n.goBinDirIfAny(), HostEnv: os.Environ(), ExtraRO: extraRO, ExtraRW: filepath.SplitList(os.Getenv("OUTPOST_SANDBOX_EXTRA_RW")), Argv: spec.Argv, Env: spec.Env, Network: localOnlyNet(spec.Network)})
 		_ = os.MkdirAll(pol.Tmp, 0o700)
 		if e := sandboxWrap(cmd, pol); e != nil {
 			fail(e)
@@ -1265,3 +1267,12 @@ func (n *Node) advertisedRAM(total uint64) uint64 {
 
 // execSelfAllowed names the helpers a controller may ask a node to run from its own binary (ExecSpec.Self).
 var execSelfAllowed = map[string]bool{"browse-driver": true}
+
+// localOnlyNet is the network setting of a sandboxed command: in local-only mode a strict sandbox keeps the
+// network off even for a command that asked for it (package installs, git, downloads).
+func localOnlyNet(n string) string {
+	if netguard.On() {
+		return ""
+	}
+	return n
+}

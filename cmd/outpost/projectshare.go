@@ -68,6 +68,8 @@ var projectRouteNeeds = map[string]string{
 	"DELETE /api/projects/{id}/artifacts":             shareEdit,
 	"POST /api/projects/{id}/stash":                   shareEdit,
 	"POST /api/projects/{id}/draft-instructions":      shareEdit,
+	"POST /api/projects/{id}/pr-review":               "owner",
+	"POST /api/projects/{id}/pr-review/post":          "owner",
 	"POST /api/projects/{id}/suggestions/{sid}/{act}": shareEdit,
 	"DELETE /api/projects/{id}":                       "owner",
 	"POST /api/projects/{id}/duplicate":               "owner",
