@@ -70,6 +70,12 @@ class H(BaseHTTPRequestHandler):
         toks = sum(len(re.findall(r"[a-z0-9]+", t.lower())) for t in inp)
         out = json.dumps({"object": "list", "data": data, "model": body.get("model", "fake"), "usage": {"prompt_tokens": toks, "total_tokens": toks}}).encode()
         self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    def transcribe(self, parts):
+        import base64
+        wav = base64.b64decode([p for p in parts if p.get("type") == "input_audio"][0]["input_audio"]["data"])
+        secs = max(0, len(wav) - 44) / 32000.0
+        out = json.dumps({"choices": [{"message": {"role": "assistant", "content": "language English<asr_text>hello from the stub, %.1f seconds heard" % secs}}]}).encode()
+        self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
     def do_GET(self):
         self.send_response(200); self.send_header("content-type","application/json"); self.end_headers(); self.wfile.write(b'{"status":"ok"}')
     def do_POST(self):
@@ -82,6 +88,8 @@ class H(BaseHTTPRequestHandler):
         if self.path.endswith("/embeddings"):
             return self.embeddings(body)
         user = body["messages"][-1]["content"]
+        if isinstance(user, list) and any(p.get("type") == "input_audio" for p in user):
+            return self.transcribe(user)  # speech model (Qwen3-ASR style): "language English<asr_text>words"
         imgs = 0
         if isinstance(user, list):  # a message with images (vision models): text part plus image_url parts
             imgs = sum(1 for p in user if p.get("type") == "image_url")

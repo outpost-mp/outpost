@@ -284,6 +284,24 @@ request waits up to 2 minutes for a free slot, then returns 503. Choose **Chat o
 token for a tool: such a token works on `/v1/` and nothing else. The controller's certificate is
 self-signed, so the tool must trust it (or use your own certificate, see [Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
 
+### Dictation and audio files
+
+A **microphone button** appears in the chat box (next to ＋) once a speech model is in the library and a node with
+llama.cpp is online. Add **Qwen3-ASR 0.6B** on the **Models** page (*Add to library*; about 1 GB, many languages,
+fine on a CPU). Click the microphone, speak, click again (or press Esc) to stop; the text lands at the cursor so you
+can edit it before sending. A recording stops by itself after 5 minutes.
+
+**Audio files** (MP3, WAV, M4A, OGG, FLAC, WebM; attach, drop or paste, up to 100 MB and 60 minutes) become a
+transcript document, like YouTube captions: a chip with progress shows while it works, then it is an ordinary text
+document you can open and edit, and it goes to the model with your message. Send waits until it has finished.
+
+How it works: your browser records or reads the audio and turns it into 16 kHz mono WAV pieces of up to 30 seconds;
+the controller sends each piece to a node, which runs it through llama-server with the model's audio projector. The
+speech model loads on the node's CPU beside the chat model and stops after 5 idle minutes. **The audio is only ever held
+in memory** (browser, controller, node): nothing is written to any disk, and nodes keep nothing. Speech models are not
+chat models: they have no *Load* button and are never picked for chat or tasks. The route is
+`POST /api/speech/transcribe` (signed-in people only, not API tokens).
+
 ### Connect an agent (Hermes, aider, Open WebUI and others)
 
 An AI agent can use the cluster as its model backend, so the computing happens on your nodes:

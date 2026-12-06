@@ -46,6 +46,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 | `internal/gguf`, `internal/platform` | GGUF header parsing, per-OS helpers (disk, process groups, node lock, firewall text) |
 | `transfer/` | The peer file server on port 8444 |
 | `web/` | The UI: plain script files loaded in order by `index.html` (`theme.js`, `guard.js`, `app.js`, one file per page, `boot.js` last). No build step, no modules. A new file must be added to `index.html` (`web_scripts_test.go` checks) |
+| `speech.go`, `node_speech.go`, `web/speech.js` | Dictation and audio files: the controller route and node job `transcribe` (`speech.go`), the node-side speech server (`node_speech.go`, the embedding server with an audio projector) and the browser recording, WAV pieces and chat chips (`speech.js`) |
 | `embed.go`, `bundled/` | The root package that embeds `web/`, the licence, the notices and libgomp |
 | `docs/`, `testing/`, `scripts/`, `.github/` | Documentation, the rig and lab scripts, helper scripts, CI and release workflows |
 

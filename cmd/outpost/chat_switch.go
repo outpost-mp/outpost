@@ -77,7 +77,7 @@ func validNeed(s string) bool { return s == needGeneral || s == needCoding || s 
 // upload) is trusted for coding and general work, never for vision.
 // c.mu must be held.
 func (c *Controller) modelSuitsLocked(need, name string) bool {
-	if isEmbeddingName(name) {
+	if isAuxName(name) {
 		return false
 	}
 	vision := false
@@ -100,6 +100,9 @@ func (c *Controller) modelSuitsLocked(need, name string) bool {
 // modelKindLocked is a model's type: vision, coding, general, or "" when the
 // controller cannot tell. c.mu must be held.
 func (c *Controller) modelKindLocked(name string) string {
+	if isSpeechName(name) {
+		return ""
+	}
 	if m := c.models[name]; m != nil && m.hasVision() {
 		return needVision
 	}

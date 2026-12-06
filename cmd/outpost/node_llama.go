@@ -570,6 +570,20 @@ func (n *Node) mainModelPath(name string) (string, error) {
 	return filepath.Join(n.modelsDir(), name, files[0]), nil
 }
 
+// mmprojPath is the audio or vision projector file of a stored model, or "" when it has none.
+func (n *Node) mmprojPath(name string) string {
+	m, err := n.modelManifest(name)
+	if err != nil {
+		return ""
+	}
+	for _, f := range m.Files {
+		if strings.Contains(strings.ToLower(f.Path), "mmproj") {
+			return filepath.Join(n.modelsDir(), name, f.Path)
+		}
+	}
+	return ""
+}
+
 // hasMoeArg is true when the extra arguments already choose where experts go.
 func hasMoeArg(args []string) bool {
 	for _, a := range args {

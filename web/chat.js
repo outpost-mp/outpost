@@ -522,6 +522,7 @@ async function chatSlashLoad(text) {
 async function chatSend() {
   const text = $('chat-text').value.trim(), images = chatImg.payload(), docs = chatImg.docs();
   if (!text && !images.length && !docs.length) return;
+  if (chatImg.busy()) { toast('Wait for the transcript to finish, or remove it.', 4000); return; }
   if (/^\/load(\s|$)/i.test(text) && !images.length && !docs.length) { await chatSlashLoad(text); return; }
   if (!images.length && !docs.length && typeof chatCommandRun === 'function' && chatCommandRun(text)) return; // a slash command (chatcmds.js)
   if (pjMode === 'task') { await pjStartTask(text); return; } // Task: start it as a task (in the project, or unfiled for a plain chat)

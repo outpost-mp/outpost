@@ -51,3 +51,11 @@ See also [SECURITY.md](../SECURITY.md) for the security model and its limits (th
 ## Linux arm64 on Ubuntu older than 24.04 runs CPU only
 
 llama.cpp's Linux arm64 releases need glibc 2.38 (Ubuntu 24.04). A node on an older system (for example a Jetson on JetPack 6, Ubuntu 22.04, glibc 2.35) gets Outpost's own CPU-only compatible build instead (see install.md). There is no GPU/Vulkan build for it; use Ubuntu 24.04 or newer (JetPack 7) for that. The compatible build is made by a CI workflow after each llama.cpp release, so a brand new release can take up to a week to reach those nodes; the node keeps its current build meanwhile. Intel Macs without AVX2 likewise use a compatible build and run slower than newer Macs.
+
+## Dictation and audio files
+
+- The microphone needs a secure page: open Outpost by its `https://` address and accept its certificate first. Whether a browser lets a page with a self-signed certificate use the microphone differs by browser; Firefox on that setup has not been tried.
+- Audio is cut into pieces of at most 30 seconds and turned into text piece by piece, so a word cut at a boundary may be missed, and a 60 minute file takes a while on a CPU. Silence is skipped.
+- Which audio formats an audio file can be depends on the browser (MP3, WAV, OGG and FLAC are safe; M4A and AAC depend on the system on Firefox for Linux). Decoding a long file needs memory in the browser.
+- Transcription quality of the small Qwen3-ASR 0.6B model has not been measured on this cluster; the 1.7B model may be better for noisy audio.
+- Nodes older than this version are skipped for speech.

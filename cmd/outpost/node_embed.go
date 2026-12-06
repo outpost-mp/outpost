@@ -54,9 +54,18 @@ type embedMgr struct {
 	lastUsed time.Time
 	watching bool
 	key      string // LLAMA_API_KEY of the running server (see llamaServerEnv)
+	speech   bool   // a speech-to-text server (node_speech.go): started with the model's audio projector, not --embeddings
 }
 
 func newEmbedMgr(n *Node) *embedMgr { return &embedMgr{n: n} }
+
+// what names the server in messages and logs.
+func (e *embedMgr) what() string {
+	if e.speech {
+		return "speech"
+	}
+	return "embedding"
+}
 
 func (e *embedMgr) stop() {
 	e.mu.Lock()
@@ -96,7 +105,7 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 	}
 	path, err := e.n.mainModelPath(model)
 	if err != nil {
-		return 0, errf("no_model", false, "embedding model %s is not on this node", model)
+		return 0, errf("no_model", false, "%s model %s is not on this node", e.what(), model)
 	}
 	port, err := freePort()
 	if err != nil {
@@ -104,6 +113,13 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 	}
 	args := []string{"-m", path, "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--no-webui", "--embeddings",
 		"-c", strconv.Itoa(embedCtx), "-b", strconv.Itoa(embedCtx), "-ub", strconv.Itoa(embedCtx), "-np", "1", "-ngl", "0", "-a", model}
+	if e.speech {
+		mm := e.n.mmprojPath(model)
+		if mm == "" {
+			return 0, errf("no_model", false, "speech model %s has no audio projector on this node", model)
+		}
+		args = speechServerArgs(path, mm, port, model)
+	}
 	cmd := exec.Command(rt.ServerPath, args...)
 	cmd.Dir = filepath.Dir(rt.ServerPath)
 	key := randHex(16)
@@ -116,7 +132,7 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 	}
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }() // Wait runs once, here
-	log.Printf("embedding server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
+	log.Printf("%s server started (pid %d, port %d): %s", e.what(), cmd.Process.Pid, port, strings.Join(args, " "))
 	e.mu.Lock()
 	e.cmd, e.exited, e.port, e.model, e.lastUsed, e.key = cmd, exited, port, model, time.Now(), key
 	startWatch := !e.watching
@@ -132,7 +148,7 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 			e.mu.Lock()
 			e.cmd, e.exited, e.model = nil, nil, ""
 			e.mu.Unlock()
-			return 0, errf("internal", true, "the embedding server stopped while starting: %s", lastLines(tail.String(), 3))
+			return 0, errf("internal", true, "the %s server stopped while starting: %s", e.what(), lastLines(tail.String(), 3))
 		case <-ctx.Done():
 			e.stop()
 			return 0, errf("cancelled", true, "cancelled")
@@ -148,7 +164,7 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 		}
 	}
 	e.stop()
-	return 0, errf("timeout", true, "the embedding server did not become ready in time")
+	return 0, errf("timeout", true, "the %s server did not become ready in time", e.what())
 }
 
 // idleLoop stops the server after embedIdle without a request.
@@ -171,7 +187,7 @@ func (e *embedMgr) idleLoop() {
 			still := e.cmd != nil && time.Since(e.lastUsed) > embedIdle
 			e.mu.Unlock()
 			if still {
-				log.Printf("embedding server idle; stopping it")
+				log.Printf("%s server idle; stopping it", e.what())
 				e.stop()
 			}
 			e.callMu.Unlock()
