@@ -51,6 +51,10 @@ archives of each `llama-compat-<tag>` release). For a release made before that, 
 repository only, "Commit statuses: Read and write") on the lab's Gitea; a lab run that includes the `update` stage and passes then
 marks the dev build's commit `lab/update` (`testing/lab_status.py`). A newer dev commit needs a new lab run before the next
 promotion; the Promote workflow's `skip_lab` input overrides it.
+With the variable unset or `false`, each promotion only *reports* the lab's status for the dev commit in its run
+summary and is never blocked, so the lab test can be run before promotions for a while to see how it works. Only an update
+stage started by hand (Run workflow with the stage `update` and a spare node, controller on the dev build) posts the status;
+the nightly lab run does not.
 
 If the key above ever differs from `release_sign.go` in the source you trust, believe the source. The
 signature does not cover someone who can push to `main`, and the programs themselves stay unsigned.

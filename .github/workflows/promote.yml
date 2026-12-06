@@ -10,7 +10,8 @@ name: Promote dev to main
 #     and staticcheck succeeded (vulncheck is informational and not required).
 # It cannot run the lab update test (that lab is not reachable from GitHub). With the repository variable
 # OUTPOST_REQUIRE_LAB set to "true" it waits for the commit status lab/update the lab posts after its update
-# stage passed on that dev build; without the variable it does not look (see testing/lab_status.py).
+# stage passed on that dev build; without the variable it only reports that status in the run summary (see
+# testing/lab_status.py).
 # A promotion that changes only documentation moves main but publishes no release.
 on:
   schedule:
@@ -98,6 +99,13 @@ jobs:
                 exit 0
               fi
             fi
+          fi
+          if [ "$REQUIRE_LAB" != true ] && [ "$CODE" -gt 0 ]; then
+            # Report-only: show what the lab said about this commit without letting it decide anything.
+            LAB=$(gh api "repos/$GITHUB_REPOSITORY/commits/$DEV/status" --jq '[.statuses[]|select(.context=="lab/update")]|first|.state // "none"' 2>/dev/null || echo unknown)
+            MSG="Lab update test on $DEV: $LAB (report only; promotion is not gated by it. Set the repository variable OUTPOST_REQUIRE_LAB to true to require it.)"
+            echo "$MSG"
+            printf '%s\n' "$MSG" >> "$GITHUB_STEP_SUMMARY"
           fi
           git push origin "$DEV:refs/heads/main"
           echo "Promoted dev ($DEV) to main."
