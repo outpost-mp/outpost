@@ -1,0 +1,61 @@
+# Integration recipes
+
+Short recipes for wiring Outpost into tools people already run: Open WebUI, LiteLLM, n8n and Home Assistant. They use only what Outpost already has: the OpenAI-compatible API, the Ollama API, saved-task run addresses and the notification webhook (see [Chat, the API and cloud planners](chat-and-api.md) and [Operations](operations.md#notifications)). Nothing here needs a change on the cluster.
+
+**Before you start.**
+- Make an API token under Settings → API tokens (or Sign-in security). **Chat only** is right for anything that just asks a model questions; use **Run saved tasks** for a script that starts a saved task. Make one token per tool, so you can revoke one without touching the others.
+- The examples use `https://192.0.2.10:8443` for the controller and `<token>` for the token. Replace them with your own.
+- The controller's certificate is self-signed unless you installed your own. Tools running in Docker or on another machine must trust it, or be told to skip verification for this one host. Each recipe says where. Installing your own certificate is the cleaner fix ([Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
+- Use model `auto` unless you want one loaded model; `GET /v1/models` lists the names.
+
+**None of these have been tried against the real tools.** The Outpost side of each recipe (the endpoints) is tested; the menus and settings names of the other programs are written from their documentation and may differ in your version. Home Assistant in particular cannot be tested from the build machine.
+
+## Open WebUI
+
+Open WebUI talks to any OpenAI-compatible server.
+
+1. Admin Settings → Connections → OpenAI API → add a connection.
+2. URL `https://192.0.2.10:8443/v1`, key `<token>`.
+3. Save. The model list should show `auto` and the loaded models.
+
+If Open WebUI runs in Docker and refuses the certificate, mount your CA certificate into the container, or put the controller's certificate behind a name it trusts. Open WebUI's own web-search and document features stay separate from Outpost's.
+
+## LiteLLM
+
+Use LiteLLM when you want one gateway in front of Outpost and cloud models, with fallbacks.
+
+```yaml
+model_list:
+  - model_name: outpost
+    litellm_params:
+      model: openai/auto            # "openai/" means: speak the OpenAI API to api_base
+      api_base: https://192.0.2.10:8443/v1
+      api_key: <token>
+```
+
+Self-signed certificate: set `ssl_verify: false` under `litellm_settings` for a test, or point the `SSL_CERT_FILE` environment variable at a bundle that contains the controller's certificate. A fallback list that names `outpost` first and a cloud model second keeps a request working when every node is busy (Outpost answers `503` after waiting 2 minutes for a free slot).
+
+## n8n
+
+Two ways, both without a community node.
+
+- **AI nodes.** Add an *OpenAI Chat Model* credential: API key `<token>`, base URL `https://192.0.2.10:8443/v1`. Choose the model `auto` by typing it in (the model list may not load). Any AI Agent or Basic LLM Chain node can then use it.
+- **Plain HTTP.** An *HTTP Request* node: POST `https://192.0.2.10:8443/v1/chat/completions`, header `Authorization: Bearer <token>`, JSON body `{"model":"auto","messages":[{"role":"user","content":"..."}]}`. Read `choices[0].message.content` from the answer.
+- **Start a saved task** (a headless one, see [Tasks](using-tasks.md)) with an HTTP Request node: POST `https://192.0.2.10:8443/api/templates/<id>/run` with a **Run saved tasks** token, then poll `.../status` until it says `done` or `failed`.
+- **Hear from Outpost.** Set the notification webhook (Settings → Notifications) to an n8n *Webhook* node's production URL. Outpost posts JSON with `event`, `title`, `message`, `task_id`, `url` and `time`.
+
+For a self-signed certificate, n8n's HTTP Request node has an *Ignore SSL Issues* option; the OpenAI credential has no such option, so for the AI nodes install a certificate n8n trusts (or set `NODE_EXTRA_CA_CERTS` for the n8n process).
+
+## Home Assistant
+
+Two things work today, one is a best guess.
+
+**Notifications from Outpost into Home Assistant (works with any version).** Create an automation with a *Webhook* trigger, copy its URL, and paste it as Outpost's notification webhook. The payload fields (`event`, `title`, `message`, `task_id`, `url`) are available as `trigger.json`. Use it to announce a finished task on a speaker or phone.
+
+**Start a saved task from Home Assistant.** Add a `rest_command` that POSTs to `https://192.0.2.10:8443/api/templates/<id>/run` with the header `Authorization: Bearer <token>` (a **Run saved tasks** token), then call it from any automation. Set `verify_ssl: false` on the command if the certificate is self-signed.
+
+**Use the cluster as the voice assistant's brain (best guess).** Home Assistant's own *OpenAI Conversation* integration may not let you change the server address; the HACS integration *Extended OpenAI Conversation* does take a base URL and an API key, so give it `https://192.0.2.10:8443/v1`, the token and the model `auto`. The built-in *Ollama* integration asks for a server URL: try `https://192.0.2.10:8443/ollama`, which is Outpost's Ollama-compatible address. Whether Home Assistant accepts a path in that URL, and whether it talks to a self-signed certificate, is **not verified**. Small local models are slow to answer a voice request on a CPU-only node, so check the speed of the loaded model first. Tool calling for controlling devices needs a model that handles tools well.
+
+## Other tools
+
+Anything that speaks the OpenAI, Anthropic or Ollama API works the same way; see [The Anthropic and Ollama APIs](chat-and-api.md#the-anthropic-and-ollama-apis) and [Connect an agent](chat-and-api.md#connect-an-agent-hermes-aider-open-webui-and-others). Browser-based tools need their origin listed under *Connect a tool* (CORS).
