@@ -1080,7 +1080,7 @@ async function runProjMenu(act, id) {
       case 'duplicate': if (p.git_url) openPjDup(p); else await duplicateProject(id, false); break;
       case 'copy-link': await copyText(projLink(id)); toast('Link copied'); break;
       case 'download': location.href = `/api/projects/${encodeURIComponent(id)}/download`; break;
-      case 'settings': openPjSettings(id); break;
+      case 'settings': openPjSettings(id, 'instr'); break;
       case 'clear-chat': await pjClearConv(id); break;
       case 'delete': await deleteProject(id); break;
     }
