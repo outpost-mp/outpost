@@ -135,6 +135,7 @@ type Input struct {
 	Env      map[string]string // extra variables the job asked for
 	Network  string            // "allow" opens the network for this command in a strict sandbox
 	GoBin    string
+	ToolBins []string // folders of tools Outpost installed (uv, ...), put on PATH; inside ToolDir, so read-only
 }
 
 // Build turns the job into the rules the child applies. It does not
@@ -161,12 +162,18 @@ func Build(in Input) *Policy {
 	if in.GoBin != "" {
 		path = in.GoBin + ":" + path
 	}
+	if len(in.ToolBins) > 0 {
+		path = strings.Join(in.ToolBins, ":") + ":" + path
+	}
 	env := []string{
 		"PATH=" + path, "HOME=" + tmp, "TMPDIR=" + tmp, "LANG=C.UTF-8",
 		"GOCACHE=" + filepath.Join(in.CacheDir, "go-build"), "GOPATH=" + filepath.Join(in.CacheDir, "gopath"),
 		"GOMODCACHE=" + filepath.Join(in.CacheDir, "gomod"),
 		"npm_config_cache=" + filepath.Join(in.CacheDir, "npm"), "PIP_CACHE_DIR=" + filepath.Join(in.CacheDir, "pip"),
 		"XDG_CACHE_HOME=" + filepath.Join(in.CacheDir, "xdg"), "CARGO_HOME=" + filepath.Join(in.CacheDir, "cargo"),
+		// uv: its package cache and any Python it downloads live in the task cache and go with it
+		"UV_CACHE_DIR=" + filepath.Join(in.CacheDir, "uv"), "UV_PYTHON_INSTALL_DIR=" + filepath.Join(in.CacheDir, "uv-python"),
+		"UV_LINK_MODE=copy", "UV_PYTHON_PREFERENCE=system", "UV_NO_CONFIG=1",
 	}
 	for _, k := range sandboxPassEnv {
 		for _, kv := range in.HostEnv {
@@ -230,7 +237,7 @@ func LooksDenied(exit int, stdout, stderr string) bool {
 
 // networkCommandRe finds commands that need to download something. Used by the
 // controller to turn the network on for those steps only.
-var networkCommandRe = regexp.MustCompile(`(?i)\b(go (get|mod download|mod tidy|install|work sync)|npm (i|install|ci|add|update)|npx |pnpm (i|install|add)|yarn( install| add)?|pip3? (install|download)|uv (pip|sync|add)|python3? -m pip|poetry install|cargo (fetch|build|install|add)|apt(-get)? |git (clone|fetch|pull|ls-remote)|curl |wget |bundle install|composer install|mvn |gradle|dotnet restore)\b`)
+var networkCommandRe = regexp.MustCompile(`(?i)\b(go (get|mod download|mod tidy|install|work sync)|npm (i|install|ci|add|update)|npx |pnpm (i|install|add)|yarn( install| add)?|pip3? (install|download)|uv (pip|sync|add|venv|run|python)|python3? -m pip|poetry install|cargo (fetch|build|install|add)|apt(-get)? |git (clone|fetch|pull|ls-remote)|curl |wget |bundle install|composer install|mvn |gradle|dotnet restore)\b`)
 
 func NeedsNetwork(argv []string) bool {
 	return networkCommandRe.MatchString(strings.Join(argv, " "))
