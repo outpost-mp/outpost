@@ -221,6 +221,8 @@ type NodeSettings struct {
 	// "" removes least recently used models the controller offers (Reclaim.Names
 	// and Direct), "refuse" fails the copy and deletes nothing.
 	StorageFull string `json:"storage_full,omitempty"`
+	// LocalOnly turns the node's own local-only guard on: no connection outside the local network (internal/netguard).
+	LocalOnly bool `json:"local_only,omitempty"`
 }
 
 type Welcome struct {

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // Web lookups: URLs pasted in a task message are fetched by the controller as readable text and
@@ -83,7 +85,7 @@ func webClient(allowPrivate bool) *http.Client {
 			return nil
 		}
 	}
-	tr := &http.Transport{DialContext: d.DialContext, Proxy: nil, DisableKeepAlives: true,
+	tr := &http.Transport{DialContext: netguard.DialContext(d.DialContext), Proxy: nil, DisableKeepAlives: true,
 		TLSHandshakeTimeout: 8 * time.Second, ResponseHeaderTimeout: webTimeout}
 	return &http.Client{Transport: tr, Timeout: webTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
