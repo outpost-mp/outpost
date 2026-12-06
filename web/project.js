@@ -779,7 +779,7 @@ function openPjSettings(id = pageArg) {
     ${p.git_url && pjIsOwner(p) ? `<h4 class="pj-h4">Git</h4><p class="hint"><code>${esc(p.git_url)}</code> → branch <code>${esc(p.git_branch)}</code>${p.last_push ? ' · last push ' + ago(p.last_push) : ''}${p.last_pr ? ` · <a href="${esc(p.last_pr)}" target="_blank" rel="noopener">last pull request</a>` : ''}</p>
     <label class="toggle"><input type="checkbox" data-pf="git_push" data-id="${esc(p.id)}" ${p.git_push ? 'checked' : ''}> push each finished round to the branch</label>
     <label class="toggle"><input type="checkbox" data-pf="git_pr" data-id="${esc(p.id)}" ${p.git_pr ? 'checked' : ''}> also open a GitHub pull request</label>
-    ${/^https:\/\/(www\.)?github\.com\//i.test(p.git_url) ? `<h4 class="pj-h4">Review a pull request</h4><p class="hint">Paste a pull request from this repository. A model on your cluster reads the changes and writes a draft review here. Nothing is posted to GitHub unless you press Post, and the draft is not kept anywhere.</p>
+    ${/^https:\/\/(www\.)?github\.com\//i.test(p.git_url) ? `<h4 class="pj-h4">Review a pull request</h4><p class="hint">Paste a pull request from this repository. The project's planner reads the changes and writes a draft review here: a model on your cluster, or Claude or OpenRouter if you chose one (then the changes are sent to that service). Nothing is posted to GitHub unless you press Post, and the draft is not kept anywhere.</p>
     <div class="pr-row"><input data-pf="pr_url" data-id="${esc(p.id)}" placeholder="https://github.com/owner/repo/pull/12" autocomplete="off" aria-label="Pull request address"><button type="button" class="small primary" data-act="pr-review-draft" data-id="${esc(p.id)}">Draft a review</button></div>
     <div class="hidden" data-prbox="${esc(p.id)}"><p class="hint" data-pf="pr_note" data-id="${esc(p.id)}"></p><textarea rows="12" data-pf="pr_text" data-id="${esc(p.id)}" aria-label="Draft review" spellcheck="false"></textarea>
     <p><button type="button" class="small" data-act="pr-review-post" data-id="${esc(p.id)}" title="Needs the project's GitHub token with permission to comment">Post as a comment on GitHub…</button></p></div>` : ''}` : ''}
@@ -856,16 +856,17 @@ async function projectAction(act, el) {
     try {
       const r = await post(`/api/projects/${id}/pr-review`, { url });
       f('pr_text').value = r.draft; f('pr_note').textContent = `${r.title} · ${r.files} file${r.files === 1 ? '' : 's'}${r.cut ? ' · the diff was too big, so the model saw only part of it' : ''}. A model's draft: read and edit it before posting.`;
-      document.querySelector(`#modal-pj-settings [data-prbox="${id}"]`).classList.remove('hidden');
+      const bx = document.querySelector(`#modal-pj-settings [data-prbox="${id}"]`); bx.classList.remove('hidden'); bx.dataset.url = url; // Post goes to the address that was reviewed
     } catch (x) { toast(x.message, 8000); }
     el.disabled = false; el.textContent = 'Draft a review';
   } else if (act === 'pr-review-post') {
     const text = f('pr_text').value.trim();
     if (!text) { toast('The draft is empty', 4000); return; }
-    if (!await askConfirm(`Post this as a comment on ${f('pr_url').value.trim()}? Anyone who can see the pull request will see it, under the name of the account the project's GitHub token belongs to.`)) return;
+    const target = el.closest('[data-prbox]').dataset.url;
+    if (!await askConfirm(`Post this as a comment on ${target}? Anyone who can see the pull request will see it, under the name of the account the project's GitHub token belongs to.`)) return;
     el.disabled = true;
     try {
-      const r = await post(`/api/projects/${id}/pr-review/post`, { url: f('pr_url').value.trim(), body: text });
+      const r = await post(`/api/projects/${id}/pr-review/post`, { url: target, body: text });
       toast('Posted' + (r.url ? ': ' + r.url : ''), 7000);
     } catch (x) { toast(x.message, 8000); }
     el.disabled = false;

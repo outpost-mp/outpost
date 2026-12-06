@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestParsePRURL(t *testing.T) {
@@ -78,10 +79,20 @@ func TestPRReviewPost(t *testing.T) {
 		t.Fatalf("empty comment: %d", w.Code)
 	}
 	w = call(`{"url":"https://github.com/O/R/pull/5","body":"looks fine"}`)
-	if w.Code != 200 || gotPath != "/repos/o/r/issues/5/comments" || gotAuth != "Bearer tok123" || !strings.Contains(gotBody, "looks fine") || !strings.Contains(gotBody, "local model") {
+	if w.Code != 200 || gotPath != "/repos/o/r/issues/5/comments" || gotAuth != "Bearer tok123" || !strings.Contains(gotBody, "looks fine") || !strings.Contains(gotBody, "a model through Outpost") {
 		t.Fatalf("post: %d %s path=%q auth=%q body=%q", w.Code, w.Body, gotPath, gotAuth, gotBody)
 	}
 	if strings.Contains(w.Body.String(), "tok123") {
 		t.Errorf("the token must never come back")
+	}
+}
+
+func TestCutRuneKeepsCharacters(t *testing.T) {
+	s := "ab\u00e9cd" // é is two bytes at 2..3
+	if n := cutRune(s, 3); n != 2 || !utf8.ValidString(s[:n]) {
+		t.Errorf("cut at %d", n)
+	}
+	if n := cutRune(s, 99); n != 99 {
+		t.Errorf("past the end is left alone: %d", n)
 	}
 }

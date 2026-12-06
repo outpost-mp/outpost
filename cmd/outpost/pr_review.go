@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -129,7 +130,7 @@ func fetchPR(ctx context.Context, repo string, n int, token string) (info prInfo
 		return
 	}
 	if len(d) > prDiffMax {
-		d, truncated = d[:prDiffMax], true
+		d, truncated = d[:cutRune(d, prDiffMax)], true
 	}
 	return info, string(d), truncated, nil
 }
@@ -147,7 +148,7 @@ func prReviewPrompt(p *Project, info prInfo, diff string, truncated bool, budget
 		firstLine(info.Title, 300), info.User.Login, info.Head.Ref, info.Base.Ref, info.ChangedFiles, info.Additions, info.Deletions, clipText(info.Body, min(4000, budget/4)))
 	left := max(budget-b.Len()-200, 1000)
 	if len(diff) > left {
-		diff, truncated = diff[:left], true
+		diff, truncated = diff[:cutRune(diff, left)], true
 	}
 	b.WriteString(diff)
 	if truncated {
@@ -155,6 +156,14 @@ func prReviewPrompt(p *Project, info prInfo, diff string, truncated bool, budget
 	}
 	b.WriteString("=== END OF PULL REQUEST ===\n")
 	return b.String()
+}
+
+// cutRune steps back from n to the start of a character so a cut never splits one.
+func cutRune[T string | []byte](s T, n int) int {
+	for n > 0 && n < len(s) && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return n
 }
 
 // prReviewBusy keeps one draft per project running at a time, so a double click cannot tie up two nodes.
@@ -167,30 +176,31 @@ type prReviewReq struct {
 
 // prReviewTarget checks that the caller owns the project and that the address is a pull request in
 // the project's own GitHub repository, and returns the token.
-func (c *Controller) prReviewTarget(r *http.Request, rawURL string) (p *Project, repo string, n int, token string, code int, err error) {
+func (c *Controller) prReviewTarget(r *http.Request, rawURL string) (p *Project, repo string, n int, token, name string, code int, err error) {
 	p = c.getProject(r.PathValue("id"))
 	if p == nil {
-		return nil, "", 0, "", 404, errors.New("no such project")
+		return nil, "", 0, "", "", 404, errors.New("no such project")
 	}
 	if !owns(c.me(r).ID, p.Owner) {
-		return nil, "", 0, "", 403, errors.New("only the project's owner can review pull requests: it uses the project's own GitHub token")
+		return nil, "", 0, "", "", 403, errors.New("only the project's owner can review pull requests: it uses the project's own GitHub token")
 	}
 	p.mu.Lock()
 	own, ok := githubRepoOf(p.GitURL)
 	tokEnc := p.GitTokenEnc
+	name = p.Name
 	p.mu.Unlock()
 	if !ok {
-		return nil, "", 0, "", 400, errors.New("this project is not connected to a github.com repository")
+		return nil, "", 0, "", "", 400, errors.New("this project is not connected to a github.com repository")
 	}
 	repo, n, ok = parsePRURL(rawURL)
 	if !ok {
-		return nil, "", 0, "", 400, errors.New("paste the address of a pull request, like https://github.com/owner/repo/pull/12")
+		return nil, "", 0, "", "", 400, errors.New("paste the address of a pull request, like https://github.com/owner/repo/pull/12")
 	}
 	if !strings.EqualFold(repo, own) {
-		return nil, "", 0, "", 400, fmt.Errorf("that pull request is in %s; this project is connected to %s", repo, own)
+		return nil, "", 0, "", "", 400, fmt.Errorf("that pull request is in %s; this project is connected to %s", repo, own)
 	}
 	token, _ = c.decrypt(tokEnc)
-	return p, own, n, strings.TrimSpace(token), 0, nil
+	return p, own, n, strings.TrimSpace(token), name, 0, nil
 }
 
 // handlePRReview: POST /api/projects/{id}/pr-review {url} returns {"draft", "title", "url", "files", "cut"}.
@@ -200,7 +210,7 @@ func (c *Controller) handlePRReview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}
-	p, repo, n, token, code, err := c.prReviewTarget(r, req.URL)
+	p, repo, n, token, pname, code, err := c.prReviewTarget(r, req.URL)
 	if err != nil {
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
@@ -222,7 +232,7 @@ func (c *Controller) handlePRReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := c.projectComplete(ctx, p, c.me(r).ID, projectCall{
-		Spend: "prreview_" + p.ID, SpendLabel: p.Name + " · pull request review", Job: "Pull request review", Label: "Reviewing a pull request",
+		Spend: "prreview_" + p.ID, SpendLabel: pname + " · pull request review", Job: "Pull request review", Label: "Reviewing a pull request",
 		System: prReviewSystem, Budget: 60000, MaxOut: 2500, Temperature: 0.2,
 		User: func(budget int) string { return prReviewPrompt(p, info, diff, cut, budget) },
 	})
@@ -249,7 +259,7 @@ func cleanFence(s string) string {
 	return s
 }
 
-const prCommentFooter = "\n\n---\n_Draft review written by a local model through Outpost and posted by the project's owner._"
+const prCommentFooter = "\n\n---\n_Draft review written by a model through Outpost and posted by the project's owner._"
 
 // handlePRReviewPost: POST /api/projects/{id}/pr-review/post {url, body} posts the (edited) draft as a comment.
 func (c *Controller) handlePRReviewPost(w http.ResponseWriter, r *http.Request) {
@@ -258,7 +268,7 @@ func (c *Controller) handlePRReviewPost(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}
-	_, repo, n, token, code, err := c.prReviewTarget(r, req.URL)
+	_, repo, n, token, _, code, err := c.prReviewTarget(r, req.URL)
 	if err != nil {
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
