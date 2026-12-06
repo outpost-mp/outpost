@@ -122,7 +122,11 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 	c.mu.Unlock()
 	if len(cands) == 0 {
 		if feature != "" {
-			return "", errors.New("no online node can turn speech into text: it needs llama.cpp and this version of Outpost")
+			what := "turn speech into text"
+			if feature == "job.rerank" {
+				what = "rerank search results"
+			}
+			return "", errors.New("no online node can " + what + ": it needs llama.cpp and this version of Outpost")
 		}
 		return "", errors.New("no online node has llama.cpp installed, so nothing can compute embeddings")
 	}

@@ -224,6 +224,7 @@ func (n *Node) localNodeWatchStdin() {
 	n.sd.stop()
 	n.embed.stop()
 	n.speech.stop()
+	n.rerank.stop()
 	n.rpc.stop(true)
 	os.Exit(0)
 }

@@ -43,6 +43,8 @@ type CatalogEntry struct {
 	Embedding bool `json:"embedding,omitempty"`
 	// Speech marks a speech-to-text model (speech.go): an audio projector rides along, but it is never a chat, vision or task model.
 	Speech bool `json:"speech,omitempty"`
+	// Rerank marks a reranker model (rerank.go): it re-orders search results and is never a chat, vision or task model.
+	Rerank bool `json:"rerank,omitempty"`
 	// ResidentBytes is how much of the files must stay in memory when that is less than Bytes: a model
 	// with a big lookup table that llama.cpp reads from disk on demand (DeepSeek V4.1 Flash's Engram).
 	// The fit estimates use it in place of Bytes; 0 means all of it.
@@ -164,6 +166,11 @@ var modelCatalog = []CatalogEntry{
 	{ID: "qwen3-asr-0.6b-q8", Speech: true, Label: "Qwen3-ASR 0.6B (Q8_0)", Repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
 		Files: []string{"Qwen3-ASR-0.6B-Q8_0.gguf"}, MMProj: "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", Bytes: 1019000000, For: "speech to text: dictation and audio files",
 		Notes: "Turns speech into text for the microphone button and for audio files attached to a chat. Small, runs on any node's CPU, many languages. Not a chat model.", Ctx: 4096, MinRAMGB: 2},
+	// Reranker (search, rerank.go): a small model that re-scores the best search results against the question, on a node's CPU.
+	// The repository and file name are from the Hugging Face listing for ggml-org but not checked from the build box.
+	{ID: "qwen3-reranker-0.6b-q8", Rerank: true, Label: "Qwen3-Reranker 0.6B (Q8_0)", Repo: "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF",
+		Files: []string{"qwen3-reranker-0.6b-q8_0.gguf"}, Bytes: 640000000, For: "better search results in documents, Artifacts and research",
+		Notes: "Re-orders the best search results by how well they answer the question, before the chat model reads them. Small, runs on any node's CPU. Used by itself once it is in the library and a node has it; not a chat model.", Ctx: 4096, MinRAMGB: 2},
 	// Embedding models: small, run on the CPU of any node with llama.cpp, used by /v1/embeddings and knowledge bases.
 	// File names and sizes are from the Hugging Face listings but not checked from the build box (it cannot reach Hugging Face).
 	{ID: "nomic-embed-text-v1.5-q8", Embedding: true, Label: "Nomic Embed Text v1.5 (Q8_0)", Repo: "nomic-ai/nomic-embed-text-v1.5-GGUF",
@@ -207,8 +214,18 @@ func isSpeechName(name string) bool {
 	return strings.Contains(l, "-asr") || strings.Contains(l, "whisper")
 }
 
-// isAuxName is true for models that are neither chat nor task models: embedding and speech models.
-func isAuxName(name string) bool { return isEmbeddingName(name) || isSpeechName(name) }
+// isRerankName says whether a library model is a reranker: the catalog says so, or its name does.
+func isRerankName(name string) bool {
+	if ce := catalogEntry(name); ce != nil {
+		return ce.Rerank
+	}
+	return strings.Contains(strings.ToLower(name), "rerank")
+}
+
+// isAuxName is true for models that are neither chat nor task models: embedding, speech and reranker models.
+func isAuxName(name string) bool {
+	return isEmbeddingName(name) || isSpeechName(name) || isRerankName(name)
+}
 
 type ModelRec struct {
 	Name       string      `json:"name"`
@@ -224,6 +241,7 @@ type ModelRec struct {
 	Error      string      `json:"error,omitempty"`
 	Vision     bool        `json:"vision"`              // has a vision projector (mmproj) file, so it can read images
 	Speech     bool        `json:"speech,omitempty"`    // a speech-to-text model (speech.go): kept out of chat and task model choices
+	Rerank     bool        `json:"rerank,omitempty"`    // a reranker (rerank.go): kept out of chat and task model choices
 	Embedding  bool        `json:"embedding,omitempty"` // an embedding model (embed.go): kept out of chat and task model choices
 	Added      time.Time   `json:"added"`
 	Tier       string      `json:"tier,omitempty"`       // small | medium | large; empty = guessed from the name
@@ -272,6 +290,7 @@ func (c *Controller) loadModels() {
 		m.Vision = m.hasVision()
 		m.Embedding = isEmbeddingName(m.Name)
 		m.Speech = isSpeechName(m.Name)
+		m.Rerank = isRerankName(m.Name)
 		c.models[m.Name] = &m
 		if m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
 			go c.fillModelShape(&m) // models added before the header was read
@@ -283,6 +302,7 @@ func (c *Controller) saveModelLocked(m *ModelRec) {
 	m.Vision = m.hasVision()
 	m.Embedding = isEmbeddingName(m.Name)
 	m.Speech = isSpeechName(m.Name)
+	m.Rerank = isRerankName(m.Name)
 	dir := filepath.Join(c.modelsStoreDir(), m.Name)
 	_ = os.MkdirAll(dir, 0o755)
 	b, _ := json.MarshalIndent(m, "", "  ")

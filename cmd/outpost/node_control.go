@@ -345,6 +345,7 @@ func (n *Node) quit() {
 	n.llama.stop()
 	n.embed.stop()
 	n.speech.stop()
+	n.rerank.stop()
 	n.rpc.stop(false)
 	n.connMu.Lock()
 	if n.conn != nil {

@@ -73,6 +73,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 	n.llama.stop()
 	n.embed.stop() // the new process reloads the model (autoload)
 	n.speech.stop()
+	n.rerank.stop()
 	status("restarting", "")
 	time.Sleep(300 * time.Millisecond) // let the status message go out
 

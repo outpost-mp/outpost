@@ -400,6 +400,11 @@ func (c *Controller) stashSearch(ctx context.Context, ids []string, q string, k 
 			}
 		}
 	}
+	kk := k // candidates asked of each stash: more when a reranker will pick the best k among them (rerank.go)
+	rr := c.rerankAvailable()
+	if rr {
+		kk = min(max(k*3, 12), rerankMaxDocs)
+	}
 	var all []hitView
 	words := 0
 	for _, s := range stashes {
@@ -417,7 +422,7 @@ func (c *Controller) stashSearch(ctx context.Context, ids []string, q string, k 
 			if use == nil && len(ix.ps) > 0 {
 				words++
 			}
-			hits = ix.search(q, use, k)
+			hits = ix.search(q, use, kk)
 		}
 		for _, h := range hits {
 			h.Stash = s.ID
@@ -426,6 +431,9 @@ func (c *Controller) stashSearch(ctx context.Context, ids []string, q string, k 
 		s.mu.Unlock()
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].Fused > all[j].Fused })
+	if rr {
+		all, _ = c.rerankHits(ctx, q, all, k) // on any failure the search's own order stands
+	}
 	if len(all) > k {
 		all = all[:k]
 	}
