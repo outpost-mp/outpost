@@ -1,1 +1,14 @@
-{}
+{
+ "qwen3-coder-30b-a3b-q4km": {
+  "tools_first_tool_right": 83,
+  "planner_valid_first_try": 50,
+  "planner_asked_instead": 0,
+  "planner_median_seconds": 89
+ },
+ "qwen3.5-9b-q4km": {
+  "tools_first_tool_right": 87,
+  "planner_valid_first_try": 75,
+  "planner_asked_instead": 0,
+  "planner_median_seconds": 104
+ }
+}

@@ -38,7 +38,8 @@ var actionKinds = []string{actStartTask, actLoadModel, actUnload}
 const clusterSystem = "\n\nYou can look at the cluster and act on it with tools (cluster_status, list_models, list_tasks, task_status, task_files, and for some people start_task, load_model, unload_model). " +
 	"Call a tool only when the person asks about the nodes, models or their tasks, or asks you to load, unload or start something; answer everything else directly. " +
 	"Anything that changes the cluster asks the person first: say in one line what you are about to do, then call the tool. " +
-	"Never claim a change you did not get a result for. If the person said no, do not try again. Use only model and node names the tools returned."
+	"To load, switch or unload, call load_model or unload_model straight away with the node and model as the person wrote them (\"switch node01 to the 7B model\" is load_model, \"free up memory on node01\" is unload_model): the app checks the names and asks them to confirm, and a wrong name comes back with the choices. Do not look names up first. " +
+	"Never claim a change you did not get a result for. If the person said no, do not try again. Never invent a node or model name the person did not write."
 
 type clusterKey struct{}
 
@@ -165,10 +166,10 @@ var clusterToolDefs = map[string]agentTool{
 		Params: objSchema([]string{"task_id"}, map[string]any{"task_id": str("task id"), "path": str("optional file path from the list")})},
 	actStartTask: {Name: actStartTask, Description: "Starts a coding task on the cluster after the person says yes; a planner splits it for the nodes. Use when: the person asks to build or change code. Not for: questions, or checking a task (use task_status). Write the whole request, understandable on its own.",
 		Params: objSchema([]string{"prompt"}, map[string]any{"prompt": str("what to build or change, in full, e.g. a Python CLI that converts CSV to JSON, with tests")})},
-	actLoadModel: {Name: actLoadModel, Description: "Loads a library model on a node after the person says yes, replacing what it has loaded. Use when: asked to load or switch a model. Not for: listing models (use list_models). Use names from list_models and cluster_status.",
-		Params: objSchema([]string{"model", "node"}, map[string]any{"model": str("model name from list_models, e.g. qwen3-coder-30b"), "node": str("node name from cluster_status")})},
-	actUnload: {Name: actUnload, Description: "Unloads the model a node has loaded after the person says yes; the file stays on disk. Use when: asked to free a node's memory. Not for: switching models (use load_model).",
-		Params: objSchema([]string{"node"}, map[string]any{"node": str("node name from cluster_status")})},
+	actLoadModel: {Name: actLoadModel, Description: "Loads a library model on a node after the person says yes, replacing what it has loaded. Use when: asked to load, switch or put a model on a node; call it at once with the names as written. Not for: listing models (use list_models).",
+		Params: objSchema([]string{"model", "node"}, map[string]any{"model": str("model name as the person wrote it, e.g. qwen3-coder-30b or 7B"), "node": str("node name as the person wrote it, e.g. node01")})},
+	actUnload: {Name: actUnload, Description: "Unloads the model a node has loaded after the person says yes; the file stays on disk. Use when: asked to unload or free up a node's memory; call it at once. Not for: switching models (use load_model).",
+		Params: objSchema([]string{"node"}, map[string]any{"node": str("node name as the person wrote it, e.g. node01")})},
 }
 
 // names of the tools this person's chat is offered, in order.

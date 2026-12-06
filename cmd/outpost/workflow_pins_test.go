@@ -71,3 +71,23 @@ func TestSigningKeyOnlyInReleaseJob(t *testing.T) {
 		}
 	}
 }
+
+// The promote token can push workflow files to main, so it may be read only by promote.yml, in a job that names the
+// `promote` environment (limited to main in the repository settings).
+func TestPromoteTokenOnlyInPromoteJob(t *testing.T) {
+	files, _ := filepath.Glob("../../.github/workflows/*.yml")
+	if len(files) == 0 {
+		t.Skip("no workflows next to the tests")
+	}
+	for _, f := range files {
+		b, _ := os.ReadFile(f)
+		name := filepath.Base(f)
+		has := strings.Contains(string(b), "secrets.OUTPOST_PROMOTE_TOKEN")
+		switch {
+		case name != "promote.yml" && has:
+			t.Errorf("%s reads the promote token; only promote.yml may", name)
+		case name == "promote.yml" && (!has || !strings.Contains(string(b), "environment: promote")):
+			t.Errorf("promote.yml must read the promote token only in a job with `environment: promote`")
+		}
+	}
+}

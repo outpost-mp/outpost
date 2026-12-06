@@ -121,3 +121,63 @@ func TestCheckGitHubWantsASignedRelease(t *testing.T) {
 		}
 	}
 }
+
+// Compatible llama.cpp builds must be listed in the release's signed SHA256SUMS.
+func TestCompatBuildNeedsSignedChecksums(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	old := releaseSigningKey
+	releaseSigningKey = base64.StdEncoding.EncodeToString(pub)
+	defer func() { releaseSigningKey = old }()
+	const name = "llama-b1-bin-ubuntu22-arm64.tar.gz"
+	archive := "archive bytes"
+	h := sha256.Sum256([]byte(archive))
+	sum := hex.EncodeToString(h[:])
+	sums := sum + "  " + name + "\n"
+	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(sums)))
+	files := map[string]string{"SHA256SUMS": sums, "SHA256SUMS.sig": sig}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if v, ok := files[strings.TrimPrefix(r.URL.Path, "/"+ghDefaultRepo+"/releases/download/llama-compat-b1/")]; ok {
+			fmt.Fprint(w, v)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	mk := func(withSig bool) []ghRelease {
+		base := srv.URL + "/" + ghDefaultRepo + "/releases/download/llama-compat-b1/"
+		as := []struct {
+			Name   string `json:"name"`
+			Size   int64  `json:"size"`
+			URL    string `json:"browser_download_url"`
+			Digest string `json:"digest"`
+		}{{Name: name, URL: base + name}, {Name: "SHA256SUMS", URL: base + "SHA256SUMS"}}
+		if withSig {
+			as = append(as, as[1])
+			as[2].Name = "SHA256SUMS.sig"
+			as[2].URL = base + "SHA256SUMS.sig"
+		}
+		return []ghRelease{{TagName: "b1", Assets: as}}
+	}
+	ctx := context.Background()
+	if err := verifyCompatSigned(ctx, mk(true), "linux-arm64-cpu-compat", "b1", name, sum); err != nil {
+		t.Fatalf("a signed build was refused: %v", err)
+	}
+	if err := verifyCompatSigned(ctx, mk(false), "linux-arm64-cpu-compat", "b1", name, sum); err == nil {
+		t.Fatal("a build without SHA256SUMS.sig was accepted")
+	}
+	if err := verifyCompatSigned(ctx, mk(true), "linux-arm64-cpu-compat", "b1", name, "00"+sum[2:]); err == nil {
+		t.Fatal("a changed archive was accepted")
+	}
+	files["SHA256SUMS"] = sums + "x\n" // signature no longer matches
+	if err := verifyCompatSigned(ctx, mk(true), "linux-arm64-cpu-compat", "b1", name, sum); err == nil {
+		t.Fatal("changed checksums were accepted")
+	}
+	// Upstream builds and another repository are not checked.
+	if err := verifyCompatSigned(ctx, mk(false), "linux-arm64-cpu", "b1", name, sum); err != nil {
+		t.Fatalf("an upstream build was checked: %v", err)
+	}
+	t.Setenv("OUTPOST_COMPAT_REPO", "someone/fork")
+	if err := verifyCompatSigned(ctx, mk(false), "linux-arm64-cpu-compat", "b1", name, sum); err != nil {
+		t.Fatalf("a chosen compat repository was checked: %v", err)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -522,6 +523,10 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 	if err := verifyDownload(filepath.Join(dir, name), name, sum, assetDigest(rels, name)); err != nil {
 		return nil, err
 	}
+	if err := verifyCompatSigned(ctx, rels, variant, build, name, sum); err != nil {
+		os.Remove(filepath.Join(dir, name))
+		return nil, err
+	}
 	if comp := companionFor(variant); comp != "" {
 		// The CUDA build needs its runtime libraries next to it: fold both zips into one archive.
 		curl, csize := findAssetNamed(rels, build, comp)
@@ -625,4 +630,57 @@ func (c *Controller) clearRuntimeBlocked(node, variant, build string) {
 	c.rtCache.mu.Lock()
 	delete(c.rtCache.blocked, node+"|"+variant+"|"+build)
 	c.rtCache.mu.Unlock()
+}
+
+// verifyCompatSigned checks a compatible llama.cpp build (made by Outpost's own CI, llama-compat.yml) against the
+// release signature: the release carries SHA256SUMS and SHA256SUMS.sig, signed with the same key as Outpost's own
+// releases (release_sign.go), and the downloaded archive must be listed with its SHA-256. Upstream llama.cpp builds
+// and a repository chosen with OUTPOST_COMPAT_REPO are not checked, like a custom update repository.
+func verifyCompatSigned(ctx context.Context, rels []ghRelease, variant, build, name, sum string) error {
+	if !strings.Contains(variant, "-compat") || releaseSigningKey == "" || compatRepo() != ghDefaultRepo {
+		return nil
+	}
+	fetch := func(want string) ([]byte, error) {
+		for _, r := range rels {
+			if r.TagName != build {
+				continue
+			}
+			for _, a := range r.Assets {
+				// The compatible release's files are merged into the upstream release: take the one from our repository.
+				if a.Name != want || !strings.Contains(a.URL, "/"+ghDefaultRepo+"/releases/download/llama-compat-") {
+					continue
+				}
+				req, err := http.NewRequestWithContext(ctx, "GET", a.URL, nil)
+				if err != nil {
+					return nil, err
+				}
+				req.Header.Set("User-Agent", "outpost/"+Version)
+				resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+				if err != nil {
+					return nil, err
+				}
+				defer resp.Body.Close()
+				if resp.StatusCode != 200 {
+					return nil, fmt.Errorf("%s: %s", want, resp.Status)
+				}
+				return io.ReadAll(io.LimitReader(resp.Body, maxSumsBytes))
+			}
+		}
+		return nil, fmt.Errorf("the compatible build release for llama.cpp %s has no %s (its checksums are not signed); not installing %s", build, want, name)
+	}
+	sums, err := fetch("SHA256SUMS")
+	if err != nil {
+		return err
+	}
+	sig, err := fetch(sumsSigName)
+	if err != nil {
+		return err
+	}
+	if err := verifySums(sums, sig, releaseSigningKey); err != nil {
+		return fmt.Errorf("compatible build %s: %v; not installing", name, err)
+	}
+	if want := parseSums(sums)[name]; want == "" || !strings.EqualFold(want, sum) {
+		return fmt.Errorf("compatible build %s does not match the signed SHA256SUMS of its release; not installing", name)
+	}
+	return nil
 }

@@ -5,12 +5,14 @@ name: Promote dev to main
 # stable release for everyone else (build.yml publishes it and signs the checksums). It promotes only when:
 #   - dev has commits main does not, and main has none that dev lacks (a fast-forward, nothing is rewritten);
 #   - CI on the newest commit on dev started at least MIN_AGE_HOURS ago (a soak, so a bad merge can be reverted first);
-#   - dev does not change workflow files (the workflow token may not push those; a person promotes then);
+#   - dev does not change workflow files, unless the secret OUTPOST_PROMOTE_TOKEN exists (the workflow token may not push
+#     those; with the secret the push is made with it, otherwise a person promotes by hand);
 #   - the CI workflow (ci.yml, not another workflow with a job of the same name) ran on it and its jobs check, race
 #     and staticcheck succeeded (vulncheck is informational and not required).
 # It cannot run the lab update test (that lab is not reachable from GitHub). With the repository variable
 # OUTPOST_REQUIRE_LAB set to "true" it waits for the commit status lab/update the lab posts after its update
-# stage passed on that dev build; without the variable it does not look (see testing/lab_status.py).
+# stage passed on that dev build; without the variable it only reports that status in the run summary (see
+# testing/lab_status.py).
 # A promotion that changes only documentation moves main but publishes no release.
 on:
   schedule:
@@ -20,6 +22,10 @@ on:
       min_age_hours:
         description: Hours the newest commit on dev must have been there
         default: '3'
+      allow_sensitive:
+        description: Promote even though dev changes the files that sign or publish releases (build.yml, llama-compat.yml, promote.yml, the sign scripts); a person reads that diff first
+        type: boolean
+        default: false
       skip_lab:
         description: Promote even though the lab update test has not passed (only matters when OUTPOST_REQUIRE_LAB is true)
         type: boolean
@@ -37,17 +43,24 @@ concurrency:
 jobs:
   promote:
     runs-on: ubuntu-24.04
+    # OUTPOST_PROMOTE_TOKEN lives in this environment, whose deployment branches are limited to main in the repository
+    # settings (docs/BUILDING.md), so a workflow on any other branch cannot read it. Without the secret (or the environment)
+    # the job falls back to the workflow token, which cannot push workflow files.
+    environment: promote
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: main
+          token: ${{ secrets.OUTPOST_PROMOTE_TOKEN || github.token }}
       - name: Check dev and move main up
         env:
           GH_TOKEN: ${{ github.token }}
           MIN_AGE_HOURS: ${{ inputs.min_age_hours || '3' }}
           REQUIRE_LAB: ${{ vars.OUTPOST_REQUIRE_LAB }}
           SKIP_LAB: ${{ inputs.skip_lab }}
+          ALLOW_SENSITIVE: ${{ inputs.allow_sensitive }}
+          HAVE_PROMOTE_TOKEN: ${{ secrets.OUTPOST_PROMOTE_TOKEN != '' }}
         run: |
           set -eu
           case "$MIN_AGE_HOURS" in ''|*[!0-9]*) echo "::error::min_age_hours must be a whole number"; exit 1;; esac
@@ -79,12 +92,30 @@ jobs:
             echo "CI on dev's newest commit started $AGE h ago; waiting for $MIN_AGE_HOURS h. Nothing promoted tonight."
             exit 0
           fi
-          if git diff --name-only "$MAIN" "$DEV" | grep -q '^\.github/workflows/'; then
+          # One list of changed paths (no rename detection, so a renamed file is listed under both names); a failing git stops the step.
+          CHANGED=$(git -c core.quotePath=false diff --no-renames --name-only "$MAIN" "$DEV")
+          if [ "$HAVE_PROMOTE_TOKEN" != true ] && grep -q '^\.github/workflows/' <<EOF
+          $CHANGED
+          EOF
+          then
             echo "::error::dev changes workflow files, which the workflow token may not push. Promote by hand, naming the commit that was checked (CI and the soak passed for $DEV only, not for anything merged after it): git fetch origin && git push origin $DEV:refs/heads/main"
             echo "After that push, run 'Build binaries' on main by hand: a push made with your own login starts it, but check that it did."
             exit 1
           fi
-          CODE=$(git diff --name-only "$MAIN" "$DEV" | grep -vE '^docs/|\.md$' | wc -l)
+          # With the promote token, anything under .github/ (workflows, scripts, actions) could carry code that reads the signing
+          # key or the promote token into main with nobody looking. Such changes wait for a person: read the diff, then start this
+          # workflow by hand with allow_sensitive ticked. Changes outside .github/ go through at night.
+          if [ "$HAVE_PROMOTE_TOKEN" = true ] && [ "$ALLOW_SENSITIVE" != true ] && grep -qiE '^"?\.github/' <<EOF
+          $CHANGED
+          EOF
+          then
+            echo "::error::dev changes files under .github/. Read the diff (git diff $MAIN $DEV -- .github), then run Promote with allow_sensitive ticked; nothing is promoted tonight."
+            exit 1
+          fi
+          CODE=$(grep -vcE '^docs/|\.md$' <<EOF || true
+          $CHANGED
+          EOF
+          )
           # The lab gate (documentation-only promotions publish no release and skip it; off until the repository variable OUTPOST_REQUIRE_LAB is "true"): the lab posts the commit status
           # lab/update = success on a dev commit after its update stage passed with the controller on that dev build
           # (testing/lab_status.py, run by .gitea/workflows/lab.yml). Needs the secret OUTPOST_GITHUB_STATUS_TOKEN on the lab.
@@ -99,9 +130,36 @@ jobs:
               fi
             fi
           fi
+          if [ "$REQUIRE_LAB" != true ] && [ "$CODE" -gt 0 ]; then
+            # Report-only: show what the lab said about this commit without letting it decide anything.
+            LAB=$(gh api "repos/$GITHUB_REPOSITORY/commits/$DEV/status" --jq '[.statuses[]|select(.context=="lab/update")]|first|.state // "none"' 2>/dev/null || echo unknown)
+            MSG="Lab update test on $DEV: $LAB (report only; promotion is not gated by it. Set the repository variable OUTPOST_REQUIRE_LAB to true to require it.)"
+            echo "$MSG"
+            printf '%s\n' "$MSG" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # Fast-forward only (checked above): git refuses anything else, so main never gets a commit dev lacks.
           git push origin "$DEV:refs/heads/main"
           echo "Promoted dev ($DEV) to main."
-          if [ "$CODE" -gt 0 ]; then
+          if [ "$CODE" -gt 0 ] && [ "$HAVE_PROMOTE_TOKEN" = true ]; then
+            # A push made with the promote token starts build.yml by itself; check, and start it by hand if it did not appear
+            # (a "[skip ci]" in the commit message, or a token without the rights, would stop it).
+            STARTED=no
+            for i in 1 2 3 4 5 6; do
+              sleep 10
+              if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$DEV&per_page=1" --jq '.total_count')" -gt 0 ]; then STARTED=yes; break; fi
+            done
+            if [ "$STARTED" != yes ]; then
+              for i in 1 2 3; do
+                if gh workflow run build.yml --ref main; then STARTED=yes; break; fi
+                sleep $((i * 10))
+              done
+            fi
+            if [ "$STARTED" != yes ]; then
+              echo "::error::main was moved to $DEV but the release build did not start. Run 'Build binaries' on main by hand (Actions, Run workflow); it is safe to run at any time."
+              exit 1
+            fi
+            echo "Started the release build."
+          elif [ "$CODE" -gt 0 ]; then
             # A push made with the workflow token does not start build.yml, so start it here; it publishes and signs.
             STARTED=no
             for i in 1 2 3; do

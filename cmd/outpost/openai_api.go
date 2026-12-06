@@ -140,8 +140,12 @@ type v1Request struct {
 	PresencePenalty  *float64        `json:"presence_penalty"`
 	FrequencyPenalty *float64        `json:"frequency_penalty"`
 	ToolChoice       json.RawMessage `json:"tool_choice"`
-	ResponseFormat   json.RawMessage `json:"response_format"`
-	StreamOptions    struct {
+	// ChatTemplateKwargs is the llama.cpp name for template switches; only enable_thinking is read.
+	ChatTemplateKwargs struct {
+		EnableThinking *bool `json:"enable_thinking"`
+	} `json:"chat_template_kwargs"`
+	ResponseFormat json.RawMessage `json:"response_format"`
+	StreamOptions  struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options"`
 	PreviousResponseID string `json:"previous_response_id"` // continue an earlier answer (openai_state.go)
@@ -198,6 +202,9 @@ func (req *v1Request) spec() (InferenceSpec, error) {
 	spec := InferenceSpec{Tools: req.Tools, Params: InferenceParams{Temperature: req.Temperature, MaxTokens: req.MaxTokens}}
 	spec.Params.TopP, spec.Params.Seed = req.TopP, req.Seed
 	spec.Params.PresencePenalty, spec.Params.FrequencyPenalty = req.PresencePenalty, req.FrequencyPenalty
+	if req.ChatTemplateKwargs.EnableThinking != nil && !*req.ChatTemplateKwargs.EnableThinking {
+		spec.Params.NoThink = true // a thinking model answers without thinking (builds that ignore it just think)
+	}
 	if len(req.Tools) > 0 && string(req.ToolChoice) != "null" {
 		spec.Params.ToolChoice = req.ToolChoice
 	}

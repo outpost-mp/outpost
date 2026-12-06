@@ -105,7 +105,7 @@
   "type": "function",
   "function": {
    "name": "load_model",
-   "description": "Loads a library model on a node after the person says yes, replacing what it has loaded. Use when: asked to load or switch a model. Not for: listing models (use list_models).",
+   "description": "Loads a library model on a node after the person says yes, replacing what it has loaded. Use when: asked to load, switch or put a model on a node; call it at once with the names as written. Not for: listing models (use list_models).",
    "parameters": {
     "type": "object",
     "required": [
@@ -115,11 +115,11 @@
     "properties": {
      "model": {
       "type": "string",
-      "description": "model name from list_models, e.g. qwen3-coder-30b"
+      "description": "model name as the person wrote it, e.g. qwen3-coder-30b or 7B"
      },
      "node": {
       "type": "string",
-      "description": "node name from cluster_status"
+      "description": "node name as the person wrote it, e.g. node01"
      }
     }
    }
@@ -129,7 +129,7 @@
   "type": "function",
   "function": {
    "name": "unload_model",
-   "description": "Unloads the model a node has loaded after the person says yes; the file stays on disk. Use when: asked to free a node's memory. Not for: switching models (use load_model).",
+   "description": "Unloads the model a node has loaded after the person says yes; the file stays on disk. Use when: asked to unload or free up a node's memory; call it at once. Not for: switching models (use load_model).",
    "parameters": {
     "type": "object",
     "required": [
@@ -138,7 +138,7 @@
     "properties": {
      "node": {
       "type": "string",
-      "description": "node name from cluster_status"
+      "description": "node name as the person wrote it, e.g. node01"
      }
     }
    }
