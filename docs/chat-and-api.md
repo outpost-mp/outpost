@@ -279,7 +279,7 @@ model:     auto   (or the name of a loaded model, from GET /v1/models)
 `POST /v1/chat/completions` supports streaming, `max_tokens`, `stop`, tools (tool calls stream as the model
 writes them, id and name first, then the arguments in pieces, so editors can show them live; a node that is
 still on an older version sends them in one piece at the end), image parts as `data:` URIs for vision models, and `reasoning_content`
-for thinking models. A model name that no ready node has loaded returns 404; when every node is busy a
+for thinking models (send `chat_template_kwargs: {"enable_thinking": false}`, as llama.cpp takes it, to ask a thinking model not to think). A model name that no ready node has loaded returns 404; when every node is busy a
 request waits up to 2 minutes for a free slot, then returns 503. Choose **Chat only** when you create a
 token for a tool: such a token works on `/v1/` and nothing else. The controller's certificate is
 self-signed, so the tool must trust it (or use your own certificate, see [Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
