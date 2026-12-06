@@ -69,7 +69,7 @@ var userAny = map[string]bool{
 	"GET /api/groups": true, "POST /api/groups": true, "GET /api/memory": true, "POST /api/memory": true,
 	"POST /api/memory/suggestion": true, "GET /api/stash": true, "POST /api/stash": true,
 	"GET /api/images": true, "POST /api/images": true, "GET /api/cad": true, "POST /api/cad": true,
-	"POST /api/compare": true, "GET /api/compare/{id}": true, "DELETE /api/compare/{id}": true,
+	"POST /api/tryouts": true, "GET /api/tryouts/{id}": true, "DELETE /api/tryouts/{id}": true, "POST /api/compare": true, "GET /api/compare/{id}": true, "DELETE /api/compare/{id}": true,
 }
 
 // scopeRule says who may call a route pattern such as "GET /api/tasks/{id}/file".

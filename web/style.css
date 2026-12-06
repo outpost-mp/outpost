@@ -2151,3 +2151,6 @@ table.mini tr.good td { font-weight: 600; }
 .pr-row { display: flex; gap: 8px; align-items: center; }
 .pr-row input { flex: 1; min-width: 0; }
 #modal-pj-settings textarea[data-pf="pr_text"] { width: 100%; font-family: var(--mono, monospace); font-size: 12px; }
+.try-item { border-top: 1px solid var(--line); padding: 8px 0; }
+.try-item summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.try-st { margin-left: auto; }

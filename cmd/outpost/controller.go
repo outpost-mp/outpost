@@ -138,6 +138,8 @@ type Controller struct {
 	spend       *spendLedger // cloud spending ledger (spend.go); use spendLedger()
 	spendOnce   sync.Once
 	cmp         *compareStore // side-by-side comparisons (compare.go); use compares()
+	tryOnce     sync.Once
+	tryo        *tryoutStore
 	cmpOnce     sync.Once
 	local       *localUsage // local model usage per day (localusage.go); use localUsage()
 	localOnce   sync.Once
@@ -471,6 +473,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	c.placementRoutes(mux)
 	c.stashRoutes(mux)
 	c.compareRoutes(mux)
+	c.tryoutRoutes(mux)
 	c.groupRoutes(mux)
 	c.templateRoutes(mux)
 	c.openAIRoutes(mux)
