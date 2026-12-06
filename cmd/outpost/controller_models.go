@@ -41,6 +41,8 @@ type CatalogEntry struct {
 	MMProj   string   `json:"mmproj,omitempty"` // vision projector file in the same repo; its size is included in Bytes
 	// Embedding marks a model that turns text into vectors (embed.go). It is never offered as a chat or task model.
 	Embedding bool `json:"embedding,omitempty"`
+	// Speech marks a speech-to-text model (speech.go): an audio projector rides along, but it is never a chat, vision or task model.
+	Speech bool `json:"speech,omitempty"`
 	// ResidentBytes is how much of the files must stay in memory when that is less than Bytes: a model
 	// with a big lookup table that llama.cpp reads from disk on demand (DeepSeek V4.1 Flash's Engram).
 	// The fit estimates use it in place of Bytes; 0 means all of it.
@@ -157,6 +159,11 @@ var modelCatalog = []CatalogEntry{
 		Files: []string{"UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00001-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00002-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00003-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00004-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00005-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00006-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00007-of-00007.gguf"},
 		Bytes: 394700000000, ResidentBytes: 233500000000, NeedsBuild: "llama.cpp PR #30817 (DeepSeek V4.1)", For: "a machine with 256 GB+ RAM (a 256 GB Mac Studio, for example) and a fast SSD",
 		Notes: "552B mixture of experts, MIT, 1M context. Better quality (about 95% agreement with the original). 395 GB download; about 234 GB stays in memory, the rest is read from disk. Needs a llama.cpp build with DeepSeek V4.1 support (Unsloth's guide uses PR #30817) and, in Load, the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 244},
+	// Speech to text (dictation and audio files, speech.go): a small model with an audio projector, run on a node's CPU
+	// beside the chat model. File names are from the Hugging Face listing (ggml-org/Qwen3-ASR-0.6B-GGUF); sizes are the two files added up.
+	{ID: "qwen3-asr-0.6b-q8", Speech: true, Label: "Qwen3-ASR 0.6B (Q8_0)", Repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
+		Files: []string{"Qwen3-ASR-0.6B-Q8_0.gguf"}, MMProj: "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", Bytes: 1019000000, For: "speech to text: dictation and audio files",
+		Notes: "Turns speech into text for the microphone button and for audio files attached to a chat. Small, runs on any node's CPU, many languages. Not a chat model.", Ctx: 4096, MinRAMGB: 2},
 	// Embedding models: small, run on the CPU of any node with llama.cpp, used by /v1/embeddings and knowledge bases.
 	// File names and sizes are from the Hugging Face listings but not checked from the build box (it cannot reach Hugging Face).
 	{ID: "nomic-embed-text-v1.5-q8", Embedding: true, Label: "Nomic Embed Text v1.5 (Q8_0)", Repo: "nomic-ai/nomic-embed-text-v1.5-GGUF",
@@ -191,6 +198,18 @@ func isEmbeddingName(name string) bool {
 	return strings.Contains(l, "embed") || strings.HasPrefix(l, "bge-") || strings.HasPrefix(l, "gte-") || strings.HasPrefix(l, "e5-")
 }
 
+// isSpeechName says whether a library model is a speech-to-text model: the catalog says so, or its name does.
+func isSpeechName(name string) bool {
+	if ce := catalogEntry(name); ce != nil {
+		return ce.Speech
+	}
+	l := strings.ToLower(name)
+	return strings.Contains(l, "-asr") || strings.Contains(l, "whisper")
+}
+
+// isAuxName is true for models that are neither chat nor task models: embedding and speech models.
+func isAuxName(name string) bool { return isEmbeddingName(name) || isSpeechName(name) }
+
 type ModelRec struct {
 	Name       string      `json:"name"`
 	Label      string      `json:"label"`
@@ -204,6 +223,7 @@ type ModelRec struct {
 	BytesTotal int64       `json:"bytes_total"`
 	Error      string      `json:"error,omitempty"`
 	Vision     bool        `json:"vision"`              // has a vision projector (mmproj) file, so it can read images
+	Speech     bool        `json:"speech,omitempty"`    // a speech-to-text model (speech.go): kept out of chat and task model choices
 	Embedding  bool        `json:"embedding,omitempty"` // an embedding model (embed.go): kept out of chat and task model choices
 	Added      time.Time   `json:"added"`
 	Tier       string      `json:"tier,omitempty"`       // small | medium | large; empty = guessed from the name
@@ -214,6 +234,9 @@ type ModelRec struct {
 
 // hasVision reports whether the model comes with a vision projector file.
 func (m *ModelRec) hasVision() bool {
+	if isSpeechName(m.Name) {
+		return false // its projector is an audio one
+	}
 	for _, f := range m.HFFiles {
 		if isMMProj(f) {
 			return true
@@ -248,6 +271,7 @@ func (c *Controller) loadModels() {
 		}
 		m.Vision = m.hasVision()
 		m.Embedding = isEmbeddingName(m.Name)
+		m.Speech = isSpeechName(m.Name)
 		c.models[m.Name] = &m
 		if m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
 			go c.fillModelShape(&m) // models added before the header was read
@@ -258,6 +282,7 @@ func (c *Controller) loadModels() {
 func (c *Controller) saveModelLocked(m *ModelRec) {
 	m.Vision = m.hasVision()
 	m.Embedding = isEmbeddingName(m.Name)
+	m.Speech = isSpeechName(m.Name)
 	dir := filepath.Join(c.modelsStoreDir(), m.Name)
 	_ = os.MkdirAll(dir, 0o755)
 	b, _ := json.MarshalIndent(m, "", "  ")

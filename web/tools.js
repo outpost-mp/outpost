@@ -79,12 +79,13 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
   const strip = $(pre + '-imgs'), file = $(pre + '-file'), box = $(pre + '-text');
   function refresh() {
     setHTML(strip, items.map((it, i) => `<span class="img-chip"><img src="${it.data}" alt=""><button type="button" data-i="${i}" aria-label="Remove image">×</button></span>`).join('') +
-      docs.map((d, i) => `<span class="doc-chip${d.text != null ? ' pasted' : ''}"${d.text != null ? ` data-p="${i}" tabindex="0" role="button" title="Preview or edit"` : ''}><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${d.text != null ? d.text.split('\n').length + ' lines · ' : ''}${bytes(d.size)}</span><button type="button" data-d="${i}" aria-label="Remove ${esc(d.name)}">×</button></span>`).join(''));
+      docs.map((d, i) => `<span class="doc-chip${d.text != null ? ' pasted' : ''}${d.busy ? ' busy' : ''}"${d.text != null ? ` data-p="${i}" tabindex="0" role="button" title="Preview or edit"` : ''}><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${d.busy ? esc(d.busy) : (d.text != null ? d.text.split('\n').length + ' lines · ' : '') + bytes(d.size)}</span>${d.busy ? `<progress max="100" value="${Math.round((d.progress || 0) * 100)}" aria-label="Transcribing"></progress>` : ''}<button type="button" data-d="${i}" aria-label="${d.busy ? 'Stop and remove' : 'Remove'} ${esc(d.name)}">×</button></span>`).join(''));
     const w = items.length ? visionProblem(getPlanner()) : '';
     warnEl.textContent = w; warnEl.classList.toggle('hidden', !w);
   }
   async function add(files) {
     for (const f of files) {
+      if (withDocs && typeof speechIsAudio === 'function' && speechIsAudio(f)) { speechAttach(f, { docs: () => docs, refresh }); continue; } // transcript document (speech.js)
       if (withDocs && DOC_EXT.test(f.name || '')) {
         if (docs.length >= DOC_MAX) { toast(`At most ${DOC_MAX} documents per message`, 4000); continue; }
         if (f.size > 25 * 1024 * 1024) { toast(`${f.name} is over 25 MB`, 4000); continue; }
@@ -147,7 +148,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
     const b = e.target.closest('button[data-i]'); if (b) { items.splice(+b.dataset.i, 1); refresh(); return; }
     const d = e.target.closest('button[data-d]'); if (d) { docs.splice(+d.dataset.d, 1); refresh(); }
   };
-  const wanted = (f) => f.type.startsWith('image/') || (withDocs && DOC_EXT.test(f.name || ''));
+  const wanted = (f) => f.type.startsWith('image/') || (withDocs && (DOC_EXT.test(f.name || '') || (typeof speechIsAudio === 'function' && speechIsAudio(f))));
   box.addEventListener('paste', (e) => { const fs = [...(e.clipboardData ? e.clipboardData.files : [])].filter(wanted); if (fs.length) { e.preventDefault(); add(fs); } });
   // Chat: the whole chat window takes drops, not just the composer.
   const comp = (withDocs && box.closest('.chat-main')) || box.closest('.composer, .chat-compose');
@@ -158,7 +159,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
     if (docs.length >= DOC_MAX) { toast(`At most ${DOC_MAX} documents per message`, 4000); return; }
     try { docs.push(await post('/api/chats/doc-url', { url })); refresh(); } catch (e) { toast(e.message, 5000); }
   }
-  return { addLink, payload: () => items.map((i) => ({ name: i.name, data: i.data })), docs: () => docs.map((d) => ({ name: d.name, data: d.data, web: d.web || undefined })), clear: () => { items = []; docs = []; refresh(); }, refresh };
+  return { addLink, payload: () => items.map((i) => ({ name: i.name, data: i.data })), busy: () => docs.some((d) => d.busy), docs: () => docs.filter((d) => !d.busy).map((d) => ({ name: d.name, data: d.data, web: d.web || undefined })), clear: () => { items = []; docs = []; refresh(); }, refresh };
 }
 const tmImg = imageAttach('tm', () => taskDetail && taskDetail.planner, $('tm-img-warn'));
 const chatImg = imageAttach('chat', () => { const v = $('chat-node').value || 'auto'; return v === 'auto' ? 'chat:auto' : 'node:' + v; }, $('chat-img-warn'), true);

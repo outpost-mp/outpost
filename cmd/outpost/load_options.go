@@ -85,7 +85,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		opts = append(opts, o)
 	}
 	for _, m := range c.models {
-		if m.Status != "ready" || m.Embedding || isEmbeddingName(m.Name) {
+		if m.Status != "ready" || m.Embedding || m.Speech || isAuxName(m.Name) {
 			continue // embedding models are not chat models (embed.go)
 		}
 		ce := catalog[m.Name]
@@ -96,7 +96,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		}
 	}
 	for _, e := range cat {
-		if e.Embedding {
+		if e.Embedding || e.Speech {
 			continue
 		}
 		if m := c.models[e.ID]; m != nil && m.Status != "failed" {

@@ -2138,6 +2138,16 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .cn-tname { overflow-wrap: anywhere; }
 .cn-add { margin-top: 10px; }
 
+/* speech: microphone button and transcript chip (speech.js) */
+.tb.chat-mic { justify-content: center; width: 32px; height: 32px; padding: 0; }
+.tb.chat-mic.rec { color: #fff; background: var(--bad); }
+.tb.chat-mic.rec .gly { animation: mic-pulse 1.2s ease-in-out infinite; }
+.tb.chat-mic:disabled { opacity: .6; }
+.mic-time { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
+.doc-chip.busy { border-style: dashed; }
+.doc-chip progress { flex-basis: 100%; width: 100%; height: 4px; accent-color: var(--accent); }
+@keyframes mic-pulse { 50% { opacity: .4; } }
+@media (prefers-reduced-motion: reduce) { .tb.chat-mic.rec .gly { animation: none; } }
 /* result tables in small panels (Tune this model, link test) */
 table.mini { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 table.mini th, table.mini td { padding: 3px 8px 3px 0; text-align: left; border-bottom: 1px solid var(--line); }

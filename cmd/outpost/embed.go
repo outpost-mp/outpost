@@ -86,7 +86,11 @@ func (c *Controller) embedModel(want string) (*ModelRec, error) {
 }
 
 // embedNode picks the node to embed on: one that has the model already, then the one with the most cores.
-func (c *Controller) embedNode(m *ModelRec) (string, error) {
+func (c *Controller) embedNode(m *ModelRec) (string, error) { return c.auxNode(m, "") }
+
+// auxNode picks the node for a small helper model (embeddings, speech): one that has the model already, then the
+// one with the most cores. A feature, when given, must be in the node's Hello (older nodes do not know the job).
+func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 	type cand struct {
 		id    string
 		has   bool
@@ -104,6 +108,9 @@ func (c *Controller) embedNode(m *ModelRec) (string, error) {
 		if until, ok := c.cooldown[id]; ok && now.Before(until) {
 			continue
 		}
+		if feature != "" && !hasFeature(n.Hello.Features, feature) {
+			continue
+		}
 		has := false
 		for _, mi := range n.Hello.Models {
 			if mi.Name == m.Name {
@@ -114,6 +121,9 @@ func (c *Controller) embedNode(m *ModelRec) (string, error) {
 	}
 	c.mu.Unlock()
 	if len(cands) == 0 {
+		if feature != "" {
+			return "", errors.New("no online node can turn speech into text: it needs llama.cpp and this version of Outpost")
+		}
 		return "", errors.New("no online node has llama.cpp installed, so nothing can compute embeddings")
 	}
 	sort.Slice(cands, func(i, j int) bool {

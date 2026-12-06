@@ -28,6 +28,7 @@
 <symbol id="i-chat" viewBox="0 0 16 16"><path d="M3.2 2.6h9.6a1.2 1.2 0 0 1 1.2 1.2v6.2a1.2 1.2 0 0 1-1.2 1.2H8.2L5 14v-2.8H3.2A1.2 1.2 0 0 1 2 10V3.8a1.2 1.2 0 0 1 1.2-1.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
 <symbol id="i-chatbusy" viewBox="0 0 16 16"><path d="M3.2 2.6h9.6a1.2 1.2 0 0 1 1.2 1.2v6.2a1.2 1.2 0 0 1-1.2 1.2H8.2L5 14v-2.8H3.2A1.2 1.2 0 0 1 2 10V3.8a1.2 1.2 0 0 1 1.2-1.2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><g fill="currentColor"><circle cx="5.2" cy="6.9" r="1"/><circle cx="8" cy="6.9" r="1"/><circle cx="10.8" cy="6.9" r="1"/></g></symbol>
 <symbol id="i-clip" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.6 7.4 7.3 11.7a2.4 2.4 0 0 1-3.4-3.4l5-5a1.6 1.6 0 0 1 2.3 2.3L6.4 9.4a.8.8 0 0 1-1.1-1.1L9 4.6"/></symbol>
+<symbol id="i-mic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="1.8" width="4" height="7.4" rx="2"/><path d="M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v2.2M5.8 14.2h4.4"/></symbol>
 <symbol id="i-doc" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h5.5L12.5 5v9H4zM9.5 2v3h3M6 8.5h4.5M6 11h4.5"/></symbol>
 <symbol id="i-pin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.2" r="3"/><path d="M8 8.2V14"/></symbol>
 <symbol id="i-link" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.7.7M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.7-.7"/></symbol>
@@ -273,7 +274,7 @@
           <div class="pj-find" id="pj-find"><input type="search" id="pj-find-in" placeholder="Search threads" aria-label="Search this project's threads and chats" autocomplete="off" spellcheck="false"></div>
           <div class="pj-panel-b" id="pj-threads" role="tabpanel" aria-labelledby="pj-tab-threads"></div>
           <div class="pj-panel-b hidden" id="pj-context" role="tabpanel" aria-labelledby="pj-tab-context"></div>
-          <iframe class="pj-frame hidden" id="pj-frame" title="Thread" data-chat=""></iframe>
+          <iframe class="pj-frame hidden" allow="microphone" id="pj-frame" title="Thread" data-chat=""></iframe>
           <input type="file" id="pj-ctx-file" multiple hidden accept=".pdf,.docx,.xlsx,.odt,.ods,.csv,.txt,.md,.json,.html,.xml,.yaml,.yml,text/*">
         </aside>
       </div>
@@ -308,7 +309,8 @@
                 <textarea id="chat-text" rows="2" enterkeyhint="enter" placeholder="Ask anything…" aria-label="Message"></textarea>
                 <div class="chat-bar">
                   <span class="plus-wrap"><button type="button" class="tb chat-plus" id="chat-plus" aria-haspopup="menu" aria-expanded="false" title="Attach files, run code, or make an image or 3D model" aria-label="Add: attach files, run code, make an image or 3D model">＋</button><div class="plus-menu hidden" id="chat-plus-menu" role="menu"></div></span>
-                  <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,.pdf,.docx,.xlsx,.odt,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.log,.md,.txt,.html,.css,.sql,.sh,.py,.js,.ts,.go,.rs,.java,.c,.cpp,.h,text/*" multiple hidden>
+                  <button type="button" class="tb chat-mic hidden" id="chat-mic" aria-pressed="false" title="Dictate: speak, and the text lands here to edit before you send" aria-label="Dictate"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-mic"/></svg></button><span class="mic-time hidden" id="chat-mic-t" aria-live="polite"></span>
+                  <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.webm,.pdf,.docx,.xlsx,.odt,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.log,.md,.txt,.html,.css,.sql,.sh,.py,.js,.ts,.go,.rs,.java,.c,.cpp,.h,text/*" multiple hidden>
                   <span class="chat-chips" id="chat-chips"></span>
                   <span class="pj-mode hidden" id="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="ask" aria-pressed="true" title="Send to the chat">Ask</button><button type="button" data-mode="task" aria-pressed="false" title="Run this message as a task on the cluster: planned, built on nodes and tested">Task</button><button type="button" data-mode="research" aria-pressed="false" title="Research across nodes; the report is saved to the project's Artifacts">Research</button></span>
                   <select id="chat-node" class="chat-pill" aria-label="Which node answers"></select>
@@ -1421,6 +1423,7 @@
 <script src="users.js"></script>
 <script src="dialogs.js"></script>
 <script src="tools.js"></script>
+<script src="speech.js"></script>
 <script src="images.js"></script>
 <script src="viewer3d.js"></script>
 <script src="cad.js"></script>

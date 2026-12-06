@@ -72,6 +72,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 	log.Printf("installed %s; restarting into it", path)
 	n.llama.stop()
 	n.embed.stop() // the new process reloads the model (autoload)
+	n.speech.stop()
 	status("restarting", "")
 	time.Sleep(300 * time.Millisecond) // let the status message go out
 

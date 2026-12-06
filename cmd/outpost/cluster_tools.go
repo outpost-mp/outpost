@@ -426,7 +426,7 @@ func (c *Controller) findReadyModel(name string) (*ModelRec, string) {
 	c.mu.Lock()
 	var ready []*ModelRec
 	for _, m := range c.models {
-		if m.Status == "ready" && !m.Embedding {
+		if m.Status == "ready" && !m.Embedding && !m.Speech {
 			ready = append(ready, m)
 		}
 	}
@@ -465,7 +465,7 @@ func (c *Controller) listReadyModels() string {
 	c.mu.Lock()
 	var ready []*ModelRec
 	for _, m := range c.models {
-		if m.Status == "ready" && !m.Embedding {
+		if m.Status == "ready" && !m.Embedding && !m.Speech {
 			ready = append(ready, m)
 		}
 	}

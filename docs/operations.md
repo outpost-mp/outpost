@@ -188,7 +188,7 @@ made with **Chat only** works only on the OpenAI-compatible `/v1/` API (see [Cha
 **Browser hardening.** Every controller response carries `Content-Security-Policy` (scripts, styles and
 images only from the controller itself, no inline code), `X-Frame-Options: DENY`,
 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy` and a
-`Permissions-Policy` that turns off camera, microphone and location. There is deliberately no
+`Permissions-Policy` that turns off camera and location and lets only Outpost itself use the microphone (dictation). There is deliberately no
 `Strict-Transport-Security`: the controller's certificate is self-signed, and HSTS would take away the
 browser's "continue anyway" button after a certificate change. The web UI therefore has no `style=`
 attributes or inline handlers; new UI code must use CSS classes and `addEventListener`.

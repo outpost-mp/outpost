@@ -171,7 +171,6 @@ func TestCatalogVisionModels(t *testing.T) {
 		if ce.MMProj == "" {
 			continue
 		}
-		n++
 		if !isMMProj(ce.MMProj) {
 			t.Errorf("%s: %q is not an mmproj name", ce.ID, ce.MMProj)
 		}
@@ -179,6 +178,9 @@ func TestCatalogVisionModels(t *testing.T) {
 			if isMMProj(f) {
 				t.Errorf("%s: mmproj listed among model files", ce.ID)
 			}
+		}
+		if !ce.Speech { // a speech model's projector is an audio one (speech.go)
+			n++
 		}
 	}
 	if n != 16 {
