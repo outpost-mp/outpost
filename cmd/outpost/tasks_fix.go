@@ -63,7 +63,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			return
 		}
 		if need := toolsInCommand(cmd); len(need) > 0 {
-			capable := c.execNodesWith(execs, need)
+			capable := c.execNodesWithAuto(ctx, t, execs, need)
 			if len(capable) == 0 {
 				t.mu.Lock()
 				t.TestStatus = "skipped"

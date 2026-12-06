@@ -383,7 +383,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		return "error: " + strings.ToLower(note[:1]) + note[1:] + " Reason from the code instead."
 	}
 	if need := toolsInCommand(command); len(need) > 0 {
-		capable := c.execNodesWith(execs, need)
+		capable := c.execNodesWithAuto(ctx, t, execs, need)
 		if len(capable) == 0 {
 			return "error: no node that runs commands has " + c.missingToolsNote(execs, need) + ". Reason from the code instead."
 		}
