@@ -47,6 +47,7 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 			recommended[id] = opts[0]
 		}
 	}
+	advice := adviceFor(cat, c.advisorNodesLocked(), 4)
 	sort.Slice(models, func(i, j int) bool { return models[i].Added.Before(models[j].Added) })
 	sort.Slice(rts, func(i, j int) bool { return rts[i].Variant < rts[j].Variant })
 	// Encode the records while c.mu is held: downloads and node messages change
@@ -55,7 +56,7 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	rtsJSON, _ := json.Marshal(rts)
 	c.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
-		"fits": fits, "catalog_fits": catFits, "suggested": suggestCoding(cat, catFits, 4), "recommended": recommended,
+		"fits": fits, "catalog_fits": catFits, "suggested": suggestCoding(cat, catFits, 4), "advice": advice, "recommended": recommended,
 		"disk_free": diskFree(c.modelsStoreDir())})
 }
 

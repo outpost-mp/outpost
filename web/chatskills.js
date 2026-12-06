@@ -70,7 +70,7 @@ $('chat-plus-menu').addEventListener('click', (e) => {
   const b = e.target.closest('[data-sk-menu]'); if (!b) return;
   skillMenuClose();
   const k = b.dataset.skMenu;
-  if (k === 'attach') $('chat-attach').click();
+  if (k === 'attach') { if (typeof pjMode !== 'undefined' && pjMode === 'task') $('nt-files').click(); else $('chat-attach').click(); } // Task mode attaches files to the task
   else if (k === 'link') chatAddLink();
   else if (k === 'run') $('chat-run').click();
   else if (k === 'stash') shPickOpen();
