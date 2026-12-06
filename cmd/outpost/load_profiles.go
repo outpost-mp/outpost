@@ -32,6 +32,7 @@ func (c *Controller) handleSaveLoadProfile(w http.ResponseWriter, r *http.Reques
 		Draft     string `json:"draft"`
 		Parallel  int    `json:"parallel"`
 		CPUMoe    string `json:"cpu_moe"`
+		SplitMode string `json:"split_mode"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
@@ -46,8 +47,12 @@ func (c *Controller) handleSaveLoadProfile(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 400, map[string]string{"error": "experts in RAM must be off, all, or a number of layers"})
 		return
 	}
+	if !validSplitMode(&req.SplitMode) {
+		writeJSON(w, 400, map[string]string{"error": "split across GPUs must be by layers or tensor"})
+		return
+	}
 	p := LoadProfile{Name: name, Load: ModelLoad{Name: req.ModelName, Ctx: req.Ctx, GPULayers: req.GPULayers, Threads: req.Threads,
-		ExtraArgs: strings.Fields(req.ExtraArgs), CacheType: req.CacheType, FlashAttn: req.FlashAttn, Draft: req.Draft, Parallel: req.Parallel, CPUMoe: req.CPUMoe}}
+		ExtraArgs: strings.Fields(req.ExtraArgs), CacheType: req.CacheType, FlashAttn: req.FlashAttn, Draft: req.Draft, Parallel: req.Parallel, CPUMoe: req.CPUMoe, SplitMode: req.SplitMode}}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n := c.nodes[id]

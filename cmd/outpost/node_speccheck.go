@@ -88,7 +88,7 @@ func parseSpecHelp(help string) map[string]bool {
 // a choice the person made (a draft model, --spec-type in the extra arguments) and stays away
 // from loads it cannot time fairly (pooled, vision, embedding models).
 func chooseSpecType(ml ModelLoad, shape *gguf.Shape, supported map[string]bool, weights int64) string {
-	if ml.Draft != "" || ml.DraftPath != "" || hasDraftArg(ml.ExtraArgs) || ml.pooled() || ml.MMProj != "" || weights > specMaxWeights {
+	if ml.Draft != "" || ml.DraftPath != "" || hasDraftArg(ml.ExtraArgs) || ml.pooled() || ml.SplitMode != "" || ml.MMProj != "" || weights > specMaxWeights {
 		return ""
 	}
 	for _, a := range ml.ExtraArgs {

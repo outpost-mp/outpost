@@ -815,6 +815,9 @@ function openLoad(id, prefOverride) {
   $('load-cache').value = pref.cache_type || '';
   $('load-slots').value = String(pref.parallel > 1 ? pref.parallel : 0);
   $('load-fa').value = pref.flash_attn || '';
+  const gpus2 = ((n.hello && n.hello.gpus) || []).filter((g) => g.vendor !== 'apple' && g.backend && !g.integrated).length >= 2;
+  $('load-split-wrap').classList.toggle('hidden', !gpus2);
+  $('load-split').value = gpus2 ? (pref.split_mode || '') : '';
   const pm = pref.cpu_moe || '';
   $('load-moe').value = pm === '' || pm === 'all' ? pm : 'n';
   $('load-moe-n').value = pm && pm !== 'all' ? pm : 20;
@@ -1089,7 +1092,7 @@ $('load-go').onclick = async () => {
   $('load-err').classList.add('hidden');
   const body = { name: $('load-model').value, ctx: parseInt($('load-ctx').value, 10) || 0, gpu_layers: $('load-ngl').value,
     threads: parseInt($('load-threads').value, 10) || 0, extra_args: $('load-extra').value, cpu_moe: moeMode(),
-    cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0,
+    cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0, split_mode: $('load-split').value,
     pool: [...document.querySelectorAll('.pool-cb:checked')].map((cb) => cb.value) };
   if (!body.name) return;
   try { await post(`/api/nodes/${loadNodeId}/load`, body); closeModal('modal-load'); toast('Setting up the model; progress shows on the node card'); refresh(); }
@@ -1163,7 +1166,7 @@ $('load-prof-save').onclick = async () => {
   if (!name || !name.trim()) return;
   const body = { name: name.trim(), model: $('load-model').value, ctx: parseInt($('load-ctx').value, 10) || 0, gpu_layers: $('load-ngl').value,
     threads: parseInt($('load-threads').value, 10) || 0, extra_args: $('load-extra').value, cpu_moe: moeMode(),
-    cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0 };
+    cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0, split_mode: $('load-split').value };
   try { await post(`/api/nodes/${loadNodeId}/profiles`, body); await refresh(); fillProfiles(nodeById(loadNodeId)); $('load-prof').value = body.name; toast('Saved'); } catch (e) { toast(e.message); }
 };
 

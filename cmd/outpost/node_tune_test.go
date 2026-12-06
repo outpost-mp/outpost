@@ -183,6 +183,24 @@ func TestUpsertProfile(t *testing.T) {
 	}
 }
 
+func TestTuneCandidatesTensorSplit(t *testing.T) {
+	if got := tuneCandidates(tuneHW{GPU: true, GPUs: 1}); len(got) != 5 {
+		t.Fatalf("one GPU has no split to try: %d", len(got))
+	}
+	got := tuneCandidates(tuneHW{GPU: true, GPUs: 2})
+	last := got[len(got)-1]
+	if len(got) != 6 || last.SplitMode != "tensor" || last.FlashAttn != "on" {
+		t.Fatalf("%+v", got)
+	}
+	if a := candArgs(last, ""); !strings.Contains(strings.Join(a, " "), "-sm tensor") {
+		t.Fatalf("%v", a)
+	}
+	c, ok := combine(TuneRow{TG: 10}, []TuneRow{{Label: "8-bit cache", FlashAttn: "on", CacheType: "q8_0", TG: 11}, {Label: "split", SplitMode: "tensor", FlashAttn: "on", TG: 15}})
+	if !ok || c.SplitMode != "tensor" || c.CacheType != "" {
+		t.Fatalf("a tensor split cannot be combined with a compressed cache: %+v", c)
+	}
+}
+
 func TestTuneHoldsTheNode(t *testing.T) {
 	n := testNode(t)
 	if n.tuning() {

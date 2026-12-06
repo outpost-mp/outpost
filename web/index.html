@@ -1020,6 +1020,10 @@
         <div><label for="load-fa">Flash attention</label><select id="load-fa"><option value="">Automatic (default)</option><option value="on">On</option><option value="off">Off</option></select></div>
         <div><label for="load-draft">Draft model (speculative decoding)</label><select id="load-draft"></select></div>
       </div>
+      <div class="hidden u6" id="load-split-wrap">
+        <label for="load-split">Split across GPUs</label><select id="load-split"><option value="">By layers (default)</option><option value="tensor">Across each layer (experimental)</option></select>
+        <p class="hint" id="load-split-hint">Experimental in llama.cpp: it needs flash attention and the 16-bit context cache, only some models work, and it wants a fast link between the GPUs. If it does not start, the node loads by layers instead; its log says why. The Tune button compares both.</p>
+      </div>
       <p class="hint u6" id="load-draft-hint">A small model of the same family (same tokenizer) guesses ahead and the main model checks its guesses: often 1.5 to 2 times faster for code on a GPU. Use a model under a fifth of the main one's size, for example a 0.5B or 1.5B of the same family. Watch the tok/s on the node card; if it is not faster, load again without it.</p>
     </details>
     <div id="load-tune-panel" class="note hidden"></div>

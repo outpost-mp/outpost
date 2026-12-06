@@ -466,7 +466,10 @@ type ModelLoad struct {
 	Draft string `json:"draft,omitempty"`
 	// CPUMoe keeps mixture-of-experts weights in system RAM: "" (off), "all"
 	// (--cpu-moe) or a layer count N (--n-cpu-moe N: the experts of the first N layers).
-	CPUMoe    string `json:"cpu_moe,omitempty"`
+	CPUMoe string `json:"cpu_moe,omitempty"`
+	// SplitMode is how a node with two or more GPUs divides the model between them: "" (llama.cpp's
+	// default, by layers) or "tensor" (every layer split across the GPUs, experimental; opt-in).
+	SplitMode string `json:"split_mode,omitempty"`
 	DraftPath string `json:"draft_path,omitempty"` // set by the node
 	// SpecType is set by the node only (node_speccheck.go): "draft-mtp" or "ngram-mod" once a
 	// speed check showed it is faster for this model here. Never taken from the controller.

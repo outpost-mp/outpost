@@ -51,6 +51,7 @@ type TuneRow struct {
 	UBatch    int     `json:"ubatch,omitempty"`
 	CacheType string  `json:"cache_type,omitempty"`
 	CPUMoe    string  `json:"cpu_moe,omitempty"`
+	SplitMode string  `json:"split_mode,omitempty"`
 	TG        float64 `json:"tg"` // reply speed, tokens per second
 	PP        float64 `json:"pp"` // prompt speed, tokens per second
 	Failed    string  `json:"failed,omitempty"`
@@ -73,6 +74,7 @@ type tuneHW struct {
 	GPU       bool // a GPU runs the model
 	MoeLayers int  // layers whose experts the load keeps in RAM now (0 = none); only for a mixture-of-experts model
 	MoeTotal  int  // the model's block count when it is a mixture of experts, else 0
+	GPUs      int  // discrete GPUs in this machine: a tensor split is tried from two
 }
 
 // tuneCand is one thing to time: the settings that differ from the defaults.
@@ -82,6 +84,7 @@ type tuneCand struct {
 	UBatch    int
 	CacheType string
 	CPUMoe    string
+	SplitMode string
 }
 
 // tuneCandidates lists the single-factor variants worth timing on this machine.
@@ -92,6 +95,9 @@ func tuneCandidates(hw tuneHW) []tuneCand {
 		{Label: "Batch 256", UBatch: 256},
 		{Label: "Batch 1024", UBatch: 1024},
 		{Label: "8-bit cache", FlashAttn: "on", CacheType: "q8_0"},
+	}
+	if hw.GPU && hw.GPUs >= 2 {
+		c = append(c, tuneCand{Label: "Split each layer across the GPUs", FlashAttn: "on", SplitMode: "tensor"})
 	}
 	if hw.GPU && hw.MoeTotal > 0 && hw.MoeLayers > 0 {
 		seen := map[int]bool{hw.MoeLayers: true}
@@ -124,6 +130,9 @@ func candArgs(c tuneCand, moeBase string) []string {
 	}
 	if c.CacheType != "" {
 		a = append(a, "-ctk", c.CacheType, "-ctv", c.CacheType)
+	}
+	if c.SplitMode == "tensor" {
+		a = append(a, "-sm", "tensor")
 	}
 	moe := c.CPUMoe
 	if moe == "" {
@@ -199,6 +208,11 @@ func combine(base TuneRow, rows []TuneRow) (tuneCand, bool) {
 		}
 		if r.CPUMoe != "" && out.CPUMoe == "" {
 			out.CPUMoe, set = r.CPUMoe, true
+		}
+		if r.SplitMode != "" && out.SplitMode == "" {
+			out.SplitMode, set = r.SplitMode, true
+			out.FlashAttn = "on"
+			out.CacheType = "" // a tensor split cannot use a compressed cache
 		}
 		if set {
 			labels = append(labels, r.Label)
@@ -418,7 +432,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 		}
 	}
 	moeBase := ""
-	tw := tuneHW{GPU: ngl != "0"}
+	tw := tuneHW{GPU: ngl != "0", GPUs: len(discreteGPUs(gpus))}
 	if shape != nil && shape.ExpertBytes > 0 && vram > 0 && ngl != "0" {
 		moeBase = autoMoE(shape, weights, base, vram)
 		if moeBase != "" && moeBase != "all" {
@@ -434,7 +448,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 		n.opStatus("model.tune", args.Model, fmt.Sprintf("%s (%d of %d)", s, min(step, total), total), 0, 0, "")
 	}
 	run := func(c tuneCand, timeout time.Duration) TuneRow {
-		row := TuneRow{Label: c.Label, FlashAttn: c.FlashAttn, UBatch: c.UBatch, CacheType: c.CacheType, CPUMoe: c.CPUMoe}
+		row := TuneRow{Label: c.Label, FlashAttn: c.FlashAttn, UBatch: c.UBatch, CacheType: c.CacheType, CPUMoe: c.CPUMoe, SplitMode: c.SplitMode}
 		out, err := runTool(ctx, bench, timeout, benchArgs(modelPath, ngl, c, moeBase))
 		if err == nil {
 			row.PP, row.TG, err = parseBenchRows(out)
@@ -478,7 +492,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	for _, r := range rows {
 		if r.Failed == "" && r.Label != "Defaults" && r.TG >= defRow.TG*tuneMinGain && better(r, best) {
 			best = r
-			win = tuneCand{Label: r.Label, FlashAttn: r.FlashAttn, UBatch: r.UBatch, CacheType: r.CacheType, CPUMoe: r.CPUMoe}
+			win = tuneCand{Label: r.Label, FlashAttn: r.FlashAttn, UBatch: r.UBatch, CacheType: r.CacheType, CPUMoe: r.CPUMoe, SplitMode: r.SplitMode}
 		}
 	}
 	improved := best.Label != "Defaults"
@@ -493,7 +507,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 		return rows[i].TG > rows[j].TG
 	})
 	res.Rows = rows
-	res.Load = ModelLoad{Name: args.Model, Ctx: args.Ctx, FlashAttn: win.FlashAttn, CacheType: win.CacheType, CPUMoe: win.CPUMoe}
+	res.Load = ModelLoad{Name: args.Model, Ctx: args.Ctx, FlashAttn: win.FlashAttn, CacheType: win.CacheType, CPUMoe: win.CPUMoe, SplitMode: win.SplitMode}
 	if win.UBatch > 0 && win.UBatch != 512 {
 		res.Load.ExtraArgs = []string{"-ub", strconv.Itoa(win.UBatch)}
 	}
