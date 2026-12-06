@@ -203,6 +203,7 @@ type llamaMgr struct {
 	opts     ModelLoad
 	ready    bool
 	busy     int
+	served   int // requests ever taken by chatT: lets a timing run notice that something else used the server
 	lastErr  string
 	logTail  *tailBuf
 	stopping bool
@@ -400,6 +401,10 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		fail("inference is running; try again when the node is idle")
 		return true
 	}
+	if l.n.tuning() {
+		fail("this node is being tuned; try again in a few minutes")
+		return true
+	}
 	if err := l.n.verifyModel(ml.Name); err != nil {
 		fail("model %s failed its integrity check: %v", ml.Name, err)
 		return true
@@ -517,6 +522,10 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		err = l.startAndWait(rt, ml, modelPath, op, epoch)
 		if errors.Is(err, errSuperseded) {
 			return false
+		}
+		if err == nil && autoSpec {
+			// it started without drafting but not with it: stop trying until a newer llama.cpp build
+			l.n.saveSpecVerdict(specK, specVerdict{Model: ml.Name, Type: specTyp, Note: specNoStart, Build: rt.Build, At: time.Now()})
 		}
 	} else if trySpec {
 		var terr error
@@ -884,6 +893,7 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 		return nil, errf("model_missing", true, "node has %s loaded, not %s", cur, spec.Model)
 	}
 	l.busy++
+	l.served++
 	l.lastUsed = time.Now()
 	model := l.model
 	l.mu.Unlock()

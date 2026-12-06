@@ -198,5 +198,32 @@ func TestTuneCandidatesTensorSplit(t *testing.T) {
 	c, ok := combine(TuneRow{TG: 10}, []TuneRow{{Label: "8-bit cache", FlashAttn: "on", CacheType: "q8_0", TG: 11}, {Label: "split", SplitMode: "tensor", FlashAttn: "on", TG: 15}})
 	if !ok || c.SplitMode != "tensor" || c.CacheType != "" {
 		t.Fatalf("a tensor split cannot be combined with a compressed cache: %+v", c)
+
+func TestTuneHoldsTheNode(t *testing.T) {
+	n := testNode(t)
+	if n.tuning() {
+		t.Fatal("not tuning")
+	}
+	ctxCancelled := false
+	n.tune.mu.Lock()
+	n.tune.cancel = func() { ctxCancelled = true }
+	n.tune.mu.Unlock()
+	if !n.tuning() {
+		t.Fatal("tuning")
+	}
+	n.cancelTune()
+	if !ctxCancelled {
+		t.Fatal("Stop reaches the run")
+	}
+}
+
+func TestSavedAutoload(t *testing.T) {
+	n := testNode(t)
+	if n.savedAutoload() != nil {
+		t.Fatal("nothing saved")
+	}
+	n.saveAutoload(&ModelLoad{Name: "m", Ctx: 4096, CacheType: ""})
+	if a := n.savedAutoload(); a == nil || a.Name != "m" || a.Ctx != 4096 {
+		t.Fatalf("%+v", a)
 	}
 }

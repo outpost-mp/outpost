@@ -263,14 +263,11 @@ func (l *llamaMgr) specBench(epoch int) ([]float64, error) {
 		l.mu.Unlock()
 		return nil, errSpecInconclusive
 	}
-	l.busy++ // keeps other loads and the idle unload away while the timing runs
+	// busy stays untouched: a load or an unload that arrives meanwhile must be able to replace this
+	// server at once. Requests that use it are noticed through the served counter instead.
+	served := l.served
+	l.lastUsed = time.Now()
 	l.mu.Unlock()
-	defer func() {
-		l.mu.Lock()
-		l.busy--
-		l.lastUsed = time.Now()
-		l.mu.Unlock()
-	}()
 	client := &http.Client{Timeout: specBenchTimeout}
 	var out []float64
 	for _, prompt := range specPrompts {
@@ -306,12 +303,13 @@ func (l *llamaMgr) specBench(epoch int) ([]float64, error) {
 		out = append(out, r.Timings.PredictedPerSecond)
 	}
 	l.mu.Lock()
-	changed, busy := l.epoch != epoch, l.busy
+	changed, interfered := l.epoch != epoch, l.busy > 0 || l.served != served
+	l.lastUsed = time.Now()
 	l.mu.Unlock()
 	if changed {
 		return nil, errSuperseded
 	}
-	if busy != 1 {
+	if interfered {
 		return nil, errSpecInconclusive
 	}
 	return out, nil
