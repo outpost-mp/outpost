@@ -38,7 +38,14 @@ type raplSampler struct {
 var raplGlob = "/sys/class/powercap/*-rapl:[0-9]"
 
 func raplPackages() []string {
-	zones, _ := filepath.Glob(raplGlob)
+	all, _ := filepath.Glob(raplGlob)
+	var zones []string
+	for _, z := range all { // only CPU packages: "psys" is the whole platform and already includes them
+		if b, err := os.ReadFile(filepath.Join(z, "name")); err == nil && !strings.HasPrefix(strings.TrimSpace(string(b)), "package-") {
+			continue
+		}
+		zones = append(zones, z)
+	}
 	return zones
 }
 

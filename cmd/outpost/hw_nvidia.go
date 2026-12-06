@@ -56,8 +56,11 @@ func parseNvidiaSMI(out string) []nvidiaStat {
 // nvidiaSMI runs nvidia-smi and returns its rows keyed by PCI slot; nil when
 // the tool is missing or fails (the node then falls back to Vulkan).
 func nvidiaSMI() map[string]nvidiaStat {
-	out := cmdOut("nvidia-smi", "--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw", "--format=csv,noheader,nounits")
-	rows := parseNvidiaSMI(out)
+	// power.draw is asked for with the rest; a driver that rejects it falls back to the plain query.
+	rows := parseNvidiaSMI(cmdOut("nvidia-smi", "--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw", "--format=csv,noheader,nounits"))
+	if len(rows) == 0 {
+		rows = parseNvidiaSMI(cmdOut("nvidia-smi", "--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits"))
+	}
 	if len(rows) == 0 {
 		return nil
 	}
