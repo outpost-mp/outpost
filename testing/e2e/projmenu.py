@@ -1,5 +1,5 @@
 # Project menu: right-click a project card, the ⋯ buttons, keyboard (Shift+F10, F2),
-# Edit (name and instructions), Pin to sidebar, the pinned row's own menu, copy link,
+# Settings (name and instructions), Pin to sidebar, the pinned row's own menu, copy link,
 # delete, and a long press on the phone. Screenshots go to $OUTPOST_E2E_DIR/projmenu/.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
@@ -42,20 +42,20 @@ async def main():
         assert items[0] == "Open in new tab" and "Pin to sidebar" in items and any(i.startswith("Delete") for i in items), items
         assert await pg.evaluate("document.activeElement.dataset.pctx") == "open-tab"
         await pg.keyboard.press("ArrowDown")
-        assert await pg.evaluate("document.activeElement.dataset.pctx") == "edit"
+        assert await pg.evaluate("document.activeElement.dataset.pctx") == "settings"
         await pg.screenshot(path=E + f"projmenu/{SCHEME}-card-menu.png", clip={"x": 0, "y": 0, "width": 900, "height": 520})
         await pg.keyboard.press("Escape")
         await menu.wait_for(state="hidden")
 
-        # Edit: name and instructions in one dialog
+        # Settings: name, instructions and defaults in one dialog
         await card.click(button="right")
-        await menu.locator("[data-pctx=edit]").click()
-        await pg.wait_for_selector("#modal-pj-edit:not(.hidden)")
+        await menu.locator("[data-pctx=settings]").click()
+        await pg.wait_for_selector("#modal-pj-settings:not(.hidden)")
         assert await pg.evaluate("document.activeElement.id") == "pj-edit-instr"
         await pg.fill("#pj-edit-instr", "Use pytest. Keep Python 3.9 compatible.")
         await pg.screenshot(path=E + f"projmenu/{SCHEME}-edit.png")
-        await pg.click("#modal-pj-edit [data-act=proj-edit-save]")
-        await pg.wait_for_selector("#modal-pj-edit", state="hidden")
+        await pg.click("#modal-pj-settings [data-act=project-save]")
+        await pg.wait_for_selector("#modal-pj-settings", state="hidden")
         assert (await proj(pg, pid))["instructions"] == "Use pytest. Keep Python 3.9 compatible."
 
         # Pin to sidebar: a pinned row appears under Projects
@@ -68,14 +68,14 @@ async def main():
         assert await pin.is_visible()
 
         assert not any(i.startswith("Rename") for i in items), items
-        # F2 on the focused card opens the same Edit dialog; the sidebar follows
+        # F2 on the focused card opens the same Settings dialog; the sidebar follows
         await card.locator(".pj-card-link").focus()
         await pg.keyboard.press("F2")
-        await pg.wait_for_selector("#modal-pj-edit:not(.hidden)")
+        await pg.wait_for_selector("#modal-pj-settings:not(.hidden)")
         assert await pg.evaluate("document.activeElement.id") == "pj-edit-name"
         await pg.fill("#pj-edit-name", "Dice roller CLI")
         await pg.keyboard.press("Enter")
-        await pg.wait_for_selector("#modal-pj-edit", state="hidden")
+        await pg.wait_for_selector("#modal-pj-settings", state="hidden")
         await pg.wait_for_selector(f"#side-pins .side-pin[data-proj='{pid}'] .side-pin-name:text-is('Dice roller CLI')")
 
         # the pinned row's ⋯ opens the same menu, with Unpin; copy link

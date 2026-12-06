@@ -98,6 +98,7 @@ $('nt-planner').addEventListener('change', renderTaskOpts);
 $('nt-files').addEventListener('change', () => {
   ntFiles = Array.from($('nt-files').files);
   $('nt-attach-n').textContent = ntFiles.length ? `${ntFiles.length} file${ntFiles.length === 1 ? '' : 's'}` : 'Attach';
+  $('nt-attach-chip').classList.toggle('hidden', !ntFiles.length); // the + menu attaches; the chip only shows what is attached
 });
 // The request the Task choice sends: the text plus every option in the controls.
 function taskBody(text) {
@@ -115,7 +116,7 @@ async function taskPost(url, body) {
     r = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(r.error || resp.statusText);
   } else r = await post(url, body);
-  ntFiles = []; $('nt-files').value = ''; $('nt-attach-n').textContent = 'Attach'; chatImg.clear();
+  ntFiles = []; $('nt-files').value = ''; $('nt-attach-n').textContent = 'Attach'; $('nt-attach-chip').classList.add('hidden'); chatImg.clear();
   return r;
 }
 function taskErr(e) { $('nt-err').textContent = e.message; $('nt-err').classList.remove('hidden'); }
