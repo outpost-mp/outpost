@@ -281,6 +281,13 @@ type tuneState struct {
 	cancel context.CancelFunc
 }
 
+// tuning says whether a tuning run holds the node.
+func (n *Node) tuning() bool {
+	n.tune.mu.Lock()
+	defer n.tune.mu.Unlock()
+	return n.tune.cancel != nil
+}
+
 func (n *Node) cancelTune() {
 	n.tune.mu.Lock()
 	defer n.tune.mu.Unlock()
@@ -348,11 +355,22 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	}
 	var prev *ModelLoad
 	if l.cmd != nil {
+		if l.opts.pooled() {
+			l.mu.Unlock()
+			return nil, errors.New("this node serves a pooled model; unload it first")
+		}
 		p := l.opts
 		p.SpecType = ""
 		prev = &p
 	}
 	l.mu.Unlock()
+	if prev != nil {
+		// what the person asked for, not what the node added on its own (an 8-bit cache, expert layers in RAM)
+		if a := n.savedAutoload(); a != nil && a.Name == prev.Name {
+			p := *a
+			prev = &p
+		}
+	}
 	n.tune.mu.Lock()
 	if n.tune.cancel != nil {
 		n.tune.mu.Unlock()
@@ -489,6 +507,9 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 		res.Slots, res.SlotsNote = n.tuneSlots(ctx, rt, modelPath, ngl, win, moeBase, shape, args.Ctx, hw.RAMBytes, vram)
 	} else {
 		res.SlotsNote = "not tested: out of time"
+	}
+	if ctx.Err() == context.Canceled {
+		return nil, errors.New("stopped")
 	}
 	res.Load.Parallel = res.Slots
 	if ctx.Err() == context.DeadlineExceeded {
