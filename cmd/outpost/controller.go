@@ -360,6 +360,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("GET /licenses", handleLicenses)
 	previewRoutes(mux) // preview.go: the sandboxed live-preview frame
 	mux.HandleFunc("GET /healthz", c.handleHealth)
+	mux.HandleFunc("GET /metrics", c.auth(c.handleMetrics)) // admin only: metrics.go
 	mux.HandleFunc("POST /api/login", c.handleLogin)
 	mux.HandleFunc("GET /api/setup", c.handleSetupStatus)
 	mux.HandleFunc("POST /api/setup", c.handleSetup)
