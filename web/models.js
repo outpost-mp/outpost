@@ -132,6 +132,11 @@ function renderModels() {
       <span class="sub" title="needs about ${c.min_ram_gb} GB RAM+VRAM">${bytes(c.bytes)}</span><span class="sub" title="${esc(fitTitle)}">${fitTxt}</span><div class="cat-act">${act}</div></div>`;
   };
   setHTML('catalog', shown.length ? `<div class="cat-rows">${shown.map(catRow).join('')}</div>` : `<div class="empty">${onlineN || catFilter === 'all' || catFilter === 'vision' ? 'No models match.' : 'No nodes are online, so nothing can be sized.'}</div>`);
+  // Hardware advisor: bigger models the cluster cannot run well yet and what would change that (advisor.go).
+  const adv = models.advice || [];
+  setHTML('advisor-card', !adv.length ? '' : `<details class="card advisor"><summary><b>What would unlock more</b> <span class="sub">${adv.length} bigger model${adv.length > 1 ? 's' : ''} your nodes cannot run well yet</span></summary>
+    <p class="hint">Estimates from the model's size and each node's memory, not measured speeds. Nothing here changes anything.</p>
+    <ul class="advisor-list">${adv.map((a) => `<li><b>${esc(a.label)}</b> <span class="sub">${bytes(a.bytes)}</span><div class="sub wrap">${esc(a.text)}</div></li>`).join('')}</ul></details>`);
   const rts = models.runtimes || [];
   setHTML('runtimes', !rts.length ? `<div class="empty">None downloaded yet.</div>` :
     `<div class="table-wrap"><table><thead><tr><th>Build</th><th>For</th><th>Size</th><th>Downloaded</th></tr></thead><tbody>${rts.map((r) => `<tr><td>${esc(r.build)}</td><td>${esc(r.variant)}</td><td>${bytes(r.bytes)}</td><td>${ago(r.downloaded)}</td></tr>`).join('')}</tbody></table></div>`);

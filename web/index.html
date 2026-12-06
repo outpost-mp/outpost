@@ -303,6 +303,7 @@
                 <div class="cmd-menu hidden" id="chat-cmd-menu" role="listbox" aria-label="Commands"></div>
                 <div class="error-msg hidden" id="chat-img-warn"></div>
                 <div class="reply-bar hidden" id="chat-reply"></div>
+                <div class="reply-bar hidden" id="chat-queued"></div>
                 <div class="img-strip" id="chat-imgs"></div>
                 <textarea id="chat-text" rows="2" enterkeyhint="enter" placeholder="Ask anything…" aria-label="Message"></textarea>
                 <div class="chat-bar">
@@ -321,7 +322,7 @@
                 <div class="taskopts hidden" id="chat-taskopts">
                   <div class="taskopts-row">
                     <select id="nt-project" class="chip-select" aria-label="Project" title="Start from a project's files"></select>
-                    <label class="chip-select attach" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg> <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
+                    <label class="chip-select attach hidden" id="nt-attach-chip" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg> <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
                   </div>
                   <div class="optline"><span id="nt-optline"></span><button type="button" class="link-btn" id="nt-opt-toggle" aria-expanded="false" aria-controls="nt-opts">Change options</button><button type="button" class="link-btn" id="nt-save-tpl" title="Keep this request and its options to start again with one click, or on a schedule">Save for later</button></div>
                   <div class="card opts hidden" id="nt-opts">
@@ -403,6 +404,7 @@
       <div class="section-head"><h2>Model library</h2><span class="sub u2" id="models-disk"></span></div>
       <p class="hint">Each model is either <b>downloaded by each node</b> straight from Hugging Face when you load it (uses no controller space; nodes need internet), or <b>stored on the controller</b> once and copied to nodes over your network.</p>
       <div id="models-list"></div>
+      <div id="advisor-card"></div>
       <div class="section-head"><h2>Discover models</h2></div>
       <p class="hint">Suggested coding models for your nodes come first. Sizes and fits are estimates (weights plus a rough KV cache at the suggested context size); hover the fit text to see each node, or pick a node in "Add and load on…".</p>
       <div class="cat-tools"><input id="cat-search" placeholder="Search the catalog…" autocomplete="off" aria-label="Search the catalog">
@@ -558,6 +560,13 @@
         </section>
         <section class="set-sec" id="set-sec">
           <h2 class="set-sec-title">Security</h2>
+        <div data-admin>
+        <div class="section-head"><h2>Local-only mode</h2></div>
+        <div class="card">
+          <label class="toggle"><input type="checkbox" id="set-localonly"> <span>Keep the cluster off the internet: block every connection outside your network</span></label>
+          <p class="hint">Blocks model and llama.cpp downloads from Hugging Face and GitHub, update checks, Claude and OpenRouter, web search and web pages, remote connectors and git remotes outside your network. Nodes on this version follow the switch. Chat, tasks, local models, releases you upload by hand and rollback keep working. Commands that tasks run (tests, package installs) are cut off only on nodes whose sandbox is <b>strict</b>. Private, loopback and Tailscale addresses count as inside your network. <code>OUTPOST_LOCAL_ONLY=1</code> in a service's environment forces it on.</p>
+        </div>
+        </div>
         <div class="section-head"><h2>Password</h2></div>
         <div class="card">
           <form id="pw-form">
@@ -1122,12 +1131,6 @@
   <div class="modal">
     <h3>Share project</h3>
     <div id="pj-share-body"></div>
-  </div>
-</div>
-<div id="modal-pj-edit" class="overlay hidden">
-  <div class="modal">
-    <h3>Edit project</h3>
-    <div id="pj-edit-body"></div>
   </div>
 </div>
 <div id="modal-pj-settings" class="overlay hidden">

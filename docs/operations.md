@@ -356,6 +356,21 @@ browser: `summary.txt` (versions, nodes, uptime, the controller's `git` and `ssh
 if ticked, the node, llama-server and tray logs of every online node. Task prompts are left out unless you tick
 that box. Nothing is sent anywhere.
 
+**Local-only mode.** Settings → Security → *Local-only mode* is one switch for people who want the cluster to stay off the internet. While it is on, the controller and every node on this version refuse any connection to an address outside your network: loopback, private (10.x, 172.16-31.x, 192.168.x, IPv6 fc00::/7), link-local and Tailscale-style 100.64.0.0/10 addresses count as inside. A name is resolved first and only local answers are used; no proxy is used. What stops: Hugging Face and llama.cpp downloads, the GitHub update check (upload releases by hand under Updates instead), Claude and OpenRouter, web search and web pages, remote connectors outside the network, git remotes outside the network, ntfy and webhook notifications to outside addresses, and package downloads (the node's Go checksum lookup and `apt-get`). What keeps working: chat, tasks, local models you already have, models copied between nodes, uploaded releases, node updates from the controller and rollback. Commands that tasks run (tests, installs) are only cut off from the internet on nodes whose sandbox is **strict**; on *basic* or *off* a test script can still open its own connection. Nodes on an older version do not get the switch. `OUTPOST_LOCAL_ONLY=1` in the service's environment forces it on, whatever Settings says; a node that restarts is open until it reconnects to the controller and hears the setting, unless it has that variable too. Looking up a name still asks your normal DNS server, which may be outside your network, but nothing is sent to the address it returns. Importing a config file that carries the switch applies it at once. A blocked call fails with "local-only mode is on: <host> is outside your network". A new program-wide check, `TestOutboundClientsReviewed`, fails when code adds a network client that has not been reviewed against this mode. **Untested:** on a real cluster, Windows and macOS nodes, and against a real proxy.
+
 **Uptime monitors.** `GET /healthz` needs no login and returns `{"ok":true,"nodes_online":N,"tasks_active":M}`
 (503 while the controller is shutting down). It shows counts only: no names, versions or addresses.
+
+**Prometheus and Grafana.** `GET /metrics` returns cluster state in the Prometheus text format: nodes known and online, tasks by status, and for each node whether it is up, its CPU, RAM, GPU use, GPU memory and temperature, running jobs, requests in flight, whether it is paused and which model is loaded. Unlike `/healthz` it needs a login, because node and model names are in it: use an admin account's full-access API token (Settings → API tokens). A token limited to chat, images, MCP or run commands, or a plain user, is refused. It holds nothing about chats, tasks or people. Example scrape config:
+
+```yaml
+scrape_configs:
+  - job_name: outpost
+    scheme: https
+    tls_config: { insecure_skip_verify: true }   # self-signed certificate; or pin your own
+    authorization: { credentials: "paste-the-token-here" }
+    static_configs: [{ targets: ["outpost.example.local:8443"] }]
+```
+
+[`docs/grafana/outpost-dashboard.json`](grafana/outpost-dashboard.json) is a ready dashboard (Grafana: Dashboards → New → Import, then pick your Prometheus). Not yet tried against a real Prometheus or Grafana.
 

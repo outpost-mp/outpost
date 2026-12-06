@@ -72,7 +72,7 @@ func TestSandboxPolicyRoundTrip(t *testing.T) {
 }
 
 func TestNeedsNetwork(t *testing.T) {
-	yes := []string{"go mod download", "cd x && npm ci", "pip install -r requirements.txt", "git clone https://x/y", "sh -c go get example.com/x"}
+	yes := []string{"go mod download", "cd x && npm ci", "pip install -r requirements.txt", "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt", "uv pip install pytest", "git clone https://x/y", "sh -c go get example.com/x"}
 	no := []string{"go test ./...", "go build ./...", "pytest -q", "ls", "make test"}
 	for _, c := range yes {
 		if !NeedsNetwork([]string{c}) {

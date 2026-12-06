@@ -841,10 +841,13 @@ function unified(a, b) {
 let changesRound = 0;
 async function showChanges(round) {
   changesRound = round;
+  let r;
+  try { r = await api(`/api/tasks/${curTask()}/changes?round=${round}`); } catch (e) { toast(e.message); return; }
+  // A first run only creates files, so there is nothing earlier to compare with: say so briefly instead of opening an empty dialog.
+  if (!r.files.length || r.files.every((f) => f.status === 'added')) { toast('No changes to show yet: this run created the files.', 4000); return; }
   setHTML('ch-body', '<span class="muted">Loading…</span>'); ['ch-undo', 'ch-rewind', 'ch-rewind-files'].forEach((i) => $(i).classList.add('hidden'));
   $('ch-title').textContent = `Changes in request ${round}`; openModal('modal-changes');
   try {
-    const r = await api(`/api/tasks/${curTask()}/changes?round=${round}`);
     setHTML('ch-hint', `${r.files.length} file${r.files.length === 1 ? '' : 's'} changed. Shown against the files as they are now.`);
     setHTML('ch-body', r.files.map((f) => `<details open><summary class="mono">${esc(f.path)} <span class="muted">${f.status === 'added' ? 'new file' : f.status === 'deleted' ? 'deleted' : 'changed'}${f.gone && f.status !== 'deleted' ? ', since deleted' : ''}</span></summary><pre class="out code diff">${unified(f.before, f.after)}</pre></details>`).join(''));
     $('ch-undo').classList.toggle('hidden', !r.undoable);
