@@ -831,13 +831,61 @@ function openLoad(id, prefOverride) {
   }).join('') : '<span class="muted">No other nodes.</span>';
   $('load-pool-wrap').classList.toggle('hidden', !state.pooling_enabled);
   $('load-pool-wrap').open = inPool.size > 0;
-  $('load-pool').querySelectorAll('.pool-cb').forEach((cb) => cb.addEventListener('change', () => onLoadModelChange(parseInt($('load-ctx').value, 10))));
+  $('load-pool').querySelectorAll('.pool-cb').forEach((cb) => cb.addEventListener('change', () => { onLoadModelChange(parseInt($('load-ctx').value, 10)); renderPoolPreview(); }));
+  poolLinks = []; renderPoolPreview(); if (inPool.size) fetchPoolLinks();
   onLoadModelChange(pref.ctx);
   const tgt = n.target_tps || 8;
   tpsSet('load-tps', tgt);
   setHTML('load-tps-hint', '');
   api(`/api/nodes/${id}/load-options`).then((r) => { if (id === loadNodeId) setHTML('load-tps-hint', tpsHint(r.options, r.target_tps || tgt)); }).catch(() => {});
   openModal('modal-load');
+}
+// Pool preview (controller_links.go): who holds what share of the model, what loading copies over each
+// link, and a plain warning when a link is slow. Link numbers are measured by "Test links", never automatically.
+let poolLinks = [];
+async function fetchPoolLinks() {
+  const id = loadNodeId;
+  try { const r = await api('/api/links'); if (id === loadNodeId) { poolLinks = r.links || []; renderPoolPreview(); } } catch (e) { /* no numbers yet */ }
+}
+function poolLink(a, b) { return poolLinks.find((l) => (l.from === a && l.to === b) || (l.from === b && l.to === a)); }
+// poolShares splits a model over the load node and its helpers in proportion to the memory each lends
+// (VRAM when it has a GPU, else RAM), which is how llama.cpp divides layers over RPC servers.
+function poolShares(members) {
+  const mem = members.map((x) => {
+    const hx = x.hello || {}, vram = (hx.gpus || []).filter((g) => g.vendor !== 'apple').reduce((a, g) => a + g.vram_bytes, 0);
+    return vram || hx.ram_bytes || 0;
+  });
+  const total = mem.reduce((a, b) => a + b, 0) || 1;
+  return mem.map((m) => m / total);
+}
+function renderPoolPreview() {
+  const el = $('load-pool-preview'), n = nodeById(loadNodeId);
+  const helpers = [...document.querySelectorAll('.pool-cb:checked')].map((cb) => nodeById(cb.value)).filter(Boolean);
+  const m = (models && models.models || []).find((x) => x.name === $('load-model').value);
+  if (!n || !helpers.length || !m) { el.innerHTML = ''; return; }
+  const size = m.bytes_total || 0, members = [n, ...helpers], shares = poolShares(members);
+  let slow = null, missing = false;
+  const rows = members.map((x, i) => {
+    let link = '-';
+    if (i > 0) {
+      const l = poolLink(n.id, x.id);
+      if (!l) { link = '<span class="muted">not tested</span>'; missing = true; }
+      else if (l.error) link = `<span class="muted">${esc(l.error)}</span>`;
+      else {
+        const secs = (size * shares[i] * 8) / 1e6 / Math.max(l.mbps, 1);
+        link = `${linkSpeed(l.mbps)}, ${l.rtt_ms.toFixed(1)} ms · copy about ${secs < 90 ? Math.round(secs) + ' s' : Math.round(secs / 60) + ' min'}`;
+        if (linkSlow(l) && (!slow || l.mbps < slow.l.mbps)) slow = { l, x };
+      }
+    }
+    return `<tr><td>${esc(nodeName(x))}${i === 0 ? ' (runs the model)' : ''}</td><td>${Math.round(shares[i] * 100)}% · ${bytes(size * shares[i])}</td><td>${link}</td></tr>`;
+  }).join('');
+  el.innerHTML = `<table class="mini"><thead><tr><th>Node</th><th>Holds</th><th>Link to ${esc(nodeName(n))}</th></tr></thead><tbody>${rows}</tbody></table>
+    ${slow ? `<div class="note warn u6">Pooling adds memory, not speed. The link to ${esc(nodeName(slow.x))} is ${linkSpeed(slow.l.mbps)} with ${slow.l.rtt_ms.toFixed(1)} ms delay, so loading will be slow and every word waits on the network. Leave it out, or use a faster connection.</div>` : ''}
+    <div class="u6"><button type="button" class="small" id="pool-test-links">${missing ? 'Test links' : 'Test again'}</button> <span class="sub">Measured over the file-sharing port, 32 MB per link.</span></div>`;
+  $('pool-test-links').onclick = async () => {
+    try { await post('/api/links/test', { pairs: helpers.map((x) => ({ from: n.id, to: x.id })) }); toast('Testing links…'); } catch (e) { toast(e.message); return; }
+    const t = setInterval(async () => { await fetchPoolLinks(); try { if (!(await api('/api/links')).running) clearInterval(t); } catch (e) { clearInterval(t); } }, 1500);
+  };
 }
 // Memory available to a load on node n, including ticked pool helpers.
 function loadMem(n) {
@@ -1036,7 +1084,7 @@ function loadTpsRefresh(target, save = true) {
   if (save) tpsSave(nid, target);
 }
 tpsWire('load-tps', loadTpsRefresh);
-$('load-model').addEventListener('change', () => { onLoadModelChange(); loadTpsRefresh(parseFloat($('load-tps-n').value) || 8, false); });
+$('load-model').addEventListener('change', () => { onLoadModelChange(); renderPoolPreview(); loadTpsRefresh(parseFloat($('load-tps-n').value) || 8, false); });
 $('load-go').onclick = async () => {
   $('load-err').classList.add('hidden');
   const body = { name: $('load-model').value, ctx: parseInt($('load-ctx').value, 10) || 0, gpu_layers: $('load-ngl').value,

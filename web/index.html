@@ -989,6 +989,7 @@
     <details id="load-pool-wrap" class="hidden u6"><summary class="hint">Pool memory from other nodes (for models too big for this one)</summary>
       <p class="hint u8">Helpers lend their RAM and VRAM over your network with llama.cpp's RPC mode; this node runs the model. Helpers stop their own model while lending, and only this node's address can connect to them. Expect slower generation over a home network: best for models that would not fit otherwise. Trusted networks only: pooling traffic is neither encrypted nor authenticated beyond that IP check.</p>
       <div id="load-pool"></div>
+      <div id="load-pool-preview" class="u6"></div>
     </details>
     <details class="u6"><summary class="hint">Advanced</summary>
       <div class="row2">
@@ -1048,7 +1049,10 @@
     <p class="hint">A 16-token model call, an <code>echo</code> command and a connection to the file-sharing port on every online node, plus disk space, clock and version. Nothing is changed.</p>
     <div id="check-body"></div>
     <div id="check-notes"></div>
-    <div class="modal-foot"><span class="sub" id="check-when"></span><span class="spacer"></span><button id="check-again">Run again</button><button data-close>Close</button></div>
+    <h4 class="u6">Links between nodes</h4>
+    <p class="hint">Speed and delay between each pair over the file-sharing port (32 MB each, one pair at a time). Pooling a model across a slow link is slow.</p>
+    <div id="check-links"></div>
+    <div class="modal-foot"><span class="sub" id="check-when"></span><button id="check-links-test">Test links</button><span class="spacer"></span><button id="check-again">Run again</button><button data-close>Close</button></div>
   </div>
 </div>
 
