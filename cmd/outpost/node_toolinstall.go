@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // chromeLibPkgs are the Debian/Ubuntu packages a minimal install usually lacks for headless Chromium.
@@ -161,6 +163,9 @@ func installChromeLibsLocal(stage string) error {
 	}
 	defer os.RemoveAll(debs)
 	if len(want) > 0 {
+		if netguard.On() {
+			return errors.New("local-only mode is on: packages cannot be downloaded")
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "apt-get", append([]string{"download", "-q"}, want...)...)

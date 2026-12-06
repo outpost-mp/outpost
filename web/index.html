@@ -559,6 +559,13 @@
         </section>
         <section class="set-sec" id="set-sec">
           <h2 class="set-sec-title">Security</h2>
+        <div data-admin>
+        <div class="section-head"><h2>Local-only mode</h2></div>
+        <div class="card">
+          <label class="toggle"><input type="checkbox" id="set-localonly"> <span>Keep the cluster off the internet: block every connection outside your network</span></label>
+          <p class="hint">Blocks model and llama.cpp downloads from Hugging Face and GitHub, update checks, Claude and OpenRouter, web search and web pages, remote connectors and git remotes outside your network. Nodes on this version follow the switch. Chat, tasks, local models, releases you upload by hand and rollback keep working. Commands that tasks run (tests, package installs) are cut off only on nodes whose sandbox is <b>strict</b>. Private, loopback and Tailscale addresses count as inside your network. <code>OUTPOST_LOCAL_ONLY=1</code> in a service's environment forces it on.</p>
+        </div>
+        </div>
         <div class="section-head"><h2>Password</h2></div>
         <div class="card">
           <form id="pw-form">
