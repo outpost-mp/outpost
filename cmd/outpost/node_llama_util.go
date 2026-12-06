@@ -38,15 +38,25 @@ func (n *Node) saveAutoload(ml *ModelLoad) {
 	_ = writeFileAtomic(n.autoloadPath(), b, 0o644)
 }
 
-func (n *Node) autoload() {
+// savedAutoload is the load saved for the next restart, or nil.
+func (n *Node) savedAutoload() *ModelLoad {
 	b, err := os.ReadFile(n.autoloadPath())
 	if err != nil {
-		return
+		return nil
 	}
 	var ml ModelLoad
 	if json.Unmarshal(b, &ml) != nil || ml.Name == "" {
+		return nil
+	}
+	return &ml
+}
+
+func (n *Node) autoload() {
+	saved := n.savedAutoload()
+	if saved == nil {
 		return
 	}
+	ml := *saved
 	if n.currentRuntime() == nil {
 		return
 	}
