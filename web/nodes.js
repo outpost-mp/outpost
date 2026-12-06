@@ -331,7 +331,7 @@ function opView(n, details) {
   const o = state.ops && state.ops[n.id];
   if (!o || !o.op) return '';
   const age = (Date.now() - new Date(o.updated)) / 1000;
-  const what = { runtime: 'llama.cpp', toolchain: 'Installing ' + toolName(o.target), 'model.push': 'Copying model from controller', 'model.fetch': 'Downloading from Hugging Face', rpc: 'Lending memory', 'model.load': 'Loading model', 'model.unload': 'Unloading', 'model.remove': 'Removing model', 'model.cleanup': 'Cleaning up models' }[o.op] || o.op;
+  const what = { runtime: 'llama.cpp', toolchain: 'Installing ' + toolName(o.target), 'model.push': 'Copying model from controller', 'model.fetch': 'Downloading from Hugging Face', rpc: 'Lending memory', 'model.load': 'Loading model', 'model.unload': 'Unloading', 'model.remove': 'Removing model', 'model.cleanup': 'Cleaning up models', 'model.tune': 'Tuning' }[o.op] || o.op;
   if (o.op === 'model.cleanup' && o.state === 'done') return age < 600 && o.detail ? `<div class="sub u17">Cleanup: ${esc(o.detail)}</div>` : '';
   const lf = o.last_failure && (Date.now() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
   if (lf) {
@@ -799,6 +799,7 @@ $('clean-go').onclick = async () => {
 
 // Load-model dialog
 function openLoad(id, prefOverride) {
+  if (loadNodeId !== id) { tuneStop(); $('load-tune-panel').classList.add('hidden'); }
   loadNodeId = id;
   const n = nodeById(id);
   $('load-node').textContent = nodeName(n);
@@ -1052,6 +1053,47 @@ async function resetHealth(id) {
   try { await post(`/api/nodes/${id}/health/reset`, {}); toast('Health reset'); } catch (e) { toast(e.message); }
   refresh();
 }
+
+// Tune this model (node_tune.go, controller_tune.go): the node times a few settings and the
+// controller saves the best as "Tuned: <model>". The panel under the model list polls the run.
+let tuneTimer = null;
+function tuneStop() { if (tuneTimer) { clearInterval(tuneTimer); tuneTimer = null; } }
+function tuneRows(res) {
+  return `<table class="mini"><tr><th>Settings</th><th>Reply tok/s</th><th>Prompt tok/s</th></tr>${(res.rows || []).filter((r) => !r.failed).slice(0, 5).map((r, i) =>
+    `<tr${i === 0 && res.improved ? ' class="good"' : ''}><td>${esc(r.label)}</td><td>${r.tg.toFixed(1)}</td><td>${r.pp ? Math.round(r.pp) : '-'}</td></tr>`).join('')}</table>`;
+}
+async function tunePoll() {
+  const id = loadNodeId, panel = $('load-tune-panel');
+  let run = null;
+  try { run = (await (await fetch(`/api/nodes/${id}/tune`, { credentials: 'same-origin' })).json()).run; } catch (e) { return; }
+  if (!run || loadNodeId !== id) return;
+  panel.classList.remove('hidden', 'warn', 'bad', 'good');
+  if (run.state === 'running') {
+    const o = state.ops && state.ops[id];
+    const step = o && o.op === 'model.tune' && !['done', 'failed'].includes(o.state) ? o.state : 'Starting…';
+    panel.innerHTML = `<div>Tuning ${esc(run.model)}: ${esc(step)}</div><div class="sub">The node's model is unloaded meanwhile and loaded again after.</div><button type="button" class="small" id="tune-stop">Stop</button>`;
+    $('tune-stop').onclick = async () => { try { await post(`/api/nodes/${id}/tune/cancel`, {}); toast('Stopping…'); } catch (e) { toast(e.message); } };
+    return;
+  }
+  tuneStop();
+  if (run.state === 'failed') { panel.classList.add('bad'); panel.textContent = `Tuning did not finish: ${run.error}`; return; }
+  const res = run.result;
+  panel.classList.add('good');
+  const slots = res.slots > 1 ? `Calls at once: <b>${res.slots}</b> <span class="sub">(${esc(res.slots_note || '')})</span>` : `Calls at once: <b>1</b> <span class="sub">${esc(res.slots_note || '')}</span>`;
+  panel.innerHTML = `${tuneRows(res)}<div class="u6">${slots}</div>
+    <div class="sub u6">${run.saved ? `Saved as "${esc(run.saved)}".` : esc(run.note || '')} Measured on this node with this llama.cpp build.${res.note ? ' ' + esc(res.note) : ''}</div>
+    ${run.saved ? '<button type="button" class="small primary u6" id="tune-use">Use these settings</button>' : ''}`;
+  if (run.saved) $('tune-use').onclick = async () => { await refresh(); const p = (nodeById(id).load_profiles || []).find((x) => x.name === run.saved); if (p) { openLoad(id, p.load); $('load-prof').value = p.name; } };
+}
+$('load-tune').onclick = async () => {
+  const model = $('load-model').value;
+  if (!model) return;
+  if (!await askConfirm('Tune this model on this node? It tests a few settings for about 10 minutes. The node\'s loaded model is unloaded meanwhile and loaded again after, and nothing else can use the node.')) return;
+  try {
+    await post(`/api/nodes/${loadNodeId}/tune`, { model, ctx: parseInt($('load-ctx').value, 10) || 0 });
+    tuneStop(); tuneTimer = setInterval(tunePoll, 3000); tunePoll();
+  } catch (e) { $('load-err').textContent = e.message; $('load-err').classList.remove('hidden'); }
+};
 
 // Saved load settings per node (load_profiles.go)
 function fillProfiles(n) {

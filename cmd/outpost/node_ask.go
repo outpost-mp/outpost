@@ -155,6 +155,8 @@ func (n *Node) answerAsk(req AskRequest) {
 		var a LogTailArgs
 		_ = json.Unmarshal(req.Args, &a)
 		data, err = n.logTail(a)
+	case "model.tune":
+		data, err = n.answerTune(req.Args)
 	default:
 		err = fmt.Errorf("this node does not know %q", req.Kind)
 	}

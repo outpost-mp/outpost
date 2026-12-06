@@ -55,20 +55,10 @@ func (c *Controller) handleSaveLoadProfile(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 404, map[string]string{"error": "unknown node"})
 		return
 	}
-	replaced := false
-	for i := range n.Profiles {
-		if strings.EqualFold(n.Profiles[i].Name, name) {
-			n.Profiles[i], replaced = p, true
-		}
+	if !upsertProfile(n, p) {
+		writeJSON(w, 409, map[string]string{"error": "this node already has 20 saved settings; delete one first"})
+		return
 	}
-	if !replaced {
-		if len(n.Profiles) >= maxLoadProfiles {
-			writeJSON(w, 409, map[string]string{"error": "this node already has 20 saved settings; delete one first"})
-			return
-		}
-		n.Profiles = append(n.Profiles, p)
-	}
-	sort.Slice(n.Profiles, func(i, j int) bool { return strings.ToLower(n.Profiles[i].Name) < strings.ToLower(n.Profiles[j].Name) })
 	c.saveNodesLocked()
 	writeJSON(w, 200, map[string]any{"profiles": n.Profiles})
 }
@@ -91,4 +81,23 @@ func (c *Controller) handleDeleteLoadProfile(w http.ResponseWriter, r *http.Requ
 	n.Profiles = out
 	c.saveNodesLocked()
 	writeJSON(w, 200, map[string]any{"profiles": n.Profiles})
+}
+
+// upsertProfile saves p on the node under its name (replacing one with the same name, any
+// case) and keeps the list sorted. It reports false when the node is at the limit.
+func upsertProfile(n *NodeRec, p LoadProfile) bool {
+	replaced := false
+	for i := range n.Profiles {
+		if strings.EqualFold(n.Profiles[i].Name, p.Name) {
+			n.Profiles[i], replaced = p, true
+		}
+	}
+	if !replaced {
+		if len(n.Profiles) >= maxLoadProfiles {
+			return false
+		}
+		n.Profiles = append(n.Profiles, p)
+	}
+	sort.Slice(n.Profiles, func(i, j int) bool { return strings.ToLower(n.Profiles[i].Name) < strings.ToLower(n.Profiles[j].Name) })
+	return true
 }

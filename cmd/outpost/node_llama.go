@@ -401,6 +401,10 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		fail("inference is running; try again when the node is idle")
 		return true
 	}
+	if l.n.tuning() {
+		fail("this node is being tuned; try again in a few minutes")
+		return true
+	}
 	if err := l.n.verifyModel(ml.Name); err != nil {
 		fail("model %s failed its integrity check: %v", ml.Name, err)
 		return true

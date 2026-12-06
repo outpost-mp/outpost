@@ -1010,8 +1010,9 @@
       </div>
       <p class="hint u6" id="load-draft-hint">A small model of the same family (same tokenizer) guesses ahead and the main model checks its guesses: often 1.5 to 2 times faster for code on a GPU. Use a model under a fifth of the main one's size, for example a 0.5B or 1.5B of the same family. Watch the tok/s on the node card; if it is not faster, load again without it.</p>
     </details>
+    <div id="load-tune-panel" class="note hidden"></div>
     <div class="error-msg hidden" id="load-err"></div>
-    <div class="modal-foot"><button data-close>Cancel</button><button id="load-prof-save" type="button">Save these settings…</button><button class="primary" id="load-go">Load</button></div>
+    <div class="modal-foot"><button data-close>Cancel</button><button id="load-tune" type="button" title="Time a few settings on this node and save the best as a saved setting">Tune this model…</button><button id="load-prof-save" type="button">Save these settings…</button><button class="primary" id="load-go">Load</button></div>
   </div>
 </div>
 
