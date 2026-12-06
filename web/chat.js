@@ -134,6 +134,7 @@ async function chatLoad(id) {
   let c;
   try { c = await api('/api/chats/' + id); } catch (e) { if (chatShows(id)) setHTML('chat-msgs', `<p class="error-msg">${esc(e.message)}</p>`); return; }
   if (!chatShows(id)) return;
+  if (chatQueued && chatQueued.id !== id) { chatQueued = null; toast('The message you had queued in the other chat was not sent.', 5000); }
   chatCur = c;
   if (!c.busy) chatLast = null;
   // A project conversation that last used research goes back to the planner: Research is chosen per message there.
@@ -144,6 +145,7 @@ async function chatLoad(id) {
   chatStream(id);
   if (chatProject && typeof pjConvChanged === 'function') pjConvChanged(chatCur);
   chatThreadOpen();
+  chatQueueFlush();
 }
 function chatStream(id) {
   if (chatES && chatESId !== id) { chatES.close(); chatES = null; }
@@ -185,7 +187,7 @@ function chatButtons() {
   const busy = chatCur && chatCur.busy;
   $('chat-more').classList.toggle('hidden', !chatCur);
   $('chat-stop').classList.toggle('hidden', !busy);
-  $('chat-send').disabled = !!busy;
+  chatQueueButtons(!!busy);
   $('chat-totask').classList.toggle('hidden', !(chatCur && chatCur.messages.some((m) => m.role === 'assistant' && m.text)));
   const instr = chatCur ? chatCur.instructions : chatPendingInstr;
   $('chat-instr-btn').classList.remove('hidden');
@@ -519,6 +521,37 @@ async function chatSlashLoad(text) {
   } catch (e) { toast(e.message); }
   return true;
 }
+// Queue a message while an answer streams (only in the browser, so closing the page drops it): Send turns into
+// Queue, one message waits, and it goes out as soon as the chat is idle again (the answer ends, or Stop is pressed).
+let chatQueued = null, chatQueueSending = false;
+function chatQueueTake(text, images, docs) {
+  if (chatQueued) { toast('One message is already queued. Cancel it first to queue another.', 5000); return; }
+  chatQueued = { id: chatCur.id, text, node: $('chat-node').value, images, docs };
+  $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
+  chatQueueButtons(true);
+}
+function chatQueueButtons(busy) {
+  const send = $('chat-send'), has = !!$('chat-text').value.trim() || chatImg.payload().length || chatImg.docs().length;
+  if (busy) { send.textContent = 'Queue'; send.title = 'Send this when the answer ends'; send.disabled = !has || !!chatQueued; }
+  else { send.textContent = pjMode === 'task' ? 'Start task' : pjMode === 'research' ? 'Research' : 'Send'; send.removeAttribute('title'); send.disabled = false; }
+  const bar = $('chat-queued');
+  if (!bar) return;
+  bar.classList.toggle('hidden', !chatQueued);
+  if (chatQueued) setHTML('chat-queued', `<span class="rq-t"><b>Queued</b> sends when the answer ends: ${esc(chatQueued.text.length > 120 ? chatQueued.text.slice(0, 120) + '…' : chatQueued.text)}</span><button type="button" class="rq-x" data-queue-clear aria-label="Cancel queued message">✕</button>`);
+}
+async function chatQueueFlush() {
+  const q = chatQueued;
+  if (!q || chatQueueSending || !chatCur || chatCur.id !== q.id || chatCur.busy) return;
+  chatQueueSending = true; chatQueued = null;
+  try {
+    await post(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, images: q.images, docs: q.docs });
+    if (chatProject) chatSentAt = Date.now();
+    await chatLoad(q.id);
+  } catch (e) { toast('Queued message not sent: ' + e.message, 6000); $('chat-text').value = q.text; }
+  finally { chatQueueSending = false; }
+}
+$('chat-text').addEventListener('input', () => { if (chatCur && chatCur.busy) chatQueueButtons(true); });
+document.addEventListener('click', (e) => { if (e.target.closest('[data-queue-clear]')) { chatQueued = null; chatButtons(); } });
 async function chatSend() {
   const text = $('chat-text').value.trim(), images = chatImg.payload(), docs = chatImg.docs();
   if (!text && !images.length && !docs.length) return;
@@ -526,6 +559,7 @@ async function chatSend() {
   if (!images.length && !docs.length && typeof chatCommandRun === 'function' && chatCommandRun(text)) return; // a slash command (chatcmds.js)
   if (pjMode === 'task') { await pjStartTask(text); return; } // Task: start it as a task (in the project, or unfiled for a plain chat)
   if (chatNothingReady()) { toast('No node is online with a model loaded. Add a node on the Nodes page first.', 5000); return; } // nothing could answer; don't queue
+  if (chatCur && chatCur.busy) { chatQueueTake(text, images, docs); return; } // an answer is still running: hold this one and send it when the answer ends
   $('chat-send').disabled = true;
   // Research in a project is chosen per message with the Ask | Task | Research switch.
   const node = chatProject && pjMode === 'research' ? 'research' : $('chat-node').value;
