@@ -566,6 +566,8 @@ The ledger keeps 24 months, is part of backups, and is in the controller's time 
 The **Local models (free)** tile counts what your own nodes answered this month (answers, tokens in and out, how many prompt tokens were reused from cache, and the average tokens per second). It comes from a separate small file, `local-usage.json`, that keeps per-day totals for 24 months and is also part of backups. It starts empty when you update, so earlier answers are not counted.
 - The key is stored encrypted on the controller and never sent to nodes.
 
+**Electricity (estimate)** (admins only, at the bottom of the page). Each node reports the draw of the parts that have a power sensor in its heartbeat: NVIDIA cards (through `nvidia-smi`), AMD and Intel cards that expose it on Linux, and the CPU package through the kernel's RAPL counters on Linux (a node installed as a service is root and can read them). The controller adds up watts times time per node per day and shows the month's kWh and a per-node table. Enter the price of one kWh (any currency) to see a cost next to it; empty shows kWh only. It is an estimate and a floor: it leaves out the board, memory, disks, fans and the power supply's losses, and nodes with no readable sensor (Macs, Windows without an NVIDIA card, a CPU whose counters are not readable) are named as not measured. There is no per-task figure. The numbers are kept per day for 400 days in `energy.json` and are not part of backups.
+
 ### Web lookups
 
 - **Pasted links:** http(s) links in your messages (up to 5 per round) are fetched by the controller

@@ -459,6 +459,12 @@
         <div class="sp-cap-row"><input id="sp-cap" type="number" min="0" step="1" inputmode="decimal" placeholder="off"><button class="primary" id="sp-cap-save">Save</button><span class="sub" id="sp-cap-msg" role="status"></span></div>
         <p class="hint">When the month's cloud spend would pass the cap, tasks pause before their next Claude or OpenRouter call and wait until you raise the cap, switch them to a local planner, or the next month starts. Tasks on local planners keep running. Each task's own cap still applies too.</p>
       </div>
+      <div class="card hidden" id="sp-energy">
+        <div class="section-head"><h2>Electricity (estimate)</h2></div>
+        <div id="sp-energy-body"></div>
+        <label for="sp-kwh">Price of one kWh <span class="hint">(any currency; empty shows kWh only)</span></label>
+        <div class="sp-cap-row"><input id="sp-kwh" type="number" min="0" step="0.01" inputmode="decimal" placeholder="off"><button class="primary" id="sp-kwh-save">Save</button><span class="sub" id="sp-kwh-msg" role="status"></span></div>
+      </div>
     </section>
 
     <!-- PROJECTS -->
