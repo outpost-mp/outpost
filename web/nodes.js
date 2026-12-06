@@ -424,6 +424,7 @@ function nodeCard(n) {
       ${n.online ? `<div class="sub u15">Unloads when idle: ${esc(n.idle_unload_effective || '1h')}${n.idle_unload ? '' : ' (default)'} · <a href="#" data-act="idle" data-id="${n.id}">change</a></div>` : ''}
       ${n.online ? `<div class="sub u15" title="Automatic: Outpost may load, download and remove models here when a chat, a task or the API needs one (see Ready models on the Models page). Manual: Outpost never changes this node's model.">Model control: ${(n.chat_switch === false && n.task_models === false) ? 'Manual' : 'Automatic'} · <a href="#" data-act="model-control" data-id="${n.id}">${(n.chat_switch === false && n.task_models === false) ? 'make automatic' : 'make manual'}</a></div>` : ''}
       ${gpuCheckLine(n, h)}
+      ${specCheckLines(h)}
       ${n.online ? `<div class="sub u15" title="Unloads the model while a game or other program keeps the GPU busy, and loads it again after five quiet minutes.">Yield GPU to other programs: ${(n.yield_gpu !== false) ? 'on' : 'off'} · <a href="#" data-act="yield" data-id="${n.id}">${(n.yield_gpu !== false) ? 'turn off' : 'turn on'}</a></div>` : ''}
       ${benchLine(n, loaded, ready)}
       ${n.pool_names && n.pool_names.length ? `<div class="sub wrap u15">Pooled with <b>${n.pool_names.map(esc).join(', ')}</b></div>` : ''}
@@ -725,6 +726,21 @@ function gpuCheckLine(n, h) {
   if (c.skipped) return `<div class="sub u15" title="${esc(tip)}"><span title="${esc(c.skipped)}">${gl} speed not checked</span>${re}</div>`;
   if (c.slower) return `<div class="sub u15" title="${esc(tip)}"><span class="hint warn-text">${gl} slower than CPU${c.gpu_tps ? ` (${tps(c.gpu_tps)} vs ${tps(c.cpu_tps)} tok/s)` : ''}: models use the CPU</span>${c.note ? ` · ${esc(c.note)}` : ''}${re}</div>`;
   return `<div class="sub u15" title="${esc(tip)}">${gl} ${tps(c.gpu_tps)} tok/s, CPU ${tps(c.cpu_tps)} tok/s (speed check)${re}</div>`;
+}
+// specCheckLines shows what the node found out about drafting without a draft model (node_speccheck.go).
+function specCheckLines(h) {
+  const list = h.spec_checks || [];
+  if (!list.length) return '';
+  const kind = (t) => (t === 'draft-mtp' ? 'MTP' : 'n-gram');
+  const tip = 'Timed once per model with and without drafting; kept only where replies are at least 10% faster. Re-check clears it.';
+  const rows = list.slice(0, 3).map((c) => {
+    const gain = c.plain_tps > 0 ? Math.round((c.spec_tps / c.plain_tps - 1) * 100) : 0;
+    const txt = c.keep ? `${kind(c.type)} drafting on for ${esc(c.model)} (${gain >= 0 ? '+' : ''}${gain}%)`
+      : c.note ? `${kind(c.type)} drafting did not start for ${esc(c.model)}` : `${kind(c.type)} drafting not faster for ${esc(c.model)}`;
+    return `<div class="sub u15" title="${esc(tip)}">${txt}</div>`;
+  });
+  if (list.length > 3) rows.push(`<div class="sub u15">and ${list.length - 3} more models checked</div>`);
+  return rows.join('');
 }
 async function gpuRecheck(id) {
   try { await post(`/api/nodes/${id}/gpu-recheck`, {}); toast('The GPU speed is measured again on the next model load'); } catch (e) { toast(e.message); }

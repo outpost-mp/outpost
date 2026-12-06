@@ -203,6 +203,7 @@ type llamaMgr struct {
 	opts     ModelLoad
 	ready    bool
 	busy     int
+	served   int // requests ever taken by chatT: lets a timing run notice that something else used the server
 	lastErr  string
 	logTail  *tailBuf
 	stopping bool
@@ -458,12 +459,25 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	// Settings chosen here, not by the user (the draft model, an 8-bit cache), are tried first;
 	// if llama-server will not start with them, the load is repeated without them.
 	plain := ml
+	plain.SpecType = "" // the node alone decides this; a value from the controller is not trusted
+	ml.SpecType = ""
 	if autoDraft {
 		plain.Draft, plain.DraftPath = "", ""
 	}
 	var weights int64
 	for _, f := range m.Files {
 		weights += f.Bytes
+	}
+	// Drafting without a draft model (MTP, n-gram): used where an earlier speed check found it faster,
+	// and timed once after this load when there is no verdict yet.
+	specTyp, specK := l.n.specCandidate(rt, ml, modelPath, weights)
+	autoSpec, trySpec := false, false
+	if specTyp != "" {
+		if v := l.n.savedSpecVerdict(specK, rt.Build); v == nil {
+			trySpec = true
+		} else if v.Keep {
+			ml.SpecType, autoSpec = specTyp, true
+		}
 	}
 	l.n.applyKVFit(&ml, modelPath, weights, true)
 	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe
@@ -472,7 +486,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
 		return false
 	}
-	if err != nil && (autoDraft || autoKV) {
+	if err != nil && (autoDraft || autoKV || autoSpec) {
 		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, err)
 		if epoch, ok = l.stopOwn(epoch); !ok {
 			return false
@@ -483,6 +497,18 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		if errors.Is(err, errSuperseded) {
 			return false
 		}
+		if err == nil && autoSpec {
+			// it started without drafting but not with it: stop trying until a newer llama.cpp build
+			l.n.saveSpecVerdict(specK, specVerdict{Model: ml.Name, Type: specTyp, Note: specNoStart, Build: rt.Build, At: time.Now()})
+		}
+	} else if trySpec {
+		var terr error
+		ml, epoch, terr = l.specTrial(rt, ml, modelPath, op, epoch, specTyp, specK)
+		if errors.Is(terr, errSuperseded) {
+			log.Printf("load %s: replaced by a newer request", ml.Name)
+			return false
+		}
+		err = terr
 	}
 	if err != nil {
 		if _, ok := l.stopOwn(epoch); !ok {
@@ -540,6 +566,12 @@ func servingArgs(ml ModelLoad) []string {
 			a = append(a, "--cpu-moe")
 		case ml.CPUMoe != "":
 			a = append(a, "--n-cpu-moe", ml.CPUMoe)
+		}
+	}
+	if ml.SpecType != "" && ml.DraftPath == "" {
+		a = append(a, "--spec-type", ml.SpecType)
+		if ml.SpecType == specTypeMTP {
+			a = append(a, "--spec-draft-n-max", "3")
 		}
 	}
 	if ml.DraftPath != "" {
@@ -832,6 +864,7 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 		return nil, errf("model_missing", true, "node has %s loaded, not %s", cur, spec.Model)
 	}
 	l.busy++
+	l.served++
 	l.lastUsed = time.Now()
 	model := l.model
 	l.mu.Unlock()
