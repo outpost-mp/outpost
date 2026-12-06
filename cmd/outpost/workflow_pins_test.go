@@ -70,10 +70,23 @@ func TestSigningKeyOnlyInReleaseJob(t *testing.T) {
 			}
 			// The job that holds the key runs no repository code: a sparse checkout of the signing files only, and
 			// no Go, build script or test run (those stay in the build job, which has no environment and no key).
+			if strings.Contains(j, "ref:") || !strings.Contains(j, "persist-credentials: false") {
+				t.Errorf("%s: the signing job must check out the triggering commit without credentials", name)
+			}
+			sp := regexp.MustCompile(`(?s)sparse-checkout: \|\n(.*?)\n\s+sparse-checkout-cone-mode`).FindStringSubmatch(j)
+			if sp == nil {
+				t.Errorf("%s: the signing job needs a sparse checkout of the signing scripts only", name)
+			} else {
+				for _, line := range strings.Fields(sp[1]) {
+					if line != "cmd/outpost/release_sign.go" && !regexp.MustCompile(`^\.github/sign-[a-z-]+\.sh$`).MatchString(line) {
+						t.Errorf("%s: sparse checkout of %q in the signing job", name, line)
+					}
+				}
+			}
 			if !strings.Contains(j, "sparse-checkout:") {
 				t.Errorf("%s: a job reads the signing key without a sparse checkout of the signing scripts only", name)
 			}
-			for _, bad := range []string{"setup-go", "go build", "go test", "go vet", "go run", "build.sh", "run_all.sh", "make "} {
+			for _, bad := range []string{"setup-go", "go build", "go test", "go vet", "go run", "build.sh", "run_all.sh", "make ", "python", "npm ", "testing/"} {
 				if strings.Contains(j, bad) {
 					t.Errorf("%s: a job that reads the signing key must not run repository code (%q)", name, bad)
 				}
@@ -110,7 +123,11 @@ func TestBuildJobHasNoSecrets(t *testing.T) {
 		t.Skip("no workflows next to the tests")
 	}
 	all := string(b)
-	all = all[strings.Index(all, "\njobs:\n"):]
+	ji := strings.Index(all, "\njobs:\n")
+	if ji < 0 {
+		t.Fatal("build.yml has no jobs section")
+	}
+	all = all[ji:]
 	jobs := regexp.MustCompile(`(?m)^  [a-z-]+:\n`).Split(all, -1)
 	names := regexp.MustCompile(`(?m)^  ([a-z-]+):\n`).FindAllStringSubmatch(all, -1)
 	if len(names) != 2 || names[0][1] != "build" || names[1][1] != "sign" {
@@ -122,6 +139,9 @@ func TestBuildJobHasNoSecrets(t *testing.T) {
 	}
 	if !strings.Contains(build, "--draft") || strings.Contains(build, "--draft=false") {
 		t.Error("the build job may only make a draft release")
+	}
+	if !strings.Contains(build, "sums: ${{ steps.draft.outputs.sums }}") || !strings.Contains(jobs[2], "needs.build.outputs.sums") {
+		t.Error("the build job must pass its checksums to the sign job as an output")
 	}
 	if !strings.Contains(jobs[2], "needs: build") {
 		t.Error("the sign job must need the build job")

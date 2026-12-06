@@ -34,6 +34,8 @@ jobs:
     outputs:
       version: ${{ steps.build.outputs.version }}
       publish: ${{ steps.draft.outputs.publish }}
+      id: ${{ steps.draft.outputs.id }}
+      sums: ${{ steps.draft.outputs.sums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,34 +75,35 @@ jobs:
           grep -aF "OUTPOST_BUILD_INFO|$V|" dist/outpost-$V/bin/outpost-linux-amd64 >/dev/null
       - name: Is this commit already a release?
         id: tagged
-        # A hand-run on an unchanged main must not mint another version from the same commit.
+        # A hand-run or a re-run on an already released commit must not mint another version from it.
         run: |
-          if [ "${{ github.event_name }}" = workflow_dispatch ] && git tag --points-at "$GITHUB_SHA" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+          if git tag --points-at "$GITHUB_SHA" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "done=yes" >> "$GITHUB_OUTPUT"; echo "This commit is already released; not publishing again."
           fi
       - name: Make the draft release (once per version)
         id: draft
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && steps.tagged.outputs.done != 'yes')
+        if: steps.tagged.outputs.done != 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.build.outputs.version }}
         run: |
-          # A draft left by a failed earlier run is replaced; a published release is never touched.
-          if gh release view "v$V" >/dev/null 2>&1; then
-            if [ "$(gh release view "v$V" --json isDraft -q .isDraft)" = true ]; then
-              gh release delete "v$V" --yes
-            else
-              echo "Release v$V already exists; nothing to publish."; echo "publish=no" >> "$GITHUB_OUTPUT"; exit 0
-            fi
+          # A published release is never touched; drafts left by failed earlier runs are all deleted.
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$V" --jq .draft 2>/dev/null)" = false ]; then
+            echo "Release v$V already exists; nothing to publish."; echo "publish=no" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          # The unsigned SHA256SUMS of the build is a sanity check only; the sign job makes the real one.
-          rm -f "dist/outpost-$V/bin/SHA256SUMS"
+          drafts() { gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.draft and .tag_name==\"v$V\") | .id"; }
           # Retry a few times: a transient API error (seen once as HTTP 403) must not lose a release.
           for i in 1 2 3; do
-            if gh release create "v$V" "dist/outpost-$V.zip" dist/outpost-$V/bin/* --draft \
+            for d in $(drafts); do gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$d"; done
+            # SHA256SUMS of the build stays out of the release; the sign job makes and signs its own and compares.
+            if gh release create "v$V" "dist/outpost-$V.zip" $(ls dist/outpost-$V/bin/* | grep -v '/SHA256SUMS') --draft \
               --target "$GITHUB_SHA" --title "Outpost $V" \
               --notes "Binaries for the Updates tab, with SHA256SUMS signed by the release key. Built from $GITHUB_SHA; version stamped at build time."; then
-              echo "publish=yes" >> "$GITHUB_OUTPUT"; exit 0
+              id=$(drafts)
+              [ "$(echo "$id" | wc -l)" = 1 ] && [ -n "$id" ] || { echo "expected exactly one draft, got: $id" >&2; exit 1; }
+              echo "publish=yes" >> "$GITHUB_OUTPUT"; echo "id=$id" >> "$GITHUB_OUTPUT"
+              echo "sums=$(base64 -w0 "dist/outpost-$V/bin/SHA256SUMS")" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
             sleep $((i * 10))
           done
@@ -127,4 +130,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OUTPOST_SIGNING_KEY: ${{ secrets.OUTPOST_SIGNING_KEY }}
           V: ${{ needs.build.outputs.version }}
-        run: sh .github/sign-outpost-release.sh "$V"
+          ID: ${{ needs.build.outputs.id }}
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: sh .github/sign-outpost-release.sh "$V" "$ID" "$SUMS"
