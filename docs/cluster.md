@@ -216,7 +216,7 @@ they are installed. Windows is not checked (its graphics drivers include Vulkan)
 
 **GPUs on Intel Macs** (for example the AMD FirePro cards in a 2013 Mac Pro) are read with `system_profiler` and
 listed in the node's details. An Intel Mac with a discrete GPU gets a llama.cpp build with Metal (Outpost's AVX-only
-`macos-x64-compat-metal` build on CPUs without AVX2), and the GPU speed check decides whether it is used. llama.cpp's
+`macos-x64-compat-metal` build on CPUs without AVX2), and the GPU speed check decides whether it is used. These compatible builds (and the Ubuntu 22.04 arm64 one) are made by this project's own CI and are signed like its releases: the controller refuses one whose `SHA256SUMS.sig` is missing or wrong, or whose archive is not listed in the signed `SHA256SUMS` (not checked when `OUTPOST_COMPAT_REPO` names another repository). llama.cpp's
 Metal backend drives one GPU, so only the biggest card counts as VRAM. On a 2013 Mac Pro (FirePro D700, Metal 2) the
 GPU measured about 6 times slower than the CPU, so such a Mac runs models on its CPU. If the Metal build keeps failing to
 start, the node switches to the CPU-only build until it restarts. Untested on other Macs.
