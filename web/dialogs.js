@@ -390,7 +390,7 @@ document.addEventListener('click', async (e) => {
       case 'node-chip': nodeChip = el.dataset.chip; renderNodes(); return;
       case 'node-clear': nodeQuery = ''; nodeChip = 'all'; nodeLabel = ''; renderNodes(); return;
       case 'starter': $('chat-text').value = STARTERS[+el.dataset.i][1]; $('chat-text').dispatchEvent(new Event('input')); $('chat-text').focus(); return;
-      case 'project-delete': case 'project-save': case 'project-use': case 'project-suggest': await projectAction(act, el); break;
+      case 'project-delete': case 'project-save': case 'project-use': case 'project-suggest': case 'pr-review-draft': case 'pr-review-post': await projectAction(act, el); break;
       default: if (act.startsWith('proj-')) { await projPageAction(act, el); return; }
         if (act.startsWith('task-')) { await taskAction(act, el); return; }
     }
