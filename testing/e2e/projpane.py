@@ -82,10 +82,10 @@ async def main():
             await pg.wait_for_selector("#pj-context .pj-sec.instr")
             assert "No instructions yet" in await pg.inner_text("#pj-context .pj-sec.instr")
             await pg.click("#pj-context .pj-sec.instr [data-act=proj-ctx-instr]")
-            await pg.wait_for_selector("#modal-pj-edit:not(.hidden)")
+            await pg.wait_for_selector("#modal-pj-settings:not(.hidden)")
             await pg.fill("#pj-edit-instr", "Keep it Python 3.9 compatible. Use pytest.")
-            await pg.click("#modal-pj-edit [data-act=proj-edit-save]")
-            await pg.wait_for_selector("#modal-pj-edit", state="hidden")
+            await pg.click("#modal-pj-settings [data-act=project-save]")
+            await pg.wait_for_selector("#modal-pj-settings", state="hidden")
             await pg.wait_for_selector("#pj-context .pj-sec.instr .pj-cp")
             # memory note through Add context
             await pg.click("#pj-context .pj-addctx summary")
