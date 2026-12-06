@@ -68,6 +68,16 @@ func TestSigningKeyOnlyInReleaseJob(t *testing.T) {
 			if !strings.Contains(j, "environment: release") || !strings.Contains(j, "github.ref == 'refs/heads/main'") {
 				t.Errorf("%s: a job reads the signing key without `environment: release` and a main-only `if`", name)
 			}
+			// The job that holds the key runs no repository code: a sparse checkout of the signing files only, and
+			// no Go, build script or test run (those stay in the build job, which has no environment and no key).
+			if !strings.Contains(j, "sparse-checkout:") {
+				t.Errorf("%s: a job reads the signing key without a sparse checkout of the signing scripts only", name)
+			}
+			for _, bad := range []string{"setup-go", "go build", "go test", "go vet", "go run", "build.sh", "run_all.sh", "make "} {
+				if strings.Contains(j, bad) {
+					t.Errorf("%s: a job that reads the signing key must not run repository code (%q)", name, bad)
+				}
+			}
 		}
 	}
 }
@@ -89,5 +99,31 @@ func TestPromoteTokenOnlyInPromoteJob(t *testing.T) {
 		case name == "promote.yml" && (!has || !strings.Contains(string(b), "environment: promote")):
 			t.Errorf("promote.yml must read the promote token only in a job with `environment: promote`")
 		}
+	}
+}
+
+// The build job runs the commit's code, so it must have no environment and no secrets, and must only make a
+// draft release; the sign job publishes it.
+func TestBuildJobHasNoSecrets(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/build.yml")
+	if err != nil {
+		t.Skip("no workflows next to the tests")
+	}
+	all := string(b)
+	all = all[strings.Index(all, "\njobs:\n"):]
+	jobs := regexp.MustCompile(`(?m)^  [a-z-]+:\n`).Split(all, -1)
+	names := regexp.MustCompile(`(?m)^  ([a-z-]+):\n`).FindAllStringSubmatch(all, -1)
+	if len(names) != 2 || names[0][1] != "build" || names[1][1] != "sign" {
+		t.Fatalf("build.yml should have the jobs build and sign, got %v", names)
+	}
+	build := jobs[1]
+	if strings.Contains(build, "environment:") || strings.Contains(build, "secrets.") {
+		t.Error("the build job runs the commit's code: no environment and no secrets")
+	}
+	if !strings.Contains(build, "--draft") || strings.Contains(build, "--draft=false") {
+		t.Error("the build job may only make a draft release")
+	}
+	if !strings.Contains(jobs[2], "needs: build") {
+		t.Error("the sign job must need the build job")
 	}
 }
