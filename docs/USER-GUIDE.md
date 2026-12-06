@@ -12,6 +12,7 @@ The full reference for running Outpost, split by topic. New here? Start with the
 | [Image generation](images-generation.md) | stable-diffusion.cpp on nodes, the image models, results and their retention, the API |
 | [3D models](3d-models.md) | The New 3D model page: a chat model writes OpenSCAD, a node renders STL, parameters, the viewer |
 | [Updating, security and operations](operations.md) | Updates and rollback, passwords, sign-in security, backups, notifications, where files live, logs, diagnostics |
+| [Integration recipes](integrations.md) | Open WebUI, LiteLLM, n8n and Home Assistant with the cluster |
 | [Users and permissions](users.md) | Admins and users, adding someone with a one-time link, disabling, the activity list, resetting a password |
 | [Security notes](security.md) | Who can reach what, what the multi-user gate rests on, known gaps |
 | [Known limits](known-limits.md) | What is not done yet and what is untested |
