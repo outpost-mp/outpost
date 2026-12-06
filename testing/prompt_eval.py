@@ -14,7 +14,11 @@ Two probes, both through the controller's OpenAI-compatible API (/v1/chat/comple
 
 Environment: OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN (a token with chat access; never printed), OUTPOST_LAB_MODEL (the
 model name as /v1/models lists it), optional OUTPOST_LAB_FINGERPRINT (certificate SHA-256), OUTPOST_LAB_TIMEOUT
-(seconds per call, default 600). Prints a table; exit code 1 when a metric dropped more than 5 points against
+(seconds per call, default 600). Two experiments, each compared with the plain run (never saved as a baseline):
+  --nothink     sends chat_template_kwargs enable_thinking=false on every call (P7: does a thinking model do as well
+                without thinking, and how much faster?)
+  --text-tools  tools mode only: leaves out the native `tools` field and lists the tools in the system message
+                with "write [tool_name] to call one" (P3: does the model pick as well with text blocks?) Prints a table; exit code 1 when a metric dropped more than 5 points against
 testing/prompts/baseline.json (a saved run of the same model). Standard library only. Run with a model loaded.
 """
 import hashlib
@@ -61,6 +65,8 @@ def setup():
 
 
 def chat(base, token, ctx, body, timeout):
+    if "--nothink" in sys.argv:
+        body = {**body, "chat_template_kwargs": {"enable_thinking": False}}
     req = urllib.request.Request(base + "/v1/chat/completions", data=json.dumps(body).encode(), method="POST")
     req.add_header("Authorization", "Bearer " + token)
     req.add_header("Content-Type", "application/json")
@@ -88,18 +94,32 @@ def first_tool(msg, names):
     return min(hits)[1] if hits else ""
 
 
+def cluster_prompt():
+    """clusterSystem from cmd/outpost/cluster_tools.go, so the probe always uses the shipped wording."""
+    src = open(os.path.join(HERE, "..", "cmd", "outpost", "cluster_tools.go")).read()
+    m = re.search(r"const clusterSystem = (.*?)\n\ntype clusterKey", src, re.S)
+    if not m:
+        print("could not read clusterSystem from cmd/outpost/cluster_tools.go", file=sys.stderr)
+        sys.exit(2)
+    parts = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))
+    return json.loads('"' + "".join(parts) + '"').strip()
+
+
 def run_tools(base, token, model, ctx, timeout):
     tools = json.load(open(os.path.join(PROMPTS, "tools.json")))
     names = {t["function"]["name"] for t in tools}
-    system = ("You can look at the cluster and act on it with tools. Call a tool only when the person asks about the nodes, "
-              "models or their tasks, or asks you to load, unload or start something; answer everything else directly. "
-              "Anything that changes the cluster asks the person first. Use only model and node names the tools returned.")
+    system = cluster_prompt()
     ok = total = 0
     rows = []
     for line in open(os.path.join(PROMPTS, "tool_questions.jsonl")):
         q = json.loads(line)
-        res = chat(base, token, ctx, {"model": model, "temperature": 0.2, "max_tokens": 300, "tools": tools,
-                                      "messages": [{"role": "system", "content": system}, {"role": "user", "content": q["q"]}]}, timeout)
+        body = {"model": model, "temperature": 0.2, "max_tokens": 300, "tools": tools,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": q["q"]}]}
+        if "--text-tools" in sys.argv:
+            del body["tools"]
+            body["messages"][0]["content"] = system + "\n\nTools (write [tool_name] on its own line to call one):\n" + "\n".join(
+                "- " + t["function"]["name"] + ": " + t["function"]["description"] for t in tools)
+        res = chat(base, token, ctx, body, timeout)
         msg = (res.get("choices") or [{}])[0].get("message", {})
         got = first_tool(msg, names) if "error" not in res else "ERROR " + str(res["error"])
         total += 1
@@ -187,6 +207,9 @@ def main():
         print(f"{k:34} {v:>7}")
     path = os.path.join(PROMPTS, "baseline.json")
     saved = json.load(open(path)) if os.path.exists(path) else {}
+    if "--save-baseline" in sys.argv and ("--nothink" in sys.argv or "--text-tools" in sys.argv):
+        print("an experiment run is not saved as a baseline: run without --nothink / --text-tools", file=sys.stderr)
+        return 2
     if "--save-baseline" in sys.argv:
         saved[model] = {**saved.get(model, {}), **score}
         json.dump(saved, open(path, "w"), indent=1)

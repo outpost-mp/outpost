@@ -388,3 +388,34 @@ func TestPromptEvalEmptyAnswerGuard(t *testing.T) {
 		}
 	}
 }
+
+// Load and unload requests must reach the tool without a lookup first, a wrong plan must be
+// told to check its own depends_on, and the /v1 API accepts llama.cpp's enable_thinking switch.
+func TestPromptEvalDirectActionsAndPlannerChecks(t *testing.T) {
+	for _, want := range []string{"straight away", "Do not look names up first", "free up memory"} {
+		if !strings.Contains(clusterSystem, want) {
+			t.Errorf("clusterSystem lacks %q", want)
+		}
+	}
+	if strings.Contains(clusterSystem, "names the tools returned") {
+		t.Error("clusterSystem still tells the model to use only names the tools returned")
+	}
+	for _, name := range []string{actLoadModel, actUnload} {
+		d := clusterToolDefs[name].Description
+		if !strings.Contains(d, "at once") || strings.Contains(d, "from list_models and cluster_status") {
+			t.Errorf("%s description: %q", name, d)
+		}
+	}
+	for _, want := range []string{"path appears in the \"files\" of one subtask only", "Never list its own id", "check the plan once"} {
+		if !strings.Contains(plannerSystem, want) {
+			t.Errorf("plannerSystem lacks %q", want)
+		}
+	}
+	var req v1Request
+	if err := json.Unmarshal([]byte(`{"model":"m","chat_template_kwargs":{"enable_thinking":false}}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.ChatTemplateKwargs.EnableThinking == nil || *req.ChatTemplateKwargs.EnableThinking {
+		t.Error("enable_thinking false not read")
+	}
+}
