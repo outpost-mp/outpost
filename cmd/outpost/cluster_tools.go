@@ -575,6 +575,7 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 		p := n.LoadPrefs
 		body["ctx"], body["gpu_layers"], body["threads"], body["extra_args"] = p.Ctx, p.GPULayers, p.Threads, strings.Join(p.ExtraArgs, " ")
 		body["cpu_moe"], body["cache_type"], body["flash_attn"], body["draft"], body["parallel"] = p.CPUMoe, p.CacheType, p.FlashAttn, p.Draft, p.Parallel
+		body["split_mode"] = p.SplitMode
 	}
 	ct.c.mu.Unlock()
 	body["pool"] = []string{}

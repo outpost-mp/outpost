@@ -229,6 +229,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		Draft     string   `json:"draft"`
 		Parallel  int      `json:"parallel"`
 		CPUMoe    string   `json:"cpu_moe"`
+		SplitMode string   `json:"split_mode"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || req.Name == "" {
 		writeJSON(w, 400, map[string]string{"error": "model name required"})
@@ -239,6 +240,10 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	n := c.nodes[id]
 	online := c.conns[id] != nil
 	busy := c.pipelines[id] != nil
+	gpuN := 0
+	if n != nil && n.Hello != nil {
+		gpuN = len(discreteGPUs(n.Hello.GPUs))
+	}
 	c.mu.Unlock()
 	switch {
 	case m == nil || m.Status != "ready":
@@ -270,8 +275,25 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "experts in RAM must be off, all, or a number of layers"})
 		return
 	}
+	if !validSplitMode(&req.SplitMode) {
+		writeJSON(w, 400, map[string]string{"error": "split across GPUs must be by layers or tensor"})
+		return
+	}
+	if req.SplitMode == "tensor" {
+		switch {
+		case len(req.Pool) > 0:
+			writeJSON(w, 400, map[string]string{"error": "a tensor split works between GPUs in one machine, not with a pool"})
+			return
+		case req.CacheType != "" || req.FlashAttn == "off":
+			writeJSON(w, 400, map[string]string{"error": "a tensor split needs flash attention and the 16-bit context cache"})
+			return
+		case gpuN < 2:
+			writeJSON(w, 400, map[string]string{"error": "this node has fewer than two GPUs"})
+			return
+		}
+	}
 	ml := ModelLoad{Name: req.Name, Ctx: req.Ctx, GPULayers: req.GPULayers, Threads: req.Threads, ExtraArgs: strings.Fields(req.ExtraArgs), CPUMoe: req.CPUMoe,
-		CacheType: req.CacheType, FlashAttn: req.FlashAttn, Draft: req.Draft, Parallel: req.Parallel}
+		CacheType: req.CacheType, FlashAttn: req.FlashAttn, Draft: req.Draft, Parallel: req.Parallel, SplitMode: req.SplitMode}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := newPipeline(cancel)
 	// The checks above ran in separate locked sections; claim the node in one section that

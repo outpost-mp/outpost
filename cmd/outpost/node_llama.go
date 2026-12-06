@@ -436,9 +436,23 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		l.n.touchModel(ml.Draft)
 		ml.DraftPath = p
 	}
+	// A tensor split is an opt-in for two or more GPUs in this machine: it needs flash attention and a
+	// 16-bit cache, and none of the automatic settings below. Anything else drops it. If llama-server
+	// will not start with it, the load is repeated by layers.
+	var beforeSplit *ModelLoad
+	if ml.SplitMode != "" {
+		if tensorSplitOK(ml, discreteGPUs(detectHardware().GPUs)) {
+			orig := ml
+			beforeSplit = &orig
+			ml.FlashAttn, ml.CacheType = "on", ""
+		} else {
+			log.Printf("load %s: tensor split ignored (it needs two or more GPUs, no pool and a GPU run)", ml.Name)
+			ml.SplitMode = ""
+		}
+	}
 	// Nobody chose a draft model: use a small one of the same family that is already on this node.
 	autoDraft := false
-	if ml.Draft == "" && ml.GPULayers != "0" && !hasDraftArg(ml.ExtraArgs) {
+	if ml.Draft == "" && ml.GPULayers != "0" && !hasDraftArg(ml.ExtraArgs) && ml.SplitMode == "" {
 		if d := autoDraftFor(l.n.listModels(), ml.Name); d != "" {
 			if p, err := l.n.mainModelPath(d); err == nil {
 				ml.Draft, ml.DraftPath, autoDraft = d, p, true
@@ -463,6 +477,9 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	if autoDraft {
 		plain.Draft, plain.DraftPath = "", ""
 	}
+	if beforeSplit != nil {
+		plain.SplitMode, plain.FlashAttn, plain.CacheType = "", beforeSplit.FlashAttn, beforeSplit.CacheType
+	}
 	var weights int64
 	for _, f := range m.Files {
 		weights += f.Bytes
@@ -478,17 +495,22 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 			ml.SpecType, autoSpec = specTyp, true
 		}
 	}
-	l.n.applyKVFit(&ml, modelPath, weights, true)
+	if beforeSplit == nil {
+		l.n.applyKVFit(&ml, modelPath, weights, true)
+	}
 	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
 	if err != nil && errors.Is(err, errSuperseded) {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
 		return false
 	}
-	if err != nil && (autoDraft || autoKV || autoSpec) {
+	if err != nil && (autoDraft || autoKV || autoSpec || beforeSplit != nil) {
 		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, err)
 		if epoch, ok = l.stopOwn(epoch); !ok {
 			return false
+		}
+		if beforeSplit != nil {
+			log.Printf("load %s: tensor split did not start (%v); loading by layers instead", ml.Name, err)
 		}
 		ml = plain
 		l.n.applyKVFit(&ml, modelPath, weights, false)
@@ -562,6 +584,9 @@ func servingArgs(ml ModelLoad) []string {
 		case ml.CPUMoe != "":
 			a = append(a, "--n-cpu-moe", ml.CPUMoe)
 		}
+	}
+	if ml.SplitMode == "tensor" {
+		a = append(a, "-sm", "tensor")
 	}
 	if ml.SpecType != "" && ml.DraftPath == "" {
 		a = append(a, "--spec-type", ml.SpecType)
@@ -1151,4 +1176,21 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 		res.Status = "succeeded"
 		res.Output, _ = json.Marshal(out)
 	}
+}
+
+// discreteGPUs are the GPUs a llama.cpp build can use for a split: not integrated, not Apple, with a backend.
+func discreteGPUs(gpus []GPUInfo) []GPUInfo {
+	var out []GPUInfo
+	for _, g := range gpus {
+		if !g.Integrated && g.Vendor != "apple" && g.Backend != "" {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// tensorSplitOK says whether a tensor split makes sense for this load: two or more GPUs, a run on the
+// GPUs, no pool, and no compressed cache or flash attention switched off.
+func tensorSplitOK(ml ModelLoad, gpus []GPUInfo) bool {
+	return ml.SplitMode == "tensor" && len(gpus) >= 2 && ml.GPULayers != "0" && !ml.pooled() && ml.FlashAttn != "off" && ml.CacheType == "" && !hasMoeArg(ml.ExtraArgs)
 }
