@@ -122,3 +122,25 @@ func TestSpecVerdicts(t *testing.T) {
 		t.Fatal("clearing forgets every verdict")
 	}
 }
+
+func TestSpecBenchLeavesBusyAlone(t *testing.T) {
+	n := testNode(t)
+	l := n.llama
+	l.mu.Lock()
+	l.epoch = 3
+	l.mu.Unlock()
+	if _, err := l.specBench(2); err != errSuperseded {
+		t.Fatalf("a different epoch is a replaced load: %v", err)
+	}
+	l.mu.Lock()
+	l.busy = 1
+	l.mu.Unlock()
+	if _, err := l.specBench(3); err != errSpecInconclusive {
+		t.Fatalf("a request in progress is inconclusive: %v", err)
+	}
+	l.mu.Lock()
+	if l.busy != 1 {
+		t.Fatal("the timing must not change busy")
+	}
+	l.mu.Unlock()
+}
