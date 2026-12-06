@@ -2136,3 +2136,8 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .cn-tool select { width: auto; flex: none; }
 .cn-tname { overflow-wrap: anywhere; }
 .cn-add { margin-top: 10px; }
+.advisor { margin: 0 0 18px; }
+.advisor summary { cursor: pointer; }
+.advisor-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.advisor-list li { padding: 6px 0; border-top: 1px solid var(--border); }
+.advisor-list li:first-child { border-top: 0; }
