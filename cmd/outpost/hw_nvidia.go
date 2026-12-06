@@ -14,10 +14,11 @@ type nvidiaStat struct {
 	UsedB   uint64
 	UtilPct int
 	TempC   int
+	PowerW  float64 // board power draw; 0 when the card does not report it
 }
 
 // parseNvidiaSMI parses the output of
-// nvidia-smi --query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu --format=csv,noheader,nounits
+// nvidia-smi --query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu[,power.draw] --format=csv,noheader,nounits
 // ("[N/A]" and unparsable fields count as 0).
 func parseNvidiaSMI(out string) []nvidiaStat {
 	var res []nvidiaStat
@@ -38,10 +39,16 @@ func parseNvidiaSMI(out string) []nvidiaStat {
 		if i := strings.Index(slot, ":"); i > 4 {
 			slot = slot[i-4:]
 		}
-		res = append(res, nvidiaStat{
+		st := nvidiaStat{
 			Slot: slot, TotalB: num(f[1]) << 20, UsedB: num(f[2]) << 20,
 			UtilPct: int(num(f[3])), TempC: int(num(f[4])),
-		})
+		}
+		if len(f) > 5 {
+			if w, err := strconv.ParseFloat(strings.TrimSpace(f[5]), 64); err == nil && w > 0 && w < 5000 {
+				st.PowerW = w
+			}
+		}
+		res = append(res, st)
 	}
 	return res
 }
@@ -49,7 +56,7 @@ func parseNvidiaSMI(out string) []nvidiaStat {
 // nvidiaSMI runs nvidia-smi and returns its rows keyed by PCI slot; nil when
 // the tool is missing or fails (the node then falls back to Vulkan).
 func nvidiaSMI() map[string]nvidiaStat {
-	out := cmdOut("nvidia-smi", "--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits")
+	out := cmdOut("nvidia-smi", "--query-gpu=pci.bus_id,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw", "--format=csv,noheader,nounits")
 	rows := parseNvidiaSMI(out)
 	if len(rows) == 0 {
 		return nil

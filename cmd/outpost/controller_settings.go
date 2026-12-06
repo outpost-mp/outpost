@@ -27,6 +27,7 @@ type Settings struct {
 	ClaudeModel         string         `json:"claude_model"`
 	DefaultCapUSD       float64        `json:"default_cap_usd"`
 	MonthlyCapAsked     bool           `json:"monthly_cap_asked,omitempty"` // the first-key prompt for a monthly cap was answered (set by the Spending cap call)
+	PowerPriceKWh       float64        `json:"power_price_kwh,omitempty"`   // price of one kWh for the energy estimate on the Spending page; 0 = show kWh only (energy.go)
 	MonthlyCapUSD       float64        `json:"monthly_cap_usd,omitempty"`   // all cloud planner calls in a calendar month; 0 = off (spend.go)
 	LocalOnly           bool           `json:"local_only,omitempty"`        // local-only mode: no connection leaves the local network (internal/netguard)
 	LocalNode           bool           `json:"local_node,omitempty"`        // run a node on this controller (controller_localnode.go)

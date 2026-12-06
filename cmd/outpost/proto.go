@@ -239,6 +239,7 @@ type Heartbeat struct {
 	RAMTotalBytes     uint64      `json:"ram_total_bytes"`
 	SwapUsedBytes     uint64      `json:"swap_used_bytes"`
 	GPUUtilPct        []int       `json:"gpu_util_pct"`
+	PowerW            float64     `json:"power_w,omitempty"`    // measured draw of the parts that report it (graphics cards, CPU package on Linux); 0 = unknown. Not the wall power
 	GPUTempC          []int       `json:"gpu_temp_c,omitempty"` // per GPU, °C; 0 = no sensor (Linux AMD and Intel via hwmon only)
 	VRAMUsedBytes     []uint64    `json:"vram_used_bytes"`
 	RunningJobs       []string    `json:"running_jobs"`
