@@ -2136,3 +2136,8 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .cn-tool select { width: auto; flex: none; }
 .cn-tname { overflow-wrap: anywhere; }
 .cn-add { margin-top: 10px; }
+
+/* result tables in small panels (Tune this model, link test) */
+table.mini { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+table.mini th, table.mini td { padding: 3px 8px 3px 0; text-align: left; border-bottom: 1px solid var(--line); }
+table.mini tr.good td { font-weight: 600; }

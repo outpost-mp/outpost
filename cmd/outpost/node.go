@@ -43,6 +43,7 @@ type NodeConfig struct {
 }
 
 type Node struct {
+	tune          tuneState                  // a running "Tune this model" (node_tune.go)
 	specMu        sync.Mutex                 // guards speccheck.json and specHelp (node_speccheck.go)
 	specHelp      map[string]map[string]bool // llama-server path -> speculative types its --help lists
 	trialNote     string                     // why a fresh update was rolled back, for the next Hello (update_trial.go)
@@ -471,6 +472,8 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			}
 		case "cache.clear":
 			go n.clearPackageStore()
+		case "tune.cancel":
+			n.cancelTune()
 		case "gpu.recheck":
 			n.clearGPUCheck()
 		case "ws.close":

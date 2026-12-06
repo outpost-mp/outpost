@@ -1,0 +1,184 @@
+package main
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"outpost/internal/gguf"
+)
+
+func TestTuneCandidates(t *testing.T) {
+	plain := tuneCandidates(tuneHW{GPU: true})
+	if len(plain) != 5 {
+		t.Fatalf("dense model: %d candidates", len(plain))
+	}
+	moe := tuneCandidates(tuneHW{GPU: true, MoeLayers: 20, MoeTotal: 48})
+	if len(moe) != 7 || moe[5].CPUMoe != "10" || moe[6].CPUMoe != "30" {
+		t.Fatalf("%+v", moe)
+	}
+	if got := tuneCandidates(tuneHW{GPU: false, MoeLayers: 20, MoeTotal: 48}); len(got) != 5 {
+		t.Fatal("a CPU run has no expert split to try")
+	}
+	capped := tuneCandidates(tuneHW{GPU: true, MoeLayers: 40, MoeTotal: 48}) // 60 is clamped to 48
+	if capped[len(capped)-1].CPUMoe != "48" {
+		t.Fatalf("%+v", capped)
+	}
+}
+
+func TestBenchArgs(t *testing.T) {
+	got := benchArgs("/m.gguf", "99", tuneCand{FlashAttn: "on", UBatch: 1024, CacheType: "q8_0"}, "")
+	want := []string{"-m", "/m.gguf", "-ngl", "99", "-p", "128", "-n", "32", "-r", "1", "-o", "json", "-fa", "on", "-ub", "1024", "-ctk", "q8_0", "-ctv", "q8_0"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v", got)
+	}
+	got = benchArgs("/m.gguf", "99", tuneCand{CPUMoe: "10"}, "20")
+	if !strings.HasSuffix(strings.Join(got, " "), "--n-cpu-moe 10") {
+		t.Fatalf("a tried expert count replaces the default one: %v", got)
+	}
+	got = benchArgs("/m.gguf", "99", tuneCand{}, "20")
+	if !strings.HasSuffix(strings.Join(got, " "), "--n-cpu-moe 20") {
+		t.Fatalf("the default expert split is kept in every run: %v", got)
+	}
+	if got := candArgs(tuneCand{}, "all"); !reflect.DeepEqual(got, []string{"--cpu-moe"}) {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestParseBenchRows(t *testing.T) {
+	out := []byte(`log line
+[{"n_prompt":128,"n_gen":0,"avg_ts":480.5},{"n_prompt":0,"n_gen":32,"avg_ts":21.25}]`)
+	pp, tg, err := parseBenchRows(out)
+	if err != nil || pp != 480.5 || tg != 21.25 {
+		t.Fatal(pp, tg, err)
+	}
+	if _, _, err := parseBenchRows([]byte(`[{"n_prompt":128,"n_gen":0,"avg_ts":1}]`)); err == nil {
+		t.Fatal("no generation row is an error")
+	}
+	if _, _, err := parseBenchRows([]byte("garbage")); err == nil {
+		t.Fatal("unreadable output is an error")
+	}
+}
+
+func TestBetterAndCombine(t *testing.T) {
+	if !better(TuneRow{TG: 22}, TuneRow{TG: 20}) || better(TuneRow{TG: 20.3}, TuneRow{TG: 20}) {
+		t.Fatal("a win needs more than 3%")
+	}
+	if !better(TuneRow{TG: 20, PP: 600}, TuneRow{TG: 20.2, PP: 500}) {
+		t.Fatal("a tie in reply speed goes to prompt speed")
+	}
+	base := TuneRow{Label: "Defaults", TG: 20}
+	rows := []TuneRow{
+		{Label: "Flash attention off", FlashAttn: "off", TG: 18},
+		{Label: "Flash attention on", FlashAttn: "on", TG: 22},
+		{Label: "Batch 256", UBatch: 256, TG: 20.2},
+		{Label: "Batch 1024", UBatch: 1024, TG: 21},
+		{Label: "8-bit cache", FlashAttn: "on", CacheType: "q8_0", TG: 21.5},
+		{Label: "Experts of 5 layers in RAM", CPUMoe: "5", Failed: "boom"},
+	}
+	c, ok := combine(base, rows)
+	if !ok || c.FlashAttn != "on" || c.UBatch != 1024 || c.CacheType != "q8_0" || c.CPUMoe != "" {
+		t.Fatalf("%+v %v", c, ok)
+	}
+	if _, ok := combine(base, []TuneRow{{Label: "x", UBatch: 256, TG: 20.3}}); ok {
+		t.Fatal("under 3% is no win")
+	}
+}
+
+func TestPickSlots(t *testing.T) {
+	jsonl := []byte(`{"pl":1,"speed_tg":20}
+not json
+{"pl":2,"speed_tg":34}
+{"pl":4,"speed_tg":52}
+{"pl":8,"speed_tg":60}`)
+	pts := parseBatchedJSONL(jsonl)
+	if len(pts) != 4 || pts[3].Calls != 8 {
+		t.Fatalf("%+v", pts)
+	}
+	// 2 calls: +70%, 17/s each; 4 calls: +53%, 13/s each; 8 calls: +15% -> stop at 4
+	if got := pickSlots(pts, 8); got != 4 {
+		t.Fatalf("slots %d", got)
+	}
+	if got := pickSlots(pts, 2); got != 2 {
+		t.Fatalf("memory limit: %d", got)
+	}
+	slow := []batchPoint{{1, 8}, {2, 14}, {4, 20}} // 2 calls: 7/s each, above the floor and half of 8; 4 calls: gain 43% but 5/s each is the floor edge
+	if got := pickSlots(slow, 8); got != 4 && got != 2 {
+		t.Fatalf("%d", got)
+	}
+	if got := pickSlots([]batchPoint{{1, 9}, {2, 11}}, 8); got != 1 {
+		t.Fatalf("a gain under 30%% keeps one call: %d", got)
+	}
+	if got := pickSlots(nil, 8); got != 1 {
+		t.Fatal("no timing, one call")
+	}
+	if got := pickSlots([]batchPoint{{2, 30}}, 8); got != 1 {
+		t.Fatal("no single-call point, one call")
+	}
+}
+
+func TestSlotLimit(t *testing.T) {
+	s := &gguf.Shape{FullBytesPerToken: 100 << 10} // 100 KiB per token: 8192 tokens = 800 MiB
+	if got := slotLimit(s, 8192, "", 24<<30); got != tuneSlotMax {
+		t.Fatalf("%d", got)
+	}
+	if got := slotLimit(s, 8192, "", 3<<30); got != 1 {
+		t.Fatalf("%d", got)
+	}
+	if got := slotLimit(s, 8192, "", 8<<30); got != 3 {
+		t.Fatalf("%d", got)
+	}
+	if got := slotLimit(nil, 0, "", 0); got != tuneSlotMax {
+		t.Fatal("unknown memory does not cap")
+	}
+}
+
+func TestTuneBlocked(t *testing.T) {
+	free := func() *Controller {
+		return &Controller{
+			conns: map[string]*nodeConn{"n": {}}, pipelines: map[string]*pipeline{}, reserved: map[string]int{},
+			nodes:  map[string]*NodeRec{"n": {ID: "n", Hello: &Hello{Features: []string{"model.tune"}, Models: []ModelInfo{{Name: "m"}}}}},
+			lastHB: map[string]*Heartbeat{"n": {}},
+		}
+	}
+	cases := map[string]func(c *Controller){
+		"offline":                 func(c *Controller) { delete(c.conns, "n") },
+		"paused":                  func(c *Controller) { c.lastHB["n"].Paused = true },
+		"older Outpost":           func(c *Controller) { c.nodes["n"].Hello.Features = nil },
+		"already going":           func(c *Controller) { c.nodes["n"].Benching = true },
+		"busy":                    func(c *Controller) { c.lastHB["n"].InferenceBusy = 1 },
+		"busy (reserved)":         func(c *Controller) { c.reserved["n"] = 1 },
+		"pooled model":            func(c *Controller) { c.nodes["n"].Pool = []string{"x"} },
+		"not stored on this node": func(c *Controller) { c.nodes["n"].Hello.Models = nil },
+	}
+	c := free()
+	if why := c.tuneBlockedLocked("n", "m"); why != "" {
+		t.Fatalf("a free node: %s", why)
+	}
+	for name, mod := range cases {
+		c := free()
+		mod(c)
+		if c.tuneBlockedLocked("n", "m") == "" {
+			t.Errorf("%s: should be refused", name)
+		}
+	}
+	if c.tuneBlockedLocked("nope", "m") == "" {
+		t.Error("unknown node should be refused")
+	}
+}
+
+func TestUpsertProfile(t *testing.T) {
+	n := &NodeRec{}
+	if !upsertProfile(n, LoadProfile{Name: "b"}) || !upsertProfile(n, LoadProfile{Name: "A"}) || !upsertProfile(n, LoadProfile{Name: "a", Load: ModelLoad{Ctx: 5}}) {
+		t.Fatal("saving")
+	}
+	if len(n.Profiles) != 2 || n.Profiles[0].Name != "a" || n.Profiles[0].Load.Ctx != 5 {
+		t.Fatalf("%+v", n.Profiles)
+	}
+	for i := 0; len(n.Profiles) < maxLoadProfiles; i++ {
+		upsertProfile(n, LoadProfile{Name: string(rune('c' + i))})
+	}
+	if upsertProfile(n, LoadProfile{Name: "one too many"}) {
+		t.Fatal("the cap holds")
+	}
+}
