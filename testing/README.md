@@ -93,6 +93,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `nodetools.py` | Nodes page notices "No node has Chromium/OpenSCAD": recommended node, Install posts the right request, Not now hides it. State is patched in the browser; nothing is downloaded. |
 | `advisor.py` | Hardware advisor card on the Models page ("What would unlock more"): closed by default, opens, lists bigger models with an estimate note. Shots in `run/shots/advisor/`. |
 | `prreview.py` | Review a pull request in a GitHub project's settings: draft appears, can be edited, Post asks first and sends the edited text (the project's git address and the API calls are patched in the browser; light, dark, phone). |
+| `tryout.py` | Try a model on my chats (Models page): replays the last question of a recent chat on the loaded model and shows the old and new answers side by side with speeds (light, dark, phone). |
 | `gpucheck.py` | GPU speed check line in a node's details (slower, faster, skipped) and the Re-check request. The node's GPU and check result are patched in the browser. |
 | `chatimages.py` | Chat screenshots: `novision` checks the warning and refusal with the text-only rig model; `vision` (after adding `mmproj-F16.gguf` to `run/ctl/models/tiny-test/model.json` `hf_files` and restarting the controller) sends a pasted image and checks the thumbnail and that the fake server got it. |
 | `chatpaste.py` | Long paste in the Chat composer becomes a text chip (typed text stays), the edit dialog saves and removes, Ctrl+Z puts the text back inline. |
