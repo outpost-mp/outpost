@@ -204,6 +204,30 @@ $('btn-check').onclick = async () => {
 $('check-again').onclick = startCheck;
 $('modal-check').addEventListener('click', (e) => { const b = e.target.closest('[data-copytext]'); if (b) { copyText(b.dataset.copytext); toast('Copied'); } });
 
+// ---- Links between nodes (controller_links.go) ----
+// A link under 1 Gbit/s or over 2 ms is slow for pooling: every generated word crosses it.
+const linkSlow = (l) => !l.error && (l.mbps < 1000 || l.rtt_ms > 2);
+const linkSpeed = (mbps) => (mbps >= 1000 ? (mbps / 1000).toFixed(1) + ' Gbit/s' : Math.round(mbps) + ' Mbit/s');
+let linkTimer = null;
+function renderLinks(r) {
+  const rows = r.links || [];
+  setHTML('check-links', rows.length ? `<table class="mini"><thead><tr><th>From → to</th><th>Speed</th><th>Delay</th><th>Measured</th></tr></thead><tbody>${rows.map((l) => l.error
+    ? `<tr><td>${esc(l.from_name)} → ${esc(l.to_name)}</td><td colspan="2" class="muted">${esc(l.error)}</td><td>${ago(l.at)}</td></tr>`
+    : `<tr><td>${esc(l.from_name)} → ${esc(l.to_name)}</td><td>${linkSpeed(l.mbps)}${linkSlow(l) ? ' <span class="hint warn-text">slow</span>' : ''}</td><td>${l.rtt_ms.toFixed(1)} ms</td><td>${ago(l.at)}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="muted">Not tested yet.</p>');
+  $('check-links-test').disabled = !!r.running;
+}
+async function pollLinks() {
+  clearTimeout(linkTimer);
+  if ($('modal-check').classList.contains('hidden')) return;
+  try { const r = await api('/api/links'); renderLinks(r); if (r.running) linkTimer = setTimeout(pollLinks, 1500); } catch (e) { /* the table stays as it was */ }
+}
+$('check-links-test').onclick = async () => {
+  try { await post('/api/links/test', {}); toast('Testing links…'); } catch (e) { toast(e.message); }
+  pollLinks();
+};
+$('btn-check').addEventListener('click', pollLinks);
+
 // ---- Node logs (node_ask.go) ----
 let logsTimer = null, logsNodeId = null;
 function openLogs(id) {

@@ -438,6 +438,7 @@ type statSampler struct {
 	prevTotal  uint64
 	gpuDevices []string
 	win        winStats
+	rapl       raplSampler
 }
 
 func newStatSampler() *statSampler {
@@ -493,6 +494,7 @@ func (s *statSampler) sample() Heartbeat {
 		hb.SwapUsedBytes = mi["SwapTotal"] - mi["SwapFree"]
 	}
 	var smi map[string]nvidiaStat
+	var watts float64
 	for _, d := range s.gpuDevices {
 		if readUint(filepath.Join(d, "vendor")) == 0x10de {
 			if smi == nil {
@@ -502,11 +504,19 @@ func (s *statSampler) sample() Heartbeat {
 			hb.GPUUtilPct = append(hb.GPUUtilPct, r.UtilPct)
 			hb.VRAMUsedBytes = append(hb.VRAMUsedBytes, r.UsedB)
 			hb.GPUTempC = append(hb.GPUTempC, r.TempC)
+			watts += r.PowerW
 			continue
 		}
+		watts += gpuPowerW(d)
 		hb.GPUUtilPct = append(hb.GPUUtilPct, int(readUint(filepath.Join(d, "gpu_busy_percent"))))
 		hb.VRAMUsedBytes = append(hb.VRAMUsedBytes, readUint(filepath.Join(d, "mem_info_vram_used")))
 		hb.GPUTempC = append(hb.GPUTempC, gpuTempC(d))
+	}
+	if runtime.GOOS == "linux" {
+		watts += s.rapl.watts(time.Now())
+	}
+	if watts > 0 {
+		hb.PowerW = float64(int(watts*10)) / 10
 	}
 	return hb
 }

@@ -54,7 +54,8 @@ DELETE /api/stash/{id}/resources/{rid}
 DELETE /api/tasks/{id}
 DELETE /api/tasks/{id}/artifact
 DELETE /api/tasks/{id}/queued/{note}
-DELETE /api/templates/{id}`
+DELETE /api/templates/{id}
+DELETE /api/tryouts/{id}`
 
 func TestRouteScopeIsClassifiedAndFailsClosed(t *testing.T) {
 	pats := routePatterns(t)

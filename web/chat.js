@@ -2,7 +2,7 @@
 // Chat page. Plain script, no modules: shares globals with app.js and loads after it (see index.html).
 
 // ---------- chat (chat.go) ----------
-let chatES = null, chatESId = '', chatCur = null, chatLive = {}, chatPickOpen = false, chatEditing = null, chatReplyTo = '', chatPendingInstr = null, chatPendingRun = false, chatPendingStash = [];
+let chatES = null, chatESId = '', chatCur = null, chatLive = {}, chatLast = null, chatPickOpen = false, chatEditing = null, chatReplyTo = '', chatPendingInstr = null, chatPendingRun = false, chatPendingStash = [];
 // The conversation view serves two pages: the Chat page (chats with no project) and the project page, where it
 // is moved into the middle of the page (project.js pjPlaceChat). chatProject is the project id while it shows one
 // of a project's conversations; chatWant is the chat id it should show ('' is a new, empty one).
@@ -14,7 +14,7 @@ const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
 const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
 const chatPhone = () => window.matchMedia('(max-width: 700px)').matches;
-function chatReset() { chatCur = null; chatLive = {}; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
+function chatReset() { chatCur = null; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
   pjModeSet('ask', true);
@@ -78,6 +78,7 @@ function fillChatNodes() {
   setHTML('chat-node', chatChoices().map((c) => `<option value="${esc(c.id)}">${esc(c.id === 'auto' || c.id === 'research' || c.id === 'planner' ? c.t : `${c.t} on ${c.s}`)}</option>`)
     .concat(groups.map((g) => `<option value="${esc(g.id)}">${esc(g.name)} (any of ${g.nodes.length} nodes)</option>`)).join(''));
   $('chat-node').value = [...$('chat-node').options].some((o) => o.value === cur) ? cur : (chatProject ? 'planner' : 'auto');
+  if (typeof pjResearchOpt === 'function') pjResearchOpt();
   if (!chatCur && chatVisible()) chatPickRender();
 }
 // Empty state: one card per way to answer; picking one sets the model box under the composer.
@@ -121,7 +122,10 @@ function chatPickRender() {
   const picked = ch.slice(chatLeadCount()).concat(groups.filter((g) => g.nodes.length > 1).map((g) => ({ id: g.id, t: g.name, s: 'any free node' }))).find((c) => c.id === sel);
   const label = picked ? `${picked.t} · ${picked.s}` : '';
   const specific = ready ? `<div class="mpick"><button type="button" class="link-btn" data-specific="1" aria-expanded="${chatSpecific}">${picked ? `Using ${esc(label)} · change…` : 'Pick a specific model…'}</button>${chatSpecific ? `<div class="mpick-list">${rows}${chatLoadMore()}</div>` : ''}</div>` : '';
-  setHTML('chat-msgs', pjEmptyHead() + `<div class="chat-pick-h"><span>Answer with</span><span class="grow"></span><span>${ready} ${ready === 1 ? 'model' : 'models'} ready</span></div><div class="chat-pick">${lead.join('')}${specific}</div>`
+  // A project page picks who answers in the box under the text (Ask | Task | Research and the model list), so it shows no cards.
+  const pickHTML = chatProject ? `<p class="hint chat-ready">${ready} ${ready === 1 ? 'model' : 'models'} ready</p>`
+    : `<div class="chat-pick-h"><span>Answer with</span><span class="grow"></span><span>${ready} ${ready === 1 ? 'model' : 'models'} ready</span></div><div class="chat-pick">${lead.join('')}${specific}</div>`;
+  setHTML('chat-msgs', pjEmptyHead() + pickHTML
     + (pjMode === 'task' ? startersHTML() : '')
     + (ready ? '' : (setupCardHTML() || (() => {
       const first = (state ? state.nodes : []).find((n) => n.online);
@@ -134,7 +138,9 @@ async function chatLoad(id) {
   let c;
   try { c = await api('/api/chats/' + id); } catch (e) { if (chatShows(id)) setHTML('chat-msgs', `<p class="error-msg">${esc(e.message)}</p>`); return; }
   if (!chatShows(id)) return;
+  if (chatQueued && chatQueued.id !== id) { chatQueued = null; toast('The message you had queued in the other chat was not sent.', 5000); }
   chatCur = c;
+  if (!c.busy) chatLast = null;
   // A project conversation that last used research goes back to the planner: Research is chosen per message there.
   const want = chatProject && chatCur.node === 'research' ? 'planner' : chatCur.node;
   $('chat-node').value = [...$('chat-node').options].some((o) => o.value === want) ? want : (chatProject ? 'planner' : 'auto');
@@ -143,6 +149,7 @@ async function chatLoad(id) {
   chatStream(id);
   if (chatProject && typeof pjConvChanged === 'function') pjConvChanged(chatCur);
   chatThreadOpen();
+  chatQueueFlush();
 }
 function chatStream(id) {
   if (chatES && chatESId !== id) { chatES.close(); chatES = null; }
@@ -151,8 +158,12 @@ function chatStream(id) {
   chatES = new EventSource(`/api/chats/${id}/events`);
   chatES.onmessage = (e) => {
     let ev; try { ev = JSON.parse(e.data); } catch (_) { return; }
-    if (ev.t === 'start') chatLive[ev.call] = { text: ev.ans != null ? ev.ans : (ev.text || ''), think: ev.think || '', t0: Date.now(), tok: ev.tok || 0, node: ev.node, tps: ev.tps || 0, read: ev.read || 0, total: ev.total || 0, left: ev.left || 0 };
-    else if (ev.t === 'end') delete chatLive[ev.call];
+    if (ev.t === 'start') { chatLast = null; chatLive[ev.call] = { text: ev.ans != null ? ev.ans : (ev.text || ''), think: ev.think || '', t0: Date.now(), tok: ev.tok || 0, node: ev.node, tps: ev.tps || 0, read: ev.read || 0, total: ev.total || 0, left: ev.left || 0 }; }
+    else if (ev.t === 'end') { // keep what it wrote on screen until the saved answer replaces it (the controller still works on it after the call: blocks, memory)
+      const c = chatLive[ev.call];
+      if (c && (c.text || c.think)) chatLast = c;
+      delete chatLive[ev.call];
+    }
     else if (ev.t === 'progress' && chatLive[ev.call]) Object.assign(chatLive[ev.call], { read: ev.read, total: ev.total, left: ev.left });
     else if (ev.t === 'delta' && chatLive[ev.call]) {
       const c = chatLive[ev.call];
@@ -180,7 +191,7 @@ function chatButtons() {
   const busy = chatCur && chatCur.busy;
   $('chat-more').classList.toggle('hidden', !chatCur);
   $('chat-stop').classList.toggle('hidden', !busy);
-  $('chat-send').disabled = !!busy;
+  chatQueueButtons(!!busy);
   $('chat-totask').classList.toggle('hidden', !(chatCur && chatCur.messages.some((m) => m.role === 'assistant' && m.text)));
   const instr = chatCur ? chatCur.instructions : chatPendingInstr;
   $('chat-instr-btn').classList.remove('hidden');
@@ -452,6 +463,11 @@ function chatRenderLive() {
   if (rs && (chatCur.research.stage !== 'writing' || !calls.length)) { liveHTML(rs); return; }
   if (chatCur.prompt) { liveHTML(chatPromptCard(chatCur.prompt)); chatPromptTick(); return; }
   if (chatCur.busy === 'running') { liveHTML(`<div class="chat-answer">${chatWorking('Running code', 'on ' + (chatCur.run_on || 'a node'))}${reads}</div>`); return; }
+  if (!calls.length && chatLast && chatCur.busy && !chatCur.prompt) { // between the model's last words and the saved answer
+    const c = chatLast, reads2 = reads;
+    liveHTML(`<div class="chat-answer">${c.think ? chatThinkFold('live', 'Thought', c.think) : ''}${c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : ''}${reads2}</div>`);
+    return;
+  }
   if (!calls.length) { liveHTML(chatCur.busy === 'waiting' ? `<div class="chat-answer">${chatWorking('Waiting', 'for a free node')}${reads}</div>` : (chatCur.busy ? `<div class="chat-answer">${chatWorking(reads ? 'Reading the project' : 'Working', '')}${reads}</div>` : '')); return; }
   const c = calls[0], now = Date.now();
   const rate = liveRate(Object.assign({}, c, { text: c.text }));
@@ -509,6 +525,37 @@ async function chatSlashLoad(text) {
   } catch (e) { toast(e.message); }
   return true;
 }
+// Queue a message while an answer streams (only in the browser, so closing the page drops it): Send turns into
+// Queue, one message waits, and it goes out as soon as the chat is idle again (the answer ends, or Stop is pressed).
+let chatQueued = null, chatQueueSending = false;
+function chatQueueTake(text, images, docs) {
+  if (chatQueued) { toast('One message is already queued. Cancel it first to queue another.', 5000); return; }
+  chatQueued = { id: chatCur.id, text, node: $('chat-node').value, images, docs };
+  $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
+  chatQueueButtons(true);
+}
+function chatQueueButtons(busy) {
+  const send = $('chat-send'), has = !!$('chat-text').value.trim() || chatImg.payload().length || chatImg.docs().length;
+  if (busy) { send.textContent = 'Queue'; send.title = 'Send this when the answer ends'; send.disabled = !has || !!chatQueued; }
+  else { send.textContent = pjMode === 'task' ? 'Start task' : pjMode === 'research' ? 'Research' : 'Send'; send.removeAttribute('title'); send.disabled = false; }
+  const bar = $('chat-queued');
+  if (!bar) return;
+  bar.classList.toggle('hidden', !chatQueued);
+  if (chatQueued) setHTML('chat-queued', `<span class="rq-t"><b>Queued</b> sends when the answer ends: ${esc(chatQueued.text.length > 120 ? chatQueued.text.slice(0, 120) + '…' : chatQueued.text)}</span><button type="button" class="rq-x" data-queue-clear aria-label="Cancel queued message">✕</button>`);
+}
+async function chatQueueFlush() {
+  const q = chatQueued;
+  if (!q || chatQueueSending || !chatCur || chatCur.id !== q.id || chatCur.busy) return;
+  chatQueueSending = true; chatQueued = null;
+  try {
+    await post(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, images: q.images, docs: q.docs });
+    if (chatProject) chatSentAt = Date.now();
+    await chatLoad(q.id);
+  } catch (e) { toast('Queued message not sent: ' + e.message, 6000); $('chat-text').value = q.text; }
+  finally { chatQueueSending = false; }
+}
+$('chat-text').addEventListener('input', () => { if (chatCur && chatCur.busy) chatQueueButtons(true); });
+document.addEventListener('click', (e) => { if (e.target.closest('[data-queue-clear]')) { chatQueued = null; chatButtons(); } });
 async function chatSend() {
   const text = $('chat-text').value.trim(), images = chatImg.payload(), docs = chatImg.docs();
   if (!text && !images.length && !docs.length) return;
@@ -516,6 +563,7 @@ async function chatSend() {
   if (!images.length && !docs.length && typeof chatCommandRun === 'function' && chatCommandRun(text)) return; // a slash command (chatcmds.js)
   if (pjMode === 'task') { await pjStartTask(text); return; } // Task: start it as a task (in the project, or unfiled for a plain chat)
   if (chatNothingReady()) { toast('No node is online with a model loaded. Add a node on the Nodes page first.', 5000); return; } // nothing could answer; don't queue
+  if (chatCur && chatCur.busy) { chatQueueTake(text, images, docs); return; } // an answer is still running: hold this one and send it when the answer ends
   $('chat-send').disabled = true;
   // Research in a project is chosen per message with the Ask | Task | Research switch.
   const node = chatProject && pjMode === 'research' ? 'research' : $('chat-node').value;

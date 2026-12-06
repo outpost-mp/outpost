@@ -303,6 +303,7 @@
                 <div class="cmd-menu hidden" id="chat-cmd-menu" role="listbox" aria-label="Commands"></div>
                 <div class="error-msg hidden" id="chat-img-warn"></div>
                 <div class="reply-bar hidden" id="chat-reply"></div>
+                <div class="reply-bar hidden" id="chat-queued"></div>
                 <div class="img-strip" id="chat-imgs"></div>
                 <textarea id="chat-text" rows="2" enterkeyhint="enter" placeholder="Ask anything…" aria-label="Message"></textarea>
                 <div class="chat-bar">
@@ -321,7 +322,7 @@
                 <div class="taskopts hidden" id="chat-taskopts">
                   <div class="taskopts-row">
                     <select id="nt-project" class="chip-select" aria-label="Project" title="Start from a project's files"></select>
-                    <label class="chip-select attach" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg> <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
+                    <label class="chip-select attach hidden" id="nt-attach-chip" title="Attach text files, documents (PDF, DOCX, XLSX, ODT: read into text) or a .zip of starting files (up to 50 MB)"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg> <span id="nt-attach-n">Attach</span><input type="file" id="nt-files" multiple class="hidden"></label>
                   </div>
                   <div class="optline"><span id="nt-optline"></span><button type="button" class="link-btn" id="nt-opt-toggle" aria-expanded="false" aria-controls="nt-opts">Change options</button><button type="button" class="link-btn" id="nt-save-tpl" title="Keep this request and its options to start again with one click, or on a schedule">Save for later</button></div>
                   <div class="card opts hidden" id="nt-opts">
@@ -400,9 +401,10 @@
     <section data-page="models" class="hidden">
       <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
       <div id="placement-card"></div>
-      <div class="section-head"><h2>Model library</h2><span class="sub u2" id="models-disk"></span></div>
+      <div class="section-head"><h2>Model library</h2><span class="sub u2" id="models-disk"></span><span class="spacer"></span><button class="small" id="try-open" title="Replay your recent chat questions on a model that is loaded now and read its answers beside the old ones">Try a model on my chats…</button></div>
       <p class="hint">Each model is either <b>downloaded by each node</b> straight from Hugging Face when you load it (uses no controller space; nodes need internet), or <b>stored on the controller</b> once and copied to nodes over your network.</p>
       <div id="models-list"></div>
+      <div id="advisor-card"></div>
       <div class="section-head"><h2>Discover models</h2></div>
       <p class="hint">Suggested coding models for your nodes come first. Sizes and fits are estimates (weights plus a rough KV cache at the suggested context size); hover the fit text to see each node, or pick a node in "Add and load on…".</p>
       <div class="cat-tools"><input id="cat-search" placeholder="Search the catalog…" autocomplete="off" aria-label="Search the catalog">
@@ -456,6 +458,12 @@
         <label for="sp-cap">Monthly cap for all tasks <span class="hint">(dollars; 0 or empty turns it off)</span></label>
         <div class="sp-cap-row"><input id="sp-cap" type="number" min="0" step="1" inputmode="decimal" placeholder="off"><button class="primary" id="sp-cap-save">Save</button><span class="sub" id="sp-cap-msg" role="status"></span></div>
         <p class="hint">When the month's cloud spend would pass the cap, tasks pause before their next Claude or OpenRouter call and wait until you raise the cap, switch them to a local planner, or the next month starts. Tasks on local planners keep running. Each task's own cap still applies too.</p>
+      </div>
+      <div class="card hidden" id="sp-energy">
+        <div class="section-head"><h2>Electricity (estimate)</h2></div>
+        <div id="sp-energy-body"></div>
+        <label for="sp-kwh">Price of one kWh <span class="hint">(any currency; empty shows kWh only)</span></label>
+        <div class="sp-cap-row"><input id="sp-kwh" type="number" min="0" step="0.01" inputmode="decimal" placeholder="off"><button class="primary" id="sp-kwh-save">Save</button><span class="sub" id="sp-kwh-msg" role="status"></span></div>
       </div>
     </section>
 
@@ -558,6 +566,13 @@
         </section>
         <section class="set-sec" id="set-sec">
           <h2 class="set-sec-title">Security</h2>
+        <div data-admin>
+        <div class="section-head"><h2>Local-only mode</h2></div>
+        <div class="card">
+          <label class="toggle"><input type="checkbox" id="set-localonly"> <span>Keep the cluster off the internet: block every connection outside your network</span></label>
+          <p class="hint">Blocks model and llama.cpp downloads from Hugging Face and GitHub, update checks, Claude and OpenRouter, web search and web pages, remote connectors and git remotes outside your network. Nodes on this version follow the switch. Chat, tasks, local models, releases you upload by hand and rollback keep working. Commands that tasks run (tests, package installs) are cut off only on nodes whose sandbox is <b>strict</b>. Private, loopback and Tailscale addresses count as inside your network. <code>OUTPOST_LOCAL_ONLY=1</code> in a service's environment forces it on.</p>
+        </div>
+        </div>
         <div class="section-head"><h2>Password</h2></div>
         <div class="card">
           <form id="pw-form">
@@ -912,6 +927,17 @@
     <div class="modal-foot"><button data-close>Close</button></div>
   </div>
 </div>
+<div id="modal-try" class="overlay hidden">
+  <div class="modal wide">
+    <h3>Try a model on my chats</h3>
+    <p class="hint">Replays the last question of your recent plain chats (no attachments, connectors or project files) on a model that is loaded now, and shows the new answers beside the old ones with the speeds. Only the question is sent, not the rest of the chat. Nothing is saved to your chats; the results are kept in memory for an hour, visible to you only. You decide which is better: there is no automatic score.</p>
+    <div class="cmp-pick"><label>Model on node <select id="try-node"></select></label><label>How many chats <select id="try-count"><option>3</option><option selected>5</option><option>10</option></select></label></div>
+    <p class="error-msg hidden" id="try-err"></p>
+    <p class="sub hidden" id="try-sum"></p>
+    <div id="try-items"></div>
+    <div class="modal-foot"><button class="danger hidden" id="try-stop">Stop and discard</button><button data-close>Close</button><button class="primary" id="try-run">Start</button></div>
+  </div>
+</div>
 <div id="modal-compare" class="overlay hidden">
   <div class="modal wide">
     <h3>Compare two nodes</h3>
@@ -989,6 +1015,7 @@
     <details id="load-pool-wrap" class="hidden u6"><summary class="hint">Pool memory from other nodes (for models too big for this one)</summary>
       <p class="hint u8">Helpers lend their RAM and VRAM over your network with llama.cpp's RPC mode; this node runs the model. Helpers stop their own model while lending, and only this node's address can connect to them. Expect slower generation over a home network: best for models that would not fit otherwise. Trusted networks only: pooling traffic is neither encrypted nor authenticated beyond that IP check.</p>
       <div id="load-pool"></div>
+      <div id="load-pool-preview" class="u6"></div>
     </details>
     <details class="u6"><summary class="hint">Advanced</summary>
       <div class="row2">
@@ -999,10 +1026,15 @@
         <div><label for="load-fa">Flash attention</label><select id="load-fa"><option value="">Automatic (default)</option><option value="on">On</option><option value="off">Off</option></select></div>
         <div><label for="load-draft">Draft model (speculative decoding)</label><select id="load-draft"></select></div>
       </div>
+      <div class="hidden u6" id="load-split-wrap">
+        <label for="load-split">Split across GPUs</label><select id="load-split"><option value="">By layers (default)</option><option value="tensor">Across each layer (experimental)</option></select>
+        <p class="hint" id="load-split-hint">Experimental in llama.cpp: it needs flash attention and the 16-bit context cache, only some models work, and it wants a fast link between the GPUs. If it does not start, the node loads by layers instead; its log says why. The Tune button compares both.</p>
+      </div>
       <p class="hint u6" id="load-draft-hint">A small model of the same family (same tokenizer) guesses ahead and the main model checks its guesses: often 1.5 to 2 times faster for code on a GPU. Use a model under a fifth of the main one's size, for example a 0.5B or 1.5B of the same family. Watch the tok/s on the node card; if it is not faster, load again without it.</p>
     </details>
+    <div id="load-tune-panel" class="note hidden"></div>
     <div class="error-msg hidden" id="load-err"></div>
-    <div class="modal-foot"><button data-close>Cancel</button><button id="load-prof-save" type="button">Save these settings…</button><button class="primary" id="load-go">Load</button></div>
+    <div class="modal-foot"><button data-close>Cancel</button><button id="load-tune" type="button" title="Time a few settings on this node and save the best as a saved setting">Tune this model…</button><button id="load-prof-save" type="button">Save these settings…</button><button class="primary" id="load-go">Load</button></div>
   </div>
 </div>
 
@@ -1047,7 +1079,10 @@
     <p class="hint">A 16-token model call, an <code>echo</code> command and a connection to the file-sharing port on every online node, plus disk space, clock and version. Nothing is changed.</p>
     <div id="check-body"></div>
     <div id="check-notes"></div>
-    <div class="modal-foot"><span class="sub" id="check-when"></span><span class="spacer"></span><button id="check-again">Run again</button><button data-close>Close</button></div>
+    <h4 class="u6">Links between nodes</h4>
+    <p class="hint">Speed and delay between each pair over the file-sharing port (32 MB each, one pair at a time). Pooling a model across a slow link is slow.</p>
+    <div id="check-links"></div>
+    <div class="modal-foot"><span class="sub" id="check-when"></span><button id="check-links-test">Test links</button><span class="spacer"></span><button id="check-again">Run again</button><button data-close>Close</button></div>
   </div>
 </div>
 
@@ -1121,12 +1156,6 @@
   <div class="modal">
     <h3>Share project</h3>
     <div id="pj-share-body"></div>
-  </div>
-</div>
-<div id="modal-pj-edit" class="overlay hidden">
-  <div class="modal">
-    <h3>Edit project</h3>
-    <div id="pj-edit-body"></div>
   </div>
 </div>
 <div id="modal-pj-settings" class="overlay hidden">
@@ -1383,6 +1412,7 @@
 <script src="nodefilter.js"></script>
 <script src="nodes.js"></script>
 <script src="models.js"></script>
+<script src="tryout.js"></script>
 <script src="placement.js"></script>
 <script src="updates.js"></script>
 <script src="spending.js"></script>

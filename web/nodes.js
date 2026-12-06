@@ -331,7 +331,7 @@ function opView(n, details) {
   const o = state.ops && state.ops[n.id];
   if (!o || !o.op) return '';
   const age = (Date.now() - new Date(o.updated)) / 1000;
-  const what = { runtime: 'llama.cpp', toolchain: 'Installing ' + toolName(o.target), 'model.push': 'Copying model from controller', 'model.fetch': 'Downloading from Hugging Face', rpc: 'Lending memory', 'model.load': 'Loading model', 'model.unload': 'Unloading', 'model.remove': 'Removing model', 'model.cleanup': 'Cleaning up models' }[o.op] || o.op;
+  const what = { runtime: 'llama.cpp', toolchain: 'Installing ' + toolName(o.target), 'model.push': 'Copying model from controller', 'model.fetch': 'Downloading from Hugging Face', rpc: 'Lending memory', 'model.load': 'Loading model', 'model.unload': 'Unloading', 'model.remove': 'Removing model', 'model.cleanup': 'Cleaning up models', 'model.tune': 'Tuning' }[o.op] || o.op;
   if (o.op === 'model.cleanup' && o.state === 'done') return age < 600 && o.detail ? `<div class="sub u17">Cleanup: ${esc(o.detail)}</div>` : '';
   const lf = o.last_failure && (Date.now() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
   if (lf) {
@@ -424,6 +424,7 @@ function nodeCard(n) {
       ${n.online ? `<div class="sub u15">Unloads when idle: ${esc(n.idle_unload_effective || '1h')}${n.idle_unload ? '' : ' (default)'} · <a href="#" data-act="idle" data-id="${n.id}">change</a></div>` : ''}
       ${n.online ? `<div class="sub u15" title="Automatic: Outpost may load, download and remove models here when a chat, a task or the API needs one (see Ready models on the Models page). Manual: Outpost never changes this node's model.">Model control: ${(n.chat_switch === false && n.task_models === false) ? 'Manual' : 'Automatic'} · <a href="#" data-act="model-control" data-id="${n.id}">${(n.chat_switch === false && n.task_models === false) ? 'make automatic' : 'make manual'}</a></div>` : ''}
       ${gpuCheckLine(n, h)}
+      ${specCheckLines(h)}
       ${n.online ? `<div class="sub u15" title="Unloads the model while a game or other program keeps the GPU busy, and loads it again after five quiet minutes.">Yield GPU to other programs: ${(n.yield_gpu !== false) ? 'on' : 'off'} · <a href="#" data-act="yield" data-id="${n.id}">${(n.yield_gpu !== false) ? 'turn off' : 'turn on'}</a></div>` : ''}
       ${benchLine(n, loaded, ready)}
       ${n.pool_names && n.pool_names.length ? `<div class="sub wrap u15">Pooled with <b>${n.pool_names.map(esc).join(', ')}</b></div>` : ''}
@@ -726,6 +727,21 @@ function gpuCheckLine(n, h) {
   if (c.slower) return `<div class="sub u15" title="${esc(tip)}"><span class="hint warn-text">${gl} slower than CPU${c.gpu_tps ? ` (${tps(c.gpu_tps)} vs ${tps(c.cpu_tps)} tok/s)` : ''}: models use the CPU</span>${c.note ? ` · ${esc(c.note)}` : ''}${re}</div>`;
   return `<div class="sub u15" title="${esc(tip)}">${gl} ${tps(c.gpu_tps)} tok/s, CPU ${tps(c.cpu_tps)} tok/s (speed check)${re}</div>`;
 }
+// specCheckLines shows what the node found out about drafting without a draft model (node_speccheck.go).
+function specCheckLines(h) {
+  const list = h.spec_checks || [];
+  if (!list.length) return '';
+  const kind = (t) => (t === 'draft-mtp' ? 'MTP' : 'n-gram');
+  const tip = 'Timed once per model with and without drafting; kept only where replies are at least 10% faster. Re-check clears it.';
+  const rows = list.slice(0, 3).map((c) => {
+    const gain = c.plain_tps > 0 ? Math.round((c.spec_tps / c.plain_tps - 1) * 100) : 0;
+    const txt = c.keep ? `${kind(c.type)} drafting on for ${esc(c.model)} (${gain >= 0 ? '+' : ''}${gain}%)`
+      : c.note ? `${kind(c.type)} drafting did not start for ${esc(c.model)}` : `${kind(c.type)} drafting not faster for ${esc(c.model)}`;
+    return `<div class="sub u15" title="${esc(tip)}">${txt}</div>`;
+  });
+  if (list.length > 3) rows.push(`<div class="sub u15">and ${list.length - 3} more models checked</div>`);
+  return rows.join('');
+}
 async function gpuRecheck(id) {
   try { await post(`/api/nodes/${id}/gpu-recheck`, {}); toast('The GPU speed is measured again on the next model load'); } catch (e) { toast(e.message); }
   refresh();
@@ -783,6 +799,7 @@ $('clean-go').onclick = async () => {
 
 // Load-model dialog
 function openLoad(id, prefOverride) {
+  if (loadNodeId !== id) { tuneStop(); $('load-tune-panel').classList.add('hidden'); }
   loadNodeId = id;
   const n = nodeById(id);
   $('load-node').textContent = nodeName(n);
@@ -798,6 +815,9 @@ function openLoad(id, prefOverride) {
   $('load-cache').value = pref.cache_type || '';
   $('load-slots').value = String(pref.parallel > 1 ? pref.parallel : 0);
   $('load-fa').value = pref.flash_attn || '';
+  const gpus2 = ((n.hello && n.hello.gpus) || []).filter((g) => g.vendor !== 'apple' && g.backend && !g.integrated).length >= 2;
+  $('load-split-wrap').classList.toggle('hidden', !gpus2);
+  $('load-split').value = gpus2 ? (pref.split_mode || '') : '';
   const pm = pref.cpu_moe || '';
   $('load-moe').value = pm === '' || pm === 'all' ? pm : 'n';
   $('load-moe-n').value = pm && pm !== 'all' ? pm : 20;
@@ -814,13 +834,61 @@ function openLoad(id, prefOverride) {
   }).join('') : '<span class="muted">No other nodes.</span>';
   $('load-pool-wrap').classList.toggle('hidden', !state.pooling_enabled);
   $('load-pool-wrap').open = inPool.size > 0;
-  $('load-pool').querySelectorAll('.pool-cb').forEach((cb) => cb.addEventListener('change', () => onLoadModelChange(parseInt($('load-ctx').value, 10))));
+  $('load-pool').querySelectorAll('.pool-cb').forEach((cb) => cb.addEventListener('change', () => { onLoadModelChange(parseInt($('load-ctx').value, 10)); renderPoolPreview(); }));
+  poolLinks = []; renderPoolPreview(); if (inPool.size) fetchPoolLinks();
   onLoadModelChange(pref.ctx);
   const tgt = n.target_tps || 8;
   tpsSet('load-tps', tgt);
   setHTML('load-tps-hint', '');
   api(`/api/nodes/${id}/load-options`).then((r) => { if (id === loadNodeId) setHTML('load-tps-hint', tpsHint(r.options, r.target_tps || tgt)); }).catch(() => {});
   openModal('modal-load');
+}
+// Pool preview (controller_links.go): who holds what share of the model, what loading copies over each
+// link, and a plain warning when a link is slow. Link numbers are measured by "Test links", never automatically.
+let poolLinks = [];
+async function fetchPoolLinks() {
+  const id = loadNodeId;
+  try { const r = await api('/api/links'); if (id === loadNodeId) { poolLinks = r.links || []; renderPoolPreview(); } } catch (e) { /* no numbers yet */ }
+}
+function poolLink(a, b) { return poolLinks.find((l) => (l.from === a && l.to === b) || (l.from === b && l.to === a)); }
+// poolShares splits a model over the load node and its helpers in proportion to the memory each lends
+// (VRAM when it has a GPU, else RAM), which is how llama.cpp divides layers over RPC servers.
+function poolShares(members) {
+  const mem = members.map((x) => {
+    const hx = x.hello || {}, vram = (hx.gpus || []).filter((g) => g.vendor !== 'apple').reduce((a, g) => a + g.vram_bytes, 0);
+    return vram || hx.ram_bytes || 0;
+  });
+  const total = mem.reduce((a, b) => a + b, 0) || 1;
+  return mem.map((m) => m / total);
+}
+function renderPoolPreview() {
+  const el = $('load-pool-preview'), n = nodeById(loadNodeId);
+  const helpers = [...document.querySelectorAll('.pool-cb:checked')].map((cb) => nodeById(cb.value)).filter(Boolean);
+  const m = (models && models.models || []).find((x) => x.name === $('load-model').value);
+  if (!n || !helpers.length || !m) { el.innerHTML = ''; return; }
+  const size = m.bytes_total || 0, members = [n, ...helpers], shares = poolShares(members);
+  let slow = null, missing = false;
+  const rows = members.map((x, i) => {
+    let link = '-';
+    if (i > 0) {
+      const l = poolLink(n.id, x.id);
+      if (!l) { link = '<span class="muted">not tested</span>'; missing = true; }
+      else if (l.error) link = `<span class="muted">${esc(l.error)}</span>`;
+      else {
+        const secs = (size * shares[i] * 8) / 1e6 / Math.max(l.mbps, 1);
+        link = `${linkSpeed(l.mbps)}, ${l.rtt_ms.toFixed(1)} ms · copy about ${secs < 90 ? Math.round(secs) + ' s' : Math.round(secs / 60) + ' min'}`;
+        if (linkSlow(l) && (!slow || l.mbps < slow.l.mbps)) slow = { l, x };
+      }
+    }
+    return `<tr><td>${esc(nodeName(x))}${i === 0 ? ' (runs the model)' : ''}</td><td>${Math.round(shares[i] * 100)}% · ${bytes(size * shares[i])}</td><td>${link}</td></tr>`;
+  }).join('');
+  el.innerHTML = `<table class="mini"><thead><tr><th>Node</th><th>Holds</th><th>Link to ${esc(nodeName(n))}</th></tr></thead><tbody>${rows}</tbody></table>
+    ${slow ? `<div class="note warn u6">Pooling adds memory, not speed. The link to ${esc(nodeName(slow.x))} is ${linkSpeed(slow.l.mbps)} with ${slow.l.rtt_ms.toFixed(1)} ms delay, so loading will be slow and every word waits on the network. Leave it out, or use a faster connection.</div>` : ''}
+    <div class="u6"><button type="button" class="small" id="pool-test-links">${missing ? 'Test links' : 'Test again'}</button> <span class="sub">Measured over the file-sharing port, 32 MB per link.</span></div>`;
+  $('pool-test-links').onclick = async () => {
+    try { await post('/api/links/test', { pairs: helpers.map((x) => ({ from: n.id, to: x.id })) }); toast('Testing links…'); } catch (e) { toast(e.message); return; }
+    const t = setInterval(async () => { await fetchPoolLinks(); try { if (!(await api('/api/links')).running) clearInterval(t); } catch (e) { clearInterval(t); } }, 1500);
+  };
 }
 // Memory available to a load on node n, including ticked pool helpers.
 function loadMem(n) {
@@ -1019,12 +1087,12 @@ function loadTpsRefresh(target, save = true) {
   if (save) tpsSave(nid, target);
 }
 tpsWire('load-tps', loadTpsRefresh);
-$('load-model').addEventListener('change', () => { onLoadModelChange(); loadTpsRefresh(parseFloat($('load-tps-n').value) || 8, false); });
+$('load-model').addEventListener('change', () => { onLoadModelChange(); renderPoolPreview(); loadTpsRefresh(parseFloat($('load-tps-n').value) || 8, false); });
 $('load-go').onclick = async () => {
   $('load-err').classList.add('hidden');
   const body = { name: $('load-model').value, ctx: parseInt($('load-ctx').value, 10) || 0, gpu_layers: $('load-ngl').value,
     threads: parseInt($('load-threads').value, 10) || 0, extra_args: $('load-extra').value, cpu_moe: moeMode(),
-    cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0,
+    cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0, split_mode: $('load-split').value,
     pool: [...document.querySelectorAll('.pool-cb:checked')].map((cb) => cb.value) };
   if (!body.name) return;
   try { await post(`/api/nodes/${loadNodeId}/load`, body); closeModal('modal-load'); toast('Setting up the model; progress shows on the node card'); refresh(); }
@@ -1036,6 +1104,47 @@ async function resetHealth(id) {
   try { await post(`/api/nodes/${id}/health/reset`, {}); toast('Health reset'); } catch (e) { toast(e.message); }
   refresh();
 }
+
+// Tune this model (node_tune.go, controller_tune.go): the node times a few settings and the
+// controller saves the best as "Tuned: <model>". The panel under the model list polls the run.
+let tuneTimer = null;
+function tuneStop() { if (tuneTimer) { clearInterval(tuneTimer); tuneTimer = null; } }
+function tuneRows(res) {
+  return `<table class="mini"><tr><th>Settings</th><th>Reply tok/s</th><th>Prompt tok/s</th></tr>${(res.rows || []).filter((r) => !r.failed).slice(0, 5).map((r, i) =>
+    `<tr${i === 0 && res.improved ? ' class="good"' : ''}><td>${esc(r.label)}</td><td>${r.tg.toFixed(1)}</td><td>${r.pp ? Math.round(r.pp) : '-'}</td></tr>`).join('')}</table>`;
+}
+async function tunePoll() {
+  const id = loadNodeId, panel = $('load-tune-panel');
+  let run = null;
+  try { run = (await (await fetch(`/api/nodes/${id}/tune`, { credentials: 'same-origin' })).json()).run; } catch (e) { return; }
+  if (!run || loadNodeId !== id) return;
+  panel.classList.remove('hidden', 'warn', 'bad', 'good');
+  if (run.state === 'running') {
+    const o = state.ops && state.ops[id];
+    const step = o && o.op === 'model.tune' && !['done', 'failed'].includes(o.state) ? o.state : 'Starting…';
+    panel.innerHTML = `<div>Tuning ${esc(run.model)}: ${esc(step)}</div><div class="sub">The node's model is unloaded meanwhile and loaded again after.</div><button type="button" class="small" id="tune-stop">Stop</button>`;
+    $('tune-stop').onclick = async () => { try { await post(`/api/nodes/${id}/tune/cancel`, {}); toast('Stopping…'); } catch (e) { toast(e.message); } };
+    return;
+  }
+  tuneStop();
+  if (run.state === 'failed') { panel.classList.add('bad'); panel.textContent = `Tuning did not finish: ${run.error}`; return; }
+  const res = run.result;
+  panel.classList.add('good');
+  const slots = res.slots > 1 ? `Calls at once: <b>${res.slots}</b> <span class="sub">(${esc(res.slots_note || '')})</span>` : `Calls at once: <b>1</b> <span class="sub">${esc(res.slots_note || '')}</span>`;
+  panel.innerHTML = `${tuneRows(res)}<div class="u6">${slots}</div>
+    <div class="sub u6">${run.saved ? `Saved as "${esc(run.saved)}".` : esc(run.note || '')} Measured on this node with this llama.cpp build.${res.note ? ' ' + esc(res.note) : ''}</div>
+    ${run.saved ? '<button type="button" class="small primary u6" id="tune-use">Use these settings</button>' : ''}`;
+  if (run.saved) $('tune-use').onclick = async () => { await refresh(); const p = (nodeById(id).load_profiles || []).find((x) => x.name === run.saved); if (p) { openLoad(id, p.load); $('load-prof').value = p.name; } };
+}
+$('load-tune').onclick = async () => {
+  const model = $('load-model').value;
+  if (!model) return;
+  if (!await askConfirm('Tune this model on this node? It tests a few settings for about 10 minutes. The node\'s loaded model is unloaded meanwhile and loaded again after, and nothing else can use the node.')) return;
+  try {
+    await post(`/api/nodes/${loadNodeId}/tune`, { model, ctx: parseInt($('load-ctx').value, 10) || 0 });
+    tuneStop(); tuneTimer = setInterval(tunePoll, 3000); tunePoll();
+  } catch (e) { $('load-err').textContent = e.message; $('load-err').classList.remove('hidden'); }
+};
 
 // Saved load settings per node (load_profiles.go)
 function fillProfiles(n) {
@@ -1057,7 +1166,7 @@ $('load-prof-save').onclick = async () => {
   if (!name || !name.trim()) return;
   const body = { name: name.trim(), model: $('load-model').value, ctx: parseInt($('load-ctx').value, 10) || 0, gpu_layers: $('load-ngl').value,
     threads: parseInt($('load-threads').value, 10) || 0, extra_args: $('load-extra').value, cpu_moe: moeMode(),
-    cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0 };
+    cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0, split_mode: $('load-split').value };
   try { await post(`/api/nodes/${loadNodeId}/profiles`, body); await refresh(); fillProfiles(nodeById(loadNodeId)); $('load-prof').value = body.name; toast('Saved'); } catch (e) { toast(e.message); }
 };
 

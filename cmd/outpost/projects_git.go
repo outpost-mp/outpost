@@ -24,6 +24,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // allowLocalGit lets tests clone from a local bare repository. Never set in production:
@@ -72,6 +74,13 @@ func (c *Controller) git(ctx context.Context, p *Project, dir string, args ...st
 		_, _ = kf.WriteString(key)
 		kf.Close()
 		keyFile = kf.Name()
+	}
+	if netguard.On() {
+		if h := gitRemoteHost(p.GitURL); h != "" {
+			if err := netguard.CheckHost(ctx, h); err != nil {
+				return "", err
+			}
+		}
 	}
 	env := gitEnv(os.Environ(), p.dir, user, token, keyFile)
 	cmd := exec.CommandContext(ctx, "git", args...)
@@ -349,4 +358,20 @@ func (c *Controller) openPullRequest(ctx context.Context, p *Project, request, t
 		return "", nil // the push updated the existing pull request
 	}
 	return "", fmt.Errorf("GitHub answered %d: %s", resp.StatusCode, firstLine(strings.ReplaceAll(string(b), token, "***"), 200))
+}
+
+var scpHost = regexp.MustCompile(`^(?:[^@/]+@)?([^:/]+):`)
+
+// gitRemoteHost is the host of a git remote (https, ssh or scp-like), or "" for a local path.
+func gitRemoteHost(u string) string {
+	if strings.Contains(u, "://") {
+		if pu, err := url.Parse(u); err == nil {
+			return pu.Hostname()
+		}
+		return ""
+	}
+	if m := scpHost.FindStringSubmatch(u); m != nil {
+		return m[1]
+	}
+	return ""
 }

@@ -19,6 +19,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 const (
@@ -223,6 +225,9 @@ func (c *Controller) setGH(f func(s *ghUpdateState)) {
 // checkGitHub looks up the latest release and stores any newer binaries. It returns the version
 // found. Only one check runs at a time.
 func (c *Controller) checkGitHub(ctx context.Context) (string, error) {
+	if netguard.On() {
+		return "", errors.New("local-only mode is on: the update check is off (upload a release by hand under Updates)")
+	}
 	c.mu.Lock()
 	if c.ghState.Busy != "" {
 		c.mu.Unlock()

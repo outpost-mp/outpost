@@ -87,6 +87,7 @@ function renderSpending() {
   ['sp-chart-card', 'sp-top-h', 'sp-top'].forEach((id) => $(id).classList.toggle('hidden', none));
   $('sp-none').classList.toggle('hidden', !none);
 
+  renderEnergy(d.energy, d);
   const capIn = $('sp-cap');
   if (document.activeElement !== capIn) capIn.value = capOn ? String(d.cap_usd) : '';
 }
@@ -116,3 +117,23 @@ function localTile(l) {
   const k = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
   return `<div class="tile"><span class="tile-k">Local models (free)</span><span class="tile-v">${k(l.out + l.in)}</span><span class="sub">tokens in ${k(l.in)} (${k(l.cached)} cached), out ${k(l.out)} · ${l.calls} answer${l.calls === 1 ? '' : 's'}${l.avg_tps ? ' · ' + l.avg_tps.toFixed(1) + ' tok/s' : ''}</span></div>`;
 }
+
+// Electricity estimate (energy.go): only the parts of each node that report power, so it is a floor, not the wall figure.
+function renderEnergy(e, d) {
+  $('sp-energy').classList.toggle('hidden', !e);
+  if (!e) return;
+  const fmt = (k) => (k >= 10 ? k.toFixed(1) : k.toFixed(2)) + ' kWh';
+  const rows = e.nodes.map((n) => `<tr><td>${esc(n.name)}</td><td class="r">${fmt(n.kwh)}</td>${e.price_per_kwh ? `<td class="r">${(n.kwh * e.price_per_kwh).toFixed(2)}</td>` : ''}</tr>`).join('');
+  setHTML('sp-energy-body', `<p><b>${fmt(e.kwh)}</b>${e.price_per_kwh ? ` · about <b>${e.cost.toFixed(2)}</b> at ${e.price_per_kwh} per kWh` : ''} <span class="sub">${esc(monthLabel(d.month))}, measured on the nodes that report power</span></p>
+    ${rows ? `<div class="table-wrap"><table><thead><tr><th>Node</th><th class="r">Energy</th>${e.price_per_kwh ? '<th class="r">Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="sub">Nothing measured yet. Nodes report power every few seconds where they can.</p>'}
+    <p class="hint">An estimate and a floor: it counts graphics cards that report power (NVIDIA, and AMD or Intel on Linux) and the CPU on Linux, not the board, disks, fans or the power supply's losses.${d.current && e.no_sensor && e.no_sensor.length ? ` Not measured now: ${esc(e.no_sensor.join(', '))} (no power sensor readable).` : ''}</p>`);
+  const kin = $('sp-kwh');
+  if (document.activeElement !== kin) kin.value = e.price_per_kwh ? String(e.price_per_kwh) : '';
+}
+$('sp-kwh-save').addEventListener('click', async () => {
+  const raw = $('sp-kwh').value.trim();
+  const v = raw === '' ? 0 : Number(raw);
+  const msg = $('sp-kwh-msg');
+  if (!Number.isFinite(v) || v < 0) { msg.textContent = 'Enter a price, or leave it empty.'; return; }
+  try { await post('/api/spending/power-price', { price_per_kwh: v }); await loadSpending(); msg.textContent = v ? 'Saved.' : 'Saved. kWh only.'; } catch (e) { msg.textContent = e.message; }
+});
