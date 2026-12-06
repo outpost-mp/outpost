@@ -100,7 +100,7 @@ func (c *Controller) modelSuitsLocked(need, name string) bool {
 // modelKindLocked is a model's type: vision, coding, general, or "" when the
 // controller cannot tell. c.mu must be held.
 func (c *Controller) modelKindLocked(name string) string {
-	if isSpeechName(name) {
+	if isSpeechName(name) || isRerankName(name) {
 		return ""
 	}
 	if m := c.models[name]; m != nil && m.hasVision() {

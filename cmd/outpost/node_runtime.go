@@ -89,6 +89,7 @@ func (n *Node) installRuntime(ri RuntimeInstall) {
 	n.llama.stop()
 	n.embed.stop()
 	n.speech.stop()
+	n.rerank.stop()
 	rec := runtimeRecord{RuntimeInfo: RuntimeInfo{Build: ri.Build, Variant: ri.Variant}, ServerPath: server}
 	b, _ := json.MarshalIndent(rec, "", "  ")
 	if err := writeFileAtomic(filepath.Join(n.llamaDir(), "current.json"), b, 0o644); err != nil {

@@ -55,14 +55,18 @@ type embedMgr struct {
 	watching bool
 	key      string // LLAMA_API_KEY of the running server (see llamaServerEnv)
 	speech   bool   // a speech-to-text server (node_speech.go): started with the model's audio projector, not --embeddings
+	rerank   bool   // a reranking server (node_rerank.go): started with --reranking, not --embeddings
 }
 
 func newEmbedMgr(n *Node) *embedMgr { return &embedMgr{n: n} }
 
 // what names the server in messages and logs.
 func (e *embedMgr) what() string {
-	if e.speech {
+	switch {
+	case e.speech:
 		return "speech"
+	case e.rerank:
+		return "rerank"
 	}
 	return "embedding"
 }
@@ -119,6 +123,9 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 			return 0, errf("no_model", false, "speech model %s has no audio projector on this node", model)
 		}
 		args = speechServerArgs(path, mm, port, model)
+	}
+	if e.rerank {
+		args = rerankServerArgs(path, port, model)
 	}
 	cmd := exec.Command(rt.ServerPath, args...)
 	cmd.Dir = filepath.Dir(rt.ServerPath)

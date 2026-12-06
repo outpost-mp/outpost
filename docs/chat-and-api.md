@@ -378,7 +378,15 @@ folded *Searched artifacts* line. If nothing is close enough the model is told s
 added after any cloud web search has run, so they are never sent to Claude or OpenRouter. Research mode does
 not use Artifacts. Projects have their own searchable files for their tasks (see using-tasks.md, *The project's searchable files*).
 
-Untested: real embedding models (the relevance cut-off of cosine 0.45 is a guess for Nomic and Qwen3 and may
+**Reranker (optional).** Add *Qwen3 Reranker 0.6B* from the Models page (it is marked *Reranker* and never
+appears as a chat model). With one in the library, every Artifacts search (a chat's *Search artifacts*, *Try a
+search*, the API) asks for up to three times as many candidates, has a node score them against the question
+on its CPU, and keeps the best ones. There is no setting. The first search after adding the model copies it to a
+node in the background and uses the normal order; later searches wait at most 25 seconds for scores. If no node
+can run it, or it is slow, the search answers in its usual order, so a reranker can only help.
+
+Untested: real embedding models and the real reranker (the catalog file names are inferred, and the Hugging Face
+repository could not be reached from the build machine; the relevance cut-off of cosine 0.45 is a guess for Nomic and Qwen3 and may
 need tuning), large PDFs and large folders, scanned PDFs (no text means no passages; the file shows
 *failed*), and Safari, Firefox and real phones.
 
