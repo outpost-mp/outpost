@@ -14,6 +14,7 @@ function tryOpen() {
   $('try-err').classList.add('hidden');
   if (!tryId) { setHTML('try-items', ''); $('try-sum').classList.add('hidden'); }
   openModal('modal-try');
+  if (tryId) tryPoll();
 }
 function tryAvg(items, side) {
   const v = items.map((i) => i[side].tok_s).filter((x) => x > 0);
@@ -34,7 +35,7 @@ function tryDraw(t) {
       <div class="cmp-col ${c.status}"><div class="cmp-h"><b>Now</b> <span class="muted">${esc(c.model || t.model)}</span></div>${stat ? `<p class="muted cmp-st">${esc(stat)}</p>` : ''}${c.error && c.status !== 'stopped' ? `<p class="error-msg">${esc(c.error)}</p>` : ''}${c.text ? `<div class="chat-text md cmp-text">${md(c.text)}</div>` : ''}<div class="sub cmp-stats">${esc(stats(c))}</div></div></div></details>`;
   }).join(''));
 }
-async function tryPoll(open) {
+async function tryPoll() {
   clearTimeout(tryTimer);
   if (!tryId || $('modal-try').classList.contains('hidden')) return;
   try {
@@ -45,7 +46,7 @@ async function tryPoll(open) {
     $('try-run').disabled = !t.done;
     $('try-stop').classList.toggle('hidden', t.done);
     if (!t.done) tryTimer = setTimeout(tryPoll, 1500);
-  } catch (e) { $('try-err').textContent = e.message; $('try-err').classList.remove('hidden'); $('try-run').disabled = false; $('try-stop').classList.add('hidden'); tryId = null; }
+  } catch (e) { $('try-err').textContent = e.message; $('try-err').classList.remove('hidden'); if (/gone|no such/.test(e.message)) { tryId = null; $('try-run').disabled = false; $('try-stop').classList.add('hidden'); } else tryTimer = setTimeout(tryPoll, 3000); }
 }
 $('try-open').onclick = tryOpen;
 $('try-run').onclick = async () => {

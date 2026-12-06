@@ -49,7 +49,8 @@ type Tryout struct {
 	Created time.Time    `json:"created"`
 	Done    bool         `json:"done"`
 
-	cancel context.CancelFunc
+	cancel  context.CancelFunc
+	stopped bool
 }
 
 type tryoutStore struct {
@@ -81,7 +82,7 @@ func (c *Controller) tryoutPrompts(uid string, n int) []TryoutItem {
 	for _, ch := range c.chats {
 		ch.mu.Lock()
 		if owns(uid, ch.Owner) && !ch.Archived && ch.ProjectID == "" && len(ch.Connectors) == 0 && !ch.RunCode && len(ch.Stashes) == 0 {
-			if it, ok := firstTurnPair(ch); ok {
+			if it, ok := lastTurnPair(ch); ok {
 				picks = append(picks, pick{ch.Updated, it})
 			}
 		}
@@ -99,8 +100,8 @@ func (c *Controller) tryoutPrompts(uid string, n int) []TryoutItem {
 	return out
 }
 
-// firstTurnPair is the last question of the chat with the answer that followed it. ch.mu must be held.
-func firstTurnPair(ch *Chat) (TryoutItem, bool) {
+// lastTurnPair is the last question of the chat with the answer that followed it. ch.mu must be held.
+func lastTurnPair(ch *Chat) (TryoutItem, bool) {
 	for i := len(ch.Messages) - 2; i >= 0; i-- {
 		q, a := ch.Messages[i], ch.Messages[i+1]
 		if q.Role != "user" || a.Role != "assistant" {
@@ -147,7 +148,7 @@ func (c *Controller) handleTryoutStart(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	mine := 0
 	for id, o := range s.m {
-		if time.Since(o.Created) > tryoutKeep {
+		if time.Since(o.Created) > tryoutKeep && o.Done {
 			delete(s.m, id)
 		} else if owns(uid, o.Owner) && !o.Done {
 			mine++
@@ -169,6 +170,9 @@ func (c *Controller) handleTryoutStart(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Lock()
 		t.Done = true
+		if t.stopped {
+			delete(s.m, t.ID) // stopped by its owner: gone once the node is free again
+		}
 		s.mu.Unlock()
 	}()
 	writeJSON(w, 200, map[string]string{"id": t.ID})
@@ -192,7 +196,8 @@ func (c *Controller) tryoutOne(ctx context.Context, t *Tryout, i int, node strin
 		return
 	}
 	defer c.releaseNode(got)
-	c.tryoutUpdate(t, i, func(s *TryoutSide) { s.Status, s.Model = "working", c.loadedModelOf(got) })
+	model := c.loadedModelOf(got)
+	c.tryoutUpdate(t, i, func(s *TryoutSide) { s.Status, s.Model = "working", model })
 	maxOut := chatOutCap(c.nodeCtx(got), c.nodeSpeed(got))
 	out, err := c.runInferenceJob(ctx, got, InferenceSpec{Messages: []ChatMessage{
 		{Role: "system", Content: chatBase()},
@@ -219,7 +224,7 @@ func (c *Controller) tryoutOwned(r *http.Request) *Tryout {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	t := st.m[r.PathValue("id")]
-	if t == nil || !owns(c.me(r).ID, t.Owner) {
+	if t == nil || !owns(c.me(r).ID, t.Owner) || (t.Done && time.Since(t.Created) > tryoutKeep) {
 		return nil
 	}
 	return t
@@ -249,10 +254,13 @@ func (c *Controller) handleTryoutStop(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "no such try-out"})
 		return
 	}
-	t.cancel()
 	st := c.tryouts()
 	st.mu.Lock()
-	delete(st.m, t.ID)
+	t.stopped = true
+	if t.Done {
+		delete(st.m, t.ID)
+	}
 	st.mu.Unlock()
+	t.cancel()
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

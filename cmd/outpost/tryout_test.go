@@ -39,7 +39,6 @@ func TestTryoutReplaysOnlyOwnPlainChats(t *testing.T) {
 	m.HandleFunc("POST /api/tryouts", c.handleTryoutStart)
 	m.HandleFunc("GET /api/tryouts/{id}", c.handleTryoutGet)
 	m.HandleFunc("DELETE /api/tryouts/{id}", c.handleTryoutStop)
-	c.tryoutRoutes(http.NewServeMux())
 	do := func(method, path, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		m.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
@@ -70,6 +69,8 @@ func TestTryoutReplaysOnlyOwnPlainChats(t *testing.T) {
 	if it.Candidate.Status != "done" || it.Candidate.Text != "echo: How do I sort a slice?" || it.Original.Text != "Use sort.Slice." || it.Original.Model != "old-model" {
 		t.Fatalf("item = %+v", it)
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if len(specs) != 1 || len(specs[0].Messages) != 2 {
 		t.Fatalf("only the one question is sent, not the history: %+v", specs)
 	}
