@@ -56,6 +56,14 @@ summary and is never blocked, so the lab test can be run before promotions for a
 stage started by hand (Run workflow with the stage `update` and a spare node, controller on the dev build) posts the status;
 the nightly lab run does not.
 
+**Nightly promotion with workflow changes.** The workflow token cannot push workflow files, so by default a `dev` that changes
+one needs a hand promotion. To let the nightly run do it, create the environment `promote` (deployment branches: `main` only)
+holding the secret `OUTPOST_PROMOTE_TOKEN`: a fine-grained token for this repository only with Contents and Workflows
+read and write. The push is a fast-forward (it fails rather than merge), starts the release build by itself, and `dev` never
+needs `main` merged back. Anything under `.github/` (workflows, scripts, actions) still waits for a person, because such a change could carry code
+that reads the signing key: read the diff, then start **Promote** by hand with `allow_sensitive` ticked (no pull request,
+no merge commit). Untick "Allow administrators to bypass configured protection rules" on the `promote` environment. Without the secret nothing changes from before.
+
 If the key above ever differs from `release_sign.go` in the source you trust, believe the source. The
 signature does not cover someone who can push to `main`, and the programs themselves stay unsigned.
 If you would rather not trust a download at all, **build from source** (below) and compare or just
