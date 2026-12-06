@@ -198,6 +198,8 @@ func TestTuneCandidatesTensorSplit(t *testing.T) {
 	c, ok := combine(TuneRow{TG: 10}, []TuneRow{{Label: "8-bit cache", FlashAttn: "on", CacheType: "q8_0", TG: 11}, {Label: "split", SplitMode: "tensor", FlashAttn: "on", TG: 15}})
 	if !ok || c.SplitMode != "tensor" || c.CacheType != "" {
 		t.Fatalf("a tensor split cannot be combined with a compressed cache: %+v", c)
+	}
+}
 
 func TestTuneHoldsTheNode(t *testing.T) {
 	n := testNode(t)
