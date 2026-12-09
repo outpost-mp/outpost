@@ -450,6 +450,17 @@ const statusRank = (key) => ICON_RANK[key] ?? 7;
 // sideMetaHTML: the second row is only drawn when there is a group or project name to show; status and time are in the row's title.
 function sideMetaHTML(inner, needs) { return inner ? `<span class="side-task-meta ${needs ? 'needs' : ''}">${inner}</span>` : ''; }
 
+// Rows whose neighbour has the same title get a short time on the right (sideDupWhen is filled by renderSideTasks, groups.js).
+let sideDupWhen = new Map();
+function sideWhenText(ms) {
+  const d = new Date(ms), now = new Date(), days = (now - d) / 864e5;
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return days < 6 ? d.toLocaleDateString([], { weekday: 'short' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+function sideTitleLine(id, titleSpan) {
+  const w = sideDupWhen.get(id);
+  return w ? `<span class="side-task-line">${titleSpan}<span class="side-when">${esc(w)}</span></span>` : titleSpan;
+}
 function sideTaskHTML(t, projectName, tagGroup, snip) {
   const cls = [curTask() === t.id ? 'active' : '', ctxTaskId === t.id ? 'menu-open' : ''].join(' ');
   const title = renamingId === t.id
@@ -458,7 +469,7 @@ function sideTaskHTML(t, projectName, tagGroup, snip) {
   return `<div class="side-task ${cls}" draggable="true" data-task="${esc(t.id)}">
     <a href="#/tasks/${esc(t.id)}" class="side-task-link" draggable="false" title="${esc(statusWord(t) + (t.round > 1 ? ' · request ' + t.round : '') + ' · ' + ago(t.updated))}" aria-keyshortcuts="Shift+F10 F2 Delete">
       ${statusIcon(taskIconKey(t))}
-      <span class="side-task-text">${title}
+      <span class="side-task-text">${renamingId === t.id ? title : sideTitleLine(t.id, title)}
       ${sideMetaHTML(groupTag(tagGroup, !projectName) + (projectName ? esc(projectName) : ''), t.needs_you)}${snipHTML(snip)}</span></a>
     <button class="side-task-more" data-task-menu="${esc(t.id)}" aria-haspopup="menu" aria-expanded="${ctxTaskId === t.id}" aria-label="Actions for ${esc(t.title)}" title="Actions">⋯</button></div>`;
 }

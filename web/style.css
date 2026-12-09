@@ -218,6 +218,9 @@ button.new-task[aria-expanded="true"] { border-color: var(--muted); }
 .offscreen { position: fixed; left: -9999px; top: 0; opacity: 0; }
 .side-task .sico { margin-top: 1px; }
 .side-task-text { min-width: 0; display: flex; flex-direction: column; }
+.side-task-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.side-task-line .side-task-title { flex: 1; min-width: 0; }
+.side-when { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .side-task-title { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-task-meta { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-task-meta.needs { color: var(--needs); font-weight: 550; }
@@ -1743,6 +1746,7 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 .think > summary::before { content: '▸'; font-size: 11px; transition: transform .15s; }
 .think[open] > summary::before { transform: rotate(90deg); }
 .think > summary:hover { background: var(--tint); }
+.wfold-body { margin: 4px 0 0 7px; padding: 4px 0 4px 12px; border-left: 2px solid var(--line); color: var(--ink); font-size: 14px; max-height: 360px; overflow: auto; }
 .think-body { margin: 4px 0 0 7px; padding: 4px 0 4px 12px; border-left: 2px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; max-height: 260px; overflow: auto; }
 div.working { display: flex; align-items: center; gap: 10px; margin: 6px 0 4px; font-size: 13px; color: var(--muted); }
 div.working .bar { flex: 0 1 260px; min-width: 80px; }

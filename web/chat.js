@@ -162,8 +162,9 @@ async function chatLoad(id) {
   let c;
   try { c = await api('/api/chats/' + id); } catch (e) { if (chatShows(id)) setHTML('chat-msgs', `<p class="error-msg">${esc(e.message)}</p>`); return; }
   if (!chatShows(id)) return;
-  if (chatQueued && chatQueued.id !== id) { chatQueued = null; toast('The message you had queued in the other chat was not sent.', 5000); }
+  if (chatQueued && chatQueued.id !== id) { chatQueued = null; toast('The message you had queued in the other chat was kept there. It returns when you open that chat.', 5000); }
   chatCur = c;
+  chatQueueRestore(c);
   if (!c.busy) chatLast = null;
   // A project conversation that last used research goes back to the planner: Research is chosen per message there.
   const want = chatProject && chatCur.node === 'research' ? 'planner' : chatCur.node;
@@ -390,6 +391,7 @@ function chatRender() {
   const box = $('chat-msgs'), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   const instr = chatCur.instructions ? `<div class="note chat-instr">Instructions for this chat: <i>${esc(chatCur.instructions)}</i> <button class="link-btn" data-instr>Edit</button></div>` : '';
   pvReset();
+  if (!chatCur.busy) delete chatThinkOpen.livetext; // the next answer starts folded again
   if (chatThinkOpen.live) { // the fold opened while it was thinking stays open on the saved answer
     const last = chatCur.messages[chatCur.messages.length - 1];
     if (last && last.role === 'assistant' && last.think) { chatThinkOpen[last.id] = true; delete chatThinkOpen.live; }
@@ -460,6 +462,12 @@ function chatThinkFold(key, label, text) {
   if (!text) return '';
   return `<details class="think" data-tk="${esc(key)}" ${chatThinkOpen[key] ? 'open' : ''}><summary><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-think"/></svg> ${esc(label)}</summary><div class="think-body">${esc(text)}</div></details>`;
 }
+// The answer being written stays behind a fold until it is complete (it appears normally once saved); a click opens it to watch.
+function chatWriteFold(text, secsWriting) {
+  if (!text) return '';
+  const words = (text.match(/\S+/g) || []).length;
+  return `<details class="think wfold" data-tk="livetext" ${chatThinkOpen.livetext ? 'open' : ''}><summary><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-work"/></svg> Writing the answer… ${words.toLocaleString()} word${words === 1 ? '' : 's'}${secsWriting ? ' · ' + secsWriting + ' s' : ''}</summary><div class="chat-text md wfold-body">${md(offerStrip(text))}</div></details>`;
+}
 // The green working bar: fills for real while the prompt is read, otherwise sweeps. The live view is rebuilt every second, which
 // would restart the sweep at its offscreen start each time (a flicker); a negative delay set after each render (inline style attributes are blocked by the CSP) resumes it at the clock's phase.
 function chatWorking(what, detail, pct) {
@@ -489,7 +497,7 @@ function chatRenderLive() {
   if (chatCur.busy === 'running') { liveHTML(`<div class="chat-answer">${chatWorking('Running code', 'on ' + (chatCur.run_on || 'a node'))}${reads}</div>`); return; }
   if (!calls.length && chatLast && chatCur.busy && !chatCur.prompt) { // between the model's last words and the saved answer
     const c = chatLast, reads2 = reads;
-    liveHTML(`<div class="chat-answer">${c.think ? chatThinkFold('live', 'Thought', c.think) : ''}${c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : ''}${reads2}</div>`);
+    liveHTML(`<div class="chat-answer">${c.think ? chatThinkFold('live', 'Thought', c.think) : ''}${chatWriteFold(c.text, 0)}${reads2}</div>`);
     return;
   }
   if (!calls.length) { liveHTML(chatCur.busy === 'waiting' ? `<div class="chat-answer">${chatWorking('Waiting', 'for a free node')}${reads}</div>` : (chatCur.busy ? `<div class="chat-answer">${chatWorking(reads ? 'Reading the project' : 'Working', '')}${reads}</div>` : '')); return; }
@@ -503,8 +511,8 @@ function chatRenderLive() {
   else if (chatCur.loading) bw = chatWorking('Loading the model', `on ${chatCur.loading}, it was unloaded while idle`);
   else bw = chatWorking('Working', '');
   if (c.think) label = c.text ? `Thought for ${secs(c.tThink, c.tWrite)} s` : `Thinking… ${secs(c.tThink)} s`;
-  liveHTML(`${rs}<div class="chat-answer">${chatThinkFold('live', label, c.think)}${c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : ''}${bw}${reads}<div class="sub">${esc(c.node || '')}${rate ? ' · ' + esc(rate) : ''}</div></div>`);
-  const tb = el.querySelector('.think[open] .think-body'); if (tb) tb.scrollTop = tb.scrollHeight;
+  liveHTML(`${rs}<div class="chat-answer">${chatThinkFold('live', label, c.think)}${chatWriteFold(c.text, c.tWrite ? secs(c.tWrite) : 0)}${bw}${reads}<div class="sub">${esc(c.node || '')}${rate ? ' · ' + esc(rate) : ''}</div></div>`);
+  const tb = el.querySelector('.think[open] .think-body, .wfold[open] .wfold-body'); if (tb) tb.scrollTop = tb.scrollHeight;
   const box = $('chat-msgs');
   if (box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight;
 }
@@ -549,12 +557,34 @@ async function chatSlashLoad(text) {
   } catch (e) { toast(e.message); }
   return true;
 }
-// Queue a message while an answer streams (only in the browser, so closing the page drops it): Send turns into
-// Queue, one message waits, and it goes out as soon as the chat is idle again (the answer ends, or Stop is pressed).
+// Queue a message while an answer streams (kept in this tab's sessionStorage per chat, so a reload or switching chats
+// does not lose it; a closed tab does): Send turns into Queue, one message waits, and it goes out as soon as the chat is idle again (the answer ends, or Stop is pressed).
 let chatQueued = null, chatQueueSending = false;
+const chatQueueKey = (id) => 'outpost.chatQueued.' + id;
+function chatQueueSave(q) {
+  try {
+    let raw = JSON.stringify(q);
+    if (raw.length > 400000) raw = JSON.stringify({ id: q.id, text: q.text, node: q.node, images: [], docs: [] }); // big attachments stay out of storage
+    sessionStorage.setItem(chatQueueKey(q.id), raw);
+  } catch (e) { /* storage blocked or full: the queue still works in memory */ }
+}
+function chatQueueForget(id) { try { sessionStorage.removeItem(chatQueueKey(id)); } catch (e) { /* storage optional */ } }
+// A reload or reopening the chat brings the queued message back: still queued if the answer is running, otherwise
+// its text goes into the box (never sent unasked).
+function chatQueueRestore(c) {
+  if (chatQueued) return;
+  let q = null;
+  try { q = JSON.parse(sessionStorage.getItem(chatQueueKey(c.id)) || 'null'); } catch (e) { q = null; }
+  if (!q || q.id !== c.id || typeof q.text !== 'string') { if (q) chatQueueForget(c.id); return; }
+  if (c.busy) { chatQueued = { id: c.id, text: q.text, node: q.node || 'auto', images: q.images || [], docs: q.docs || [] }; return; }
+  chatQueueForget(c.id);
+  const box = $('chat-text');
+  if (box && !box.value.trim()) { box.value = q.text; toast('Your queued message was not sent. It is back in the box.', 5000); }
+}
 function chatQueueTake(text, images, docs) {
   if (chatQueued) { toast('One message is already queued. Cancel it first to queue another.', 5000); return; }
   chatQueued = { id: chatCur.id, text, node: $('chat-node').value, images, docs };
+  chatQueueSave(chatQueued);
   $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
   chatQueueButtons(true);
 }
@@ -570,7 +600,7 @@ function chatQueueButtons(busy) {
 async function chatQueueFlush() {
   const q = chatQueued;
   if (!q || chatQueueSending || !chatCur || chatCur.id !== q.id || chatCur.busy) return;
-  chatQueueSending = true; chatQueued = null;
+  chatQueueSending = true; chatQueued = null; chatQueueForget(q.id);
   try {
     await post(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, images: q.images, docs: q.docs });
     if (chatProject) chatSentAt = Date.now();
@@ -579,7 +609,7 @@ async function chatQueueFlush() {
   finally { chatQueueSending = false; }
 }
 $('chat-text').addEventListener('input', () => { if (chatCur && chatCur.busy) chatQueueButtons(true); });
-document.addEventListener('click', (e) => { if (e.target.closest('[data-queue-clear]')) { chatQueued = null; chatButtons(); } });
+document.addEventListener('click', (e) => { if (e.target.closest('[data-queue-clear]')) { if (chatQueued) chatQueueForget(chatQueued.id); chatQueued = null; chatButtons(); } });
 async function chatSend() {
   const text = $('chat-text').value.trim(), images = chatImg.payload(), docs = chatImg.docs();
   if (!text && !images.length && !docs.length) return;
