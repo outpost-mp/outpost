@@ -425,6 +425,7 @@ function nodeCard(n) {
       ${n.online ? `<div class="sub u15" title="Automatic: Outpost may load, download and remove models here when a chat, a task or the API needs one (see Ready models on the Models page). Manual: Outpost never changes this node's model.">Model control: ${(n.chat_switch === false && n.task_models === false) ? 'Manual' : 'Automatic'} · <a href="#" data-act="model-control" data-id="${n.id}">${(n.chat_switch === false && n.task_models === false) ? 'make automatic' : 'make manual'}</a></div>` : ''}
       ${gpuCheckLine(n, h)}
       ${specCheckLines(h)}
+      ${moeCheckLines(h)}
       ${n.online ? `<div class="sub u15" title="Unloads the model while a game or other program keeps the GPU busy, and loads it again after five quiet minutes.">Yield GPU to other programs: ${(n.yield_gpu !== false) ? 'on' : 'off'} · <a href="#" data-act="yield" data-id="${n.id}">${(n.yield_gpu !== false) ? 'turn off' : 'turn on'}</a></div>` : ''}
       ${benchLine(n, loaded, ready)}
       ${n.pool_names && n.pool_names.length ? `<div class="sub wrap u15">Pooled with <b>${n.pool_names.map(esc).join(', ')}</b></div>` : ''}
@@ -742,6 +743,19 @@ function specCheckLines(h) {
   if (list.length > 3) rows.push(`<div class="sub u15">and ${list.length - 3} more models checked</div>`);
   return rows.join('');
 }
+// moeCheckLines shows where the node found the experts of big models go fastest (node_moecheck.go).
+function moeCheckLines(h) {
+  const list = h.moe_checks || [];
+  if (!list.length) return '';
+  const tip = 'Timed once per model: Outpost\'s split of the experts between GPU and RAM against llama.cpp\'s own placement (and an expert cache where the build has one). Re-check clears it.';
+  const how = { split: 'its split of experts between GPU and RAM', fit: 'llama.cpp\'s own placement', cache: 'an expert cache on the GPU' };
+  const rows = list.slice(0, 3).map((c) => {
+    const gain = c.base_tps > 0 && c.winner !== 'split' ? ` (+${Math.round((c.tps / c.base_tps - 1) * 100)}%)` : '';
+    return `<div class="sub u15" title="${esc(tip)}">${esc(c.model)}: ${how[c.winner] || esc(c.winner)}${gain}</div>`;
+  });
+  if (list.length > 3) rows.push(`<div class="sub u15">and ${list.length - 3} more models checked</div>`);
+  return rows.join('');
+}
 async function gpuRecheck(id) {
   try { await post(`/api/nodes/${id}/gpu-recheck`, {}); toast('The GPU speed is measured again on the next model load'); } catch (e) { toast(e.message); }
   refresh();
@@ -819,8 +833,8 @@ function openLoad(id, prefOverride) {
   $('load-split-wrap').classList.toggle('hidden', !gpus2);
   $('load-split').value = gpus2 ? (pref.split_mode || '') : '';
   const pm = pref.cpu_moe || '';
-  $('load-moe').value = pm === '' || pm === 'all' ? pm : 'n';
-  $('load-moe-n').value = pm && pm !== 'all' ? pm : 20;
+  $('load-moe').value = pm === '' || pm === 'all' || pm === 'off' ? pm : 'n';
+  $('load-moe-n').value = pm && pm !== 'all' && pm !== 'off' ? pm : 20;
   loadDraftPref = pref.draft || '';
   $('load-draft').innerHTML = '';
   const helpers = state.nodes.filter((x) => x.id !== id && !(x.pool_names && x.pool_names.length));
@@ -916,13 +930,13 @@ function kvEstimate(m, ctx) {
 function moeMode() {
   const v = $('load-moe').value;
   if (!v) return '';
-  if (v === 'all') return 'all';
+  if (v === 'all' || v === 'off') return v;
   const n = parseInt($('load-moe-n').value, 10);
   return n >= 1 ? String(Math.min(n, 999)) : '';
 }
 function moeBytes(m) {
   const s = m && m.shape, mode = moeMode();
-  if (!s || !s.expert_bytes || !mode) return 0;
+  if (!s || !s.expert_bytes || !mode || mode === 'off') return 0;
   if (mode === 'all' || !s.layers || parseInt(mode, 10) >= s.layers) return s.expert_bytes;
   return Math.floor(s.expert_bytes * parseInt(mode, 10) / s.layers);
 }

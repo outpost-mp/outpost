@@ -73,8 +73,15 @@ func fitKV(shape *gguf.Shape, ml ModelLoad, vram, ram uint64, allowQ8 bool) (noO
 	return ram > 0, max(c, 2048), cacheType
 }
 
+// moePlan is what applyKVFit learned about a mixture-of-experts load, for the placement check.
+type moePlan struct {
+	Auto   bool // Outpost chose the experts' split itself
+	Shape  *gguf.Shape
+	Usable float64 // GPU memory usable for weights and cache
+}
+
 // applyKVFit adjusts a load for the GPU and RAM this node has.
-func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, weights int64, allowAuto bool) {
+func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, weights int64, allowAuto bool) (plan moePlan) {
 	h := n.hello()
 	var vram uint64
 	for _, g := range h.GPUs {
@@ -98,7 +105,15 @@ func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, weights int64, allowA
 		return
 	}
 	if allowAuto {
-		if m := autoMoE(shape, weights, *ml, vram); m != "" {
+		// The memory the cards have free now, when llama-server says (another program may hold some),
+		// never more than their total; the RAM side is checked against the machine's RAM.
+		usable := float64(vram)*0.9 - float64(600<<20)
+		if free, ok := n.freeVRAM(n.currentRuntime()); ok && free < vram {
+			usable = float64(free)*0.9 - float64(600<<20)
+		}
+		plan = moePlan{Shape: shape, Usable: usable}
+		if m := autoMoEFree(shape, weights, *ml, usable, float64(vram)*kvFitShare, h.RAMBytes); m != "" {
+			plan.Auto = true
 			ml.CPUMoe = m
 			log.Printf("load %s: too big for the GPU; keeping the experts of %s layers in system RAM", ml.Name, map[bool]string{true: "all", false: m}[m == "all"])
 		}
@@ -121,14 +136,25 @@ func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, weights int64, allowA
 		log.Printf("load %s: the KV cache for the saved context does not fit the GPU; %s", ml.Name,
 			strings.TrimSpace(map[bool]string{true: "keeping it in RAM. ", false: ""}[noOff]+map[bool]string{true: "context lowered to fit.", false: ""}[ctx > 0]))
 	}
+	return plan
 }
 
 // autoMoE decides, for a mixture-of-experts model that does not fit the GPU, how many layers'
 // experts to keep in system RAM (--n-cpu-moe): just enough that the rest fits, which is much
 // faster than letting llama.cpp spill whole layers, because a token reads only a few experts.
-// It returns "all", a layer count, or "" when the model fits, is dense, or the user chose.
+// It returns "all", a layer count, or "" when the model fits, is dense, or the user chose
+// (any CPUMoe value, including "off"). vram is the total GPU memory.
 func autoMoE(shape *gguf.Shape, weights int64, ml ModelLoad, vram uint64) string {
-	if shape == nil || shape.ExpertBytes <= 0 || shape.Layers <= 0 || weights <= 0 || vram == 0 ||
+	return autoMoEFree(shape, weights, ml, float64(vram)*0.9-float64(600<<20), float64(vram)*kvFitShare, 0)
+}
+
+// autoMoEFree is autoMoE with the GPU memory usable for weights and cache given (free memory
+// from llama-server --list-devices when the node knows it, less a margin); kvCap is the most of it
+// the KV cache may take (fitKV keeps the rest in RAM). ramFree, when above
+// 0, is the system RAM the experts may take: if the experts that would move do not fit it,
+// nothing is chosen (they would be read from disk, slower than llama.cpp's own split).
+func autoMoEFree(shape *gguf.Shape, weights int64, ml ModelLoad, usable, kvCap float64, ramFree uint64) string {
+	if shape == nil || shape.ExpertBytes <= 0 || shape.Layers <= 0 || weights <= 0 || usable <= 0 ||
 		ml.GPULayers == "0" || ml.CPUMoe != "" || hasMoeArg(ml.ExtraArgs) || ml.pooled() {
 		return ""
 	}
@@ -136,17 +162,28 @@ func autoMoE(shape *gguf.Shape, weights int64, ml ModelLoad, vram uint64) string
 	if ctx <= 0 {
 		ctx = 8192
 	}
-	kv := math.Min(float64(shape.KVBytes(ctx*max(ml.Parallel, 1)))*kvCacheFactor(ml.CacheType), float64(vram)*kvFitShare) // fitKV keeps the rest in RAM
-	free := float64(vram)*0.9 - float64(600<<20) - kv
+	kv := math.Min(float64(shape.KVBytes(ctx*max(ml.Parallel, 1)))*kvCacheFactor(ml.CacheType), kvCap) // fitKV keeps the rest in RAM
+	free := usable - kv
 	if float64(weights) <= free {
 		return ""
 	}
+	out := ""
+	moved := int64(0)
 	if float64(weights-shape.ExpertBytes) >= free {
-		return "all" // even the shared parts are tight: every expert goes to RAM
+		out, moved = "all", shape.ExpertBytes // even the shared parts are tight: every expert goes to RAM
+	} else {
+		n := 0
+		for n < shape.Layers && float64(weights-shape.ExpertBytesFirst(n)) > free {
+			n++
+		}
+		if n >= shape.Layers {
+			out, moved = "all", shape.ExpertBytes
+		} else {
+			out, moved = strconv.Itoa(max(n, 1)), shape.ExpertBytesFirst(max(n, 1))
+		}
 	}
-	n := int(math.Ceil((float64(weights) - free) / (float64(shape.ExpertBytes) / float64(shape.Layers))))
-	if n >= shape.Layers {
-		return "all"
+	if ramFree > 0 && float64(moved) > float64(ramFree)*0.85 {
+		return ""
 	}
-	return strconv.Itoa(max(n, 1))
+	return out
 }

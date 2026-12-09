@@ -33,6 +33,29 @@ type Shape struct {
 	// (<arch>.nextn_predict_layers): above 0 means llama.cpp can draft with the model
 	// itself (--spec-type draft-mtp). 0 when absent.
 	NextN int `json:"nextn,omitempty"`
+	// ExpertLayerBytes is the expert tensor size of each block (index = block number), so the
+	// first N blocks' experts can be counted exactly when a model's blocks differ (dense first
+	// layers, a different last layer). nil when unknown; not sent over the wire.
+	ExpertLayerBytes []int64 `json:"-"`
+}
+
+// ExpertBytesFirst is the expert bytes of the first n blocks, from the per-block sizes when
+// they are known and from an even split otherwise.
+func (s *Shape) ExpertBytesFirst(n int) int64 {
+	if s == nil || s.ExpertBytes <= 0 || n <= 0 {
+		return 0
+	}
+	if len(s.ExpertLayerBytes) > 0 {
+		var t int64
+		for i := 0; i < n && i < len(s.ExpertLayerBytes); i++ {
+			t += s.ExpertLayerBytes[i]
+		}
+		return t
+	}
+	if s.Layers <= 0 || n >= s.Layers {
+		return s.ExpertBytes
+	}
+	return s.ExpertBytes * int64(n) / int64(s.Layers)
 }
 
 // ExpertBytesOf is how much of a model file llama.cpp moves to system RAM when
@@ -62,6 +85,35 @@ func (s *Shape) NeedsHeaderRefresh() bool {
 		return true
 	}
 	return s.ActiveFrac < 1 && s.ExpertBytes == 0
+}
+
+// expertLayerBytes sums the expert tensors of each block ("blk.N.ffn_*_exps.weight").
+func expertLayerBytes(tensors []ggufTensor, layers int) []int64 {
+	if layers <= 0 || layers > maxLayers {
+		return nil
+	}
+	out := make([]int64, layers)
+	var any bool
+	for _, t := range tensors {
+		if !strings.HasPrefix(t.name, "blk.") || !strings.Contains(t.name, "_exps.") {
+			continue
+		}
+		rest := t.name[4:]
+		dot := strings.IndexByte(rest, '.')
+		if dot <= 0 {
+			continue
+		}
+		i, err := strconv.Atoi(rest[:dot])
+		if err != nil || i < 0 || i >= layers {
+			continue
+		}
+		out[i] += t.bytes
+		any = true
+	}
+	if !any {
+		return nil
+	}
+	return out
 }
 
 // expertBytesFromTensors adds up the expert tensors.
@@ -406,6 +458,7 @@ func ReadShape(r io.Reader) (*Shape, error) {
 	if tensors != nil {
 		s.ActiveFrac = activeFracFromTensors(meta, tensors)
 		s.ExpertBytes = expertBytesFromTensors(tensors)
+		s.ExpertLayerBytes = expertLayerBytes(tensors, s.Layers)
 	}
 	return s, nil
 }
