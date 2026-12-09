@@ -138,9 +138,7 @@ it works the chat shows the lanes (waiting, working, done, with node and search 
 **Research** card above the report lists each sub-question with its findings, the note under it counts
 lanes, nodes, searches and pages, and **Open report** opens it in the preview panel to download or save to
 a project. The project conversation can start the same research and saves the report to the project's
-Artifacts (using-tasks.md, *Research from the project*). **Stop** cancels every lane. Searches go to DuckDuckGo from the controller, spaced at least
-1.5 seconds apart, and fall back to Brave Search when DuckDuckGo blocks and a Brave key is saved
-(Settings), whatever the chat web-search setting says. Models of about 3B and smaller, or without tool
+Artifacts (using-tasks.md, *Research from the project*). **Stop** cancels every lane. Searches use the same built-in engines as chat (below), whatever the chat web-search setting says. Models of about 3B and smaller, or without tool
 calling, get one search per lane instead. Each answer can take a while (up to 45 minutes before it gives
 up). Reports from local models are drafts: check the sources. Untested: live DuckDuckGo with several lanes
 (rate limits), real models, and more than one node running lanes at once.
@@ -225,10 +223,11 @@ picks how chats get the web:
 
 - **The local model itself** (free, no cloud key). The model gets two tools, `web_search` and `read_page`,
   and the controller runs them while it answers, for up to 4 rounds, then the model writes the answer
-  with source links. Searches go to DuckDuckGo's HTML results page (no key, but unofficial: it can be rate
-  limited or ask for a CAPTCHA). If a **Brave Search** API key is saved (Settings, API keys), Outpost
-  falls back to Brave when DuckDuckGo fails, and skips DuckDuckGo for 10 minutes after it blocked
-  us. `read_page` fetches a page and reads it as text (1 MB, 15 s, about 8,000 characters per page, less
+  with source links. Searches try, in order: your own **SearXNG** server if its address is saved
+  (Settings, Web search; the server must allow the json format), DuckDuckGo's HTML page (spaced 1.5 seconds
+  apart; no key, but unofficial, and often refused from server or VPN addresses), **Mojeek**'s page (no
+  key), then **Brave Search** if a key is saved. DuckDuckGo is skipped for 10 minutes after it blocked
+  us. If every engine fails, the chat note names each failure and the fix: Settings, Web search. `read_page` fetches a page and reads it as text (1 MB, 15 s, about 8,000 characters per page, less
   with a small context: at 8k about 4,000), and
   always refuses loopback, LAN and other internal addresses, whatever the pasted-links setting says.
   At most 3 tool calls run per round; older results are cut so the request fits the model's context.

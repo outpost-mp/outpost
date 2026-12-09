@@ -21,12 +21,12 @@ const ddgPage = `<html><body>
 func useSearchStubs(t *testing.T, h http.Handler) {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	od, ob, op := ddgURL, braveURL, searchAllowPrivate
-	ddgURL, braveURL, searchAllowPrivate = srv.URL+"/ddg", srv.URL+"/brave", true
+	od, ob, op, om := ddgURL, braveURL, searchAllowPrivate, mojeekURL
+	ddgURL, braveURL, searchAllowPrivate, mojeekURL = srv.URL+"/ddg", srv.URL+"/brave", true, srv.URL+"/mojeek"
 	searchState.Lock()
 	searchState.blockedUntil, searchState.last = time.Time{}, time.Time{}
 	searchState.Unlock()
-	t.Cleanup(func() { ddgURL, braveURL, searchAllowPrivate = od, ob, op })
+	t.Cleanup(func() { ddgURL, braveURL, searchAllowPrivate, mojeekURL = od, ob, op, om })
 }
 
 func TestParseDDG(t *testing.T) {
@@ -76,9 +76,9 @@ func TestSearchFailsOverToBrave(t *testing.T) {
 		fmt.Fprint(w, `{"web":{"results":[{"title":"A <strong>b</strong>","url":"https://a.example/","description":"d &amp; e"},{"title":"x","url":"javascript:1"}]}}`)
 	}))
 	c := &Controller{dataDir: t.TempDir()}
-	// No key: the failure is explained.
-	if _, _, err := c.webSearch(context.Background(), "q"); err == nil || !strings.Contains(err.Error(), "no Brave Search key") {
-		t.Fatalf("want a no-key error, got %v", err)
+	// No key and Mojeek empty: the failure names the fix.
+	if _, _, err := c.webSearch(context.Background(), "q"); err == nil || !strings.Contains(err.Error(), "#/settings") || !strings.Contains(err.Error(), "SearXNG") {
+		t.Fatalf("want an error with the fix, got %v", err)
 	}
 	enc, err := c.encrypt("BK")
 	if err != nil {
@@ -148,4 +148,57 @@ func TestSearchStopDoesNotWaitForOtherSearch(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("the stopped search waited %s behind the other one", d)
 	}
+}
+
+const mojeekPage = `<ul class="results-standard"><li><h2><a class="title" href="https://example.org/m1">M <b>one</b></a></h2><p class="s">Snippet &amp; one</p></li>
+<li><h2><a class="title" href="https://example.net/m2">M two</a></h2></li></ul>`
+
+func TestParseMojeek(t *testing.T) {
+	res := parseMojeek(mojeekPage)
+	if len(res) != 2 || res[0].Title != "M one" || res[0].Snippet != "Snippet & one" || res[1].URL != "https://example.net/m2" {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestSearchFallsBackToMojeekWithoutKey(t *testing.T) {
+	useSearchStubs(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mojeek" {
+			fmt.Fprint(w, mojeekPage)
+			return
+		}
+		w.WriteHeader(202)
+	}))
+	c := &Controller{dataDir: t.TempDir()}
+	_, engine, err := c.webSearch(context.Background(), "q")
+	if err != nil || engine != "Mojeek" {
+		t.Fatalf("%v %s", err, engine)
+	}
+}
+
+func TestSearxngFirst(t *testing.T) {
+	useSearchStubs(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/search" || r.URL.Query().Get("format") != "json" || r.URL.Query().Get("q") != "q" {
+			t.Errorf("bad request %s", r.URL)
+		}
+		fmt.Fprint(w, `{"results":[{"title":"S","url":"https://s.example/","content":"c"}]}`)
+	}))
+	c := &Controller{dataDir: t.TempDir()}
+	c.settings.SearxngURL = searchURLBase(t)
+	res, engine, err := c.webSearch(context.Background(), "q")
+	if err != nil || engine != "SearXNG" || len(res) != 1 {
+		t.Fatalf("%v %s %v", err, engine, res)
+	}
+}
+
+func TestNormSearxngURL(t *testing.T) {
+	for in, ok := range map[string]bool{"": true, "https://s.example.local/": true, "http://192.0.2.5:8080": true, "ftp://x": false, "https://u:p@x": false, "nope": false} {
+		if _, err := normSearxngURL(in); (err == nil) != ok {
+			t.Errorf("%q: err %v", in, err)
+		}
+	}
+}
+
+func searchURLBase(t *testing.T) string {
+	t.Helper()
+	return strings.TrimSuffix(ddgURL, "/ddg")
 }

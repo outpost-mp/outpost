@@ -38,6 +38,7 @@ type Settings struct {
 	OpenRouterKeyEnc    string         `json:"openrouter_key_enc,omitempty"`
 	OpenRouterModel     string         `json:"openrouter_model,omitempty"`
 	BraveKeyEnc         string         `json:"brave_key_enc,omitempty"`          // Brave Search API key: failover for the built-in web search
+	SearxngURL          string         `json:"searxng_url,omitempty"`            // own SearXNG server for the built-in web search (websearch.go)
 	ChatClusterToolsOff bool           `json:"chat_cluster_tools_off,omitempty"` // chats may not use the cluster tools (cluster_tools.go); on by default
 	ChatWebSearch       bool           `json:"chat_web_search,omitempty"`        // chats get a Claude web search brief first (paid per search)
 	ChatSearchWith      string         `json:"chat_search_with,omitempty"`       // "" (Claude), "openrouter" or "local" (the model calls built-in search tools): who runs the chat search
@@ -229,7 +230,7 @@ func (c *Controller) settingsView() map[string]any {
 		"has_anthropic_key": ak != "", "anthropic_key_hint": keyHint(ak),
 		"has_hf_token": hf != "", "claude_model": c.settings.ClaudeModel,
 		"has_openrouter_key": ork != "", "openrouter_key_hint": keyHint(ork), "openrouter_model": c.settings.OpenRouterModel,
-		"has_brave_key": brk != "", "brave_key_hint": keyHint(brk),
+		"has_brave_key": brk != "", "brave_key_hint": keyHint(brk), "searxng_url": c.settings.SearxngURL,
 		"openrouter_label": openRouterLabel(c.settings.OpenRouterModel),
 		"default_cap_usd":  c.settings.DefaultCapUSD, "default_planner": c.settings.DefaultPlanner, "auto_order": normAutoOrder(c.settings.AutoOrder), "monthly_cap_usd": c.settings.MonthlyCapUSD, "monthly_cap_asked": c.settings.MonthlyCapAsked,
 		"claude_models": models, "login_failures": fails, "locked_ips": locked,
@@ -274,6 +275,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		HealthRed       *int      `json:"health_red"`
 		OpenRouterKey   *string   `json:"openrouter_key"`
 		BraveKey        *string   `json:"brave_key"`
+		SearxngURL      *string   `json:"searxng_url"`
 		OpenRouterModel *string   `json:"openrouter_model"`
 		Notify          *struct {
 			Browser    *bool           `json:"browser"`
@@ -341,6 +343,15 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	if req.Sandbox != nil && normSandbox(*req.Sandbox) == "" {
 		writeJSON(w, 400, map[string]string{"error": "sandbox must be off, basic or strict"})
 		return
+	}
+	var sxURL *string
+	if req.SearxngURL != nil {
+		v, err := normSearxngURL(*req.SearxngURL)
+		if err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		sxURL = &v
 	}
 	var akEnc, hfEnc, orEnc, brEnc *string
 	for _, s := range []struct {
@@ -467,6 +478,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if brEnc != nil {
 		c.settings.BraveKeyEnc = *brEnc
+	}
+	if sxURL != nil {
+		c.settings.SearxngURL = *sxURL
 	}
 	if req.AutoResume != nil {
 		c.settings.AutoResumeOff = !*req.AutoResume
