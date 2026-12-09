@@ -116,6 +116,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		c.updates[n.ID] = &UpdateStatus{Version: hello.AgentVersion, State: "done", Updated: time.Now()}
 	}
 	trialNote := c.trialFailedLocked(n, hello.TrialFailed)
+	c.nodeAwakeLocked(n, time.Now()) // it may have been asleep (sleep.go); saved just below
 	c.conns[n.ID] = nc
 	c.lastSeen[n.ID] = time.Now()
 	n.LastAddr = nc.addr
@@ -160,7 +161,12 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			c.saveLastSeenLocked(n.ID, 0)
 		}
 		planned := plannedRestartLocked(c.updates[n.ID], c.restarts[n.ID], websocket.CloseStatus(readErr), time.Now())
+		asleep := n.AsleepSince != nil && c.conns[n.ID] == nil
 		c.mu.Unlock()
+		if asleep {
+			log.Printf("node %s closed its connection to go to sleep", n.ID)
+			return
+		}
 		if planned {
 			log.Printf("node %s disconnected for a planned restart", n.ID)
 			return
@@ -179,6 +185,14 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 		var env Envelope // a fresh one each time: a message without a body must not inherit the last one's
 		if json.Unmarshal(msg, &env) != nil {
+			continue
+		}
+		if env.Type == "node.sleep_request" {
+			// Answered here, not in handleNodeMessage: only the node's current
+			// connection may ask, never a request left over on a replaced one.
+			c.mu.Lock()
+			c.sleepRequestLocked(n.ID, nc, time.Now())
+			c.mu.Unlock()
 			continue
 		}
 		c.handleNodeMessage(n.ID, &env)
@@ -381,6 +395,7 @@ func (c *Controller) sweepOnce(now time.Time) {
 			c.finishJobLocked(j, "lost", errf("lost", true, "node offline for more than 60 s"))
 		}
 	}
+	c.sweepSleepLocked(now)
 	c.sweepOfflineNodes(now)
 	for s, exp := range c.tokens {
 		if now.After(exp) {

@@ -89,6 +89,7 @@ type nodeView struct {
 	IdleNow     string        `json:"idle_unload_effective"` // the idle unload wait that applies, as text ("1h", "never")
 	OffHours    bool          `json:"off_hours,omitempty"`   // outside its working hours now (hours.go)
 	CanWake     bool          `json:"can_wake,omitempty"`    // offline with a known MAC (wol.go)
+	Waking      bool          `json:"waking,omitempty"`      // asleep, a wake packet is out and it has not connected yet (sleep.go)
 	Update      *UpdateStatus `json:"update,omitempty"`
 	Health      string        `json:"health,omitempty"` // amber or red when unreliable this week (node_health.go)
 	HealthNote  string        `json:"health_note,omitempty"`
@@ -149,6 +150,7 @@ func (c *Controller) stateView() map[string]any {
 			v.Health, v.HealthNote = col, note
 		}
 		v.CanWake = !v.Online && n.Hello != nil && len(n.Hello.MACs) > 0
+		_, v.Waking = c.wakeTry[id]
 		if rel := c.updateCandidateLocked(n); rel != nil {
 			v.UpdateTo = rel.Version
 		}
@@ -285,7 +287,8 @@ func (c *Controller) nodeSettingsLocked(n *NodeRec) NodeSettings {
 	return NodeSettings{HeartbeatS: heartbeatSeconds, ExecEnabled: n.ExecEnabled,
 		IdleUnloadS: int(idle / time.Second), YieldGPU: n.yieldOn(),
 		Sandbox:      effectiveSandbox(c.settings.Sandbox, n.Sandbox),
-		StorageLimit: int64(n.StorageLimitGB * (1 << 30)), StorageFull: n.StorageFull, LocalOnly: c.settings.LocalOnly}
+		StorageLimit: int64(n.StorageLimitGB * (1 << 30)), StorageFull: n.StorageFull, LocalOnly: c.settings.LocalOnly,
+		SleepAfterS: int(sleepAfterOf(n) / time.Second)}
 }
 
 // pushNodeSettings sends every connected node its settings again.
@@ -323,6 +326,7 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 		StorageGB    *float64   `json:"storage_limit_gb"` // 0 = no limit
 		TargetTPS    *float64   `json:"target_tps"`       // 0 = default
 		StorageFull  *string    `json:"storage_full"`     // "" (remove old models) or "refuse"
+		SleepAfter   *string    `json:"sleep_after"`      // "" or 0 = never; at least 5m (sleep.go)
 		ChatSwitch   *bool      `json:"chat_switch"`      // chat may load and download models here (chat_switch.go)
 		TaskModels   *bool      `json:"task_models"`      // tasks may switch this node's model (tasks_models.go)
 		ModelControl *string    `json:"model_control"`    // "auto" or "manual": sets chat_switch and task_models together (placement.go)
@@ -339,6 +343,12 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.IdleUnload != nil && strings.TrimSpace(*req.IdleUnload) != "" {
 		if _, err := parseIdleDuration(*req.IdleUnload); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	if req.SleepAfter != nil {
+		if _, err := parseSleepAfter(*req.SleepAfter); err != nil {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
 		}
@@ -374,6 +384,13 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.StorageFull != nil {
 		n.StorageFull = *req.StorageFull
+	}
+	if req.SleepAfter != nil {
+		if d, _ := parseSleepAfter(*req.SleepAfter); d == 0 {
+			n.SleepAfter = ""
+		} else {
+			n.SleepAfter = strings.TrimSpace(*req.SleepAfter)
+		}
 	}
 	if req.Sandbox != nil {
 		n.Sandbox = normSandbox(*req.Sandbox)

@@ -74,6 +74,7 @@ type Node struct {
 	speech      *embedMgr // speech-to-text server, on demand (node_speech.go)
 	rerank      *embedMgr // reranking server, on demand (node_rerank.go)
 	rpc         *rpcMgr
+	sleep       nodeSleep       // sleep when idle (node_sleep.go); its own lock
 	paused      bool            // no new work (tray icon or web UI); kept in <data>/paused
 	pausedBy    string          // tray | web
 	pausedUntil time.Time       // resume on its own after this (zero: no end)
@@ -196,6 +197,7 @@ func runNode(args []string) error {
 	lostSince := time.Now()
 	swept := false
 	for {
+		n.sleepWait() // the machine is suspending or asleep (node_sleep.go): connect again after it wakes
 		welcomed, err := n.session()
 		if errors.Is(err, errRemoved) {
 			log.Printf("this node was removed in the controller UI; wiping work root and config")
@@ -454,7 +456,15 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		if json.Unmarshal(msg, &env) != nil {
 			continue
 		}
+		n.sleepTouch(env.Type) // anything the controller asks for counts as use (node_sleep.go)
 		switch env.Type {
+		case "node.sleep_ok":
+			go n.goToSleep()
+		case "node.sleep_no":
+			var a SleepAnswer
+			if json.Unmarshal(env.Body, &a) == nil {
+				n.sleepRefused(a.Reason)
+			}
 		case "job.dispatch":
 			var jd JobDispatch
 			if err := json.Unmarshal(env.Body, &jd); err != nil {
@@ -641,6 +651,7 @@ func (n *Node) applySettings(s NodeSettings) {
 	n.llama.setIdleAfter(time.Duration(s.IdleUnloadS) * time.Second)
 	n.llama.setYield(s.YieldGPU)
 	n.storageMax, n.storageFull = s.StorageLimit, s.StorageFull
+	n.sleepSet(time.Duration(s.SleepAfterS) * time.Second)
 	netguard.SetOn(s.LocalOnly)
 }
 
@@ -713,6 +724,7 @@ func (n *Node) hello() Hello {
 	h.LoadedModel, _, _, _ = n.llama.status()
 	h.Peer = n.peerInfo()
 	h.MACs = wakeMACs()
+	h.CanSleep, h.SleepNote = n.sleepHello()
 	return h
 }
 
@@ -733,7 +745,13 @@ func autoMaxJobs(hw Hardware) int {
 // changes (loading, ready, stopped) without waiting for the next interval.
 func (n *Node) pushHeartbeat() { _ = n.sendHeartbeat() }
 
-func (n *Node) sendHeartbeat() error { return n.send("node.heartbeat", n.buildHeartbeat()) }
+func (n *Node) sendHeartbeat() error {
+	hb := n.buildHeartbeat()
+	if n.sleepObserve(&hb, time.Now()) { // idle long enough to sleep (node_sleep.go)
+		go n.sleepAsk()
+	}
+	return n.send("node.heartbeat", hb)
+}
 
 func (n *Node) buildHeartbeat() Heartbeat {
 	n.mu.Lock()

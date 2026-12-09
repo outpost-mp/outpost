@@ -131,6 +131,7 @@ func (c *Controller) wakeNode(id string) error {
 		c.woken = map[string]time.Time{}
 	}
 	c.woken[id] = time.Now()
+	c.wakeTryLocked(id, time.Now())
 	c.mu.Unlock()
 	return nil
 }
@@ -139,16 +140,15 @@ const wakeEvery = 10 * time.Minute
 
 // wakeForWork wakes offline nodes that could take work (inside their hours,
 // carrying label if one is asked for, with a known MAC) when the setting is
-// on. Each node is woken at most once per wakeEvery.
+// on, and nodes that sleep when idle (sleep.go) whatever the setting says. Each node is woken at most once per wakeEvery.
 func (c *Controller) wakeForWork(label string) {
 	c.mu.Lock()
-	if !c.settings.WakeForWork {
-		c.mu.Unlock()
-		return
-	}
 	now := time.Now()
 	var ids []string
 	for id, n := range c.nodes {
+		if !c.settings.WakeForWork && n.AsleepSince == nil { // a node Outpost put to sleep is woken whatever the setting says
+			continue
+		}
 		if _, on := c.conns[id]; on || n.Hello == nil || len(n.Hello.MACs) == 0 || !n.Hours.open(now) {
 			continue
 		}

@@ -1071,7 +1071,7 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 				return id, nil
 			}
 		}
-		if len(cands) == 0 && !c.nodeMayBecomeReady(pref, want) {
+		if len(cands) == 0 && !c.nodeMayBecomeReady(pref, want) && !c.wakeSleepersFor(pref, want) {
 			// Nothing online could answer, so waiting only hides the problem.
 			if want != nil && noneErr != nil {
 				return "", noneErr
