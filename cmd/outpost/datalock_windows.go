@@ -17,6 +17,9 @@ package main
 //   - the service ignores programs in agent\ whose owner is not SYSTEM, Administrators or the account that
 //     ran the installer (recorded in tray-sid).
 //
+// A per-user install (--no-service) runs as the signed-in person instead; lockUserFolder below locks its
+// folder to that person.
+//
 // Known limits: a program in agent\ that SYSTEM owns but an ordinary account rewrote through a planted rule
 // before the lock existed cannot be told apart; nor can a file such an account creates in the instant between
 // noting the untrusted programs and taking ownership.
@@ -24,6 +27,7 @@ package main
 // Untested on a real Windows machine (see testing/README.md for the hand test).
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -102,12 +106,8 @@ func recordInstallingUser(data string) {
 // (the parent of data) only when it really is a folder called "outpost" of its own; for a data folder somebody
 // put elsewhere (D:\ai\node), only the data folder itself is locked, never a parent that holds other things.
 func lockProgramFolder(data string) error {
-	parent := filepath.Dir(data)
-	ownParent := strings.EqualFold(filepath.Base(parent), "outpost") && filepath.Dir(parent) != parent
-	root := data
-	if ownParent {
-		root = parent
-	}
+	root := lockRoot(data)
+	ownParent := root != data
 	agent := filepath.Join(data, "agent")
 	if err := os.MkdirAll(agent, 0o700); err != nil {
 		return err
@@ -203,11 +203,98 @@ func ensureProgramFolderLocked(data string) {
 	log.Printf("service: the node folder is now writable by SYSTEM and administrators only")
 }
 
-// ensureProgramFolderLockedByNode is the node's call (see above); a per-user node does nothing.
+// ensureProgramFolderLockedByNode is the node's call (see above). A per-user node locks its folder to
+// the person it runs as, once.
 func ensureProgramFolderLockedByNode(data string) {
 	if os.Getenv("OUTPOST_SERVICE") == "1" {
 		ensureProgramFolderLocked(data)
+		return
 	}
+	if ok, _ := svc.IsWindowsService(); ok || fileExists(filepath.Join(data, userACLMarker)) || fileExists(filepath.Join(data, aclMarker)) {
+		return // the service's own lock is stricter and is not this account's to change
+	}
+	if err := lockUserFolder(data); err != nil {
+		log.Printf("node: could not restrict %s to this account (%v); the node keeps working", data, err)
+		return
+	}
+	log.Printf("node: the node folder is now writable by this account, SYSTEM and administrators only")
+}
+
+const userACLMarker = ".acl-user-v1" // written after a per-user install's folder was locked
+
+// lockRoot is the folder a lock applies to: C:\ProgramData\outpost when the data folder sits in a folder of
+// that name, otherwise the data folder itself (never a parent that may hold other things).
+func lockRoot(data string) string {
+	parent := filepath.Dir(data)
+	if strings.EqualFold(filepath.Base(parent), "outpost") && filepath.Dir(parent) != parent {
+		return parent
+	}
+	return data
+}
+
+// lockUserFolder is the lock for a per-user install (`install node --no-service`): the node runs as the
+// signed-in person, not as SYSTEM, but its folder is still under C:\ProgramData, where every local account
+// may create files. Without a lock another account could put a program in agent\ and have it run as this
+// person at the next start. Afterwards only this person, SYSTEM and Administrators can read or write the
+// folder (node.json holds the node's key).
+//
+// This runs without administrator rights, so it can only change what this person owns. If another account
+// made the folder first, nothing is changed and the error says what to do.
+//
+// Untested on a real Windows machine (testing/README.md has the hand test).
+func lockUserFolder(data string) error {
+	sid, err := platform.CurrentUserSID()
+	if err != nil || sid == "" {
+		return fmt.Errorf("could not tell which account this is: %v", err)
+	}
+	root := lockRoot(data)
+	agent := filepath.Join(data, "agent")
+	if err := os.MkdirAll(agent, 0o700); err != nil {
+		return err
+	}
+	if !platform.OwnerTrusted(root, sid) {
+		return fmt.Errorf("%s was made by another account on this PC; delete that folder from an Administrator PowerShell and install again", root)
+	}
+	planted := untrustedCopies(agent, sid)
+	// 1. Cut the folder off from C:\ProgramData's rules. Everything below that inherits now gives this
+	//    person full control, which is what lets step 2 take over files another account left there.
+	if err := platform.ICACLS(platform.LockTreeForUserArgs(root, sid)...); err != nil {
+		return err
+	}
+	// 2. Own everything, then drop explicit rules another account set on anything inside (an owner can
+	//    always change the rules of its own file), then lock the top again because the reset made it
+	//    inherit for a moment.
+	if err := platform.ICACLS(platform.SetOwnerArgs(root, "*"+sid)...); err != nil {
+		log.Printf("node: taking ownership of %s: %v", root, err)
+	}
+	if err := platform.ICACLS(platform.ResetTreeArgs(root)...); err != nil {
+		log.Printf("node: clearing the rules under %s: %v", root, err)
+	}
+	if err := platform.ICACLS(platform.LockTreeForUserArgs(root, sid)...); err != nil {
+		return err
+	}
+	for _, p := range planted {
+		log.Printf("node: removing %s: another account owned it", p)
+		_ = os.Remove(p)
+	}
+	removeUntrustedCopies(agent, sid)
+	// 3. Anything that still belongs to someone else could not be taken over (its owner shut this account
+	//    out before the lock), and an owner can always give itself write access again. Say so instead of
+	//    calling the folder safe.
+	var foreign string
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if foreign == "" && !platform.OwnerTrusted(p, sid) {
+			foreign = p
+		}
+		if foreign != "" {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if foreign != "" {
+		return fmt.Errorf("%s belongs to another account on this PC and could not be taken over; delete it from an Administrator PowerShell and install again", foreign)
+	}
+	return os.WriteFile(filepath.Join(data, userACLMarker), []byte("1\n"), 0o600)
 }
 
 // grantTrayControlFile lets the tray (running as the signed-in person) read control.json, which the service

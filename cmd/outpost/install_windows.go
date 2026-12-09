@@ -105,6 +105,18 @@ func installNodeWindows(args []string) error {
 		return nil
 	}
 
+	// Per-user mode: the node runs as this person, and the folder is under C:\ProgramData, where any local
+	// account may create files. Lock it to this person (full review P2-16, the part left open in the first fix).
+	_ = os.Remove(filepath.Join(*data, userACLMarker)) // lock again: an install is when a person looks at the result
+	if fileExists(filepath.Join(*data, aclMarker)) && !isElevated() {
+		fmt.Printf("%s was locked for the Windows service earlier and only administrators may change it.\nRun this command from an Administrator PowerShell, or run `outpost.exe install node` there to use the service.\n", filepath.Dir(*data))
+	} else if err := lockUserFolder(*data); err != nil {
+		fmt.Printf("Could not restrict %s to your account (%v).\nOther accounts on this PC may be able to write there.\n", filepath.Dir(*data), err)
+	} else {
+		// The service's marker, if any, stays: a service that is still installed would otherwise lock the
+		// folder to SYSTEM and administrators again at its next start and shut this account out.
+		fmt.Printf("Only your account and administrators can read or change %s.\n", lockRoot(*data))
+	}
 	if err := setRunKey(fmt.Sprintf(`"%s" tray --data "%s"`, exe, *data)); err != nil {
 		return err
 	}

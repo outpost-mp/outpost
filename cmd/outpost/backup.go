@@ -121,8 +121,8 @@ func (c *Controller) handleBackupSchedule(w http.ResponseWriter, r *http.Request
 			writeJSON(w, 400, map[string]string{"error": "give the full path of a folder on the controller, e.g. /mnt/nas/outpost"})
 			return
 		}
-		if err := os.MkdirAll(req.Dir, 0o700); err != nil {
-			writeJSON(w, 400, map[string]string{"error": err.Error()})
+		if err := backupDirWritable(req.Dir); err != nil {
+			writeJSON(w, 400, map[string]string{"error": confinedHint(err, req.Dir)})
 			return
 		}
 	}
@@ -324,4 +324,18 @@ func (c *Controller) saveStateBeforeUpdate(version string) error {
 		olds = olds[1:]
 	}
 	return nil
+}
+
+// backupDirWritable makes the folder and proves a file can be created in it, so a folder the confined
+// service may not write is refused when it is saved, not at 3 in the morning.
+func backupDirWritable(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".outpost-write-check-*")
+	if err != nil {
+		return err
+	}
+	f.Close()
+	return os.Remove(f.Name())
 }

@@ -85,6 +85,8 @@ func main() {
 		err = runTray(os.Args[2:])
 	case "service":
 		err = runService(os.Args[2:])
+	case "unit-check": // started by systemd after the controller rewrote its own unit (install_migrate.go)
+		err = runUnitCheck(os.Args[2:])
 	case "repin":
 		err = runRepin(os.Args[2:])
 	case "licenses":
