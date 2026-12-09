@@ -170,7 +170,7 @@ func (s *webStats) problemSuffix() string {
 
 func (s *webStats) fail(msg string) {
 	if s.problem == "" {
-		s.problem = searchClip(msg, 200)
+		s.problem = searchClip(msg, 600)
 	}
 }
 
@@ -190,7 +190,7 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 		res, engine, err := c.webSearch(ctx, args.Query)
 		if err != nil {
 			st.fail(err.Error())
-			return "Error: the search failed (" + searchClip(err.Error(), 300) + "). Answer from what you know and say the search did not work."
+			return "Error: the search failed (" + searchClip(err.Error(), 600) + "). Answer from what you know and say the search did not work."
 		}
 		st.searches++
 		st.engine = engine

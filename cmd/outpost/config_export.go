@@ -99,7 +99,7 @@ var importedSettingFields = map[string]string{
 	"memory_off": "check", "keep_model_copies": "check", "memory_suggest_off": "check", "trusted_proxies": "check", "api_cors_origins": "check",
 	"chat_instructions": "check", "chat_personas": "check", "pooling_enabled": "check", "auto_free_off": "check", "github_updates_off": "check",
 	"github_auto_install": "check", "github_check_hours": "check", "github_repo": "check", "update_host_kind": "check", "llama_build": "check",
-	"llama_repo": "check", "github_branch": "check", "sandbox": "check", "health_amber": "check", "health_red": "check", "idle_unload": "check",
+	"llama_repo": "check", "github_branch": "check", "sandbox": "check", "searxng_url": "check", "health_amber": "check", "health_red": "check", "idle_unload": "check",
 	"cleanup_days": "check", "cleanup_builds": "check", "placement": "check", "placement_auto_gb": "check", "roles": "check", "notify": "check",
 }
 
@@ -134,6 +134,11 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 		next.DefaultPlanner = prev.DefaultPlanner
 	}
 	next.AutoOrder = normAutoOrder(next.AutoOrder)
+	if v, err := normSearxngURL(next.SearxngURL); err == nil {
+		next.SearxngURL = v
+	} else {
+		next.SearxngURL = prev.SearxngURL
+	}
 	next.OpenRouterModel = strings.TrimSpace(next.OpenRouterModel)
 	next.BestOfN = normBestOf(next.BestOfN)
 	next.Instructions = clipInstructions(next.Instructions)

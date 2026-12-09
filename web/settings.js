@@ -68,6 +68,8 @@ async function loadSettings() {
   }
   $('set-key-state').innerHTML = settings.has_anthropic_key ? `<span class="st-done">· saved (${esc(settings.anthropic_key_hint)})</span>` : '<span class="muted">· not set</span>';
   $('set-or-key-state').innerHTML = settings.has_openrouter_key ? `<span class="st-done">· saved (${esc(settings.openrouter_key_hint)})</span>` : '<span class="muted">· not set</span>';
+  $('set-searxng-state').innerHTML = settings.searxng_url ? '<span class="st-done">· saved</span>' : '<span class="muted">· not set</span>';
+  if (document.activeElement !== $('set-searxng')) $('set-searxng').value = settings.searxng_url || '';
   $('set-brave-key-state').innerHTML = settings.has_brave_key ? `<span class="st-done">· saved (${esc(settings.brave_key_hint)})</span>` : '<span class="muted">· not set</span>';
   $('set-or-model').value = settings.openrouter_model || '';
   if (settings.has_openrouter_key) loadOpenRouterModels();
@@ -280,6 +282,8 @@ $('set-key-save').onclick = () => { const v = $('set-key').value.trim(); if (!v)
 $('set-key-clear').onclick = async () => { if (await askConfirm('Remove the Claude API key?')) saveSettings({ anthropic_key: '' }, 'API key removed'); };
 $('set-or-key-save').onclick = () => { const v = $('set-or-key').value.trim(); if (!v) return; $('set-or-key').value = ''; orLoaded = false; saveSettings({ openrouter_key: v }, 'OpenRouter key saved'); };
 $('set-or-key-clear').onclick = async () => { if (await askConfirm('Remove the OpenRouter API key?')) saveSettings({ openrouter_key: '' }, 'OpenRouter key removed'); };
+$('set-searxng-save').onclick = () => { const v = $('set-searxng').value.trim(); if (!v) return; saveSettings({ searxng_url: v }, 'SearXNG address saved'); };
+$('set-searxng-clear').onclick = () => { $('set-searxng').value = ''; saveSettings({ searxng_url: '' }, 'SearXNG address removed'); };
 $('set-brave-key-save').onclick = () => { const v = $('set-brave-key').value.trim(); if (!v) return; $('set-brave-key').value = ''; saveSettings({ brave_key: v }, 'Brave key saved'); };
 $('set-brave-key-clear').onclick = async () => { if (await askConfirm('Remove the Brave Search API key?')) saveSettings({ brave_key: '' }, 'Brave key removed'); };
 $('set-or-model-save').onclick = () => saveSettings({ openrouter_model: $('set-or-model').value.trim() }, 'OpenRouter model saved');

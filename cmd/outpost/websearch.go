@@ -16,23 +16,25 @@ import (
 )
 
 // Built-in web search for local models. The controller runs the search itself, inside the binary:
-// DuckDuckGo's plain-HTML results page first (no key; unofficial, so it can be rate limited or
-// answer with a CAPTCHA), then the Brave Search API when a key is saved in Settings. Nothing here
+// a SearXNG server when its address is saved in Settings, DuckDuckGo's plain-HTML results page (no
+// key; unofficial, so it can be rate limited or answer with a CAPTCHA, which is common from server
+// and VPN addresses), Mojeek's results page (no key), then the Brave Search API when a key is saved. Nothing here
 // costs money through Outpost, so nothing is written to the spending ledger.
 const (
 	searchMaxResults = 6
 	searchMaxBody    = 1 << 20
 	searchTimeout    = 12 * time.Second
 
-	ddgBlockedFor = 10 * time.Minute // after a CAPTCHA or rate limit, go straight to Brave for this long
+	ddgBlockedFor = 10 * time.Minute // after a CAPTCHA or rate limit, skip it for this long
 )
 
 // ddgGap is the least time between two DuckDuckGo requests (a variable so tests need not wait).
 var ddgGap = 1500 * time.Millisecond
 
 var (
-	ddgURL   = "https://html.duckduckgo.com/html/"
-	braveURL = "https://api.search.brave.com/res/v1/web/search"
+	ddgURL    = "https://html.duckduckgo.com/html/"
+	braveURL  = "https://api.search.brave.com/res/v1/web/search"
+	mojeekURL = "https://www.mojeek.com/search"
 	// searchAllowPrivate is only set by tests, which talk to a local stub.
 	searchAllowPrivate = false
 )
@@ -60,39 +62,192 @@ func (c *Controller) braveKey() string {
 	return k
 }
 
-// webSearch runs one query: DuckDuckGo, then Brave if DuckDuckGo failed and a Brave key is saved.
-// It returns the results and the engine that answered.
+// searchHint is what the person can do when every engine failed.
+const searchHint = " To fix it, open Settings (#/settings), card Web search, and either enter the address of a SearXNG server or save a Brave Search API key."
+
+// webSearch runs one query through the engines in turn and returns the results and the engine that
+// answered: a SearXNG server (when its address is saved), DuckDuckGo, Mojeek (no key), then Brave
+// (when a key is saved). An engine that answers with zero results still counts as answering.
 func (c *Controller) webSearch(ctx context.Context, query string) ([]searchResult, string, error) {
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, "", errors.New("empty search query")
 	}
-	brave := c.braveKey()
-	var ddgErr error
-	searchState.Lock()
-	skip := time.Now().Before(searchState.blockedUntil) && brave != ""
-	searchState.Unlock()
-	if !skip {
-		res, err := ddgSearch(ctx, query)
+	var fails []string
+	note := func(name string, err error) { fails = append(fails, name+": "+err.Error()) }
+	if sx := c.searxngURL(); sx != "" {
+		res, err := searxSearch(ctx, sx, query)
 		if err == nil {
-			return res, "DuckDuckGo", nil
+			return res, "SearXNG", nil
 		}
-		ddgErr = err
+		note("SearXNG", err)
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()
 		}
 	}
-	if brave == "" {
-		return nil, "", fmt.Errorf("DuckDuckGo search failed (%v) and no Brave Search key is saved (Settings, API keys)", ddgErr)
-	}
-	res, err := braveSearch(ctx, brave, query)
-	if err != nil {
-		if ddgErr != nil {
-			return nil, "", fmt.Errorf("DuckDuckGo: %v; Brave: %v", ddgErr, err)
+	searchState.Lock()
+	skip := time.Now().Before(searchState.blockedUntil)
+	searchState.Unlock()
+	if skip {
+		fails = append(fails, "DuckDuckGo: skipped, it blocked us a moment ago")
+	} else {
+		res, err := ddgSearch(ctx, query)
+		if err == nil {
+			return res, "DuckDuckGo", nil
 		}
-		return nil, "", fmt.Errorf("Brave: %v", err)
+		note("DuckDuckGo", err)
+		if ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
 	}
-	return res, "Brave", nil
+	res, err := mojeekSearch(ctx, query)
+	if err == nil && len(res) > 0 {
+		return res, "Mojeek", nil
+	}
+	if err == nil {
+		err = errors.New("no results")
+	}
+	note("Mojeek", err)
+	if ctx.Err() != nil {
+		return nil, "", ctx.Err()
+	}
+	if brave := c.braveKey(); brave != "" {
+		res, err := braveSearch(ctx, brave, query)
+		if err == nil {
+			return res, "Brave", nil
+		}
+		note("Brave", err)
+	}
+	return nil, "", errors.New("web search failed (" + strings.Join(fails, "; ") + ")." + searchHint)
+}
+
+func (c *Controller) searxngURL() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.settings.SearxngURL
+}
+
+// normSearxngURL checks the saved address: empty, or an http(s) URL without credentials.
+func normSearxngURL(s string) (string, error) {
+	s = strings.TrimRight(strings.TrimSpace(s), "/")
+	if s == "" {
+		return "", nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return "", errors.New("the SearXNG address must look like https://search.example.local")
+	}
+	return s, nil
+}
+
+// searxSearch asks a SearXNG instance for JSON results (the instance must allow the json format).
+// It is the person's own server, so private addresses are allowed.
+func searxSearch(ctx context.Context, base, query string) ([]searchResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
+	defer cancel()
+	q := url.Values{"q": {query}, "format": {"json"}}
+	req, err := http.NewRequestWithContext(ctx, "GET", base+"/search?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Outpost/"+Version)
+	resp, err := webClient(true).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, searchMaxBody))
+	if resp.StatusCode == 403 {
+		return nil, errors.New("HTTP 403 (the server may not allow the json format: add json to search.formats in its settings.yml)")
+	}
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var v struct {
+		Results []struct {
+			Title   string `json:"title"`
+			URL     string `json:"url"`
+			Content string `json:"content"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		return nil, errors.New("unreadable answer")
+	}
+	var out []searchResult
+	for _, r := range v.Results {
+		if !strings.HasPrefix(r.URL, "http") {
+			continue
+		}
+		out = append(out, searchResult{Title: cleanSnippet(r.Title), URL: r.URL, Snippet: cleanSnippet(r.Content)})
+		if len(out) == searchMaxResults {
+			break
+		}
+	}
+	return out, nil
+}
+
+var (
+	reMojeekLink = regexp.MustCompile(`(?is)<a\b[^>]*\bclass="[^"]*\btitle\b[^"]*"[^>]*>(.*?)</a>`)
+	reMojeekSnip = regexp.MustCompile(`(?is)<p\b[^>]*\bclass="[^"]*\bs\b[^"]*"[^>]*>(.*?)</p>`)
+)
+
+// mojeekSearch scrapes Mojeek's plain results page (own index, no key, tolerant of server IPs).
+func mojeekSearch(ctx context.Context, query string) ([]searchResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, searchTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", mojeekURL+"?"+url.Values{"q": {query}}.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0")
+	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.8")
+	resp, err := searchClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, searchMaxBody))
+	if resp.StatusCode == 403 || resp.StatusCode == 429 {
+		return nil, errSearchBlocked
+	}
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return parseMojeek(string(body)), nil
+}
+
+func parseMojeek(page string) []searchResult {
+	links := reMojeekLink.FindAllStringSubmatchIndex(page, -1)
+	snips := reMojeekSnip.FindAllStringSubmatchIndex(page, -1)
+	var out []searchResult
+	for i, m := range links {
+		hm := reHref.FindStringSubmatch(page[m[0]:m[1]])
+		if hm == nil {
+			continue
+		}
+		target := html.UnescapeString(hm[1])
+		if !strings.HasPrefix(target, "http") || strings.Contains(target, "mojeek.com/") {
+			continue
+		}
+		end := len(page)
+		if i+1 < len(links) {
+			end = links[i+1][0]
+		}
+		snippet := ""
+		for _, s := range snips {
+			if s[0] >= m[1] && s[0] < end {
+				snippet = cleanSnippet(page[s[2]:s[3]])
+				break
+			}
+		}
+		out = append(out, searchResult{Title: cleanSnippet(page[m[2]:m[3]]), URL: target, Snippet: snippet})
+		if len(out) == searchMaxResults {
+			break
+		}
+	}
+	return out
 }
 
 func searchClient() *http.Client { return webClient(searchAllowPrivate) }
@@ -129,6 +284,8 @@ func ddgSearch(ctx context.Context, query string) ([]searchResult, error) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0")
 	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.8")
+	req.Header.Set("Referer", "https://html.duckduckgo.com/")
 	resp, err := searchClient().Do(req)
 	if err != nil {
 		return nil, err

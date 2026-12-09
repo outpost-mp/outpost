@@ -13,7 +13,7 @@
     'Claude': 'anthropic api key model cap budget cost spending',
     'OpenRouter': 'api key model',
     'Hugging Face': 'hf token gated api key',
-    'Brave Search': 'api key web search',
+    'Web search': 'searxng brave duckduckgo mojeek api key',
     'Appearance': 'theme dark light mode enter ctrl phone',
     'Notifications': 'alerts ntfy webhook push discord home assistant',
     'Backup': 'restore export passphrase nightly',
