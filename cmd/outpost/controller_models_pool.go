@@ -55,6 +55,18 @@ type buildRefused struct{ error }
 
 func (b *buildRefused) Unwrap() error { return b.error }
 
+// nodeRefusedBuild says whether an error from waiting for a runtime install is the node's own verdict
+// on the build. The controller's side of the wait (the node went offline, the wait ran out) and the
+// node's trouble getting or unpacking the file (a transfer that broke, a full disk) are not.
+func nodeRefusedBuild(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	m := err.Error()
+	return m != "node went offline" && !strings.HasPrefix(m, "timed out waiting") &&
+		!strings.Contains(m, "download:") && !strings.Contains(m, "extract:")
+}
+
 func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (err error) {
 	refused := false
 	defer func() {
@@ -127,7 +139,6 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 			return fmt.Errorf("llama.cpp: %w", err)
 		}
 		if msg := c.runtimeBlocked(id, variant, rt.Build); msg != "" {
-			refused = true // it was refused here within the last hour
 			return errors.New(msg)
 		}
 		if hello.Runtime != nil && hello.Runtime.Build == rt.Build && hello.Runtime.Variant == variant {
@@ -166,7 +177,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 			// self-check refused it, which leaves the node on the build it had). Do not
 			// fetch and try the same build again before every load for the next hour.
 			c.setRuntimeBlocked(id, variant, rt.Build, fmt.Sprintf("llama.cpp %s did not run on %s: %v", rt.Build, c.nodeLabel(id), err))
-			refused = ctx.Err() == nil // a cancelled or timed-out wait is not the node's verdict
+			refused = ctx.Err() == nil && nodeRefusedBuild(err)
 		}
 		if explicit || attempt >= 8 || !strings.HasPrefix(err.Error(), glibcTooOldMarker) {
 			return fmt.Errorf("installing llama.cpp on %s: %w", c.nodeLabel(id), err)

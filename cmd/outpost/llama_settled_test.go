@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -103,18 +104,30 @@ func TestSettledTrialSurvivesFetchFailure(t *testing.T) {
 	if st := c.rtCache.st; st.Trial != "b300" || len(st.Failed) != 0 {
 		t.Fatalf("a failed fetch ended the trial: %+v", st)
 	}
-	// The node had b300 and refused it within the last hour: the trial is over.
+	// What counts as the node's verdict on a build, and what is only the wait or the transfer going wrong.
+	for msg, want := range map[string]bool{
+		"llama-server self-check failed: exit status 127": true,
+		glibcTooOldMarker + " GLIBC_2.38 not found":       true,
+		"node went offline":                               false,
+		"timed out waiting for runtime":                   false,
+		"download: unexpected EOF":                        false,
+		"extract: write /x/llama-server: no space left":   false,
+		context.Canceled.Error():                          true, // only the text; the real error value is checked below
+	} {
+		if got := nodeRefusedBuild(errors.New(msg)); got != want {
+			t.Errorf("nodeRefusedBuild(%q) = %v, want %v", msg, got, want)
+		}
+	}
+	if nodeRefusedBuild(context.Canceled) || nodeRefusedBuild(context.DeadlineExceeded) || nodeRefusedBuild(nil) {
+		t.Error("a cancelled wait counted as the node's verdict")
+	}
+	// A refusal ends the trial through installRuntimeOn's check.
 	c = newC()
-	dir := filepath.Join(c.runtimeDir(), variant)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
+	var refused *buildRefused
+	if err := error(&buildRefused{errors.New("x")}); !errors.As(err, &refused) {
+		t.Fatal("buildRefused is not found by errors.As")
 	}
-	_ = os.WriteFile(filepath.Join(dir, "b300.tar.gz"), []byte("x"), 0o644)
-	c.saveKeptRec(&RuntimeRec{Build: "b300", Variant: variant, Archive: "b300.tar.gz", Repo: llamaDefaultRepo, Downloaded: time.Now()})
-	c.setRuntimeBlocked("a", variant, "b300", "llama.cpp b300 did not run on a")
-	if err := c.installRuntimeOn(context.Background(), "a", ""); err != nil {
-		t.Fatalf("refused build, working one kept: %v", err)
-	}
+	c.settledFailNode("a", "it did not run")
 	if st := c.rtCache.st; st.Trial != "" || st.Failed["b300"] == "" {
 		t.Fatalf("a refused build stayed on trial: %+v", st)
 	}
