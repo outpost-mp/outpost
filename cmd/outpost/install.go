@@ -201,7 +201,7 @@ func unitTextWith(role, description, userName, home string, execArgs []string, o
 		seen := map[string]bool{data: true}
 		for _, w := range o.Writable {
 			w = filepath.Clean(w)
-			if !filepath.IsAbs(w) || seen[w] {
+			if !writableAllowed(w) || seen[w] {
 				continue
 			}
 			seen[w] = true
@@ -294,14 +294,23 @@ func installController(args []string) error {
 		if !filepath.IsAbs(w) {
 			return fmt.Errorf("--allow-write %s: give the full path of a folder", w)
 		}
+		if !writableAllowed(w) {
+			return fmt.Errorf("--allow-write %s: that is a system folder or the whole of a shared one; name a folder of its own, e.g. /srv/backups", w)
+		}
 		// The rule only applies to a folder that exists when the service starts, and the confined
 		// service could not make it afterwards.
 		if err := os.MkdirAll(w, 0o700); err != nil {
 			return fmt.Errorf("--allow-write %s: %w", w, err)
 		}
 	}
-	// Folders named by an earlier install stay writable, and so does the folder scheduled backups go to.
-	opts := unitOpts{Writable: mergePaths(allowWrite, unitWritable(readUnit("controller")), []string{savedBackupDir(*data)})}
+	// Folders named by an earlier install stay writable. The list comes from the command line and the
+	// unit file only, never from settings.json: the confined service can write that file, and a folder
+	// taken from it would let a compromised controller widen its own confinement at the next install.
+	opts := unitOpts{Writable: mergePaths(allowWrite, unitWritable(readUnit("controller")))}
+	if b := savedBackupDir(*data); b != "" && !pathAllowedBy(b, *data, opts.Writable) {
+		fmt.Printf("Scheduled backups go to %s, which the confined service may not write.\nIf that is the folder you chose, run this command again with --allow-write %s\n", b, systemdQuote(b))
+	}
+	_ = os.Remove(confinementFailedPath(*data)) // installing by hand is the way to try again
 	if err := confinementWorks(unitTextWith("controller", "Outpost controller", "root", "", execArgs, opts), installedBinary); err != nil {
 		opts.Unconfined = true
 		fmt.Printf("This machine cannot confine the service (%v), which happens in some containers.\n"+

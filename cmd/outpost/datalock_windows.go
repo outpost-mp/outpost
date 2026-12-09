@@ -253,7 +253,7 @@ func lockUserFolder(data string) error {
 		return err
 	}
 	if !platform.OwnerTrusted(root, sid) {
-		return fmt.Errorf("%s was made by another account on this PC; remove it or run the install command from an Administrator PowerShell", root)
+		return fmt.Errorf("%s was made by another account on this PC; delete that folder from an Administrator PowerShell and install again", root)
 	}
 	planted := untrustedCopies(agent, sid)
 	// 1. Cut the folder off from C:\ProgramData's rules. Everything below that inherits now gives this
@@ -278,12 +278,21 @@ func lockUserFolder(data string) error {
 		_ = os.Remove(p)
 	}
 	removeUntrustedCopies(agent, sid)
-	// 3. A folder that still belongs to someone else could not be taken over (its owner shut this account
-	//    out before the lock). Say so instead of calling the folder safe.
-	for _, d := range []string{data, agent} {
-		if !platform.OwnerTrusted(d, sid) {
-			return fmt.Errorf("%s belongs to another account on this PC and could not be taken over; remove it or run the install command from an Administrator PowerShell", d)
+	// 3. Anything that still belongs to someone else could not be taken over (its owner shut this account
+	//    out before the lock), and an owner can always give itself write access again. Say so instead of
+	//    calling the folder safe.
+	var foreign string
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if foreign == "" && !platform.OwnerTrusted(p, sid) {
+			foreign = p
 		}
+		if foreign != "" {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if foreign != "" {
+		return fmt.Errorf("%s belongs to another account on this PC and could not be taken over; delete it from an Administrator PowerShell and install again", foreign)
 	}
 	return os.WriteFile(filepath.Join(data, userACLMarker), []byte("1\n"), 0o600)
 }

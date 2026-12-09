@@ -113,7 +113,8 @@ func installNodeWindows(args []string) error {
 	} else if err := lockUserFolder(*data); err != nil {
 		fmt.Printf("Could not restrict %s to your account (%v).\nOther accounts on this PC may be able to write there.\n", filepath.Dir(*data), err)
 	} else {
-		_ = os.Remove(filepath.Join(*data, aclMarker)) // a later service install locks from scratch
+		// The service's marker, if any, stays: a service that is still installed would otherwise lock the
+		// folder to SYSTEM and administrators again at its next start and shut this account out.
 		fmt.Printf("Only your account and administrators can read or change %s.\n", lockRoot(*data))
 	}
 	if err := setRunKey(fmt.Sprintf(`"%s" tray --data "%s"`, exe, *data)); err != nil {

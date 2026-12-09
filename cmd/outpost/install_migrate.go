@@ -62,6 +62,28 @@ func mergePaths(lists ...[]string) []string {
 	return out
 }
 
+// writableAllowed says whether a folder may be named in ReadWritePaths=. The root, the system folders
+// and anything in them would hand back what the confinement takes away, so they are refused wherever
+// the folder came from (a typing slip on the command line, or a settings file the confined service
+// itself can write).
+func writableAllowed(p string) bool {
+	if !filepath.IsAbs(p) {
+		return false
+	}
+	p = filepath.Clean(p)
+	for _, whole := range []string{"/", "/var", "/home", "/opt", "/srv", "/mnt", "/media", "/tmp", "/var/lib", "/var/spool", "/var/tmp"} {
+		if p == whole { // a folder inside these is fine; the whole of one is not a backup folder
+			return false
+		}
+	}
+	for _, sys := range []string{"/etc", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/boot", "/dev", "/proc", "/sys", "/run", "/root", "/var/spool", "/var/lib/dpkg", "/var/lib/systemd", "/snap"} {
+		if p == sys || strings.HasPrefix(p, sys+"/") {
+			return false
+		}
+	}
+	return true
+}
+
 func readUnit(role string) string {
 	b, err := os.ReadFile(unitPath(role))
 	if err != nil {
@@ -270,7 +292,14 @@ func migrateControllerUnit(dataDir string) {
 		log.Printf("service: this controller's systemd unit has the first, looser confinement rules; run `sudo outpost install controller` once to get the current ones (data and passwords are kept)")
 		return
 	}
+	if fileExists(confinementFailedPath(dataDir)) {
+		log.Printf("service: confining this controller was tried and undone (see %s); it runs unconfined. Run `sudo outpost install controller` to try again", confinementFailedPath(dataDir))
+		return
+	}
 	args, ok := oldControllerUnitArgs(unit)
+	if d, _ := filepath.Glob(unitPath("controller") + ".d/*.conf"); len(d) > 0 {
+		ok = false // settings added in a drop-in were never run under the new rules
+	}
 	if !ok {
 		log.Printf("service: the systemd unit %s was changed by hand, so it was not replaced; this controller runs unconfined. Run `sudo outpost install controller` to confine it", unitPath("controller"))
 		return
@@ -278,7 +307,13 @@ func migrateControllerUnit(dataDir string) {
 	if unitDataDir(args) != filepath.Clean(dataDir) {
 		return // another controller's unit
 	}
-	text := unitTextWith("controller", "Outpost controller", "root", "", args, unitOpts{Writable: mergePaths([]string{savedBackupDir(dataDir)})})
+	// The backup folder is read from settings.json here only: this process is not confined yet, so the
+	// file cannot have been written by a confined one. The installer never reads it (see installController).
+	var writable []string
+	if b := savedBackupDir(dataDir); b != "" && writableAllowed(b) {
+		writable = append(writable, b)
+	}
+	text := unitTextWith("controller", "Outpost controller", "root", "", args, unitOpts{Writable: writable})
 	self, err := os.Executable()
 	if err != nil {
 		return
@@ -297,6 +332,27 @@ func migrateControllerUnit(dataDir string) {
 	}
 	if out, err := exec.Command("systemctl", "daemon-reload").CombinedOutput(); err != nil {
 		log.Printf("service: systemctl daemon-reload: %v: %s; the confined unit applies after the next restart of the machine or the service", err, strings.TrimSpace(string(out)))
+		return
+	}
+	// A check that runs outside the service two minutes from now: if the controller is not up and steady
+	// under the new unit by then, it puts the old unit back (runUnitCheck).
+	// It runs a copy of this program kept beside the installed one, which the confined service cannot
+	// write: the copy in the data folder could be swapped by the very service the check is there to
+	// judge. (/run would be the tidier place, but it is mounted noexec on most systems.)
+	checker := unitCheckProgram
+	_ = os.Remove(checker)
+	if err := copyFile(self, checker, 0o700); err != nil {
+		log.Printf("service: could not prepare the check that undoes a failed confinement (%v); putting the old unit back", err)
+		_ = writeFileAtomic(unitPath("controller"), []byte(unit), 0o644)
+		_ = exec.Command("systemctl", "daemon-reload").Run()
+		return
+	}
+	if out, err := exec.Command("systemd-run", "--quiet", "--collect", "--on-active=120", "--unit=outpost-unit-check-"+strconv.Itoa(os.Getpid()),
+		checker, "unit-check", "--data", dataDir).CombinedOutput(); err != nil {
+		_ = os.Remove(checker)
+		log.Printf("service: could not schedule the check that undoes a failed confinement (%v: %s); putting the old unit back", err, strings.TrimSpace(string(out)))
+		_ = writeFileAtomic(unitPath("controller"), []byte(unit), 0o644)
+		_ = exec.Command("systemctl", "daemon-reload").Run()
 		return
 	}
 	log.Printf("service: the controller's systemd unit is now confined (the old one is kept as %s.before-confinement); restarting once to apply it", unitPath("controller"))
@@ -342,4 +398,72 @@ func keepInstalledFlags(fsf *flag.FlagSet, unit string) {
 		}
 		_ = fsf.Set(name, old[i+1])
 	}
+}
+
+// unitCheckProgram is the copy of Outpost the check runs from; it deletes itself when it is done.
+const unitCheckProgram = installedBinary + "-unit-check"
+
+func confinementFailedPath(dataDir string) string {
+	return filepath.Join(dataDir, "unit-confinement-failed")
+}
+
+// runUnitCheck is `outpost unit-check --data DIR`, started by systemd two minutes after the migration
+// rewrote the unit, as root and outside the service. The controller must be running and must not have
+// been restarted by systemd since. Otherwise the confined unit does not work on this machine in a way
+// the throwaway check could not see: the old unit is put back, the service restarted, and a note left
+// in the data folder so the next start does not try again.
+func runUnitCheck(args []string) error {
+	fsf := flag.NewFlagSet("unit-check", flag.ExitOnError)
+	data := fsf.String("data", "", "the controller's data directory")
+	_ = fsf.Parse(args)
+	if runtime.GOOS != "linux" || os.Getuid() != 0 || *data == "" {
+		return errors.New("unit-check is run by the controller service itself")
+	}
+	if self, err := os.Executable(); err == nil && self == unitCheckProgram {
+		defer os.Remove(self) // the copy made for this one run
+	}
+	backup := unitPath("controller") + ".before-confinement"
+	old, err := os.ReadFile(backup)
+	if err != nil || !strings.Contains(readUnit("controller"), unitFormatMark) {
+		return nil // nothing was migrated, or the unit was changed again since
+	}
+	if _, ok := oldControllerUnitArgs(string(old)); !ok {
+		return nil // not a unit the migration kept
+	}
+	active := exec.Command("systemctl", "is-active", "--quiet", "outpost-controller").Run() == nil
+	restarts, _ := exec.Command("systemctl", "show", "outpost-controller", "-p", "NRestarts", "--value").Output()
+	if active && strings.TrimSpace(string(restarts)) == "0" {
+		fmt.Println("the confined outpost-controller service is running; nothing to do")
+		return nil
+	}
+	fmt.Printf("the confined outpost-controller service is not steady (active=%v, restarts=%s); putting the old unit back\n", active, strings.TrimSpace(string(restarts)))
+	if err := writeFileAtomic(unitPath("controller"), old, 0o644); err != nil {
+		return err
+	}
+	note := "The confined systemd unit did not keep the controller running on " + time.Now().Format(time.RFC3339) +
+		", so the unit from before was put back.\nLook at: journalctl -u outpost-controller\nTo try again: sudo outpost install controller\n"
+	// O_EXCL: never through a link. The service that just failed can write this folder.
+	_ = os.Remove(confinementFailedPath(*data))
+	if f, err := os.OpenFile(confinementFailedPath(*data), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+		_, _ = f.WriteString(note)
+		f.Close()
+	}
+	_ = exec.Command("systemctl", "daemon-reload").Run()
+	if out, err := exec.Command("systemctl", "restart", "outpost-controller").CombinedOutput(); err != nil {
+		return fmt.Errorf("systemctl restart: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// pathAllowedBy reports whether the confined service may write dir: inside the data folder, /mnt, /media
+// or one of the extra folders.
+func pathAllowedBy(dir, data string, extra []string) bool {
+	dir = filepath.Clean(dir)
+	for _, w := range append([]string{data, "/mnt", "/media"}, extra...) {
+		w = filepath.Clean(w)
+		if dir == w || strings.HasPrefix(dir, w+"/") {
+			return true
+		}
+	}
+	return false
 }

@@ -134,11 +134,40 @@ func TestKeepInstalledFlags(t *testing.T) {
 	}
 }
 
-// The migration does nothing unless it is root running as the outpost-controller service.
-func TestMigrateControllerUnitOnlyAsTheService(t *testing.T) {
+// Outside systemd (no INVOCATION_ID) the migration returns before it looks at anything. This is the only
+// part of migrateControllerUnit a Go test can reach; the rest needs a real systemd (testing/README.md).
+func TestMigrateControllerUnitNeedsSystemd(t *testing.T) {
 	old := confinementWorks
 	defer func() { confinementWorks = old }()
 	confinementWorks = func(string, string) error { t.Error("the migration ran outside the service"); return nil }
 	t.Setenv("INVOCATION_ID", "")
 	migrateControllerUnit(t.TempDir())
+}
+
+// A folder that would hand back what the confinement takes away is refused wherever it came from; the
+// installer never takes one from settings.json, which the confined service can write.
+func TestWritableAllowed(t *testing.T) {
+	for _, bad := range []string{"/", "/etc", "/etc/cron.d", "/usr/local/bin", "/var", "/var/spool/cron", "/root", "/root/.ssh", "/home", "/boot", "/run/x", "/srv", "/mnt", "relative", "/var/lib", "/etc/../etc/x", "/srv/../etc"} {
+		if writableAllowed(bad) {
+			t.Errorf("%s must not be allowed", bad)
+		}
+	}
+	for _, ok := range []string{"/srv/backups", "/home/me/backups", "/var/backups/outpost", "/backup", "/data/outpost backups", "/opt/outpost-backups"} {
+		if !writableAllowed(ok) {
+			t.Errorf("%s should be allowed", ok)
+		}
+	}
+	u := unitTextWith("controller", "Outpost controller", "root", "", []string{"controller", "--data", "/d"}, unitOpts{Writable: []string{"/", "/etc", "/srv/b"}})
+	if strings.Contains(u, "ReadWritePaths=-/\n") || strings.Contains(u, "/etc\n") || !strings.Contains(u, "ReadWritePaths=-/srv/b\n") {
+		t.Errorf("system folders reached the unit:\n%s", u)
+	}
+}
+
+func TestPathAllowedBy(t *testing.T) {
+	if !pathAllowedBy("/mnt/nas/b", "/d", nil) || !pathAllowedBy("/d/backups", "/d", nil) || !pathAllowedBy("/srv/b/x", "/d", []string{"/srv/b"}) {
+		t.Error("a folder inside an allowed one is allowed")
+	}
+	if pathAllowedBy("/srv/backups", "/d", []string{"/srv/b"}) || pathAllowedBy("/mntx", "/d", nil) {
+		t.Error("a name that only starts the same is not inside")
+	}
 }
