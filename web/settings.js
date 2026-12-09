@@ -18,6 +18,7 @@ function shownPlanner(p) {
   const show = (i) => {
     links.forEach((a, j) => { a.classList.toggle('active', i === j); a.setAttribute('aria-current', i === j ? 'true' : 'false'); });
     secs.forEach((x, j) => x.classList.toggle('hidden', i !== j));
+    const strip = links[i].parentElement; if (strip.scrollWidth > strip.clientWidth) strip.scrollLeft = links[i].offsetLeft - (strip.clientWidth - links[i].offsetWidth) / 2; // phone: the strip scrolls sideways, keep the open section's link in view
     try { localStorage.setItem('outpost.settingsSec', links[i].dataset.sec); } catch (e) { /* storage blocked */ }
     if (typeof clampHints === 'function' && typeof page !== 'undefined' && page === 'settings') clampHints();
   };
