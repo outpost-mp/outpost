@@ -391,6 +391,7 @@ function chatRender() {
   const box = $('chat-msgs'), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   const instr = chatCur.instructions ? `<div class="note chat-instr">Instructions for this chat: <i>${esc(chatCur.instructions)}</i> <button class="link-btn" data-instr>Edit</button></div>` : '';
   pvReset();
+  if (!chatCur.busy) delete chatThinkOpen.livetext; // the next answer starts folded again
   if (chatThinkOpen.live) { // the fold opened while it was thinking stays open on the saved answer
     const last = chatCur.messages[chatCur.messages.length - 1];
     if (last && last.role === 'assistant' && last.think) { chatThinkOpen[last.id] = true; delete chatThinkOpen.live; }
@@ -461,6 +462,12 @@ function chatThinkFold(key, label, text) {
   if (!text) return '';
   return `<details class="think" data-tk="${esc(key)}" ${chatThinkOpen[key] ? 'open' : ''}><summary><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-think"/></svg> ${esc(label)}</summary><div class="think-body">${esc(text)}</div></details>`;
 }
+// The answer being written stays behind a fold until it is complete (it appears normally once saved); a click opens it to watch.
+function chatWriteFold(text, secsWriting) {
+  if (!text) return '';
+  const words = (text.match(/\S+/g) || []).length;
+  return `<details class="think wfold" data-tk="livetext" ${chatThinkOpen.livetext ? 'open' : ''}><summary><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-work"/></svg> Writing the answer… ${words.toLocaleString()} word${words === 1 ? '' : 's'}${secsWriting ? ' · ' + secsWriting + ' s' : ''}</summary><div class="chat-text md wfold-body">${md(offerStrip(text))}</div></details>`;
+}
 // The green working bar: fills for real while the prompt is read, otherwise sweeps. The live view is rebuilt every second, which
 // would restart the sweep at its offscreen start each time (a flicker); a negative delay set after each render (inline style attributes are blocked by the CSP) resumes it at the clock's phase.
 function chatWorking(what, detail, pct) {
@@ -490,7 +497,7 @@ function chatRenderLive() {
   if (chatCur.busy === 'running') { liveHTML(`<div class="chat-answer">${chatWorking('Running code', 'on ' + (chatCur.run_on || 'a node'))}${reads}</div>`); return; }
   if (!calls.length && chatLast && chatCur.busy && !chatCur.prompt) { // between the model's last words and the saved answer
     const c = chatLast, reads2 = reads;
-    liveHTML(`<div class="chat-answer">${c.think ? chatThinkFold('live', 'Thought', c.think) : ''}${c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : ''}${reads2}</div>`);
+    liveHTML(`<div class="chat-answer">${c.think ? chatThinkFold('live', 'Thought', c.think) : ''}${chatWriteFold(c.text, 0)}${reads2}</div>`);
     return;
   }
   if (!calls.length) { liveHTML(chatCur.busy === 'waiting' ? `<div class="chat-answer">${chatWorking('Waiting', 'for a free node')}${reads}</div>` : (chatCur.busy ? `<div class="chat-answer">${chatWorking(reads ? 'Reading the project' : 'Working', '')}${reads}</div>` : '')); return; }
@@ -504,8 +511,8 @@ function chatRenderLive() {
   else if (chatCur.loading) bw = chatWorking('Loading the model', `on ${chatCur.loading}, it was unloaded while idle`);
   else bw = chatWorking('Working', '');
   if (c.think) label = c.text ? `Thought for ${secs(c.tThink, c.tWrite)} s` : `Thinking… ${secs(c.tThink)} s`;
-  liveHTML(`${rs}<div class="chat-answer">${chatThinkFold('live', label, c.think)}${c.text ? `<div class="chat-text md">${md(offerStrip(c.text))}</div>` : ''}${bw}${reads}<div class="sub">${esc(c.node || '')}${rate ? ' · ' + esc(rate) : ''}</div></div>`);
-  const tb = el.querySelector('.think[open] .think-body'); if (tb) tb.scrollTop = tb.scrollHeight;
+  liveHTML(`${rs}<div class="chat-answer">${chatThinkFold('live', label, c.think)}${chatWriteFold(c.text, c.tWrite ? secs(c.tWrite) : 0)}${bw}${reads}<div class="sub">${esc(c.node || '')}${rate ? ' · ' + esc(rate) : ''}</div></div>`);
+  const tb = el.querySelector('.think[open] .think-body, .wfold[open] .wfold-body'); if (tb) tb.scrollTop = tb.scrollHeight;
   const box = $('chat-msgs');
   if (box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight;
 }
