@@ -294,6 +294,12 @@ func (c *Controller) proveTrial(id string) {
 	defer cancel()
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "Reply with the single word OK."}}, Params: InferenceParams{MaxTokens: 16}}
 	if _, err := c.runInferenceJob(ctx, id, spec, "llama.cpp trial check", rolloutCallWait); err != nil {
+		c.mu.Lock()
+		hb := c.lastHB[id]
+		c.mu.Unlock()
+		if hb == nil || !hb.InferenceRdy || hb.LoadedModel == "" {
+			return // the model was unloaded or the node went away meanwhile: not the build's fault, the trial stays open
+		}
 		c.settledFailNode(id, "a short model call failed: "+err.Error())
 		return
 	}

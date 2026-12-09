@@ -24,7 +24,12 @@ func (c *Controller) installRuntimeOn(ctx context.Context, id, build string) err
 	if err == nil || build != "" || ctx.Err() != nil {
 		return err // pool members must share one build, so they cannot fall back
 	}
-	c.settledFailNode(id, err.Error()) // when this node was trying a newer build, the trial is over
+	c.mu.Lock()
+	offline := c.conns[id] == nil
+	c.mu.Unlock()
+	if !offline {
+		c.settledFailNode(id, err.Error()) // when this node was trying a newer build, the trial is over
+	}
 	c.mu.Lock()
 	var have *RuntimeInfo
 	if n := c.nodes[id]; n != nil && n.Hello != nil && n.Hello.Runtime != nil {
@@ -61,21 +66,26 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 	// node says so, try older releases (newest first) until one runs, and remember
 	// the one that worked so later loads do not retry the newer ones.
 	explicit := build != ""
+	pick := func() string { return "" }
 	if !explicit {
 		// Settings can hold every node to one build; a node that cannot run that
 		// one is kept to the newer-than-it-can-run ceiling below it, as before.
-		build = c.runtimeCeiling(id, variant)
-		pin := c.llamaPin()
-		if pin == "" {
-			// No pin: the settled build (llama_settled.go), or the newest for a model that needs it.
-			pin = c.settledTarget(ctx, id, variant, hello.Runtime.buildOn(variant))
-		}
-		if pin != "" {
-			build = olderOf(pin, build)
-			if build == "" {
-				build = pin
+		pick = func() string {
+			b := c.runtimeCeiling(id, variant)
+			pin := c.llamaPin()
+			if pin == "" {
+				// No pin: the settled build (llama_settled.go), or the newest for a model that needs it.
+				pin = c.settledTarget(ctx, id, variant, hello.Runtime.buildOn(variant))
 			}
+			if pin != "" {
+				b = olderOf(pin, b)
+				if b == "" {
+					b = pin
+				}
+			}
+			return b
 		}
+		build = pick()
 	}
 	for attempt := 0; ; attempt++ {
 		c.setNodeOp(id, OpStatus{Op: "runtime", Target: variant, State: "preparing"})
@@ -92,7 +102,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 			c.markCUDABad(id)
 			hello.CUDABlocked = true
 			variant, _ = nodeVariant(&hello)
-			build = ""
+			build = pick()
 			continue
 		}
 		if err != nil {
@@ -132,7 +142,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 			c.markCUDABad(id)
 			hello.CUDABlocked = true
 			variant, _ = nodeVariant(&hello)
-			build = ""
+			build = pick()
 			continue
 		}
 		if !explicit && !strings.Contains(err.Error(), "download:") {
@@ -147,7 +157,8 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 		if cv := compatOf(variant); cv != "" {
 			// The node did not say which glibc it has (an older Outpost); the failure did.
 			log.Printf("%s: llama.cpp %s needs a newer glibc (%v); switching to Outpost's compatible build %s", c.nodeLabel(id), rt.Build, err, cv)
-			variant, build = cv, ""
+			variant = cv
+			build = pick()
 			continue
 		}
 		if strings.HasSuffix(variant, "-compat") {
