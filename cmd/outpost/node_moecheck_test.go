@@ -110,13 +110,26 @@ func TestMoeCacheSizeAndVerdict(t *testing.T) {
 		t.Errorf("no room: %d", m)
 	}
 	ml := ModelLoad{CPUMoe: "12"}
-	applyMoeVerdict(&ml, &moeVerdict{Winner: moeFit}, shape, 70*gib, 24*gib)
+	applyMoeVerdict(&ml, &moeVerdict{Winner: moeFit}, shape, 70*gib, 24*gib, false)
 	if ml.CPUMoe != "" {
 		t.Errorf("fit clears the split: %q", ml.CPUMoe)
 	}
-	applyMoeVerdict(&ml, &moeVerdict{Winner: moeCache}, shape, 70*gib, 24*gib)
+	applyMoeVerdict(&ml, &moeVerdict{Winner: moeCache}, shape, 70*gib, 24*gib, true)
 	if ml.CPUMoe != "all" || ml.MoECacheMiB == 0 {
 		t.Errorf("cache: %+v", ml)
+	}
+}
+
+// A "cache" verdict was timed on a build that has the expert cache. On a build without the flag (the
+// node moved to the settled build, or went back) the split Outpost chose stays, so llama-server is not
+// started with an argument it does not know.
+func TestMoeCacheVerdictNeedsFlag(t *testing.T) {
+	const gib = 1 << 30
+	shape := &gguf.Shape{Layers: 40, ExpertBytes: 60 * gib, FullBytesPerToken: 1 << 10}
+	ml := ModelLoad{CPUMoe: "12"}
+	applyMoeVerdict(&ml, &moeVerdict{Winner: moeCache}, shape, 70*gib, 24*gib, false)
+	if ml.CPUMoe != "12" || ml.MoECacheMiB != 0 {
+		t.Errorf("cache applied without the flag: %+v", ml)
 	}
 }
 

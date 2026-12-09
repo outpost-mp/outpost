@@ -512,7 +512,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	if moeWanted(ml, moe.Shape, weights, l.n.hello().RAMBytes, moe.Auto) {
 		moeK = moeKey(rt, detectHardware().checkGPUs(), ml.Name)
 		if v := l.n.savedMoeVerdict(moeK); v != nil {
-			applyMoeVerdict(&ml, v, moe.Shape, weights, moe.Usable)
+			applyMoeVerdict(&ml, v, moe.Shape, weights, moe.Usable, v.Winner == moeCache && l.n.hasServerFlag(rt.ServerPath, moeCacheFlag))
 		} else if !trySpec { // one check per load: drafting is timed on the next one
 			moeCands = l.n.moeCandidates(rt, ml, moe.Shape, weights, moe.Usable)
 		}

@@ -66,6 +66,7 @@ type nodeSleep struct {
 	idleSince time.Time     // start of the current unbroken idle stretch
 	why       string        // what last counted as use
 	nextAsk   time.Time
+	askedAt   time.Time     // when the node last decided to ask; use after this cancels the sleep (goToSleep)
 	holdUntil time.Time     // no tries before this (a suspend that did not happen)
 	note      string        // why the last try failed, for the Nodes page
 	sleeping  bool          // from the controller's yes until the machine is awake again
@@ -155,7 +156,7 @@ func (n *Node) sleepObserve(hb *Heartbeat, now time.Time) bool {
 	}
 	due := s.after > 0 && !s.sleeping && now.Sub(s.idleSince) >= s.after && now.After(s.holdUntil) && now.After(s.nextAsk)
 	if due {
-		s.nextAsk = now.Add(sleepAskAgain)
+		s.nextAsk, s.askedAt = now.Add(sleepAskAgain), now
 	}
 	s.mu.Unlock()
 	return due
@@ -270,9 +271,15 @@ func (n *Node) goToSleep() {
 	}()
 	defer n.closeForSleep()
 
-	// One last look: something may have started here since the request.
+	// One last look: something may have started here since the request. The
+	// controller's yes only covers what it knew when it answered; a message it
+	// sent just before (an install, a recheck, a copy) reset the idle clock here
+	// and may not show in the heartbeat yet.
 	hb := n.buildHeartbeat()
-	why := sleepBusy(&hb)
+	why := s.usedSinceAsk()
+	if why == "" {
+		why = sleepBusy(&hb)
+	}
 	if why == "" {
 		why = n.sleepBusyLocal()
 	}
@@ -310,6 +317,23 @@ func (n *Node) goToSleep() {
 	}
 	hold = time.Now().Add(sleepFailHold)
 	log.Printf("%s Not trying again for %s.", note, formatIdleDuration(sleepFailHold))
+}
+
+// usedSinceAsk is why a sleep the controller agreed to must not happen: the
+// node was used (or the setting changed) after it decided to ask, or it never
+// asked at all ("" = nothing).
+func (s *nodeSleep) usedSinceAsk() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.after == 0:
+		return "sleep when idle is off"
+	case s.askedAt.IsZero():
+		return "this node did not ask to sleep"
+	case s.idleSince.After(s.askedAt):
+		return firstNonEmpty(s.why, "the node was used after it asked")
+	}
+	return ""
 }
 
 // logindSleepCheck reads busctl's answer for the logind manager's IdleHint and

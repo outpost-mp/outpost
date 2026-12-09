@@ -335,12 +335,18 @@ func (l *llamaMgr) moeTrial(rt *runtimeRecord, split ModelLoad, modelPath, op st
 	return loads[winner], epoch, nil
 }
 
-// applyMoeVerdict puts a saved winner into a load whose split Outpost chose itself.
-func applyMoeVerdict(ml *ModelLoad, v *moeVerdict, shape *gguf.Shape, weights int64, usable float64) {
+// applyMoeVerdict puts a saved winner into a load whose split Outpost chose itself. cacheFlag says
+// whether the llama.cpp build installed now has the expert cache: a verdict is kept per variant, not per
+// build, and the node may since have moved to a build without it (the settled build, a rollback). Then
+// the split Outpost chose stays.
+func applyMoeVerdict(ml *ModelLoad, v *moeVerdict, shape *gguf.Shape, weights int64, usable float64, cacheFlag bool) {
 	switch v.Winner {
 	case moeFit:
 		ml.CPUMoe, ml.MoECacheMiB = "", 0
 	case moeCache:
+		if !cacheFlag {
+			return
+		}
 		if m := moeCacheSize(shape, weights, *ml, usable); m > 0 {
 			ml.CPUMoe, ml.MoECacheMiB = "all", m
 		}

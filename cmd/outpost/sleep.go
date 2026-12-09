@@ -86,6 +86,8 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 		return "it is part of a memory pool"
 	case c.pipelines[id] != nil:
 		return "a model is being set up on it"
+	case c.onlyExecNodeLocked(id):
+		return "it is the only node that runs commands"
 	case c.rollout.running() || c.everything.running():
 		return "an update run is in progress"
 	}
@@ -143,6 +145,23 @@ func (c *Controller) onlyAlwaysReadyLocked(id string) string {
 		}
 	}
 	return ""
+}
+
+// onlyExecNodeLocked reports a node with commands on while no other connected
+// node has them on. Nothing wakes a sleeping node because a command needs one
+// (a task's tests, Run code in a chat, a 3D render all look at connected nodes
+// only), so the last such node stays awake.
+func (c *Controller) onlyExecNodeLocked(id string) bool {
+	n := c.nodes[id]
+	if n == nil || !n.ExecEnabled {
+		return false
+	}
+	for other := range c.conns {
+		if o := c.nodes[other]; other != id && o != nil && o.ExecEnabled {
+			return false
+		}
+	}
+	return true
 }
 
 // sleepRequestLocked answers a node that asks to sleep. On yes the node is
