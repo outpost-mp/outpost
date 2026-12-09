@@ -111,7 +111,13 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		sort.SliceStable(ready, func(i, j int) bool {
 			return rank[normDifficulty(specs[ready[i]].Difficulty)] < rank[normDifficulty(specs[ready[j]].Difficulty)]
 		})
-		scores := c.scoreNodes(workers)
+		t.mu.Lock()
+		lang := ""
+		if t.Plan != nil {
+			lang = t.Plan.Language
+		}
+		t.mu.Unlock()
+		scores := c.scoreNodesLang(workers, lang)
 		placed := 0
 		var newGroups []*bonGroup
 		var newSpecs []PlanSubtask
@@ -137,7 +143,13 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			if prefer == "strongest" {
 				diff = "hard"
 			}
-			node := chooseNode(diff, free, scores, time.Since(readySince[id]))
+			node, plain := chooseNodeWhy(diff, free, scores, time.Since(readySince[id]))
+			note := ""
+			if prefer == "strongest" {
+				node = plain // "strongest" means the strongest tier, whatever the scorecard says
+			} else if prefer == "" && node != "" && plain != "" && node != plain {
+				note = scorecardNote(specs[id].ID, scoreOf(free, node), scoreOf(free, plain), scoreLang(lang))
+			}
 			if prefer != "" && prefer != "strongest" {
 				node = c.preferredNode(t, state[id], free, time.Since(readySince[id]))
 			}
@@ -147,6 +159,9 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 			placed++
 			delete(readySince, id)
 			waitingLogged = false
+			if note != "" && prefer == "" {
+				t.logf("info", "%s", note)
+			}
 			t.mu.Lock()
 			st := state[id]
 			now := time.Now()

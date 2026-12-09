@@ -32,3 +32,17 @@ func TestScorecardNoCleanWhenTestsNeededFixes(t *testing.T) {
 		t.Fatalf("a task that needed fix rounds has no clean subtasks: %+v", r)
 	}
 }
+
+func TestCleanRatesThresholdAndLanguage(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir()}
+	sc := c.cardLog()
+	sc.rows["m\x00go"] = &scoreRow{Model: "m", Language: "go", Subtasks: 20, Clean: 10}
+	sc.rows["few\x00go"] = &scoreRow{Model: "few", Language: "go", Subtasks: 19, Clean: 19}
+	got := c.cleanRates([]string{"m", "few", "none"}, " Go ")
+	if len(got) != 1 || got["m"].Clean != 10 {
+		t.Fatalf("got %+v", got)
+	}
+	if len(c.cleanRates([]string{"m"}, "python")) != 0 || len(c.cleanRates([]string{"m"}, "")) != 0 {
+		t.Fatal("another or unknown language must give no rates")
+	}
+}
