@@ -237,10 +237,11 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 // chat; without it (or with none) only chats that are in no project, as before projects had chats.
 func (c *Controller) handleListChats(w http.ResponseWriter, r *http.Request) {
 	f := r.URL.Query().Get("project")
-	if f != "" && f != "all" && f != "none" {
+	me := c.me(r)
+	uid := me.ID
+	if f != "" && f != "all" && f != "none" && c.canUseProject(me, f) {
 		c.ensureMainChat(f)
 	}
-	uid := c.me(r).ID
 	list := c.chatSummariesArch(uid, f, r.URL.Query().Get("archived") == "1")
 	if p := c.getProject(f); p != nil && f != "all" && f != "none" {
 		c.markWaitingThreads(p, uid, list)
