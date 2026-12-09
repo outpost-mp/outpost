@@ -155,6 +155,7 @@ type Hello struct {
 	VulkanAvailable   bool         `json:"vulkan_available"`
 	Glibc             string       `json:"glibc,omitempty"`           // Linux: this machine's glibc version, e.g. "2.35"
 	GPUCheck          *GPUCheck    `json:"gpu_check,omitempty"`       // GPU vs CPU speed on the installed build (node_gpucheck.go)
+	MoEChecks         []MoECheck   `json:"moe_checks,omitempty"`      // where each big mixture-of-experts model's experts go on this node (node_moecheck.go)
 	SpecChecks        []SpecCheck  `json:"spec_checks,omitempty"`     // verdicts on MTP / n-gram drafting per model (node_speccheck.go)
 	NvidiaDriver      string       `json:"nvidia_driver,omitempty"`   // installed NVIDIA driver version (Windows), decides whether the CUDA build is tried
 	IntegratedGPUs    []GPUInfo    `json:"integrated_gpus,omitempty"` // Intel iGPUs and AMD APUs, also listed next to a discrete GPU (then unused); kept apart from GPUs so they never count as VRAM
@@ -467,7 +468,11 @@ type ModelLoad struct {
 	Draft string `json:"draft,omitempty"`
 	// CPUMoe keeps mixture-of-experts weights in system RAM: "" (off), "all"
 	// (--cpu-moe) or a layer count N (--n-cpu-moe N: the experts of the first N layers).
+	// "off" is an explicit no: the node neither adds the argument nor chooses a split itself.
 	CPUMoe string `json:"cpu_moe,omitempty"`
+	// MoECacheMiB is set by the node only (node_moecheck.go): the GPU cache for experts kept in RAM
+	// (--moe-cache-mib), once a speed check showed it is faster. Never taken from the controller.
+	MoECacheMiB int `json:"moe_cache_mib,omitempty"`
 	// SplitMode is how a node with two or more GPUs divides the model between them: "" (llama.cpp's
 	// default, by layers) or "tensor" (every layer split across the GPUs, experimental; opt-in).
 	SplitMode string `json:"split_mode,omitempty"`
@@ -475,6 +480,15 @@ type ModelLoad struct {
 	// SpecType is set by the node only (node_speccheck.go): "draft-mtp" or "ngram-mod" once a
 	// speed check showed it is faster for this model here. Never taken from the controller.
 	SpecType string `json:"spec_type,omitempty"`
+}
+
+// MoECheck is a node's verdict on where one mixture-of-experts model's experts go (node_moecheck.go).
+type MoECheck struct {
+	Model   string  `json:"model"`
+	Winner  string  `json:"winner"` // "split" (Outpost's --n-cpu-moe), "fit" (llama.cpp's own placement) or "cache"
+	TPS     float64 `json:"tps,omitempty"`
+	BaseTPS float64 `json:"base_tps,omitempty"` // the split Outpost would choose without the check
+	Note    string  `json:"note,omitempty"`
 }
 
 // SpecCheck is a node's verdict on drafting without a draft model for one model (node_speccheck.go).

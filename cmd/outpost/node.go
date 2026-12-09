@@ -47,6 +47,8 @@ type Node struct {
 	tune          tuneState                  // a running "Tune this model" (node_tune.go)
 	specMu        sync.Mutex                 // guards speccheck.json and specHelp (node_speccheck.go)
 	specHelp      map[string]map[string]bool // llama-server path -> speculative types its --help lists
+	moeMu         sync.Mutex                 // guards moecheck.json and moeHelp (node_moecheck.go)
+	moeHelp       map[string]bool            // llama-server path + flag -> its --help lists the flag
 	trialNote     string                     // why a fresh update was rolled back, for the next Hello (update_trial.go)
 	trialNoteRead bool
 	local         bool // built-in node run by the controller (controller_localnode.go)
@@ -701,6 +703,7 @@ func (n *Node) hello() Hello {
 		h.GPUCheck = n.currentGPUCheck(hw.checkGPUs())
 		h.GPUTrials = n.gpuTrials(hw.checkGPUs())
 		h.SpecChecks = n.specChecks()
+		h.MoEChecks = n.moeChecks()
 	}
 	if rt := n.currentSD(); rt != nil {
 		h.SDRuntime = &rt.RuntimeInfo

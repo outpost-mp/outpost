@@ -79,6 +79,7 @@ func (n *Node) currentGPUCheck(gpus []GPUInfo) *GPUCheck {
 func (n *Node) clearGPUCheck() {
 	_ = os.Remove(n.gpuCheckFile())
 	n.clearSpecVerdicts()
+	n.clearMoeVerdicts()
 	go n.resendHello()
 }
 

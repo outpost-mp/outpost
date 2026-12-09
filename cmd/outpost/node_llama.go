@@ -479,6 +479,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	plain := ml
 	plain.SpecType = "" // the node alone decides this; a value from the controller is not trusted
 	ml.SpecType = ""
+	plain.MoECacheMiB, ml.MoECacheMiB = 0, 0 // likewise: only the node's own check sets the expert cache
 	if autoDraft {
 		plain.Draft, plain.DraftPath = "", ""
 	}
@@ -500,10 +501,23 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 			ml.SpecType, autoSpec = specTyp, true
 		}
 	}
+	var moe moePlan
 	if beforeSplit == nil {
-		l.n.applyKVFit(&ml, modelPath, weights, true)
+		moe = l.n.applyKVFit(&ml, modelPath, weights, true)
 	}
-	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe
+	// Where the experts of a big mixture-of-experts model go: Outpost's split, or whatever an earlier
+	// speed check on this node found faster; timed once after this load when there is no verdict yet.
+	var moeCands []moeCand
+	moeK := ""
+	if moeWanted(ml, moe.Shape, weights, l.n.hello().RAMBytes, moe.Auto) {
+		moeK = moeKey(rt, detectHardware().checkGPUs(), ml.Name)
+		if v := l.n.savedMoeVerdict(moeK); v != nil {
+			applyMoeVerdict(&ml, v, moe.Shape, weights, moe.Usable)
+		} else if !trySpec { // one check per load: drafting is timed on the next one
+			moeCands = l.n.moeCandidates(rt, ml, moe.Shape, weights, moe.Usable)
+		}
+	}
+	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
 	if err != nil && errors.Is(err, errSuperseded) {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
@@ -527,6 +541,14 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 			// it started without drafting but not with it: stop trying until a newer llama.cpp build
 			l.n.saveSpecVerdict(specK, specVerdict{Model: ml.Name, Type: specTyp, Note: specNoStart, Build: rt.Build, At: time.Now()})
 		}
+	} else if err == nil && len(moeCands) > 0 {
+		var terr error
+		ml, epoch, terr = l.moeTrial(rt, ml, modelPath, op, epoch, moeK, moeCands)
+		if errors.Is(terr, errSuperseded) {
+			log.Printf("load %s: replaced by a newer request", ml.Name)
+			return false
+		}
+		err = terr
 	} else if trySpec {
 		var terr error
 		ml, epoch, terr = l.specTrial(rt, ml, modelPath, op, epoch, specTyp, specK)
@@ -590,7 +612,10 @@ func servingArgs(ml ModelLoad) []string {
 		switch {
 		case ml.CPUMoe == "all":
 			a = append(a, "--cpu-moe")
-		case ml.CPUMoe != "":
+			if ml.MoECacheMiB > 0 {
+				a = append(a, "--moe-cache-mib", strconv.Itoa(ml.MoECacheMiB))
+			}
+		case ml.CPUMoe != "" && ml.CPUMoe != moeOff:
 			a = append(a, "--n-cpu-moe", ml.CPUMoe)
 		}
 	}

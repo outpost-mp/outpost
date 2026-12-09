@@ -494,7 +494,6 @@ func waitPipeline(p *pipeline, d time.Duration) {
 	}
 }
 
-// validCPUMoe accepts "" (off), "all" or a layer count from 1 to 999.
 // validSplitMode normalises a GPU split choice: "" and "layer" mean the default; only "tensor" is
 // another valid value.
 func validSplitMode(v *string) bool {
@@ -508,8 +507,9 @@ func validSplitMode(v *string) bool {
 	return false
 }
 
+// validCPUMoe accepts "" (automatic), "off", "all" or a layer count from 1 to 999.
 func validCPUMoe(v string) bool {
-	if v == "" || v == "all" {
+	if v == "" || v == "all" || v == moeOff {
 		return true
 	}
 	n, err := strconv.Atoi(v)
