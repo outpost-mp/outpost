@@ -1,0 +1,10 @@
+---
+title: Keep a settled llama.cpp build
+status: Built (this PR); untested on the real cluster and with live llama.cpp releases
+size: M
+release: 1.0
+manual: Needs real llama.cpp releases a week apart and several nodes; unit tests (llama_settled_test.go) cover the decision, saving and pruning
+---
+(REL-1 of the 2026-12-09 improvements list) With no pin, every model load used to install llama.cpp's newest release first, and llama.cpp publishes several builds a day, so nodes changed engine almost daily, pooled nodes had to move together and saved speed results (drafting check, Tune profiles, MoE verdicts) were measured on another build. Now the controller keeps one settled build (`cmd/outpost/llama_settled.go`, saved as `runtime/settled.json`). When it is 7 days old, or an admin clicks **Update llama.cpp** (Nodes, Updates, Details), the next node that loads a model on its own installs the newest build as a trial. After it has loaded a model and answered a short call (`proveTrial`), the build waits 24 hours and becomes the settled one, which the other nodes install at their next load; **Move all now** skips the wait. A trial that fails to install, load or answer, or is not proven within 48 hours, is dropped, never tried again, and sends a notification. The pin in Settings still wins; pools (`poolBuild`) use the settled build; a model marked as needing a special build still gets the newest release (`wantNewestBuild`); a node already on a newer build is not moved back. On first use the settled build is the newest one any node runs, so an upgrade installs nothing. The controller keeps the newest three archives per system (`rec-<build>.json` beside each) and serves each node the build it was told to install, so a trial node and the settled nodes do not overwrite each other.
+
+The automatic MoE check keys its verdicts by variant, GPUs and model, not by build, so it is unaffected. Untested: real releases over a week, a trial on a Windows or Mac node, and pooled loads next to a trial.

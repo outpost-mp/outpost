@@ -155,6 +155,6 @@ $('hf-list').onclick = async () => {
 };
 $('hf-repo').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('hf-list').click(); });
 $('rt-check').onclick = async () => {
-  try { const r = await post('/api/runtime/check'); toast(`Newest llama.cpp with binaries: ${r.latest}. Nodes pick it up the next time a model loads.`, 5000); }
+  try { const r = await post('/api/runtime/check'); toast(`Newest llama.cpp with binaries: ${r.latest}.${r.settled && r.settled.build && !r.settled.pin ? ` Nodes stay on ${r.settled.build} until it is about a week old; Update llama.cpp (Nodes, Updates, Details) tries the newest sooner.` : ' Nodes pick it up the next time a model loads.'}`, 7000); }
   catch (e) { toast(e.message); }
 };

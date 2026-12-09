@@ -25,6 +25,12 @@ func (c *Controller) installRuntimeOn(ctx context.Context, id, build string) err
 		return err // pool members must share one build, so they cannot fall back
 	}
 	c.mu.Lock()
+	offline := c.conns[id] == nil
+	c.mu.Unlock()
+	if !offline {
+		c.settledFailNode(id, err.Error()) // when this node was trying a newer build, the trial is over
+	}
+	c.mu.Lock()
 	var have *RuntimeInfo
 	if n := c.nodes[id]; n != nil && n.Hello != nil && n.Hello.Runtime != nil {
 		r := *n.Hello.Runtime
@@ -60,16 +66,26 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 	// node says so, try older releases (newest first) until one runs, and remember
 	// the one that worked so later loads do not retry the newer ones.
 	explicit := build != ""
+	pick := func() string { return "" }
 	if !explicit {
 		// Settings can hold every node to one build; a node that cannot run that
 		// one is kept to the newer-than-it-can-run ceiling below it, as before.
-		build = c.runtimeCeiling(id, variant)
-		if pin := c.llamaPin(); pin != "" {
-			build = olderOf(pin, build)
-			if build == "" {
-				build = pin
+		pick = func() string {
+			b := c.runtimeCeiling(id, variant)
+			pin := c.llamaPin()
+			if pin == "" {
+				// No pin: the settled build (llama_settled.go), or the newest for a model that needs it.
+				pin = c.settledTarget(ctx, id, variant, hello.Runtime.buildOn(variant))
 			}
+			if pin != "" {
+				b = olderOf(pin, b)
+				if b == "" {
+					b = pin
+				}
+			}
+			return b
 		}
+		build = pick()
 	}
 	for attempt := 0; ; attempt++ {
 		c.setNodeOp(id, OpStatus{Op: "runtime", Target: variant, State: "preparing"})
@@ -86,7 +102,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 			c.markCUDABad(id)
 			hello.CUDABlocked = true
 			variant, _ = nodeVariant(&hello)
-			build = ""
+			build = pick()
 			continue
 		}
 		if err != nil {
@@ -107,6 +123,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 		// Mark the install as started before asking for it: the wait below would otherwise read the
 		// result of an earlier install of this variant (another build) as this one's.
 		c.setNodeOp(id, OpStatus{Op: "runtime", Target: variant, State: "downloading", BytesTotal: rt.Bytes})
+		c.setServe(id, rt)
 		if err := nc.send("runtime.install", RuntimeInstall{Build: rt.Build, Variant: variant, Archive: rt.Archive, SHA256: rt.SHA256, Bytes: rt.Bytes}); err != nil {
 			return err
 		}
@@ -125,7 +142,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 			c.markCUDABad(id)
 			hello.CUDABlocked = true
 			variant, _ = nodeVariant(&hello)
-			build = ""
+			build = pick()
 			continue
 		}
 		if !explicit && !strings.Contains(err.Error(), "download:") {
@@ -140,7 +157,8 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 		if cv := compatOf(variant); cv != "" {
 			// The node did not say which glibc it has (an older Outpost); the failure did.
 			log.Printf("%s: llama.cpp %s needs a newer glibc (%v); switching to Outpost's compatible build %s", c.nodeLabel(id), rt.Build, err, cv)
-			variant, build = cv, ""
+			variant = cv
+			build = pick()
 			continue
 		}
 		if strings.HasSuffix(variant, "-compat") {
@@ -204,6 +222,24 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 		return b, nil
 	}
 	b := commonBuild(rels, variants)
+	// The pool shares the settled build (a week old, so usually past the recent list: ensureRuntimeBuild
+	// asks for it by name) unless it is in the list and one of the variants has no binary in it.
+	if sb := c.settledPoolBuild(members, b); sb != "" {
+		listed, all := false, true
+		for _, r := range rels {
+			if r.TagName == sb {
+				listed = true
+				for _, v := range variants {
+					if name, _, _ := assetFor([]ghRelease{r}, v, sb); name == "" {
+						all = false
+					}
+				}
+			}
+		}
+		if !listed || all {
+			return sb, nil
+		}
+	}
 	if b == "" {
 		return "", fmt.Errorf("no recent llama.cpp release has builds for all of: %s", strings.Join(variants, ", "))
 	}

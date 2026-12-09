@@ -1,0 +1,484 @@
+package main
+
+// A settled llama.cpp build. Without a pin in Settings, nodes used to install the newest llama.cpp release
+// before every model load, and llama.cpp publishes several builds a day. Now the controller keeps one
+// "settled" build for every node and moves it rarely: when the settled build is 7 days old (or an admin clicks
+// Update llama.cpp), the next node that loads a model on its own tries the newest build first. When that node
+// has loaded a model and answered a short call, the build waits a day more and then becomes the settled one,
+// which the other nodes pick up at their next load. A failed trial is never tried again. A pin in Settings
+// wins over all of this, a model marked as needing a special build still gets the newest release, and pools
+// always use the settled build so every member speaks the same protocol.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+)
+
+// Timings, shortened by tests.
+var (
+	settledMinAge = 7 * 24 * time.Hour // a settled build is kept at least this long
+	settledSoak   = 24 * time.Hour     // a proven trial build waits this long before the rest follow
+	trialExpiry   = 48 * time.Hour     // a trial that never proves itself is dropped
+)
+
+type settledState struct {
+	Build      string            `json:"build"` // the build every node is held to
+	Since      time.Time         `json:"since"`
+	Trial      string            `json:"trial,omitempty"` // a newer build being tried on one node
+	TrialNode  string            `json:"trial_node,omitempty"`
+	TrialStart time.Time         `json:"trial_start,omitempty"`
+	Proven     time.Time         `json:"proven,omitempty"` // the trial node loaded a model and answered a call
+	Force      bool              `json:"force,omitempty"`  // an admin asked to move now
+	Failed     map[string]string `json:"failed,omitempty"` // build -> why it is not tried again
+}
+
+// buildNewer says whether a is a newer llama.cpp tag than b (unnumbered tags count as different = newer).
+func buildNewer(a, b string) bool {
+	na, nb := buildNumber(a), buildNumber(b)
+	if na >= 0 && nb >= 0 {
+		return na > nb
+	}
+	return a != b
+}
+
+func highestBuild(have []string) string {
+	best := ""
+	for _, h := range have {
+		if h != "" && (best == "" || buildNewer(h, best)) {
+			best = h
+		}
+	}
+	return best
+}
+
+func (st *settledState) fail(build, why string) {
+	if st.Failed == nil {
+		st.Failed = map[string]string{}
+	}
+	if len(st.Failed) >= 20 {
+		st.Failed = map[string]string{}
+	}
+	st.Failed[build] = why
+	if st.Trial == build {
+		st.Trial, st.TrialNode, st.TrialStart, st.Proven = "", "", time.Time{}, time.Time{}
+	}
+}
+
+func (st *settledState) settle(now time.Time) {
+	st.Build, st.Since = st.Trial, now
+	st.Trial, st.TrialNode, st.TrialStart, st.Proven = "", "", time.Time{}, time.Time{}
+}
+
+// decide returns the build node should run (empty when nothing is known and the caller should use the
+// newest) and says whether the state changed. have lists the builds the nodes run now; newest is the newest
+// release that has a binary for the node's variant.
+func (st *settledState) decide(now time.Time, node, newest string, have []string) (string, bool) {
+	changed := false
+	if st.Build == "" {
+		if st.Build = highestBuild(have); st.Build == "" {
+			st.Build = newest
+		}
+		if st.Build == "" {
+			return "", false
+		}
+		st.Since, changed = now, true
+	}
+	if st.Trial != "" && st.Proven.IsZero() && now.Sub(st.TrialStart) > trialExpiry {
+		st.fail(st.Trial, "the trial node did not prove it within 48 hours")
+		changed = true
+	}
+	if st.Trial != "" && !st.Proven.IsZero() && now.Sub(st.Proven) >= settledSoak {
+		st.settle(now)
+		changed = true
+	}
+	if st.Trial == "" && newest != "" && st.Failed[newest] == "" && buildNewer(newest, st.Build) && (st.Force || now.Sub(st.Since) >= settledMinAge) {
+		st.Trial, st.TrialNode, st.TrialStart, st.Proven, st.Force = newest, node, now, time.Time{}, false
+		changed = true
+	}
+	if st.Trial != "" && node == st.TrialNode {
+		return st.Trial, changed
+	}
+	return st.Build, changed
+}
+
+// ---- controller side ----
+
+func (c *Controller) settledPath() string { return filepath.Join(c.runtimeDir(), "settled.json") }
+
+// settledLockedLoad reads the saved state once. The caller holds rtCache.stMu.
+func (c *Controller) settledLockedLoad() *settledState {
+	rc := c.rtCache
+	if !rc.stLoaded {
+		rc.stLoaded = true
+		if c.dataDir != "" {
+			if b, err := os.ReadFile(c.settledPath()); err == nil {
+				_ = json.Unmarshal(b, &rc.st)
+			}
+		}
+	}
+	return &rc.st
+}
+
+func (c *Controller) settledSaveLocked() {
+	if c.dataDir == "" {
+		return
+	}
+	b, _ := json.MarshalIndent(&c.rtCache.st, "", "  ")
+	_ = os.MkdirAll(c.runtimeDir(), 0o755)
+	if err := writeFileAtomic(c.settledPath(), b, 0o644); err != nil {
+		log.Printf("settled llama.cpp build: not saved: %v", err)
+	}
+}
+
+// builds the nodes run now, read under c.mu (and released before the settled lock is taken).
+func (c *Controller) nodeBuilds() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var have []string
+	for _, n := range c.nodes {
+		if n != nil && n.Hello != nil && n.Hello.Runtime != nil {
+			have = append(have, n.Hello.Runtime.Build)
+		}
+	}
+	return have
+}
+
+// buildOn is the build a node's hello reports for variant ("" when it runs another variant or none).
+func (r *RuntimeInfo) buildOn(variant string) string {
+	if r == nil || r.Variant != variant {
+		return ""
+	}
+	return r.Build
+}
+
+type ctxNewestKey struct{}
+
+// wantNewestBuild marks a load (a model that needs a special build) that takes the newest release.
+func wantNewestBuild(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ctxNewestKey{}, true)
+}
+
+// settledTarget is the build node id should run for a normal load, or "" when it is unknown.
+// A node already on a newer build than the settled one stays there (a trial that has not failed, or a
+// special-build model's build): nothing moves a node backwards except a failed trial.
+func (c *Controller) settledTarget(ctx context.Context, id, variant, cur string) string {
+	if v, _ := ctx.Value(ctxNewestKey{}).(bool); v {
+		return ""
+	}
+	newest := ""
+	if rels, err := c.latestReleases(ctx, false); err == nil {
+		newest, _, _, _ = newestAsset(rels, variant)
+	}
+	have := c.nodeBuilds()
+	rc := c.rtCache
+	rc.stMu.Lock()
+	defer rc.stMu.Unlock()
+	st := c.settledLockedLoad()
+	was := st.Trial
+	target, changed := st.decide(time.Now(), id, newest, have)
+	if changed {
+		c.settledSaveLocked()
+		if st.Trial != "" && st.Trial != was {
+			log.Printf("llama.cpp %s is on trial on %s; the other nodes stay on %s", st.Trial, c.nodeLabel(id), st.Build)
+		}
+	}
+	if cur != "" && target != "" && st.Failed[cur] == "" && buildNumber(cur) > buildNumber(target) && buildNumber(target) >= 0 {
+		return cur
+	}
+	return target
+}
+
+// settledPoolBuild is the build pooled nodes share: the settled one, set from the nodes' builds on first use.
+func (c *Controller) settledPoolBuild(members []string, fallback string) string {
+	have := c.nodeBuilds()
+	rc := c.rtCache
+	rc.stMu.Lock()
+	defer rc.stMu.Unlock()
+	st := c.settledLockedLoad()
+	if st.Build == "" {
+		b := highestBuild(have)
+		if b == "" {
+			b = fallback
+		}
+		if b == "" {
+			return ""
+		}
+		st.Build, st.Since = b, time.Now()
+		c.settledSaveLocked()
+	}
+	return st.Build
+}
+
+// settledTrialOf returns the build on trial on node id, or "".
+func (c *Controller) settledTrialOf(id string) string {
+	rc := c.rtCache
+	rc.stMu.Lock()
+	defer rc.stMu.Unlock()
+	st := c.settledLockedLoad()
+	if st.Trial != "" && st.TrialNode == id {
+		return st.Trial
+	}
+	return ""
+}
+
+// settledFailNode drops the trial when the node it runs on could not install or load it.
+func (c *Controller) settledFailNode(id, why string) {
+	rc := c.rtCache
+	rc.stMu.Lock()
+	st := c.settledLockedLoad()
+	build := st.Trial
+	if build == "" || st.TrialNode != id {
+		rc.stMu.Unlock()
+		return
+	}
+	st.fail(build, why)
+	c.settledSaveLocked()
+	rc.stMu.Unlock()
+	c.settledNotify(build, why)
+}
+
+// settledFailBuild drops build when it is the trial, whichever node ran it.
+func (c *Controller) settledFailBuild(build, why string) {
+	rc := c.rtCache
+	rc.stMu.Lock()
+	st := c.settledLockedLoad()
+	if st.Trial != build {
+		rc.stMu.Unlock()
+		return
+	}
+	st.fail(build, why)
+	c.settledSaveLocked()
+	rc.stMu.Unlock()
+	c.settledNotify(build, why)
+}
+
+func (c *Controller) settledNotify(build, why string) {
+	log.Printf("llama.cpp %s failed its trial: %s; nodes stay on the settled build", build, why)
+	go c.deliverNotification("update_failed", "llama.cpp "+build+" was not adopted", fmt.Sprintf("The trial of llama.cpp %s failed: %s. Nodes stay on the settled build and %s is not tried again.", build, why, build), "")
+}
+
+// proveTrial runs after a model loaded on node id: when the node runs the trial build, one short call must
+// answer before the build counts as proven.
+func (c *Controller) proveTrial(id string) {
+	trial := c.settledTrialOf(id)
+	if trial == "" {
+		return
+	}
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		c.mu.Lock()
+		hb := c.lastHB[id]
+		on := ""
+		if n := c.nodes[id]; n != nil && n.Hello != nil && n.Hello.Runtime != nil {
+			on = n.Hello.Runtime.Build
+		}
+		c.mu.Unlock()
+		if on != trial {
+			return // the node is not on the trial build (an older load): nothing to prove
+		}
+		if hb != nil && hb.InferenceRdy && hb.LoadedModel != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), rolloutCallWait)
+	defer cancel()
+	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "Reply with the single word OK."}}, Params: InferenceParams{MaxTokens: 16}}
+	if _, err := c.runInferenceJob(ctx, id, spec, "llama.cpp trial check", rolloutCallWait); err != nil {
+		c.mu.Lock()
+		hb := c.lastHB[id]
+		c.mu.Unlock()
+		if hb == nil || !hb.InferenceRdy || hb.LoadedModel == "" {
+			return // the model was unloaded or the node went away meanwhile: not the build's fault, the trial stays open
+		}
+		c.settledFailNode(id, "a short model call failed: "+err.Error())
+		return
+	}
+	rc := c.rtCache
+	rc.stMu.Lock()
+	defer rc.stMu.Unlock()
+	if st := c.settledLockedLoad(); st.Trial == trial && st.TrialNode == id && st.Proven.IsZero() {
+		st.Proven = time.Now()
+		c.settledSaveLocked()
+		log.Printf("llama.cpp %s loaded a model and answered on %s; the other nodes follow in about a day", trial, c.nodeLabel(id))
+	}
+}
+
+// settledView is what the web UI shows about the settled build.
+type settledView struct {
+	Build     string    `json:"build"`
+	Since     time.Time `json:"since,omitempty"`
+	MovesAt   time.Time `json:"moves_at,omitempty"` // when the settled build may next be replaced (no trial yet)
+	Trial     string    `json:"trial,omitempty"`
+	TrialNode string    `json:"trial_node,omitempty"`
+	Proven    bool      `json:"proven,omitempty"`
+	FollowsAt time.Time `json:"follows_at,omitempty"` // when the rest follow a proven trial
+	Failed    []string  `json:"failed,omitempty"`
+	Pin       string    `json:"pin,omitempty"`
+	Force     bool      `json:"force,omitempty"`
+}
+
+func (c *Controller) settledStatus() settledView {
+	pin := c.llamaPin()
+	rc := c.rtCache
+	rc.stMu.Lock()
+	st := *c.settledLockedLoad()
+	rc.stMu.Unlock()
+	v := settledView{Build: st.Build, Since: st.Since, Trial: st.Trial, Proven: !st.Proven.IsZero(), Pin: pin, Force: st.Force}
+	if st.Build != "" && st.Trial == "" {
+		v.MovesAt = st.Since.Add(settledMinAge)
+	}
+	if v.Proven {
+		v.FollowsAt = st.Proven.Add(settledSoak)
+	}
+	if st.Trial != "" {
+		v.TrialNode = c.nodeLabel(st.TrialNode)
+	}
+	for b := range st.Failed {
+		v.Failed = append(v.Failed, b)
+	}
+	return v
+}
+
+// settledAction handles "update" (try the newest build at the next load) and "promote" (let the rest follow a proven trial now).
+func (c *Controller) settledAction(action string) error {
+	if c.llamaPin() != "" {
+		return fmt.Errorf("a llama.cpp build is pinned in Settings; clear the pin first")
+	}
+	rc := c.rtCache
+	rc.stMu.Lock()
+	defer rc.stMu.Unlock()
+	st := c.settledLockedLoad()
+	switch action {
+	case "update":
+		if st.Trial != "" {
+			return fmt.Errorf("llama.cpp %s is already on trial", st.Trial)
+		}
+		st.Force = true
+	case "promote":
+		if st.Trial == "" || st.Proven.IsZero() {
+			return fmt.Errorf("no trial build has proven itself yet")
+		}
+		st.settle(time.Now())
+	default:
+		return fmt.Errorf("unknown action")
+	}
+	c.settledSaveLocked()
+	return nil
+}
+
+// ---- several builds on the controller ----
+// A trial node and the settled nodes of one variant run different builds, so the controller keeps the
+// newest few archives per variant (each with a rec-<build>.json beside it) instead of one.
+
+const keptBuilds = 3
+
+func (c *Controller) recFile(variant, build string) string {
+	if !llamaBuildRe.MatchString(build) {
+		return ""
+	}
+	return filepath.Join(c.runtimeDir(), variant, "rec-"+build+".json")
+}
+
+func (c *Controller) readRec(path string) *RuntimeRec {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var r RuntimeRec
+	if json.Unmarshal(b, &r) != nil || r.Archive == "" || r.Archive != filepath.Base(r.Archive) {
+		return nil
+	}
+	return &r
+}
+
+// keptRec returns the stored record for a build that is still on disk, or nil.
+func (c *Controller) keptRec(variant, build, repo string) *RuntimeRec {
+	p := c.recFile(variant, build)
+	if p == "" {
+		return nil
+	}
+	r := c.readRec(p)
+	if r == nil || r.Build != build || r.Variant != variant || (r.Repo != repo && !(r.Repo == "" && repo == llamaDefaultRepo)) {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(c.runtimeDir(), variant, r.Archive)); err != nil {
+		return nil
+	}
+	return r
+}
+
+// saveKeptRec stores rec beside its archive and removes the archives of older builds, keeping the newest
+// keptBuilds and the settled and trial builds.
+func (c *Controller) saveKeptRec(rec *RuntimeRec) {
+	p := c.recFile(rec.Variant, rec.Build)
+	if p == "" {
+		// A tag with odd characters cannot be a file name: keep only this one, as before.
+		dir := filepath.Join(c.runtimeDir(), rec.Variant)
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			if e.Name() != rec.Archive && e.Name() != "runtime.json" {
+				os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+		return
+	}
+	b, _ := json.MarshalIndent(rec, "", "  ")
+	_ = writeFileAtomic(p, b, 0o644)
+	dir := filepath.Dir(p)
+	protect := map[string]bool{rec.Build: true}
+	if c.dataDir != "" {
+		c.rtCache.stMu.Lock()
+		st := c.settledLockedLoad()
+		protect[st.Build], protect[st.Trial] = true, true
+		c.rtCache.stMu.Unlock()
+	}
+	entries, _ := os.ReadDir(dir)
+	var recs []*RuntimeRec
+	for _, e := range entries {
+		if n := e.Name(); len(n) > 9 && n[:4] == "rec-" {
+			if r := c.readRec(filepath.Join(dir, n)); r != nil {
+				recs = append(recs, r)
+			}
+		}
+	}
+	sort.Slice(recs, func(i, j int) bool { return recs[i].Downloaded.After(recs[j].Downloaded) })
+	keep := map[string]bool{"runtime.json": true}
+	for i, r := range recs {
+		if i < keptBuilds || protect[r.Build] {
+			keep[r.Archive], keep["rec-"+r.Build+".json"] = true, true
+		}
+	}
+	for _, e := range entries {
+		if !keep[e.Name()] {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// setServe remembers which archive node id fetches next for variant (the build it was told to install).
+func (c *Controller) setServe(id string, rt *RuntimeRec) {
+	rc := c.rtCache
+	rc.mu.Lock()
+	if rc.serve == nil {
+		rc.serve = map[string]string{}
+	}
+	rc.serve[id+"|"+rt.Variant] = rt.Archive
+	rc.mu.Unlock()
+}
+
+func (c *Controller) serveFor(id, variant string) string {
+	rc := c.rtCache
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	return rc.serve[id+"|"+variant]
+}
