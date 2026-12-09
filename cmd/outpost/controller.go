@@ -265,7 +265,11 @@ func runController(args []string) error {
 	}
 	checkTrial(c.agentDir(), os.Args[1:]) // roll back if a fresh update keeps crashing (update_trial.go)
 	go trialHealthy(c.agentDir())
-	launchNewest(c.agentDir(), os.Args[1:]) // switch to an installed update, if newer
+	launchNewest(c.agentDir(), os.Args[1:])                           // switch to an installed update, if newer
+	if err := checkStateSchema(c.dataDir, c.agentDir()); err != nil { // newer data than this version reads (state_schema.go)
+		return err
+	}
+	writeStateMark(c.dataDir)
 	c.loadReleases()
 	c.loadSessions()
 	c.loadAPITokens()

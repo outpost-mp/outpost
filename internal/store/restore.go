@@ -16,6 +16,12 @@ import (
 // restored model records are merged into models/ one by one. It returns how many files were restored and where
 // the old copies went ("" when there was nothing to move aside).
 func RestoreStaged(r io.Reader, dir, pass string) (int, string, error) {
+	return RestoreStagedChecked(r, dir, pass, nil)
+}
+
+// RestoreStagedChecked is RestoreStaged with a check run on the unpacked backup before anything in dir is touched;
+// an error from it stops the restore and leaves dir exactly as it was.
+func RestoreStagedChecked(r io.Reader, dir, pass string, check func(stage string) error) (int, string, error) {
 	stamp := time.Now().Format("20060102-150405")
 	stage := filepath.Join(dir, ".restore-"+stamp)
 	if err := os.MkdirAll(stage, 0o700); err != nil {
@@ -25,6 +31,11 @@ func RestoreStaged(r io.Reader, dir, pass string) (int, string, error) {
 	n, err := RestoreBackup(r, stage, pass)
 	if err != nil {
 		return 0, "", err
+	}
+	if check != nil {
+		if err := check(stage); err != nil {
+			return 0, "", err
+		}
 	}
 	aside := filepath.Join(dir, ".before-restore-"+stamp)
 	moved := false

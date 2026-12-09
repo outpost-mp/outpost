@@ -219,7 +219,7 @@ groups, templates, pictures and 3D models were missing from backups: make a new 
 sudo outpost install controller --restore outpost-backup-….opb
 ```
 
-(add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
+(add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup; if that stops a running controller service it starts it again afterwards, or prints the command; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
 prompt). The backup is unpacked beside the data folder first and only put in place once all of it has been read,
 so a wrong passphrase or a damaged file changes nothing. With `--force` the running controller service is stopped
 first, and whatever was there (including files that were deleted after the backup) is moved to
@@ -233,6 +233,11 @@ list...) to `agent/state-before-<version>/` in the data folder, keeping the last
 if that copy fails. *Rollback* does not put them back by itself, because that would also undo changes made since
 (new users, new tokens). To undo by hand after a rollback: stop the controller, copy the files from the newest
 `state-before-<version>` over the data folder, start it.
+The data folder also holds `state-schema.json`: the state format number and the version that last wrote it. A
+controller that finds a **higher** format than it reads refuses to start (it would rewrite newer data in the older
+shape) and the message names the `state-before-<version>` copy to put back, or says to install the newer version
+again. A restore refuses a backup made with a higher format before it changes anything. The number rises only when
+an older version would misread what a newer one wrote, which has not happened yet (it is 1).
 *Nightly backup* writes a copy to a folder on the controller (for example an NFS mount) about every
 24 hours and keeps the last 7. Its passphrase is stored encrypted with `secret.key`. Each copy is read back
 right after it is written (decrypted and unpacked in memory, nothing restored), and the Backup card says

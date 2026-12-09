@@ -69,7 +69,7 @@ func TestBackupRestoreRoundTripOfControllerState(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := t.TempDir()
-	if _, _, err := restoreStaged(&buf, dst, "correct horse"); err != nil {
+	if _, _, err := restoreStaged(&buf, dst, "correct horse", nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range files {

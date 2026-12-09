@@ -180,7 +180,7 @@ func installController(args []string) error {
 		if *restore == "" {
 			return errors.New("--no-service goes with --restore")
 		}
-		return runRestore(*restore, *data, *force)
+		return runRestore(*restore, *data, *force, true)
 	}
 	if err := copySelfToBin(); err != nil {
 		return err
@@ -189,7 +189,7 @@ func installController(args []string) error {
 		return err
 	}
 	if *restore != "" {
-		if err := runRestore(*restore, *data, *force); err != nil {
+		if err := runRestore(*restore, *data, *force, false); err != nil {
 			return err
 		}
 	}
