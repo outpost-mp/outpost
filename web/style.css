@@ -319,6 +319,8 @@ button.new-task[aria-expanded="true"] { border-color: var(--muted); }
 .setup ul.steps .tick { width: 16px; text-align: center; color: var(--muted); }
 .setup ul.steps li.done .tick { color: var(--good); }
 .setup ul.steps .st { flex: 1; }
+.setup-live { display: grid; gap: 4px; margin-top: 6px; font-size: 12px; }
+.setup-live.bad { color: var(--bad); }
 
 /* ---------- task thread ---------- */
 .page-task { display: flex; flex-direction: column; height: 100vh; min-height: 0; }

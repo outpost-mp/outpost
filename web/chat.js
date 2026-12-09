@@ -100,9 +100,33 @@ function setupCardHTML() {
   const target = online.find((n) => !(n.heartbeat && n.heartbeat.loaded_model)) || online[0];
   const row = (id, done, text, action) => (done || !setupGone.includes(id))
     ? `<li class="${done ? 'done' : ''}"><span class="tick" aria-hidden="true">${done ? '✓' : '○'}</span><span class="st">${text}</span>${action || ''}${done ? '' : `<button type="button" class="setup-x" data-act="setup-dismiss" data-id="${id}" aria-label="Dismiss this step" title="Dismiss this step">✕</button>`}</li>` : '';
+  // Live state of the model row: what a node is doing now (same data as the Nodes tab), or why it stopped.
+  const modelLive = (() => {
+    for (const n of online) {
+      const o = state.ops && state.ops[n.id];
+      if (!o || !o.op) continue;
+      const lf = o.last_failure && (Date.now() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
+      if (lf) return { err: lf.error, node: n };
+      if (o.state === 'failed' && (Date.now() - new Date(o.updated)) < 3600000) return { err: o.error, node: n };
+    }
+    for (const n of online) {
+      const o = state.ops && state.ops[n.id];
+      if (o && ['runtime', 'model.push', 'model.fetch', 'model.load'].includes(o.op) && opActive(n)) return { o, node: n };
+    }
+    const n = online.find((x) => x.heartbeat && x.heartbeat.loaded_model && x.heartbeat.inference_ready === false);
+    return n ? { o: { op: 'model.load', state: 'loading', target: n.heartbeat.loaded_model }, node: n } : null;
+  })();
+  const liveHTML = (l) => {
+    if (l.err) return `<div class="setup-live bad"><span>Model setup on ${esc(nodeName(l.node))} failed: ${esc(l.err)}</span></div>`;
+    const o = l.o, what = { runtime: 'Installing llama.cpp', 'model.push': 'Copying model from controller', 'model.fetch': 'Downloading from Hugging Face', 'model.load': 'Loading model into memory' }[o.op] || o.op;
+    const pct = o.bytes_total ? 100 * o.bytes_done / o.bytes_total : (o.state === 'loading' ? 100 : 0);
+    const nums = o.bytes_total ? ` ${Math.round(pct)}% (${bytes(o.bytes_done)} of ${bytes(o.bytes_total)})` : '…';
+    const wait = o.op === 'model.load' ? 'Waiting for the model to start answering.' : o.op === 'runtime' ? 'The model downloads next.' : 'It loads when the download finishes.';
+    return `<div class="setup-live"><span>${esc(what)}${o.target ? ' · ' + esc(o.target) : ''}${nums}</span>${bar(pct, 'good')}<span class="hint">${wait} Details on the <a href="#/nodes">Nodes</a> page.</span></div>`;
+  };
   const steps = [
     row('node', hasNode, hasNode ? `${online.length} node${online.length === 1 ? '' : 's'} online` : state.nodes.length ? 'A node to run models on (yours are offline)' : 'A node to run models on', hasNode ? '' : `<button class="small primary" data-act="setup-add">Add a node</button>${state.nodes.some((n) => n.local) ? '' : ' <button class="small" data-act="setup-local">Use this controller</button>'}`),
-    row('model', hasModel, hasModel ? 'A model is ready' : 'A model loaded on a node', hasModel ? '' : hasNode ? `<button class="small primary" data-act="best" data-id="${esc(target.id)}">Pick a model for ${esc(nodeName(target))}</button>` : '<span class="hint">after a node is online</span>'),
+    row('model', hasModel, hasModel ? 'A model is ready' : 'A model loaded on a node' + (modelLive ? liveHTML(modelLive) : ''), hasModel ? '' : hasNode ? `${modelLive && !modelLive.err ? '' : `<button class="small primary" data-act="best" data-id="${esc(target.id)}">Pick a model for ${esc(nodeName(target))}</button>`}` : '<span class="hint">after a node is online</span>'),
     row('key', hasKey, hasKey ? 'Cloud key saved' : 'Optional: a Claude or OpenRouter key. Not needed, a node plans for free.', hasKey ? '' : '<a class="small" href="#/settings">Settings</a>'),
   ].filter(Boolean);
   if (!steps.length) return '';
