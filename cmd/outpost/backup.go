@@ -29,7 +29,10 @@ type backupCheck struct {
 }
 
 // runRestore is `outpost install controller --restore FILE`.
-func runRestore(file, dir string, force bool) error {
+//
+// With noService (--no-service) the restore is the only step: a controller service it had to stop is started
+// again afterwards, or the exact command to do it is printed, so the machine is not left without a controller.
+func runRestore(file, dir string, force, noService bool) error {
 	if _, err := os.Stat(filepath.Join(dir, "admin.json")); err == nil && !force {
 		return fmt.Errorf("%s already holds a controller; restore is for a fresh machine (add --force to overwrite)", dir)
 	}
@@ -45,10 +48,20 @@ func runRestore(file, dir string, force bool) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	stopped := false
 	if force {
-		stopControllerService() // a running controller would write its old state back over the restore
+		stopped = stopControllerService() // a running controller would write its old state back over the restore
 	}
-	n, aside, err := restoreStaged(f, dir, pass)
+	n, aside, err := restoreStaged(f, dir, pass, checkBackupSchema)
+	if stopped && noService {
+		// Start it again whenever the data folder is whole: after a restore, or after a restore that was refused
+		// before anything moved. After one that stopped partway it is not, so only say how.
+		if err == nil || aside == "" {
+			startAfterRestore()
+		} else {
+			fmt.Println("The outpost-controller service was stopped for the restore and has not been started, because the restore stopped partway. Once the data is right: sudo systemctl start outpost-controller")
+		}
+	}
 	if err != nil {
 		if aside != "" {
 			return fmt.Errorf("%w (the restore stopped partway; what it had already replaced is in %s)", err, aside)
@@ -60,6 +73,15 @@ func runRestore(file, dir string, force bool) error {
 		fmt.Printf("What was there before is kept in %s (delete it once you are happy with the restore).\n", aside)
 	}
 	return nil
+}
+
+// startAfterRestore starts the controller service that a --no-service restore stopped, or says how.
+func startAfterRestore() {
+	if out, err := exec.Command("systemctl", "start", "outpost-controller").CombinedOutput(); err != nil {
+		fmt.Printf("The outpost-controller service was stopped for the restore and could not be started again (%v: %s). Start it with: sudo systemctl start outpost-controller\n", err, strings.TrimSpace(string(out)))
+		return
+	}
+	fmt.Println("The outpost-controller service was stopped for the restore and has been started again.")
 }
 
 // ---- web ----
@@ -244,13 +266,18 @@ func (c *Controller) backupLoop() {
 // stopControllerService stops a running outpost-controller service before a restore over its data folder
 // (Linux with systemd; elsewhere or when there is no such service this does nothing). The install that follows
 // starts it again.
-func stopControllerService() {
+func stopControllerService() bool {
 	if runtime.GOOS != "linux" {
-		return
+		return false
+	}
+	if exec.Command("systemctl", "is-active", "--quiet", "outpost-controller").Run() != nil {
+		return false // not running (or no such service): nothing to stop, nothing to start again
 	}
 	if out, err := exec.Command("systemctl", "stop", "outpost-controller").CombinedOutput(); err != nil {
 		log.Printf("restore: could not stop outpost-controller (%v: %s); stop the controller yourself first if it runs", err, strings.TrimSpace(string(out)))
+		return false
 	}
+	return true
 }
 
 // saveStateBeforeUpdate copies the controller's small state files (settings, accounts, tokens, node list...)

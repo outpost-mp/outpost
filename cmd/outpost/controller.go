@@ -265,7 +265,15 @@ func runController(args []string) error {
 	}
 	checkTrial(c.agentDir(), os.Args[1:]) // roll back if a fresh update keeps crashing (update_trial.go)
 	go trialHealthy(c.agentDir())
-	launchNewest(c.agentDir(), os.Args[1:]) // switch to an installed update, if newer
+	launchNewest(c.agentDir(), os.Args[1:])                           // switch to an installed update, if newer
+	if err := checkStateSchema(c.dataDir, c.agentDir()); err != nil { // newer data than this version reads (state_schema.go)
+		// Exit with the "quit" code: the service unit does not restart on it (RestartPreventExitStatus), so the
+		// message is read once instead of scrolling past every 3 seconds.
+		fmt.Fprintln(os.Stderr, "outpost: "+err.Error())
+		log.Printf("refusing to start: %v", err)
+		os.Exit(exitQuit)
+	}
+	writeStateMark(c.dataDir)
 	c.loadReleases()
 	c.loadSessions()
 	c.loadAPITokens()
