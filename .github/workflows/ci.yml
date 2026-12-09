@@ -35,6 +35,37 @@ jobs:
       - name: Vet, unit tests, JavaScript syntax, cross-build
         run: sh testing/run_all.sh fast
 
+  e2e-pr:
+    # A short browser subset for pull requests that change web/ (the full set runs nightly, e2e.yml). Informational: do not
+    # make it a required check, a flaky browser script must not block a merge.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Does this pull request change web/ ?
+        id: web
+        run: |
+          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -q '^web/'; then echo "run=yes" >> "$GITHUB_OUTPUT"; else echo "run=no" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.web.outputs.run == 'yes'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - if: steps.web.outputs.run == 'yes'
+        name: Playwright
+        run: |
+          python3 -m pip install --user playwright
+          python3 -m playwright install --with-deps chromium
+      - if: steps.web.outputs.run == 'yes'
+        name: Browser subset
+        env:
+          OUTPOST_E2E_ONLY: "groups.py chatpage.py chatsidebar.py composer.py settingssearch.py mobile.py projmenu.py"
+        run: sh testing/run_all.sh e2e
+
   race:
     if: github.event_name != 'schedule'
     # The race detector needs cgo; the runner has gcc. Catches data races the plain tests miss.

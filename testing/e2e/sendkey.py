@@ -20,26 +20,29 @@ async def main():
         await login(pg)
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Send key"}]))["id"]
         posts = []
-        pg.on("request", lambda r: r.method == "POST" and posts.append(r.url))
-        async def tries(url_part, sel, text):
+        pg.on("request", lambda r: r.method == "POST" and not r.url.endswith("/warm") and posts.append(r.url))  # /api/chats/warm is a prewarm, not a send
+        async def tries(url_part, sel, text, route):
             # returns (enter_sent, ctrl_enter_sent) for the box at sel
             out = []
             for key in ("Enter", "Control+Enter"):
+                # a fresh page for each key: a send while an answer is still streaming is queued, not posted (#492)
+                await pg.goto(U + route); await pg.reload(); await pg.wait_for_selector(sel)
                 posts.clear()
                 await pg.fill(sel, text)
                 await pg.press(sel, key)
                 await pg.wait_for_timeout(600)
-                out.append(any(url_part in u for u in posts))
+                # while an answer is still streaming the send is queued (#492), which also counts as sent
+                out.append(any(url_part in u for u in posts) or await pg.locator("#chat-queued:not(.hidden)").count() > 0)
             return out
         for ctrl in (False, True):
             await pg.evaluate("(c) => c ? localStorage.setItem('outpost.chatSendKey','ctrl') : localStorage.removeItem('outpost.chatSendKey')", ctrl)
             want = [False, True] if ctrl else [True, True]
             await pg.goto(U + "/#/projects/" + pid); await pg.reload(); await pg.wait_for_selector("#chat-text")
-            got = await tries("/chat", "#chat-text", "hello project")
+            got = await tries("/chat", "#chat-text", "hello project", "/#/projects/" + pid)
             assert got == want, f"project box ctrl={ctrl}: {got} != {want}"
             await pg.goto(U + "/#/chat"); await pg.reload(); await pg.wait_for_selector("#chat-text")
             # a model may not be loaded on the rig: Enter still posts the message or an error, so look for any POST under /api/chats
-            got = await tries("/api/chats", "#chat-text", "hello chat")
+            got = await tries("/api/chats", "#chat-text", "hello chat", "/#/chat")
             assert got == want, f"chat box ctrl={ctrl}: {got} != {want}"
         assert not errors, errors
         print("ok")

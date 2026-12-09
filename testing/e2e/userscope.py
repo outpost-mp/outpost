@@ -89,7 +89,7 @@ async def main():
             # Settings: only Mine
             await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(900)
             links = [t.strip() for t in await pg.locator("#set-nav a:visible").all_inner_texts()]
-            assert links == ["Memory", "Display", "Security and tokens"], links
+            assert links == ["Defaults", "Memory", "Display", "Security and tokens"], links
             body = await pg.inner_text("main")
             assert "API keys" not in body and "Claude API key" not in body and "HTTPS certificate" not in body
             await pg.screenshot(path=S + f"settings-user-{scheme}-{vw}.png")

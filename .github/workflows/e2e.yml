@@ -1,8 +1,10 @@
 name: E2E
 
 # Nightly: the browser scripts of testing/run_all.sh e2e against the local rig (real controller and node,
-# stub Claude, fake llama-server). They are not run on pull requests because they need Chromium and take
-# several minutes; a red night means a change broke the UI flows, so read the log before the next release.
+# stub Claude, fake llama-server). A pull request runs only a short subset (ci.yml, job e2e-pr); this full run covers
+# both dev (what nodes follow) and main (stable) every night. A failing script no longer stops the run: the scripts
+# after it still run and the failures are listed at the end of the job (testing/run_all.sh). A red night means a change
+# broke the UI flows, so read the log before the next release; the workflow "Notify on failure" opens an issue.
 on:
   schedule:
     - cron: "43 4 * * *"
@@ -13,12 +15,18 @@ permissions:
 
 jobs:
   e2e:
+    name: e2e (${{ matrix.ref }})
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [dev, main]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ matrix.ref }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -38,3 +46,5 @@ jobs:
         run: |
           tail -n 200 testing/e2e/run/ctl.log || true
           tail -n 200 testing/e2e/run/node.log || true
+          # the logs saved next to each failed script (testing/run_all.sh)
+          for f in testing/e2e/run/failed/*.log; do [ -f "$f" ] && { echo "== $f"; tail -n 120 "$f"; }; done || true

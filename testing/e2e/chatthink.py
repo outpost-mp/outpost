@@ -37,7 +37,8 @@ async def main():
             await pg.wait_for_selector(".chat-answer .chat-text:has-text('The answer is 42')", timeout=60000)
             await pg.wait_for_function("!document.querySelector('#chat-live .working')", timeout=30000)
             assert await pg.locator(".chat-msgs .think").count() == 1
-            assert "Thought for" in await pg.locator(".chat-msgs .think > summary").first.inner_text()
+            # the live view says just "Thought" until the saved answer replaces it
+            await pg.wait_for_selector(".chat-msgs .think > summary:has-text('Thought for')", timeout=15000)
             assert await pg.locator(".chat-answer .think[open]").count() == 1, "the fold opened while thinking stays open on the saved answer"
             await pg.reload(); await pg.wait_for_selector(".chat-answer .think")
             assert await pg.locator(".chat-answer .think[open]").count() == 0, "saved thinking is folded again"
@@ -48,6 +49,7 @@ async def main():
                 await ask(pg, "length test please")
                 await pg.wait_for_selector(".chat-answer:has-text('carries on to the end')", timeout=60000)
                 await pg.wait_for_function("!document.querySelector('#chat-live .working')", timeout=30000)
+                await pg.wait_for_selector(".chat-msgs:has-text('Carried on automatically')", timeout=15000)  # the saved answer carries the note
                 body = await pg.locator(".chat-msgs").inner_text()
                 assert "cut off at the length limit" not in body, body
                 assert "Carried on automatically 1 time" in body, body

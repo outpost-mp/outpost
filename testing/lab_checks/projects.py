@@ -85,7 +85,7 @@ def _clean_project(x, pid):
 @check("project.thread-routing", "write")
 def thread_routing(x):
     """A review request in the project chat starts a thread, not a task; a follow-up goes to that thread (probe of 2026-12-05)."""
-    x.need_model()
+    x.need_real_model()
     pid = x.ok("POST", "/api/projects", {"name": f"{x.name} routing"})["id"]
     x.later(lambda: _clean_project(x, pid), "delete project " + pid)
 

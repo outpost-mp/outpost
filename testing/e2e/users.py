@@ -55,7 +55,7 @@ async def main():
             await p3.fill("#login-name", name.lower()); await p3.fill("#pw", "robins password"); await p3.click("#login-form button[type=submit]")
             await p3.wait_for_selector("#side-tasks")
             # the admin disables the user: the signed-in browser is sent back to sign-in
-            await pg.reload(); await pg.wait_for_selector("#us-list tr")
+            await pg.reload(); await pg.wait_for_selector("#us-list tbody tr")  # not the header row: it is hidden at phone width
             await pg.click(f"#us-list tr:has-text('{name}') [data-us=disable]")
             await pg.click("#confirm-ok, .modal button.danger, button:has-text('Disable'):visible >> nth=-1")
             await pg.wait_for_selector(f"#us-list tr:has-text('{name}') >> text=Disabled")
