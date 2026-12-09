@@ -27,7 +27,9 @@
   secs.forEach((sec) => {
     const title = sec.querySelector('.set-sec-title').textContent.trim();
     let head = null;
-    [...sec.children].forEach((el) => {
+    // admin-only wrappers (<div data-admin>) inside a section hold cards too: look through them
+    const kids = (p) => [...p.children].flatMap((c) => (c.matches('div[data-admin]') ? kids(c) : [c]));
+    kids(sec).forEach((el) => {
       if (el.classList.contains('section-head')) { head = el; return; }
       if (!el.classList.contains('card')) return;
       const name = head ? head.textContent.trim() : title;

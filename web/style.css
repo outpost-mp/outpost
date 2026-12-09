@@ -1938,6 +1938,8 @@ div.working .w-what { color: var(--work); font-weight: 600; }
 
 /* Settings: "Mine" for everyone, "Cluster" for admins; plain users never see the admin parts (the controller refuses them too) */
 body.is-user [data-admin] { display: none !important; }
+/* An admin-only wrapper inside a settings section must not take part in the layout, or Settings search cannot rank the cards inside it (it orders the section's direct children) */
+.set-sec > div[data-admin] { display: contents; }
 .set-nav-h { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 10px 0 4px; }
 .set-nav-h:first-child { margin-top: 0; }
 .set-group { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 34px 0 6px; padding-top: 18px; border-top: 1px solid var(--line); }

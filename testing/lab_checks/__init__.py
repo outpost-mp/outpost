@@ -9,6 +9,7 @@ A check is a function decorated with @check("id", tier). It gets a Ctx and eithe
 Every check id must appear in testing/features/manifest.json (testing/roadmap_manifest_test.go checks that in CI).
 """
 import json
+import os
 import time
 
 CHECKS = {}   # id -> (tier, function)
@@ -118,6 +119,12 @@ class Ctx:
     def need_model(self):
         if not self.model_ready():
             raise Skip("no model is loaded on any node")
+
+    def need_real_model(self):
+        """For a check that needs a model that follows instructions: the e2e rig's fake llama-server only returns canned text."""
+        self.need_model()
+        if os.environ.get("OUTPOST_LAB_FAKE_MODEL"):
+            raise Skip("the model is the rig's fake llama-server, which cannot follow instructions")
 
     def v1(self, path, body, timeout=180):
         code, res = self.call("POST", path, body, timeout)

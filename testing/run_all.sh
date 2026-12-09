@@ -70,10 +70,25 @@ e2e() {
 	if [ "${E2E_FULL:-}" = 1 ]; then scripts="$scripts flow.py soak.py"; fi
 	# update_rollback.py goes last: it uploads a higher version, which later scripts would show as an available update.
 	scripts="$scripts backup_restore.py update_rollback.py"
+	# A failing script does not stop the run: the scripts after it still run, and the failures are listed at the end
+	# (one red script used to hide the 24 behind it). OUTPOST_E2E_ONLY="a.py b.py" runs just those (pull requests).
+	if [ -n "${OUTPOST_E2E_ONLY:-}" ]; then scripts="$OUTPOST_E2E_ONLY"; fi
+	failed=""
 	for s in $scripts; do
 		step "e2e: $s"
-		python3 "testing/e2e/$s"
+		if ! python3 "testing/e2e/$s"; then
+			failed="$failed $s"
+			echo "FAILED: $s" >&2
+			# keep the controller and node logs next to each failure for the artifact upload
+			mkdir -p "$OUTPOST_E2E_DIR/failed"
+			cp "$OUTPOST_E2E_DIR/ctl.log" "$OUTPOST_E2E_DIR/failed/${s%.py}-ctl.log" 2>/dev/null || true
+			cp "$OUTPOST_E2E_DIR/node.log" "$OUTPOST_E2E_DIR/failed/${s%.py}-node.log" 2>/dev/null || true
+		fi
 	done
+	if [ -n "$failed" ]; then
+		echo "e2e: these scripts failed:$failed" >&2
+		exit 1
+	fi
 }
 
 case "${1:-fast}" in
