@@ -188,7 +188,9 @@ func TestSandboxStrictNetworkOff(t *testing.T) {
 	// "deny" (chat run_code) closes the network even in basic mode
 	deny := spec
 	deny.Network = "deny"
-	if r, _ = runSandboxed(t, Basic, deny); r.err == nil && (r.exit == 0 || strings.Contains(r.stdout, "connected")) {
+	if r, _ = runSandboxed(t, Basic, deny); r.err != nil {
+		t.Logf("basic with deny refused here (no layer can close the network): %s", r.err)
+	} else if r.exit == 0 || strings.Contains(r.stdout, "connected") {
 		t.Errorf("basic with deny should block the connection: %+v", r)
 	}
 	r, _ = runSandboxed(t, Strict, spec)
