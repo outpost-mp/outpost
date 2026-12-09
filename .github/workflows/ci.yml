@@ -65,6 +65,11 @@ jobs:
         env:
           OUTPOST_E2E_ONLY: "groups.py chatpage.py chatsidebar.py composer.py settingssearch.py mobile.py projmenu.py"
         run: sh testing/run_all.sh e2e
+      - if: failure()
+        name: Rig logs
+        run: |
+          tail -n 120 testing/e2e/run/ctl.log || true
+          tail -n 120 testing/e2e/run/node.log || true
 
   race:
     if: github.event_name != 'schedule'
