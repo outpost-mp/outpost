@@ -147,10 +147,10 @@ Same `OUTPOST_LAB_URL`/`OUTPOST_LAB_TOKEN` as below; Claude costs a few cents (c
 
 `testing/lab_smoke.py` talks to a real controller over its API: version and nodes, **Check cluster** on every
 online node (a failed step on an online node fails the run), `GET /v1/models` and one tiny chat message.
-It needs only Python 3 and two environment variables, so it also runs by hand:
+It needs only Python 3 and three environment variables (address, token, certificate fingerprint), so it also runs by hand:
 `OUTPOST_LAB_URL=https://192.0.2.10:8443 OUTPOST_LAB_TOKEN=<API token> python3 testing/lab_smoke.py`.
-Optional: `OUTPOST_LAB_FINGERPRINT` (pin the self-signed certificate; the run prints the value to use),
-`OUTPOST_LAB_REQUIRE` (node names that must be online) and `OUTPOST_LAB_SKIP_CHAT=1`.
+`OUTPOST_LAB_FINGERPRINT` is required for an https controller (it pins the self-signed certificate; without it the run stops before sending the token and prints the value to check and save; `OUTPOST_LAB_INSECURE=1` skips it for a throwaway rig only).
+Optional: `OUTPOST_LAB_REQUIRE` (node names that must be online) and `OUTPOST_LAB_SKIP_CHAT=1`.
 
 **Full feature test (`features` stage).** `testing/lab_suite.py` runs one check per roadmap row. `testing/features/manifest.json`
 maps every roadmap row (the frozen numbered table) and every `docs/roadmap/*.md` item to its lab checks (`testing/lab_checks/*.py`, `@check("id", tier)`), its rig scripts, the
@@ -168,12 +168,11 @@ rig, `python3 testing/e2e/labsuite.py` runs all tiers and checks nothing is left
 To add a feature: add `docs/roadmap/<name>.md` (its front matter is the manifest entry; the numbered rows in `testing/features/manifest.json` are frozen), and add a check where the API can show it works.
 
 `.gitea/workflows/lab.yml` runs it on a LAN runner: a Gitea instance keeps a **pull mirror** of this repository
-and an `act_runner`/`gitea-runner` with the label `lab-runner` takes the job. It starts by hand or nightly, never on
-a push or pull request, so the cluster is not touched by every mirror sync. GitHub never runs it (it only reads
+and an `act_runner`/`gitea-runner` with the label `lab-runner` takes the job. It starts by hand, nightly, or when the mirror syncs a new commit of `dev` (read-only stages `smoke,inspect,features` with the read and account tiers only; write, cluster, update and pool stay hand-started, never on a pull request). Each default run marks the dev commit the controller runs with the GitHub status `lab/features` (success or failure, report only) through `testing/lab_status.py` when `OUTPOST_GITHUB_STATUS_TOKEN` is set. GitHub never runs it (it only reads
 `.github/workflows/`). Gitea lists the mirror's `.github/workflows/` files too, but they need `ubuntu-24.04` runners,
 which the lab runner does not have, so they only queue (cancel them or disable those workflows in Gitea; never give
 the lab runner that label, or it would try the release build). No cluster address or token is in the repository: they are Gitea secrets
-(`OUTPOST_LAB_URL`, `OUTPOST_LAB_TOKEN`, optionally `OUTPOST_LAB_FINGERPRINT`). Host jobs run as the runner's
+(`OUTPOST_LAB_URL`, `OUTPOST_LAB_TOKEN`, `OUTPOST_LAB_FINGERPRINT`). Host jobs run as the runner's
 user without isolation, so only point the runner at a mirror you control.
 **To set this up on your own network from scratch** (mirror, runner machine, secrets, firewall troubleshooting, any OS mix), follow [`testing/LAB.md`](LAB.md). The runner is created by `scripts/lab-runner-setup.sh`, which is **untested on a real machine** (syntax-checked only).
 **Stage `inspect`** (`OUTPOST_LAB_STAGES=smoke,inspect`, also the workflow default) adds read-only checks from

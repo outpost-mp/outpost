@@ -15,9 +15,11 @@ What it checks (read-only apart from one short chat message):
 Environment:
   OUTPOST_LAB_URL        controller address, e.g. https://192.0.2.10:8443 (required)
   OUTPOST_LAB_TOKEN      an API token from Settings, API tokens (required; never printed)
-  OUTPOST_LAB_FINGERPRINT optional: the controller certificate's SHA-256 (hex, colons allowed).
-                         The certificate is self-signed, so without this it is not verified
-                         (acceptable on a LAN, but set it when you can).
+  OUTPOST_LAB_FINGERPRINT the controller certificate's SHA-256 (hex, colons allowed). Required for an
+                         https address: the certificate is self-signed, so this pin is the only check that
+                         the token and password go to your controller. Without it the run stops before
+                         sending anything and prints the value to save.
+  OUTPOST_LAB_INSECURE   1 skips that requirement (a throwaway rig on 127.0.0.1; never for a real cluster)
   OUTPOST_LAB_REQUIRE    optional: comma-separated node names that must be online
   OUTPOST_LAB_SKIP_CHAT  optional: 1 skips step 3 (it needs a free model slot on some node)
   OUTPOST_LAB_STAGES     optional: comma-separated stages, default "smoke". "inspect" adds the
@@ -99,8 +101,13 @@ def pin_certificate():
                  f"(it is {got}); refusing to send the token")
             report()
         say("ok", "certificate fingerprint matches")
+    elif os.environ.get("OUTPOST_LAB_INSECURE") == "1":
+        say("warn", "certificate not verified (OUTPOST_LAB_INSECURE=1)")
     else:
-        say("warn", f"certificate not verified (set OUTPOST_LAB_FINGERPRINT to {got} to pin it)")
+        fail("OUTPOST_LAB_FINGERPRINT is not set, so the controller's certificate cannot be checked and the "
+             f"token and password would go to whoever answers. Set it to {got} if that is your controller's "
+             "certificate (Settings shows it; it is public), or set OUTPOST_LAB_INSECURE=1 for a throwaway rig")
+        report()
 
 
 def call(method, path, body=None, timeout=30):

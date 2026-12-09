@@ -71,11 +71,18 @@ CTX.verify_mode = ssl.CERT_NONE
 
 
 def pin_certificate():
-    if u.scheme != "https" or not FINGERPRINT:
+    if u.scheme != "https":
+        return
+    if not FINGERPRINT and os.environ.get("OUTPOST_LAB_INSECURE") == "1":
         return
     with socket.create_connection((u.hostname, u.port or 443), timeout=15) as raw:
         with CTX.wrap_socket(raw, server_hostname=u.hostname) as tls:
             got = hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()
+    if not FINGERPRINT:
+        print("OUTPOST_LAB_FINGERPRINT is not set, so the certificate cannot be checked before the token is sent. "
+              f"Set it to {got} if that is your controller's certificate, or set OUTPOST_LAB_INSECURE=1 for a throwaway rig.",
+              file=sys.stderr)
+        sys.exit(2)
     if got != FINGERPRINT:
         print("The controller's certificate does not match OUTPOST_LAB_FINGERPRINT.", file=sys.stderr)
         sys.exit(2)

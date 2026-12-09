@@ -10,7 +10,7 @@ def call(path, body=None):
     return json.load(op.open(r))
 call("/api/login", {"password": pw})
 tok = call("/api/apitokens", {"name": "lab suite e2e", "scope": ""})["token"]
-env = dict(os.environ, OUTPOST_LAB_URL=U, OUTPOST_LAB_TOKEN=tok, OUTPOST_LAB_PASSWORD=pw, OUTPOST_LAB_STAGES="features",
+env = dict(os.environ, OUTPOST_LAB_URL=U, OUTPOST_LAB_TOKEN=tok, OUTPOST_LAB_PASSWORD=pw, OUTPOST_LAB_STAGES="features", OUTPOST_LAB_INSECURE="1",
            OUTPOST_LAB_TIERS="read,account,write,cluster", OUTPOST_LAB_REPORT=E + "lab-report.md")
 here = os.path.dirname(os.path.abspath(__file__))
 r = subprocess.run([sys.executable, os.path.join(here, "..", "lab_smoke.py")], env=env)

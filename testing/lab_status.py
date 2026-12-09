@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Posts the commit status `lab/update` = success on the GitHub commit the lab controller runs.
+"""Posts a commit status on the GitHub commit the lab controller runs.
 
-Run by .gitea/workflows/lab.yml after a lab run whose stages included `update` passed. promote.yml
-requires that status on dev's newest commit when the repository variable OUTPOST_REQUIRE_LAB is "true".
+Run by .gitea/workflows/lab.yml after every run. Two statuses:
+  lab/update    = success, only after a run whose stages included `update` passed (OUTPOST_LAB_CONTEXT=lab/update,
+                  the default). promote.yml requires it on dev's newest commit when OUTPOST_REQUIRE_LAB is "true".
+  lab/features  = success or failure for the read-only run of every dev build (OUTPOST_LAB_CONTEXT=lab/features,
+                  OUTPOST_LAB_STATE=the job's status; anything but success posts failure), so each dev commit shows what the lab said about it.
 
 Needs OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN (read the controller's version) and OUTPOST_GITHUB_STATUS_TOKEN
 (a fine-grained GitHub token for this repository only, with "Commit statuses: Read and write"). Without
@@ -10,7 +13,7 @@ the status token it says so and exits 0, so the lab run stays green and promotio
 The controller must be running a dev build (v<x.y.z>-dev.<n>, a prerelease of this repository); a stable
 or hand-uploaded version has no dev commit to mark and is skipped.
 """
-import json, os, re, ssl, sys, urllib.request
+import hashlib, json, os, re, socket, ssl, sys, urllib.parse, urllib.request
 
 REPO = os.environ.get("OUTPOST_GITHUB_REPO", "outpost-mp/outpost")
 API = os.environ.get("OUTPOST_GITHUB_API", "https://api.github.com").rstrip("/")
@@ -37,7 +40,17 @@ def main():
         print("OUTPOST_LAB_URL and OUTPOST_LAB_TOKEN are needed to read the controller version", file=sys.stderr)
         return 1
     ctx = ssl.create_default_context()
-    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # the lab controller is self-signed; only its version is read
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # the lab controller is self-signed: pinned below
+    u = urllib.parse.urlparse(base)
+    fp = os.environ.get("OUTPOST_LAB_FINGERPRINT", "").replace(":", "").strip().lower()
+    if u.scheme == "https" and (fp or os.environ.get("OUTPOST_LAB_INSECURE") != "1"):
+        with socket.create_connection((u.hostname, u.port or 443), timeout=15) as raw:
+            with ctx.wrap_socket(raw, server_hostname=u.hostname) as tls:
+                got = hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()
+        if got != fp:
+            print("OUTPOST_LAB_FINGERPRINT is not set or does not match the controller's certificate; "
+                  "not sending the token.", file=sys.stderr)
+            return 1
     req = urllib.request.Request(base + "/api/state")
     req.add_header("Authorization", "Bearer " + token)
     with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
@@ -50,10 +63,16 @@ def main():
     sha = obj["sha"]
     if obj["type"] == "tag":  # an annotated tag points at the commit through one more object
         sha = http(f"{API}/repos/{REPO}/git/tags/{sha}")["object"]["sha"]
+    context = os.environ.get("OUTPOST_LAB_CONTEXT", "lab/update")
+    state = "success" if os.environ.get("OUTPOST_LAB_STATE", "success") == "success" else "failure"  # job.status may also be cancelled
+    if context not in ("lab/update", "lab/features"):
+        print("OUTPOST_LAB_CONTEXT must be lab/update or lab/features", file=sys.stderr)
+        return 1
+    what = "Lab update stage" if context == "lab/update" else "Lab read-only run"
     http(f"{API}/repos/{REPO}/statuses/{sha}", status_token, {
-        "state": "success", "context": "lab/update",
-        "description": f"Lab update stage passed with the controller on {version}"[:140]})
-    print(f"posted lab/update = success on {sha[:7]} (controller {version})")
+        "state": state, "context": context,
+        "description": f"{what} {'passed' if state == 'success' else 'failed'} with the controller on {version}"[:140]})
+    print(f"posted {context} = {state} on {sha[:7]} (controller {version})")
     return 0
 
 
