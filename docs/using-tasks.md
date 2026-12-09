@@ -179,7 +179,7 @@ Chrome renders them at desktop (1280 px) and phone (390 px) width and the screen
 conversation, before the tests run. If the planner can read images (Claude, an OpenRouter vision model, or a
 local Vision model) it then looks at the screenshots against your request and, if something is cut off,
 unreadable or scrolls sideways on the phone, rewrites the files and the page is rendered again (at most 2
-rounds; each is a planner call and counts against the spending cap). Pages come from the plan's
+rounds; each is a planner call and counts against the spending cap). While a page is photographed it may only reach the previewed app on the node itself and the common script, style and font CDNs (jsDelivr, cdnjs, unpkg, Google Fonts and a few more); anything else, such as an image from another site, is refused and shows as missing. A node owner can allow more hosts with `OUTPOST_SHOT_ALLOW_HOSTS` (comma separated names) in the controller's environment. Pages come from the plan's
 `preview_page`, the HTML files the round wrote, or a running app (`preview_command` plus a
 `http://127.0.0.1:…` `preview_url`, Linux and macOS nodes only). If no exec node has Chromium the thread
 says so and nothing else changes; install it on a node (for example `sudo apt install chromium`) and the

@@ -116,8 +116,9 @@ note to the model that the rest did not fit. Old `.doc` and `.xls` files are ref
 copied by **Branch**) lets the answering model run programs: Python, Go or a shell script, whichever an
 online node that allows commands (exec on) can run. Python needs `python3` (or `python`) already on that
 node, as for task tests; Go is the toolchain Outpost installs; shell needs a Linux or macOS node. Each
-program runs as an exec job on the least busy such node, in the same sandbox as task tests (no network
-in strict mode), with a 60-second limit, in an empty folder holding the chat's documents as text under
+program runs as an exec job on the least busy such node, in the same sandbox as task tests, with the network
+closed (in basic and strict mode on Linux; a node whose sandbox is off, or Windows and macOS, cannot close it and the
+program keeps the network there; so does a node still on an older version; and a Linux node whose kernel can neither make a private network space nor apply Landlock network rules, older than 6.7, refuses the program with a message instead of running it with the network), with a 60-second limit, in an empty folder holding the chat's documents as text under
 `files/`. The model sees the output (and its errors, so it can fix the program and run it again), up to
 6 programs per answer. Files the program writes to `out/` come back: images (PNG, JPEG, GIF, WebP, SVG)
 show under the answer and every file has a download link, up to 12 files; files over 1 MB are left

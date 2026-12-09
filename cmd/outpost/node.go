@@ -1294,6 +1294,9 @@ var execSelfAllowed = map[string]bool{"browse-driver": true}
 // localOnlyNet is the network setting of a sandboxed command: in local-only mode a strict sandbox keeps the
 // network off even for a command that asked for it (package installs, git, downloads).
 func localOnlyNet(n string) string {
+	if n == "deny" {
+		return n // closing the network is never undone by a mode
+	}
 	if netguard.On() {
 		return ""
 	}

@@ -154,7 +154,7 @@ func (r *codeRunner) tool() (agentTool, bool) {
 	}
 	desc := fmt.Sprintf("Run a short program on a cluster machine and get its output. Languages available now: %s. "+
 		"Use it to compute, check or test something instead of guessing, or to make a chart or a file. "+
-		"The program runs in an empty folder with a %d-second limit and no network; print results to stdout. "+
+		"The program runs in an empty folder with a %d-second limit and, where the machine's sandbox can turn it off, no network; print results to stdout. "+
 		"Write files the user should get (charts as PNG or SVG, CSV, text) into the out/ folder. "+
 		"Go: a single main package file. Python: only the standard library and what the machine has installed.",
 		strings.Join(langs, ", "), int(chatRunTimeout.Seconds()))
@@ -250,7 +250,7 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 		r.onRun(run.Node)
 	}
 	inputs := append([]FileEntry{inlineEntry(file, []byte(run.Code)), inlineEntry("out/.keep", nil)}, r.inputs...)
-	out, res, err := r.c.runExecJobFiles(ctx, node, argv, inputs, nil, []string{"out/*"}, "Chat: run "+run.Lang, chatRunTimeout)
+	out, res, err := r.c.runExecJobFilesNoNet(ctx, node, argv, inputs, nil, []string{"out/*"}, "Chat: run "+run.Lang, chatRunTimeout)
 	if err != nil {
 		r.c.releaseJobFiles(node, res)
 		run.Error = err.Error()

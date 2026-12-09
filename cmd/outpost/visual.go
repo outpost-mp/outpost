@@ -80,16 +80,44 @@ func (c *Controller) chromiumNodeFor(t *Task) (string, ToolInfo, bool) {
 	return "", ToolInfo{}, false
 }
 
+// shotAllowHosts are the public hosts a photographed page may still load things from: the usual script,
+// style and font CDNs that model-written mockups use. Everything else is refused (see shotProxyArg).
+var shotAllowHosts = []string{
+	"cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com", "fonts.googleapis.com", "fonts.gstatic.com",
+	"ajax.googleapis.com", "code.jquery.com", "cdn.tailwindcss.com", "stackpath.bootstrapcdn.com", "maxcdn.bootstrapcdn.com",
+}
+
+// shotProxyArg is the browser flag that keeps a photographed page from sending anything to an address
+// the person did not expect: a page written by a model that has read outside text could otherwise put the
+// project's content into a request while it is photographed. A proxy script lets the node's own loopback
+// (where a previewed app listens; Chrome always connects to loopback directly) and the CDN hosts above
+// through, and sends every other address, names and numbers alike, to a proxy that is not there.
+// OUTPOST_SHOT_ALLOW_HOSTS (comma separated host names) adds hosts. A file: page needs no network at all.
+func shotProxyArg() string {
+	hosts := append([]string(nil), shotAllowHosts...)
+	for _, h := range strings.Split(os.Getenv("OUTPOST_SHOT_ALLOW_HOSTS"), ",") {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" && !strings.ContainsAny(h, `"'\ /:`) {
+			hosts = append(hosts, h)
+		}
+	}
+	list, _ := json.Marshal(hosts)
+	pac := `function FindProxyForURL(url, host) { var ok = ` + string(list) + `; host = host.toLowerCase();` +
+		` if (host == "localhost" || host == "127.0.0.1") return "DIRECT";` +
+		` for (var i = 0; i < ok.length; i++) { if (host == ok[i]) return "DIRECT"; }` +
+		` return "PROXY 127.0.0.1:9"; }`
+	return "--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64," + base64.StdEncoding.EncodeToString([]byte(pac))
+}
+
 // chromeArgs is the browser command line for one screenshot. Relative paths
 // resolve in the job's workspace, which is the working directory.
 func chromeArgs(bin, out string, w, h int, target string) []string {
 	return []string{bin, "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
 		"--disable-background-networking", "--force-device-scale-factor=1", "--user-data-dir=.chrome-profile",
-		"--virtual-time-budget=4000", "--window-size=" + fmt.Sprintf("%d,%d", w, h), "--screenshot=" + out, target}
+		shotProxyArg(), "--virtual-time-budget=4000", "--window-size=" + fmt.Sprintf("%d,%d", w, h), "--screenshot=" + out, target}
 }
 
 // appShotScript starts the app, waits for its URL, takes both screenshots and
-// stops the app. Arguments: $1 browser, $2 start command, $3 URL.
+// stops the app. Arguments: $1 browser, $2 start command, $3 URL, $4 the proxy flag (shotProxyArg).
 const appShotScript = `chrome="$1"; url="$3"
 ( exec sh -c "$2" ) >preview.log 2>&1 &
 pid=$!
@@ -101,8 +129,8 @@ else
 fi
 rc=0
 common="--headless --no-sandbox --disable-gpu --hide-scrollbars --no-first-run --disable-background-networking --force-device-scale-factor=1 --user-data-dir=.chrome-profile --virtual-time-budget=4000"
-"$chrome" $common --window-size=1280,900 --screenshot=shot-desktop.png "$url" || rc=$?
-"$chrome" $common --window-size=390,844 --screenshot=shot-phone.png "$url" || rc=$?
+"$chrome" $common "$4" --window-size=1280,900 --screenshot=shot-desktop.png "$url" || rc=$?
+"$chrome" $common "$4" --window-size=390,844 --screenshot=shot-phone.png "$url" || rc=$?
 kill $pid 2>/dev/null; pkill -P $pid 2>/dev/null
 tail -n 20 preview.log >&2
 exit $rc`
@@ -164,7 +192,7 @@ func (c *Controller) renderShots(ctx context.Context, t *Task, targets []shotTar
 			if n := c.nodeShell(node); n != shellSh {
 				return nil, errors.New("previewing a running app needs a Linux or macOS node that runs commands, with Chromium (this one uses " + n + ")")
 			}
-			out, files, err = c.runCollectJob(ctx, node, []string{"sh", "-c", appShotScript, "sh", bin, tg.Cmd, tg.URL}, inputs, srcs, []string{"shot-desktop.png", "shot-phone.png"}, t.Title+" · screenshots")
+			out, files, err = c.runCollectJob(ctx, node, []string{"sh", "-c", appShotScript, "sh", bin, tg.Cmd, tg.URL, shotProxyArg()}, inputs, srcs, []string{"shot-desktop.png", "shot-phone.png"}, t.Title+" · screenshots")
 			if err == nil && out.ExitCode != 0 {
 				err = fmt.Errorf("the browser failed (exit %d): %s", out.ExitCode, firstLine(strings.TrimSpace(out.StderrTail), 400))
 			}

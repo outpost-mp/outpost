@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -247,26 +248,95 @@ func (n *Node) startControl() {
 			log.Printf("tray control: handing control.json to uid %d: %v", uid, err)
 		}
 	}
+	go func() {
+		_ = (&http.Server{Handler: n.controlMux(cf.Token), ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
+	}()
+}
+
+// joinLinks hands out the short-lived values that let the tray open the join page without the control
+// token in the page address (which would stay in the browser history). A link code is single use and lasts
+// a minute; the page it opens gets a page key that works for joining only and lasts half an hour.
+type joinLinks struct {
+	mu    sync.Mutex
+	codes map[string]time.Time
+	pages map[string]time.Time
+}
+
+func (j *joinLinks) newCode() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.codes == nil {
+		j.codes, j.pages = map[string]time.Time{}, map[string]time.Time{}
+	}
+	now := time.Now()
+	for k, t := range j.codes {
+		if now.After(t) {
+			delete(j.codes, k)
+		}
+	}
+	c := randHex(16)
+	j.codes[c] = now.Add(time.Minute)
+	return c
+}
+
+// redeem turns a link code into a page key; the code is spent either way.
+func (j *joinLinks) redeem(code string) (string, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	exp, ok := j.codes[code]
+	delete(j.codes, code)
+	if !ok || time.Now().After(exp) {
+		return "", false
+	}
+	now := time.Now()
+	for k, t := range j.pages {
+		if now.After(t) {
+			delete(j.pages, k)
+		}
+	}
+	k := randHex(16)
+	j.pages[k] = now.Add(30 * time.Minute)
+	return k, true
+}
+
+func (j *joinLinks) pageOK(key string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	exp, ok := j.pages[key]
+	return ok && time.Now().Before(exp)
+}
+
+// controlMux is the tray control server's routes. Every route needs the control token in the
+// X-Outpost-Token header (never the address), except the join page, which needs a one-time link code.
+func (n *Node) controlMux(token string) *http.ServeMux {
+	cf := controlFile{Token: token}
+	var links joinLinks
 	mux := http.NewServeMux()
+	check := func(w http.ResponseWriter, r *http.Request, ok bool) bool {
+		if !ok {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return false
+		}
+		// Only this machine's browser or tray, never another site.
+		if o := r.Header.Get("Origin"); o != "" && !strings.HasPrefix(o, "http://127.0.0.1:") {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return false
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		return true
+	}
+	tokenOK := func(r *http.Request) bool {
+		return subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Outpost-Token")), []byte(cf.Token)) == 1
+	}
 	auth := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			t := r.Header.Get("X-Outpost-Token")
-			if t == "" {
-				t = r.URL.Query().Get("t")
-			}
-			if subtle.ConstantTimeCompare([]byte(t), []byte(cf.Token)) != 1 {
-				http.Error(w, "forbidden", http.StatusForbidden)
+			if !check(w, r, tokenOK(r)) {
 				return
 			}
-			// Only this machine's browser or tray, never another site.
-			if o := r.Header.Get("Origin"); o != "" && !strings.HasPrefix(o, "http://127.0.0.1:") {
-				http.Error(w, "forbidden", http.StatusForbidden)
-				return
-			}
-			w.Header().Set("Cache-Control", "no-store")
 			h(w, r)
 		}
 	}
+
 	mux.HandleFunc("GET /status", auth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, n.controlStatus())
 	}))
@@ -293,13 +363,27 @@ func (n *Node) startControl() {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		go n.quit()
 	}))
-	mux.HandleFunc("GET /join", auth(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, joinPage(n.controlStatus(), cf.Token))
+	// The tray asks for a one-time link, then opens /join?c=<code>: the control token is never in an address.
+	mux.HandleFunc("POST /join-link", auth(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]string{"code": links.newCode()})
 	}))
-	mux.HandleFunc("POST /join", auth(n.handleControlJoin))
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = srv.Serve(ln) }()
+	mux.HandleFunc("GET /join", func(w http.ResponseWriter, r *http.Request) {
+		key, ok := links.redeem(r.URL.Query().Get("c"))
+		if !check(w, r, ok) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		fmt.Fprint(w, joinPage(n.controlStatus(), key))
+	})
+	mux.HandleFunc("POST /join", func(w http.ResponseWriter, r *http.Request) {
+		// The tray's token, or the key of a join page it opened.
+		if !check(w, r, tokenOK(r) || links.pageOK(r.Header.Get("X-Outpost-Page"))) {
+			return
+		}
+		n.handleControlJoin(w, r)
+	})
+	return mux
 }
 
 func (n *Node) controlStatus() controlStatus {
@@ -398,7 +482,7 @@ func (n *Node) handleControlJoin(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
-func joinPage(st controlStatus, token string) string {
+func joinPage(st controlStatus, pageKey string) string {
 	return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Outpost: join a controller</title>
 <style>
@@ -435,7 +519,7 @@ go.onclick = async () => {
   if (!tok) { msg.className = 'msg err'; msg.textContent = 'Paste the join code first.'; return; }
   go.disabled = true; msg.className = 'msg'; msg.textContent = 'Joining…';
   try {
-    const r = await fetch('/join?t=` + token + `', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    const r = await fetch('/join', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Outpost-Page': '` + pageKey + `'},
       body: JSON.stringify({token: tok, name: document.getElementById('name').value})});
     const b = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(b.error || r.statusText);
