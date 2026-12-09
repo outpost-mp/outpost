@@ -69,7 +69,8 @@ function nodeFacts(n) {
   const issues = [];
   const o = state.ops && state.ops[n.id];
   if (n.health) issues.push({ lvl: n.health === 'red' ? 'bad' : 'warn', short: n.health === 'red' ? 'Unreliable' : 'Shaky', text: n.health_note, act: 'health-reset', fix: 'Reset health' });
-  if (!n.online) issues.push({ lvl: 'off', short: 'Offline', text: n.last_seen ? `Last seen ${ago(n.last_seen)}.` : 'Never connected.', ...(n.can_wake ? { act: 'wake', fix: 'Wake' } : {}) });
+  if (!n.online && n.asleep_since) issues.push({ lvl: 'off', short: asleepWord(n), text: asleepText(n), ...(n.can_wake ? { act: 'wake', fix: 'Wake' } : {}) });
+  else if (!n.online) issues.push({ lvl: 'off', short: 'Offline', text: n.last_seen ? `Last seen ${ago(n.last_seen)}.` : 'Never connected.', ...(n.can_wake ? { act: 'wake', fix: 'Wake' } : {}) });
   else {
     if (n.off_hours) issues.push({ lvl: 'info', short: 'Off hours', text: `Outside its working hours (${hoursText(n.hours)}): takes no new work.`, act: 'hours', fix: 'Hours…' });
     const lf = o && o.last_failure && (Date.now() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
@@ -109,7 +110,7 @@ function nodeRow(n, dense) {
   const open = nodeDrawer === n.id;
   if (dense) {
     const [st] = nodeStatus(n, f);
-    const model = n.lending_to ? `<span class="muted">Lending to ${esc(n.lending_to)}</span>` : !n.online ? `<span class="muted">${n.last_seen ? 'Offline · seen ' + ago(n.last_seen) : 'Never connected'}</span>`
+    const model = n.lending_to ? `<span class="muted">Lending to ${esc(n.lending_to)}</span>` : !n.online ? `<span class="muted">${n.asleep_since ? asleepWord(n) + ' · since ' + ago(n.asleep_since) : n.last_seen ? 'Offline · seen ' + ago(n.last_seen) : 'Never connected'}</span>`
       : f.loaded ? `<b>${esc(f.loaded)}</b> <span class="muted">· ${esc(st.toLowerCase())}</span>` : '<span class="muted">No model loaded</span>';
     const chip = first && first.lvl !== 'info' ? ` ${nvChips({ issues: [first] })}` : '';
     const act = n.online ? (fixIssue && fixIssue.lvl !== 'info' ? `<button class="small primary" data-act="${fixIssue.act}" data-id="${n.id}">${esc(fixIssue.fix)}</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`)
@@ -153,7 +154,7 @@ function nodeDetailView(nodes) {
   const list = sorted.map((n) => {
     const f = nodeFacts(n);
     return `<button class="nv-item nv-s-${f.worst}${n.id === nodeSel ? ' on' : ''}" data-act="node-select" data-id="${n.id}">
-      <span class="dot ${f.dot}"></span><span class="nv-min nv-grow"><b>${esc(nodeName(n))}</b><span class="sub nv-sub nv-ell">${n.lending_to ? 'Lending to ' + esc(n.lending_to) : f.loaded ? esc(f.loaded) : !n.online ? 'Offline' : 'No model'}</span></span>
+      <span class="dot ${f.dot}"></span><span class="nv-min nv-grow"><b>${esc(nodeName(n))}</b><span class="sub nv-sub nv-ell">${n.lending_to ? 'Lending to ' + esc(n.lending_to) : f.loaded ? esc(f.loaded) : !n.online ? (n.asleep_since ? asleepWord(n) : 'Offline') : 'No model'}</span></span>
       <span class="nv-right">${nvTps(f)}<span>${nvChips(f)}</span></span></button>`;
   }).join('');
   return `<div class="nv-split"><div class="nv-list">${list}</div>
@@ -168,7 +169,7 @@ function nodeJobs(n) {
 
 // nodeStatus is the short status word and colour shown in the details panel and compact rows.
 function nodeStatus(n, f) {
-  if (!n.online) return ['Offline', 'off'];
+  if (!n.online) return [n.asleep_since ? asleepWord(n) : 'Offline', 'off'];
   if (f.worst === 'bad') return ['Failed', 'bad'];
   if (f.issues.some((i) => i.short === 'Paused')) return ['Paused', 'warn'];
   if (n.off_hours) return ['Off hours', 'idle'];
@@ -406,7 +407,7 @@ function nodeCard(n) {
     return `<div class="metric"><span class="k">GPU</span>${bar(util)}<span class="v">${util || 0}% · ${bytes(used)}/${bytes(g.vram_bytes)}${temp ? ` · <span class="${temp >= 85 ? 'temp-hot' : ''}">${temp} °C</span>` : ''}</span></div>
       <div class="sub u19">${esc(g.name)}${!g.backend ? ' · not used by this llama.cpp build' : h.gpu_check && h.gpu_check.slower ? ' · not used: slower than the CPU' : ''}</div>`;
   }).join('');
-  const status = n.online ? `online · ${n.running_jobs}/${n.max_jobs} jobs` : (n.last_seen ? `offline · seen ${ago(n.last_seen)}` : 'never connected');
+  const status = n.online ? `online · ${n.running_jobs}/${n.max_jobs} jobs` : (n.asleep_since ? `${asleepWord(n).toLowerCase()} · since ${ago(n.asleep_since)}` : n.last_seen ? `offline · seen ${ago(n.last_seen)}` : 'never connected');
   const paused = n.online && hb && hb.paused;
   const loaded = hb && hb.loaded_model, ready = hb && hb.inference_ready;
   const stored = (h.models || []);
@@ -422,6 +423,7 @@ function nodeCard(n) {
       ${recRow(n, loaded)}
       ${h.freed_note && Date.now() / 1000 - h.freed_at < 86400 ? `<div class="sub wrap u15" title="Removed automatically to make room for a model; it can be copied or downloaded again.">${esc(h.freed_note)} · ${ago(new Date(h.freed_at * 1000).toISOString())}</div>` : ''}
       ${n.online ? `<div class="sub u15">Unloads when idle: ${esc(n.idle_unload_effective || '1h')}${n.idle_unload ? '' : ' (default)'} · <a href="#" data-act="idle" data-id="${n.id}">change</a></div>` : ''}
+      ${sleepLine(n, h)}
       ${n.online ? `<div class="sub u15" title="Automatic: Outpost may load, download and remove models here when a chat, a task or the API needs one (see Ready models on the Models page). Manual: Outpost never changes this node's model.">Model control: ${(n.chat_switch === false && n.task_models === false) ? 'Manual' : 'Automatic'} · <a href="#" data-act="model-control" data-id="${n.id}">${(n.chat_switch === false && n.task_models === false) ? 'make automatic' : 'make manual'}</a></div>` : ''}
       ${gpuCheckLine(n, h)}
       ${specCheckLines(h)}
@@ -702,6 +704,26 @@ async function setNodeIdle(id) {
   const v = await askText('Unload this node\'s model after it has been idle for', n.idle_unload || '', { body: 'For example 30s, 5m, 1hr or 2d. 0 means never; leave it empty for the default in Settings.' });
   if (v === null) return;
   try { await post(`/api/nodes/${id}/settings`, { idle_unload: v }); toast(v.trim() ? 'Saved' : 'Using the default'); } catch (e) { toast(e.message); }
+  refresh();
+}
+// Sleep when idle (off unless set): the words for a sleeping node, the line in a node's details, and its setting.
+function asleepWord(n) { return n.wake_failed ? 'Did not wake' : n.waking ? 'Waking' : 'Asleep'; }
+function asleepText(n) {
+  if (n.wake_failed) return 'It was asleep and did not answer Wake-on-LAN within 3 minutes. Check that Wake-on-LAN is on in its firmware, or wake it by hand.';
+  if (n.waking) return 'A Wake-on-LAN packet was sent; waiting for it to connect.';
+  return `Asleep since ${ago(n.asleep_since)} because it was idle. It is woken when a chat, a task or the API needs it.`;
+}
+function sleepLine(n, h) {
+  if (n.local || !(n.online || n.sleep_after)) return '';
+  if (!h.can_sleep && !n.sleep_after) return h.sleep_note && h.os === 'linux' ? `<div class="sub wrap u15">Sleeps when idle: not available · ${esc(h.sleep_note)}</div>` : '';
+  const note = h.sleep_note ? ` · ${esc(h.sleep_note)}` : '';
+  return `<div class="sub wrap u15" title="Suspends the machine after it has been idle this long, to save power. Outpost wakes it with Wake-on-LAN when a chat, a task or the API needs it.">Sleeps when idle: ${n.sleep_after ? 'after ' + esc(n.sleep_after) : 'never'} · <a href="#" data-act="sleep-after" data-id="${n.id}">change</a>${note}</div>`;
+}
+async function setNodeSleep(id) {
+  const n = nodeById(id);
+  const v = await askText('Put this machine to sleep after it has been idle for', n.sleep_after || '', { body: 'For example 30m or 2hr; the least is 5m. Leave it empty for never. Outpost wakes the machine with Wake-on-LAN when it is needed, which takes about half a minute plus the time to load the model. Use this only on machines that are for Outpost: anything else running on it is suspended too.' });
+  if (v === null) return;
+  try { await post(`/api/nodes/${id}/settings`, { sleep_after: v }); toast(v.trim() && v.trim() !== '0' ? 'Saved' : 'Sleep when idle is off'); } catch (e) { toast(e.message); }
   refresh();
 }
 async function toggleYield(id) {

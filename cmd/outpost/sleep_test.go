@@ -1,0 +1,318 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestParseSleepAfter(t *testing.T) {
+	for in, want := range map[string]time.Duration{"": 0, " ": 0, "0": 0, "never": 0, "5m": 5 * time.Minute, "2hr": 2 * time.Hour} {
+		if d, err := parseSleepAfter(in); err != nil || d != want {
+			t.Errorf("%q: %v %v, want %v", in, d, err, want)
+		}
+	}
+	for _, in := range []string{"30s", "4m", "soon", "30"} {
+		if _, err := parseSleepAfter(in); err == nil {
+			t.Errorf("%q accepted", in)
+		}
+	}
+	if sleepAfterOf(&NodeRec{SleepAfter: "30m", Local: true}) != 0 {
+		t.Error("the built-in node must never sleep")
+	}
+	if sleepAfterOf(&NodeRec{SleepAfter: "30m"}) != 30*time.Minute || sleepAfterOf(&NodeRec{}) != 0 {
+		t.Error("sleepAfterOf")
+	}
+}
+
+func sleepController(t *testing.T) *Controller {
+	t.Helper()
+	old := sleepCloseAfter
+	sleepCloseAfter = time.Millisecond
+	t.Cleanup(func() { sleepCloseAfter = old })
+	seen := time.Now()
+	return &Controller{dataDir: t.TempDir(),
+		conns: map[string]*nodeConn{"a": {}, "b": {}},
+		nodes: map[string]*NodeRec{
+			"a": {ID: "a", SleepAfter: "30m", LastAddr: "192.0.2.17:5000", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:ff"}}},
+			"b": {ID: "b", Hello: &Hello{MACs: []string{"aa:bb:cc:dd:ee:00"}}}},
+		lastHB:   map[string]*Heartbeat{"a": {LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}, "b": {}},
+		lastSeen: map[string]time.Time{"a": seen, "b": seen},
+		jobs:     map[string]*JobRec{}, reserved: map[string]int{}, updates: map[string]*UpdateStatus{},
+		restarts: map[string]time.Time{}, pipelines: map[string]*pipeline{}, nodeOps: map[string]*nodeOpView{}}
+}
+
+// The controller says no while it has anything for the node, and each reason
+// is checked under the same lock that grants.
+func TestSleepRefusals(t *testing.T) {
+	now := time.Now()
+	cases := map[string]func(c *Controller){
+		"built-in":     func(c *Controller) { c.nodes["a"].Local = true },
+		"is off":       func(c *Controller) { c.nodes["a"].SleepAfter = "" },
+		"network card": func(c *Controller) { c.nodes["a"].Hello.MACs = nil },
+		"job":          func(c *Controller) { c.jobs["j"] = &JobRec{ID: "j", NodeID: "a", Status: "running"} },
+		"holding":      func(c *Controller) { c.reserved["a"] = 1 },
+		"speed test":   func(c *Controller) { c.nodes["a"].Benching = true },
+		"memory pool":  func(c *Controller) { c.nodes["b"].Pool = []string{"a"} },
+		"pool":         func(c *Controller) { c.lastHB["a"].RPCEndpoint = "192.0.2.17:50052" },
+		"set up":       func(c *Controller) { c.pipelines["a"] = &pipeline{} },
+		"restart":      func(c *Controller) { c.restarts["a"] = now },
+		"update is":    func(c *Controller) { c.updates["a"] = &UpdateStatus{State: "downloading", Updated: now} },
+		"update run":   func(c *Controller) { c.everything = &everythingState{State: "nodes"} },
+		"operation": func(c *Controller) {
+			c.nodeOps["a"] = &nodeOpView{OpStatus: OpStatus{Op: "model.load", State: "loading"}, Updated: now}
+		},
+		"copying": func(c *Controller) {
+			c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", State: "downloading"}, Updated: now}
+		},
+		"tuning": func(c *Controller) { c.tunes = map[string]*tuneRun{"a": {State: "running"}} },
+		"":       func(c *Controller) {},
+		"\x00stale op": func(c *Controller) {
+			c.nodeOps["a"] = &nodeOpView{OpStatus: OpStatus{Op: "model.load", State: "loading"}, Updated: now.Add(-time.Hour)}
+		},
+		"\x00done op": func(c *Controller) {
+			c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", State: "done"}, Updated: now}
+		},
+		"\x00other job": func(c *Controller) { c.jobs["j"] = &JobRec{ID: "j", NodeID: "b", Status: "running"} },
+	}
+	for want, set := range cases {
+		c := sleepController(t)
+		c.settings.Roles = []RoleCfg{{Role: roleCoding, Keep: "demand"}, {Role: roleGeneral, Keep: "demand"}}
+		set(c)
+		c.mu.Lock()
+		got := c.sleepRefusalLocked(c.nodes["a"], now)
+		c.mu.Unlock()
+		if strings.HasPrefix(want, "\x00") || want == "" {
+			if got != "" {
+				t.Errorf("%q: refused with %q", strings.TrimPrefix(want, "\x00"), got)
+			}
+		} else if !strings.Contains(got, want) {
+			t.Errorf("want a refusal about %q, got %q", want, got)
+		}
+	}
+}
+
+// A node whose model is the only one filling an Always ready role stays awake;
+// with a second connected node filling it, it may sleep.
+func TestSleepAlwaysReadyRole(t *testing.T) {
+	c := sleepController(t)
+	c.settings.Roles = []RoleCfg{{Role: roleGeneral, Keep: "always"}, {Role: roleCoding, Keep: "demand"}}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.modelSuitsLocked(roleNeed(roleGeneral), "m1") {
+		t.Skip("an unknown model name does not fill the General role in this build")
+	}
+	if got := c.sleepRefusalLocked(c.nodes["a"], time.Now()); !strings.Contains(got, "Always ready") {
+		t.Fatalf("the only node for an Always ready role may sleep: %q", got)
+	}
+	c.lastHB["b"] = &Heartbeat{LoadedModel: "m1", InferenceRdy: true}
+	if got := c.sleepRefusalLocked(c.nodes["a"], time.Now()); got != "" {
+		t.Fatalf("refused although another node fills the role: %q", got)
+	}
+}
+
+// Granting marks the node asleep and takes it out of c.conns in one step; a
+// refusal changes nothing. A sleeping node raises no offline notification and
+// connecting clears the marks.
+func TestSleepRequestGrant(t *testing.T) {
+	c := sleepController(t)
+	c.settings.Roles = []RoleCfg{{Role: roleCoding, Keep: "demand"}, {Role: roleGeneral, Keep: "demand"}}
+	now := time.Now()
+	c.mu.Lock()
+	c.reserved["a"] = 1
+	c.sleepRequestLocked("a", now)
+	if c.conns["a"] == nil || c.nodes["a"].AsleepSince != nil {
+		t.Fatal("a held node was put to sleep")
+	}
+	c.reserved["a"] = 0
+	c.sleepRequestLocked("b", now) // setting off
+	if c.conns["b"] == nil {
+		t.Fatal("a node with the setting off was put to sleep")
+	}
+	c.sleepRequestLocked("a", now)
+	if c.conns["a"] != nil || c.nodes["a"].AsleepSince == nil || !c.asleepLocked("a") {
+		t.Fatal("not marked asleep and offline")
+	}
+	c.sleepRequestLocked("a", now) // a repeat from the closing connection: ignored
+	c.sweepOfflineNodes(now.Add(time.Hour))
+	c.nt.mu.Lock()
+	notified := c.nt.offlined["a"]
+	c.nt.mu.Unlock()
+	if notified {
+		t.Fatal("a sleeping node was reported offline")
+	}
+	c.nodeAwakeLocked(c.nodes["a"], now.Add(2*time.Hour))
+	if c.nodes["a"].AsleepSince != nil || c.nodes["a"].WakeFailed {
+		t.Fatal("still marked asleep after connecting")
+	}
+	c.mu.Unlock()
+	time.Sleep(20 * time.Millisecond) // the answer goroutines
+}
+
+func stubWake(t *testing.T) func() int {
+	t.Helper()
+	var mu sync.Mutex
+	sent := 0
+	old := sendWake
+	sendWake = func(string, []byte) error { mu.Lock(); sent++; mu.Unlock(); return nil }
+	t.Cleanup(func() { sendWake = old })
+	return func() int { mu.Lock(); defer mu.Unlock(); return sent }
+}
+
+func asleepController(t *testing.T) *Controller {
+	c := sleepController(t)
+	c.settings.Roles = []RoleCfg{{Role: roleCoding, Keep: "demand"}, {Role: roleGeneral, Keep: "demand"}}
+	c.mu.Lock()
+	c.sleepRequestLocked("a", time.Now())
+	c.mu.Unlock()
+	if !c.nodeAsleepForTest("a") {
+		t.Fatal("setup: node a is not asleep")
+	}
+	return c
+}
+
+func (c *Controller) nodeAsleepForTest(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.asleepLocked(id)
+}
+
+func TestWakeSleepersFor(t *testing.T) {
+	sent := stubWake(t)
+	c := asleepController(t)
+	no := func(string) bool { return false }
+	for name, got := range map[string]bool{
+		"another node":  c.wakeSleepersFor("b", nil),
+		"another model": c.wakeSleepersFor(chatModelPref+"m2", nil),
+		"want says no":  c.wakeSleepersFor("auto", no),
+	} {
+		if got || sent() != 0 {
+			t.Fatalf("%s: woke the sleeping node (%v, %d packets)", name, got, sent())
+		}
+	}
+	c.mu.Lock()
+	c.nodes["a"].Hours = &WorkHours{From: "00:00", To: "00:01", Days: []int{(int(time.Now().Weekday()) + 3) % 7}}
+	c.mu.Unlock()
+	if c.wakeSleepersFor("auto", nil) {
+		t.Fatal("woke a node outside its working hours")
+	}
+	c.mu.Lock()
+	c.nodes["a"].Hours = nil
+	c.mu.Unlock()
+
+	if !c.wakeSleepersFor(chatModelPref+"m1", nil) || sent() != 2 { // both targets
+		t.Fatalf("not woken for its model: %d packets", sent())
+	}
+	if !c.wakeSleepersFor("a", nil) || !c.wakeSleepersFor("auto", func(id string) bool { return id == "a" }) || sent() != 2 {
+		t.Fatalf("a repeat inside wakeResend must wait without sending again: %d packets", sent())
+	}
+	c.mu.Lock()
+	_, trying := c.wakeTry["a"]
+	c.woken["a"] = time.Now().Add(-wakeResend)
+	c.mu.Unlock()
+	if !trying {
+		t.Fatal("no wake try noted")
+	}
+	if !c.wakeSleepersFor("auto", nil) || sent() != 4 {
+		t.Fatalf("packet not sent again after wakeResend: %d", sent())
+	}
+
+	// It never comes back: marked, reported once in place of the offline notice, no longer waited for.
+	c.mu.Lock()
+	c.sweepSleepLocked(time.Now().Add(wakeGrace - time.Second))
+	early := c.nodes["a"].WakeFailed
+	c.sweepSleepLocked(time.Now().Add(wakeGrace + time.Second))
+	failed := c.nodes["a"].WakeFailed
+	c.nt.mu.Lock()
+	offlined := c.nt.offlined["a"]
+	c.nt.mu.Unlock()
+	c.mu.Unlock()
+	if early || !failed || !offlined {
+		t.Fatalf("wake failure: early %v failed %v offlined %v", early, failed, offlined)
+	}
+	if c.wakeSleepersFor("auto", nil) {
+		t.Fatal("still waiting for a node that did not wake")
+	}
+	// The Wake button gives it a fresh try.
+	if err := c.wakeNode("a"); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	_, trying = c.wakeTry["a"]
+	failed = c.nodes["a"].WakeFailed
+	c.mu.Unlock()
+	if !trying || failed {
+		t.Fatal("a manual wake did not start a fresh try")
+	}
+}
+
+// A task with no worker wakes a sleeping node even with "wake for work" off,
+// and an ordinary offline node stays as it was.
+func TestWakeForWorkWakesSleepers(t *testing.T) {
+	sent := stubWake(t)
+	c := asleepController(t)
+	c.mu.Lock()
+	delete(c.conns, "b") // plainly offline, never asked to sleep
+	c.mu.Unlock()
+	c.wakeForWork("")
+	if sent() != 2 {
+		t.Fatalf("%d packets, want 2 (the sleeping node only)", sent())
+	}
+}
+
+// A chat for a model on a sleeping node waits for it instead of failing with
+// "no node", and gets it once the node has connected again.
+func TestChatWaitsForSleepingNode(t *testing.T) {
+	sent := stubWake(t)
+	c := asleepController(t)
+	c.mu.Lock()
+	delete(c.conns, "b")
+	c.mu.Unlock()
+	go func() {
+		time.Sleep(700 * time.Millisecond)
+		c.mu.Lock()
+		c.nodeAwakeLocked(c.nodes["a"], time.Now())
+		c.conns["a"] = &nodeConn{}
+		c.lastHB["a"] = &Heartbeat{LoadedModel: "m1", InferenceRdy: true, IdleUnloaded: true}
+		c.mu.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	id, err := c.acquireNodeWhere(ctx, "auto", nil, nil, 5*time.Second)
+	if err != nil || id != "a" {
+		t.Fatalf("got %q, %v", id, err)
+	}
+	if sent() == 0 {
+		t.Fatal("no wake packet sent")
+	}
+	// With the node marked "did not wake", the same call fails at once.
+	c.mu.Lock()
+	delete(c.conns, "a")
+	now := time.Now()
+	c.nodes["a"].AsleepSince, c.nodes["a"].WakeFailed = &now, true
+	c.mu.Unlock()
+	start := time.Now()
+	if _, err := c.acquireNodeWhere(ctx, "auto", nil, nil, 5*time.Second); err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("want a fast failure, got %v after %s", err, time.Since(start))
+	}
+}
+
+func TestWakeForTyping(t *testing.T) {
+	sent := stubWake(t)
+	c := asleepController(t)
+	c.mu.Lock()
+	c.lastHB["b"] = &Heartbeat{LoadedModel: "m2", InferenceRdy: true}
+	c.mu.Unlock()
+	c.wakeForTyping("auto")               // b can answer
+	c.wakeForTyping(chatModelPref + "m2") // b has it
+	c.wakeForTyping(chatPlanner)
+	if sent() != 0 {
+		t.Fatalf("woke a sleeping node although a connected one serves the chat: %d", sent())
+	}
+	c.wakeForTyping(chatModelPref + "m1")
+	if sent() != 2 {
+		t.Fatalf("typing for a model on the sleeping node: %d packets", sent())
+	}
+}

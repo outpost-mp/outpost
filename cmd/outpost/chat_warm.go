@@ -76,6 +76,7 @@ func (c *Controller) handleChatWarm(w http.ResponseWriter, r *http.Request) {
 	}
 	id := c.warmTarget(req.Node, ch)
 	if id == "" {
+		c.wakeForTyping(req.Node) // the model may be on a node that sleeps when idle (sleep.go)
 		writeJSON(w, 200, map[string]any{"warming": false})
 		return
 	}

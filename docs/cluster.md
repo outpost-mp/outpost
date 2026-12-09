@@ -156,6 +156,34 @@ waiting for a worker. Wake-on-LAN must be on in the machine's firmware and OS, a
 on the same network segment: the packet is a broadcast (to `255.255.255.255` and the node's last /24) and
 does not cross routers.
 
+**Sleep when idle.** Off unless you turn it on for a node (Nodes page, the node's details, **Sleeps when
+idle**, for example `30m`; the least is `5m`, empty is never). The node then suspends its machine after it
+has been idle that long, and Outpost wakes it with Wake-on-LAN when it is needed. Linux nodes only for now;
+the built-in node on the controller never sleeps.
+
+- *Idle* means all of: no job and no task files on the node, no model loading or answering, no download or
+  update, no memory lent to a pool, the picture server stopped, no other program on the GPU, CPU under 20%,
+  and nobody active on the machine (systemd's idle hint: a desktop that is in use, or a terminal or SSH
+  session used in the last five minutes, keeps it awake).
+- The node only sleeps if it can be woken: Wake-on-LAN must be on for its network card (the node asks the
+  driver), the machine must offer suspend, and the controller must be on another machine. If not, the
+  node's details say why and it stays awake. Turn Wake-on-LAN on in the firmware setup and with
+  `ethtool -s <card> wol g` (most systems need that made permanent in the network configuration).
+- The controller has to agree, and stops sending the node work in the same step. It says no while it has a
+  job, a call, an update, a speed test, a pool or a model copy involving the node, and while the node's
+  model is the only one filling a role set to *Always ready* (set the role to *On demand* to let that node
+  sleep).
+- The model is unloaded before the machine suspends and loads again on the first request, as with idle
+  unload.
+- A sleeping node is shown as **Asleep** and raises no offline notification. It is woken by a chat or API
+  call for that node or its model (also when you start typing in a chat that would use it), by a task that
+  has no worker, and by **Wake**. A request waits for it; expect about half a minute plus the model's load
+  time. A node that does not connect within 3 minutes of the wake packet is shown as **Did not wake** and
+  reported like an offline node.
+- If the machine does not actually suspend, the node reconnects, shows why, and does not try again for an
+  hour. Anything else running on the machine is suspended with it, so use this on machines that are for
+  Outpost.
+
 
 ## Last-hour charts and GPU temperature
 

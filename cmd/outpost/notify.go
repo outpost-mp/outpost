@@ -300,6 +300,7 @@ func (c *Controller) sweepOfflineNodes(now time.Time) {
 		switch {
 		case online:
 			delete(c.nt.offlined, id)
+		case c.asleepLocked(id): // asleep on purpose (sleep.go); a wake that fails is reported there
 		case now.Sub(seen) > nodeOfflineAfter && !c.nt.offlined[id]:
 			c.nt.offlined[id] = true
 			name := id

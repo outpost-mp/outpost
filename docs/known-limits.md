@@ -40,6 +40,8 @@ See also [SECURITY.md](../SECURITY.md) for the security model and its limits (th
   and a node restart reloads a model that was unloaded for idleness.
 - Wake-on-LAN, working hours and schedules are tested with unit tests and the local test rig only; no
   machine was actually woken. "Only when the PC has been idle" is not built; working hours are clock times.
+- Sleep when idle is tested with unit tests only: no machine has been suspended or woken by it yet. It is for
+  Linux nodes; Windows and macOS nodes do not offer it.
 - Chat and the `/v1` API are tested against a fake node only, never with a real llama-server, a real
   editor plugin or a thinking model. Streamed tool calls arrive whole at the end, not piece by piece.
 - Everything built since 0.8.0 is **untested on the real cluster** (nodes, GPUs, real transfer speeds), on real Windows

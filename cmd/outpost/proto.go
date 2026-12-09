@@ -179,6 +179,8 @@ type Hello struct {
 	LimitNote         string       `json:"limit_note,omitempty"`     // last model copy refused by the storage limit
 	LimitAt           int64        `json:"limit_at,omitempty"`       // unix seconds of that refusal
 	MACs              []string     `json:"macs,omitempty"`           // wired/wireless interfaces with an IPv4 address, for Wake-on-LAN
+	CanSleep          bool         `json:"can_sleep,omitempty"`      // the node can suspend the machine and be woken again (node_sleep.go)
+	SleepNote         string       `json:"sleep_note,omitempty"`     // why it cannot, or why the last try to sleep failed
 }
 
 // PeerInfo is a node's model-sharing endpoint: the port and the fingerprint
@@ -225,6 +227,13 @@ type NodeSettings struct {
 	StorageFull string `json:"storage_full,omitempty"`
 	// LocalOnly turns the node's own local-only guard on: no connection outside the local network (internal/netguard).
 	LocalOnly bool `json:"local_only,omitempty"`
+	// SleepAfterS suspends the machine after this many idle seconds; 0 = never (sleep.go, node_sleep.go).
+	SleepAfterS int `json:"sleep_after_s,omitempty"`
+}
+
+// SleepAnswer is the controller's "not now" to a node.sleep_request.
+type SleepAnswer struct {
+	Reason string `json:"reason"`
 }
 
 type Welcome struct {

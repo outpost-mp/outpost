@@ -318,6 +318,7 @@ document.addEventListener('click', async (e) => {
       case 'clear-pkg': if (await askConfirm(`Clear the package cache on ${nodeName(nodeById(id))}? The next tasks download their Go modules and npm packages again.`)) { await post(`/api/nodes/${id}/package-store/clear`); toast('Clearing the package cache'); } break;
       case 'node-resume': await pauseNode(id, 'resume'); break;
       case 'idle': setNodeIdle(id); break;
+      case 'sleep-after': setNodeSleep(id); break;
       case 'health-reset': resetHealth(id); break;
       case 'yield': toggleYield(id); break;
       case 'gpu-recheck': gpuRecheck(id); break;

@@ -51,6 +51,9 @@ type NodeRec struct {
 	Labels      []string      `json:"labels,omitempty"`        // owner's tags ("gpu", "office"); tasks can ask for one (labels.go)
 	Hours       *WorkHours    `json:"hours,omitempty"`         // when the node takes work; nil = always (hours.go)
 	LastAddr    string        `json:"last_addr,omitempty"`     // address it last connected from, for Wake-on-LAN (wol.go)
+	SleepAfter  string        `json:"sleep_after,omitempty"`   // suspend the machine after this long idle ("30m"); empty = never (sleep.go)
+	AsleepSince *time.Time    `json:"asleep_since,omitempty"`  // the controller let it go to sleep then; cleared when it connects again
+	WakeFailed  bool          `json:"wake_failed,omitempty"`   // it was sent a wake packet and did not come back in time
 	LastSeenAt  *time.Time    `json:"last_seen_at,omitempty"`  // when it was last connected; survives controller restarts (see lastSeenOfLocked)
 	// StorageLimitGB is the most disk (GiB) Outpost may use on the node; 0 = no limit (node_storage.go).
 	StorageLimitGB float64 `json:"storage_limit_gb,omitempty"`
@@ -222,6 +225,7 @@ type Controller struct {
 	restarts   map[string]time.Time
 	poolStale  map[string]time.Time // main node -> when a helper reconnected
 	woken      map[string]time.Time // Wake-on-LAN packets sent, by node (wol.go)
+	wakeTry    map[string]time.Time // sleeping nodes being woken: when the first packet of this try went out (sleep.go)
 	templates  []*Template          // saved tasks and schedules (templates.go), guarded by mu
 	health     *healthLog           // node health score (node_health.go)
 	healthOnce sync.Once
