@@ -409,7 +409,14 @@ func (c *Controller) handleNewAPIToken(w http.ResponseWriter, r *http.Request) {
 	}
 	secret := "opt_" + randHex(24)
 	c.mu.Lock()
-	if len(c.apiTokens) >= 50 {
+	// One person cannot use up everyone's room: 50 each, 500 in all.
+	mine, owner := 0, c.me(r).ID
+	for _, t := range c.apiTokens {
+		if t.Owner == owner {
+			mine++
+		}
+	}
+	if mine >= maxTokensPerPerson || len(c.apiTokens) >= maxTokensTotal {
 		c.mu.Unlock()
 		writeJSON(w, 400, map[string]string{"error": "too many tokens; revoke some first"})
 		return
@@ -421,6 +428,12 @@ func (c *Controller) handleNewAPIToken(w http.ResponseWriter, r *http.Request) {
 	c.audit(r, "token.create", name)
 	writeJSON(w, 200, map[string]any{"id": t.ID, "name": t.Name, "token": secret})
 }
+
+// API token limits: per person and for the whole controller.
+const (
+	maxTokensPerPerson = 50
+	maxTokensTotal     = 500
+)
 
 func (c *Controller) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")

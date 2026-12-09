@@ -32,7 +32,7 @@ type Settings struct {
 	LocalOnly           bool           `json:"local_only,omitempty"`        // local-only mode: no connection leaves the local network (internal/netguard)
 	LocalNode           bool           `json:"local_node,omitempty"`        // run a node on this controller (controller_localnode.go)
 	WakeForWork         bool           `json:"wake_for_work,omitempty"`     // Wake-on-LAN offline nodes when a task waits for a worker (wol.go)
-	DefaultPlanner      string         `json:"default_planner"`             // "claude", "openrouter" or "node:<id>"
+	DefaultPlanner      string         `json:"default_planner"`             // "auto" (new installs), "auto_api", "claude", "openrouter" or "node:<id>"
 	SchedulesPaused     bool           `json:"schedules_paused,omitempty"`  // Pause all on the Scheduled page (templates.go)
 	AutoOrder           []string       `json:"auto_order,omitempty"`        // providers "Auto (local + API)" tries, in order: local, claude, openrouter; empty = all three in that order
 	OpenRouterKeyEnc    string         `json:"openrouter_key_enc,omitempty"`
@@ -86,7 +86,7 @@ type Settings struct {
 }
 
 func defaultSettings() Settings {
-	return Settings{ClaudeModel: "claude-sonnet-5-5", DefaultCapUSD: 2, DefaultPlanner: "claude"}
+	return Settings{ClaudeModel: "claude-sonnet-5-5", DefaultCapUSD: 2, DefaultPlanner: "auto"}
 }
 
 func (c *Controller) settingsPath() string { return filepath.Join(c.dataDir, "settings.json") }
@@ -281,6 +281,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 			NtfyToken  *string         `json:"ntfy_token"`
 			WebhookURL *string         `json:"webhook_url"`
 			PublicURL  *string         `json:"public_url"`
+			Heartbeat  *string         `json:"heartbeat_url"`
 			DigestHour *int            `json:"digest_hour"`
 			Events     map[string]bool `json:"events"`
 		} `json:"notify"`
@@ -404,6 +405,14 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		}
 		ghTokEnc = &enc
 	}
+	hbURL := ""
+	if req.Notify != nil && req.Notify.Heartbeat != nil {
+		var err error
+		if hbURL, err = checkHeartbeatURL(*req.Notify.Heartbeat); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	var ntfyEnc *string
 	if req.Notify != nil && req.Notify.NtfyToken != nil {
 		enc := ""
@@ -428,6 +437,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		}
 		if ntfyEnc != nil {
 			ns.NtfyTokenEnc = *ntfyEnc
+		}
+		if nr.Heartbeat != nil {
+			ns.HeartbeatURL = hbURL
 		}
 		if nr.DigestHour != nil && *nr.DigestHour >= 0 && *nr.DigestHour <= 23 {
 			ns.DigestHour = *nr.DigestHour
@@ -619,6 +631,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	err := c.saveSettingsLocked()
 	c.mu.Unlock()
+	if req.Notify != nil && req.Notify.Heartbeat != nil {
+		c.wakeHeartbeat()
+	}
 	if poolingOff {
 		c.disablePooling()
 	}

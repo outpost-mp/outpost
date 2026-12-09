@@ -85,10 +85,179 @@ func (c *Controller) handleConfigExport(w http.ResponseWriter, r *http.Request) 
 	w.Write(b)
 }
 
-// applyConfigImport merges an export into this controller: settings fields in
-// the file replace the same fields here (secrets stay), templates are added or
-// replaced by id, labels are applied to nodes with the same id.
-func (c *Controller) applyConfigImport(e *configExport) (settings, templates, labels int, err error) {
+// importedSettingFields lists every Settings field (by json name) and what an import does with it, so that a
+// field added later cannot slip through unchecked: TestImportCoversEverySetting fails until it is listed.
+// "check" values go through the same rule the Settings page applies (cleanImportedSettingsLocked); "keep" values
+// are never taken from a file (secrets are not in it at all, the rest are this controller's own state).
+var importedSettingFields = map[string]string{
+	"anthropic_key_enc": "keep", "hf_token_enc": "keep", "openrouter_key_enc": "keep", "brave_key_enc": "keep", "github_token_enc": "keep", "backup_pass_enc": "keep",
+	"monthly_cap_asked": "keep", "model_copies_asked": "keep", "pooling_notice": "keep", "github_hold_version": "keep", "backup_enabled": "keep", "backup_dir": "keep",
+	"claude_model": "check", "default_cap_usd": "check", "power_price_kwh": "check", "monthly_cap_usd": "check", "local_only": "check", "local_node": "check",
+	"wake_for_work": "check", "default_planner": "check", "schedules_paused": "check", "auto_order": "check", "openrouter_model": "check",
+	"chat_cluster_tools_off": "check", "chat_web_search": "check", "chat_search_with": "check", "web_search": "check", "web_allow_private": "check",
+	"auto_resume_off": "check", "best_of_n": "check", "agent_off": "check", "instructions": "check", "mcp_allow_paid": "check", "mcp_allow_approve": "check",
+	"memory_off": "check", "keep_model_copies": "check", "memory_suggest_off": "check", "trusted_proxies": "check", "api_cors_origins": "check",
+	"chat_instructions": "check", "chat_personas": "check", "pooling_enabled": "check", "auto_free_off": "check", "github_updates_off": "check",
+	"github_auto_install": "check", "github_check_hours": "check", "github_repo": "check", "update_host_kind": "check", "llama_build": "check",
+	"llama_repo": "check", "github_branch": "check", "sandbox": "check", "health_amber": "check", "health_red": "check", "idle_unload": "check",
+	"cleanup_days": "check", "cleanup_builds": "check", "placement": "check", "placement_auto_gb": "check", "roles": "check", "notify": "check",
+}
+
+// importSideEffects is what must happen after the lock is released, as the Settings handler does it.
+type importSideEffects struct {
+	poolingOff  bool
+	localNode   *bool
+	checkSource bool
+}
+
+// cleanImportedSettingsLocked puts next (this controller's settings with the file's values laid over them)
+// through the rules the Settings handlers use; a value no page could have saved is put back to prev's. c.mu is held.
+func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) (fx importSideEffects) {
+	// This controller's own state, never taken from a file.
+	next.MonthlyCapAsked, next.ModelCopiesAsked, next.PoolingNotice = prev.MonthlyCapAsked, prev.ModelCopiesAsked, prev.PoolingNotice
+	next.GitHubHoldVersion, next.BackupEnabled, next.BackupDir = prev.GitHubHoldVersion, prev.BackupEnabled, prev.BackupDir
+	if _, ok := claudePrices[next.ClaudeModel]; !ok {
+		next.ClaudeModel = prev.ClaudeModel
+	}
+	if next.DefaultCapUSD <= 0 || next.DefaultCapUSD > 1000 {
+		next.DefaultCapUSD = prev.DefaultCapUSD
+	}
+	if next.PowerPriceKWh < 0 || next.PowerPriceKWh > 1000 {
+		next.PowerPriceKWh = prev.PowerPriceKWh
+	}
+	if next.MonthlyCapUSD < 0 || next.MonthlyCapUSD > 100000 {
+		next.MonthlyCapUSD = prev.MonthlyCapUSD
+	}
+	switch p := next.DefaultPlanner; {
+	case p == "auto" || p == "auto_api" || p == "claude" || p == "openrouter" || strings.HasPrefix(p, "node:"):
+	default:
+		next.DefaultPlanner = prev.DefaultPlanner
+	}
+	next.AutoOrder = normAutoOrder(next.AutoOrder)
+	next.OpenRouterModel = strings.TrimSpace(next.OpenRouterModel)
+	next.BestOfN = normBestOf(next.BestOfN)
+	next.Instructions = clipInstructions(next.Instructions)
+	next.ChatInstructions = clipChatInstructions(next.ChatInstructions)
+	next.ChatPersonas = cleanPersonas(next.ChatPersonas)
+	next.TrustedProxies = setTrustedProxies(next.TrustedProxies)
+	next.APICORSOrigins = normCORSOrigins(next.APICORSOrigins)
+	if v := strings.TrimSpace(next.ChatSearchWith); v == "openrouter" || v == "local" {
+		next.ChatSearchWith = v
+	} else {
+		next.ChatSearchWith = ""
+	}
+	if next.GitHubCheckHours != 0 && (next.GitHubCheckHours < ghMinHours || next.GitHubCheckHours > ghMaxHours) {
+		next.GitHubCheckHours = prev.GitHubCheckHours
+	}
+	if next.Sandbox != "" {
+		if v := normSandbox(next.Sandbox); v != "" {
+			next.Sandbox = v
+		} else {
+			next.Sandbox = prev.Sandbox
+		}
+	}
+	if v := strings.TrimSpace(next.LlamaBuild); v == "" || llamaBuildRe.MatchString(v) {
+		next.LlamaBuild = v
+	} else {
+		next.LlamaBuild = prev.LlamaBuild
+	}
+	if v := strings.TrimSpace(next.LlamaRepo); v == "" || llamaRepoRe.MatchString(v) {
+		if v == llamaDefaultRepo {
+			v = ""
+		}
+		next.LlamaRepo = v
+	} else {
+		next.LlamaRepo = prev.LlamaRepo
+	}
+	if next.IdleUnload = strings.TrimSpace(next.IdleUnload); next.IdleUnload != "" {
+		if _, err := parseIdleDuration(next.IdleUnload); err != nil {
+			next.IdleUnload = prev.IdleUnload
+		}
+	}
+	if next.GitHubBranch != "" && !ghBranchRe.MatchString(next.GitHubBranch) {
+		next.GitHubBranch = prev.GitHubBranch
+	}
+	if next.HealthAmber != 0 || next.HealthRed != 0 {
+		a, r := healthAmberOf(*next), healthRedOf(*next)
+		if a < 1 || r <= a || r > 1000 {
+			next.HealthAmber, next.HealthRed = prev.HealthAmber, prev.HealthRed
+		}
+	}
+	if next.CleanupDays < 0 || next.CleanupDays > cleanupMaxDays {
+		next.CleanupDays = prev.CleanupDays
+	}
+	switch next.Placement {
+	case "", placeAsk, placeLoaded:
+	case placeAuto:
+		next.Placement = ""
+	default:
+		next.Placement = prev.Placement
+	}
+	if next.PlacementAutoGB != 0 && (next.PlacementAutoGB < 1 || next.PlacementAutoGB > 1000) {
+		next.PlacementAutoGB = prev.PlacementAutoGB
+	}
+	for _, rc := range next.Roles {
+		ok := false
+		for _, role := range placeRoles {
+			ok = ok || rc.Role == role
+		}
+		if !ok || (rc.Keep != "" && rc.Keep != "always" && rc.Keep != "demand") {
+			next.Roles = prev.Roles
+			break
+		}
+	}
+	ns := &next.Notify
+	ns.NtfyURL, ns.WebhookURL, ns.PublicURL = strings.TrimSpace(ns.NtfyURL), strings.TrimSpace(ns.WebhookURL), strings.TrimSpace(ns.PublicURL)
+	if ns.DigestHour < 0 || ns.DigestHour > 24 {
+		ns.DigestHour = prev.Notify.DigestHour
+	}
+	if v, err := checkHeartbeatURL(ns.HeartbeatURL); err == nil {
+		ns.HeartbeatURL = v
+	} else {
+		ns.HeartbeatURL = prev.Notify.HeartbeatURL
+	}
+	for k := range ns.Events {
+		known := false
+		for _, e := range notifyEvents {
+			known = known || e.ID == k
+		}
+		if !known {
+			delete(ns.Events, k)
+		}
+	}
+	// The update source: one this controller can parse, and its saved access token never follows it to another server.
+	if next.GitHubRepo != prev.GitHubRepo || next.UpdateHostKind != prev.UpdateHostKind {
+		src, err := parseUpdateSource(next.GitHubRepo, next.UpdateHostKind)
+		if err != nil {
+			next.GitHubRepo, next.UpdateHostKind = prev.GitHubRepo, prev.UpdateHostKind
+		} else {
+			next.GitHubRepo = src.stored()
+			if name, _, _ := strings.Cut(src.Host, ":"); knownHostKinds[name] != "" {
+				next.UpdateHostKind = ""
+			}
+			prevSrc, _ := parseUpdateSource(prev.GitHubRepo, prev.UpdateHostKind)
+			if src.URL() != prevSrc.URL() || next.UpdateHostKind != prev.UpdateHostKind {
+				next.GitHubHoldVersion = "" // another repository: its versions and rollback hold are unrelated
+				fx.checkSource = true
+			}
+			if src.origin() != prevSrc.origin() {
+				next.GitHubTokenEnc = ""
+			}
+		}
+	}
+	// What the Settings handler does after saving.
+	fx.poolingOff = prev.PoolingEnabled != nil && *prev.PoolingEnabled && next.PoolingEnabled != nil && !*next.PoolingEnabled
+	if next.LocalNode != prev.LocalNode {
+		v := next.LocalNode
+		fx.localNode = &v
+	}
+	return fx
+}
+
+// applyConfigImport merges an export into this controller: settings fields in the file replace the same fields
+// here after the checks the Settings page makes (secrets stay), templates are added or updated by id, labels are
+// applied to nodes with the same id. importer is the person importing: new saved tasks become theirs.
+func (c *Controller) applyConfigImport(e *configExport, importer string) (settings, templates, labels int, err error) {
 	if e.Format != configExportFormat {
 		return 0, 0, 0, fmt.Errorf("unsupported config format %d", e.Format)
 	}
@@ -97,19 +266,44 @@ func (c *Controller) applyConfigImport(e *configExport) (settings, templates, la
 	if err != nil {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	next := c.settings
-	if err = json.Unmarshal(b, &next); err != nil {
-		return 0, 0, 0, fmt.Errorf("settings: %w", err)
+	// Saved tasks first, outside the lock (the checks read settings, projects and accounts themselves).
+	importer = ownerID(importer)
+	type prepared struct {
+		t         *Template
+		headlessK bool // the saved task may run unattended
 	}
-	c.settings = next
-	netguard.SetOn(next.LocalOnly) // an imported file can carry the switch; handleConfigImport pushes it to the nodes
-	settings = len(e.Settings)
+	var prep []prepared
 	for _, t := range e.Templates {
 		if t == nil || t.ID == "" {
 			continue
 		}
+		if t.Request.Project != "" && c.getProject(t.Request.Project) == nil {
+			t.Request.Project = "" // a project of the other cluster
+		}
+		c.mu.Lock()
+		owner := importer
+		if old := c.templateLocked(t.ID); old != nil {
+			owner = ownerID(old.Owner)
+		}
+		c.mu.Unlock()
+		prep = append(prep, prepared{t, !t.Headless || c.scheduleAllowed(t.Request, owner) == nil})
+	}
+	c.mu.Lock()
+	next := c.settings
+	if err = json.Unmarshal(b, &next); err != nil {
+		c.mu.Unlock()
+		return 0, 0, 0, fmt.Errorf("settings: %w", err)
+	}
+	fx := c.cleanImportedSettingsLocked(&next, c.settings)
+	c.settings = next
+	netguard.SetOn(next.LocalOnly) // an imported file can carry the switch; handleConfigImport pushes it to the nodes
+	c.healthLog().setThresholds(healthAmberOf(next), healthRedOf(next))
+	if fx.checkSource {
+		c.ghState = ghUpdateState{}
+	}
+	settings = len(e.Settings)
+	for _, pr := range prep {
+		t := pr.t
 		if t.Schedule != nil {
 			if t.Schedule.check() != nil {
 				t.Schedule, t.NextRun = nil, nil
@@ -118,10 +312,16 @@ func (c *Controller) applyConfigImport(e *configExport) (settings, templates, la
 				t.NextRun = &n
 			}
 		}
+		if !pr.headlessK {
+			t.Headless = false
+		}
 		if old := c.templateLocked(t.ID); old != nil {
-			*old = *t
+			// What the file may change is the task itself; who owns it, when it ran and its history stay.
+			old.Name, old.Request, old.Schedule, old.NextRun = t.Name, t.Request, t.Schedule, t.NextRun
+			old.Headless = t.Headless
 		} else {
-			c.templates = append(c.templates, t)
+			c.templates = append(c.templates, &Template{ID: t.ID, Owner: importer, Name: t.Name, Request: t.Request, Created: time.Now(),
+				Schedule: t.Schedule, NextRun: t.NextRun, Headless: t.Headless}) // no history, no chain: those ids belong to the other cluster
 		}
 		templates++
 	}
@@ -131,11 +331,24 @@ func (c *Controller) applyConfigImport(e *configExport) (settings, templates, la
 			labels++
 		}
 	}
-	if err = c.saveSettingsLocked(); err != nil {
+	if err = c.saveSettingsLocked(); err == nil {
+		c.saveTemplatesLocked()
+		c.saveNodesLocked()
+	}
+	c.mu.Unlock()
+	if err != nil {
 		return
 	}
-	c.saveTemplatesLocked()
-	c.saveNodesLocked()
+	if fx.poolingOff {
+		c.disablePooling()
+	}
+	if fx.localNode != nil {
+		if *fx.localNode {
+			c.startLocalNode()
+		} else {
+			c.stopLocalNode()
+		}
+	}
 	return
 }
 
@@ -145,7 +358,7 @@ func (c *Controller) handleConfigImport(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 400, map[string]string{"error": "not an Outpost config file: " + err.Error()})
 		return
 	}
-	s, t, l, err := c.applyConfigImport(&e)
+	s, t, l, err := c.applyConfigImport(&e, c.me(r).ID)
 	if err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return

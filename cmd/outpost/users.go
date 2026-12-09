@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Users (1.0.0): the controller has named accounts with a role, either "admin" (everything, as before) or
@@ -502,11 +503,28 @@ func (c *Controller) audit(r *http.Request, action, detail string) {
 	c.auditAs(u.ID, u.Name, clientIP(r), action, detail)
 }
 
+const (
+	auditNameMax   = 64
+	auditDetailMax = 300
+)
+
+// clipAudit cuts s to at most n bytes without splitting a character, marking the cut.
+func clipAudit(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
+}
+
 // auditAs appends one line to audit.log (sign-ins, user and permission changes, tokens). It rolls over at 5 MB.
 func (c *Controller) auditAs(id, name, ip, action, detail string) {
 	if c.dataDir == "" {
 		return
 	}
+	name, detail = clipAudit(name, auditNameMax), clipAudit(detail, auditDetailMax) // a long name cannot bloat the log
 	b, _ := json.Marshal(auditEntry{T: time.Now(), User: name, UserID: id, IP: ip, Action: action, Detail: detail})
 	c.auditMu.Lock()
 	defer c.auditMu.Unlock()

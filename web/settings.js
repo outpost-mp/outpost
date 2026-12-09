@@ -2,6 +2,12 @@
 // Settings page. Plain script, no modules: shares globals with app.js and loads after it (see index.html).
 
 // ---------- settings ----------
+// The planner a task really uses: the old stock default, Claude, cannot plan without a key, and task start already
+// falls back to Auto (a ready node, then any API key) then, so the pages say so instead of naming Claude.
+function shownPlanner(p) {
+  p = p || 'auto';
+  return p === 'claude' && !(state && state.has_claude_key) ? 'auto_api' : p;
+}
 // Settings shows one section at a time; the list on the left switches between them (remembered in this browser).
 // Clicking a link never touches the #/settings route, so the palette and other pages can open a section by clicking its link.
 (function settingsNav() {
@@ -30,8 +36,8 @@ async function loadPrefs() {
   try { p = (await api('/api/me')).prefs; } catch (e) { return; }
   if (!p) return;
   if (!state) state = await api('/api/state').catch(() => null);
-  const cl = p.cluster_default_planner || 'claude';
-  $('pref-planner').innerHTML = `<option value="">Cluster default (${esc(cl === 'auto' ? 'Auto: best ready node' : cl === 'auto_api' ? 'Auto: nodes first, else API' : cl.startsWith('node:') ? 'a node' : cl)})</option>` + (state ? plannerOptions(p.default_planner) : '');
+  const raw = p.cluster_default_planner || 'auto', cl = shownPlanner(raw);
+  $('pref-planner').innerHTML = `<option value="">Cluster default (${esc(cl === 'auto' || (cl !== raw && cl === 'auto_api') ? 'Automatic (a node)' : cl === 'auto_api' ? 'Auto: nodes first, else API' : cl.startsWith('node:') ? 'a node' : cl)})</option>` + (state ? plannerOptions(p.default_planner) : '');
   $('pref-chat').value = p.chat_instructions || '';
   $('pref-chat').placeholder = p.cluster_chat_instructions ? 'Cluster default: ' + p.cluster_chat_instructions : 'Cluster default: none';
   $('pref-task').value = p.task_instructions || '';
@@ -96,7 +102,7 @@ async function loadSettings() {
   $('set-pooling-notice').classList.toggle('hidden', !settings.pooling_notice);
   $('set-agent').checked = settings.agent_mode !== false; $('set-websearch').checked = !!settings.web_search; $('set-chatweb').checked = !!settings.chat_web_search; $('set-clustertools').checked = settings.chat_cluster_tools !== false; $('set-chatsearchwith').value = settings.chat_search_with || ''; $('set-webprivate').checked = !!settings.web_allow_private;
   if (!state) state = await api('/api/state').catch(() => null);
-  if (state) $('set-planner').innerHTML = plannerOptions(settings.default_planner);
+  if (state) $('set-planner').innerHTML = plannerOptions(shownPlanner(settings.default_planner));
   renderAutoOrder(settings.auto_order || ['local', 'claude', 'openrouter']);
   loadNotifySettings();
   loadMemory();
@@ -148,12 +154,15 @@ function loadNotifySettings() {
   setHTML('nf-events', (settings.notify_event_list || []).map(({ id, label }) => `<label class="check"><input type="checkbox" data-nf="${id}" ${settings.notify_events[id] ? 'checked' : ''}> ${esc(label)}${id === 'digest' ? ` at <select class="small" id="nf-digest-hour" aria-label="Summary time">${hours}</select> <span class="muted">(controller's clock)</span>` : ''}</label>`).join(''));
   $('nf-browser').checked = !!settings.notify_browser;
   $('nf-ntfy').value = settings.notify_ntfy_url || ''; $('nf-webhook').value = settings.notify_webhook_url || ''; $('nf-public').value = settings.notify_public_url || '';
+  $('nf-heartbeat').value = settings.notify_heartbeat_url || '';
+  const hb = settings.notify_heartbeat || {};
+  $('nf-heartbeat-state').textContent = hb.at ? (hb.ok ? '· last request ' + ago(hb.at) + ' worked' : '· last request ' + ago(hb.at) + ' failed: ' + hb.error) : '';
   $('nf-ntfy-token-state').textContent = settings.notify_has_ntfy_token ? '· saved' : '· not set';
   $('nf-browser-state').textContent = 'Notification' in window ? (Notification.permission === 'denied' ? '· blocked in this browser' : '') : '· not supported here';
 }
 function notifyBody() {
   const events = {}; document.querySelectorAll('[data-nf]').forEach((b) => { events[b.dataset.nf] = b.checked; });
-  const n = { browser: $('nf-browser').checked, ntfy_url: $('nf-ntfy').value, webhook_url: $('nf-webhook').value, public_url: $('nf-public').value, events };
+  const n = { browser: $('nf-browser').checked, ntfy_url: $('nf-ntfy').value, webhook_url: $('nf-webhook').value, public_url: $('nf-public').value, heartbeat_url: $('nf-heartbeat').value, events };
   if ($('nf-digest-hour')) n.digest_hour = parseInt($('nf-digest-hour').value, 10);
   if ($('nf-ntfy-token').value.trim()) n.ntfy_token = $('nf-ntfy-token').value.trim();
   return n;
@@ -197,7 +206,7 @@ async function loadSecurity() {
     if (!admin) return;
     let info = `Fingerprint <code>${esc(tl.fingerprint)}</code>`;
     if (tl.subject) info += `<br>${tl.self_signed ? 'Self-signed' : 'Issued by ' + esc(tl.issuer)} for ${esc(tl.subject)}; expires ${new Date(tl.expires).toLocaleDateString()}.`;
-    if ((tl.needs_repin || []).length) info += `<br><b>Offline during the change, run <code>outpost repin --fingerprint ${esc(tl.fingerprint)}</code> on: ${tl.needs_repin.map(esc).join(', ')}</b>`;
+    if ((tl.needs_repin || []).length) info += `<br><b>Waiting for the new certificate: ${tl.needs_repin.map(esc).join(', ')}.</b> They take it over by themselves when they next connect. Only a node on a version from before that handoff, still offline, needs <code>outpost repin --fingerprint ${esc(tl.fingerprint)}</code> run on it by hand.`;
     setHTML('tls-info', info);
     if (settings) {
       $('bk-on').checked = !!settings.backup_enabled; $('bk-dir').value = settings.backup_dir || '';

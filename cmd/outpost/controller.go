@@ -231,9 +231,10 @@ type Controller struct {
 	healthOnce sync.Once
 	card       *scoreCard // per-model results (scorecard.go)
 	cardOnce   sync.Once
-	stateHub   stateHub   // pushed /api/state (state_stream.go)
-	files      asyncFiles // state files written outside c.mu (asyncwrite.go)
-	safeMode   bool       // crash-loop start: auto-resume and schedules off (safemode.go)
+	stateHub   stateHub       // pushed /api/state (state_stream.go)
+	files      asyncFiles     // state files written outside c.mu (asyncwrite.go)
+	hb         heartbeatState // the outgoing heartbeat (heartbeat.go)
+	safeMode   bool           // crash-loop start: auto-resume and schedules off (safemode.go)
 }
 
 func runController(args []string) error {
@@ -332,6 +333,7 @@ func runController(args []string) error {
 	go c.offlineSweeper()
 	go c.poolKeeper()
 	go c.backupLoop()
+	go c.heartbeatLoop()
 	go c.storageLoop()
 	go c.digestLoop()
 	go c.weeklyLoop()

@@ -607,7 +607,7 @@ The **Local models (free)** tile counts what your own nodes answered this month 
 
 ### OpenRouter
 
-With no Claude key saved, the default planner behaves as **Auto** (a local model first, then OpenRouter if a key is set), so New task works without setup.
+With no Claude key saved, the default planner behaves as **Auto** (a local model first, then OpenRouter if a key is set), so New task works without setup. A new install's default planner is Auto; Settings and the *Cluster default* line under Mine → Defaults say "Automatic (a node)" instead of naming Claude while no key is saved.
 
 **Planner: Auto** (New task → Change options, or Settings → Default planner) plans on the ready node
 with the biggest loaded model and records that node on the task. It needs at least one node with a model ready.

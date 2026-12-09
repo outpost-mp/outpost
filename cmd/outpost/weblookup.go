@@ -174,6 +174,29 @@ var (
 	webCache   = map[string]webEntry{}
 )
 
+// webCacheMax bounds the look-up cache: expired entries go on every insert, and when it is still full the
+// oldest goes, so a person pasting many different links cannot grow it without limit.
+const webCacheMax = 256
+
+// storeWebCacheLocked adds an entry; webCacheMu must be held.
+func storeWebCacheLocked(key string, e webEntry) {
+	for k, old := range webCache {
+		if time.Since(old.at) > webCacheTTL {
+			delete(webCache, k)
+		}
+	}
+	for len(webCache) >= webCacheMax {
+		oldest, at := "", time.Now().Add(time.Hour)
+		for k, old := range webCache {
+			if old.at.Before(at) {
+				oldest, at = k, old.at
+			}
+		}
+		delete(webCache, oldest)
+	}
+	webCache[key] = e
+}
+
 // webContext fetches the URLs in the user's messages for this round and formats them for the
 // planner prompt. Page text is data, not instructions, and the prompt says so.
 // webPrivateAllowedFor: pasted links may reach internal addresses only when the
@@ -203,7 +226,7 @@ func (c *Controller) webContext(ctx context.Context, urls []string, owner string
 				e.err = err.Error()
 			}
 			webCacheMu.Lock()
-			webCache[key] = e
+			storeWebCacheLocked(key, e)
 			webCacheMu.Unlock()
 		}
 		if e.err != "" {

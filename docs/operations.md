@@ -260,6 +260,10 @@ last one, tasks waiting for you and offline nodes; on a quiet day it sends nothi
   protected topics. Tapping the push opens the task.
 - **Webhook:** a JSON `POST` with `event`, `title`, `message`, `task_id`, `url` and `time`, plus `content`
   and `text` (the same sentence) so Discord and Slack style endpoints accept it. Home Assistant can read it with a webhook trigger.
+- **Heartbeat address (optional):** the controller requests this address every 5 minutes (a plain `GET`, nothing
+  in it), and the box shows whether the last request worked. Point it at a free outside monitor that alerts you
+  when the pings stop (Healthchecks, an Uptime Kuma push monitor): that is the only way to hear about a controller
+  that is down, since it cannot send a notification itself. Local-only mode blocks it like any outside address.
 
 Links use the address you were browsing when you saved or tested, or the *Address used in links* box if
 you fill it in (set it if you reach the controller by a name or IP different from the one nodes use).
