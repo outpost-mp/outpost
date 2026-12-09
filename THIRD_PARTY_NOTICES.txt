@@ -215,7 +215,7 @@ Go module fyne.io/systray v1.12.2 (vendored in vendor/, compiled into the binary
    limitations under the License.
 
 -------------------------------------------------------------------------------
-Go module github.com/coder/websocket v1.8.15 (vendored in vendor/, compiled into the binary)
+Go module github.com/coder/websocket v1.8.16 (vendored in vendor/, compiled into the binary)
 -------------------------------------------------------------------------------
 
 [LICENSE.txt]
@@ -301,7 +301,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 -------------------------------------------------------------------------------
-Go module golang.org/x/sys v0.50.0 (vendored in vendor/, compiled into the binary)
+Go module golang.org/x/sys v0.51.0 (vendored in vendor/, compiled into the binary)
 -------------------------------------------------------------------------------
 
 [LICENSE]
