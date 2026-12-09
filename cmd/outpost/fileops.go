@@ -201,12 +201,16 @@ func appendUnique(list []string, s string) []string {
 // writing the whole file again. The old text must match exactly once; the
 // error says what to do next, in words a small model can follow.
 func applyEdit(content, oldText, newText string) (string, error) {
-	crlf := strings.Contains(content, "\r\n")
+	// A file that uses CRLF throughout is matched with LF and gets CRLF back. A file with mixed
+	// endings is matched as it is, so nothing outside the edit changes.
+	crlf := strings.Contains(content, "\r\n") && strings.Count(content, "\r\n") == strings.Count(content, "\n")
 	if crlf {
 		content = strings.ReplaceAll(content, "\r\n", "\n")
 	}
-	oldText = strings.ReplaceAll(oldText, "\r\n", "\n")
-	newText = strings.ReplaceAll(newText, "\r\n", "\n")
+	if crlf || !strings.Contains(content, "\r\n") {
+		oldText = strings.ReplaceAll(oldText, "\r\n", "\n")
+		newText = strings.ReplaceAll(newText, "\r\n", "\n")
+	}
 	if strings.TrimSpace(oldText) == "" {
 		return "", fmt.Errorf("old_text is empty: give the exact existing text to replace (use write_file to create a file, append_file to add to the end)")
 	}

@@ -31,6 +31,10 @@ func TestApplyEdit(t *testing.T) {
 			t.Fatalf("%q -> %q should be refused", bad[0], bad[1])
 		}
 	}
+	mixed := "one\r\ntwo\nthree\r\n"
+	if out, err := applyEdit(mixed, "two\nthree", "2\nthree"); err != nil || out != "one\r\n2\nthree\r\n" {
+		t.Fatalf("mixed endings must stay as they were: %q %v", out, err)
+	}
 	crlf := "one\r\ntwo\r\nthree\r\n"
 	if out, err := applyEdit(crlf, "two\nthree", "2\n3"); err != nil || out != "one\r\n2\r\n3\r\n" {
 		t.Fatalf("crlf: %q %v", out, err)
