@@ -57,7 +57,7 @@ func TestSyntaxCommands(t *testing.T) {
 	if bad != "" {
 		t.Fatal(bad)
 	}
-	want := `python3 -m py_compile "a.py"|node --check "b.js"|gofmt -e -l "c.go"`
+	want := `python3 -m py_compile 'a.py'|node --check 'b.js'|gofmt -e -l 'c.go'`
 	if strings.Join(cmds, "|") != want {
 		t.Errorf("cmds = %q", strings.Join(cmds, "|"))
 	}
@@ -423,5 +423,17 @@ func TestBestOfKeptAndPicked(t *testing.T) {
 	os.WriteFile(filepath.Join(r.task.repoDir(), "dice.py"), []byte("edited\n"), 0o644)
 	if v := view(); v.Current != "" {
 		t.Fatalf("current after edit %q", v.Current)
+	}
+}
+
+func TestSyntaxCommandsQuoteNames(t *testing.T) {
+	cmds, _ := syntaxCommands(map[string]string{"$(touch x).py": "", "it's.py": ""}, "linux")
+	got := strings.Join(cmds, "|")
+	if !strings.Contains(got, `'$(touch x).py'`) || !strings.Contains(got, `'it'\''s.py'`) {
+		t.Errorf("names not single-quoted: %q", got)
+	}
+	// On Windows a name with a shell character is left unchecked rather than quoted wrongly.
+	if cmds, _ := syntaxCommands(map[string]string{"$(x).py": "", "ok.py": ""}, "windows"); len(cmds) != 1 || !strings.Contains(cmds[0], `"ok.py"`) {
+		t.Errorf("windows: %v", cmds)
 	}
 }

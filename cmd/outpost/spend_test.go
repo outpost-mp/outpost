@@ -195,3 +195,22 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A plain account's Spending page keeps a deleted task's cost, because the entry carries its owner.
+func TestSpendOwnerSurvivesDeletedTask(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir(), tasks: map[string]*Task{}}
+	c.settings = defaultSettings()
+	now := time.Now()
+	l := c.spendLedger()
+	l.mu.Lock()
+	l.addLocked(now, "claude", "gone", "Deleted one", "Claude Sonnet 5.5", 1, 10, 10, 2, "u1")
+	l.addLocked(now, "claude", "theirs", "Someone else", "Claude Sonnet 5.5", 1, 10, 10, 4, "u2")
+	l.addLocked(now, "claude", "old", "No owner", "Claude Sonnet 5.5", 1, 10, 10, 8)
+	l.mu.Unlock()
+	if v := c.spendViewFor("", now, "u1"); v.Total != 2 || v.Tasks != 1 {
+		t.Fatalf("u1 sees total %v tasks %d, want 2 and 1", v.Total, v.Tasks)
+	}
+	if v := c.spendViewFor("", now); v.Total != 14 {
+		t.Fatalf("admin total %v", v.Total)
+	}
+}

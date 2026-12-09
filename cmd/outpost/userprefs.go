@@ -21,6 +21,9 @@ type UserPrefs struct {
 }
 
 // prefsFor returns the defaults that apply to the person: their own, else the cluster's.
+// maxConnectorKeys is how many connector tools one person can mark "always allow".
+const maxConnectorKeys = 200
+
 func (c *Controller) prefsFor(uid string) (chatInstr, taskInstr, planner string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -113,9 +116,16 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.AlwaysAllow != nil {
 		var keep []string
+		connectorKeys := 0 // at most maxConnectorKeys "mcp:" keys; the built-in action kinds are not counted
 		for _, k := range *req.AlwaysAllow {
-			if (slices.Contains(actionKinds, k) || (strings.HasPrefix(k, "mcp:") && len(k) <= 200 && len(keep) < 400)) && !slices.Contains(keep, k) {
+			if slices.Contains(keep, k) {
+				continue
+			}
+			if slices.Contains(actionKinds, k) {
 				keep = append(keep, k)
+			} else if strings.HasPrefix(k, "mcp:") && len(k) <= 200 && connectorKeys < maxConnectorKeys {
+				keep = append(keep, k)
+				connectorKeys++
 			}
 		}
 		u.Prefs.AlwaysAllow = keep

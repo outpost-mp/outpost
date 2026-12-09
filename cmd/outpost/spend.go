@@ -41,6 +41,7 @@ type spendTask struct {
 	Out     int     `json:"out"`
 	USD     float64 `json:"usd"`
 	Deleted bool    `json:"deleted,omitempty"`
+	Owner   string  `json:"owner,omitempty"` // account id of whoever the cost belongs to (the admin's id for an admin); empty on older entries
 }
 
 type spendMonth struct {
@@ -74,8 +75,9 @@ func (l *spendLedger) monthLocked(key string) *spendMonth {
 	return m
 }
 
-// addLocked records one call (or, when seeding, a whole task) at time at.
-func (l *spendLedger) addLocked(at time.Time, provider, taskID, title, planner string, calls, in, out int, usd float64) {
+// addLocked records one call (or, when seeding, a whole task) at time at. An owner, when given,
+// is kept on the entry so a person's view still counts it after the task is deleted.
+func (l *spendLedger) addLocked(at time.Time, provider, taskID, title, planner string, calls, in, out int, usd float64, owner ...string) {
 	m := l.monthLocked(monthKey(at))
 	dk := at.Format("02")
 	d := m.Days[dk]
@@ -98,6 +100,9 @@ func (l *spendLedger) addLocked(at time.Time, provider, taskID, title, planner s
 		m.Tasks[taskID] = ts
 	}
 	ts.Title, ts.Planner = title, planner
+	if len(owner) > 0 && owner[0] != "" {
+		ts.Owner = owner[0]
+	}
 	ts.Calls += calls
 	ts.In += in
 	ts.Out += out
@@ -177,6 +182,7 @@ func (c *Controller) seedSpend(l *spendLedger) {
 	for _, t := range tasks {
 		t.mu.Lock()
 		id, title, planner, model, orModel, created := t.ID, t.Title, t.Planner, t.ClaudeModel, t.ORModel, t.Created
+		owner := ownerID(t.Owner)
 		calls, in, out, usd := t.ClaudeCalls, t.ClaudeIn+t.ClaudeCacheR+t.ClaudeCacheW, t.ClaudeOut, t.CostUSD
 		if title == "" {
 			title = firstLine(t.Prompt, 80)
@@ -189,7 +195,7 @@ func (c *Controller) seedSpend(l *spendLedger) {
 		if planner == "openrouter" {
 			provider = "openrouter"
 		}
-		l.addLocked(created, provider, id, title, c.spendPlannerLabel(provider, model, orModel), calls, in, out, usd)
+		l.addLocked(created, provider, id, title, c.spendPlannerLabel(provider, model, orModel), calls, in, out, usd, owner)
 	}
 	l.pruneLocked(time.Now())
 	_ = l.saveLocked()
@@ -211,26 +217,26 @@ func (c *Controller) recordSpend(t *Task, provider string, resp *llmResponse) {
 		return
 	}
 	t.mu.Lock()
-	id, title, model, orModel := t.ID, t.Title, t.ClaudeModel, t.ORModel
+	id, title, model, orModel, owner := t.ID, t.Title, t.ClaudeModel, t.ORModel, ownerID(t.Owner)
 	if title == "" {
 		title = firstLine(t.Prompt, 80)
 	}
 	t.mu.Unlock()
-	if err := c.recordSpendFor(provider, id, title, c.spendPlannerLabel(provider, model, orModel), resp); err != nil {
+	if err := c.recordSpendFor(provider, id, title, c.spendPlannerLabel(provider, model, orModel), resp, owner); err != nil {
 		t.logf("warn", "Could not save the spending ledger: %v", err)
 	}
 }
 
 // recordSpendFor adds one cloud call under any id: a task, or a project
 // conversation ("projchat_<project id>").
-func (c *Controller) recordSpendFor(provider, id, title, label string, resp *llmResponse) error {
+func (c *Controller) recordSpendFor(provider, id, title, label string, resp *llmResponse, owner ...string) error {
 	if resp == nil {
 		return nil
 	}
 	l := c.spendLedger()
 	now := time.Now()
 	l.mu.Lock()
-	l.addLocked(now, provider, id, title, label, 1, resp.InTokens+resp.CacheRead+resp.CacheWrite, resp.OutTokens, resp.CostUSD)
+	l.addLocked(now, provider, id, title, label, 1, resp.InTokens+resp.CacheRead+resp.CacheWrite, resp.OutTokens, resp.CostUSD, owner...)
 	l.pruneLocked(now)
 	err := l.saveLocked()
 	l.mu.Unlock()
@@ -401,7 +407,12 @@ func (c *Controller) spendViewFor(month string, now time.Time, forUser ...string
 		}
 		if m != nil {
 			for id, ts := range m.Tasks {
-				if ts.USD <= 0 || !mine[id] {
+				// An entry with an owner is theirs by that; older ones fall back to the task that still exists.
+				theirs := mine[id]
+				if ts.Owner != "" {
+					theirs = owns(forUser[0], ts.Owner)
+				}
+				if ts.USD <= 0 || !theirs {
 					continue
 				}
 				v.Tasks++

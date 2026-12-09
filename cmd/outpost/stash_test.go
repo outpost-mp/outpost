@@ -318,3 +318,28 @@ func TestAgentSearchDocsTool(t *testing.T) {
 		t.Fatal("a node worker may use search_docs even when the planner is cloud")
 	}
 }
+
+// Two requests at once make one collection for a project, not two.
+func TestProjectStashCreatedOnceUnderRace(t *testing.T) {
+	c := chatController(t)
+	c.projects = map[string]*Project{}
+	p := &Project{ID: "proj_race", Name: "Race", dir: t.TempDir(), slot: make(chan struct{}, 1)}
+	c.projects[p.ID] = p
+	ids := make([]string, 8)
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if s, err := c.projectStash(p, true); err == nil {
+				ids[i] = s.ID
+			}
+		}()
+	}
+	wg.Wait()
+	for _, id := range ids {
+		if id == "" || id != ids[0] {
+			t.Fatalf("different collections were made: %v", ids)
+		}
+	}
+}

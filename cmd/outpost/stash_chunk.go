@@ -98,7 +98,7 @@ func splitPieces(text string, size int) []string {
 		return nil
 	}
 	var out []string
-	for _, para := range regexp.MustCompile(`\n\s*\n`).Split(text, -1) {
+	for _, para := range paragraphBreak.Split(text, -1) {
 		para = strings.TrimSpace(para)
 		if para == "" {
 			continue
@@ -111,6 +111,8 @@ func splitPieces(text string, size int) []string {
 	}
 	return out
 }
+
+var paragraphBreak = regexp.MustCompile(`\n\s*\n`)
 
 var sentenceEnd = regexp.MustCompile(`[.!?。]["')\]]?\s+`)
 

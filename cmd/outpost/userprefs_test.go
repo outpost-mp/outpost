@@ -133,3 +133,31 @@ func TestScheduleUsesOwnersPlanner(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAlwaysAllowConnectorKeyCap(t *testing.T) {
+	c := prefsController(t)
+	keys := []string{}
+	for i := 0; i < 250; i++ {
+		keys = append(keys, "mcp:srv:tool"+strings.Repeat("x", i%3)+string(rune('a'+i%26))+strings.Repeat("y", i/26))
+	}
+	b, _ := json.Marshal(map[string]any{"always_allow": append(keys, actionKinds[0])})
+	if w := postPrefs(t, c, "uA", string(b)); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	mcp, action := 0, 0
+	for _, u := range c.users {
+		if u.ID != "uA" {
+			continue
+		}
+		for _, k := range u.Prefs.AlwaysAllow {
+			if strings.HasPrefix(k, "mcp:") {
+				mcp++
+			} else {
+				action++
+			}
+		}
+	}
+	if mcp != maxConnectorKeys || action != 1 {
+		t.Fatalf("kept %d connector keys and %d action kinds, want %d and 1", mcp, action, maxConnectorKeys)
+	}
+}

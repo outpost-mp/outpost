@@ -322,7 +322,16 @@ func syntaxCommands(files map[string]string, osName string) (cmds []string, bad 
 		py = "python"
 	}
 	for _, f := range names {
-		q := `"` + f + `"`
+		// A name is single-quoted so $( or a backtick in it is not run. Windows may run cmd or
+		// PowerShell and no one quoting suits both, so a name with a special character there is
+		// left unchecked (the candidate stays).
+		q := shellQuote(f)
+		if osName == "windows" {
+			if strings.ContainsAny(f, "\"'`$%^&|<>;()") {
+				continue
+			}
+			q = `"` + f + `"`
+		}
 		switch strings.ToLower(path.Ext(f)) {
 		case ".py":
 			cmds = append(cmds, py+" -m py_compile "+q)

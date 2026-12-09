@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 const (
@@ -16,8 +17,17 @@ const (
 	stashTaskChars = 5000
 )
 
+// projectStashMu serialises making a project's collection.
+var projectStashMu sync.Mutex
+
 // projectStash returns the project's stash, making it when create is set.
 func (c *Controller) projectStash(p *Project, create bool) (*Stash, error) {
+	if create {
+		// One create at a time, so two requests at once do not each make a collection and orphan one.
+		// No other lock is held here, and nothing under it waits for this one.
+		projectStashMu.Lock()
+		defer projectStashMu.Unlock()
+	}
 	p.mu.Lock()
 	id := p.StashID
 	p.mu.Unlock()
