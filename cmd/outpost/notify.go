@@ -26,7 +26,8 @@ type NotifySettings struct {
 	DigestHour   int             `json:"digest_hour,omitempty"` // hour (controller time) of the morning summary; 0 = 8, 24 = midnight
 	NtfyTokenEnc string          `json:"ntfy_token_enc,omitempty"`
 	WebhookURL   string          `json:"webhook_url,omitempty"`
-	PublicURL    string          `json:"public_url,omitempty"` // base of the links; empty = the address the browser used
+	PublicURL    string          `json:"public_url,omitempty"`    // base of the links; empty = the address the browser used
+	HeartbeatURL string          `json:"heartbeat_url,omitempty"` // requested every 5 minutes so an outside monitor notices a dead controller (heartbeat.go)
 	Events       map[string]bool `json:"events,omitempty"`
 }
 
@@ -324,5 +325,6 @@ func (c *Controller) notifyView() map[string]any {
 		"notify_browser": ns.Browser, "notify_ntfy_url": ns.NtfyURL, "notify_has_ntfy_token": ns.NtfyTokenEnc != "",
 		"notify_webhook_url": ns.WebhookURL, "notify_public_url": ns.PublicURL, "notify_events": events,
 		"notify_event_list": notifyEvents, "notify_digest_hour": ns.digestHour(),
+		"notify_heartbeat_url": ns.HeartbeatURL, "notify_heartbeat": c.heartbeatView(),
 	}
 }

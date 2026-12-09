@@ -103,7 +103,7 @@ func TestLocalOnlySettingsPush(t *testing.T) {
 func TestConfigImportCarriesLocalOnly(t *testing.T) {
 	defer netguard.SetOn(false)
 	c := &Controller{settings: defaultSettings(), dataDir: t.TempDir(), nodes: map[string]*NodeRec{}}
-	if _, _, _, err := c.applyConfigImport(&configExport{Format: configExportFormat, Settings: map[string]any{"local_only": true}}); err != nil {
+	if _, _, _, err := c.applyConfigImport(&configExport{Format: configExportFormat, Settings: map[string]any{"local_only": true}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !c.settings.LocalOnly || !netguard.On() {

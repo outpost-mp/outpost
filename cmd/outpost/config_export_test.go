@@ -30,7 +30,7 @@ func TestConfigExportHasNoSecretsAndRoundTrips(t *testing.T) {
 	if err := json.Unmarshal(b, &back); err != nil {
 		t.Fatal(err)
 	}
-	if _, tpl, lab, err := d.applyConfigImport(&back); err != nil || tpl != 1 || lab != 1 {
+	if _, tpl, lab, err := d.applyConfigImport(&back, ""); err != nil || tpl != 1 || lab != 1 {
 		t.Fatalf("import: %d %d %v", tpl, lab, err)
 	}
 	if d.settings.AnthropicKeyEnc != "LOCALKEY" || d.settings.Notify.NtfyURL == "" || len(d.nodes["n1"].Labels) != 1 {

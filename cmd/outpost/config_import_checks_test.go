@@ -1,0 +1,85 @@
+package main
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestImportCoversEverySetting(t *testing.T) {
+	seen := map[string]bool{}
+	rt := reflect.TypeOf(Settings{})
+	for i := 0; i < rt.NumField(); i++ {
+		name, _, _ := strings.Cut(rt.Field(i).Tag.Get("json"), ",")
+		seen[name] = true
+		if importedSettingFields[name] == "" {
+			t.Errorf("Settings field %q is not in importedSettingFields: say whether an import checks it or keeps this controller's value", name)
+		}
+	}
+	for name := range importedSettingFields {
+		if !seen[name] {
+			t.Errorf("importedSettingFields lists %q, which is not a Settings field", name)
+		}
+	}
+}
+
+func TestImportPutsBadSettingsBack(t *testing.T) {
+	c := &Controller{settings: defaultSettings(), dataDir: t.TempDir(), nodes: map[string]*NodeRec{}}
+	c.settings.DefaultCapUSD = 5
+	c.settings.ClaudeModel = "claude-opus-5-5"
+	c.settings.MonthlyCapAsked = true
+	c.settings.GitHubHoldVersion = "1.2.3"
+	c.settings.BackupEnabled = false
+	_, _, _, err := c.applyConfigImport(&configExport{Format: configExportFormat, Settings: map[string]any{
+		"claude_model": "nonsense", "default_cap_usd": 99999, "default_planner": "bogus", "llama_build": "not a tag",
+		"idle_unload": "soon", "sandbox": "wild", "health_amber": 50, "health_red": 10, "github_check_hours": 100000,
+		"placement": "weird", "monthly_cap_asked": false, "github_hold_version": "", "backup_enabled": true,
+		"best_of_n": "lots", "chat_search_with": "x", "instructions": strings.Repeat("a", 100000),
+		"notify": map[string]any{"digest_hour": 99, "events": map[string]bool{"question": true, "made_up": true}},
+	}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.settings
+	switch {
+	case s.ClaudeModel != "claude-opus-5-5", s.DefaultCapUSD != 5:
+		t.Errorf("model or cap taken from the file: %q %v", s.ClaudeModel, s.DefaultCapUSD)
+	case s.DefaultPlanner != "auto":
+		t.Errorf("planner = %q", s.DefaultPlanner)
+	case s.LlamaBuild != "" || s.IdleUnload != "" || s.Sandbox != "" || s.Placement != "":
+		t.Errorf("a bad value got through: %+v", s)
+	case s.HealthAmber != 0 || s.HealthRed != 0:
+		t.Errorf("health thresholds %d/%d should be put back", s.HealthAmber, s.HealthRed)
+	case s.GitHubCheckHours != 0:
+		t.Errorf("check hours %d", s.GitHubCheckHours)
+	case !s.MonthlyCapAsked || s.GitHubHoldVersion != "1.2.3" || s.BackupEnabled:
+		t.Errorf("this controller's own state was overwritten: %+v", s)
+	case s.BestOfN == "lots" || s.ChatSearchWith != "":
+		t.Errorf("best_of_n %q chat_search_with %q", s.BestOfN, s.ChatSearchWith)
+	case len(s.Instructions) >= 100000:
+		t.Errorf("instructions not clipped: %d", len(s.Instructions))
+	case s.Notify.DigestHour != 0 || s.Notify.Events["made_up"] || !s.Notify.Events["question"]:
+		t.Errorf("notify not cleaned: %+v", s.Notify)
+	}
+}
+
+func TestImportKeepsSavedTaskOwnerAndHistory(t *testing.T) {
+	c := &Controller{settings: defaultSettings(), dataDir: t.TempDir(), nodes: map[string]*NodeRec{}}
+	now := time.Now()
+	c.templates = []*Template{{ID: "tpl_a", Owner: "u_bob", Name: "old", Created: now.Add(-time.Hour), Runs: []TplRun{{}}, LastTask: "t_1"}}
+	imp := &configExport{Format: configExportFormat, Templates: []*Template{
+		{ID: "tpl_a", Owner: "u_evil", Name: "renamed", Request: createReq{Project: "no-such"}, Runs: []TplRun{{}, {}}, LastTask: "t_other"},
+		{ID: "tpl_new", Owner: "u_evil", Name: "fresh", Then: "tpl_elsewhere", LastTask: "t_x", Runs: []TplRun{{}}},
+	}}
+	if _, tpl, _, err := c.applyConfigImport(imp, "u_alice"); err != nil || tpl != 2 {
+		t.Fatalf("import: %d %v", tpl, err)
+	}
+	a, n := c.templateLocked("tpl_a"), c.templateLocked("tpl_new")
+	if a.Owner != "u_bob" || a.Name != "renamed" || len(a.Runs) != 1 || a.LastTask != "t_1" || a.Request.Project != "" {
+		t.Errorf("existing saved task: %+v", a)
+	}
+	if n.Owner != "u_alice" || n.Then != "" || n.LastTask != "" || len(n.Runs) != 0 {
+		t.Errorf("new saved task: %+v", n)
+	}
+}

@@ -49,7 +49,7 @@ function startersHTML() {
 // The task controls under the chat box (Task mode): fills the planner, project and label choices from the cluster.
 function renderTaskOpts() {
   const sel = $('nt-planner');
-  const cur = sel.value || state.default_planner || 'claude';
+  const cur = sel.value || state.default_planner || 'auto';
   setHTML(sel, plannerOptions(state.has_claude_key || cur !== 'claude' ? cur : 'auto_api')); // no key yet: Auto (a ready node first), not a planner that cannot work
   const df = $('nt-fix').options[0], dt = $('nt-testmin').options[0];
   if (state.default_fix_rounds) df.textContent = `Default (${state.default_fix_rounds})`;
