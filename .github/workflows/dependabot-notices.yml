@@ -1,48 +1,60 @@
 name: Dependabot notices
 
 # A Dependabot Go bump changes vendor/ but not THIRD_PARTY_NOTICES.txt, and the unit test
-# TestNoticesCoverVendoredModules then fails the PR. This workflow runs scripts/gen_notices.sh on
-# Dependabot's own go_modules branches and pushes the regenerated file to that branch.
+# TestNoticesCoverVendoredModules then fails the PR. This workflow regenerates the file on Dependabot's own
+# go_modules branches and pushes it there.
 #
-# It uses pull_request_target because Dependabot pull requests get a read-only token under
-# pull_request. It only runs for the dependabot[bot] actor on a branch in this repo, and the only
-# thing it executes from the branch is the notices script, which just reads vendor/ licence files.
-# A push made with the default token does not start CI by itself, so the last step starts CI by hand
-# (workflow_dispatch is the one event allowed to follow a token push).
-
+# It does NOT use pull_request_target: GitHub refuses that trigger on public repositories by default (the first
+# version of this workflow ended in startup_failure with that message). It also cannot run on pull_request, because
+# anything started by Dependabot gets a read-only token. So it runs on a schedule (the actor is then not Dependabot, and
+# the token may write) and looks for open Dependabot go_modules pull requests from this repository.
+#
+# The only code it runs is scripts/gen_notices.sh taken from the default branch, never the branch's own copy: the
+# branch is data (vendor/ licence files), which the script only reads. A push made with the default token does not
+# start CI by itself, so the last step starts CI by hand (workflow_dispatch is the one event allowed to follow a token push).
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-    paths: [go.mod, go.sum, vendor/**]
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
 
 permissions:
   contents: write
   actions: write
+  pull-requests: read
+
+concurrency:
+  group: dependabot-notices
+  cancel-in-progress: false
 
 jobs:
   notices:
-    if: >-
-      github.actor == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.event.pull_request.head.ref, 'dependabot/go_modules/')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.ref }}
-      - name: Regenerate THIRD_PARTY_NOTICES.txt
-        run: sh scripts/gen_notices.sh
-      - name: Commit, push and start CI if the file changed
+          path: base          # the default branch: trusted scripts
+      - name: Regenerate on each Dependabot Go pull request
         env:
           GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
-          if git diff --quiet -- THIRD_PARTY_NOTICES.txt; then
-            echo "Notices already match vendor/."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Regenerate third-party notices" -- THIRD_PARTY_NOTICES.txt
-          git push origin "HEAD:refs/heads/$BRANCH"
-          gh workflow run ci.yml --ref "$BRANCH"
+          set -eu
+          gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" \
+            --jq '.[]|select(.user.login=="dependabot[bot]" and .head.repo.full_name=="'"$GITHUB_REPOSITORY"'" and (.head.ref|startswith("dependabot/go_modules/")))|.head.ref' > branches.txt
+          if [ ! -s branches.txt ]; then echo "No open Dependabot Go pull requests."; exit 0; fi
+          while read -r BRANCH; do
+            echo "== $BRANCH"
+            rm -rf work
+            git clone --quiet --depth 1 --branch "$BRANCH" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" work
+            # the trusted script runs over the branch's vendor/ (it only reads it); the branch's own copy is overwritten, not committed
+            cp base/scripts/gen_notices.sh work/scripts/gen_notices.sh
+            (cd work && sh scripts/gen_notices.sh)
+            if (cd work && git diff --quiet -- THIRD_PARTY_NOTICES.txt); then echo "Notices already match vendor/."; continue; fi
+            (cd work &&
+              git config user.name "github-actions[bot]" &&
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com" &&
+              git add THIRD_PARTY_NOTICES.txt &&
+              git commit --quiet -m "Regenerate third-party notices" -- THIRD_PARTY_NOTICES.txt &&
+              git push --quiet origin "HEAD:refs/heads/$BRANCH")
+            gh workflow run ci.yml --ref "$BRANCH"
+            echo "Pushed regenerated notices and started CI."
+          done < branches.txt
