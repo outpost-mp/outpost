@@ -36,6 +36,24 @@ func TestSleepBusy(t *testing.T) {
 	}
 }
 
+func TestLogindSleepCheck(t *testing.T) {
+	for out, want := range map[string]string{
+		"b true\ns \"\"\n": "",
+		"b true\ns \"handle-power-key:handle-lid-switch\"\n": "",
+		"b false\ns \"\"\n":                   "someone",
+		"b true\ns \"shutdown:sleep:idle\"\n": "inhibitor",
+		"b true\n":                            "could not tell",
+		"":                                    "could not tell",
+		"b maybe\ns \"\"\n":                   "could not tell",
+		"b true\nb false\n":                   "could not tell",
+	} {
+		got := logindSleepCheck(out)
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%q: got %q, want %q", out, got, want)
+		}
+	}
+}
+
 func TestControllerIsLocal(t *testing.T) {
 	for u, want := range map[string]bool{"https://127.0.0.1:8443": true, "https://[::1]:8443": true, "https://localhost:8443": true,
 		"https://192.0.2.10:8443": false, "": false, "::bad": false} {
@@ -107,16 +125,24 @@ func newSleepRig(t *testing.T) *sleepRig {
 	n.cfg.Controller = "https://192.0.2.10:8443"
 	r.n = n
 
-	oSupport, oCheck, oSuspend, oSince, oCPU, oPoll, oSettle := sleepSupport, sleepCheck, suspendMachine, suspendedSince, sleepBusyCPU, sleepPoll, sleepSettle
-	sleepSupport = func() (bool, string) { return true, "" }
-	sleepCheck = func() string { return "" }
-	suspendMachine = func() error { return nil }
-	suspendedSince = func(time.Time) time.Duration { return time.Hour }
-	sleepBusyCPU, sleepPoll, sleepSettle = 1000, time.Millisecond, 50*time.Millisecond
-	t.Cleanup(func() {
-		sleepSupport, sleepCheck, suspendMachine, suspendedSince, sleepBusyCPU, sleepPoll, sleepSettle = oSupport, oCheck, oSuspend, oSince, oCPU, oPoll, oSettle
+	setSleepSys(t, func(s *sleepSys) {
+		s.support = func() (bool, string) { return true, "" }
+		s.check = func() string { return "" }
+		s.suspend = func() error { return nil }
+		s.since = func(time.Time) time.Duration { return time.Hour }
+		s.busyCPU, s.poll, s.settle = 1000, time.Millisecond, 50*time.Millisecond
 	})
 	return r
+}
+
+// setSleepSys changes the system calls and timings for this test.
+func setSleepSys(t *testing.T, change func(*sleepSys)) {
+	t.Helper()
+	sleepSysMu.Lock()
+	old := sleepSysNow
+	change(&sleepSysNow)
+	sleepSysMu.Unlock()
+	t.Cleanup(func() { sleepSysMu.Lock(); sleepSysNow = old; sleepSysMu.Unlock() })
 }
 
 func waitSleep(t *testing.T, what string, ok func() bool) {
@@ -166,7 +192,7 @@ func TestSleepObserve(t *testing.T) {
 	}
 
 	// Someone at the keyboard: no request, and the wait starts again.
-	sleepCheck = func() string { return "someone is using the machine" }
+	setSleepSys(t, func(s *sleepSys) { s.check = func() string { return "someone is using the machine" } })
 	n.sleepAsk()
 	time.Sleep(30 * time.Millisecond)
 	if k := r.count("node.sleep_request"); k != 1 {
@@ -198,7 +224,7 @@ func TestSleepObserve(t *testing.T) {
 
 func TestSleepNotCapable(t *testing.T) {
 	r := newSleepRig(t)
-	sleepSupport = func() (bool, string) { return false, "Wake-on-LAN is off" }
+	setSleepSys(t, func(s *sleepSys) { s.support = func() (bool, string) { return false, "Wake-on-LAN is off" } })
 	if ok, why := r.n.sleepHello(); ok || !strings.Contains(why, "Wake-on-LAN") {
 		t.Fatalf("hello: %v %q", ok, why)
 	}
@@ -211,7 +237,7 @@ func TestSleepNotCapable(t *testing.T) {
 	if r.count("node.sleep_request") != 0 {
 		t.Fatal("a machine that cannot be woken asked to sleep")
 	}
-	sleepSupport = func() (bool, string) { return true, "" }
+	setSleepSys(t, func(s *sleepSys) { s.support = func() (bool, string) { return true, "" } })
 	r.n.cfg.Controller = "https://127.0.0.1:8443"
 	if ok, why := r.n.sleepHello(); ok || !strings.Contains(why, "controller") {
 		t.Fatalf("controller on this machine: %v %q", ok, why)
@@ -235,7 +261,7 @@ func TestGoToSleep(t *testing.T) {
 	n.sleepSet(5 * time.Minute)
 	release := make(chan struct{})
 	suspended := make(chan struct{})
-	suspendMachine = func() error {
+	suspend := func() error {
 		select {
 		case <-r.closed:
 		case <-time.After(5 * time.Second):
@@ -245,6 +271,7 @@ func TestGoToSleep(t *testing.T) {
 		<-release
 		return nil
 	}
+	setSleepSys(t, func(s *sleepSys) { s.suspend = suspend })
 	go n.goToSleep()
 	<-suspended
 	waited := make(chan struct{})
@@ -274,14 +301,14 @@ func TestGoToSleep(t *testing.T) {
 // A suspend that fails, or is accepted but never happens, is reported and not
 // tried again for an hour; the node connects again either way.
 func TestGoToSleepFails(t *testing.T) {
-	for name, set := range map[string]func(){
-		"systemctl": func() { suspendMachine = func() error { return errors.New("systemctl suspend: Access denied") } },
-		"stayed":    func() { suspendedSince = func(time.Time) time.Duration { return 0 } },
+	for name, set := range map[string]func(*sleepSys){
+		"systemctl": func(s *sleepSys) { s.suspend = func() error { return errors.New("systemctl suspend: Access denied") } },
+		"stayed":    func(s *sleepSys) { s.since = func(time.Time) time.Duration { return 0 } },
 	} {
 		r := newSleepRig(t)
 		n := r.n
 		n.sleepSet(5 * time.Minute)
-		set()
+		setSleepSys(t, set)
 		n.goToSleep()
 		select {
 		case <-r.closed:
@@ -307,7 +334,7 @@ func TestGoToSleepChangedMind(t *testing.T) {
 	r := newSleepRig(t)
 	n := r.n
 	n.sleepSet(5 * time.Minute)
-	suspendMachine = func() error { t.Error("suspended a busy machine"); return nil }
+	setSleepSys(t, func(s *sleepSys) { s.suspend = func() error { t.Error("suspended a busy machine"); return nil } })
 	n.mu.Lock()
 	n.jobs["j"] = func() {}
 	n.mu.Unlock()

@@ -122,20 +122,24 @@ func TestSleepRequestGrant(t *testing.T) {
 	now := time.Now()
 	c.mu.Lock()
 	c.reserved["a"] = 1
-	c.sleepRequestLocked("a", now)
+	c.sleepRequestLocked("a", c.conns["a"], now)
 	if c.conns["a"] == nil || c.nodes["a"].AsleepSince != nil {
 		t.Fatal("a held node was put to sleep")
 	}
 	c.reserved["a"] = 0
-	c.sleepRequestLocked("b", now) // setting off
+	c.sleepRequestLocked("a", &nodeConn{}, now) // a request left on a replaced connection
+	if c.conns["a"] == nil {
+		t.Fatal("a stale connection put the node to sleep")
+	}
+	c.sleepRequestLocked("b", c.conns["b"], now) // setting off
 	if c.conns["b"] == nil {
 		t.Fatal("a node with the setting off was put to sleep")
 	}
-	c.sleepRequestLocked("a", now)
+	c.sleepRequestLocked("a", c.conns["a"], now)
 	if c.conns["a"] != nil || c.nodes["a"].AsleepSince == nil || !c.asleepLocked("a") {
 		t.Fatal("not marked asleep and offline")
 	}
-	c.sleepRequestLocked("a", now) // a repeat from the closing connection: ignored
+	c.sleepRequestLocked("a", &nodeConn{}, now) // a repeat from the closing connection: ignored
 	c.sweepOfflineNodes(now.Add(time.Hour))
 	c.nt.mu.Lock()
 	notified := c.nt.offlined["a"]
@@ -165,7 +169,7 @@ func asleepController(t *testing.T) *Controller {
 	c := sleepController(t)
 	c.settings.Roles = []RoleCfg{{Role: roleCoding, Keep: "demand"}, {Role: roleGeneral, Keep: "demand"}}
 	c.mu.Lock()
-	c.sleepRequestLocked("a", time.Now())
+	c.sleepRequestLocked("a", c.conns["a"], time.Now())
 	c.mu.Unlock()
 	if !c.nodeAsleepForTest("a") {
 		t.Fatal("setup: node a is not asleep")

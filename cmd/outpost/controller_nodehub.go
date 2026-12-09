@@ -187,6 +187,14 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(msg, &env) != nil {
 			continue
 		}
+		if env.Type == "node.sleep_request" {
+			// Answered here, not in handleNodeMessage: only the node's current
+			// connection may ask, never a request left over on a replaced one.
+			c.mu.Lock()
+			c.sleepRequestLocked(n.ID, nc, time.Now())
+			c.mu.Unlock()
+			continue
+		}
 		c.handleNodeMessage(n.ID, &env)
 	}
 }
@@ -283,8 +291,6 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 				c.saveNodesLocked()
 			}
 		}
-	case "node.sleep_request":
-		c.sleepRequestLocked(nodeID, time.Now())
 	case "node.op_status":
 		var st OpStatus
 		if json.Unmarshal(env.Body, &st) == nil {

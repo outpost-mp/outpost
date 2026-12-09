@@ -100,24 +100,23 @@ func wolMagicOn(fd int, name string) bool {
 // osSleepCheck is why the machine must not be suspended right now ("" = it
 // may): someone is logged in and active, or a program holds an idle inhibitor
 // (a film playing, a long copy in a desktop file manager). systemd-logind
-// keeps that as one flag, IdleHint: yes when every session is idle (a text or
+// keeps that as one flag, IdleHint: true when every session is idle (a text or
 // SSH session after about five quiet minutes, a desktop session when its
 // screen saver says so) or there is none. If the question cannot be asked the
 // answer is "do not sleep".
+//
+// A program may also hold a sleep inhibitor (a package upgrade, a backup run
+// under systemd-inhibit). `systemctl suspend` run by root from a service does
+// not honour those, so BlockInhibited is read too and "sleep" in it means no.
 func osSleepCheck() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "loginctl", "show-session", "-p", "IdleHint").Output()
+	out, err := exec.CommandContext(ctx, "busctl", "get-property", "org.freedesktop.login1", "/org/freedesktop/login1",
+		"org.freedesktop.login1.Manager", "IdleHint", "BlockInhibited").Output()
 	if err != nil {
 		return "could not ask systemd whether someone is using the machine"
 	}
-	switch strings.TrimSpace(string(out)) {
-	case "IdleHint=yes":
-		return ""
-	case "IdleHint=no":
-		return "someone is using the machine"
-	}
-	return "could not tell whether someone is using the machine"
+	return logindSleepCheck(string(out))
 }
 
 // osSuspend asks systemd to suspend the machine. The call returns before or

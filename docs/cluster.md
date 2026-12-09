@@ -164,7 +164,8 @@ the built-in node on the controller never sleeps.
 - *Idle* means all of: no job and no task files on the node, no model loading or answering, no download or
   update, no memory lent to a pool, the picture server stopped, no other program on the GPU, CPU under 20%,
   and nobody active on the machine (systemd's idle hint: a desktop that is in use, or a terminal or SSH
-  session used in the last five minutes, keeps it awake).
+  session used in the last five minutes, keeps it awake). A program holding a sleep inhibitor (a package
+  upgrade, a backup run under `systemd-inhibit`) keeps it awake too.
 - The node only sleeps if it can be woken: Wake-on-LAN must be on for its network card (the node asks the
   driver), the machine must offer suspend, and the controller must be on another machine. If not, the
   node's details say why and it stays awake. Turn Wake-on-LAN on in the firmware setup and with
@@ -177,7 +178,7 @@ the built-in node on the controller never sleeps.
   unload.
 - A sleeping node is shown as **Asleep** and raises no offline notification. It is woken by a chat or API
   call for that node or its model (also when you start typing in a chat that would use it), by a task that
-  has no worker, and by **Wake**. A request waits for it; expect about half a minute plus the model's load
+  has no worker, and by **Wake**. One sleeping node is woken per request. A request waits for it; expect about half a minute plus the model's load
   time. A node that does not connect within 3 minutes of the wake packet is shown as **Did not wake** and
   reported like an offline node.
 - If the machine does not actually suspend, the node reconnects, shows why, and does not try again for an

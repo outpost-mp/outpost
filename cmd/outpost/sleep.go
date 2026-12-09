@@ -12,6 +12,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 	"time"
 
@@ -149,9 +150,9 @@ func (c *Controller) onlyAlwaysReadyLocked(id string) string {
 // can be dispatched to it between the check and its suspend; its socket stays
 // open a little longer only so the answer (and the node's last heartbeat)
 // can pass.
-func (c *Controller) sleepRequestLocked(id string, now time.Time) {
-	n, nc := c.nodes[id], c.conns[id]
-	if n == nil || nc == nil {
+func (c *Controller) sleepRequestLocked(id string, nc *nodeConn, now time.Time) {
+	n := c.nodes[id]
+	if n == nil || nc == nil || c.conns[id] != nc {
 		return
 	}
 	if why := c.sleepRefusalLocked(n, now); why != "" {
@@ -277,7 +278,8 @@ func (c *Controller) wakeAsleep(ids []string) bool {
 // wakeSleepersFor wakes the sleeping nodes that could serve a request for pref
 // ("auto", a node id or "model:<name>") passing want, and reports whether one
 // may still come back, so the caller keeps waiting instead of failing with
-// "no node". Nodes outside their working hours or paused stay asleep.
+// "no node". Nodes outside their working hours or paused stay asleep. One
+// node is woken at a time: the others are tried only if it does not wake.
 func (c *Controller) wakeSleepersFor(pref string, want func(string) bool) bool {
 	model, byModel := strings.CutPrefix(pref, chatModelPref)
 	now := time.Now()
@@ -313,7 +315,17 @@ func (c *Controller) wakeSleepersFor(pref string, want func(string) bool) bool {
 	if len(ids) == 0 {
 		return false
 	}
-	return c.wakeAsleep(ids)
+	sort.Strings(ids)
+	one := ids[:1]
+	c.mu.Lock()
+	for _, id := range ids {
+		if _, trying := c.wakeTry[id]; trying { // stay with a node already on its way up
+			one = []string{id}
+			break
+		}
+	}
+	c.mu.Unlock()
+	return c.wakeAsleep(one)
 }
 
 // wakeForTyping is the warm-up for sleeping nodes: someone started typing a

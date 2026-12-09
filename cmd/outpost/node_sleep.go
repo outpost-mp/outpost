@@ -7,7 +7,7 @@ package main
 //
 // The node never sleeps on its own word alone:
 //  1. it must be idle by its own measure (sleepBusy) for the whole wait;
-//  2. nobody may be using the machine, and it must be wakeable (sleepCheck);
+//  2. nobody may be using the machine, and it must be wakeable (sleepBlocked);
 //  3. the controller must agree (node.sleep_request -> node.sleep_ok), which
 //     also stops it sending work here.
 //
@@ -35,16 +35,30 @@ const (
 	sleepMinGap     = 10 * time.Second // a real suspend stops the clock for at least this long
 )
 
-// Timings and the system calls, replaceable in tests.
+// sleepSys holds the system calls and timings. Tests replace them through
+// setSleepSys; the lock is there because nodes of other tests read them from
+// their own goroutines at the same time.
+type sleepSys struct {
+	support func() (bool, string)         // can this machine suspend and be woken
+	check   func() string                 // why it must not suspend right now
+	suspend func() error                  // suspend it
+	since   func(time.Time) time.Duration // how long it was suspended since then
+	settle  time.Duration                 // how long to wait for the suspend to happen after asking for it
+	poll    time.Duration
+	busyCPU float64 // percent; at or above this something is using the machine
+}
+
 var (
-	sleepSettle    = 2 * time.Minute // how long to wait for the suspend to happen after asking for it
-	sleepBusyCPU   = 20.0            // percent; above this something is using the machine
-	sleepPoll      = time.Second
-	suspendedSince = clockGap
-	suspendMachine = osSuspend
-	sleepCheck     = osSleepCheck
-	sleepSupport   = osSleepSupport
+	sleepSysMu  sync.RWMutex
+	sleepSysNow = sleepSys{support: osSleepSupport, check: osSleepCheck, suspend: osSuspend, since: clockGap,
+		settle: 2 * time.Minute, poll: time.Second, busyCPU: 20}
 )
+
+func getSleepSys() sleepSys {
+	sleepSysMu.RLock()
+	defer sleepSysMu.RUnlock()
+	return sleepSysNow
+}
 
 type nodeSleep struct {
 	mu        sync.Mutex
@@ -77,7 +91,7 @@ func (n *Node) sleepSet(after time.Duration) {
 // sleepTouch counts a message from the controller as use of the node.
 func (n *Node) sleepTouch(msgType string) {
 	switch msgType {
-	case "node.settings", "node.sleep_ok", "node.sleep_no": // settings are pushed to every node at once; not a sign of use
+	case "node.settings", "cache.close", "node.repin", "node.sleep_ok", "node.sleep_no": // the first three go to every node at once; not a sign of use here
 		return
 	}
 	s := &n.sleep
@@ -103,7 +117,7 @@ func sleepBusy(hb *Heartbeat) string {
 		return "it is lending memory to a pool"
 	case hb.ImageServer:
 		return "the picture server is running"
-	case hb.CPUPct >= sleepBusyCPU:
+	case hb.CPUPct >= getSleepSys().busyCPU:
 		return fmt.Sprintf("the CPU is at %.0f%%", hb.CPUPct)
 	}
 	return ""
@@ -169,7 +183,7 @@ func (n *Node) sleepBlocked() string {
 	if ok, why := n.sleepCapable(); !ok {
 		return why
 	}
-	return sleepCheck()
+	return getSleepSys().check()
 }
 
 // sleepCapable reports whether this machine can sleep and be woken at all.
@@ -177,7 +191,7 @@ func (n *Node) sleepCapable() (bool, string) {
 	if n.local {
 		return false, ""
 	}
-	if ok, why := sleepSupport(); !ok {
+	if ok, why := getSleepSys().support(); !ok {
 		return false, why
 	}
 	if controllerIsLocal(n.cfg.Controller) {
@@ -277,12 +291,13 @@ func (n *Node) goToSleep() {
 	log.Printf("going to sleep; the controller wakes this machine with Wake-on-LAN when it is needed")
 	n.closeForSleep()
 
+	sys := getSleepSys()
 	start := time.Now()
-	err := suspendMachine()
-	slept := suspendedSince(start) // the call may return only after the machine is awake again
-	for err == nil && slept < sleepMinGap && time.Since(start) < sleepSettle {
-		time.Sleep(sleepPoll)
-		slept = suspendedSince(start)
+	err := sys.suspend()
+	slept := sys.since(start) // the call may return only after the machine is awake again
+	for err == nil && slept < sleepMinGap && time.Since(start) < sys.settle {
+		time.Sleep(sys.poll)
+		slept = sys.since(start)
 	}
 	switch {
 	case err != nil:
@@ -295,6 +310,32 @@ func (n *Node) goToSleep() {
 	}
 	hold = time.Now().Add(sleepFailHold)
 	log.Printf("%s Not trying again for %s.", note, formatIdleDuration(sleepFailHold))
+}
+
+// logindSleepCheck reads busctl's answer for the logind manager's IdleHint and
+// BlockInhibited properties, one per line: `b true` and `s "shutdown:sleep"`.
+// Anything it cannot read means "do not sleep".
+func logindSleepCheck(out string) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 {
+		return "could not tell whether someone is using the machine"
+	}
+	idle, block := strings.TrimSpace(lines[0]), strings.TrimSpace(lines[1])
+	if !strings.HasPrefix(block, "s ") {
+		return "could not tell whether a program is holding the machine awake"
+	}
+	for _, what := range strings.Split(strings.Trim(strings.TrimPrefix(block, "s "), `"`), ":") {
+		if what == "sleep" {
+			return "a program is holding the machine awake (a sleep inhibitor)"
+		}
+	}
+	switch idle {
+	case "b true":
+		return ""
+	case "b false":
+		return "someone is using the machine"
+	}
+	return "could not tell whether someone is using the machine"
 }
 
 // clockGap is how long the machine was suspended since start (a time.Now()

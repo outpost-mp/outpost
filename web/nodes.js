@@ -715,7 +715,8 @@ function asleepText(n) {
 }
 function sleepLine(n, h) {
   if (n.local || !(n.online || n.sleep_after)) return '';
-  if (!h.can_sleep && !n.sleep_after) return h.sleep_note && h.os === 'linux' ? `<div class="sub wrap u15">Sleeps when idle: not available · ${esc(h.sleep_note)}</div>` : '';
+  if (!h.can_sleep && n.sleep_after) return `<div class="sub wrap u15">Sleeps when idle: set to ${esc(n.sleep_after)}, but not available on this node${h.sleep_note ? ' · ' + esc(h.sleep_note) : ''} · <a href="#" data-act="sleep-after" data-id="${n.id}">change</a></div>`;
+  if (!h.can_sleep) return h.sleep_note && h.os === 'linux' ? `<div class="sub wrap u15">Sleeps when idle: not available · ${esc(h.sleep_note)}</div>` : '';
   const note = h.sleep_note ? ` · ${esc(h.sleep_note)}` : '';
   return `<div class="sub wrap u15" title="Suspends the machine after it has been idle this long, to save power. Outpost wakes it with Wake-on-LAN when a chat, a task or the API needs it.">Sleeps when idle: ${n.sleep_after ? 'after ' + esc(n.sleep_after) : 'never'} · <a href="#" data-act="sleep-after" data-id="${n.id}">change</a>${note}</div>`;
 }
