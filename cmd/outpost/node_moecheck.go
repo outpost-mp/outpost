@@ -163,17 +163,20 @@ func (n *Node) freeVRAM(rt *runtimeRecord) (uint64, bool) {
 
 // hasServerFlag reports whether this llama-server build lists a flag in its help (cached).
 func (n *Node) hasServerFlag(serverPath, flag string) bool {
-	n.moeMu.Lock()
-	defer n.moeMu.Unlock()
 	k := serverPath + "\x00" + flag
-	if v, ok := n.moeHelp[k]; ok {
+	n.moeMu.Lock()
+	v, ok := n.moeHelp[k]
+	n.moeMu.Unlock()
+	if ok {
 		return v
 	}
-	v := strings.Contains(serverText(serverPath, "--help"), flag)
+	v = strings.Contains(serverText(serverPath, "--help"), flag) // run outside the lock: the Hello needs it
+	n.moeMu.Lock()
 	if n.moeHelp == nil {
 		n.moeHelp = map[string]bool{}
 	}
 	n.moeHelp[k] = v
+	n.moeMu.Unlock()
 	return v
 }
 
