@@ -492,6 +492,13 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 	} else if s.Model != model {
 		return fmt.Errorf("this stash was indexed with %s and %s is in use now; use Re-index first", s.Model, model)
 	}
+	listed := false // the resource may have been removed while it was being embedded
+	for _, x := range s.Resources {
+		listed = listed || x == r
+	}
+	if !listed {
+		return errors.New("the resource was removed")
+	}
 	s.dropPassagesLocked(r.ID)
 	for i := range ps {
 		s.idx.ps = append(s.idx.ps, ps[i])

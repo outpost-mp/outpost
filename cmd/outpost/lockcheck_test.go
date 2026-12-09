@@ -35,6 +35,16 @@ var lockCheckAllow = map[string]string{
 	"node_llama_idle.go: llamaMgr.unloadNow: holds llamaMgr.mu and calls l.finishCold(), which locks llamaMgr.mu again": "goCold, called just before, releases l.mu",
 }
 
+// lockCheckNever lists orders that are not allowed at all, whether or not the opposite order
+// exists today, as {held, taken} with the reason. Artifacts: stashStatusLocked is called with
+// Stash.mu held and takes Controller.mu (through embedModel), so Stash.mu comes first; taking a
+// Stash lock while c.mu is held would close the loop and freeze the controller.
+var lockCheckNever = []struct {
+	held, taken, why string
+}{
+	{"Controller.mu", "Stash.mu", "the Artifacts lock is taken before c.mu (stashStatusLocked, embedModel); never take a Stash.mu while holding c.mu"},
+}
+
 // lockTypes are the types whose locks are tracked, with the getter that returns each.
 var lockGetters = map[string]string{"getChat": "Chat", "getProject": "Project", "getTask": "Task"}
 
@@ -452,6 +462,11 @@ func TestLockOrder(t *testing.T) {
 		key := pair[0] + " <-> " + pair[1]
 		if lockCheckAllow[key] == "" {
 			bad = append(bad, fmt.Sprintf("two orders for %s and %s:\n    %s\n    %s", pair[0], pair[1], where, rev))
+		}
+	}
+	for _, rule := range lockCheckNever {
+		if where, ok := s.edges[[2]string{rule.held, rule.taken}]; ok && lockCheckAllow[rule.held+" -> "+rule.taken] == "" {
+			bad = append(bad, fmt.Sprintf("%s then %s is not allowed (%s):\n    %s", rule.held, rule.taken, rule.why, where))
 		}
 	}
 	sort.Strings(bad)
