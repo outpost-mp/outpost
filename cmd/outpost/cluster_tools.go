@@ -35,11 +35,11 @@ const (
 var actionKinds = []string{actStartTask, actLoadModel, actUnload}
 
 // clusterSystem is added to the system message when the cluster tools are on.
-const clusterSystem = "\n\nYou can look at the cluster and act on it with tools (cluster_status, list_models, list_tasks, task_status, task_files, and for some people start_task, load_model, unload_model). " +
+const clusterSystem = "\n\nYou can look at the cluster and act on it with tools (cluster_status, list_models, list_tasks, task_status, task_files, estimate_speed, and for some people start_task, load_model, unload_model). " +
 	"Call a tool only when the person asks about the nodes, models or their tasks, or asks you to load, unload or start something; answer everything else directly. " +
 	"Anything that changes the cluster asks the person first: say in one line what you are about to do, then call the tool. " +
 	"To load, switch or unload, call load_model or unload_model straight away with the node and model as the person wrote them (\"switch node01 to the 7B model\" is load_model, \"free up memory on node01\" is unload_model): the app checks the names and asks them to confirm, and a wrong name comes back with the choices. Do not look names up first. " +
-	"Never claim a change you did not get a result for. If the person said no, do not try again. Never invent a node or model name the person did not write."
+	"For \"how fast would X run\" call estimate_speed and report its numbers and the bandwidth it assumed; never give a speed from memory. Never claim a change you did not get a result for. If the person said no, do not try again. Never invent a node or model name the person did not write."
 
 type clusterKey struct{}
 
@@ -156,6 +156,7 @@ func (ct *clusterTools) allNotes() []string {
 }
 
 var clusterToolDefs = map[string]agentTool{
+	"estimate_speed": estimateSpeedDef,
 	"cluster_status": {Name: "cluster_status", Description: "Returns the nodes online, the model each has loaded, whether it is busy, and how many tasks run or wait. Use when: asked about the nodes, what is loaded or how busy the cluster is. Not for: the models available to load (use list_models) or one task (use task_status).", Params: objSchema(nil, map[string]any{})},
 	"list_models":    {Name: "list_models", Description: "Returns the models in the library that are ready to load, with their size and which nodes have each loaded. Use when: asked what models exist or before load_model. Not for: what a node has loaded right now (use cluster_status).", Params: objSchema(nil, map[string]any{})},
 	"list_tasks": {Name: "list_tasks", Description: "Returns the person's most recent tasks with id, title and status. Use when: asked what tasks exist or to find a task id. Not for: details of one task (use task_status).",
@@ -177,7 +178,7 @@ func (ct *clusterTools) names() []string {
 	if ct.noCluster {
 		return nil
 	}
-	n := []string{"cluster_status", "list_models", "list_tasks", "task_status", "task_files"}
+	n := []string{"cluster_status", "list_models", "list_tasks", "task_status", "task_files", "estimate_speed"}
 	if ct.plain {
 		n = append(n, actStartTask)
 	}
@@ -285,6 +286,9 @@ func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any)
 		ct.note("Read files of task " + id)
 		out, isErr := c.mcpTool(ctx, "get_files", a)
 		return out, !isErr
+	case "estimate_speed":
+		ct.note("Calculated a speed estimate")
+		return c.estimateSpeedTool(a)
 	case actStartTask:
 		prompt := argStr(a, "prompt")
 		if !ct.plain && !ct.asked {
