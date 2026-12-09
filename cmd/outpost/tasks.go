@@ -199,6 +199,7 @@ type Task struct {
 	cancel    context.CancelFunc
 	resume    chan struct{}
 	done      chan struct{} // closed when the goroutine started by startTask has ended
+	deleted   bool          // set by retire: saves become no-ops so a dying goroutine cannot recreate the folder
 
 	asks map[string]chan string // agent questions waiting for an answer, by message id
 	act  []ActStep              // what the test-and-fix phase is doing now (tasks_activity.go), memory only
@@ -221,6 +222,9 @@ func (t *Task) saveLocked() {
 		t.saveTimer.Stop()
 		t.saveTimer = nil
 	}
+	if t.deleted {
+		return
+	}
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
 		log.Printf("task %s: save failed, keeping the last saved copy: %v", t.ID, err)
@@ -230,6 +234,31 @@ func (t *Task) saveLocked() {
 		log.Printf("task %s: save failed: %v", t.ID, err)
 	}
 }
+
+// retire marks the task deleted, stops it and waits a few seconds for its goroutine to end, so
+// that nothing saves into the folder after the caller removes it. A stuck goroutine does not
+// block the delete: its saves are already no-ops.
+func (t *Task) retire() {
+	t.mu.Lock()
+	t.deleted = true
+	if t.saveTimer != nil {
+		t.saveTimer.Stop()
+		t.saveTimer = nil
+	}
+	if t.cancel != nil {
+		t.cancel()
+	}
+	done := t.done
+	t.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(retireWait):
+		}
+	}
+}
+
+const retireWait = 5 * time.Second
 
 // saveSoonLocked saves within saveDelay, merging the saves of a burst of log
 // lines into one write; t.mu must be held. State changes use saveLocked.
