@@ -161,7 +161,7 @@ too). Nothing is thrown away: the earlier message or answer, and everything that
 version, and the **‹ 1 / 2 ›** arrows switch between versions (up to 100 per message; beyond that the oldest
 goes). Only the version on screen is sent to the model. **Copy** copies a message's text.
 
-**Queue a message while an answer runs.** While an answer is streaming, **Send** becomes **Queue**: type your next message and press it, and it waits above the box (one message at a time, **✕** cancels it) and is sent by itself the moment the answer ends. Pressing **Stop** ends the answer early and sends it too. The queue lives in your browser only: closing the page or opening another chat drops it, and a message that cannot be sent comes back into the box.
+**Queue a message while an answer runs.** While an answer is streaming, **Send** becomes **Queue**: type your next message and press it, and it waits above the box (one message at a time, **✕** cancels it) and is sent by itself the moment the answer ends. Pressing **Stop** ends the answer early and sends it too. The queue lives in your browser tab (session storage, one message per chat): a reload or opening another chat and coming back keeps it while the answer still runs; if the answer has ended by then, the text returns to the box instead of being sent unasked. Closing the tab drops it, and a message that cannot be sent comes back into the box.
 
 **Your messages.** Right-click one of your own messages (long-press on a phone) for **Copy message** and **Edit and resend**. Edit and resend is not offered while an answer is still running or on a message that started a task.
 

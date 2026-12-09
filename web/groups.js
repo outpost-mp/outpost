@@ -37,7 +37,7 @@ function sideChatHTML(c, tagGroup, snip) {
   return `<div class="side-task side-chat ${cls}" draggable="true" data-chat="${esc(c.id)}">
     <a href="#/chat/${esc(c.id)}" class="side-task-link" draggable="false" title="${esc((c.busy ? (c.busy === 'waiting' ? 'Waiting for a node' : 'Answering') : 'Chat') + ' · ' + ago(c.updated))}" aria-keyshortcuts="Shift+F10 Delete">
       ${statusIcon(c.busy ? 'chatbusy' : 'chat')}
-      <span class="side-task-text"><span class="side-task-title">${esc(c.title)}</span>
+      <span class="side-task-text">${sideTitleLine(c.id, `<span class="side-task-title">${esc(c.title)}</span>`)}
       ${sideMetaHTML(groupTag(tagGroup, true))}${snipHTML(snip)}</span></a>
     <button class="side-task-more" data-chat-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="${ctxChat === c.id}" aria-label="Actions for ${esc(c.title)}" title="Actions">⋯</button></div>`;
 }
@@ -56,6 +56,7 @@ function groupHeadHTML(g, count, needs, closed) {
 function renderSideTasks(force) {
   if (!tasks || ((renamingId || renamingGroupId) && !force) || sideDragging) return;
   renderGroupBar();
+  sideDupWhen = new Map();
   if ($('sf-show').value === 'archived') { // only the archived chats, newest first; Unarchive is in each row's menu
     const list = sideArchived.map((c) => ({ c, g: '', time: new Date(c.updated).getTime() })).filter(sfKeep).sort((a, b) => b.time - a.time);
     setHTML('side-tasks', `<p class="side-empty sf-count" role="status">${list.length ? `${list.length} archived chat${list.length === 1 ? '' : 's'}` : 'No archived chats.'} <button class="link-btn" data-sf-clear>Show active</button></p>` + list.map((i) => sideChatHTML(i.c, null, sfSnippet('chat', i.c.id))).join(''));
@@ -78,6 +79,14 @@ function renderSideTasks(force) {
   const byStatus = (a, b) => (rank(a) - rank(b)) || byNewest(a, b);
   const pinned = items.filter((i) => i.t && i.t.pinned);
   const rest = items.filter((i) => !(i.t && i.t.pinned));
+  sideDupWhen = new Map(); // same-title neighbours in the order shown get a time (USE-2)
+  const dupMark = (list) => list.forEach((it, i) => {
+    const title = (x) => ((x.t ? x.t.title : x.c.title) || '').trim().toLowerCase();
+    if (!title(it) || !((list[i - 1] && title(list[i - 1]) === title(it)) || (list[i + 1] && title(list[i + 1]) === title(it)))) return;
+    sideDupWhen.set(it.t ? it.t.id : it.c.id, sideWhenText(it.time));
+  });
+  dupMark(pinned.slice().sort(byNewest));
+  groups.concat([null]).forEach((g) => dupMark(rest.filter((i) => i.g === (g ? g.id : '')).sort(byStatus)));
   const pinHTML = pinned.length ? `<div class="side-group">Pinned</div>` + pinned.sort(byNewest).map((i) => html(i, true)).join('') : '';
   // One collapsible section per group, then No group. Inside a group the order is by status.
   const sec = (g) => {
