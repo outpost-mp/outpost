@@ -193,3 +193,106 @@ func appendUnique(list []string, s string) []string {
 	}
 	return append(list, s)
 }
+
+// ---------- edit_file ----------
+
+// applyEdit replaces the one place in content where oldText occurs with
+// newText. Agent mode's edit_file tool uses it so a small change does not mean
+// writing the whole file again. The old text must match exactly once; the
+// error says what to do next, in words a small model can follow.
+func applyEdit(content, oldText, newText string) (string, error) {
+	crlf := strings.Contains(content, "\r\n")
+	if crlf {
+		content = strings.ReplaceAll(content, "\r\n", "\n")
+	}
+	oldText = strings.ReplaceAll(oldText, "\r\n", "\n")
+	newText = strings.ReplaceAll(newText, "\r\n", "\n")
+	if strings.TrimSpace(oldText) == "" {
+		return "", fmt.Errorf("old_text is empty: give the exact existing text to replace (use write_file to create a file, append_file to add to the end)")
+	}
+	if oldText == newText {
+		return "", fmt.Errorf("old_text and new_text are the same, so nothing would change")
+	}
+	switch n := strings.Count(content, oldText); {
+	case n == 1:
+		out := strings.Replace(content, oldText, newText, 1)
+		if crlf {
+			out = strings.ReplaceAll(out, "\n", "\r\n")
+		}
+		return out, nil
+	case n > 1:
+		var at []string
+		for i, from := 0, 0; i < 6 && from <= len(content); i++ {
+			j := strings.Index(content[from:], oldText)
+			if j < 0 {
+				break
+			}
+			at = append(at, fmt.Sprint(1+strings.Count(content[:from+j], "\n")))
+			from += j + len(oldText)
+		}
+		return "", fmt.Errorf("old_text matches %d places (lines %s). Include more surrounding lines so it matches exactly one place", n, strings.Join(at, ", "))
+	}
+	return "", fmt.Errorf("old_text was not found in the file. %s Copy the text exactly from read_file, including spaces and indentation", nearestLines(content, oldText))
+}
+
+// nearestLines points at the line of content that looks most like the first
+// non-blank line of want, so the model can read that area and try again.
+func nearestLines(content, want string) string {
+	first := ""
+	for _, l := range strings.Split(want, "\n") {
+		if strings.TrimSpace(l) != "" {
+			first = strings.TrimSpace(l)
+			break
+		}
+	}
+	if first == "" {
+		return ""
+	}
+	lines := strings.Split(content, "\n")
+	best, bestScore := -1, 0
+	for i, l := range lines {
+		l = strings.TrimSpace(l)
+		score := 0
+		switch {
+		case l == first:
+			score = 1000
+		case strings.Contains(l, first) || (len(l) > 8 && strings.Contains(first, l)):
+			score = 500
+		default:
+			for k := 0; k < len(l) && k < len(first) && l[k] == first[k]; k++ {
+				score++
+			}
+		}
+		if score > bestScore {
+			best, bestScore = i, score
+		}
+	}
+	if best < 0 || bestScore < 8 {
+		return "Nothing like it is in the file."
+	}
+	lo, hi := best-2, best+4
+	if lo < 0 {
+		lo = 0
+	}
+	if hi > len(lines) {
+		hi = len(lines)
+	}
+	near := strings.TrimSpace(lines[best])
+	if len(near) > 100 {
+		near = near[:100] + "…"
+	}
+	return fmt.Sprintf("The nearest match is line %d: %q. Read lines %d-%d with read_file.", best+1, near, lo+1, hi)
+}
+
+// shrinkGuard refuses a write_file that cuts an existing file of more than
+// shrinkGuardLines lines to less than half its size: that is almost always a
+// model dropping code it was not asked to touch. The call can say "shrink":
+// true when the file really is meant to get that much smaller.
+const shrinkGuardLines = 40
+
+func shrinkRefusal(old, new string) string {
+	if strings.Count(old, "\n") < shrinkGuardLines || len(new)*2 >= len(old) {
+		return ""
+	}
+	return fmt.Sprintf("error: not written. The file has %d bytes and this version has only %d, so most of it would be lost. To change part of a file use edit_file (old_text, new_text). If the file really should shrink this much, call write_file again with \"shrink\": true.", len(old), len(new))
+}

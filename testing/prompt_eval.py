@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Score local models on the prompt probes in testing/prompts/, against a REAL Outpost controller. Read-only.
 
-Two probes, both through the controller's OpenAI-compatible API (/v1/chat/completions) on the model a node has loaded:
+Three probes, all through the controller's OpenAI-compatible API (/v1/chat/completions) on the model a node has loaded:
   tools    30 questions, each with the tool a chat should call first (or none). The tool list is
            testing/prompts/tools.json (the same descriptions as cmd/outpost/cluster_tools.go). A native tool call
            or a call written as text (XML, JSON, name(args), [name]) both count. Score: first tool right.
+  edit     agent-mode fixer (PERF-1): a 240-line file whose tests fail because of a one-line bug, the file already read.
+           Run twice per case, with the tools [read_file, write_file] (before) and [read_file, edit_file, write_file] (after).
+           Score: edit_first_call_valid = % of cases whose first change is an edit_file that matches the file exactly once,
+           or (before) a write_file that keeps the other code; edit_output_tokens = median completion tokens for it.
   planner  20 requests sent with the planner prompt read from cmd/outpost/tasks_plan.go. Score per request:
            parsed, valid (at most 12 subtasks, every file in one subtask, depends_on exist, ids unique, a README),
            and the time taken. No task is created and nothing is written on a node.
 
     OUTPOST_LAB_URL=https://192.0.2.10:8443 OUTPOST_LAB_TOKEN=... OUTPOST_LAB_MODEL=qwen3-coder-30b \
-        python3 testing/prompt_eval.py [tools|planner|all] [--save-baseline]
+        python3 testing/prompt_eval.py [tools|planner|edit|all] [--save-baseline]
 
 Environment: OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN (a token with chat access; never printed), OUTPOST_LAB_MODEL (the
 model name as /v1/models lists it), optional OUTPOST_LAB_FINGERPRINT (certificate SHA-256), OUTPOST_LAB_TIMEOUT
@@ -192,6 +196,72 @@ def run_planner(base, token, model, ctx, timeout):
             "planner_median_seconds": round(sorted(secs)[len(secs) // 2])}
 
 
+def fixer_prompt():
+    src = open(os.path.join(HERE, "..", "cmd", "outpost", "agent.go")).read()
+    m = re.search(r"const agentFixSystem = `(.*?)`\n", src, re.S)
+    if not m:
+        print("could not read agentFixSystem from cmd/outpost/agent.go", file=sys.stderr)
+        sys.exit(2)
+    return m.group(1)
+
+
+def edit_tools(with_edit):
+    def tool(name, desc, props, req):
+        return {"type": "function", "function": {"name": name, "description": desc,
+                "parameters": {"type": "object", "properties": {k: {"type": "string", "description": v} for k, v in props.items()}, "required": req}}}
+    out = [tool("read_file", "Returns the text of one project file.", {"path": "path"}, ["path"])]
+    if with_edit:
+        out.append(tool("edit_file", "Change part of an existing project file: replace old_text with new_text. old_text must be copied exactly from read_file and match exactly one place in the file: include a line or two around the change.",
+                        {"path": "path", "old_text": "the exact existing text to replace (must occur once)", "new_text": "the text that takes its place"}, ["path", "old_text", "new_text"]))
+    out.append(tool("write_file", "Create a project file, or replace one with its complete new content." + (" To change part of an existing file use edit_file instead." if with_edit else ""),
+                    {"path": "path", "content": "the complete file content"}, ["path", "content"]))
+    return out
+
+
+def edit_case(k):
+    """A 240-line Python module of 40 small functions; function k returns the wrong value."""
+    funcs = []
+    for i in range(40):
+        bad = i == k
+        funcs.append(f"def f{i}(x):\n    # step {i}\n    y = x * {i + 2}\n    y = y + {i}\n    return y {'- 1' if bad else ''}\n\n")
+    text = "".join(funcs).replace(" \n", "\n")
+    out = f"FAIL: test_f{k} (tests.test_f)\nAssertionError: {k * 2 + 2 + k - 1} != {k * 2 + 2 + k}\n  at f{k}: return y - 1"
+    return text, out
+
+
+def run_edit(base, token, model, ctx, timeout):
+    system = fixer_prompt()
+    res = {}
+    for label, with_edit in (("before", False), ("after", True)):
+        good, toks = 0, []
+        cases = (3, 11, 19, 27, 35)
+        for k in cases:
+            text, out = edit_case(k)
+            msgs = [{"role": "system", "content": system},
+                    {"role": "user", "content": f"Project: demo\n\nTest command: python3 -m unittest\n\nTest output:\n{out}\n\nProject files:\nmod.py ({len(text)} bytes)"},
+                    {"role": "assistant", "content": "", "tool_calls": [{"id": "r1", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"path": "mod.py"})}}]},
+                    {"role": "tool", "tool_call_id": "r1", "content": text}]
+            r = chat(base, token, ctx, {"model": model, "temperature": 0.2, "max_tokens": 6000, "tools": edit_tools(with_edit), "messages": msgs}, timeout)
+            msg = (r.get("choices") or [{}])[0].get("message", {}) if "error" not in r else {}
+            toks.append((r.get("usage") or {}).get("completion_tokens", 0))
+            calls = msg.get("tool_calls") or []
+            if not calls:
+                continue
+            fn = calls[0].get("function", {})
+            try:
+                a = json.loads(fn.get("arguments") or "{}")
+            except ValueError:
+                continue
+            if fn.get("name") == "edit_file":
+                good += bool(a.get("old_text")) and text.count(a["old_text"]) == 1 and a.get("new_text") != a["old_text"]
+            elif fn.get("name") == "write_file":
+                c = a.get("content") or ""
+                good += len(c) > 0.9 * len(text) and f"def f{cases[0] if k != cases[0] else cases[1]}(x)" in c
+        res[label] = (round(100 * good / len(cases)), sorted(toks)[len(toks) // 2])
+        print(f"  edit probe, tools {label}: first change valid {res[label][0]}%, median output {res[label][1]} tokens")
+    return {"edit_first_call_valid": res["after"][0], "edit_output_tokens": res["after"][1], "edit_output_tokens_before": res["before"][1]}
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     mode = args[0] if args else "all"
@@ -202,6 +272,8 @@ def main():
         score.update(run_tools(base, token, model, ctx, timeout))
     if mode in ("planner", "all"):
         score.update(run_planner(base, token, model, ctx, timeout))
+    if mode in ("edit", "all"):
+        score.update(run_edit(base, token, model, ctx, timeout))
     print(f"\n{'metric':34} {'score':>7}")
     for k, v in score.items():
         print(f"{k:34} {v:>7}")
@@ -216,7 +288,7 @@ def main():
         print(f"saved as the baseline for {model}")
         return 0
     base_scores = saved.get(model, {})
-    worse = [k for k, v in score.items() if k in base_scores and not k.endswith("_seconds") and not k.endswith("_asked_instead") and v < base_scores[k] - 5]
+    worse = [k for k, v in score.items() if k in base_scores and not k.endswith("_seconds") and "_tokens" not in k and not k.endswith("_asked_instead") and v < base_scores[k] - 5]
     if worse:
         print("DROPPED more than 5 points against the baseline:", ", ".join(worse))
         return 1

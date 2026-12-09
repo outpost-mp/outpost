@@ -47,6 +47,7 @@ type Plan struct {
 	PreviewCommand string `json:"preview_command,omitempty"` // starts the app (Linux and macOS nodes)
 	PreviewURL     string `json:"preview_url,omitempty"`     // where it listens, on the node
 	Mockup         bool   `json:"mockup,omitempty"`          // variants to pick from, no real code yet
+	Fallback       bool   `json:"fallback,omitempty"`        // the planner failed; this is the one-step agent plan the controller made (tasks_plan.go)
 }
 
 // Assumption is one design choice the planner made on its own: the topic ("Storage"), what it picked, and the
@@ -65,6 +66,7 @@ type PlanSubtask struct {
 	Instructions string   `json:"instructions"`
 	Difficulty   string   `json:"difficulty,omitempty"` // easy | normal | hard
 	Kind         string   `json:"kind,omitempty"`       // "" (write the files) or "investigate" (agent mode: read, search, run, report)
+	Edits        bool     `json:"edits,omitempty"`      // an investigate step that may also change files (the single-agent fallback plan)
 }
 
 type SubtaskState struct {

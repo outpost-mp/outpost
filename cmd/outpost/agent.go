@@ -84,7 +84,7 @@ func toolCallParseError(err error) bool {
 	return strings.Contains(s, "failed to parse tool call") || (strings.Contains(s, "parse_error") && strings.Contains(s, "tool"))
 }
 
-const toolParseNote = "Your last tool call could not be read: its JSON was cut off or badly escaped, so nothing was done. Keep each tool call short. For a long file, call write_file with only the first part (about 60 lines), then add the rest with append_file in several calls. Avoid long single-line strings. Try again now."
+const toolParseNote = "Your last tool call could not be read: its JSON was cut off or badly escaped, so nothing was done. Keep each tool call short. To change part of a file, use edit_file with just the lines you change. For a new long file, call write_file with only the first part (about 60 lines), then add the rest with append_file in several calls. Avoid long single-line strings. Try again now."
 
 // ---------- tools ----------
 
@@ -105,8 +105,11 @@ var (
 		Params: objSchema([]string{"pattern"}, map[string]any{"pattern": str("regular expression or plain text, e.g. func handle"), "dir": str("limit to this directory (optional)")})}
 	toolSearchDocs = agentTool{Name: "search_docs", Description: "Search the project's own documents (the searchable files kept with the project: specs, manuals, notes) and return the best matching passages with their file names. Use it for questions the code cannot answer.",
 		Params: objSchema([]string{"query"}, map[string]any{"query": str("what to look for, in plain words")})}
-	toolWriteFile = agentTool{Name: "write_file", Description: "Create or replace a project file with its complete new content.",
-		Params: objSchema([]string{"path", "content"}, map[string]any{"path": str("path relative to the project root"), "content": str("the complete file content")})}
+	toolWriteFile = agentTool{Name: "write_file", Description: "Create a project file, or replace one with its complete new content. To change part of an existing file use edit_file instead: it is much faster and cannot lose the rest of the file. A rewrite that would cut a big file to less than half its size is refused unless shrink is true.",
+		Params: objSchema([]string{"path", "content"}, map[string]any{"path": str("path relative to the project root"), "content": str("the complete file content"),
+			"shrink": map[string]any{"type": "boolean", "description": "set true only when the file really should get much smaller (optional)"}})}
+	toolEditFile = agentTool{Name: "edit_file", Description: "Change part of an existing project file: replace old_text with new_text. Use when: you change a few lines of a file that exists (read it first). Not for: new files or complete rewrites (use write_file). old_text must be copied exactly from read_file, with its spaces and indentation, and must match exactly one place in the file: include a line or two around the change to make it unique.",
+		Params: objSchema([]string{"path", "old_text", "new_text"}, map[string]any{"path": str("path relative to the project root"), "old_text": str("the exact existing text to replace (must occur once)"), "new_text": str("the text that takes its place")})}
 	toolAppendFile = agentTool{Name: "append_file", Description: "Add text to the end of a project file (created if missing). Use it to write a long file in several short calls: write_file the first part, then append_file the rest in order.",
 		Params: objSchema([]string{"path", "content"}, map[string]any{"path": str("path relative to the project root"), "content": str("the text to add after the existing content")})}
 	toolRun = agentTool{Name: "run", Description: "Run a shell command on a build node with a fresh copy of the project, and return its exit code and output. Commands start in the project folder, which is the only folder that exists there: use relative paths only. Nothing persists between runs, so chain steps with && (for example the setup command, then the tests).",
@@ -178,21 +181,50 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		return searchText(repo, s("pattern"), strings.Trim(strings.TrimPrefix(s("dir"), "./"), "/"))
 	case "search_docs":
 		return a.c.searchProjectDocs(ctx, a.t, s("query"))
+	case "edit_file":
+		p := strings.TrimPrefix(strings.TrimSpace(s("path")), "./")
+		if p == "" {
+			return "error: path is required"
+		}
+		sp, err := safeJoin(repo, p)
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		old, err := os.ReadFile(sp)
+		if err != nil {
+			return "error: no such file " + p + " (use write_file to create it)"
+		}
+		if bytesLookBinary(old) {
+			return "error: binary file"
+		}
+		content, err := applyEdit(string(old), s("old_text"), s("new_text"))
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		if len(content) > maxRepoFileSize {
+			return "error: file too large"
+		}
+		if err := a.t.writeFile(p, content); err != nil {
+			return "error: " + err.Error()
+		}
+		a.t.touch(p)
+		a.noteWritten(p)
+		return fmt.Sprintf("edited %s (%d bytes)", p, len(content))
 	case "write_file", "append_file":
 		p := strings.TrimPrefix(strings.TrimSpace(s("path")), "./")
 		content := s("content")
 		if p == "" {
 			return "error: path is required"
 		}
-		if call.Name == "append_file" {
-			if sp, err := safeJoin(repo, p); err == nil {
-				if old, err := os.ReadFile(sp); err == nil {
-					if len(old) > 0 && old[len(old)-1] != '\n' && !strings.HasPrefix(content, "\n") {
-						old = append(old, '\n')
-					}
-					content = string(old) + content
-				}
+		var prev []byte
+		if sp, err := safeJoin(repo, p); err == nil {
+			prev, _ = os.ReadFile(sp)
+		}
+		if call.Name == "append_file" && len(prev) > 0 {
+			if prev[len(prev)-1] != '\n' && !strings.HasPrefix(content, "\n") {
+				prev = append(prev, '\n')
 			}
+			content = string(prev) + content
 		}
 		if len(content) > maxRepoFileSize {
 			return "error: file too large"
@@ -200,17 +232,16 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		if content != "" && !strings.HasSuffix(content, "\n") {
 			content += "\n"
 		}
+		if shrink, _ := args["shrink"].(bool); call.Name == "write_file" && !shrink {
+			if msg := shrinkRefusal(string(prev), content); msg != "" {
+				return msg
+			}
+		}
 		if err := a.t.writeFile(p, content); err != nil {
 			return "error: " + err.Error()
 		}
 		a.t.touch(p)
-		seen := false
-		for _, w := range a.Written {
-			seen = seen || w == p
-		}
-		if !seen {
-			a.Written = append(a.Written, p)
-		}
+		a.noteWritten(p)
 		return fmt.Sprintf("wrote %s (%d bytes)", p, len(content))
 	case "run":
 		return a.run(ctx, strings.TrimSpace(s("command")))
@@ -232,6 +263,16 @@ func (a *agentRun) execute(ctx context.Context, call toolCall) string {
 		return "The user answered: " + ans
 	}
 	return "error: no such tool " + call.Name
+}
+
+// noteWritten remembers a file the agent changed, once.
+func (a *agentRun) noteWritten(p string) {
+	for _, w := range a.Written {
+		if w == p {
+			return
+		}
+	}
+	a.Written = append(a.Written, p)
 }
 
 func (a *agentRun) readFile(repo, rel string, from, to int) string {
@@ -666,11 +707,11 @@ func (c *Controller) agentEnabled() bool {
 
 const agentFixSystem = `You are the lead engineer integrating code written by several small models. The project's tests fail. Find the cause and fix it, working like a developer at a terminal.
 
-You have tools: list_files, read_file and search to look around, write_file to change a file (always the complete new content; for a long file write the first part, then add the rest with append_file in short calls), run to execute a command on a build node (each run starts from a fresh copy of the project, so chain setup and tests with &&), and ask_user only if a decision is truly the user's. You have at most 30 tool calls and 20 minutes.
+You have tools: list_files, read_file and search to look around, edit_file to change part of a file that exists (old_text copied exactly from read_file, new_text; it must match one place, so include a line or two of context), write_file to create a file or rewrite a small one (always the complete new content; for a long new file write the first part, then add the rest with append_file in short calls), run to execute a command on a build node (each run starts from a fresh copy of the project, so chain setup and tests with &&), and ask_user only if a decision is truly the user's. You have at most 30 tool calls and 20 minutes.
 
 Your whole world is the project folder: every run starts inside it, and nothing else exists on the build node. Use relative paths only. Never run find or ls on /, never cd elsewhere, never use ../ or /tmp; such commands are refused. If the project has no tests folder or test files, it has no tests: do not search for them, just say so in your answer.
 
-Method: read the failing test and the file its error points at, make the smallest change that fixes the cause, then run the tests again to check. The tests describe the intended behaviour: fix the code to match them, and change a test only when the test itself is clearly wrong. If earlier fix rounds are listed and the tests still failed, their approach did not work; look for a different cause.
+Method: read the failing test and the file its error points at, make the smallest change that fixes the cause (edit_file for a file over about 100 lines: never write a big file out again for a small change), then run the tests again to check. The tests describe the intended behaviour: fix the code to match them, and change a test only when the test itself is clearly wrong. If earlier fix rounds are listed and the tests still failed, their approach did not work; look for a different cause.
 
 When you are done, answer in two or three sentences saying what was wrong and what you changed. Do not paste files into your answer.`
 
@@ -693,7 +734,7 @@ func (c *Controller) agentFix(ctx context.Context, t *Task, plan *Plan, cmd, out
 	}
 	b.WriteString("\nProject files:\n" + clipText(listFilesText(t.repoDir(), ""), 6000))
 	b.WriteString(t.steeringText())
-	tools := c.withBrowseTool(t, c.withDocsTool(t, "", []agentTool{toolListFiles, toolReadFile, toolSearch, toolWriteFile, toolAppendFile, toolRun, toolAskUser}))
+	tools := c.withBrowseTool(t, c.withDocsTool(t, "", []agentTool{toolListFiles, toolReadFile, toolSearch, toolEditFile, toolWriteFile, toolAppendFile, toolRun, toolAskUser}))
 	a := c.newAgent(t, "", fmt.Sprintf("Fix round %d", round+1), agentFixSystem+c.toolsPrompt(), b.String(), "", tools)
 	if err := a.loop(ctx); err != nil {
 		return nil, err
@@ -725,6 +766,16 @@ You have tools: list_files, read_file and search to look through the project, ru
 
 When you are done, answer with a short report: what you found, with file paths and line numbers, the cause or the facts that matter, and what you recommend changing. Under 400 words.`
 
+// agentSoloSystem is for the single-agent fallback plan (tasks_plan.go): the
+// planner could not split the request, so one agent does all of it.
+const agentSoloSystem = `You are a software engineer working alone on a request, like a developer at a terminal. The request could not be split into a plan, so you do all of it yourself.
+
+You have tools: list_files, read_file and search to look through the project, edit_file to change part of a file that exists (old_text copied exactly from read_file, new_text; it must match one place, so include a line or two of context), write_file to create a file or rewrite a small one (always the complete new content; for a long new file write the first part, then add the rest with append_file in short calls), run to execute a command on a build node (each run starts from a fresh copy of the project; chain steps with &&), and ask_user only if a decision is truly the person's. You have at most 30 tool calls and 20 minutes.
+
+Method: look at what exists, make the changes the request asks for and nothing more, add a README.md if the project has none, and run the code or its tests to check your work. Use relative paths only. Keep each tool call short.
+
+When you are done, answer in a few sentences saying what you built or changed and how to run it. Do not paste files into your answer.`
+
 // investigate runs an investigate subtask. node is the worker node, or "" to
 // let the planner do it. The report is stored on the subtask and given to the
 // subtasks that depend on it.
@@ -742,14 +793,24 @@ func (c *Controller) investigate(ctx context.Context, t *Task, spec PlanSubtask,
 	b.WriteString(c.dependencyReports(t, spec))
 	b.WriteString("\nProject files:\n" + clipText(listFilesText(t.repoDir(), ""), 6000))
 	b.WriteString(t.steeringText())
-	tools := c.withBrowseTool(t, c.withDocsTool(t, node, []agentTool{toolListFiles, toolReadFile, toolSearch, toolRun, toolAskUser}))
+	system := agentInvestigateSystem
+	base := []agentTool{toolListFiles, toolReadFile, toolSearch, toolRun, toolAskUser}
+	if spec.Edits {
+		system = agentSoloSystem
+		base = []agentTool{toolListFiles, toolReadFile, toolSearch, toolEditFile, toolWriteFile, toolAppendFile, toolRun, toolAskUser}
+	}
+	tools := c.withBrowseTool(t, c.withDocsTool(t, node, base))
 	label := fmt.Sprintf("%s · %s", t.Title, spec.ID)
 	who := "the planner"
 	if node != "" {
 		who = c.nodeLabel(node)
 	}
-	t.logf("info", "%s: investigating on %s", spec.ID, who)
-	a := c.newAgent(t, node, label, agentInvestigateSystem+c.toolsPrompt(), b.String(), spec.ID, tools)
+	if spec.Edits {
+		t.logf("info", "%s: working on the whole request alone, on %s", spec.ID, who)
+	} else {
+		t.logf("info", "%s: investigating on %s", spec.ID, who)
+	}
+	a := c.newAgent(t, node, label, system+c.toolsPrompt(), b.String(), spec.ID, tools)
 	if err := a.loop(ctx); err != nil {
 		if errors.Is(err, errAgentUnsupported) {
 			return fmt.Errorf("%s cannot use tools (is the model one that supports tool calling?)", who)
@@ -760,15 +821,22 @@ func (c *Controller) investigate(ctx context.Context, t *Task, spec PlanSubtask,
 	if a.Stopped != "" {
 		report = "(Stopped because " + a.Stopped + ".)\n" + report
 	}
+	if spec.Edits && len(a.Written) > 0 && strings.TrimSpace(a.Summary) == "" {
+		report += "Changed " + strings.Join(a.Written, ", ") + "."
+	}
 	if strings.TrimSpace(report) == "" {
 		return errors.New("the investigation produced no report")
+	}
+	heading := "Findings from "
+	if spec.Edits {
+		heading = "Finished: "
 	}
 	t.mu.Lock()
 	st := t.subtask(spec.ID)
 	now := time.Now()
 	st.Report, st.Attempts, st.AgentCalls = report, st.Attempts+1, a.Calls
 	st.Status, st.Ended = "written", &now
-	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "text", Text: "Findings from " + spec.Title + ":\n" + report, Subtask: spec.ID})
+	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "text", Text: heading + spec.Title + ":\n" + report, Subtask: spec.ID})
 	t.mu.Unlock()
 	t.logf("info", "%s: investigation finished after %d tool call(s).", spec.ID, a.Calls)
 	return nil
@@ -815,7 +883,7 @@ func (a *agentRun) noteCall(call toolCall, out string) {
 		doing, did = "searching for "+firstLine(s("pattern"), 60), "searched for "+firstLine(s("pattern"), 60)
 	case "search_docs":
 		doing, did = "searching the project's documents for "+firstLine(s("query"), 60), "searched the project's documents for "+firstLine(s("query"), 60)
-	case "write_file":
+	case "write_file", "edit_file", "append_file":
 		doing, did = "editing "+s("path"), "edited "+s("path")
 	case "run":
 		doing, did = "running "+firstLine(s("command"), 80), "ran "+firstLine(s("command"), 80)

@@ -268,12 +268,18 @@ cleared when you send it, delete the task, or press **Discard draft**. Drafts ol
 ### Agent mode
 
 Fix rounds and `investigate` subtasks get tools instead of one-shot answers:
-`list_files`, `read_file` (whole or a line range), `search` (regular expression), `write_file`,
-`run` and `ask_user`. The agent reads the failing test, opens the file it points at, changes it and
+`list_files`, `read_file` (whole or a line range), `search` (regular expression), `edit_file`,
+`write_file`, `append_file`, `run` and `ask_user`. The agent reads the failing test, opens the file it points at, changes it and
 runs the tests again, the way you would at a terminal. Each run is limited to **30 tool calls and
 20 minutes** (time spent waiting for your answer does not count); at the limit the agent is asked
 for a short summary and the round continues with whatever it changed.
 
+- **`edit_file`** changes part of an existing file: the agent gives the exact old text and the new text, so a
+  three-line fix does not mean writing a 1,500-line file out again (slow on a local model, and the place where
+  small models drop code they were not asked to touch). The old text must match exactly one place; if it
+  matches none, the agent is told the nearest line, and if it matches several, which lines. `write_file` stays
+  for new files and small rewrites, and refuses to cut a file of more than 40 lines to under half its size
+  unless the call says `"shrink": true`.
 - **`run`** executes a command on an exec-enabled node with a fresh copy of the project, on a node
   that has the tools the command names (see the Nodes tab). Nothing persists between runs, so the
   agent chains steps with `&&`. With no node that runs commands the agent is told so and reads the code instead.
@@ -355,6 +361,13 @@ failed subtasks* keeps finished subtasks and their files and runs only the faile
 again. *Try again* on a failed task does the same for a task that stopped mid-run: failed subtasks go back
 to pending and run again, finished ones are kept. Nothing can be edited or re-run while the task is running. Cloud spend keeps counting against the
 cap. Design-variant (mockup) plans cannot be edited.
+
+**When the planner cannot make a plan.** If a local planner's answer is still not a usable plan after its
+retries, the task no longer just fails. The plan card says "The planner could not make a usable plan. Run it
+as a single agent task instead?" with one button, **Run as one agent task**: one agent with the tools above
+works through the whole request alone, and you can reply to change the request instead. It always waits for
+your yes (a task started by a schedule has nobody to ask and starts on its own, as other plans do). With agent mode
+turned off the task still fails with the old message.
 
 ### Project instructions
 
