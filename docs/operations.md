@@ -117,11 +117,12 @@ Or by hand:
 Nodes verify the download's SHA-256, run it once to confirm the version, and restart into it.
 Updates need no root and survive reboots. Nodes with running jobs wait until they are idle.
 
-**One node first.** *Update N nodes* (and automatic install from the update repository) updates a single idle node first,
-waits up to 15 minutes for it to reconnect on the new version, then checks it: a short model call if it had
+**One node first per system.** *Update N nodes* (and automatic install from the update repository) updates a single idle node of each
+operating system and architecture first (one Linux amd64, one Windows, one Mac Apple Silicon and so on, because a build that works on
+Linux can still be broken on Windows or macOS), side by side. It waits up to 15 minutes for each to reconnect on the new version, then checks it: a short model call if it had
 a model loaded (after waiting for the model to load again) and an `echo` command if commands are on. Only
-then are the other nodes updated. If the first node does not come back, or fails its check, it is rolled
-back to its previous version, the rest are left alone, automatic install skips that version from then on,
+when every first node has passed are the other nodes updated. If a first node does not come back, or fails its check, it is rolled
+back to its previous version (the ones that passed stay updated), the rest are left alone, automatic install skips that version from then on,
 and an *Update failed* notification says why. A line above the table shows how far it got.
 
 ### Suggested models between releases

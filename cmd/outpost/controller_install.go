@@ -163,9 +163,7 @@ func (c *Controller) handleInstallSum(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := r.PathValue("platform")
-	c.mu.Lock()
-	rel := c.releases[p]
-	c.mu.Unlock()
+	rel, _ := c.addNodeBuild(p)
 	if rel == nil {
 		http.Error(w, "no release uploaded for "+p, http.StatusNotFound)
 		return
@@ -179,15 +177,13 @@ func (c *Controller) handleInstallBin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := r.PathValue("platform")
-	c.mu.Lock()
-	rel := c.releases[p]
-	c.mu.Unlock()
+	rel, path := c.addNodeBuild(p)
 	if rel == nil {
 		http.Error(w, "no release uploaded for "+p, http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeFile(w, r, c.releasePath(p))
+	http.ServeFile(w, r, path)
 }
 
 func (c *Controller) installRoutes(mux *http.ServeMux) {
