@@ -287,16 +287,17 @@ you fill it in (set it if you reach the controller by a name or IP different fro
   5 points amber, 15 red; **Settings → Node health colors** changes the two numbers). Red nodes are handed work after all others. Planned restarts do not count as disconnects: an Outpost update or rollback, **Restart** from the web UI, and a restart from the controller or the tray icon. A machine that reboots or loses its network still counts. The record is `health.json` in the
   controller's data folder. A node's card has a **Reset health** button that forgets its recent events.
 
-### Backing up to a folder under /home
+### Backing up to a folder outside /mnt and /media
 
-The controller's systemd service is confined (see install.md): `/usr`, `/etc` and home folders are read-only for it. A backup folder on a mount such as `/mnt/backups` works as is. A folder under `/home` or `/root` needs permission: run `sudo systemctl edit outpost-controller` and add
+The controller's systemd service is confined (see install.md): it may write only its data folder, `/mnt` and `/media`. A backup folder on a mount such as `/mnt/backups` works as is. Any other folder (`/srv/backups`, `/home/me/backups`) needs permission, and Settings says so when you save it. On the controller run
 
 ```
-[Service]
-ReadWritePaths=/home/me/backups
+sudo outpost install controller --allow-write /srv/backups
 ```
 
-then `sudo systemctl restart outpost-controller`. Without it the backup fails with "read-only file system". The one-click Chromium libraries install on the built-in node also fails (it runs `apt-get`); run the command it shows by hand.
+It makes the folder if it is missing and restarts the service; your data, passwords, address and port are kept, and so are folders allowed earlier. The folder scheduled backups already go to is allowed automatically whenever the install command runs. Without it the backup folder is refused with "read-only file system". The one-click Chromium libraries install on the built-in node also fails (it runs `apt-get`); run the command it shows by hand.
+
+To undo the confinement on one machine, restore the unit kept as `/etc/systemd/system/outpost-controller.service.before-confinement` (only present where an update rewrote the unit) or add a drop-in with `sudo systemctl edit outpost-controller`. An NVIDIA GPU used by the built-in node: the unit runs `nvidia-modprobe` before the controller starts, because the confined controller may not load the driver's kernel modules itself.
 
 ## Where things live
 

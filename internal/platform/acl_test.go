@@ -42,3 +42,17 @@ func TestResetTreeArgs(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// A per-user install: the person keeps full control next to SYSTEM and Administrators, and nobody else gets a rule.
+func TestLockTreeForUserArgs(t *testing.T) {
+	for _, sid := range []string{"S-1-5-21-1-2-3-1001", "*S-1-5-21-1-2-3-1001"} {
+		got := strings.Join(LockTreeForUserArgs(`C:\ProgramData\outpost`, sid), " ")
+		want := `C:\ProgramData\outpost /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-21-1-2-3-1001:(OI)(CI)F`
+		if got != want {
+			t.Fatalf("got  %s\nwant %s", got, want)
+		}
+	}
+	if len(LockTreeArgs(`C:\x`)) != 5 {
+		t.Error("LockTreeForUserArgs must not change what LockTreeArgs returns")
+	}
+}

@@ -19,6 +19,15 @@ func LockTreeArgs(dir string) []string {
 	return []string{dir, "/inheritance:r", "/grant:r", SIDSystem + ":(OI)(CI)F", SIDAdmins + ":(OI)(CI)F"}
 }
 
+// LockTreeForUserArgs is LockTreeArgs for a node that runs as one person (a per-user install): that person
+// keeps full control too. sid is the person's SID, with or without the leading *.
+func LockTreeForUserArgs(dir, sid string) []string {
+	if len(sid) > 0 && sid[0] != '*' {
+		sid = "*" + sid
+	}
+	return append(LockTreeArgs(dir), sid+":(OI)(CI)F")
+}
+
 // GrantArgs adds one access rule for sid on path, for example GrantArgs(p, SIDUsers, "(RX)").
 // sid is a SID string such as "S-1-5-21-..." or one of the SID constants above.
 func GrantArgs(path, sid, perm string) []string {

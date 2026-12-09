@@ -110,48 +110,126 @@ func systemdQuote(s string) string {
 }
 
 // controllerHardening is added to the controller's systemd unit. The controller reads files and pages
-// from people and the internet and runs git, so a parsing bug should not be a free hand on the machine:
-// the system folders and the home folders become read-only for it, it gets a private /tmp and it can
-// never gain privileges (setuid files, new capabilities). Everything it writes lives in its data folder,
-// which stays writable, as do /mnt, /srv, /var and /opt, so a backup folder on a mounted share keeps working
-// (a backup folder under /home needs a drop-in with ReadWritePaths=, see docs/operations.md). Left out on
-// purpose: PrivateDevices and ProtectKernelModules (the built-in node's GPU driver may load a module on first use) and a dedicated user (file ownership, its own plan).
+// from people and the internet and runs git, so a parsing bug should not be a free hand on the machine.
+// It still runs as root, so the rules have to hold against root:
+//
+//   - ProtectSystem=strict: the whole file system is read-only for it except its data folder, /mnt and
+//     /media (a backup folder on a mounted share), a private /tmp, and what --allow-write names. With
+//     "full" (the first version of this, 2026-12-05) /var stayed writable, and root can write a crontab there.
+//   - CapabilityBoundingSet: an allow-list. Without CAP_SYS_ADMIN it cannot mount, so it cannot turn the
+//     read-only folders writable again (systemd's own manual says the Protect options need this); without
+//     CAP_SYS_MODULE it cannot load a kernel module; without CAP_SYS_PTRACE it cannot take over another
+//     process; without CAP_SETUID and CAP_SETGID it cannot become another account. What stays is what
+//     the controller and its built-in node use: file access as root, a low port, priorities, locked
+//     memory, and CAP_SETFCAP, which the kernel asks of root before it may start a command in a user
+//     namespace (the exec sandbox's no-network layer).
+//   - InaccessiblePaths: the password hashes, sudo rules and root's ssh keys are hidden.
+//
+// Left out on purpose: PrivateDevices, DeviceAllow and ProtectClock (each switches on a device filter that
+// hides the GPU from the built-in node), a system call filter (Chromium and llama.cpp builds vary too
+// much to promise a list), and a dedicated account (file ownership, its own plan: see
+// docs/roadmap/controller-service-confinement.md).
 const controllerHardening = `NoNewPrivileges=yes
-ProtectSystem=full
+ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes
 ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
 ProtectControlGroups=yes
+ProtectHostname=yes
 RestrictSUIDSGID=yes
+RestrictRealtime=yes
 LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_NET_BIND_SERVICE CAP_SYS_NICE CAP_IPC_LOCK CAP_SYS_RESOURCE CAP_SETFCAP
+InaccessiblePaths=-/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/root/.ssh
+ReadWritePaths=-/mnt -/media
 `
+
+// unitFormatMark is the first line of a confined controller unit. The number goes up when the rules
+// change, so a start can tell an older unit from the current one (install_migrate.go).
+const unitFormatMark = "# Outpost controller unit, format 2."
+
+// nvidiaPreStart runs before the controller, outside its confinement (the "+"), and is skipped without
+// complaint where there is no NVIDIA driver (the "-"). The driver's kernel modules and device files are
+// otherwise made on first use by whoever uses the GPU first, which the confined controller may no longer do.
+const nvidiaPreStart = "ExecStartPre=+-/usr/bin/nvidia-modprobe -u -c=0\n"
+
+// unitOpts are the parts of a unit that are not the same for every install.
+type unitOpts struct {
+	Unconfined bool     // controller only: this machine cannot set the confinement up (confinementWorks)
+	Writable   []string // controller only: more folders it may write (--allow-write, the backup folder)
+}
+
+// unitPathValue writes a folder for a ReadWritePaths= line: quoted when needed, "%" doubled (systemd
+// reads % as a specifier), and with a leading "-" so a folder that is missing (an unmounted share)
+// does not stop the service from starting.
+func unitPathValue(p string, optional bool) string {
+	v := systemdQuote(strings.ReplaceAll(p, "%", "%%"))
+	if optional {
+		return "-" + v
+	}
+	return v
+}
 
 // unitText is the systemd unit for a role.
 func unitText(role, description, userName, home string, execArgs []string) string {
+	return unitTextWith(role, description, userName, home, execArgs, unitOpts{})
+}
+
+func unitTextWith(role, description, userName, home string, execArgs []string, o unitOpts) string {
 	parts := []string{installedBinary}
 	for _, a := range execArgs {
 		parts = append(parts, systemdQuote(a))
 	}
 	var b strings.Builder
+	confined := role == "controller" && !o.Unconfined
+	if confined {
+		b.WriteString(unitFormatMark + " Written by `outpost install controller`, which writes it again:\n# keep your own changes in a drop-in (sudo systemctl edit outpost-controller).\n")
+	}
 	fmt.Fprintf(&b, "[Unit]\nDescription=%s\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\n", description)
 	if userName != "" && userName != "root" {
 		fmt.Fprintf(&b, "User=%s\nEnvironment=HOME=%s\n", userName, home)
 	}
-	if role == "controller" {
+	if confined {
 		b.WriteString(controllerHardening)
-		for i, a := range execArgs { // a data folder under /home must stay writable
-			if a == "--data" && i+1 < len(execArgs) {
-				fmt.Fprintf(&b, "ReadWritePaths=%s\n", systemdQuote(strings.ReplaceAll(execArgs[i+1], "%", "%%")))
-			}
+		data := unitDataDir(execArgs)
+		if data != "" { // must exist, so no "-": a controller without its data folder should not start
+			fmt.Fprintf(&b, "ReadWritePaths=%s\n", unitPathValue(data, false))
 		}
+		seen := map[string]bool{data: true}
+		for _, w := range o.Writable {
+			w = filepath.Clean(w)
+			if !filepath.IsAbs(w) || seen[w] {
+				continue
+			}
+			seen[w] = true
+			fmt.Fprintf(&b, "ReadWritePaths=%s\n", unitPathValue(w, true))
+		}
+		b.WriteString(nvidiaPreStart)
 	}
 	// Exit code 75 is a deliberate quit from the tray icon: stay stopped.
 	fmt.Fprintf(&b, "ExecStart=%s\nRestart=always\nRestartSec=3\nRestartPreventExitStatus=%d\n\n[Install]\nWantedBy=multi-user.target\n", strings.Join(parts, " "), exitQuit)
 	return b.String()
 }
 
+// unitDataDir is the --data folder among a unit's arguments.
+func unitDataDir(execArgs []string) string {
+	for i, a := range execArgs {
+		if a == "--data" && i+1 < len(execArgs) {
+			return filepath.Clean(execArgs[i+1])
+		}
+	}
+	return ""
+}
+
 func writeUnit(role, description, userName, home string, execArgs []string) error {
-	if err := os.WriteFile(unitPath(role), []byte(unitText(role, description, userName, home, execArgs)), 0o644); err != nil {
+	return writeUnitText(role, unitText(role, description, userName, home, execArgs))
+}
+
+func writeUnitText(role, text string) error {
+	if err := writeFileAtomic(unitPath(role), []byte(text), 0o644); err != nil {
 		return err
 	}
 	for _, c := range [][]string{{"daemon-reload"}, {"enable", "outpost-" + role}, {"restart", "outpost-" + role}} {
@@ -171,7 +249,12 @@ func installController(args []string) error {
 	force := fsf.Bool("force", false, "with --restore: overwrite an existing controller's data")
 	noService := fsf.Bool("no-service", false, "with --restore: only restore the data; do not install the program or the service (for tests and for restoring into a folder to inspect)")
 	setupFrom := fsf.String("setup-allow-from", "", "who may choose the first admin password: comma-separated CIDRs, or \"any\" (default: private/LAN addresses only)")
+	var allowWrite pathList
+	fsf.Var(&allowWrite, "allow-write", "a folder outside the data directory that the confined service may write, e.g. a backup folder (repeat for more; /mnt and /media are always writable)")
 	_ = fsf.Parse(args)
+	if *restore == "" && runtime.GOOS == "linux" {
+		keepInstalledFlags(fsf, readUnit("controller"))
+	}
 
 	if _, err := parseSetupAllow(*setupFrom); err != nil {
 		return err
@@ -207,10 +290,31 @@ func installController(args []string) error {
 	if *advertise != "" {
 		execArgs = append(execArgs, "--advertise", *advertise)
 	}
-	if err := writeUnit("controller", "Outpost controller", "root", "", execArgs); err != nil {
+	for _, w := range allowWrite {
+		if !filepath.IsAbs(w) {
+			return fmt.Errorf("--allow-write %s: give the full path of a folder", w)
+		}
+		// The rule only applies to a folder that exists when the service starts, and the confined
+		// service could not make it afterwards.
+		if err := os.MkdirAll(w, 0o700); err != nil {
+			return fmt.Errorf("--allow-write %s: %w", w, err)
+		}
+	}
+	// Folders named by an earlier install stay writable, and so does the folder scheduled backups go to.
+	opts := unitOpts{Writable: mergePaths(allowWrite, unitWritable(readUnit("controller")), []string{savedBackupDir(*data)})}
+	if err := confinementWorks(unitTextWith("controller", "Outpost controller", "root", "", execArgs, opts), installedBinary); err != nil {
+		opts.Unconfined = true
+		fmt.Printf("This machine cannot confine the service (%v), which happens in some containers.\n"+
+			"The controller is installed WITHOUT confinement: a flaw in something it reads could change this machine.\n"+
+			"In a Proxmox LXC container, turn on the container's \"nesting\" feature and run this install command again.\n", err)
+	}
+	if err := writeUnitText("controller", unitTextWith("controller", "Outpost controller", "root", "", execArgs, opts)); err != nil {
 		return err
 	}
 	fmt.Println("The outpost-controller service is running and starts at boot.")
+	if !opts.Unconfined {
+		fmt.Println("It is confined: it can write only its data folder, /mnt, /media and folders given with --allow-write.")
+	}
 	url := *advertise
 	if url == "" {
 		_, port, _ := net.SplitHostPort(*listen)

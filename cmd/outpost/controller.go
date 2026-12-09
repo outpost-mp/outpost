@@ -275,6 +275,7 @@ func runController(args []string) error {
 		os.Exit(exitQuit)
 	}
 	writeStateMark(c.dataDir)
+	migrateControllerUnit(c.dataDir) // an install from before the confined unit gets it now (install_migrate.go)
 	c.loadReleases()
 	c.loadSessions()
 	c.loadAPITokens()
