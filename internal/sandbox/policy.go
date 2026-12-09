@@ -133,7 +133,7 @@ type Input struct {
 	ExtraRW  []string          // OUTPOST_SANDBOX_EXTRA_RW (e.g. GPU device files such as /dev/dri)
 	Argv     []string          // the command
 	Env      map[string]string // extra variables the job asked for
-	Network  string            // "allow" opens the network for this command in a strict sandbox
+	Network  string            // "allow" opens the network for this command in a strict sandbox; "deny" closes it in every mode that has a sandbox
 	GoBin    string
 	ToolBins []string // folders of tools Outpost installed (uv, ...), put on PATH; inside ToolDir, so read-only
 }
@@ -155,7 +155,7 @@ func Build(in Input) *Policy {
 			p.RW = append(p.RW, d)
 		}
 	}
-	p.Net = in.Mode != Strict || in.Network == "allow"
+	p.Net = (in.Mode != Strict || in.Network == "allow") && in.Network != "deny"
 	p.Seccomp = in.Mode == Strict
 
 	path := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"

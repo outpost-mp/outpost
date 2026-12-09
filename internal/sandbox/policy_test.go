@@ -58,6 +58,13 @@ func TestBuildSandboxPolicy(t *testing.T) {
 	if p3 := Build(in); !p3.Net || p3.Seccomp {
 		t.Errorf("basic should keep the network and skip seccomp")
 	}
+	// "deny" closes the network in every mode, even where a command asked for it
+	for _, m := range []string{Basic, Strict} {
+		in.Mode, in.Network = m, "deny"
+		if pd := Build(in); pd.Net || !strings.Contains(strings.Join(pd.Env, " "), "GOPROXY=off") {
+			t.Errorf("deny in %s mode kept the network: net=%v", m, pd.Net)
+		}
+	}
 }
 
 func TestSandboxPolicyRoundTrip(t *testing.T) {

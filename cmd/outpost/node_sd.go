@@ -148,6 +148,7 @@ type sdMgr struct {
 	busy     int
 	gen      int
 	testURL  string // tests: a stand-in server's address
+	key      string // random key the running sd-server was started with ("" = this build has no key option)
 	runMu    sync.Mutex
 }
 
@@ -186,7 +187,7 @@ func newSDCmd(server string, args []string) *exec.Cmd {
 func (m *sdMgr) stop() {
 	m.mu.Lock()
 	cmd, exited := m.cmd, m.exited
-	m.cmd, m.exited, m.loaded = nil, nil, ""
+	m.cmd, m.exited, m.loaded, m.key = nil, nil, "", ""
 	m.gen++
 	m.mu.Unlock()
 	if cmd == nil {
@@ -205,6 +206,36 @@ func (m *sdMgr) stop() {
 	m.n.resendHello()
 }
 
+// authorize adds the server's key to a request the node makes to it. Without it a command in the exec
+// sandbox on the same node could call the server on 127.0.0.1 (use the GPU, read other people's pictures).
+func (m *sdMgr) authorize(req *http.Request) {
+	m.mu.Lock()
+	k := m.key
+	m.mu.Unlock()
+	if k != "" {
+		req.Header.Set("Authorization", "Bearer "+k)
+	}
+}
+
+// sdSupportsKeyFile says whether this sd-server build takes --api-key-file (asked once per binary from its
+// own -h text, because older builds refuse unknown flags).
+var sdKeyFlagCache sync.Map // server path -> bool
+
+func sdSupportsKeyFile(server string) bool {
+	if v, ok := sdKeyFlagCache.Load(server); ok {
+		return v.(bool)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, server, "-h")
+	cmd.Dir = filepath.Dir(server)
+	cmd.Env = llamaEnv(filepath.Dir(server))
+	out, _ := cmd.CombinedOutput()
+	ok := strings.Contains(string(out), "--api-key-file")
+	sdKeyFlagCache.Store(server, ok)
+	return ok
+}
+
 func (m *sdMgr) baseURL() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -216,13 +247,13 @@ func (m *sdMgr) baseURL() string {
 
 // ensure makes the server run with spec's model and returns once it answers.
 func (m *sdMgr) ensure(ctx context.Context, spec GenSpec, modelDir string) error {
-	key := genKey(spec)
+	loadedKey := genKey(spec)
 	m.mu.Lock()
 	if m.testURL != "" {
 		m.mu.Unlock()
 		return nil
 	}
-	same := m.cmd != nil && m.loaded == key
+	same := m.cmd != nil && m.loaded == loadedKey
 	m.mu.Unlock()
 	if same {
 		return m.waitReady(ctx, 30*time.Second)
@@ -237,6 +268,18 @@ func (m *sdMgr) ensure(ctx context.Context, spec GenSpec, modelDir string) error
 		return err
 	}
 	args := sdServerArgs(spec, modelDir, port)
+	// A random key in a file only this process can read (not on the command line, which a sandboxed
+	// command can read); the file is removed once the server answers.
+	var keyFile, key string
+	if sdSupportsKeyFile(rt.ServerPath) {
+		key = randHex(16)
+		keyFile = filepath.Join(m.n.dataDir, "sd-key-"+randHex(4))
+		if err := os.WriteFile(keyFile, []byte(key+"\n"), 0o600); err != nil {
+			return err
+		}
+		defer os.Remove(keyFile)
+		args = append(args, "--api-key-file", keyFile)
+	}
 	cmd := newSDCmd(rt.ServerPath, args)
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
@@ -246,7 +289,7 @@ func (m *sdMgr) ensure(ctx context.Context, spec GenSpec, modelDir string) error
 	exited := make(chan struct{})
 	log.Printf("sd-server started (pid %d, port %d): %s", cmd.Process.Pid, port, strings.Join(args, " "))
 	m.mu.Lock()
-	m.cmd, m.exited, m.port, m.loaded, m.tail = cmd, exited, port, key, tail
+	m.cmd, m.exited, m.port, m.loaded, m.tail, m.key = cmd, exited, port, loadedKey, tail, key
 	m.gen++
 	gen := m.gen
 	m.mu.Unlock()
@@ -255,7 +298,7 @@ func (m *sdMgr) ensure(ctx context.Context, spec GenSpec, modelDir string) error
 		close(exited)
 		m.mu.Lock()
 		if m.gen == gen {
-			m.cmd, m.exited, m.loaded = nil, nil, ""
+			m.cmd, m.exited, m.loaded, m.key = nil, nil, "", ""
 			log.Printf("sd-server exited (%v): %s", err, lastLines(tail.String(), 4))
 		}
 		m.mu.Unlock()
@@ -280,6 +323,7 @@ func (m *sdMgr) waitReady(ctx context.Context, timeout time.Duration) error {
 			return errors.New(msg)
 		}
 		req, _ := http.NewRequestWithContext(ctx, "GET", m.baseURL()+"/sdcpp/v1/models/status", nil)
+		m.authorize(req)
 		if resp, err := client.Do(req); err == nil {
 			ok := resp.StatusCode == 200
 			resp.Body.Close()
@@ -504,6 +548,7 @@ func (m *sdMgr) generateExt(ctx context.Context, jobID string, n *Node, spec Gen
 		raw, _ := json.Marshal(body)
 		req, _ := http.NewRequestWithContext(ctx, "POST", m.baseURL()+endpoint, bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
+		m.authorize(req)
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, nil, err
@@ -534,6 +579,7 @@ func (m *sdMgr) generateExt(ctx context.Context, jobID string, n *Node, spec Gen
 	seq, lastStep := 0, -1
 	cancel := func() {
 		r, _ := http.NewRequest("POST", m.baseURL()+"/sdcpp/v1/jobs/"+sub.ID+"/cancel", nil)
+		m.authorize(r)
 		if resp, err := client.Do(r); err == nil {
 			resp.Body.Close()
 		}
@@ -546,6 +592,7 @@ func (m *sdMgr) generateExt(ctx context.Context, jobID string, n *Node, spec Gen
 		case <-time.After(500 * time.Millisecond):
 		}
 		r, _ := http.NewRequestWithContext(ctx, "GET", m.baseURL()+"/sdcpp/v1/jobs/"+sub.ID, nil)
+		m.authorize(r)
 		resp, err := client.Do(r)
 		if err != nil {
 			if ctx.Err() != nil {

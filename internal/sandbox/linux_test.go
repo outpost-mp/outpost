@@ -185,6 +185,12 @@ func TestSandboxStrictNetworkOff(t *testing.T) {
 	if r.exit != 0 || !strings.Contains(r.stdout, "connected") {
 		t.Fatalf("basic keeps the network (%+v)", r)
 	}
+	// "deny" (chat run_code) closes the network even in basic mode
+	deny := spec
+	deny.Network = "deny"
+	if r, _ = runSandboxed(t, Basic, deny); r.err == nil && (r.exit == 0 || strings.Contains(r.stdout, "connected")) {
+		t.Errorf("basic with deny should block the connection: %+v", r)
+	}
 	r, _ = runSandboxed(t, Strict, spec)
 	if r.err != nil {
 		t.Skipf("strict unavailable here: %s", r.err)

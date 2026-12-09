@@ -114,21 +114,26 @@ func Layers(mode string) []string {
 func Wrap(cmd *exec.Cmd, p *Policy) error {
 	c := sandboxProbe()
 	p.Landlock = c.ABI > 0
-	if p.Mode == Strict {
-		if !p.Landlock {
-			return unavailable("strict sandbox needs Landlock (Linux 5.13 or newer); this node's kernel has none. Set the node's sandbox to basic or off")
-		}
+	if p.Mode == Strict && !p.Landlock {
+		return unavailable("strict sandbox needs Landlock (Linux 5.13 or newer); this node's kernel has none. Set the node's sandbox to basic or off")
+	}
+	if p.Mode == Strict || !p.Net {
+		// Strict mode always has a layer that closes the network; a basic-mode command that was told "deny" needs one too.
 		if !p.Net {
 			switch {
 			case c.UserNetNS:
 				p.NetNS = true
 			case c.ABI >= 4:
 				p.LLNet = true
-			default:
+			case p.Mode == Strict:
 				return unavailable("strict sandbox cannot turn the network off here (user namespaces are blocked and the kernel is older than 6.7). Set the node's sandbox to basic or off")
+			default:
+				return unavailable("this node cannot turn the network off for this command (user namespaces are blocked and the kernel is older than 6.7)")
 			}
 		}
-		p.Seccomp = c.Seccomp
+		if p.Mode == Strict {
+			p.Seccomp = c.Seccomp
+		}
 	}
 	exe, err := os.Executable()
 	if err != nil {

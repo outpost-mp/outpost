@@ -17,6 +17,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -369,7 +370,23 @@ func (t *trayApp) openJoin() {
 	if err != nil {
 		return
 	}
-	openURL(fmt.Sprintf("http://127.0.0.1:%d/join?t=%s", cf.Port, cf.Token))
+	// A one-time link code, not the control token, goes in the address (addresses stay in browser history).
+	req, _ := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d/join-link", cf.Port), nil)
+	req.Header.Set("X-Outpost-Token", cf.Token)
+	resp, err := t.client.Do(req)
+	if err != nil {
+		log.Printf("tray: join link: %v", err)
+		return
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Code string `json:"code"`
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out) != nil || out.Code == "" {
+		log.Printf("tray: join link: status %d", resp.StatusCode)
+		return
+	}
+	openURL(fmt.Sprintf("http://127.0.0.1:%d/join?c=%s", cf.Port, out.Code))
 }
 
 func (t *trayApp) startNode() {

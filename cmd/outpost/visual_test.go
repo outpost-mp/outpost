@@ -329,3 +329,33 @@ func TestVisualCheckFixesWhatItSees(t *testing.T) {
 		t.Errorf("messages: %v", kinds)
 	}
 }
+
+func TestShotProxyArgLimitsHosts(t *testing.T) {
+	t.Setenv("OUTPOST_SHOT_ALLOW_HOSTS", "assets.example.com, bad host,x\"y")
+	arg := shotProxyArg()
+	const pre = "--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,"
+	if !strings.HasPrefix(arg, pre) {
+		t.Fatalf("bad flag: %s", arg)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(arg, pre))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pac := string(raw)
+	for _, want := range []string{`"cdn.jsdelivr.net"`, `"assets.example.com"`, `host == "127.0.0.1"`, `return "PROXY 127.0.0.1:9"`} {
+		if !strings.Contains(pac, want) {
+			t.Errorf("proxy script lacks %s: %s", want, pac)
+		}
+	}
+	for _, bad := range []string{"bad host", `x"y`} {
+		if strings.Contains(pac, bad) {
+			t.Errorf("unsafe host kept: %s", bad)
+		}
+	}
+	if !strings.Contains(strings.Join(chromeArgs("c", "o.png", 1, 1, "p.html"), " "), pre) {
+		t.Error("chromeArgs lacks the proxy flag")
+	}
+	if !strings.Contains(appShotScript, `"$4"`) {
+		t.Error("the app screenshot script does not pass the proxy flag")
+	}
+}

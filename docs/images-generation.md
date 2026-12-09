@@ -74,3 +74,9 @@ version or newer (`node.video`). **Untested:** all of it on real hardware. Two g
 `OUTPOST_SD_VIDEO_ARGS` on the node to change them, or `none` for no extra arguments), and the Hugging Face file
 names in the catalog (Comfy-Org's Wan 2.1 repackaged files and city96's UMT5 encoder). The memory numbers for clips are
 rough guesses.
+
+**Picture server key.** When the node's `sd-server` build supports `--api-key-file` (the node asks the binary's own
+`-h` text), the node starts it with a random key kept in a short-lived file that is deleted once the server answers, and
+sends the key with every request, so a command in the exec sandbox on the same machine cannot call the server on
+127.0.0.1. Older builds have no key option; there the earlier rule still holds (no commands on a node while its picture
+server runs unless the sandbox is strict). Untested against a real sd-server that has the option.
