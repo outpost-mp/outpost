@@ -98,7 +98,7 @@ class H(BaseHTTPRequestHandler):
             lf.write("=====\n" + user + "\n")
         if body.get("tools"):
             return self.agent_turn(body)
-        reason, finish = "", "stop"
+        reason, finish, pace = "", "stop", 0.01
         system = body["messages"][0]["content"] if body["messages"][0]["role"] == "system" else ""
         if "remember durable facts" in system or "remember durable facts" in user:
             # Memory suggestion (memory.go): one fact when the owner states one, else NONE. It may be the chat's own
@@ -148,6 +148,8 @@ class H(BaseHTTPRequestHandler):
             text = "I read " + ", ".join(f"{n} ({k}) starting “{first.strip()[:60]}”" for n, k, first in docs) + "."
         elif "think test" in user:
             reason, text = "Let me think this through step by step. " * 30, "The answer is 42."  # chat thinking fold (chatthink.py)
+        elif "slow write test" in user:
+            text, pace = "A hash map stores values under keys, so a lookup goes straight to the right bucket. " * 8, 0.5  # the folded \"Writing the answer\" line (browserpass_new.py)
         elif "length test" in user:
             text, finish = "This answer is long and gets cut off right he", "length"  # auto-continue (chatthink.py)
         elif user.startswith("Please continue from exactly") and any("length test" in str(m.get("content")) for m in body["messages"]):
@@ -175,7 +177,7 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(b"data: " + json.dumps(ch).encode() + b"\n\n"); self.wfile.flush(); time.sleep(0.15)
         for i in range(0, len(text), 40):
             ch = {"choices": [{"index": 0, "delta": {"content": text[i:i+40]}, "finish_reason": None}]}
-            self.wfile.write(b"data: " + json.dumps(ch).encode() + b"\n\n"); self.wfile.flush(); time.sleep(0.01)
+            self.wfile.write(b"data: " + json.dumps(ch).encode() + b"\n\n"); self.wfile.flush(); time.sleep(pace)
         self.wfile.write(b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"%s"}]}\n\n' % finish.encode())
         self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":500,"completion_tokens":%d}}\n\n' % (len(text)//4))
         self.wfile.write(b"data: [DONE]\n\n")

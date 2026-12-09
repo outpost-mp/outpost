@@ -447,7 +447,9 @@ fieldset.q[disabled] .opt span { opacity: .6; cursor: default; }
   .page-plain { padding: 14px 16px 40px; }
   .settings.set-layout { display: block; }
   .set-nav { top: 46px; margin-bottom: 14px; z-index: 5; flex-direction: row; overflow-x: auto; background: var(--bg); border-bottom: 1px solid var(--line); padding: 6px 0; }
-  .set-nav a { white-space: nowrap; }
+  .set-nav a { white-space: nowrap; flex: none; }
+  .set-main > .set-search { position: static; padding-top: 0; } /* the tab strip is the sticky one on a phone; a sticky search box would cover the top bar */
+  .set-nav .set-nav-h { flex: none; align-self: center; margin: 0 4px 0 0; }
   .set-sec { scroll-margin-top: 96px; }
   .p-list li { grid-template-columns: 18px minmax(0, 1fr); }
   .p-who { grid-column: 2; text-align: left; }

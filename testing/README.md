@@ -112,6 +112,8 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `dropzone.py` | Drag and drop of release binaries onto the update bar's Details panel. |
 | `manynodes.py` | Not a test: helper that the "many nodes" scripts import to simulate N nodes in the browser. |
 | `nodesscale.py` | Nodes page with many simulated nodes: filter bar, summary strip, update chips, compact rows, details panel. |
+| `browserpass.py` | Browser pass: every page and every Settings section in dark, light and phone width; reports script errors, console errors and sideways overflow, and saves screenshots (`BROWSERPASS_OUT`). |
+| `browserpass_new.py` | Browser pass, newer features with state edited in the browser: first-task load progress, sleeping nodes, llama.cpp line, Web search card, MoE load option, plan cards, the folded answer and a queued message kept over a reload. |
 | `projectshare.py` | Project sharing between two people: the Share dialog, roles, own project conversation, losing access when unshared. |
 | `projmenu.py` | The project menu: right click, ⋯ buttons, keyboard, Edit, Pin, copy link, delete, long press on a phone. |
 | `scalepages.py` | The update table and Models page with many simulated nodes: grouped rows, holders list, summarised fit badges. |
