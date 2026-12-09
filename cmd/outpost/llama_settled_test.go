@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -31,10 +34,16 @@ func TestSettledDecide(t *testing.T) {
 	if got, _ := st.decide(now.Add(40*time.Hour), "b", "b300", nil); got != "b200" || st.Trial != "b300" {
 		t.Fatalf("unproven: %s", got)
 	}
-	if got, _ := st.decide(now.Add(49*time.Hour), "b", "b300", nil); got != "b200" || st.Failed["b300"] == "" || st.Trial != "" {
-		t.Fatalf("expired: %s %v", got, st.Failed)
+	// Expired without proof: nothing is known against the build (its node was off, asleep or pooled), so it
+	// is not marked failed. The trial moves to the node that is loading now.
+	if got, _ := st.decide(now.Add(49*time.Hour), "b", "b300", nil); got != "b300" || len(st.Failed) != 0 || st.TrialNode != "b" || !st.Proven.IsZero() {
+		t.Fatalf("expired: %s failed=%v node=%s", got, st.Failed, st.TrialNode)
+	}
+	if got, _ := st.decide(now.Add(49*time.Hour), "a", "b300", nil); got != "b200" {
+		t.Fatalf("the node that lost the trial: %s", got)
 	}
 	// A failed build is not tried again; a newer one is.
+	st.fail("b300", "it did not load a model")
 	if got, _ := st.decide(now.Add(50*time.Hour), "b", "b300", nil); got != "b200" || st.Trial != "" {
 		t.Fatalf("failed retried: %s", got)
 	}
@@ -63,6 +72,51 @@ func TestSettledForceAndPromote(t *testing.T) {
 	st.settle(t0)
 	if st.Build != "b250" || st.Trial != "" {
 		t.Fatalf("promote: %+v", st)
+	}
+}
+
+// Only a build the node had and could not run ends its trial. A controller that cannot fetch the archive
+// says nothing about the build: the node keeps what it has and the trial stays open.
+func TestSettledTrialSurvivesFetchFailure(t *testing.T) {
+	hello := &Hello{OS: "linux", Arch: "amd64", Glibc: "2.39"}
+	variant, _ := nodeVariant(hello)
+	if variant == "" {
+		t.Fatal("no llama.cpp variant for a plain Linux node")
+	}
+	hello.Runtime = &RuntimeInfo{Build: "b200", Variant: variant}
+	gone := httptest.NewServer(http.NotFoundHandler()) // GitHub, answering "not found" for every release
+	defer gone.Close()
+	t.Setenv("OUTPOST_GITHUB_API", gone.URL)
+	newC := func() *Controller {
+		c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Hello: hello}}, conns: map[string]*nodeConn{"a": {}},
+			runtimes: map[string]*RuntimeRec{}, nodeOps: map[string]*nodeOpView{},
+			rtCache: &runtimeCache{releases: []ghRelease{}, checked: time.Now(), repo: llamaDefaultRepo, stLoaded: true,
+				locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}}
+		c.rtCache.st = settledState{Build: "b200", Since: time.Now().Add(-8 * 24 * time.Hour), Trial: "b300", TrialNode: "a", TrialStart: time.Now()}
+		return c
+	}
+	// The release list has no b300 archive (the fetch from GitHub failed): not the build's fault.
+	c := newC()
+	if err := c.installRuntimeOn(context.Background(), "a", ""); err != nil {
+		t.Fatalf("the node has a working build and should carry on with it: %v", err)
+	}
+	if st := c.rtCache.st; st.Trial != "b300" || len(st.Failed) != 0 {
+		t.Fatalf("a failed fetch ended the trial: %+v", st)
+	}
+	// The node had b300 and refused it within the last hour: the trial is over.
+	c = newC()
+	dir := filepath.Join(c.runtimeDir(), variant)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "b300.tar.gz"), []byte("x"), 0o644)
+	c.saveKeptRec(&RuntimeRec{Build: "b300", Variant: variant, Archive: "b300.tar.gz", Repo: llamaDefaultRepo, Downloaded: time.Now()})
+	c.setRuntimeBlocked("a", variant, "b300", "llama.cpp b300 did not run on a")
+	if err := c.installRuntimeOn(context.Background(), "a", ""); err != nil {
+		t.Fatalf("refused build, working one kept: %v", err)
+	}
+	if st := c.rtCache.st; st.Trial != "" || st.Failed["b300"] == "" {
+		t.Fatalf("a refused build stayed on trial: %+v", st)
 	}
 }
 

@@ -67,8 +67,11 @@ func TestSleepRefusals(t *testing.T) {
 		"copying": func(c *Controller) {
 			c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", State: "downloading"}, Updated: now}
 		},
-		"tuning": func(c *Controller) { c.tunes = map[string]*tuneRun{"a": {State: "running"}} },
-		"":       func(c *Controller) {},
+		"tuning":                       func(c *Controller) { c.tunes = map[string]*tuneRun{"a": {State: "running"}} },
+		"only node that runs commands": func(c *Controller) { c.nodes["a"].ExecEnabled = true },
+		"\x00second exec node":         func(c *Controller) { c.nodes["a"].ExecEnabled, c.nodes["b"].ExecEnabled = true, true },
+		"\x00exec elsewhere":           func(c *Controller) { c.nodes["b"].ExecEnabled = true },
+		"":                             func(c *Controller) {},
 		"\x00stale op": func(c *Controller) {
 			c.nodeOps["a"] = &nodeOpView{OpStatus: OpStatus{Op: "model.load", State: "loading"}, Updated: now.Add(-time.Hour)}
 		},
@@ -91,6 +94,27 @@ func TestSleepRefusals(t *testing.T) {
 		} else if !strings.Contains(got, want) {
 			t.Errorf("want a refusal about %q, got %q", want, got)
 		}
+	}
+}
+
+// Two nodes with commands on both ask: the first may sleep, the second is then
+// the last one that runs commands and stays awake (nothing wakes a node for a
+// command).
+func TestSleepKeepsOneExecNode(t *testing.T) {
+	c := sleepController(t)
+	c.settings.Roles = []RoleCfg{{Role: roleCoding, Keep: "demand"}, {Role: roleGeneral, Keep: "demand"}}
+	c.nodes["a"].ExecEnabled, c.nodes["b"].ExecEnabled = true, true
+	c.nodes["b"].SleepAfter = "30m"
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sleepRequestLocked("a", c.conns["a"], now)
+	if c.conns["a"] != nil || c.nodes["a"].AsleepSince == nil {
+		t.Fatal("the first of two exec nodes was not allowed to sleep")
+	}
+	c.sleepRequestLocked("b", c.conns["b"], now)
+	if c.conns["b"] == nil || c.nodes["b"].AsleepSince != nil {
+		t.Fatal("the last node that runs commands went to sleep")
 	}
 }
 

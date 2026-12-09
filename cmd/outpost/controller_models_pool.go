@@ -27,8 +27,11 @@ func (c *Controller) installRuntimeOn(ctx context.Context, id, build string) err
 	c.mu.Lock()
 	offline := c.conns[id] == nil
 	c.mu.Unlock()
-	if !offline {
-		c.settledFailNode(id, err.Error()) // when this node was trying a newer build, the trial is over
+	var refused *buildRefused
+	if !offline && errors.As(err, &refused) {
+		// When this node was trying a newer build, the trial is over. Only when the node had the build
+		// and it did not run there: a download that failed says nothing about the build.
+		c.settledFailNode(id, err.Error())
 	}
 	c.mu.Lock()
 	var have *RuntimeInfo
@@ -46,7 +49,19 @@ func (c *Controller) installRuntimeOn(ctx context.Context, id, build string) err
 	return nil
 }
 
-func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) error {
+// buildRefused marks an install error that says something about the build: the node had it and it did
+// not install or start there. A fetch or transfer that failed is not one.
+type buildRefused struct{ error }
+
+func (b *buildRefused) Unwrap() error { return b.error }
+
+func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (err error) {
+	refused := false
+	defer func() {
+		if err != nil && refused {
+			err = &buildRefused{err}
+		}
+	}()
 	c.mu.Lock()
 	var hello Hello
 	if n := c.nodes[id]; n != nil && n.Hello != nil {
@@ -112,6 +127,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 			return fmt.Errorf("llama.cpp: %w", err)
 		}
 		if msg := c.runtimeBlocked(id, variant, rt.Build); msg != "" {
+			refused = true // it was refused here within the last hour
 			return errors.New(msg)
 		}
 		if hello.Runtime != nil && hello.Runtime.Build == rt.Build && hello.Runtime.Variant == variant {
@@ -150,6 +166,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 			// self-check refused it, which leaves the node on the build it had). Do not
 			// fetch and try the same build again before every load for the next hour.
 			c.setRuntimeBlocked(id, variant, rt.Build, fmt.Sprintf("llama.cpp %s did not run on %s: %v", rt.Build, c.nodeLabel(id), err))
+			refused = ctx.Err() == nil // a cancelled or timed-out wait is not the node's verdict
 		}
 		if explicit || attempt >= 8 || !strings.HasPrefix(err.Error(), glibcTooOldMarker) {
 			return fmt.Errorf("installing llama.cpp on %s: %w", c.nodeLabel(id), err)

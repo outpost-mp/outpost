@@ -5,7 +5,9 @@ package main
 // "settled" build for every node and moves it rarely: when the settled build is 7 days old (or an admin clicks
 // Update llama.cpp), the next node that loads a model on its own tries the newest build first. When that node
 // has loaded a model and answered a short call, the build waits a day more and then becomes the settled one,
-// which the other nodes pick up at their next load. A failed trial is never tried again. A pin in Settings
+// which the other nodes pick up at their next load. A build that failed its trial (the node refused it, a
+// model did not load on it, the short call failed) is never tried again; a trial that simply never got its
+// chance (the node was off or idle for 48 hours, the download failed) is dropped and may be tried later. A pin in Settings
 // wins over all of this, a model marked as needing a special build still gets the newest release, and pools
 // always use the settled build so every member speaks the same protocol.
 
@@ -90,7 +92,9 @@ func (st *settledState) decide(now time.Time, node, newest string, have []string
 		st.Since, changed = now, true
 	}
 	if st.Trial != "" && st.Proven.IsZero() && now.Sub(st.TrialStart) > trialExpiry {
-		st.fail(st.Trial, "the trial node did not prove it within 48 hours")
+		// Nothing is known against the build: its node was off, asleep, pooled or never finished a load.
+		// The trial is dropped, not failed, so the build (or a newer one) is tried again at the next load.
+		st.Trial, st.TrialNode, st.TrialStart = "", "", time.Time{}
 		changed = true
 	}
 	if st.Trial != "" && !st.Proven.IsZero() && now.Sub(st.Proven) >= settledSoak {
@@ -176,6 +180,7 @@ func (c *Controller) settledTarget(ctx context.Context, id, variant, cur string)
 		newest, _, _, _ = newestAsset(rels, variant)
 	}
 	have := c.nodeBuilds()
+	label := c.nodeLabel(id) // before the settled lock: it takes c.mu, and nothing is taken while stMu is held
 	rc := c.rtCache
 	rc.stMu.Lock()
 	defer rc.stMu.Unlock()
@@ -185,7 +190,7 @@ func (c *Controller) settledTarget(ctx context.Context, id, variant, cur string)
 	if changed {
 		c.settledSaveLocked()
 		if st.Trial != "" && st.Trial != was {
-			log.Printf("llama.cpp %s is on trial on %s; the other nodes stay on %s", st.Trial, c.nodeLabel(id), st.Build)
+			log.Printf("llama.cpp %s is on trial on %s; the other nodes stay on %s", st.Trial, label, st.Build)
 		}
 	}
 	if cur != "" && target != "" && st.Failed[cur] == "" && buildNumber(cur) > buildNumber(target) && buildNumber(target) >= 0 {
@@ -303,13 +308,14 @@ func (c *Controller) proveTrial(id string) {
 		c.settledFailNode(id, "a short model call failed: "+err.Error())
 		return
 	}
+	label := c.nodeLabel(id) // before the settled lock, as in settledTarget
 	rc := c.rtCache
 	rc.stMu.Lock()
 	defer rc.stMu.Unlock()
 	if st := c.settledLockedLoad(); st.Trial == trial && st.TrialNode == id && st.Proven.IsZero() {
 		st.Proven = time.Now()
 		c.settledSaveLocked()
-		log.Printf("llama.cpp %s loaded a model and answered on %s; the other nodes follow in about a day", trial, c.nodeLabel(id))
+		log.Printf("llama.cpp %s loaded a model and answered on %s; the other nodes follow in about a day", trial, label)
 	}
 }
 

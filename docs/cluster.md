@@ -173,7 +173,9 @@ the built-in node on the controller never sleeps.
 - The controller has to agree, and stops sending the node work in the same step. It says no while it has a
   job, a call, an update, a speed test, a pool or a model copy involving the node, and while the node's
   model is the only one filling a role set to *Always ready* (set the role to *On demand* to let that node
-  sleep).
+  sleep). The last connected node with commands on also stays awake: tests, Run code and 3D renders need
+  one, and nothing wakes a node for a command. To let every node sleep, turn commands off where you do not
+  need them.
 - The model is unloaded before the machine suspends and loads again on the first request, as with idle
   unload.
 - A sleeping node is shown as **Asleep** and raises no offline notification. It is woken by a chat or API

@@ -253,6 +253,52 @@ func TestSleepNotCapable(t *testing.T) {
 	}
 }
 
+// asked puts the node where it is when the controller's yes arrives: idle, and
+// it has asked.
+func asked(n *Node) {
+	n.sleep.mu.Lock()
+	n.sleep.askedAt = time.Now()
+	n.sleep.mu.Unlock()
+}
+
+// The controller agreed, but it had sent this node something a moment before
+// (an install, a recheck): that reset the idle clock after the request, so the
+// machine stays awake and the connection is closed for a fresh start. The same
+// for a yes nobody asked for and for a setting turned off meanwhile.
+func TestSleepCancelledByLateMessage(t *testing.T) {
+	for name, late := range map[string]func(n *Node){
+		"late message": func(n *Node) { asked(n); time.Sleep(2 * time.Millisecond); n.sleepTouch("toolchain.install") },
+		"never asked":  func(n *Node) {},
+		"turned off":   func(n *Node) { asked(n); n.sleepSet(0) },
+	} {
+		r := newSleepRig(t)
+		n := r.n
+		n.sleepSet(5 * time.Minute)
+		setSleepSys(t, func(s *sleepSys) { s.suspend = func() error { t.Errorf("%s: suspended", name); return nil } })
+		late(n)
+		n.goToSleep()
+		select {
+		case <-r.closed:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: connection left open, so the controller would keep the node as asleep", name)
+		}
+		if _, note := n.sleepHello(); note != "" {
+			t.Fatalf("%s: a cancelled sleep is not a failure: %q", name, note)
+		}
+	}
+	// Messages that go to every node at once are not use.
+	r := newSleepRig(t)
+	n := r.n
+	n.sleepSet(5 * time.Minute)
+	asked(n)
+	time.Sleep(2 * time.Millisecond)
+	n.sleepTouch("node.settings")
+	n.sleepTouch("node.sleep_ok")
+	if why := n.sleep.usedSinceAsk(); why != "" {
+		t.Fatalf("a settings push cancelled the sleep: %q", why)
+	}
+}
+
 // After the controller's yes: the connection is closed before the suspend, the
 // connect loop waits until the machine is awake, and the idle wait starts over.
 func TestGoToSleep(t *testing.T) {
@@ -272,6 +318,7 @@ func TestGoToSleep(t *testing.T) {
 		return nil
 	}
 	setSleepSys(t, func(s *sleepSys) { s.suspend = suspend })
+	asked(n)
 	go n.goToSleep()
 	<-suspended
 	waited := make(chan struct{})
@@ -309,6 +356,7 @@ func TestGoToSleepFails(t *testing.T) {
 		n := r.n
 		n.sleepSet(5 * time.Minute)
 		setSleepSys(t, set)
+		asked(n)
 		n.goToSleep()
 		select {
 		case <-r.closed:
@@ -338,6 +386,7 @@ func TestGoToSleepChangedMind(t *testing.T) {
 	n.mu.Lock()
 	n.jobs["j"] = func() {}
 	n.mu.Unlock()
+	asked(n)
 	n.goToSleep()
 	select {
 	case <-r.closed:
