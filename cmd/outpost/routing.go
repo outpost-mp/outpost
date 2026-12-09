@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"sort"
@@ -106,7 +107,28 @@ type nodeScore struct {
 	ID    string
 	Tier  int
 	Speed float64 // tokens per second, 0 if unknown
+	// From the scorecard (scorecard.go): the loaded model and how often its
+	// subtasks in the task's language came out clean. Only counts once CleanN
+	// reaches scoreMinSubtasks; the zero value means "no data" and changes nothing.
+	Model  string
+	Clean  float64
+	CleanN int
 }
+
+// steer is how far the scorecard moves a node's strength: up to one tier either
+// way (a model that is clean half the time gets 0), and 0 without enough data.
+func (n nodeScore) steer() float64 {
+	if n.CleanN < scoreMinSubtasks {
+		return 0
+	}
+	return 2 * (n.Clean - 0.5)
+}
+
+// strength is the tier plus the scorecard's nudge.
+func (n nodeScore) strength() float64 { return float64(n.Tier) + n.steer() }
+
+// withoutScores is the node as routing saw it before the scorecard.
+func (n nodeScore) withoutScores() nodeScore { n.Clean, n.CleanN = 0, 0; return n }
 
 func betterNode(a, b nodeScore) bool { // stronger tier, then faster, then ID
 	if a.Tier != b.Tier {
@@ -116,6 +138,14 @@ func betterNode(a, b nodeScore) bool { // stronger tier, then faster, then ID
 		return a.Speed > b.Speed
 	}
 	return a.ID < b.ID
+}
+
+func stripScores(ns []nodeScore) []nodeScore {
+	out := make([]nodeScore, len(ns))
+	for i, n := range ns {
+		out[i] = n.withoutScores()
+	}
+	return out
 }
 
 func bestOf(ns []nodeScore, better func(a, b nodeScore) bool) string {
@@ -131,31 +161,55 @@ func bestOf(ns []nodeScore, better func(a, b nodeScore) bool) string {
 // all is every ready worker, busy or not; waited is how long the subtask has
 // been ready.
 func chooseNode(difficulty string, free, all []nodeScore, waited time.Duration) string {
+	return chooseNodeSteered(difficulty, free, all, waited, true)
+}
+
+// chooseNodeWhy returns the pick and what it would have been without the
+// scorecard, so the task log can say when the scorecard changed the outcome.
+func chooseNodeWhy(difficulty string, free, all []nodeScore, waited time.Duration) (node, plain string) {
+	node = chooseNodeSteered(difficulty, free, all, waited, true)
+	plain = chooseNodeSteered(difficulty, free, all, waited, false)
+	return
+}
+
+func chooseNodeSteered(difficulty string, free, all []nodeScore, waited time.Duration, steered bool) string {
 	if len(free) == 0 {
 		return ""
 	}
+	if !steered {
+		free = stripScores(free)
+		all = stripScores(all)
+	}
 	switch difficulty {
 	case "hard":
-		bestFree, bestAll := 0, 0
+		bestFree, bestAll := -1e9, -1e9
 		for _, n := range free {
-			if n.Tier > bestFree {
-				bestFree = n.Tier
-			}
+			bestFree = max(bestFree, n.strength())
 		}
 		for _, n := range all {
-			if n.Tier > bestAll {
-				bestAll = n.Tier
-			}
+			bestAll = max(bestAll, n.strength())
 		}
 		if bestFree < bestAll && waited < hardWait {
 			return ""
 		}
-		return bestOf(free, betterNode)
+		return bestOf(free, func(a, b nodeScore) bool {
+			if a.strength() != b.strength() {
+				return a.strength() > b.strength()
+			}
+			return betterNode(a, b)
+		})
 	case "easy":
 		// Fastest free node; on equal speed the weaker one, so strong nodes stay free.
+		// A model with a poor clean rate counts as slower, a good one as faster.
+		eff := func(n nodeScore) float64 {
+			if n.CleanN < scoreMinSubtasks {
+				return n.Speed
+			}
+			return n.Speed * (0.5 + n.Clean)
+		}
 		return bestOf(free, func(a, b nodeScore) bool {
-			if a.Speed != b.Speed {
-				return a.Speed > b.Speed
+			if eff(a) != eff(b) {
+				return eff(a) > eff(b)
 			}
 			if a.Tier != b.Tier {
 				return a.Tier < b.Tier
@@ -172,7 +226,7 @@ func chooseNode(difficulty string, free, all []nodeScore, waited time.Duration) 
 		}
 	}
 	score := func(n nodeScore) float64 {
-		s := float64(n.Tier)
+		s := n.strength()
 		if maxSpeed > 0 {
 			s += 1.5 * n.Speed / maxSpeed
 		}
@@ -219,12 +273,32 @@ func (c *Controller) scoreNodes(ids []string) []nodeScore {
 	return out
 }
 
+// scoreNodesLang is scoreNodes plus the scorecard's clean rate for each node's
+// loaded model in the task's language (lang as in Plan.Language).
+func (c *Controller) scoreNodesLang(ids []string, lang string) []nodeScore {
+	out := c.scoreNodes(ids) // takes and releases c.mu; the scorecard has its own lock and the two are never held together
+	models := make([]string, 0, len(out))
+	for _, n := range out {
+		if n.Model != "" {
+			models = append(models, n.Model)
+		}
+	}
+	rates := c.cleanRates(models, lang)
+	for i := range out {
+		if r, ok := rates[out[i].Model]; ok && r.Subtasks > 0 {
+			out[i].Clean, out[i].CleanN = float64(r.Clean)/float64(r.Subtasks), r.Subtasks
+		}
+	}
+	return out
+}
+
 func (c *Controller) scoreLocked(id string) nodeScore {
 	s := nodeScore{ID: id, Tier: tierMedium}
 	hb := c.lastHB[id]
 	if hb == nil || hb.LoadedModel == "" {
 		return s
 	}
+	s.Model = hb.LoadedModel
 	s.Tier = c.modelTierLocked(hb.LoadedModel, c.loadedModelBytesLocked(id))
 	if n := c.nodes[id]; n != nil && n.Bench != nil && n.Bench.Model == hb.LoadedModel {
 		s.Speed = n.Bench.TokPerSec
@@ -547,4 +621,24 @@ func (c *Controller) handleSetDifficulty(w http.ResponseWriter, r *http.Request)
 	}
 	t.saveLocked()
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func scoreOf(ns []nodeScore, id string) nodeScore {
+	for _, n := range ns {
+		if n.ID == id {
+			return n
+		}
+	}
+	return nodeScore{ID: id}
+}
+
+// scorecardNote is the task log line for a pick the scorecard changed.
+func scorecardNote(subtask string, got, plain nodeScore, lang string) string {
+	desc := func(n nodeScore) string {
+		if n.CleanN < scoreMinSubtasks {
+			return fmt.Sprintf("%s (%s, no scorecard data yet)", n.ID, n.Model)
+		}
+		return fmt.Sprintf("%s (%s, clean on %d%% of %d %s subtasks)", n.ID, n.Model, int(n.Clean*100+0.5), n.CleanN, lang)
+	}
+	return fmt.Sprintf("Scorecard: %s went to %s instead of %s.", subtask, desc(got), desc(plain))
 }

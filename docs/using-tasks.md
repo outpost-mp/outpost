@@ -407,7 +407,7 @@ running the step).
   will not fit. The fix is a bigger context on the Nodes page; Outpost does not split the subtask for you.
 - **Model scorecard** (Settings): per model and language, how many subtasks it wrote, how many were *clean*
   (accepted on the first try, not changed by the reviewer, and the task's tests passed without a fix round),
-  retries and reviewer changes. Counted when a task finishes. It is for your information; routing does not use it.
+  retries and reviewer changes. Counted when a task finishes. Routing uses it too: once a model has 20 or more scored subtasks in the task's language, its clean rate moves it up or down by as much as one tier when a node is chosen (and for hard subtasks, whether to wait for the strongest one). With less data, or in another language, routing is unchanged, and the task log says when the scorecard changed a pick.
 
 - **Read-only share links:** the task's ⋯ menu has "Share read-only link…". Pick an expiry (1, 7 (default) or 30 days, or never), create the link and copy it; it is shown once. Anyone who has it can read the conversation, plan titles and files in a plain page without signing in, and download the .zip once the task has finished; they cannot change anything. The page leaves out the activity log, test and build output, costs, models and nodes, but the messages and files themselves may hold private text, so share it only with people you trust. The dialog lists the task's links with views and last use, and Revoke ends one at once. Only the task's owner or an admin can make links (a script token cannot), a task can have 20, and deleting the task, disabling its owner or letting the link expire all end it. Create and revoke are in the audit log.
 

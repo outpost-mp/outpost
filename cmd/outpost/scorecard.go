@@ -4,7 +4,9 @@ package main
 // wrote it and whether it came out clean (accepted on the first try, untouched
 // by the reviewer, and the task's tests passed without a fix round). Shown by
 // model and language on Settings, so a choice of model rests on real results
-// rather than benchmark guesses. It only informs you; routing does not use it.
+// rather than benchmark guesses. Routing uses it too, but only for a model with
+// at least scoreMinSubtasks scored subtasks in the task's language (see
+// chooseNode); below that, or on a new install, it changes nothing.
 // Kept in scorecard.json in the controller's data folder; deleted tasks stay
 // counted.
 
@@ -17,6 +19,10 @@ import (
 	"strings"
 	"sync"
 )
+
+// scoreMinSubtasks is how many scored subtasks a model needs in a language
+// before its clean rate steers routing.
+const scoreMinSubtasks = 20
 
 type scoreRow struct {
 	Model     string `json:"model"`
@@ -55,7 +61,7 @@ func (c *Controller) recordScorecard(t *Task) {
 	t.mu.Lock()
 	lang := ""
 	if t.Plan != nil {
-		lang = strings.ToLower(strings.TrimSpace(t.Plan.Language))
+		lang = scoreLang(t.Plan.Language)
 	}
 	roundClean := t.TestStatus != "failing" && t.FixRounds == 0
 	type item struct {
@@ -137,4 +143,26 @@ func (c *Controller) loadedModelName(node string) string {
 		return hb.LoadedModel
 	}
 	return ""
+}
+
+// scoreLang normalises a plan's language the way recordScorecard keys it.
+func scoreLang(lang string) string { return strings.ToLower(strings.TrimSpace(lang)) }
+
+// cleanRates returns the scorecard rows for the given models in a language
+// (copies; only models with enough data are included).
+func (c *Controller) cleanRates(models []string, lang string) map[string]scoreRow {
+	out := map[string]scoreRow{}
+	lang = scoreLang(lang)
+	if lang == "" || len(models) == 0 {
+		return out
+	}
+	sc := c.cardLog()
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	for _, m := range models {
+		if r := sc.rows[m+"\x00"+lang]; r != nil && r.Subtasks >= scoreMinSubtasks {
+			out[m] = *r
+		}
+	}
+	return out
 }
