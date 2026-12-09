@@ -696,14 +696,10 @@ func (c *Controller) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "no such task"})
 		return
 	}
-	t.mu.Lock()
-	if t.cancel != nil {
-		t.cancel()
-	}
-	t.mu.Unlock()
 	c.mu.Lock()
 	delete(c.tasks, t.ID)
 	c.mu.Unlock()
+	t.retire()
 	os.RemoveAll(t.dir)
 	c.dropTaskShares(t.ID) // taskshare.go: its read-only links stop working
 	c.spendDeleted(t.ID)   // its cost stays on the Spending page, marked deleted

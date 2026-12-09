@@ -137,6 +137,7 @@ type Chat struct {
 	projRes      bool    // the busy work is a project research run (chat_project.go)
 	dir          string
 	cancel       context.CancelFunc
+	deleted      bool // set when the chat is removed: saveLocked then does nothing
 	mu           sync.Mutex
 }
 
@@ -155,6 +156,9 @@ const (
 func (c *Controller) chatsDir() string { return filepath.Join(c.dataDir, "chats") }
 
 func (ch *Chat) saveLocked() {
+	if ch.deleted {
+		return
+	}
 	b, _ := json.MarshalIndent(ch, "", "  ")
 	if err := os.MkdirAll(ch.dir, 0o700); err == nil {
 		if err := writeFileAtomic(filepath.Join(ch.dir, ch.ID+".json"), b, 0o600); err != nil {

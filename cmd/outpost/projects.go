@@ -554,11 +554,7 @@ func (c *Controller) handleDeleteProject(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	for _, t := range tasks {
-		t.mu.Lock()
-		if t.cancel != nil {
-			t.cancel()
-		}
-		t.mu.Unlock()
+		t.retire()
 		if archive {
 			if _, err := os.Stat(t.artifactsDir()); err == nil {
 				os.Rename(t.artifactsDir(), filepath.Join(arch, "task-"+t.ID))
