@@ -4,21 +4,26 @@ name: Lab
 # this repository and an Actions runner (label lab-runner) picks these jobs up. Gitea also lists
 # the .github/workflows/ files of the mirror; they ask for ubuntu-24.04 runners, which the lab
 # runner does not have, so they only queue. Do not give the lab runner that label. Nothing here
-# triggers on a push or a pull request: this job talks to the real cluster, so it starts only by
-# hand (Run workflow) or on the nightly schedule.
+# triggers on a pull request: this job talks to the real cluster, so it starts by hand (Run workflow),
+# on the nightly schedule, or when the mirror syncs a new commit of dev (read-only stages only, so each dev
+# build gets a lab/features status on its commit). Write, cluster, update and pool stages stay hand-started.
 #
 # Secrets (the mirror's Settings, Actions, Secrets; never in the repository):
 #   OUTPOST_LAB_URL          controller address, e.g. https://192.0.2.10:8443
 #   OUTPOST_LAB_TOKEN        an API token from the controller's Settings, API tokens
 #   OUTPOST_LAB_PASSWORD     optional: the admin password; the features stage needs it for routes that refuse API tokens
 #                            (users, sessions, TLS, backup); those checks are skipped without it
-#   OUTPOST_LAB_FINGERPRINT  optional: the controller certificate's SHA-256 (Settings shows it)
+#   OUTPOST_LAB_FINGERPRINT  REQUIRED: the controller certificate's SHA-256 (Settings shows it); a run without it stops before
+#                            sending the token and prints the value to check
 #   OUTPOST_GITHUB_STATUS_TOKEN  optional: a fine-grained GitHub token for this repository only with "Commit statuses:
 #                            Read and write". With it, a passed run that included the update stage marks the dev commit the
 #                            controller runs as lab/update = success, which promote.yml requires when the GitHub repository
-#                            variable OUTPOST_REQUIRE_LAB is "true". Without it nothing is posted.
+#                            variable OUTPOST_REQUIRE_LAB is "true". Every run also marks that commit lab/features = success or
+#                            failure (report only). Without the token nothing is posted.
 # See testing/README.md, "Lab checks".
 on:
+  push:
+    branches: [dev]
   workflow_dispatch:
     inputs:
       stages:
@@ -79,5 +84,16 @@ jobs:
         env:
           OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
           OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
+          OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
           OUTPOST_GITHUB_STATUS_TOKEN: ${{ secrets.OUTPOST_GITHUB_STATUS_TOKEN }}
+        run: python3 testing/lab_status.py
+      - name: Report the run on the dev commit (lab/features)
+        if: always() && github.event.inputs.tiers == ''
+        env:
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
+          OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
+          OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
+          OUTPOST_GITHUB_STATUS_TOKEN: ${{ secrets.OUTPOST_GITHUB_STATUS_TOKEN }}
+          OUTPOST_LAB_CONTEXT: lab/features
+          OUTPOST_LAB_STATE: ${{ job.status }}
         run: python3 testing/lab_status.py

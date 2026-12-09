@@ -48,9 +48,10 @@ In the mirror: **Settings → Actions → Secrets** (no value goes into the repo
 - `OUTPOST_LAB_URL`: your controller **with `https://`**, for example `https://192.0.2.10:8443`. The controller only
   answers HTTPS; plain `http://` returns a bare 400 and no scheme at all fails with "unknown url type".
 - `OUTPOST_LAB_TOKEN`: in the controller's web UI, **Settings → API tokens**, create one (not "chat only") and copy it.
-- `OUTPOST_LAB_FINGERPRINT` (optional): the controller's certificate is self-signed, so by default it is not verified.
-  The first run prints a "certificate not verified" line with the fingerprint; save that value here to pin it.
-  A fingerprint is public, unlike the token.
+- `OUTPOST_LAB_FINGERPRINT` (required): the controller's certificate is self-signed, so this pin is the only proof that
+  the token and password go to your controller. Without it a run stops before sending anything and its log prints the
+  fingerprint it saw; check that it is yours (Settings shows it) and save it here. A fingerprint is public, unlike the token.
+  (`OUTPOST_LAB_INSECURE=1` skips the requirement for a throwaway rig on 127.0.0.1; never use it on a real cluster.)
 Optional: `OUTPOST_LAB_REQUIRE` (comma-separated node names that must be online) and `OUTPOST_LAB_SKIP_CHAT=1`
 can be added to the workflow's `env:` if you want them; see the top of `testing/lab_smoke.py`.
 

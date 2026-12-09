@@ -13,7 +13,7 @@ Two probes, both through the controller's OpenAI-compatible API (/v1/chat/comple
         python3 testing/prompt_eval.py [tools|planner|all] [--save-baseline]
 
 Environment: OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN (a token with chat access; never printed), OUTPOST_LAB_MODEL (the
-model name as /v1/models lists it), optional OUTPOST_LAB_FINGERPRINT (certificate SHA-256), OUTPOST_LAB_TIMEOUT
+model name as /v1/models lists it), OUTPOST_LAB_FINGERPRINT (certificate SHA-256; required for https, or OUTPOST_LAB_INSECURE=1 on a throwaway rig), OUTPOST_LAB_TIMEOUT
 (seconds per call, default 600). Two experiments, each compared with the plain run (never saved as a baseline):
   --nothink     sends chat_template_kwargs enable_thinking=false on every call (P7: does a thinking model do as well
                 without thinking, and how much faster?)
@@ -55,12 +55,18 @@ def setup():
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     fp = os.environ.get("OUTPOST_LAB_FINGERPRINT", "").replace(":", "").strip().lower()
-    if u.scheme == "https" and fp:
+    if u.scheme == "https" and (fp or os.environ.get("OUTPOST_LAB_INSECURE") != "1"):
         with socket.create_connection((u.hostname, u.port or 443), timeout=15) as raw:
             with ctx.wrap_socket(raw, server_hostname=u.hostname) as tls:
-                if hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest() != fp:
-                    print("The controller's certificate does not match OUTPOST_LAB_FINGERPRINT.", file=sys.stderr)
-                    sys.exit(2)
+                got = hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()
+        if not fp:
+            print("OUTPOST_LAB_FINGERPRINT is not set, so the certificate cannot be checked before the token is sent. "
+                  f"Set it to {got} if that is your controller's certificate, or set OUTPOST_LAB_INSECURE=1 for a throwaway rig.",
+                  file=sys.stderr)
+            sys.exit(2)
+        if got != fp:
+            print("The controller's certificate does not match OUTPOST_LAB_FINGERPRINT.", file=sys.stderr)
+            sys.exit(2)
     return base, need("OUTPOST_LAB_TOKEN"), need("OUTPOST_LAB_MODEL"), ctx
 
 
