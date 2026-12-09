@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -196,8 +197,12 @@ func TestRolloutFirstNodeFallsBackToNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.rollout.Canaries) != 1 || c.rollout.Canaries[0].ID != "w2" {
-		t.Fatalf("first nodes %+v", c.rollout.Canaries)
+	ok := len(c.rollout.Canaries) == 1 && c.rollout.Canaries[0].ID == "w2"
+	got := fmt.Sprintf("%+v", c.rollout.Canaries)
+	c.nodes["w2"].Hello.AgentVersion = "9.9.9" // let the rollout finish so no goroutine outlives the test
+	c.mu.Unlock()
+	waitRollout(t, c)
+	if !ok {
+		t.Fatalf("first nodes %s", got)
 	}
 }
