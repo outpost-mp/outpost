@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -149,5 +150,28 @@ func TestEnsureMainChat(t *testing.T) {
 	c.ensureMainChat("proj_m")
 	if p.mainChatID() != "chat_old" {
 		t.Fatalf("main %q", p.mainChatID())
+	}
+}
+
+// Listing the chats of a project the caller cannot use does not link the project's main chat.
+func TestListChatsChecksAccessBeforeEnsureMainChat(t *testing.T) {
+	c := chatController(t)
+	c.users = []*User{{ID: adminID, Name: "admin", Role: roleAdmin}, {ID: "uX", Name: "Xan", Role: roleUser}}
+	p := testProjectIn(t, c, "proj_priv", "priv")
+	c.chatMu.Lock()
+	c.chats["chat_o"] = &Chat{ID: "chat_o", ProjectID: "proj_priv", Created: time.Now(), dir: c.chatsDir()}
+	c.chatMu.Unlock()
+	list := func(uid string) {
+		r := httptest.NewRequest("GET", "/api/chats?project=proj_priv", nil)
+		c.withUser(r, c.currentUser(uid))
+		c.handleListChats(httptest.NewRecorder(), r)
+	}
+	list("uX")
+	if p.mainChatID() != "" {
+		t.Fatalf("a caller without access linked the main chat %q", p.mainChatID())
+	}
+	list(adminID)
+	if p.mainChatID() != "chat_o" {
+		t.Fatalf("the owner's list did not link the main chat: %q", p.mainChatID())
 	}
 }

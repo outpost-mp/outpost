@@ -1,6 +1,6 @@
 ---
 title: Small review leftovers (spend owner, quoting, locks, connector key cap)
-status: Built (this PR); the chat.go item follows once FIX-4 is in dev
+status: Built (two PRs)
 size: S
 manual: Internal fixes covered by unit tests; nothing on the real cluster changes visibly except a plain account's Spending page keeping deleted tasks' cost.
 ---
@@ -12,4 +12,4 @@ OPEN-9, OPEN-10 and OPEN-12 of the 2026-12-09 improvements list (Fable review it
 - **Lock test (`lockcheck_test.go`):** new rule list `lockCheckNever`: never take a `Stash.mu` while holding `c.mu` (the Artifacts lock comes first, via `stashStatusLocked` and `embedModel`).
 - **Connector keys (`userprefs.go`):** at most 200 `mcp:` "Always allow" keys per person (was 400 counting the built-in action kinds too); the built-in kinds are not counted against it.
 - Already fixed before this PR and left alone: the CLI download had no 60 s limit (`downloadFiles` uses its own client).
-- Not in this PR: `chat.go` `handleListChats` runs `ensureMainChat` before the access check (waiting on FIX-4 to merge into dev).
+- **Done in a second PR (after FIX-4, #519):** `chat.go` `handleListChats` now links a project's main chat (`ensureMainChat`) only after `canUseProject` passes.
