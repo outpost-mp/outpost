@@ -80,6 +80,10 @@ ssh -t admin@node1.example.local 'sudo chmod +x ~/outpost-linux-amd64 && sudo ~/
 
 The node service runs as the user who ran `sudo`, keeps its data in `~/.outpost/node`, and runs jobs
 as that user. A machine that already joined becomes a service with `sudo outpost install node`.
+The installer runs as root but stays inside that user's home folder and the data folder: if
+`~/.outpost` or `~/.outpost/node` is a link that leads out of the home folder (to another disk, say),
+it stops, and you pass the real folder with `--data DIR`. A `models`, `work` or `agent` folder that is
+a link is left as it is.
 
 **What a node keeps.** Task results, project files, build artifacts, screenshots and generated pictures
 are stored on the controller only. A node runs each job in its own folder under `work/` in its data

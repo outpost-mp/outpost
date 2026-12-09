@@ -195,11 +195,17 @@ browser's "continue anyway" button after a certificate change. The web UI theref
 attributes or inline handlers; new UI code must use CSS classes and `addEventListener`.
 
 **Settings → HTTPS certificate.** Paste a certificate chain and key (PEM) from your own CA or a
-Let's Encrypt DNS-01 certificate. Connected nodes (0.7.0 and newer) are told the new fingerprint
-first and confirm it, then the controller switches without a restart. Nodes that were offline, or
-are still on an older version, keep the old pin: the page lists them, and on each run
-`outpost repin --fingerprint <sha256>` (add `--data DIR` if needed). The node picks it up on its next
-connection attempt. Update nodes to 0.7.0 before replacing the certificate.
+Let's Encrypt DNS-01 certificate. The controller saves it, switches without a restart, and then tells
+the connected nodes the new fingerprint, which each confirms. No node has to be online for this: the
+controller signs a small handoff certificate with the old key that names the new certificate, and
+sends it along (`tls_handoff.pem` in the data folder) until every node has the new fingerprint. A node
+that was offline connects with its old fingerprint, checks the handoff, is told the new fingerprint
+and saves it. The page lists the nodes still waiting; the handoff covers the last 4 swaps and stops
+being sent when the list is empty. A node on a version without the handoff that was offline during the
+swap stays on the list: on it run `outpost repin --fingerprint <sha256>` (add `--data DIR` if needed),
+and it picks that up on its next connection attempt. Because the old key vouches for the new
+certificate, replace a certificate whose key may have leaked while every node is connected, or re-pin
+the offline ones by hand.
 
 **Settings → Backup.** *Download backup* gives one encrypted `.opb` file (AES-256-GCM, key from your
 passphrase with PBKDF2) holding everything in the controller's data folder: accounts, settings, the encrypted
@@ -287,7 +293,7 @@ then `sudo systemctl restart outpost-controller`. Without it the backup fails wi
 
 | | Controller (`/var/lib/outpost/controller`) | Node (`~/.outpost/node`) |
 | --- | --- | --- |
-| Config | `tls.crt/key`, `admin.json`, `api_tokens.json`, `settings.json` (secrets encrypted with `secret.key`), `nodes.json`, `spend.json` (cloud spending ledger) | `node.json` (node key) |
+| Config | `tls.crt/key`, `tls_handoff.pem` (only after a certificate swap, until every node has the new fingerprint), `admin.json`, `api_tokens.json`, `settings.json` (secrets encrypted with `secret.key`), `nodes.json`, `spend.json` (cloud spending ledger) | `node.json` (node key) |
 | Models | `models/<name>/` (only for models stored on the controller) | `models/<name>/` (from Hugging Face or the controller) |
 | llama.cpp | `runtime/<variant>/` (from GitHub releases) | `llama/<build>-<variant>/` |
 | Work | `tasks/<id>/` (conversation, `result.zip`, `artifacts/`, attachments; `repo/` unless the task is in a project), `projects/<id>/` (`project.json`, `repo/`) | `work/` — deleted after every job |

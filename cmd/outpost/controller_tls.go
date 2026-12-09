@@ -1,20 +1,28 @@
 package main
 
 import (
+	"crypto"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"time"
 )
 
 // Your own TLS certificate (0.7). Nodes pin the controller by certificate
-// fingerprint, so a swap first tells every connected node the new fingerprint
-// ("node.repin", acknowledged), and only then starts serving the new
-// certificate. Nodes that were offline keep the old pin and are re-pinned by
-// hand with `outpost repin` (see README).
+// fingerprint. A swap saves the new certificate together with a handoff signed
+// by the old key (main.go, handoffLeadsTo), starts serving it, and then tells
+// every connected node the new fingerprint ("node.repin", acknowledged). A node
+// that was offline gets in through the handoff with its old pin and is told the
+// new one then; no node needs to be online for a swap. Nodes on a version
+// without the handoff that were offline are still re-pinned by hand with
+// `outpost repin` (see docs/operations.md).
 
 func (c *Controller) fingerprintNow() string {
 	c.mu.Lock()
@@ -47,14 +55,9 @@ func (c *Controller) tlsView() map[string]any {
 		}
 	}
 	pend := []string{}
-	if b, err := os.ReadFile(c.pendingRepinPath()); err == nil {
-		var ids []string
-		if json.Unmarshal(b, &ids) == nil {
-			for _, id := range ids {
-				if n := c.nodes[id]; n != nil {
-					pend = append(pend, displayName(n))
-				}
-			}
+	for _, id := range c.readPendingRepin() {
+		if n := c.nodes[id]; n != nil {
+			pend = append(pend, displayName(n))
 		}
 	}
 	v["needs_repin"] = pend
@@ -93,27 +96,104 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "that certificate has expired"})
 		return
 	}
+	tlsSwapMu.Lock()
+	defer tlsSwapMu.Unlock()
 	newFP := certFingerprint(cert.Certificate[0])
 	if newFP == c.fingerprintNow() {
 		writeJSON(w, 200, c.tlsView())
 		return
 	}
 
-	// 1. Tell connected nodes the new pin and wait for each to confirm.
 	c.mu.Lock()
+	old := c.cert
+	var ids []string
+	for id := range c.nodes {
+		ids = append(ids, id)
+	}
+	c.mu.Unlock()
+
+	// 1. The handoff: the old key vouches for the new certificate, so a node that is offline now, or
+	// that loses its connection during the swap, still gets in with its old pin (handoffLeadsTo).
+	var extras [][]byte
+	if base, prev := splitHandoff(old.Certificate); len(ids) > 0 && len(base) > 0 {
+		signer, ok := old.PrivateKey.(crypto.Signer)
+		var h []byte
+		if ok {
+			h, err = makeHandoff(base[0], signer, newFP)
+		}
+		if !ok || err != nil {
+			log.Printf("certificate swap: no handoff could be signed (%v); nodes that are offline will need `outpost repin`", err)
+		} else {
+			extras = append(append(append(extras, prev...), base[0]), h)
+			if over := len(extras) - 2*maxHandoffs; over > 0 {
+				extras = extras[over:]
+			}
+		}
+	}
+	var handoffPEM []byte
+	for _, der := range extras {
+		handoffPEM = append(handoffPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	}
+
+	// 2. Save everything, then switch. Saved first and told second: a node never holds a pin for a
+	// certificate the controller is not serving yet, whatever fails or crashes in between.
+	tlsStateMu.Lock()
+	hp := handoffPath(c.dataDir)
+	oldHandoff, oldHandoffErr := os.ReadFile(hp)
+	putBackHandoff := func() {
+		if oldHandoffErr == nil {
+			_ = writeFileAtomic(hp, oldHandoff, 0o644)
+		} else {
+			_ = os.Remove(hp)
+		}
+	}
+	if extras != nil {
+		err = writeFileAtomic(hp, handoffPEM, 0o644)
+	} else {
+		err = nil
+		_ = os.Remove(hp)
+	}
+	crt, key := filepath.Join(c.dataDir, "tls.crt"), filepath.Join(c.dataDir, "tls.key")
+	// The old pair is kept in memory so a failed second write cannot leave a
+	// certificate on disk that does not match its key (the controller would not
+	// start again). Reading may fail on a first swap from a generated pair; then
+	// there is nothing to put back.
+	oldCrt, oldCrtErr := os.ReadFile(crt)
+	if err == nil {
+		if err = writeFileAtomic(crt, []byte(req.Cert), 0o644); err == nil {
+			if err = writeFileAtomic(key, []byte(req.Key), 0o600); err != nil && oldCrtErr == nil {
+				_ = writeFileAtomic(crt, oldCrt, 0o644)
+			}
+		}
+	}
+	if err != nil {
+		putBackHandoff()
+		tlsStateMu.Unlock()
+		writeJSON(w, 500, map[string]string{"error": "saving the certificate: " + err.Error()})
+		return
+	}
+	// Every node is waiting for its new pin until it confirms; written before the switch so a crash
+	// right after it still leaves the list (and the handoff) for the nodes to come back to.
+	c.writePendingRepin(ids)
+	cert.Certificate = append(cert.Certificate[:len(cert.Certificate):len(cert.Certificate)], extras...)
+	c.mu.Lock()
+	c.cert, c.fingerprint = cert, newFP
 	conns := map[string]*nodeConn{}
 	for id, nc := range c.conns {
 		conns[id] = nc
 	}
 	c.repinAcks = map[string]string{}
 	c.mu.Unlock()
+	tlsStateMu.Unlock()
+
+	// 3. Tell connected nodes the new pin and wait for each to confirm.
 	for id, nc := range conns {
 		if err := nc.send("node.repin", map[string]string{"fingerprint": newFP}); err != nil {
 			delete(conns, id)
 		}
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	deadline := time.Now().Add(repinAckWait)
+	for len(conns) > 0 && time.Now().Before(deadline) {
 		c.mu.Lock()
 		done := true
 		for id := range conns {
@@ -127,62 +207,114 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-
-	// 2. Write the files, then switch.
-	crt, key := filepath.Join(c.dataDir, "tls.crt"), filepath.Join(c.dataDir, "tls.key")
-	// The old pair is kept in memory so a failed second write cannot leave a
-	// certificate on disk that does not match its key (the controller would not
-	// start again). Reading may fail on a first swap from a generated pair; then
-	// there is nothing to put back.
-	oldCrt, oldCrtErr := os.ReadFile(crt)
-	err = writeFileAtomic(crt, []byte(req.Cert), 0o644)
-	if err == nil {
-		if err = writeFileAtomic(key, []byte(req.Key), 0o600); err != nil && oldCrtErr == nil {
-			_ = writeFileAtomic(crt, oldCrt, 0o644)
-		}
-	}
-	if err != nil {
-		// The nodes were already told the new pin. The controller keeps serving the
-		// old certificate, so point them back at it or they could not reconnect.
-		oldFP := c.fingerprintNow()
-		for _, nc := range conns {
-			_ = nc.send("node.repin", map[string]string{"fingerprint": oldFP})
-		}
-		writeJSON(w, 500, map[string]string{"error": "saving the certificate: " + err.Error()})
-		return
-	}
-	var missed []string
 	c.mu.Lock()
-	for id, n := range c.nodes {
-		if c.repinAcks[id] != newFP {
-			missed = append(missed, id)
-			_ = n
+	var acked []string
+	for id, fp := range c.repinAcks {
+		if fp == newFP {
+			acked = append(acked, id)
 		}
 	}
-	c.cert, c.fingerprint = cert, newFP
 	c.mu.Unlock()
-	b, _ := json.Marshal(missed)
-	_ = writeFileAtomic(c.pendingRepinPath(), b, 0o600)
+	c.repinDone(acked...)
 	writeJSON(w, 200, c.tlsView())
 }
 
-// clearRepin drops a node from the needs-re-pin list once it is connected again.
-func (c *Controller) clearRepin(nodeID string) {
-	b, err := os.ReadFile(c.pendingRepinPath())
-	if err != nil {
-		return
+// Package level because a swap is rare and one controller runs per process. Order: tlsSwapMu,
+// then tlsStateMu, then c.mu; neither is ever taken while c.mu is held.
+var (
+	tlsSwapMu  sync.Mutex // one certificate swap at a time
+	tlsStateMu sync.Mutex // the waiting list, the handoff file and the served chain change together
+
+	repinAckWait = 10 * time.Second // how long a node gets to confirm its new pin
+	repinSettle  = 2 * time.Second  // a node that just connected reads its welcome before anything else
+)
+
+func (c *Controller) readPendingRepin() []string {
+	var ids []string
+	if b, err := os.ReadFile(c.pendingRepinPath()); err == nil {
+		_ = json.Unmarshal(b, &ids)
 	}
-	var ids, keep []string
-	if json.Unmarshal(b, &ids) != nil {
-		return
+	return ids
+}
+
+func (c *Controller) writePendingRepin(ids []string) {
+	if ids == nil {
+		ids = []string{}
 	}
+	b, _ := json.Marshal(ids)
+	_ = writeFileAtomic(c.pendingRepinPath(), b, 0o600)
+}
+
+// repinDone takes nodes that saved the new pin (or no longer exist) off the waiting list. When nobody
+// is waiting any more, the handoff has done its job: it is deleted and no longer sent.
+func (c *Controller) repinDone(nodeIDs ...string) {
+	tlsStateMu.Lock()
+	defer tlsStateMu.Unlock()
+	ids := c.readPendingRepin()
+	c.mu.Lock()
+	var keep []string
 	for _, id := range ids {
-		if id != nodeID {
+		if c.nodes[id] != nil && !slices.Contains(nodeIDs, id) {
 			keep = append(keep, id)
 		}
 	}
+	c.mu.Unlock()
 	if len(keep) != len(ids) {
-		nb, _ := json.Marshal(keep)
-		_ = writeFileAtomic(c.pendingRepinPath(), nb, 0o600)
+		c.writePendingRepin(keep)
 	}
+	if len(keep) > 0 {
+		return
+	}
+	_ = os.Remove(handoffPath(c.dataDir))
+	c.mu.Lock()
+	if base, extras := splitHandoff(c.cert.Certificate); len(extras) > 0 {
+		c.cert.Certificate = base[:len(base):len(base)]
+		log.Printf("certificate swap: every node has the new pin; the handoff is no longer sent")
+	}
+	c.mu.Unlock()
+}
+
+// clearRepin runs when a node connects. A node on the waiting list got in either because someone ran
+// `outpost repin` on it or through the handoff with its old pin, so it is told the pin to save now
+// and leaves the list when it confirms.
+func (c *Controller) clearRepin(nodeID string) {
+	if !slices.Contains(c.readPendingRepin(), nodeID) {
+		return
+	}
+	c.mu.Lock()
+	nc := c.conns[nodeID]
+	c.mu.Unlock()
+	if nc == nil || nc.conn == nil {
+		c.repinDone(nodeID)
+		return
+	}
+	go c.repinReconnected(nodeID, nc)
+}
+
+func (c *Controller) repinReconnected(nodeID string, nc *nodeConn) {
+	time.Sleep(repinSettle)
+	c.mu.Lock()
+	fp := c.fingerprint
+	if c.repinAcks == nil {
+		c.repinAcks = map[string]string{}
+	}
+	acked := c.repinAcks[nodeID] == fp
+	c.mu.Unlock()
+	if !acked {
+		if err := nc.send("node.repin", map[string]string{"fingerprint": fp}); err != nil {
+			return // it is gone again; the next connection tries again
+		}
+	}
+	for deadline := time.Now().Add(repinAckWait); !acked && time.Now().Before(deadline); {
+		time.Sleep(100 * time.Millisecond)
+		c.mu.Lock()
+		acked = c.repinAcks[nodeID] == fp
+		c.mu.Unlock()
+	}
+	if !acked {
+		log.Printf("node %s did not confirm the new certificate pin; it stays on the list until it does", nodeID)
+		return
+	}
+	log.Printf("node %s saved the new certificate pin", nodeID)
+	c.repinDone(nodeID)
 }

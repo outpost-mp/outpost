@@ -5,6 +5,9 @@ package main
 // keeps the data directory.
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -261,40 +264,43 @@ func installNode(args []string) error {
 			}
 		}
 	}
-	for _, d := range []string{dir, filepath.Join(dir, "work"), filepath.Join(dir, "models"), filepath.Join(dir, "agent")} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return err
+	// The installer is root, and the account it installs for owns its home folder and, after a first
+	// install, the data folder. Everything below goes through os.Root, which refuses a link that leads
+	// out of the folder, so a planted link cannot make root create, overwrite or hand over a file elsewhere.
+	nd, err := openNodeDir(u.HomeDir, dir, *data != "", uid, gid)
+	if err != nil {
+		return err
+	}
+	defer nd.Close()
+	for _, d := range []string{"work", "models", "agent"} {
+		if fi, err := nd.Lstat(d); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			// The account pointed this folder elsewhere (models on another disk). The service follows
+			// the link as that account; root does not touch what is behind it.
+			fmt.Printf("%s is a link; left as it is.\n", filepath.Join(dir, d))
+			continue
+		}
+		if err := nd.MkdirAll(d, 0o700); err != nil {
+			return fmt.Errorf("%s: %w", filepath.Join(dir, d), err)
 		}
 	}
-	cfgPath := filepath.Join(dir, "node.json")
 	if *join != "" {
 		cfg, err := doJoin(*join, *name)
 		if err != nil {
 			return err
 		}
-		if err := writeNodeConfig(cfgPath, cfg); err != nil {
+		b, _ := json.MarshalIndent(cfg, "", "  ")
+		if err := writeRootFile(nd, "node.json", b, 0o600); err != nil {
 			return err
 		}
+		_ = nd.Remove("node.json.bak") // an earlier join's copy must not come back as this node's identity
 		fmt.Printf("Joined %s as %s\n", cfg.Controller, cfg.NodeID)
-	} else if _, err := os.Stat(cfgPath); err != nil {
+	} else if _, err := nd.Lstat("node.json"); err != nil {
 		return fmt.Errorf("no node config in %s; add --join TOKEN (from Add node in the controller UI)", dir)
 	} else {
 		fmt.Printf("Using the existing node config in %s\n", dir)
 	}
 	// The service user owns its data so it can install updates without root.
-	_ = filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
-		if err == nil {
-			_ = os.Lchown(p, uid, gid)
-		}
-		return nil
-	})
-	// Directories created between the user's home and the data dir (e.g. ~/.outpost)
-	// must belong to the user too, or the service cannot reach its data.
-	if rel, err := filepath.Rel(u.HomeDir, dir); err == nil && !strings.HasPrefix(rel, "..") {
-		for p := filepath.Dir(dir); p != u.HomeDir && len(p) > len(u.HomeDir); p = filepath.Dir(p) {
-			_ = os.Lchown(p, uid, gid)
-		}
-	}
+	chownTree(nd, uid, gid)
 	if err := copySelfToBin(); err != nil {
 		return err
 	}
@@ -424,7 +430,8 @@ func hasDesktop() bool {
 // installTrayAutostart adds the tray icon to the user's desktop login and
 // app menu (freedesktop autostart), with Outpost's icon.
 func installTrayAutostart(u *user.User, uid, gid int, dataDir string) error {
-	icon := filepath.Join(u.HomeDir, ".local/share/icons/hicolor/64x64/apps/outpost.png")
+	const iconRel = ".local/share/icons/hicolor/64x64/apps/outpost.png"
+	icon := filepath.Join(u.HomeDir, iconRel)
 	entry := fmt.Sprintf(`[Desktop Entry]
 Type=Application
 Name=Outpost node
@@ -436,23 +443,111 @@ Categories=Utility;System;
 X-GNOME-Autostart-enabled=true
 `, installedBinary, systemdQuote(dataDir), icon)
 	files := map[string][]byte{
-		filepath.Join(u.HomeDir, ".config/autostart/outpost-tray.desktop"):         []byte(entry),
-		filepath.Join(u.HomeDir, ".local/share/applications/outpost-tray.desktop"): []byte(entry),
-		icon: trayPNG(trayOnline),
+		".config/autostart/outpost-tray.desktop":         []byte(entry),
+		".local/share/applications/outpost-tray.desktop": []byte(entry),
+		iconRel: trayPNG(trayOnline),
 	}
-	for p, b := range files {
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	// Root writes into a folder the account owns: stay inside it (see openNodeDir).
+	hr, err := os.OpenRoot(u.HomeDir)
+	if err != nil {
+		return err
+	}
+	defer hr.Close()
+	for rel, b := range files {
+		if err := hr.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(p, b, 0o644); err != nil {
+		if err := writeRootFile(hr, rel, b, 0o644); err != nil {
 			return err
 		}
 		// Every folder created under the home directory belongs to the user.
-		for d := p; d != u.HomeDir && len(d) > len(u.HomeDir); d = filepath.Dir(d) {
-			_ = os.Lchown(d, uid, gid)
+		for d := rel; d != "."; d = filepath.Dir(d) {
+			_ = hr.Lchown(d, uid, gid)
 		}
 	}
 	return nil
+}
+
+// openNodeDir creates the node's data folder and opens it as an os.Root. The default folder lies in the
+// account's home, which the account controls, so it is created through the home folder's own Root: a
+// link on the way that leaves the home folder is refused. A folder given with --data is the admin's
+// own choice and is used as given (it may be a link to another disk).
+func openNodeDir(home, dir string, explicit bool, uid, gid int) (*os.Root, error) {
+	rel, err := filepath.Rel(home, dir)
+	underHome := err == nil && rel != "." && filepath.IsLocal(rel)
+	if underHome && !explicit {
+		hr, err := os.OpenRoot(home)
+		if err != nil {
+			return nil, err
+		}
+		defer hr.Close()
+		if err := hr.MkdirAll(rel, 0o700); err != nil {
+			return nil, homeLinkError(dir, err)
+		}
+		// Folders between the home and the data folder (~/.outpost) must belong to the user too,
+		// or the service cannot reach its data.
+		for p := filepath.Dir(rel); p != "."; p = filepath.Dir(p) {
+			_ = hr.Lchown(p, uid, gid)
+		}
+		nd, err := hr.OpenRoot(rel)
+		if err != nil {
+			return nil, homeLinkError(dir, err)
+		}
+		return nd, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if underHome {
+		for p := filepath.Dir(dir); p != home && len(p) > len(home); p = filepath.Dir(p) {
+			_ = os.Lchown(p, uid, gid)
+		}
+	}
+	return os.OpenRoot(dir)
+}
+
+func homeLinkError(dir string, err error) error {
+	return fmt.Errorf("%s: %w (if this folder is a link to another disk, pass --data with the real path)", dir, err)
+}
+
+// writeRootFile writes a file inside r without following a link at its name: the data goes to a new
+// file (created exclusively, so nothing planted is opened) that then replaces whatever is at name.
+func writeRootFile(r *os.Root, name string, data []byte, mode os.FileMode) error {
+	var rnd [6]byte
+	_, _ = rand.Read(rnd[:])
+	tmp := filepath.Join(filepath.Dir(name), "."+filepath.Base(name)+".new-"+hex.EncodeToString(rnd[:]))
+	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(mode)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = r.Rename(tmp, name)
+	}
+	if err != nil {
+		_ = r.Remove(tmp)
+	}
+	return err
+}
+
+// chownTree hands everything in r to the account. Links are not followed: a link is given away itself,
+// never what it points at, and the walk does not go through one.
+func chownTree(r *os.Root, uid, gid int) {
+	_ = fs.WalkDir(r.FS(), ".", func(p string, _ fs.DirEntry, err error) error {
+		if err == nil {
+			_ = r.Lchown(p, uid, gid)
+		}
+		return nil
+	})
 }
 
 // openPeerPort lets other nodes reach this node's model-sharing port (8444).

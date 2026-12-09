@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -139,6 +140,9 @@ func certFingerprint(der []byte) string {
 func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 	certPath, keyPath := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
 	if c, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
+		// After a certificate swap the handoff certificates are sent along (see handoffLeadsTo).
+		base, _ := splitHandoff(c.Certificate)
+		c.Certificate = append(base[:len(base):len(base)], loadHandoff(dir)...)
 		return c, certFingerprint(c.Certificate[0]), nil
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -177,7 +181,8 @@ func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 	return c, certFingerprint(der), err
 }
 
-// pinnedTLS trusts exactly one certificate, identified by fingerprint.
+// pinnedTLS trusts exactly one certificate, identified by fingerprint, or a certificate that the
+// pinned one handed over to (handoffLeadsTo).
 func pinnedTLS(fingerprint string) *tls.Config {
 	want := strings.ToLower(fingerprint)
 	return &tls.Config{
@@ -186,13 +191,133 @@ func pinnedTLS(fingerprint string) *tls.Config {
 			if len(raw) == 0 {
 				return errors.New("no server certificate")
 			}
-			if certFingerprint(raw[0]) != want {
+			if certFingerprint(raw[0]) != want && !handoffLeadsTo(want, raw) {
 				return fmt.Errorf("controller certificate fingerprint mismatch (got %s); if you replaced the controller's certificate, run: outpost repin --fingerprint %s", certFingerprint(raw[0]), certFingerprint(raw[0]))
 			}
 			return nil
 		},
 		MinVersion: tls.VersionTLS12,
 	}
+}
+
+// ---- Certificate handoff ----
+//
+// A node pins the controller's certificate by fingerprint. When the certificate is replaced, a node
+// that was offline would be locked out until someone ran `outpost repin` on it. So at a swap the
+// controller signs a small certificate with the OLD key whose common name is handoffPrefix plus the
+// NEW fingerprint, and sends the old certificate and that handoff after its normal chain, until every
+// node has saved the new pin. A client that pins the old certificate checks the old certificate by
+// its fingerprint, the handoff by the old certificate's key, and the served certificate by the
+// fingerprint the handoff names. Only the holder of the pinned key can make a handoff, and that
+// holder could already answer as the controller, so the pin is not weakened. Browsers and other
+// clients ignore the extra certificates.
+
+const (
+	handoffPrefix = "outpost-handoff:"
+	maxHandoffs   = 4 // swaps kept, so a node may miss up to this many in a row
+)
+
+func handoffPath(dir string) string { return filepath.Join(dir, "tls_handoff.pem") }
+
+// handoffTarget is the fingerprint a handoff certificate names, or "" when c is not one.
+func handoffTarget(c *x509.Certificate) string {
+	fp, ok := strings.CutPrefix(c.Subject.CommonName, handoffPrefix)
+	if !ok || len(fp) != 64 {
+		return ""
+	}
+	return fp
+}
+
+// makeHandoff signs "the certificate with fingerprint newFP replaces me" with the old certificate's key.
+func makeHandoff(oldDER []byte, oldKey crypto.Signer, newFP string) ([]byte, error) {
+	old, err := x509.ParseCertificate(oldDER)
+	if err != nil {
+		return nil, err
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: handoffPrefix + strings.ToLower(newFP)},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().AddDate(10, 0, 0),
+	}
+	return x509.CreateCertificate(rand.Reader, tmpl, old, oldKey.Public(), oldKey)
+}
+
+// handoffLeadsTo reports whether the certificates sent after the server's own (raw[1:]) prove that
+// the certificate pinned as want handed over, in one or more steps, to the one being served (raw[0]).
+func handoffLeadsTo(want string, raw [][]byte) bool {
+	if len(raw) < 3 || len(raw) > 32 {
+		return false
+	}
+	leaf := certFingerprint(raw[0])
+	byFP := map[string]*x509.Certificate{}
+	var handoffs []*x509.Certificate
+	for _, der := range raw[1:] {
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			continue
+		}
+		if handoffTarget(c) != "" {
+			handoffs = append(handoffs, c)
+		} else {
+			byFP[certFingerprint(der)] = c
+		}
+	}
+	seen := map[string]bool{}
+	todo := []string{want}
+	for len(todo) > 0 {
+		cur := todo[0]
+		todo = todo[1:]
+		old := byFP[cur] // trusted because its fingerprint is the pin, or was named by a checked handoff
+		if seen[cur] || old == nil {
+			continue
+		}
+		seen[cur] = true
+		for _, h := range handoffs {
+			if old.CheckSignature(h.SignatureAlgorithm, h.RawTBSCertificate, h.Signature) != nil {
+				continue
+			}
+			next := handoffTarget(h)
+			if next == leaf {
+				return true
+			}
+			todo = append(todo, next)
+		}
+	}
+	return false
+}
+
+// splitHandoff separates a served chain into the certificate's own chain and the handoff material
+// after it (pairs of an old certificate and the handoff it signed).
+func splitHandoff(chain [][]byte) (base, extras [][]byte) {
+	for i := 2; i < len(chain); i++ {
+		if c, err := x509.ParseCertificate(chain[i]); err == nil && handoffTarget(c) != "" {
+			return chain[:i-1], chain[i-1:]
+		}
+	}
+	return chain, nil
+}
+
+// loadHandoff reads the handoff material saved by the last swap, if any is still being served.
+func loadHandoff(dir string) [][]byte {
+	b, err := os.ReadFile(handoffPath(dir))
+	if err != nil {
+		return nil
+	}
+	var out [][]byte
+	for {
+		var blk *pem.Block
+		if blk, b = pem.Decode(b); blk == nil {
+			break
+		}
+		if blk.Type == "CERTIFICATE" {
+			out = append(out, blk.Bytes)
+		}
+	}
+	if len(out)%2 != 0 || len(out) > 2*maxHandoffs {
+		return nil // not something a swap wrote
+	}
+	return out
 }
 
 func localIPs() []net.IP {
