@@ -1,0 +1,8 @@
+---
+title: Update canary per system, Add node on the controller's version
+status: Built (this PR); untested on the real cluster, Windows and macOS
+size: S
+release: 1.0
+manual: Go tests (rollout_test.go, controller_addnode_test.go); the real systems cannot be reached from the build machine
+---
+(REL-4 and REL-5 of the 2026-12-09 improvements list.) **Update rollouts** used to try one node first for the whole cluster, so a build that works on Linux but not on Windows or macOS passed the trial and then went to every Windows and Mac node. Now `startRollout` (`rollout.go`) picks one first node per operating system and architecture, updates them side by side, waits for each to come back and pass its check, and only then updates the rest. If any first node fails it is rolled back and nothing else is updated; the ones that passed stay updated. A node that cannot start (offline, busy, refused by the preflight) is not a verdict on the build, so the next node of that system goes first; a system where none can start is left alone and named in the message. `rolloutState` gains `canaries`; `canary` is still the first of them, so the Nodes page shows the "updated, checking" chip for that one only. **Add node** now hands out the release that matches the controller's own version when the stored programs are newer (`controller_addnode.go`): it fetches tag `v<Version>` into `releases/addnode/<platform>/` (same checksum and signature checks), the one-paste install serves that copy, node updates still use the newest, and the newest is handed out when that release is gone or fails its checks. Copies of another version are removed at start. Untested on a real cluster, Windows and macOS.

@@ -59,6 +59,7 @@ func (c *Controller) loadReleases() {
 			c.releases[r.Platform] = &r
 		}
 	}
+	c.pruneAddNodeCopies()
 }
 
 // handleUploadRelease accepts one binary as the raw request body (X-Filename header).
@@ -127,6 +128,7 @@ func (c *Controller) handleDeleteRelease(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	_ = os.RemoveAll(filepath.Dir(c.releasePath(p)))
+	_ = os.RemoveAll(c.addNodeDir(p))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

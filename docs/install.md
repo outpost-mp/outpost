@@ -54,7 +54,7 @@ accepted for this step; to allow others add `--setup-allow-from 203.0.113.0/24,1
 
 ### Nodes
 
-**One paste (easiest).** The controller needs the program for the node's system. Opening **Add node** makes it download all five from the latest signed release (a few seconds; the dialog lists any still missing), so a fresh controller needs nothing uploaded. With update checks off, or from a private fork, upload the binaries once in **Details** on the **Nodes** page (the update bar) instead. On the
+**One paste (easiest).** The controller needs the program for the node's system. Opening **Add node** makes it download all five from the latest signed release (a few seconds; the dialog lists any still missing), so a fresh controller needs nothing uploaded. If the controller is a few versions behind the newest release, Add node hands out the release that matches the controller's own version (kept in a separate folder, so updates still use the newest), because a node newer than its controller is a pairing nothing tests; if that release is no longer published it hands out the newest. With update checks off, or from a private fork, upload the binaries once in **Details** on the **Nodes** page (the update bar) instead. On the
 **Nodes** tab click **Add node**: the dialog shows a ready-to-paste command with the controller
 address and a join code already filled in, for the OS of the browser you are using (the **Linux / macOS** and **Windows** tabs switch). On Linux or macOS run
 

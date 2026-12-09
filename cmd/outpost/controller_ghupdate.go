@@ -40,6 +40,8 @@ type ghUpdateState struct {
 	Busy    string    `json:"busy,omitempty"` // "checking", "downloading <platform>"
 	Fetched []string  `json:"fetched,omitempty"`
 	Catalog string    `json:"catalog,omitempty"` // release whose model catalog is in use (catalog_remote.go); "" = built in
+	// AddNodeTried is when the controller's own version was last fetched for Add node (controller_addnode.go).
+	AddNodeTried time.Time `json:"-"`
 }
 
 type ghAsset struct {
@@ -169,10 +171,14 @@ func (c *Controller) fetchForAddNode() {
 		}
 	}
 	off := c.settings.GitHubUpdatesOff
+	stale := c.addNodeStaleLocked()
 	// A check that failed a moment ago is not repeated by every click: a platform that cannot be fetched
 	// (a branch build without it, a bad checksum) would otherwise be downloaded again each time.
 	failedLately := c.ghState.Error != "" && time.Since(c.ghState.Checked) < 10*time.Minute
-	if !missing || off || !c.ghRunning || failedLately {
+	// Everything is stored, but it is newer than this controller: the controller's own version is still to fetch
+	// (controller_addnode.go). Not repeated by every click after a failed try.
+	staleOnly := !missing && stale && time.Since(c.ghState.AddNodeTried) > 10*time.Minute
+	if (!missing && !staleOnly) || off || !c.ghRunning || failedLately {
 		c.mu.Unlock()
 		return
 	}
@@ -236,6 +242,7 @@ func (c *Controller) checkGitHub(ctx context.Context) (string, error) {
 	c.ghState.Busy = "checking"
 	c.mu.Unlock()
 	latest, fetched, err := c.checkGitHubRun(ctx)
+	c.fetchAddNodeCopies(ctx)
 	c.setGH(func(s *ghUpdateState) {
 		s.Busy, s.Checked, s.Latest = "", time.Now(), latest
 		s.Fetched = fetched
@@ -344,45 +351,63 @@ func (c *Controller) checkGitHubRun(ctx context.Context) (latest string, fetched
 	return latest, fetched, err
 }
 
-// fetchReleaseAsset downloads one binary next to the stored releases, verifies its SHA-256 and
-// that it is an Outpost binary of the announced version, then stores it like an upload.
-func (c *Controller) fetchReleaseAsset(ctx context.Context, src updSource, a ghAsset, wantSum, wantVersion, token string) error {
+// downloadReleaseAsset downloads one binary into a temporary file next to the stored releases and
+// verifies its SHA-256 and that it is an Outpost binary of the announced version. The caller owns the
+// returned file (installs or removes it).
+func (c *Controller) downloadReleaseAsset(ctx context.Context, src updSource, a ghAsset, wantSum, wantVersion, token string) (string, error) {
 	if err := os.MkdirAll(c.releasesDir(), 0o700); err != nil {
-		return err
+		return "", err
 	}
 	resp, err := src.get(ctx, a.downloadURL(token != ""), "application/octet-stream", token)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 	tmp, err := os.CreateTemp(c.releasesDir(), ".github-*")
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer os.Remove(tmp.Name())
+	ok := false
+	defer func() {
+		if !ok {
+			os.Remove(tmp.Name())
+		}
+	}()
 	_, err = io.Copy(tmp, io.LimitReader(resp.Body, maxUploadBytes+1))
 	tmp.Close()
 	if err != nil {
-		return err
+		return "", err
 	}
 	sum, size, err := fileSHA256(tmp.Name())
 	if err != nil {
-		return err
+		return "", err
 	}
 	if size > maxUploadBytes {
-		return errors.New("file is too large")
+		return "", errors.New("file is too large")
 	}
 	if sum != wantSum {
-		return errors.New("SHA-256 does not match SHA256SUMS; discarded")
+		return "", errors.New("SHA-256 does not match SHA256SUMS; discarded")
 	}
 	_, ver, err := inspectBinary(tmp.Name())
 	if err != nil {
-		return err
+		return "", err
 	}
 	if ver != wantVersion {
-		return fmt.Errorf("binary reports version %s, release is %s; discarded", ver, wantVersion)
+		return "", fmt.Errorf("binary reports version %s, release is %s; discarded", ver, wantVersion)
 	}
-	_, err = c.installRelease(tmp.Name(), a.Name)
+	ok = true
+	return tmp.Name(), nil
+}
+
+// fetchReleaseAsset downloads one binary next to the stored releases, verifies its SHA-256 and
+// that it is an Outpost binary of the announced version, then stores it like an upload.
+func (c *Controller) fetchReleaseAsset(ctx context.Context, src updSource, a ghAsset, wantSum, wantVersion, token string) error {
+	tmp, err := c.downloadReleaseAsset(ctx, src, a, wantSum, wantVersion, token)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	_, err = c.installRelease(tmp, a.Name)
 	return err
 }
 

@@ -102,3 +102,102 @@ func TestRolloutRollsBackFailedCheck(t *testing.T) {
 		t.Fatalf("hold %q, b %+v", c.settings.GitHubHoldVersion, c.updates["b"])
 	}
 }
+
+// rolloutMixedRig has two Linux nodes (a, b), two Windows nodes (w1, w2) and one Mac (m).
+func rolloutMixedRig(t *testing.T) *Controller {
+	t.Helper()
+	c := rolloutRig(t)
+	delete(c.nodes, "c")
+	delete(c.conns, "c")
+	for _, p := range []string{"windows-amd64", "darwin-arm64"} {
+		c.releases[p] = &Release{Platform: p, Version: "9.9.9"}
+	}
+	add := func(id, os_, arch string) {
+		c.nodes[id] = &NodeRec{ID: id, Name: "node-" + id, Hello: &Hello{OS: os_, Arch: arch, AgentVersion: "0.8.0", RollbackTo: "0.7.3"}}
+		c.conns[id] = fakeNodeServer(t, c, nil, false)
+	}
+	add("w1", "windows", "amd64")
+	add("w2", "windows", "amd64")
+	add("m", "darwin", "arm64")
+	return c
+}
+
+func TestRolloutOneFirstNodePerSystem(t *testing.T) {
+	c := rolloutMixedRig(t)
+	first, err := c.startRollout([]string{"a", "b", "w1", "w2", "m"})
+	if err != nil || first == "" {
+		t.Fatalf("first %q err %v", first, err)
+	}
+	c.mu.Lock()
+	var got []string
+	for _, k := range c.rollout.Canaries {
+		got = append(got, k.ID)
+	}
+	rest := c.rollout.Rest
+	if c.updates["b"] != nil || c.updates["w2"] != nil {
+		c.mu.Unlock()
+		t.Fatal("a second node of a system updated before its first node was checked")
+	}
+	c.mu.Unlock()
+	if strings.Join(got, ",") != "m,a,w1" || rest != 2 { // sorted by platform key: darwin, linux, windows
+		t.Fatalf("first nodes %v, rest %d", got, rest)
+	}
+	// Only two of three are back: the rest must keep waiting.
+	c.mu.Lock()
+	c.nodes["a"].Hello.AgentVersion = "9.9.9"
+	c.nodes["m"].Hello.AgentVersion = "9.9.9"
+	c.mu.Unlock()
+	time.Sleep(300 * time.Millisecond)
+	c.mu.Lock()
+	if c.updates["b"] != nil || c.updates["w2"] != nil {
+		c.mu.Unlock()
+		t.Fatal("the rest started before every system's first node was back")
+	}
+	c.nodes["w1"].Hello.AgentVersion = "9.9.9"
+	c.mu.Unlock()
+	r := waitRollout(t, c)
+	if r.State != "done" {
+		t.Fatalf("rollout %+v", r)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.updates["b"] == nil || c.updates["w2"] == nil {
+		t.Fatalf("rest not updated: %+v", c.updates)
+	}
+}
+
+func TestRolloutOneSystemFailingStopsEverything(t *testing.T) {
+	c := rolloutMixedRig(t)
+	if _, err := c.startRollout([]string{"a", "b", "w1", "w2"}); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.nodes["a"].Hello.AgentVersion = "9.9.9"
+	c.updates["w1"] = &UpdateStatus{Version: "9.9.9", State: "failed", Error: "Defender blocked it"}
+	c.mu.Unlock()
+	r := waitRollout(t, c)
+	if r.State != "failed" || !strings.Contains(r.Text, "windows-amd64") || !strings.Contains(r.Text, "Defender") {
+		t.Fatalf("rollout %+v", r)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.updates["b"] != nil || c.updates["w2"] != nil {
+		t.Fatal("the rest were updated although a system's first node failed")
+	}
+}
+
+// A node that cannot start (offline, busy, refused by the preflight) is not a verdict on the build: the next node of its system goes first.
+func TestRolloutFirstNodeFallsBackToNext(t *testing.T) {
+	c := rolloutMixedRig(t)
+	c.mu.Lock()
+	delete(c.conns, "w1") // ranked first by name, but it is offline: the update cannot start
+	c.mu.Unlock()
+	if _, err := c.startRollout([]string{"w1", "w2"}); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.rollout.Canaries) != 1 || c.rollout.Canaries[0].ID != "w2" {
+		t.Fatalf("first nodes %+v", c.rollout.Canaries)
+	}
+}
