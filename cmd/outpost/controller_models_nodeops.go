@@ -378,7 +378,11 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		}
 	}
 	c.setFreshBuild(id, nil)
-	if err := c.installRuntimeOn(ctx, id, build); err != nil {
+	rtCtx := ctx
+	if ce := catalogEntry(ml.Name); ce != nil && ce.NeedsBuild != "" {
+		rtCtx = wantNewestBuild(ctx) // a model that needs a special build gets the newest release, not the settled one
+	}
+	if err := c.installRuntimeOn(rtCtx, id, build); err != nil {
 		return err
 	}
 	fresh := c.takeFreshBuild(id) // set when this load switched the node to another llama.cpp build
@@ -420,6 +424,9 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		return err
 	}
 	loadErr := c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute)
+	if loadErr == nil && len(pool) == 0 {
+		go c.proveTrial(id) // when this node is trying a newer llama.cpp build, one short call proves it
+	}
 	if loadErr != nil && fresh != nil && len(pool) == 0 && ctx.Err() == nil && strings.Contains(loadErr.Error(), "llama-server exited") {
 		if c.rollBackRuntime(ctx, id, nc, ml, fresh, loadErr) {
 			return nil
@@ -436,6 +443,7 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, nc *nodeCon
 	label := c.nodeLabel(id)
 	log.Printf("%s: %s did not load on llama.cpp %s (%v); going back to %s", label, ml.Name, f.build, loadErr, f.prev)
 	c.setRuntimeBlocked(id, f.variant, f.build, fmt.Sprintf("llama.cpp %s did not load %s on %s, so the node went back to %s", f.build, ml.Name, label, f.prev))
+	c.settledFailNode(id, fmt.Sprintf("it did not load %s on %s", ml.Name, label))
 	if err := c.installRuntimeTry(ctx, id, f.prev); err != nil {
 		log.Printf("%s: could not go back to llama.cpp %s: %v", label, f.prev, err)
 		return false
@@ -602,5 +610,5 @@ func (c *Controller) withBuildHint(id, model string, err error) string {
 		have = "llama.cpp " + n.Hello.Runtime.Build
 	}
 	c.mu.Unlock()
-	return fmt.Sprintf("%v. This model is marked as needing a special llama.cpp build (%s), and the node runs %s. Outpost installs the newest official release before every load, so if that one is too old the model cannot load until llama.cpp supports it.", err, ce.NeedsBuild, have)
+	return fmt.Sprintf("%v. This model is marked as needing a special llama.cpp build (%s), and the node runs %s. Outpost installs the newest official release for such models, so if that one is too old the model cannot load until llama.cpp supports it.", err, ce.NeedsBuild, have)
 }

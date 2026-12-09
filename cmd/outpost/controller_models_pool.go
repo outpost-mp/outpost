@@ -24,6 +24,7 @@ func (c *Controller) installRuntimeOn(ctx context.Context, id, build string) err
 	if err == nil || build != "" || ctx.Err() != nil {
 		return err // pool members must share one build, so they cannot fall back
 	}
+	c.settledFailNode(id, err.Error()) // when this node was trying a newer build, the trial is over
 	c.mu.Lock()
 	var have *RuntimeInfo
 	if n := c.nodes[id]; n != nil && n.Hello != nil && n.Hello.Runtime != nil {
@@ -64,7 +65,12 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 		// Settings can hold every node to one build; a node that cannot run that
 		// one is kept to the newer-than-it-can-run ceiling below it, as before.
 		build = c.runtimeCeiling(id, variant)
-		if pin := c.llamaPin(); pin != "" {
+		pin := c.llamaPin()
+		if pin == "" {
+			// No pin: the settled build (llama_settled.go), or the newest for a model that needs it.
+			pin = c.settledTarget(ctx, id, variant, hello.Runtime.buildOn(variant))
+		}
+		if pin != "" {
 			build = olderOf(pin, build)
 			if build == "" {
 				build = pin
@@ -107,6 +113,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) er
 		// Mark the install as started before asking for it: the wait below would otherwise read the
 		// result of an earlier install of this variant (another build) as this one's.
 		c.setNodeOp(id, OpStatus{Op: "runtime", Target: variant, State: "downloading", BytesTotal: rt.Bytes})
+		c.setServe(id, rt)
 		if err := nc.send("runtime.install", RuntimeInstall{Build: rt.Build, Variant: variant, Archive: rt.Archive, SHA256: rt.SHA256, Bytes: rt.Bytes}); err != nil {
 			return err
 		}
@@ -204,6 +211,24 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 		return b, nil
 	}
 	b := commonBuild(rels, variants)
+	// The pool shares the settled build (a week old, so usually past the recent list: ensureRuntimeBuild
+	// asks for it by name) unless it is in the list and one of the variants has no binary in it.
+	if sb := c.settledPoolBuild(members, b); sb != "" {
+		listed, all := false, true
+		for _, r := range rels {
+			if r.TagName == sb {
+				listed = true
+				for _, v := range variants {
+					if name, _, _ := assetFor([]ghRelease{r}, v, sb); name == "" {
+						all = false
+					}
+				}
+			}
+		}
+		if !listed || all {
+			return sb, nil
+		}
+	}
 	if b == "" {
 		return "", fmt.Errorf("no recent llama.cpp release has builds for all of: %s", strings.Join(variants, ", "))
 	}

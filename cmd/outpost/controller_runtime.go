@@ -161,6 +161,10 @@ type runtimeCache struct {
 	cudaBad  map[string]time.Time    // node -> when a CUDA install last failed there
 	blocked  map[string]blockedBuild // node|variant|build -> this build needs a newer glibc and no older release can help
 	fresh    map[string]freshBuild   // node -> a build installed for the load now starting, and the one it replaced
+	serve    map[string]string       // node|variant -> archive that node fetches next (it may not be the newest one kept)
+	stMu     sync.Mutex              // guards st; a leaf lock (llama_settled.go): nothing else is taken or awaited while it is held
+	st       settledState
+	stLoaded bool
 }
 
 // freshBuild is a llama.cpp build a node switched to for the current model load.
@@ -480,6 +484,11 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 	if have != nil && wantBuild != "" && have.Build == wantBuild {
 		return have, nil
 	}
+	if wantBuild != "" {
+		if r := c.keptRec(variant, wantBuild, repo); r != nil {
+			return r, nil // an older build still on disk (a trial node and the settled nodes run different ones)
+		}
+	}
 	rels, err := c.latestReleases(ctx, false)
 	if err != nil {
 		if have != nil {
@@ -510,6 +519,9 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 	}
 	if have != nil && have.Build == build {
 		return have, nil
+	}
+	if r := c.keptRec(variant, build, repo); r != nil {
+		return r, nil
 	}
 	dir := filepath.Join(c.runtimeDir(), variant)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -557,13 +569,7 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 	if err := writeFileAtomic(filepath.Join(dir, "runtime.json"), b, 0o644); err != nil {
 		return nil, err
 	}
-	// Drop older archives for this variant.
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if e.Name() != name && e.Name() != "runtime.json" {
-			os.Remove(filepath.Join(dir, e.Name()))
-		}
-	}
+	c.saveKeptRec(rec)
 	c.mu.Lock()
 	c.runtimes[variant] = rec
 	c.mu.Unlock()
@@ -583,11 +589,39 @@ func (c *Controller) handleServeRuntime(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeFile(w, r, filepath.Join(c.runtimeDir(), rt.Variant, rt.Archive))
+	archive := rt.Archive
+	if n := c.nodeFromBearer(r); n != nil {
+		if a := c.serveFor(n.ID, rt.Variant); a != "" && a == filepath.Base(a) {
+			if _, err := os.Stat(filepath.Join(c.runtimeDir(), rt.Variant, a)); err == nil {
+				archive = a // the build this node was told to install
+			}
+		}
+	}
+	http.ServeFile(w, r, filepath.Join(c.runtimeDir(), rt.Variant, archive))
 }
 
-// handleCheckRuntime refreshes the release list and reports the newest build.
+// handleCheckRuntime refreshes the release list and reports the newest build and the settled one.
+// A JSON body {"action":"status"} only reports; "update" lets the next load try the newest build on one
+// node; "promote" lets the other nodes follow a build that has proven itself on its trial node.
 func (c *Controller) handleCheckRuntime(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
+	}
+	switch req.Action {
+	case "status":
+		writeJSON(w, 200, map[string]any{"settled": c.settledStatus()})
+		return
+	case "update", "promote":
+		if err := c.settledAction(req.Action); err != nil {
+			writeJSON(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"settled": c.settledStatus()})
+		return
+	}
 	rels, err := c.latestReleases(r.Context(), true)
 	if err != nil {
 		writeJSON(w, 502, map[string]string{"error": err.Error()})
@@ -598,7 +632,7 @@ func (c *Controller) handleCheckRuntime(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 502, map[string]string{"error": errors.New("no llama.cpp release with binaries found").Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]string{"latest": build})
+	writeJSON(w, 200, map[string]any{"latest": build, "settled": c.settledStatus()})
 }
 
 func (c *Controller) setFreshBuild(node string, f *freshBuild) {

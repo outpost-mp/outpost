@@ -68,8 +68,40 @@ function updGroupRows(nodes) {
   }
   return out;
 }
+// llama.cpp line: nodes keep one settled build and move it about once a week, one node first (llama_settled.go).
+let llamaSettled = null, llamaFetched = 0;
+function llamaLineHTML() {
+  const s = llamaSettled;
+  if (!s || !s.build && !s.pin) return '';
+  const when = (t) => (t && t > '2000' ? new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
+  let text, btns = '';
+  if (s.pin) text = `llama.cpp is pinned to <b>${esc(s.pin)}</b> in Settings.`;
+  else if (s.trial) {
+    text = `llama.cpp <b>${esc(s.build)}</b> on every node; <b>${esc(s.trial)}</b> is on trial on ${esc(s.trial_node)}` +
+      (s.proven ? `, passed its check; the rest follow ${s.follows_at ? 'after ' + esc(when(s.follows_at)) : 'soon'}.` : ', waiting for it to load a model and pass a check.');
+    if (s.proven) btns = `<button class="small" data-llama="promote">Move all now</button>`;
+  } else {
+    text = `llama.cpp <b>${esc(s.build)}</b> on every node, kept ${s.since ? 'since ' + esc(when(s.since)) : ''}${s.moves_at ? '; a newer build is tried on one node after ' + esc(when(s.moves_at)) : ''}.` + (s.force ? ' The next model load tries the newest build.' : '');
+    if (!s.force) btns = `<button class="small" data-llama="update" title="The next node that loads a model tries the newest build; the others follow after it passes a check">Update llama.cpp</button>`;
+  }
+  const failed = s.failed && s.failed.length ? ` <span class="muted">Not adopted: ${esc(s.failed.join(', '))}.</span>` : '';
+  return `<div class="upd-llama muted">${text}${failed} ${btns}</div>`;
+}
+async function loadLlamaSettled() {
+  if (Date.now() - llamaFetched < 15000) return;
+  llamaFetched = Date.now();
+  try { const r = await post('/api/runtime/check', { action: 'status' }); llamaSettled = r.settled; renderUpdates(); } catch (e) { /* the line stays hidden */ }
+}
+$('upd-panel').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-llama]');
+  if (!b) return;
+  try { const r = await post('/api/runtime/check', { action: b.dataset.llama }); llamaSettled = r.settled; renderUpdates(); toast(b.dataset.llama === 'update' ? 'The next model load tries the newest llama.cpp on one node.' : 'Nodes move to the new llama.cpp at their next load.', 4000); }
+  catch (err) { toast(err.message); }
+});
+
 function renderUpdates() {
   renderGitHub();
+  if (!$('upd-panel').classList.contains('hidden')) loadLlamaSettled();
   const rows = [];
   const cu = state.controller_update_to;
   rows.push(`<tr><td><span class="dot on"></span></td><td><b>Controller</b></td><td class="hide-ph">${esc(state.platform)}</td><td>v${esc(state.version)}</td>
@@ -81,7 +113,7 @@ function renderUpdates() {
   const grouped = state.nodes.length >= NODE_FILTER_MIN;
   if (!grouped) for (const n of state.nodes) rows.push(nodeUpdRow(n));
   else rows.push(...updGroupRows(state.nodes));
-  setHTML('upd-table', `<table><thead><tr><th class="u26"></th><th>Machine</th><th class="hide-ph">Platform</th><th>Running</th><th>Available</th><th>Progress</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>`);
+  setHTML('upd-table', llamaLineHTML() + `<table><thead><tr><th class="u26"></th><th>Machine</th><th class="hide-ph">Platform</th><th>Running</th><th>Available</th><th>Progress</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>`);
   const uc = updateCounts(), ro = state.rollout, ue = state.update_everything;
   const roRunning = ro && !ro.ended, ueRunning = ue && !ue.ended;
   const recent = (x) => x && x.ended && Date.now() - new Date(x.ended) < 24 * 3600e3;
