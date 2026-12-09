@@ -15,6 +15,8 @@ U=https://127.0.0.1:18460
 export OUTPOST_E2E_DIR=$RUN
 export OUTPOST_ANTHROPIC_URL=http://127.0.0.1:18700
 export OUTPOST_TEST_DDG=http://127.0.0.1:18700/ddg
+# the rig must not reach the real GitHub: on a runner with internet the controller would install the newest real llama.cpp and run it on the fake model file (chatpage.py then waited 60 s for an answer that never came); offline, as on the build box, it uses the stub archive
+export OUTPOST_GITHUB_API=http://127.0.0.1:1
 
 case "${1:-up}" in
 down)
