@@ -309,7 +309,7 @@ function agentQuestionCard(m) {
 let planEdit = null;   // { id, plan } while the plan card is open in the editor
 const canEditPlan = (t, m) => {
   const ms = t.messages || [], at = ms.indexOf(m);
-  if (!m.plan || m.plan.mockup || m.superseded || ms.slice(at + 1).some((x) => x.kind === 'plan' && !x.superseded)) return false;
+  if (!m.plan || m.plan.mockup || m.plan.fallback || m.superseded || ms.slice(at + 1).some((x) => x.kind === 'plan' && !x.superseded)) return false;
   return t.status === 'awaiting_approval' || (t.approved && ['done', 'failed', 'cancelled'].includes(t.status));
 };
 function planEditor(t, m) {
@@ -419,9 +419,9 @@ function planCard(t, m, live) {
   };
   const diffSel = (s) => live && planAdjust === t.id ? `<select class="small" data-diff="${esc(s.id)}" aria-label="Difficulty of ${esc(s.title)}" title="Hard subtasks go to the strongest model; easy ones to the fastest node">${['easy', 'normal', 'hard'].map((d) => `<option value="${d}" ${(s.difficulty || 'normal') === d ? 'selected' : ''}>${d}</option>`).join('')}</select>`
     : (s.difficulty && s.difficulty !== 'normal' ? `<span class="tag">${esc(s.difficulty)}</span>` : '');
-  const subs = (p.subtasks || []).map((s) => `<li><details><summary><span class="st-title">${esc(s.title)}</span>${diffSel(s)}<span class="st-files">${s.kind === 'investigate' ? 'investigates, writes no files' : s.files.map(esc).join(', ')}</span>${subEst(s)}</summary>
+  const subs = (p.subtasks || []).map((s) => `<li><details><summary><span class="st-title">${esc(s.title)}</span>${diffSel(s)}<span class="st-files">${s.kind === 'investigate' ? (s.edits ? 'works with tools, may change files' : 'investigates, writes no files') : s.files.map(esc).join(', ')}</span>${subEst(s)}</summary>
       <p class="st-ins">${esc(s.instructions)}</p>${s.depends_on && s.depends_on.length ? `<p class="st-dep">Starts after ${s.depends_on.map(esc).join(', ')}</p>` : ''}</details></li>`).join('');
-  const facts = [p.language ? esc(p.language) : '', p.test_command ? `tests: <code>${esc(p.test_command)}</code>` : 'no automated tests', p.build_command ? `build: <code>${esc(p.build_command)}</code>` : '', `${(p.subtasks || []).length} subtasks`,
+  const facts = [p.language ? esc(p.language) : '', p.test_command ? `tests: <code>${esc(p.test_command)}</code>` : 'no automated tests', p.build_command ? `build: <code>${esc(p.build_command)}</code>` : '', p.fallback ? 'one agent task' : `${(p.subtasks || []).length} subtasks`,
     est ? `<span class="plan-est" title="${esc(`From each node's measured speed and the expected size of the files${est.rough ? '; some nodes have no measured speed yet, so this is rough' : ''}. Fix rounds after failing tests are not included.`)}">about ${estMin(est.seconds)} on ${est.nodes} node${est.nodes === 1 ? '' : 's'}${est.seconds - est.write_seconds > 1 ? ` (writing ${estMin(est.write_seconds)}, tests ${estMin(est.seconds - est.write_seconds)})` : ''}${est.rough ? ', rough' : ''}</span>` : ''].filter(Boolean).join(' · ');
   let actions = '';
   if (live) {
@@ -431,6 +431,13 @@ function planCard(t, m, live) {
     const est = (t.planner === 'claude' || t.planner === 'openrouter') && t.estimate_usd ? `Planning cost ${usd(t.cost_usd)}; the rest is estimated at about ${usd(Math.max(0, t.estimate_usd - t.cost_usd))}.` : '';
     const asmCh = asmChanges(m), asmN = Object.keys(asmCh).length;
     const adj = planAdjust === t.id, cloud = t.planner === 'claude' || t.planner === 'openrouter';
+    if (p.fallback) {
+      // The planner could not make a plan: one decision, no adjustments.
+      actions = `${warn.length ? `<p class="card-note">${esc(warn.join(' '))}</p>` : ''}
+        <p class="card-note">The planner could not make a usable plan. Run it as a single agent task instead?</p>
+        <div class="card-actions"><button class="primary" data-act="task-approve">Run as one agent task</button>
+        <span class="hint">or reply below to change the request</span></div>`;
+    } else
     // One decision by default: Approve. Difficulty per subtask, per-node models and the cap sit behind "Adjust…".
     actions = `${adj ? pickModelsBlock(t) : ''}${warn.length || est ? `<p class="card-note">${esc([est, ...warn].filter(Boolean).join(' '))}</p>` : ''}
       <div class="card-actions">${adj && cloud ? `<label class="chip-input">cap $<input id="ta-cap" type="number" min="0.10" step="0.10" value="${t.cap_usd}" aria-label="Spending cap in US dollars"></label>` : ''}
@@ -471,9 +478,9 @@ function progressCard(t) {
     const x = byId[s.id] || { status: 'pending' };
     let who = '';
     if (x.waiting) who = `${esc(x.node_name || 'a worker')} asked you a question`;
-    else if (x.status === 'running' && s.kind === 'investigate') who = `investigating on ${esc(x.node_name || '…')}${x.agent_calls ? ` · ${x.agent_calls} tool calls` : ''}`;
+    else if (x.status === 'running' && s.kind === 'investigate') who = `${s.edits ? 'working' : 'investigating'} on ${esc(x.node_name || '…')}${x.agent_calls ? ` · ${x.agent_calls} tool calls` : ''}`;
     else if (x.status === 'running') who = `writing on ${esc(x.node_name || '…')}${x.attempts ? ` · try ${x.attempts + 1}` : ''}`;
-    else if (s.kind === 'investigate' && (x.status === 'written' || x.status === 'done')) who = `investigated on ${esc(x.node_name || 'the planner')}${x.agent_calls ? ` · ${x.agent_calls} tool calls` : ''}`;
+    else if (s.kind === 'investigate' && (x.status === 'written' || x.status === 'done')) who = `${s.edits ? 'worked' : 'investigated'} on ${esc(x.node_name || 'the planner')}${x.agent_calls ? ` · ${x.agent_calls} tool calls` : ''}`;
     else if (x.status === 'reviewing' || x.status === 'written') who = `${esc(x.node_name || '')} wrote it · ${esc(x.reviewer || 'another node')} is checking`;
     else if (x.status === 'done') who = `${x.by_planner ? 'written by the planner' : esc(x.node_name || '')}${x.reviewer ? ` · checked by ${esc(x.reviewer)}${x.review_fixed ? ', who fixed it' : ''}` : ''}${x.best_of ? ` · best of several: ${esc(x.best_of)}` : ''}`;
     else if (x.status === 'failed') who = esc(x.error || 'failed');

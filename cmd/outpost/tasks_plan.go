@@ -202,6 +202,12 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		}
 		plan = p
 	}
+	if plan == nil && !mockup && lastErr != nil && c.agentEnabled() {
+		// No usable plan after the retries: offer to run the request as one agent
+		// task instead of ending it. The plan card waits for the person's yes.
+		plan = singleAgentPlan(t, lastErr)
+		t.logf("warn", "The planner did not produce a usable plan (%v); offering to run it as a single agent task.", lastErr)
+	}
 	if plan == nil {
 		c.failTask(t, fmt.Errorf("the planner did not produce a usable plan: %v", lastErr))
 		return
@@ -279,6 +285,8 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 // files are not, so those keep the approval step.
 func autoApproveHold(t *Task, p *Plan) string {
 	switch {
+	case p.Fallback && !t.Unattended:
+		return "the planner could not make a plan, so you choose whether to run it as one agent task"
 	case t.HoldReason != "":
 		return t.HoldReason
 	case isCloudPlanner(t.Planner):
@@ -541,4 +549,42 @@ func (c *Controller) failTask(t *Task, err error) {
 	go c.taskFinishedToChat(t)
 	go c.chainNext(t)
 	t.logf("error", "%v", err)
+}
+
+// singleAgentPlan is the plan offered when the planner could not make a usable
+// one: one step that an agent with read, search, edit and run tools works
+// through alone. It reuses the investigate path (agent.go) with Edits set.
+func singleAgentPlan(t *Task, why error) *Plan {
+	req := roundRequestText(t)
+	title := strings.TrimSpace(t.Title)
+	if title == "" {
+		title = firstLine(req, 60)
+	}
+	if title == "" {
+		title = "Single agent task"
+	}
+	return &Plan{
+		Title:    title,
+		Summary:  "One agent works through the whole request with tools: it reads the project, changes files, and runs commands to check its work.",
+		Fallback: true,
+		Note:     "The planner could not make a usable plan (" + firstLine(why.Error(), 160) + "). Run the request as a single agent task instead?",
+		Subtasks: []PlanSubtask{{ID: "t1", Title: "Do the whole request", Kind: "investigate", Edits: true, Difficulty: "hard", Files: []string{}, DependsOn: []string{}, Instructions: req}},
+	}
+}
+
+// roundRequestText is what the person asked in the current round, in their
+// own words (the task's first prompt when the round has no messages of its own).
+func roundRequestText(t *Task) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var parts []string
+	for _, m := range t.Messages {
+		if m.Round == t.Round && !m.Superseded && m.Role == "user" && (m.Kind == "text" || m.Kind == "answers") && strings.TrimSpace(m.Text) != "" {
+			parts = append(parts, strings.TrimSpace(m.Text))
+		}
+	}
+	if len(parts) == 0 {
+		return strings.TrimSpace(t.Prompt)
+	}
+	return strings.Join(parts, "\n\n")
 }
