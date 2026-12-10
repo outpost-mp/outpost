@@ -81,7 +81,7 @@ function renderModels() {
       const pct = m.bytes_total ? 100 * m.bytes_done / m.bytes_total : 0;
       const status = m.status === 'downloading' ? `<div class="prog"><span>downloading to controller ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}</div>`
         : m.status === 'paused' ? `<div class="prog"><span>${pill('paused', 'paused')} at ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}${m.error ? `<span class="muted">${esc(m.error)}</span>` : ''}</div>`
-        : m.status === 'uploading' ? `<div class="prog"><span>${pill('uploading', 'uploading')} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}${uploadRunning === m.name ? '' : ' <span class="muted">· not running: choose the same file again under Upload a model to continue</span>'}</span>${bar(pct, 'good')}</div>`
+        : m.status === 'uploading' ? `<div class="prog"><span>${pill('uploading', 'uploading')} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}${m.hashing ? ' <span class="muted">· checking the file…</span>' : uploadRunning === m.name ? '' : ' <span class="muted">· not running: choose the same file again under Upload a model to continue</span>'}</span>${bar(pct, 'good')}</div>`
         : m.status === 'resolving' ? pill('loading', 'checking Hugging Face')
         : m.status === 'failed' ? `${pill('failed')} <span class="muted">${esc(m.error)}</span>` : pill('ready');
       const h = holders(m.name), nm = esc(m.name);

@@ -88,9 +88,11 @@ func TestUploadResumeAndReady(t *testing.T) {
 	if st, _ := os.Stat(filepath.Join(c.modelsStoreDir(), "mine", "mine.gguf.part")); st == nil || st.Size() != 400 {
 		t.Fatal("an overflowing chunk must leave the file as it was")
 	}
-	if code, out := chunk(400, data[400:]); code != 200 || out["done"] != true || out["ready"] != true {
+	// the overflow above dropped the running checksum, so this file is checked in the background
+	if code, out := chunk(400, data[400:]); code != 200 || out["done"] != true {
 		t.Fatalf("last chunk: %d %v", code, out)
 	}
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.models["mine"].Status == "ready" })
 	sum := sha256.Sum256(data)
 	m := c.models["mine"]
 	if m.Status != "ready" || m.Files[0].SHA256 != hex.EncodeToString(sum[:]) || m.Source != "upload" {
@@ -331,5 +333,37 @@ func TestNodeStopFetchKeepsPartial(t *testing.T) {
 	}
 	if _, err := n.modelManifest("s"); err == nil {
 		t.Fatal("a stopped download left a manifest")
+	}
+}
+
+// A clean upload gets its checksum from the running hash: ready on the last chunk, no second read of the file.
+func TestUploadReadyOnLastChunk(t *testing.T) {
+	c := chatController(t)
+	data := ggufBytes(900, 'y')
+	do(t, c.handleUploadStart, "POST", "/", "", "", `{"files":[{"name":"clean.gguf","size":900}]}`)
+	for _, off := range []int{0, 300, 600} {
+		code, out := do(t, c.handleUploadChunk, "PUT", "/?offset="+strconv.Itoa(off), "clean", "0", string(data[off:off+300]))
+		if code != 200 || (off == 600) != (out["ready"] == true) {
+			t.Fatalf("offset %d: %d %v", off, code, out)
+		}
+	}
+	sum := sha256.Sum256(data)
+	if c.models["clean"].Files[0].SHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatal("checksum from the running hash is wrong")
+	}
+}
+
+// A node's "paused" state ends a wait for its download at once, as a final state.
+func TestWaitEndsOnPausedDownload(t *testing.T) {
+	c := chatController(t)
+	c.nodeOps = map[string]*nodeOpView{}
+	c.conns["n"] = &nodeConn{}
+	c.setNodeOp("n", OpStatus{Op: "model.fetch", Target: "m", State: "downloading"})
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		c.setNodeOp("n", OpStatus{Op: "model.fetch", Target: "m", State: "paused"})
+	}()
+	if err := c.waitNodeOp(context.Background(), "n", "model.fetch", "m", 5*time.Second); err != errDownloadPaused {
+		t.Fatalf("got %v", err)
 	}
 }

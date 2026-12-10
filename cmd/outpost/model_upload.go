@@ -6,8 +6,11 @@ package main
 // normal controller-stored model (Source "upload"): nodes copy it from the controller like any other.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"os"
@@ -15,7 +18,6 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -210,6 +212,20 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	m.uploading = true
 	f := m.Files[idx]
+	// The SHA-256 is computed while the chunks arrive, so the last chunk of a huge file does not have to
+	// read it all again inside one request. A hasher that is not at this offset (after a restart or an
+	// error) is dropped; the checksum is then computed in the background once the file is whole.
+	if m.hashers == nil {
+		m.hashers = map[int]*upHasher{}
+	}
+	hs := m.hashers[idx]
+	if offset == 0 {
+		hs = &upHasher{h: sha256.New()}
+		m.hashers[idx] = hs
+	} else if hs != nil && hs.n != offset {
+		hs = nil
+		delete(m.hashers, idx)
+	}
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
@@ -239,9 +255,22 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	n, cerr := io.Copy(out, io.LimitReader(http.MaxBytesReader(w, r.Body, maxUploadChunk), f.Bytes-offset+1))
+	var dstW io.Writer = out
+	if hs != nil {
+		dstW = io.MultiWriter(out, hs.h)
+	}
+	n, cerr := io.Copy(dstW, io.LimitReader(http.MaxBytesReader(w, r.Body, maxUploadChunk), f.Bytes-offset+1))
 	if e := out.Close(); cerr == nil {
 		cerr = e
+	}
+	if hs != nil {
+		c.mu.Lock()
+		if cerr != nil || offset+n > f.Bytes {
+			delete(m.hashers, idx)
+		} else {
+			hs.n = offset + n
+		}
+		c.mu.Unlock()
 	}
 	if offset+n > f.Bytes {
 		_ = os.Truncate(part, offset)
@@ -259,11 +288,14 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": f.Path + " is not a GGUF model file (it does not start with GGUF)"})
 			return
 		}
-		sum, _, err := fileSHA256(part)
-		if err == nil {
-			err = os.Rename(part, dst)
+		sum := ""
+		c.mu.Lock()
+		if hs != nil && hs.n == f.Bytes {
+			sum = hex.EncodeToString(hs.h.Sum(nil))
 		}
-		if err != nil {
+		delete(m.hashers, idx)
+		c.mu.Unlock()
+		if err := os.Rename(part, dst); err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
@@ -279,29 +311,68 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"have": have, "done": done, "ready": ready})
 }
 
+// upHasher is the running SHA-256 of one upload file; n is how many bytes it has seen.
+type upHasher struct {
+	h hash.Hash
+	n int64
+}
+
+// hashUploads computes the checksum of every whole file that has none (the chunk hasher was lost to a
+// restart or an error), one file at a time in the background, then lets the upload finish.
+func (c *Controller) hashUploads(m *ModelRec, name string) {
+	for {
+		c.mu.Lock()
+		idx := -1
+		for i, f := range m.Files {
+			if f.SHA256 == "" && c.models[name] == m {
+				if st, err := os.Stat(filepath.Join(c.modelsStoreDir(), name, f.Path)); err == nil && st.Size() == f.Bytes {
+					idx = i
+					break
+				}
+			}
+		}
+		if idx < 0 {
+			m.Hashing = false
+			c.mu.Unlock()
+			c.finishUploadProgress(m, name)
+			return
+		}
+		f := m.Files[idx]
+		c.mu.Unlock()
+		sum, _, err := fileSHA256(filepath.Join(c.modelsStoreDir(), name, f.Path))
+		c.mu.Lock()
+		if err != nil {
+			m.Hashing, m.Status, m.Error = false, "failed", "could not check "+f.Path+": "+err.Error()
+			c.saveModelLocked(m)
+			c.mu.Unlock()
+			return
+		}
+		m.Files[idx].SHA256 = sum
+		if c.models[name] == m {
+			c.saveModelLocked(m)
+		}
+		c.mu.Unlock()
+	}
+}
+
 // finishUploadProgress updates the progress of an upload and marks the model ready once every file is whole.
 func (c *Controller) finishUploadProgress(m *ModelRec, name string) bool {
 	have := c.uploadHave(m)
-	for i, h := range have { // a file finished before a restart lost its checksum with the unsaved record
-		c.mu.Lock()
-		f := m.Files[i]
-		c.mu.Unlock()
-		if h == f.Bytes && f.SHA256 == "" {
-			if sum, _, err := fileSHA256(filepath.Join(c.modelsStoreDir(), name, f.Path)); err == nil {
-				c.mu.Lock()
-				m.Files[i].SHA256 = sum
-				c.mu.Unlock()
-			}
-		}
-	}
 	var got int64
-	all := true
+	all, needHash := true, false
 	c.mu.Lock()
 	for i, h := range have {
 		got += h
 		if h != m.Files[i].Bytes || m.Files[i].SHA256 == "" {
 			all = false
 		}
+		if h == m.Files[i].Bytes && m.Files[i].SHA256 == "" {
+			needHash = true
+		}
+	}
+	if needHash && !m.Hashing && m.Status == "uploading" {
+		m.Hashing = true
+		go c.hashUploads(m, name)
 	}
 	m.BytesDone = got
 	live := c.models[name] == m
@@ -323,5 +394,5 @@ func isGGUFFile(p string) bool {
 	defer f.Close()
 	var magic [4]byte
 	_, err = io.ReadFull(f, magic[:])
-	return err == nil && strings.EqualFold(string(magic[:]), "GGUF")
+	return err == nil && string(magic[:]) == "GGUF"
 }

@@ -255,9 +255,11 @@ type ModelRec struct {
 	WantSHA    string   `json:"want_sha256,omitempty"` // optional SHA-256 the user gave for a single-file URL download
 	AllowLocal bool     `json:"allow_local,omitempty"` // the URL may name an address on the local network
 	cancel     context.CancelFunc
-	gen        int           // bumped by every start, so a cancelled run cannot change the record of a newer one
-	running    chan struct{} // closed when the latest run's goroutine has exited
-	uploading  bool          // a chunk is being written (model_upload.go)
+	gen        int               // bumped by every start, so a cancelled run cannot change the record of a newer one
+	running    chan struct{}     // closed when the latest run's goroutine has exited
+	uploading  bool              // a chunk is being written (model_upload.go)
+	hashers    map[int]*upHasher // running SHA-256 of each upload file, fed while it is written
+	Hashing    bool              `json:"hashing,omitempty"` // an uploaded file is being checked (model_upload.go); not kept across restarts
 }
 
 // hasVision reports whether the model comes with a vision projector file.
@@ -302,6 +304,7 @@ func (c *Controller) loadModels() {
 				m.Error = "the model files are missing on the controller; upload them again"
 			}
 		}
+		m.Hashing = false
 		m.Vision = m.hasVision()
 		m.Embedding = isEmbeddingName(m.Name)
 		m.Speech = isSpeechName(m.Name)
@@ -521,12 +524,12 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 	}
 	// Bytes already on disk from an earlier run do not need room again.
 	var have int64
-	for _, f := range hfFiles {
+	for i, f := range hfFiles {
 		local := filepath.Join(dir, path.Base(f))
 		if st, err := os.Stat(local); err == nil {
-			have += st.Size()
+			have += min(st.Size(), sizes[i])
 		} else if st, err := os.Stat(local + ".part"); err == nil {
-			have += st.Size()
+			have += min(st.Size(), sizes[i])
 		}
 	}
 	if free := diskFree(c.modelsStoreDir()); free > 0 && uint64(total-have) > free {

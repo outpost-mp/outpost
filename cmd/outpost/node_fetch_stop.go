@@ -9,22 +9,27 @@ import "context"
 func (n *Node) registerFetch(name string, cancel context.CancelFunc) func() {
 	n.fetchMu.Lock()
 	if n.fetchStops == nil {
-		n.fetchStops = map[string]context.CancelFunc{}
+		n.fetchStops = map[string]*fetchStop{}
 	}
-	n.fetchStops[name] = cancel
+	mine := &fetchStop{cancel: cancel}
+	n.fetchStops[name] = mine
 	n.fetchMu.Unlock()
 	return func() {
 		n.fetchMu.Lock()
-		delete(n.fetchStops, name)
+		if n.fetchStops[name] == mine { // a newer download of the same model keeps its own handle
+			delete(n.fetchStops, name)
+		}
 		n.fetchMu.Unlock()
 	}
 }
 
+type fetchStop struct{ cancel context.CancelFunc }
+
 func (n *Node) stopFetch(name string) {
 	n.fetchMu.Lock()
-	cancel := n.fetchStops[name]
+	fs := n.fetchStops[name]
 	n.fetchMu.Unlock()
-	if cancel != nil {
-		cancel()
+	if fs != nil {
+		fs.cancel()
 	}
 }

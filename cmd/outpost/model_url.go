@@ -115,6 +115,9 @@ func probeURL(ctx context.Context, client *http.Client, raw string) (urlProbeRes
 	if !strings.HasSuffix(strings.ToLower(name), ".gguf") {
 		return urlProbeResult{}, errors.New("the file name does not end in .gguf")
 	}
+	if !validName(name) {
+		return urlProbeResult{}, errors.New("the file name is too long or has unusual characters")
+	}
 	return urlProbeResult{Bytes: size, File: name, URL: u.String()}, nil
 }
 
@@ -140,12 +143,17 @@ func probeModelURL(ctx context.Context, client *http.Client, raw string) ([]urlP
 		return []urlProbeResult{first}, nil
 	}
 	out := []urlProbeResult{first}
+	names := map[string]bool{first.File: true}
 	for i := 2; i <= total; i++ {
 		part := strings.Replace(raw, m[0], fmt.Sprintf("-%05d-of-%05d.gguf", i, total), 1)
 		p, err := probeURL(ctx, client, part)
 		if err != nil {
 			return nil, fmt.Errorf("part %d of %d: %w", i, total, err)
 		}
+		if names[p.File] {
+			return nil, fmt.Errorf("part %d of %d would be saved under the name %s, like another part", i, total, p.File)
+		}
+		names[p.File] = true
 		out = append(out, p)
 	}
 	return out, nil

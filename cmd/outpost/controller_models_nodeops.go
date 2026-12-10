@@ -73,7 +73,7 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 	c.nodeOps[nodeID] = view
 	key := opKey(st.Op, st.Target)
 	switch st.State {
-	case "done", "ready", "failed":
+	case "done", "ready", "failed", "paused":
 		if c.opFinal == nil {
 			c.opFinal = map[string]map[string]OpStatus{}
 		}
@@ -123,6 +123,9 @@ func (c *Controller) waitNodeOp(ctx context.Context, nodeID, op, target string, 
 }
 
 // waitNodeOpState is waitNodeOp with the states that count as success named by the caller.
+// errDownloadPaused ends a wait for a node's download that was paused (model.fetch.stop).
+var errDownloadPaused = errors.New("the download was paused")
+
 func (c *Controller) waitNodeOpState(ctx context.Context, nodeID, op, target string, timeout time.Duration, okStates ...string) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -133,6 +136,9 @@ func (c *Controller) waitNodeOpState(ctx context.Context, nodeID, op, target str
 		if st != nil {
 			if st.State == "failed" {
 				return errors.New(st.Error)
+			}
+			if st.State == "paused" {
+				return errDownloadPaused
 			}
 			for _, ok := range okStates {
 				if st.State == ok {
