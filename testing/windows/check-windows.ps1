@@ -1,0 +1,479 @@
+# Outpost Windows node check (testing/README.md, "Windows check script").
+#
+# Run it in an ADMINISTRATOR PowerShell on a Windows PC where the Outpost node service is installed:
+#
+#   irm https://raw.githubusercontent.com/outpost-mp/outpost/dev/testing/windows/check-windows.ps1 -OutFile $env:TEMP\check-windows.ps1
+#   powershell -ExecutionPolicy Bypass -File $env:TEMP\check-windows.ps1
+#
+# It runs every check it can by itself (service, folder permissions, firewall, Defender, node.log), then
+# asks you to do the few things only a person can (tray icon, Quit and Start, a web-UI update) and checks
+# the result of each. It ends with a PASS/FAIL summary and writes a report file to paste back.
+# It changes nothing on the machine, except that "Quit" and "Start" are done by you in the tray, and the
+# optional second-account probe starts one short PowerShell as that account.
+#
+# Not run on a real Windows PC when written: expect a wrong guess or two, and send the report back.
+# Keep this file plain ASCII: Windows PowerShell 5.1 reads a file without a byte-order mark as ANSI.
+
+[CmdletBinding()]
+param(
+    [string]$DataDir = 'C:\ProgramData\outpost',      # where the node is installed
+    [string]$Controller = '',                           # controller address (host or host:8443): also tests reaching it
+    [string]$SecondAccount = '',                        # a standard (non-admin) local account name: tests the folder lock as that person
+    [string]$RepoPath = '',                             # a checkout of the repository: also runs the Windows job-object go tests
+    [switch]$NoPrompts,                                 # no questions: only the checks that need nobody
+    [switch]$Reboot,                                    # write a marker and restart the PC in 60 seconds; run again with -AfterReboot
+    [switch]$AfterReboot,                               # check the service came back by itself after -Reboot
+    [string]$ReportDir = ''                             # default: C:\ProgramData\outpost-check
+)
+
+$ErrorActionPreference = 'Continue'
+Set-StrictMode -Version 2.0
+
+$ServiceName = 'OutpostNode'
+$NodeDir = Join-Path $DataDir 'node'
+$AgentDir = Join-Path $NodeDir 'agent'
+$NodeLog = Join-Path $NodeDir 'node.log'
+if (-not $ReportDir) { $ReportDir = Join-Path $env:ProgramData 'outpost-check' }
+
+$script:Results = New-Object System.Collections.ArrayList
+$script:Report = New-Object System.Collections.ArrayList
+
+function Say([string]$Text, [string]$Color = '') {
+    [void]$script:Report.Add($Text)
+    if ($Color) { Write-Host $Text -ForegroundColor $Color } else { Write-Host $Text }
+}
+
+function Add-Result([string]$Status, [string]$Name, [string]$Detail = '') {
+    # Status: PASS, FAIL, WARN (looks wrong but may be fine), SKIP (not run)
+    [void]$script:Results.Add([pscustomobject]@{ Status = $Status; Name = $Name; Detail = $Detail })
+    $color = 'Gray'
+    switch ($Status) { 'PASS' { $color = 'Green' } 'FAIL' { $color = 'Red' } 'WARN' { $color = 'Yellow' } }
+    $line = ('[{0}] {1}' -f $Status, $Name)
+    if ($Detail) { $line += ' - ' + $Detail }
+    Say $line $color
+}
+
+function Section([string]$Title) {
+    Say ''
+    Say ('== ' + $Title + ' ==') 'Cyan'
+}
+
+# Asks a yes/no question. Returns $true, $false, or $null when skipped or -NoPrompts.
+function Ask-YesNo([string]$Question) {
+    if ($NoPrompts) { return $null }
+    while ($true) {
+        $a = (Read-Host ($Question + ' [y/n/s=skip]')).Trim().ToLower()
+        if ($a -eq 'y' -or $a -eq 'yes') { [void]$script:Report.Add("  > $Question : yes"); return $true }
+        if ($a -eq 'n' -or $a -eq 'no') { [void]$script:Report.Add("  > $Question : no"); return $false }
+        if ($a -eq 's' -or $a -eq 'skip' -or $a -eq '') { [void]$script:Report.Add("  > $Question : skipped"); return $null }
+    }
+}
+
+# Shows instructions and waits. Returns $false when prompts are off or the person typed s.
+function Wait-Person([string]$Instruction) {
+    if ($NoPrompts) { return $false }
+    Say ''
+    Say $Instruction 'White'
+    $a = (Read-Host 'Press Enter when done (or type s to skip this step)').Trim().ToLower()
+    return ($a -ne 's')
+}
+
+function Test-Admin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    return ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Get-ServiceInfo {
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $svc) { return $null }
+    $cim = Get-CimInstance Win32_Service -Filter ("Name='{0}'" -f $ServiceName) -ErrorAction SilentlyContinue
+    return [pscustomobject]@{ Svc = $svc; Cim = $cim }
+}
+
+# Outpost programs running right now: the launcher (<data>\outpost.exe) and the newest agent in <data>\node\agent.
+function Get-OutpostProcesses {
+    $all = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -like (Join-Path $DataDir '*') }
+    return @($all)
+}
+
+function Get-AgentVersions {
+    if (-not (Test-Path -LiteralPath $AgentDir)) { return @() }
+    $out = @()
+    foreach ($f in Get-ChildItem -LiteralPath $AgentDir -Filter 'outpost-*.exe' -ErrorAction SilentlyContinue) {
+        if ($f.Name -match '^outpost-(\d+\.\d+\.\d+)\.exe$') {
+            $out += [pscustomobject]@{ Version = [version]$Matches[1]; Name = $f.Name; Path = $f.FullName }
+        }
+    }
+    return @($out | Sort-Object Version -Descending)
+}
+
+# Folder rules as plain objects: who, what, may they write, may they read.
+function Get-Rules([string]$Path) {
+    $acl = Get-Acl -LiteralPath $Path
+    $rules = @()
+    foreach ($r in $acl.Access) {
+        $sid = ''
+        try { $sid = $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { $sid = [string]$r.IdentityReference }
+        $mask = [int64]$r.FileSystemRights
+        $write = (($mask -band (2 -bor 4 -bor 64 -bor 65536 -bor 262144 -bor 524288 -bor 268435456 -bor 1073741824)) -ne 0)
+        $read = (($mask -band (1 -bor 32 -bor 268435456 -bor 536870912 -bor 2147483648)) -ne 0)
+        $rules += [pscustomobject]@{
+            Sid = $sid; Name = [string]$r.IdentityReference; Type = [string]$r.AccessControlType
+            Rights = [string]$r.FileSystemRights; Write = $write; Read = $read
+            Inherited = $r.IsInherited; Flags = [string]$r.InheritanceFlags
+        }
+    }
+    return [pscustomobject]@{ Rules = $rules; Protected = $acl.AreAccessRulesProtected; Owner = [string]$acl.Owner }
+}
+
+$TrustedSids = @('S-1-5-18', 'S-1-5-32-544', 'S-1-3-0')     # SYSTEM, Administrators, CREATOR OWNER
+$BroadSids = @('S-1-5-32-545', 'S-1-5-11', 'S-1-1-0')       # Users, Authenticated Users, Everyone
+
+function Test-FolderLock {
+    param([string]$Label)
+    if (-not (Test-Path -LiteralPath $DataDir)) { Add-Result 'FAIL' "$Label data folder exists" "$DataDir is missing"; return }
+
+    # 1. The folder holding outpost.exe: writable by SYSTEM and Administrators only
+    $root = Get-Rules $DataDir
+    $badWrite = @($root.Rules | Where-Object { $_.Type -eq 'Allow' -and $_.Write -and ($TrustedSids -notcontains $_.Sid) -and ($_.Sid -notlike 'S-1-5-80-*') })
+    if ($badWrite.Count -eq 0) { Add-Result 'PASS' "$Label $DataDir is writable by SYSTEM and Administrators only" }
+    else { Add-Result 'FAIL' "$Label $DataDir is writable by others" (($badWrite | ForEach-Object { $_.Name + ' (' + $_.Rights + ')' }) -join '; ') }
+    if ($root.Protected) { Add-Result 'PASS' "$Label $DataDir does not inherit rules from C:\ProgramData" }
+    else { Add-Result 'FAIL' "$Label $DataDir still inherits rules from its parent folder" 'the lock was not applied (or an old install; restart the service once and run again)' }
+    $inh = @($root.Rules | Where-Object { $_.Sid -in $BroadSids -and ($_.Flags -match 'ObjectInherit' -or $_.Flags -match 'ContainerInherit') })
+    if ($inh.Count -gt 0) { Add-Result 'WARN' "$Label $DataDir has a Users rule that inherits into subfolders" (($inh | ForEach-Object { $_.Name + ' ' + $_.Flags }) -join '; ') }
+
+    # 2. node.json (holds the node's key): no ordinary account may read it
+    $nj = Join-Path $NodeDir 'node.json'
+    if (Test-Path -LiteralPath $nj) {
+        $r = Get-Rules $nj
+        $leak = @($r.Rules | Where-Object { $_.Type -eq 'Allow' -and $_.Read -and ($BroadSids -contains $_.Sid) })
+        if ($leak.Count -eq 0) { Add-Result 'PASS' "$Label node.json is not readable by ordinary accounts" }
+        else { Add-Result 'FAIL' "$Label node.json is readable by ordinary accounts" (($leak | ForEach-Object { $_.Name }) -join '; ') }
+    } else { Add-Result 'SKIP' "$Label node.json" 'file not found (node not joined yet?)' }
+
+    # 3. agent folder: everyone may read, nobody but SYSTEM and Administrators may write
+    if (Test-Path -LiteralPath $AgentDir) {
+        $r = Get-Rules $AgentDir
+        $w = @($r.Rules | Where-Object { $_.Type -eq 'Allow' -and $_.Write -and ($TrustedSids -notcontains $_.Sid) -and ($_.Sid -notlike 'S-1-5-80-*') })
+        if ($w.Count -eq 0) { Add-Result 'PASS' "$Label agent folder is writable by SYSTEM and Administrators only" }
+        else { Add-Result 'FAIL' "$Label agent folder is writable by others" (($w | ForEach-Object { $_.Name + ' (' + $_.Rights + ')' }) -join '; ') }
+        $own = $r.Owner
+        if ($own -match 'SYSTEM|Administrators' -or $own -like "$env:COMPUTERNAME\*") { Say "  (agent folder owner: $own)" } else { Add-Result 'WARN' "$Label agent folder owner" $own }
+    } else { Add-Result 'SKIP' "$Label agent folder" 'not found' }
+
+    # 4. control.json: signed-in accounts may read it (the tray needs it), nobody may write
+    $cj = Join-Path $NodeDir 'control.json'
+    if (Test-Path -LiteralPath $cj) {
+        $r = Get-Rules $cj
+        $w = @($r.Rules | Where-Object { $_.Type -eq 'Allow' -and $_.Write -and ($TrustedSids -notcontains $_.Sid) -and ($_.Sid -notlike 'S-1-5-80-*') })
+        if ($w.Count -gt 0) { Add-Result 'FAIL' "$Label control.json is writable by others" (($w | ForEach-Object { $_.Name }) -join '; ') }
+        else { Add-Result 'PASS' "$Label control.json is not writable by ordinary accounts" }
+    }
+}
+
+# Runs one short PowerShell as the second account and reads its exit code (bit 1: created a file in the data
+# folder, 2: created one in agent, 4: opened node.json, 8: could NOT read control.json, which the tray needs).
+function Test-SecondAccount {
+    if (-not $SecondAccount) { Add-Result 'SKIP' 'Second account cannot write or read the node folders' 'pass -SecondAccount <standard local account> to run it'; return }
+    if ($NoPrompts) { Add-Result 'SKIP' 'Second account cannot write or read the node folders' 'needs the account password (not with -NoPrompts)'; return }
+    $cred = Get-Credential -UserName $SecondAccount -Message "Password of the standard account $SecondAccount (used once, not stored)"
+    if (-not $cred) { Add-Result 'SKIP' 'Second account probe' 'no credentials given'; return }
+    $probe = @"
+`$c = 0
+try { `$f = Join-Path '$DataDir' ('probe-' + [guid]::NewGuid().ToString('N') + '.txt'); Set-Content -LiteralPath `$f -Value x -ErrorAction Stop; Remove-Item -LiteralPath `$f -ErrorAction SilentlyContinue; `$c = `$c -bor 1 } catch {}
+try { `$f = Join-Path '$AgentDir' ('probe-' + [guid]::NewGuid().ToString('N') + '.txt'); Set-Content -LiteralPath `$f -Value x -ErrorAction Stop; Remove-Item -LiteralPath `$f -ErrorAction SilentlyContinue; `$c = `$c -bor 2 } catch {}
+try { `$null = Get-Content -LiteralPath '$NodeDir\node.json' -TotalCount 1 -ErrorAction Stop; `$c = `$c -bor 4 } catch {}
+try { `$null = Get-Content -LiteralPath '$NodeDir\control.json' -TotalCount 1 -ErrorAction Stop } catch { `$c = `$c -bor 8 }
+exit `$c
+"@
+    $tmp = Join-Path $ReportDir 'second-account-probe.ps1'
+    Set-Content -LiteralPath $tmp -Value $probe -Encoding ASCII
+    try {
+        $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tmp) -Credential $cred -WorkingDirectory $env:SystemRoot -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop
+        $code = [int]$p.ExitCode
+    } catch {
+        Add-Result 'SKIP' 'Second account probe' ('could not start a process as ' + $SecondAccount + ': ' + $_.Exception.Message + ' (the probe script is in ' + $ReportDir + ' and can be run by that account by hand)')
+        return
+    } finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+    if ($code -band 1) { Add-Result 'FAIL' "$SecondAccount can create files in $DataDir" } else { Add-Result 'PASS' "$SecondAccount cannot create files in $DataDir" }
+    if ($code -band 2) { Add-Result 'FAIL' "$SecondAccount can create files in the agent folder" } else { Add-Result 'PASS' "$SecondAccount cannot create files in the agent folder" }
+    if ($code -band 4) { Add-Result 'FAIL' "$SecondAccount can open node.json" } else { Add-Result 'PASS' "$SecondAccount cannot open node.json" }
+    if ($code -band 8) { Add-Result 'FAIL' "$SecondAccount cannot read control.json (the tray needs it)" } else { Add-Result 'PASS' "$SecondAccount can read control.json" }
+}
+
+function Test-ServiceState {
+    $si = Get-ServiceInfo
+    if (-not $si) {
+        Add-Result 'FAIL' "Service $ServiceName is installed" "not found. Install it from an Administrator PowerShell (Add node > Windows) and run this again"
+        return $false
+    }
+    Add-Result 'PASS' "Service $ServiceName is installed"
+    if ($si.Svc.Status -eq 'Running') { Add-Result 'PASS' 'Service is running' } else { Add-Result 'FAIL' 'Service is running' ('status: ' + $si.Svc.Status) }
+    if ($si.Cim) {
+        if ($si.Cim.StartMode -eq 'Auto') { Add-Result 'PASS' 'Service starts at boot (Automatic)' } else { Add-Result 'FAIL' 'Service starts at boot' ('start mode: ' + $si.Cim.StartMode) }
+        if ($si.Cim.StartName -eq 'LocalSystem') { Add-Result 'PASS' 'Service runs as LocalSystem' } else { Add-Result 'WARN' 'Service account' ([string]$si.Cim.StartName) }
+        Say ('  service command: ' + $si.Cim.PathName)
+    }
+    $fail = (& sc.exe qfailure $ServiceName 2>&1 | Out-String)
+    if ($fail -match 'RESTART') { Add-Result 'PASS' 'Service restarts itself if it stops' } else { Add-Result 'WARN' 'Service recovery actions' 'no RESTART action found in sc qfailure' }
+    $sd = (& sc.exe sdshow $ServiceName 2>&1 | Out-String)
+    if ($sd -match 'IU') { Add-Result 'PASS' 'Signed-in users may start and stop the service (tray Start)' } else { Add-Result 'WARN' 'Service permissions for signed-in users' 'no interactive-user entry in the service security descriptor' }
+    return $true
+}
+
+function Test-Processes {
+    $procs = Get-OutpostProcesses
+    if ($procs.Count -eq 0) { Add-Result 'FAIL' 'Outpost processes are running' "none found under $DataDir"; return }
+    foreach ($p in $procs) { Say ('  running: ' + $p.ExecutablePath + '  (pid ' + $p.ProcessId + ')') }
+    $versions = Get-AgentVersions
+    if ($versions.Count -gt 0) {
+        $newest = $versions[0]
+        $running = @($procs | Where-Object { $_.ExecutablePath -eq $newest.Path })
+        if ($running.Count -gt 0) { Add-Result 'PASS' ('Newest agent ' + $newest.Version + ' is the one running') }
+        else { Add-Result 'WARN' 'Newest agent is running' ('newest on disk is ' + $newest.Name + ' but it is not running; the node may be mid-update') }
+        Say ('  agent versions on disk: ' + (($versions | ForEach-Object { $_.Version.ToString() }) -join ', '))
+    } else { Add-Result 'WARN' 'Agent programs' "no outpost-<version>.exe in $AgentDir (a fresh install runs the launcher copy)" }
+    $tray = @($procs | Where-Object { $_.CommandLine -match '\stray\s' })
+    if ($tray.Count -gt 0) { Add-Result 'PASS' 'Tray program is running' } else { Add-Result 'WARN' 'Tray program is running' 'no "tray" process found; it starts when someone signs in' }
+}
+
+function Test-Firewall {
+    $rule = Get-NetFirewallRule -DisplayName 'Outpost model sharing' -ErrorAction SilentlyContinue
+    if (-not $rule) { Add-Result 'FAIL' 'Firewall rule "Outpost model sharing" exists' 'missing; run the install command once in an admin PowerShell'; }
+    else {
+        $rule = @($rule)[0]
+        if ($rule.Enabled -eq 'True' -and $rule.Direction -eq 'Inbound' -and $rule.Action -eq 'Allow') { Add-Result 'PASS' 'Firewall rule is enabled, inbound, allow' } else { Add-Result 'FAIL' 'Firewall rule is enabled, inbound, allow' ('enabled=' + $rule.Enabled + ' direction=' + $rule.Direction + ' action=' + $rule.Action) }
+        $pf = $rule | Get-NetFirewallPortFilter
+        if ($pf.Protocol -eq 'TCP' -and [string]$pf.LocalPort -eq '8444') { Add-Result 'PASS' 'Firewall rule is TCP 8444' } else { Add-Result 'FAIL' 'Firewall rule is TCP 8444' ('protocol=' + $pf.Protocol + ' port=' + $pf.LocalPort) }
+        $af = $rule | Get-NetFirewallApplicationFilter
+        if ($af.Program -eq 'Any') { Add-Result 'PASS' 'Firewall rule is not tied to one program (survives updates)' } else { Add-Result 'FAIL' 'Firewall rule is not tied to one program' ([string]$af.Program) }
+        $prof = [string]$rule.Profile
+        if ($prof -match 'Public') { Add-Result 'WARN' 'Firewall rule profiles' "includes Public ($prof); expected Private, Domain" } else { Say "  profiles: $prof" }
+        $adr = $rule | Get-NetFirewallAddressFilter
+        Say ('  remote addresses allowed: ' + ((@($adr.RemoteAddress)) -join ', '))
+    }
+    $profiles = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue)
+    foreach ($np in $profiles) {
+        if ($np.NetworkCategory -eq 'Public') { Add-Result 'WARN' ('Network "' + $np.Name + '" is Public') 'the model-sharing rule does not apply on Public networks; set it to Private' }
+        else { Say ('  network "' + $np.Name + '": ' + $np.NetworkCategory) }
+    }
+    $listen = @(Get-NetTCPConnection -LocalPort 8444 -State Listen -ErrorAction SilentlyContinue)
+    if ($listen.Count -gt 0) { Add-Result 'PASS' 'Something is listening on TCP 8444' } else { Add-Result 'WARN' 'Something is listening on TCP 8444' 'nothing listening now (the node opens it when it serves a model)' }
+    if ($Controller) {
+        $hostPart = $Controller -replace '^https?://', ''
+        $port = 8443
+        if ($hostPart -match '^(.+):(\d+)$') { $hostPart = $Matches[1]; $port = [int]$Matches[2] }
+        $hostPart = $hostPart.TrimEnd('/')
+        $t = Test-NetConnection -ComputerName $hostPart -Port $port -WarningAction SilentlyContinue
+        if ($t.TcpTestSucceeded) { Add-Result 'PASS' "This PC reaches the controller on port $port" } else { Add-Result 'FAIL' "This PC reaches the controller on port $port" 'blocked or wrong address' }
+        Say "  From another machine, check this PC's port 8444 with: nc -vz -w 5 <this-pc-address> 8444 (Check cluster in the web UI also does it)"
+    } else { Add-Result 'SKIP' 'Controller reachable' 'pass -Controller <host[:8443]> to test it' }
+}
+
+function Test-Defender {
+    $mp = $null
+    try { $mp = Get-MpComputerStatus -ErrorAction Stop } catch { Add-Result 'SKIP' 'Defender checks' 'Defender cmdlets are not available (another antivirus?)'; return }
+    if ($mp.RealTimeProtectionEnabled) { Say '  Defender real-time protection is ON (this is what we want when testing)' }
+    else { Add-Result 'WARN' 'Defender real-time protection' 'is OFF; a pass here says nothing about Defender blocking an update' }
+    $pref = Get-MpPreference
+    $ex = @($pref.ExclusionPath)
+    if ($ex -contains $DataDir -or ($ex | Where-Object { $_ -and $_.TrimEnd('\') -ieq $DataDir.TrimEnd('\') })) { Say "  Defender exclusion for $DataDir is set (the installer adds it)" }
+    else { Add-Result 'WARN' "Defender exclusion for $DataDir" 'not set: either removed on purpose (to test Defender without it) or install used --no-defender-exclusion' }
+    $det = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.Resources -and (($_.Resources -join ' ') -match 'outpost') })
+    if ($det.Count -eq 0) { Add-Result 'PASS' 'Defender has no detection naming an Outpost file' }
+    else {
+        foreach ($d in $det) { Say ('  detection ' + $d.InitialDetectionTime + ': ' + ($d.Resources -join ', ')) }
+        Add-Result 'FAIL' 'Defender has no detection naming an Outpost file' ([string]$det.Count + ' detection(s) listed above')
+    }
+    try {
+        $since = (Get-Date).AddDays(-30)
+        $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116, 1117, 1121, 1122; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'outpost' })
+        if ($ev.Count -eq 0) { Add-Result 'PASS' 'No Defender block or alert event mentions Outpost (30 days)' }
+        else { Add-Result 'FAIL' 'Defender block or alert events mention Outpost' ([string]$ev.Count + ' event(s); newest ' + $ev[0].TimeCreated) }
+    } catch { Add-Result 'SKIP' 'Defender event log' $_.Exception.Message }
+}
+
+function Test-NodeLog {
+    if (-not (Test-Path -LiteralPath $NodeLog)) { Add-Result 'FAIL' 'node.log exists' "$NodeLog is missing"; return }
+    $item = Get-Item -LiteralPath $NodeLog
+    $age = (Get-Date) - $item.LastWriteTime
+    if ($age.TotalMinutes -lt 15) { Add-Result 'PASS' ('node.log was written ' + [int]$age.TotalMinutes + ' minute(s) ago') } else { Add-Result 'WARN' 'node.log is recent' ('last written ' + $item.LastWriteTime) }
+    $tail = @(Get-Content -LiteralPath $NodeLog -Tail 600 -ErrorAction SilentlyContinue)
+    $hard = @($tail | Where-Object { $_ -match '(?i)ignoring .* its owner is not|panic:|fatal|access is denied|Access to the path' })
+    if ($hard.Count -eq 0) { Add-Result 'PASS' 'node.log (last 600 lines) has no lock, panic or access-denied lines' }
+    else { Add-Result 'FAIL' 'node.log has lock, panic or access-denied lines' ([string]$hard.Count + ' line(s)'); $hard | Select-Object -First 5 | ForEach-Object { Say ('    ' + $_) } }
+    $soft = @($tail | Where-Object { $_ -match '(?i)\berror\b|failed' } | Where-Object { $_ -notin $hard })
+    if ($soft.Count -eq 0) { Add-Result 'PASS' 'node.log has no error or failed lines' }
+    else { Add-Result 'WARN' 'node.log has error or failed lines' ([string]$soft.Count + ' line(s); the newest are in the report'); $soft | Select-Object -Last 5 | ForEach-Object { Say ('    ' + $_) } }
+    Say '  node.log, last 25 lines (lines mentioning a token, key or password are hidden):'
+    $tail | Select-Object -Last 25 | ForEach-Object { if ($_ -match '(?i)token|secret|password|key') { Say '    [hidden]' } else { Say ('    ' + $_) } }
+}
+
+function Test-WakeOnLan {
+    try {
+        $ad = @(Get-NetAdapter -Physical -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' })
+        foreach ($a in $ad) {
+            $pm = Get-NetAdapterPowerManagement -Name $a.Name -ErrorAction SilentlyContinue
+            if ($pm) { Say ('  adapter ' + $a.Name + ': Wake on magic packet = ' + $pm.WakeOnMagicPacket) }
+        }
+        Add-Result 'SKIP' 'Wake-on-LAN' 'the adapter setting is listed above; the BIOS switch and a real wake from the web UI are by hand'
+    } catch { Add-Result 'SKIP' 'Wake-on-LAN' $_.Exception.Message }
+}
+
+function Test-GoJobTests {
+    if (-not $RepoPath) { Add-Result 'SKIP' 'Job-object go tests' 'pass -RepoPath <checkout> (needs Go installed) to run them'; return }
+    if (-not (Get-Command go -ErrorAction SilentlyContinue)) { Add-Result 'SKIP' 'Job-object go tests' 'go is not on PATH'; return }
+    Push-Location $RepoPath
+    try {
+        $out = (& go test -run 'Job|Windows' ./cmd/outpost 2>&1 | Out-String)
+        if ($LASTEXITCODE -eq 0) { Add-Result 'PASS' 'go test -run Job|Windows ./cmd/outpost' }
+        else { Add-Result 'FAIL' 'go test -run Job|Windows ./cmd/outpost' 'output in the report'; Say $out }
+    } finally { Pop-Location }
+    $left = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'outpost' -and $_.Path -and $_.Path -notlike (Join-Path $DataDir '*') })
+    if ($left.Count -eq 0) { Add-Result 'PASS' 'No stray outpost test processes left after the go tests' } else { Add-Result 'WARN' 'Stray outpost processes after the go tests' (($left | ForEach-Object { $_.Id }) -join ', ') }
+}
+
+# What a person has to do, with a check after each step.
+function Test-ByHand {
+    if ($NoPrompts) { Add-Result 'SKIP' 'Steps that need a person' 'skipped (-NoPrompts)'; return }
+    Section 'Steps that need you'
+    $q = Ask-YesNo 'Can you see the Outpost icon in the notification area (click the ^ if it is hidden), and does hovering or clicking it show the node status?'
+    if ($q -eq $true) { Add-Result 'PASS' 'Tray icon is visible and shows status' } elseif ($q -eq $false) { Add-Result 'FAIL' 'Tray icon is visible and shows status' 'you said no' } else { Add-Result 'SKIP' 'Tray icon' }
+
+    if (Wait-Person 'QUIT: right-click the tray icon and choose "Quit Outpost". It may take a few seconds.') {
+        Start-Sleep -Seconds 4
+        $s = (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)
+        if ($s -and $s.Status -eq 'Stopped') { Add-Result 'PASS' 'Tray Quit stops the service' } else { Add-Result 'FAIL' 'Tray Quit stops the service' ('service status: ' + $(if ($s) { $s.Status } else { 'missing' })) }
+        if (Wait-Person 'START: the tray should now show "Start Outpost" (no admin prompt). Click it.') {
+            Start-Sleep -Seconds 6
+            $s = (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)
+            if ($s -and $s.Status -eq 'Running') { Add-Result 'PASS' 'Tray Start starts the service again, without an admin prompt' } else { Add-Result 'FAIL' 'Tray Start starts the service again' ('service status: ' + $(if ($s) { $s.Status } else { 'missing' })) }
+        }
+    } else { Add-Result 'SKIP' 'Tray Quit and Start' }
+
+    $q = Ask-YesNo 'Pause and Resume from the tray: does the web UI show the node paused, and resuming from either side clear it? (try it now)'
+    if ($q -eq $true) { Add-Result 'PASS' 'Tray and web UI Pause stay in step' } elseif ($q -eq $false) { Add-Result 'FAIL' 'Tray and web UI Pause stay in step' 'you said no' } else { Add-Result 'SKIP' 'Pause from tray and web UI' }
+
+    $before = @(Get-AgentVersions)
+    $beforeNames = ($before | ForEach-Object { $_.Name }) -join ', '
+    if (Wait-Person ("WEB-UI UPDATE: in the controller web UI go to Nodes > update Details and update THIS node to a newer version (or roll back and update again). Wait until the node shows the new version. Agents on disk now: $beforeNames")) {
+        Start-Sleep -Seconds 5
+        $after = @(Get-AgentVersions)
+        $afterNames = ($after | ForEach-Object { $_.Name }) -join ', '
+        $s = (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)
+        if ($afterNames -ne $beforeNames) { Add-Result 'PASS' 'Update put a new agent program on disk' ("now: $afterNames") } else { Add-Result 'WARN' 'Update put a new agent program on disk' 'the agent list did not change (rollback only, or nothing updated)' }
+        if ($s -and $s.Status -eq 'Running') { Add-Result 'PASS' 'Service is running after the update' } else { Add-Result 'FAIL' 'Service is running after the update' ('status: ' + $(if ($s) { $s.Status } else { 'missing' })) }
+        Test-FolderLock 'After update:'
+        Test-Defender
+        Test-NodeLog
+    } else { Add-Result 'SKIP' 'Web-UI update' }
+
+    $q = Ask-YesNo 'In the web UI, press Check cluster on this node. Are all lines green, including the file-sharing port and a PowerShell "echo" test?'
+    if ($q -eq $true) { Add-Result 'PASS' 'Check cluster is green for this node' } elseif ($q -eq $false) { Add-Result 'FAIL' 'Check cluster is green for this node' 'you said no; send a screenshot' } else { Add-Result 'SKIP' 'Check cluster' }
+
+    $q = Ask-YesNo 'In the web UI, press Download diagnostics for this node. Does it download and show a node.log tail and the tray log path?'
+    if ($q -eq $true) { Add-Result 'PASS' 'Download diagnostics works for this node' } elseif ($q -eq $false) { Add-Result 'FAIL' 'Download diagnostics works for this node' 'you said no' } else { Add-Result 'SKIP' 'Download diagnostics' }
+}
+
+function Write-Marker {
+    $marker = Join-Path $ReportDir 'reboot-marker.txt'
+    Set-Content -LiteralPath $marker -Value ((Get-Date).ToString('o')) -Encoding ASCII
+    return $marker
+}
+
+function Test-AfterReboot {
+    $marker = Join-Path $ReportDir 'reboot-marker.txt'
+    if (-not (Test-Path -LiteralPath $marker)) { Add-Result 'SKIP' 'Reboot survival' 'no marker: run once with -Reboot first'; return }
+    $stamp = [datetime]::Parse((Get-Content -LiteralPath $marker -TotalCount 1))
+    $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+    if ($boot -lt $stamp) { Add-Result 'FAIL' 'The PC restarted after the marker was written' "last boot $boot is older than the marker $stamp"; return }
+    Add-Result 'PASS' 'The PC restarted after the marker was written' "boot at $boot"
+    $s = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($s -and $s.Status -eq 'Running') { Add-Result 'PASS' 'Service came back by itself after the restart' } else { Add-Result 'FAIL' 'Service came back by itself after the restart' ('status: ' + $(if ($s) { $s.Status } else { 'missing' })) }
+    $si = Get-ServiceInfo
+    if ($si -and $si.Cim -and $si.Cim.ProcessId) {
+        $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $si.Cim.ProcessId) -ErrorAction SilentlyContinue
+        if ($p) {
+            $started = $p.CreationDate
+            $sessions = @(Get-CimInstance Win32_LogonSession -ErrorAction SilentlyContinue | Where-Object { $_.LogonType -in 2, 10, 11 -and $_.StartTime -gt $boot } | Sort-Object StartTime)
+            if ($sessions.Count -gt 0 -and $started -lt $sessions[0].StartTime) { Add-Result 'PASS' 'Service started before anyone signed in' ("service $started, first sign-in $($sessions[0].StartTime)") }
+            elseif ($sessions.Count -gt 0) { Add-Result 'WARN' 'Service started before anyone signed in' ("service $started is after the first sign-in $($sessions[0].StartTime); it may have been restarted since") }
+            else { Add-Result 'PASS' 'Service started at boot' "service started $started" }
+        }
+    }
+    Test-NodeLog
+    Say '  Also check in the web UI that the node shows Online and, if it had a model loaded, that the model loaded again.'
+}
+
+# ------------------------------------------------------------------ main
+
+if (-not (Test-Path -LiteralPath $ReportDir)) { New-Item -ItemType Directory -Path $ReportDir -Force | Out-Null }
+
+Say 'Outpost Windows node check' 'Cyan'
+Say ('Started ' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + ' on ' + $env:COMPUTERNAME)
+Say ('Windows: ' + [Environment]::OSVersion.VersionString + ', PowerShell ' + $PSVersionTable.PSVersion)
+
+if (-not (Test-Admin)) {
+    Say 'This needs an Administrator PowerShell (right-click Start, Terminal (Admin)).' 'Red'
+    exit 2
+}
+if (-not (Test-Path -LiteralPath $DataDir)) {
+    Say "No $DataDir here. Install the node first (Add node > Windows) or pass -DataDir." 'Red'
+    exit 2
+}
+
+if ($Reboot) {
+    $m = Write-Marker
+    Say "Marker written to $m. The PC restarts in 60 seconds (cancel with: shutdown /a)." 'Yellow'
+    Say 'After it is back, do NOT sign in for about a minute if you can, then sign in and run this script again with -AfterReboot.'
+    & shutdown.exe /r /t 60 /c "Outpost reboot survival test"
+    exit 0
+}
+
+if ($AfterReboot) {
+    Section 'Reboot survival'
+    Test-AfterReboot
+}
+else {
+    Section 'Service'
+    $haveService = Test-ServiceState
+    Section 'Programs'
+    Test-Processes
+    Section 'Folder permissions'
+    Test-FolderLock 'Now:'
+    Test-SecondAccount
+    Section 'Firewall and network'
+    Test-Firewall
+    Section 'Defender'
+    Test-Defender
+    Section 'node.log'
+    Test-NodeLog
+    Section 'Wake-on-LAN'
+    Test-WakeOnLan
+    Section 'Job-object tests'
+    Test-GoJobTests
+    Test-ByHand
+}
+
+# ------------------------------------------------------------------ summary
+
+$pass = @($script:Results | Where-Object { $_.Status -eq 'PASS' }).Count
+$fail = @($script:Results | Where-Object { $_.Status -eq 'FAIL' }).Count
+$warn = @($script:Results | Where-Object { $_.Status -eq 'WARN' }).Count
+$skip = @($script:Results | Where-Object { $_.Status -eq 'SKIP' }).Count
+Say ''
+Say '== Summary ==' 'Cyan'
+$sumColor = 'Green'
+if ($fail -gt 0) { $sumColor = 'Red' } elseif ($warn -gt 0) { $sumColor = 'Yellow' }
+Say ("PASS $pass   FAIL $fail   WARN $warn   SKIP $skip") $sumColor
+foreach ($r in ($script:Results | Where-Object { $_.Status -eq 'FAIL' -or $_.Status -eq 'WARN' })) { Say ('  [' + $r.Status + '] ' + $r.Name + $(if ($r.Detail) { ' - ' + $r.Detail } else { '' })) }
+Say ''
+Say 'Not covered by this script (by hand, see testing/README.md): per-user (--no-service) folder lock, a clean-PC install with a pre-planted agent folder, screen reader (NVDA), BIOS Wake-on-LAN, one-node-first rollout with Defender blocking the new exe, first-run SmartScreen prompts.'
+
+$file = Join-Path $ReportDir ('windows-check-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.txt')
+Set-Content -LiteralPath $file -Value $script:Report -Encoding UTF8
+Say ''
+Say "Report saved to: $file" 'White'
+Say 'Paste the contents of that file back to Claude (it holds no passwords or tokens).' 'White'
+if ($fail -gt 0) { exit 1 } else { exit 0 }
