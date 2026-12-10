@@ -2179,3 +2179,30 @@ table.mini tr.good td { font-weight: 600; }
 .try-item { border-top: 1px solid var(--line); padding: 8px 0; }
 .try-item summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .try-st { margin-left: auto; }
+
+/* Instance accent (Settings → Display and alerts → Name and colour): presets only, each with a light and a dark value.
+   The id is set on <html> as data-accent by applyBrand (app.js); blank keeps the default blue above. */
+:root[data-accent="teal"] { --accent: #0f766e; --accent-fill: #0f766e; --tint: #ecf7f5; --bubble: #e3f3f0; }
+@media (prefers-color-scheme: dark) { :root[data-accent="teal"]:not([data-theme="light"]) { --accent: #4fd1c5; --accent-fill: #0f766e; --tint: #12302d; --bubble: #17383a; } }
+:root[data-accent="teal"][data-theme="dark"] { --accent: #4fd1c5; --accent-fill: #0f766e; --tint: #12302d; --bubble: #17383a; }
+:root[data-accent="teal"] .brand-mark { filter: hue-rotate(-42deg); }
+:root[data-accent="green"] { --accent: #1a7a43; --accent-fill: #1a7a43; --tint: #eef7f1; --bubble: #e4f2e9; }
+@media (prefers-color-scheme: dark) { :root[data-accent="green"]:not([data-theme="light"]) { --accent: #4cc27f; --accent-fill: #1f7a47; --tint: #14291d; --bubble: #1a3324; } }
+:root[data-accent="green"][data-theme="dark"] { --accent: #4cc27f; --accent-fill: #1f7a47; --tint: #14291d; --bubble: #1a3324; }
+:root[data-accent="green"] .brand-mark { filter: hue-rotate(-70deg); }
+:root[data-accent="purple"] { --accent: #6d3fc0; --accent-fill: #6d3fc0; --tint: #f4f0fb; --bubble: #ece6f8; }
+@media (prefers-color-scheme: dark) { :root[data-accent="purple"]:not([data-theme="light"]) { --accent: #a98af0; --accent-fill: #7a4fd0; --tint: #251d36; --bubble: #2d2442; } }
+:root[data-accent="purple"][data-theme="dark"] { --accent: #a98af0; --accent-fill: #7a4fd0; --tint: #251d36; --bubble: #2d2442; }
+:root[data-accent="purple"] .brand-mark { filter: hue-rotate(58deg); }
+:root[data-accent="orange"] { --accent: #a8500b; --accent-fill: #a8500b; --tint: #fcf3ea; --bubble: #f8ebdc; }
+@media (prefers-color-scheme: dark) { :root[data-accent="orange"]:not([data-theme="light"]) { --accent: #f0a05b; --accent-fill: #b0560e; --tint: #33241a; --bubble: #3d2c20; } }
+:root[data-accent="orange"][data-theme="dark"] { --accent: #f0a05b; --accent-fill: #b0560e; --tint: #33241a; --bubble: #3d2c20; }
+:root[data-accent="orange"] .brand-mark { filter: hue-rotate(171deg); }
+:root[data-accent="rose"] { --accent: #bf2f5a; --accent-fill: #bf2f5a; --tint: #fbeff3; --bubble: #f7e4ea; }
+@media (prefers-color-scheme: dark) { :root[data-accent="rose"]:not([data-theme="light"]) { --accent: #f07a9c; --accent-fill: #c23a63; --tint: #341b24; --bubble: #42232e; } }
+:root[data-accent="rose"][data-theme="dark"] { --accent: #f07a9c; --accent-fill: #c23a63; --tint: #341b24; --bubble: #42232e; }
+:root[data-accent="rose"] .brand-mark { filter: hue-rotate(128deg); }
+.brand-swatches { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0; }
+.brand-swatch { width: 28px; height: 28px; min-width: 0; padding: 0; border-radius: 50%; flex: none; }
+.brand-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ink); }
+.brand-swatch.s-default { background: #2a66d0; } .brand-swatch.s-teal { background: #0f766e; } .brand-swatch.s-green { background: #1a7a43; } .brand-swatch.s-purple { background: #6d3fc0; } .brand-swatch.s-orange { background: #a8500b; } .brand-swatch.s-rose { background: #bf2f5a; }

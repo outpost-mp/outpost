@@ -72,6 +72,7 @@ async function loadSettings() {
   $('set-searxng-state').innerHTML = settings.searxng_url ? '<span class="st-done">· saved</span>' : '<span class="muted">· not set</span>';
   if (document.activeElement !== $('set-searxng')) $('set-searxng').value = settings.searxng_url || '';
   $('set-brave-key-state').innerHTML = settings.has_brave_key ? `<span class="st-done">· saved (${esc(settings.brave_key_hint)})</span>` : '<span class="muted">· not set</span>';
+  brandRender();
   $('set-or-model').value = settings.openrouter_model || '';
   if (settings.has_openrouter_key) loadOpenRouterModels();
   $('set-hf-state').innerHTML = settings.has_hf_token ? '<span class="st-done">· saved</span>' : '<span class="muted">· not set</span>';
@@ -424,5 +425,30 @@ $('ct-body').addEventListener('change', (e) => {
 $('ct-body').addEventListener('click', async (e) => { const b = e.target.closest('[data-copy-text]'); if (b) { await copyText(b.dataset.copyText); toast('Copied'); } });
 $('sec-proxies-save').onclick = () => saveSettings({ trusted_proxies: $('sec-proxies').value }, 'Proxies saved');
 $('ct-cors-save').onclick = () => saveSettings({ api_cors_origins: $('ct-cors').value.split(/\s+/).filter(Boolean) }, 'Origins saved');
+
+// Name and colour (admin): one Save; applied to this tab at once, other tabs pick it up on their next load.
+let brandPick = '';
+function brandRender() {
+  if (!settings || settings.limited) return;
+  if (document.activeElement !== $('brand-name')) $('brand-name').value = settings.instance_name || '';
+  brandPick = settings.instance_accent || '';
+  document.querySelectorAll('#brand-swatches .brand-swatch').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.accent === brandPick)));
+  const names = { '': 'blue', teal: 'teal', green: 'green', purple: 'purple', orange: 'orange', rose: 'rose' };
+  $('brand-sum').textContent = '· ' + (settings.instance_name || settings.instance_accent ? (settings.instance_name || 'Outpost') + ', ' + names[brandPick] : 'default: Outpost, blue');
+}
+$('brand-swatches').addEventListener('click', (e) => {
+  const b = e.target.closest('.brand-swatch'); if (!b) return;
+  brandPick = b.dataset.accent;
+  document.querySelectorAll('#brand-swatches .brand-swatch').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+});
+$('brand-save').onclick = async () => {
+  await saveSettings({ instance_name: $('brand-name').value, instance_accent: brandPick }, 'Name and color saved');
+  if (settings) applyBrand({ name: settings.instance_name, accent: settings.instance_accent });
+};
+$('brand-reset').onclick = async () => {
+  $('brand-name').value = ''; brandPick = '';
+  await saveSettings({ instance_name: '', instance_accent: '' }, 'Name and color reset');
+  if (settings) applyBrand({ name: settings.instance_name, accent: settings.instance_accent });
+};
 
 ['set-save', 'set-run-save', 'set-autofree-save'].forEach(autosaveCard);
