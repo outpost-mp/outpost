@@ -75,6 +75,9 @@ func (c *Controller) recordNodeEvent(node, kind, text, errText string) {
 }
 
 func (e *nodeEvents) saveLocked(c *Controller) {
+	if c.dataDir == "" { // a test controller without a data folder must not write into the working directory
+		return
+	}
 	if b, err := json.Marshal(e.events); err == nil {
 		c.files.write(e.path, b, 0o600, false)
 	}

@@ -395,7 +395,6 @@ func (c *Controller) handleRestartNode(w http.ResponseWriter, r *http.Request) {
 	nc := c.conns[id]
 	if nc != nil {
 		c.restarts[id] = time.Now()
-		c.recordNodeEvent(id, "restart", "Restart asked from the web UI", "")
 	}
 	c.mu.Unlock()
 	if nc == nil {
@@ -407,6 +406,7 @@ func (c *Controller) handleRestartNode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 502, map[string]string{"error": err.Error()})
 		return
 	}
+	c.recordNodeEvent(id, "restart", "Restart asked from the web UI", "")
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -454,14 +454,14 @@ func (c *Controller) handlePauseNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("node %s: pause %s (%d min) from the web UI", id, req.Mode, req.Minutes)
+	if err := nc.send("node.pause", req); err != nil {
+		writeJSON(w, 502, map[string]string{"error": err.Error()})
+		return
+	}
 	if req.Mode == "resume" {
 		c.recordNodeEvent(id, "resume", "Resumed", "")
 	} else {
 		c.recordNodeEvent(id, "pause", "Paused ("+req.Mode+")", "")
-	}
-	if err := nc.send("node.pause", req); err != nil {
-		writeJSON(w, 502, map[string]string{"error": err.Error()})
-		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
