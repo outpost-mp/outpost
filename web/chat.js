@@ -217,7 +217,6 @@ function chatButtons() {
   $('chat-more').classList.toggle('hidden', !chatCur);
   $('chat-stop').classList.toggle('hidden', !busy);
   chatQueueButtons(!!busy);
-  $('chat-totask').classList.toggle('hidden', !(chatCur && chatCur.messages.some((m) => m.role === 'assistant' && m.text)));
   const instr = chatCur ? chatCur.instructions : chatPendingInstr;
   $('chat-instr-btn').classList.remove('hidden');
   $('chat-instr-btn').classList.toggle('on', !!instr);
@@ -815,12 +814,12 @@ function chatWarm() {
 $('chat-text').addEventListener('input', chatWarm);
 $('chat-text').addEventListener('input', () => { const t = $('chat-text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, window.innerHeight * 0.4) + 'px'; });
 $('chat-stop').onclick = async () => { if (chatCur) { try { await post(`/api/chats/${chatCur.id}/stop`, {}); } catch (e) { toast(e.message); } } };
-// Make this a task: the conversation becomes the new task's request.
-$('chat-totask').onclick = () => {
+// Make this a task (in the chat's sidebar menu): the conversation becomes the new task's request.
+function chatToTask() {
   if (!chatCur) return;
   const lines = chatCur.messages.filter((m) => m.text).map((m) => `${m.role === 'user' ? 'Me' : 'Assistant'}: ${m.text}`);
   openTaskForm({ prompt: 'Build this, based on the chat below.\n\n' + lines.join('\n\n'), project: chatCur.project_id || '' }); // a conversation of a project starts its task in that project
-};
+}
 
 function chatPlaceholder() {
   const what = chatProject ? 'Ask about this project or describe work to do…' : 'Ask anything…';

@@ -278,7 +278,7 @@ function openChatMenu(id, x, y, from) {
     inProject ? '' : item('group', 'Move to group<span class="hint-r">▸</span>', 'aria-haspopup="menu"'),
     item('project', (inProject ? 'Move to another project…' : 'Move to project…') + '<span class="hint-r">▸</span>', 'aria-haspopup="menu"'),
     inProject ? item('unproject', 'Remove from project') : '',
-    inProject && typeof chatCur !== 'undefined' && chatCur && chatCur.id === id && chatCur.messages.some((x) => x.role === 'assistant' && x.text) ? item('totask', 'Make this a task…') : '',
+    typeof chatCur !== 'undefined' && chatCur && chatCur.id === id && chatCur.messages.some((x) => x.role === 'assistant' && x.text) ? item('totask', 'Make this a task…') : '',
     inProject ? '' : item(c.archived ? 'unarchive' : 'archive', c.archived ? 'Unarchive' : 'Archive'),
     item('copy-link', 'Copy link'), '<hr>', item('delete', 'Delete…<span class="kbd">Del</span>', 'class="danger"')].join('');
   m.setAttribute('aria-label', `Actions for ${c.title}`);
@@ -448,7 +448,7 @@ async function runGroupCtx(act, kind, id) {
       if (act === 'open-tab') openTab(c ? chatHref(c) : '#/chat/' + id);
       else if (act === 'copy-link') { await copyText(location.origin + location.pathname + (c ? chatHref(c) : '#/chat/' + id)); toast('Link copied'); }
       else if (act === 'rename') await renameChat(id);
-      else if (act === 'totask') $('chat-totask').click();
+      else if (act === 'totask') chatToTask();
       else if (act === 'unproject') await moveChatToProject(id, '');
       else if (act === 'archive' || act === 'unarchive') {
         sideSeq++;
