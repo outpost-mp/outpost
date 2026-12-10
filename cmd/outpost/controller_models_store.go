@@ -92,25 +92,25 @@ type hfTreeEntry struct {
 	} `json:"lfs"`
 }
 
-func hfTree(ctx context.Context, repo, token string) ([]hfTreeEntry, error) {
-	req, _ := http.NewRequestWithContext(ctx, "GET", hfBase()+"/api/models/"+repo+"/tree/main?recursive=true", nil)
+func hfTree(ctx context.Context, base, repo, token string) ([]hfTreeEntry, error) {
+	req, _ := http.NewRequestWithContext(ctx, "GET", base+"/api/models/"+repo+"/tree/main?recursive=true", nil)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("Hugging Face: %w", err)
+		return nil, fmt.Errorf("%s: %w", srcName(base), err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
-		return nil, fmt.Errorf("Hugging Face refused %s (%s); the model may be gated: accept its license on huggingface.co and add a token in Settings", repo, resp.Status)
+		return nil, fmt.Errorf("%s refused %s (%s); the model may be gated: accept its license on huggingface.co and add a token in Settings", srcName(base), repo, resp.Status)
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("Hugging Face: %s for %s", resp.Status, repo)
+		return nil, fmt.Errorf("%s: %s for %s", srcName(base), resp.Status, repo)
 	}
 	var tree []hfTreeEntry
 	if err := json.NewDecoder(resp.Body).Decode(&tree); err != nil {
-		return nil, errors.New("Hugging Face: unexpected answer")
+		return nil, errors.New(srcName(base) + ": unexpected answer")
 	}
 	return tree, nil
 }
@@ -118,7 +118,8 @@ func hfTree(ctx context.Context, repo, token string) ([]hfTreeEntry, error) {
 // resolveModel looks up sizes and checksums so nodes can download and verify
 // the files themselves. Nothing is stored on the controller.
 func (c *Controller) resolveModel(ctx context.Context, m *ModelRec) {
-	tree, err := hfTree(ctx, m.Repo, c.hfToken())
+	base := c.modelBase()
+	tree, err := hfTree(ctx, base, m.Repo, c.hfTokenFor(base))
 	var files []ModelFile
 	var total int64
 	if err == nil {

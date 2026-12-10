@@ -322,7 +322,7 @@ func (n *Node) fetchModel(mf ModelFetch) {
 	var before int64
 	files := make([]ModelFile, 0, len(mf.Files))
 	for _, f := range mf.Files {
-		if !validName(f.Path) || !strings.HasPrefix(f.URL, hfBase()+"/") {
+		if !validName(f.Path) || !strings.HasPrefix(f.URL, modelBaseOf(mf.Base)+"/") {
 			fail("bad file %q", f.Path)
 			return
 		}
@@ -332,7 +332,7 @@ func (n *Node) fetchModel(mf ModelFetch) {
 			n.opStatus(op, mf.Name, "downloading", base+d, total, "")
 		})
 		if err != nil {
-			fail("download %s: %v%s", f.Path, err, hfAccessHint(err, mf.Token != "", f.URL))
+			fail("download %s: %v%s", f.Path, err, hfAccessHint(err, mf.Token != "", f.URL, modelBaseOf(mf.Base)))
 			return
 		}
 		if f.SHA256 != "" && !strings.EqualFold(sum, f.SHA256) {
@@ -387,12 +387,12 @@ func chatPayload(msgs []ChatMessage) []any {
 // hfAccessHint says what to do when Hugging Face refuses a download because the
 // file's repository is gated (401 or 403): accept its license on huggingface.co and
 // give Outpost a token. Empty for every other error.
-func hfAccessHint(err error, haveToken bool, url string) string {
+func hfAccessHint(err error, haveToken bool, url, base string) string {
 	msg := err.Error()
 	if !strings.Contains(msg, "Hugging Face: 401") && !strings.Contains(msg, "Hugging Face: 403") {
 		return ""
 	}
-	repo := strings.TrimPrefix(url, hfBase()+"/")
+	repo := strings.TrimPrefix(url, base+"/")
 	if parts := strings.SplitN(repo, "/", 3); len(parts) >= 2 {
 		repo = parts[0] + "/" + parts[1]
 	}

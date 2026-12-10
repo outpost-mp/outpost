@@ -351,6 +351,12 @@ document.addEventListener('click', async (e) => {
       case 'model-store': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/store`); toast('Downloading to the controller'); break;
       case 'model-release': if (await askConfirm(`Copy ${el.dataset.name} to a node, then delete it from the controller? It stays in the library; other nodes copy it from that node (or download it from Hugging Face if that node is gone).`)) { const r = await post(`/api/models/${encodeURIComponent(el.dataset.name)}/release`); toast(r && r.pushed ? `Copying to ${r.node}; the controller copy is freed when it arrives` : `Freed controller space; ${r && r.node} already has it`); } break;
       case 'model-unstore': if (await askConfirm(`Delete ${el.dataset.name}'s files from the controller? It stays in the library; nodes that need it download it from Hugging Face. Copies already on nodes stay.`)) { await post(`/api/models/${encodeURIComponent(el.dataset.name)}/unstore`); toast('Freed controller space'); } break;
+      case 'model-sampling': {
+        const m = (models.models || []).find((x) => x.name === el.dataset.name) || {}, s = m.sampling || {};
+        $('smp-model').textContent = m.label || m.name; $('smp-model').dataset.name = m.name;
+        for (const [id, k] of [['temperature', 'temperature'], ['top-p', 'top_p'], ['top-k', 'top_k'], ['min-p', 'min_p']]) $('smp-' + id).value = s[k] ?? '';
+        $('smp-err').classList.add('hidden'); openModal('modal-sampling'); break;
+      }
       case 'model-retry': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/retry`); toast('Resuming download'); break;
       case 'model-delete': if (await askConfirm(`Remove ${el.dataset.name} from the library (and its files from the controller, if stored there)? Copies already on nodes stay; delete those on the node card.`)) await api(`/api/models/${encodeURIComponent(el.dataset.name)}`, { method: 'DELETE' }); break;
       case 'install-tool': { const t = el.dataset.tool; await post(`/api/nodes/${id}/toolchain`, { tool: t, libs: el.dataset.libs === '1' }); toast(el.dataset.libs === '1' ? 'Installing system libraries' : `Downloading ${toolName(t)} to the controller, then the node`); break; }

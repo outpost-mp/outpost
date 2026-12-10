@@ -343,6 +343,10 @@ models (Qwen3.5, Qwen3.6, Qwen3.8, Gemma 4, gpt-oss) need a current llama.cpp bu
   network. Uses controller space; nodes need no internet.
 
 You can switch later: **Free controller space** or **Store on controller** on the library row.
+
+**Download models from.** Settings → Models → *Advanced: where models are downloaded from* replaces `huggingface.co` for the controller and every node (a mirror, a caching proxy, a copy inside your company). Empty keeps Hugging Face. The address must serve the same API and file paths as Hugging Face. Your Hugging Face token is only sent to huggingface.co, never to the address you set, so a gated model cannot be fetched through a mirror that does not serve it openly. Downloads are still checked against the SHA-256 the server publishes. The address is yours to trust: whatever it serves ends up on your nodes. ModelScope has a different API and is not supported. Nodes on an older version refuse a mirror address until updated. The model catalog needs no mirror: the controller keeps the last good catalog it verified in its data folder.
+
+**Sampler settings.** A library row's **Sampler settings…** sets temperature, top-p, top-k and min-p for that model. They apply to chat and `/v1` requests that send no value of their own; anything a request sends wins, and an empty box keeps the model family's default. A row with settings shows *Custom sampling*. Nodes on an older version apply only temperature and top-p.
 Library rows and Hugging Face file lists show a badge per node: **fits in VRAM**,
 **split VRAM + RAM (slower)**, **runs on CPU** (node without a GPU) or **does not fit**. It is an
 estimate: the weights plus a rough KV cache at the suggested context size, not read from the file.

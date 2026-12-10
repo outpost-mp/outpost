@@ -102,6 +102,7 @@ async function loadSettings() {
   $('set-idle-now').textContent = settings.idle_unload_effective ? 'Nodes unload after: ' + settings.idle_unload_effective + (settings.idle_unload ? '' : ' (default)') : '';
   $('set-pooling').checked = !!settings.pooling_enabled;
   $('set-keep-copies').checked = !!settings.keep_model_copies;
+  if (document.activeElement !== $('set-model-source')) $('set-model-source').value = settings.model_source || '';
   $('set-autofree').checked = settings.auto_free !== false;
   $('set-pooling-notice').classList.toggle('hidden', !settings.pooling_notice);
   $('set-agent').checked = settings.agent_mode !== false; $('set-websearch').checked = !!settings.web_search; $('set-chatweb').checked = !!settings.chat_web_search; $('set-clustertools').checked = settings.chat_cluster_tools !== false; $('set-chatsearchwith').value = settings.chat_search_with || ''; $('set-webprivate').checked = !!settings.web_allow_private;
@@ -340,6 +341,11 @@ $('set-localnode').addEventListener('change', () => saveSettings({ local_node: $
 $('set-localonly').addEventListener('change', () => saveSettings({ local_only: $('set-localonly').checked }, $('set-localonly').checked ? 'Local-only mode on' : 'Local-only mode off'));
 $('set-wake').addEventListener('change', () => saveSettings({ wake_for_work: $('set-wake').checked }, $('set-wake').checked ? 'Nodes are woken for waiting tasks' : 'Automatic wake off'));
 $('set-idle-save').onclick = () => saveSettings({ idle_unload: $('set-idle').value.trim() }, 'Idle unload saved');
+$('set-model-source-save').onclick = async () => {
+  const v = $('set-model-source').value.trim();
+  if (v && v !== (settings.model_source || '') && !await askConfirm('Download models from ' + v + '? Whatever it serves is put on your nodes, so use an address you trust.')) return;
+  saveSettings({ model_source: v }, v ? 'Models will be downloaded from ' + v : 'Models will be downloaded from Hugging Face');
+};
 $('set-keep-copies').onchange = (e) => saveSettings({ keep_model_copies: e.target.checked }, e.target.checked ? 'Controller copies kept' : 'Controller copies freed once a node has the model');
 $('set-pooling-save').onclick = () => saveSettings({ pooling_enabled: $('set-pooling').checked }, $('set-pooling').checked ? 'Pooling enabled' : 'Pooling off; pools dissolved');
 $('set-claude-save').onclick = () => saveSettings({ claude_model: $('set-model').value, default_cap_usd: parseFloat($('set-cap').value) || 0 }, 'Claude model and cap saved');

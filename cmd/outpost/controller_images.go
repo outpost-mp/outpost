@@ -312,12 +312,13 @@ func (c *Controller) ensureSDRuntime(ctx context.Context, variant string) (*Runt
 func (c *Controller) resolveImageFiles(ctx context.Context, d *ImageModelDef) ([]ModelFetchFile, error) {
 	var out []ModelFetchFile
 	seen := map[string]bool{}
+	base := c.modelBase()
 	for _, f := range d.Files {
 		c.gens.mu.Lock()
 		ce, ok := c.gens.hf[f.Repo]
 		c.gens.mu.Unlock()
 		if !ok || time.Since(ce.at) > 10*time.Minute {
-			tree, err := hfTree(ctx, f.Repo, c.hfToken())
+			tree, err := hfTree(ctx, base, f.Repo, c.hfTokenFor(base))
 			if err != nil {
 				return nil, err
 			}
@@ -352,7 +353,7 @@ func (c *Controller) resolveImageFiles(ctx context.Context, d *ImageModelDef) ([
 		if e.LFS != nil && e.LFS.Size > 0 {
 			size = e.LFS.Size
 		}
-		out = append(out, ModelFetchFile{ModelFile: ModelFile{Path: name, SHA256: sum, Bytes: size}, URL: hfURL(f.Repo, p)})
+		out = append(out, ModelFetchFile{ModelFile: ModelFile{Path: name, SHA256: sum, Bytes: size}, URL: hfURLAt(base, f.Repo, p)})
 	}
 	return out, nil
 }
@@ -429,7 +430,7 @@ func (c *Controller) ensureSDOnNode(ctx context.Context, id string, d *ImageMode
 			return fmt.Errorf("looking up %s: %w", d.Label, err)
 		}
 		c.setNodeOp(id, OpStatus{Op: "model.fetch", Target: d.Dir(), State: "downloading", BytesTotal: totalFetch(fetch)})
-		if err := nc.send("model.fetch", ModelFetch{Name: d.Dir(), Files: fetch, Token: c.hfToken(), Reclaim: c.reclaimFor(id, d.Dir())}); err != nil {
+		if err := nc.send("model.fetch", ModelFetch{Name: d.Dir(), Files: fetch, Base: c.modelBase(), Token: c.hfTokenFor(c.modelBase()), Reclaim: c.reclaimFor(id, d.Dir())}); err != nil {
 			return err
 		}
 		if err := c.waitNodeOp(ctx, id, "model.fetch", d.Dir(), 24*time.Hour); err != nil {
