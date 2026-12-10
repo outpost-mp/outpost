@@ -77,7 +77,8 @@ def check_pick_best(lab, nodes):
         vram = sum(g.get("vram_bytes", 0) for g in gpus)
         if best.get("fit") == "no":
             lab.fail(f"{name}: best pick {best.get('name')} is marked as not fitting")
-        elif vram and best.get("fit") == "ram" and not best.get("unified"):
+        # A node that measured its GPU as slower than its CPU (Intel Mac with Metal) is meant to pick the CPU.
+        elif vram and best.get("fit") == "ram" and not best.get("unified") and not (h.get("gpu_check") or {}).get("slower"):
             lab.fail(f"{name}: has {vram >> 30} GiB of GPU memory but the best pick "
                      f"{best.get('name')} would run on the CPU")
         else:
