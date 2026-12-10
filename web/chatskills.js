@@ -84,7 +84,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') skillMenuC
 function skillRender() {
   const run = $('chat-run').classList.contains('on');
   setHTML('chat-chips', (chatSkill ? `<button type="button" class="chat-pill on" data-sk-chip="skill" title="Remove" aria-label="${SKILLS[chatSkill].name} skill on. Remove">${SKILLS[chatSkill].icon} ${SKILLS[chatSkill].name} ✕</button>` : '')
-    + (run ? '<button type="button" class="chat-pill on" data-sk-chip="run" title="Turn off" aria-label="Run code on. Turn off">▶ Run code ✕</button>' : '')
+    + (run ? '<button type="button" class="chat-pill on" data-sk-chip="run" title="Turn off" aria-label="Run code on. Turn off">▶<span class="hide-ph"> Run code</span> ✕</button>' : '')
     + shChatChips() + (typeof cnChips === 'function' ? cnChips() : ''));
   const g = !chatSkill && !skillCardState ? skillGuess($('chat-text').value) : null;
   const show = g && skillDismissed !== $('chat-text').value;

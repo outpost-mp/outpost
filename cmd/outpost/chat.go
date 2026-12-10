@@ -112,12 +112,13 @@ type Chat struct {
 	Archived bool `json:"archived,omitempty"`
 	// Instructions are this chat's standing rules, added to the system prompt.
 	Instructions string   `json:"instructions,omitempty"`
-	Busy         string   `json:"busy,omitempty"`       // "" | waiting | answering (not saved meaningfully; reset at load)
-	MemTries     int      `json:"mem_tries,omitempty"`  // answers that asked for a memory suggestion (memory.go)
-	Connectors   []string `json:"connectors,omitempty"` // connectors (connectors.go) this chat may use
-	RunCode      bool     `json:"run_code,omitempty"`   // the model may run code on an exec node (chat_run.go)
-	RunOn        string   `json:"run_on,omitempty"`     // while Busy is "running": the node running it
-	Stashes      []string `json:"stashes,omitempty"`    // stashes searched before each answer (stash_chat.go)
+	Busy         string   `json:"busy,omitempty"`          // "" | waiting | answering (not saved meaningfully; reset at load)
+	MemTries     int      `json:"mem_tries,omitempty"`     // answers that asked for a memory suggestion (memory.go)
+	Connectors   []string `json:"connectors,omitempty"`    // connectors (connectors.go) this chat may use
+	RunCode      bool     `json:"run_code,omitempty"`      // the model may run code on an exec node (chat_run.go)
+	RunCodeAuto  bool     `json:"run_code_auto,omitempty"` // Run code was on from the start (some node allows commands), not chosen by the owner: quiet when it cannot be used
+	RunOn        string   `json:"run_on,omitempty"`        // while Busy is "running": the node running it
+	Stashes      []string `json:"stashes,omitempty"`       // stashes searched before each answer (stash_chat.go)
 	// OffersDeclined are setting offers the owner said Not now to here (setting_offers.go).
 	OffersDeclined []string `json:"offers_declined,omitempty"`
 	// Research is the live state of a research answer while it works (research.go).
@@ -330,7 +331,7 @@ type chatReq struct {
 	ReplyTo string        `json:"reply_to"` // a message of this chat to quote (follow-ups only)
 	// Instructions (new chats only): nil takes the default from Settings.
 	Instructions *string  `json:"instructions"`
-	RunCode      bool     `json:"run_code"`   // new chats only: start with Run code on
+	RunCode      *bool    `json:"run_code"`   // new chats only: nil starts a plain chat with Run code on when some node allows commands; true or false decides
 	Need         string   `json:"need"`       // coding | vision | general: answer for this need (Auto only)
 	Stashes      []string `json:"stashes"`    // new chats only: stashes to search
 	Connectors   []string `json:"connectors"` // new chats only: connectors to use (connectors.go)
@@ -405,7 +406,14 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := time.Now()
-	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, ParentID: req.ParentID, Title: chatTitle(firstNonEmpty(req.Text, "Image")), AutoTitle: req.ProjectID == "" && req.ParentID == "", Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, RunCode: req.RunCode, Stashes: c.validStashIDsFor(c.me(r).ID, req.Stashes), Connectors: c.validConnectorIDs(c.me(r), req.Connectors), Created: now, Updated: now, dir: c.chatsDir()}
+	ch := &Chat{ID: newID("chat"), Owner: c.me(r).ID, ParentID: req.ParentID, Title: chatTitle(firstNonEmpty(req.Text, "Image")), AutoTitle: req.ProjectID == "" && req.ParentID == "", Node: firstNonEmpty(req.Node, "auto"), ProjectID: req.ProjectID, Stashes: c.validStashIDsFor(c.me(r).ID, req.Stashes), Connectors: c.validConnectorIDs(c.me(r), req.Connectors), Created: now, Updated: now, dir: c.chatsDir()}
+	switch {
+	case req.RunCode != nil:
+		ch.RunCode = *req.RunCode
+	case req.ProjectID == "" && req.ParentID == "" && !req.Command && len(c.execNodesForOwner(ch.Owner)) > 0:
+		// Run code is on from the start when the owner has a node that allows commands (chat_run.go).
+		ch.RunCode, ch.RunCodeAuto = true, true
+	}
 	if req.Instructions != nil {
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	} else {

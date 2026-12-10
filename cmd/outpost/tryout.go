@@ -81,7 +81,7 @@ func (c *Controller) tryoutPrompts(uid string, n int) []TryoutItem {
 	c.chatMu.Lock()
 	for _, ch := range c.chats {
 		ch.mu.Lock()
-		if owns(uid, ch.Owner) && !ch.Archived && ch.ProjectID == "" && len(ch.Connectors) == 0 && !ch.RunCode && len(ch.Stashes) == 0 {
+		if owns(uid, ch.Owner) && !ch.Archived && ch.ProjectID == "" && len(ch.Connectors) == 0 && !chatRanCode(ch) && len(ch.Stashes) == 0 {
 			if it, ok := lastTurnPair(ch); ok {
 				picks = append(picks, pick{ch.Updated, it})
 			}
@@ -263,4 +263,15 @@ func (c *Controller) handleTryoutStop(w http.ResponseWriter, r *http.Request) {
 	st.mu.Unlock()
 	t.cancel()
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// chatRanCode: a program ran in this chat (its prompts may hold private data). Run code merely being on
+// does not count, since new chats start with it on.
+func chatRanCode(ch *Chat) bool {
+	for _, m := range ch.Messages {
+		if len(m.Runs) > 0 {
+			return true
+		}
+	}
+	return false
 }

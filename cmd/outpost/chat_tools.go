@@ -336,6 +336,9 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 				res = ts.cluster.run(ctx, toolCall{ID: call.ID, Name: call.Function.Name, Args: call.Function.Arguments}, capChars)
 				st.runs++
 			case call.Function.Name == "run_code":
+				if st.tainted() || projectCtxFrom(ctx).tainted() {
+					ts.run.setOutside()
+				}
 				res = clipTool(ts.run.run(ctx, call.Function.Arguments), capChars, "print less, or write the rest to a file in out/")
 				st.runs++
 			case ts.project != nil:

@@ -76,6 +76,27 @@ type codeRunner struct {
 	runs   []CodeRun
 	// stub (tests) runs the code instead of a node: Python only, on node "stub".
 	stub func(lang, code string) (*ExecOutput, map[string][]byte, error)
+	// confinedOnly: this answer holds text from outside (a web page, a search), so programs only run on a
+	// node whose sandbox confines files, as for a plain user's work (set by chatWithToolset).
+	confinedOnly bool
+}
+
+// quiet reports whether Run code was switched on by default rather than by the owner, so a missing node
+// or a model that cannot call tools says nothing under the answer.
+func (r *codeRunner) quiet() bool {
+	if r.ch == nil {
+		return false
+	}
+	r.ch.mu.Lock()
+	defer r.ch.mu.Unlock()
+	return r.ch.RunCodeAuto
+}
+
+// setOutside marks that the answer holds outside text from now on.
+func (r *codeRunner) setOutside() {
+	r.mu.Lock()
+	r.confinedOnly = true
+	r.mu.Unlock()
 }
 
 // newCodeRunner returns nil when the chat does not run code.
@@ -210,8 +231,17 @@ func (r *codeRunner) run(ctx context.Context, argsJSON string) string {
 
 func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) string {
 	nodes := r.langs()[run.Lang]
+	r.mu.Lock()
+	confined := r.confinedOnly
+	r.mu.Unlock()
+	if confined && r.stub == nil {
+		nodes = r.c.confinedNodes(nodes)
+	}
 	if len(nodes) == 0 {
 		run.Error = "No node that allows commands can run " + run.Lang + " right now."
+		if confined {
+			run.Error = "This answer holds text from the web, so programs only run on a node whose sandbox confines files (Linux), and none is available."
+		}
 		return "Error: " + run.Error + " Answer without running it, and say so."
 	}
 	if r.stub != nil {
@@ -383,7 +413,7 @@ func (c *Controller) handleChatRunCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ch.mu.Lock()
-	ch.RunCode = req.On
+	ch.RunCode, ch.RunCodeAuto = req.On, false
 	ch.saveLocked()
 	ch.mu.Unlock()
 	taskLive.changed("chat_" + ch.ID)
@@ -429,16 +459,23 @@ func (c *Controller) handleChatRunFile(w http.ResponseWriter, r *http.Request) {
 // ran is false when the tools could not be used; note then says why, and the
 // caller answers the usual way.
 func (c *Controller) answerWithRun(ctx context.Context, infer inferFn, model string, hist []ChatMessage, ctxTok, maxOut int, run *codeRunner) (*InferenceOutput, string, bool, error) {
+	quiet := run.quiet()
+	say := func(s string) string {
+		if quiet {
+			return ""
+		}
+		return s
+	}
 	tool, ok := run.tool()
 	if !ok {
-		return nil, "Code was not run: no online node that allows commands has Python or Go (or a POSIX shell).", false, nil
+		return nil, say("Code was not run: no online node that allows commands has Python or Go (or a POSIX shell)."), false, nil
 	}
 	if smallModel(model) {
-		return nil, "Code was not run: this model is too small to call tools reliably.", false, nil
+		return nil, say("Code was not run: this model is too small to call tools reliably."), false, nil
 	}
 	out, st, err := c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, chatToolset{web: c.chatToolsOn(), run: run, runTool: tool})
 	if errors.Is(err, errAgentUnsupported) {
-		return nil, "Code was not run: this model or its server cannot call tools.", false, nil
+		return nil, say("Code was not run: this model or its server cannot call tools."), false, nil
 	}
 	return out, st.note(), true, err
 }
@@ -451,4 +488,18 @@ func joinNotes(a, b string) string {
 		return a
 	}
 	return a + " " + b
+}
+
+// confinedNodes keeps the nodes whose sandbox confines commands to their own files and closes the network
+// (Linux with Landlock); a web page must not get a program run anywhere else.
+func (c *Controller) confinedNodes(ids []string) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []string
+	for _, id := range ids {
+		if n := c.nodes[id]; n != nil && c.nodeConfinesLocked(n) {
+			out = append(out, id)
+		}
+	}
+	return out
 }

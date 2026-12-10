@@ -2,7 +2,7 @@
 // Chat page. Plain script, no modules: shares globals with app.js and loads after it (see index.html).
 
 // ---------- chat (chat.go) ----------
-let chatESAt = 0, chatConnLost = false, chatES = null, chatESId = '', chatCur = null, chatLive = {}, chatLast = null, chatPickOpen = false, chatEditing = null, chatReplyTo = '', chatPendingInstr = null, chatPendingRun = false, chatPendingStash = [];
+let chatESAt = 0, chatConnLost = false, chatES = null, chatESId = '', chatCur = null, chatLive = {}, chatLast = null, chatPickOpen = false, chatEditing = null, chatReplyTo = '', chatPendingInstr = null, chatPendingRun = null, chatPendingStash = [];
 // The conversation view serves two pages: the Chat page (chats with no project) and the project page, where it
 // is moved into the middle of the page (project.js pjPlaceChat). chatProject is the project id while it shows one
 // of a project's conversations; chatWant is the chat id it should show ('' is a new, empty one).
@@ -14,7 +14,7 @@ const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
 const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
 const chatPhone = () => window.matchMedia('(max-width: 700px)').matches;
-function chatReset() { chatCur = null; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
+function chatReset() { chatCur = null; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
   pjModeSet('ask', true);
@@ -225,15 +225,17 @@ function chatButtons() {
   const instr = chatCur ? chatCur.instructions : chatPendingInstr;
   $('chat-instr-btn').classList.remove('hidden');
   $('chat-instr-btn').classList.toggle('on', !!instr);
-  const run = chatCur ? !!chatCur.run_code : chatPendingRun;
+  const run = chatCur ? !!chatCur.run_code : chatRunPending();
   $('chat-run').classList.toggle('on', run);
   $('chat-run').setAttribute('aria-pressed', String(run));
   setHTML('chat-run', `▶<span class="hide-ph"> Run code${run ? ': on' : ''}</span>`);
   $('chat-run').setAttribute('aria-label', 'Run code');
   chatPolishButtons();
 }
+// A new chat starts with Run code on when some node allows commands (the server does the same); touching the switch decides.
+function chatRunPending() { return chatPendingRun !== null ? chatPendingRun : !chatProject && !!state && execCount() > 0; }
 async function chatRunToggle() {
-  if (!chatCur) { chatPendingRun = !chatPendingRun; chatButtons(); if (chatPendingRun) chatRunHint(); return; }
+  if (!chatCur) { chatPendingRun = !chatRunPending(); chatButtons(); if (chatPendingRun) chatRunHint(); return; }
   try {
     const r = await post(`/api/chats/${chatCur.id}/runcode`, { on: !chatCur.run_code });
     chatCur.run_code = !chatCur.run_code; chatButtons();
@@ -637,7 +639,7 @@ async function chatSend() {
     if (!chatCur) {
       const body = { text, node, images, docs };
       if (chatPendingInstr !== null) body.instructions = chatPendingInstr;
-      if (chatPendingRun) body.run_code = true;
+      if (chatPendingRun !== null) body.run_code = chatPendingRun;
       if (chatPendingStash.length) body.stashes = chatPendingStash;
       if (typeof cnPending !== 'undefined' && cnPending.length) body.connectors = cnPending;
       if (chatProject) body.project_id = chatProject;
