@@ -188,6 +188,14 @@ the built-in node on the controller never sleeps.
   Outpost.
 
 
+## Several nodes at once, and a node's history
+
+**Select nodes.** Every row on the Nodes page has a tick box, and each group (Needs attention, Healthy, Offline) has a *select all* beside its title. Once something is ticked, a bar appears above the list: **Pause…**, **Resume**, **Wake**, **Unload model**, **Update** and **Restart**, each with the number of ticked nodes it applies to (for example Wake only counts offline nodes that can be woken). *Select all N shown* follows the filters, so "Offline" plus "Select all" plus Wake wakes every sleeping node. Unload and Restart ask once before they run; Pause now asks if work is running. The actions use the same routes as the buttons in a node's details, four nodes at a time, and a line under the bar says how many finished and names each node that failed and why. Only the nodes that fit an action are touched.
+
+**Update** from the bar goes through the same canary rollout as *Update all*: one node per platform first, the rest only after it passes its check, and a failed one is rolled back. Offline nodes and nodes already on the newest uploaded release are skipped and named in the result. Only one rollout runs at a time.
+
+**History.** A node's details show a *History* list under Recent jobs: connected, connection lost, model loaded, load failed (with the error text), model unloaded, update sent, updated, update failed, rollback, restart, pause, resume, went to sleep, woke, did not wake. The controller keeps the last 200 events and 30 days per node in `node_events.json` in its data folder (backups include it); removing a node deletes its history. Nodes keep nothing, and the list holds only node events, never prompts or chat text. `GET /api/nodes/{id}/events` (admin only) returns it, newest first. It records what happens from this version on.
+
 ## Last-hour charts and GPU temperature
 
 The node's details (click its row on the Nodes page, or its › button) show a *Last hour* box with one row per

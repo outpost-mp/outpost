@@ -179,6 +179,7 @@ func (c *Controller) sleepRequestLocked(id string, nc *nodeConn, now time.Time) 
 		return
 	}
 	n.AsleepSince, n.WakeFailed = &now, false
+	c.recordNodeEvent(id, "sleep", "Went to sleep (idle)", "")
 	delete(c.conns, id)
 	delete(c.woken, id)
 	delete(c.wakeTry, id)
@@ -202,6 +203,7 @@ func (c *Controller) sleepRequestLocked(id string, nc *nodeConn, now time.Time) 
 // The caller saves nodes.json.
 func (c *Controller) nodeAwakeLocked(n *NodeRec, now time.Time) {
 	if n.AsleepSince != nil {
+		c.recordNodeEvent(n.ID, "wake", "Awake again", "")
 		log.Printf("node %s (%s) is awake again after %s asleep", n.ID, displayName(n), now.Sub(*n.AsleepSince).Round(time.Second))
 	}
 	n.AsleepSince, n.WakeFailed = nil, false
@@ -243,6 +245,7 @@ func (c *Controller) sweepSleepLocked(now time.Time) {
 		}
 		delete(c.wakeTry, id)
 		n.WakeFailed = true
+		c.recordNodeEvent(id, "wake_failed", "Did not wake", "No answer to Wake-on-LAN in time")
 		c.saveNodesLocked()
 		name := displayName(n)
 		log.Printf("node %s (%s) was asleep and did not answer Wake-on-LAN within %s", id, name, wakeGrace)

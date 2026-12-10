@@ -193,6 +193,7 @@ func (c *Controller) startNodeUpdate(id string) error {
 		return errors.New("not updating: " + strings.Join(probs, "; "))
 	}
 	c.updates[id] = &UpdateStatus{Version: rel.Version, State: "sent", BytesTotal: rel.Bytes, Updated: time.Now()}
+	c.recordNodeEvent(id, "update", "Update to "+rel.Version+" sent", "")
 	msg := NodeUpdate{Version: rel.Version, Platform: rel.Platform, SHA256: rel.SHA256, Bytes: rel.Bytes}
 	c.mu.Unlock()
 	log.Printf("node %s: update to %s requested", id, rel.Version)
@@ -216,6 +217,53 @@ func (c *Controller) handleUpdateAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"started": 1, "canary": c.nodeLabel(canary), "waiting": len(ids) - 1})
+}
+
+// handleUpdateSelected is "Update" on ticked nodes: POST /api/nodes/update {"ids":["a","b"]}.
+// It goes through the same canary rollout as Update all (one node per platform first, the rest only
+// after it passes, rolled back if it fails), so ticking nodes never skips that guard. Nodes that are
+// offline, built in, or already current are left out and named in "skipped".
+func (c *Controller) handleUpdateSelected(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil || len(req.IDs) == 0 || len(req.IDs) > 1000 {
+		writeJSON(w, 400, map[string]string{"error": "pick at least one node"})
+		return
+	}
+	type skip struct {
+		ID     string `json:"id"`
+		Reason string `json:"reason"`
+	}
+	var ids []string
+	var skipped []skip
+	seen := map[string]bool{}
+	c.mu.Lock()
+	for _, id := range req.IDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		n := c.nodes[id]
+		switch {
+		case n == nil:
+			skipped = append(skipped, skip{id, "no such node"})
+		case c.conns[id] == nil:
+			skipped = append(skipped, skip{id, "offline"})
+		case c.updateCandidateLocked(n) == nil:
+			skipped = append(skipped, skip{id, "already up to date or no release for it"})
+		default:
+			ids = append(ids, id)
+		}
+	}
+	c.mu.Unlock()
+	sort.Strings(ids)
+	canary, err := c.startRollout(ids)
+	if err != nil {
+		writeJSON(w, 409, map[string]any{"error": err.Error(), "skipped": skipped})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"started": 1, "canary": c.nodeLabel(canary), "waiting": len(ids) - 1, "skipped": skipped})
 }
 
 // handleUpdateController installs the release for the controller's own
@@ -297,6 +345,7 @@ func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) 
 	if to != "" && nc != nil && running == 0 {
 		c.holdAfterRollbackLocked(n.Hello.AgentVersion)
 		c.updates[id] = &UpdateStatus{Version: to, State: "sent", Updated: time.Now()}
+		c.recordNodeEvent(id, "rollback", "Rollback to "+to+" sent", "")
 	}
 	c.mu.Unlock()
 	switch {
@@ -357,6 +406,7 @@ func (c *Controller) handleRestartNode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 502, map[string]string{"error": err.Error()})
 		return
 	}
+	c.recordNodeEvent(id, "restart", "Restart asked from the web UI", "")
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -407,6 +457,11 @@ func (c *Controller) handlePauseNode(w http.ResponseWriter, r *http.Request) {
 	if err := nc.send("node.pause", req); err != nil {
 		writeJSON(w, 502, map[string]string{"error": err.Error()})
 		return
+	}
+	if req.Mode == "resume" {
+		c.recordNodeEvent(id, "resume", "Resumed", "")
+	} else {
+		c.recordNodeEvent(id, "pause", "Paused ("+req.Mode+")", "")
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

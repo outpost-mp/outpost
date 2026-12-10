@@ -1,0 +1,116 @@
+package main
+
+// Node events: a short timeline of what happened to each node (connected,
+// dropped, model loaded or failed, update, rollback, restart, pause, sleep,
+// wake), shown as "History" in the node details. Kept on the controller in
+// node_events.json: at most nodeEventsMax events and nodeEventsAge per node.
+// It holds only node events (names of models and error texts from the node),
+// never prompts or chat text. The store has its own leaf lock and never takes
+// c.mu, so it is safe to call with c.mu held.
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+const (
+	nodeEventsMax     = 200
+	nodeEventsAge     = 30 * 24 * time.Hour
+	nodeEventsErrMax  = 300
+	nodeEventsTextMax = 160
+)
+
+type nodeEvent struct {
+	T     time.Time `json:"t"`
+	Kind  string    `json:"kind"`            // connected, disconnected, load, load_failed, unload, update, update_failed, rollback, restart, pause, resume, sleep, wake, wake_failed
+	Text  string    `json:"text,omitempty"`  // short, for people
+	Error string    `json:"error,omitempty"` // the node's error text, clipped
+}
+
+type nodeEvents struct {
+	mu     sync.Mutex
+	path   string
+	events map[string][]nodeEvent
+}
+
+func (c *Controller) nodeEventsStore() *nodeEvents {
+	c.eventsOnce.Do(func() {
+		e := &nodeEvents{path: filepath.Join(c.dataDir, "node_events.json"), events: map[string][]nodeEvent{}}
+		if b, err := os.ReadFile(e.path); err == nil {
+			_ = json.Unmarshal(b, &e.events)
+		}
+		c.nodeEv = e
+	})
+	return c.nodeEv
+}
+
+func trimNodeEvents(list []nodeEvent, now time.Time) []nodeEvent {
+	cut := 0
+	for cut < len(list) && now.Sub(list[cut].T) > nodeEventsAge {
+		cut++
+	}
+	list = list[cut:]
+	if len(list) > nodeEventsMax {
+		list = list[len(list)-nodeEventsMax:]
+	}
+	return list
+}
+
+// recordNodeEvent adds one event to a node's timeline. Safe with c.mu held.
+func (c *Controller) recordNodeEvent(node, kind, text, errText string) {
+	if node == "" {
+		return
+	}
+	e := c.nodeEventsStore()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := time.Now()
+	ev := nodeEvent{T: now, Kind: kind, Text: clipAudit(text, nodeEventsTextMax), Error: clipAudit(errText, nodeEventsErrMax)}
+	e.events[node] = append(trimNodeEvents(e.events[node], now), ev)
+	e.saveLocked(c)
+}
+
+func (e *nodeEvents) saveLocked(c *Controller) {
+	if c.dataDir == "" { // a test controller without a data folder must not write into the working directory
+		return
+	}
+	if b, err := json.Marshal(e.events); err == nil {
+		c.files.write(e.path, b, 0o600, false)
+	}
+}
+
+// forgetNodeEvents drops a removed node's timeline.
+func (c *Controller) forgetNodeEvents(node string) {
+	e := c.nodeEventsStore()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := e.events[node]; ok {
+		delete(e.events, node)
+		e.saveLocked(c)
+	}
+}
+
+// handleNodeEvents: GET /api/nodes/{id}/events, newest first. Admin only.
+func (c *Controller) handleNodeEvents(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	c.mu.Lock()
+	_, ok := c.nodes[id]
+	c.mu.Unlock()
+	if !ok {
+		writeJSON(w, 404, map[string]string{"error": "no such node"})
+		return
+	}
+	e := c.nodeEventsStore()
+	e.mu.Lock()
+	list := trimNodeEvents(append([]nodeEvent(nil), e.events[id]...), time.Now())
+	e.mu.Unlock()
+	out := make([]nodeEvent, 0, len(list))
+	for i := len(list) - 1; i >= 0; i-- {
+		out = append(out, list[i])
+	}
+	writeJSON(w, 200, map[string]any{"events": out})
+}

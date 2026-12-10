@@ -60,6 +60,16 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 	if prev != nil {
 		view.LastFailure = prev.LastFailure
 	}
+	if prev == nil || prev.State != st.State || prev.Op != st.Op || prev.Target != st.Target {
+		switch {
+		case st.Op == "model.load" && (st.State == "ready" || st.State == "done"):
+			c.recordNodeEvent(nodeID, "load", "Loaded "+st.Target, "")
+		case st.State == "failed" && (st.Op == "model.load" || st.Op == "runtime" || st.Op == "model.fetch" || st.Op == "model.push"):
+			c.recordNodeEvent(nodeID, "load_failed", opEventText(st), st.Error)
+		case st.Op == "model.unload" && (st.State == "ready" || st.State == "done"):
+			c.recordNodeEvent(nodeID, "unload", "Model unloaded", "")
+		}
+	}
 	switch {
 	case st.State == "failed" && (st.Op == "model.load" || st.Op == "model.push" || st.Op == "runtime" || st.Op == "model.fetch"):
 		f := &opFailure{Op: st.Op, Error: st.Error, At: time.Now(), Count: 1}
@@ -612,4 +622,17 @@ func (c *Controller) withBuildHint(id, model string, err error) string {
 	}
 	c.mu.Unlock()
 	return fmt.Sprintf("%v. This model is marked as needing a special llama.cpp build (%s), and the node runs %s. Outpost installs the newest official release for such models, so if that one is too old the model cannot load until llama.cpp supports it.", err, ce.NeedsBuild, have)
+}
+
+// opEventText is the short line for a failed node operation in the node's history.
+func opEventText(st OpStatus) string {
+	switch st.Op {
+	case "model.load":
+		return "Loading " + st.Target + " failed"
+	case "runtime":
+		return "Installing llama.cpp failed"
+	case "model.push":
+		return "Copying " + st.Target + " failed"
+	}
+	return "Getting " + st.Target + " failed"
 }
