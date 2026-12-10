@@ -17,7 +17,8 @@ func TestControllerDownloadChecksTheHuggingFaceChecksum(t *testing.T) {
 		c := chatController(t)
 		m := &ModelRec{Name: "coder", Repo: "acme/coder-GGUF", HFFiles: []string{"coder-Q4_K_M.gguf"}, Storage: "controller", Status: "downloading"}
 		c.models[m.Name] = m
-		c.downloadModel(context.Background(), m)
+		m.gen = 1
+		c.downloadModel(context.Background(), m, 1)
 		c.mu.Lock()
 		status, errMsg := m.Status, m.Error
 		c.mu.Unlock()

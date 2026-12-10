@@ -248,7 +248,18 @@ type ModelRec struct {
 	TierGuess  string      `json:"tier_guess,omitempty"` // filled in for the UI
 	Shape      *ModelShape `json:"shape,omitempty"`      // from the GGUF header, for the context-size estimate
 	Sampling   *Sampler    `json:"sampling,omitempty"`   // admin-set sampler defaults for this model (model_sampler.go)
+	// Where a controller-stored model came from when it is not Hugging Face (model_url.go, model_upload.go):
+	// "url" (downloaded from SourceURLs, one per file) or "upload" (sent from the browser). Both have no Repo.
+	Source     string   `json:"source,omitempty"`
+	SourceURLs []string `json:"source_urls,omitempty"`
+	WantSHA    string   `json:"want_sha256,omitempty"` // optional SHA-256 the user gave for a single-file URL download
+	AllowLocal bool     `json:"allow_local,omitempty"` // the URL may name an address on the local network
 	cancel     context.CancelFunc
+	gen        int               // bumped by every start, so a cancelled run cannot change the record of a newer one
+	running    chan struct{}     // closed when the latest run's goroutine has exited
+	uploading  bool              // a chunk is being written (model_upload.go)
+	hashers    map[int]*upHasher // running SHA-256 of each upload file, fed while it is written
+	Hashing    bool              `json:"hashing,omitempty"` // an uploaded file is being checked (model_upload.go); not kept across restarts
 }
 
 // hasVision reports whether the model comes with a vision projector file.
@@ -281,13 +292,19 @@ func (c *Controller) loadModels() {
 		if m.Storage == "" {
 			m.Storage = "controller"
 		}
-		if m.Status == "downloading" || m.Status == "resolving" {
+		if m.Status == "downloading" && m.Storage != "direct" {
+			m.Status, m.Error = "paused", "stopped by a controller restart; click Resume to continue"
+		} else if m.Status == "downloading" || m.Status == "resolving" {
 			m.Status, m.Error = "failed", "interrupted by a controller restart; click Retry to resume"
 		}
 		if m.Storage != "direct" && m.Status == "ready" && len(m.Files) > 0 && !modelFilesPresent(filepath.Join(c.modelsStoreDir(), e.Name()), m.Files) {
 			// A model record restored from a backup (the files are not in a normal backup) or files deleted by hand.
 			m.Status, m.Error = "failed", "the model files are missing on the controller; click Retry to download them again"
+			if m.Source == "upload" {
+				m.Error = "the model files are missing on the controller; upload them again"
+			}
 		}
+		m.Hashing = false
 		m.Vision = m.hasVision()
 		m.Embedding = isEmbeddingName(m.Name)
 		m.Speech = isSpeechName(m.Name)
@@ -349,6 +366,10 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 		MMProj    string   `json:"mmproj"` // optional vision projector file of a custom repo
 		Name      string   `json:"name"`
 		Storage   string   `json:"storage"` // "direct" (default) or "controller"
+		// Download from URL (model_url.go): a direct link to a .gguf file, stored on the controller.
+		URL        string `json:"url"`
+		SHA256     string `json:"sha256"`      // optional, single-file URLs only
+		AllowLocal bool   `json:"allow_local"` // the address may be on the local network
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
@@ -358,7 +379,12 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 	if req.Storage == "controller" {
 		m.Storage = "controller"
 	}
-	if req.CatalogID != "" {
+	if req.URL != "" {
+		if err := c.prepareURLModel(r.Context(), m, req.URL, req.SHA256, req.Name, req.AllowLocal); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	} else if req.CatalogID != "" {
 		var ce *CatalogEntry
 		cat := catalogNow()
 		for i := range cat {
@@ -423,12 +449,22 @@ func (c *Controller) setModelProgress(m *ModelRec, done, total int64) {
 	c.mu.Unlock()
 }
 
-// downloadModel fetches each file from Hugging Face, resuming .part files.
-func (c *Controller) downloadModel(ctx context.Context, m *ModelRec) {
+// downloadModel fetches each file of a controller-stored model, from Hugging Face (or the address set
+// in Settings) or from the URLs of a "Download from URL" model, resuming .part files. gen is the run's
+// number (startModelWorkLocked): a run that was paused, restarted or removed changes nothing.
+func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 	dir := filepath.Join(c.modelsStoreDir(), m.Name)
 	_ = os.MkdirAll(dir, 0o755)
+	c.mu.Lock()
+	urlSrc, urls, allowLocal, wantOne := m.Source == "url", append([]string{}, m.SourceURLs...), m.AllowLocal, m.WantSHA
+	repo, hfFiles := m.Repo, append([]string{}, m.HFFiles...)
+	c.mu.Unlock()
 	fail := func(err error) {
 		c.mu.Lock()
+		if !c.modelCurrent(m, gen) || m.Status == "paused" {
+			c.mu.Unlock() // paused or replaced: the partial files stay, nothing is reported
+			return
+		}
 		m.Status, m.Error = "failed", err.Error()
 		if ctx.Err() != nil {
 			m.Error = "cancelled"
@@ -443,11 +479,29 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec) {
 	base := c.modelBase()
 	token := c.hfTokenFor(base)
 	client := &http.Client{}
+	srcURL := func(i int) string { return hfURLAt(base, repo, hfFiles[i]) }
+	if urlSrc {
+		token, client = "", urlClient(allowLocal)
+		srcURL = func(i int) string { return urls[i] }
+		if len(urls) > 0 {
+			ctx = withSourceName(ctx, urlHost(urls[0]))
+		}
+	}
 	// Sizes first, so progress covers all parts.
-	sizes := make([]int64, len(m.HFFiles))
+	sizes := make([]int64, len(hfFiles))
 	var total int64
-	for i, f := range m.HFFiles {
-		req, _ := http.NewRequestWithContext(ctx, "HEAD", hfURLAt(base, m.Repo, f), nil)
+	for i, f := range hfFiles {
+		if urlSrc {
+			p, err := probeURL(ctx, client, urls[i])
+			if err != nil {
+				fail(err)
+				return
+			}
+			sizes[i] = p.Bytes
+			total += p.Bytes
+			continue
+		}
+		req, _ := http.NewRequestWithContext(ctx, "HEAD", srcURL(i), nil)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -468,18 +522,35 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec) {
 		sizes[i] = resp.ContentLength
 		total += resp.ContentLength
 	}
-	if free := diskFree(c.modelsStoreDir()); free > 0 && uint64(total) > free {
-		fail(fmt.Errorf("not enough disk space on the controller: need %s, have %s", humanBytes(total), humanBytes(int64(free))))
+	// Bytes already on disk from an earlier run do not need room again.
+	var have int64
+	for i, f := range hfFiles {
+		local := filepath.Join(dir, path.Base(f))
+		if st, err := os.Stat(local); err == nil {
+			have += min(st.Size(), sizes[i])
+		} else if st, err := os.Stat(local + ".part"); err == nil {
+			have += min(st.Size(), sizes[i])
+		}
+	}
+	if free := diskFree(c.modelsStoreDir()); free > 0 && uint64(total-have) > free {
+		fail(fmt.Errorf("not enough disk space on the controller: need %s, have %s", humanBytes(total-have), humanBytes(int64(free))))
 		return
 	}
 	c.setModelProgress(m, 0, total)
-	wants := hfWantSums(ctx, base, m.Repo, token, m.HFFiles) // "" where Hugging Face publishes none (small files) or the lookup failed
+	wants := make([]string, len(hfFiles)) // "" where the source publishes none (small files) or the lookup failed
+	if urlSrc {
+		if len(hfFiles) == 1 {
+			wants[0] = wantOne
+		}
+	} else {
+		wants = hfWantSums(ctx, base, repo, token, hfFiles)
+	}
 	var files []ModelFile
 	var before int64
-	for i, f := range m.HFFiles {
+	for i, f := range hfFiles {
 		local := path.Base(f)
 		dst := filepath.Join(dir, local)
-		sum, err := downloadResumable(ctx, client, hfURLAt(base, m.Repo, f), token, dst, sizes[i], func(d int64) {
+		sum, err := downloadResumable(ctx, client, srcURL(i), token, dst, sizes[i], func(d int64) {
 			c.setModelProgress(m, before+d, total)
 		})
 		if err != nil {
@@ -488,14 +559,18 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec) {
 		}
 		if wants[i] != "" && !strings.EqualFold(sum, wants[i]) {
 			os.Remove(dst)
-			fail(fmt.Errorf("%s does not match the checksum Hugging Face publishes for it; the file was removed, click Retry", local))
+			fail(fmt.Errorf("%s does not match the checksum %s; the file was removed, click Retry", local, map[bool]string{true: "you gave", false: srcName(base) + " publishes for it"}[urlSrc]))
 			return
 		}
 		before += sizes[i]
 		files = append(files, ModelFile{Path: local, SHA256: sum, Bytes: sizes[i]})
 	}
 	c.mu.Lock()
-	m.Files, m.Status, m.Error, m.BytesDone = files, "ready", "", total
+	if !c.modelCurrent(m, gen) {
+		c.mu.Unlock()
+		return
+	}
+	m.Files, m.Status, m.Error, m.BytesDone, m.BytesTotal = files, "ready", "", total, total
 	c.saveModelLocked(m)
 	c.mu.Unlock()
 	log.Printf("model %s downloaded (%s)", m.Name, humanBytes(total))
@@ -689,6 +764,11 @@ func (c *Controller) handleRetryModel(w http.ResponseWriter, r *http.Request) {
 	if !ok || m.Status != "failed" {
 		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "only failed downloads can be retried"})
+		return
+	}
+	if m.Source == "upload" {
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "an upload cannot be retried from here: choose the files again under Upload a model"})
 		return
 	}
 	c.startModelWorkLocked(m)

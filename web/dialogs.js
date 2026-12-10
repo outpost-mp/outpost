@@ -358,6 +358,10 @@ document.addEventListener('click', async (e) => {
         for (const [id, k] of [['temperature', 'temperature'], ['top-p', 'top_p'], ['top-k', 'top_k'], ['min-p', 'min_p']]) $('smp-' + id).value = s[k] ?? '';
         $('smp-err').classList.add('hidden'); openModal('modal-sampling'); break;
       }
+      case 'model-pause': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/pause`); toast('Download paused; Resume continues from where it stopped'); break;
+      case 'model-resume': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/resume`); toast('Resuming download'); break;
+      case 'node-fetch-pause': await post(`/api/nodes/${id}/pause-download`); toast('Download paused on the node; Resume continues from where it stopped'); break;
+      case 'node-fetch-resume': await post(`/api/nodes/${id}/load`, { name: el.dataset.name }); toast('Resuming'); break;
       case 'model-retry': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/retry`); toast('Resuming download'); break;
       case 'model-delete': if (await askConfirm(`Remove ${el.dataset.name} from the library (and its files from the controller, if stored there)? Copies already on nodes stay; delete those on the node card.`)) await api(`/api/models/${encodeURIComponent(el.dataset.name)}`, { method: 'DELETE' }); break;
       case 'install-tool': { const t = el.dataset.tool; await post(`/api/nodes/${id}/toolchain`, { tool: t, libs: el.dataset.libs === '1' }); toast(el.dataset.libs === '1' ? 'Installing system libraries' : `Downloading ${toolName(t)} to the controller, then the node`); break; }

@@ -103,6 +103,8 @@ td.cmd { font-family: var(--mono); font-size: 12.5px; max-width: 420px; overflow
 .st-running, .st-reviewing, .st-written, .st-dispatched, .st-planning, .st-testing, .st-fixing, .st-downloading, .st-installing, .st-loading, .st-restarting, .st-sent { color: var(--accent); }
 .st-cancelled, .st-timed_out, .st-paused_cap, .st-interrupted, .st-awaiting_approval, .st-skipped { color: var(--warn); }
 .st-pending { color: var(--muted); }
+.st-paused { color: var(--warn); }
+.st-uploading { color: var(--accent); }
 
 .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; z-index: 20; overflow: auto; }
 .modal { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(760px, 100%); padding: 18px 20px; }
