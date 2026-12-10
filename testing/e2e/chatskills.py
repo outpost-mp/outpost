@@ -31,7 +31,10 @@ async def main():
             assert await pg.locator("#chat-plus-menu [data-sk-menu]:not([data-sk-menu=connectors])").count() == 6
             await pg.screenshot(path=S + f"menu-{name}.png")
             await pg.keyboard.press("Escape"); assert await pg.locator("#chat-plus-menu.hidden").count() == 1
-            # run code from the menu shows a chip
+            # Run code starts on in a new chat (the rig has a node that allows commands) and shows a chip; the chip turns it off, the menu back on
+            assert await pg.locator("[data-sk-chip=run]").count() == 1, "Run code starts on and shows a chip"
+            await pg.click("[data-sk-chip=run]"); await pg.wait_for_timeout(300)
+            assert await pg.locator("[data-sk-chip=run]").count() == 0
             await pg.click("#chat-plus"); await pg.click("[data-sk-menu=run]"); await pg.wait_for_timeout(300)
             assert await pg.locator("[data-sk-chip=run]").count() == 1, "Run code on shows a chip"
             await pg.click("[data-sk-chip=run]"); await pg.wait_for_timeout(300)

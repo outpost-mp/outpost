@@ -96,8 +96,7 @@ class H(BaseHTTPRequestHandler):
             user = " ".join(p.get("text", "") for p in user if p.get("type") == "text")
         with open(os.path.join(os.environ.get("OUTPOST_E2E_DIR", "."), "prompts.log"), "a") as lf:
             lf.write("=====\n" + user + "\n")
-        if body.get("tools"):
-            return self.agent_turn(body)
+        if body.get("tools"):            return self.agent_turn(body)
         reason, finish, pace = "", "stop", 0.01
         system = body["messages"][0]["content"] if body["messages"][0]["role"] == "system" else ""
         if "remember durable facts" in system or "remember durable facts" in user:
@@ -238,8 +237,10 @@ def agent_turn(self, body):
             urls = re.findall(r"https://example\.org/\S+", body["messages"][-1]["content"])
             stream_tool_calls(self, [], "".join(f"- A finding about: {q} ({u})\n" for u in urls[:2]))
         return
-    if any(t.get("function", {}).get("name") == "run_code" for t in body.get("tools", [])):
+    if any(t.get("function", {}).get("name") == "run_code" for t in body.get("tools", [])) and any(
+            "Sum these numbers and chart them" in str(m.get("content")) for m in body["messages"] if m["role"] == "user"):
         # Run code in chat (runcode.py): a program with a bug, the fixed one, then the answer.
+        # New chats have Run code on by default, so only that script's prompt gets this.
         if done == 0:
             stream_tool_calls(self, [("run_code", {"language": "python", "code": "print(totl)"})], "")
         elif done == 1:

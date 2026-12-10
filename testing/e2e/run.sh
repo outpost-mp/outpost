@@ -65,7 +65,7 @@ for i in $(seq 1 60); do
 done
 ID=$($C $U/api/state | python3 -c 'import json,sys;print(json.load(sys.stdin)["nodes"][0]["id"])')
 $C -X POST $U/api/nodes/$ID/settings -d '{"exec_enabled":true}' >/dev/null
-$C -X POST $U/api/nodes/$ID/load -d '{"name":"tiny-test","ctx":2048}' >/dev/null   # also installs the stub runtime
+$C -X POST $U/api/nodes/$ID/load -d '{"name":"tiny-test","ctx":4096}' >/dev/null   # also installs the stub runtime
 grep -q "model tiny-test loaded" node.log 2>/dev/null || for i in $(seq 1 30); do grep -q "model tiny-test loaded" node.log && break; sleep 1; done
 echo "controller: $U   password: $PW   (pw.txt)"
 echo "try: python3 testing/e2e/flow.py dark   (OUTPOST_E2E_DIR=$RUN)"
