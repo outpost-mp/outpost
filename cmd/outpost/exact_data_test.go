@@ -24,6 +24,7 @@ func TestExactDataRefusalPhrases(t *testing.T) {
 	for _, s := range []string{
 		"I can't generate images.",
 		"I can't create a poem in that style.",
+		"I can't build a website from scratch.",
 		"I cannot browse the internet.",
 		"You can generate a hash with sha256sum.",
 	} {

@@ -68,7 +68,7 @@ type offerDef struct {
 // exactDataRefusal matches a model giving up on exact data (hex, a checksum, a binary file) that a
 // program could produce: "I can't generate an EDID hex string from scratch", "I cannot compute the
 // SHA-256 myself". Images, audio and the like are not exact data, so they are not matched.
-const exactDataRefusal = `\bI(?:'m| am)?\s+(?:currently\s+)?(?:can(?:no|')t|unable to|not able to|am not capable of|don't have the ability to)\s+(?:reliably\s+|accurately\s+|actually\s+)?(?:generate|compute|calculate|produce|create|build|construct|write out)\b[^.\n]{0,60}\b(?:hex(?:adecimal)?|checksums?|hash(?:es)?|sha-?\d*|md5|crc\d*|base64|binary|byte[- ]level|bytes?|EDID|from scratch)`
+const exactDataRefusal = `\bI(?:'m| am)?\s+(?:currently\s+)?(?:can(?:no|')t|unable to|not able to|am not capable of|don't have the ability to)\s+(?:reliably\s+|accurately\s+|actually\s+)?(?:generate|compute|calculate|produce|create|build|construct|write out)\b[^.\n]{0,60}\b(?:hex(?:adecimal)?|checksums?|hash(?:es)?|sha-?\d*|md5|crc\d*|base64|binary|byte[- ]level|bytes?|EDID)`
 
 var settingOffers = []offerDef{
 	{
