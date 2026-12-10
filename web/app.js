@@ -143,8 +143,24 @@ $('setup-form').onsubmit = async (e) => {
 };
 // The signed-in user: shown in the sidebar, and admin-only links appear only for admins.
 let me = { name: '', role: 'admin' };
+// The instance name and accent (Settings → Name and colour): the name replaces "Outpost" in the sidebar, the top bar
+// and the tab title; the accent is a preset id that style.css maps to colours. Blank keeps the defaults.
+let brandName = '';
+function applyBrand(b) {
+  b = b || {}; brandName = b.name || '';
+  document.querySelectorAll('.brand').forEach((e) => { e.textContent = brandName || 'Outpost'; });
+  if (b.accent) document.documentElement.setAttribute('data-accent', b.accent); else document.documentElement.removeAttribute('data-accent');
+  if (typeof pageTitle === 'function' && window.curPageTitle !== undefined) document.title = pageTitle(window.curPageTitle);
+}
+// "Chat · Home lab" when a name is set; the plain "Outpost · Chat" otherwise. An empty page gives just the name.
+function pageTitle(page) {
+  window.curPageTitle = page;
+  if (brandName) return page ? page + ' · ' + brandName : brandName;
+  return page ? 'Outpost · ' + page : 'Outpost';
+}
 async function loadMe() {
   try { me = await api('/api/me'); } catch (e) { return; }
+  applyBrand(me.brand);
   $('nav-users').classList.toggle('hidden', me.role !== 'admin');
   renderAccount();
   document.body.classList.toggle('is-user', me.role !== 'admin');
@@ -247,7 +263,7 @@ function route() {
   if (typeof pjPlaceChat === 'function') pjPlaceChat();
   document.querySelectorAll('.side-nav a, .side-projects').forEach((a) => a.classList.toggle('active', a.dataset.tab === (page === 'project' ? 'projects' : page)));
   document.querySelector('.page-plain').classList.toggle('hidden', !['scheduled', 'projects', 'stash', 'nodes', 'models', 'spending', 'settings', 'users'].includes(page));
-  document.title = page === 'task' ? 'Outpost' : 'Outpost · ' + ({ new: 'New task', image: 'New image', cad: 'New 3D model' }[page] || page[0].toUpperCase() + page.slice(1));
+  document.title = pageTitle(page === 'task' ? '' : ({ new: 'New task', image: 'New image', cad: 'New 3D model' }[page] || page[0].toUpperCase() + page.slice(1)));
   refreshIcons();
   clampHints();
   document.body.classList.toggle('on-task', page === 'task' || page === 'project' || (page === 'chat' && !!paneTask));

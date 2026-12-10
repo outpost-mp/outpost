@@ -15,6 +15,9 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
   theme. Type a few letters, use the arrow keys and Enter. The *Search* link at the bottom of the
   sidebar opens it too. With two or more letters typed, its last entry, *Search task and chat text*, runs
   the sidebar search below.
+- **Name and color:** an admin can give this controller a name (up to 30 characters) and one of five accent colors under
+  Settings → Display and alerts → Name and color, so two Outposts open in two tabs look different. The name shows in the
+  sidebar and the tab title ("Chat · Home lab"); it applies to everyone who signs in. Blank keeps "Outpost" in blue.
 - **Theme:** Settings → Display and alerts → Appearance picks light, dark or the system's setting, kept in this
   browser.
 - **On a phone:** add the page to the home screen (Safari: Share → Add to Home Screen; Chrome: menu →

@@ -200,7 +200,7 @@ func (ct *clusterTools) tools() []agentTool {
 }
 
 func (ct *clusterTools) has(name string) bool {
-	return slices.Contains(ct.names(), name) || ct.conn.has(name)
+	return slices.Contains(ct.names(), name) || ct.conn.has(name) || (name == connAllTools && ct.conn.shortlisted())
 }
 
 // system is the text added to the system message for these tools.
@@ -211,6 +211,10 @@ func (ct *clusterTools) system() string {
 	}
 	if ct.conn != nil {
 		s += connectorSystem
+		if ct.conn.shortlisted() {
+			s += fmt.Sprintf(" Only %d of the %d outside tools are listed: the ones that match the person's message. If none fits, call all_tools to see the rest.", len(ct.conn.defs)-1, ct.conn.total)
+			ct.note(fmt.Sprintf("Offered %d of %d connector tools that match", len(ct.conn.defs)-1, ct.conn.total))
+		}
 		if ct.conn.leftOut > 0 {
 			ct.note(fmt.Sprintf("%d connector tools left out; switch some off in Settings", ct.conn.leftOut))
 		}
@@ -240,13 +244,17 @@ func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) st
 	if !ct.has(call.Name) {
 		return "Error: this tool is not available to the person you are talking to."
 	}
+	if call.Name == connAllTools {
+		ct.note("Listed all connector tools")
+		return ct.conn.allTools()
+	}
 	if ct.conn.has(call.Name) {
 		// A call the model wrote as text (textToolCalls gives those the id "textN") may be an echo of a line it read.
 		fromText := strings.HasPrefix(call.ID, "text")
-		return searchClip(ct.conn.run(ctx, ct, call.Name, args, fromText), capChars)
+		return clipTool(ct.conn.run(ctx, ct, call.Name, args, fromText), capChars, "if the tool takes a page, offset or limit argument, call it again with that to get the rest; otherwise ask for something narrower")
 	}
 	text, _ := ct.exec(ctx, call.Name, args)
-	return searchClip(text, capChars)
+	return clipTool(text, capChars, "ask for something narrower")
 }
 
 // exec runs a tool by name; the bool is false when it failed or was not allowed. ct.asked says a typed

@@ -512,6 +512,7 @@ func (c *Controller) genNodesFramesLocked(d *ImageModelDef, w, h, frames int) []
 		if !strings.HasSuffix(variant, "vulkan") {
 			vram = 0
 		}
+		vram, ram = max(vram-n.keepFreeVRAM(), 0), max(ram-n.keepFreeRAM(), 0) // the owner's reserve (keepfree.go)
 		gn.VRAM = vram
 		var obs int64
 		if frames == 0 { // a clip's buffer depends on its length, which the key does not carry

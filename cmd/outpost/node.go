@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -97,6 +98,8 @@ type Node struct {
 	storage     *StorageUse            // last measurement of Outpost's folders (node_storage.go)
 	storageKick chan struct{}          // asks storageLoop to measure again
 	metalFailed string                 // the Metal build kept failing to start on this Mac (until restart)
+	keepVRAM    atomic.Int64           // GPU memory the owner keeps free for other programs, bytes (keepfree.go)
+	keepRAM     atomic.Int64           // RAM likewise
 	storageMax  int64                  // storage limit in bytes from the controller; 0 = none
 	storageFull string                 // "" removes old models at the limit, "refuse" refuses
 	limitNote   string                 // last model copy refused by the limit, shown on the node card
@@ -657,6 +660,8 @@ func (n *Node) applySettings(s NodeSettings) {
 	}
 	n.llama.setIdleAfter(time.Duration(s.IdleUnloadS) * time.Second)
 	n.llama.setYield(s.YieldGPU)
+	n.keepVRAM.Store(max(s.KeepFreeVRAM, 0))
+	n.keepRAM.Store(max(s.KeepFreeRAM, 0))
 	n.storageMax, n.storageFull = s.StorageLimit, s.StorageFull
 	n.sleepSet(time.Duration(s.SleepAfterS) * time.Second)
 	netguard.SetOn(s.LocalOnly)
