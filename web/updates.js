@@ -166,6 +166,8 @@ function renderUpdates() {
     rel.map((r) => `<tr><td>${esc(r.platform)}</td><td>v${esc(r.version)}</td><td>${bytes(r.bytes)}</td><td class="mono" title="${esc(r.sha256)}">${esc(r.sha256.slice(0, 12))}…</td><td>${ago(r.uploaded)}</td>
       <td class="r"><button class="small danger" data-act="del-release" data-platform="${esc(r.platform)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '');
 }
+// The branch the person just chose while the save is in flight: renders keep showing it instead of the stale server value.
+let ghPendingBranch = null;
 function renderGitHub() {
   const g = state.github_updates || {};
   let t;
@@ -182,7 +184,7 @@ function renderGitHub() {
   if (g.error) { const e = document.createElement('span'); e.className = 'error-msg'; e.style.display = 'block'; e.textContent = g.error; $('gh-info').appendChild(e); }
   $('btn-gh-check').disabled = !!g.busy;
   const sel = $('gh-channel');
-  if (document.activeElement !== sel) ensureChannelOption(g.branch || '');
+  if (document.activeElement !== sel) ensureChannelOption(ghPendingBranch !== null ? ghPendingBranch : (g.branch || ''));
   $('gh-channel-note').textContent = g.branch ? 'Branch builds are untested code: nothing installs by itself, and Roll back is kept.' : '';
 }
 // The dropdown always shows the current choice; the other branches are read from the repository when it opens.
@@ -212,7 +214,13 @@ $('gh-channel').addEventListener('mousedown', loadBranches);
 $('gh-channel').onchange = async () => {
   const b = $('gh-channel').value;
   if (b && !await askConfirm(`Follow branch "${b}"? Its builds are untested code. Nothing installs until you click Update, and Roll back stays available.`)) { ensureChannelOption((state.github_updates || {}).branch || ''); return; }
-  try { await post('/api/github-updates/channel', { branch: b }); toast(b ? 'Following ' + b : 'Back on Stable'); } catch (e) { toast(e.message, 6000); ensureChannelOption((state.github_updates || {}).branch || ''); }
+  ghPendingBranch = b;
+  try {
+    await post('/api/github-updates/channel', { branch: b });
+    if (state.github_updates) state.github_updates.branch = b;
+    toast(b ? 'Following ' + b : 'Back on Stable');
+  } catch (e) { toast(e.message, 6000); ghPendingBranch = null; ensureChannelOption((state.github_updates || {}).branch || ''); }
+  ghPendingBranch = null;
   refresh();
 };
 async function ghAction(path, msg) {
