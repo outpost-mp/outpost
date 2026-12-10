@@ -133,11 +133,11 @@ func (c *Controller) nodeFitsLocked(weights int64, ctx int) []NodeFit {
 	need := estimateModelBytes(weights, ctx)
 	out := []NodeFit{}
 	for id, n := range c.nodes {
-		vram, ram, ok := loadableMemory(n.Hello)
+		vram, ram, ok := n.loadableMemory()
 		online := c.conns[id] != nil
 		fit := fitNo
 		if ok {
-			fit = fitOnNode(need, vram, ram)
+			fit = n.fitFor(need, vram, ram)
 		}
 		out = append(out, NodeFit{
 			NodeID: id, Name: displayName(n), Fit: fit, Online: online, Need: need,

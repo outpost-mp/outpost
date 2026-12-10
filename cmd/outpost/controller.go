@@ -58,9 +58,13 @@ type NodeRec struct {
 	// StorageLimitGB is the most disk (GiB) Outpost may use on the node; 0 = no limit (node_storage.go).
 	StorageLimitGB float64 `json:"storage_limit_gb,omitempty"`
 	// TargetTPS is the generation speed (tok/s) the owner wants from this node; steers Recommended and Pick best. 0 = default (8).
-	TargetTPS   float64 `json:"target_tps,omitempty"`
-	Local       bool    `json:"local,omitempty"`        // the built-in node run by this controller (controller_localnode.go)
-	StorageFull string  `json:"storage_full,omitempty"` // "" = remove old models at the limit, "refuse" = refuse the copy
+	TargetTPS float64 `json:"target_tps,omitempty"`
+	// KeepFreeVRAMGB and KeepFreeRAMGB are memory (GiB) left for other programs on the machine: placement, fit and
+	// loads treat the node as that much smaller. 0 = none (keepfree.go).
+	KeepFreeVRAMGB float64 `json:"keep_free_vram_gb,omitempty"`
+	KeepFreeRAMGB  float64 `json:"keep_free_ram_gb,omitempty"`
+	Local          bool    `json:"local,omitempty"`        // the built-in node run by this controller (controller_localnode.go)
+	StorageFull    string  `json:"storage_full,omitempty"` // "" = remove old models at the limit, "refuse" = refuse the copy
 	// TaskModels lets a task load its best-fit model here before work starts (tasks_models.go).
 	// nil = on (taskModelsOn); an explicit false is kept.
 	TaskModels *bool `json:"task_models,omitempty"`

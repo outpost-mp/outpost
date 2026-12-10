@@ -155,7 +155,7 @@ func TestAlwaysAllowIgnoredWithConnectors(t *testing.T) {
 	a.Connectors = []string{id}
 	ct := c.newClusterTools(a.ID, true, "")
 	c.setAlwaysAllow(ct.uid, actUnload, true)
-	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	ct.conn = c.newConnectorTools(a.ID, ct.user, "")
 	card := answerCard(t, c, a, "no")
 	if ct.confirm(context.Background(), actUnload, "Unload?", "x", "", "") {
 		t.Fatal("the card must show and be declined")

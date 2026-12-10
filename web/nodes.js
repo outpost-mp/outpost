@@ -425,6 +425,7 @@ function nodeCard(n) {
       ${h.freed_note && Date.now() / 1000 - h.freed_at < 86400 ? `<div class="sub wrap u15" title="Removed automatically to make room for a model; it can be copied or downloaded again.">${esc(h.freed_note)} · ${ago(new Date(h.freed_at * 1000).toISOString())}</div>` : ''}
       ${n.online ? `<div class="sub u15">Unloads when idle: ${esc(n.idle_unload_effective || '1h')}${n.idle_unload ? '' : ' (default)'} · <a href="#" data-act="idle" data-id="${n.id}">change</a></div>` : ''}
       ${sleepLine(n, h)}
+      ${keepFreeLine(n, h)}
       ${n.online ? `<div class="sub u15" title="Automatic: Outpost may load, download and remove models here when a chat, a task or the API needs one (see Ready models on the Models page). Manual: Outpost never changes this node's model.">Model control: ${(n.chat_switch === false && n.task_models === false) ? 'Manual' : 'Automatic'} · <a href="#" data-act="model-control" data-id="${n.id}">${(n.chat_switch === false && n.task_models === false) ? 'make automatic' : 'make manual'}</a></div>` : ''}
       ${gpuCheckLine(n, h)}
       ${specCheckLines(h)}
@@ -720,6 +721,27 @@ function sleepLine(n, h) {
   if (!h.can_sleep) return h.sleep_note && h.os === 'linux' ? `<div class="sub wrap u15">Sleeps when idle: not available · ${esc(h.sleep_note)}</div>` : '';
   const note = h.sleep_note ? ` · ${esc(h.sleep_note)}` : '';
   return `<div class="sub wrap u15" title="Suspends the machine after it has been idle this long, to save power. Outpost wakes it with Wake-on-LAN when a chat, a task or the API needs it.">Sleeps when idle: ${n.sleep_after ? 'after ' + esc(n.sleep_after) : 'never'} · <a href="#" data-act="sleep-after" data-id="${n.id}">change</a>${note}</div>`;
+}
+// Memory kept free for other programs (a game on the same PC); 0 = none.
+const hasNodeGPU = (h) => (h.gpus || []).some((g) => g.vendor !== 'apple' && g.vram_bytes > 0);
+function keepFreeLine(n, h) {
+  if (!n.online && !n.keep_free_vram_gb && !n.keep_free_ram_gb) return '';
+  const v = n.keep_free_vram_gb || 0, r = n.keep_free_ram_gb || 0;
+  const bits = [];
+  if (v) bits.push(`${+v.toFixed(1)} GB of GPU memory`);
+  if (r) bits.push(`${+r.toFixed(1)} GB of RAM`);
+  return `<div class="sub wrap u15" title="Models are sized and loaded as if the machine had this much less, so a game or another program keeps its share. It applies when a model loads; a loaded model is not touched.">Kept free for other programs: ${bits.length ? bits.join(' and ') : 'nothing'} · <a href="#" data-act="keep-free" data-id="${n.id}">change</a></div>`;
+}
+async function setKeepFree(id) {
+  const n = nodeById(id), h = n.hello || {}, gpu = hasNodeGPU(h);
+  const cur = gpu ? [n.keep_free_vram_gb || 0, n.keep_free_ram_gb || 0].join(', ') : String(n.keep_free_ram_gb || 0);
+  const v = await askText(gpu ? 'Memory to keep free, in GB: GPU, RAM' : 'RAM to keep free, in GB', cur, { body: gpu ? 'For example 4 keeps 4 GB of GPU memory free; 4, 8 also keeps 8 GB of RAM. 0 keeps nothing. Models are sized and loaded as if the machine had that much less. It applies the next time a model loads, and a loaded model is not touched.' : 'For example 8 keeps 8 GB of RAM free for other programs; 0 keeps nothing. It applies the next time a model loads.' });
+  if (v === null) return;
+  const parts = v.split(/[,\s]+/).filter(Boolean).map(Number);
+  if (parts.length > (gpu ? 2 : 1) || parts.some((x) => !(x >= 0))) { toast('Use numbers of GB, like 4 or 4, 8'); return; }
+  const body = gpu ? { keep_free_vram_gb: parts[0] || 0, keep_free_ram_gb: parts[1] || 0 } : { keep_free_ram_gb: parts[0] || 0 };
+  try { await post(`/api/nodes/${id}/settings`, body); toast('Saved'); } catch (e) { toast(e.message); }
+  refresh();
 }
 async function setNodeSleep(id) {
   const n = nodeById(id);

@@ -320,6 +320,7 @@ document.addEventListener('click', async (e) => {
       case 'node-resume': await pauseNode(id, 'resume'); break;
       case 'idle': setNodeIdle(id); break;
       case 'sleep-after': setNodeSleep(id); break;
+      case 'keep-free': setKeepFree(id); break;
       case 'health-reset': resetHealth(id); break;
       case 'yield': toggleYield(id); break;
       case 'gpu-recheck': gpuRecheck(id); break;

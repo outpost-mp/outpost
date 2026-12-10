@@ -95,6 +95,13 @@ func (n *Node) applyKVFit(ml *ModelLoad, modelPath string, weights int64, allowA
 	if vram == 0 || ml.Ctx <= 0 {
 		return
 	}
+	// The owner's reserve (keepfree.go) is not ours to use: size the cache and the experts' split for what is left.
+	if keep := uint64(max(n.keepVRAM.Load(), 0)); keep > 0 {
+		vram -= min(keep, vram)
+		if vram == 0 {
+			return // the load runs on the CPU (applyKeepFree)
+		}
+	}
 	f, err := os.Open(modelPath)
 	if err != nil {
 		return

@@ -150,7 +150,7 @@ func (c *Controller) speedOnNode(id, label string, in *speedInput, a map[string]
 		return "", false
 	}
 	h, bench := n.Hello, n.Bench
-	vram, ram, _ := loadableMemory(h)
+	vram, ram, _ := n.loadableMemory()
 	if in.MemoryBytes == 0 {
 		in.MemoryBytes = ram
 		if vram > 0 {

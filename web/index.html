@@ -552,6 +552,26 @@
           <p class="hint">Kept in this browser only. On a phone, use the browser's <i>Add to Home screen</i> (Safari: Share → Add to Home Screen) to open Outpost like an app; with the controller's self-signed certificate, Chrome may only offer a bookmark-style shortcut.</p>
         </div>
         <div data-admin>
+        <div class="card">
+          <details id="brand-card">
+            <summary><b>Name and color</b> <span class="muted" id="brand-sum"></span></summary>
+            <label for="brand-name">Name <span class="muted">· shown in the sidebar and the browser tab. Blank = Outpost</span></label>
+            <input id="brand-name" maxlength="30" placeholder="Outpost" autocomplete="off">
+            <label>Color <span class="muted">· for buttons, links and highlights</span></label>
+            <div class="brand-swatches" id="brand-swatches" role="group" aria-label="Color">
+              <button type="button" class="brand-swatch s-default" data-accent="" title="Blue (default)" aria-label="Blue (default)"></button>
+              <button type="button" class="brand-swatch s-teal" data-accent="teal" title="Teal" aria-label="Teal"></button>
+              <button type="button" class="brand-swatch s-green" data-accent="green" title="Green" aria-label="Green"></button>
+              <button type="button" class="brand-swatch s-purple" data-accent="purple" title="Purple" aria-label="Purple"></button>
+              <button type="button" class="brand-swatch s-orange" data-accent="orange" title="Orange" aria-label="Orange"></button>
+              <button type="button" class="brand-swatch s-rose" data-accent="rose" title="Rose" aria-label="Rose"></button>
+            </div>
+            <p class="hint">Applies to everyone who signs in to this controller, so two Outposts open in two tabs look different. Status colors never change.</p>
+            <div class="modal-foot"><button id="brand-reset">Reset</button><button class="primary" id="brand-save">Save</button></div>
+          </details>
+        </div>
+        </div>
+        <div data-admin>
         <div class="section-head"><h2>Notifications</h2></div>
         <div class="card">
           <p class="hint">Get told when a task needs you or finishes. Every notification links to the task.</p>
