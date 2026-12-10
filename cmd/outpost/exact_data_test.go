@@ -161,3 +161,14 @@ func TestRunCodeOutsideTextNeedsConfinedNode(t *testing.T) {
 		t.Fatalf("confinedNodes = %v", got)
 	}
 }
+
+// An earlier turn that read outside text still marks the chat, so run_code stays on confined nodes.
+func TestRunCodeOutsideMarkFromHistory(t *testing.T) {
+	ch := &Chat{ID: "o", Messages: []ChatMsg{{ID: "m1", Role: "user", Text: "read this", Outside: true}, {ID: "m2", Role: "assistant", Text: "ok"}, {ID: "m3", Role: "user", Text: "now run something"}}}
+	if !chatOutside(ch) {
+		t.Fatal("an outside-marked turn within the last turns should count")
+	}
+	if chatOutside(&Chat{ID: "p", Messages: []ChatMsg{{ID: "m1", Role: "user", Text: "hi"}}}) {
+		t.Fatal("a plain chat is not outside")
+	}
+}
