@@ -316,7 +316,10 @@ func TestNodeStopFetchKeepsPartial(t *testing.T) {
 		close(done)
 	}()
 	<-started
-	waitFor(t, func() bool { st, err := os.Stat(filepath.Join(n.modelsDir(), "s", "s.gguf.part")); return err == nil && st.Size() > 0 })
+	waitFor(t, func() bool {
+		st, err := os.Stat(filepath.Join(n.modelsDir(), "s", "s.gguf.part"))
+		return err == nil && st.Size() > 0
+	})
 	n.stopFetch("s")
 	select {
 	case <-done:
