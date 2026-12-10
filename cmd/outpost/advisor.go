@@ -160,7 +160,7 @@ func adviceText(a Advice) string {
 func (c *Controller) advisorNodesLocked() []advisorNode {
 	var out []advisorNode
 	for _, n := range c.nodes {
-		vram, ram, ok := loadableMemory(n.Hello)
+		vram, ram, ok := n.loadableMemory()
 		if !ok {
 			continue
 		}
@@ -170,6 +170,8 @@ func (c *Controller) advisorNodesLocked() []advisorNode {
 				unified = true
 			}
 		}
+		// The advice is rough: the reserve is taken off the totals before the usual share is applied.
+		vram, ram = max(vram-n.keepFreeVRAM(), 0), max(ram-n.keepFreeRAM(), 0)
 		out = append(out, advisorNode{Name: displayName(n), VRAM: vram, RAM: ram, CanGPU: !unified, HasCard: vram > 0})
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })

@@ -37,7 +37,7 @@ func isAppleSilicon(h *Hello) bool { return h != nil && h.OS == "darwin" && h.Ar
 // (zero when the node has not reported, or its own share cannot be told apart).
 // c.mu must be held.
 func (c *Controller) usableNow(id string, n *NodeRec, opts []LoadOption, vram, ram int64) (uv, ur, otherV, otherR int64) {
-	uv, ur = vram*92/100, ram*75/100
+	uv, ur = n.usableMemory(vram, ram)
 	hb := c.lastHB[id]
 	if hb == nil || c.conns[id] == nil || hb.RPCEndpoint != "" {
 		return uv, ur, 0, 0
