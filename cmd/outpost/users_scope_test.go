@@ -156,7 +156,7 @@ func TestUsersCannotReachEachOthersItems(t *testing.T) {
 	}
 	// Cluster controls are closed.
 	for _, c2 := range [][2]string{{"POST", "/api/nodes/n1/load"}, {"POST", "/api/models"}, {"GET", "/api/users"}, {"POST", "/api/tls"},
-		{"POST", "/api/backup"}, {"POST", "/api/releases"}, {"GET", "/api/audit"}, {"POST", "/api/placement"}, {"POST", "/api/update-all"}} {
+		{"POST", "/api/backup"}, {"POST", "/api/releases"}, {"GET", "/api/audit"}, {"POST", "/api/placement"}, {"POST", "/api/update-all"}, {"POST", "/api/nodes/update"}, {"GET", "/api/nodes/n1/events"}} {
 		if code := call(c2[0], c2[1]); code != 403 {
 			t.Errorf("%s %s by a user: %d, want 403", c2[0], c2[1], code)
 		}

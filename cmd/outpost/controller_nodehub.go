@@ -114,10 +114,12 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	// ordinary reconnect must not move it.
 	if u := c.updates[n.ID]; u != nil && u.State != "done" && compareVersions(hello.AgentVersion, u.Version) >= 0 {
 		c.updates[n.ID] = &UpdateStatus{Version: hello.AgentVersion, State: "done", Updated: time.Now()}
+		c.recordNodeEvent(n.ID, "update", "Now on version "+hello.AgentVersion, "")
 	}
 	trialNote := c.trialFailedLocked(n, hello.TrialFailed)
 	c.nodeAwakeLocked(n, time.Now()) // it may have been asleep (sleep.go); saved just below
 	c.conns[n.ID] = nc
+	c.recordNodeEvent(n.ID, "connected", "Connected, version "+hello.AgentVersion, "")
 	c.lastSeen[n.ID] = time.Now()
 	n.LastAddr = nc.addr
 	seen := c.lastSeen[n.ID]
@@ -174,6 +176,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		log.Printf("node %s disconnected", n.ID)
 		if !controllerClosing.Load() {
 			c.recordHealth(n.ID, "disconnect")
+			c.recordNodeEvent(n.ID, "disconnected", "Connection lost", "")
 		}
 	}()
 
@@ -305,6 +308,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			if prev == nil || prev.State != us.State {
 				log.Printf("node %s update %s: %s %s", nodeID, us.Version, us.State, us.Error)
 				if us.State == "failed" {
+					c.recordNodeEvent(nodeID, "update_failed", "Update to "+us.Version+" failed", us.Error)
 					name := nodeID
 					if n := c.nodes[nodeID]; n != nil {
 						name = displayName(n)

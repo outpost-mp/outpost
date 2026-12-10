@@ -116,7 +116,7 @@ function nodeRow(n, dense) {
     const act = n.online ? (fixIssue && fixIssue.lvl !== 'info' ? `<button class="small primary" data-act="${fixIssue.act}" data-id="${n.id}">${esc(fixIssue.fix)}</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`)
       : n.can_wake ? `<button class="small" data-act="wake" data-id="${n.id}">Wake</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`;
     return `<div class="nv-row dn nv-s-${f.worst}${open ? ' open' : ''}" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer">
-      <span class="dot ${f.dot}"></span><b class="nv-ell" title="${esc(nodeName(n))}">${esc(nodeName(n))}${uc.chip}</b>
+      <span class="dn-first">${nkBox(n)}<span class="dot ${f.dot}"></span></span><b class="nv-ell" title="${esc(nodeName(n))}">${esc(nodeName(n))}${uc.chip}</b>
       <span class="nv-ell muted dn-sys">${esc(h.os || '?')}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}</span>
       <span class="nv-ell">${model}${chip}</span>
       ${n.online ? `<span class="dn-bars"><span>CPU${bar(f.cpu)}</span><span>RAM${bar(f.ram)}</span><span>${f.vram != null ? 'VRAM' + bar(f.vram) : ''}</span></span>` : '<span class="dn-bars"></span>'}
@@ -128,7 +128,7 @@ function nodeRow(n, dense) {
   const action = fixIssue ? `<button class="small primary" data-act="${fixIssue.act}" data-id="${n.id}">${esc(fixIssue.fix)}</button>`
     : n.online && !n.lending_to ? `${bestBtn(n)}<button class="small" data-act="load" data-id="${n.id}">${f.loaded ? 'Change…' : 'Load model…'}</button>` : '';
   return `<div class="nv-row nv-s-${f.worst}${open ? ' open' : ''}" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer">
-    <div class="nv-c1"><span class="dot ${f.dot}"></span><div class="nv-min"><b>${esc(nodeName(n))}</b>${uc.chip}<div class="sub nv-sub">${esc(h.os ? h.os + ' ' + h.arch : 'unknown')}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}${n.addr ? ' · ' + esc(n.addr.split(':')[0]) : ''}</div>${labelChips(n)}</div></div>
+    <div class="nv-c1">${nkBox(n)}<span class="dot ${f.dot}"></span><div class="nv-min"><b>${esc(nodeName(n))}</b>${uc.chip}<div class="sub nv-sub">${esc(h.os ? h.os + ' ' + h.arch : 'unknown')}${h.agent_version ? ' · v' + esc(h.agent_version) : ''}${n.addr ? ' · ' + esc(n.addr.split(':')[0]) : ''}</div>${labelChips(n)}</div></div>
     <div class="nv-min"><div class="nv-ell">${f.model}</div><div class="sub nv-sub nv-wrap">${sub}</div></div>
     <div>${n.online ? `<div class="nv-bars"><span>CPU</span>${bar(f.cpu)}<span>RAM</span>${bar(f.ram)}${f.vram != null ? `<span>VRAM</span>${bar(f.vram)}` : ''}${f.disk ? `<span title="${esc(f.disk.text)}">DISK</span><span title="${esc(f.disk.text)}">${bar(f.disk.pct, f.disk.full ? 'hot' : '')}</span>` : ''}</div>` : `<span class="sub">${n.asleep_since ? (n.waking || n.wake_failed ? asleepWord(n) : 'Asleep since ' + ago(n.asleep_since)) : n.last_seen ? 'Last seen ' + ago(n.last_seen) : 'Never connected'}</span>`}</div>
     <div class="r">${nvTps(f, true)}</div>
@@ -142,8 +142,8 @@ function nodeListView(nodes, dense) {
     ['Healthy', nodes.filter((n) => { const w = nodeFacts(n).worst; return n.online && w !== 'bad' && w !== 'warn'; })],
     ['Offline', nodes.filter((n) => !n.online)],
   ];
-  const head = '<div class="nv-row dn nv-head" aria-hidden="true"><span></span><span>Node</span><span>System</span><span>Model</span><span>Load</span><span class="r">Speed</span><span></span></div>';
-  return groups.filter((g) => g[1].length).map(([t, ns]) => `<div class="nv-grp">${t} · ${ns.length}</div><div class="nv-box${dense ? ' dense' : ''}">${dense ? head : ''}${ns.map((n) => nodeRow(n, dense)).join('')}</div>`).join('');
+  const head = '<div class="nv-row dn nv-head" aria-hidden="true"><span class="dn-first"></span><span>Node</span><span>System</span><span>Model</span><span>Load</span><span class="r">Speed</span><span></span></div>';
+  return groups.filter((g) => g[1].length).map(([t, ns]) => `<div class="nv-grp">${t} · ${ns.length}${nkGroupBox(ns)}</div><div class="nv-box${dense ? ' dense' : ''}">${dense ? head : ''}${ns.map((n) => nodeRow(n, dense)).join('')}</div>`).join('');
 }
 
 function nodeDetailView(nodes) {
@@ -164,7 +164,7 @@ function nodeDetailView(nodes) {
 function nodeJobs(n) {
   const jobs = (state.jobs || []).filter((j) => j.node_id === n.id || (!j.node_id && j.node_name === nodeName(n))).slice(0, 6);
   return `<div class="section-head"><h2>Recent jobs on ${esc(nodeName(n))}</h2></div>
-      ${jobs.length ? `<div class="table-wrap"><table><tbody>${jobs.map((j) => `<tr class="click" data-act="open-job" data-id="${j.id}"><td>${pill(j.status)}</td><td class="cmd">${esc(j.command)}</td><td>${ago(j.created)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No recent jobs on this node.</div>'}`;
+      ${jobs.length ? `<div class="table-wrap"><table><tbody>${jobs.map((j) => `<tr class="click" data-act="open-job" data-id="${j.id}"><td>${pill(j.status)}</td><td class="cmd">${esc(j.command)}</td><td>${ago(j.created)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No recent jobs on this node.</div>'}${nodeHistoryBox(n)}`;
 }
 
 // nodeStatus is the short status word and colour shown in the details panel and compact rows.
@@ -245,6 +245,7 @@ function renderNodes() {
     : nodeView === 'detail' ? nodeDetailView(shown) : nodeListView(shown, dense);
   setHTML('nodes', chips + toolRecBanners() + (filtering && shown.length ? `<div class="sub nf-count">Showing ${shown.length} of ${nodes.length} nodes · <a href="#" data-act="node-clear">Clear filters</a></div>` : '') + body);
   renderNodeDrawer(shown);
+  renderNodeBulk(shown);
 }
 
 // List details panel: clicking a row opens its full node card (the same nodeCard the Detailed list

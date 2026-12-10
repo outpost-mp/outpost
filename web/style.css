@@ -2179,3 +2179,22 @@ table.mini tr.good td { font-weight: 600; }
 .try-item { border-top: 1px solid var(--line); padding: 8px 0; }
 .try-item summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .try-st { margin-left: auto; }
+
+/* Nodes: tick boxes, bulk bar and History (node-actions.js) */
+.nk-box { width: 15px; height: 15px; margin: 0 2px 0 0; flex: none; cursor: pointer; accent-color: var(--accent-fill); }
+.dn-first { display: flex; align-items: center; gap: 6px; }
+.nv-row.dn { grid-template-columns: 40px minmax(120px, 1.1fr) 130px minmax(150px, 1.4fr) 200px 76px 80px; }
+.nk-grp { margin-left: 14px; white-space: nowrap; font-weight: 400; font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.nk { position: sticky; top: 0; z-index: 5; margin: 0 0 10px; }
+.nk-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: 0 2px 8px rgba(0, 0, 0, .08); font-size: 12.5px; }
+.nk-bar select.small { width: auto; }
+.nk-bar button i { font-style: normal; color: var(--muted); margin-left: 3px; }
+.nk-sep { width: 1px; align-self: stretch; background: var(--line); }
+.nk-res { margin: 6px 2px 0; font-size: 12.5px; color: var(--muted); }
+.nk-res .bad, .nk-bad td, .nk-err { color: var(--bad); }
+.nk-t { white-space: nowrap; width: 90px; color: var(--muted); }
+.nk-err { font-size: 11.5px; overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  .nv-row.dn { grid-template-columns: 40px minmax(0, 1fr) auto auto; }
+  .nv-row:not(.dn) > .nv-min { padding-left: 46px; } .nv-row:not(.dn) .nv-acts { padding-left: 46px; }
+}

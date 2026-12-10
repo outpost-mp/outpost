@@ -229,6 +229,8 @@ type Controller struct {
 	templates  []*Template          // saved tasks and schedules (templates.go), guarded by mu
 	health     *healthLog           // node health score (node_health.go)
 	healthOnce sync.Once
+	nodeEv     *nodeEvents // node history timeline (node_events.go)
+	eventsOnce sync.Once
 	card       *scoreCard // per-model results (scorecard.go)
 	cardOnce   sync.Once
 	stateHub   stateHub       // pushed /api/state (state_stream.go)
@@ -409,6 +411,8 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/storage/chats/clear-runs", c.authSession(c.handleStorageClearRuns))
 	mux.HandleFunc("GET /api/nodes/{id}/logs", c.auth(c.handleNodeLogs))
 	mux.HandleFunc("GET /api/node-history", c.auth(c.handleNodeHistory))
+	mux.HandleFunc("GET /api/nodes/{id}/events", c.auth(c.handleNodeEvents)) // node_events.go
+	mux.HandleFunc("POST /api/nodes/update", c.auth(c.handleUpdateSelected)) // controller_update.go
 	mux.HandleFunc("GET /api/cluster/check", c.auth(c.handleGetClusterCheck))
 	mux.HandleFunc("POST /api/cluster/check", c.auth(c.handleStartClusterCheck))
 	mux.HandleFunc("POST /api/tokens", c.auth(c.handleNewToken))

@@ -465,6 +465,7 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	delete(c.lastHB, id)
 	c.saveNodesLocked()
 	c.mu.Unlock()
+	c.forgetNodeEvents(id)
 	if !ok {
 		writeJSON(w, 404, map[string]string{"error": "no such node"})
 		return
