@@ -45,7 +45,7 @@ func (n *Node) listModels() []ModelInfo {
 		for _, f := range m.Files {
 			total += f.Bytes
 		}
-		out = append(out, ModelInfo{Name: m.Name, Bytes: total})
+		out = append(out, ModelInfo{Name: m.Name, Bytes: total, Files: m.Files})
 	}
 	return out
 }

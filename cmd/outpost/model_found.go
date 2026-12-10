@@ -1,0 +1,228 @@
+package main
+
+// Models that already sit on a disk but are not in the library ("Found, not in the library"): GGUF files
+// copied by hand into the controller's models folder or a node's. They are listed with where they are, and
+// "Add to library" takes them in: the controller checks the files (SHA-256) and records them; a node writes
+// its manifest (model.adopt) and the controller records what the node then reports. Also here: pinning.
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+type foundModel struct {
+	Where    string      `json:"where"` // "controller" or "node"
+	Node     string      `json:"node,omitempty"`
+	NodeName string      `json:"node_name,omitempty"`
+	Name     string      `json:"name"`
+	Bytes    int64       `json:"bytes"`
+	Files    []ModelFile `json:"files"`
+	Loose    bool        `json:"loose,omitempty"`
+}
+
+// controllerStrays lists .gguf folders and loose files in the controller's models folder that are not
+// library models.
+func (c *Controller) controllerStrays() []foundModel {
+	root := c.modelsStoreDir()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	c.mu.Lock()
+	known := map[string]bool{}
+	for n := range c.models {
+		known[n] = true
+	}
+	c.mu.Unlock()
+	var out []foundModel
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() {
+			if !validName(name) || known[name] {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(root, name, "model.json")); err == nil {
+				continue
+			}
+			files := ggufFilesIn(filepath.Join(root, name))
+			if len(files) == 0 {
+				continue
+			}
+			fm := foundModel{Where: "controller", Name: name, Files: files}
+			for _, f := range files {
+				fm.Bytes += f.Bytes
+			}
+			out = append(out, fm)
+		} else if strings.HasSuffix(strings.ToLower(name), ".gguf") && validName(name) {
+			lib := modelNameFromFile(name)
+			if st, err := e.Info(); err == nil && st.Size() > 0 && !known[lib] {
+				out = append(out, foundModel{Where: "controller", Name: lib, Loose: true, Bytes: st.Size(), Files: []ModelFile{{Path: name, Bytes: st.Size()}}})
+			}
+		}
+	}
+	return out
+}
+
+// foundModels is everything on disk that the library does not know, on the controller and on nodes.
+func (c *Controller) foundModels() []foundModel {
+	out := c.controllerStrays()
+	c.mu.Lock()
+	for id, n := range c.nodes {
+		if n.Hello == nil {
+			continue
+		}
+		for _, s := range n.Hello.StrayModels {
+			if c.models[s.Name] != nil {
+				continue // a library model of that name: adopting would mix two different things
+			}
+			out = append(out, foundModel{Where: "node", Node: id, NodeName: displayName(n), Name: s.Name, Bytes: s.Bytes, Files: s.Files, Loose: s.Loose})
+		}
+	}
+	c.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].NodeName < out[j].NodeName
+	})
+	return out
+}
+
+// handleAdoptModel adds a model found on a disk to the library (pinned).
+func (c *Controller) handleAdoptModel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Where string `json:"where"`
+		Node  string `json:"node"`
+		Name  string `json:"name"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || !validName(req.Name) {
+		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		return
+	}
+	c.mu.Lock()
+	taken := c.models[req.Name] != nil
+	c.mu.Unlock()
+	if taken {
+		writeJSON(w, 409, map[string]string{"error": "a model with that name is already in the library"})
+		return
+	}
+	var fm *foundModel
+	for _, f := range c.foundModels() {
+		if f.Where == req.Where && f.Name == req.Name && (req.Where == "controller" || f.Node == req.Node) {
+			f := f
+			fm = &f
+		}
+	}
+	if fm == nil {
+		writeJSON(w, 404, map[string]string{"error": "that model is no longer there"})
+		return
+	}
+	if fm.Where == "controller" {
+		if msg := c.adoptOnController(fm); msg != "" {
+			writeJSON(w, 409, map[string]string{"error": msg})
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	c.mu.Lock()
+	nc := c.conns[fm.Node]
+	c.mu.Unlock()
+	if nc == nil {
+		writeJSON(w, 409, map[string]string{"error": "that node is offline"})
+		return
+	}
+	c.setNodeOp(fm.Node, OpStatus{Op: "model.adopt", Target: fm.Name, State: "checking", BytesTotal: fm.Bytes})
+	if err := nc.send("model.adopt", ModelAdopt{Name: fm.Name}); err != nil {
+		writeJSON(w, 502, map[string]string{"error": err.Error()})
+		return
+	}
+	go c.finishNodeAdopt(*fm)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// adoptOnController records files already in the models folder. They are checked in the background by the
+// same code that finishes an upload; the model turns ready when every checksum is known.
+func (c *Controller) adoptOnController(fm *foundModel) string {
+	dir := filepath.Join(c.modelsStoreDir(), fm.Name)
+	if fm.Loose {
+		if _, err := os.Stat(dir); err == nil {
+			return "a folder called " + fm.Name + " is already in the controller's models folder"
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err.Error()
+		}
+		if err := os.Rename(filepath.Join(c.modelsStoreDir(), fm.Files[0].Path), filepath.Join(dir, fm.Files[0].Path)); err != nil {
+			os.Remove(dir)
+			return err.Error()
+		}
+	}
+	m := &ModelRec{Name: fm.Name, Label: fm.Name + " (found on disk)", Ctx: 8192, Storage: "controller", Source: "disk", Status: "uploading",
+		Added: time.Now(), BytesTotal: fm.Bytes, Pinned: true}
+	for _, f := range fm.Files {
+		m.HFFiles = append(m.HFFiles, f.Path)
+		m.Files = append(m.Files, ModelFile{Path: f.Path, Bytes: f.Bytes})
+	}
+	c.mu.Lock()
+	c.models[m.Name] = m
+	c.saveModelLocked(m)
+	c.mu.Unlock()
+	go c.finishUploadProgress(m, m.Name)
+	return ""
+}
+
+// finishNodeAdopt waits for the node to write its manifest, then records the model as held by that node.
+func (c *Controller) finishNodeAdopt(fm foundModel) {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
+	defer cancel()
+	if err := c.waitNodeOp(ctx, fm.Node, "model.adopt", fm.Name, 6*time.Hour); err != nil {
+		c.setNodeOp(fm.Node, OpStatus{Op: "model.adopt", Target: fm.Name, State: "failed", Error: err.Error()})
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.nodes[fm.Node]
+	if n == nil || n.Hello == nil || c.models[fm.Name] != nil {
+		return
+	}
+	for _, mi := range n.Hello.Models {
+		if mi.Name != fm.Name || len(mi.Files) == 0 {
+			continue
+		}
+		m := &ModelRec{Name: fm.Name, Label: fm.Name + " (found on " + displayName(n) + ")", Ctx: 8192, Storage: "direct", Source: "node",
+			Status: "ready", Added: time.Now(), BytesTotal: mi.Bytes, BytesDone: mi.Bytes, Pinned: true, Files: mi.Files}
+		for _, f := range mi.Files {
+			m.HFFiles = append(m.HFFiles, f.Path)
+		}
+		c.models[m.Name] = m
+		c.saveModelLocked(m)
+		return
+	}
+}
+
+// handlePinModel pins a model (kept: never removed from a node by the automatic space clean-up) or unpins it.
+func (c *Controller) handlePinModel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Pinned bool `json:"pinned"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.models[r.PathValue("name")]
+	if !ok {
+		writeJSON(w, 404, map[string]string{"error": "no such model"})
+		return
+	}
+	m.Pinned = req.Pinned
+	c.saveModelLocked(m)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}

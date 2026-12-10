@@ -195,8 +195,8 @@ func (c *Controller) reclaimableLocked(n *NodeRec, target string) (names, direct
 	}
 	for _, sm := range n.Hello.Models {
 		m := c.models[sm.Name]
-		if m == nil || sm.Name == target || len(m.Files) == 0 {
-			continue
+		if m == nil || sm.Name == target || len(m.Files) == 0 || m.Pinned {
+			continue // a pinned model is never removed to make room
 		}
 		if m.Storage == "direct" {
 			if m.Repo != "" && len(m.HFFiles) == len(m.Files) {
@@ -494,6 +494,9 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, nc *nodeC
 		if err := c.copyFromPeers(ctx, id, m); err != nil && ctx.Err() == nil {
 			log.Printf("node %s: copy of %s from other nodes failed (%v); using the usual route", id, m.Name, err)
 		}
+	}
+	if !c.nodeHasModel(id, m.Name) && m.Storage == "direct" && m.Repo == "" {
+		return fmt.Errorf("%s was found on another node and could not be copied from it; it has no download address", m.Name)
 	}
 	if !c.nodeHasModel(id, m.Name) && m.Storage == "direct" {
 		base := c.modelBase()

@@ -128,8 +128,24 @@ type GPUTrial struct {
 }
 
 type ModelInfo struct {
-	Name  string `json:"name"`
-	Bytes int64  `json:"bytes"`
+	Name  string      `json:"name"`
+	Bytes int64       `json:"bytes"`
+	Files []ModelFile `json:"files,omitempty"` // from the manifest: lets the controller record a model the node already holds
+}
+
+// StrayModel is a .gguf file or folder in a node's models folder that has no manifest: copied there by
+// hand, or left by something else. It is listed so it can be added to the library (model.adopt).
+type StrayModel struct {
+	Name  string      `json:"name"`  // the folder name, or the file name without .gguf for a loose file
+	Files []ModelFile `json:"files"` // path and size (no checksum yet)
+	Bytes int64       `json:"bytes"`
+	Loose bool        `json:"loose,omitempty"` // a single file directly in the models folder
+}
+
+// ModelAdopt asks a node to take a stray model into its library: move a loose file into a folder, compute the
+// checksums and write the manifest, so the model counts as stored there.
+type ModelAdopt struct {
+	Name string `json:"name"`
 }
 
 type Hello struct {
@@ -145,6 +161,7 @@ type Hello struct {
 	GPUs              []GPUInfo    `json:"gpus"`
 	Backends          []string     `json:"backends"`
 	Models            []ModelInfo  `json:"models"`
+	StrayModels       []StrayModel `json:"stray_models,omitempty"`
 	WorkFreeBytes     uint64       `json:"work_free_bytes"`
 	ModelsFreeBytes   uint64       `json:"models_free_bytes"`
 	MaxConcurrentJobs int          `json:"max_concurrent_jobs"`
