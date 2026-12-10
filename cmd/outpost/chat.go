@@ -886,7 +886,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		if ct = c.newClusterTools(chatID, pj == nil, node); ct != nil {
 			ct.flag = outsideFrom(ctx) // what this answer reads through the tools marks it (not the history's mark)
 			ct.noCluster = !clusterOn
-			ct.conn = c.newConnectorTools(chatID, ct.user) // outside MCP servers: only for a node's model, never a cloud one
+			ct.conn = c.newConnectorTools(chatID, ct.user, lastUserText(hist)) // outside MCP servers: only for a node's model, never a cloud one
 			if clusterOn || ct.conn != nil {
 				ctx = context.WithValue(ctx, clusterKey{}, ct)
 			} else {

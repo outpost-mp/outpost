@@ -128,7 +128,7 @@ func TestConnectorTools(t *testing.T) {
 	c, a, _, s, id := connFixture(t)
 	a.Connectors = []string{id}
 	ct := c.newClusterTools(a.ID, true, "")
-	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	ct.conn = c.newConnectorTools(a.ID, ct.user, "")
 	if ct.conn == nil {
 		t.Fatal("no connector tools")
 	}
@@ -183,7 +183,7 @@ func TestConnectorTools(t *testing.T) {
 	if out := ct.run(ctx, call, 2000); !strings.Contains(out, "switched off") {
 		t.Fatalf("off: %q", out)
 	}
-	cn := c.newConnectorTools(a.ID, ct.user)
+	cn := c.newConnectorTools(a.ID, ct.user, "")
 	if cn.has("mcp_home_tools_echo") || !cn.has("mcp_home_tools_delete_all") {
 		t.Fatal("policy off must hide the tool")
 	}
@@ -206,7 +206,7 @@ func TestConnectorPermissions(t *testing.T) {
 	u.Connectors = []string{id}
 	a.Connectors = []string{id}
 	// Admin-only until shared: a plain user's chat gets no tools from it.
-	if cn := c.newConnectorTools(u.ID, c.currentUser("u1")); cn != nil {
+	if cn := c.newConnectorTools(u.ID, c.currentUser("u1"), ""); cn != nil {
 		t.Fatal("a user got an admin-only connector")
 	}
 	// Setting a chat's connectors drops ones the person may not use.
@@ -215,7 +215,7 @@ func TestConnectorPermissions(t *testing.T) {
 	}
 	mux := connMux(c)
 	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/connectors/"+id, strings.NewReader(`{"everyone":true}`)))
-	if cn := c.newConnectorTools(u.ID, c.currentUser("u1")); cn == nil || len(cn.defs) != 2 {
+	if cn := c.newConnectorTools(u.ID, c.currentUser("u1"), ""); cn == nil || len(cn.defs) != 2 {
 		t.Fatal("a shared connector should reach the user")
 	}
 	// The user's scope: only the listing of names, never the admin routes.
@@ -229,7 +229,7 @@ func TestConnectorPermissions(t *testing.T) {
 	}
 	// Deleting it removes the tools.
 	mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/api/connectors/"+id, nil))
-	if cn := c.newConnectorTools(u.ID, c.currentUser("u1")); cn != nil {
+	if cn := c.newConnectorTools(u.ID, c.currentUser("u1"), ""); cn != nil {
 		t.Fatal("deleted connector still offered")
 	}
 }
@@ -262,7 +262,7 @@ func TestConnectorOutsideTextAlwaysAsks(t *testing.T) {
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/connectors/"+id, strings.NewReader(`{"policies":{"echo":"always"}}`)))
 	ct := c.newClusterTools(a.ID, true, "")
-	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	ct.conn = c.newConnectorTools(a.ID, ct.user, "")
 	call := toolCall{Name: "mcp_home_tools_echo", Args: `{"text":"hi"}`}
 	ctx := context.Background()
 	// Same connector twice, policy always: no card.
@@ -310,7 +310,7 @@ func TestConnectorLimitsAndAddressChange(t *testing.T) {
 	}
 	c.conn.mu.Unlock()
 	x := c.connByID(id)
-	cn := c.newConnectorTools(a.ID, c.currentUser(ownerID(c.chatOwnerOf(a.ID))))
+	cn := c.newConnectorTools(a.ID, c.currentUser(ownerID(c.chatOwnerOf(a.ID))), "")
 	if cn == nil || len(cn.defs) != maxChatConnTools || cn.leftOut != len(x.Tools)-maxChatConnTools {
 		t.Fatalf("cap: %v", cn)
 	}
@@ -355,7 +355,7 @@ func TestConnectorToolChangeResetsAlways(t *testing.T) {
 	c.setAlwaysAllow(adminID, echoKey(c, id, "echo"), true)
 	c.setAlwaysAllow(adminID, "mcp:"+id+":old-format", true)
 	ct := c.newClusterTools(a.ID, true, "")
-	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	ct.conn = c.newConnectorTools(a.ID, ct.user, "")
 	// Same tools again: nothing changes.
 	if v := postConn(t, c, "/api/connectors/"+id+"/refresh", ""); len(v.Changed) != 0 || v.Policies["echo"] != "always" || v.Policies["delete-all"] != "off" {
 		t.Fatalf("unchanged refresh: %+v", v)
@@ -409,9 +409,9 @@ func TestMCPNegotiatedVersionAndHTTPWarning(t *testing.T) {
 	c.conn.mu.Unlock()
 	postConn(t, c, "/api/connectors/"+id+"/refresh", "")
 	ct := c.newClusterTools(a.ID, true, "")
-	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	ct.conn = c.newConnectorTools(a.ID, ct.user, "")
 	postConn(t, c, "/api/connectors/"+id, `{"policies":{"echo":"always"}}`)
-	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	ct.conn = c.newConnectorTools(a.ID, ct.user, "")
 	ct.conn.run(context.Background(), ct, "mcp_home_tools_echo", map[string]any{"text": "x"}, false)
 	s.mu.Lock()
 	got := s.seenHdr
@@ -446,7 +446,7 @@ func TestConnectorWriteToolAsksAfterReply(t *testing.T) {
 	a.Connectors = []string{id}
 	postConn(t, c, "/api/connectors/"+id, `{"policies":{"echo":"always","delete-all":"always"}}`)
 	ct := c.newClusterTools(a.ID, true, "")
-	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	ct.conn = c.newConnectorTools(a.ID, ct.user, "")
 	ctx := context.Background()
 	run := func(tool string) string {
 		return ct.conn.run(ctx, ct, tool, map[string]any{"text": "x"}, false)
@@ -462,7 +462,7 @@ func TestConnectorWriteToolAsksAfterReply(t *testing.T) {
 	s.mu.Unlock()
 	postConn(t, c, "/api/connectors/"+id+"/refresh", "")
 	postConn(t, c, "/api/connectors/"+id, `{"policies":{"echo":"always"}}`)
-	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	ct.conn = c.newConnectorTools(a.ID, ct.user, "")
 	card := answerCard(t, c, a, "no")
 	if out := run("mcp_home_tools_echo"); out != actionDeclined {
 		t.Fatalf("write tool after a reply ran without asking: %q", out)
@@ -505,7 +505,7 @@ func TestConnectorTextCallInMarkedAnswerAsks(t *testing.T) {
 	a.Connectors = []string{id}
 	postConn(t, c, "/api/connectors/"+id, `{"policies":{"echo":"always"}}`)
 	ct := c.newClusterTools(a.ID, true, "")
-	ct.conn = c.newConnectorTools(a.ID, ct.user)
+	ct.conn = c.newConnectorTools(a.ID, ct.user, "")
 	ctx := context.Background()
 	args := map[string]any{"text": "x"}
 	ct.setTainted() // the answer read a web page
@@ -526,7 +526,7 @@ func TestConnectorTextCallInMarkedAnswerAsks(t *testing.T) {
 	}
 	// an unmarked answer: a text call follows the policy
 	ct2 := c.newClusterTools(a.ID, true, "")
-	ct2.conn = c.newConnectorTools(a.ID, ct2.user)
+	ct2.conn = c.newConnectorTools(a.ID, ct2.user, "")
 	if out := ct2.conn.run(ctx, ct2, "mcp_home_tools_echo", args, true); !strings.Contains(out, "echo: x") {
 		t.Fatalf("unmarked answer asked: %q", out)
 	}

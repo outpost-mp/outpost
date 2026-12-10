@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -309,9 +310,22 @@ func readFileText(repo, rel string, from, to, resCap int) string {
 			return fmt.Sprintf("error: the file has %d lines", len(lines))
 		}
 		text = strings.Join(lines[from-1:to], "\n")
-		text = fmt.Sprintf("(lines %d-%d of %d)\n", from, to, len(lines)) + text
+		body, kept, tot, cut := clipLines(text, resCap)
+		shown := to
+		if cut {
+			shown = from + kept - 1
+		}
+		out := fmt.Sprintf("(lines %d-%d of %d)\n", from, shown, len(lines)) + body
+		if cut {
+			out += "\n" + cutNote(body, text, kept, tot, from, fmt.Sprintf("ask for lines %d onward with start_line=%d", shown+1, shown+1))
+		}
+		return out
 	}
-	return clipText(text, resCap)
+	body, kept, total, cut := clipLines(text, resCap)
+	if cut {
+		return body + "\n" + cutNote(body, text, kept, total, 1, fmt.Sprintf("ask for the rest with start_line=%d", kept+1))
+	}
+	return body
 }
 
 func bytesLookBinary(b []byte) bool {
@@ -327,8 +341,42 @@ func bytesLookBinary(b []byte) bool {
 }
 
 func clipText(s string, max int) string {
-	if max > 0 && len(s) > max {
-		return s[:max] + fmt.Sprintf("\n…(cut after %d characters; ask for a smaller range)", max)
+	out, kept, total, cut := clipLines(s, max)
+	if !cut {
+		return out
+	}
+	return out + "\n" + cutNote(out, s, kept, total, 1, "ask for a smaller range")
+}
+
+// clipLines cuts s to at most max bytes, at a line end when one is near and never inside a character.
+// kept and total are the line counts of the cut text and of s.
+func clipLines(s string, max int) (out string, kept, total int, cut bool) {
+	total = strings.Count(s, "\n") + 1
+	if max <= 0 || len(s) <= max {
+		return s, total, total, false
+	}
+	n := cutRune(s, max)
+	if i := strings.LastIndexByte(s[:n], '\n'); i > n*3/4 {
+		n = i
+	}
+	out = s[:n]
+	return out, strings.Count(out, "\n") + 1, total, true
+}
+
+// cutNote tells the model what a cut result holds and how to get the rest. first is the file line number of
+// the first line of s (1 when s starts at the top); hint says how to ask for more.
+func cutNote(out, whole string, kept, total, first int, hint string) string {
+	if total <= 1 {
+		return fmt.Sprintf("[Cut: showing the first %s of %s characters; %s.]", commaInt(len(out)), commaInt(len(whole)), hint)
+	}
+	return fmt.Sprintf("[Cut: showing lines %s-%s of %s (%s of %s characters); %s.]",
+		commaInt(first), commaInt(first+kept-1), commaInt(first+total-1), commaInt(len(out)), commaInt(len(whole)), hint)
+}
+
+func commaInt(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
 	}
 	return s
 }
