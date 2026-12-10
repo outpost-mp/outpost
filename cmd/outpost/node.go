@@ -536,6 +536,11 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			if json.Unmarshal(env.Body, &pg) == nil {
 				n.peerGrant(pg)
 			}
+		case "model.adopt":
+			var ma ModelAdopt
+			if json.Unmarshal(env.Body, &ma) == nil {
+				go n.adoptModel(ma.Name)
+			}
 		case "model.fetch.stop":
 			var fs ModelFetchStop
 			if json.Unmarshal(env.Body, &fs) == nil {
@@ -699,7 +704,7 @@ func (n *Node) hello() Hello {
 		AgentVersion: Version, Protocol: supportedProtocols(), NodeID: n.cfg.NodeID,
 		Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		CPU: hw.CPU, RAMBytes: n.advertisedRAM(hw.RAMBytes), GPUs: hw.GPUs, Backends: hw.Backends,
-		Models: n.listModels(), FreedNote: freedNote, FreedAt: freedAt, LimitNote: limitNote, LimitAt: limitAt, WorkFreeBytes: diskFree(n.workRoot), ModelsFreeBytes: diskFree(filepath.Join(n.dataDir, "models")),
+		Models: n.listModels(), StrayModels: n.listStrays(), FreedNote: freedNote, FreedAt: freedAt, LimitNote: limitNote, LimitAt: limitAt, WorkFreeBytes: diskFree(n.workRoot), ModelsFreeBytes: diskFree(filepath.Join(n.dataDir, "models")),
 		MaxConcurrentJobs: autoMaxJobs(hw), ExecEnabled: execOn, RunningJobs: n.runningIDs(),
 		IntegratedGPUs: hw.Integrated, MissingDrivers: detectMissingDrivers(hw), VulkanAvailable: vulkanAvailable(), NvidiaDriver: nvidiaDriverVersion(), Glibc: localGlibc(), NoAVX2: cpuLacksAVX2(),
 		RollbackTo:  previousVersion(n.agentDir()),

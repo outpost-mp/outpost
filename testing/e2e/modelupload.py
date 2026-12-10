@@ -55,7 +55,18 @@ async def main():
                 await pg.wait_for_timeout(500)
             assert "failed" not in (await pg.inner_text("#models-list")).lower(), await pg.inner_text("#models-list")
             await pg.screenshot(path=S + "library-light.png")
-            for n in ("uploaded-test", "from-url-test"):
+            # A GGUF copied into the controller's models folder by hand is found and can be added (pinned)
+            os.makedirs(E + "ctl/models/strayrig", exist_ok=True)
+            fake(E + "ctl/models/strayrig/strayrig-Q4.gguf", 1 << 20)
+            await pg.reload(); await pg.wait_for_selector("#found-models >> text=strayrig", timeout=20000)
+            await pg.screenshot(path=S + "found-light.png")
+            await pg.click("#found-models [data-act=model-adopt]")
+            for _ in range(60):
+                t = await pg.inner_text("#models-list")
+                if "strayrig" in t and "Pinned" in t and "checking files" not in t: break
+                await pg.wait_for_timeout(500)
+            assert "Pinned" in await pg.inner_text("#models-list"), "adopted model is pinned"
+            for n in ("uploaded-test", "from-url-test", "strayrig"):
                 await pg.evaluate("n => fetch('/api/models/' + n, {method: 'DELETE'})", n)
             assert not errs, errs
             await b.close()

@@ -250,6 +250,9 @@ type ModelRec struct {
 	Sampling   *Sampler    `json:"sampling,omitempty"`   // admin-set sampler defaults for this model (model_sampler.go)
 	// Where a controller-stored model came from when it is not Hugging Face (model_url.go, model_upload.go):
 	// "url" (downloaded from SourceURLs, one per file) or "upload" (sent from the browser). Both have no Repo.
+	// Pinned models are never removed from a node by the automatic clean-up (disk full, a node's storage
+	// limit). Everything a person adds by hand is pinned; models Outpost adds by itself are not. Unpin to allow it.
+	Pinned     bool     `json:"pinned"`
 	Source     string   `json:"source,omitempty"`
 	SourceURLs []string `json:"source_urls,omitempty"`
 	WantSHA    string   `json:"want_sha256,omitempty"` // optional SHA-256 the user gave for a single-file URL download
@@ -289,6 +292,9 @@ func (c *Controller) loadModels() {
 		if json.Unmarshal(b, &m) != nil || m.Name != e.Name() {
 			continue
 		}
+		if !strings.Contains(string(b), `"pinned"`) {
+			m.Pinned = true // a record from before pinning existed: someone added it, so it stays
+		}
 		if m.Storage == "" {
 			m.Storage = "controller"
 		}
@@ -312,6 +318,10 @@ func (c *Controller) loadModels() {
 		c.models[m.Name] = &m
 		if m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
 			go c.fillModelShape(&m) // models added before the header was read
+		}
+		if m.Status == "uploading" && (m.Source == "upload" || m.Source == "disk") {
+			mp := c.models[m.Name]
+			defer func() { go c.finishUploadProgress(mp, mp.Name) }() // files that were whole when the controller stopped still need their checksums
 		}
 	}
 }
@@ -375,7 +385,7 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
 		return
 	}
-	m := &ModelRec{Added: time.Now(), Ctx: 8192, Storage: "direct"}
+	m := &ModelRec{Added: time.Now(), Ctx: 8192, Storage: "direct", Pinned: true}
 	if req.Storage == "controller" {
 		m.Storage = "controller"
 	}
@@ -766,9 +776,9 @@ func (c *Controller) handleRetryModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "only failed downloads can be retried"})
 		return
 	}
-	if m.Source == "upload" {
+	if m.Source == "upload" || m.Source == "disk" || m.Source == "node" {
 		c.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "an upload cannot be retried from here: choose the files again under Upload a model"})
+		writeJSON(w, 409, map[string]string{"error": "this model cannot be retried here: remove it and add it again (for an upload, choose the files again under Upload a model)"})
 		return
 	}
 	c.startModelWorkLocked(m)

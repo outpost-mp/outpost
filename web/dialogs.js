@@ -358,6 +358,8 @@ document.addEventListener('click', async (e) => {
         for (const [id, k] of [['temperature', 'temperature'], ['top-p', 'top_p'], ['top-k', 'top_k'], ['min-p', 'min_p']]) $('smp-' + id).value = s[k] ?? '';
         $('smp-err').classList.add('hidden'); openModal('modal-sampling'); break;
       }
+      case 'model-pin': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/pin`, { pinned: el.dataset.pinned === '1' }); toast(el.dataset.pinned === '1' ? 'Pinned: never removed to make room' : 'Unpinned'); break;
+      case 'model-adopt': await post('/api/models/adopt', { where: el.dataset.where, node: el.dataset.node, name: el.dataset.name }); toast('Checking the files; it appears in the library when done'); break;
       case 'model-pause': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/pause`); toast('Download paused; Resume continues from where it stopped'); break;
       case 'model-resume': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/resume`); toast('Resuming download'); break;
       case 'node-fetch-pause': await post(`/api/nodes/${id}/pause-download`); toast('Download paused on the node; Resume continues from where it stopped'); break;
