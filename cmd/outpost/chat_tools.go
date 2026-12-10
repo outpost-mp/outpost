@@ -32,7 +32,7 @@ var chatWebTools = []agentTool{
 	{Name: "web_search", Description: "Returns titles, URLs and short snippets from a web search. Use when: the answer needs current or specific facts you are unsure of. Not for: reading a page you have a URL for (use read_page).",
 		Params: objSchema([]string{"query"}, map[string]any{"query": str("what to search for, e.g. llama.cpp release notes")})},
 	{Name: "read_page", Description: "Returns the text of one web page. Use when: you have a URL from web_search or one the user gave. Not for: finding pages (use web_search).",
-		Params: objSchema([]string{"url"}, map[string]any{"url": str("the page's http(s) address, e.g. https://example.com/docs")})},
+		Params: objSchema([]string{"url"}, map[string]any{"url": str("the page's http(s) address, e.g. https://example.com/docs"), "start": map[string]any{"type": "integer", "description": "optional: character to start from, when an earlier result said it was cut"}})},
 }
 
 var chatToolDefs = toolDefs(chatWebTools)
@@ -181,6 +181,7 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 	var args struct {
 		Query string `json:"query"`
 		URL   string `json:"url"`
+		Start int    `json:"start"`
 	}
 	if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil {
 		return "Error: the arguments were not valid JSON."
@@ -196,7 +197,7 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 		st.engine = engine
 		st.addFound(res)
 		st.taint()
-		return searchClip(formatResults(res), capChars)
+		return clipTool(formatResults(res), capChars, "search again with a more specific query for the rest")
 	case "read_page":
 		if c.pageBlocked(ctx, st, args.URL) {
 			return "Error: this answer already holds text from outside, so only an address the person wrote or one from this answer's search results can be opened. Ask the person to paste the address."
@@ -210,7 +211,7 @@ func (c *Controller) runChatTool(ctx context.Context, call WireToolCall, capChar
 		}
 		st.pages++
 		st.taint()
-		return searchClip(text, capChars)
+		return clipPage(text, args.Start, capChars)
 	}
 	return "Error: unknown tool " + call.Function.Name + "."
 }
@@ -268,6 +269,11 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	for _, t := range tools {
 		known[t.Name] = true
 	}
+	if ts.cluster != nil && ts.cluster.conn != nil {
+		for _, t := range ts.cluster.conn.hidden { // listed by all_tools; they run the same checks as the offered ones
+			known[t.Name] = true
+		}
+	}
 	budget := (ctxTok - maxOut) * 3
 	if ts.project != nil {
 		// The project text is long: a small context still leaves room for some file reading, as the old project conversation did.
@@ -280,6 +286,9 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		// Cut older tool results until the request fits; when it still does not, answer now.
 		shrinkToolResults(msgs, budget)
 		final := round >= rounds || chatChars(msgs) > budget
+		if ts.cluster != nil {
+			defs = append(defs, toolDefs(ts.cluster.conn.takeExpanded())...) // all_tools was called last round
+		}
 		spec := InferenceSpec{Messages: msgs, Params: InferenceParams{MaxTokens: maxOut}}
 		if !final {
 			spec.Tools = defs
@@ -326,7 +335,7 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 				res = ts.cluster.run(ctx, toolCall{ID: call.ID, Name: call.Function.Name, Args: call.Function.Arguments}, capChars)
 				st.runs++
 			case call.Function.Name == "run_code":
-				res = searchClip(ts.run.run(ctx, call.Function.Arguments), capChars)
+				res = clipTool(ts.run.run(ctx, call.Function.Arguments), capChars, "print less, or write the rest to a file in out/")
 				st.runs++
 			case ts.project != nil:
 				res = ts.project.run(toolCall{ID: call.ID, Name: call.Function.Name, Args: call.Function.Arguments}, capChars)
@@ -362,6 +371,37 @@ func shrinkToolResults(msgs []ChatMessage, budget int) {
 		msgs[i].Content = strings.ToValidUTF8(msgs[i].Content[:keep], "") + toolCutNote
 		over -= n - len(msgs[i].Content)
 	}
+}
+
+// clipTool cuts a tool result to max characters and says what part is shown and how to ask for the rest,
+// so the model does not take a partial result for the whole.
+func clipTool(s string, max int, hint string) string {
+	out, kept, total, cut := clipLines(s, max)
+	if !cut {
+		return out
+	}
+	return out + "\n" + cutNote(out, s, kept, total, 1, hint)
+}
+
+// clipPage is clipTool for a web page: start (characters) lets the model read on where a cut left off.
+func clipPage(text string, start, max int) string {
+	from := 0
+	if start > 0 && start < len(text) {
+		from = cutRune(text, start)
+	}
+	body := text[from:]
+	if len(body) <= max {
+		if from > 0 {
+			return fmt.Sprintf("[Showing characters %s-%s of %s, the end of the page.]\n%s", commaInt(from+1), commaInt(len(text)), commaInt(len(text)), body)
+		}
+		return body
+	}
+	n := cutRune(body, max)
+	head := ""
+	if from > 0 {
+		head = fmt.Sprintf("[Showing characters %s-%s of %s.]\n", commaInt(from+1), commaInt(from+n), commaInt(len(text)))
+	}
+	return head + body[:n] + fmt.Sprintf("\n[Cut: showing characters %s-%s of %s; call read_page again with start=%d for the rest.]", commaInt(from+1), commaInt(from+n), commaInt(len(text)), from+n)
 }
 
 const toolCutNote = "\n[cut to fit the model's context]"
