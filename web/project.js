@@ -524,7 +524,7 @@ function renderProjectPage() {
     setHTML('pj-threads', '');
     return;
   }
-  document.title = 'Outpost · ' + p.name;
+  document.title = pageTitle(p.name);
   $('pj-name').textContent = p.name;
   setHTML('pj-switch', (projects || []).map((q) => `<option value="${esc(q.id)}" ${q.id === p.id ? 'selected' : ''}>${esc(q.name)}</option>`).join('') + '<option value="">All projects…</option>');
   $('pj-set-btn').classList.toggle('hidden', !pjCanEdit(p)); $('pj-stash-btn').classList.toggle('hidden', !pjIsOwner(p));
