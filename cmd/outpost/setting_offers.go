@@ -65,6 +65,11 @@ type offerDef struct {
 	phrases *regexp.Regexp
 }
 
+// exactDataRefusal matches a model giving up on exact data (hex, a checksum, a binary file) that a
+// program could produce: "I can't generate an EDID hex string from scratch", "I cannot compute the
+// SHA-256 myself". Images, audio and the like are not exact data, so they are not matched.
+const exactDataRefusal = `\bI(?:'m| am)?\s+(?:currently\s+)?(?:can(?:no|')t|unable to|not able to|am not capable of|don't have the ability to)\s+(?:reliably\s+|accurately\s+|actually\s+)?(?:generate|compute|calculate|produce|create|build|construct|write out)\b[^.\n]{0,60}\b(?:hex(?:adecimal)?|checksums?|hash(?:es)?|sha-?\d*|md5|crc\d*|base64|binary|byte[- ]level|bytes?|EDID)`
+
 var settingOffers = []offerDef{
 	{
 		key:    "web_search",
@@ -99,7 +104,7 @@ var settingOffers = []offerDef{
 	},
 	{
 		key:    "run_code",
-		about:  "running code (Python, Go or a shell script) on a node in a sandbox to check or compute something",
+		about:  "running code (Python, Go or a shell script) on a node in a sandbox to check or compute something, and to produce exact data (hex or binary files, checksums, hashes, encodings, conversions)",
 		why:    "Run code is off in this chat, so nothing could be run.",
 		label:  "Turn on Run code",
 		where:  "the Run code switch above the message box",
@@ -123,7 +128,7 @@ var settingOffers = []offerDef{
 			s.chat.mu.Unlock()
 			return nil
 		},
-		phrases: regexp.MustCompile(`(?i)\bI(?:'m| am)?\s+(?:can(?:no|')t|unable to|not able to|don't have the ability to|do not have the ability to)\s+(?:actually\s+)?(?:run|execute)\s+(?:code|it|this|that|the (?:code|script|program)|programs?|scripts?)\b`),
+		phrases: regexp.MustCompile(`(?i)\bI(?:'m| am)?\s+(?:can(?:no|')t|unable to|not able to|don't have the ability to|do not have the ability to)\s+(?:actually\s+)?(?:run|execute)\s+(?:code|it|this|that|the (?:code|script|program)|programs?|scripts?)\b|` + exactDataRefusal),
 	},
 	{
 		key:    "memory",

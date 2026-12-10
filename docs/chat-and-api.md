@@ -129,6 +129,8 @@ about 3B and smaller, and servers without tool calling, answer without running a
 under the answer says so. Untested: real models writing and fixing code in a loop, Go and shell runs on
 real nodes, and Windows nodes (shell is not offered there; Python and Go should work but are untested).
 
+**Exact data (EDID files, checksums, hex).** A local model cannot work out exact bytes by reasoning, so the chat's base prompt tells it never to refuse such a request (hex or binary files such as an EDID, checksums and hashes, encodings, exact arithmetic, conversions). With Run code on, the model writes a short program, runs it, checks the result (a checksum or a decode) and writes binary files to `out/`, which appear under the answer. With Run code off, it gives the program and says it needs the switch; if it still says it "can't generate" or "can't compute" hex, a checksum or the like, the **Turn on Run code** card appears (when some node allows commands). The sandbox has no `edid-decode` or similar tools unless the node has them installed, so the model can check the checksum but not run a full conformance check.
+
 **Research.** Pick **Research (across nodes)** in the chat's model box (or its card on a new chat) for a
 question that needs looking up. The strongest free node splits it into 3 to 6 sub-questions; each one runs
 as a lane on whichever node is free (with one node they run one after another), searching the web with
