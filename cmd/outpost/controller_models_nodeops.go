@@ -579,6 +579,30 @@ func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 	c.sendToNode(w, id, "model.unload", struct{}{})
 }
 
+// handlePauseNodeDownload stops the model download a node is doing for a load: the setup on the controller
+// ends and the node keeps the partial files. Loading the model again (Resume) continues from them. A node
+// on an older version ignores the stop and finishes the download.
+func (c *Controller) handlePauseNodeDownload(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	c.mu.Lock()
+	op := c.nodeOps[id]
+	var target string
+	if op != nil && op.Op == "model.fetch" && op.State == "downloading" {
+		target = op.Target
+	}
+	p := c.pipelines[id]
+	if target != "" && p != nil {
+		p.cancel()
+	}
+	c.mu.Unlock()
+	if target == "" {
+		writeJSON(w, 409, map[string]string{"error": "this node is not downloading a model"})
+		return
+	}
+	waitPipeline(p, 5*time.Second)
+	c.sendToNode(w, id, "model.fetch.stop", ModelFetchStop{Name: target})
+}
+
 func (c *Controller) handleRemoveNodeModel(w http.ResponseWriter, r *http.Request) {
 	c.sendToNode(w, r.PathValue("id"), "model.remove", ModelRemove{Name: r.PathValue("name")})
 }

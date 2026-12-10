@@ -87,10 +87,12 @@ type Node struct {
 	artifacts   map[string]string // "<job>/<path>" -> file on disk, served to the controller
 	freedNote   string            // last automatic disk cleanup, shown on the node card
 	freedAt     int64
-	busyModels  map[string]int         // models being written right now; cleanup skips them
-	verifyMu    sync.Mutex             // serialises model re-checks (node_verify.go)
-	scopes      map[string]*cacheScope // task build caches in use (node_pkgcache.go)
-	storeMu     sync.Mutex             // guards the package store
+	busyModels  map[string]int                // models being written right now; cleanup skips them
+	fetchMu     sync.Mutex                    // guards fetchStops
+	fetchStops  map[string]context.CancelFunc // running model downloads by model name, so Pause can stop one
+	verifyMu    sync.Mutex                    // serialises model re-checks (node_verify.go)
+	scopes      map[string]*cacheScope        // task build caches in use (node_pkgcache.go)
+	storeMu     sync.Mutex                    // guards the package store
 	storeBytes  int64
 	storage     *StorageUse            // last measurement of Outpost's folders (node_storage.go)
 	storageKick chan struct{}          // asks storageLoop to measure again
@@ -530,6 +532,11 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			var pg PeerGrant
 			if json.Unmarshal(env.Body, &pg) == nil {
 				n.peerGrant(pg)
+			}
+		case "model.fetch.stop":
+			var fs ModelFetchStop
+			if json.Unmarshal(env.Body, &fs) == nil {
+				n.stopFetch(fs.Name)
 			}
 		case "model.fetch":
 			var mf ModelFetch

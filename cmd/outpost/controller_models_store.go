@@ -69,15 +69,68 @@ func (c *Controller) startModelWorkLocked(m *ModelRec) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
 	m.Error = ""
+	m.gen++
+	gen, prev, run := m.gen, m.running, make(chan struct{})
+	m.running = run
+	// A new run starts only after the one before it has exited, so two never write the same .part file,
+	// and every status change is checked against gen (modelCurrent) so a cancelled run cannot undo a newer one.
 	if m.Storage == "direct" {
 		m.Status = "resolving"
 		c.saveModelLocked(m)
-		go c.resolveModel(ctx, m)
+		go func() {
+			defer close(run)
+			waitRun(prev)
+			c.resolveModel(ctx, m)
+		}()
 		return
 	}
 	m.Status = "downloading"
 	c.saveModelLocked(m)
-	go c.downloadModel(ctx, m)
+	go func() {
+		defer close(run)
+		waitRun(prev)
+		c.downloadModel(ctx, m, gen)
+	}()
+}
+
+func waitRun(prev chan struct{}) {
+	if prev != nil {
+		<-prev
+	}
+}
+
+// modelCurrent reports whether m is still in the library and gen is its latest run. c.mu must be held.
+func (c *Controller) modelCurrent(m *ModelRec, gen int) bool {
+	return c.models[m.Name] == m && m.gen == gen
+}
+
+// handlePauseModel stops a controller download and keeps the partial files; Resume continues from them.
+func (c *Controller) handlePauseModel(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.models[r.PathValue("name")]
+	if !ok || m.Status != "downloading" {
+		writeJSON(w, 409, map[string]string{"error": "only a download that is running can be paused"})
+		return
+	}
+	m.Status, m.Error = "paused", ""
+	if m.cancel != nil {
+		m.cancel()
+	}
+	c.saveModelLocked(m)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (c *Controller) handleResumeModel(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m, ok := c.models[r.PathValue("name")]
+	if !ok || m.Status != "paused" {
+		writeJSON(w, 409, map[string]string{"error": "only a paused download can be resumed"})
+		return
+	}
+	c.startModelWorkLocked(m)
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // hfTreeEntry is one file from the Hugging Face tree API; large (LFS) files
@@ -164,6 +217,10 @@ func (c *Controller) handleStoreModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "that model is already stored on the controller"})
 		return
 	}
+	if m.Source != "" {
+		writeJSON(w, 409, map[string]string{"error": "that model is already stored on the controller"})
+		return
+	}
 	if m.cancel != nil {
 		m.cancel()
 	}
@@ -188,6 +245,10 @@ func (c *Controller) unstoreModel(name string) error {
 	if !ok || m.Storage == "direct" {
 		c.mu.Unlock()
 		return errors.New("that model is not stored on the controller")
+	}
+	if m.Source != "" {
+		c.mu.Unlock()
+		return errors.New("this model did not come from Hugging Face, so the controller's copy is the only source; remove the model to delete it")
 	}
 	if m.cancel != nil {
 		m.cancel()
@@ -253,6 +314,10 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 	c.mu.Unlock()
 	if m == nil || m.Storage == "direct" || m.Status != "ready" {
 		writeJSON(w, 409, map[string]string{"error": "that model is not stored (and ready) on the controller"})
+		return
+	}
+	if m.Source != "" {
+		writeJSON(w, 409, map[string]string{"error": "this model did not come from Hugging Face, so the controller's copy is the only source and cannot be released"})
 		return
 	}
 	id, push, err := c.pickReleaseNode(m, req.Node)

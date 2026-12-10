@@ -452,6 +452,12 @@ type ModelFetch struct {
 	Reclaim *Reclaim         `json:"reclaim,omitempty"`
 }
 
+// ModelFetchStop asks a node to stop (pause) its download of a model; the partial files stay, and the
+// next model.fetch of the same name continues from them. Nodes that do not know it ignore it.
+type ModelFetchStop struct {
+	Name string `json:"name"`
+}
+
 type ModelFetchFile struct {
 	ModelFile
 	URL string `json:"url"`

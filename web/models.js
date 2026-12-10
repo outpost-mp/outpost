@@ -48,6 +48,8 @@ function openPick(name, isCatalog) {
 }
 const isDirect = (m) => m.storage === 'direct';
 function storageLabel(m) {
+  if (m.source === 'url') return '<span title="Downloaded from a web address to the controller; nodes copy it from there">On controller (from URL)</span>';
+  if (m.source === 'upload') return '<span title="Uploaded through this page; nodes copy it from the controller">On controller (uploaded)</span>';
   return isDirect(m) ? '<span title="Each node downloads it from Hugging Face when you load it">Nodes download</span>'
     : '<span title="Downloaded once to the controller and copied to nodes over your network">On controller</span>';
 }
@@ -64,7 +66,7 @@ function fitBadges(fits) {
 // Library row buttons: Load stays visible; the rest fold into a ⋯ menu once there are more than two.
 function rowActs(acts) {
   if (acts.length <= 2) return acts.join('');
-  const keep = acts.filter((a) => /primary|data-act="pick-model"|model-retry/.test(a) && !/danger/.test(a)).slice(0, 2);
+  const keep = acts.filter((a) => /primary|data-act="pick-model"|model-retry|model-resume|model-pause/.test(a) && !/danger/.test(a)).slice(0, 2);
   const rest = acts.filter((a) => !keep.includes(a));
   return keep.join('') + `<details class="menu"><summary class="small" aria-label="More actions">⋯</summary><div class="menu-list">${rest.join('')}</div></details>`;
 }
@@ -78,20 +80,24 @@ function renderModels() {
     `<div class="table-wrap"><table><thead><tr><th>Model</th><th>Size</th><th>Tier</th><th>Stored</th><th>Status</th><th>On nodes</th><th></th></tr></thead><tbody>${list.map((m) => {
       const pct = m.bytes_total ? 100 * m.bytes_done / m.bytes_total : 0;
       const status = m.status === 'downloading' ? `<div class="prog"><span>downloading to controller ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}</div>`
+        : m.status === 'paused' ? `<div class="prog"><span>${pill('paused', 'paused')} at ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}${m.error ? `<span class="muted">${esc(m.error)}</span>` : ''}</div>`
+        : m.status === 'uploading' ? `<div class="prog"><span>${pill('uploading', 'uploading')} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}${uploadRunning === m.name ? '' : ' <span class="muted">· not running: choose the same file again under Upload a model to continue</span>'}</span>${bar(pct, 'good')}</div>`
         : m.status === 'resolving' ? pill('loading', 'checking Hugging Face')
         : m.status === 'failed' ? `${pill('failed')} <span class="muted">${esc(m.error)}</span>` : pill('ready');
       const h = holders(m.name), nm = esc(m.name);
       const acts = [];
-      if (m.status === 'failed') acts.push(`<button class="small" data-act="model-retry" data-name="${nm}">Retry</button>`);
+      if (m.status === 'downloading') acts.push(`<button class="small" data-act="model-pause" data-name="${nm}" title="Stop downloading and keep what has arrived; Resume continues from there">Pause</button>`);
+      if (m.status === 'paused') acts.push(`<button class="small primary" data-act="model-resume" data-name="${nm}">Resume</button>`);
+      if (m.status === 'failed' && m.source !== 'upload') acts.push(`<button class="small" data-act="model-retry" data-name="${nm}">Retry</button>`);
       if (isDirect(m) && m.status === 'ready') acts.push(`<button class="small" data-act="model-store" data-name="${nm}" title="Download it to the controller too, so nodes copy it over your network instead of from the internet">Store on controller</button>`);
-      if (!isDirect(m) && m.status === 'ready') acts.push(`<button class="small" data-act="model-release" data-name="${nm}" title="Copy it to the node with the most free disk, then free ${bytes(m.bytes_total)} on the controller. Other nodes copy it from that node.">Release to a node</button>`);
-      if (!isDirect(m) && m.status !== 'failed') acts.push(`<button class="small" data-act="model-unstore" data-name="${nm}" title="Free ${bytes(m.bytes_total)} on the controller; nodes download it from Hugging Face instead">Free controller space</button>`);
+      if (!isDirect(m) && !m.source && m.status === 'ready') acts.push(`<button class="small" data-act="model-release" data-name="${nm}" title="Copy it to the node with the most free disk, then free ${bytes(m.bytes_total)} on the controller. Other nodes copy it from that node.">Release to a node</button>`);
+      if (!isDirect(m) && !m.source && m.status !== 'failed') acts.push(`<button class="small" data-act="model-unstore" data-name="${nm}" title="Free ${bytes(m.bytes_total)} on the controller; nodes download it from Hugging Face instead">Free controller space</button>`);
       const vf = ((models.fits || {})[m.name] || []).filter((f) => f.fit === 'vram' && f.can_load);
       if (m.status === 'ready' && vf.length && !(m.embedding || m.rerank)) acts.unshift(`<button class="small primary" data-act="model-load-fit" data-name="${nm}" title="Loads it on: ${esc(vf.map((f) => f.name).join(', '))}. Replaces any model those nodes have loaded.">Load on ${vf.length} node${vf.length > 1 ? 's' : ''} it fits</button>`);
       if (m.status === 'ready' && !(m.embedding || m.rerank)) acts.unshift(`<button class="small" data-act="pick-model" data-name="${nm}">Load on…</button>`);
       if (!(m.embedding || m.rerank) || m.sampling) acts.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
-      acts.push(`<button class="small danger" data-act="model-delete" data-name="${nm}">${m.status === 'downloading' ? 'Cancel' : 'Remove'}</button>`);
-      return `<tr><td><b>${esc(m.label || m.name)}</b>${m.vision ? ' <span class="pill st-ready" title="Reads images: loaded with its vision projector">Vision</span>' : ''}${m.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases">Embedding</span>' : ''}${m.rerank ? ' <span class="pill st-pending" title="Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${m.sampling ? ' <span class="pill st-pending" title="Custom sampler settings are set for this model">Custom sampling</span>' : ''}${recFor(m.name)}<div class="sub u22">${esc(m.repo)}</div>${m.status === 'ready' ? fitBadges((models.fits || {})[m.name]) : ''}</td><td>${m.bytes_total ? bytes(m.bytes_total) : '—'}</td><td>${m.embedding ? '<span class="muted">—</span>' : `<select class="small" data-tier="${nm}" aria-label="Model strength" title="Used to route hard subtasks to the strongest model">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td><td>${storageLabel(m)}</td><td>${status}</td>
+      acts.push(`<button class="small danger" data-act="model-delete" data-name="${nm}">${['downloading', 'paused', 'uploading'].includes(m.status) ? 'Cancel' : 'Remove'}</button>`);
+      return `<tr><td><b>${esc(m.label || m.name)}</b>${m.vision ? ' <span class="pill st-ready" title="Reads images: loaded with its vision projector">Vision</span>' : ''}${m.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases">Embedding</span>' : ''}${m.rerank ? ' <span class="pill st-pending" title="Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${m.source ? ` <span class="pill st-pending" title="${m.source === 'url' ? 'Downloaded from a web address' : 'Uploaded from your computer'}">${m.source === 'url' ? 'From URL' : 'Uploaded'}</span>` : ''}${m.sampling ? ' <span class="pill st-pending" title="Custom sampler settings are set for this model">Custom sampling</span>' : ''}${recFor(m.name)}<div class="sub u22">${esc(m.repo)}</div>${m.status === 'ready' ? fitBadges((models.fits || {})[m.name]) : ''}</td><td>${m.bytes_total ? bytes(m.bytes_total) : '—'}</td><td>${m.embedding ? '<span class="muted">—</span>' : `<select class="small" data-tier="${nm}" aria-label="Model strength" title="Used to route hard subtasks to the strongest model">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td><td>${storageLabel(m)}</td><td>${status}</td>
         <td>${!h.length ? '<span class="muted">none</span>' : h.length <= 3 ? h.map(esc).join(', ') : `<details class="holders"><summary>${h.length} nodes</summary><div class="holders-list">${h.map(esc).join('<br>')}</div></details>`}</td><td class="r"><div class="btns u24">${rowActs(acts)}</div></td></tr>`;
     }).join('')}</tbody></table></div>`);
   const have = {}; list.forEach((m) => { have[m.name] = m; });
@@ -123,6 +129,7 @@ function renderModels() {
     const fitTitle = fits.map((f) => `${f.name}: ${FIT_TEXT[f.fit]}`).join('\n');
     const embAct = (c.embedding || c.rerank) ? (m ? '<button class="small" disabled title="Nodes download it the first time it is used">In library</button>' : `<button class="small${pc}" data-act="catalog-add" data-id="${esc(c.id)}" data-storage="direct" title="Adds it to the library. A node downloads it the first time it is needed; it is never loaded as a chat model.">Add to library</button>`) : '';
     const act = (c.embedding || c.rerank) ? embAct : m ? (m.status === 'downloading' ? `<button class="small" disabled>Downloading ${m.bytes_total ? Math.floor(100 * m.bytes_done / m.bytes_total) : 0}%</button>`
+        : m.status === 'paused' ? `<button class="small primary" data-act="model-resume" data-name="${esc(c.id)}">Resume ${m.bytes_total ? Math.floor(100 * m.bytes_done / m.bytes_total) : 0}%</button>`
         : m.status === 'failed' ? `<button class="small" data-act="model-retry" data-name="${esc(c.id)}">Retry</button>`
         : `<button class="small" data-act="pick-model" data-name="${esc(c.id)}" title="In the library (${isDirect(m) ? 'nodes download' : 'on the controller'})">Load on…</button>`)
       : `<div class="split-btn"><button class="small${pc}" data-act="pick-model" data-name="${esc(c.id)}" data-catalog="1" title="${noFit ? 'Fits none of the online nodes now. ' : ''}Adds it to the library (nodes download it) and loads it on the node you pick">Add and load on…</button><details class="split-more"><summary class="small${pc}" aria-label="More ways to add">▾</summary><div class="split-menu">
@@ -171,3 +178,70 @@ async function saveSampling(clear) {
 }
 $('smp-save').onclick = () => saveSampling(false);
 $('smp-reset').onclick = () => saveSampling(true);
+
+// Add from a web address: Check shows what the link holds, then the controller downloads it.
+let urlProbe = null;
+$('url-check').onclick = async () => {
+  const link = $('url-link').value.trim();
+  if (!link) return;
+  setHTML('url-result', '<span class="muted">Checking…</span>'); urlProbe = null;
+  try {
+    const r = await post('/api/models/url-check', { url: link, allow_local: $('url-local').checked });
+    urlProbe = r;
+    const fits = r.fits && r.fits.length ? fitBadges(r.fits) : '';
+    setHTML('url-result', `<div class="table-wrap"><table><tbody>
+      <tr><td class="mono">${esc(r.file)}${r.parts.length > 1 ? ` <span class="muted">(${r.parts.length} parts)</span>` : ''}<div class="sub u22">from ${esc(r.host)}</div>${fits}</td><td>${bytes(r.bytes)}</td><td class="muted">${bytes(r.disk_free)} free</td></tr>
+      <tr><td colspan="3"><div class="btns u3"><input id="url-name" aria-label="Name in the library" value="${esc(r.name)}" autocomplete="off" spellcheck="false">${r.parts.length === 1 ? '<input id="url-sha" aria-label="SHA-256 (optional)" placeholder="SHA-256 (optional): the download is checked against it" autocomplete="off" spellcheck="false">' : ''}<button class="primary" id="url-go">Download to controller</button></div></td></tr>
+      </tbody></table></div>`);
+    $('url-go').onclick = async () => {
+      try {
+        await post('/api/models', { url: link, name: $('url-name').value.trim(), sha256: ($('url-sha') || {}).value || '', allow_local: $('url-local').checked });
+        toast('Downloading to the controller'); setHTML('url-result', ''); $('url-link').value = '';
+      } catch (e) { toast(e.message, 6000); }
+    };
+  } catch (e) { setHTML('url-result', `<span class="error-msg">${esc(e.message)}</span>`); }
+};
+$('url-link').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('url-check').click(); });
+
+// Upload a model: files go in chunks; the controller keeps the part it has, so choosing the same file again continues.
+let uploadRunning = '', uploadAbort = null;
+function upStatus(html) { setHTML('up-status', html); }
+async function uploadModel() {
+  const files = [...$('up-files').files];
+  if (!files.length) { upStatus('<span class="error-msg">Choose one or more .gguf files first.</span>'); return; }
+  uploadAbort = new AbortController();
+  $('up-start').disabled = true; $('up-cancel').classList.remove('hidden');
+  try {
+    const start = await post('/api/models/upload', { name: $('up-name').value.trim(), files: files.map((f) => ({ name: f.name, size: f.size })) });
+    uploadRunning = start.name;
+    const byName = Object.fromEntries(files.map((f) => [f.name, f]));
+    const total = files.reduce((a, f) => a + f.size, 0);
+    const have = [...start.have];
+    const t0 = Date.now(), had0 = have.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < start.files.length; i++) {
+      const f = byName[start.files[i]];
+      while (have[i] < f.size) {
+        const end = Math.min(f.size, have[i] + start.chunk);
+        let res;
+        try {
+          res = await fetch(`/api/models/${encodeURIComponent(start.name)}/upload/${i}?offset=${have[i]}`, { method: 'PUT', credentials: 'same-origin', body: f.slice(have[i], end), signal: uploadAbort.signal, headers: { 'Content-Type': 'application/octet-stream' } });
+        } catch (e) { if (e.name === 'AbortError') throw e; throw new Error('The connection dropped. Choose the same file again to continue from where it stopped.'); }
+        const body = await res.json().catch(() => ({}));
+        if (res.status === 409 && typeof body.have === 'number') { have[i] = body.have; continue; } // the controller has a different amount: continue from there
+        if (!res.ok) throw new Error(body.error || res.statusText);
+        have[i] = body.have;
+        const done = have.reduce((a, b) => a + b, 0), rate = (done - had0) / Math.max(1, (Date.now() - t0) / 1000);
+        upStatus(`<div class="prog"><span>Uploading ${esc(f.name)}: ${bytes(done)} of ${bytes(total)} · ${bytes(rate)}/s</span>${bar(100 * done / total, 'good')}</div>`);
+      }
+    }
+    upStatus(`<span class="muted">Uploaded ${esc(start.name)}. It is in the library above.</span>`);
+    $('up-files').value = ''; $('up-name').value = '';
+  } catch (e) {
+    upStatus(e.name === 'AbortError' ? '<span class="muted">Stopped. Choose the same file again to continue.</span>' : `<span class="error-msg">${esc(e.message)}</span>`);
+  } finally {
+    uploadRunning = ''; uploadAbort = null; $('up-start').disabled = false; $('up-cancel').classList.add('hidden');
+    api('/api/models').then((m) => { models = m; renderModels(); }).catch(() => {});
+  }
+}
+$('up-start').onclick = uploadModel;
+$('up-cancel').onclick = () => { if (uploadAbort) uploadAbort.abort(); };

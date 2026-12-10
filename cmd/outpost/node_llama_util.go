@@ -284,7 +284,15 @@ func (n *Node) fetchModel(mf ModelFetch) {
 	for _, f := range mf.Files {
 		total += f.Bytes
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var doneBytes int64
 	fail := func(format string, a ...any) {
+		if ctx.Err() != nil { // paused by the controller (model.fetch.stop): the partial files stay for the next try
+			log.Printf("model %s: download paused at %s of %s", mf.Name, humanBytes(doneBytes), humanBytes(total))
+			n.opStatus(op, mf.Name, "paused", doneBytes, total, "")
+			return
+		}
 		msg := fmt.Sprintf(format, a...)
 		log.Printf("model %s: %s", mf.Name, msg)
 		n.opStatus(op, mf.Name, "failed", 0, total, msg)
@@ -294,6 +302,7 @@ func (n *Node) fetchModel(mf ModelFetch) {
 		return
 	}
 	defer n.markModelBusy(mf.Name)()
+	defer n.registerFetch(mf.Name, cancel)()
 	if _, err := n.modelManifest(mf.Name); err == nil {
 		n.opStatus(op, mf.Name, "done", total, total, "")
 		return
@@ -328,7 +337,8 @@ func (n *Node) fetchModel(mf ModelFetch) {
 		}
 		dst := filepath.Join(dir, f.Path)
 		base := before
-		sum, err := downloadResumable(context.Background(), client, f.URL, mf.Token, dst, f.Bytes, func(d int64) {
+		sum, err := downloadResumable(ctx, client, f.URL, mf.Token, dst, f.Bytes, func(d int64) {
+			doneBytes = base + d
 			n.opStatus(op, mf.Name, "downloading", base+d, total, "")
 		})
 		if err != nil {

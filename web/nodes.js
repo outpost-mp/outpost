@@ -345,7 +345,10 @@ function opView(n, details) {
   if (['done', 'ready'].includes(o.state)) return '';
   const pct = o.bytes_total ? 100 * o.bytes_done / o.bytes_total : (o.state === 'loading' ? 100 : 0);
   const speed = details && o.bytes_total && ['model.push', 'model.fetch'].includes(o.op) && o.state === 'downloading' ? opRate(n.id, o) : '';
-  return `<div class="prog u6"><span>${esc(what)}${o.target ? ' · ' + esc(o.target) : ''}: ${esc(o.state)}${o.bytes_total ? ` ${bytes(o.bytes_done)} of ${bytes(o.bytes_total)}` : '…'}${speed}</span>${bar(pct, 'good')}</div>`;
+  const fetchBtn = o.op !== 'model.fetch' || !n.online ? ''
+    : o.state === 'downloading' ? ` <button class="small" data-act="node-fetch-pause" data-id="${n.id}" title="Stop downloading and keep what has arrived">Pause</button>`
+    : o.state === 'paused' ? ` <button class="small primary" data-act="node-fetch-resume" data-id="${n.id}" data-name="${esc(o.target)}">Resume</button>` : '';
+  return `<div class="prog u6"><span>${esc(what)}${o.target ? ' · ' + esc(o.target) : ''}: ${esc(o.state)}${o.bytes_total ? ` ${bytes(o.bytes_done)} of ${bytes(o.bytes_total)}` : '…'}${speed}${fetchBtn}</span>${bar(pct, 'good')}</div>`;
 }
 
 // "Recommended for this node" row: the best coding model that fits, one click to load.

@@ -1,0 +1,327 @@
+package main
+
+// Upload a model through the web UI. The browser sends each file in chunks (PUT .../upload/{index}?offset=N),
+// so a multi-GB file survives a dropped connection or a page reload: the server keeps <file>.part and the
+// next request says where it stopped. A split model is uploaded as all its parts at once. The result is a
+// normal controller-stored model (Source "upload"): nodes copy it from the controller like any other.
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	uploadChunk    = 32 << 20 // what the page sends per request
+	maxUploadChunk = 64 << 20 // what the server accepts per request
+	maxUploadFiles = 64
+	uploadSpare    = 1 << 30 // disk kept free beyond the upload itself
+)
+
+var (
+	uploadNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.gguf$`)
+	splitFileRe  = regexp.MustCompile(`^(.*)-(\d{5})-of-(\d{5})\.gguf$`)
+)
+
+type uploadFile struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// checkUploadFiles validates the list the page sends and returns the files in the order they are stored
+// (main files sorted, then the vision projector).
+func checkUploadFiles(files []uploadFile) ([]uploadFile, string) {
+	if len(files) == 0 || len(files) > maxUploadFiles {
+		return nil, "choose between 1 and 64 .gguf files"
+	}
+	var main, proj []uploadFile
+	seen := map[string]bool{}
+	for _, f := range files {
+		if !uploadNameRe.MatchString(f.Name) || len(f.Name) > 120 {
+			return nil, fmt.Sprintf("%q is not a usable file name: letters, digits, dots, dashes and underscores, ending in .gguf", f.Name)
+		}
+		if f.Size <= 4 {
+			return nil, f.Name + " is empty"
+		}
+		if seen[f.Name] {
+			return nil, f.Name + " was chosen twice"
+		}
+		seen[f.Name] = true
+		if isMMProj(f.Name) {
+			proj = append(proj, f)
+		} else {
+			main = append(main, f)
+		}
+	}
+	if len(main) == 0 {
+		return nil, "a vision projector alone is not a model: add the model file too"
+	}
+	if len(proj) > 1 {
+		return nil, "at most one vision projector (mmproj) file"
+	}
+	sort.Slice(main, func(i, j int) bool { return main[i].Name < main[j].Name })
+	if len(main) > 1 || splitFileRe.MatchString(main[0].Name) {
+		prefix, total := "", 0
+		have := map[int]bool{}
+		for _, f := range main {
+			m := splitFileRe.FindStringSubmatch(f.Name)
+			if m == nil {
+				return nil, "a split model's files are all named …-00001-of-0000N.gguf; " + f.Name + " is not"
+			}
+			n, _ := strconv.Atoi(m[3])
+			i, _ := strconv.Atoi(m[2])
+			if prefix == "" {
+				prefix, total = m[1], n
+			}
+			if m[1] != prefix || n != total {
+				return nil, "these files are not parts of the same split model"
+			}
+			have[i] = true
+		}
+		if total != len(main) {
+			return nil, fmt.Sprintf("a split model needs all %d parts; %d chosen", total, len(main))
+		}
+		for i := 1; i <= total; i++ {
+			if !have[i] {
+				return nil, fmt.Sprintf("part %d of %d is missing", i, total)
+			}
+		}
+	}
+	return append(main, proj...), ""
+}
+
+// uploadHave is how many bytes of each file are on disk (a finished file counts in full).
+func (c *Controller) uploadHave(m *ModelRec) []int64 {
+	dir := filepath.Join(c.modelsStoreDir(), m.Name)
+	out := make([]int64, len(m.Files))
+	for i, f := range m.Files {
+		if st, err := os.Stat(filepath.Join(dir, f.Path)); err == nil {
+			out[i] = st.Size()
+		} else if st, err := os.Stat(filepath.Join(dir, f.Path+".part")); err == nil {
+			out[i] = st.Size()
+		}
+	}
+	return out
+}
+
+// handleUploadStart creates the library record for an upload, or continues an unfinished one with the
+// same files, and says how much of each file the controller already has.
+func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name  string       `json:"name"`
+		Files []uploadFile `json:"files"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		return
+	}
+	files, msg := checkUploadFiles(req.Files)
+	if msg != "" {
+		writeJSON(w, 400, map[string]string{"error": msg})
+		return
+	}
+	name := req.Name
+	if name == "" {
+		name = modelNameFromFile(files[0].Name)
+	}
+	if !validName(name) {
+		writeJSON(w, 400, map[string]string{"error": "invalid model name"})
+		return
+	}
+	var total int64
+	for _, f := range files {
+		total += f.Size
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m := c.models[name]
+	if m != nil {
+		same := m.Source == "upload" && m.Status == "uploading" && len(m.Files) == len(files)
+		for i := 0; same && i < len(files); i++ {
+			same = m.Files[i].Path == files[i].Name && m.Files[i].Bytes == files[i].Size
+		}
+		if !same {
+			writeJSON(w, 409, map[string]string{"error": "a model with that name is already in the library; give this upload another name"})
+			return
+		}
+	} else {
+		m = &ModelRec{Name: name, Label: name + " (uploaded)", Ctx: 8192, Storage: "controller", Source: "upload", Status: "uploading",
+			Added: time.Now(), BytesTotal: total}
+		for _, f := range files {
+			m.HFFiles = append(m.HFFiles, f.Name)
+			m.Files = append(m.Files, ModelFile{Path: f.Name, Bytes: f.Size})
+		}
+		_ = os.MkdirAll(filepath.Join(c.modelsStoreDir(), name), 0o755)
+	}
+	have := c.uploadHave(m)
+	var got int64
+	for _, h := range have {
+		got += h
+	}
+	if free := diskFree(c.modelsStoreDir()); free > 0 && uint64(total-got)+uploadSpare > free {
+		if c.models[name] == nil {
+			os.RemoveAll(filepath.Join(c.modelsStoreDir(), name))
+		}
+		writeJSON(w, 409, map[string]string{"error": fmt.Sprintf("not enough disk space on the controller: need %s, have %s", humanBytes(total-got+uploadSpare), humanBytes(int64(free)))})
+		return
+	}
+	m.BytesDone = got
+	c.models[name] = m
+	c.saveModelLocked(m)
+	names := make([]string, len(m.Files))
+	for i, f := range m.Files {
+		names[i] = f.Path
+	}
+	writeJSON(w, 200, map[string]any{"name": name, "files": names, "have": have, "chunk": uploadChunk})
+}
+
+// handleUploadChunk appends one chunk to a file of an upload.
+func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	idx, err := strconv.Atoi(r.PathValue("index"))
+	offset, err2 := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	if err != nil || err2 != nil || offset < 0 {
+		writeJSON(w, 400, map[string]string{"error": "bad index or offset"})
+		return
+	}
+	c.mu.Lock()
+	m := c.models[name]
+	switch {
+	case m == nil || m.Source != "upload":
+		c.mu.Unlock()
+		writeJSON(w, 404, map[string]string{"error": "no such upload"})
+		return
+	case m.Status != "uploading" || idx < 0 || idx >= len(m.Files):
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "this upload is not accepting data"})
+		return
+	case m.uploading:
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "another chunk of this model is still being written"})
+		return
+	}
+	m.uploading = true
+	f := m.Files[idx]
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		m.uploading = false
+		c.mu.Unlock()
+	}()
+	dir := filepath.Join(c.modelsStoreDir(), name)
+	dst := filepath.Join(dir, f.Path)
+	part := dst + ".part"
+	if st, err := os.Stat(dst); err == nil && st.Size() == f.Bytes {
+		writeJSON(w, 200, map[string]any{"have": f.Bytes, "done": true, "ready": c.finishUploadProgress(m, name)}) // finished earlier
+		return
+	}
+	flags := os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	if offset == 0 {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	} else if st, err := os.Stat(part); err != nil || st.Size() != offset {
+		have := int64(0)
+		if err == nil {
+			have = st.Size()
+		}
+		writeJSON(w, 409, map[string]any{"error": "the controller has " + humanBytes(have) + " of this file, not " + humanBytes(offset), "have": have})
+		return
+	}
+	out, err := os.OpenFile(part, flags, 0o644)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	n, cerr := io.Copy(out, io.LimitReader(http.MaxBytesReader(w, r.Body, maxUploadChunk), f.Bytes-offset+1))
+	if e := out.Close(); cerr == nil {
+		cerr = e
+	}
+	if offset+n > f.Bytes {
+		_ = os.Truncate(part, offset)
+		writeJSON(w, 400, map[string]string{"error": "more data than the size announced for " + f.Path})
+		return
+	}
+	if cerr != nil { // the connection dropped: what arrived stays, the page asks where to continue
+		writeJSON(w, 400, map[string]any{"error": "upload interrupted: " + cerr.Error(), "have": offset + n})
+		return
+	}
+	have, done := offset+n, false
+	if have == f.Bytes {
+		if !isGGUFFile(part) {
+			os.Remove(part)
+			writeJSON(w, 400, map[string]string{"error": f.Path + " is not a GGUF model file (it does not start with GGUF)"})
+			return
+		}
+		sum, _, err := fileSHA256(part)
+		if err == nil {
+			err = os.Rename(part, dst)
+		}
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		done = true
+		c.mu.Lock()
+		m.Files[idx].SHA256 = sum
+		if c.models[name] == m {
+			c.saveModelLocked(m) // so a restart keeps the checksum of a finished file
+		}
+		c.mu.Unlock()
+	}
+	ready := c.finishUploadProgress(m, name)
+	writeJSON(w, 200, map[string]any{"have": have, "done": done, "ready": ready})
+}
+
+// finishUploadProgress updates the progress of an upload and marks the model ready once every file is whole.
+func (c *Controller) finishUploadProgress(m *ModelRec, name string) bool {
+	have := c.uploadHave(m)
+	for i, h := range have { // a file finished before a restart lost its checksum with the unsaved record
+		c.mu.Lock()
+		f := m.Files[i]
+		c.mu.Unlock()
+		if h == f.Bytes && f.SHA256 == "" {
+			if sum, _, err := fileSHA256(filepath.Join(c.modelsStoreDir(), name, f.Path)); err == nil {
+				c.mu.Lock()
+				m.Files[i].SHA256 = sum
+				c.mu.Unlock()
+			}
+		}
+	}
+	var got int64
+	all := true
+	c.mu.Lock()
+	for i, h := range have {
+		got += h
+		if h != m.Files[i].Bytes || m.Files[i].SHA256 == "" {
+			all = false
+		}
+	}
+	m.BytesDone = got
+	live := c.models[name] == m
+	if all && live && m.Status == "uploading" {
+		m.Status, m.Error = "ready", ""
+		c.saveModelLocked(m)
+		go c.fillModelShape(m)
+	}
+	ready := m.Status == "ready"
+	c.mu.Unlock()
+	return ready
+}
+
+func isGGUFFile(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [4]byte
+	_, err = io.ReadFull(f, magic[:])
+	return err == nil && strings.EqualFold(string(magic[:]), "GGUF")
+}

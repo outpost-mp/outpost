@@ -419,6 +419,27 @@
         </div>
         <div class="u4" id="hf-files"></div>
       </div>
+      <div class="section-head"><h2>Add from a web address</h2></div>
+      <div class="card">
+        <p class="hint">Paste a direct link to a <code>.gguf</code> file, like pasting an ISO link into Proxmox. The controller checks the link first and shows the file name and size, then downloads it to the controller; nodes copy it from there. For a split model, give the link to part 1 (<code>…-00001-of-0000N.gguf</code>) and the other parts are found. The Hugging Face token is never sent.</p>
+        <div class="btns u3">
+          <input id="url-link" aria-label="Link to a GGUF file" placeholder="https://example.com/models/model-Q4_K_M.gguf" autocomplete="off" spellcheck="false">
+          <button id="url-check">Check</button>
+        </div>
+        <label class="check"><input type="checkbox" id="url-local"> Allow addresses on my local network (off: links to this machine or your LAN are refused)</label>
+        <div class="u4" id="url-result"></div>
+      </div>
+      <div class="section-head"><h2>Upload a model</h2></div>
+      <div class="card">
+        <p class="hint">Send a <code>.gguf</code> file from this computer to the controller. A large file goes in pieces, so a dropped connection or a reload does not start it over: choose the same file again and it continues. For a split model choose all its parts at once; add a vision projector (<code>mmproj</code>) file too if the model has one.</p>
+        <div class="btns u3">
+          <input id="up-files" type="file" accept=".gguf" multiple aria-label="GGUF files to upload">
+          <input id="up-name" aria-label="Model name (optional)" placeholder="Name in the library (optional)" autocomplete="off" spellcheck="false">
+          <button class="primary" id="up-start">Upload</button>
+          <button id="up-cancel" class="hidden">Stop</button>
+        </div>
+        <div class="u4" id="up-status"></div>
+      </div>
       <div class="section-head"><h2>llama.cpp builds</h2><span class="spacer"></span><button id="rt-check" class="small">Check for a newer llama.cpp</button></div>
       <p class="hint">The controller downloads the matching build from llama.cpp's GitHub releases the first time a node needs it: Vulkan for nodes with a GPU, CPU otherwise.</p>
       <div id="runtimes"></div>
