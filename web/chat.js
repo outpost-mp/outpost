@@ -193,7 +193,7 @@ function chatStream(id) {
     else if (ev.t === 'delta' && chatLive[ev.call]) {
       const c = chatLive[ev.call];
       if (ev.reason) { c.think = (c.think + ev.text).slice(-64000); c.tThink = c.tThink || Date.now(); }
-      else { c.text += ev.text; if (c.tThink && !c.tWrite) c.tWrite = Date.now(); }
+      else { c.text += ev.text; if (!c.tWrite && ev.text.trim()) c.tWrite = Date.now(); }
       c.tps = ev.tps; c.tok = ev.tok || c.tok;
     } else if (ev.t === 'changed') { chatLoadSoon(id); return; }
     chatRenderLive();
@@ -483,6 +483,8 @@ function liveHTML(html) {
   if (el._h === was) return; // nothing was rebuilt, so the running sweep keeps going
   const ph = -(Date.now() % 1400) + 'ms';
   document.querySelectorAll('#chat-live .sweep').forEach((b) => { b.style.animationDelay = ph; });
+  const sp = -(Date.now() % 1000) + 'ms'; // the writing spinner is rebuilt each second too, so resume its turn at the clock's phase
+  document.querySelectorAll('#chat-live .wfold > summary .gly').forEach((g) => { g.style.animationDelay = sp; });
 }
 function chatRenderLive() {
   const el = $('chat-live');

@@ -1755,6 +1755,8 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 .think > summary::before { content: '▸'; font-size: 11px; transition: transform .15s; }
 .think[open] > summary::before { transform: rotate(90deg); }
 .think > summary:hover { background: var(--tint); }
+.wfold > summary .gly { animation: spin 1s linear infinite; transform-origin: 50% 50%; } /* an indeterminate spinner, not a progress ring */
+@media (prefers-reduced-motion: reduce) { .wfold > summary .gly { animation: none; } }
 .wfold-body { margin: 4px 0 0 7px; padding: 4px 0 4px 12px; border-left: 2px solid var(--line); color: var(--ink); font-size: 14px; max-height: 360px; overflow: auto; }
 .think-body { margin: 4px 0 0 7px; padding: 4px 0 4px 12px; border-left: 2px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; max-height: 260px; overflow: auto; }
 div.working { display: flex; align-items: center; gap: 10px; margin: 6px 0 4px; font-size: 13px; color: var(--muted); }
