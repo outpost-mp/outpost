@@ -2,7 +2,7 @@
 // Chat page. Plain script, no modules: shares globals with app.js and loads after it (see index.html).
 
 // ---------- chat (chat.go) ----------
-let chatES = null, chatESId = '', chatCur = null, chatLive = {}, chatLast = null, chatPickOpen = false, chatEditing = null, chatReplyTo = '', chatPendingInstr = null, chatPendingRun = false, chatPendingStash = [];
+let chatESAt = 0, chatConnLost = false, chatES = null, chatESId = '', chatCur = null, chatLive = {}, chatLast = null, chatPickOpen = false, chatEditing = null, chatReplyTo = '', chatPendingInstr = null, chatPendingRun = false, chatPendingStash = [];
 // The conversation view serves two pages: the Chat page (chats with no project) and the project page, where it
 // is moved into the middle of the page (project.js pjPlaceChat). chatProject is the project id while it shows one
 // of a project's conversations; chatWant is the chat id it should show ('' is a new, empty one).
@@ -181,7 +181,12 @@ function chatStream(id) {
   if (chatES || !window.EventSource) return;
   chatESId = id;
   chatES = new EventSource(`/api/chats/${id}/events`);
+  chatESAt = Date.now();
+  // A dropped stream reconnects by itself, but whatever was pushed meanwhile (the end of an answer) is lost: say so, then reload the chat once it is back.
+  chatES.onerror = () => { if (!chatConnLost && chatCur && chatCur.busy) { chatConnLost = true; toast('Connection lost, reconnecting…', 4000); } };
+  chatES.onopen = () => { chatESAt = Date.now(); if (chatConnLost) { chatConnLost = false; chatLive = {}; chatLoadSoon(id); } };
   chatES.onmessage = (e) => {
+    chatESAt = Date.now();
     let ev; try { ev = JSON.parse(e.data); } catch (_) { return; }
     if (ev.t === 'start') { chatLast = null; chatLive[ev.call] = { text: ev.ans != null ? ev.ans : (ev.text || ''), think: ev.think || '', t0: Date.now(), tok: ev.tok || 0, node: ev.node, tps: ev.tps || 0, read: ev.read || 0, total: ev.total || 0, left: ev.left || 0 }; }
     else if (ev.t === 'end') { // keep what it wrote on screen until the saved answer replaces it (the controller still works on it after the call: blocks, memory)
@@ -477,6 +482,11 @@ $('chat-msgs').addEventListener('scroll', chatJumpSync, { passive: true });
 $('chat-jump').addEventListener('click', () => { const box = $('chat-msgs'); box.scrollTo({ top: box.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
 $('chat-msgs').addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.tk) chatThinkOpen[d.dataset.tk] = d.open; }, true);
 setInterval(() => { if (chatVisible() && chatCur && chatCur.busy) chatRenderLive(); }, 1000);
+// A stream that went quiet without an error (a proxy dropped it) leaves the page stuck on an old answer: while the chat is busy, silence for 45 s opens a fresh stream and reloads the chat.
+setInterval(() => {
+  if (!chatES || !chatVisible() || !chatCur || !chatCur.busy || Date.now() - chatESAt < 45000) return;
+  const id = chatESId; chatES.close(); chatES = null; chatLive = {}; chatStream(id); chatLoadSoon(id);
+}, 5000);
 function liveHTML(html) {
   const el = $('chat-live'), was = el._h;
   setHTML(el, html);
