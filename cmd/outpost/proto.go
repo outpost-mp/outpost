@@ -213,11 +213,14 @@ type NodeRollback struct {
 }
 
 type NodeSettings struct {
-	HeartbeatS  int    `json:"heartbeat_s"`
-	ExecEnabled bool   `json:"exec_enabled"`
-	IdleUnloadS int    `json:"idle_unload_s"`       // unload the model after this many idle seconds; 0 = never
-	YieldGPU    bool   `json:"yield_gpu,omitempty"` // unload while another program uses the GPU (gpu_yield.go)
-	Sandbox     string `json:"sandbox,omitempty"`   // off | basic | strict; empty = the node's default (basic)
+	HeartbeatS  int  `json:"heartbeat_s"`
+	ExecEnabled bool `json:"exec_enabled"`
+	IdleUnloadS int  `json:"idle_unload_s"`       // unload the model after this many idle seconds; 0 = never
+	YieldGPU    bool `json:"yield_gpu,omitempty"` // unload while another program uses the GPU (gpu_yield.go)
+	// KeepFreeVRAM and KeepFreeRAM are bytes the node leaves for other programs when it loads a model (keepfree.go).
+	KeepFreeVRAM int64  `json:"keep_free_vram,omitempty"`
+	KeepFreeRAM  int64  `json:"keep_free_ram,omitempty"`
+	Sandbox      string `json:"sandbox,omitempty"` // off | basic | strict; empty = the node's default (basic)
 	// StorageLimit is the most disk Outpost may use on this node, in bytes
 	// (models, caches, runtimes, the agent; not job folders). 0 = no limit.
 	StorageLimit int64 `json:"storage_limit,omitempty"`
@@ -483,6 +486,8 @@ type ModelLoad struct {
 	// MoECacheMiB is set by the node only (node_moecheck.go): the GPU cache for experts kept in RAM
 	// (--moe-cache-mib), once a speed check showed it is faster. Never taken from the controller.
 	MoECacheMiB int `json:"moe_cache_mib,omitempty"`
+	// FitTargetMiB is set by the node only (node_keepfree.go): llama-server --fit-target, the memory it leaves free on each GPU.
+	FitTargetMiB int `json:"fit_target_mib,omitempty"`
 	// SplitMode is how a node with two or more GPUs divides the model between them: "" (llama.cpp's
 	// default, by layers) or "tensor" (every layer split across the GPUs, experimental; opt-in).
 	SplitMode string `json:"split_mode,omitempty"`

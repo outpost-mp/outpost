@@ -474,6 +474,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 			ml.GPULayers = "0" // an integrated GPU is only used once it has been measured faster
 		}
 	}
+	l.n.applyKeepFreeTo(&ml, rt)
 	// Settings chosen here, not by the user (the draft model, an 8-bit cache), are tried first;
 	// if llama-server will not start with them, the load is repeated without them.
 	plain := ml
@@ -715,6 +716,9 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	}
 	if ml.GPULayers != "" {
 		args = append(args, "-ngl", ml.GPULayers)
+	}
+	if ml.FitTargetMiB > 0 {
+		args = append(args, "--fit-target", strconv.Itoa(ml.FitTargetMiB))
 	}
 	rpcAddrs := append([]string(nil), ml.RPC...) // plain helpers
 	var fwds []*rpcForward

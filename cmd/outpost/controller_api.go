@@ -288,7 +288,8 @@ func (c *Controller) nodeSettingsLocked(n *NodeRec) NodeSettings {
 		IdleUnloadS: int(idle / time.Second), YieldGPU: n.yieldOn(),
 		Sandbox:      effectiveSandbox(c.settings.Sandbox, n.Sandbox),
 		StorageLimit: int64(n.StorageLimitGB * (1 << 30)), StorageFull: n.StorageFull, LocalOnly: c.settings.LocalOnly,
-		SleepAfterS: int(sleepAfterOf(n) / time.Second)}
+		SleepAfterS:  int(sleepAfterOf(n) / time.Second),
+		KeepFreeVRAM: n.keepFreeVRAM(), KeepFreeRAM: n.keepFreeRAM()}
 }
 
 // pushNodeSettings sends every connected node its settings again.
@@ -323,13 +324,15 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 		YieldGPU     *bool      `json:"yield_gpu"`
 		Hours        *WorkHours `json:"hours"` // {} or from == to... see hours.go; "clear_hours" removes them
 		ClearHours   bool       `json:"clear_hours"`
-		StorageGB    *float64   `json:"storage_limit_gb"` // 0 = no limit
-		TargetTPS    *float64   `json:"target_tps"`       // 0 = default
-		StorageFull  *string    `json:"storage_full"`     // "" (remove old models) or "refuse"
-		SleepAfter   *string    `json:"sleep_after"`      // "" or 0 = never; at least 5m (sleep.go)
-		ChatSwitch   *bool      `json:"chat_switch"`      // chat may load and download models here (chat_switch.go)
-		TaskModels   *bool      `json:"task_models"`      // tasks may switch this node's model (tasks_models.go)
-		ModelControl *string    `json:"model_control"`    // "auto" or "manual": sets chat_switch and task_models together (placement.go)
+		StorageGB    *float64   `json:"storage_limit_gb"`  // 0 = no limit
+		TargetTPS    *float64   `json:"target_tps"`        // 0 = default
+		StorageFull  *string    `json:"storage_full"`      // "" (remove old models) or "refuse"
+		SleepAfter   *string    `json:"sleep_after"`       // "" or 0 = never; at least 5m (sleep.go)
+		ChatSwitch   *bool      `json:"chat_switch"`       // chat may load and download models here (chat_switch.go)
+		TaskModels   *bool      `json:"task_models"`       // tasks may switch this node's model (tasks_models.go)
+		KeepFreeVRAM *float64   `json:"keep_free_vram_gb"` // GiB left for other programs; 0 = none (keepfree.go)
+		KeepFreeRAM  *float64   `json:"keep_free_ram_gb"`
+		ModelControl *string    `json:"model_control"` // "auto" or "manual": sets chat_switch and task_models together (placement.go)
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
@@ -365,6 +368,12 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 400, map[string]string{"error": "target speed must be between 1 and 100 tok/s, or empty for the default"})
 		return
 	}
+	for _, v := range []*float64{req.KeepFreeVRAM, req.KeepFreeRAM} {
+		if v != nil && (*v < 0 || *v > keepFreeMaxGB || *v != *v) {
+			writeJSON(w, 400, map[string]string{"error": "memory to keep free must be between 0 and 1024 GB"})
+			return
+		}
+	}
 	if req.StorageFull != nil && *req.StorageFull != "" && *req.StorageFull != "refuse" {
 		writeJSON(w, 400, map[string]string{"error": "storage_full must be empty or refuse"})
 		return
@@ -381,6 +390,12 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.TargetTPS != nil {
 		n.TargetTPS = *req.TargetTPS
+	}
+	if req.KeepFreeVRAM != nil {
+		n.KeepFreeVRAMGB = *req.KeepFreeVRAM
+	}
+	if req.KeepFreeRAM != nil {
+		n.KeepFreeRAMGB = *req.KeepFreeRAM
 	}
 	if req.StorageFull != nil {
 		n.StorageFull = *req.StorageFull

@@ -56,7 +56,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 	if target <= 0 {
 		target = n.TargetTPS
 	}
-	vram, ram, buildOK := loadableMemory(n.Hello)
+	vram, ram, buildOK := n.loadableMemory()
 	onNode := map[string]bool{}
 	var free int64
 	if n.Hello != nil {
@@ -80,7 +80,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		}
 		o.Fit = fitNo
 		if buildOK {
-			o.Fit = fitOnNode(o.Need, vram, ram)
+			o.Fit = n.fitFor(o.Need, vram, ram)
 		}
 		opts = append(opts, o)
 	}
