@@ -89,8 +89,9 @@ function renderModels() {
       const vf = ((models.fits || {})[m.name] || []).filter((f) => f.fit === 'vram' && f.can_load);
       if (m.status === 'ready' && vf.length && !(m.embedding || m.rerank)) acts.unshift(`<button class="small primary" data-act="model-load-fit" data-name="${nm}" title="Loads it on: ${esc(vf.map((f) => f.name).join(', '))}. Replaces any model those nodes have loaded.">Load on ${vf.length} node${vf.length > 1 ? 's' : ''} it fits</button>`);
       if (m.status === 'ready' && !(m.embedding || m.rerank)) acts.unshift(`<button class="small" data-act="pick-model" data-name="${nm}">Load on…</button>`);
+      if (!(m.embedding || m.rerank) || m.sampling) acts.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
       acts.push(`<button class="small danger" data-act="model-delete" data-name="${nm}">${m.status === 'downloading' ? 'Cancel' : 'Remove'}</button>`);
-      return `<tr><td><b>${esc(m.label || m.name)}</b>${m.vision ? ' <span class="pill st-ready" title="Reads images: loaded with its vision projector">Vision</span>' : ''}${m.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases">Embedding</span>' : ''}${m.rerank ? ' <span class="pill st-pending" title="Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${recFor(m.name)}<div class="sub u22">${esc(m.repo)}</div>${m.status === 'ready' ? fitBadges((models.fits || {})[m.name]) : ''}</td><td>${m.bytes_total ? bytes(m.bytes_total) : '—'}</td><td>${m.embedding ? '<span class="muted">—</span>' : `<select class="small" data-tier="${nm}" aria-label="Model strength" title="Used to route hard subtasks to the strongest model">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td><td>${storageLabel(m)}</td><td>${status}</td>
+      return `<tr><td><b>${esc(m.label || m.name)}</b>${m.vision ? ' <span class="pill st-ready" title="Reads images: loaded with its vision projector">Vision</span>' : ''}${m.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases">Embedding</span>' : ''}${m.rerank ? ' <span class="pill st-pending" title="Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${m.sampling ? ' <span class="pill st-pending" title="Custom sampler settings are set for this model">Custom sampling</span>' : ''}${recFor(m.name)}<div class="sub u22">${esc(m.repo)}</div>${m.status === 'ready' ? fitBadges((models.fits || {})[m.name]) : ''}</td><td>${m.bytes_total ? bytes(m.bytes_total) : '—'}</td><td>${m.embedding ? '<span class="muted">—</span>' : `<select class="small" data-tier="${nm}" aria-label="Model strength" title="Used to route hard subtasks to the strongest model">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td><td>${storageLabel(m)}</td><td>${status}</td>
         <td>${!h.length ? '<span class="muted">none</span>' : h.length <= 3 ? h.map(esc).join(', ') : `<details class="holders"><summary>${h.length} nodes</summary><div class="holders-list">${h.map(esc).join('<br>')}</div></details>`}</td><td class="r"><div class="btns u24">${rowActs(acts)}</div></td></tr>`;
     }).join('')}</tbody></table></div>`);
   const have = {}; list.forEach((m) => { have[m.name] = m; });
@@ -158,3 +159,15 @@ $('rt-check').onclick = async () => {
   try { const r = await post('/api/runtime/check'); toast(`Newest llama.cpp with binaries: ${r.latest}.${r.settled && r.settled.build && !r.settled.pin ? ` Nodes stay on ${r.settled.build} until it is about a week old; Update llama.cpp (Nodes, Updates, Details) tries the newest sooner.` : ' Nodes pick it up the next time a model loads.'}`, 7000); }
   catch (e) { toast(e.message); }
 };
+// Sampler settings dialog: empty boxes are "not set"; Reset clears all four.
+async function saveSampling(clear) {
+  const num = (id) => { const v = $('smp-' + id).value.trim(); return clear || v === '' ? undefined : Number(v); };
+  const body = { temperature: num('temperature'), top_p: num('top-p'), top_k: num('top-k'), min_p: num('min-p') };
+  try {
+    await post(`/api/models/${encodeURIComponent($('smp-model').dataset.name)}/sampling`, body);
+    closeModal('modal-sampling'); toast(clear ? 'Sampler settings cleared' : 'Sampler settings saved');
+    models = await api('/api/models'); renderModels();
+  } catch (e) { $('smp-err').textContent = e.message; $('smp-err').classList.remove('hidden'); }
+}
+$('smp-save').onclick = () => saveSampling(false);
+$('smp-reset').onclick = () => saveSampling(true);

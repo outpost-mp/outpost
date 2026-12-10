@@ -59,8 +59,9 @@ func (c *Controller) readModelShape(ctx context.Context, m *ModelRec) (*ModelSha
 
 // readShapeFromHF streams just the header of a file on Hugging Face.
 func (c *Controller) readShapeFromHF(ctx context.Context, repo, hf string) (*ModelShape, error) {
-	req, _ := http.NewRequestWithContext(ctx, "GET", hfURL(repo, hf), nil)
-	if t := c.hfToken(); t != "" {
+	base := c.modelBase()
+	req, _ := http.NewRequestWithContext(ctx, "GET", hfURLAt(base, repo, hf), nil)
+	if t := c.hfTokenFor(base); t != "" {
 		req.Header.Set("Authorization", "Bearer "+t)
 	}
 	resp, err := http.DefaultClient.Do(req)
@@ -69,7 +70,7 @@ func (c *Controller) readShapeFromHF(ctx context.Context, repo, hf string) (*Mod
 	}
 	defer resp.Body.Close() // closing early stops the download after the header
 	if resp.StatusCode != 200 && resp.StatusCode != 206 {
-		return nil, fmt.Errorf("Hugging Face: %s", resp.Status)
+		return nil, fmt.Errorf("%s: %s", srcName(base), resp.Status)
 	}
 	return gguf.ReadShape(resp.Body)
 }

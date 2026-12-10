@@ -747,6 +747,12 @@
         <div class="card">
           <p class="hint">A model you chose to store on the controller is sent to a node when it first needs it. By default the controller then frees its copy: the node keeps the model and other nodes copy it from there over the LAN. It stays in the library and can be downloaded again from Hugging Face.</p>
           <label class="check"><input type="checkbox" id="set-keep-copies"> Keep the controller's copy as well</label>
+          <details class="u3"><summary>Advanced: where models are downloaded from</summary>
+            <p class="hint">Empty means <code>huggingface.co</code>. Use another address if Hugging Face is slow or blocked where you are, or to download through a caching proxy. It must serve the same API and file paths as Hugging Face (a mirror does). Your Hugging Face token is only ever sent to huggingface.co. Downloads are still checked against their published SHA-256. The address comes from you, so use one you trust. Nodes on an older version cannot use it until they are updated.</p>
+            <label for="set-model-source">Download models from</label>
+            <input id="set-model-source" placeholder="https://huggingface.co" autocomplete="off" spellcheck="false">
+            <div class="modal-foot"><button class="primary" id="set-model-source-save">Save</button></div>
+          </details>
         </div>
         <div class="section-head"><h2>Memory pooling</h2></div>
         <div class="card">
@@ -1064,6 +1070,24 @@
     <label class="toggle u21"><input type="checkbox" id="clean-partial"> Also delete interrupted downloads</label>
     <div class="error-msg hidden" id="clean-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button class="danger" id="clean-go">Delete</button></div>
+  </div>
+</div>
+
+<div id="modal-sampling" class="overlay hidden">
+  <div class="modal">
+    <h3>Sampler settings for <span id="smp-model"></span></h3>
+    <p class="hint">Used for chat and API requests that do not send their own value. Leave a box empty to keep the model's usual default. A request that sends a value always wins.</p>
+    <div class="row2">
+      <div><label for="smp-temperature">Temperature (0 to 2)</label><input id="smp-temperature" type="number" step="0.05" min="0" max="2" placeholder="default"></div>
+      <div><label for="smp-top-p">Top-p (0 to 1)</label><input id="smp-top-p" type="number" step="0.01" min="0" max="1" placeholder="default"></div>
+    </div>
+    <div class="row2">
+      <div><label for="smp-top-k">Top-k (0 turns it off)</label><input id="smp-top-k" type="number" step="1" min="0" max="500" placeholder="default"></div>
+      <div><label for="smp-min-p">Min-p (0 to 1)</label><input id="smp-min-p" type="number" step="0.01" min="0" max="1" placeholder="default"></div>
+    </div>
+    <p class="hint">Nodes on an older version apply temperature and top-p only.</p>
+    <div class="error-msg hidden" id="smp-err"></div>
+    <div class="modal-foot"><button data-close>Cancel</button><button id="smp-reset">Reset</button><button class="primary" id="smp-save">Save</button></div>
   </div>
 </div>
 

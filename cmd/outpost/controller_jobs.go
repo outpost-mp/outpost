@@ -61,6 +61,7 @@ func (c *Controller) runInferenceJob(ctx context.Context, nodeID string, spec In
 // runInferenceJobLive is runInferenceJob with the streamed text also going to a live handle.
 func (c *Controller) runInferenceJobLive(ctx context.Context, nodeID string, spec InferenceSpec, label string, timeout time.Duration, live *liveHandle) (*InferenceOutput, error) {
 	spec.Stream = true
+	c.applyModelSampling(nodeID, &spec)
 	b, _ := json.Marshal(spec)
 	job := &JobDispatch{Kind: "inference", TimeoutS: int(timeout.Seconds()), Spec: b}
 	if live != nil {

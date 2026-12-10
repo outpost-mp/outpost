@@ -480,15 +480,16 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, nc *nodeC
 		}
 	}
 	if !c.nodeHasModel(id, m.Name) && m.Storage == "direct" {
+		base := c.modelBase()
 		files := make([]ModelFetchFile, len(m.Files))
 		for i, f := range m.Files {
-			files[i] = ModelFetchFile{ModelFile: f, URL: hfURL(m.Repo, m.HFFiles[i])}
+			files[i] = ModelFetchFile{ModelFile: f, URL: hfURLAt(base, m.Repo, m.HFFiles[i])}
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		c.setNodeOp(id, OpStatus{Op: "model.fetch", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files)})
-		if err := nc.send("model.fetch", ModelFetch{Name: m.Name, Files: files, Token: c.hfToken(), Reclaim: c.reclaimFor(id, m.Name)}); err != nil {
+		if err := nc.send("model.fetch", ModelFetch{Name: m.Name, Files: files, Base: base, Token: c.hfTokenFor(base), Reclaim: c.reclaimFor(id, m.Name)}); err != nil {
 			return err
 		}
 		if err := c.waitNodeOp(ctx, id, "model.fetch", m.Name, 24*time.Hour); err != nil {

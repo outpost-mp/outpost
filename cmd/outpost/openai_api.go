@@ -136,6 +136,8 @@ type v1Request struct {
 	Tools       []ToolDef   `json:"tools"`
 
 	TopP             *float64        `json:"top_p"`
+	TopK             *int            `json:"top_k"`
+	MinP             *float64        `json:"min_p"`
 	Seed             *int            `json:"seed"`
 	PresencePenalty  *float64        `json:"presence_penalty"`
 	FrequencyPenalty *float64        `json:"frequency_penalty"`
@@ -201,6 +203,7 @@ func (req *v1Request) spec() (InferenceSpec, error) {
 	}
 	spec := InferenceSpec{Tools: req.Tools, Params: InferenceParams{Temperature: req.Temperature, MaxTokens: req.MaxTokens}}
 	spec.Params.TopP, spec.Params.Seed = req.TopP, req.Seed
+	spec.Params.TopK, spec.Params.MinP = req.TopK, req.MinP
 	spec.Params.PresencePenalty, spec.Params.FrequencyPenalty = req.PresencePenalty, req.FrequencyPenalty
 	if req.ChatTemplateKwargs.EnableThinking != nil && !*req.ChatTemplateKwargs.EnableThinking {
 		spec.Params.NoThink = true // a thinking model answers without thinking (builds that ignore it just think)

@@ -247,6 +247,7 @@ type ModelRec struct {
 	Tier       string      `json:"tier,omitempty"`       // small | medium | large; empty = guessed from the name
 	TierGuess  string      `json:"tier_guess,omitempty"` // filled in for the UI
 	Shape      *ModelShape `json:"shape,omitempty"`      // from the GGUF header, for the context-size estimate
+	Sampling   *Sampler    `json:"sampling,omitempty"`   // admin-set sampler defaults for this model (model_sampler.go)
 	cancel     context.CancelFunc
 }
 
@@ -439,28 +440,29 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec) {
 			go c.deliverNotification("model_failed", "Model download failed", fmt.Sprintf("%s could not be downloaded to the controller: %v. Retry on the Models page.", m.Name, err), "")
 		}
 	}
-	token := c.hfToken()
+	base := c.modelBase()
+	token := c.hfTokenFor(base)
 	client := &http.Client{}
 	// Sizes first, so progress covers all parts.
 	sizes := make([]int64, len(m.HFFiles))
 	var total int64
 	for i, f := range m.HFFiles {
-		req, _ := http.NewRequestWithContext(ctx, "HEAD", hfURL(m.Repo, f), nil)
+		req, _ := http.NewRequestWithContext(ctx, "HEAD", hfURLAt(base, m.Repo, f), nil)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			fail(fmt.Errorf("Hugging Face: %w", err))
+			fail(fmt.Errorf("%s: %w", srcName(base), err))
 			return
 		}
 		resp.Body.Close()
 		if resp.StatusCode == 401 || resp.StatusCode == 403 {
-			fail(fmt.Errorf("Hugging Face refused %s (%s); the model may be gated: accept its license on huggingface.co and add a token in Settings", f, resp.Status))
+			fail(fmt.Errorf("%s refused %s (%s); the model may be gated: accept its license on huggingface.co and add a token in Settings", srcName(base), f, resp.Status))
 			return
 		}
 		if resp.StatusCode != 200 {
-			fail(fmt.Errorf("Hugging Face: %s for %s", resp.Status, f))
+			fail(fmt.Errorf("%s: %s for %s", srcName(base), resp.Status, f))
 			return
 		}
 		sizes[i] = resp.ContentLength
@@ -471,13 +473,13 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec) {
 		return
 	}
 	c.setModelProgress(m, 0, total)
-	wants := hfWantSums(ctx, m.Repo, token, m.HFFiles) // "" where Hugging Face publishes none (small files) or the lookup failed
+	wants := hfWantSums(ctx, base, m.Repo, token, m.HFFiles) // "" where Hugging Face publishes none (small files) or the lookup failed
 	var files []ModelFile
 	var before int64
 	for i, f := range m.HFFiles {
 		local := path.Base(f)
 		dst := filepath.Join(dir, local)
-		sum, err := downloadResumable(ctx, client, hfURL(m.Repo, f), token, dst, sizes[i], func(d int64) {
+		sum, err := downloadResumable(ctx, client, hfURLAt(base, m.Repo, f), token, dst, sizes[i], func(d int64) {
 			c.setModelProgress(m, before+d, total)
 		})
 		if err != nil {
@@ -500,12 +502,14 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec) {
 	c.fillModelShape(m)
 }
 
-func hfURL(repo, file string) string {
+func hfURL(repo, file string) string { return hfURLAt(hfBase(), repo, file) }
+
+func hfURLAt(base, repo, file string) string {
 	parts := strings.Split(file, "/")
 	for i := range parts {
 		parts[i] = url.PathEscape(parts[i])
 	}
-	return hfBase() + "/" + repo + "/resolve/main/" + strings.Join(parts, "/") + "?download=true"
+	return base + "/" + repo + "/resolve/main/" + strings.Join(parts, "/") + "?download=true"
 }
 
 // downloadStallTimeout is how long a download may receive nothing before the
@@ -613,7 +617,7 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		code := resp.StatusCode
 		fatal = code >= 400 && code < 500 && code != http.StatusRequestTimeout && code != http.StatusTooManyRequests
-		return false, fatal, fmt.Errorf("Hugging Face: %s", resp.Status)
+		return false, fatal, fmt.Errorf("%s: %s", sourceName(ctx), resp.Status)
 	}
 	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
 	if resp.StatusCode == http.StatusOK || *have == 0 {
@@ -721,23 +725,24 @@ func (c *Controller) handleServeModelFile(w http.ResponseWriter, r *http.Request
 func (c *Controller) handleHFFiles(w http.ResponseWriter, r *http.Request) {
 	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
 	repo = strings.TrimPrefix(strings.TrimPrefix(repo, "https://huggingface.co/"), "huggingface.co/")
+	base := c.modelBase()
 	repo = strings.Trim(repo, "/")
 	if !hfRepoRe.MatchString(repo) {
 		writeJSON(w, 400, map[string]string{"error": "enter a repo like owner/name"})
 		return
 	}
-	req, _ := http.NewRequestWithContext(r.Context(), "GET", hfBase()+"/api/models/"+repo+"/tree/main?recursive=true", nil)
-	if t := c.hfToken(); t != "" {
+	req, _ := http.NewRequestWithContext(r.Context(), "GET", base+"/api/models/"+repo+"/tree/main?recursive=true", nil)
+	if t := c.hfTokenFor(base); t != "" {
 		req.Header.Set("Authorization", "Bearer "+t)
 	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
-		writeJSON(w, 502, map[string]string{"error": "Hugging Face: " + err.Error()})
+		writeJSON(w, 502, map[string]string{"error": srcName(base) + ": " + err.Error()})
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		writeJSON(w, 502, map[string]string{"error": "Hugging Face: " + resp.Status})
+		writeJSON(w, 502, map[string]string{"error": srcName(base) + ": " + resp.Status})
 		return
 	}
 	var tree []struct {
@@ -746,7 +751,7 @@ func (c *Controller) handleHFFiles(w http.ResponseWriter, r *http.Request) {
 		Size int64  `json:"size"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&tree); err != nil {
-		writeJSON(w, 502, map[string]string{"error": "Hugging Face: unexpected answer"})
+		writeJSON(w, 502, map[string]string{"error": srcName(base) + ": unexpected answer"})
 		return
 	}
 	type group struct {
@@ -803,9 +808,9 @@ func modelFilesPresent(dir string, files []ModelFile) bool {
 // hfWantSums returns the SHA-256 Hugging Face publishes for each of files (large LFS files carry it in the tree
 // listing), "" for a file without one. When the listing cannot be read it returns all "": a download is then
 // checked only for its size, as before, instead of failing because the API is down.
-func hfWantSums(ctx context.Context, repo, token string, files []string) []string {
+func hfWantSums(ctx context.Context, base, repo, token string, files []string) []string {
 	out := make([]string, len(files))
-	tree, err := hfTree(ctx, repo, token)
+	tree, err := hfTree(ctx, base, repo, token)
 	if err != nil {
 		log.Printf("model checksums for %s not checked: %v", repo, err)
 		return out

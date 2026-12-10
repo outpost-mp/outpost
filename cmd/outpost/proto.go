@@ -447,6 +447,7 @@ type Reclaim struct {
 type ModelFetch struct {
 	Name    string           `json:"name"`
 	Files   []ModelFetchFile `json:"files"`
+	Base    string           `json:"base,omitempty"`  // the address the file URLs start with (Settings: Download models from); empty = Hugging Face
 	Token   string           `json:"token,omitempty"` // Hugging Face token, only for gated models
 	Reclaim *Reclaim         `json:"reclaim,omitempty"`
 }
@@ -594,6 +595,8 @@ type InferenceParams struct {
 	Stop        []string `json:"stop,omitempty"`
 	// Pass-through sampling and tool settings from the OpenAI-compatible API.
 	TopP             *float64        `json:"top_p,omitempty"`
+	TopK             *int            `json:"top_k,omitempty"` // llama-server extensions; the controller fills them from the model's sampler settings
+	MinP             *float64        `json:"min_p,omitempty"`
 	Seed             *int            `json:"seed,omitempty"`
 	PresencePenalty  *float64        `json:"presence_penalty,omitempty"`
 	FrequencyPenalty *float64        `json:"frequency_penalty,omitempty"`
