@@ -1067,7 +1067,6 @@ html.embed #app { grid-template-columns: minmax(0, 1fr); }
 .pj-mode button:hover { color: var(--ink); }
 .pj-mode button[aria-pressed="true"] { background: var(--tint); color: var(--accent); font-weight: 560; }
 .chat-bar .link-btn { white-space: nowrap; font-size: 12.5px; }
-.chat-main.in-project #chat-totask { display: none; } /* Make this a task is in the chat's ⋯ menu there */
 .pj-conv-row.active { background: var(--side-hover); }
 .pj-conv-row .pj-row-t.pj-1 { -webkit-line-clamp: 1; }
 .pj-conv-row.menu-open .pj-rb, .pj-conv-row:focus-within .pj-rb { visibility: visible; }
