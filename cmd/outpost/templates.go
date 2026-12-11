@@ -78,6 +78,7 @@ type Template struct {
 	Runs     []TplRun   `json:"runs,omitempty"`      // the last maxTplRuns runs, newest first
 	Then     string     `json:"then,omitempty"`      // another saved task of the same person that starts when a run of this one ends (chains.go)
 	ThenWhen string     `json:"then_when,omitempty"` // "passed" (the default: done, tests not failing) or "always" (also after a failure)
+	Triggers []Trigger  `json:"triggers,omitempty"`  // events that start it on its own (triggers.go)
 
 	lateFrom time.Time // memory only: a run missed while the controller was off, caught up by runDue
 }
@@ -312,6 +313,7 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 		Headless bool      `json:"headless"`
 		Then     string    `json:"then"`
 		ThenWhen string    `json:"then_when"`
+		Triggers []Trigger `json:"triggers"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
@@ -348,6 +350,10 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
 		}
+	}
+	if err := c.setTriggers(t, req.Triggers); err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
 	}
 	c.mu.Lock()
 	if len(c.templates) >= maxTemplates {
@@ -387,6 +393,7 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 		Headless *bool      `json:"headless"`  // runs unattended (see Template.Headless)
 		Then     *string    `json:"then"`      // the saved task to run next; "" clears the chain
 		ThenWhen *string    `json:"then_when"` // passed or always
+		Triggers *[]Trigger `json:"triggers"`  // replaces the triggers; [] clears them
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
@@ -445,6 +452,17 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 			when = *req.ThenWhen
 		}
 		if err := c.setThen(&cp, then, when); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	if req.Triggers != nil {
+		if err := c.setTriggers(&cp, *req.Triggers); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+	} else if req.Request != nil && len(cp.Triggers) > 0 {
+		if err := c.scheduleAllowed(cp.Request, cp.Owner); err != nil {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
 		}
@@ -646,6 +664,7 @@ func taskActive(t *Task) bool {
 }
 
 func (c *Controller) templateLoop() {
+	go c.triggerLoop()
 	for {
 		now := time.Now()
 		time.Sleep(time.Until(now.Truncate(time.Minute).Add(time.Minute + time.Second)))

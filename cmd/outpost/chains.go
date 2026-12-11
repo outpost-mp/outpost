@@ -59,6 +59,7 @@ func (c *Controller) setThen(t *Template, then, when string) error {
 // chainNext is called when a task ends: failed or done. It starts the next saved task of the
 // chain if the rules allow it. It never fails the finished task.
 func (c *Controller) chainNext(t *Task) {
+	c.fireTaskEvent(t) // event triggers (triggers.go): every task that ends done or failed passes here
 	t.mu.Lock()
 	tplID, owner, status, tests, declined := t.Template, t.Owner, t.Status, t.TestStatus, t.Declined
 	chain := append([]string(nil), t.Chain...)

@@ -56,6 +56,7 @@ function runNote(r) {
   const parts = [];
   if (r.kind === 'manual') parts.push('Run now.');
   if (r.kind === 'trigger') parts.push('Started by a token.');
+  if (r.kind === 'event' && !r.note) parts.push('Started by an event.');
   if (r.note) parts.push(esc(r.note));
   if (r.task && r.status) parts.push(`<a href="#/tasks/${esc(r.task)}">Open task</a>`);
   return parts.join(' ');
@@ -64,6 +65,73 @@ const tplRunning = (t) => (t.runs || []).some((r) => r.task && RUN_WORKING.inclu
 function tplWarn(t) {
   const r = (t.runs || [])[0];
   return !!(r && (runClass(r) === 'f' || r.kind === 'missed'));
+}
+
+// ---------- event triggers (triggers.go) ----------
+const TRIG_EVENTS = [
+  ['task_done', 'A task of mine finishes'], ['task_failed', 'A task of mine fails'], ['artifact_added', 'A file is uploaded to Artifacts'],
+  ['node_online', 'A node comes back online', true], ['node_offline', 'A node goes offline', true], ['model_failed', 'A model fails to load', true],
+];
+const TRIG_MAX = 5;
+const trigNodeEvent = (ev) => ['node_online', 'node_offline', 'model_failed'].includes(ev);
+function trigText(tr) {
+  const e = TRIG_EVENTS.find((x) => x[0] === tr.event);
+  let s = e ? e[1] : tr.event;
+  if (tr.project) s += ` in ${(projects.find((p) => p.id === tr.project) || {}).name || 'a project'}`;
+  if (tr.match) s += ` matching ${tr.match}`;
+  if (tr.node) { const n = nodeById(tr.node); s += ` (${n ? nodeName(n) : 'a removed node'})`; }
+  return s;
+}
+const hasTriggers = (t) => (t.triggers || []).length > 0;
+const startsOnOwn = (t) => !!t.schedule || hasTriggers(t);
+
+function trigRowHTML(tr) {
+  const admin = me.role === 'admin';
+  const evs = TRIG_EVENTS.filter((e) => !e[2] || admin || e[0] === tr.event);
+  let scope = '', match = '';
+  if (tr.event === 'artifact_added') {
+    scope = `<select class="trig-scope" aria-label="Project"><option value="">Pick a project…</option>${projects.map((p) => `<option value="${esc(p.id)}"${p.id === tr.project ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
+    match = `<input class="trig-match" placeholder="Any file, or a pattern like *.csv" aria-label="File name pattern" value="${esc(tr.match || '')}" autocomplete="off">`;
+  } else if (trigNodeEvent(tr.event)) {
+    scope = `<select class="trig-scope" aria-label="Node"><option value="">Any node</option>${state.nodes.map((n) => `<option value="${esc(n.id)}"${n.id === tr.node ? ' selected' : ''}>${esc(nodeName(n))}</option>`).join('')}</select>`;
+  } else {
+    scope = `<select class="trig-scope" aria-label="Project"><option value="">In any project</option>${projects.map((p) => `<option value="${esc(p.id)}"${p.id === tr.project ? ' selected' : ''}>In ${esc(p.name)}</option>`).join('')}</select>`;
+  }
+  return `<div class="trig-row btns">
+    <select class="trig-event" aria-label="Event">${evs.map((e) => `<option value="${e[0]}"${e[0] === tr.event ? ' selected' : ''}>${esc(e[1])}</option>`).join('')}</select>
+    ${scope}${match}
+    <button type="button" class="small trig-del" aria-label="Remove this trigger" title="Remove">✕</button></div>`;
+}
+function readTrigRows() {
+  return [...document.querySelectorAll('#tpl-edit-trigs .trig-row')].map((row) => {
+    const ev = row.querySelector('.trig-event').value, sc = row.querySelector('.trig-scope'), m = row.querySelector('.trig-match');
+    const tr = { event: ev };
+    if (sc && sc.value) { if (trigNodeEvent(ev)) tr.node = sc.value; else tr.project = sc.value; }
+    if (m && m.value.trim()) tr.match = m.value.trim();
+    return tr;
+  });
+}
+function drawTrigRows(list) {
+  setHTML('tpl-edit-trigs', list.map(trigRowHTML).join(''));
+  // Sizes set here, not in markup: the page's CSP refuses style attributes, and style.css is left alone.
+  document.querySelectorAll('#tpl-edit-trigs .trig-row').forEach((row) => {
+    row.style.margin = '4px 0';
+    row.querySelectorAll('select, input').forEach((el) => { el.style.flex = el.classList.contains('trig-event') ? '1 1 240px' : '1 1 150px'; el.style.width = 'auto'; el.style.minWidth = '0'; el.style.margin = '0'; });
+  });
+  $('tpl-edit-trig-add').classList.toggle('hidden', list.length >= TRIG_MAX);
+}
+// The Start when section lives in the Edit saved task dialog; it is added here so index.html stays as it is.
+function ensureTrigSection() {
+  if ($('tpl-edit-trigs')) return;
+  const box = document.createElement('div');
+  box.id = 'tpl-edit-trig-box';
+  box.innerHTML = `<label>Start when</label><div id="tpl-edit-trigs"></div>
+    <button type="button" class="small" id="tpl-edit-trig-add">Add a trigger</button>
+    <p class="hint">Runs on its own like a schedule: plans on a node, commands only on sandboxed nodes, at most 4 hours. Events within 30 seconds start one run, at most 6 runs an hour, never while the last run still works. A run never starts its own saved task again.</p>`;
+  $('tpl-edit-err').parentNode.insertBefore(box, $('tpl-edit-chain-hint').nextSibling);
+  $('tpl-edit-trig-add').onclick = () => { const l = readTrigRows(); l.push({ event: 'task_done' }); drawTrigRows(l); };
+  box.addEventListener('change', (e) => { if (e.target.classList.contains('trig-event')) { const l = readTrigRows(); const i = [...box.querySelectorAll('.trig-event')].indexOf(e.target); l[i] = { event: e.target.value }; drawTrigRows(l); } });
+  box.addEventListener('click', (e) => { const b = e.target.closest('.trig-del'); if (!b) return; const l = readTrigRows(); l.splice([...box.querySelectorAll('.trig-del')].indexOf(b), 1); drawTrigRows(l); });
 }
 
 function scRow(t) {
@@ -77,16 +145,17 @@ function scRow(t) {
   const strip = runs.length ? `<div class="sc-runs" title="Last ${runs.length} run${runs.length === 1 ? '' : 's'}, oldest first">${runs.map((r) => `<i class="${runClass(r)}" title="${esc(ctlTime(r.at, true))}: ${esc(r.kind === 'skipped' || r.kind === 'missed' ? r.kind : r.status || r.kind)}"></i>`).join('')}</div>` : '';
   const running = tplRunning(t);
   let when = '';
-  if (!t.schedule) when = '';
+  if (!startsOnOwn(t)) when = '';
   else if (running) { const r = (t.runs || []).find((x) => RUN_WORKING.includes(x.status)); when = `<b>running now</b>${r ? 'started ' + esc(ctlTime(r.at).split(' ').pop()) : ''}`; }
   else if (t.paused) when = '<b>–</b>paused';
   else if (state.schedules_paused) when = '<b>–</b>all paused';
+  else if (!t.schedule) when = `<b>on event</b>${esc(trigText(t.triggers[0]))}${t.triggers.length > 1 ? ` and ${t.triggers.length - 1} more` : ''}`;
   else if (t.next_run) { const far = farFromNow(t.next_run), you = yourTime(t.next_run, far); when = `<b>${esc(ctlTime(t.next_run, far))}</b>next run${you ? ` <span class="muted" title="The same moment on this browser's clock">· your time ${esc(you)}</span>` : ''}`; }
-  const cls = ['sc-row', scOpen.has(t.id) ? 'open' : '', !t.schedule || t.paused ? 'paused' : '', t.schedule && !t.paused && tplWarn(t) ? 'warnrow' : ''].filter(Boolean).join(' ');
-  const pills = (t.headless ? `<span class="pill st-ready" title="Runs without you: no questions, the plan approves itself">Headless</span> ` : '') + (t.paused ? pill('cancelled', 'Paused') + ' ' : '') + (t.schedule ? `<span class="pill st-ready">${esc(schedText(t))}</span>` : '');
-  const second = t.schedule ? (t.paused ? `<button class="small primary" data-act="sc-resume" data-id="${esc(t.id)}">Resume</button>` : `<button class="small" data-act="sc-pause" data-id="${esc(t.id)}">Pause</button>`)
+  const cls = ['sc-row', scOpen.has(t.id) ? 'open' : '', !startsOnOwn(t) || t.paused ? 'paused' : '', startsOnOwn(t) && !t.paused && tplWarn(t) ? 'warnrow' : ''].filter(Boolean).join(' ');
+  const pills = (t.headless ? `<span class="pill st-ready" title="Runs without you: no questions, the plan approves itself">Headless</span> ` : '') + (t.paused ? pill('cancelled', 'Paused') + ' ' : '') + (t.schedule ? `<span class="pill st-ready">${esc(schedText(t))}</span>` : '') + (hasTriggers(t) ? ` <span class="pill st-ready" title="${esc(t.triggers.map(trigText).join('; '))}">On event</span>` : '');
+  const second = startsOnOwn(t) ? (t.paused ? `<button class="small primary" data-act="sc-resume" data-id="${esc(t.id)}">Resume</button>` : `<button class="small" data-act="sc-pause" data-id="${esc(t.id)}">Pause</button>`)
     : `<button class="small" data-act="tpl-sched" data-id="${esc(t.id)}">Schedule…</button>`;
-  const runCls = t.paused || !t.schedule ? 'small' : 'small primary';
+  const runCls = t.paused || !startsOnOwn(t) ? 'small' : 'small primary';
   const row = `<div class="${cls}" data-sc-row="${esc(t.id)}">
     <span class="sc-dot" aria-hidden="true"></span>
     <button class="sc-main" data-act="sc-toggle" data-id="${esc(t.id)}" aria-expanded="${scOpen.has(t.id)}">
@@ -94,7 +163,7 @@ function scRow(t) {
       <span class="sc-sub">${sub.join(' · ')}</span>${strip}
     </button>
     <div class="sc-when">${when}</div>
-    <div class="sc-acts"><button class="${t.schedule ? runCls : 'small primary'}" data-act="tpl-run" data-id="${esc(t.id)}"${running ? ' disabled title="A run is still going"' : ''}>Run now</button>${second}<button class="small sc-more" data-act="sc-menu" data-id="${esc(t.id)}" aria-label="More actions for ${esc(t.name)}" aria-haspopup="menu">⋯</button></div>
+    <div class="sc-acts"><button class="${startsOnOwn(t) ? runCls : 'small primary'}" data-act="tpl-run" data-id="${esc(t.id)}"${running ? ' disabled title="A run is still going"' : ''}>Run now</button>${second}<button class="small sc-more" data-act="sc-menu" data-id="${esc(t.id)}" aria-label="More actions for ${esc(t.name)}" aria-haspopup="menu">⋯</button></div>
   </div>`;
   if (!scOpen.has(t.id)) return row;
   const r = t.request;
@@ -106,7 +175,8 @@ function scRow(t) {
   return row + `<div class="sc-detail">
     <div><h3>Request</h3><div class="sc-req">${esc(r.prompt)}</div><div class="sc-opts">${opts.join(' · ')}</div>
       ${t.then ? `<p class="hint">Then runs <b>${esc(((state.templates || []).find((x) => x.id === t.then) || {}).name || 'a saved task that no longer exists')}</b> ${t.then_when === 'always' ? 'when this ends' : 'when this passes its tests'}.</p>` : ''}
-      ${t.headless ? `<p class="hint">Headless. Run URL: <code>POST ${esc(location.origin)}/api/templates/${esc(t.id)}/run</code> with a <b>Run saved tasks</b> token.</p>` : ''}<div class="btns"><button class="small" data-act="sc-edit" data-id="${esc(t.id)}">Edit request…</button><button class="small" data-act="tpl-sched" data-id="${esc(t.id)}">${t.schedule ? 'Edit schedule…' : 'Schedule…'}</button></div></div>
+      ${hasTriggers(t) ? `<p class="hint">Starts on its own when: ${t.triggers.map((x) => esc(trigText(x))).join('; ')}.</p>` : ''}
+      ${t.headless ? `<p class="hint">Headless. Run URL: <code>POST ${esc(location.origin)}/api/templates/${esc(t.id)}/run</code> with a <b>Run saved tasks</b> token.</p>` : ''}<div class="btns"><button class="small" data-act="sc-edit" data-id="${esc(t.id)}">Edit request…</button><button class="small" data-act="tpl-sched" data-id="${esc(t.id)}">${t.schedule ? 'Edit schedule…' : 'Schedule…'}</button><button class="small" data-act="sc-edit" data-id="${esc(t.id)}">${hasTriggers(t) ? 'Edit triggers…' : 'Add a trigger…'}</button></div></div>
     <div><h3>Last runs</h3>${hist}</div>
   </div>`;
 }
@@ -118,11 +188,11 @@ function renderScheduled() {
   const sw = $('sc-pause-all'); sw.classList.toggle('on', all); sw.setAttribute('aria-checked', String(all));
   $('sc-tz').textContent = `Saved tasks (a request kept to run again) that start on their own, planned on your nodes so they never spend money. Times are the controller's clock (${utcLabel(state.controller_utc_offset || 0)})${clocksDiffer() ? `; this browser is on ${utcLabel(browserOffset())}, so next runs also show your time` : ''}.`;
   setHTML('sc-banner', all ? `<div class="sc-banner" role="status"><span aria-hidden="true">⏸</span><span><b>All schedules are paused.</b> Nothing starts on its own until you turn this off; Run now still works.</span><span class="spacer"></span><button class="small" data-act="sc-pause-all" data-on="0">Resume all</button></div>` : '');
-  const sched = list.filter((t) => t.schedule), plain = list.filter((t) => !t.schedule);
+  const sched = list.filter(startsOnOwn), plain = list.filter((t) => !startsOnOwn(t));
   let h = '';
   if (!list.length) h = `<div class="card empty-card"><p>No saved tasks yet. Switch a chat to <b>Task</b>, write a request and press <b>Save for later</b>, then <b>Schedule…</b> it here.</p></div>`;
   else {
-    h += sched.length ? `<div class="card sc-list">${sched.map(scRow).join('')}</div>` : `<p class="hint">Nothing is scheduled yet. Press <b>Schedule…</b> on a saved task below.</p>`;
+    h += sched.length ? `<div class="card sc-list">${sched.map(scRow).join('')}</div>` : `<p class="hint">Nothing is scheduled yet. Press <b>Schedule…</b> on a saved task below, or open it and add a trigger.</p>`;
     if (plain.length) h += `<div class="section-head sc-group"><h2>Saved, not scheduled</h2></div><div class="card sc-list">${plain.map(scRow).join('')}</div>`;
   }
   setHTML('sc-list', h);
@@ -169,13 +239,15 @@ function openTplEdit(id) {
   $('tpl-edit-then').innerHTML = '<option value="">Nothing (no chain)</option>' + others.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
   $('tpl-edit-then').value = editTpl.then || '';
   $('tpl-edit-when').value = editTpl.then_when || 'passed';
+  ensureTrigSection();
+  drawTrigRows((editTpl.triggers || []).map((x) => ({ ...x })));
   $('tpl-edit-err').classList.add('hidden');
   openModal('modal-tpl-edit');
   setTimeout(() => $('tpl-edit-prompt').focus(), 0);
 }
 $('tpl-edit-go').onclick = async () => {
   try {
-    await post(`/api/templates/${editTpl.id}`, { name: $('tpl-edit-name').value, request: { ...editTpl.request, prompt: $('tpl-edit-prompt').value }, headless: $('tpl-edit-headless').checked, then: $('tpl-edit-then').value, then_when: $('tpl-edit-when').value });
+    await post(`/api/templates/${editTpl.id}`, { name: $('tpl-edit-name').value, request: { ...editTpl.request, prompt: $('tpl-edit-prompt').value }, headless: $('tpl-edit-headless').checked, then: $('tpl-edit-then').value, then_when: $('tpl-edit-when').value, triggers: readTrigRows() });
     closeModal('modal-tpl-edit'); toast('Saved'); refresh();
   } catch (e) { $('tpl-edit-err').textContent = e.message; $('tpl-edit-err').classList.remove('hidden'); }
 };
@@ -188,7 +260,7 @@ async function scheduledAction(act, el) {
   switch (act) {
     case 'sc-toggle': if (scOpen.has(id)) scOpen.delete(id); else scOpen.add(id); renderScheduled(); return;
     case 'sc-menu': openScMenu(id, el); return;
-    case 'sc-pause': await post(`/api/templates/${id}`, { paused: true }); toast('Paused. It keeps its schedule; Resume starts it again.'); break;
+    case 'sc-pause': await post(`/api/templates/${id}`, { paused: true }); toast('Paused. It keeps its schedule and triggers; Resume starts it again.'); break;
     case 'sc-resume': await post(`/api/templates/${id}`, { paused: false }); toast('Resumed'); break;
     case 'sc-edit': openTplEdit(id); return;
     case 'sc-use': openTaskForm(t.request); return;

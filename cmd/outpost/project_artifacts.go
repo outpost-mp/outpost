@@ -168,6 +168,7 @@ func (c *Controller) handleProjectArtifactUpload(w http.ResponseWriter, r *http.
 	}
 	n := len(saved)
 	c.projectEvent(p, "upload", fmt.Sprintf("Uploaded %d file%s", n, map[bool]string{true: "", false: "s"}[n == 1]))
+	c.fireEvent(ctlEvent{Kind: "artifact_added", Project: p.ID, Paths: saved, Text: fmt.Sprintf("%s was uploaded to Artifacts", firstUploadName(saved))})
 	writeJSON(w, 200, map[string]any{"saved": saved})
 }
 

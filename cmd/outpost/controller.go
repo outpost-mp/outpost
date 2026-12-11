@@ -236,6 +236,7 @@ type Controller struct {
 	woken      map[string]time.Time // Wake-on-LAN packets sent, by node (wol.go)
 	wakeTry    map[string]time.Time // sleeping nodes being woken: when the first packet of this try went out (sleep.go)
 	templates  []*Template          // saved tasks and schedules (templates.go), guarded by mu
+	trig       triggerHub           // event triggers for saved tasks (triggers.go), its own lock
 	health     *healthLog           // node health score (node_health.go)
 	healthOnce sync.Once
 	nodeEv     *nodeEvents // node history timeline (node_events.go)
