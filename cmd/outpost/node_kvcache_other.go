@@ -2,18 +2,18 @@
 
 package main
 
-// Chat caches need a folder in RAM for the plain copy llama-server writes.
-// Windows and macOS have none built in, and a plain cache must never be
-// written to a disk, so those nodes do not offer the feature.
+import (
+	"errors"
+	"os"
+)
 
-var kvRAMDirOverride string
+// Chat caches need a place in RAM for the plain copy llama-server writes,
+// which only the node and llama-server can reach (on Linux: a memfd). Windows
+// and macOS have no equivalent Outpost uses yet, and a plain cache must never
+// be written to a disk, so those nodes do not offer the feature.
 
-func kvRAMBase() (string, bool) {
-	if kvRAMDirOverride != "" {
-		return kvRAMDirOverride, true
-	}
-	return "", false
-}
+const kvSlotDir = ""
 
-func kvFSFree(string) int64 { return 0 }
-func kvMemAvailable() int64 { return 0 }
+func kvMemFile() (*os.File, error) { return nil, errors.New("not supported on this system") }
+func kvMemSupported() bool         { return false }
+func kvMemAvailable() int64        { return 0 }

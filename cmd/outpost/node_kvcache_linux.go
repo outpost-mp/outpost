@@ -1,49 +1,47 @@
 package main
 
 import (
-	"fmt"
 	"os"
-	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
-const tmpfsMagic = 0x01021994
+// kvSlotDir is what llama-server is given as its slot file folder: its own
+// open files. The node creates one anonymous file in RAM (a memfd) per slot
+// and hands them to llama-server when it starts (as files 3, 4, ...), so
+// "save slot 0 to file 3" writes into memory the two processes share, and
+// nothing ever has a name on any file system: not on a disk, and not in
+// /dev/shm or /run either, where the commands a node runs for tasks, or
+// another account, could look for it. It needs no rights (a node service runs
+// as an ordinary account) and leaves nothing behind when a process dies.
+// Another process can only reach it through /proc/<pid>/fd of the node or
+// llama-server. The kernel refuses that to other accounts and to commands in
+// the exec sandbox (Landlock denies a sandboxed process access to processes
+// outside its sandbox). It allows it to root, and to the node's own account
+// outside a Landlock sandbox: commands run with the sandbox off, or with the
+// basic sandbox on a kernel older than 5.13.
+const kvSlotDir = "/proc/self/fd/"
 
-// kvRAMDirOverride lets tests use a folder of their own.
-var kvRAMDirOverride string
-
-// kvRAMBase is the folder in RAM where llama-server may write a plain chat
-// cache for the moment it takes the node to seal it. It must be a real tmpfs
-// this process can write to, so a plain cache never lands on a disk, and it
-// must be out of reach of the commands this node runs for tasks and chats:
-// the exec sandbox lets every command read and write /dev/shm
-// (internal/sandbox/policy.go), so /dev/shm is never used. /run is (a node
-// installed as a service runs as root), or the account's own runtime folder.
-// Neither is on the sandbox's lists. (A tmpfs page can still be moved to swap
-// under memory pressure; docs/known-limits.md says so.)
-func kvRAMBase() (string, bool) {
-	if kvRAMDirOverride != "" {
-		return kvRAMDirOverride, true
+// kvMemFile makes one anonymous file in RAM.
+func kvMemFile() (*os.File, error) {
+	fd, err := unix.MemfdCreate("outpost-kv", unix.MFD_CLOEXEC)
+	if err != nil {
+		return nil, err
 	}
-	for _, dir := range []string{"/run", fmt.Sprintf("/run/user/%d", os.Getuid())} {
-		var fs syscall.Statfs_t
-		if syscall.Statfs(dir, &fs) != nil || int64(fs.Type) != tmpfsMagic {
-			continue
-		}
-		if st, err := os.Stat(dir); err != nil || !st.IsDir() || syscall.Access(dir, 0x2|0x1) != nil {
-			continue
-		}
-		return dir, true
-	}
-	return "", false
+	return os.NewFile(uintptr(fd), "outpost-kv"), nil
 }
 
-// kvFSFree is the free space of the file system dir is on (0: unknown).
-func kvFSFree(dir string) int64 {
-	var fs syscall.Statfs_t
-	if syscall.Statfs(dir, &fs) != nil {
-		return 0
+// kvMemSupported: memfd files work here and /proc/self/fd is there to name them.
+func kvMemSupported() bool {
+	if st, err := os.Stat(kvSlotDir); err != nil || !st.IsDir() {
+		return false
 	}
-	return int64(fs.Bavail) * int64(fs.Bsize)
+	f, err := kvMemFile()
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
 }
 
 // kvMemAvailable is the RAM the kernel says programs can still take (0: unknown).
