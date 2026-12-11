@@ -118,6 +118,31 @@ func TestSleepKeepsOneExecNode(t *testing.T) {
 	}
 }
 
+// A paused node takes no commands, so it does not count as "another node that runs commands": the
+// other one stays awake.
+func TestSleepPausedExecNodeDoesNotCount(t *testing.T) {
+	c := sleepController(t)
+	c.settings.Roles = []RoleCfg{{Role: roleCoding, Keep: "demand"}, {Role: roleGeneral, Keep: "demand"}}
+	c.nodes["a"].ExecEnabled, c.nodes["b"].ExecEnabled = true, true
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	hb := c.lastHB["b"]
+	if hb == nil {
+		hb = &Heartbeat{}
+		c.lastHB["b"] = hb
+	}
+	hb.Paused = true
+	c.sleepRequestLocked("a", c.conns["a"], time.Now())
+	if c.conns["a"] == nil || c.nodes["a"].AsleepSince != nil {
+		t.Fatal("the only node that can run commands now went to sleep (the other one is paused)")
+	}
+	hb.Paused = false
+	c.sleepRequestLocked("a", c.conns["a"], time.Now())
+	if c.conns["a"] != nil || c.nodes["a"].AsleepSince == nil {
+		t.Fatal("with the other exec node resumed, this one may sleep")
+	}
+}
+
 // A node whose model is the only one filling an Always ready role stays awake;
 // with a second connected node filling it, it may sleep.
 func TestSleepAlwaysReadyRole(t *testing.T) {

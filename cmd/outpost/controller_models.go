@@ -284,6 +284,10 @@ func (c *Controller) loadModels() {
 	c.models = map[string]*ModelRec{}
 	entries, _ := os.ReadDir(c.modelsStoreDir())
 	for _, e := range entries {
+		if strings.Contains(e.Name(), modelTrashMark) { // a removed model whose files were not all deleted before a restart
+			go os.RemoveAll(filepath.Join(c.modelsStoreDir(), e.Name()))
+			continue
+		}
 		b, err := os.ReadFile(filepath.Join(c.modelsStoreDir(), e.Name(), "model.json"))
 		if err != nil {
 			continue
@@ -749,14 +753,28 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 	}
 }
 
+// modelTrashMark is in the name of a removed model's folder while its files are being deleted. It is not a
+// valid model name, so such a folder is never listed, loaded or found as a model.
+const modelTrashMark = "~removed~"
+
 func (c *Controller) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	dir := filepath.Join(c.modelsStoreDir(), name)
+	var trash string
+	var run chan struct{}
 	c.mu.Lock()
 	m, ok := c.models[name]
 	if ok {
 		delete(c.models, name)
 		if m.cancel != nil {
 			m.cancel()
+		}
+		run = m.running
+		// Move the folder aside before the lock is released. Deleting it later by its own name could
+		// delete the files of a model added again under that name in the meantime.
+		trash = dir + modelTrashMark + randHex(4)
+		if err := os.Rename(dir, trash); err != nil {
+			trash = "" // no folder, or (Windows) a download still has a file in it open
 		}
 	}
 	c.mu.Unlock()
@@ -765,10 +783,35 @@ func (c *Controller) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go func() {
-		time.Sleep(time.Second) // let a cancelled download close its file
-		os.RemoveAll(filepath.Join(c.modelsStoreDir(), name))
+		if trash != "" {
+			os.RemoveAll(trash)
+			return
+		}
+		// The folder could not be moved: wait for the cancelled download to close its file, then delete
+		// it under its own name unless the name is in the library again.
+		select {
+		case <-runDone(run):
+		case <-time.After(30 * time.Second):
+		}
+		time.Sleep(200 * time.Millisecond)
+		c.mu.Lock()
+		again := c.models[name] != nil
+		c.mu.Unlock()
+		if !again {
+			os.RemoveAll(dir)
+		}
 	}()
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// runDone is closed when a model's latest download run has exited (at once when there was none).
+func runDone(run chan struct{}) <-chan struct{} {
+	if run != nil {
+		return run
+	}
+	done := make(chan struct{})
+	close(done)
+	return done
 }
 
 func (c *Controller) handleRetryModel(w http.ResponseWriter, r *http.Request) {

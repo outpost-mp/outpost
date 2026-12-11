@@ -213,11 +213,7 @@ func runNode(args []string) error {
 		if errors.Is(err, errRemoved) {
 			log.Printf("this node was removed in the controller UI; wiping work root and config")
 			n.cancelAll()
-			n.llama.stop()
-			n.embed.stop()
-			n.speech.stop()
-			n.rerank.stop()
-			n.rpc.stop(true)
+			n.stopServers(true)
 			time.Sleep(time.Second)
 			n.sweepWorkRoot()
 			n.wipeCaches()
@@ -286,10 +282,7 @@ func (n *Node) trialWatch() {
 		if !ok {
 			continue
 		}
-		n.llama.stop()
-		n.embed.stop()
-		n.speech.stop()
-		n.rerank.stop()
+		n.stopServers(false)
 		restartInto(target.path, n.args)
 		log.Printf("update trial: restart into %s did not happen; exiting so the service manager starts the older version", target.version)
 		os.Exit(1)

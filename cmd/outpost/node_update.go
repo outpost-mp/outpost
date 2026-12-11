@@ -70,10 +70,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 		return
 	}
 	log.Printf("installed %s; restarting into it", path)
-	n.llama.stop()
-	n.embed.stop() // the new process reloads the model (autoload)
-	n.speech.stop()
-	n.rerank.stop()
+	n.stopServers(false) // the new process reloads the model (autoload) and lends again if it was lending
 	status("restarting", "")
 	time.Sleep(300 * time.Millisecond) // let the status message go out
 
@@ -116,10 +113,7 @@ func (n *Node) applyRollback(version string) {
 	log.Printf("rolling back %s -> %s", Version, version)
 	status("restarting", "")
 	time.Sleep(300 * time.Millisecond)
-	n.llama.stop()
-	if n.local {
-		os.Exit(0) // the controller starts the built-in node again
-	}
+	n.stopServers(false)
 	n.connMu.Lock()
 	if n.conn != nil {
 		n.conn.CloseNow()
@@ -150,7 +144,7 @@ func (n *Node) restartSelfFor(who string) {
 	if running > 0 {
 		time.Sleep(2 * time.Second) // let cancelled jobs report and clean up
 	}
-	n.llama.stop()
+	n.stopServers(false)
 	n.connMu.Lock()
 	if n.conn != nil {
 		n.conn.Close(websocket.StatusServiceRestart, "restarting")
@@ -174,4 +168,27 @@ func withDefenderHint(msg, dataDir string) string {
 	}
 	return msg + " — Microsoft Defender blocked an Outpost file (a false positive common for unsigned Go programs). " +
 		"In an admin PowerShell run: Add-MpPreference -ExclusionPath '" + dataDir + "' then try again."
+}
+
+// stopServers stops every server program this node started: the chat model, the embedding, speech and
+// reranking servers, the picture server and the one that lends memory. Call it before this process is
+// replaced (update, rollback, restart) or exits: the new process knows nothing about the old one's
+// children, so one left running keeps its memory and its port until the machine restarts.
+// forgetLending also removes the saved lending setup, so the node does not lend again at its next start.
+func (n *Node) stopServers(forgetLending bool) {
+	n.cancelTune() // a tuning run's benchmark program
+	if n.llama != nil {
+		n.llama.stop()
+	}
+	for _, e := range []*embedMgr{n.embed, n.speech, n.rerank} {
+		if e != nil {
+			e.stop()
+		}
+	}
+	if n.sd != nil {
+		n.sd.stop()
+	}
+	if n.rpc != nil {
+		n.rpc.stop(forgetLending)
+	}
 }

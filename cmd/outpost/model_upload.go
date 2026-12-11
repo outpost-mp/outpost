@@ -343,7 +343,9 @@ func (c *Controller) hashUploads(m *ModelRec, name string) {
 		c.mu.Lock()
 		if err != nil {
 			m.Hashing, m.Status, m.Error = false, "failed", "could not check "+f.Path+": "+err.Error()
-			c.saveModelLocked(m)
+			if c.models[name] == m { // a removed model must not be saved: that would bring its folder back
+				c.saveModelLocked(m)
+			}
 			c.mu.Unlock()
 			return
 		}

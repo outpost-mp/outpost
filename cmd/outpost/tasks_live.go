@@ -353,6 +353,11 @@ func (c *Controller) handleTaskEvents(w http.ResponseWriter, r *http.Request) {
 	serveLive(w, r, fl, t.ID)
 }
 
+// livePing is the keep-alive of a live stream, sent every livePingEvery while nothing else is.
+var livePingEvery = 20 * time.Second // tests shorten it
+
+const livePing = "event: ping\ndata: {}\n\n"
+
 // serveLive streams one live key (a task id, or "chat_" + a chat id) as SSE.
 func serveLive(w http.ResponseWriter, r *http.Request, fl http.Flusher, key string) {
 	snap, ch, cancel := taskLive.subscribe(key)
@@ -370,7 +375,7 @@ func serveLive(w http.ResponseWriter, r *http.Request, fl http.Flusher, key stri
 	}
 	send(liveEvent{T: "changed"})
 	fl.Flush()
-	ping := time.NewTicker(20 * time.Second)
+	ping := time.NewTicker(livePingEvery)
 	defer ping.Stop()
 	for {
 		select {
@@ -392,7 +397,9 @@ func serveLive(w http.ResponseWriter, r *http.Request, fl http.Flusher, key stri
 			}
 			fl.Flush()
 		case <-ping.C:
-			fmt.Fprint(w, ": ping\n\n")
+			// A named event, not a comment: the chat page can see it (a comment never reaches the page's
+			// script) and so tell a quiet stream from a dead one. Pages that only read plain messages ignore it.
+			fmt.Fprint(w, livePing)
 			fl.Flush()
 		}
 	}

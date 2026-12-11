@@ -245,3 +245,30 @@ func TestCheckCanaryModelNeedsFreshReport(t *testing.T) {
 		t.Fatalf("late fresh report: %v", err)
 	}
 }
+
+// A paused node refuses every job, so the checks cannot run on it. That must not fail the update and
+// hold the version: a paused first node passes by coming back, and is picked first only as a last resort.
+func TestRolloutPausedFirstNode(t *testing.T) {
+	c := rolloutRig(t)
+	w := rolloutModelWait
+	rolloutModelWait = 300 * time.Millisecond
+	t.Cleanup(func() { rolloutModelWait = w })
+	c.mu.Lock()
+	c.nodes["a"].ExecEnabled = true
+	c.lastHB["a"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true, Paused: true, recv: time.Now()}
+	if got := c.rankCanariesLocked([]string{"a", "b", "c"}); got[len(got)-1] != "a" {
+		c.mu.Unlock()
+		t.Fatalf("paused node is not last: %v", got)
+	}
+	c.mu.Unlock()
+	// The fake node never answers a job: without the skip both checks would fail.
+	if err := c.checkCanary("a", true, true, time.Now()); err != nil {
+		t.Fatalf("paused first node failed its check: %v", err)
+	}
+	c.mu.Lock()
+	c.lastHB["a"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true, recv: time.Now()}
+	c.mu.Unlock()
+	if err := c.checkCanary("a", true, true, time.Now().Add(-time.Minute)); err == nil {
+		t.Fatal("a node that is not paused must still be checked")
+	}
+}

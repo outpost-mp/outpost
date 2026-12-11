@@ -156,10 +156,17 @@ func (c *Controller) onlyExecNodeLocked(id string) bool {
 	if n == nil || !n.ExecEnabled {
 		return false
 	}
+	now := time.Now()
 	for other := range c.conns {
-		if o := c.nodes[other]; other != id && o != nil && o.ExecEnabled {
-			return false
+		o := c.nodes[other]
+		if other == id || o == nil || !o.ExecEnabled {
+			continue
 		}
+		// A paused node, or one outside its hours, takes no commands (execNodesSplit): it does not count.
+		if hb := c.lastHB[other]; (hb != nil && hb.Paused) || !o.Hours.open(now) {
+			continue
+		}
+		return false
 	}
 	return true
 }
