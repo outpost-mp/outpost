@@ -1,6 +1,6 @@
 package main
 
-// "Add from a URL" on the Models page, like pasting an ISO link into Proxmox: the controller downloads a
+// "Add from a URL" on the Models page: the controller downloads a
 // .gguf file (or a split model's parts) from any http(s) address and stores it like other controller models.
 // The address is probed first (size, file name, GGUF magic) so the page can show what will be downloaded.
 // Safety: http(s) only; no credentials in the address; every connection, including redirects and DNS

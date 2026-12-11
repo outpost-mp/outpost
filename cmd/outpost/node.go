@@ -198,6 +198,7 @@ func runNode(args []string) error {
 	go n.llama.idleLoop(context.Background())
 	go n.sd.idleLoop(context.Background())
 	go n.ext.loop(context.Background())
+	go n.vllm.idleLoop(context.Background())
 	n.rpc.ops.add(n.autostartRPC)
 	go n.pruneOldBuildsAtStart()
 	go keepAwake()
@@ -529,6 +530,13 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			if json.Unmarshal(env.Body, &ti) == nil {
 				go n.installToolchain(ti)
 			}
+		case "engine.attach":
+			var ea EngineAttach
+			if json.Unmarshal(env.Body, &ea) == nil {
+				go n.attachFromController(ea)
+			}
+		case "engine.detach":
+			go n.attachFromController(EngineAttach{})
 		case "engine.install":
 			var ei EngineInstall
 			if json.Unmarshal(env.Body, &ei) == nil {
@@ -576,6 +584,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 					n.opStatus("model.load", ml.Name, "failed", 0, 0, engineAttachedMsg)
 					break
 				}
+				n.vllm.forget() // an explicit load replaces an idle-unloaded vLLM model at once, before any wake
 				if ml.Engine == engineVLLM {
 					vt, lt := n.vllm.begin(), n.llama.begin() // both tickets in arrival order, here
 					go n.vllm.load(ml, vt, lt)
@@ -614,9 +623,11 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.wake":
 			go func() { // the controller saw the user start typing: load an idle-unloaded model back now
 				n.llama.wake("")
+				n.vllm.wake("")
 				n.pushHeartbeat()
 			}()
 		case "model.unload":
+			n.vllm.forget()
 			want, vt := n.llama.begin(), n.vllm.begin()
 			go func() {
 				if n.vllm.stopIf(vt) {
@@ -697,6 +708,11 @@ func (n *Node) applySettings(s NodeSettings) {
 		n.hbSeconds = s.HeartbeatS
 	}
 	n.llama.setIdleAfter(time.Duration(s.IdleUnloadS) * time.Second)
+	if s.EngineIdle {
+		n.vllm.setIdle(time.Duration(s.IdleUnloadS) * time.Second)
+	} else {
+		n.vllm.setIdle(0)
+	}
 	n.llama.setYield(s.YieldGPU)
 	n.keepVRAM.Store(max(s.KeepFreeVRAM, 0))
 	n.keepRAM.Store(max(s.KeepFreeRAM, 0))
@@ -775,6 +791,7 @@ func (n *Node) hello() Hello {
 	if m := n.vllm.modelName(); m != "" {
 		h.LoadedModel = m
 	}
+	h.Attach = n.ext.info()
 	if ei := n.vllm.info(&h); ei != nil {
 		h.Engines = []EngineInfo{*ei}
 	}

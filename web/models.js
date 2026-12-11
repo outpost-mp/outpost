@@ -86,20 +86,20 @@ function renderModels() {
         : m.status === 'resolving' ? pill('loading', 'checking Hugging Face')
         : m.status === 'failed' ? `${pill('failed')} <span class="muted">${esc(m.error)}</span>` : pill('ready');
       const h = holders(m.name), nm = esc(m.name);
-      const acts = [];
+      const acts = [], hf = !!m.format; // hf: a Hugging Face folder model, run by vLLM and loaded from a node's Change… dialog
       if (m.status === 'downloading') acts.push(`<button class="small" data-act="model-pause" data-name="${nm}" title="Stop downloading and keep what has arrived; Resume continues from there">Pause</button>`);
       if (m.status === 'paused') acts.push(`<button class="small primary" data-act="model-resume" data-name="${nm}">Resume</button>`);
       if (m.status === 'failed' && m.source !== 'upload') acts.push(`<button class="small" data-act="model-retry" data-name="${nm}">Retry</button>`);
-      if (isDirect(m) && m.status === 'ready') acts.push(`<button class="small" data-act="model-store" data-name="${nm}" title="Download it to the controller too, so nodes copy it over your network instead of from the internet">Store on controller</button>`);
+      if (isDirect(m) && m.status === 'ready' && !hf) acts.push(`<button class="small" data-act="model-store" data-name="${nm}" title="Download it to the controller too, so nodes copy it over your network instead of from the internet">Store on controller</button>`);
       if (!isDirect(m) && !m.source && m.status === 'ready') acts.push(`<button class="small" data-act="model-release" data-name="${nm}" title="Copy it to the node with the most free disk, then free ${bytes(m.bytes_total)} on the controller. Other nodes copy it from that node.">Release to a node</button>`);
       if (!isDirect(m) && !m.source && m.status !== 'failed') acts.push(`<button class="small" data-act="model-unstore" data-name="${nm}" title="Free ${bytes(m.bytes_total)} on the controller; nodes download it from Hugging Face instead">Free controller space</button>`);
       const vf = ((models.fits || {})[m.name] || []).filter((f) => f.fit === 'vram' && f.can_load);
-      if (m.status === 'ready' && vf.length && !(m.embedding || m.rerank)) acts.unshift(`<button class="small primary" data-act="model-load-fit" data-name="${nm}" title="Loads it on: ${esc(vf.map((f) => f.name).join(', '))}. Replaces any model those nodes have loaded.">Load on ${vf.length} node${vf.length > 1 ? 's' : ''} it fits</button>`);
-      if (m.status === 'ready' && !(m.embedding || m.rerank)) acts.unshift(`<button class="small" data-act="pick-model" data-name="${nm}">Load on…</button>`);
-      if (!(m.embedding || m.rerank) || m.sampling) acts.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
+      if (m.status === 'ready' && vf.length && !(m.embedding || m.rerank) && !hf) acts.unshift(`<button class="small primary" data-act="model-load-fit" data-name="${nm}" title="Loads it on: ${esc(vf.map((f) => f.name).join(', '))}. Replaces any model those nodes have loaded.">Load on ${vf.length} node${vf.length > 1 ? 's' : ''} it fits</button>`);
+      if (m.status === 'ready' && !(m.embedding || m.rerank) && !hf) acts.unshift(`<button class="small" data-act="pick-model" data-name="${nm}">Load on…</button>`);
+      if ((!(m.embedding || m.rerank) || m.sampling) && !hf) acts.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
       acts.push(`<button class="small" data-act="model-pin" data-name="${nm}" data-pinned="${m.pinned ? '' : '1'}" title="${m.pinned ? 'Unpin: a node may remove it to make room when its disk is full' : 'Pin: never removed from a node to make room'}">${m.pinned ? 'Unpin' : 'Pin'}</button>`);
       acts.push(`<button class="small danger" data-act="model-delete" data-name="${nm}">${['downloading', 'paused', 'uploading'].includes(m.status) ? 'Cancel' : 'Remove'}</button>`);
-      return `<tr><td><b>${esc(m.label || m.name)}</b>${m.vision ? ' <span class="pill st-ready" title="Reads images: loaded with its vision projector">Vision</span>' : ''}${m.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases">Embedding</span>' : ''}${m.rerank ? ' <span class="pill st-pending" title="Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${m.pinned ? ' <span class="pill st-pending" title="Pinned: never removed from a node to make room. Unpin it from the ⋯ menu.">Pinned</span>' : ''}${m.source ? ` <span class="pill st-pending" title="${m.source === 'url' ? 'Downloaded from a web address' : 'Uploaded from your computer'}">${m.source === 'url' ? 'From URL' : 'Uploaded'}</span>` : ''}${m.sampling ? ' <span class="pill st-pending" title="Custom sampler settings are set for this model">Custom sampling</span>' : ''}${recFor(m.name)}<div class="sub u22">${esc(m.repo)}</div>${m.status === 'ready' ? fitBadges((models.fits || {})[m.name]) : ''}</td><td>${m.bytes_total ? bytes(m.bytes_total) : '—'}</td><td>${m.embedding ? '<span class="muted">—</span>' : `<select class="small" data-tier="${nm}" aria-label="Model strength" title="Used to route hard subtasks to the strongest model">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td><td>${storageLabel(m)}</td><td>${status}</td>
+      return `<tr><td><b>${esc(m.label || m.name)}</b>${m.vision ? ' <span class="pill st-ready" title="Reads images: loaded with its vision projector">Vision</span>' : ''}${hf ? ' <span class="pill st-pending" title="A Hugging Face folder model. vLLM runs it, on nodes where vLLM is installed. Load it from such a node\'s Change… dialog on the Nodes page.">vLLM</span>' : ''}${m.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases">Embedding</span>' : ''}${m.rerank ? ' <span class="pill st-pending" title="Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${m.pinned ? ' <span class="pill st-pending" title="Pinned: never removed from a node to make room. Unpin it from the ⋯ menu.">Pinned</span>' : ''}${m.source ? ` <span class="pill st-pending" title="${m.source === 'url' ? 'Downloaded from a web address' : 'Uploaded from your computer'}">${m.source === 'url' ? 'From URL' : 'Uploaded'}</span>` : ''}${m.sampling ? ' <span class="pill st-pending" title="Custom sampler settings are set for this model">Custom sampling</span>' : ''}${recFor(m.name)}<div class="sub u22">${esc(m.repo)}</div>${m.status === 'ready' ? fitBadges((models.fits || {})[m.name]) : ''}</td><td>${m.bytes_total ? bytes(m.bytes_total) : '—'}</td><td>${m.embedding ? '<span class="muted">—</span>' : `<select class="small" data-tier="${nm}" aria-label="Model strength" title="Used to route hard subtasks to the strongest model">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td><td>${storageLabel(m)}</td><td>${status}</td>
         <td>${!h.length ? '<span class="muted">none</span>' : h.length <= 3 ? h.map(esc).join(', ') : `<details class="holders"><summary>${h.length} nodes</summary><div class="holders-list">${h.map(esc).join('<br>')}</div></details>`}</td><td class="r"><div class="btns u24">${rowActs(acts)}</div></td></tr>`;
     }).join('')}</tbody></table></div>`);
   const found = models.found || [];
@@ -158,12 +158,27 @@ function renderModels() {
 let hfRepo = '', hfGroups = [];
 let catFilter = 'all', catQuery = '';
 $('cat-search').addEventListener('input', (e) => { catQuery = e.target.value; renderModels(); });
+// A repo with no GGUF files but a model folder (config, tokenizer, safetensors weights): vLLM can
+// serve it. Offered only once a node has vLLM, because nothing else can run it.
+function hfFolderRow(r) {
+  const f = r.folder, any = f.fits && f.fits.length;
+  return `<div class="table-wrap"><table><tbody><tr><td><b>${esc(r.repo)}</b> <span class="pill st-pending">vLLM</span><div class="sub u22">A Hugging Face folder model (${f.files} files), not GGUF: vLLM runs it, llama.cpp cannot.</div>${any ? fitBadges(f.fits) : ''}</td><td>${bytes(f.bytes)}</td>
+    <td class="r">${any ? '<button class="primary small" id="hf-folder-add">Add for vLLM</button>' : '<span class="muted">No node has vLLM installed. Install it from a node\'s details on the Nodes page (Linux with an NVIDIA card of 16 GB or more).</span>'}</td></tr></tbody></table></div>`;
+}
+$('hf-files').addEventListener('click', async (e) => {
+  if (e.target.id !== 'hf-folder-add') return;
+  try {
+    await post('/api/models', { repo: hfRepo, format: 'hf' });
+    toast('Added. Load it from a node that has vLLM: Nodes, the node, Change…', 7000);
+    setHTML('hf-files', ''); models = await api('/api/models'); renderModels();
+  } catch (err) { toast(err.message); }
+});
 $('hf-list').onclick = async () => {
   setHTML('hf-files', '<span class="muted">Loading…</span>');
   try {
     const r = await api('/api/hf/files?repo=' + encodeURIComponent($('hf-repo').value.trim()));
     hfRepo = r.repo; hfGroups = r.groups;
-    setHTML('hf-files', !r.groups.length ? '<span class="muted">No .gguf files in that repo.</span>' :
+    setHTML('hf-files', !r.groups.length && r.folder ? hfFolderRow(r) : !r.groups.length ? '<span class="muted">No .gguf files in that repo.</span>' :
       `<div class="table-wrap"><table><tbody>${r.mmproj && r.mmproj.length ? `<tr><td colspan="3"><label class="muted">Vision projector (optional, makes the model read images) <select id="hf-mmproj"><option value="">none</option>${r.mmproj.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('')}</select></label></td></tr>` : ''}${r.groups.map((g, i) => `<tr><td class="mono">${esc(g.name)}${g.files.length > 1 ? ` <span class="muted">(${g.files.length} parts)</span>` : ''}${fitBadges(g.fits)}</td><td>${bytes(g.bytes)}</td><td class="r"><div class="btns u24"><button class="small primary" data-act="hf-add" data-i="${i}" data-storage="direct">Add · nodes download</button><button class="small" data-act="hf-add" data-i="${i}" data-storage="controller">Store on controller</button></div></td></tr>`).join('')}</tbody></table></div>`);
   } catch (e) { setHTML('hf-files', `<span class="error-msg">${esc(e.message)}</span>`); }
 };

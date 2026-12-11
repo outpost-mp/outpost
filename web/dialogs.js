@@ -319,6 +319,12 @@ document.addEventListener('click', async (e) => {
       case 'node-hist-more': nkEvAll[id] = !nkEvAll[id]; renderNodes(); return;
       case 'node-resume': await pauseNode(id, 'resume'); break;
       case 'idle': setNodeIdle(id); break;
+      case 'vllm-install': await vllmInstall(id, el.dataset.version); break;
+      case 'vllm-check': await vllmCheck(); break;
+      case 'vllm-remove': await vllmRemove(id); break;
+      case 'engine-idle': await post(`/api/nodes/${id}/settings`, { engine_idle: el.dataset.on === '1' }); toast(el.dataset.on === '1' ? 'vLLM models on this node now unload when idle' : 'vLLM models on this node stay loaded'); break;
+      case 'attach': openAttach(id); break;
+      case 'detach': await detachEngine(id); break;
       case 'sleep-after': setNodeSleep(id); break;
       case 'keep-free': setKeepFree(id); break;
       case 'health-reset': resetHealth(id); break;

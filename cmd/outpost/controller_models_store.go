@@ -30,7 +30,9 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	fits := map[string][]NodeFit{}
 	catFits := map[string][]NodeFit{}
 	for _, m := range models {
-		if m.Status == "ready" {
+		if m.Status == "ready" && m.Format == modelFormatHF {
+			fits[m.Name] = c.vllmFitsLocked(m.Files) // vLLM cannot spill into RAM, and runs only where it is installed
+		} else if m.Status == "ready" {
 			fits[m.Name] = c.nodeFitsLocked(memBytes(m.Name, m.BytesTotal), m.Ctx)
 		}
 	}
@@ -175,12 +177,21 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec) {
 	tree, err := hfTree(ctx, base, m.Repo, c.hfTokenFor(base))
 	var files []ModelFile
 	var total int64
+	c.mu.Lock()
+	folder, hfFiles := m.Format == modelFormatHF, append([]string(nil), m.HFFiles...)
+	c.mu.Unlock()
+	folderCtx, folderMax := 0, 0
+	if err == nil && folder { // a vLLM folder model: the files are chosen here, from the repo's top level
+		if hfFiles, err = hfFolderFiles(tree, m.Repo); err == nil {
+			folderCtx, folderMax, err = c.hfFolderConfig(ctx, base, m.Repo)
+		}
+	}
 	if err == nil {
 		byPath := map[string]hfTreeEntry{}
 		for _, e := range tree {
 			byPath[e.Path] = e
 		}
-		for _, f := range m.HFFiles {
+		for _, f := range hfFiles {
 			e, ok := byPath[f]
 			if !ok {
 				err = fmt.Errorf("%s is not in %s", f, m.Repo)
@@ -203,7 +214,14 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec) {
 		m.Status, m.Error = "failed", err.Error()
 	} else {
 		m.Files, m.BytesTotal, m.BytesDone, m.Status = files, total, 0, "ready"
-		go c.fillModelShape(m)
+		if folder {
+			m.HFFiles = hfFiles
+			if folderCtx > 0 {
+				m.Ctx, m.MaxCtx = folderCtx, folderMax
+			}
+		} else {
+			go c.fillModelShape(m)
+		}
 	}
 	c.saveModelLocked(m)
 }
@@ -215,6 +233,10 @@ func (c *Controller) handleStoreModel(w http.ResponseWriter, r *http.Request) {
 	m, ok := c.models[r.PathValue("name")]
 	if !ok || m.Storage != "direct" {
 		writeJSON(w, 409, map[string]string{"error": "that model is already stored on the controller"})
+		return
+	}
+	if m.Format != "" {
+		writeJSON(w, 409, map[string]string{"error": "vLLM models are downloaded by the node that runs them; they are not stored on the controller"})
 		return
 	}
 	if m.Source != "" {

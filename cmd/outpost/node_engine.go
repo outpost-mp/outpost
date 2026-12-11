@@ -111,15 +111,16 @@ func loopbackHost(h string) bool {
 // extEngine is the node's view of the attached server. A nil *extEngine means none can be
 // attached (tests that build a bare Node); every method is safe on nil.
 type extEngine struct {
-	n       *Node
-	mu      sync.Mutex
-	cfg     *engineConfig // nil = nothing attached
-	stamp   string        // size and time of engine.json when cfg was read
-	since   time.Time     // when cfg was read
-	model   string        // the model this node offers from the server ("" until the server answered)
-	ready   bool
-	busy    int
-	lastErr string
+	attachMu sync.Mutex // one attach or detach from the controller at a time
+	n        *Node
+	mu       sync.Mutex
+	cfg      *engineConfig // nil = nothing attached
+	stamp    string        // size and time of engine.json when cfg was read
+	since    time.Time     // when cfg was read
+	model    string        // the model this node offers from the server ("" until the server answered)
+	ready    bool
+	busy     int
+	lastErr  string
 }
 
 func newExtEngine(n *Node) *extEngine {
@@ -518,6 +519,109 @@ func engineChat(outer context.Context, cfg *engineConfig, key, model string, spe
 		return nil, errf("inference_failed", resp.StatusCode >= 500, "%s %s: %s", cfg.Label, resp.Status, text)
 	}
 	return readChatStream(outer, ctx, cancelReq, resp.Body, chatStreamOpts{model: model, thinkBudget: spec.Params.ThinkBudget, start: start}, emit, prog, tool)
+}
+
+// ---- attach from the web UI (an admin, through the controller) ----
+
+func engineKeyPath(dataDir string) string { return filepath.Join(dataDir, "engine.key") }
+
+// info is what the node tells the controller about the attached server: never the key.
+func (e *extEngine) info() *AttachInfo {
+	if e == nil {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cfg == nil {
+		return nil
+	}
+	return &AttachInfo{URL: e.cfg.URL, Label: e.cfg.Label, Model: e.cfg.Model, HasKey: e.cfg.KeyFile != "", Remote: e.cfg.AllowRemote}
+}
+
+// attachFromController attaches (or, with an empty address, detaches) a model server at the
+// controller's request. The address must be this machine: a server elsewhere is set up on the
+// node itself with `outpost engine attach --allow-remote`, so that nobody who only got into an
+// admin account can send this node's chats to a machine of their choosing. The server is asked
+// for its models before anything is written; when it does not answer, nothing changes.
+func (n *Node) attachFromController(ea EngineAttach) {
+	const op = "engine.attach"
+	err := n.doAttach(ea)
+	if err != nil {
+		log.Printf("attach from the controller: %v", err)
+		n.opStatus(op, "", "failed", 0, 0, err.Error())
+		return
+	}
+	pctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	n.ext.probe(pctx)
+	cancel()
+	n.opStatus(op, "", "done", 0, 0, "") // the answer does not wait for the node's own model to stop, which can take minutes
+	n.resendHello()
+	n.pushHeartbeat()
+	n.releaseLlamaForEngine()
+	n.pushHeartbeat()
+}
+
+func (n *Node) doAttach(ea EngineAttach) error {
+	if n.ext == nil {
+		return errors.New("this node cannot attach a server")
+	}
+	n.ext.attachMu.Lock()
+	defer n.ext.attachMu.Unlock()
+	old, _ := loadEngineConfig(n.dataDir)
+	if old != nil && old.AllowRemote {
+		return errors.New("this node's server was set up on the node for another machine (--allow-remote); change or detach it there")
+	}
+	if strings.TrimSpace(ea.URL) == "" { // detach
+		if err := os.Remove(engineConfigPath(n.dataDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		os.Remove(engineKeyPath(n.dataDir))
+		return nil
+	}
+	cfg := engineConfig{URL: ea.URL, Label: ea.Label, Model: ea.Model} // AllowRemote stays false: this machine only
+	if err := cfg.normalize(); err != nil {
+		return errors.New(strings.Replace(err.Error(), "unless --allow-remote is given", "from the web UI; for a server on another machine run `outpost engine attach --allow-remote` on the node", 1))
+	}
+	if cfg.Model != "" && !validEngineModel(cfg.Model) {
+		return errors.New("that model name cannot be used")
+	}
+	key := strings.TrimSpace(ea.Key)
+	if len(key) > 4000 || strings.ContainsAny(key, "\r\n") {
+		return errors.New("the key must be one line")
+	}
+	keyNew := engineKeyPath(n.dataDir) + ".new"
+	defer os.Remove(keyNew)
+	if key == "" {
+		// No new key: keep the one from an earlier web attach to the same address, so a label can be changed without typing it again.
+		// Also a key file named on the node's command line: the file stays where its owner put it.
+		if old != nil && old.URL == cfg.URL {
+			cfg.KeyFile = old.KeyFile
+		}
+	} else {
+		if err := os.WriteFile(keyNew, []byte(key+"\n"), 0o600); err != nil {
+			return err
+		}
+		cfg.KeyFile = keyNew
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	models, err := engineModels(ctx, &cfg)
+	if err != nil {
+		return fmt.Errorf("the server at %s did not answer, so nothing was changed: %v", cfg.URL, err)
+	}
+	if _, err := pickEngineModel(&cfg, models); err != nil {
+		return fmt.Errorf("nothing was changed: %v", err)
+	}
+	if cfg.KeyFile == keyNew {
+		if err := os.Rename(keyNew, engineKeyPath(n.dataDir)); err != nil {
+			return err
+		}
+		cfg.KeyFile = engineKeyPath(n.dataDir)
+	} else if cfg.KeyFile == "" {
+		os.Remove(engineKeyPath(n.dataDir))
+	}
+	b, _ := json.MarshalIndent(cfg, "", "  ")
+	return writeFileAtomic(engineConfigPath(n.dataDir), b, 0o600)
 }
 
 // ---- the command: outpost engine attach | detach | status ----

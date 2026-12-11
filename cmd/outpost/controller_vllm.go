@@ -11,18 +11,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
 const modelFormatHF = "hf"
-
-// vllmKVFloor is the least GPU memory a vLLM model needs beyond its weights (its KV cache).
-const vllmKVFloor = 2 << 30
-
-// vllmUsable is the share of a card vLLM takes by default (node_vllm.go: vllmGPUFraction).
-const vllmUsable = 0.92
 
 // nodeEngine returns what the node reported about an engine, or nil.
 func nodeEngine(h *Hello, name string) *EngineInfo {
@@ -37,29 +35,18 @@ func nodeEngine(h *Hello, name string) *EngineInfo {
 	return nil
 }
 
-// hfWeightBytes is the size of the weights of a Hugging Face folder model.
-func hfWeightBytes(files []ModelFile) int64 {
-	var n int64
-	for _, f := range files {
-		if strings.HasSuffix(strings.ToLower(f.Path), ".safetensors") {
-			n += f.Bytes
-		}
-	}
-	return n
-}
-
-// vllmFit says whether a folder model fits the node's NVIDIA cards. vLLM cannot put part of a
-// model in system RAM, so a model that almost fits does not load at all.
+// vllmFit says whether a folder model fits the node's NVIDIA cards: on the largest one, or split
+// evenly across 2, 4 or 8 of them (vllmCards). vLLM cannot put part of a model in system RAM,
+// so a model that almost fits does not load at all.
 func vllmFit(files []ModelFile, gpus []GPUInfo) (need, have int64, ok bool) {
-	var card uint64 // the largest one: a model is not split across cards yet (no --tensor-parallel-size)
-	for _, g := range gpus {
-		if g.Vendor == "nvidia" && !g.Integrated {
-			card = max(card, g.VRAMBytes)
+	n, per := vllmCardShare(gpus)
+	for _, k := range []int{1, 2, 4, 8} { // the most memory any allowed split offers
+		if k <= n {
+			have = int64(float64(k) * float64(per) * vllmUsable)
 		}
 	}
 	need = hfWeightBytes(files) + vllmKVFloor
-	have = int64(float64(card) * vllmUsable)
-	return need, have, need <= have
+	return need, have, vllmCards(need, gpus, vllmUsable) > 0
 }
 
 // vllmLoadCheck says why model m cannot be loaded with vLLM on node id (nil when it can).
@@ -115,12 +102,14 @@ func (c *Controller) loadVLLMPipeline(ctx context.Context, id string, nc *nodeCo
 	if err := nc.send("model.load", ml); err != nil {
 		return err
 	}
-	return c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute)
+	// Long enough for the folder check and two starts: a new vLLM version that does not start is
+	// followed by one try of the version before it (vllmMgr.load).
+	return c.waitNodeOp(ctx, id, "model.load", ml.Name, 2*vllmReadyLimit+15*time.Minute)
 }
 
 // installEngineOn asks a node to install the pinned vLLM. A node without uv gets it from the
 // controller first, in the same message.
-func (c *Controller) installEngineOn(ctx context.Context, id string) error {
+func (c *Controller) installEngineOn(ctx context.Context, id, version string) error {
 	c.mu.Lock()
 	var hello Hello
 	if n := c.nodes[id]; n != nil && n.Hello != nil {
@@ -131,7 +120,7 @@ func (c *Controller) installEngineOn(ctx context.Context, id string) error {
 	if nc == nil {
 		return fmt.Errorf("%s is offline", c.nodeLabel(id))
 	}
-	ei := EngineInstall{Engine: engineVLLM, Version: vllmVersion}
+	ei := EngineInstall{Engine: engineVLLM, Version: version}
 	if !hasTool(hello.Tools, "uv") {
 		rec, err := c.ensureToolArchive(ctx, "uv", hello.OS, hello.Arch)
 		if err != nil {
@@ -147,10 +136,20 @@ func (c *Controller) installEngineOn(ctx context.Context, id string) error {
 func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var req struct {
-		Engine string `json:"engine"`
+		Engine  string `json:"engine"`
+		Version string `json:"version"` // empty = the version this Outpost was checked against
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req) != nil || req.Engine != engineVLLM {
 		writeJSON(w, 400, map[string]string{"error": "the only engine Outpost can install is vllm"})
+		return
+	}
+	version := req.Version
+	if version == "" {
+		version = vllmVersion
+	}
+	if _, latest := c.vllmVersions(); version != vllmVersion && version != latest {
+		// Only what the controller itself read from PyPI, never a version the browser names.
+		writeJSON(w, 400, map[string]string{"error": "Outpost installs vLLM " + vllmVersion + " or the newest version it found; check for a newer version first"})
 		return
 	}
 	c.mu.Lock()
@@ -181,16 +180,20 @@ func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request)
 		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "vLLM is already being installed on this node"})
 		return
-	case ei.Version == vllmVersion:
+	case ei.Version == version:
 		c.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "vLLM " + vllmVersion + " is already installed on this node"})
+		writeJSON(w, 409, map[string]string{"error": "vLLM " + version + " is already installed on this node"})
+		return
+	case ei.Version != "" && compareVersions(version, ei.Version) < 0:
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "this node already has the newer vLLM " + ei.Version})
 		return
 	}
 	// Claimed in the same locked section as the check above, so two requests cannot both pass.
 	c.recordNodeOpLocked(id, OpStatus{Op: "engine", Target: engineVLLM, State: "preparing"})
 	c.mu.Unlock()
 	go func() {
-		if err := c.installEngineOn(context.Background(), id); err != nil {
+		if err := c.installEngineOn(context.Background(), id, version); err != nil {
 			c.setNodeOp(id, OpStatus{Op: "engine", Target: engineVLLM, State: "failed", Error: err.Error()})
 		}
 	}()
@@ -231,4 +234,284 @@ func (c *Controller) handleRemoveEngine(w http.ResponseWriter, r *http.Request) 
 	}
 	c.mu.Unlock()
 	writeJSON(w, 202, map[string]bool{"ok": true})
+}
+
+// ---- newer vLLM versions, without waiting for an Outpost release ----
+
+// vllmUpdates is the newest vLLM release the controller found on PyPI. It is looked up only
+// while some node has vLLM installed, at most every 12 hours, and never in local-only mode.
+type vllmUpdates struct {
+	mu      sync.Mutex
+	latest  string
+	checked time.Time
+	busy    bool
+	err     string
+}
+
+const vllmCheckEvery = 12 * time.Hour
+
+func pypiBase() string {
+	if u := os.Getenv("OUTPOST_PYPI_URL"); u != "" { // for testing against a stub
+		return strings.TrimRight(u, "/")
+	}
+	return "https://pypi.org"
+}
+
+// newestVLLM picks the highest final release (x.y.z, no pre-release) that has a file which was
+// not withdrawn, from PyPI's JSON for the package.
+func newestVLLM(body []byte) string {
+	var doc struct {
+		Releases map[string][]struct {
+			Yanked bool `json:"yanked"`
+		} `json:"releases"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return ""
+	}
+	best := ""
+	for ver, files := range doc.Releases {
+		if !vllmVersionRe.MatchString(ver) {
+			continue
+		}
+		ok := false
+		for _, f := range files {
+			ok = ok || !f.Yanked
+		}
+		if ok && (best == "" || compareVersions(ver, best) > 0) {
+			best = ver
+		}
+	}
+	return best
+}
+
+func (c *Controller) checkVLLM(ctx context.Context) (string, error) {
+	req, _ := http.NewRequestWithContext(ctx, "GET", pypiBase()+"/pypi/vllm/json", nil)
+	req.Header.Set("Accept", "application/json")
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req) // the default transport: refused in local-only mode
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("PyPI: %s", resp.Status)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return "", err
+	}
+	v := newestVLLM(b)
+	if v == "" {
+		return "", errors.New("PyPI: no vLLM release found in the answer")
+	}
+	return v, nil
+}
+
+// refreshVLLM looks the newest version up now (force) or when the last look is old.
+func (c *Controller) refreshVLLM(force bool) {
+	u := &c.vllmUp
+	u.mu.Lock()
+	if u.busy || (!force && time.Since(u.checked) < vllmCheckEvery) {
+		u.mu.Unlock()
+		return
+	}
+	u.busy = true
+	u.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	v, err := c.checkVLLM(ctx)
+	u.mu.Lock()
+	u.busy, u.checked, u.err = false, time.Now(), ""
+	if err != nil {
+		u.err = err.Error()
+	} else {
+		u.latest = v
+	}
+	u.mu.Unlock()
+}
+
+// vllmVersions returns the version this Outpost was checked against and the newest one found
+// that is newer than it ("" when none is, or none was looked up yet).
+func (c *Controller) vllmVersions() (tested, latest string) {
+	u := &c.vllmUp
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.latest != "" && compareVersions(u.latest, vllmVersion) > 0 {
+		latest = u.latest
+	}
+	return vllmVersion, latest
+}
+
+// vllmViewLocked is the "vllm" part of /api/state. It starts a background look-up when a node
+// has vLLM installed and the last one is old. c.mu must be held.
+func (c *Controller) vllmViewLocked() map[string]any {
+	used := false
+	for _, n := range c.nodes {
+		if ei := nodeEngine(n.Hello, engineVLLM); ei != nil && ei.Version != "" {
+			used = true
+		}
+	}
+	if used {
+		go c.refreshVLLM(false)
+	}
+	tested, latest := c.vllmVersions()
+	c.vllmUp.mu.Lock()
+	checked, errMsg := c.vllmUp.checked, c.vllmUp.err
+	c.vllmUp.mu.Unlock()
+	out := map[string]any{"tested": tested, "latest": latest, "error": errMsg}
+	if !checked.IsZero() {
+		out["checked"] = checked
+	}
+	return out
+}
+
+// handleCheckEngine: POST /api/engines/vllm/check looks for a newer vLLM now.
+func (c *Controller) handleCheckEngine(w http.ResponseWriter, r *http.Request) {
+	if r.PathValue("engine") != engineVLLM {
+		writeJSON(w, 400, map[string]string{"error": "unknown engine"})
+		return
+	}
+	c.refreshVLLM(true)
+	c.mu.Lock()
+	v := c.vllmViewLocked()
+	c.mu.Unlock()
+	if e, _ := v["error"].(string); e != "" {
+		writeJSON(w, 502, map[string]string{"error": "could not look for a newer vLLM: " + e})
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
+// ---- Hugging Face folder models in the library ----
+
+func (c *Controller) anyNodeHasVLLM() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, n := range c.nodes {
+		if ei := nodeEngine(n.Hello, engineVLLM); ei != nil && ei.Version != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// hfFolderFiles picks the files of a folder model from a repo listing: what sits at the top
+// level and vLLM reads (config, tokenizer, chat template, safetensors weights). Pickle weights
+// (.bin, .pt), code (.py) and everything in sub-folders are left out, so nothing in the folder
+// can run code when it is loaded.
+func hfFolderFiles(tree []hfTreeEntry, repo string) ([]string, error) {
+	var files []string
+	config, weights := false, false
+	for _, e := range tree {
+		if e.Type != "file" || strings.Contains(e.Path, "/") || !validName(e.Path) {
+			continue
+		}
+		low := strings.ToLower(e.Path)
+		switch {
+		case strings.HasSuffix(low, ".safetensors"):
+			weights = true
+		case strings.HasSuffix(low, ".json"), strings.HasSuffix(low, ".jinja"), strings.HasSuffix(low, ".txt"), strings.HasSuffix(low, ".model"):
+		default:
+			continue
+		}
+		config = config || e.Path == "config.json"
+		files = append(files, e.Path)
+	}
+	switch {
+	case !config || !weights:
+		return nil, fmt.Errorf("%s is not a model folder vLLM can serve: it needs config.json and .safetensors weights at its top level (GGUF repos are added as llama.cpp models)", repo)
+	case len(files) > 200:
+		return nil, fmt.Errorf("%s has too many files", repo)
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// vllmDefaultCtx is the context a folder model starts with when its own limit is larger: vLLM
+// reserves memory for the whole context of every parallel request.
+const vllmDefaultCtx = 32768
+
+// hfFolderConfig reads the repo's config.json: the context to start with, the most the model takes (0 = not said), and whether the
+// model needs code from its repo, which Outpost never runs.
+func (c *Controller) hfFolderConfig(ctx context.Context, base, repo string) (start, limit int, err error) {
+	req, _ := http.NewRequestWithContext(ctx, "GET", hfURLAt(base, repo, "config.json"), nil)
+	if t := c.hfTokenFor(base); t != "" {
+		req.Header.Set("Authorization", "Bearer "+t)
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return 0, 0, fmt.Errorf("%s: %w", srcName(base), err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		return 0, 0, fmt.Errorf("%s refused config.json (%s); the model may be gated: accept its license on huggingface.co and add a token in Settings", srcName(base), resp.Status)
+	}
+	if resp.StatusCode != 200 {
+		return 0, 0, fmt.Errorf("%s: %s for config.json", srcName(base), resp.Status)
+	}
+	var cfg struct {
+		AutoMap map[string]any `json:"auto_map"`
+		MaxPos  int            `json:"max_position_embeddings"`
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if json.Unmarshal(b, &cfg) != nil {
+		return 0, 0, fmt.Errorf("%s: config.json could not be read", repo)
+	}
+	if len(cfg.AutoMap) > 0 {
+		return 0, 0, fmt.Errorf("%s needs code from its own repo to load (trust_remote_code), which Outpost does not run", repo)
+	}
+	if cfg.MaxPos <= 0 {
+		return vllmDefaultCtx, 0, nil
+	}
+	return min(cfg.MaxPos, vllmDefaultCtx), cfg.MaxPos, nil
+}
+
+// vllmOptionsLocked lists the library's folder models for one node's Load dialog. Only a node
+// with vLLM installed gets any. c.mu must be held.
+func (c *Controller) vllmOptionsLocked(id string) []LoadOption {
+	n := c.nodes[id]
+	if n == nil || n.Hello == nil {
+		return nil
+	}
+	if ei := nodeEngine(n.Hello, engineVLLM); ei == nil || ei.Version == "" {
+		return nil
+	}
+	onNode := map[string]bool{}
+	for _, m := range n.Hello.Models {
+		onNode[m.Name] = true
+	}
+	var out []LoadOption
+	for _, m := range c.models {
+		if m.Format != modelFormatHF || m.Status != "ready" {
+			continue
+		}
+		need, have, ok := vllmFit(m.Files, n.Hello.GPUs)
+		o := LoadOption{Name: m.Name, Label: m.Label, Bytes: m.BytesTotal, Ctx: m.Ctx, InLibrary: true, Direct: true,
+			OnNode: onNode[m.Name], Engine: engineVLLM, Group: engineVLLM, Need: need, Fit: fitVRAM}
+		if !ok {
+			o.Fit = fitNo
+			o.Reason = fmt.Sprintf("needs about %s of GPU memory, this node has %s for it", humanBytes(need), humanBytes(have))
+		}
+		out = append(out, o)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
+	return out
+}
+
+// vllmFitsLocked says, for a folder model with these files, which nodes with vLLM could hold
+// it. Nodes without vLLM are left out: the model cannot run there at all.
+func (c *Controller) vllmFitsLocked(files []ModelFile) []NodeFit {
+	out := []NodeFit{}
+	for id, n := range c.nodes {
+		if ei := nodeEngine(n.Hello, engineVLLM); ei == nil || ei.Version == "" {
+			continue
+		}
+		need, _, ok := vllmFit(files, n.Hello.GPUs)
+		f := NodeFit{NodeID: id, Name: displayName(n), Fit: fitNo, Online: c.conns[id] != nil, Need: need}
+		if ok {
+			f.Fit = fitVRAM
+		}
+		out = append(out, f)
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out
 }

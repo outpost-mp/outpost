@@ -143,6 +143,15 @@ Not done yet: a locked package list with hashes, running vLLM as an unprivileged
 vLLM's key covers every route it serves on 127.0.0.1. Routes:
 `POST /api/nodes/{id}/engine`, `DELETE /api/nodes/{id}/engine/{engine}` (admins only).
 
+**Changed 2026-12-11, after the owner's notes on the mockup** (web UI built: Engine line and vLLM model box
+in `web/nodes.js`, folder models in `web/models.js`): the version is no longer pinned to the Outpost release.
+The controller asks PyPI for the newest final version (`OUTPOST_PYPI_URL` redirects that for tests), an admin
+chooses Update, the node installs it beside the one in use and goes back by itself when the new one does not
+start a model. The node refuses a version older than the one Outpost was checked against. Idle unload works
+for vLLM but is off unless turned on per node (`NodeSettings.EngineIdle`). `--tensor-parallel-size` is set
+when a model needs 2, 4 or 8 equal cards. Attach also has a form in the web UI (admins, same-machine addresses
+only; `POST` and `DELETE /api/nodes/{id}/attach`, `POST /api/engines/{engine}/check`).
+
 Same shape as the llama.cpp and stable-diffusion.cpp runtimes (`node_runtime.go`, `node_sd.go`).
 
 - **Install without new dependencies on the node:** the controller fetches the `uv` binary (one static file,
@@ -168,6 +177,10 @@ Same shape as the llama.cpp and stable-diffusion.cpp runtimes (`node_runtime.go`
 - **No idle unload by default** (start-up is slow); Unload stays a button.
 
 ### Stage 3: models for vLLM
+
+**Built 2026-12-11** without the built-in list: the repo names could not be checked from the build machine,
+so the admin types a repo name and the controller picks the files (`hfFolderFiles` in `controller_vllm.go`).
+Folder models are left out of every automatic chooser (`loadOptionsTarget`) and are loaded by hand.
 
 - `ModelRec.Format`: `""` (GGUF) or `"hf"` (a Hugging Face folder: config, tokenizer, safetensors). The
   existing direct download (`model.fetch`, per-file checksums, pause and resume, storage limit) carries it; the

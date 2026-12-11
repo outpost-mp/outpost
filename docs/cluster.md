@@ -304,8 +304,16 @@ and run on that machine yourself, as long as it speaks the OpenAI chat API: [vLL
 a large GPU that serves several people at once, [Strata](https://github.com/Niko1221/Strata) for a gaming card
 with a lot of RAM, or another server. Outpost does not install, start or update that server.
 
-Start your server with an API key and bound to this machine only, put the key in a file only you can read,
-then on the node's machine (with the rights the node was installed with):
+Start your server with an API key and bound to this machine only. Then, as an admin, open the node on the
+**Nodes** page and choose **attach a model server…** on its "Engine" line: give the address
+(`http://127.0.0.1:8000`), the key, and the name Outpost should show. The node tries the server before it saves
+anything, so a wrong address or key is reported in the dialog. The key is sent to the node once, kept there in
+a file only the Outpost service can read (`engine.key` in the node's data folder), and is not kept by the
+controller or shown again. **Change…** and **Detach** are on the node's model box afterwards. From the web UI
+the address must be the node's own machine.
+
+The same from the node's machine (with the rights the node was installed with), which is also the only way
+to attach a server on **another** machine:
 
 ```sh
 sudo outpost engine attach --url http://127.0.0.1:8000 --key-file /etc/outpost-engine.key --label vLLM
@@ -319,9 +327,9 @@ sudo outpost engine detach
 - The node offers **one** of the server's models: the first it lists, or the one named with `--model`. It shows
   on the Nodes page as that node's model with the label after it ("vLLM, attached"), and chat, tasks and the
   API use it by name like any loaded model. It is not in the model library.
-- Attaching is done on the node, never from the web UI, and the controller is never told the key. The address
-  must be this machine (`127.0.0.1`, `::1`, `localhost`) unless you add `--allow-remote`; redirects are not
-  followed. With `--allow-remote` use `https`, or the prompts and the key cross the network in the clear.
+- Only an admin can attach or detach from the web UI. The address must be this machine (`127.0.0.1`, `::1`,
+  `localhost`); `--allow-remote` exists only on the node's command line, and a server set up that way can
+  only be changed or detached there. Redirects are not followed. With `--allow-remote` use `https`, or the prompts and the key cross the network in the clear.
 - Without `--key-file` anything on the machine can use the server, including commands Outpost runs for tasks.
 - Not available on an attached server: Load, Change, Unload, Pick best and automatic model switching for that
   node, memory pooling, encrypted chat caches, idle unload, the reading-progress bar, context-fit estimates and
@@ -332,5 +340,47 @@ sudo outpost engine detach
 - vLLM sends usage statistics unless started with `VLLM_NO_USAGE_STATS=1`.
 
 Tried only against a stub server and the test rig. **Untested with a real vLLM or Strata server**, on Windows
-and on macOS. The plan for a vLLM runtime that Outpost installs itself is in
-[plans/optional-engines.md](plans/optional-engines.md).
+and on macOS.
+
+## vLLM installed by Outpost
+
+On a node that can run it, Outpost can install [vLLM](https://docs.vllm.ai) itself and serve Hugging Face
+folder models with it. vLLM suits a large NVIDIA card that answers many requests at once. llama.cpp stays the
+default and nothing changes on a cluster that never installs vLLM.
+
+- **Where:** Linux with an NVIDIA card of 16 GB or more and driver 580 or newer. Only such a node shows
+  "vLLM can run here" on the Engine line of its details. Admins only.
+- **Install vLLM…** downloads about 9 GB from PyPI into the node's Outpost folder (`engines/vllm/`), with `uv`
+  (which the controller hands the node if it has none). Nothing else on the machine changes, and
+  **Remove vLLM** deletes it. A controller in local-only mode does not install or update it.
+- **Models:** on the Models page, type a repo name under "Any model from Hugging Face" and choose
+  **List files**. A repo with no GGUF files but a model folder (`config.json` and `.safetensors` weights) is
+  offered as **Add for vLLM**. Only the config, tokenizer and safetensors files at the top of the repo are
+  fetched: no pickle weights, no code. A model that needs code from its repo (`trust_remote_code`) is refused.
+  The node downloads the folder itself; such models are not stored on the controller.
+- **Loading:** in a node's **Change…** dialog the list is grouped by engine. The file type decides: folder
+  models run on vLLM, GGUF files on llama.cpp. vLLM cannot put part of a model in system RAM, so a model that
+  does not fit the GPU memory cannot be loaded. Several cards in one machine share a model (1, 2, 4 or 8
+  cards). Outpost does not know which card vLLM takes first, so with unequal cards every card is counted as
+  the smallest one. The context is never set above what the model's own config allows. Starting takes a few minutes. While a vLLM model is loaded it holds the node's GPU memory, so
+  llama.cpp models, picture, embedding and speech servers do not run there.
+- **By hand only:** Pick best, hands-off placement, chat's model switching and task models use llama.cpp
+  models. A loaded vLLM model is used by chat, tasks and the API by name like any other.
+- **Unload when idle** is off for vLLM models, because starting again takes minutes. Turn it on per node in
+  the model box; it then uses the node's usual wait, and the next request starts the model again.
+- **Updates:** while the web UI is open, the controller asks PyPI at most twice a day whether a newer vLLM
+  exists (only when a node has vLLM, and never in local-only mode; **check for a newer one** asks at once). **Update to …** installs the new
+  version beside the old one. If the new version stops or times out while starting a model on that node, Outpost
+  tries the old one once: when that starts, it goes back to the old version and says so on the node; when
+  that fails too, the model or the machine is the likelier cause and the new version stays. A version that is
+  serving a model is never deleted under it. Outpost was checked against one version (0.35.0 now); a node
+  refuses anything older, and newer versions are untried until you try them.
+- **Not on vLLM:** memory pooling across machines, chat caches kept on the node (vLLM cannot save one; it
+  reuses its cache by itself while the model is loaded), and the reading-progress bar: chat shows "Reading your
+  message" with the seconds so far instead.
+- **Usage reporting is off.** vLLM would otherwise send hardware and model details to its makers. Outpost
+  starts it with that switched off and with downloads off, so it serves only the folder Outpost fetched.
+
+**Untested on real hardware:** all of this was tried only with stand-in `uv` and `vllm` programs. A real
+install, a real `vllm serve`, a real update and the split across cards have never been run. The design notes
+are in [plans/optional-engines.md](plans/optional-engines.md).
