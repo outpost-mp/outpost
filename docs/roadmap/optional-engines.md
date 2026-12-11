@@ -1,0 +1,7 @@
+---
+title: Optional engines (vLLM, Strata) beside llama.cpp
+status: Proposed (plan only; nothing built)
+size: L
+manual: Plan only. Stage 1 (attach to a server the owner runs) will get a stub-rig test; managed vLLM needs a large NVIDIA card on Linux, which neither CI nor the lab has.
+---
+llama.cpp stays the default engine. A node may opt in to a second one for people with hardware llama.cpp does not use well: vLLM for large NVIDIA (later AMD ROCm) cards that serve several people at once, and Strata for a gaming card plus a lot of RAM. Plan in [../plans/optional-engines.md](../plans/optional-engines.md), in stages: (1) a small engine layer on the node and `outpost node engine attach`, which lets a node use an OpenAI-compatible server the machine's owner already runs on it (vLLM, Strata or another), with its models listed as loaded and routed by name; (2) a vLLM runtime that Outpost installs into the node's data folder with `uv` and supervises like llama-server, offered only on Linux with an NVIDIA card of 16 GB or more; (3) Hugging Face folder models for it, since vLLM's GGUF support is experimental. Strata is attach only for now: five model families and several releases a week make a managed runtime too costly to keep working. Not supported on these engines: memory pooling, encrypted KV cache offload, idle unload, reading progress. Untested: all of it at real scale; the lab's 8 GB GPU node can only smoke-test attach with a small model.
