@@ -63,8 +63,9 @@ func TestExactDataPrompts(t *testing.T) {
 	}
 }
 
-// New chats start with Run code off. Once the person switches it on, their later chats start with it on
-// (and off again after they switch it off); an explicit run_code in the request decides for that chat only.
+// New chats start with Run code off. Once the person switches it on, their later chats start with it on.
+// Switching it off in a chat changes that chat only; the preference (Settings) turns the default off. An
+// explicit run_code in the request decides for that chat only.
 func TestRunCodeDefaultFollowsLastChoice(t *testing.T) {
 	old := chatWait
 	chatWait = 50 * time.Millisecond // no node answers: the started answer gives up quickly
@@ -135,11 +136,21 @@ func TestRunCodeDefaultFollowsLastChoice(t *testing.T) {
 	if rec := do("POST", "/api/chats/"+ch.ID+"/runcode", `{"on":false}`); rec.Code != 200 {
 		t.Fatalf("toggle %d", rec.Code)
 	}
-	if on, _ := stateOf(newChat(`{"text":"hi"}`)); on {
-		t.Fatal("chat after switching it off starts on")
+	if on, _ := stateOf(ch); on {
+		t.Fatal("the chat did not switch off")
 	}
-	// The preference route sets the same default (the switch on a chat that is not created yet uses it).
+	if on, _ := stateOf(newChat(`{"text":"hi"}`)); !on {
+		t.Fatal("switching one chat off changed the default: the next chat starts off")
+	}
+	// Only the preference turns the default off again.
 	m.HandleFunc("POST /api/me/prefs", c.handlePrefs)
+	if rec := do("POST", "/api/me/prefs", `{"run_code":false}`); rec.Code != 200 || c.runCodeDefault("") {
+		t.Fatalf("prefs run_code off: %d %s", rec.Code, rec.Body)
+	}
+	if on, _ := stateOf(newChat(`{"text":"hi"}`)); on {
+		t.Fatal("chat after the default was turned off starts on")
+	}
+	// The preference route also turns it on (Settings, and the switch on a chat that is not created yet).
 	if rec := do("POST", "/api/me/prefs", `{"run_code":true}`); rec.Code != 200 || !c.runCodeDefault("") {
 		t.Fatalf("prefs run_code: %d %s", rec.Code, rec.Body)
 	}

@@ -19,7 +19,7 @@ type UserPrefs struct {
 	// AlwaysAllow are the kinds of cluster action the person said "Always allow" to on a chat card (cluster_tools.go).
 	AlwaysAllow []string `json:"always_allow,omitempty"`
 	// RunCode: new chats and project conversations start with Run code on. Off until the person switches Run
-	// code on somewhere; the switch they last set is kept here (chat_run.go).
+	// code on in a chat or in Settings (Defaults); only Settings turns it off again (chat_run.go).
 	RunCode bool `json:"run_code,omitempty"`
 }
 
@@ -56,7 +56,7 @@ func (c *Controller) runCodeDefault(uid string) bool {
 	return c.settings.RunCodeDefault
 }
 
-// setRunCodeDefault records the person's last choice of the Run code switch as their default for new chats.
+// setRunCodeDefault sets whether the person's new chats and project conversations start with Run code on.
 func (c *Controller) setRunCodeDefault(uid string, on bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

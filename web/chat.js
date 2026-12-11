@@ -232,13 +232,14 @@ function chatButtons() {
   $('chat-run').setAttribute('aria-label', 'Run code');
   chatPolishButtons();
 }
-// A new chat starts with Run code as the person last set it (off until they switch it on once; the server does the same).
+// A new chat starts with Run code as the person's default says (Settings, Defaults; off until they switch it on once).
+// Switching it on anywhere sets that default; switching it off changes only the chat in front of them.
 function chatRunPending() { return chatPendingRun !== null ? chatPendingRun : !!(me && me.prefs && me.prefs.run_code); }
-function chatRunRemember(on) { if (me && me.prefs) me.prefs.run_code = on; }
+function chatRunRemember(on) { if (on && me && me.prefs) me.prefs.run_code = true; }
 async function chatRunToggle() {
   if (!chatCur) {
     chatPendingRun = !chatRunPending(); chatRunRemember(chatPendingRun); chatButtons(); if (chatPendingRun) chatRunHint();
-    post('/api/me/prefs', { run_code: chatPendingRun }).catch(() => {}); // the default for the chats after this one
+    if (chatPendingRun) post('/api/me/prefs', { run_code: true }).catch(() => {}); // on becomes the default for later chats
     return;
   }
   try {

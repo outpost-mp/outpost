@@ -42,6 +42,7 @@ async function loadPrefs() {
   $('pref-chat').value = p.chat_instructions || '';
   $('pref-chat').placeholder = p.cluster_chat_instructions ? 'Cluster default: ' + p.cluster_chat_instructions : 'Cluster default: none';
   $('pref-task').value = p.task_instructions || '';
+  $('pref-run').checked = !!p.run_code;
   $('pref-task').placeholder = p.cluster_task_instructions ? 'Cluster default: ' + p.cluster_task_instructions : 'Cluster default: none';
   const kinds = { start_task: 'Start tasks', load_model: 'Load models', unload_model: 'Unload models' }, al = p.always_allow || [];
   $('pref-allow-row').classList.toggle('hidden', !al.length);
@@ -54,6 +55,11 @@ async function loadPrefs() {
   $('pref-save').disabled = !p.has_account;
   $('pref-save').title = p.has_account ? '' : 'There are no accounts yet; the defaults are under Cluster';
 }
+$('pref-run').onchange = async () => {
+  const on = $('pref-run').checked;
+  try { await post('/api/me/prefs', { run_code: on }); if (me && me.prefs) me.prefs.run_code = on; toast(on ? 'New chats start with Run code on' : 'New chats start with Run code off'); }
+  catch (err) { $('pref-run').checked = !on; toast(err.message); }
+};
 $('pref-save').onclick = async () => {
   try {
     await post('/api/me/prefs', { default_planner: $('pref-planner').value, chat_instructions: $('pref-chat').value, task_instructions: $('pref-task').value });
