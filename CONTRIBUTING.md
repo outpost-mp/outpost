@@ -55,8 +55,8 @@ standing preferences. It is checked into the repository and worth a read.
 
 ## Rules that keep the project working
 
-- **One binary, no runtime dependencies.** Nodes keep no job data after a job (models, llama.cpp
-  and the Outpost binary are fine). Do not add a dependency without vendoring it: run
+- **One binary, no runtime dependencies.** Nodes keep no job data after a job, with one exception the owner chose on 2026-12-10: a chat's prompt cache may be kept on a node when it is encrypted with a key of that chat's own that only the controller holds, and it is deleted when the chat is deleted, or when the model unloads if chat caches are set to session only (`node_kvcache.go`). Models, llama.cpp
+  and the Outpost binary are fine. Do not add a dependency without vendoring it: run
   `go mod tidy && go mod vendor` and then `sh scripts/gen_notices.sh`, or `TestNoticesCoverVendoredModules` fails.
 - **Do not edit `const Version` for a patch.** CI numbers every merge to `main`. Only the owner
   makes a major bump.

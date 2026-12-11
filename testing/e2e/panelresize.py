@@ -93,14 +93,14 @@ async def main():
             await pg.locator("#pj-panel .side-resize").dblclick()
             assert abs(await pw(pg, "#pj-panel") - 380) < 2
             assert await pg.evaluate("localStorage.getItem('outpost.pjPanelW')") is None
-            # narrower than 1100 px the Threads panel is an overlay: no handle, fixed width
-            await pg.set_viewport_size({"width": 1000, "height": 800})
+            # narrower than 900 px the Threads panel is an overlay: no handle, fixed width (860 px and below it is full width)
+            await pg.set_viewport_size({"width": 880, "height": 800})
             await pg.goto(U + "/#/projects/" + pid); await pg.wait_for_selector("#pj-name")
             if not await pg.locator("#pj-wrap.panel-open").count():
                 await pg.click("#pj-threads-btn")
             await pg.wait_for_selector(".pj-row")
             assert not await pg.locator("#pj-panel .side-resize").is_visible()
-            assert abs(await pw(pg, "#pj-panel") - 420) < 2
+            assert abs(await pw(pg, "#pj-panel") - 420) < 2, await pw(pg, "#pj-panel")
             await ctx.close()
         # phone: unchanged full-screen panel, no handle
         ctx = await b.new_context(ignore_https_errors=True, **p.devices["iPhone 13"], color_scheme="dark")

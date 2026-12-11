@@ -233,13 +233,18 @@ function chatButtons() {
   $('chat-run').setAttribute('aria-label', 'Run code');
   chatPolishButtons();
 }
-// A new chat starts with Run code on when some node allows commands (the server does the same); touching the switch decides.
-function chatRunPending() { return chatPendingRun !== null ? chatPendingRun : !chatProject && !!state && confinedExecCount() > 0; }
+// A new chat starts with Run code as the person last set it (off until they switch it on once; the server does the same).
+function chatRunPending() { return chatPendingRun !== null ? chatPendingRun : !!(me && me.prefs && me.prefs.run_code); }
+function chatRunRemember(on) { if (me && me.prefs) me.prefs.run_code = on; }
 async function chatRunToggle() {
-  if (!chatCur) { chatPendingRun = !chatRunPending(); chatButtons(); if (chatPendingRun) chatRunHint(); return; }
+  if (!chatCur) {
+    chatPendingRun = !chatRunPending(); chatRunRemember(chatPendingRun); chatButtons(); if (chatPendingRun) chatRunHint();
+    post('/api/me/prefs', { run_code: chatPendingRun }).catch(() => {}); // the default for the chats after this one
+    return;
+  }
   try {
     const r = await post(`/api/chats/${chatCur.id}/runcode`, { on: !chatCur.run_code });
-    chatCur.run_code = !chatCur.run_code; chatButtons();
+    chatCur.run_code = !chatCur.run_code; chatRunRemember(chatCur.run_code); chatButtons();
     if (chatCur.run_code) chatRunHint(r.langs);
   } catch (e) { toast(e.message); }
 }

@@ -448,6 +448,7 @@ func (c *Controller) handleChatRunCode(w http.ResponseWriter, r *http.Request) {
 	ch.RunCode, ch.RunCodeAuto = req.On, false
 	ch.saveLocked()
 	ch.mu.Unlock()
+	c.setRunCodeDefault(c.me(r).ID, req.On) // the person's last choice is how their new chats start
 	taskLive.changed("chat_" + ch.ID)
 	writeJSON(w, 200, map[string]any{"ok": true, "langs": c.runLangNames()})
 }

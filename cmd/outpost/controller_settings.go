@@ -62,6 +62,7 @@ type Settings struct {
 	InstanceName        string         `json:"instance_name,omitempty"`       // brand.go: name shown in the sidebar and tab title; blank = Outpost
 	InstanceAccent      string         `json:"instance_accent,omitempty"`     // brand.go: accent preset id; blank = the default blue
 	APICORSOrigins      []string       `json:"api_cors_origins,omitempty"`    // browser origins allowed to call /v1, /anthropic and /ollama (api_core.go)
+	RunCodeDefault      bool           `json:"run_code_default,omitempty"`    // new chats start with Run code on, for a controller without accounts (userprefs.go)
 	ChatInstructions    string         `json:"chat_instructions,omitempty"`   // default instructions for new chats (chat_versions.go)
 	ChatPersonas        []ChatPersona  `json:"chat_personas,omitempty"`       // named instruction sets a chat can start from (chat_personas.go)
 	PoolingEnabled      *bool          `json:"pooling_enabled,omitempty"`     // memory pooling (llama.cpp RPC); nil until decided, then off unless a pool already existed
@@ -80,6 +81,7 @@ type Settings struct {
 	Sandbox             string         `json:"sandbox,omitempty"`             // default sandbox for exec jobs on nodes: off | basic | strict; empty = basic
 	HealthAmber         int            `json:"health_amber,omitempty"`        // node health: points for amber (0 = default 5)
 	HealthRed           int            `json:"health_red,omitempty"`          // node health: points for red (0 = default 15)
+	KVCache             string         `json:"kv_cache,omitempty"`            // chat caches on nodes: keep (until the chat is deleted) | session | off; empty = keep (controller_kvcache.go)
 	IdleUnload          string         `json:"idle_unload,omitempty"`         // default idle unload wait for nodes, as typed ("1hr", "30m", "0" = never); empty = 1 hour
 	CleanupDays         int            `json:"cleanup_days,omitempty"`        // remove old round copies, screenshots and result zips of tasks finished this many days ago (0 = never)
 	CleanupBuilds       bool           `json:"cleanup_builds,omitempty"`      // also remove their build outputs
@@ -246,6 +248,7 @@ func (c *Controller) settingsView() map[string]any {
 		"sandbox":      effectiveSandbox(c.settings.Sandbox, ""),
 		"health_amber": healthAmberOf(c.settings), "health_red": healthRedOf(c.settings),
 		"llama_build": c.settings.LlamaBuild, "llama_repo": c.settings.LlamaRepo, "llama_repo_default": llamaDefaultRepo,
+		"kv_cache":    normKVMode(c.settings.KVCache),
 		"idle_unload": c.settings.IdleUnload, "idle_unload_effective": formatIdleDuration(idleUnloadFor(c.settings.IdleUnload, "")),
 		"instructions": c.settings.Instructions, "chat_instructions": c.settings.ChatInstructions, "chat_personas": personasOrEmpty(c.settings.ChatPersonas), "api_cors_origins": c.settings.APICORSOrigins, "instance_name": c.settings.InstanceName, "instance_accent": c.settings.InstanceAccent, "trusted_proxies": c.settings.TrustedProxies, "mcp_allow_paid": c.settings.MCPAllowPaid, "mcp_allow_approve": c.settings.MCPAllowApprove, "memory_on": !c.settings.MemoryOff, "memory_suggest": !c.settings.MemorySuggestOff, "keep_model_copies": c.settings.KeepModelCopies, "model_source": c.settings.ModelSource, "backup_enabled": c.settings.BackupEnabled, "last_backup": c.lastBackup, "backup_dir": c.settings.BackupDir, "has_backup_pass": c.settings.BackupPassEnc != "",
 	}
@@ -321,6 +324,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		LlamaBuild       *string        `json:"llama_build"`      // "" = newest
 		LlamaRepo        *string        `json:"llama_repo"`       // "" = ggml-org/llama.cpp
 		GitHubToken      *string        `json:"github_token"`     // "" removes
+		KVCache          *string        `json:"kv_cache"`         // keep | session | off
 		IdleUnload       *string        `json:"idle_unload"`      // "" = default (1 hour)
 		Sandbox          *string        `json:"sandbox"`          // off | basic | strict
 	}
@@ -350,6 +354,10 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.GitHubCheckHours != nil && *req.GitHubCheckHours != 0 && (*req.GitHubCheckHours < ghMinHours || *req.GitHubCheckHours > ghMaxHours) {
 		writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("check interval must be %d to %d hours", ghMinHours, ghMaxHours)})
+		return
+	}
+	if req.KVCache != nil && normKVMode(*req.KVCache) == "" {
+		writeJSON(w, 400, map[string]string{"error": "chat caches must be keep, session or off"})
 		return
 	}
 	if req.Sandbox != nil && normSandbox(*req.Sandbox) == "" {
@@ -650,6 +658,12 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		c.settings.LlamaRepo = r // latestReleases refetches when the repository differs from the cached list's
 	}
 	idleChanged := localOnlyChanged
+	if req.KVCache != nil && normKVMode(*req.KVCache) != normKVMode(c.settings.KVCache) {
+		c.settings.KVCache = normKVMode(*req.KVCache)
+		// Every chat starts again with a new key, and the nodes delete what they hold:
+		// a cache made under one rule is not kept under another.
+		go c.kvForgetAll()
+	}
 	if req.IdleUnload != nil {
 		c.settings.IdleUnload = strings.TrimSpace(*req.IdleUnload)
 		idleChanged = true

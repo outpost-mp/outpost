@@ -93,7 +93,13 @@ type Node struct {
 	fetchStops  map[string]*fetchStop  // running model downloads by model name, so Pause can stop one
 	verifyMu    sync.Mutex             // serialises model re-checks (node_verify.go)
 	scopes      map[string]*cacheScope // task build caches in use (node_pkgcache.go)
-	storeMu     sync.Mutex             // guards the package store
+	kvMu        sync.Mutex             // one chat cache file operation at a time (node_kvcache.go)
+	kvOnce      sync.Once
+	kvTag       string
+	kvDropMu    sync.Mutex      // guards kvGone and kvGoneAll
+	kvGone      map[string]bool // chat caches the controller dropped
+	kvGoneAll   time.Time       // when it last dropped every one
+	storeMu     sync.Mutex      // guards the package store
 	storeBytes  int64
 	storage     *StorageUse            // last measurement of Outpost's folders (node_storage.go)
 	storageKick chan struct{}          // asks storageLoop to measure again
@@ -488,6 +494,11 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			var cc CacheClose
 			if json.Unmarshal(env.Body, &cc) == nil {
 				n.closeCacheScope(cc.Scope)
+			}
+		case "kv.drop":
+			var d KVDrop
+			if json.Unmarshal(env.Body, &d) == nil {
+				n.kvDrop(d)
 			}
 		case "cache.clear":
 			go n.clearPackageStore()

@@ -43,10 +43,11 @@ async def main():
             await pg.locator(".upd-g").first.click(); await pg.wait_for_timeout(200)
             # models
             await pg.goto(U + "/#/models"); await pg.wait_for_selector("#models-list tbody tr"); await pg.wait_for_timeout(800)
-            assert await pg.locator("#models-list details.holders").count() == 1, "many holders fold into a count"
-            assert "nodes" in await pg.locator("#models-list details.holders summary").inner_text()
-            await pg.locator("#models-list details.holders summary").click(); await pg.wait_for_timeout(200)
-            assert await pg.locator("#models-list .holders-list").is_visible()
+            # every model held by the 25 fake nodes folds (the test model, and the embedding stub the rig also ships)
+            assert await pg.locator("#models-list details.holders").count() >= 1, "many holders fold into a count"
+            assert "nodes" in await pg.locator("#models-list details.holders summary").first.inner_text()
+            await pg.locator("#models-list details.holders summary").first.click(); await pg.wait_for_timeout(200)
+            assert await pg.locator("#models-list .holders-list").first.is_visible()
             await pg.screenshot(path=S + f"models-{scheme}.png")
             await pg.mouse.click(5, 5); await pg.wait_for_timeout(200)
             assert not await pg.locator("#models-list details.holders[open]").count(), "clicking elsewhere closes the list"

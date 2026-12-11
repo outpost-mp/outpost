@@ -295,14 +295,16 @@ type Heartbeat struct {
 // few minutes and after a model is added or removed. Job folders are left out:
 // they are deleted when each job ends.
 type StorageUse struct {
-	Models    int64  `json:"models"`
-	Packages  int64  `json:"packages"` // package store and build caches
-	Runtimes  int64  `json:"runtimes"` // llama.cpp, stable-diffusion.cpp, toolchains
-	Other     int64  `json:"other"`    // agent binaries, config, logs
-	Total     int64  `json:"total"`
-	DiskFree  uint64 `json:"disk_free"`
-	DiskTotal uint64 `json:"disk_total"`
-	At        int64  `json:"at"` // unix seconds of the measurement
+	Models   int64 `json:"models"`
+	Packages int64 `json:"packages"` // package store and build caches
+	Runtimes int64 `json:"runtimes"` // llama.cpp, stable-diffusion.cpp, toolchains
+	Other    int64 `json:"other"`    // agent binaries, config, logs
+	// ChatCaches are the sealed prompt caches of chats (node_kvcache.go).
+	ChatCaches int64  `json:"chat_caches,omitempty"`
+	Total      int64  `json:"total"`
+	DiskFree   uint64 `json:"disk_free"`
+	DiskTotal  uint64 `json:"disk_total"`
+	At         int64  `json:"at"` // unix seconds of the measurement
 }
 
 // ---- jobs ----
@@ -598,6 +600,9 @@ type InferenceSpec struct {
 	// stream "tools", one ToolDelta JSON per line). Only the /v1 streaming path sets it; nodes
 	// from before this field ignore it and the call list still comes with the final output.
 	StreamTools bool `json:"stream_tools,omitempty"`
+	// KV names the chat's saved prompt cache on the node and carries its key (node_kvcache.go).
+	// Only a chat's own calls set it, and only for nodes with the "kv.offload" feature.
+	KV *KVRef `json:"kv,omitempty"`
 }
 
 // ToolDelta is one streamed fragment of a tool call, in llama-server's (and OpenAI's) delta shape:
@@ -664,4 +669,4 @@ type NodePause struct {
 
 // nodeFeatures lists the controller-to-node messages added after 0.8.0, so the
 // controller can tell an older node apart instead of waiting for no answer.
-var nodeFeatures = []string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank"}
+var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank"}, kvFeatures()...)

@@ -85,7 +85,7 @@ func withAutoContinue(infer inferFn, ctxTok, maxOut int, note *string) inferFn {
 			next := spec
 			next.Messages = append(append([]ChatMessage(nil), spec.Messages...),
 				ChatMessage{Role: "assistant", Content: out.Text, Reasoning: tailBytes(out.Reasoning, 16<<10)},
-				ChatMessage{Role: "user", Content: "Please continue from exactly where you stopped."})
+				ChatMessage{Role: "user", Content: chatContinueAsk})
 			more, err := infer(ctx, next)
 			if err != nil || more == nil || strings.TrimSpace(more.Text) == "" {
 				break // keep what there is; the answer stays marked as cut off
@@ -118,3 +118,6 @@ func tailBytes(s string, n int) string {
 	}
 	return s
 }
+
+// chatContinueAsk is what auto-continue asks after an answer that was cut off.
+const chatContinueAsk = "Please continue from exactly where you stopped."
