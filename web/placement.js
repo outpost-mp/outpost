@@ -31,7 +31,7 @@ function placeFbLine(r, libs) {
     if (!fbs.length) return `<div class="place-fb"><a href="#" data-act="place-fb-edit" data-role="${r.role}" title="Models to try in order when the ${name} model can't be placed on any node or fails to load">+ fallback</a></div>`;
     return `<div class="place-fb">If it can't load: ${fbs.map((m) => `<span class="tag">${esc(m)}</span>`).join(' ')} <a href="#" data-act="place-fb-edit" data-role="${r.role}">edit</a></div>`;
   }
-  const choices = (cur) => libs.filter((m) => m !== r.model && (m === cur || !fbs.includes(m)));
+  const choices = (cur) => (cur && !libs.includes(cur) ? [cur] : []).concat(libs.filter((m) => m !== r.model && (m === cur || !fbs.includes(m)))); // a fallback no longer in the library still shows as itself
   const pick = fbs.map((m, i) => `<select data-place-fb="${r.role}" data-i="${i}" aria-label="${name} fallback ${i + 1}">${choices(m).map((x) => `<option value="${esc(x)}" ${x === m ? 'selected' : ''}>${esc(x)}</option>`).join('')}<option value="">remove</option></select>`).join('');
   const add = fbs.length < PLACE_FB_MAX ? `<select data-place-fb="${r.role}" data-i="new" aria-label="Add a ${name} fallback"><option value="" selected>+ add</option>${choices('').map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select>` : '';
   return `<div class="place-fb">If it can't load: ${pick}${add} <a href="#" data-act="place-fb-done">done</a></div>`;

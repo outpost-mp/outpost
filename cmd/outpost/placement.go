@@ -602,6 +602,20 @@ func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request)
 				return
 			}
 		}
+		if rc.Role == roleVision {
+			c.mu.Lock()
+			bad := ""
+			for _, f := range rc.Fallbacks {
+				if !c.modelSuitsLocked(needVision, f) {
+					bad = f
+				}
+			}
+			c.mu.Unlock()
+			if bad != "" {
+				writeJSON(w, 400, map[string]string{"error": bad + " can't read images, so it can't be a Vision fallback"})
+				return
+			}
+		}
 	}
 	c.mu.Lock()
 	if req.Mode != nil {
