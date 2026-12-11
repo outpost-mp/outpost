@@ -45,6 +45,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -80,11 +81,14 @@ var (
 
 // kvFeatures is what this node adds to its feature list.
 func kvFeatures() []string {
-	if kvMemSupported() {
+	if kvMemOK() {
 		return []string{kvFeatureName}
 	}
 	return nil
 }
+
+// kvMemOK is kvMemSupported, tried once per process.
+var kvMemOK = sync.OnceValue(kvMemSupported)
 
 func validKVID(id string) bool {
 	if len(id) != 32 {
@@ -339,7 +343,12 @@ type kvSlot struct {
 type kvState struct {
 	// mem are the anonymous files in RAM, one per slot, that llama-server writes plain
 	// caches to and reads them from. It inherited them at start as its files 3, 4, ...
-	mem    []*os.File
+	mem []*os.File
+	// bad marks a slot whose save or restore call ended without llama-server's answer (a
+	// timeout, a broken connection): llama-server may still be writing to or reading from
+	// the slot's RAM file, so nothing more is saved or loaded on that slot until the model
+	// is loaded again. Reusing the file could mix two chats' caches.
+	bad    []atomic.Bool
 	model  string
 	sig    string
 	slots  []kvSlot
@@ -399,7 +408,7 @@ func (n *Node) kvStartup() {
 // llama.cpp build that does not list --slot-save-path). The caller passes
 // st.mem to llama-server as its extra files and kvSlotDir as the slot folder.
 func (n *Node) kvNew(ml ModelLoad, modelPath string, rt *runtimeRecord, parallel int) *kvState {
-	if !kvMemSupported() || ml.pooled() || ml.MMProj != "" || kvArgBlocks(ml.ExtraArgs) {
+	if !kvMemOK() || ml.pooled() || ml.MMProj != "" || kvArgBlocks(ml.ExtraArgs) {
 		return nil
 	}
 	if rt != nil && !n.hasServerFlag(rt.ServerPath, "--slot-save-path") {
@@ -407,7 +416,7 @@ func (n *Node) kvNew(ml ModelLoad, modelPath string, rt *runtimeRecord, parallel
 	}
 	n.kvStartup()
 	n.kvSweep()
-	st := &kvState{model: ml.Name, sig: kvModelSig(ml, modelPath, rt), slots: make([]kvSlot, parallel)}
+	st := &kvState{model: ml.Name, sig: kvModelSig(ml, modelPath, rt), slots: make([]kvSlot, parallel), bad: make([]atomic.Bool, parallel)}
 	for i := 0; i < parallel; i++ {
 		f, err := kvMemFile()
 		if err != nil {
@@ -641,8 +650,14 @@ func (n *Node) kvAfterStop(st *kvState) {
 
 // ---------- save and load ----------
 
+// errKVUnfinished: the call ended without llama-server's answer, so it may still be at work on the slot's file.
+var errKVUnfinished = errors.New("llama-server did not answer")
+
+// kvSlotCall asks llama-server to save, restore or erase a slot. It does not
+// stop when the request that needed the slot is cancelled: llama-server would
+// carry on with the file regardless, and the node must know when it is done.
 func kvSlotCall(ctx context.Context, srv kvServer, slot int, action, file string) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, kvCallTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), kvCallTimeout)
 	defer cancel()
 	body, _ := json.Marshal(map[string]string{"filename": file})
 	req, err := http.NewRequestWithContext(ctx, "POST", srv.base+"/slots/"+strconv.Itoa(slot)+"?action="+action, bytes.NewReader(body))
@@ -655,10 +670,13 @@ func kvSlotCall(ctx context.Context, srv kvServer, slot int, action, file string
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%w: %v", errKVUnfinished, err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 8192))
+	if rerr != nil {
+		return 0, fmt.Errorf("%w: %v", errKVUnfinished, rerr)
+	}
 	if resp.StatusCode != 200 {
 		return 0, fmt.Errorf("llama-server %s: %s", resp.Status, strings.TrimSpace(string(raw)))
 	}
@@ -684,13 +702,20 @@ func (n *Node) kvSave(ctx context.Context, st *kvState, srv kvServer, slot int, 
 	if perTok <= 0 {
 		perTok = kvGuessPerTok
 	}
+	if st.bad[slot].Load() {
+		return errors.New("an earlier save or load on this slot did not finish; chat caches are off for it until the model is loaded again")
+	}
 	if err := kvRAMRoom(int64(s.tokens) * perTok); err != nil {
 		return err
 	}
 	mem := st.mem[slot]
-	defer mem.Truncate(0) // give the RAM back, whatever happens
 	start := time.Now()
 	saved, err := kvSlotCall(ctx, srv, slot, "save", kvSlotFile(slot))
+	if errors.Is(err, errKVUnfinished) {
+		st.bad[slot].Store(true) // llama-server may still be writing: leave the file alone
+		return err
+	}
+	defer mem.Truncate(0) // llama-server is done with it: give the RAM back
 	if err != nil {
 		return err
 	}
@@ -748,17 +773,28 @@ var errKVNone = errors.New("no file")
 // kvRestore loads a chat's cache file onto a slot and returns its token
 // count. A chat with no file is not an error (0, nil).
 func (n *Node) kvRestore(ctx context.Context, st *kvState, srv kvServer, slot int, ref *KVRef) (int, error) {
+	if st.bad[slot].Load() {
+		return 0, nil // see kvState.bad: the chat is read from the start
+	}
+	if ctx.Err() != nil {
+		return 0, ctx.Err() // the request was stopped: do not start a load nobody waits for
+	}
 	mem := st.mem[slot]
-	defer mem.Truncate(0) // give the RAM back, whatever happens
 	start := time.Now()
 	h, err := n.kvOpenTo(mem, st, ref)
 	if errors.Is(err, errKVNone) {
 		return 0, nil
 	}
 	if err != nil {
+		_ = mem.Truncate(0)
 		return 0, err
 	}
 	restored, err := kvSlotCall(ctx, srv, slot, "restore", kvSlotFile(slot))
+	if errors.Is(err, errKVUnfinished) {
+		st.bad[slot].Store(true) // llama-server may still be reading: leave the file alone
+		return 0, err
+	}
+	defer mem.Truncate(0) // llama-server is done with it: give the RAM back
 	if err != nil {
 		// llama-server may have loaded part of it: empty the slot rather than trust it.
 		_, _ = kvSlotCall(context.Background(), srv, slot, "erase", "")

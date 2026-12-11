@@ -14,9 +14,12 @@ import (
 // /dev/shm or /run either, where the commands a node runs for tasks, or
 // another account, could look for it. It needs no rights (a node service runs
 // as an ordinary account) and leaves nothing behind when a process dies.
-// Another process could only reach it through /proc/<pid>/fd of the node or
-// llama-server, which the kernel allows to the same account outside the exec
-// sandbox and to root: both can read the model's memory anyway.
+// Another process can only reach it through /proc/<pid>/fd of the node or
+// llama-server. The kernel refuses that to other accounts and to commands in
+// the exec sandbox (Landlock denies a sandboxed process access to processes
+// outside its sandbox). It allows it to root, and to the node's own account
+// outside a Landlock sandbox: commands run with the sandbox off, or with the
+// basic sandbox on a kernel older than 5.13.
 const kvSlotDir = "/proc/self/fd/"
 
 // kvMemFile makes one anonymous file in RAM.

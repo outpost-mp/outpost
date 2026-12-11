@@ -716,3 +716,60 @@ func TestKVChildUsesInheritedRAMFiles(t *testing.T) {
 		t.Fatal("truncate")
 	}
 }
+
+// A save that llama-server does not answer in time may still be writing the
+// slot's RAM file. Nothing else may use that file afterwards: the next chat's
+// cache must not be written into it (two chats' data in one file).
+func TestKVUnfinishedSaveRetiresTheSlotFile(t *testing.T) {
+	old := kvCallTimeout
+	kvCallTimeout = 150 * time.Millisecond
+	defer func() { kvCallTimeout = old }()
+	n, f := kvNode(t, 1)
+	a, b := kvRef(0xa1), kvRef(0xb2)
+	turn(t, n, f, a, "a", 5000)
+	turn(t, n, f, b, "b", 5000) // a is saved to a file
+	gate := make(chan struct{})
+	f.mu.Lock()
+	f.gate = gate
+	f.mu.Unlock()
+	turn(t, n, f, a, "", 5000) // b's save hangs past the timeout; a must not be loaded into the same RAM file
+	close(gate)
+	f.mu.Lock()
+	f.gate = nil
+	f.mu.Unlock()
+	if strings.Contains(f.called(), "restore") {
+		t.Fatalf("a restore used the RAM file of a save that had not finished: %s", f.called())
+	}
+	n.llama.mu.Lock()
+	st := n.llama.kv
+	n.llama.mu.Unlock()
+	if !st.bad[0].Load() {
+		t.Fatal("the slot's RAM file should be retired")
+	}
+	calls := f.called()
+	turn(t, n, f, b, "b", 5000)
+	turn(t, n, f, a, "a", 5000)
+	if f.called() != calls {
+		t.Fatalf("slot file used again after an unfinished save: %s", f.called())
+	}
+	if _, err := os.Stat(n.kvPath(b.ID, false)); err == nil {
+		t.Fatal("a cache from an unfinished save was kept")
+	}
+}
+
+// Stopping a request does not cut a save short: llama-server would go on writing regardless.
+func TestKVSaveOutlivesACancelledRequest(t *testing.T) {
+	n, f := kvNode(t, 1)
+	a := kvRef(0xa1)
+	turn(t, n, f, a, "kept", 5000)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	st, slot := n.llama.kvAcquire(ctx, kvRef(0xb2))
+	n.llama.kvRelease(st, slot, nil, promptProgress{})
+	if _, err := os.Stat(n.kvPath(a.ID, false)); err != nil {
+		t.Fatalf("the save was cut short by a stopped request: %v (%s)", err, f.called())
+	}
+	if st.bad[0].Load() || len(ramLeftovers(t, n)) != 0 {
+		t.Fatal("slot file retired or RAM left over after a normal save")
+	}
+}
