@@ -250,6 +250,7 @@ type ModelRec struct {
 	// Format is "" (GGUF files, run by llama.cpp) or "hf" (a Hugging Face folder: config, tokenizer,
 	// safetensors), which only a node with vLLM installed can load (controller_vllm.go).
 	Format   string   `json:"format,omitempty"`
+	MaxCtx   int      `json:"max_ctx,omitempty"`  // folder models: the longest context the model's config allows; a load never asks vLLM for more
 	Sampling *Sampler `json:"sampling,omitempty"` // admin-set sampler defaults for this model (model_sampler.go)
 	// Where a controller-stored model came from when it is not Hugging Face (model_url.go, model_upload.go):
 	// "url" (downloaded from SourceURLs, one per file) or "upload" (sent from the browser). Both have no Repo.

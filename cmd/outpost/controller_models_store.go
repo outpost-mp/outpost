@@ -180,10 +180,10 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec) {
 	c.mu.Lock()
 	folder, hfFiles := m.Format == modelFormatHF, append([]string(nil), m.HFFiles...)
 	c.mu.Unlock()
-	folderCtx := 0
+	folderCtx, folderMax := 0, 0
 	if err == nil && folder { // a vLLM folder model: the files are chosen here, from the repo's top level
 		if hfFiles, err = hfFolderFiles(tree, m.Repo); err == nil {
-			folderCtx, err = c.hfFolderConfig(ctx, base, m.Repo)
+			folderCtx, folderMax, err = c.hfFolderConfig(ctx, base, m.Repo)
 		}
 	}
 	if err == nil {
@@ -217,7 +217,7 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec) {
 		if folder {
 			m.HFFiles = hfFiles
 			if folderCtx > 0 {
-				m.Ctx = folderCtx
+				m.Ctx, m.MaxCtx = folderCtx, folderMax
 			}
 		} else {
 			go c.fillModelShape(m)

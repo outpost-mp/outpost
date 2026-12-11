@@ -554,9 +554,10 @@ func (n *Node) attachFromController(ea EngineAttach) {
 	pctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	n.ext.probe(pctx)
 	cancel()
-	n.releaseLlamaForEngine()
-	n.opStatus(op, "", "done", 0, 0, "")
+	n.opStatus(op, "", "done", 0, 0, "") // the answer does not wait for the node's own model to stop, which can take minutes
 	n.resendHello()
+	n.pushHeartbeat()
+	n.releaseLlamaForEngine()
 	n.pushHeartbeat()
 }
 
@@ -566,6 +567,10 @@ func (n *Node) doAttach(ea EngineAttach) error {
 	}
 	n.ext.attachMu.Lock()
 	defer n.ext.attachMu.Unlock()
+	old, _ := loadEngineConfig(n.dataDir)
+	if old != nil && old.AllowRemote {
+		return errors.New("this node's server was set up on the node for another machine (--allow-remote); change or detach it there")
+	}
 	if strings.TrimSpace(ea.URL) == "" { // detach
 		if err := os.Remove(engineConfigPath(n.dataDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -588,7 +593,8 @@ func (n *Node) doAttach(ea EngineAttach) error {
 	defer os.Remove(keyNew)
 	if key == "" {
 		// No new key: keep the one from an earlier web attach to the same address, so a label can be changed without typing it again.
-		if old, _ := loadEngineConfig(n.dataDir); old != nil && old.URL == cfg.URL && old.KeyFile == engineKeyPath(n.dataDir) {
+		// Also a key file named on the node's command line: the file stays where its owner put it.
+		if old != nil && old.URL == cfg.URL {
 			cfg.KeyFile = old.KeyFile
 		}
 	} else {

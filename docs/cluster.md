@@ -360,17 +360,20 @@ default and nothing changes on a cluster that never installs vLLM.
   The node downloads the folder itself; such models are not stored on the controller.
 - **Loading:** in a node's **Change…** dialog the list is grouped by engine. The file type decides: folder
   models run on vLLM, GGUF files on llama.cpp. vLLM cannot put part of a model in system RAM, so a model that
-  does not fit the GPU memory cannot be loaded. Several cards in one machine share a model (1, 2, 4 or 8 equal
-  cards). Starting takes a few minutes. While a vLLM model is loaded it holds the node's GPU memory, so
+  does not fit the GPU memory cannot be loaded. Several cards in one machine share a model (1, 2, 4 or 8
+  cards). Outpost does not know which card vLLM takes first, so with unequal cards every card is counted as
+  the smallest one. The context is never set above what the model's own config allows. Starting takes a few minutes. While a vLLM model is loaded it holds the node's GPU memory, so
   llama.cpp models, picture, embedding and speech servers do not run there.
 - **By hand only:** Pick best, hands-off placement, chat's model switching and task models use llama.cpp
   models. A loaded vLLM model is used by chat, tasks and the API by name like any other.
 - **Unload when idle** is off for vLLM models, because starting again takes minutes. Turn it on per node in
   the model box; it then uses the node's usual wait, and the next request starts the model again.
-- **Updates:** the controller asks PyPI twice a day whether a newer vLLM exists (only when a node has vLLM,
-  and never in local-only mode; **check for a newer one** asks at once). **Update to …** installs the new
-  version beside the old one. If the new version does not start a model on that node, Outpost goes back to the
-  old one by itself and says so on the node. Outpost was checked against one version (0.35.0 now); a node
+- **Updates:** while the web UI is open, the controller asks PyPI at most twice a day whether a newer vLLM
+  exists (only when a node has vLLM, and never in local-only mode; **check for a newer one** asks at once). **Update to …** installs the new
+  version beside the old one. If the new version stops or times out while starting a model on that node, Outpost
+  tries the old one once: when that starts, it goes back to the old version and says so on the node; when
+  that fails too, the model or the machine is the likelier cause and the new version stays. A version that is
+  serving a model is never deleted under it. Outpost was checked against one version (0.35.0 now); a node
   refuses anything older, and newer versions are untried until you try them.
 - **Not on vLLM:** memory pooling across machines, chat caches kept on the node (vLLM cannot save one; it
   reuses its cache by itself while the model is loaded), and the reading-progress bar: chat shows "Reading your

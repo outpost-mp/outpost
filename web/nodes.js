@@ -1196,12 +1196,12 @@ function onLoadModelChange(ctx) {
   const vl = !!(m && m.format);
   $('modal-load').classList.toggle('vllm', vl);
   $('load-go').disabled = false;
-  $('load-slots-label').textContent = vl ? 'Requests at once' : 'Calls at once';
-  $('load-slots').options[0].textContent = vl ? 'Automatic (vLLM batches them)' : '1 (default)';
   if (vl && n) {
-    $('load-ctx').value = ctx || m.ctx || 8192;
-    CTX_STOPS = [2048, 4096, 8192, 16384, 32768, 65536, 131072];
-    $('load-ctx-range').max = CTX_STOPS.length - 1; $('load-ctx-max').textContent = '128K';
+    // The context of this node's last load is kept only when it was this model: a GGUF model's 128K would stop vLLM from starting.
+    const mine = (n.load_prefs || {}).name === m.name, top = m.max_ctx || 131072;
+    $('load-ctx').value = Math.min((mine && ctx) || m.ctx || 8192, top);
+    CTX_STOPS = [2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144].filter((v) => v < top).concat([top]);
+    $('load-ctx-range').max = CTX_STOPS.length - 1; $('load-ctx-max').textContent = Math.round(top / 1024) + 'K' + (m.max_ctx ? ' (model max)' : '');
     syncCtxRange(); $('load-ctx-hint').classList.add('hidden');
     vllmLoadNote(m, n);
     return;
@@ -1305,7 +1305,7 @@ $('load-go').onclick = async () => {
     cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0, split_mode: $('load-split').value,
     pool: [...document.querySelectorAll('.pool-cb:checked')].map((cb) => cb.value) };
   if (!body.name) return;
-  if (loadIsVLLM()) for (const k of Object.keys(body)) if (!['name', 'ctx', 'parallel'].includes(k)) delete body[k]; // llama.cpp settings mean nothing to vLLM
+  if (loadIsVLLM()) for (const k of Object.keys(body)) if (!['name', 'ctx'].includes(k)) delete body[k]; // llama.cpp settings mean nothing to vLLM
   try { await post(`/api/nodes/${loadNodeId}/load`, body); closeModal('modal-load'); toast('Setting up the model; progress shows on the node card'); refresh(); }
   catch (e) { $('load-err').textContent = e.message; $('load-err').classList.remove('hidden'); }
 };

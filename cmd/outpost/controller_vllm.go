@@ -39,16 +39,10 @@ func nodeEngine(h *Hello, name string) *EngineInfo {
 // evenly across 2, 4 or 8 of them (vllmCards). vLLM cannot put part of a model in system RAM,
 // so a model that almost fits does not load at all.
 func vllmFit(files []ModelFile, gpus []GPUInfo) (need, have int64, ok bool) {
-	var sizes []uint64
-	for _, g := range gpus {
-		if g.Vendor == "nvidia" && !g.Integrated {
-			sizes = append(sizes, g.VRAMBytes)
-		}
-	}
-	sort.Slice(sizes, func(i, j int) bool { return sizes[i] > sizes[j] })
+	n, per := vllmCardShare(gpus)
 	for _, k := range []int{1, 2, 4, 8} { // the most memory any allowed split offers
-		if k <= len(sizes) {
-			have = max(have, int64(float64(k)*float64(sizes[k-1])*vllmUsable))
+		if k <= n {
+			have = int64(float64(k) * float64(per) * vllmUsable)
 		}
 	}
 	need = hfWeightBytes(files) + vllmKVFloor
@@ -108,7 +102,9 @@ func (c *Controller) loadVLLMPipeline(ctx context.Context, id string, nc *nodeCo
 	if err := nc.send("model.load", ml); err != nil {
 		return err
 	}
-	return c.waitNodeOp(ctx, id, "model.load", ml.Name, 20*time.Minute)
+	// Long enough for the folder check and two starts: a new vLLM version that does not start is
+	// followed by one try of the version before it (vllmMgr.load).
+	return c.waitNodeOp(ctx, id, "model.load", ml.Name, 2*vllmReadyLimit+15*time.Minute)
 }
 
 // installEngineOn asks a node to install the pinned vLLM. A node without uv gets it from the
@@ -434,23 +430,23 @@ func hfFolderFiles(tree []hfTreeEntry, repo string) ([]string, error) {
 // reserves memory for the whole context of every parallel request.
 const vllmDefaultCtx = 32768
 
-// hfFolderConfig reads the repo's config.json: the context to start with, and whether the
+// hfFolderConfig reads the repo's config.json: the context to start with, the most the model takes (0 = not said), and whether the
 // model needs code from its repo, which Outpost never runs.
-func (c *Controller) hfFolderConfig(ctx context.Context, base, repo string) (int, error) {
+func (c *Controller) hfFolderConfig(ctx context.Context, base, repo string) (start, limit int, err error) {
 	req, _ := http.NewRequestWithContext(ctx, "GET", hfURLAt(base, repo, "config.json"), nil)
 	if t := c.hfTokenFor(base); t != "" {
 		req.Header.Set("Authorization", "Bearer "+t)
 	}
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("%s: %w", srcName(base), err)
+		return 0, 0, fmt.Errorf("%s: %w", srcName(base), err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
-		return 0, fmt.Errorf("%s refused config.json (%s); the model may be gated: accept its license on huggingface.co and add a token in Settings", srcName(base), resp.Status)
+		return 0, 0, fmt.Errorf("%s refused config.json (%s); the model may be gated: accept its license on huggingface.co and add a token in Settings", srcName(base), resp.Status)
 	}
 	if resp.StatusCode != 200 {
-		return 0, fmt.Errorf("%s: %s for config.json", srcName(base), resp.Status)
+		return 0, 0, fmt.Errorf("%s: %s for config.json", srcName(base), resp.Status)
 	}
 	var cfg struct {
 		AutoMap map[string]any `json:"auto_map"`
@@ -458,15 +454,15 @@ func (c *Controller) hfFolderConfig(ctx context.Context, base, repo string) (int
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if json.Unmarshal(b, &cfg) != nil {
-		return 0, fmt.Errorf("%s: config.json could not be read", repo)
+		return 0, 0, fmt.Errorf("%s: config.json could not be read", repo)
 	}
 	if len(cfg.AutoMap) > 0 {
-		return 0, fmt.Errorf("%s needs code from its own repo to load (trust_remote_code), which Outpost does not run", repo)
+		return 0, 0, fmt.Errorf("%s needs code from its own repo to load (trust_remote_code), which Outpost does not run", repo)
 	}
-	if cfg.MaxPos <= 0 || cfg.MaxPos > vllmDefaultCtx {
-		return vllmDefaultCtx, nil
+	if cfg.MaxPos <= 0 {
+		return vllmDefaultCtx, 0, nil
 	}
-	return cfg.MaxPos, nil
+	return min(cfg.MaxPos, vllmDefaultCtx), cfg.MaxPos, nil
 }
 
 // vllmOptionsLocked lists the library's folder models for one node's Load dialog. Only a node

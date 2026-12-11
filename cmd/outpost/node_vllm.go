@@ -146,6 +146,8 @@ type vllmMgr struct {
 	idleAfter  time.Duration // 0 = never
 	note       string        // what happened to the last update, for the node's details
 	wakeMu     sync.Mutex
+	forgot     bool   // an explicit load or unload arrived while a wake ran (forget)
+	runVer     string // the vLLM version of the process in cmd
 }
 
 func newVLLMMgr(n *Node) *vllmMgr { return &vllmMgr{n: n} }
@@ -207,12 +209,19 @@ func (v *vllmMgr) markProven(rec vllmInstalled) {
 
 // previous is the finished install to go back to when version does not start: the newest other one.
 func (v *vllmMgr) previous(version string) *vllmInstalled {
+	var first *vllmInstalled
 	for _, r := range v.versions() {
-		if r.Version != version {
-			return &r
+		if r.Version == version || !vllmAccepts(r.Version) { // never back to one older than Outpost was checked against
+			continue
+		}
+		if r.Proven {
+			return &r // one that has served a model here is the one worth going back to
+		}
+		if first == nil {
+			first = &r
 		}
 	}
-	return nil
+	return first
 }
 
 // info is what the node tells the controller about vLLM, or nil when there is nothing to say
@@ -394,9 +403,15 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 
 // pruneOld removes every version folder but the two named: the one in use and the one before it.
 func (v *vllmMgr) pruneOld(current, previous string) {
+	v.mu.Lock()
+	running := ""
+	if v.cmd != nil {
+		running = v.runVer // a model may stay loaded for days: its vLLM is never deleted under it
+	}
+	v.mu.Unlock()
 	entries, _ := os.ReadDir(v.root())
 	for _, e := range entries {
-		if e.IsDir() && e.Name() != current && e.Name() != previous && vllmVersionRe.MatchString(e.Name()) {
+		if e.IsDir() && e.Name() != current && e.Name() != previous && e.Name() != running && vllmVersionRe.MatchString(e.Name()) {
 			os.RemoveAll(filepath.Join(v.root(), e.Name()))
 		}
 	}
@@ -501,24 +516,34 @@ func vllmGPUFraction(keep int64, total uint64, nGPU int) float64 {
 
 // vllmCards is how many NVIDIA cards a model of need bytes (weights plus the KV floor) is split
 // across: 1 when the largest card holds it, else 2, 4 or 8 equal shares (vLLM's tensor
-// parallelism wants a power of two), each limited by the smallest card used. 0 = it does not fit.
+// parallelism wants a power of two). 0 = it does not fit. vLLM takes the first cards in the
+// driver's order, which Outpost does not know, so every share is counted as the smallest NVIDIA
+// card in the machine: with unequal cards that under-uses the big ones but never promises memory
+// the card vLLM lands on does not have.
 func vllmCards(need int64, gpus []GPUInfo, frac float64) int {
-	var sizes []uint64
-	for _, g := range gpus {
-		if g.Vendor == "nvidia" && !g.Integrated {
-			sizes = append(sizes, g.VRAMBytes)
-		}
-	}
-	sort.Slice(sizes, func(i, j int) bool { return sizes[i] > sizes[j] })
+	n, per := vllmCardShare(gpus)
 	for _, k := range []int{1, 2, 4, 8} {
-		if k > len(sizes) {
+		if k > n {
 			break
 		}
-		if float64(need) <= float64(k)*float64(sizes[k-1])*frac {
+		if float64(need) <= float64(k)*float64(per)*frac {
 			return k
 		}
 	}
 	return 0
+}
+
+// vllmCardShare is the number of NVIDIA cards and the memory of the smallest.
+func vllmCardShare(gpus []GPUInfo) (n int, smallest uint64) {
+	for _, g := range gpus {
+		if g.Vendor == "nvidia" && !g.Integrated {
+			if n == 0 || g.VRAMBytes < smallest {
+				smallest = g.VRAMBytes
+			}
+			n++
+		}
+	}
+	return n, smallest
 }
 
 // hfWeightBytes is the size of the weights of a Hugging Face folder model.
@@ -797,6 +822,9 @@ func (v *vllmMgr) run(ml ModelLoad, ticket int, rec vllmInstalled, engineDir str
 		v.mu.Unlock()
 		return errors.New(msg)
 	}
+	v.mu.Lock()
+	v.runVer = rec.Version
+	v.mu.Unlock()
 	port, err := freePort()
 	if err != nil {
 		return setErr("%v", err)
@@ -911,6 +939,17 @@ func (v *vllmMgr) idleCheck(now time.Time) bool {
 	return true
 }
 
+// forget drops the idle-unloaded model: an explicit load or unload arrived, so a request or a
+// keystroke must not start the old model again in front of it.
+func (v *vllmMgr) forget() {
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	v.forgot, v.cold = true, nil
+	v.mu.Unlock()
+}
+
 func (v *vllmMgr) idleLoop(ctx context.Context) {
 	t := time.NewTicker(10 * time.Second)
 	defer t.Stop()
@@ -949,10 +988,17 @@ func (v *vllmMgr) wake(model string) *ErrInfo {
 		return nil // another request already started it
 	}
 	log.Printf("request for idle-unloaded vLLM model %s; starting it again", ml.Name)
+	v.mu.Lock()
+	v.forgot = false
+	v.mu.Unlock()
 	vt, lt := v.begin(), v.n.llama.begin()
 	v.load(*ml, vt, lt)
 	v.mu.Lock()
 	ok, why := v.model == ml.Name && v.ready, v.lastErr
+	if !ok && v.cmd == nil && v.cold == nil && v.seq == vt && !v.forgot {
+		v.cold = ml // the start failed (say the GPU was taken meanwhile): still this node's model, tried again on the next request
+	}
+	v.forgot = false
 	v.mu.Unlock()
 	if !ok {
 		if why == "" {

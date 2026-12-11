@@ -289,6 +289,10 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
 		}
+		if m.MaxCtx > 0 && req.Ctx > m.MaxCtx { // vLLM refuses to start past the model's own limit, minutes into the load
+			req.Ctx = m.MaxCtx
+		}
+		req.Parallel = 0 // vLLM batches requests by itself; llama.cpp's slot count would only limit it
 		req.GPULayers, req.Threads, req.ExtraArgs, req.CacheType, req.FlashAttn, req.Draft, req.CPUMoe, req.SplitMode = "", 0, "", "", "", "", "", ""
 	}
 	if err := c.checkPool(id, req.Pool); err != nil {

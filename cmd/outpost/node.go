@@ -584,6 +584,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 					n.opStatus("model.load", ml.Name, "failed", 0, 0, engineAttachedMsg)
 					break
 				}
+				n.vllm.forget() // an explicit load replaces an idle-unloaded vLLM model at once, before any wake
 				if ml.Engine == engineVLLM {
 					vt, lt := n.vllm.begin(), n.llama.begin() // both tickets in arrival order, here
 					go n.vllm.load(ml, vt, lt)
@@ -626,6 +627,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 				n.pushHeartbeat()
 			}()
 		case "model.unload":
+			n.vllm.forget()
 			want, vt := n.llama.begin(), n.vllm.begin()
 			go func() {
 				if n.vllm.stopIf(vt) {

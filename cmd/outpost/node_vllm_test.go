@@ -223,9 +223,11 @@ func TestVLLMSplitsAModelAcrossCardsInOneMachine(t *testing.T) {
 		want int
 	}{
 		{20 * gb, []GPUInfo{card(24)}, 1},
-		{23 * gb, []GPUInfo{card(24)}, 0},                               // 92% of 24 is 22
-		{30 * gb, []GPUInfo{card(24), card(24)}, 2},                     // two equal shares
-		{30 * gb, []GPUInfo{card(24), card(12)}, 0},                     // the small card limits each share
+		{23 * gb, []GPUInfo{card(24)}, 0},           // 92% of 24 is 22
+		{30 * gb, []GPUInfo{card(24), card(24)}, 2}, // two equal shares
+		{30 * gb, []GPUInfo{card(24), card(12)}, 0}, // the small card limits each share
+		{18 * gb, []GPUInfo{card(12), card(24)}, 2}, // vLLM may land on the small card first: never counted as one 24 GB card
+		{10 * gb, []GPUInfo{card(12), card(24)}, 1},
 		{40 * gb, []GPUInfo{card(16), card(16), card(16)}, 0},           // three is not a split vLLM takes
 		{40 * gb, []GPUInfo{card(16), card(16), card(16), card(16)}, 4}, // four is
 		{20 * gb, []GPUInfo{card(48), {Vendor: "amd", VRAMBytes: 24 * gb}}, 1},
@@ -639,10 +641,53 @@ func TestVLLMIdleUnloadAndWake(t *testing.T) {
 	if hb := n.buildHeartbeat(); hb.IdleUnloaded || !hb.InferenceRdy || !n.vllm.running() {
 		t.Errorf("after the wake: %+v", hb)
 	}
+	// A wake that fails (the GPU was taken meanwhile) keeps the model as this node's, to try again.
+	n.vllm.idleCheck(time.Now().Add(2 * time.Hour))
+	t.Setenv("FAKE_VLLM_MODE", "crash")
+	if e := n.vllm.wake(""); e == nil {
+		t.Fatal("a wake that cannot start the model must say so")
+	}
+	if !n.vllm.active() || n.vllm.running() {
+		t.Error("after a failed wake the model must still be this node's idle-unloaded model")
+	}
+	t.Setenv("FAKE_VLLM_MODE", "")
+	if e := n.vllm.wake(""); e != nil || !n.vllm.running() {
+		t.Fatalf("the next wake: %v", e)
+	}
+	// An explicit load or unload forgets a cold model at once, so no request starts it in front of the load.
+	n.vllm.idleCheck(time.Now().Add(2 * time.Hour))
+	n.vllm.forget()
+	if n.vllm.active() || n.vllm.wake("") != nil || n.vllm.running() {
+		t.Error("a forgotten cold model was started again")
+	}
 	// An unload of a cold model forgets it.
+	vload(n, ModelLoad{Name: "folder-model", Engine: engineVLLM, Ctx: 4096})
 	n.vllm.idleCheck(time.Now().Add(2 * time.Hour))
 	if !n.vllm.stop() || n.vllm.active() {
 		t.Error("unloading a cold model must forget it")
+	}
+}
+
+// An update never deletes the vLLM a loaded model was started from, and going back prefers a
+// version that has served a model here.
+func TestVLLMUpdatesKeepTheRunningAndTheProvenVersion(t *testing.T) {
+	n := vllmNode(t)
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: vllmVersion}); err != nil {
+		t.Fatal(err)
+	}
+	hfFolder(t, n, "folder-model")
+	vload(n, ModelLoad{Name: "folder-model", Engine: engineVLLM}) // vllmVersion is running and proven
+	for _, ver := range []string{"0.36.0", "0.37.0"} {
+		if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: ver}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := filepath.Join(n.dataDir, "engines", "vllm")
+	if _, err := os.Stat(filepath.Join(root, vllmVersion, "installed.json")); err != nil {
+		t.Fatalf("the version a model is running from was deleted by an update: %v", err)
+	}
+	if prev := n.vllm.previous("0.37.0"); prev == nil || prev.Version != vllmVersion {
+		t.Errorf("going back from 0.37.0 picks %+v, want the proven %s", prev, vllmVersion)
 	}
 }
 
@@ -936,6 +981,32 @@ func TestAttachFromTheController(t *testing.T) {
 	n.ext.reload()
 	if got := n.ext.info(); got == nil || got.Label != "My server" || !got.HasKey {
 		t.Errorf("after relabel: %+v", got)
+	}
+	// A server set up on the node for another machine is not the controller's to change or detach.
+	cfg, _ := loadEngineConfig(n.dataDir)
+	cfg.AllowRemote = true
+	b, _ = json.Marshal(cfg)
+	os.WriteFile(engineConfigPath(n.dataDir), b, 0o600)
+	if err := n.doAttach(EngineAttach{}); err == nil || !strings.Contains(err.Error(), "--allow-remote") {
+		t.Errorf("detach of a remote setup from the controller: %v", err)
+	}
+	if err := n.doAttach(EngineAttach{URL: srv.URL, Key: "sk-test"}); err == nil {
+		t.Error("a remote setup was overwritten from the controller")
+	}
+	cfg.AllowRemote = false
+	b, _ = json.Marshal(cfg)
+	os.WriteFile(engineConfigPath(n.dataDir), b, 0o600)
+	// A key file the owner named on the node's command line is kept for the same address.
+	own := filepath.Join(t.TempDir(), "own.key")
+	os.WriteFile(own, []byte("sk-test\n"), 0o600)
+	cfg.KeyFile = own
+	b, _ = json.Marshal(cfg)
+	os.WriteFile(engineConfigPath(n.dataDir), b, 0o600)
+	if err := n.doAttach(EngineAttach{URL: srv.URL, Label: "Renamed"}); err != nil {
+		t.Fatalf("relabel of a server attached on the node with its own key file: %v", err)
+	}
+	if cfg2, _ := loadEngineConfig(n.dataDir); cfg2 == nil || cfg2.KeyFile != own || cfg2.Label != "Renamed" {
+		t.Errorf("after relabel: %+v", cfg2)
 	}
 	if err := n.doAttach(EngineAttach{}); err != nil {
 		t.Fatal(err)

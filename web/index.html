@@ -1042,7 +1042,7 @@
   <div class="modal">
     <h3>Load a model on <span id="load-node"></span></h3>
     <p class="hint llama-only">Outpost installs llama.cpp on the node if needed, gets the model onto the node (from Hugging Face or the controller, depending on the model), and starts it. Large models take a while the first time.</p>
-    <p class="hint vllm-only">This is a Hugging Face folder model, so vLLM runs it. The node downloads it, checks it and starts vLLM with it. vLLM takes the whole model into GPU memory and a few minutes to start.</p>
+    <p class="hint vllm-only">This is a Hugging Face folder model, so vLLM runs it. The node downloads it, checks it and starts vLLM with it. vLLM takes the whole model into GPU memory, answers many requests at once by itself, and takes a few minutes to start.</p>
     <div id="load-prof-wrap" class="row2 hidden llama-only">
       <div><label for="load-prof">Saved settings for this node</label><select id="load-prof"></select></div>
       <div class="prof-btns"><button type="button" class="small" id="load-prof-del">Delete</button></div>
@@ -1063,8 +1063,8 @@
       <div><label for="load-ngl">GPU layers</label><select id="load-ngl"><option value="">Automatic (fit to VRAM)</option><option value="all">All on GPU</option><option value="0">CPU only</option></select></div>
       <div><label for="load-cache">Context cache</label><select id="load-cache"><option value="">16-bit (default)</option><option value="q8_0">8-bit (half the memory)</option><option value="q4_0">4-bit (a quarter, slight quality loss)</option></select></div>
     </div>
-    <div class="row2">
-      <div><label for="load-slots" id="load-slots-label">Calls at once</label><select id="load-slots"><option value="0">1 (default)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></div>
+    <div class="row2 llama-only">
+      <div><label for="load-slots">Calls at once</label><select id="load-slots"><option value="0">1 (default)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></div>
     </div>
     <div class="row2 hidden llama-only" id="load-moe-wrap">
       <div><label for="load-moe">Experts in system RAM</label><select id="load-moe"><option value="">Automatic (default)</option><option value="off">Off</option><option value="all">All experts</option><option value="n">First layers only…</option></select></div>
