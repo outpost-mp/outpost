@@ -42,7 +42,7 @@ async def main():
             await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(1000)
             await pg.goto(U + "/#/nodes"); await pg.wait_for_selector(".upd-banner"); await pg.wait_for_timeout(600)
             assert await pg.locator(".upd-banner", has_text="No node has Chromium").count() == 1
-            assert await pg.locator(".upd-banner", has_text="No online exec node").count() == 1
+            assert await pg.locator(".upd-banner", has_text="No online node that runs commands").count() == 1
             assert "(recommended)" in await pg.locator("[data-rec-node=chromium] option").first.inner_text()
             await pg.screenshot(path=S + name + ".png")
             if name == "desktop-light":

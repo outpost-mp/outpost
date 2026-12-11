@@ -60,10 +60,17 @@ def main():
     dest = E + "restored"; shutil.rmtree(dest, ignore_errors=True)
     opb = E + "roundtrip.opb"; open(opb, "wb").write(bk)
     env = dict(os.environ, OUTPOST_BACKUP_PASSPHRASE="e2e-backup-passphrase")
-    r = subprocess.run([E + "outpost", "install", "controller", "--restore", opb, "--data", dest, "--no-service"], env=env, capture_output=True, text=True)
+    # `install` refuses to run without root even with --no-service (a product wart, noted in the PR), so as a normal
+    # user (CI) go through sudo, then hand the restored folder back to this user.
+    pre = [] if os.geteuid() == 0 else ["sudo", "-n", "--preserve-env=OUTPOST_BACKUP_PASSPHRASE"]
+    if pre and shutil.which("sudo") is None:
+        print("skip: restore needs root and sudo is not available"); return
+    r = subprocess.run(pre + [E + "outpost", "install", "controller", "--restore", opb, "--data", dest, "--no-service"], env=env, capture_output=True, text=True)
+    if pre:
+        subprocess.run(["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", dest], check=False)
     assert r.returncode == 0, "restore failed: " + r.stdout + r.stderr
     assert "Restored" in r.stdout, r.stdout
-    wrong = subprocess.run([E + "outpost", "install", "controller", "--restore", opb, "--data", E + "restored-bad", "--no-service"], env=dict(os.environ, OUTPOST_BACKUP_PASSPHRASE="wrong-passphrase"), capture_output=True, text=True)
+    wrong = subprocess.run(pre + [E + "outpost", "install", "controller", "--restore", opb, "--data", E + "restored-bad", "--no-service"], env=dict(os.environ, OUTPOST_BACKUP_PASSPHRASE="wrong-passphrase"), capture_output=True, text=True)
     assert wrong.returncode != 0 and not os.path.exists(E + "restored-bad/admin.json"), "a wrong passphrase must restore nothing"
 
     log = open(E + "restored.log", "w")

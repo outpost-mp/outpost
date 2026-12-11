@@ -49,7 +49,7 @@ CI (`.github/workflows/ci.yml`) runs `fast`, `race` and an informational `govuln
   (git-ignored); `run.sh pw` prints the admin password; `run.sh down` stops everything.
 - Browser scripts (`testing/e2e/*.py`, Python Playwright + Chromium) run against the rig with
   `OUTPOST_E2E_DIR=$PWD/testing/e2e/run python3 testing/e2e/<script>.py`. `sh testing/run_all.sh e2e`
-  runs the standard set (`E2E_FULL=1` adds `flow.py`, about 4 minutes, and `soak.py`). The table of
+  runs the standard set (`E2E_FULL=1`, as nightly, adds every other script but `shots.py`, then `flow.py` and `soak.py`, about 30 minutes more). The table of
   scripts is in `testing/README.md`; add new scripts there.
 - The browser scripts pass on plain `main` (checked 2026-11-30: chatpage, chatimages in its `novision` mode,
   chatversions, groups, cad, chatsidebar). `cad.py` needs `openscad` on PATH (`apt-get install openscad`);

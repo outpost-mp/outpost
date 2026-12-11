@@ -66,8 +66,13 @@ e2e() {
 	step "start the rig"
 	sh testing/e2e/run.sh up
 	# groups.py goes first: it expects no groups yet and drags rows in a short sidebar.
-	scripts="groups.py steer.py edit.py rerun.py taskmenu.py projmenu.py projfiles.py projdrop.py mobile.py dropzone.py projectnew.py chatpage.py chatsidebar.py sendkey.py composer.py keepsel.py placement.py users.py userscope.py chatthink.py chatmd.py schedules.py settingssearch.py tokenscope.py researchpane.py chatpane.py projthreads.py labsuite.py connectors.py"
-	if [ "${E2E_FULL:-}" = 1 ]; then scripts="$scripts flow.py soak.py"; fi
+	scripts="groups.py steer.py edit.py rerun.py taskmenu.py projmenu.py projfiles.py projdrop.py mobile.py dropzone.py projectnew.py chatpage.py chatsidebar.py sendkey.py composer.py keepsel.py placement.py users.py userscope.py chatthink.py chatmd.py schedules.py settingssearch.py tokenscope.py researchpane.py chatpane.py projthreads.py labsuite.py connectors.py updinterval.py pickbestall.py taskrewind.py"
+	# E2E_FULL (the nightly run) also runs every other browser script, about 25 more minutes; until 2026-12-11 these
+	# only ran by hand, so they had gone stale unseen. shots.py is a screenshot helper, not a test, and stays out.
+	if [ "${E2E_FULL:-}" = 1 ]; then
+		scripts="$scripts advisor.py assume.py brand.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py projectshare.py projpane.py projresearch.py prreview.py research.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py nodebulk.py manynodes.py nodesscale.py"
+		scripts="$scripts flow.py soak.py"
+	fi
 	# update_rollback.py goes last: it uploads a higher version, which later scripts would show as an available update.
 	scripts="$scripts backup_restore.py update_rollback.py"
 	# A failing script does not stop the run: the scripts after it still run, and the failures are listed at the end

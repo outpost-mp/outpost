@@ -407,7 +407,7 @@ document.addEventListener('click', async (e) => {
       case 'starter': $('chat-text').value = STARTERS[+el.dataset.i][1]; $('chat-text').dispatchEvent(new Event('input')); $('chat-text').focus(); return;
       case 'project-delete': case 'project-save': case 'project-use': case 'project-suggest': case 'pr-review-draft': case 'pr-review-post': await projectAction(act, el); break;
       default: if (act.startsWith('proj-')) { await projPageAction(act, el); return; }
-        if (act.startsWith('task-')) { await taskAction(act, el); return; }
+        if (act.startsWith('task-') || ['show-changes', 'rewind-round', 'rewind-files', 'undo-round'].includes(act)) { await taskAction(act, el); return; }
     }
   } catch (x) { toast(x.message, 4000); }
   refresh();
