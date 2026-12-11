@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -100,18 +99,32 @@ func TestPinnedModelsAreNotReclaimed(t *testing.T) {
 	}
 }
 
-func TestOldRecordsLoadAsPinned(t *testing.T) {
+// Only a person pins. Records an older version marked pinned by rule (every record from before pinning
+// existed, and everything added by hand) carry no pinned_at and load as unpinned; a hand pin survives.
+func TestOnlyHandPinnedRecordsLoadPinned(t *testing.T) {
 	c := chatController(t)
-	dir := filepath.Join(c.modelsStoreDir(), "old")
-	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "model.json"), []byte(`{"name":"old","storage":"direct","status":"ready"}`), 0o644)
-	c.saveModelLocked(&ModelRec{Name: "auto", Storage: "direct", Status: "ready"}) // written with "pinned": false
+	write := func(name, js string) {
+		dir := filepath.Join(c.modelsStoreDir(), name)
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "model.json"), []byte(js), 0o644)
+	}
+	write("old", `{"name":"old","storage":"direct","status":"ready"}`)
+	write("ruled", `{"name":"ruled","storage":"direct","status":"ready","pinned":true}`)
+	c.mu.Lock()
+	c.models["hand"] = &ModelRec{Name: "hand", Storage: "direct", Status: "ready"}
+	c.saveModelLocked(c.models["hand"])
+	c.mu.Unlock()
+	if code, _ := do(t, c.handlePinModel, "POST", "/", "hand", "", `{"pinned":true}`); code != 200 {
+		t.Fatal("pin failed")
+	}
 	c.loadModels()
-	if !c.models["old"].Pinned {
-		t.Fatal("a record from before pinning must stay")
+	if c.models["old"].Pinned || c.models["ruled"].Pinned {
+		t.Fatal("a record nobody pinned by hand loaded as pinned")
 	}
-	if c.models["auto"].Pinned {
-		t.Fatal("an explicitly unpinned record became pinned")
+	if !c.models["hand"].Pinned {
+		t.Fatal("a hand pin was lost")
 	}
-	_ = strings.TrimSpace
+	if code, _ := do(t, c.handlePinModel, "POST", "/", "hand", "", `{"pinned":false}`); code != 200 || c.models["hand"].Pinned || c.models["hand"].PinnedAt != nil {
+		t.Fatal("unpin failed")
+	}
 }

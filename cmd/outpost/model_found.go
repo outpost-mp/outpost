@@ -164,7 +164,7 @@ func (c *Controller) adoptOnController(fm *foundModel) string {
 		}
 	}
 	m := &ModelRec{Name: fm.Name, Label: fm.Name + " (found on disk)", Ctx: 8192, Storage: "controller", Source: "disk", Status: "uploading",
-		Added: time.Now(), BytesTotal: fm.Bytes, Pinned: true}
+		Added: time.Now(), BytesTotal: fm.Bytes, Pinned: true, PinnedAt: pinnedNow()}
 	for _, f := range fm.Files {
 		m.HFFiles = append(m.HFFiles, f.Path)
 		m.Files = append(m.Files, ModelFile{Path: f.Path, Bytes: f.Bytes})
@@ -196,7 +196,7 @@ func (c *Controller) finishNodeAdopt(fm foundModel) {
 			continue
 		}
 		m := &ModelRec{Name: fm.Name, Label: fm.Name + " (found on " + displayName(n) + ")", Ctx: 8192, Storage: "direct", Source: "node",
-			Status: "ready", Added: time.Now(), BytesTotal: mi.Bytes, BytesDone: mi.Bytes, Pinned: true, Files: mi.Files}
+			Status: "ready", Added: time.Now(), BytesTotal: mi.Bytes, BytesDone: mi.Bytes, Pinned: true, PinnedAt: pinnedNow(), Files: mi.Files}
 		for _, f := range mi.Files {
 			m.HFFiles = append(m.HFFiles, f.Path)
 		}
@@ -222,7 +222,16 @@ func (c *Controller) handlePinModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "no such model"})
 		return
 	}
-	m.Pinned = req.Pinned
+	m.Pinned, m.PinnedAt = req.Pinned, nil
+	if req.Pinned {
+		m.PinnedAt = pinnedNow()
+	}
 	c.saveModelLocked(m)
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// pinnedNow is the PinnedAt of a model a person pins now.
+func pinnedNow() *time.Time {
+	t := time.Now()
+	return &t
 }
