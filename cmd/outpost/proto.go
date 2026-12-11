@@ -286,6 +286,7 @@ type Heartbeat struct {
 	PausedUntil       *time.Time  `json:"paused_until,omitempty"`        // a timed pause ends on its own then
 	PackageStoreBytes int64       `json:"package_store_bytes,omitempty"` // clean package store for exec jobs (node_pkgcache.go)
 	GPUYielding       bool        `json:"gpu_yielding,omitempty"`        // the model is unloaded because another program is using the GPU
+	recv              time.Time   `json:"-"`                             // when the controller stored this report (not sent; lets the update check tell a fresh report from one kept from before a restart)
 	IdleUnloaded      bool        `json:"idle_unloaded,omitempty"`       // LoadedModel was stopped for idleness; the next request loads it again
 	Storage           *StorageUse `json:"storage,omitempty"`             // disk Outpost uses on this node (node_storage.go)
 }
