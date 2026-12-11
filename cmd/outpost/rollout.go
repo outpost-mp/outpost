@@ -73,6 +73,9 @@ func (c *Controller) rankCanariesLocked(ids []string) []string {
 		if n.ExecEnabled {
 			s++
 		}
+		if hb := c.lastHB[id]; hb != nil && hb.Paused {
+			s -= 8 // a paused node takes no work, so the checks cannot run on it: first only when no other node can be
+		}
 		cs = append(cs, cand{id, s, displayName(n)})
 	}
 	sort.Slice(cs, func(i, j int) bool {
@@ -358,6 +361,16 @@ func (c *Controller) waitCanaryBack(id, version string) error {
 // checkCanary runs the quick checks on the updated node. The model call (after its model is
 // loaded again) and the test command do not depend on each other, so they run side by side.
 func (c *Controller) checkCanary(id string, hadModel, exec bool, since time.Time) error {
+	// A paused node refuses every job, the checks' included. That says nothing about the build, so a
+	// paused first node (the only node of its system, say) passes by coming back on the new version.
+	c.mu.Lock()
+	hb := c.lastHB[id]
+	paused := hb != nil && hb.Paused
+	c.mu.Unlock()
+	if paused {
+		log.Printf("rollout: first node %s is paused; its model and command checks are skipped", id)
+		return nil
+	}
 	var wg sync.WaitGroup
 	var modelErr, execErr error
 	if hadModel {
