@@ -250,7 +250,7 @@ async function chatRunHint(langs) {
   if (!execCount()) {
     if (me.role !== 'admin') { toast('Run code is on, but no online node allows commands. Ask an admin to turn on Allow commands for a node.', 6000); return; }
     const go = await askShow({ title: 'No node allows commands', body: 'Run code is on for this chat, but nothing can run yet: no online node allows commands. Turn on Allow commands for a node on the Nodes page.', yes: 'Open Nodes', no: 'Close' });
-    if (go) location.hash = '#/nodes';
+    if (go) location.hash = '#/nodes?view=settings&focus=exec'; // the Nodes page, on the Allow commands setting of every node
     return;
   }
   toast(langs && langs.length ? `Run code on: the model can run ${langs.join(', ')}` : 'Run code on', 3500);
