@@ -126,7 +126,8 @@ func (c *Controller) onlyAlwaysReadyLocked(id string) string {
 		if c.conns[node] == nil || hb == nil || hb.LoadedModel == "" {
 			return false
 		}
-		return c.modelSuitsLocked(need, hb.LoadedModel) && (cfg.Model == "" || cfg.Model == hb.LoadedModel)
+		ok, _ := c.roleServesLocked(cfg, need, hb.LoadedModel) // a loaded fallback fills the role too
+		return ok
 	}
 	for _, cfg := range roleLineup(c.settings.Roles) {
 		need := roleNeed(cfg.Role)

@@ -76,10 +76,39 @@ var placeRoles = []string{roleCoding, roleGeneral, roleVision, roleEmbeddings, r
 
 // RoleCfg is one row of the lineup. Model "" is Auto (the best fit); Keep is
 // "always" (filled on an idle empty node without being asked) or "demand".
+// Fallbacks are library models tried in order when Model (or the Auto pick)
+// cannot be placed on any node or fails to load (coding, general and vision only).
 type RoleCfg struct {
-	Role  string `json:"role"`
-	Model string `json:"model,omitempty"`
-	Keep  string `json:"keep,omitempty"`
+	Role      string   `json:"role"`
+	Model     string   `json:"model,omitempty"`
+	Keep      string   `json:"keep,omitempty"`
+	Fallbacks []string `json:"fallbacks,omitempty"`
+}
+
+// roleMaxFallbacks is the longest fallback list a role keeps.
+const roleMaxFallbacks = 3
+
+// roleTakesFallbacks: embeddings have none because vectors from two models
+// cannot share an index, and pictures do not use the lineup's model at all.
+func roleTakesFallbacks(role string) bool {
+	return role == roleCoding || role == roleGeneral || role == roleVision
+}
+
+// cleanFallbacks drops blanks, repeats and the role's own model, and keeps at most roleMaxFallbacks.
+func cleanFallbacks(role, model string, in []string) []string {
+	if !roleTakesFallbacks(role) {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{model: true, "": true}
+	for _, m := range in {
+		if seen[m] || len(out) >= roleMaxFallbacks {
+			continue
+		}
+		seen[m] = true
+		out = append(out, m)
+	}
+	return out
 }
 
 func defaultRoleKeep(role string) string {
@@ -102,9 +131,52 @@ func roleLineup(saved []RoleCfg) []RoleCfg {
 		if r.Keep != "always" && r.Keep != "demand" {
 			r.Keep = defaultRoleKeep(role)
 		}
+		r.Fallbacks = cleanFallbacks(role, r.Model, r.Fallbacks)
 		out = append(out, r)
 	}
 	return out
+}
+
+// needRole is roleNeed backwards: the lineup role chat's need maps to.
+func needRole(need string) string {
+	switch need {
+	case needCoding:
+		return roleCoding
+	case needVision:
+		return roleVision
+	case needGeneral:
+		return roleGeneral
+	}
+	return ""
+}
+
+// roleCfgLocked is the saved lineup row for a role. c.mu must be held.
+func (c *Controller) roleCfgLocked(role string) RoleCfg {
+	for _, r := range roleLineup(c.settings.Roles) {
+		if r.Role == role {
+			return r
+		}
+	}
+	return RoleCfg{Role: role}
+}
+
+// roleServesLocked says whether a loaded model serves a role row: as its own
+// model (a suitable model when Auto, the pinned one when pinned) or as one of
+// its fallbacks. A loaded fallback counts as serving the role, so nothing keeps
+// trying the first choice and churning models while it cannot load. c.mu must be held.
+func (c *Controller) roleServesLocked(cfg RoleCfg, need, loaded string) (serves, fallback bool) {
+	if loaded == "" {
+		return false, false
+	}
+	if c.modelSuitsLocked(need, loaded) && (cfg.Model == "" || cfg.Model == loaded) {
+		return true, false
+	}
+	for _, f := range cfg.Fallbacks {
+		if f == loaded {
+			return true, true
+		}
+	}
+	return false, false
 }
 
 func roleNeed(role string) string {
@@ -214,17 +286,18 @@ func (n *NodeRec) setModelControl(mode string) {
 
 // RoleNode is a node holding a model for a role.
 type RoleNode struct {
-	Node  string  `json:"node"`
-	Name  string  `json:"name"`
-	Model string  `json:"model"`
-	Tps   float64 `json:"tps,omitempty"`
+	Node     string  `json:"node"`
+	Name     string  `json:"name"`
+	Model    string  `json:"model"`
+	Tps      float64 `json:"tps,omitempty"`
+	Fallback bool    `json:"fallback,omitempty"` // a fallback model serves the role here
 }
 
 // RoleStatus is one row of the Ready models card.
 type RoleStatus struct {
 	RoleCfg
 	Nodes []RoleNode `json:"nodes"`
-	State string     `json:"state"` // ready | demand | missing
+	State string     `json:"state"` // ready | fallback (only fallbacks serve it) | demand | missing
 }
 
 // roleStatusLocked says where each role is served now. c.mu must be held.
@@ -243,11 +316,12 @@ func (c *Controller) roleStatusLocked() []RoleStatus {
 			if c.conns[id] == nil || hb == nil || hb.LoadedModel == "" || !(hb.InferenceRdy || hb.IdleUnloaded || hb.GPUYielding) { // a model stopped for idleness or a game wakes on the next request
 				continue
 			}
-			if need := roleNeed(cfg.Role); need != "" && c.modelSuitsLocked(need, hb.LoadedModel) {
-				if cfg.Model != "" && cfg.Model != hb.LoadedModel {
+			if need := roleNeed(cfg.Role); need != "" {
+				ok, fb := c.roleServesLocked(cfg, need, hb.LoadedModel)
+				if !ok {
 					continue
 				}
-				rn := RoleNode{Node: id, Name: n.Name, Model: hb.LoadedModel}
+				rn := RoleNode{Node: id, Name: n.Name, Model: hb.LoadedModel, Fallback: fb}
 				if n.Bench != nil {
 					rn.Tps = n.Bench.TokPerSec
 				}
@@ -259,7 +333,13 @@ func (c *Controller) roleStatusLocked() []RoleStatus {
 				rs.Nodes = append(rs.Nodes, RoleNode{Model: m})
 			}
 		}
+		allFallback := len(rs.Nodes) > 0
+		for _, rn := range rs.Nodes {
+			allFallback = allFallback && rn.Fallback
+		}
 		switch {
+		case allFallback:
+			rs.State = "fallback"
 		case len(rs.Nodes) > 0:
 			rs.State = "ready"
 		case cfg.Keep == "always":
@@ -309,21 +389,43 @@ func (c *Controller) fillLineup(ctx context.Context) []string {
 	status := c.roleStatusLocked()
 	c.mu.Unlock()
 	var started []string
+	limit := placementAutoBytes(c.currentSettings())
 	for _, rs := range status {
 		need := roleNeed(rs.Role)
 		if rs.Keep != "always" || rs.State != "missing" || need == "" {
 			continue
 		}
-		plan := c.planEmptyNode(need, rs.Model)
-		if plan == nil {
-			continue
+		// The role's own model first, then its fallbacks in order. A plan that
+		// cannot be placed (no idle empty node fits it, or its download is over
+		// the limit) or a load that fails moves on to the next one.
+		first := firstNonEmpty(rs.Model, "the best fit")
+		why := ""
+		for i, only := range append([]string{rs.Model}, rs.Fallbacks...) {
+			plan := c.planEmptyNode(need, only, i > 0)
+			if plan == nil || (plan.Download && plan.Bytes > limit) {
+				if i == 0 && plan == nil {
+					why = first + " fits no idle node"
+				} else if i == 0 {
+					why = fmt.Sprintf("%s is over the %s download limit", plan.Label, humanBytes(limit))
+				}
+				continue
+			}
+			plan.Why = "kept ready (" + rs.Role + ")"
+			if i > 0 {
+				plan.Why += ", fallback: " + why
+			}
+			started = append(started, plan.Node+":"+plan.Model)
+			err := c.runChatLoad(ctx, plan)
+			if err == nil {
+				break
+			}
+			if i == 0 {
+				why = fmt.Sprintf("%s failed to load on %s (%v)", plan.Label, plan.NodeName, err)
+			}
+			if ctx.Err() != nil {
+				return started
+			}
 		}
-		if plan.Download && plan.Bytes > placementAutoBytes(c.currentSettings()) {
-			continue
-		}
-		started = append(started, plan.Node+":"+plan.Model)
-		plan.Why = "kept ready (" + rs.Role + ")"
-		_ = c.runChatLoad(ctx, plan)
 	}
 	return started
 }
@@ -335,7 +437,8 @@ func (c *Controller) currentSettings() Settings {
 }
 
 // planEmptyNode is planChatLoad restricted to online, idle nodes with no model loaded.
-func (c *Controller) planEmptyNode(need, only string) *chatLoadPlan {
+// With anyKind a named model (a role's fallback) need not suit need.
+func (c *Controller) planEmptyNode(need, only string, anyKind bool) *chatLoadPlan {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
@@ -349,7 +452,7 @@ func (c *Controller) planEmptyNode(need, only string) *chatLoadPlan {
 		if hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now) {
 			continue
 		}
-		p, _ := c.planOnNodeFilter(id, n, hb, need, only, false)
+		p, _ := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "")
 		if p == nil || p.class == 2 {
 			continue // an empty node never needs removals here
 		}
@@ -489,6 +592,16 @@ func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, 400, map[string]string{"error": "unknown role or keep value"})
 			return
 		}
+		if len(rc.Fallbacks) > roleMaxFallbacks {
+			writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("a role takes at most %d fallback models", roleMaxFallbacks)})
+			return
+		}
+		for _, f := range rc.Fallbacks {
+			if isEmbeddingName(f) || isRerankName(f) || isSpeechName(f) {
+				writeJSON(w, 400, map[string]string{"error": f + " is not a chat model, so it can't be a fallback"})
+				return
+			}
+		}
 	}
 	c.mu.Lock()
 	if req.Mode != nil {
@@ -501,6 +614,9 @@ func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request)
 		c.settings.PlacementAutoGB = *req.AutoGB
 	}
 	if req.Roles != nil {
+		for i := range req.Roles {
+			req.Roles[i].Fallbacks = cleanFallbacks(req.Roles[i].Role, req.Roles[i].Model, req.Roles[i].Fallbacks)
+		}
 		c.settings.Roles = req.Roles
 	}
 	err := c.saveSettingsLocked()
