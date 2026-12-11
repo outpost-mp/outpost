@@ -256,56 +256,48 @@ pool (fixed since; the new check has run only against a simulated controller); t
 
 ## macOS hand test (M1 Mac mini)
 
-Needs a real Mac on the same network as the controller (written for the Apple Silicon Mac mini; an Intel Mac
-works the same except steps 6 and 7 differ). Takes about 20 minutes plus one model load. Nothing here is
-tested yet: the macOS service, menu bar item and Metal use have never run on a real Mac. Use Terminal, an admin
-account, and the controller's web UI in any browser. If a step fails, send back what the step says to send,
-plus the macOS version (`sw_vers`) and `uname -m`.
+Written for the Apple Silicon Mac mini, which is already a node and the lab machine (it runs Claude Desktop with
+Remote Control). Steps marked **(RC)** can run from a Remote Control session on the Mac in Terminal; steps marked
+**(Mark)** need someone at the screen. Nothing here has passed on a real Mac yet. If a step fails, send back what the
+step says, plus `sw_vers` and `uname -m`. Logs are in `/Library/Application Support/outpost/node` (`node.log`,
+`node-console.log`). Report the results as a numbered list (pass, fail or skipped for each step).
 
-1. **Add node dialog.** In the controller UI open **Nodes → Add node**. The dialog should list all five programs
-   as present (it fetches them from the signed release when it opens; wait a minute if some are missing). Pick
-   the **Linux / macOS** tab and copy the command. *Send back:* a screenshot of the dialog if a program stays missing.
-2. **One-paste install.** Paste it into Terminal. Expect: "Downloading Outpost for darwin-arm64", a password
-   prompt for `sudo`, then a message that the service was installed and the node joined. The node appears
-   on the Nodes page within about 30 seconds. *Gatekeeper:* `curl` downloads carry no quarantine flag, so **no
-   "cannot be opened" dialog** should appear. If one does, that is a bug: send a screenshot and the output of
-   `xattr /usr/local/bin/outpost`. *Send back on failure:* the Terminal output and
-   `/Library/Application Support/outpost/node/node.log`.
-3. **Browser-downloaded binary (Gatekeeper, optional).** Download `outpost-darwin-arm64` from the GitHub release in
-   Safari or Chrome, then run `chmod +x ~/Downloads/outpost-darwin-arm64 && ~/Downloads/outpost-darwin-arm64 version`.
-   Expect macOS to refuse it (unsigned by decision). `xattr -d com.apple.quarantine ~/Downloads/outpost-darwin-arm64`
-   clears it (as `docs/BUILDING.md` says). *Send back:* the exact wording of the dialog.
-4. **Service.** `sudo launchctl print system/io.outpost.node | head` shows the service running, and
-   `ls /Library/LaunchDaemons/io.outpost.node.plist` exists. Restart the Mac and wait without signing in: the node
-   should come back on the Nodes page by itself. *Send back:* `node.log` and `node-console.log` from
-   `/Library/Application Support/outpost/node`.
-5. **Local Network.** The node card must show **online** (not "never connected"), and `node.log` must not say
-   `no route to host`. Then add a second machine to the cluster and use **Check cluster**: the Mac's file-sharing port
-   (8444) check should pass both ways. macOS 15 and later may or may not show a "find devices on local networks"
-   prompt; click **Allow** if it does and say so. Also check **System Settings → Privacy & Security → Local
-   Network** for `outpost`. *Send back:* a screenshot of that list and the Check cluster result.
-6. **Keep-awake.** `pgrep -fl caffeinate` shows a `caffeinate -i -w <pid>` process. Leave the Mac idle for 30
-   minutes (display may sleep); the node must stay online. Then leave it overnight and note whether the node
-   dropped off. `pmset -g assertions | grep -i prevent` should list a PreventUserIdleSystemSleep hold by caffeinate.
-   *Send back:* the time it dropped, and `pmset -g log | tail -50` if it did.
-7. **Metal GPU and speed.** On the node's Details the GPU should read as the Apple GPU with the machine's RAM as
-   memory. Load a small model (a 3B to 8B GGUF, fully loaded on the GPU) from the Models page and chat. Expect the
-   GPU meter to move while it answers (the 2026-11-29 test on 1.0.13 saw about 27 tok/s on this machine; far
-   below that or no GPU activity means Metal is not working from the system service). Run the GPU speed check
-   if offered. *Send back:* tok/s, a screenshot of the node card during a reply, and the llama-server lines in
-   the node's log (Nodes → the node → Logs).
-8. **Menu bar item.** After install, the menu bar should show an Outpost item for the signed-in user. Open
-   it: status, Pause and Quit should work, and **Start Outpost** after Quit should ask for an administrator password
-   and bring the node back. *Send back:* a screenshot and `tray.log` from **Settings → Storage and backup →
-   Download diagnostics** (the zip includes node logs).
-9. **Update and rollback.** On the Nodes page, with a newer version available, click the update bar's primary
-   button. The Mac should go offline briefly and return on the new version without a prompt. Then in **Details**
-   click **Roll back to vX**: the node should return on the old version. *Send back:* both versions and
-   `node.log` around the restart if the node does not return.
-10. **Uninstall.** `sudo outpost uninstall node` prints that the service was removed and data kept. The node goes
-    offline in the UI, `pgrep -fl outpost` shows nothing, and `/Library/LaunchDaemons/io.outpost.node.plist` is
-    gone while `/Library/Application Support/outpost/node` and `/usr/local/bin/outpost` stay. Re-running the
-    install from step 2 should join the same node again. Remove the node card in the UI at the end.
-    *Send back:* the command's output and `launchctl print system/io.outpost.node` if it is still listed.
-
-Report the results as a numbered list (pass, fail or skipped for each step).
+1. **Service (RC).** `sudo launchctl print system/io.outpost.node | head -20` shows it running;
+   `/Library/LaunchDaemons/io.outpost.node.plist` and `/usr/local/bin/outpost` exist; `/usr/local/bin/outpost version`
+   matches the version on the Nodes page. *Send back:* the output and the last 50 lines of `node.log`.
+2. **Local Network (RC, then Mark).** RC: `node.log` has no `no route to host`, and **Check cluster** (or
+   `curl` of `/api/state` with the lab token) shows the Mac online with its file-sharing port (8444) reachable.
+   Mark: look in **System Settings > Privacy & Security > Local Network** for `outpost`, and say whether macOS ever
+   showed a "find devices on local networks" prompt. *Send back:* the Check cluster lines for the Mac and a screenshot of the list.
+3. **Keep-awake (RC).** `pgrep -fl caffeinate` shows `caffeinate -i -w <pid>` with the node's pid;
+   `pmset -g assertions | grep -i PreventUserIdleSystemSleep` lists caffeinate. Over the next night, `pmset -g log |
+   grep -iE "sleep|wake" | tail -30` should show no system sleep while the node ran. *Send back:* those outputs.
+4. **Metal and speed (RC, then Mark).** RC: the node's GPU in `/api/state` is the Apple GPU (`backend` `metal`).
+   Load a 3B to 8B GGUF fully on the GPU and time a 256-token reply through the `/v1` API with the lab token
+   (2026-11-29 on 1.0.13 measured about 27 tok/s; far below that means Metal is not used from the system service).
+   The llama-server log lines (`ggml_metal_init`, `offloaded N/N layers to GPU`) confirm it. Mark: watch the GPU meter
+   on the node card move during a reply. *Send back:* tok/s, the llama-server lines, and a screenshot of the card.
+5. **Update and rollback (RC).** With a newer build available, update this node from the Nodes page update
+   **Details** (or let the per-system first-node rollout pick it: it is the only Mac Apple Silicon node, so it is its
+   own first node). Expect it offline briefly, back on the new version within 15 minutes, with no prompt on the Mac.
+   Then **Roll back to vX** in Details: it returns on the old version. Snapshot rules for the lab VMs still apply if the
+   controller is updated too. *Send back:* both versions and `node.log` around each restart.
+6. **Add node dialog (RC).** Open **Nodes > Add node** and pick the **Linux / macOS** tab (or call the same endpoint
+   the dialog uses): `darwin-arm64` is listed as present, and the command serves the release matching the
+   controller's own version when the stored programs are newer (PR 516). Do not paste the command yet.
+   *Send back:* the dialog text or the endpoint's JSON.
+7. **Menu bar item (Mark).** The Outpost item shows in the menu bar for the signed-in user; status, Pause and Quit
+   work; **Start Outpost** after Quit asks for an administrator password and brings the node back. *Send back:* a
+   screenshot and `tray.log` from **Settings > Storage and backup > Download diagnostics**.
+8. **Reboot with nobody signed in (Mark).** Restart the Mac and leave it at the login window: the node comes back
+   online on the Nodes page by itself within a few minutes. (Claude Desktop and Remote Control stop until someone
+   signs in.) *Send back:* the time it came back, or `node-console.log` if it did not.
+9. **Uninstall and one-paste re-install (RC, only with Mark's OK: the lab node goes offline).**
+   `sudo /usr/local/bin/outpost uninstall node` prints that the service was removed and the data kept; the plist is gone,
+   `pgrep -x outpost` shows nothing, `/Library/Application Support/outpost/node` and `/usr/local/bin/outpost` remain.
+   Then paste the one-paste command from step 6 (asks for the password once): "Downloading Outpost for darwin-arm64",
+   the service is back, and the **same** node returns online with its models. `curl` sets no quarantine flag, so no
+   Gatekeeper dialog may appear; if one does, send `xattr /usr/local/bin/outpost`. *Send back:* both outputs.
+10. **Gatekeeper on a browser download (Mark, optional).** Download `outpost-darwin-arm64` from the GitHub release
+    in Safari, `chmod +x` it and run `./outpost-darwin-arm64 version`: macOS should refuse it (unsigned by decision);
+    `xattr -d com.apple.quarantine outpost-darwin-arm64` clears it. *Send back:* the dialog's exact wording.
