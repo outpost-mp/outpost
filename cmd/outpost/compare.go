@@ -35,6 +35,7 @@ type CompareSide struct {
 
 type Compare struct {
 	ID      string         `json:"id"`
+	Owner   string         `json:"-"` // who started it: only they may read or stop it
 	Prompt  string         `json:"prompt"`
 	Sides   [2]CompareSide `json:"sides"`
 	Created time.Time      `json:"created"`
@@ -77,7 +78,7 @@ func (c *Controller) handleCompareStart(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 400, map[string]string{"error": "pick two different nodes"})
 		return
 	}
-	cmp := &Compare{ID: newID("cmp"), Prompt: req.Prompt, Created: time.Now()}
+	cmp := &Compare{ID: newID("cmp"), Owner: c.me(r).ID, Prompt: req.Prompt, Created: time.Now()}
 	for i, id := range req.Nodes {
 		if !c.compareReady(id) {
 			writeJSON(w, 400, map[string]string{"error": "that node is offline, paused or has no model ready"})
@@ -188,7 +189,7 @@ func (c *Controller) handleCompareGet(w http.ResponseWriter, r *http.Request) {
 	st.mu.Lock()
 	cmp := st.m[r.PathValue("id")]
 	var snap *Compare
-	if cmp != nil {
+	if cmp != nil && owns(c.me(r).ID, cmp.Owner) {
 		cp := *cmp
 		snap = &cp
 	}
@@ -205,7 +206,7 @@ func (c *Controller) handleCompareStop(w http.ResponseWriter, r *http.Request) {
 	st.mu.Lock()
 	cmp := st.m[r.PathValue("id")]
 	st.mu.Unlock()
-	if cmp == nil {
+	if cmp == nil || !owns(c.me(r).ID, cmp.Owner) {
 		writeJSON(w, 404, map[string]string{"error": "no such comparison"})
 		return
 	}

@@ -233,7 +233,7 @@ function chatButtons() {
   chatPolishButtons();
 }
 // A new chat starts with Run code on when some node allows commands (the server does the same); touching the switch decides.
-function chatRunPending() { return chatPendingRun !== null ? chatPendingRun : !chatProject && !!state && execCount() > 0; }
+function chatRunPending() { return chatPendingRun !== null ? chatPendingRun : !chatProject && !!state && confinedExecCount() > 0; }
 async function chatRunToggle() {
   if (!chatCur) { chatPendingRun = !chatRunPending(); chatButtons(); if (chatPendingRun) chatRunHint(); return; }
   try {
