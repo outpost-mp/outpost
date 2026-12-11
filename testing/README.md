@@ -129,7 +129,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `scalepages.py` | The update table and Models page with many simulated nodes: grouped rows, holders list, summarised fit badges. |
 | `settingsphone.py` | Settings shows one section at a time; the phone task header folds Files, Activity and Delete into ⋯. Needs a task (run `flow.py` first). |
 | `userprefs.py` | Per-person defaults under Settings, Mine: own planner and instructions, empty goes back to the cluster value. |
-| `shots.py` | Screenshots of every tab (needs a task id edited into the script). |
+| `shots.py` | Retakes the seven README screenshots (dark, 1280x800 at 2x) on a fresh rig; pass `docs/images` to overwrite them, otherwise they go to `$OUTPOST_E2E_DIR/shots/readme/`. A helper, not a test. |
 | `soak.py` | No browser. Runs `SOAK_TASKS` tasks (default 8) through the API and, at random (`SOAK_SEED`), kills and restarts the node, the controller or both mid-task; every task must end `done`. Presses Resume for Claude tasks after a controller restart. Runs nightly in `.github/workflows/soak.yml`. |
 
 Agent mode: the stub Claude answers requests that carry `tools` with a scripted fix (list, read,

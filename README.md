@@ -19,7 +19,7 @@ It is a single self-contained binary with two modes, and no other software to in
 
 *Task mode in Chat: describe what you want, or start from a sample task. The planner asks questions if anything is unclear.*
 
-![A plan card with three subtasks, time estimates and an "Approve and start" button](docs/images/plan-dark.png)
+![A plan card after the planner's questions: three subtasks, time estimates and an "Approve and start" button](docs/images/plan-dark.png)
 
 *Nothing runs until you approve the plan. You can edit it, change a subtask's priority, or ask for changes below.*
 
@@ -27,21 +27,21 @@ It is a single self-contained binary with two modes, and no other software to in
 
 *A task in progress, with live model output for each subtask. Outpost also follows your system's dark mode.*
 
-![The Nodes page: cluster summary tiles, then one row per node grouped into Healthy and Offline, with load bars and speed](docs/images/nodes-dark.png)
+![The Nodes page: cluster summary tiles, an update bar, then one row per node grouped into Healthy and Offline, with load bars and speed](docs/images/nodes-dark.png)
 
-*Nodes: what each machine is doing, its loaded model and speed. One row per node, details in a side panel.*
+*Nodes: what each machine is doing, its loaded model and speed. One row per node, details in a side panel, and bulk actions for the ones you tick.*
 
-![The Models page: the model library and a Discover list with fit estimates per node](docs/images/models-dark.png)
+![The Models page: Ready models per role (coding, general, vision, embeddings, images) above the model library](docs/images/models-dark.png)
 
-*Models: download from Hugging Face, with a fit estimate for each of your nodes.*
+*Models: Outpost keeps a model ready for each role on the best nodes by itself. Below, the library and a Discover list download from Hugging Face, with a fit estimate for each of your nodes.*
 
 ![A project page with the project conversation in the middle and the Threads panel on the right](docs/images/project-dark.png)
 
-*A project: talk to the project in the middle, and see its tasks in the Threads panel (waiting on you, working, idle, resolved) on the right.*
+*A project: talk to the project in the middle; work that needs its own conversation becomes a thread, listed with the project's artifacts in the panel on the right.*
 
 ![Settings, Tasks section: default planner and the order of the Auto (local + API) planner](docs/images/settings-dark.png)
 
-*Settings: sections including the planner choice and spending caps.*
+*Settings: your own defaults first, then the cluster sections for admins, with a search box at the top.*
 
 These screenshots were taken from the [local test rig](testing/README.md) with a stub Claude API, a fake
 model and demo data, so the output text is canned, not real model output.

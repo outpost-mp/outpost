@@ -698,7 +698,7 @@
           <label class="check"><input type="checkbox" id="set-websearch"> Let the planner search the web (Claude or OpenRouter planner only; about $0.01 per search on Claude, about $0.004 per result on OpenRouter; counted against the task cap)</label>
           <label class="check"><input type="checkbox" id="set-clustertools"> Let chats use cluster tools (check nodes, models and your tasks; ask before starting a task or loading or unloading a model)</label>
           <p class="hint">Chats always ask first, in a card, before they change anything, and load and unload are for admins only. Turn this off to keep the tool descriptions (about 700 prompt tokens) out of every request. Typed commands such as /status keep working.</p>
-          <label class="check"><input type="checkbox" id="set-chatskills"> Let chats use skills (a chat reads a skill's instructions when it fits the question; saving a skill always asks first; <a href="#/skills">manage skills</a>)</label>
+          <label class="check"><input type="checkbox" id="set-chatskills"> <span>Let chats use skills (a chat reads a skill's instructions when it fits the question; saving a skill always asks first; <a href="#/skills">manage skills</a>)</span></label>
           <p class="hint">The skill list and its three tools add a few hundred prompt tokens to each chat request on a node model, also when cluster tools are off. With this off, chats use no skills at all, not even one picked with ＋ or /.</p>
           <label class="check"><input type="checkbox" id="set-chatweb"> Let chats search the web (free with the local model; about $0.01 per search with Claude, counted in Spending and the monthly cap)</label>
           <label for="set-chatsearchwith">Search with</label>
