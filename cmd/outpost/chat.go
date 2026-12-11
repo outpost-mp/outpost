@@ -860,13 +860,21 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	name := c.nodeLabel(node)
 	hist = append([]ChatMessage(nil), hist...)
 	clipForContext(hist, max((ctxTok-maxOut)*3-len(hist[0].Content)-2000, 2000)) // a long document must still leave room
+	// The last prompt this answer was made from and what came back, for the
+	// memory question to carry on from.
+	var sent []ChatMessage
+	var sentOut *InferenceOutput
 	infer := func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
 		if run != nil && run.onRun != nil {
 			run.onRun("") // back to answering after a run
 		}
 		live := taskLive.begin("chat_"+chatID, "", "Chat", name, false)
 		defer live.End()
-		return c.runChatJob(ctx, node, name, c.withChatKV(chatID, node, spec), live)
+		out, err := c.runChatJob(ctx, node, name, c.withChatKV(chatID, node, spec), live)
+		if err == nil && out != nil {
+			sent, sentOut = spec.Messages, out
+		}
+		return out, err
 	}
 	var thinkNote, contNote string
 	infer = withThinkBudget(infer, maxOut, &thinkNote)
@@ -933,7 +941,17 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			}
 		}
 		plain := func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
-			return c.runInferenceJob(ctx, node, memoryOnChat(spec, fitHistory(hist, (ctxTok-maxOut)*3), text), "Chat: memory", 2*time.Minute)
+			// Carry on from the prompt the node just read, so it reads nothing
+			// again and the chat keeps its slot and its cache.
+			from, said := fitHistory(hist, (ctxTok-maxOut)*3), text
+			if len(sent) > 0 && sentOut != nil && strings.TrimSpace(sentOut.Text) != "" && len(sentOut.ToolCalls) == 0 {
+				from, said = sent, sentOut.Text
+			}
+			spec, on := memoryOnChat(spec, from, said)
+			if on {
+				spec = c.withChatKVSide(chatID, node, spec)
+			}
+			return c.runInferenceJob(ctx, node, spec, "Chat: memory", 2*time.Minute)
 		}
 		msg.Suggest = suggestMemory(ctx, plain, owner, c.mem().forScope(c.chatOwnerOf(chatID), pj.memScope()))
 	}

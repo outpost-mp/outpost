@@ -118,6 +118,66 @@ func kvController(t *testing.T) (*Controller, func() []KVDrop) {
 	}
 }
 
+// Web search for a small model adds the results to the person's last message
+// for one request; the chat stores the message without them. That must not
+// end the cache (it did on the lab, every turn), while an edit still must.
+func TestKVSearchResultsKeepTheCache(t *testing.T) {
+	c, drops := kvController(t)
+	c.chats["c1"] = &Chat{ID: "c1"}
+	sys, u1 := ChatMessage{Role: "system", Content: "s"}, ChatMessage{Role: "user", Content: "what is new"}
+	asked := u1
+	asked.addOwn("\n\n---\nWeb search results: a, b, c")
+	if asked.own != len(u1.Content) || !strings.HasPrefix(asked.Content, u1.Content) {
+		t.Fatalf("addOwn: %+v", asked)
+	}
+	s1 := c.withChatKV("c1", "n", InferenceSpec{Messages: []ChatMessage{sys, asked}})
+	// The memory question rides on that very prompt.
+	memq := ChatMessage{Role: "user", Content: memorySuggestSystem + "\n\nKnown facts:", own: -1}
+	side := c.withChatKVSide("c1", "n", InferenceSpec{Messages: []ChatMessage{sys, asked, {Role: "assistant", Content: "a1"}, memq}})
+	if side.KV == nil || side.KV.ID != s1.KV.ID {
+		t.Fatal("the memory question must use the chat's cache")
+	}
+	// Next turn: the stored message has no results; new results ride on the new question.
+	u2 := ChatMessage{Role: "user", Content: "and then"}
+	u2.addOwn("\n\n---\nWeb search results: d")
+	s2 := c.withChatKV("c1", "n", InferenceSpec{Messages: []ChatMessage{sys, u1, {Role: "assistant", Content: "a1"}, u2}})
+	if s2.KV == nil || s2.KV.ID != s1.KV.ID {
+		t.Fatal("search results added to a message ended the chat's cache")
+	}
+	if d := drops(); len(d) != 0 {
+		t.Fatalf("drops without a reason: %+v", d)
+	}
+	// A memory question that does not continue the chat runs without a cache and drops nothing.
+	if got := c.withChatKVSide("c1", "n", InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: "other"}, memq}}); got.KV != nil {
+		t.Error("a side request that does not continue the chat got its cache")
+	}
+	if got := c.withChatKVSide("c2", "n", InferenceSpec{Messages: []ChatMessage{sys, memq}}); got.KV != nil {
+		t.Error("a side request made a cache for a chat that has none")
+	}
+	if s := c.withChatKV("c1", "n", InferenceSpec{Messages: []ChatMessage{sys, u1, {Role: "assistant", Content: "a1"}, u2}}); s.KV == nil || s.KV.ID != s1.KV.ID || len(drops()) != 0 {
+		t.Fatal("a side request ended the chat's cache")
+	}
+	// The person edits the question that had results: that ends it.
+	edited := ChatMessage{Role: "user", Content: "and then?"}
+	edited.addOwn("\n\n---\nWeb search results: d")
+	s3 := c.withChatKV("c1", "n", InferenceSpec{Messages: []ChatMessage{sys, u1, {Role: "assistant", Content: "a1"}, edited}})
+	if s3.KV == nil || s3.KV.ID == s1.KV.ID || len(drops()) != 1 {
+		t.Fatal("an edited question kept its cache")
+	}
+	// Marks: the person's part alone decides, in place.
+	plain, added := kvMarks([]ChatMessage{sys, u1}), kvMarks([]ChatMessage{sys, asked})
+	if !kvContinues(added, plain) || kvOwnPart(added[1]) != kvOwnPart(plain[1]) || added[1] == plain[1] {
+		t.Error("marks of a message with and without the addition")
+	}
+	if kvContinues(added, kvMarks([]ChatMessage{sys})) || kvContinues(added, kvMarks([]ChatMessage{sys, {Role: "assistant", Content: "what is new"}})) {
+		t.Error("the person's message must still be there, in place and in its role")
+	}
+	// Text the person typed after their own part's end is theirs only if it is in the stored message.
+	if kvContinues(kvMarks([]ChatMessage{sys, {Role: "user", Content: "what is new, and my secret"}}), plain) {
+		t.Error("a shortened message of the person kept the cache")
+	}
+}
+
 func TestChatKVKeysAndRotation(t *testing.T) {
 	c, drops := kvController(t)
 	c.chats["c1"], c.chats["c2"] = &Chat{ID: "c1"}, &Chat{ID: "c2"}

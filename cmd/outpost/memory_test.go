@@ -103,12 +103,16 @@ func TestSuggestMemory(t *testing.T) {
 func TestMemoryOnChatKeepsChatPrefix(t *testing.T) {
 	hist := []ChatMessage{{Role: "system", Content: "s"}, {Role: "user", Content: "q"}}
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: memorySuggestSystem}, {Role: "user", Content: "Known facts:"}}}
-	got := memoryOnChat(spec, hist, "a").Messages
+	on, ok := memoryOnChat(spec, hist, "a")
+	got := on.Messages
+	if !ok || got[3].own >= 0 {
+		t.Fatal("the memory question must be marked as Outpost's own")
+	}
 	if len(got) != 4 || got[0].Content != "s" || got[1].Content != "q" || got[2].Role != "assistant" || got[2].Content != "a" || got[3].Role != "user" {
 		t.Fatalf("%+v", got)
 	}
 	other := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "x"}}}
-	if len(memoryOnChat(other, hist, "a").Messages) != 1 {
+	if o, ok := memoryOnChat(other, hist, "a"); ok || len(o.Messages) != 1 {
 		t.Fatal("unrelated call changed")
 	}
 }

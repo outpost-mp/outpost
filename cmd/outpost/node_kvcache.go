@@ -368,6 +368,14 @@ func (st *kvState) worth(tokens int) bool {
 	return tokens >= kvUnknownSpeed
 }
 
+// whyNot says why worth refused a cache of tokens, for the log.
+func (st *kvState) whyNot(tokens int) string {
+	if st.speed > 0 && tokens >= kvMinTokens {
+		return fmt.Sprintf("%d tokens, which this node reads again in %.1fs (kept from %.0fs)", tokens, float64(tokens)/st.speed, kvMinSeconds)
+	}
+	return fmt.Sprintf("%d tokens is too few to be worth a file", tokens)
+}
+
 // kvModelSig names the model file and the settings a cache depends on.
 func kvModelSig(ml ModelLoad, modelPath string, rt *runtimeRecord) string {
 	h := sha256.New()
@@ -539,6 +547,8 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 			if err := l.n.kvSave(ctx, st, srv, slot, prev); err != nil {
 				log.Printf("chat cache %s… was not saved: %v", prev.owner[:8], err)
 			}
+		} else if prev.owner != "" && prev.dirty {
+			log.Printf("chat cache %s… was not kept: %s", prev.owner[:8], st.whyNot(prev.tokens))
 		}
 		if ref != nil {
 			if tokens, err := l.n.kvRestore(ctx, st, srv, slot, ref); err != nil {
@@ -622,7 +632,11 @@ func (n *Node) kvBeforeStop(st *kvState, srv kvServer) {
 	ctx, cancel := context.WithTimeout(context.Background(), kvStopBudget)
 	defer cancel()
 	for i, s := range st.slots {
-		if s.busy || s.owner == "" || !s.dirty || s.session || !st.worth(s.tokens) {
+		if s.busy || s.owner == "" || !s.dirty || s.session {
+			continue
+		}
+		if !st.worth(s.tokens) {
+			log.Printf("chat cache %s… was not kept at the unload: %s", s.owner[:8], st.whyNot(s.tokens))
 			continue
 		}
 		if ctx.Err() != nil {

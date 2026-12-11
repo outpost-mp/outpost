@@ -451,7 +451,7 @@ func (c *Controller) searchOnce(ctx context.Context, hist []ChatMessage) ([]Chat
 	}
 	out := append([]ChatMessage(nil), hist...)
 	last := len(out) - 1
-	out[last].Content += "\n\n---\nWeb search results for this question (" + engine + "):\n" + formatResults(res) + "\n" + chatSearchOnceSystem
+	out[last].addOwn("\n\n---\nWeb search results for this question (" + engine + "):\n" + formatResults(res) + "\n" + chatSearchOnceSystem)
 	return out, st
 }
 

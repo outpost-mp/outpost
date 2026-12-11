@@ -673,6 +673,21 @@ type ChatMessage struct {
 	ToolCalls  []WireToolCall `json:"tool_calls,omitempty"`   // assistant turn that called tools
 	ToolCallID string         `json:"tool_call_id,omitempty"` // tool turn answering one call
 	Reasoning  string         `json:"reasoning,omitempty"`    // assistant turn: its thinking, passed on as reasoning_content (chat auto-continue)
+	// own is for the controller's chat cache check only (kvMarks) and is never
+	// sent: 0 means the whole message is the person's or the instructions' own
+	// text; above 0, only that many bytes at the start are, and the rest was
+	// added by Outpost for this one request (web search results, named files);
+	// below 0, the whole message is Outpost's own (the memory question).
+	own int
+}
+
+// addOwn appends text Outpost adds to a message for one request, and
+// remembers where the person's own text ended.
+func (m *ChatMessage) addOwn(extra string) {
+	if m.own == 0 {
+		m.own = len(m.Content)
+	}
+	m.Content += extra
 }
 
 type InferenceParams struct {
