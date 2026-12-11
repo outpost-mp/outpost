@@ -22,7 +22,7 @@ function benchLine(n, loaded, ready) {
 
 // Nodes page views: List (grouped rows, details panel on the right) and the optional Detailed list
 // (short list on the left, the selected node's full card on the right). The old Grid view is gone.
-const NODE_VIEWS = ['list', 'detail'];
+const NODE_VIEWS = ['list', 'detail', 'settings']; // settings: the Settings table (nodesettings.js)
 let nodeView = 'list', nodeSel = null, nodeLabel = '';
 let nodeQuery = '', nodeChip = 'all', nodeSort = 'status';
 try { const v = localStorage.getItem('outpost.nodeSort'); if (['status', 'name', 'speed'].includes(v)) nodeSort = v; } catch (e) { /* storage blocked */ }
@@ -226,8 +226,8 @@ function renderNodes() {
   const online = nodes.filter((n) => n.online).length;
   setHTML('node-count', nodes.length ? `${online} of ${nodes.length} online` : '');
   if (nodeView === 'detail' && !showDetailed) nodeView = 'list';
-  // The List / Detailed list switch only shows when the Detailed list is turned on in Settings.
-  const tog = $('node-view-toggle'); if (tog) tog.hidden = !showDetailed;
+  // List / Settings always; Detailed list only when it is turned on in Settings.
+  const dt = document.querySelector('#node-view-toggle [data-node-view="detail"]'); if (dt) dt.hidden = !showDetailed;
   document.querySelectorAll('[data-node-view]').forEach((b) => b.classList.toggle('on', b.dataset.nodeView === nodeView));
   if (!nodes.length) { setHTML('node-summary', ''); $('node-filter').classList.add('hidden'); setHTML('nodes', `<div class="empty u16">No nodes yet. Click <b>Add node</b> to get the install command.</div>`); return; }
   const labels = state.labels || [];
@@ -245,7 +245,7 @@ function renderNodes() {
   renderNodeFilter(nodes, rows, labels, dense);
   setHTML('node-summary', clusterSummary(nodes));
   const body = !shown.length ? `<div class="empty u16">No nodes match. <button class="small" data-act="node-clear">Clear filters</button></div>`
-    : nodeView === 'detail' ? nodeDetailView(shown) : nodeListView(shown, dense);
+    : nodeView === 'detail' ? nodeDetailView(shown) : nodeView === 'settings' ? nodeSettingsTable(shown) : nodeListView(shown, dense);
   setHTML('nodes', chips + toolRecBanners() + (filtering && shown.length ? `<div class="sub nf-count">Showing ${shown.length} of ${nodes.length} nodes · <a href="#" data-act="node-clear">Clear filters</a></div>` : '') + body);
   renderNodeDrawer(shown);
   renderNodeBulk(shown);

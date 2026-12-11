@@ -38,6 +38,7 @@ function renderNodeBulk(shown) {
     <b>${ns.length} selected</b>
     ${shown && shown.length && !allShown ? `<a href="#" data-nk="all">Select all ${shown.length} shown</a>` : ''}
     <span class="nk-sep"></span>
+    <button class="small" data-nk="set" ${nkBusy ? 'disabled' : ''} title="Change one setting on every selected node">Set…</button>
     <select class="small" data-nk="pause" aria-label="Pause the selected nodes" ${p.pause.length && !nkBusy ? '' : 'disabled'}><option value="">Pause… (${p.pause.length})</option>
       <option value="drain">Finish current work, then pause</option><option value="now">Pause now (running work moves)</option><option value="drain:60">Pause for 1 hour</option><option value="drain:480">Pause for 8 hours</option></select>
     ${btn('resume', 'Resume', 'Accept new work again')}${btn('wake', 'Wake', 'Send Wake-on-LAN to the sleeping or offline nodes that support it')}${btn('unload', 'Unload model', 'Unload the loaded model')}${btn('update', 'Update', 'Update to the newest uploaded release: one node per platform first, the rest after it passes')}${btn('restart', 'Restart', 'Restart the Outpost service')}
@@ -104,6 +105,7 @@ document.addEventListener('click', (e) => {
   if (k === 'all') { document.querySelectorAll('#nodes .nk-box').forEach((b) => nkPicked.add(b.dataset.id)); renderNodes(); return; }
   if (k === 'clear') { nkPicked.clear(); nkResult = ''; renderNodes(); return; }
   if (k === 'pause') return; // the select's change event does the work
+  if (k === 'set') { openBulkSet(); return; } // nodesettings.js
   nkAction(k);
 }, true);
 document.addEventListener('change', (e) => {
