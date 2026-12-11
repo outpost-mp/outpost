@@ -15,7 +15,8 @@ import (
 // the controller every few minutes). It runs `caffeinate -i -w <our pid>`: the
 // idle-sleep assertion only, so the display can still sleep, and caffeinate
 // exits by itself when the node does. If caffeinate quits early it is started
-// again after a pause.
+// again after a pause. An update or rollback re-executes the node with the
+// same pid, so the caffeinate from before is reused rather than doubled.
 func keepAwake() {
 	const bin = "/usr/bin/caffeinate"
 	if _, err := os.Stat(bin); err != nil {
@@ -25,6 +26,10 @@ func keepAwake() {
 	pid := strconv.Itoa(os.Getpid())
 	logged := false
 	for {
+		if out, err := exec.Command("/bin/ps", "-axo", "ppid=,command=").Output(); err == nil && caffeinateFor(string(out), os.Getpid()) {
+			time.Sleep(time.Minute)
+			continue
+		}
 		start := time.Now()
 		err := exec.Command(bin, "-i", "-w", pid).Run()
 		if !logged || time.Since(start) > time.Hour {

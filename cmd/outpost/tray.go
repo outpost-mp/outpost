@@ -434,10 +434,14 @@ func openNodeConsoleLog(dataDir string) (*os.File, error) {
 	return os.OpenFile(consoleLogPath(nodeLogPath(dataDir)), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 }
 
-// dirHasFile reports whether dir lists a file called name. It needs only the right to list the folder, not
-// to read the file: on a Windows node the tray (running as the signed-in person) may list the node's folder
-// but not open node.json, which holds the node's key.
+// dirHasFile reports whether dir holds a file called name, without reading the file. On a Windows node the
+// tray (running as the signed-in person) may list the node's folder but not open node.json, which holds the
+// node's key. On a Mac the folder is root's with mode 0711 (install_launchd.go): the menu bar item may pass
+// through it but not list it, so a stat of the name comes first.
 func dirHasFile(dir, name string) bool {
+	if fi, err := os.Stat(filepath.Join(dir, name)); err == nil {
+		return !fi.IsDir()
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false

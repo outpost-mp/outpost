@@ -98,7 +98,7 @@ func withSearchBrief(hist []ChatMessage, brief string) []ChatMessage {
 	out := append([]ChatMessage(nil), hist...)
 	last := len(out) - 1
 	if out[last].Role == "user" {
-		out[last].Content = brief + "\n\n---\nUser question:\n" + out[last].Content
+		out[last].addFront(brief + "\n\n---\nUser question:\n")
 	}
 	return out
 }

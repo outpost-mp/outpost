@@ -273,6 +273,7 @@ function route() {
   clearTimeout(taskTimer);
   liveClose();
   if (onTask()) { taskDetail = null; threadReset(); tmDraft.restore('task:' + curTask()); autoGrow($('tm-text')); liveOpen(curTask()); pollTask(); }
+  nodeSettingsRoute(); // #/nodes/<id>/settings opens a node's All settings window (nodesettings.js); any other address closes it
   if (page === 'settings') loadSettings();
   if (page === 'spending') loadSpending();
   if (page === 'users') loadUsers();

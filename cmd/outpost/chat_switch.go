@@ -283,7 +283,7 @@ func (c *Controller) freeForModelsLocked(id string, n *NodeRec) int64 {
 // planChatLoad finds the cheapest way to get a model for need onto an allowed,
 // idle node, or says why it cannot. c.mu must not be held.
 func (c *Controller) planChatLoad(need string) (*chatLoadPlan, string) {
-	return c.planChatLoadWith(need, false)
+	return c.planChatLoadFor(need, "", false, false)
 }
 
 // whyNoOptIn is planChatLoad's reason when no node has chat switching turned on.
@@ -292,6 +292,12 @@ const whyNoOptIn = "no node allows chat to switch models (turn on Let chat switc
 // planChatLoadWith is planChatLoad; ignoreOptIn also considers nodes that have not allowed switching,
 // to show what turning it on would do (the "Allow" prompt). Nothing is changed by planning.
 func (c *Controller) planChatLoadWith(need string, ignoreOptIn bool) (*chatLoadPlan, string) {
+	return c.planChatLoadFor(need, "", false, ignoreOptIn)
+}
+
+// planChatLoadFor is planChatLoadWith for one named model (only != "": a role's
+// pinned model, or with anyKind a fallback, which need not suit need), or the best fit ("").
+func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn bool) (*chatLoadPlan, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := time.Now()
@@ -318,7 +324,7 @@ func (c *Controller) planChatLoadWith(need string, ignoreOptIn bool) (*chatLoadP
 			why = "chat switched a model on the node that allows it a moment ago"
 			continue
 		}
-		p, w := c.planOnNodeLocked(id, n, hb, need)
+		p, w := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "")
 		if p == nil {
 			why = w
 			continue
@@ -333,12 +339,7 @@ func (c *Controller) planChatLoadWith(need string, ignoreOptIn bool) (*chatLoadP
 	return best, ""
 }
 
-// planOnNodeLocked plans one node. c.mu must be held.
-func (c *Controller) planOnNodeLocked(id string, n *NodeRec, hb *Heartbeat, need string) (*chatLoadPlan, string) {
-	return c.planOnNodeFilter(id, n, hb, need, "", false)
-}
-
-// planOnNodeFilter is planOnNodeLocked for one named model (only != "") and,
+// planOnNodeFilter plans one node, for one named model (only != "") and,
 // with anyKind, without asking that it suits a need. c.mu must be held.
 func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need, only string, anyKind bool) (*chatLoadPlan, string) {
 	opts, buildOK := c.loadOptionsFor(id, 3)
@@ -499,10 +500,16 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 	if mode == placeLoaded {
 		return need, "", nil // Placement is "Loaded only": whatever is loaded answers
 	}
+	c.mu.Lock()
+	cfg := c.roleCfgLocked(needRole(need))
+	c.mu.Unlock()
 	for _, id := range c.workerNodes() {
 		c.mu.Lock()
 		hb := c.lastHB[id]
 		ok := hb != nil && hb.LoadedModel != "" && c.modelSuitsLocked(need, hb.LoadedModel)
+		if hb != nil && !ok {
+			ok, _ = c.roleServesLocked(cfg, need, hb.LoadedModel) // one of the role's fallbacks is loaded
+		}
 		c.mu.Unlock()
 		if ok {
 			return need, "", nil // a suitable model is loaded: nothing to do
@@ -513,7 +520,27 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 	c.mu.Lock()
 	admin := c.ownerIsAdminLocked(ch.Owner)
 	c.mu.Unlock()
-	plan, why := c.planChatLoad(need)
+	// The role's pinned model (or the best fit), then its fallbacks (roleChain).
+	chain := roleChain(cfg)
+	plan, why := c.planChatLoadFor(need, cfg.Model, false, false)
+	fbWhy := "" // why the first choice was passed over, when a fallback is planned instead
+	if (plan == nil && why != whyNoOptIn) || (plan != nil && len(plan.Removals) > 0 && !admin) {
+		first := firstNonEmpty(cfg.Model, "a "+need+" model")
+		reason := why
+		if plan != nil {
+			first, reason = plan.Label, "making room for it would remove models, which only an admin's chat may do"
+		}
+		if fb := c.planFallback(need, chain, map[string]bool{}, admin, mode); fb != nil {
+			plan, why, fbWhy = fb, "", fmt.Sprintf("%s could not be placed (%s)", first, reason)
+		} else if plan == nil && cfg.Model != "" {
+			// No fallback can go ahead by itself: the best fit, through the usual prompts, as before roles had fallbacks.
+			if p, w := c.planChatLoadFor(need, "", false, false); p != nil {
+				plan, why, fbWhy = p, "", fmt.Sprintf("%s could not be placed (%s)", first, reason)
+			} else {
+				why = w
+			}
+		}
+	}
 	if plan == nil && why == whyNoOptIn && !admin {
 		return need, fmt.Sprintf("Wanted a %s model; no node lets chat switch models (an admin can turn that on on the Nodes page), so the loaded model answered.", need), nil
 	}
@@ -526,10 +553,10 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 	}
 	if plan == nil && why == whyNoOptIn {
 		// Nothing may switch yet: say what turning it on would do, and ask once instead of just refusing.
-		if offer, _ := c.planChatLoadWith(need, true); offer != nil {
+		if offer, _ := c.planChatLoadFor(need, cfg.Model, false, true); offer != nil {
 			switch c.askAllow(ctx, chatID, need, offer) {
 			case "allow_node", "allow_all":
-				plan, why = c.planChatLoad(need)
+				plan, why = c.planChatLoadFor(need, cfg.Model, false, false)
 			case "cancel":
 				c.setChatPrompt(chatID, nil)
 				return need, "", &ChatMsg{Role: "assistant", Error: "Cancelled. Nothing was changed on the node."}
@@ -550,6 +577,9 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 	}
 	fallback := c.loadedFallback()
 	plan.Why = fmt.Sprintf("for a %s chat message", need)
+	if fbWhy != "" {
+		plan.Why += ", fallback: " + fbWhy
+	}
 	// Automatic placement: a download under the limit, and the safe removals it
 	// needs, go ahead without a prompt. Anything bigger still asks.
 	autoGo := mode == placeAuto && plan.Bytes <= placementAutoBytes(c.currentSettings())
@@ -588,9 +618,74 @@ func (c *Controller) chatSwitch(ctx context.Context, chatID, pref string, hist [
 	case errors.Is(ctx.Err(), context.Canceled):
 		return need, "", &ChatMsg{Role: "assistant", Error: "stopped"}
 	case err != nil:
-		return need, fmt.Sprintf("Could not load %s on %s (%v); answered with the loaded model.", plan.Label, plan.NodeName, err), nil
+		failed := fmt.Sprintf("Could not load %s on %s (%v)", plan.Label, plan.NodeName, err)
+		return c.loadFallbackAfter(ctx, chatID, need, chain, plan, failed, admin, mode)
+	case fbWhy != "":
+		return need, fmt.Sprintf("Loaded the fallback %s on %s for this %s message: %s.", plan.Label, plan.NodeName, need, fbWhy), nil
 	}
 	return need, fmt.Sprintf("Loaded %s on %s for this %s message.", plan.Label, plan.NodeName, need), nil
+}
+
+// roleChain is the order chat tries models in for a role: its pinned model (""
+// is the best fit), then its fallbacks, then, when it is pinned, the best fit as
+// the last resort, which is what chat did before roles had fallbacks.
+func roleChain(cfg RoleCfg) []string {
+	chain := append([]string{cfg.Model}, cfg.Fallbacks...)
+	if cfg.Model != "" {
+		chain = append(chain, "")
+	}
+	return chain
+}
+
+// planFallback plans the first model after chain[0] that can go ahead without
+// a prompt: already on a node's disk, or (in Automatic placement) a download
+// under the limit; removals only for an admin's chat. Models in tried are
+// skipped, and the entry a plan comes from is added to tried (the best fit, "",
+// is planned once only, so a run of failed loads cannot walk the whole library).
+// Nothing is changed by planning.
+func (c *Controller) planFallback(need string, chain []string, tried map[string]bool, admin bool, mode string) *chatLoadPlan {
+	limit := placementAutoBytes(c.currentSettings())
+	for _, m := range chain[1:] {
+		if tried[m] {
+			continue
+		}
+		p, _ := c.planChatLoadFor(need, m, true, false)
+		if p == nil || tried[p.Model] || (len(p.Removals) > 0 && !admin) || (p.Download && (mode != placeAuto || p.Bytes > limit)) {
+			continue
+		}
+		tried[m] = true
+		return p
+	}
+	return nil
+}
+
+// loadFallbackAfter tries the role's fallbacks in order after a load failed,
+// and says in the answer's note what happened. Each model is tried once.
+func (c *Controller) loadFallbackAfter(ctx context.Context, chatID, need string, chain []string, failed *chatLoadPlan, why string, admin bool, mode string) (string, string, *ChatMsg) {
+	tried := map[string]bool{failed.Model: true}
+	for {
+		fb := c.planFallback(need, chain, tried, admin, mode)
+		if fb == nil {
+			return need, why + "; answered with the loaded model.", nil
+		}
+		tried[fb.Model] = true
+		fb.Why = fmt.Sprintf("for a %s chat message, fallback: %s failed to load on %s", need, failed.Label, failed.NodeName)
+		c.setChatPrompt(chatID, &ChatPrompt{State: "working", Need: need, Node: fb.Node, NodeName: fb.NodeName, Model: fb.Model, Label: fb.Label,
+			Bytes: fb.Bytes, Download: fb.Download, Removals: fb.Removals, Loaded: c.loadedFallback(),
+			Text: fmt.Sprintf("%s could not load; loading its fallback %s on %s…", failed.Label, fb.Label, fb.NodeName)})
+		err := c.runChatLoad(ctx, fb)
+		c.setChatPrompt(chatID, nil)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return need, "", &ChatMsg{Role: "assistant", Error: "stopped"}
+		}
+		if err != nil && ctx.Err() != nil {
+			return need, why + "; ran out of time before its fallbacks could load, so the loaded model answered.", nil
+		}
+		if err == nil {
+			return need, fmt.Sprintf("%s, so its fallback %s was loaded on %s for this %s message.", why, fb.Label, fb.NodeName, need), nil
+		}
+		why += fmt.Sprintf(", nor its fallback %s on %s (%v)", fb.Label, fb.NodeName, err)
+	}
 }
 
 // askChat shows the prompt and waits for go, loaded or cancel, or the timer.
