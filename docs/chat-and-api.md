@@ -139,6 +139,16 @@ saved with the chat on the controller (`chats/<id>-images/`), shown again when y
 with the chat. A node gets them only inside the request, in memory, and keeps nothing. Later messages
 resend only the newest 3 images, so a long chat does not fill the model's context.
 
+**Opening files without leaving Outpost.** A click on a picture (an attached image, a picture a code run
+made, a screenshot on a project, a generated image) or on a viewable file (a run's CSV, JSON or text
+output, an attached document's **Text**, a text, CSV, JSON or Markdown file in an Artifacts folder) opens
+it in a viewer over the page, not in a new browser tab. Pictures and video are shown large, sound gets a
+player, CSV and TSV become a table (first 1000 rows), JSON is laid out with indents, and text and code
+get line numbers (first 2 MB). The ← and → keys, or the side buttons, move to the other files on the
+same page; Esc, ✕ or a click on the dark background closes it. **Download** and **Open in new tab** are
+in its top bar, and Ctrl-click (⌘-click on a Mac) or middle-click still opens a tab. PDF, Word, Excel,
+archives and models keep their own behaviour (a download, or the file browser's text view).
+
 **Documents in chats.** **Add from link** in the ＋ menu fetches a web page (as readable text, named by its title), a PDF, or a Word, Excel, OpenDocument, CSV or text file from a link and adds it as one of the message's documents. Links to internal addresses are refused unless Settings allows them; A **YouTube link** gives the video's captions as a text document (title, link, then the text in 30-second paragraphs with the time at the start; a person-written English track is preferred, then English automatic captions, then the first track). This reads YouTube's watch page without a key, so it is best effort: a video with no captions, or a change in YouTube's page, gives a plain error, and the caption address is only followed on youtube.com. **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
 together: PDF, Word (`.docx`), Excel (`.xlsx`), OpenDocument text (`.odt`), CSV, and plain-text or source files such as JSON, YAML, XML, logs, Markdown and code (read as UTF-8 text, as they are). You can drop files anywhere over the chat window, not only on the composer. The controller reads
 each into plain text when you send (a pure-Go reader, nothing to install): PDF text with `[page N]`
