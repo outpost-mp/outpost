@@ -50,7 +50,47 @@ tokens or more) it waits a few seconds, otherwise any free node answers. Long ch
 four turns instead of one message per turn, so the start of the prompt stays the same for several messages. Under
 each answer, *N of M prompt tokens reused* shows how much the node did not have to read again (*N prompt tokens, none reused* when nothing was reused or the
 node's llama.cpp build does not report it, and the node's log says which; the count comes from the progress report, the usage block or the timings block, whichever the build sends). The non-streaming `/v1/chat/completions` answer carries the same number as `usage.prompt_tokens_details.cached_tokens`. The "remember this?" check that runs after early answers continues the same chat prompt, so it does not push the chat out of the node's cache. With a thinking model (Qwen3 and similar) the reply the model just wrote is not reused on the next message: its chat template drops the earlier thinking when the history is sent back, so only the prompt up to that reply is reused. Plain models reuse the whole earlier turn. **Answer length.** One chat answer may use about a quarter of the model's context (4,096 to 16,384 tokens, never more than half the context), and never more than the node can write in about 10 minutes at its measured speed, so a slow node ends an answer itself before the 15-minute chat timeout. A thinking model may spend about 55% of that on thinking; if it has not started answering by then, it is stopped and asked again to answer directly, with a note under the answer. If an answer hits the limit, Outpost carries it on by itself, up to three times (it asks the model to continue and joins the pieces; the previous thinking is passed back along with the answer so far, though whether the model's chat template keeps it depends on the model). It stops early when the context has no room left, when a round adds nothing, or when the chat has used half its 15-minute timeout; a note under the answer says how many times it carried on. If it is still cut off after that, the **Continue** button under it asks the model to carry on. If a thinking model uses the whole length limit on thinking, the answer says so instead of showing an empty cut-off. **Thinking is folded.** A thinking model's thinking is kept with its answer and shown behind a closed line above it ("Thinking… 18 s" while it thinks, "Thought for 21 s" afterwards); click the line to read it. Thinking is never sent back to the model as part of later messages. **The answer is folded while it is written.** The text a model is writing stays behind a closed line ("Writing the answer… 120 words · 14 s") and appears in the page when it is complete; click the line to watch it arrive. While a model works, a green bar under the answer says what it is doing: reading your message (the bar fills as the prompt is read), thinking, writing (with its speed), waiting for a free node, or running code. The cache is only a speed-up and is kept in the node's memory
-only: nothing is saved to disk, and a model switch, idle unload or restart simply starts it again.
+only on its own: a model switch, idle unload or restart starts it again, unless chat caches (next section) saved it.
+
+### Chat caches on nodes
+
+A node can also save what its model has read of a chat to a file and load it back when the chat returns, so the
+chat does not have to be read again from the start. Without this the cache is lost whenever another request takes
+the chat's place on the model (a second person chatting, a task) or the model unloads. It helps most with long
+chats and on nodes without a GPU, where reading a long chat again can take minutes.
+
+- **When a cache is saved.** When another request needs the place a chat's cache occupies, and before a model
+  unloads (idle unload, a model switch, an unload from the Nodes page; the unload waits at most 20 seconds for
+  this). A cache is only saved when reading the chat again would take the node about 5 seconds or more (and never
+  under 1,000 prompt tokens). Nothing is written while a chat simply continues.
+- **Who can read it.** Each chat has a random 256-bit key and a random cache id of its own, kept only on the
+  controller (`kvkeys.json` in its data folder, readable by the Outpost account only). The controller sends them with
+  that chat's requests; the node keeps the key in memory while the chat's cache is in use and never writes or
+  logs it. The file on the node (`kvcache/` in its data folder) is AES-256-GCM, bound to the model it was made
+  with, and does not open if it was cut short or changed. Another person who uses the node, a copied disk or a
+  backup of the node gets nothing readable.
+- **What it does not protect.** While a node is answering, the chat is unencrypted in its RAM and GPU memory, as
+  it always is, so an administrator of that node could read it there. Only special confidential-computing hardware
+  closes that gap. The file name, size, time and model name are visible on the node.
+- **No unencrypted copy on a disk.** llama.cpp can only write a plain file, so the node points it at a private
+  folder in RAM (under `/run`), encrypts from there to disk and deletes the RAM copy. `/dev/shm` is not used,
+  because the commands a node runs for tasks and chats can read it. That is why this works on **Linux nodes only**,
+  and only where the node can write to `/run` (a node installed as a service can; the node built into the
+  controller cannot): Windows and macOS have no such folder, and Outpost does not fall back to a disk.
+- **When a cache is deleted.** When its chat is deleted (the key is deleted, which makes every copy unreadable,
+  and the nodes are told to delete the file). When you edit or delete one of your messages in the chat or change
+  its instructions (the chat gets a new key, so removed text does not stay in a file). When the setting changes.
+  After 30 days without use. And to make room, see below.
+- **The setting** (Settings → Models → *Chat caches on nodes*): *Keep until the chat is deleted* (the default),
+  *Session only* (also deleted when the model unloads or the node restarts), or *Off*.
+- **Disk space.** Chat caches count toward a node's storage limit and show as *Chat caches* in its storage bar.
+  They can be large: roughly 100 to 300 KB per prompt token, so several GB for a long chat on a big model. When
+  room is needed, stored models that are not in use and can be restored are removed first (by the same rules as
+  for a model copy), then chat caches, least recently used first. A cache never stops a model from being stored
+  or loaded: if there is no room for a cache, it is simply not kept.
+- **Not covered yet.** Requests through the API and tasks, pooled models, models loaded with an image projector
+  (vision), and chats that include an image. A cache is tied to the node that made it; if the chat is answered on
+  another node it is read from the start there.
 
 **If a node drops out while answering,** the chat carries on: once the node has been offline for about 8 seconds,
 the controller drops the partial text, picks another node and answers again from the chat history it holds

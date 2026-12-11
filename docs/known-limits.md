@@ -61,3 +61,12 @@ llama.cpp's Linux arm64 releases need glibc 2.38 (Ubuntu 24.04). A node on an ol
 - Which audio formats an audio file can be depends on the browser (MP3, WAV, OGG and FLAC are safe; M4A and AAC depend on the system on Firefox for Linux). Decoding a long file needs memory in the browser.
 - Transcription quality of the small Qwen3-ASR 0.6B model has not been measured on this cluster; the 1.7B model may be better for noisy audio.
 - Nodes older than this version are skipped for speech.
+
+## Chat caches on nodes
+
+- Linux nodes only, and only where the node can write to `/run` (not the node built into the controller): the unencrypted copy llama.cpp writes must sit in RAM, out of reach of the commands the node runs, and Windows and macOS have no such folder.
+- A node administrator can still read a chat while the model is answering it (it is in RAM and GPU memory unencrypted). The kernel may move the short-lived RAM copy to swap under memory pressure; use encrypted swap or no swap on a shared machine.
+- A node that was offline when a chat was deleted keeps the (unreadable) file until it is 30 days old.
+- A node that is killed in the middle of saving or loading a cache (power loss does not count: RAM is cleared) can leave the unencrypted copy in its private folder under `/run` (readable by the node's account only) until the node starts again, which deletes it.
+- A saved cache briefly needs as much free RAM as its size; with too little, it is not saved or loaded and the chat is read from the start.
+- Never run with a real model in the build environment: the save and load calls, the sizes and the time saved are untested on real nodes.

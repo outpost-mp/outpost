@@ -222,6 +222,8 @@ type llamaMgr struct {
 	wakeMu    sync.Mutex // one reload at a time
 	yieldMu   sync.Mutex // guards yield (gpu_yield.go)
 	yield     gpuYield
+
+	kv *kvState // chat caches of the running server (node_kvcache.go); nil when it has none
 }
 
 func newLlamaMgr(n *Node) *llamaMgr { return &llamaMgr{n: n} }
@@ -352,12 +354,15 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 	epoch := l.epoch
 	fwds := l.fwds
 	l.fwds = nil
+	kv, kvSrv := l.kv, l.kvServerLocked()
+	l.kv = nil // no request can take a slot from here on
 	l.mu.Unlock()
 	stopRPCForwards(fwds)
 	if cmd != nil {
 		l.n.pushHeartbeat()
 	}
 	if cmd != nil && cmd.Process != nil {
+		l.n.kvBeforeStop(kv, kvSrv) // seal the chats' caches while the server can still write them
 		_ = cmd.Process.Signal(osInterrupt())
 		select {
 		case <-exited:
@@ -366,6 +371,7 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 			<-exited
 		}
 	}
+	l.n.kvAfterStop(kv)
 	return epoch, true
 }
 
@@ -710,6 +716,10 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		args = append(args, "-c", strconv.Itoa(ml.Ctx*parallel))
 	}
 	args = append(args, "-np", strconv.Itoa(parallel))
+	kv := l.n.kvNew(ml, modelPath, rt, parallel)
+	if kv != nil {
+		args = append(args, "--slot-save-path", kv.dir+string(filepath.Separator))
+	}
 	args = append(args, servingArgs(ml)...)
 	if ml.Threads > 0 {
 		args = append(args, "-t", strconv.Itoa(ml.Threads))
@@ -745,6 +755,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	cmd.WaitDelay = 5 * time.Second // don't hang on output pipes a stray child keeps open
 	if err := cmd.Start(); err != nil {
 		stopRPCForwards(fwds)
+		l.n.kvAfterStop(kv)
 		return err
 	}
 	exited := make(chan struct{})
@@ -755,16 +766,20 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait() // watch has not started for this process, so this is the only Wait
 		stopRPCForwards(fwds)
+		l.n.kvAfterStop(kv)
 		return errSuperseded
 	}
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
 	l.key = key
 	oldFwds := l.fwds
 	l.fwds = fwds
+	oldKV := l.kv // a server that crashed: its caches went with it
+	l.kv = kv
 	l.gen++
 	gen := l.gen
 	l.mu.Unlock()
 	stopRPCForwards(oldFwds)
+	l.n.kvAfterStop(oldKV)
 	go l.watch(cmd, exited, gen, epoch, rt, ml, modelPath, restarts)
 	return nil
 }
@@ -925,6 +940,41 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 	if e := l.wake(spec.Model); e != nil {
 		return nil, e
 	}
+	// Chat caches (node_kvcache.go): choose the slot, save what another chat left
+	// on it and load this chat's saved cache, before the request runs.
+	// The node counts as busy from here to the end of the request. That includes
+	// saving and loading chat caches, which can take a while and happens before
+	// the request itself, so a load, an unload or the idle unload does not take
+	// the server away in the middle.
+	l.mu.Lock()
+	l.busy++
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		l.busy--
+		l.lastUsed = time.Now()
+		l.mu.Unlock()
+	}()
+	st, slot := l.kvAcquire(ctx, spec.KV)
+	if st == nil {
+		return l.chatSlot(ctx, spec, emit, prog, tool, nil, -1)
+	}
+	var last promptProgress
+	out, e := l.chatSlot(ctx, spec, emit, func(p promptProgress) {
+		last = p
+		if prog != nil {
+			prog(p)
+		}
+	}, tool, st, slot)
+	l.kvRelease(st, slot, out, last)
+	return out, e
+}
+
+// chatSlot is chatT on a slot the node chose (slot >= 0), or on one llama-server chooses.
+func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta), st *kvState, slot int) (*InferenceOutput, *ErrInfo) {
+	if e := l.wake(spec.Model); e != nil {
+		return nil, e
+	}
 	l.mu.Lock()
 	if l.cmd == nil || !l.ready {
 		l.mu.Unlock()
@@ -935,22 +985,21 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 		l.mu.Unlock()
 		return nil, errf("model_missing", true, "node has %s loaded, not %s", cur, spec.Model)
 	}
-	l.busy++
+	if l.kv != st {
+		slot = -1 // another server than the one the slot was chosen on (a crash and restart)
+	}
 	l.served++
 	l.lastUsed = time.Now()
 	model := l.model
 	l.mu.Unlock()
-	defer func() {
-		l.mu.Lock()
-		l.busy--
-		l.lastUsed = time.Now()
-		l.mu.Unlock()
-	}()
 
 	body := map[string]any{"messages": chatPayload(spec.Messages), "stream": true, "stream_options": map[string]bool{"include_usage": true},
 		"cache_prompt": true} // reuse the processed start of the prompt when it matches the last call on a slot
 	if prog != nil {
 		body["return_progress"] = true
+	}
+	if slot >= 0 {
+		body["id_slot"] = slot
 	}
 	if spec.Params.Temperature != nil {
 		body["temperature"] = *spec.Params.Temperature
@@ -1028,7 +1077,7 @@ func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reas
 		log.Printf("llama-server refused the JSON schema (%s); answering without it", strings.TrimSpace(string(msg)))
 		spec.Params.JSONSchema = nil
 		cancelReq()
-		return l.chatT(outer, spec, emit, prog, tool)
+		return l.chatSlot(outer, spec, emit, prog, tool, st, slot)
 	}
 	if resp.StatusCode != 200 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

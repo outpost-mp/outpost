@@ -99,7 +99,7 @@ var importedSettingFields = map[string]string{
 	"memory_off": "check", "keep_model_copies": "check", "model_source": "check", "memory_suggest_off": "check", "trusted_proxies": "check", "api_cors_origins": "check", "instance_name": "check", "instance_accent": "check",
 	"chat_instructions": "check", "chat_personas": "check", "pooling_enabled": "check", "auto_free_off": "check", "github_updates_off": "check",
 	"github_auto_install": "check", "github_check_hours": "check", "github_repo": "check", "update_host_kind": "check", "llama_build": "check",
-	"llama_repo": "check", "github_branch": "check", "sandbox": "check", "searxng_url": "check", "health_amber": "check", "health_red": "check", "idle_unload": "check",
+	"llama_repo": "check", "github_branch": "check", "sandbox": "check", "searxng_url": "check", "health_amber": "check", "health_red": "check", "idle_unload": "check", "kv_cache": "check",
 	"cleanup_days": "check", "cleanup_builds": "check", "placement": "check", "placement_auto_gb": "check", "roles": "check", "notify": "check",
 }
 
@@ -108,6 +108,7 @@ type importSideEffects struct {
 	poolingOff  bool
 	localNode   *bool
 	checkSource bool
+	kvChanged   bool // the chat cache setting changed: forget every key (controller_kvcache.go)
 }
 
 // cleanImportedSettingsLocked puts next (this controller's settings with the file's values laid over them)
@@ -160,6 +161,11 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 	}
 	if next.GitHubCheckHours != 0 && (next.GitHubCheckHours < ghMinHours || next.GitHubCheckHours > ghMaxHours) {
 		next.GitHubCheckHours = prev.GitHubCheckHours
+	}
+	if v := normKVMode(next.KVCache); v != "" {
+		next.KVCache = v
+	} else {
+		next.KVCache = prev.KVCache
 	}
 	if next.Sandbox != "" {
 		if v := normSandbox(next.Sandbox); v != "" {
@@ -258,6 +264,7 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 		}
 	}
 	// What the Settings handler does after saving.
+	fx.kvChanged = normKVMode(prev.KVCache) != normKVMode(next.KVCache)
 	fx.poolingOff = prev.PoolingEnabled != nil && *prev.PoolingEnabled && next.PoolingEnabled != nil && !*next.PoolingEnabled
 	if next.LocalNode != prev.LocalNode {
 		v := next.LocalNode
@@ -350,6 +357,9 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 	c.mu.Unlock()
 	if err != nil {
 		return
+	}
+	if fx.kvChanged {
+		go c.kvForgetAll()
 	}
 	if fx.poolingOff {
 		c.disablePooling()

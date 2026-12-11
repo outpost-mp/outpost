@@ -217,7 +217,10 @@ type Controller struct {
 	chatSw      chatSwitchState          // model switching for chat (chat_switch.go)
 	place       placementState           // model placement log (placement.go)
 	chatMu      sync.Mutex
-	mcpMuxOnce  sync.Once // in-process mux for MCP tools (mcp_server.go)
+	kvMu        sync.Mutex        // guards kvRecs and kvStale (controller_kvcache.go)
+	kvRecs      map[string]*kvRec // chat id -> its cache id and key; nil until first use
+	kvStale     bool              // the keys file was unreadable: tell the nodes to delete their caches
+	mcpMuxOnce  sync.Once         // in-process mux for MCP tools (mcp_server.go)
 	mcpMuxV     *http.ServeMux
 	groups      []Group // sidebar groups (groups.go), guarded by groupMu
 	groupMu     sync.Mutex
@@ -342,6 +345,7 @@ func runController(args []string) error {
 	go c.backupLoop()
 	go c.heartbeatLoop()
 	go c.storageLoop()
+	go c.kvLoop()
 	go c.digestLoop()
 	go c.weeklyLoop()
 	c.mu.Lock()

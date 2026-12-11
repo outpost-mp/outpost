@@ -13,7 +13,7 @@ failures and hands you a zip. It also does general chat (with documents, screens
 It is a single self-contained binary with two modes, and no other software to install:
 
 - **Controller**: the web UI, planning, job dispatch, and storage for models and releases. One per cluster.
-- **Node**: runs llama.cpp and commands for the controller. Keeps no job data after a job. As many as you like.
+- **Node**: runs llama.cpp and commands for the controller. Keeps no job data after a job, apart from chat caches that are encrypted with keys only the controller holds (you can turn them off). As many as you like.
 
 ![Chat in Task mode: the chat box with its task options, and sample tasks to start from](docs/images/task-mode-dark.png)
 
@@ -122,7 +122,7 @@ Outpost ships as one binary, and it is built so that most things you depend on c
 | **Models** | Downloaded from Hugging Face onto the node (or copied from another node). | When you pick a model. Nothing is bundled. |
 | **Toolchains** (Go, OpenSCAD) | Downloaded by the controller, checked against their published SHA-256, pushed to the nodes that run commands. | When you install them from the Nodes page. |
 
-The practical result: a new llama.cpp release (support for a new model family, a speed-up) reaches your nodes the next time they load a model, while an Outpost release is only needed for changes to Outpost. Nodes keep no job data, so none of this touches your work. The details, including pointing the update check at another repository, automatic install and rollback, are in [updates, security and operations](docs/operations.md).
+The practical result: a new llama.cpp release (support for a new model family, a speed-up) reaches your nodes the next time they load a model, while an Outpost release is only needed for changes to Outpost. Nodes keep no job data (only models, programs and encrypted chat caches), so none of this touches your work. The details, including pointing the update check at another repository, automatic install and rollback, are in [updates, security and operations](docs/operations.md).
 
 ## Platform status
 

@@ -1338,7 +1338,7 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .stor-bar { position: relative; height: 8px; border-radius: 4px; background: var(--bar); display: flex; overflow: hidden; }
 .stor-bar > i { display: block; height: 100%; flex: none; }
 .stor-bar.lim { box-shadow: inset -2px 0 0 var(--muted); }
-.sg-models { background: #7a5ad0; } .sg-pkgs { background: #d58a2e; } .sg-rt { background: #2fa59a; } .sg-other { background: #7b8190; }
+.sg-models { background: #7a5ad0; } .sg-pkgs { background: #d58a2e; } .sg-rt { background: #2fa59a; } .sg-kv { background: #c2528b; } .sg-other { background: #7b8190; }
 .stor-bar > i.hot { background: var(--warn); }
 .stor-leg { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 14px; }
 .stor-leg div { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; min-width: 0; white-space: nowrap; }
