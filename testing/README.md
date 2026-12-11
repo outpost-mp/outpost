@@ -114,6 +114,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `tokenscope.py` | Settings, Security: API token access is one choice (Chat only by default), each choice stores the right scope, Full access is stored as an empty scope like older tokens and is labelled "full access" in the list; light, dark and phone shots. Removes its tokens after. |
 | `chatmd.py` | Chat answers drawn as markdown (headings, lists, table, code with Copy, links); HTML in an answer stays text. Screenshots before and after. |
 | `chatpicker.py` | The chat model picker with many simulated nodes: one card per model, "Pick a specific model…", a chat sent to "this model, any free node". |
+| `fileview.py` | File viewer: picture thumbnails and `data-view` links open over the page (pictures, CSV table, JSON laid out, text with line numbers, 2 MB cut), ← / → / Esc, backdrop click, a PDF still downloads, Ctrl-click still opens a tab; light, dark and phone shots in `shots/fileview/`. |
 | `chatreact.py` | Reactions on answers: react, note a bad one, clear it; the next answer is told. |
 | `chatskills.py` | Chat skills: slim sidebar, the ＋ menu, skill chip, suggestion and confirm card, the Run code switch. |
 | `dropzone.py` | Drag and drop of release binaries onto the update bar's Details panel. |
