@@ -172,6 +172,24 @@ func TestKVSearchResultsKeepTheCache(t *testing.T) {
 	if kvContinues(added, kvMarks([]ChatMessage{sys})) || kvContinues(added, kvMarks([]ChatMessage{sys, {Role: "assistant", Content: "what is new"}})) {
 		t.Error("the person's message must still be there, in place and in its role")
 	}
+	// Text put in front (a search brief, a project's state) and behind, together.
+	both := u1
+	both.addOwn("\n\nfiles")
+	both = withSearchBrief([]ChatMessage{both}, "brief")[0]
+	if p, added := both.ownPart(); p != u1.Content || !added {
+		t.Fatalf("own part %q", p)
+	}
+	front := withSearchBrief([]ChatMessage{u1}, "brief")[0]
+	front.addOwn(" tail")
+	if p, _ := front.ownPart(); p != u1.Content {
+		t.Fatalf("own part %q", p)
+	}
+	if !kvContinues(kvMarks([]ChatMessage{sys, both}), plain) || !kvContinues(kvMarks([]ChatMessage{sys, front}), plain) {
+		t.Error("text in front of the person's message ended the cache")
+	}
+	if kvContinues(kvMarks([]ChatMessage{sys, both}), kvMarks([]ChatMessage{sys, {Role: "user", Content: "what is old"}})) {
+		t.Error("an edit under a brief kept the cache")
+	}
 	// Text the person typed after their own part's end is theirs only if it is in the stored message.
 	if kvContinues(kvMarks([]ChatMessage{sys, {Role: "user", Content: "what is new, and my secret"}}), plain) {
 		t.Error("a shortened message of the person kept the cache")

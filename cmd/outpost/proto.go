@@ -678,7 +678,30 @@ type ChatMessage struct {
 	// text; above 0, only that many bytes at the start are, and the rest was
 	// added by Outpost for this one request (web search results, named files);
 	// below 0, the whole message is Outpost's own (the memory question).
-	own int
+	// ownAt is where the person's text starts when Outpost put text in front
+	// of it (a search brief, a project's state).
+	own, ownAt int
+}
+
+// addFront puts text Outpost adds for one request in front of a message.
+func (m *ChatMessage) addFront(extra string) {
+	if m.own > 0 {
+		m.own += len(extra)
+	}
+	m.ownAt += len(extra)
+	m.Content = extra + m.Content
+}
+
+// ownPart is the person's own text in a message, and whether Outpost added anything around it.
+func (m ChatMessage) ownPart() (string, bool) {
+	from, to := m.ownAt, len(m.Content)
+	if m.own > 0 && m.own < to {
+		to = m.own
+	}
+	if from < 0 || from > to {
+		return m.Content, false
+	}
+	return m.Content[from:to], from > 0 || to < len(m.Content)
 }
 
 // addOwn appends text Outpost adds to a message for one request, and

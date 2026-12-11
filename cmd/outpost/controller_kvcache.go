@@ -145,8 +145,8 @@ func kvMarks(msgs []ChatMessage) []string {
 			role = "a" // Outpost's own question after an answer (memory); it is not kept in the chat
 		}
 		out[i] = role + kvHash(m, m.Content)
-		if role == "o" && m.own > 0 && m.own < len(m.Content) {
-			out[i] += kvHash(m, m.Content[:m.own])
+		if part, added := m.ownPart(); role == "o" && added {
+			out[i] += kvHash(m, part)
 		}
 	}
 	return out
