@@ -249,6 +249,8 @@ function renderNodes() {
   setHTML('nodes', chips + toolRecBanners() + (filtering && shown.length ? `<div class="sub nf-count">Showing ${shown.length} of ${nodes.length} nodes · <a href="#" data-act="node-clear">Clear filters</a></div>` : '') + body);
   renderNodeDrawer(shown);
   renderNodeBulk(shown);
+  nsetApply(); // an address like #/nodes/<id>/settings that arrived before the node list
+  renderNodeSettings();
 }
 
 // List details panel: clicking a row opens its full node card (the same nodeCard the Detailed list
@@ -282,7 +284,7 @@ function renderNodeDrawer(shown) {
       <div class="sub nv-ell">${h.agent_version ? 'v' + esc(h.agent_version) + ' · ' : ''}${esc(h.os ? h.os + '/' + h.arch : 'unknown')}${shown.length > 1 && at >= 0 ? ` · ${at + 1} of ${order.length}` : ''}</div></div>
       ${order.length > 1 ? nav(prev, 'Previous node', '‹') + nav(next, 'Next node', '›') : ''}
       <button class="small nd-x" data-act="node-drawer-close" title="Close (Esc)" aria-label="Close node details">✕</button></div>
-    <div class="nd-body">${nodeCard(n)}${nodeJobs(n)}</div>`);
+    <div class="nd-body">${nodePanel(n)}${nodeJobs(n)}</div>`);
 }
 document.addEventListener('keydown', (e) => {
   // Dialogs opened from the panel (Load model, Logs…) close first; they handle their own Escape.
@@ -493,7 +495,9 @@ async function detachEngine(id) {
   toast('Detached'); refresh();
 }
 
-function nodeCard(n) {
+// simple: the details panel's short version (nodesettings.js): live numbers and the model box
+// without the settings lines, which live in the All settings window.
+function nodeCard(n, simple) {
   const h = n.hello || {}, hb = n.online ? n.heartbeat : null, cpu = h.cpu || {};
   const os = h.os ? `${h.os}/${h.arch}` : 'unknown';
   const ramPct = hb && hb.ram_total_bytes ? (100 * hb.ram_used_bytes / hb.ram_total_bytes) : 0;
@@ -510,6 +514,19 @@ function nodeCard(n) {
   const stored = (h.models || []);
   const inUse = new Set([loaded, n.load_prefs && n.load_prefs.name].filter(Boolean));
   const needsVulkan = h.os === 'linux' && ((h.gpus || []).some((g) => g.vendor !== 'apple') || (h.integrated_gpus || []).length) && !h.vulkan_available;
+  // The settings lines below show in the full card (Detailed list) only; the details panel moves them to All settings.
+  const vllmSet = simple ? '' : `      <div class="sub u15" title="vLLM takes minutes to start again, so a vLLM model stays loaded unless you turn this on. The wait is the same as for llama.cpp models on this node.">Unloads when idle: ${n.engine_idle ? `${esc(n.idle_unload_effective || '1h')} · <a href="#" data-act="idle" data-id="${n.id}">change</a> · ` : 'off for vLLM · '}<a href="#" data-act="engine-idle" data-id="${n.id}" data-on="${n.engine_idle ? '' : '1'}">${n.engine_idle ? 'turn off' : 'turn on'}</a></div>
+      ${keepFreeLine(n, h)}`;
+  const llamaSet = simple ? '' : `      ${n.online ? `<div class="sub u15">Unloads when idle: ${esc(n.idle_unload_effective || '1h')}${n.idle_unload ? '' : ' (default)'} · <a href="#" data-act="idle" data-id="${n.id}">change</a></div>` : ''}
+      ${sleepLine(n, h)}
+      ${keepFreeLine(n, h)}
+      ${n.online ? `<div class="sub u15" title="Automatic: Outpost may load, download and remove models here when a chat, a task or the API needs one (see Ready models on the Models page). Manual: Outpost never changes this node's model.">Model control: ${(n.chat_switch === false && n.task_models === false) ? 'Manual' : 'Automatic'} · <a href="#" data-act="model-control" data-id="${n.id}">${(n.chat_switch === false && n.task_models === false) ? 'make automatic' : 'make manual'}</a></div>` : ''}
+      ${gpuCheckLine(n, h)}
+      ${specCheckLines(h)}
+      ${moeCheckLines(h)}
+      ${n.online ? `<div class="sub u15" title="Unloads the model while a game or other program keeps the GPU busy, and loads it again after five quiet minutes.">Yield GPU to other programs: ${(n.yield_gpu !== false) ? 'on' : 'off'} · <a href="#" data-act="yield" data-id="${n.id}">${(n.yield_gpu !== false) ? 'turn off' : 'turn on'}</a></div>` : ''}`;
+  const engineSet = simple ? '' : `      <div class="sub u15">${h.runtime ? `llama.cpp ${esc(h.runtime.build)} · ${esc(h.runtime.variant)}` : 'llama.cpp installs on first load'}${stored.length ? ' · stored: ' + stored.map((m) => `${esc(m.name)}${inUse.has(m.name) ? '' : ` <a href="#" data-act="rm-node-model" data-id="${n.id}" data-name="${esc(m.name)}" title="Delete from this node">×</a>`}`).join(', ') + (n.online ? ` · <a href="#" data-act="clean" data-id="${n.id}">clean up…</a>` : '') : ''}</div>
+      ${engineLine(n, false)}`;
   const modelBox = n.lending_to ? `<div class="model-box">
       <div class="row"><span class="dot ${hb && hb.rpc_endpoint ? 'on' : 'busy'}"></span><span class="grow">Lending memory to <b>${esc(n.lending_to)}</b>${hb && hb.rpc_endpoint ? '' : ' · starting'}</span></div>
       <div class="sub wrap u15">Its RAM${(h.gpus || []).length ? ' and VRAM' : ''} hold part of ${esc(n.lending_to)}'s model. Unload that model to get this node back.</div>
@@ -518,8 +535,7 @@ function nodeCard(n) {
       <div class="row"><span class="dot ${ready ? 'on' : 'busy'}"></span><span class="grow"><b>${esc(loaded)}</b> · ${hb.idle_unloaded ? '<span title="Stopped after sitting idle to free the GPU. It starts again on the next request, which takes a few minutes with vLLM.">idle, unloaded</span>' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'}</span>
         <button class="small" data-act="load" data-id="${n.id}">Change…</button><button class="small" data-act="unload" data-id="${n.id}">Unload</button></div>
       ${engineLine(n, true)}
-      <div class="sub u15" title="vLLM takes minutes to start again, so a vLLM model stays loaded unless you turn this on. The wait is the same as for llama.cpp models on this node.">Unloads when idle: ${n.engine_idle ? `${esc(n.idle_unload_effective || '1h')} · <a href="#" data-act="idle" data-id="${n.id}">change</a> · ` : 'off for vLLM · '}<a href="#" data-act="engine-idle" data-id="${n.id}" data-on="${n.engine_idle ? '' : '1'}">${n.engine_idle ? 'turn off' : 'turn on'}</a></div>
-      ${keepFreeLine(n, h)}
+      ${vllmSet}
       <div class="sub wrap u15">While a vLLM model is loaded it holds this node's GPU memory, so llama.cpp models cannot load here. Not on vLLM: memory pooling with other nodes and chat caches kept on the node.</div>
       ${hb.llama_error && !ready ? `<div class="note bad u15">${esc(hb.llama_error)}</div>` : ''}
       ${opView(n, true)}
@@ -533,25 +549,16 @@ function nodeCard(n) {
         ${n.online ? `${bestBtn(n)}<button class="small" data-act="load" data-id="${n.id}">${loaded ? 'Change' : 'Load model'}…</button>${loaded ? `<button class="small" data-act="unload" data-id="${n.id}">Unload</button>` : ''}` : ''}</div>
       ${recRow(n, loaded)}
       ${h.freed_note && Date.now() / 1000 - h.freed_at < 86400 ? `<div class="sub wrap u15" title="Removed automatically to make room for a model; it can be copied or downloaded again.">${esc(h.freed_note)} · ${ago(new Date(h.freed_at * 1000).toISOString())}</div>` : ''}
-      ${n.online ? `<div class="sub u15">Unloads when idle: ${esc(n.idle_unload_effective || '1h')}${n.idle_unload ? '' : ' (default)'} · <a href="#" data-act="idle" data-id="${n.id}">change</a></div>` : ''}
-      ${sleepLine(n, h)}
-      ${keepFreeLine(n, h)}
-      ${n.online ? `<div class="sub u15" title="Automatic: Outpost may load, download and remove models here when a chat, a task or the API needs one (see Ready models on the Models page). Manual: Outpost never changes this node's model.">Model control: ${(n.chat_switch === false && n.task_models === false) ? 'Manual' : 'Automatic'} · <a href="#" data-act="model-control" data-id="${n.id}">${(n.chat_switch === false && n.task_models === false) ? 'make automatic' : 'make manual'}</a></div>` : ''}
-      ${gpuCheckLine(n, h)}
-      ${specCheckLines(h)}
-      ${moeCheckLines(h)}
-      ${n.online ? `<div class="sub u15" title="Unloads the model while a game or other program keeps the GPU busy, and loads it again after five quiet minutes.">Yield GPU to other programs: ${(n.yield_gpu !== false) ? 'on' : 'off'} · <a href="#" data-act="yield" data-id="${n.id}">${(n.yield_gpu !== false) ? 'turn off' : 'turn on'}</a></div>` : ''}
+      ${llamaSet}
       ${benchLine(n, loaded, ready)}
       ${n.pool_names && n.pool_names.length ? `<div class="sub wrap u15">Pooled with <b>${n.pool_names.map(esc).join(', ')}</b></div>` : ''}
-      <div class="sub u15">${h.runtime ? `llama.cpp ${esc(h.runtime.build)} · ${esc(h.runtime.variant)}` : 'llama.cpp installs on first load'}${stored.length ? ' · stored: ' + stored.map((m) => `${esc(m.name)}${inUse.has(m.name) ? '' : ` <a href="#" data-act="rm-node-model" data-id="${n.id}" data-name="${esc(m.name)}" title="Delete from this node">×</a>`}`).join(', ') + (n.online ? ` · <a href="#" data-act="clean" data-id="${n.id}">clean up…</a>` : '') : ''}</div>
-      ${engineLine(n, false)}
+      ${engineSet}
       ${hb && hb.llama_error && !ready ? `<div class="note bad u15">${esc(hb.llama_error)}</div>` : ''}
       ${(h.missing_drivers || []).length ? `<div class="note warn u15">${h.missing_drivers.map((g) => esc(g.name || 'A GPU')).join(', ')}: found, but no Vulkan driver for ${h.missing_drivers.length > 1 ? 'them' : 'it'}, so ${h.missing_drivers.length > 1 ? 'they are' : 'it is'} not used. On the node: <code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') ? 'install the NVIDIA driver from your distribution' : 'sudo apt install mesa-vulkan-drivers'}</code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') && h.missing_drivers.some((g) => g.vendor !== 'nvidia') ? ' and <code>sudo apt install mesa-vulkan-drivers</code>' : ''}, then load the model again. Other distributions: the package that provides Vulkan drivers (for example <code>mesa-vulkan-drivers</code> or <code>vulkan-radeon</code>).</div>` : ''}
       ${needsVulkan ? `<div class="note warn u15">GPU found, but no Vulkan driver, so models run on CPU. On the node: <code>sudo apt install libvulkan1 mesa-vulkan-drivers</code>, then load the model again.</div>` : ''}
       ${opView(n, true)}
     </div>`;
-  return `<div class="card">
-    <div class="node-top"><span class="dot ${n.online ? 'on' : ''}"></span><span class="node-name" title="${esc(n.id)}">${esc(nodeName(n))}</span><span class="tag">${n.local ? 'this controller · ' : ''}${h.agent_version ? 'v' + esc(h.agent_version) + ' · ' : ''}${esc(os)}</span></div>
+  const paneTop = `
     <div class="sub">${esc(cpu.model || 'CPU')} · ${(cpu.sockets || 1) > 1 ? cpu.sockets + ' sockets · ' : ''}${cpu.cores || '?'}C/${cpu.threads || '?'}T</div>
     <div class="metric"><span class="k">CPU</span>${bar(hb ? hb.cpu_pct : 0)}<span class="v">${hb ? hb.cpu_pct.toFixed(1) + '%' : '—'}</span></div>
     <div class="metric"><span class="k">RAM</span>${bar(ramPct)}<span class="v">${hb ? bytes(hb.ram_used_bytes) + '/' + bytes(hb.ram_total_bytes) : '—'}</span></div>
@@ -559,7 +566,11 @@ function nodeCard(n) {
     ${igpuLines(h)}
     ${histBox(n)}
     ${paused ? `<div class="note warn u17 nv-note"><span class="nv-grow">${esc(pauseText(n))}</span>${canPause(n) ? `<button class="small" data-act="node-resume" data-id="${n.id}">Resume</button>` : ''}</div>` : ''}
-    <div class="sub u17">${status}${hb && hb.swap_used_bytes ? ` · swap ${bytes(hb.swap_used_bytes)}` : ''}${n.addr ? ` · ${esc(n.addr.split(':')[0])}` : ''}${!n.online && n.can_wake ? ` · <a href="#" data-act="wake" data-id="${n.id}">Wake</a>` : ''}</div>
+    <div class="sub u17">${status}${hb && hb.swap_used_bytes ? ` · swap ${bytes(hb.swap_used_bytes)}` : ''}${n.addr ? ` · ${esc(n.addr.split(':')[0])}` : ''}${!n.online && n.can_wake ? ` · <a href="#" data-act="wake" data-id="${n.id}">Wake</a>` : ''}</div>`;
+  if (simple) return `<div class="card">${paneTop}${modelBox}</div>`;
+  return `<div class="card">
+    <div class="node-top"><span class="dot ${n.online ? 'on' : ''}"></span><span class="node-name" title="${esc(n.id)}">${esc(nodeName(n))}</span><span class="tag">${n.local ? 'this controller · ' : ''}${h.agent_version ? 'v' + esc(h.agent_version) + ' · ' : ''}${esc(os)}</span></div>
+${paneTop}
     <div class="sub u17 wrap">Labels: ${(n.labels || []).length ? (n.labels || []).map((l) => `<span class="label-chip">${esc(l)}</span>`).join(' ') : '<span class="muted">none</span>'} · <a href="#" data-act="labels" data-id="${n.id}">edit</a>
       · Works: ${n.hours ? esc(hoursText(n.hours)) + (n.off_hours ? ' <span class="nv-chip nv-info">off hours now</span>' : '') : 'any time'} · <a href="#" data-act="hours" data-id="${n.id}">set hours</a></div>
     ${modelBox}
