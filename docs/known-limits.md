@@ -64,9 +64,8 @@ llama.cpp's Linux arm64 releases need glibc 2.38 (Ubuntu 24.04). A node on an ol
 
 ## Chat caches on nodes
 
-- Linux nodes only, and only where the node can write to `/run` (not the node built into the controller): the unencrypted copy llama.cpp writes must sit in RAM, out of reach of the commands the node runs, and Windows and macOS have no such folder.
-- A node administrator can still read a chat while the model is answering it (it is in RAM and GPU memory unencrypted). The kernel may move the short-lived RAM copy to swap under memory pressure; use encrypted swap or no swap on a shared machine.
+- Linux nodes only: the unencrypted copy llama.cpp writes sits in an anonymous file in RAM (`memfd`) that only the node and llama.cpp hold open; Outpost has no equivalent on Windows and macOS yet and does not fall back to a disk.
+- A node administrator can still read a chat while the model is answering it (it is in RAM and GPU memory unencrypted). The same account outside the command sandbox, and root, can reach the short-lived RAM copy through `/proc`, as they can reach the model's memory. The kernel may move that copy to swap under memory pressure; use encrypted swap or no swap on a shared machine.
 - A node that was offline when a chat was deleted keeps the (unreadable) file until it is 30 days old.
-- A node that is killed in the middle of saving or loading a cache (power loss does not count: RAM is cleared) can leave the unencrypted copy in its private folder under `/run` (readable by the node's account only) until the node starts again, which deletes it.
 - A saved cache briefly needs as much free RAM as its size; with too little, it is not saved or loaded and the chat is read from the start.
 - Never run with a real model in the build environment: the save and load calls, the sizes and the time saved are untested on real nodes.

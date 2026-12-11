@@ -13,11 +13,11 @@ package main
 //     on the controller (kvcrypt.go). The controller hands the key over with
 //     each request of that chat; the node holds it in memory only while that
 //     chat's cache sits on a slot, and never writes or logs it.
-//   - llama-server can only write a plain file, so it is pointed at a private
-//     folder in RAM (under /run, never /dev/shm, which the commands a node
-//     runs can read: node_kvcache_linux.go). The node seals from there to disk
-//     and deletes the RAM copy. Nothing unsealed is written to a disk. Nodes
-//     without such a folder (Windows, macOS) do not offer the feature.
+//   - llama-server can only write a plain file, so it is given anonymous
+//     files in RAM that only it and the node hold open (memfd, one per slot:
+//     node_kvcache_linux.go). The node seals from there to disk and empties
+//     the RAM file. Nothing unsealed ever has a name on a file system. Nodes
+//     without such files (Windows, macOS) do not offer the feature.
 //   - deleting the chat deletes its key on the controller, which makes every
 //     copy unreadable, and the controller also tells the nodes to delete the
 //     file ("kv.drop").
@@ -74,13 +74,13 @@ var (
 	kvMaxAge       = 30 * 24 * time.Hour // a cache no chat came back for is deleted after this
 	kvStopBudget   = 20 * time.Second    // the most an unload waits for caches to be saved
 	kvCallTimeout  = 3 * time.Minute     // one save or restore inside llama-server
-	kvSpareRAM     = int64(1 << 30)      // RAM left free while a plain copy sits in the RAM folder
+	kvSpareRAM     = int64(1 << 30)      // RAM left free while a plain copy sits in its RAM file
 	kvGuessPerTok  = int64(256 << 10)    // bytes of cache per token until a save has shown the real figure
 )
 
 // kvFeatures is what this node adds to its feature list.
 func kvFeatures() []string {
-	if _, ok := kvRAMBase(); ok {
+	if kvMemSupported() {
 		return []string{kvFeatureName}
 	}
 	return nil
@@ -337,7 +337,9 @@ type kvSlot struct {
 
 // kvState belongs to one llama-server process. Everything in it is guarded by llamaMgr.mu.
 type kvState struct {
-	dir    string // this process's private folder in RAM, where llama-server writes and reads plain caches
+	// mem are the anonymous files in RAM, one per slot, that llama-server writes plain
+	// caches to and reads them from. It inherited them at start as its files 3, 4, ...
+	mem    []*os.File
 	model  string
 	sig    string
 	slots  []kvSlot
@@ -384,31 +386,20 @@ func kvArgBlocks(args []string) bool {
 	return false
 }
 
-// kvStartup deletes, once per run of the node, what an earlier run left
-// behind: plain copies in RAM (the node was killed between a save and its
-// sealing) and session-only caches. The storage loop calls it when the node
-// starts; a load calls it too in case it comes first.
+// kvStartup deletes, once per run of the node, the session-only caches an
+// earlier run left behind. The storage loop calls it when the node starts; a
+// load calls it too in case it comes first.
 func (n *Node) kvStartup() {
-	n.kvOnce.Do(func() {
-		sum := sha256.Sum256([]byte(n.dataDir))
-		n.kvTag = hex.EncodeToString(sum[:6])
-		if base, ok := kvRAMBase(); ok {
-			old, _ := filepath.Glob(filepath.Join(base, "outpost-kv-"+n.kvTag+"-*"))
-			for _, p := range old {
-				_ = os.RemoveAll(p)
-			}
-		}
-		n.kvWipeSession()
-	})
+	n.kvOnce.Do(n.kvWipeSession)
 }
 
 // kvNew prepares chat caches for a llama-server about to start, or returns nil
-// when this node, model or load cannot have them (no folder in RAM, a pooled
-// or vision model, the owner's own slot arguments, a llama.cpp build that
-// does not list --slot-save-path).
+// when this node, model or load cannot have them (no RAM files on this
+// system, a pooled or vision model, the owner's own slot arguments, a
+// llama.cpp build that does not list --slot-save-path). The caller passes
+// st.mem to llama-server as its extra files and kvSlotDir as the slot folder.
 func (n *Node) kvNew(ml ModelLoad, modelPath string, rt *runtimeRecord, parallel int) *kvState {
-	base, ok := kvRAMBase()
-	if !ok || ml.pooled() || ml.MMProj != "" || kvArgBlocks(ml.ExtraArgs) {
+	if !kvMemSupported() || ml.pooled() || ml.MMProj != "" || kvArgBlocks(ml.ExtraArgs) {
 		return nil
 	}
 	if rt != nil && !n.hasServerFlag(rt.ServerPath, "--slot-save-path") {
@@ -416,13 +407,28 @@ func (n *Node) kvNew(ml ModelLoad, modelPath string, rt *runtimeRecord, parallel
 	}
 	n.kvStartup()
 	n.kvSweep()
-	dir := filepath.Join(base, "outpost-kv-"+n.kvTag+"-"+randHex(8))
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		log.Printf("chat caches are off for this load: %v", err)
-		return nil
+	st := &kvState{model: ml.Name, sig: kvModelSig(ml, modelPath, rt), slots: make([]kvSlot, parallel)}
+	for i := 0; i < parallel; i++ {
+		f, err := kvMemFile()
+		if err != nil {
+			log.Printf("chat caches are off for this load: %v", err)
+			st.closeMem()
+			return nil
+		}
+		st.mem = append(st.mem, f)
 	}
-	return &kvState{dir: dir, model: ml.Name, sig: kvModelSig(ml, modelPath, rt), slots: make([]kvSlot, parallel)}
+	return st
 }
+
+func (st *kvState) closeMem() {
+	for _, f := range st.mem {
+		_ = f.Close()
+	}
+}
+
+// kvSlotFile is the name llama-server knows a slot's RAM file by: its own
+// file number. Go passes extra files to a child starting at 3.
+func kvSlotFile(slot int) string { return strconv.Itoa(3 + slot) }
 
 // kvFileGone: a chat's file was deleted. With drop the chat itself is gone
 // (or changed), so its cache on a slot is disowned too; id "" means every chat.
@@ -629,7 +635,7 @@ func (n *Node) kvAfterStop(st *kvState) {
 	if st == nil {
 		return
 	}
-	_ = os.RemoveAll(st.dir)
+	st.closeMem()
 	n.kvWipeSession()
 }
 
@@ -665,10 +671,7 @@ func kvSlotCall(ctx context.Context, srv kvServer, slot int, action, file string
 }
 
 // kvRAMRoom checks that a plain copy of size bytes fits in RAM for a moment.
-func kvRAMRoom(dir string, size int64) error {
-	if free := kvFSFree(dir); free > 0 && free < size {
-		return fmt.Errorf("the RAM folder has %s free, the cache needs about %s", humanBytes(free), humanBytes(size))
-	}
+func kvRAMRoom(size int64) error {
 	if avail := kvMemAvailable(); avail > 0 && avail < size+kvSpareRAM {
 		return fmt.Errorf("only %s of RAM is free, the cache needs about %s for a moment", humanBytes(avail), humanBytes(size))
 	}
@@ -681,23 +684,20 @@ func (n *Node) kvSave(ctx context.Context, st *kvState, srv kvServer, slot int, 
 	if perTok <= 0 {
 		perTok = kvGuessPerTok
 	}
-	if err := kvRAMRoom(st.dir, int64(s.tokens)*perTok); err != nil {
+	if err := kvRAMRoom(int64(s.tokens) * perTok); err != nil {
 		return err
 	}
-	name := randHex(12) + ".bin"
-	plain := filepath.Join(st.dir, name)
-	defer os.Remove(plain)
+	mem := st.mem[slot]
+	defer mem.Truncate(0) // give the RAM back, whatever happens
 	start := time.Now()
-	saved, err := kvSlotCall(ctx, srv, slot, "save", name)
+	saved, err := kvSlotCall(ctx, srv, slot, "save", kvSlotFile(slot))
 	if err != nil {
 		return err
 	}
-	in, err := os.Open(plain)
-	if err != nil {
-		return err
+	info, err := mem.Stat()
+	if err == nil && info.Size() == 0 {
+		err = errors.New("llama-server wrote nothing")
 	}
-	defer in.Close()
-	info, err := in.Stat()
 	if err != nil {
 		return err
 	}
@@ -727,7 +727,7 @@ func (n *Node) kvSave(ctx context.Context, st *kvState, srv kvServer, slot int, 
 	if err != nil {
 		return err
 	}
-	err = kvSeal(out, in, s.key, kvHeader{Model: st.model, Sig: st.sig, Tokens: saved, Created: time.Now().Unix()})
+	err = kvSeal(out, io.NewSectionReader(mem, 0, info.Size()), s.key, kvHeader{Model: st.model, Sig: st.sig, Tokens: saved, Created: time.Now().Unix()})
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
@@ -748,18 +748,17 @@ var errKVNone = errors.New("no file")
 // kvRestore loads a chat's cache file onto a slot and returns its token
 // count. A chat with no file is not an error (0, nil).
 func (n *Node) kvRestore(ctx context.Context, st *kvState, srv kvServer, slot int, ref *KVRef) (int, error) {
-	name := randHex(12) + ".bin"
-	plain := filepath.Join(st.dir, name)
-	defer os.Remove(plain)
+	mem := st.mem[slot]
+	defer mem.Truncate(0) // give the RAM back, whatever happens
 	start := time.Now()
-	h, err := n.kvOpenTo(plain, st, ref)
+	h, err := n.kvOpenTo(mem, st, ref)
 	if errors.Is(err, errKVNone) {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	restored, err := kvSlotCall(ctx, srv, slot, "restore", name)
+	restored, err := kvSlotCall(ctx, srv, slot, "restore", kvSlotFile(slot))
 	if err != nil {
 		// llama-server may have loaded part of it: empty the slot rather than trust it.
 		_, _ = kvSlotCall(context.Background(), srv, slot, "erase", "")
@@ -778,9 +777,9 @@ func (n *Node) kvRestore(ctx context.Context, st *kvState, srv kvServer, slot in
 	return restored, nil
 }
 
-// kvOpenTo unseals a chat's file into plain (in RAM). A file that cannot be
-// used (another model, a wrong key, damage) is deleted.
-func (n *Node) kvOpenTo(plain string, st *kvState, ref *KVRef) (kvHeader, error) {
+// kvOpenTo unseals a chat's file into mem (a slot's file in RAM). A file that
+// cannot be used (another model, a wrong key, damage) is deleted.
+func (n *Node) kvOpenTo(mem *os.File, st *kvState, ref *KVRef) (kvHeader, error) {
 	n.kvMu.Lock()
 	defer n.kvMu.Unlock()
 	path := n.kvPath(ref.ID, ref.Session)
@@ -790,7 +789,7 @@ func (n *Node) kvOpenTo(plain string, st *kvState, ref *KVRef) (kvHeader, error)
 	}
 	defer in.Close()
 	// unusable: the file itself is no good (damaged, another model, a wrong
-	// key) and is deleted. Any other failure (no RAM, the RAM folder gone
+	// key) and is deleted. Any other failure (no RAM, the RAM file closed
 	// because the model is unloading) keeps it for next time.
 	unusable := func(err error) (kvHeader, error) {
 		_ = os.Remove(path)
@@ -808,21 +807,17 @@ func (n *Node) kvOpenTo(plain string, st *kvState, ref *KVRef) (kvHeader, error)
 	if info, serr := in.Stat(); serr == nil {
 		size = info.Size()
 	}
-	if err := kvRAMRoom(st.dir, size); err != nil {
+	if err := kvRAMRoom(size); err != nil {
 		return h, err
 	}
 	if _, err := in.Seek(0, io.SeekStart); err != nil {
 		return h, err
 	}
-	out, err := os.OpenFile(plain, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
+	if err := mem.Truncate(0); err != nil {
 		return h, err
 	}
 	var werr error
-	_, err = kvOpen(&kvErrWriter{w: out, err: &werr}, in, ref.Key)
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
+	_, err = kvOpen(&kvErrWriter{w: io.NewOffsetWriter(mem, 0), err: &werr}, in, ref.Key)
 	if err != nil {
 		if werr != nil {
 			return h, err // writing the RAM copy failed: not the file's fault

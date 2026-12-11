@@ -718,7 +718,8 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	args = append(args, "-np", strconv.Itoa(parallel))
 	kv := l.n.kvNew(ml, modelPath, rt, parallel)
 	if kv != nil {
-		args = append(args, "--slot-save-path", kv.dir+string(filepath.Separator))
+		// llama-server's slot files are anonymous files in RAM it inherits below (cmd.ExtraFiles).
+		args = append(args, "--slot-save-path", kvSlotDir)
 	}
 	args = append(args, servingArgs(ml)...)
 	if ml.Threads > 0 {
@@ -750,6 +751,9 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	cmd.Dir = filepath.Dir(rt.ServerPath)
 	key := randHex(16)
 	cmd.Env = llamaServerEnv(filepath.Dir(rt.ServerPath), key)
+	if kv != nil {
+		cmd.ExtraFiles = kv.mem
+	}
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
 	cmd.WaitDelay = 5 * time.Second // don't hang on output pipes a stray child keeps open

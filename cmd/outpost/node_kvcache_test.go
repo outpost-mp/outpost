@@ -17,15 +17,16 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"outpost/internal/sandbox"
 )
 
 // fakeSlots stands in for llama-server's slot files: each slot holds a text,
-// "save" writes it to the file in dir, "restore" reads it back.
+// "save" writes it to the named file, "restore" reads it back. The name is a
+// file number, as llama-server gets it; the stand-in runs inside the test, so
+// it opens the node's own handle on the same RAM file through /proc/self/fd,
+// the way llama-server opens its inherited one.
 type fakeSlots struct {
 	mu    sync.Mutex
-	dir   string
+	mem   []*os.File
 	slots map[int]string
 	calls []string
 	gate  chan struct{} // when set, a save waits here after writing its file
@@ -42,12 +43,16 @@ func (f *fakeSlots) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.calls = append(f.calls, fmt.Sprintf("%s %d", action, slot))
 	gate := f.gate
 	var err error
+	path := ""
+	if n, e := strconv.Atoi(body.Filename); e == nil && n-3 >= 0 && n-3 < len(f.mem) {
+		path = fmt.Sprintf("%s%d", kvSlotDir, f.mem[n-3].Fd())
+	}
 	switch action {
 	case "save":
-		err = os.WriteFile(filepath.Join(f.dir, body.Filename), []byte(f.slots[slot]), 0o600)
+		err = os.WriteFile(path, []byte(f.slots[slot]), 0o600) // opens for writing and truncates, as fopen("wb") does
 	case "restore":
 		var b []byte
-		if b, err = os.ReadFile(filepath.Join(f.dir, body.Filename)); err == nil {
+		if b, err = os.ReadFile(path); err == nil {
 			f.slots[slot] = string(b)
 		}
 	case "erase":
@@ -86,10 +91,9 @@ func (f *fakeSlots) called() string {
 // is loaded; the server is a fakeSlots.
 func kvNode(t *testing.T, parallel int) (*Node, *fakeSlots) {
 	t.Helper()
-	ram := t.TempDir()
-	old := kvRAMDirOverride
-	kvRAMDirOverride = ram
-	t.Cleanup(func() { kvRAMDirOverride = old })
+	if !kvMemSupported() {
+		t.Skip("chat caches need Linux")
+	}
 	n := storageNode(t)
 	f := &fakeSlots{slots: map[int]string{}}
 	srv := httptest.NewServer(f)
@@ -100,7 +104,8 @@ func kvNode(t *testing.T, parallel int) (*Node, *fakeSlots) {
 	if st == nil {
 		t.Fatal("no chat cache state")
 	}
-	f.dir = st.dir
+	f.mem = st.mem
+	t.Cleanup(func() { n.kvAfterStop(st) })
 	l := n.llama
 	l.cmd, l.ready, l.model, l.port, l.kv = &exec.Cmd{}, true, "m", port, st
 	return n, f
@@ -125,15 +130,21 @@ func turn(t *testing.T, n *Node, f *fakeSlots, ref *KVRef, text string, tokens i
 	return slot
 }
 
+// ramLeftovers are the RAM files that still hold a plain cache.
 func ramLeftovers(t *testing.T, n *Node) []string {
 	t.Helper()
+	n.llama.mu.Lock()
+	st := n.llama.kv
+	n.llama.mu.Unlock()
 	var out []string
-	filepath.WalkDir(kvRAMDirOverride, func(p string, d os.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() {
-			out = append(out, p)
-		}
+	if st == nil {
 		return nil
-	})
+	}
+	for i, f := range st.mem {
+		if info, err := f.Stat(); err == nil && info.Size() > 0 {
+			out = append(out, fmt.Sprintf("slot %d: %d bytes", i, info.Size()))
+		}
+	}
 	return out
 }
 
@@ -248,13 +259,13 @@ func TestKVUnloadSavesAndSessionOnlyIsWiped(t *testing.T) {
 	if ents, _ := os.ReadDir(n.kvSessionDir()); len(ents) != 0 {
 		t.Errorf("session-only caches survived the unload: %v", ents)
 	}
-	if _, err := os.Stat(st.dir); err == nil {
-		t.Error("the RAM folder survived the unload")
+	if _, err := st.mem[0].Stat(); err == nil {
+		t.Error("the RAM file is still open after the unload")
 	}
 	// The next load (a new server) loads the kept chat back and has nothing for the session one.
 	st2 := n.kvNew(ModelLoad{Name: "m", Ctx: 4096}, filepath.Join(n.modelsDir(), "m", "a.gguf"), nil, 1)
 	f.mu.Lock()
-	f.dir, f.slots, f.calls = st2.dir, map[int]string{}, nil
+	f.mem, f.slots, f.calls = st2.mem, map[int]string{}, nil
 	f.mu.Unlock()
 	l.mu.Lock()
 	l.kv = st2
@@ -484,23 +495,26 @@ func TestKVSweepRemovesOldCaches(t *testing.T) {
 }
 
 func TestKVOffForPooledVisionAndOwnArgs(t *testing.T) {
-	kvRAMDirOverride = t.TempDir()
-	defer func() { kvRAMDirOverride = "" }()
+	if !kvMemSupported() {
+		t.Skip("chat caches need Linux")
+	}
 	n := storageNode(t)
 	for name, ml := range map[string]ModelLoad{
-		"pooled":   {Name: "m", RPC: []string{"192.0.2.1:1"}},
-		"vision":   {Name: "m", MMProj: "p.gguf"},
-		"own args": {Name: "m", ExtraArgs: []string{"--slot-save-path", "/tmp/x"}},
+		"pooled":    {Name: "m", RPC: []string{"192.0.2.1:1"}},
+		"vision":    {Name: "m", MMProj: "p.gguf"},
+		"own args":  {Name: "m", ExtraArgs: []string{"--slot-save-path", "/tmp/x"}},
+		"own slots": {Name: "m", ExtraArgs: []string{"-np", "2"}},
 	} {
 		if n.kvNew(ml, "x", nil, 1) != nil {
 			t.Errorf("%s: chat caches should be off", name)
 		}
 	}
-	kvRAMDirOverride = ""
-	if _, ok := kvRAMBase(); !ok {
-		if n.kvNew(ModelLoad{Name: "m"}, "x", nil, 1) != nil {
-			t.Error("no RAM folder: chat caches should be off")
+	for name, ml := range map[string]ModelLoad{"plain": {Name: "m"}} {
+		st := n.kvNew(ml, "x", nil, 3)
+		if st == nil || len(st.mem) != 3 {
+			t.Fatalf("%s: chat caches should be on with one RAM file per slot", name)
 		}
+		st.closeMem()
 	}
 }
 
@@ -564,21 +578,28 @@ func TestKVChatCallUsesTheSlot(t *testing.T) {
 	}
 }
 
-// Commands a node runs for tasks and chats may read and write /dev/shm, so the
-// plain copy of a cache must never be put there.
-func TestKVRAMFolderIsOutOfTheSandboxsReach(t *testing.T) {
-	old := kvRAMDirOverride
-	kvRAMDirOverride = ""
-	defer func() { kvRAMDirOverride = old }()
-	base, ok := kvRAMBase()
-	if !ok {
-		t.Skip("no RAM folder on this machine: chat caches are off here")
+// The plain copy of a cache must have no name on any file system: llama-server
+// is pointed at its own open files, never at a folder such as /dev/shm (which
+// the commands a node runs for tasks and chats may read and write) or /run
+// (which a node service running as an ordinary account cannot write).
+func TestKVPlainCopyHasNoPath(t *testing.T) {
+	if !kvMemSupported() {
+		t.Skip("chat caches need Linux")
 	}
-	pol := sandbox.Build(sandbox.Input{Mode: sandbox.Basic, Dir: t.TempDir(), CacheDir: t.TempDir(), ToolDir: t.TempDir()})
-	for _, p := range append(append([]string{}, pol.RW...), pol.RO...) {
-		if p == base || strings.HasPrefix(base+"/", strings.TrimSuffix(p, "/")+"/") {
-			t.Fatalf("the RAM folder %s is inside %s, which sandboxed commands can reach", base, p)
-		}
+	if kvSlotDir != "/proc/self/fd/" {
+		t.Fatalf("slot folder is %q", kvSlotDir)
+	}
+	f, err := kvMemFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	link, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", f.Fd()))
+	if err != nil || !strings.HasPrefix(link, "/memfd:") {
+		t.Fatalf("the RAM file is %q (%v), not an anonymous memory file", link, err)
+	}
+	if kvSlotFile(0) != "3" || kvSlotFile(2) != "5" {
+		t.Error("llama-server's first extra file is number 3")
 	}
 }
 
@@ -655,13 +676,43 @@ func TestKVFileKeptOnLocalTrouble(t *testing.T) {
 	n.llama.mu.Lock()
 	st := n.llama.kv
 	n.llama.mu.Unlock()
-	goodDir := st.dir
-	st.dir = filepath.Join(goodDir, "gone") // as if the RAM folder had been removed by an unload
-	if _, err := n.kvOpenTo(filepath.Join(st.dir, "x.bin"), st, a); err == nil {
+	closed, _ := kvMemFile()
+	closed.Close() // as if an unload had closed the RAM file
+	if _, err := n.kvOpenTo(closed, st, a); err == nil {
 		t.Fatal("expected an error")
 	}
 	if _, err := os.Stat(n.kvPath(a.ID, false)); err != nil {
 		t.Fatal("the sealed file was deleted because of a local problem")
 	}
-	st.dir = goodDir
+}
+
+// The mechanism itself, with a real child process: a program that inherits the
+// RAM files can write and read them under /proc/self/fd, as llama-server is
+// told to, and the node sees what it wrote through its own handle.
+func TestKVChildUsesInheritedRAMFiles(t *testing.T) {
+	if !kvMemSupported() {
+		t.Skip("chat caches need Linux")
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	a, _ := kvMemFile()
+	b, _ := kvMemFile()
+	defer a.Close()
+	defer b.Close()
+	io.NewOffsetWriter(b, 0).Write([]byte("from the node"))
+	cmd := exec.Command("sh", "-c", "printf 'old longer content' > "+kvSlotDir+kvSlotFile(0)+" && printf 'from the child' > "+kvSlotDir+kvSlotFile(0)+" && cat "+kvSlotDir+kvSlotFile(1))
+	cmd.ExtraFiles = []*os.File{a, b}
+	out, err := cmd.CombinedOutput()
+	if err != nil || string(out) != "from the node" {
+		t.Fatalf("child read %q, %v", out, err)
+	}
+	info, _ := a.Stat()
+	got, _ := io.ReadAll(io.NewSectionReader(a, 0, info.Size()))
+	if string(got) != "from the child" {
+		t.Fatalf("node read %q from the file the child wrote", got)
+	}
+	if a.Truncate(0) != nil {
+		t.Fatal("truncate")
+	}
 }

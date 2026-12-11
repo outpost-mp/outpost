@@ -95,7 +95,6 @@ type Node struct {
 	scopes      map[string]*cacheScope // task build caches in use (node_pkgcache.go)
 	kvMu        sync.Mutex             // one chat cache file operation at a time (node_kvcache.go)
 	kvOnce      sync.Once
-	kvTag       string
 	kvDropMu    sync.Mutex      // guards kvGone and kvGoneAll
 	kvGone      map[string]bool // chat caches the controller dropped
 	kvGoneAll   time.Time       // when it last dropped every one
