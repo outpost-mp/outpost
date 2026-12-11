@@ -410,8 +410,9 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case req.RunCode != nil:
 		ch.RunCode = *req.RunCode
-	case req.ProjectID == "" && req.ParentID == "" && !req.Command && len(c.execNodesForOwner(ch.Owner)) > 0:
-		// Run code is on from the start when the owner has a node that allows commands (chat_run.go).
+	case req.ProjectID == "" && req.ParentID == "" && !req.Command && len(c.confinedNodes(c.execNodesForOwner(ch.Owner))) > 0:
+		// Run code is on from the start when the owner has a node that allows commands and confines them
+		// (chat_run.go); on any other node it runs only after the owner switches it on.
 		ch.RunCode, ch.RunCodeAuto = true, true
 	}
 	if req.Instructions != nil {

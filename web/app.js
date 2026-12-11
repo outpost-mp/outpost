@@ -399,6 +399,12 @@ const ACTIVE = ['queued', 'planning', 'awaiting_answers', 'awaiting_approval', '
 const WORKING = ['planning', 'running', 'testing', 'building', 'fixing'];
 function workerCount() { return state.nodes.filter((n) => n.online && n.heartbeat && n.heartbeat.inference_ready && !n.heartbeat.paused).length; }
 function execCount() { return state.nodes.filter((n) => n.online && n.exec_enabled && !(n.heartbeat && n.heartbeat.paused)).length; }
+// Nodes that run commands and confine them to their own files (Linux with the sandbox on): the only ones Run code uses
+// while it is on by default (chat_run.go).
+function confinedExecCount() {
+  return state.nodes.filter((n) => n.online && n.exec_enabled && !(n.heartbeat && n.heartbeat.paused) && n.hello && n.hello.sandbox !== 'off' &&
+    (n.hello.sandbox_layers || []).some((l) => l.startsWith('landlock'))).length;
+}
 // What an update would touch right now: online nodes that are not already updating, the controller, and offline nodes
 // (which wait until they are back). The sidebar badge and the Updates button both use this.
 function updateCounts() {

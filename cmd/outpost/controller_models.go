@@ -646,7 +646,7 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 	}
 	for attempt := 0; ; attempt++ {
 		before := have
-		done, fatal, err := downloadAttempt(ctx, client, u, token, part, h, &have, progress)
+		done, fatal, err := downloadAttempt(ctx, client, u, token, part, h, &have, size, progress)
 		if fatal {
 			return "", err
 		}
@@ -673,8 +673,9 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 
 // downloadAttempt makes one request and appends what arrives to part, keeping
 // h and *have in step with the file. done means the body was read to its end;
-// fatal means the error must not be retried.
-func downloadAttempt(ctx context.Context, client *http.Client, u, token, part string, h hash.Hash, have *int64, progress func(int64)) (done, fatal bool, err error) {
+// fatal means the error must not be retried. limit, when above zero, is the size the
+// file was announced with: a server that sends more is cut off there, so it cannot fill the disk.
+func downloadAttempt(ctx context.Context, client *http.Client, u, token, part string, h hash.Hash, have *int64, limit int64, progress func(int64)) (done, fatal bool, err error) {
 	actx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	stall := time.AfterFunc(downloadStallTimeout, func() { cancel(errDownloadStalled) })
@@ -722,6 +723,9 @@ func downloadAttempt(ctx context.Context, client *http.Client, u, token, part st
 		k, rerr := resp.Body.Read(buf)
 		if k > 0 {
 			stall.Reset(downloadStallTimeout)
+			if limit > 0 && *have+int64(k) > limit {
+				return false, true, fmt.Errorf("%s sent more than the %s it announced for this file; stopped", sourceName(ctx), humanBytes(limit))
+			}
 			if _, werr := f.Write(buf[:k]); werr != nil {
 				return false, true, werr
 			}

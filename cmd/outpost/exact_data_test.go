@@ -111,6 +111,16 @@ func TestRunCodeDefaultOn(t *testing.T) {
 		defer ch.mu.Unlock()
 		return ch.RunCode, ch.RunCodeAuto
 	}
+	// A node that runs commands without confining them (Windows, macOS, sandbox off) does not switch it on.
+	if on, auto := stateOf(newChat(`{"text":"hi"}`)); on || auto {
+		t.Fatalf("plain chat with only an unconfined exec node: on=%v auto=%v, want off", on, auto)
+	}
+	c.mu.Lock()
+	if c.nodes["n"].Hello == nil {
+		c.nodes["n"].Hello = &Hello{}
+	}
+	c.nodes["n"].Hello.SandboxLayers = []string{"env", "landlock-v3"}
+	c.mu.Unlock()
 	if on, auto := stateOf(newChat(`{"text":"hi"}`)); !on || !auto {
 		t.Fatalf("plain chat with an exec node: on=%v auto=%v", on, auto)
 	}

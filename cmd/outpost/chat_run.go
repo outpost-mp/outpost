@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // CodeRun is one run_code call, kept on the answer that made it.
@@ -79,6 +80,10 @@ type codeRunner struct {
 	// confinedOnly: this answer holds text from outside (a web page, a search), so programs only run on a
 	// node whose sandbox confines files, as for a plain user's work (set by chatWithToolset).
 	confinedOnly bool
+	// auto: Run code is on by default, not because the owner switched it on (Chat.RunCodeAuto). Nobody chose
+	// to let this chat's model run programs, and what it reads (an attached document, a picture, a
+	// connector) can steer it, so its programs only ever run on a node whose sandbox confines them.
+	auto bool
 }
 
 // quiet reports whether Run code was switched on by default rather than by the owner, so a missing node
@@ -106,7 +111,7 @@ func (c *Controller) newCodeRunner(ch *Chat, onRun func(string)) *codeRunner {
 	if !ch.RunCode {
 		return nil
 	}
-	r := &codeRunner{c: c, ch: ch, onRun: onRun}
+	r := &codeRunner{c: c, ch: ch, onRun: onRun, auto: ch.RunCodeAuto, confinedOnly: ch.RunCodeAuto}
 	used := map[string]bool{}
 	for _, m := range ch.Messages {
 		for _, d := range m.Docs {
@@ -143,6 +148,9 @@ func (r *codeRunner) langs() map[string][]string {
 	execs := r.c.execNodes()
 	if r.ch != nil {
 		execs = r.c.execNodesForOwner(r.ch.Owner)
+	}
+	if r.auto {
+		execs = r.c.confinedNodes(execs)
 	}
 	for _, id := range execs {
 		tools, known := r.c.nodeTools(id)
@@ -239,7 +247,10 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 	}
 	if len(nodes) == 0 {
 		run.Error = "No node that allows commands can run " + run.Lang + " right now."
-		if confined {
+		switch {
+		case r.auto:
+			run.Error = "Run code is on by default in this chat, so programs only run on a node whose sandbox confines files (Linux), and none is available now. Switch Run code on for this chat yourself to use your other nodes."
+		case confined:
 			run.Error = "This answer holds text from the web, so programs only run on a node whose sandbox confines files (Linux), and none is available."
 		}
 		return "Error: " + run.Error + " Answer without running it, and say so."
@@ -346,6 +357,27 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 		b.WriteString("Not returned: " + strings.Join(skipped, ", ") + "\n")
 	}
 	return b.String()
+}
+
+// runFileName makes the name of a file a program wrote safe to store and to send in a header. The name
+// comes from a node: path.Base does not cut at a backslash, which is a folder separator when the
+// controller runs on Windows, so everything but letters, digits, dots, dashes, underscores and spaces
+// becomes an underscore.
+func runFileName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case r == '.' || r == '-' || r == '_' || r == ' ', unicode.IsLetter(r), unicode.IsDigit(r):
+			return r
+		}
+		return '_'
+	}, name)
+	if r := []rune(name); len(r) > 100 {
+		name = string(r[len(r)-100:]) // the end holds the extension
+	}
+	if strings.Trim(name, ". ") == "" {
+		return "file"
+	}
+	return name
 }
 
 // clipTail keeps the end of s, where errors are.
