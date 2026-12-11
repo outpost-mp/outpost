@@ -4,7 +4,7 @@ package main
 // from a small fixed list of events (there is no hook or plugin format):
 //
 //	task_done, task_failed   a task of the owner ends (optionally only in one project)
-//	artifact_added           a file is uploaded to a project's Artifacts (optionally matching a name pattern)
+//	artifact_added           the owner uploads a file to a project's Artifacts (optionally matching a name pattern)
 //	node_online, node_offline a node comes back, or has been gone for 5 minutes (admins only)
 //	model_failed             loading or copying a model on a node failed (admins only)
 //
@@ -55,7 +55,7 @@ var triggerEvents = map[string]bool{
 // ctlEvent is something that happened, as the trigger hub sees it.
 type ctlEvent struct {
 	Kind    string
-	Owner   string   // task_*: the task's owner
+	Owner   string   // task_*: the task's owner; artifact_added: who uploaded
 	Project string   // task_*, artifact_added
 	Node    string   // node_*, model_failed: node id
 	Paths   []string // artifact_added: the files uploaded
@@ -193,7 +193,9 @@ func (c *Controller) matchEvent(ev ctlEvent, now time.Time) {
 				continue // only your own tasks start your saved tasks
 			}
 		case "artifact_added":
-			if c.projectAccess(cd.owner, c.getProject(ev.Project)) == "" {
+			// Only the owner's own uploads (in the web UI or with their token): a shared project's other
+			// members must not start an unattended run that works as the owner on a file they chose.
+			if ownerID(ev.Owner) != cd.owner || c.projectAccess(cd.owner, c.getProject(ev.Project)) == "" {
 				continue
 			}
 		default:
@@ -319,6 +321,11 @@ func (c *Controller) startTriggered(id string, p *trigPending, now time.Time) {
 	}
 	c.mu.Unlock()
 	if err != nil {
+		c.trig.mu.Lock() // a start that failed does not use up one of the hour's runs
+		if l := c.trig.starts[id]; len(l) > 0 && l[len(l)-1].Equal(now) {
+			c.trig.starts[id] = l[:len(l)-1]
+		}
+		c.trig.mu.Unlock()
 		log.Printf("triggers: saved task %s did not start: %v", id, err)
 		go c.deliverNotification("failed", "Triggered task", "Did not start after "+what+": "+err.Error(), "")
 	}
@@ -340,7 +347,10 @@ func (c *Controller) setTriggers(cp *Template, list []Trigger) error {
 	admin := c.activeUserLocked(ownerID(cp.Owner)).isAdmin()
 	c.mu.Unlock()
 	out := make([]Trigger, 0, len(list))
-	seen := map[Trigger]bool{}
+	seen, kept := map[Trigger]bool{}, map[Trigger]bool{}
+	for _, tr := range cp.Triggers {
+		kept[tr] = true
+	}
 	for _, tr := range list {
 		adminOnly, ok := triggerEvents[tr.Event]
 		if !ok {
@@ -350,6 +360,15 @@ func (c *Controller) setTriggers(cp *Template, list []Trigger) error {
 			return errors.New("node and model events are for admins")
 		}
 		tr.Project, tr.Node, tr.Match = strings.TrimSpace(tr.Project), strings.TrimSpace(tr.Node), strings.TrimSpace(tr.Match)
+		if kept[tr] {
+			// Saved before and sent back unchanged: keep it even if its node or project has gone since (it
+			// then matches nothing), so editing the name does not fail or widen it to "any".
+			if !seen[tr] {
+				seen[tr] = true
+				out = append(out, tr)
+			}
+			continue
+		}
 		switch tr.Event {
 		case "task_done", "task_failed":
 			tr.Node, tr.Match = "", ""

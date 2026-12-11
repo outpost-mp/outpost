@@ -256,3 +256,49 @@ func TestFireEventNeverBlocks(t *testing.T) {
 		t.Fatal("fireEvent blocked on a full queue")
 	}
 }
+
+func TestTriggerReviewFixes(t *testing.T) {
+	c, m := headlessMux(t)
+	c.projects["p1"] = &Project{ID: "p1", Name: "Data", dir: t.TempDir()}
+	rec := send(m, "POST", "/api/templates", `{"request":{"prompt":"sum it","planner":"node:n"}}`, bearer("full"))
+	var tpl Template
+	json.Unmarshal(rec.Body.Bytes(), &tpl)
+	// A stored trigger whose project has gone is kept when sent back unchanged; a new one for it is refused.
+	c.mu.Lock()
+	c.templateLocked(tpl.ID).Triggers = []Trigger{{Event: "artifact_added", Project: "gone"}}
+	c.mu.Unlock()
+	if r := send(m, "POST", "/api/templates/"+tpl.ID, `{"name":"renamed","triggers":[{"event":"artifact_added","project":"gone"}]}`, bearer("full")); r.Code != 200 {
+		t.Fatalf("an unchanged stored trigger blocked the edit: %d %s", r.Code, r.Body)
+	}
+	if r := send(m, "POST", "/api/templates/"+tpl.ID, `{"triggers":[{"event":"artifact_added","project":"gone","match":"*.csv"}]}`, bearer("full")); r.Code != 400 {
+		t.Fatal("a new trigger for a missing project was accepted")
+	}
+	// An edit does not erase a run recorded while it was being checked.
+	c.mu.Lock()
+	c.templateLocked(tpl.ID).Runs = []TplRun{{Kind: "event", Task: "task_x"}}
+	c.mu.Unlock()
+	send(m, "POST", "/api/templates/"+tpl.ID, `{"name":"again"}`, bearer("full"))
+	if r := tplRuns(c, tpl.ID); len(r) != 1 || r[0].Task != "task_x" {
+		t.Fatalf("runs lost: %+v", r)
+	}
+	// Someone else's upload to a project the owner can open starts nothing; the owner's own does.
+	c.mu.Lock()
+	c.templateLocked(tpl.ID).Triggers = []Trigger{{Event: "artifact_added", Project: "p1"}}
+	c.mu.Unlock()
+	c.trig.init()
+	now := time.Now()
+	c.matchEvent(ctlEvent{Kind: "artifact_added", Owner: "someone-else", Project: "p1", Paths: []string{"a.csv"}}, now)
+	c.trig.mu.Lock()
+	n := len(c.trig.pending)
+	c.trig.mu.Unlock()
+	if n != 0 {
+		t.Fatal("another person's upload queued the owner's run")
+	}
+	c.matchEvent(ctlEvent{Kind: "artifact_added", Owner: tpl.Owner, Project: "p1", Paths: []string{"a.csv"}}, now)
+	c.trig.mu.Lock()
+	n = len(c.trig.pending)
+	c.trig.mu.Unlock()
+	if n != 1 {
+		t.Fatal("the owner's own upload did not queue a run")
+	}
+}

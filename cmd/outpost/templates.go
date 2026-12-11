@@ -482,6 +482,8 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 	}
 	c.mu.Lock()
 	if t := c.templateLocked(cp.ID); t != nil {
+		// Runs started while this edit was checked (a schedule, a chain or an event trigger) stay recorded.
+		cp.Runs, cp.LastRun, cp.LastTask, cp.LastNote = t.Runs, t.LastRun, t.LastTask, t.LastNote
 		*t = cp
 		c.saveTemplatesLocked()
 	}

@@ -89,13 +89,16 @@ function trigRowHTML(tr) {
   const admin = me.role === 'admin';
   const evs = TRIG_EVENTS.filter((e) => !e[2] || admin || e[0] === tr.event);
   let scope = '', match = '';
+  // A node or project that has gone since keeps its own option, so saving the dialog does not widen the trigger to "any".
+  const goneProj = tr.project && !projects.some((p) => p.id === tr.project) ? `<option value="${esc(tr.project)}" selected>A removed project</option>` : '';
+  const goneNode = tr.node && !state.nodes.some((n) => n.id === tr.node) ? `<option value="${esc(tr.node)}" selected>A removed node</option>` : '';
   if (tr.event === 'artifact_added') {
-    scope = `<select class="trig-scope" aria-label="Project"><option value="">Pick a project…</option>${projects.map((p) => `<option value="${esc(p.id)}"${p.id === tr.project ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
+    scope = `<select class="trig-scope" aria-label="Project"><option value="">Pick a project…</option>${goneProj}${projects.map((p) => `<option value="${esc(p.id)}"${p.id === tr.project ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
     match = `<input class="trig-match" placeholder="Any file, or a pattern like *.csv" aria-label="File name pattern" value="${esc(tr.match || '')}" autocomplete="off">`;
   } else if (trigNodeEvent(tr.event)) {
-    scope = `<select class="trig-scope" aria-label="Node"><option value="">Any node</option>${state.nodes.map((n) => `<option value="${esc(n.id)}"${n.id === tr.node ? ' selected' : ''}>${esc(nodeName(n))}</option>`).join('')}</select>`;
+    scope = `<select class="trig-scope" aria-label="Node"><option value="">Any node</option>${goneNode}${state.nodes.map((n) => `<option value="${esc(n.id)}"${n.id === tr.node ? ' selected' : ''}>${esc(nodeName(n))}</option>`).join('')}</select>`;
   } else {
-    scope = `<select class="trig-scope" aria-label="Project"><option value="">In any project</option>${projects.map((p) => `<option value="${esc(p.id)}"${p.id === tr.project ? ' selected' : ''}>In ${esc(p.name)}</option>`).join('')}</select>`;
+    scope = `<select class="trig-scope" aria-label="Project"><option value="">In any project</option>${goneProj}${projects.map((p) => `<option value="${esc(p.id)}"${p.id === tr.project ? ' selected' : ''}>In ${esc(p.name)}</option>`).join('')}</select>`;
   }
   return `<div class="trig-row btns">
     <select class="trig-event" aria-label="Event">${evs.map((e) => `<option value="${e[0]}"${e[0] === tr.event ? ' selected' : ''}>${esc(e[1])}</option>`).join('')}</select>
