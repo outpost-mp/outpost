@@ -279,6 +279,18 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "memory pooling is off; enable it under Settings first (trusted networks only)"})
 		return
 	}
+	hf := m.Format == modelFormatHF
+	if hf { // served by vLLM: llama.cpp's options do not apply (controller_vllm.go)
+		if len(req.Pool) > 0 {
+			writeJSON(w, 400, map[string]string{"error": "vLLM models cannot use memory pooling"})
+			return
+		}
+		if err := c.vllmLoadCheck(id, m); err != nil {
+			writeJSON(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+		req.GPULayers, req.Threads, req.ExtraArgs, req.CacheType, req.FlashAttn, req.Draft, req.CPUMoe, req.SplitMode = "", 0, "", "", "", "", "", ""
+	}
 	if err := c.checkPool(id, req.Pool); err != nil {
 		writeJSON(w, 409, map[string]string{"error": err.Error()})
 		return
@@ -313,6 +325,9 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	}
 	ml := ModelLoad{Name: req.Name, Ctx: req.Ctx, GPULayers: req.GPULayers, Threads: req.Threads, ExtraArgs: strings.Fields(req.ExtraArgs), CPUMoe: req.CPUMoe,
 		CacheType: req.CacheType, FlashAttn: req.FlashAttn, Draft: req.Draft, Parallel: req.Parallel, SplitMode: req.SplitMode}
+	if hf {
+		ml.Engine = engineVLLM
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := newPipeline(cancel)
 	// The checks above ran in separate locked sections; claim the node in one section that
@@ -388,6 +403,9 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	}
 	if n == nil || nc == nil || m == nil {
 		return errors.New("node or model unavailable")
+	}
+	if m.Format == modelFormatHF { // a Hugging Face folder model: vLLM, not llama.cpp (controller_vllm.go)
+		return c.loadVLLMPipeline(ctx, id, nc, m, ml)
 	}
 	// 1. llama.cpp (one build across a pool, so the RPC protocol matches)
 	c.mu.Lock()

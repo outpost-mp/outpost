@@ -61,7 +61,19 @@ func (n *Node) autoload() {
 		return
 	}
 	ml := *saved
-	if n.currentRuntime() == nil {
+	if ml.Engine == engineVLLM {
+		if rec, _ := n.vllm.installed(); rec == nil {
+			return
+		}
+		if _, err := n.modelManifest(ml.Name); err != nil {
+			return
+		}
+		log.Printf("reloading %s on vLLM (it was loaded before this restart)", ml.Name)
+		vt, lt := n.vllm.begin(), n.llama.begin()
+		n.vllm.load(ml, vt, lt)
+		return
+	}
+	if ml.Engine != "" || n.currentRuntime() == nil {
 		return
 	}
 	if ml.pooled() {

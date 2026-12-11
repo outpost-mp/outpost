@@ -74,6 +74,7 @@ type Node struct {
 	embed       *embedMgr  // embedding server, on demand (node_embed.go)
 	speech      *embedMgr  // speech-to-text server, on demand (node_speech.go)
 	ext         *extEngine // a model server the machine's owner attached (node_engine.go); nil in bare test nodes
+	vllm        *vllmMgr   // optional vLLM engine (node_vllm.go)
 	rerank      *embedMgr  // reranking server, on demand (node_rerank.go)
 	rpc         *rpcMgr
 	sleep       nodeSleep       // sleep when idle (node_sleep.go); its own lock
@@ -135,6 +136,7 @@ func runNode(args []string) error {
 	n.llama = newLlamaMgr(n)
 	n.sd = newSDMgr(n)
 	n.ext = newExtEngine(n)
+	n.vllm = newVLLMMgr(n)
 	n.embed = newEmbedMgr(n)
 	n.speech = newSpeechMgr(n)
 	n.rerank = newRerankMgr(n)
@@ -527,6 +529,16 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			if json.Unmarshal(env.Body, &ti) == nil {
 				go n.installToolchain(ti)
 			}
+		case "engine.install":
+			var ei EngineInstall
+			if json.Unmarshal(env.Body, &ei) == nil {
+				go n.vllm.install(ei)
+			}
+		case "engine.remove":
+			var er EngineRemove
+			if json.Unmarshal(env.Body, &er) == nil && er.Engine == engineVLLM {
+				go n.vllm.remove()
+			}
 		case "toolchain.remove":
 			var ti ToolInstall
 			if json.Unmarshal(env.Body, &ti) == nil {
@@ -564,6 +576,15 @@ func (n *Node) sessionInner(welcomed *bool) error {
 					n.opStatus("model.load", ml.Name, "failed", 0, 0, engineAttachedMsg)
 					break
 				}
+				if ml.Engine == engineVLLM {
+					vt, lt := n.vllm.begin(), n.llama.begin() // both tickets in arrival order, here
+					go n.vllm.load(ml, vt, lt)
+					break
+				}
+				if ml.Engine != "" {
+					n.opStatus("model.load", ml.Name, "failed", 0, 0, "this node does not know the engine "+ml.Engine)
+					break
+				}
 				want := n.llama.beginLoad(ml.Name) // the ticket is taken in arrival order, here, not in the goroutine
 				go func() {
 					if !n.llama.loadAt(ml, want) {
@@ -581,7 +602,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			}
 		case "rpc.start":
 			var rs RPCStart
-			if json.Unmarshal(env.Body, &rs) == nil && !n.ext.attached() { // an attached server's memory is not Outpost's to lend
+			if json.Unmarshal(env.Body, &rs) == nil && !n.ext.attached() && !n.vllm.active() { // an attached server's memory is not Outpost's to lend; vLLM has taken the whole card
 				n.rpc.ops.add(func() { n.rpc.start(rs) }) // in arrival order: a stop sent before a start must not run after it
 			}
 		case "rpc.stop":
@@ -596,9 +617,11 @@ func (n *Node) sessionInner(welcomed *bool) error {
 				n.pushHeartbeat()
 			}()
 		case "model.unload":
-			want := n.llama.begin()
+			want, vt := n.llama.begin(), n.vllm.begin()
 			go func() {
-				if _, ok := n.llama.stopIf(want); ok { // a load that came in after this unload keeps its model
+				if n.vllm.stopIf(vt) {
+					n.saveAutoload(nil)
+				} else if _, ok := n.llama.stopIf(want); ok { // a load that came in after this unload keeps its model
 					n.saveAutoload(nil)
 				}
 				n.opStatus("model.unload", "", "done", 0, 0, "")
@@ -749,6 +772,12 @@ func (n *Node) hello() Hello {
 	h.MemBWGBs = memBandwidthGBs()
 	startMemBandwidth(hw.RAMBytes, n.resendHello)
 	h.LoadedModel, _, _, _ = n.llama.status()
+	if m := n.vllm.modelName(); m != "" {
+		h.LoadedModel = m
+	}
+	if ei := n.vllm.info(&h); ei != nil {
+		h.Engines = []EngineInfo{*ei}
+	}
 	h.Peer = n.peerInfo()
 	h.MACs = wakeMACs()
 	h.CanSleep, h.SleepNote = n.sleepHello()
@@ -795,7 +824,8 @@ func (n *Node) buildHeartbeat() Heartbeat {
 	// An attached server is the node's model when llama-server has none (node_engine.go). GPU yield
 	// is llama-server's business: there, the owner's server is the program using the GPU.
 	n.ext.observe(&hb)
-	if !n.ext.attached() {
+	n.vllm.observe(&hb)
+	if !n.ext.attached() && !n.vllm.active() {
 		n.llama.yieldObserve(hb.GPUUtilPct, time.Now())
 		if n.llama.isYielding() {
 			hb.InferenceRdy, hb.GPUYielding = false, true

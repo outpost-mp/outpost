@@ -145,6 +145,9 @@ func (n *Node) sleepObserve(hb *Heartbeat, now time.Time) bool {
 	if why == "" {
 		why = n.sleepBusyLocal()
 	}
+	if why == "" && n.vllm.active() {
+		why = "it is serving a vLLM model" // vLLM does not survive a suspend and takes minutes to start
+	}
 	used := n.llama.usedAt()
 	s := &n.sleep
 	s.mu.Lock()

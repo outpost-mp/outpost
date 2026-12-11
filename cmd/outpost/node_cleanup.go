@@ -41,6 +41,9 @@ func (n *Node) protectedModels() map[string]bool {
 	if d := n.llama.draftModel(); d != "" {
 		p[d] = true
 	}
+	if m := n.vllm.modelName(); m != "" {
+		p[m] = true
+	}
 	if b, err := os.ReadFile(n.autoloadPath()); err == nil {
 		var ml ModelLoad
 		if json.Unmarshal(b, &ml) == nil && ml.Name != "" {

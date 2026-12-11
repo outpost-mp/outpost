@@ -403,7 +403,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	l.mu.Lock()
 	busy := l.busy
 	l.mu.Unlock()
-	if busy > 0 {
+	if busy > 0 || l.n.vllm.busyNow() > 0 {
 		fail("inference is running; try again when the node is idle")
 		return true
 	}
@@ -419,6 +419,11 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	if !ok {
 		log.Printf("load %s: replaced by a newer request before it started", ml.Name)
 		return false
+	}
+	// One engine holds the GPU. Only here, once this load is the one that goes ahead: a load that
+	// failed a check above has not touched the vLLM model (node_vllm.go).
+	if l.n.vllm.stop() {
+		l.n.saveAutoload(nil)
 	}
 	l.touch()
 	l.n.touchModel(ml.Name)
@@ -1299,7 +1304,9 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 		}
 	}
 	chat := n.llama.chatT
-	if n.engineInUse() {
+	if n.vllm.active() {
+		chat = n.vllm.chat // a Hugging Face folder model served by vLLM (node_vllm.go)
+	} else if n.engineInUse() {
 		chat = n.ext.chat // a server the machine's owner attached answers while llama-server has no model
 	}
 	out, e := chat(ctx, spec, func(reasoning bool, s string) {

@@ -359,6 +359,11 @@ func (n *Node) releaseLlamaForEngine() bool {
 	if !n.ext.attached() {
 		return false
 	}
+	if n.vllm.stop() { // a vLLM model Outpost was serving: the attached server takes its place
+		log.Printf("attached server: the vLLM model was unloaded, the attached server is this node's model now")
+		n.saveAutoload(nil)
+		return true
+	}
 	m, _, busy, _ := n.llama.status()
 	if m == "" {
 		m = n.llama.coldModel()

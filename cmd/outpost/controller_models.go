@@ -247,7 +247,10 @@ type ModelRec struct {
 	Tier       string      `json:"tier,omitempty"`       // small | medium | large; empty = guessed from the name
 	TierGuess  string      `json:"tier_guess,omitempty"` // filled in for the UI
 	Shape      *ModelShape `json:"shape,omitempty"`      // from the GGUF header, for the context-size estimate
-	Sampling   *Sampler    `json:"sampling,omitempty"`   // admin-set sampler defaults for this model (model_sampler.go)
+	// Format is "" (GGUF files, run by llama.cpp) or "hf" (a Hugging Face folder: config, tokenizer,
+	// safetensors), which only a node with vLLM installed can load (controller_vllm.go).
+	Format   string   `json:"format,omitempty"`
+	Sampling *Sampler `json:"sampling,omitempty"` // admin-set sampler defaults for this model (model_sampler.go)
 	// Where a controller-stored model came from when it is not Hugging Face (model_url.go, model_upload.go):
 	// "url" (downloaded from SourceURLs, one per file) or "upload" (sent from the browser). Both have no Repo.
 	// Pinned models are never removed from a node by the automatic clean-up (disk full, a node's storage

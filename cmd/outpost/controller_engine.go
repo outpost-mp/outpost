@@ -8,8 +8,18 @@ package main
 
 const attachedNodeMsg = "this node uses a model server its owner attached; run `outpost engine detach` on the node to load models there"
 
-// attachedLocked reports whether the node's model is served by an attached server. c.mu must be held.
+// attachedLocked reports whether the node's model is served by a server its owner attached. A vLLM
+// that Outpost runs itself (Heartbeat.EngineManaged, controller_vllm.go) is not that: the
+// controller loads and unloads there. c.mu must be held.
 func (c *Controller) attachedLocked(id string) bool {
+	hb := c.lastHB[id]
+	return hb != nil && hb.Engine != "" && !hb.EngineManaged
+}
+
+// engineLocked reports whether something other than llama-server serves the node's model: an
+// attached server or a vLLM that Outpost runs. What is built on llama-server (chat caches, memory
+// pooling, tuning, switching models by itself) leaves such a node alone. c.mu must be held.
+func (c *Controller) engineLocked(id string) bool {
 	hb := c.lastHB[id]
 	return hb != nil && hb.Engine != ""
 }
