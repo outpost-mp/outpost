@@ -116,6 +116,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `chatreact.py` | Reactions on answers: react, note a bad one, clear it; the next answer is told. |
 | `chatskills.py` | Chat skills: slim sidebar, the ＋ menu, skill chip, suggestion and confirm card, the Run code switch. |
 | `dropzone.py` | Drag and drop of release binaries onto the update bar's Details panel. |
+| `skills.py` | Skills page: the two built-in skills, Files tab preview and code, a skill written by hand with versions and restore, Duplicate of a built-in, turning one off, the chat's ＋ menu and `/` list, a skill picked for one message, Delete; light, dark and phone width (set `SKILLS_OUT` for screenshots). |
 | `nodebulk.py` | Nodes page tick boxes and bulk bar: ticking a box does not open the details panel, Pause and Resume on the real rig node, History in the details; 12 simulated nodes in light, dark and phone width (set `NODEBULK_OUT` for screenshots). |
 | `manynodes.py` | Not a test: helper that the "many nodes" scripts import to simulate N nodes in the browser. |
 | `nodesscale.py` | Nodes page with many simulated nodes: filter bar, summary strip, update chips, compact rows, details panel. |

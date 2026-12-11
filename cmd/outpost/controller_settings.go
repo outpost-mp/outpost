@@ -39,6 +39,8 @@ type Settings struct {
 	OpenRouterModel     string         `json:"openrouter_model,omitempty"`
 	BraveKeyEnc         string         `json:"brave_key_enc,omitempty"`          // Brave Search API key: failover for the built-in web search
 	SearxngURL          string         `json:"searxng_url,omitempty"`            // own SearXNG server for the built-in web search (websearch.go)
+	ChatSkillsOff       bool           `json:"chat_skills_off,omitempty"`        // chats may not use skills (skills_chat.go); on by default
+	SkillsOff           []string       `json:"skills_off,omitempty"`             // skills turned off, for the single-password setup without accounts
 	ChatClusterToolsOff bool           `json:"chat_cluster_tools_off,omitempty"` // chats may not use the cluster tools (cluster_tools.go); on by default
 	ChatWebSearch       bool           `json:"chat_web_search,omitempty"`        // chats get a Claude web search brief first (paid per search)
 	ChatSearchWith      string         `json:"chat_search_with,omitempty"`       // "" (Claude), "openrouter" or "local" (the model calls built-in search tools): who runs the chat search
@@ -241,7 +243,7 @@ func (c *Controller) settingsView() map[string]any {
 		"claude_models": models, "login_failures": fails, "locked_ips": locked,
 		"local_only": c.settings.LocalOnly, "wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
 		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
-		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate,
+		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_skills": !c.settings.ChatSkillsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate,
 		"auto_free": !c.settings.AutoFreeOff, "pooling_enabled": c.poolingOnLocked(), "pooling_notice": c.settings.PoolingNotice,
 		"github_repo": c.updShownLocked().URL(), "update_host": c.updShownLocked().label(), "github_repo_default": defaultSource().URL(), "update_host_kind": c.settings.UpdateHostKind, "github_token_set": c.settings.GitHubTokenEnc != "",
 		"github_updates": !c.settings.GitHubUpdatesOff, "github_auto_install": c.settings.GitHubAutoInstall, "github_check_hours": int(c.ghIntervalLocked() / time.Hour),
@@ -311,6 +313,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		WebSearch        *bool          `json:"web_search"`
 		ChatWebSearch    *bool          `json:"chat_web_search"`
 		ChatClusterTools *bool          `json:"chat_cluster_tools"`
+		ChatSkills       *bool          `json:"chat_skills"`
 		ChatSearchWith   *string        `json:"chat_search_with"`
 		AgentMode        *bool          `json:"agent_mode"`
 		WebAllowPrivate  *bool          `json:"web_allow_private"`
@@ -579,6 +582,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.WebSearch != nil {
 		c.settings.WebSearch = *req.WebSearch
+	}
+	if req.ChatSkills != nil {
+		c.settings.ChatSkillsOff = !*req.ChatSkills
 	}
 	if req.ChatClusterTools != nil {
 		c.settings.ChatClusterToolsOff = !*req.ChatClusterTools

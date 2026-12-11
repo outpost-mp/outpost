@@ -98,6 +98,7 @@
       <a class="side-row side-projects" href="#/projects" data-tab="projects"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> Projects</a>
       <nav class="side-pins" id="side-pins" aria-label="Pinned projects"></nav>
       <a class="side-row side-projects" href="#/stash" data-tab="stash"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8"/></svg> Artifacts</a>
+      <a class="side-row side-projects" href="#/skills" data-tab="skills"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.7z"/></svg> Skills</a>
       <a class="side-row side-projects" href="#/scheduled" data-tab="scheduled"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Scheduled <span class="badge hidden side-badge" id="badge-sched" title="Active schedules"></span></a>
       <div class="side-label">Cluster</div>
       <a class="side-row side-projects" href="#/nodes" data-tab="nodes"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg> Nodes <span class="badge hidden side-badge" id="badge-nodes"></span><span class="badge upd hidden side-badge" id="badge-updates"></span></a>
@@ -449,6 +450,7 @@
 
     <!-- STASH -->
     <section data-page="stash" class="hidden"><div id="sh-root"></div></section>
+    <section data-page="skills" class="hidden"><div id="sk-root"></div></section>
 
     <!-- USERS -->
     <section data-page="users" class="hidden">
@@ -696,6 +698,7 @@
           <label class="check"><input type="checkbox" id="set-websearch"> Let the planner search the web (Claude or OpenRouter planner only; about $0.01 per search on Claude, about $0.004 per result on OpenRouter; counted against the task cap)</label>
           <label class="check"><input type="checkbox" id="set-clustertools"> Let chats use cluster tools (check nodes, models and your tasks; ask before starting a task or loading or unloading a model)</label>
           <p class="hint">Chats always ask first, in a card, before they change anything, and load and unload are for admins only. Turn this off to keep the tool descriptions (about 700 prompt tokens) out of every request. Typed commands such as /status keep working.</p>
+          <label class="check"><input type="checkbox" id="set-chatskills"> Let chats use skills (a chat reads a skill's instructions when it fits the question; saving a skill always asks first; <a href="#/skills">manage skills</a>)</label>
           <label class="check"><input type="checkbox" id="set-chatweb"> Let chats search the web (free with the local model; about $0.01 per search with Claude, counted in Spending and the monthly cap)</label>
           <label for="set-chatsearchwith">Search with</label>
           <select id="set-chatsearchwith"><option value="local">The local model itself (built-in free search; SearXNG or Brave as options)</option><option value="">Claude (Claude API key and the model above)</option><option value="openrouter">OpenRouter (OpenRouter key and its model, any model, including Claude Opus)</option></select>
@@ -1530,6 +1533,7 @@
 <script src="chatcmds.js"></script>
 <script src="chatpolish.js"></script>
 <script src="connectors.js"></script>
+<script src="skills.js"></script>
 <script src="boot.js"></script>
 </body>
 </html>

@@ -21,6 +21,8 @@ type UserPrefs struct {
 	// RunCode: new chats and project conversations start with Run code on. Off unless the person selected it
 	// in Settings (Defaults); the switch in a chat changes that chat only and never this (chat_run.go).
 	RunCode bool `json:"run_code,omitempty"`
+	// SkillsOff are the skills (built in, own or shared) this person turned off (skills.go).
+	SkillsOff []string `json:"skills_off,omitempty"`
 }
 
 // prefsFor returns the defaults that apply to the person: their own, else the cluster's.

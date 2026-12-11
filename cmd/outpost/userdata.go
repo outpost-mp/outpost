@@ -67,7 +67,10 @@ var userAny = map[string]bool{
 	"GET /api/tasks": true, "POST /api/tasks": true, "GET /api/chats": true, "POST /api/chats": true, "POST /api/chats/task": true, "POST /api/chats/warm": true, "POST /api/chats/archive-older": true,
 	"GET /api/chat-commands": true, "GET /api/projects": true, "POST /api/projects": true, "GET /api/templates": true, "POST /api/templates": true,
 	"GET /api/groups": true, "POST /api/groups": true, "GET /api/memory": true, "POST /api/memory": true,
-	"POST /api/memory/suggestion": true, "GET /api/stash": true, "POST /api/stash": true,
+	"POST /api/memory/suggestion": true, "GET /api/skills": true, "POST /api/skills": true, "POST /api/skills/upload": true,
+	// Skills: reading, turning on or off and duplicating are checked in the handler (built-in and shared skills are
+	// readable by everyone; anyone else's private skill answers 404). Editing and deleting are owned below.
+	"GET /api/skills/{id}": true, "GET /api/skills/{id}/download": true, "POST /api/skills/{id}/enabled": true, "POST /api/skills/{id}/duplicate": true, "GET /api/stash": true, "POST /api/stash": true,
 	"GET /api/images": true, "POST /api/images": true, "GET /api/cad": true, "POST /api/cad": true,
 	"POST /api/tryouts": true, "GET /api/tryouts/{id}": true, "DELETE /api/tryouts/{id}": true, "POST /api/compare": true, "GET /api/compare/{id}": true, "DELETE /api/compare/{id}": true,
 }
@@ -99,6 +102,8 @@ func scopeRule(pattern string) scope {
 			return scope{scopeOwned, "group"}
 		case "memory":
 			return scope{scopeOwned, "memory"}
+		case "skills":
+			return scope{scopeOwned, "skill"}
 		}
 	}
 	return scope{kind: scopeAdmin}
@@ -165,6 +170,8 @@ func (c *Controller) ownerOfItem(kind, id string) (string, bool) {
 				return m.Owner, true
 			}
 		}
+	case "skill":
+		return c.skillOwner(id)
 	}
 	return "", false
 }

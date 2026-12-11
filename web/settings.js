@@ -112,7 +112,7 @@ async function loadSettings() {
   if (document.activeElement !== $('set-model-source')) $('set-model-source').value = settings.model_source || '';
   $('set-autofree').checked = settings.auto_free !== false;
   $('set-pooling-notice').classList.toggle('hidden', !settings.pooling_notice);
-  $('set-agent').checked = settings.agent_mode !== false; $('set-websearch').checked = !!settings.web_search; $('set-chatweb').checked = !!settings.chat_web_search; $('set-clustertools').checked = settings.chat_cluster_tools !== false; $('set-chatsearchwith').value = settings.chat_search_with || ''; $('set-webprivate').checked = !!settings.web_allow_private;
+  $('set-agent').checked = settings.agent_mode !== false; $('set-websearch').checked = !!settings.web_search; $('set-chatweb').checked = !!settings.chat_web_search; $('set-clustertools').checked = settings.chat_cluster_tools !== false; $('set-chatskills').checked = settings.chat_skills !== false; $('set-chatsearchwith').value = settings.chat_search_with || ''; $('set-webprivate').checked = !!settings.web_allow_private;
   if (!state) state = await api('/api/state').catch(() => null);
   if (state) $('set-planner').innerHTML = plannerOptions(shownPlanner(settings.default_planner));
   renderAutoOrder(settings.auto_order || ['local', 'claude', 'openrouter']);
@@ -357,7 +357,7 @@ $('set-model-source-save').onclick = async () => {
 $('set-keep-copies').onchange = (e) => saveSettings({ keep_model_copies: e.target.checked }, e.target.checked ? 'Controller copies kept' : 'Controller copies freed once a node has the model');
 $('set-pooling-save').onclick = () => saveSettings({ pooling_enabled: $('set-pooling').checked }, $('set-pooling').checked ? 'Pooling enabled' : 'Pooling off; pools dissolved');
 $('set-claude-save').onclick = () => saveSettings({ claude_model: $('set-model').value, default_cap_usd: parseFloat($('set-cap').value) || 0 }, 'Claude model and cap saved');
-$('set-save').onclick = () => saveSettings({ default_planner: $('set-planner').value, auto_order: autoOrderValue(), web_search: $('set-websearch').checked, chat_web_search: $('set-chatweb').checked, chat_cluster_tools: $('set-clustertools').checked, chat_search_with: $('set-chatsearchwith').value, web_allow_private: $('set-webprivate').checked }, 'Defaults saved');
+$('set-save').onclick = () => saveSettings({ default_planner: $('set-planner').value, auto_order: autoOrderValue(), web_search: $('set-websearch').checked, chat_web_search: $('set-chatweb').checked, chat_cluster_tools: $('set-clustertools').checked, chat_skills: $('set-chatskills').checked, chat_search_with: $('set-chatsearchwith').value, web_allow_private: $('set-webprivate').checked }, 'Defaults saved');
 // Cards made only of switches and dropdowns save themselves: no Save button to forget. Text boxes, keys and
 // numbers keep their Save button, because half-typed text must not be sent.
 function autosaveCard(btnId) {

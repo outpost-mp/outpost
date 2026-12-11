@@ -1,0 +1,453 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func skillMD(name, desc string, extra ...string) string {
+	return "---\nname: " + name + "\ndescription: " + desc + "\n" + strings.Join(extra, "\n") + "\n---\n\n# " + name + "\n\nDo the thing.\n"
+}
+
+// skillsFixture is a controller with skills on, an admin and a plain user (u1).
+func skillsFixture(t *testing.T) *Controller {
+	t.Helper()
+	c := chatController(t)
+	c.settings.ChatSkillsOff = false
+	c.users = []*User{
+		{ID: adminID, Name: "admin", Role: roleAdmin, Created: time.Now()},
+		{ID: "u1", Name: "sam", Role: roleUser, Created: time.Now()},
+	}
+	return c
+}
+
+// skillCall runs one skills route as user u (nil: the admin) through a mux, the way the browser does.
+func skillCall(t *testing.T, c *Controller, u *User, method, path string, body any) (int, map[string]any, []byte) {
+	t.Helper()
+	m := http.NewServeMux() // the handlers without the sign-in wrapper: withUser stands in for it
+	for pat, h := range map[string]http.HandlerFunc{"GET /api/skills": c.handleListSkills, "POST /api/skills": c.handleNewSkill,
+		"POST /api/skills/upload": c.handleUploadSkill, "GET /api/skills/{id}": c.handleGetSkill, "GET /api/skills/{id}/download": c.handleDownloadSkill,
+		"POST /api/skills/{id}": c.handleEditSkill, "POST /api/skills/{id}/enabled": c.handleSkillEnabled,
+		"POST /api/skills/{id}/duplicate": c.handleDuplicateSkill, "DELETE /api/skills/{id}": c.handleDeleteSkill} {
+		m.HandleFunc(pat, h)
+	}
+	var rd *bytes.Reader
+	switch b := body.(type) {
+	case nil:
+		rd = bytes.NewReader(nil)
+	case []byte:
+		rd = bytes.NewReader(b)
+	default:
+		j, _ := json.Marshal(b)
+		rd = bytes.NewReader(j)
+	}
+	r := httptest.NewRequest(method, path, rd)
+	if u != nil {
+		c.withUser(r, u)
+	}
+	w := httptest.NewRecorder()
+	m.ServeHTTP(w, r)
+	var out map[string]any
+	json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out, w.Body.Bytes()
+}
+
+func TestBuiltinSkillsParse(t *testing.T) {
+	bs := builtinSkills()
+	if len(bs) != 2 {
+		t.Fatalf("want 2 built-in skills, got %d", len(bs))
+	}
+	want := map[string]string{"3d-modeling": toolMake3D, "image-generation": toolMakeImage}
+	for _, b := range bs {
+		tool, ok := want[b.skill.Name]
+		if !ok || len(b.skill.Tools) != 1 || b.skill.Tools[0] != tool || !b.skill.Builtin || b.skill.Description == "" {
+			t.Fatalf("built-in %+v", b.skill)
+		}
+		if builtinSkillByID(b.skill.ID) == nil || builtinSkillByName(b.skill.Name) == nil {
+			t.Fatalf("lookup %s", b.skill.Name)
+		}
+	}
+}
+
+func TestSkillFrontMatter(t *testing.T) {
+	md := "\ufeff---\r\nname: pdf-notes\r\ndescription: >\r\n  Use when the person\r\n  shares a PDF.\r\nallowed-tools:\r\n  - make_image\r\n  - Bash\r\n---\r\nBody here\r\n"
+	m, warn, err := skillMetaOf(strings.ReplaceAll(md, "\r\n", "\n"))
+	if err != nil || m.Name != "pdf-notes" || m.Description != "Use when the person shares a PDF." || len(m.Tools) != 1 || m.Tools[0] != toolMakeImage {
+		t.Fatalf("%+v %v", m, err)
+	}
+	if len(warn) != 1 || !strings.Contains(warn[0], "Bash") {
+		t.Fatalf("warnings %v", warn)
+	}
+	if m, _, _ := skillMetaOf("---\nname: \"x-1\"\ndescription: 'quoted'\nallowed-tools: [make_3d_model, make_image]\n---\n"); m.Name != "x-1" || m.Description != "quoted" || len(m.Tools) != 2 {
+		t.Fatalf("inline forms %+v", m)
+	}
+	for _, bad := range []string{"no front matter", "---\ndescription: d\n---\n", "---\nname: Bad Name\ndescription: d\n---\n", "---\nname: ok\n---\n"} {
+		if _, _, err := skillMetaOf(bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	if got := setSkillName(skillMD("a", "d"), "b-copy"); !strings.Contains(got, "name: b-copy\n") || strings.Contains(got, "name: a\n") {
+		t.Fatalf("rename %q", got)
+	}
+}
+
+func TestSkillFileChecks(t *testing.T) {
+	for _, p := range []string{"../x", "/etc/passwd", "a/b/c/d.md", "a/../b", "sp ace.md", "", "..", "a\\..\\b"} {
+		if _, err := cleanSkillPath(p); err == nil {
+			t.Fatalf("accepted path %q", p)
+		}
+	}
+	if p, err := cleanSkillPath("scripts/check.py"); err != nil || p != "scripts/check.py" {
+		t.Fatalf("%q %v", p, err)
+	}
+	ok := map[string]string{"SKILL.md": skillMD("ok", "d"), "ref/a.md": "x"}
+	if _, _, _, err := checkSkillFiles(ok); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]map[string]string{
+		"no SKILL.md": {"a.md": "x"},
+		"binary":      {"SKILL.md": skillMD("ok", "d"), "b.bin": "a\x00b"},
+		"big file":    {"SKILL.md": skillMD("ok", "d"), "b.md": strings.Repeat("x", maxSkillFile+1)},
+		"big md":      {"SKILL.md": skillMD("ok", "d") + strings.Repeat("x", maxSkillMD)},
+		"built-in":    {"SKILL.md": skillMD("image-generation", "mine")},
+	}
+	many := map[string]string{"SKILL.md": skillMD("ok", "d")}
+	for i := 0; i <= maxSkillExtra; i++ {
+		many[fmt.Sprintf("f%d.md", i)] = "x"
+	}
+	cases["too many files"] = many
+	for name, files := range cases {
+		if _, _, _, err := checkSkillFiles(files); err == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
+
+func TestSkillVersionsRenameRestoreDelete(t *testing.T) {
+	c := skillsFixture(t)
+	code, out, body := skillCall(t, c, nil, "POST", "/api/skills", map[string]any{"files": map[string]string{"SKILL.md": skillMD("notes", "v1")}})
+	if code != 201 {
+		t.Fatalf("new %d %s", code, body)
+	}
+	id := out["skill"].(map[string]any)["id"].(string)
+	for i := 2; i <= maxSkillVersions+2; i++ {
+		if code, _, body := skillCall(t, c, nil, "POST", "/api/skills/"+id, map[string]any{"files": map[string]string{"SKILL.md": skillMD("notes", fmt.Sprintf("v%d", i))}}); code != 200 {
+			t.Fatalf("v%d: %d %s", i, code, body)
+		}
+	}
+	x := c.skillFor(adminID, id)
+	if len(x.Versions) != maxSkillVersions || x.Versions[0].N != 3 || x.current().N != maxSkillVersions+2 || x.Description != fmt.Sprintf("v%d", maxSkillVersions+2) {
+		t.Fatalf("versions %+v", x.Versions)
+	}
+	if _, err := os.Stat(c.skillDB().versionPath(id, 1)); !os.IsNotExist(err) {
+		t.Fatal("trimmed version file still on disk")
+	}
+	if code, _, _ := skillCall(t, c, nil, "GET", "/api/skills/"+id+"?v=1", nil); code != 400 {
+		t.Fatalf("trimmed version: %d", code)
+	}
+	if code, out, _ := skillCall(t, c, nil, "GET", "/api/skills/"+id+"?v=3", nil); code != 200 || !strings.Contains(out["files"].(map[string]any)["SKILL.md"].(string), "description: v3") {
+		t.Fatalf("old version %d %v", code, out)
+	}
+	if code, _, body := skillCall(t, c, nil, "POST", "/api/skills/"+id, map[string]any{"restore": 3}); code != 200 || c.skillFor(adminID, id).Description != "v3" {
+		t.Fatalf("restore %d %s", code, body)
+	}
+	if code, _, body := skillCall(t, c, nil, "POST", "/api/skills/"+id, map[string]any{"rename": "field-notes"}); code != 200 || c.skillFor(adminID, id).Name != "field-notes" {
+		t.Fatalf("rename %d %s", code, body)
+	}
+	// Same name twice is refused; so is a built-in's name.
+	skillCall(t, c, nil, "POST", "/api/skills", map[string]any{"files": map[string]string{"SKILL.md": skillMD("other", "d")}})
+	if code, _, _ := skillCall(t, c, nil, "POST", "/api/skills/"+id, map[string]any{"rename": "other"}); code != 409 {
+		t.Fatalf("duplicate name: %d", code)
+	}
+	if code, _, _ := skillCall(t, c, nil, "POST", "/api/skills/"+id, map[string]any{"rename": "3d-modeling"}); code != 400 {
+		t.Fatalf("built-in name: %d", code)
+	}
+	// A fresh load from disk sees the same skill.
+	skillsDB.loaded = false
+	if x := c.skillFor(adminID, id); x == nil || x.Name != "field-notes" {
+		t.Fatalf("reload %+v", x)
+	}
+	if code, _, _ := skillCall(t, c, nil, "DELETE", "/api/skills/"+id, nil); code != 200 || c.skillFor(adminID, id) != nil {
+		t.Fatalf("delete %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(c.skillDB().dir, id)); !os.IsNotExist(err) {
+		t.Fatal("deleted skill's folder is still there")
+	}
+	if code, _, _ := skillCall(t, c, nil, "DELETE", "/api/skills/"+builtinSkillID+"image-generation", nil); code != 400 {
+		t.Fatalf("delete built-in: %d", code)
+	}
+}
+
+func TestSkillsArePrivateUnlessShared(t *testing.T) {
+	c := skillsFixture(t)
+	sam := c.users[1]
+	_, out, _ := skillCall(t, c, sam, "POST", "/api/skills", map[string]any{"files": map[string]string{"SKILL.md": skillMD("sams", "d")}})
+	samID := out["skill"].(map[string]any)["id"].(string)
+	_, out, _ = skillCall(t, c, nil, "POST", "/api/skills", map[string]any{"files": map[string]string{"SKILL.md": skillMD("admins", "d")}})
+	adminSkill := out["skill"].(map[string]any)["id"].(string)
+
+	// The admin cannot read, change or delete sam's skill through the routes (admins pass the route gate).
+	if code, _, _ := skillCall(t, c, nil, "GET", "/api/skills/"+samID, nil); code != 404 {
+		t.Fatalf("admin reads sam's: %d", code)
+	}
+	if code, _, _ := skillCall(t, c, nil, "POST", "/api/skills/"+samID, map[string]any{"files": map[string]string{"SKILL.md": skillMD("sams", "x")}}); code != 404 && code != 403 {
+		t.Fatalf("admin edits sam's: %d", code)
+	}
+	if code, _, _ := skillCall(t, c, nil, "DELETE", "/api/skills/"+samID, nil); code != 404 && code != 403 {
+		t.Fatalf("admin deletes sam's: %d", code)
+	}
+	_, list, _ := skillCall(t, c, sam, "GET", "/api/skills", nil)
+	if s := fmt.Sprint(list["skills"]); strings.Contains(s, "admins") || !strings.Contains(s, "sams") || !strings.Contains(s, "image-generation") {
+		t.Fatalf("sam's list: %s", s)
+	}
+	// Only admins share; once shared, sam sees it but cannot change it, and its owner id is hidden.
+	if code, _, _ := skillCall(t, c, sam, "POST", "/api/skills/"+samID, map[string]any{"shared": true}); code != 403 {
+		t.Fatalf("user shares: %d", code)
+	}
+	if code, _, body := skillCall(t, c, nil, "POST", "/api/skills/"+adminSkill, map[string]any{"shared": true}); code != 200 {
+		t.Fatalf("share %d %s", code, body)
+	}
+	code, got, body := skillCall(t, c, sam, "GET", "/api/skills/"+adminSkill, nil)
+	if sk := got["skill"].(map[string]any); code != 200 || sk["mine"] != false || sk["owner"] != nil || sk["by"] != "admin" {
+		t.Fatalf("shared view %d %s", code, body)
+	}
+	if code, _, _ := skillCall(t, c, sam, "POST", "/api/skills/"+adminSkill, map[string]any{"files": map[string]string{"SKILL.md": skillMD("admins", "x")}}); code != 403 {
+		t.Fatalf("sam edits shared: %d", code)
+	}
+	// Duplicate gives sam a copy to edit.
+	code, got, body = skillCall(t, c, sam, "POST", "/api/skills/"+adminSkill+"/duplicate", nil)
+	if code != 201 || got["skill"].(map[string]any)["name"] != "admins-copy" {
+		t.Fatalf("duplicate %d %s", code, body)
+	}
+	if code, got, _ := skillCall(t, c, sam, "POST", "/api/skills/"+builtinSkillID+"image-generation/duplicate", nil); code != 201 || got["skill"].(map[string]any)["name"] != "image-generation-copy" {
+		t.Fatalf("duplicate built-in %d", code)
+	}
+	// Turning a skill off is per person.
+	if code, _, _ := skillCall(t, c, sam, "POST", "/api/skills/"+builtinSkillID+"image-generation/enabled", map[string]any{"on": false}); code != 200 {
+		t.Fatal("turn off")
+	}
+	has := func(uid, name string) bool {
+		for _, s := range c.enabledSkills(uid) {
+			if s.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	if has("u1", "image-generation") || !has(adminID, "image-generation") {
+		t.Fatal("off is per person")
+	}
+	if _, ok := c.pickedSkill("u1", builtinSkillID+"image-generation"); ok {
+		t.Fatal("a turned-off skill can be picked")
+	}
+	if _, ok := c.pickedSkill("u1", adminSkill); !ok {
+		t.Fatal("a shared skill cannot be picked")
+	}
+	if _, ok := c.pickedSkill(adminID, samID); ok {
+		t.Fatal("someone else's private skill can be picked")
+	}
+}
+
+func TestSkillUploadAndDownload(t *testing.T) {
+	c := skillsFixture(t)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	add := func(name, body string) {
+		w, _ := zw.Create(name)
+		w.Write([]byte(body))
+	}
+	add("pack/alpha/SKILL.md", skillMD("alpha", "first"))
+	add("pack/alpha/ref/notes.md", "notes")
+	add("pack/beta/SKILL.md", skillMD("beta", "second", "allowed-tools: make_image"))
+	add("pack/README.md", "outside any skill: ignored")
+	add("__MACOSX/pack/alpha/._SKILL.md", "junk")
+	add("pack/alpha/pic.png", "\x89PNG\x00\x00")
+	zw.Close()
+	code, out, body := skillCall(t, c, nil, "POST", "/api/skills/upload", buf.Bytes())
+	if code != 201 || len(out["skills"].([]any)) != 2 {
+		t.Fatalf("upload %d %s", code, body)
+	}
+	alpha := c.ownSkillByName(adminID, "alpha")
+	if alpha == nil || alpha.current().Files != 2 {
+		t.Fatalf("alpha %+v", alpha)
+	}
+	if b := c.ownSkillByName(adminID, "beta"); b == nil || len(b.Tools) != 1 {
+		t.Fatalf("beta %+v", b)
+	}
+	// A bare SKILL.md as a new version of alpha.
+	if code, _, body := skillCall(t, c, nil, "POST", "/api/skills/upload?replace="+alpha.ID, []byte(skillMD("alpha", "second version"))); code != 201 {
+		t.Fatalf("replace %d %s", code, body)
+	}
+	if x := c.skillFor(adminID, alpha.ID); x.current().N != 2 || x.Description != "second version" {
+		t.Fatalf("after replace %+v", x)
+	}
+	code, _, raw := skillCall(t, c, nil, "GET", "/api/skills/"+alpha.ID+"/download?v=1", nil)
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if code != 200 || err != nil {
+		t.Fatalf("download %d %v", code, err)
+	}
+	var names []string
+	for _, f := range zr.File {
+		names = append(names, f.Name)
+	}
+	if got := strings.Join(names, ","); !strings.Contains(got, "alpha/SKILL.md") || !strings.Contains(got, "alpha/ref/notes.md") {
+		t.Fatalf("zip entries %s", got)
+	}
+	if code, _, _ := skillCall(t, c, nil, "POST", "/api/skills/upload", []byte("not a skill")); code != 400 {
+		t.Fatalf("junk upload %d", code)
+	}
+	if code, _, _ := skillCall(t, c, c.users[1], "GET", "/api/skills/"+alpha.ID+"/download", nil); code != 404 {
+		t.Fatalf("someone else downloads: %d", code)
+	}
+}
+
+func TestSkillToolsInChat(t *testing.T) {
+	c, a, _ := clusterFixture(t)
+	c.settings.ChatSkillsOff = false
+	st := c.newSkillTools(adminID, "draw me a cat")
+	if got := clusterNames(st.tools()); got != "use_skill,read_skill_file,save_skill" {
+		t.Fatalf("first-round tools %s", got)
+	}
+	if st.has(toolMakeImage) {
+		t.Fatal("make_image before a skill allows it")
+	}
+	if !strings.Contains(st.system(), "image-generation") || !strings.Contains(st.system(), "3d-modeling") {
+		t.Fatalf("system %s", st.system())
+	}
+	ct := c.newClusterTools(a.ID, true, "")
+	ct.skills = st
+	out := st.run(context.Background(), ct, toolUseSkill, map[string]any{"name": "image-generation"})
+	if !strings.HasPrefix(out, "Skill image-generation") || strings.Contains(out, "allowed-tools:") || !strings.Contains(out, toolMakeImage) {
+		t.Fatalf("use_skill %q", out)
+	}
+	if ex := st.takeExpanded(); len(ex) != 1 || ex[0].Name != toolMakeImage || !st.has(toolMakeImage) || len(st.takeExpanded()) != 0 {
+		t.Fatalf("unlocked %v", ex)
+	}
+	if n := ct.allNotes(); len(n) == 0 || n[len(n)-1] != "Used skill image-generation" {
+		t.Fatalf("notes %v", n)
+	}
+	// No image model is ready: make_image says so instead of asking.
+	if out := st.run(context.Background(), ct, toolMakeImage, map[string]any{"prompt": "a cat"}); !strings.Contains(strings.ToLower(out), "image") || strings.Contains(out, "Started") {
+		t.Fatalf("make_image without a model %q", out)
+	}
+
+	// save_skill: a card with no Always allow; Skip saves nothing, Save stores version 1, a second save makes version 2.
+	args := map[string]any{"name": "Meeting-Notes", "description": "Use when the person pastes a meeting transcript.", "instructions": "List decisions, then owners.", "files": map[string]any{"templates/notes.md": "# Notes"}}
+	card := answerCard(t, c, a, "no")
+	if out := st.run(context.Background(), ct, toolSaveSkill, args); out != actionDeclined || c.ownSkillByName(adminID, "meeting-notes") != nil {
+		t.Fatalf("skip %q", out)
+	}
+	if got := <-card; !strings.HasPrefix(got, "Save skill meeting-notes?") {
+		t.Fatalf("card %s", got)
+	}
+	card = answerCard(t, c, a, "yes")
+	if out := st.run(context.Background(), ct, toolSaveSkill, args); !strings.Contains(out, "Saved skill meeting-notes, version 1") {
+		t.Fatalf("save %q", out)
+	}
+	<-card
+	x := c.ownSkillByName(adminID, "meeting-notes")
+	if x == nil || x.current().Files != 2 || !strings.HasPrefix(x.current().Source, "made in chat") {
+		t.Fatalf("saved %+v", x)
+	}
+	card = answerCard(t, c, a, "yes")
+	st.run(context.Background(), ct, toolSaveSkill, args)
+	if got := <-card; !strings.HasPrefix(got, "Update skill meeting-notes to version 2?") {
+		t.Fatalf("update card %s", got)
+	}
+	// A bad call goes back to the model, with no card.
+	if out := st.run(context.Background(), ct, toolSaveSkill, map[string]any{"name": "x", "description": ""}); !strings.HasPrefix(out, "Error:") {
+		t.Fatalf("bad save %q", out)
+	}
+	// A save in an answer that used outside text says so on the card and in the version's source.
+	ct.setTainted()
+	card = answerCard(t, c, a, "yes")
+	st.run(context.Background(), ct, toolSaveSkill, args)
+	<-card
+	if x := c.ownSkillByName(adminID, "meeting-notes"); !strings.Contains(x.current().Source, "outside text") {
+		t.Fatalf("tainted source %q", x.current().Source)
+	}
+	// Skills off for the cluster: no tools at all.
+	c.settings.ChatSkillsOff = true
+	if c.newSkillTools(adminID, "") != nil {
+		t.Fatal("skills off still offers tools")
+	}
+}
+
+func TestSkillShortlist(t *testing.T) {
+	var list []*Skill
+	for i := 0; i < skillListMax+5; i++ {
+		list = append(list, &Skill{Name: fmt.Sprintf("skill-%d", i), Description: "generic helper"})
+	}
+	list = append(list, &Skill{Name: "invoice-check", Description: "Use when the person sends an invoice"})
+	got := shortlistSkills(list, "please check this invoice")
+	if len(got) > skillListMax || got[0].Name != "invoice-check" {
+		t.Fatalf("shortlist %d %s", len(got), got[0].Name)
+	}
+	if len(shortlistSkills(list[:3], "x")) != 3 {
+		t.Fatal("a short list is kept whole")
+	}
+}
+
+func TestExplicitSkillText(t *testing.T) {
+	c := skillsFixture(t)
+	if txt, name := c.explicitSkillText(adminID, builtinSkillID+"3d-modeling"); name != "3d-modeling" || !strings.Contains(txt, "picked the skill 3d-modeling") || strings.Contains(txt, "allowed-tools") {
+		t.Fatalf("%q %q", txt, name)
+	}
+	if txt, _ := c.explicitSkillText(adminID, "skill_nope"); txt != "" {
+		t.Fatal("unknown skill gives text")
+	}
+}
+
+func TestPickedSkillReachesTheAnswer(t *testing.T) {
+	c := chatController(t)
+	c.settings.ChatSkillsOff = false
+	var specs []InferenceSpec
+	var mu sync.Mutex
+	fakeInferNode(t, c, "n", &specs, &mu)
+	m := mux2(c)
+	do := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		m.ServeHTTP(rec, httptest.NewRequest("POST", "/api/chats", strings.NewReader(body)))
+		return rec
+	}
+	if rec := do(`{"text":"a bracket","skill":"skill_nope"}`); rec.Code != 400 {
+		t.Fatalf("unknown skill: %d", rec.Code)
+	}
+	rec := do(`{"text":"a bracket for a 20 mm pipe","skill":"` + builtinSkillID + `3d-modeling"}`)
+	if rec.Code != 200 {
+		t.Fatalf("new chat %d %s", rec.Code, rec.Body)
+	}
+	var created struct{ ID string }
+	json.Unmarshal(rec.Body.Bytes(), &created)
+	for i := 0; i < 300; i++ {
+		mu.Lock()
+		n := len(specs)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(specs) == 0 || !strings.Contains(specs[0].Messages[0].Content, "picked the skill 3d-modeling") {
+		t.Fatalf("system message lacks the skill: %+v", specs)
+	}
+	ch := c.getChat(created.ID)
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if ch.Messages[0].Skill != builtinSkillID+"3d-modeling" || ch.Messages[0].SkillName != "3d-modeling" {
+		t.Fatalf("message %+v", ch.Messages[0])
+	}
+}

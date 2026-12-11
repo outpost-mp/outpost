@@ -14,7 +14,7 @@ const chatCommandsNow = () => CHAT_COMMANDS.filter((c) => (!c.admin || (typeof m
 let cmdSel = 0, cmdMenuOpen = false;
 // The command typed in the box ("/help", "/help extra"), or null for ordinary text.
 function chatCommandParse(text) {
-  const m = /^\/([a-z][\w-]*)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  const m = /^\/([a-z0-9][\w-]*)(?:\s+([\s\S]*))?$/i.exec(text.trim()); // skill names may start with a digit (3d-modeling)
   if (!m) return null;
   const c = chatCommandsNow().find((x) => x.name === m[1].toLowerCase());
   return c ? { cmd: c, arg: (m[2] || '').trim() } : null;

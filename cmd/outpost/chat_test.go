@@ -97,6 +97,7 @@ func chatController(t *testing.T) *Controller {
 		chats: map[string]*Chat{}, models: map[string]*ModelRec{}}
 	c.settings.MemorySuggestOff = true    // tests that count calls; memory_test.go turns it on
 	c.settings.ChatClusterToolsOff = true // likewise; cluster_tools_test.go turns the tools on
+	c.settings.ChatSkillsOff = true       // likewise; skills_chat_test.go turns skills on
 	return c
 }
 

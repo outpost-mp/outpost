@@ -448,6 +448,8 @@ type ChatPrompt struct {
 	What  string `json:"what,omitempty"`
 	Quote string `json:"quote,omitempty"`
 	Note  string `json:"note,omitempty"`
+	// NoAlways: the card offers no Always allow (save_skill); an "always" answer is taken as a plain yes and never remembered.
+	NoAlways bool `json:"no_always,omitempty"`
 }
 
 func (c *Controller) setChatPrompt(chatID string, p *ChatPrompt) {

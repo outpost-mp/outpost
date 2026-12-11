@@ -877,20 +877,29 @@ func (c *Controller) handleNewCad(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
 		return
 	}
+	rec, code, err := c.newCad(c.me(r).ID, req)
+	if err != nil {
+		writeJSON(w, code, map[string]string{"error": err.Error()})
+		return
+	}
+	c.writeCad(w, 201, rec)
+}
+
+// newCad checks a request and starts a new 3D model for owner (the 3D page and the make_3d_model chat tool).
+func (c *Controller) newCad(owner string, req cadNewReq) (*CadRec, int, error) {
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	switch {
 	case req.Prompt == "":
-		writeJSON(w, 400, map[string]string{"error": "describe the part first"})
-		return
+		return nil, 400, fmt.Errorf("describe the part first")
 	case len(req.Prompt) > cadMaxPrompt:
-		writeJSON(w, 400, map[string]string{"error": "the description is too long"})
-		return
+		return nil, 400, fmt.Errorf("the description is too long")
 	}
-	me := c.me(r).ID
+	if c.cad == nil {
+		return nil, 409, fmt.Errorf("3D models are not available on this controller")
+	}
 	if c.cad.renderStub == nil {
-		if _, _, ok := c.openscadNodeFor(me); !ok {
-			writeJSON(w, 409, map[string]string{"error": c.noOpenSCADFor(me)})
-			return
+		if _, _, ok := c.openscadNodeFor(owner); !ok {
+			return nil, 409, fmt.Errorf("%s", c.noOpenSCADFor(owner))
 		}
 	}
 	if req.Node == "" {
@@ -900,14 +909,14 @@ func (c *Controller) handleNewCad(w http.ResponseWriter, r *http.Request) {
 		req.Rounds = cadDefaultRounds
 	}
 	now := time.Now()
-	rec := &CadRec{ID: newID("cad"), Owner: c.me(r).ID, Title: chatTitle(req.Prompt), Prompt: req.Prompt, Node: req.Node, MaxRounds: min(req.Rounds, cadMaxRounds),
+	rec := &CadRec{ID: newID("cad"), Owner: owner, Title: chatTitle(req.Prompt), Prompt: req.Prompt, Node: req.Node, MaxRounds: min(req.Rounds, cadMaxRounds),
 		Check: req.Check == nil || *req.Check, ReadLinks: req.ReadLinks, Lookup: req.Lookup, Status: "queued", Asks: []CadTurn{{Text: req.Prompt, At: now}}, Created: now}
 	c.cad.mu.Lock()
 	c.cad.recs[rec.ID] = rec
 	c.saveCadLocked(rec)
 	c.cad.mu.Unlock()
 	c.startCad(rec, cadJob{kind: "new"})
-	c.writeCad(w, 201, rec)
+	return rec, 201, nil
 }
 
 func (c *Controller) handleCadAsk(w http.ResponseWriter, r *http.Request) {

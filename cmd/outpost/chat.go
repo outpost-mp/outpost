@@ -56,6 +56,10 @@ type ChatMsg struct {
 	// Suggest is a fact the answering model offered to remember (memory.go),
 	// shown under the answer until the owner remembers or dismisses it.
 	Suggest string `json:"suggest,omitempty"`
+	// Skill: a skill the person picked for this message (＋ menu or /name, skills_chat.go); its text is added to
+	// the system message when this message is answered. SkillName is kept for the label under the message.
+	Skill     string `json:"skill,omitempty"`
+	SkillName string `json:"skill_name,omitempty"`
 	// SuggestRule: the suggestion came from a 👎 note, so it is a rule about how to answer and may go to instructions as well as memory (chat_react.go).
 	SuggestRule bool `json:"suggest_rule,omitempty"`
 	// React is the owner's mark on this answer, "up" or "down", and ReactNote what went wrong (chat_react.go).
@@ -338,6 +342,7 @@ type chatReq struct {
 	ProjectID    string   `json:"project_id"` // new chats only: a conversation of this project (chat_project.go)
 	ParentID     string   `json:"parent_id"`  // new chats only: a thread of this project chat (project_threads.go)
 	Command      bool     `json:"command"`    // new chats only: Text is a slash command; run it and keep the result, no model answers (chat_commands.go)
+	Skill        string   `json:"skill"`      // a skill picked for this message (skills_chat.go)
 }
 
 func (req *chatReq) check() error {
@@ -399,6 +404,11 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "the project's planner only answers in a project conversation"})
 		return
 	}
+	sk, ok := c.pickedSkill(c.me(r).ID, req.Skill)
+	if !ok {
+		writeJSON(w, 400, map[string]string{"error": "no such skill, or it is turned off"})
+		return
+	}
 	if req.ParentID != "" {
 		if par := c.getChat(req.ParentID); par == nil || req.ProjectID == "" || par.projectID() != req.ProjectID || !owns(c.me(r).ID, par.Owner) {
 			writeJSON(w, 400, map[string]string{"error": "a thread needs a project chat of the same project"})
@@ -434,7 +444,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	if req.Command {
 		c.appendCommand(r, ch, req.Text)
 	} else {
-		c.startChatReplyAll(ch, req.Text, imgs, docs, "")
+		c.startChatReplySkill(ch, req.Text, imgs, docs, "", sk)
 	}
 	writeJSON(w, 200, map[string]string{"id": ch.ID})
 }
@@ -477,7 +487,12 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		ch.needOverride = req.Need
 	}
 	ch.mu.Unlock()
-	if !c.startChatReplyAll(ch, req.Text, imgs, docs, req.ReplyTo) {
+	sk, ok := c.pickedSkill(c.me(r).ID, req.Skill)
+	if !ok {
+		writeJSON(w, 400, map[string]string{"error": "no such skill, or it is turned off"})
+		return
+	}
+	if !c.startChatReplySkill(ch, req.Text, imgs, docs, req.ReplyTo, sk) {
 		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
 		return
 	}
@@ -540,6 +555,11 @@ func (c *Controller) startChatReplyImgs(ch *Chat, text string, imgs []llmImage) 
 }
 
 func (c *Controller) startChatReplyAll(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string) bool {
+	return c.startChatReplySkill(ch, text, imgs, docs, replyTo, nil)
+}
+
+// startChatReplySkill is startChatReplyAll with a skill the person picked for this message (nil for none).
+func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage, docs []chatDoc, replyTo string, sk *Skill) bool {
 	ch.mu.Lock()
 	if ch.Busy != "" {
 		ch.mu.Unlock()
@@ -553,7 +573,11 @@ func (c *Controller) startChatReplyAll(ch *Chat, text string, imgs []llmImage, d
 		log.Printf("chat %s: saving images failed: %v", ch.ID, err)
 	}
 	id := newID("m")
-	ch.Messages = append(ch.Messages, ChatMsg{ID: id, Role: "user", Text: text, Images: names, Docs: ch.saveDocs(id, docs), ReplyTo: replyTo, At: time.Now()})
+	msg := ChatMsg{ID: id, Role: "user", Text: text, Images: names, Docs: ch.saveDocs(id, docs), ReplyTo: replyTo, At: time.Now()}
+	if sk != nil {
+		msg.Skill, msg.SkillName = sk.ID, sk.Name
+	}
+	ch.Messages = append(ch.Messages, msg)
 	c.beginAnswerLocked(ch, nil, 0)
 	return true
 }
@@ -590,6 +614,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		ch.MemTries++
 	}
 	ch.saveLocked()
+	skillID, owner := lastUserSkill(ch.Messages), ch.Owner
 	ch.mu.Unlock()
 	scope := offerScope{chat: ch}
 	cloud := false // the project's cloud planner answers (chat_project.go)
@@ -598,6 +623,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	}
 	if pref != chatResearch {
 		hist[0].Content += c.offerPrompt(scope)
+	}
+	if text, _ := c.explicitSkillText(ownerID(owner), skillID); text != "" { // taken after ch.mu is released: it reads the skill store
+		hist[0].Content += text
 	}
 	taskLive.changed("chat_" + ch.ID)
 	run := c.newCodeRunner(ch, func(node string) {
@@ -895,7 +923,8 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			ct.flag = outsideFrom(ctx) // what this answer reads through the tools marks it (not the history's mark)
 			ct.noCluster = !clusterOn
 			ct.conn = c.newConnectorTools(chatID, ct.user, lastUserText(hist)) // outside MCP servers: only for a node's model, never a cloud one
-			if clusterOn || ct.conn != nil {
+			ct.skills = c.newSkillTools(ct.uid, lastUserText(hist))            // skills_chat.go
+			if clusterOn || ct.conn != nil || ct.skills != nil {
 				ctx = context.WithValue(ctx, clusterKey{}, ct)
 			} else {
 				ct = nil
