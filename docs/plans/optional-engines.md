@@ -127,6 +127,22 @@ new loads until detach; the node reports the attachment in its heartbeat (`Heart
 
 ### Stage 2: managed vLLM runtime
 
+**Back end built 2026-12-11** (`cmd/outpost/node_vllm.go`, `controller_vllm.go`), with no web UI yet and no
+way to add a folder model to the library (that is stage 3), so nobody can reach it by accident. Differences
+from the text below: `uv` is the tool Outpost could already install on a node, and the install message carries
+it for a node that has none; the environment is built in its final folder and counts as installed only once
+`installed.json` is written (a virtual environment cannot be moved); the newest earlier version is kept and
+older ones are removed; `vllm download-kernels` failing does not fail the install; vLLM is **not** restarted
+when it exits (start-up takes minutes and the usual cause is memory); `--tensor-parallel-size` is not set yet,
+so a model must fit one card's share; no extra arguments are passed through from the controller at all; the
+controller refuses a load when the weights plus 2 GB do not fit in 92% of the largest NVIDIA card. Automatic
+placement, Pick best and chat's model switching leave a node alone while it serves a vLLM model. The node installs only the version its own Outpost pins, never one a controller names. `vllm serve` gets
+`--load-format safetensors`, so pickle weights are never read. While a vLLM model is loaded the node does not
+sleep when idle, makes no pictures, and its picture, embedding and speech servers are stopped at the load.
+Not done yet: a locked package list with hashes, running vLLM as an unprivileged account, checking whether
+vLLM's key covers every route it serves on 127.0.0.1. Routes:
+`POST /api/nodes/{id}/engine`, `DELETE /api/nodes/{id}/engine/{engine}` (admins only).
+
 Same shape as the llama.cpp and stable-diffusion.cpp runtimes (`node_runtime.go`, `node_sd.go`).
 
 - **Install without new dependencies on the node:** the controller fetches the `uv` binary (one static file,

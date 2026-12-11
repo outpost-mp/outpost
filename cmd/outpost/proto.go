@@ -181,6 +181,7 @@ type Hello struct {
 	CUDABlocked       bool         `json:"-"`                         // controller only: a CUDA install failed here lately
 	MetalFailed       string       `json:"metal_failed,omitempty"`    // the Metal build did not start, so the CPU build is used
 	NoAVX2            bool         `json:"no_avx2,omitempty"`         // x86-64 CPU without AVX2: upstream macOS x64 llama.cpp crashes on it
+	Engines           []EngineInfo `json:"engines,omitempty"`         // optional engines beside llama.cpp that this node could run or has installed (vLLM, node_vllm.go)
 	LoadedModel       string       `json:"loaded_model"`
 	RollbackTo        string       `json:"rollback_to,omitempty"`  // previous installed Outpost version
 	TrialFailed       string       `json:"trial_failed,omitempty"` // set once after an update that could not connect rolled itself back (update_trial.go)
@@ -279,6 +280,7 @@ type Heartbeat struct {
 	InferenceBusy     int         `json:"inference_busy"`
 	ModelsBytes       int64       `json:"models_bytes"`
 	LlamaError        string      `json:"llama_error,omitempty"`
+	EngineManaged     bool        `json:"engine_managed,omitempty"`      // with Engine: Outpost itself runs that engine (vLLM, node_vllm.go), so the controller may load and unload there
 	Engine            string      `json:"engine,omitempty"`              // set while a server the node's owner attached, not llama-server, is this node's model: its label, e.g. "vLLM" (node_engine.go)
 	RPCEndpoint       string      `json:"rpc_endpoint,omitempty"`        // set while lending memory
 	ImageServer       bool        `json:"image_server,omitempty"`        // the picture server (stable-diffusion.cpp, no API key) is running
@@ -446,6 +448,27 @@ type ModelFile struct {
 	Bytes  int64  `json:"bytes"`
 }
 
+// EngineInfo is an optional engine on a node (Hello.Engines). Only "vllm" exists.
+type EngineInfo struct {
+	Name       string `json:"name"`
+	Version    string `json:"version,omitempty"`    // installed version; empty = not installed
+	Bytes      int64  `json:"bytes,omitempty"`      // disk space of the installed version
+	Eligible   bool   `json:"eligible,omitempty"`   // this hardware can run it
+	Why        string `json:"why,omitempty"`        // when not eligible: the reason, in plain words
+	Installing bool   `json:"installing,omitempty"` // an install is running
+}
+
+// EngineInstall asks a node to install an engine (engine.install); EngineRemove to delete it (engine.remove).
+type EngineInstall struct {
+	Engine  string       `json:"engine"`
+	Version string       `json:"version"`
+	Uv      *ToolInstall `json:"uv,omitempty"` // how to get uv from the controller, used when the node has none
+}
+
+type EngineRemove struct {
+	Engine string `json:"engine"`
+}
+
 // ModelPush asks a node to fetch a model from GET /v1/models/<name>/files/<index>.
 type ModelPush struct {
 	Name  string      `json:"name"`
@@ -488,7 +511,10 @@ type ModelFetchFile struct {
 }
 
 type ModelLoad struct {
-	Name      string   `json:"name"`
+	Name string `json:"name"`
+	// Engine is "" (llama.cpp) or "vllm": a Hugging Face folder model served by the vLLM the node
+	// installed (node_vllm.go). Of the fields below vLLM uses Ctx and Parallel only.
+	Engine    string   `json:"engine,omitempty"`
 	Ctx       int      `json:"ctx"`
 	Parallel  int      `json:"parallel"`
 	Threads   int      `json:"threads"`

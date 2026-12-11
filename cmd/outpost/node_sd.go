@@ -473,6 +473,10 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 	}()
 
 	if !n.sd.running() || n.sd.loadedKey() != genKey(spec) {
+		if n.vllm.active() {
+			res.Status, res.Error = "failed", errf("busy", true, "this node is serving a vLLM model, which holds its graphics card; unload it to make pictures here")
+			return
+		}
 		// Take the GPU from the chat model; it loads again on its next request.
 		if _, err := n.llama.unloadNow("making room for an image model"); err != nil && !errors.Is(err, errUnloadNothing) && !errors.Is(err, errUnloadPooled) {
 			res.Status, res.Error = "failed", errf("busy", true, "cannot free GPU memory: %v", err)

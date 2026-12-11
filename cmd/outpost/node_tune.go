@@ -344,6 +344,9 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	if n.ext.attached() {
 		return nil, errors.New(engineAttachedMsg)
 	}
+	if n.vllm.active() {
+		return nil, errors.New("this node is serving a vLLM model; tuning is for llama.cpp models, so unload it first")
+	}
 	rt := n.currentRuntime()
 	if rt == nil {
 		return nil, errors.New("llama.cpp is not installed on this node yet")
@@ -401,7 +404,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 		n.tune.mu.Lock()
 		n.tune.cancel = nil
 		n.tune.mu.Unlock()
-		if prev != nil && !n.ext.attached() { // put the model that was loaded back, with the settings it had (not when a server was attached meanwhile)
+		if prev != nil && !n.ext.attached() && !n.vllm.active() { // put the model that was loaded back, with the settings it had (not when a server was attached meanwhile)
 			want := l.beginLoad(prev.Name)
 			go l.loadAt(*prev, want)
 		}

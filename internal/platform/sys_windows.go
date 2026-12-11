@@ -87,3 +87,10 @@ func OSInterrupt() os.Signal { return os.Kill }
 
 // KillProcGroup is a no-op on Windows for now (job objects come with the Windows sandbox).
 func KillProcGroup(cmd *exec.Cmd) {}
+
+// TermProcGroup stops the command (Windows has no SIGTERM).
+func TermProcGroup(cmd *exec.Cmd) {
+	if cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+}

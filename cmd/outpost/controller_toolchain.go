@@ -26,6 +26,8 @@ func (c *Controller) toolchainRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/nodes/{id}/toolchain", c.auth(c.handleInstallToolchain))
 	mux.HandleFunc("DELETE /api/nodes/{id}/toolchain/{tool}", c.auth(c.handleRemoveToolchain))
 	mux.HandleFunc("GET /v1/toolchain/{tool}/{file}", c.handleServeToolchain)
+	mux.HandleFunc("POST /api/nodes/{id}/engine", c.auth(c.handleInstallEngine))
+	mux.HandleFunc("DELETE /api/nodes/{id}/engine/{engine}", c.auth(c.handleRemoveEngine))
 }
 
 // ---- inventory ----

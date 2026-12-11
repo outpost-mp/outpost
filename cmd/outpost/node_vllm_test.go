@@ -1,0 +1,731 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// runFakeUV stands in for uv: `venv` makes the folder, `pip install` puts a vllm program in it
+// (this test binary under the name vllm). FAKE_UV_FAIL makes the package install fail.
+func runFakeUV(args []string) {
+	if out := os.Getenv("FAKE_UV_OUT"); out != "" {
+		f, _ := os.OpenFile(out, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		fmt.Fprintf(f, "%s | cache=%s python=%s\n", strings.Join(args, " "), os.Getenv("UV_CACHE_DIR"), os.Getenv("UV_PYTHON_INSTALL_DIR"))
+		f.Close()
+	}
+	switch {
+	case len(args) > 0 && args[0] == "--version":
+		fmt.Println("uv 0.11.32")
+	case len(args) > 0 && args[0] == "venv":
+		bin := filepath.Join(args[len(args)-1], "bin")
+		_ = os.MkdirAll(bin, 0o755)
+		_ = os.WriteFile(filepath.Join(bin, "python"), nil, 0o755)
+	case len(args) > 1 && args[0] == "pip" && args[1] == "install":
+		if os.Getenv("FAKE_UV_FAIL") != "" {
+			fmt.Fprintln(os.Stderr, "error: No solution found when resolving dependencies")
+			os.Exit(1)
+		}
+		py := ""
+		for i := range args {
+			if args[i] == "--python" && i+1 < len(args) {
+				py = args[i+1]
+			}
+		}
+		self, _ := os.Executable()
+		if err := os.Symlink(self, filepath.Join(filepath.Dir(py), "vllm")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	default:
+		os.Exit(2)
+	}
+	os.Exit(0)
+}
+
+// runFakeVLLM stands in for vllm. `serve` answers /health and one chat route, and wants the key
+// it was given in VLLM_API_KEY. FAKE_VLLM_MODE: "crash" exits at once, "hang" never becomes ready.
+func runFakeVLLM(args []string) {
+	if len(args) > 0 && args[0] == "--version" {
+		fmt.Println("0.35.0")
+		os.Exit(0)
+	}
+	if len(args) > 0 && args[0] == "download-kernels" {
+		os.Exit(1) // not fatal for an install
+	}
+	if len(args) == 0 || args[0] != "serve" {
+		os.Exit(2)
+	}
+	if out := os.Getenv("FAKE_VLLM_OUT"); out != "" {
+		env := map[string]string{}
+		for _, k := range []string{"VLLM_NO_USAGE_STATS", "DO_NOT_TRACK", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HOME"} {
+			env[k] = os.Getenv(k)
+		}
+		b, _ := json.Marshal(map[string]any{"args": args, "env": env, "pid": os.Getpid()})
+		_ = os.WriteFile(out, b, 0o644)
+	}
+	switch os.Getenv("FAKE_VLLM_MODE") {
+	case "crash":
+		fmt.Fprintln(os.Stderr, "torch.OutOfMemoryError: CUDA out of memory")
+		os.Exit(1)
+	case "hang":
+		select {}
+	}
+	port := "0"
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--port" {
+			port = args[i+1]
+		}
+	}
+	key := os.Getenv("VLLM_API_KEY")
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
+	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		if key == "" || r.Header.Get("Authorization") != "Bearer "+key {
+			http.Error(w, "no", 401)
+			return
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if _, has := body["cache_prompt"]; has {
+			http.Error(w, "unknown field cache_prompt", 400)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"from %v\"},\"finish_reason\":\"stop\"}]}\n\n", body["model"])
+		fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	})
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	go func() {
+		<-term
+		os.Exit(0)
+	}()
+	if err := http.ListenAndServe("127.0.0.1:"+port, mux); err != nil {
+		os.Exit(1)
+	}
+}
+
+// vllmNode is a node with a stand-in uv among its tools and hardware that passes the check.
+func vllmNode(t *testing.T) *Node {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("vLLM is Linux only; the stand-ins are symlinks to the test binary")
+	}
+	n := testNode(t)
+	n.rpc = newRPCMgr(n)
+	n.ext = newExtEngine(n)
+	n.vllm = newVLLMMgr(n)
+	uvDir := filepath.Join(n.toolchainDir(), "uv", "bin")
+	if err := os.MkdirAll(uvDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(os.Args[0], filepath.Join(uvDir, "uv")); err != nil {
+		t.Skip("cannot symlink the test binary:", err)
+	}
+	vllmEligibleHook = func() (bool, string) { return true, "" }
+	old, oldAccepts := vllmPollEvery, vllmAccepts
+	vllmPollEvery = 20 * time.Millisecond
+	t.Cleanup(func() {
+		n.vllm.stop()
+		vllmEligibleHook, vllmPollEvery, vllmAccepts = nil, old, oldAccepts
+	})
+	return n
+}
+
+// vload is a vLLM load request as the node's message loop makes it.
+func vload(n *Node, ml ModelLoad) {
+	vt, lt := n.vllm.begin(), n.llama.begin()
+	n.vllm.load(ml, vt, lt)
+}
+
+// hfFolder stores a small Hugging Face folder model on the node.
+func hfFolder(t *testing.T, n *Node, name string) {
+	t.Helper()
+	dir := filepath.Join(n.modelsDir(), name)
+	os.MkdirAll(dir, 0o755)
+	var files []ModelFile
+	for _, f := range []string{"config.json", "tokenizer.json", "model.safetensors"} {
+		os.WriteFile(filepath.Join(dir, f), []byte("{}"), 0o644)
+		files = append(files, ModelFile{Path: f, Bytes: 2})
+	}
+	b, _ := json.Marshal(modelManifest{Name: name, Files: files})
+	os.WriteFile(filepath.Join(dir, "manifest.json"), b, 0o644)
+}
+
+func TestVLLMEligibility(t *testing.T) {
+	const gb = uint64(1) << 30
+	big := []GPUInfo{{Vendor: "nvidia", Name: "RTX 4090", VRAMBytes: 24 * gb}}
+	cases := []struct {
+		os, arch string
+		gpus     []GPUInfo
+		driver   string
+		ok       bool
+		why      string
+	}{
+		{"linux", "amd64", big, "580.65.06", true, ""},
+		{"linux", "arm64", big, "590.10", true, ""},
+		{"linux", "amd64", []GPUInfo{{Vendor: "nvidia", VRAMBytes: 16376 << 20}}, "580.1", true, ""}, // a "16 GB" card
+		{"windows", "amd64", big, "580.65", false, "Linux only"},
+		{"darwin", "arm64", []GPUInfo{{Vendor: "apple", VRAMBytes: 64 * gb}}, "", false, "Linux only"},
+		{"linux", "amd64", []GPUInfo{{Vendor: "amd", VRAMBytes: 16 * gb}}, "", false, "NVIDIA"},
+		{"linux", "amd64", nil, "", false, "NVIDIA"},
+		{"linux", "amd64", []GPUInfo{{Vendor: "nvidia", VRAMBytes: 8 * gb}}, "580.65", false, "16 GB or more"},
+		{"linux", "amd64", []GPUInfo{{Vendor: "nvidia", VRAMBytes: 8 * gb}, {Vendor: "nvidia", VRAMBytes: 8 * gb}}, "580.65", false, "16 GB or more"},
+		{"linux", "amd64", big, "570.86.15", false, "driver 580 or newer"},
+		{"linux", "amd64", big, "", false, "could not be read"},
+		{"linux", "386", big, "580.65", false, "64-bit"},
+	}
+	for _, c := range cases {
+		ok, why := vllmEligible(c.os, c.arch, c.gpus, c.driver)
+		if ok != c.ok || !strings.Contains(why, c.why) {
+			t.Errorf("%s/%s %v driver %q: got %v %q, want %v %q", c.os, c.arch, c.gpus, c.driver, ok, why, c.ok, c.why)
+		}
+	}
+}
+
+func TestVLLMArgsTakeNothingElseFromTheController(t *testing.T) {
+	ml := ModelLoad{Name: "qwen3-coder-30b-awq", Engine: engineVLLM, Ctx: 65536, Parallel: 16,
+		ExtraArgs: []string{"--trust-remote-code", "--host", "0.0.0.0"}, GPULayers: "all", Threads: 8}
+	got := strings.Join(vllmArgs("/data/models/qwen3-coder-30b-awq", ml, 40123, 0.9), " ")
+	want := "serve /data/models/qwen3-coder-30b-awq --host 127.0.0.1 --port 40123 --served-model-name qwen3-coder-30b-awq --load-format safetensors --gpu-memory-utilization 0.90 --max-model-len 65536 --max-num-seqs 16"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	if a := strings.Join(vllmArgs("/m", ModelLoad{Name: "m"}, 1, 0.92), " "); strings.Contains(a, "max-model-len") || strings.Contains(a, "max-num-seqs") {
+		t.Errorf("unset context and parallel must be left to vLLM: %s", a)
+	}
+}
+
+func TestVLLMGPUFractionFollowsKeepFree(t *testing.T) {
+	const gb = 1 << 30
+	for _, c := range []struct {
+		keep  int64
+		total uint64
+		n     int
+		want  float64
+	}{
+		{0, 24 * gb, 1, 0.92},
+		{1 * gb, 24 * gb, 1, 0.92},  // the default already leaves more than that
+		{6 * gb, 24 * gb, 1, 0.75},  // a quarter kept free
+		{12 * gb, 48 * gb, 2, 0.75}, // spread over two cards
+		{23 * gb, 24 * gb, 1, 0.30}, // never below a floor that cannot start anything anyway
+		{4 * gb, 0, 0, 0.92},
+	} {
+		if got := vllmGPUFraction(c.keep, c.total, c.n); got < c.want-0.001 || got > c.want+0.001 {
+			t.Errorf("keep %d of %d: got %.3f, want %.3f", c.keep, c.total, got, c.want)
+		}
+	}
+}
+
+func TestVLLMInstallStaysInsideItsFolder(t *testing.T) {
+	n := vllmNode(t)
+	log := filepath.Join(t.TempDir(), "uv.log")
+	t.Setenv("FAKE_UV_OUT", log)
+	if rec, _ := n.vllm.installed(); rec != nil {
+		t.Fatal("nothing is installed yet")
+	}
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: "0.35.0"}); err != nil {
+		t.Fatal(err)
+	}
+	rec, dir := n.vllm.installed()
+	if rec == nil || rec.Version != "0.35.0" || dir != filepath.Join(n.dataDir, "engines", "vllm", "0.35.0") {
+		t.Fatalf("installed: %+v %s", rec, dir)
+	}
+	b, _ := os.ReadFile(log)
+	out := string(b)
+	root := filepath.Join(n.dataDir, "engines", "vllm")
+	for _, want := range []string{
+		"venv --managed-python --python 3.12 " + dir + "/venv",
+		"pip install --python " + dir + "/venv/bin/python vllm==0.35.0 --torch-backend=auto",
+		"cache=" + root + "/.uv-cache",
+		"python=" + dir + "/python",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("uv was not run with %q:\n%s", want, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, ".uv-cache")); err == nil {
+		t.Error("the download cache must be removed after the install")
+	}
+	h := Hello{OS: "linux", Arch: "amd64"}
+	if ei := n.vllm.info(&h); ei == nil || ei.Version != "0.35.0" || !ei.Eligible || ei.Installing {
+		t.Errorf("hello: %+v", ei)
+	}
+	// A second request for the same version does nothing.
+	os.Remove(log)
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: "0.35.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(log); err == nil {
+		t.Error("uv ran again for a version that is installed")
+	}
+	// The node installs the version its own Outpost pins, whatever a controller names.
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: "0.20.0"}); err == nil || !strings.Contains(err.Error(), "installs vLLM "+vllmVersion) {
+		t.Errorf("another version than the pinned one: %v", err)
+	}
+	// Other versions on the disk (made by another Outpost version): the pinned one is what loads
+	// use, so it is never removed; of the others the unfinished and the oldest go.
+	vllmAccepts = func(string) bool { return true }
+	kept := func() string {
+		var have []string
+		entries, _ := os.ReadDir(root)
+		for _, e := range entries {
+			have = append(have, e.Name())
+		}
+		return strings.Join(have, ",")
+	}
+	for _, ver := range []string{"0.36.0", "0.37.1"} {
+		if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: ver}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if kept() != "0.35.0,0.37.1" {
+		t.Errorf("kept %s, want the pinned version and the newest", kept())
+	}
+	if rec, _ := n.vllm.installed(); rec == nil || rec.Version != "0.35.0" {
+		t.Errorf("in use: %+v, want the pinned version", rec)
+	}
+	// Without the pinned version, the one before the newest stays for a rollback of Outpost.
+	os.RemoveAll(filepath.Join(root, "0.35.0"))
+	os.MkdirAll(filepath.Join(root, "0.30.0"), 0o755) // an install that never finished
+	for _, ver := range []string{"0.38.0", "0.39.0"} {
+		if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: ver}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if kept() != "0.38.0,0.39.0" {
+		t.Errorf("kept %s, want the new version and the one before it", kept())
+	}
+	if rec, _ := n.vllm.installed(); rec == nil || rec.Version != "0.39.0" {
+		t.Errorf("in use: %+v, want the newest", rec)
+	}
+	n.vllm.remove()
+	if _, err := os.Stat(root); err == nil {
+		t.Error("remove must delete the engine's folder")
+	}
+	if ei := n.vllm.info(&h); ei == nil || ei.Version != "" {
+		t.Errorf("after remove: %+v", ei)
+	}
+}
+
+func TestVLLMInstallRefusals(t *testing.T) {
+	n := vllmNode(t)
+	root := filepath.Join(n.dataDir, "engines", "vllm")
+	for _, bad := range []EngineInstall{
+		{Engine: "strata", Version: "0.35.0"},
+		{Engine: engineVLLM, Version: "latest"},
+		{Engine: engineVLLM, Version: "0.35.0 --index-url http://192.0.2.9/"},
+		{Engine: engineVLLM, Version: "../../x"},
+	} {
+		if err := n.vllm.doInstall(bad); err == nil || !strings.Contains(err.Error(), "bad engine request") {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+	t.Setenv("FAKE_UV_FAIL", "1")
+	err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: "0.35.0"})
+	if err == nil || !strings.Contains(err.Error(), "No solution found") {
+		t.Errorf("a failed package install must say what uv said: %v", err)
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 0 {
+		t.Errorf("a failed install must leave nothing behind: %v", entries)
+	}
+	if rec, _ := n.vllm.installed(); rec != nil {
+		t.Errorf("a failed install counts as installed: %+v", rec)
+	}
+	t.Setenv("FAKE_UV_FAIL", "")
+	vllmEligibleHook = func() (bool, string) { return false, "vLLM needs an NVIDIA graphics card" }
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: "0.35.0"}); err == nil || !strings.Contains(err.Error(), "NVIDIA") {
+		t.Errorf("hardware that cannot run it: %v", err)
+	}
+	// Without uv and without a way to get it, the install says so.
+	vllmEligibleHook = func() (bool, string) { return true, "" }
+	os.RemoveAll(filepath.Join(n.toolchainDir(), "uv"))
+	t.Setenv("PATH", t.TempDir())
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: "0.35.0"}); err == nil || !strings.Contains(err.Error(), "uv is not on this node") {
+		t.Errorf("no uv: %v", err)
+	}
+}
+
+func TestVLLMServesAFolderModel(t *testing.T) {
+	n := vllmNode(t)
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: vllmVersion}); err != nil {
+		t.Fatal(err)
+	}
+	hfFolder(t, n, "qwen3-coder-30b-awq")
+	out := filepath.Join(t.TempDir(), "serve.json")
+	t.Setenv("FAKE_VLLM_OUT", out)
+	n.keepVRAM.Store(0)
+	vload(n, ModelLoad{Name: "qwen3-coder-30b-awq", Engine: engineVLLM, Ctx: 32768, Parallel: 8, ExtraArgs: []string{"--trust-remote-code"}})
+	hb := n.buildHeartbeat()
+	if hb.LoadedModel != "qwen3-coder-30b-awq" || !hb.InferenceRdy || hb.Engine != "vLLM" || !hb.EngineManaged || hb.LlamaError != "" {
+		t.Fatalf("heartbeat: %+v", hb)
+	}
+	var seen struct {
+		Args []string          `json:"args"`
+		Env  map[string]string `json:"env"`
+		PID  int               `json:"pid"`
+	}
+	b, _ := os.ReadFile(out)
+	json.Unmarshal(b, &seen)
+	args := strings.Join(seen.Args, " ")
+	if !strings.Contains(args, "--load-format safetensors") {
+		t.Errorf("pickle weights must never be read: %s", args)
+	}
+	if !strings.HasPrefix(args, "serve "+filepath.Join(n.modelsDir(), "qwen3-coder-30b-awq")+" --host 127.0.0.1 ") ||
+		!strings.Contains(args, "--max-model-len 32768") || !strings.Contains(args, "--max-num-seqs 8") || strings.Contains(args, "trust-remote-code") {
+		t.Errorf("args: %s", args)
+	}
+	for _, a := range seen.Args {
+		if len(a) == 32 && strings.Trim(a, "0123456789abcdef") == "" {
+			t.Errorf("the key must not be on the command line: %s", args)
+		}
+	}
+	for k, want := range map[string]string{"VLLM_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"} {
+		if seen.Env[k] != want {
+			t.Errorf("%s=%q, want %q", k, seen.Env[k], want)
+		}
+	}
+	if !strings.HasPrefix(seen.Env["HF_HOME"], filepath.Join(n.dataDir, "engines")) {
+		t.Errorf("HF_HOME=%q must be inside the engine's folder", seen.Env["HF_HOME"])
+	}
+	// An answer goes through vLLM, with the key and without llama-server's own fields.
+	var text strings.Builder
+	res, e := n.vllm.chat(context.Background(), InferenceSpec{Model: "qwen3-coder-30b-awq", Messages: []ChatMessage{{Role: "user", Content: "hi"}}},
+		func(_ bool, s string) { text.WriteString(s) }, nil, nil)
+	if e != nil || res == nil || text.String() != "from qwen3-coder-30b-awq" {
+		t.Fatalf("chat: %v %+v %q", e, res, text.String())
+	}
+	if _, e := n.vllm.chat(context.Background(), InferenceSpec{Model: "another"}, func(bool, string) {}, nil, nil); e == nil || e.Code != "model_missing" {
+		t.Errorf("another model's request: %+v", e)
+	}
+	if saved := n.savedAutoload(); saved == nil || saved.Engine != engineVLLM || saved.Name != "qwen3-coder-30b-awq" || len(saved.ExtraArgs) != 0 {
+		t.Errorf("the load is not saved for the next start: %+v", saved)
+	}
+	// Unload: the process and its group are gone, and the node has no model.
+	if !n.vllm.stop() {
+		t.Error("stop must report that a model was loaded")
+	}
+	if err := syscall.Kill(seen.PID, 0); err == nil {
+		t.Errorf("vllm serve (pid %d) is still running after the unload", seen.PID)
+	}
+	if hb := n.buildHeartbeat(); hb.LoadedModel != "" || hb.Engine != "" || hb.EngineManaged {
+		t.Errorf("heartbeat after unload: %+v", hb)
+	}
+	if n.vllm.stop() {
+		t.Error("a second stop has nothing to stop")
+	}
+}
+
+func TestVLLMLoadFailuresAreReported(t *testing.T) {
+	n := vllmNode(t)
+	hfFolder(t, n, "folder-model")
+	vload(n, ModelLoad{Name: "folder-model", Engine: engineVLLM})
+	if hb := n.buildHeartbeat(); hb.LoadedModel != "" || !strings.Contains(hb.LlamaError, "vLLM is not installed") {
+		t.Errorf("not installed: %+v", hb)
+	}
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: vllmVersion}); err != nil {
+		t.Fatal(err)
+	}
+	vload(n, ModelLoad{Name: "missing", Engine: engineVLLM})
+	if hb := n.buildHeartbeat(); !strings.Contains(hb.LlamaError, "is not on this node") {
+		t.Errorf("missing model: %+v", hb)
+	}
+	// GGUF files are llama.cpp's, whatever the request says.
+	dir := filepath.Join(n.modelsDir(), "gguf-model")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "m.gguf"), []byte("x"), 0o644)
+	b, _ := json.Marshal(modelManifest{Name: "gguf-model", Files: []ModelFile{{Path: "m.gguf", Bytes: 1}, {Path: "config.json", Bytes: 1}}})
+	os.WriteFile(filepath.Join(dir, "manifest.json"), b, 0o644)
+	vload(n, ModelLoad{Name: "gguf-model", Engine: engineVLLM})
+	if hb := n.buildHeartbeat(); !strings.Contains(hb.LlamaError, "not a Hugging Face folder model") {
+		t.Errorf("gguf: %+v", hb)
+	}
+	// vLLM exits while starting (out of memory): the reason reaches the heartbeat, nothing is loaded,
+	// and it is not started again by itself.
+	t.Setenv("FAKE_VLLM_MODE", "crash")
+	vload(n, ModelLoad{Name: "folder-model", Engine: engineVLLM})
+	hb := n.buildHeartbeat()
+	if hb.LoadedModel != "" || hb.Engine != "" || !strings.Contains(hb.LlamaError, "CUDA out of memory") {
+		t.Errorf("crash: %+v", hb)
+	}
+	if n.vllm.active() {
+		t.Error("a crashed vLLM still counts as this node's model")
+	}
+	if n.savedAutoload() != nil {
+		t.Error("a load that failed must not be saved for the next start")
+	}
+	// The next good load clears the error.
+	t.Setenv("FAKE_VLLM_MODE", "")
+	vload(n, ModelLoad{Name: "folder-model", Engine: engineVLLM})
+	if hb := n.buildHeartbeat(); hb.LoadedModel != "folder-model" || !hb.InferenceRdy || hb.LlamaError != "" {
+		t.Errorf("after a good load: %+v", hb)
+	}
+}
+
+// A newer request or an unload does not wait behind a vLLM that is still starting.
+func TestVLLMStopInterruptsASlowStart(t *testing.T) {
+	n := vllmNode(t)
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: vllmVersion}); err != nil {
+		t.Fatal(err)
+	}
+	hfFolder(t, n, "folder-model")
+	out := filepath.Join(t.TempDir(), "serve.json")
+	t.Setenv("FAKE_VLLM_OUT", out)
+	t.Setenv("FAKE_VLLM_MODE", "hang")
+	done := make(chan struct{})
+	go func() {
+		vload(n, ModelLoad{Name: "folder-model", Engine: engineVLLM})
+		close(done)
+	}()
+	waitFor(t, func() bool { return n.vllm.active() })
+	if hb := n.buildHeartbeat(); hb.LoadedModel != "folder-model" || hb.InferenceRdy || !hb.EngineManaged {
+		t.Errorf("while loading: %+v", hb)
+	}
+	start := time.Now()
+	n.vllm.stop()
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("stop waited %s behind the load", d)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the interrupted load did not return")
+	}
+	if n.vllm.active() || n.savedAutoload() != nil {
+		t.Error("an interrupted load left a model behind")
+	}
+	var seen struct {
+		PID int `json:"pid"`
+	}
+	b, _ := os.ReadFile(out)
+	json.Unmarshal(b, &seen)
+	if seen.PID != 0 {
+		if err := syscall.Kill(seen.PID, 0); err == nil {
+			t.Errorf("vllm serve (pid %d) is still running", seen.PID)
+		}
+	}
+}
+
+// One engine holds the GPU: a vLLM load unloads llama-server, and tuning and lending stay away.
+func TestVLLMAndLlamaTakeTurns(t *testing.T) {
+	n := vllmNode(t)
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: vllmVersion}); err != nil {
+		t.Fatal(err)
+	}
+	hfFolder(t, n, "folder-model")
+	vload(n, ModelLoad{Name: "folder-model", Engine: engineVLLM})
+	if !n.vllm.active() {
+		t.Fatal("not loaded")
+	}
+	if _, err := n.tuneModel(TuneArgs{Model: "x"}); err == nil || !strings.Contains(err.Error(), "vLLM") {
+		t.Errorf("tuning while vLLM serves: %v", err)
+	}
+	// GPU yield is llama-server's: it must not mark the vLLM model as not ready.
+	for i := 0; i < 20; i++ {
+		n.llama.yieldObserve([]int{99}, time.Now().Add(time.Duration(i)*time.Minute))
+	}
+	if hb := n.buildHeartbeat(); !hb.InferenceRdy || hb.GPUYielding {
+		t.Errorf("GPU yield reached a vLLM model: %+v", hb)
+	}
+}
+
+// Requests take effect in the order they arrived, whichever goroutine runs first.
+func TestVLLMRequestsKeepTheirOrder(t *testing.T) {
+	n := vllmNode(t)
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: vllmVersion}); err != nil {
+		t.Fatal(err)
+	}
+	hfFolder(t, n, "first")
+	hfFolder(t, n, "second")
+	// An unload arrives, then a load. The load runs first: the older unload must not undo it.
+	unload := n.vllm.begin()
+	vload(n, ModelLoad{Name: "second", Engine: engineVLLM})
+	if n.vllm.stopIf(unload) {
+		t.Error("an unload that arrived before the load stopped the model that load started")
+	}
+	if n.vllm.modelName() != "second" {
+		t.Fatalf("loaded: %q", n.vllm.modelName())
+	}
+	// A load arrives, then an unload. The unload's goroutine runs first; the older load must then
+	// start nothing, although the unload found the node as it was.
+	vt, lt := n.vllm.begin(), n.llama.begin()
+	later := n.vllm.begin()
+	if !n.vllm.stopIf(later) {
+		t.Error("the unload had a model to stop")
+	}
+	n.vllm.load(ModelLoad{Name: "first", Engine: engineVLLM}, vt, lt)
+	if n.vllm.active() {
+		t.Error("a load that arrived before the unload started a model after it")
+	}
+	// A llama.cpp request that arrived after a vLLM load and already acted wins the same way.
+	vt, lt = n.vllm.begin(), n.llama.begin()
+	n.llama.stopIf(n.llama.begin())
+	n.vllm.load(ModelLoad{Name: "first", Engine: engineVLLM}, vt, lt)
+	if n.vllm.active() {
+		t.Error("a vLLM load went ahead after a newer llama.cpp request")
+	}
+	// While vLLM starts, the clean-up must not take the folder it reads.
+	vload(n, ModelLoad{Name: "first", Engine: engineVLLM})
+	if !n.protectedModels()["first"] {
+		t.Error("the model vLLM serves is not protected from clean-up")
+	}
+	// Names that are not plain model names never reach the command line or the disk.
+	for _, bad := range []string{"../first", "-first", "a/b"} {
+		vload(n, ModelLoad{Name: bad, Engine: engineVLLM})
+		if hb := n.buildHeartbeat(); !strings.Contains(hb.LlamaError, "bad model name") && hb.LoadedModel != "first" {
+			t.Errorf("%q: %+v", bad, hb)
+		}
+	}
+}
+
+// A llama.cpp load that fails a check has not touched the vLLM model; one that goes ahead unloads it.
+func TestLlamaLoadTakesTheGPUFromVLLMOnlyWhenItGoesAhead(t *testing.T) {
+	n := vllmNode(t)
+	if err := n.vllm.doInstall(EngineInstall{Engine: engineVLLM, Version: vllmVersion}); err != nil {
+		t.Fatal(err)
+	}
+	hfFolder(t, n, "folder-model")
+	vload(n, ModelLoad{Name: "folder-model", Engine: engineVLLM})
+	n.llama.load(ModelLoad{Name: "no-such-gguf"}) // fails: llama.cpp is not installed, the model is missing
+	if n.vllm.modelName() != "folder-model" || n.savedAutoload() == nil {
+		t.Fatal("a llama.cpp load that failed early unloaded the vLLM model")
+	}
+	// The point in loadAt where a load goes ahead: the vLLM model and its saved reload go.
+	if _, ok := n.llama.stopIf(n.llama.begin()); !ok {
+		t.Fatal("stopIf")
+	}
+	if n.vllm.stop() {
+		n.saveAutoload(nil)
+	}
+	if n.vllm.active() || n.savedAutoload() != nil {
+		t.Error("vLLM still holds the node after a llama.cpp load went ahead")
+	}
+}
+
+func TestControllerLoadsFolderModelsOnlyWhereVLLMIs(t *testing.T) {
+	const gb = uint64(1) << 30
+	c := bestAllCtl()
+	big := []GPUInfo{{Vendor: "nvidia", Name: "RTX 4090", VRAMBytes: 24 * gb}}
+	c.nodes["a"].Hello.GPUs = big
+	c.nodes["a"].Hello.Engines = []EngineInfo{{Name: engineVLLM, Version: "0.35.0", Eligible: true}}
+	c.nodes["b"].Hello.GPUs = big
+	c.nodes["b"].Hello.Engines = []EngineInfo{{Name: engineVLLM, Eligible: true}}
+	c.nodes["tiny"].Hello.Engines = []EngineInfo{{Name: engineVLLM, Why: "vLLM 0.35.0 needs NVIDIA driver 580 or newer; this node has 570.86"}}
+	folder := func(weights int64) *ModelRec {
+		return &ModelRec{Name: "folder-model", Status: "ready", Format: modelFormatHF, Storage: "direct",
+			Files: []ModelFile{{Path: "config.json", Bytes: 900}, {Path: "model.safetensors", Bytes: weights}}}
+	}
+	c.models["folder-model"] = folder(18 << 30)
+	if err := c.vllmLoadCheck("a", c.models["folder-model"]); err != nil {
+		t.Errorf("a has vLLM and room: %v", err)
+	}
+	for id, want := range map[string]string{"b": "not installed", "tiny": "driver 580", "man": "cannot run vLLM"} {
+		if err := c.vllmLoadCheck(id, c.models["folder-model"]); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", id, err, want)
+		}
+		if err := c.loadPipeline(context.Background(), id, ModelLoad{Name: "folder-model"}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("pipeline on %s: %v, want %q", id, err, want)
+		}
+	}
+	// vLLM cannot use system RAM: a model that almost fits is refused before anything is sent.
+	c.models["folder-model"] = folder(21 << 30)
+	if err := c.vllmLoadCheck("a", c.models["folder-model"]); err == nil || !strings.Contains(err.Error(), "cannot use system RAM") {
+		t.Errorf("too big: %v", err)
+	}
+	// The load route answers the same and refuses a pool.
+	post := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/nodes/a/load", strings.NewReader(body))
+		r.SetPathValue("id", "a")
+		c.handleLoadModel(w, r)
+		return w
+	}
+	if w := post(`{"name":"folder-model"}`); w.Code != 409 || !strings.Contains(w.Body.String(), "cannot use system RAM") {
+		t.Errorf("load route: %d %s", w.Code, w.Body.String())
+	}
+	c.models["folder-model"] = folder(18 << 30)
+	on := true
+	c.settings.PoolingEnabled = &on
+	if w := post(`{"name":"folder-model","pool":["b"]}`); w.Code != 400 || !strings.Contains(w.Body.String(), "vLLM models cannot use memory pooling") {
+		t.Errorf("pool: %d %s", w.Code, w.Body.String())
+	}
+	// Two 16 GB cards are not one 32 GB card: a model is not split across cards yet.
+	c.nodes["a"].Hello.GPUs = []GPUInfo{{Vendor: "nvidia", VRAMBytes: 16 * gb}, {Vendor: "nvidia", VRAMBytes: 16 * gb}}
+	c.models["folder-model"] = folder(20 << 30)
+	if err := c.vllmLoadCheck("a", c.models["folder-model"]); err == nil || !strings.Contains(err.Error(), "cannot use system RAM") {
+		t.Errorf("two small cards: %v", err)
+	}
+}
+
+func TestControllerTreatsAManagedVLLMNodeAsItsOwn(t *testing.T) {
+	c := bestAllCtl()
+	c.dataDir = t.TempDir()
+	c.lastHB["a"].LoadedModel, c.lastHB["a"].Engine, c.lastHB["a"].EngineManaged = "folder-model", "vLLM", true
+	c.mu.Lock()
+	if c.attachedLocked("a") {
+		t.Error("a vLLM that Outpost runs is not an attached server: loads and unloads are allowed")
+	}
+	if !c.engineLocked("a") {
+		t.Error("it is still not llama-server")
+	}
+	if why := c.tuneBlockedLocked("a", "x"); !strings.Contains(why, "vLLM") {
+		t.Errorf("tune: %q", why)
+	}
+	if err := c.checkPoolLocked("b", []string{"a"}); err == nil || !strings.Contains(err.Error(), "vLLM") {
+		t.Errorf("a node serving vLLM was accepted as a pool helper: %v", err)
+	}
+	rows := rowsByNode(c.bestAllPlanLocked())
+	c.mu.Unlock()
+	if r := rows["a"]; r.State != "skip" || !strings.Contains(r.Why, "vLLM") {
+		t.Errorf("Pick best for all must leave a vLLM model alone: %+v", r)
+	}
+	// Unload is not refused with the attached-server message.
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/nodes/a/unload", nil)
+	r.SetPathValue("id", "a")
+	c.handleUnloadModel(w, r)
+	if w.Code == 409 || strings.Contains(w.Body.String(), "outpost engine detach") {
+		t.Errorf("unload: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestEngineInstallRoute(t *testing.T) {
+	c := bestAllCtl()
+	c.nodes["a"].Hello.Engines = []EngineInfo{{Name: engineVLLM, Why: "vLLM needs a card with 16 GB or more; the largest here has 8.0 GB"}}
+	c.nodes["b"].Hello.Engines = []EngineInfo{{Name: engineVLLM, Version: vllmVersion, Eligible: true}}
+	post := func(id, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/nodes/"+id+"/engine", strings.NewReader(body))
+		r.SetPathValue("id", id)
+		c.handleInstallEngine(w, r)
+		return w
+	}
+	for _, tc := range []struct {
+		id, body string
+		code     int
+		want     string
+	}{
+		{"a", `{"engine":"strata"}`, 400, "only engine"},
+		{"nope", `{"engine":"vllm"}`, 404, "no such node"},
+		{"off", `{"engine":"vllm"}`, 409, "offline"},
+		{"tiny", `{"engine":"vllm"}`, 409, "cannot run vLLM"},
+		{"a", `{"engine":"vllm"}`, 409, "16 GB or more"},
+		{"b", `{"engine":"vllm"}`, 409, "already installed"},
+	} {
+		if w := post(tc.id, tc.body); w.Code != tc.code || !strings.Contains(w.Body.String(), tc.want) {
+			t.Errorf("%s %s: %d %s, want %d %q", tc.id, tc.body, w.Code, w.Body.String(), tc.code, tc.want)
+		}
+	}
+}

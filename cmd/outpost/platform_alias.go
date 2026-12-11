@@ -15,6 +15,7 @@ var (
 	diskTotal              = platform.DiskTotal
 	setProcGroup           = platform.SetProcGroup
 	killProcGroup          = platform.KillProcGroup
+	termProcGroup          = platform.TermProcGroup
 	osInterrupt            = platform.OSInterrupt
 	windowsRAM             = platform.WindowsRAM
 	acquireNodeLock        = platform.AcquireNodeLock

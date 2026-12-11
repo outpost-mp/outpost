@@ -20,6 +20,14 @@ func TestMain(m *testing.M) {
 		runFakeLlamaServer(os.Args[1:]) // stands in for llama-server in node_llama_supersede_test.go
 		return
 	}
+	switch filepath.Base(os.Args[0]) { // stand-ins for uv and vllm in node_vllm_test.go
+	case "uv":
+		runFakeUV(os.Args[1:])
+		return
+	case "vllm":
+		runFakeVLLM(os.Args[1:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "browse-driver" {
 		os.Exit(runBrowseDriver(os.Args[2:]))
 	}

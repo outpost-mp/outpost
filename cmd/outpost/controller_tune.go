@@ -37,6 +37,8 @@ func (c *Controller) tuneBlockedLocked(id, model string) string {
 		return "the node is offline"
 	case hb.Paused:
 		return "the node is paused"
+	case hb.Engine != "" && hb.EngineManaged:
+		return "the node is serving a vLLM model; tuning is for llama.cpp models"
 	case hb.Engine != "":
 		return "the node uses a model server its owner attached"
 	case !c.nodeHasLocked(id, "model.tune"):

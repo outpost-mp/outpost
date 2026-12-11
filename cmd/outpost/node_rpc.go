@@ -127,6 +127,7 @@ func (r *rpcMgr) start(rs RPCStart) {
 	}
 	// Lending memory replaces this node's own model.
 	n.llama.stop()
+	n.vllm.stop()
 	n.saveAutoload(nil)
 	r.stopInner(false)
 	r.mu.Lock()
