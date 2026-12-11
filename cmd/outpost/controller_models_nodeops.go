@@ -271,6 +271,9 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	case busy:
 		writeJSON(w, 409, map[string]string{"error": "this node is already setting up a model"})
 		return
+	case c.attached(id):
+		writeJSON(w, 409, map[string]string{"error": attachedNodeMsg})
+		return
 	}
 	if len(req.Pool) > 0 && !c.poolingOn() {
 		writeJSON(w, 409, map[string]string{"error": "memory pooling is off; enable it under Settings first (trusted networks only)"})
@@ -378,7 +381,11 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	n := c.nodes[id]
 	m := c.models[ml.Name]
 	nc := c.conns[id]
+	attached := c.attachedLocked(id)
 	c.mu.Unlock()
+	if attached {
+		return errors.New(attachedNodeMsg)
+	}
 	if n == nil || nc == nil || m == nil {
 		return errors.New("node or model unavailable")
 	}
@@ -581,6 +588,10 @@ func (c *Controller) sendToNode(w http.ResponseWriter, id, typ string, body any)
 
 func (c *Controller) handleUnloadModel(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if c.attached(id) {
+		writeJSON(w, 409, map[string]string{"error": attachedNodeMsg})
+		return
+	}
 	var pool []string
 	c.mu.Lock()
 	p := c.pipelines[id]

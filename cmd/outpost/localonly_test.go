@@ -20,6 +20,7 @@ var outboundReviewed = map[string]string{
 	"cmd/outpost/clustercheck.go":     "dials a node's peer port from the controller (own network)",
 	"cmd/outpost/doctor.go":           "checks the controller the user names (own network)",
 	"cmd/outpost/node.go":             "node to controller link, pinned to the controller; strict sandbox network off via localOnlyNet",
+	"cmd/outpost/node_engine.go":      "a model server the node's owner attached, this machine unless --allow-remote: dialer wrapped with netguard.DialContext",
 	"cmd/outpost/node_llama.go":       "talks to the node's own llama-server (127.0.0.1)",
 	"cmd/outpost/node_rpc.go":         "memory pooling between nodes on the local network",
 	"cmd/outpost/node_toolinstall.go": "apt-get download: refused in local-only mode",

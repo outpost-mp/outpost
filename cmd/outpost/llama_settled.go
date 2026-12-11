@@ -287,6 +287,9 @@ func (c *Controller) proveTrial(id string) {
 		if on != trial {
 			return // the node is not on the trial build (an older load): nothing to prove
 		}
+		if hb != nil && hb.Engine != "" {
+			return // an attached server answers there, not this llama.cpp build: nothing to prove
+		}
 		if hb != nil && hb.InferenceRdy && hb.LoadedModel != "" {
 			break
 		}

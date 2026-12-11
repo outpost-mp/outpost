@@ -1084,7 +1084,36 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 		retry := resp.StatusCode >= 500
 		return nil, errf("inference_failed", retry, "llama-server %s: %s", resp.Status, strings.TrimSpace(string(msg)))
 	}
-	out := &InferenceOutput{Model: model}
+	return readChatStream(outer, ctx, cancelReq, resp.Body, chatStreamOpts{model: model, thinkBudget: spec.Params.ThinkBudget, start: start, alive: dog.alive,
+		hung: func() *ErrInfo {
+			if dog.hung() {
+				return dog.err()
+			}
+			return nil
+		}}, emit, prog, tool)
+}
+
+// chatStreamOpts is what readChatStream needs to know about the request it reads the answer of.
+type chatStreamOpts struct {
+	model       string
+	thinkBudget int             // stop when thinking passes this many chunks with no answer (0 = no limit)
+	start       time.Time       // when the request was sent
+	alive       func()          // called for every line the server sends (the hung-model watchdog); may be nil
+	hung        func() *ErrInfo // non-nil once the watchdog gave up on the server; may be nil
+}
+
+// readChatStream reads a streamed /v1/chat/completions answer (server-sent events) into an
+// InferenceOutput. It is shared by llama-server (chatSlot) and an attached server (node_engine.go):
+// the fields only llama-server sends (prompt_progress, timings) are simply absent from the others.
+// outer is the caller's context and ctx the request's own, which cancelReq ends.
+func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, body io.Reader, o chatStreamOpts, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta)) (*InferenceOutput, *ErrInfo) {
+	if o.alive == nil {
+		o.alive = func() {}
+	}
+	if o.hung == nil {
+		o.hung = func() *ErrInfo { return nil }
+	}
+	out := &InferenceOutput{Model: o.model}
 	cacheSource := "not reported"
 	var text strings.Builder
 	var calls []WireToolCall
@@ -1092,10 +1121,10 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 	reasonN, thinkCut := 0, false // thinking chunks seen (about one token each); budget spent
 	var think strings.Builder     // the thinking text, kept with the answer (capped)
 	var thinkStart, thinkEnd time.Time
-	sc := bufio.NewScanner(resp.Body)
+	sc := bufio.NewScanner(body)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	for sc.Scan() {
-		dog.alive()
+		o.alive()
 		line := sc.Text()
 		if !strings.HasPrefix(line, "data: ") {
 			continue
@@ -1107,9 +1136,10 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
-					Content   *string `json:"content"`
-					Reasoning *string `json:"reasoning_content"` // thinking models: shown live, never part of the answer
-					ToolCalls []struct {
+					Content    *string `json:"content"`
+					Reasoning  *string `json:"reasoning_content"` // thinking models: shown live, never part of the answer
+					Reasoning2 *string `json:"reasoning"`         // the same under the name newer vLLM versions use
+					ToolCalls  []struct {
 						Index    int    `json:"index"`
 						ID       string `json:"id"`
 						Function struct {
@@ -1147,6 +1177,9 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 			}
 		}
 		for _, c := range chunk.Choices {
+			if c.Delta.Reasoning == nil {
+				c.Delta.Reasoning = c.Delta.Reasoning2
+			}
 			if c.Delta.Reasoning != nil && *c.Delta.Reasoning != "" {
 				emit(true, *c.Delta.Reasoning)
 				if thinkStart.IsZero() {
@@ -1157,7 +1190,7 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 					think.WriteString(*c.Delta.Reasoning)
 				}
 				reasonN++
-				if b := spec.Params.ThinkBudget; b > 0 && reasonN > b && text.Len() == 0 && len(calls) == 0 {
+				if b := o.thinkBudget; b > 0 && reasonN > b && text.Len() == 0 && len(calls) == 0 {
 					thinkCut = true
 				}
 			}
@@ -1205,11 +1238,11 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 	}
 	if thinkCut && outer.Err() == nil {
 		out.FinishReason = "think_limit"
-		log.Printf("chat thinking used its %d token budget with no answer; asking the caller to answer without thinking", spec.Params.ThinkBudget)
+		log.Printf("chat thinking used its %d token budget with no answer; asking the caller to answer without thinking", o.thinkBudget)
 		return out, nil
 	}
-	if dog.hung() {
-		return nil, dog.err()
+	if e := o.hung(); e != nil {
+		return nil, e
 	}
 	if err := sc.Err(); err != nil && ctx.Err() == nil {
 		return nil, errf("inference_failed", true, "stream: %v", err)
@@ -1233,7 +1266,7 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 		if d := time.Since(firstTok).Seconds(); d > 0 {
 			out.TokensPerSec = float64(int(10*float64(out.OutputTokens-1)/d)) / 10
 		}
-	} else if d := time.Since(start).Seconds(); d > 0 && out.OutputTokens > 0 {
+	} else if d := time.Since(o.start).Seconds(); d > 0 && out.OutputTokens > 0 {
 		out.TokensPerSec = float64(int(10*float64(out.OutputTokens)/d)) / 10
 	}
 	return out, nil
@@ -1261,7 +1294,11 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 			_, _ = tw.Write(append(b, '\n'))
 		}
 	}
-	out, e := n.llama.chatT(ctx, spec, func(reasoning bool, s string) {
+	chat := n.llama.chatT
+	if n.engineInUse() {
+		chat = n.ext.chat // a server the machine's owner attached answers while llama-server has no model
+	}
+	out, e := chat(ctx, spec, func(reasoning bool, s string) {
 		if reasoning {
 			_, _ = rw.Write([]byte(s))
 		} else {

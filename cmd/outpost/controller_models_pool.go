@@ -396,6 +396,8 @@ func (c *Controller) checkPoolLocked(main string, pool []string) error {
 			return fmt.Errorf("unknown node %s", h)
 		case c.conns[h] == nil:
 			return fmt.Errorf("%s is offline", displayName(n))
+		case c.attachedLocked(h):
+			return fmt.Errorf("%s uses a model server its owner attached and cannot lend memory", displayName(n))
 		case len(n.Pool) > 0:
 			return fmt.Errorf("%s runs its own pool; unload it first", displayName(n))
 		}

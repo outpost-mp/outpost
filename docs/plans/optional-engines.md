@@ -103,6 +103,13 @@ type engine interface {
 
 ### Stage 1: attach to a server the owner runs ("external engine")
 
+**Built 2026-12-11**, with these differences from the text below: the command is `outpost engine attach`
+(not `outpost node engine attach`); the node offers one of the server's models, not all of them, because the
+controller is built around one model per node; attaching unloads the node's own llama.cpp model and blocks
+new loads until detach; the node reports the attachment in its heartbeat (`Heartbeat.Engine`) instead of
+`Hello.Engines`, which waits for stage 2; and there is no `engine` interface yet, only a shared stream reader
+(`readChatStream`) used by llama-server and the attached server. User guide: [../cluster.md](../cluster.md).
+
 - Set **on the node, by the machine's owner**, not from the web UI:
   `outpost node engine attach --url http://127.0.0.1:8000 --key-file /path/to/key [--label vLLM]` and
   `outpost node engine detach`. Stored in the node's data folder; the key is read from the file each time and

@@ -52,6 +52,10 @@ func (n *Node) savedAutoload() *ModelLoad {
 }
 
 func (n *Node) autoload() {
+	if n.ext.attached() {
+		log.Printf("autoload: skipped, a model server is attached (outpost engine status)")
+		return
+	}
 	saved := n.savedAutoload()
 	if saved == nil {
 		return

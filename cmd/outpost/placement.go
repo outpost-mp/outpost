@@ -417,7 +417,7 @@ func (c *Controller) planNamedModel(model string) *chatLoadPlan {
 	var best *chatLoadPlan
 	for id, n := range c.nodes {
 		hb := c.lastHB[id]
-		if !n.chatSwitchOn() || c.conns[id] == nil || n.Hello == nil || hb == nil {
+		if !n.chatSwitchOn() || c.conns[id] == nil || n.Hello == nil || hb == nil || hb.Engine != "" {
 			continue
 		}
 		if hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now) {

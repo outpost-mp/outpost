@@ -311,6 +311,9 @@ func (c *Controller) planChatLoadWith(need string, ignoreOptIn bool) (*chatLoadP
 			why = "the nodes that allow switching are busy"
 			continue
 		}
+		if c.attachedLocked(id) {
+			continue // its owner's model server answers there; nothing can be loaded
+		}
 		if hb.LoadedModel != "" && now.Sub(c.chatSw.switchedAt(id)) < chatSwitchCool {
 			why = "chat switched a model on the node that allows it a moment ago"
 			continue
