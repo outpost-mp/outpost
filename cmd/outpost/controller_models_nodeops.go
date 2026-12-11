@@ -109,6 +109,9 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 		verb = "Getting"
 	}
 	go c.deliverNotification("model_failed", "Model failed", fmt.Sprintf("%s %s on %s failed: %s", verb, st.Target, name, firstNonEmpty(st.Error, "no reason given")), "")
+	if st.Op != "runtime" { // llama.cpp installs are not "a model fails to load"
+		c.fireEvent(ctlEvent{Kind: "model_failed", Node: nodeID, Text: fmt.Sprintf("%s %s on %s failed", verb, st.Target, name)})
+	}
 }
 
 func opKey(op, target string) string { return op + "\x00" + target }

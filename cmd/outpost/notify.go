@@ -300,6 +300,13 @@ func (c *Controller) sweepOfflineNodes(now time.Time) {
 		_, online := c.conns[id]
 		switch {
 		case online:
+			if c.nt.offlined[id] { // back after being reported offline: an event trigger may start a saved task
+				name := id
+				if n := c.nodes[id]; n != nil {
+					name = displayName(n)
+				}
+				c.fireEvent(ctlEvent{Kind: "node_online", Node: id, Text: name + " came back online"})
+			}
 			delete(c.nt.offlined, id)
 		case c.asleepLocked(id): // asleep on purpose (sleep.go); a wake that fails is reported there
 		case now.Sub(seen) > nodeOfflineAfter && !c.nt.offlined[id]:
@@ -309,6 +316,7 @@ func (c *Controller) sweepOfflineNodes(now time.Time) {
 				name = n.Name
 			}
 			c.notifyNodeOffline(name)
+			c.fireEvent(ctlEvent{Kind: "node_offline", Node: id, Text: name + " went offline"})
 		}
 		c.nt.mu.Unlock()
 	}
