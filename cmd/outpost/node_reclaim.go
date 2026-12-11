@@ -100,8 +100,9 @@ func (n *Node) reclaimCands(target string, names, direct []string) ([]reclaimCan
 }
 
 // removeUntil deletes cands in order until enough reports true, and notes what
-// it removed on the node card. why says what the room was for.
-func (n *Node) removeUntil(cands []reclaimCand, enough func(freed int64) bool, target string, need int64, why string) {
+// it removed on the node card. why says what the room was for. It returns the
+// bytes it freed.
+func (n *Node) removeUntil(cands []reclaimCand, enough func(freed int64) bool, target string, need int64, why string) int64 {
 	var removed []string
 	var freed int64
 	for _, c := range cands {
@@ -120,14 +121,15 @@ func (n *Node) removeUntil(cands []reclaimCand, enough func(freed int64) bool, t
 		freed += c.size
 	}
 	if len(removed) == 0 {
-		return
+		return 0
 	}
 	note := fmt.Sprintf("Freed %s by removing %s%s", humanBytes(freed), strings.Join(removed, ", "), why)
-	log.Printf("model %s needs %s: %s", target, humanBytes(need), note)
+	log.Printf("%s needs %s: %s", target, humanBytes(need), note)
 	n.mu.Lock()
 	n.freedNote, n.freedAt = note, time.Now().Unix()
 	n.mu.Unlock()
 	n.resendHello()
+	return freed
 }
 
 // makeRoom checks that need more bytes fit, first under this node's storage
@@ -157,11 +159,19 @@ func (n *Node) makeRoom(need int64, target string, rp *Reclaim) error {
 		return nil // fits, or the free space is unknown
 	}
 	short := diskShort(need, free)
-	if rp == nil || !rp.Enabled || len(rp.Names)+len(rp.Direct) == 0 {
+	// Stored models that can be restored go first (when Settings allows it), then
+	// chat caches (node_kvcache.go), least recently used first: a cache is only
+	// ever a speed-up and must not stop a model from being stored.
+	var cands []reclaimCand
+	var reclaimable int64
+	if rp != nil && rp.Enabled && len(rp.Names)+len(rp.Direct) > 0 {
+		cands, reclaimable = n.reclaimCands(target, rp.Names, rp.Direct)
+	}
+	caches := n.kvBytes("")
+	if reclaimable+caches == 0 {
 		return short
 	}
-	cands, reclaimable := n.reclaimCands(target, rp.Names, rp.Direct)
-	if uint64(need) > free+uint64(reclaimable) {
+	if uint64(need) > free+uint64(reclaimable+caches) {
 		return fmt.Errorf("%w; removing every stored model that can be restored (%s) would still not make room, so nothing was deleted",
 			short, humanBytes(reclaimable))
 	}
@@ -170,7 +180,10 @@ func (n *Node) makeRoom(need int64, target string, rp *Reclaim) error {
 		headroom = reclaimHeadroomMin
 	}
 	goal := uint64(need + headroom)
-	n.removeUntil(cands, func(int64) bool { return freeNow() >= goal }, target, need, "")
+	n.removeUntil(cands, func(int64) bool { return freeNow() >= goal }, "model "+target, need, "")
+	if f := freeNow(); f < goal && caches > 0 {
+		n.kvReclaim(int64(goal-f), "")
+	}
 	if free = freeNow(); uint64(need) > free {
 		return diskShort(need, free)
 	}

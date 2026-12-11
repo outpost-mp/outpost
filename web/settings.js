@@ -93,6 +93,7 @@ async function loadSettings() {
   $('set-ghupd').checked = settings.github_updates !== false; $('set-ghauto').checked = !!settings.github_auto_install;
   { const sel = $('set-ghhours'), h = String(settings.github_check_hours || 6); if (![...sel.options].some(o => o.value === h)) sel.add(new Option('Every ' + h + ' hours', h)); sel.value = h; }
   $('set-idle').value = settings.idle_unload || '';
+  if (document.activeElement !== $('set-kvcache')) $('set-kvcache').value = settings.kv_cache || 'keep';
   if (document.activeElement !== $('set-health-amber')) $('set-health-amber').value = settings.health_amber || 5;
   if (document.activeElement !== $('set-health-red')) $('set-health-red').value = settings.health_red || 15;
   $('set-wake').checked = !!settings.wake_for_work;
@@ -340,6 +341,7 @@ $('set-detailed').addEventListener('change', () => {
 $('set-localnode').addEventListener('change', () => saveSettings({ local_node: $('set-localnode').checked }, $('set-localnode').checked ? 'Starting the node on this controller' : 'Built-in node stopped'));
 $('set-localonly').addEventListener('change', () => saveSettings({ local_only: $('set-localonly').checked }, $('set-localonly').checked ? 'Local-only mode on' : 'Local-only mode off'));
 $('set-wake').addEventListener('change', () => saveSettings({ wake_for_work: $('set-wake').checked }, $('set-wake').checked ? 'Nodes are woken for waiting tasks' : 'Automatic wake off'));
+$('set-kvcache-save').onclick = () => saveSettings({ kv_cache: $('set-kvcache').value }, 'Chat caches saved');
 $('set-idle-save').onclick = () => saveSettings({ idle_unload: $('set-idle').value.trim() }, 'Idle unload saved');
 $('set-model-source-save').onclick = async () => {
   const v = $('set-model-source').value.trim();

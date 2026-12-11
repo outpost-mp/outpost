@@ -4,6 +4,8 @@
 # the test-and-fix loop has something to fix.
 import json, os, re, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+if "--help" in sys.argv:
+    print("--slot-save-path PATH   path to save slot kv cache (fake)"); sys.exit(0)
 if "--version" in sys.argv:
     print("version: 9999 (fake)"); sys.exit(0)
 port = int(sys.argv[sys.argv.index("--port") + 1])
@@ -76,6 +78,20 @@ class H(BaseHTTPRequestHandler):
         secs = max(0, len(wav) - 44) / 32000.0
         out = json.dumps({"choices": [{"message": {"role": "assistant", "content": "language English<asr_text>hello from the stub, %.1f seconds heard" % secs}}]}).encode()
         self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    def slot_file(self, body):
+        # The stand-in has no KV cache: "save" writes a small marker file where the node told llama-server to, "restore" only checks it is there.
+        action = self.path.split("action=")[-1]
+        d = sys.argv[sys.argv.index("--slot-save-path") + 1] if "--slot-save-path" in sys.argv else ""
+        p = os.path.join(d, os.path.basename(body.get("filename") or "x"))
+        code, out = 200, {"n_saved": 0, "n_restored": 0}
+        if action == "save" and d:
+            with open(p, "wb") as f: f.write(b"fake llama-server slot\n")
+        elif action == "restore" and not os.path.exists(p):
+            code, out = 400, {"error": "no such slot file"}
+        elif not d and action != "erase":
+            code, out = 400, {"error": "slot files are off"}
+        raw = json.dumps(out).encode()
+        self.send_response(code); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
     def do_GET(self):
         self.send_response(200); self.send_header("content-type","application/json"); self.end_headers(); self.wfile.write(b'{"status":"ok"}')
     def do_POST(self):
@@ -85,6 +101,8 @@ class H(BaseHTTPRequestHandler):
         if key and self.headers.get("Authorization") != "Bearer " + key:
             self.send_response(401); self.end_headers(); self.wfile.write(b'{"error":"unauthorized"}'); return
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        if self.path.startswith("/slots/"):
+            return self.slot_file(body)  # chat caches (node_kvcache.go): save, restore or erase a slot
         if self.path.endswith("/embeddings"):
             return self.embeddings(body)
         user = body["messages"][-1]["content"]

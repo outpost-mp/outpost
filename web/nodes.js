@@ -663,6 +663,7 @@ function storageBox(n) {
   const seg = [['models', u.models, 'Models', n.online ? `<a href="#" data-act="clean" data-id="${n.id}">clean up</a>` : ''],
     ['pkgs', u.packages, 'Package cache', u.packages ? `<a href="#" data-act="clear-pkg" data-id="${n.id}" title="Verified Go modules and npm packages that later tasks reuse. Each task's own build cache is deleted when the task ends.">clear</a>` : ''],
     ['rt', u.runtimes, 'Toolchains, llama.cpp', ''],
+    ...(u.chat_caches ? [['kv', u.chat_caches, 'Chat caches', '<span class="muted" title="What the model has already read of chats, saved so a returning chat answers sooner. Each is encrypted with its chat\'s own key, which only the controller keeps. When room is needed, stored models that are not in use go first, then the oldest caches.">encrypted</span>']] : []),
     ['other', u.other, 'Agent, other', '']];
   const of = lim ? `of ${bytes(lim)} limit · ${Math.round(pct)}%${u.disk_free ? ' · disk has ' + bytes(u.disk_free) + ' free' : ''}` : `no limit · ${bytes(u.disk_free)} free on the disk`;
   const recent = h.limit_note && Date.now() / 1000 - h.limit_at < 86400;

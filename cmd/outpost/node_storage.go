@@ -28,6 +28,7 @@ var storageKind = map[string]string{
 	"package-store": "packages",
 	"cache":         "packages",
 	"sandbox-cache": "packages",
+	"kvcache":       "caches",
 	"llama":         "runtimes",
 	"sd":            "runtimes",
 	"toolchains":    "runtimes",
@@ -55,13 +56,15 @@ func (n *Node) measureStorage() StorageUse {
 			u.Models += b
 		case "packages":
 			u.Packages += b
+		case "caches":
+			u.ChatCaches += b
 		case "runtimes":
 			u.Runtimes += b
 		default:
 			u.Other += b
 		}
 	}
-	u.Total = u.Models + u.Packages + u.Runtimes + u.Other
+	u.Total = u.Models + u.Packages + u.Runtimes + u.ChatCaches + u.Other
 	u.DiskFree, u.DiskTotal = diskFree(n.dataDir), diskTotal(n.dataDir)
 	u.At = time.Now().Unix()
 	return u
@@ -142,7 +145,11 @@ func (n *Node) makeRoomUnderLimit(need int64, target string, rp *Reclaim) error 
 	if full != "refuse" && rp != nil {
 		cands, reclaimable = n.reclaimCands(target, rp.Names, rp.Direct)
 	}
-	if full == "refuse" || reclaimable < over {
+	// Chat caches (node_kvcache.go) count as room too, after the models: they are
+	// removed, least recently used first, even when the limit is set to refuse,
+	// because a cache is only a speed-up and must not stop a model being stored.
+	caches := n.kvBytes("")
+	if reclaimable+caches < over {
 		why := "it is set to refuse"
 		if full != "refuse" {
 			why = fmt.Sprintf("removing every stored model that can be restored (%s) would not be enough", humanBytes(reclaimable))
@@ -157,8 +164,11 @@ func (n *Node) makeRoomUnderLimit(need int64, target string, rp *Reclaim) error 
 		n.resendHello()
 		return fmt.Errorf("%s", msg)
 	}
-	n.removeUntil(cands, func(freed int64) bool { return freed >= over }, target, need,
+	freed := n.removeUntil(cands, func(freed int64) bool { return freed >= over }, "model "+target, need,
 		fmt.Sprintf(" to stay under the %s storage limit", humanBytes(limit)))
+	if freed < over {
+		n.kvReclaim(over-freed, "")
+	}
 	if u := n.refreshStorage().Total + n.pendingBytes(target); u+need > limit {
 		return fmt.Errorf("storage limit reached: %s needs %s and Outpost uses %s of this node's %s limit after cleanup", target, humanBytes(need), humanBytes(u), humanBytes(limit))
 	}

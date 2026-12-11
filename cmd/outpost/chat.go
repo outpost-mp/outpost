@@ -866,7 +866,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		}
 		live := taskLive.begin("chat_"+chatID, "", "Chat", name, false)
 		defer live.End()
-		return c.runChatJob(ctx, node, name, spec, live)
+		return c.runChatJob(ctx, node, name, c.withChatKV(chatID, node, spec), live)
 	}
 	var thinkNote, contNote string
 	infer = withThinkBudget(infer, maxOut, &thinkNote)
