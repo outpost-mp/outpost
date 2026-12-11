@@ -30,10 +30,20 @@ func TestTakeOffer(t *testing.T) {
 	if _, o := c.takeOffer("The node has no internet access, so install the package offline.", s); o != nil {
 		t.Fatalf("false phrase: %+v", o)
 	}
-	// Unknown keys are removed but offer nothing; run_code needs a node that allows commands.
-	if text, o := c.takeOffer("ok [[offer: nuke_it]] [[offer: run_code]]", s); text != "ok" || o != nil {
+	// Unknown keys are removed but offer nothing.
+	if text, o := c.takeOffer("ok [[offer: nuke_it]]", s); text != "ok" || o != nil {
 		t.Fatalf("unknown: %q %+v", text, o)
 	}
+	// Run code is offered while it is off in the chat, with or without a node that allows commands: with none, the
+	// card says so (and the page then shows the way to the Nodes page).
+	if text, o := c.takeOffer("ok [[offer: run_code]]", s); text != "ok" || o == nil || o.Key != "run_code" || o.Admin || !strings.Contains(o.Hint, "No online node allows") {
+		t.Fatalf("run_code, no node: %q %+v", text, o)
+	}
+	ch.RunCode = true
+	if _, o := c.takeOffer("ok [[offer: run_code]]", s); o != nil {
+		t.Fatalf("run_code already on: %+v", o)
+	}
+	ch.RunCode = false
 	// Already on: nothing to offer.
 	c.settings.ChatWebSearch = true
 	if _, o := c.takeOffer("[[offer: web_search]]", s); o != nil {
@@ -45,7 +55,7 @@ func TestTakeOffer(t *testing.T) {
 	if _, o := c.takeOffer("[[offer: web_search]]", s); o != nil {
 		t.Fatalf("declined: %+v", o)
 	}
-	if p := c.offerPrompt(s); p != "" {
+	if p := c.offerPrompt(s); strings.Contains(p, "web_search:") {
 		t.Fatalf("prompt after decline: %q", p)
 	}
 	// Projects: no run_code, ever.
@@ -58,18 +68,23 @@ func TestOfferPrompt(t *testing.T) {
 	c := chatController(t)
 	ch := &Chat{ID: "chat_p", dir: c.chatsDir()}
 	p := c.offerPrompt(offerScope{chat: ch})
-	if !strings.Contains(p, "- web_search:") || strings.Contains(p, "run_code") || strings.Contains(p, "- memory:") || !strings.Contains(p, "[[offer: web_search]]") {
+	if !strings.Contains(p, "- web_search:") || !strings.Contains(p, "- run_code:") || strings.Contains(p, "- memory:") || !strings.Contains(p, "[[offer: web_search]]") {
 		t.Fatalf("prompt %q", p)
 	}
 	c.settings.ChatWebSearch = true
+	ch.RunCode = true
 	if p := c.offerPrompt(offerScope{chat: ch}); p != "" {
 		t.Fatalf("nothing off, prompt %q", p)
 	}
-	// Run code is offered once a node allows commands.
+	// Run code off in the chat: offered, and with a node that allows commands the card has the plain hint.
+	ch.RunCode = false
 	c.conns["n"] = &nodeConn{}
 	c.nodes["n"].ExecEnabled = true
 	if p := c.offerPrompt(offerScope{chat: ch}); !strings.Contains(p, "- run_code:") {
 		t.Fatalf("run_code missing: %q", p)
+	}
+	if _, o := c.takeOffer("[[offer: run_code]]", offerScope{chat: ch}); o == nil || strings.Contains(o.Hint, "No online node") {
+		t.Fatalf("run_code with a node: %+v", o)
 	}
 }
 
