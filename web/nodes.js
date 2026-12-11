@@ -113,7 +113,7 @@ function nodeRow(n, dense) {
   if (dense) {
     const [st] = nodeStatus(n, f);
     const model = n.lending_to ? `<span class="muted">Lending to ${esc(n.lending_to)}</span>` : !n.online ? `<span class="muted">${n.asleep_since ? asleepWord(n) + ' · since ' + ago(n.asleep_since) : n.last_seen ? 'Offline · seen ' + ago(n.last_seen) : 'Never connected'}</span>`
-      : f.loaded ? `<b>${esc(f.loaded)}</b> <span class="muted">· ${esc(st.toLowerCase())}</span>` : '<span class="muted">No model loaded</span>';
+      : f.loaded ? `<b>${esc(f.loaded)}</b> <span class="muted">· ${esc(st.toLowerCase())}${f.hb && f.hb.engine ? ' · ' + esc(f.hb.engine) + ', attached' : ''}</span>` : '<span class="muted">No model loaded</span>';
     const chip = first && first.lvl !== 'info' ? ` ${nvChips({ issues: [first] })}` : '';
     const act = n.online ? (fixIssue && fixIssue.lvl !== 'info' ? `<button class="small primary" data-act="${fixIssue.act}" data-id="${n.id}">${esc(fixIssue.fix)}</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`)
       : n.can_wake ? `<button class="small" data-act="wake" data-id="${n.id}">Wake</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`;
