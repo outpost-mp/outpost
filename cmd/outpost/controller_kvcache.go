@@ -193,7 +193,7 @@ func (c *Controller) withChatKV(chatID, node string, spec InferenceSpec) Inferen
 	}
 	c.mu.Lock()
 	n := c.nodes[node]
-	ok := n != nil && n.Hello != nil && slices.Contains(n.Hello.Features, kvFeatureName)
+	ok := n != nil && n.Hello != nil && slices.Contains(n.Hello.Features, kvFeatureName) && !c.attachedLocked(node) // an attached server has no slots to save
 	c.mu.Unlock()
 	if !ok {
 		return spec

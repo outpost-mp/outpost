@@ -296,3 +296,40 @@ for 30 seconds, and loaded again after five minutes below 10%. While unloaded th
 controller sends the node no work. It uses the utilisation the node already reports, so it cannot tell a game
 from any other program, and image generation on the same node counts as another program. The reading comes
 from the hardware sample (amdgpu sysfs on Linux, performance counters on Windows, `ioreg` on Apple Silicon Macs, which needs no sudo). On Linux, NVIDIA cards are read with `nvidia-smi`, so it works there only when that tool is installed. Neither reading has been tried with a real game.
+
+## Using a model server you run yourself (vLLM, Strata and others)
+
+llama.cpp is Outpost's engine and stays the default. A node can instead use a model server that you install
+and run on that machine yourself, as long as it speaks the OpenAI chat API: [vLLM](https://docs.vllm.ai) for
+a large GPU that serves several people at once, [Strata](https://github.com/Niko1221/Strata) for a gaming card
+with a lot of RAM, or another server. Outpost does not install, start or update that server.
+
+Start your server with an API key and bound to this machine only, put the key in a file only you can read,
+then on the node's machine (with the rights the node was installed with):
+
+```sh
+sudo outpost engine attach --url http://127.0.0.1:8000 --key-file /etc/outpost-engine.key --label vLLM
+outpost engine status
+sudo outpost engine detach
+```
+
+- The node picks the change up within half a minute. It unloads its own llama.cpp model and loads no other
+  while a server is attached. After `detach` it has no model until one is loaded again.
+- The node offers **one** of the server's models: the first it lists, or the one named with `--model`. It shows
+  on the Nodes page as that node's model with the label after it ("vLLM, attached"), and chat, tasks and the
+  API use it by name like any loaded model. It is not in the model library.
+- Attaching is done on the node, never from the web UI, and the controller is never told the key. The address
+  must be this machine (`127.0.0.1`, `::1`, `localhost`) unless you add `--allow-remote`; redirects are not
+  followed. With `--allow-remote` use `https`, or the prompts and the key cross the network in the clear.
+- Without `--key-file` anything on the machine can use the server, including commands Outpost runs for tasks.
+- Not available on an attached server: Load, Change, Unload, Pick best and automatic model switching for that
+  node, memory pooling, encrypted chat caches, idle unload, the reading-progress bar, context-fit estimates and
+  the model maker's sampler defaults. Embeddings, reranking, speech and image generation still use the node's
+  own llama.cpp and stable-diffusion.cpp servers, on whatever memory your server leaves free.
+- **What your server logs or keeps is outside Outpost's control.** The rule that nodes keep no job data covers
+  what Outpost writes, not a server you run.
+- vLLM sends usage statistics unless started with `VLLM_NO_USAGE_STATS=1`.
+
+Tried only against a stub server and the test rig. **Untested with a real vLLM or Strata server**, on Windows
+and on macOS. The plan for a vLLM runtime that Outpost installs itself is in
+[plans/optional-engines.md](plans/optional-engines.md).

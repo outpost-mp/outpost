@@ -70,10 +70,11 @@ type Node struct {
 	updating    bool
 	args        []string
 	llama       *llamaMgr
-	sd          *sdMgr    // stable-diffusion.cpp server for image generation (node_sd.go)
-	embed       *embedMgr // embedding server, on demand (node_embed.go)
-	speech      *embedMgr // speech-to-text server, on demand (node_speech.go)
-	rerank      *embedMgr // reranking server, on demand (node_rerank.go)
+	sd          *sdMgr     // stable-diffusion.cpp server for image generation (node_sd.go)
+	embed       *embedMgr  // embedding server, on demand (node_embed.go)
+	speech      *embedMgr  // speech-to-text server, on demand (node_speech.go)
+	ext         *extEngine // a model server the machine's owner attached (node_engine.go); nil in bare test nodes
+	rerank      *embedMgr  // reranking server, on demand (node_rerank.go)
 	rpc         *rpcMgr
 	sleep       nodeSleep       // sleep when idle (node_sleep.go); its own lock
 	paused      bool            // no new work (tray icon or web UI); kept in <data>/paused
@@ -134,6 +135,7 @@ func runNode(args []string) error {
 		args: stripJoin(os.Args[1:]), local: *local}
 	n.llama = newLlamaMgr(n)
 	n.sd = newSDMgr(n)
+	n.ext = newExtEngine(n)
 	n.embed = newEmbedMgr(n)
 	n.speech = newSpeechMgr(n)
 	n.rerank = newRerankMgr(n)
@@ -194,6 +196,7 @@ func runNode(args []string) error {
 	go n.verifyModelsBackground()
 	go n.llama.idleLoop(context.Background())
 	go n.sd.idleLoop(context.Background())
+	go n.ext.loop(context.Background())
 	n.rpc.ops.add(n.autostartRPC)
 	go n.pruneOldBuildsAtStart()
 	go keepAwake()
@@ -565,6 +568,10 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		case "model.load":
 			var ml ModelLoad
 			if json.Unmarshal(env.Body, &ml) == nil {
+				if n.ext.attached() { // the owner's server holds the GPU (node_engine.go)
+					n.opStatus("model.load", ml.Name, "failed", 0, 0, engineAttachedMsg)
+					break
+				}
 				want := n.llama.beginLoad(ml.Name) // the ticket is taken in arrival order, here, not in the goroutine
 				go func() {
 					if !n.llama.loadAt(ml, want) {
@@ -793,6 +800,7 @@ func (n *Node) buildHeartbeat() Heartbeat {
 		// Unloaded for idleness: still this node's model, available, but cold.
 		hb.LoadedModel, hb.InferenceRdy, hb.IdleUnloaded = cold, true, true
 	}
+	n.ext.observe(&hb) // an attached server is the node's model when llama-server has none (node_engine.go)
 	n.llama.yieldObserve(hb.GPUUtilPct, time.Now())
 	if n.llama.isYielding() {
 		hb.InferenceRdy, hb.GPUYielding = false, true

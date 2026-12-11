@@ -279,6 +279,7 @@ type Heartbeat struct {
 	InferenceBusy     int         `json:"inference_busy"`
 	ModelsBytes       int64       `json:"models_bytes"`
 	LlamaError        string      `json:"llama_error,omitempty"`
+	Engine            string      `json:"engine,omitempty"`              // set while a server the node's owner attached, not llama-server, is this node's model: its label, e.g. "vLLM" (node_engine.go)
 	RPCEndpoint       string      `json:"rpc_endpoint,omitempty"`        // set while lending memory
 	ImageServer       bool        `json:"image_server,omitempty"`        // the picture server (stable-diffusion.cpp, no API key) is running
 	Paused            bool        `json:"paused,omitempty"`              // no new work (set from the tray icon or the web UI)

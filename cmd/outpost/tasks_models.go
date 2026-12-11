@@ -142,8 +142,8 @@ func (c *Controller) taskModelPlan(t *Task) (swaps, kept []ModelSwap) {
 		}
 		hb := c.lastHB[id]
 		pc := pickCand{Node: id, OptIn: n.taskModelsOn(), Busy: c.pipelines[id] != nil || len(n.Pool) > 0 || helpers[id]}
-		if hb != nil && hb.Paused {
-			pc.Busy = true
+		if hb != nil && (hb.Paused || hb.Engine != "") {
+			pc.Busy = true // an attached server's model cannot be swapped
 		}
 		if hb != nil {
 			pc.Current = hb.LoadedModel

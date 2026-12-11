@@ -47,6 +47,8 @@ Run in the foreground:
                                         (node: trust the controller's new TLS certificate)
   outpost licenses                      (show the AGPL-3.0 license, source link and third-party notices)
   outpost hwinfo                        (show the CPU, RAM and GPUs this machine reports)
+  outpost engine attach --url http://127.0.0.1:8000 [--key-file FILE] [--label NAME] | detach | status
+                                        (node: use a model server you run yourself, such as vLLM, instead of llama.cpp)
   outpost doctor [--controller URL] [--fingerprint SHA256] [--data DIR]
                                         (check this machine before or after joining: folder, controller, clock, ports, GPU)
 `, Version)
@@ -95,6 +97,8 @@ func main() {
 		runCatalogJSON()
 	case "hwinfo":
 		runHWInfo()
+	case "engine":
+		err = runEngineCmd(os.Args[2:], os.Stdout)
 	case "doctor":
 		err = runDoctor(os.Args[2:])
 	case "status", "task":
