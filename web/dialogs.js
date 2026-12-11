@@ -228,6 +228,7 @@ function closeModal(id) {
   if (wasOpen && back && document.contains(back) && back.focus) back.focus({ preventScroll: true });
   if (id === 'modal-job') { clearTimeout(jobTimer); openJobId = null; }
   if (id === 'modal-logs') { clearTimeout(logsTimer); logsNodeId = null; }
+  if (id === 'modal-nset' && wasOpen) nsetClosed();
   if (id === 'modal-check') clearTimeout(checkTimer);
 }
 document.querySelectorAll('.overlay').forEach((ov) => {
