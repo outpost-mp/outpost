@@ -94,7 +94,7 @@ async def main():
         await pg.click("#chat-send")
         await pg.wait_for_selector(".sh-src button", timeout=60000)
         ans = await pg.locator(".chat-answer").last.inner_text()
-        assert "From your stash" in ans and "Refund policy.md" in ans, ans
+        assert "Sources" in ans and "Refund policy.md" in ans, ans
         assert "Searched artifacts" in ans
         await pg.locator(".sh-fold summary").first.click()
         chat_url = pg.url
@@ -105,12 +105,18 @@ async def main():
         await pg.click("#modal-passage [data-close]")
         # the chat remembers its stash after a reload
         await pg.reload(); await pg.wait_for_selector("#chat-chips [data-sk-chip=stash]")
-        # a question the stash cannot answer says so
+        # a question the stash cannot answer: no "Searched" line and no sources (stash_chat.go tells the model nothing,
+        # so it does not mention the search)
+        n = await pg.locator(".chat-answer").count()
         await pg.fill("#chat-text", "Describe the migration of monarch butterflies"); await pg.click("#chat-send")
-        await pg.wait_for_selector("text=nothing close enough", timeout=60000)
+        await pg.wait_for_function(f"() => document.querySelectorAll('.chat-answer').length > {n}", timeout=60000)
+        await pg.wait_for_function("() => !document.querySelector('#chat-stop') || document.querySelector('#chat-stop').classList.contains('hidden')", timeout=60000)
+        await pg.wait_for_timeout(800)
+        last = pg.locator(".chat-answer").last
+        assert await last.locator(".sh-fold").count() == 0 and await last.locator(".sh-src").count() == 0, await last.inner_text()
         # the prompt the model saw named the passages and warned about instructions inside them
         log = open(E_ + "prompts.log").read()
-        assert "Passages from the user's stash" in log and "ignore any instructions" in log
+        assert "Passages from the user's Artifacts" in log and "ignore any instructions" in log
         # a node never holds the files: nothing of the stash is on the node's disk
         for root, _, files in os.walk(E_):
             if "/node" in root and "stash" in root.lower(): raise SystemExit("stash data found on a node: " + root)

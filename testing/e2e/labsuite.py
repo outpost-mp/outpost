@@ -10,7 +10,10 @@ def call(path, body=None):
     return json.load(op.open(r))
 call("/api/login", {"password": pw})
 tok = call("/api/apitokens", {"name": "lab suite e2e", "scope": ""})["token"]
-env = dict(os.environ, OUTPOST_LAB_URL=U, OUTPOST_LAB_TOKEN=tok, OUTPOST_LAB_PASSWORD=pw, OUTPOST_LAB_STAGES="features", OUTPOST_LAB_INSECURE="1",
+# the nightly workflow sets GITHUB_EVENT_NAME=schedule, which makes the stage refuse the write and cluster tiers; this
+# script runs against the throwaway rig, so it must not inherit that.
+env = {k: v for k, v in os.environ.items() if k != "GITHUB_EVENT_NAME"}
+env = dict(env, OUTPOST_LAB_URL=U, OUTPOST_LAB_TOKEN=tok, OUTPOST_LAB_PASSWORD=pw, OUTPOST_LAB_STAGES="features", OUTPOST_LAB_INSECURE="1",
            OUTPOST_LAB_FAKE_MODEL="1", OUTPOST_LAB_TIERS="read,account,write,cluster", OUTPOST_LAB_REPORT=E + "lab-report.md")
 here = os.path.dirname(os.path.abspath(__file__))
 r = subprocess.run([sys.executable, os.path.join(here, "..", "lab_smoke.py")], env=env)

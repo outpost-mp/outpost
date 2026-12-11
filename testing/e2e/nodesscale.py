@@ -24,6 +24,8 @@ async def main():
                 await r.fulfill(response=resp, json=many(st, count["n"]))
             await ctx.route("**/api/state/events*", lambda r: r.abort())
             await ctx.route("**/api/state", route)
+            # the fake nodes exist only in the browser: their History (node details) is empty, not a 404
+            await ctx.route(re.compile(r".*/api/nodes/[^/]+x\d+/events$"), lambda r: r.fulfill(json={"events": []}))
             pg = await ctx.new_page()
             pg.on("pageerror", lambda e: errs.append(str(e)))
             pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "ERR_FAILED" not in m.text and "401" not in m.text else None)

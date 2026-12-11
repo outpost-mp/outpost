@@ -23,6 +23,9 @@ async def main():
         await pg.goto(U + "/")
         await pg.fill("#pw", pw); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(1000)
+        # start with no memories: earlier scripts (backup_restore, userscope, labsuite) add some
+        await pg.evaluate("""async () => { const r = await (await fetch('/api/memory', {credentials: 'same-origin'})).json();
+          for (const m of (r.memories || [])) await fetch('/api/memory/' + m.id, {method: 'DELETE', credentials: 'same-origin'}); }""")
         await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(800)
         await pg.click("#set-nav a[href='#set-mem']"); await pg.wait_for_timeout(600)
         await pg.fill("#mem-new", "The home lab uses Gitea for CI mirrors.")

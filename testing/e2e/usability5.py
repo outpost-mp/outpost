@@ -21,6 +21,9 @@ async def main():
                 assert await pg.locator("#" + sid).is_hidden(), sid + " should be hidden"
             before = await pg.evaluate(GET)
             # two quick changes in different cards, then check both reached the server and the form kept them
+            # Settings shows one section at a time: open the one that holds the switch
+            sec = await pg.evaluate("() => document.getElementById('set-agent').closest('section.set-sec').id")
+            await pg.locator(f"#set-nav a[href='#{sec}']").click(); await pg.wait_for_timeout(300)
             await pg.locator("#set-agent").scroll_into_view_if_needed()
             await pg.screenshot(path=S + f"settings-{scheme}.png")
             await pg.evaluate("() => { const a = document.getElementById('set-agent'); a.checked = !a.checked; a.dispatchEvent(new Event('change', {bubbles: true})); const f = document.getElementById('set-autofree'); f.checked = !f.checked; f.dispatchEvent(new Event('change', {bubbles: true})); }")
