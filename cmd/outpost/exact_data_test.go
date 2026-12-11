@@ -63,10 +63,9 @@ func TestExactDataPrompts(t *testing.T) {
 	}
 }
 
-// New plain chats start with Run code on when the owner has a node that allows commands; an explicit
-// choice, a project conversation and a typed command are left alone, and flipping the switch clears
-// the "by default" mark.
-func TestRunCodeDefaultOn(t *testing.T) {
+// New chats start with Run code off. Once the person switches it on, their later chats start with it on
+// (and off again after they switch it off); an explicit run_code in the request decides for that chat only.
+func TestRunCodeDefaultFollowsLastChoice(t *testing.T) {
 	old := chatWait
 	chatWait = 50 * time.Millisecond // no node answers: the started answer gives up quickly
 	defer func() { chatWait = old }()
@@ -111,36 +110,38 @@ func TestRunCodeDefaultOn(t *testing.T) {
 		defer ch.mu.Unlock()
 		return ch.RunCode, ch.RunCodeAuto
 	}
-	// A node that runs commands without confining them (Windows, macOS, sandbox off) does not switch it on.
 	if on, auto := stateOf(newChat(`{"text":"hi"}`)); on || auto {
-		t.Fatalf("plain chat with only an unconfined exec node: on=%v auto=%v, want off", on, auto)
-	}
-	c.mu.Lock()
-	if c.nodes["n"].Hello == nil {
-		c.nodes["n"].Hello = &Hello{}
-	}
-	c.nodes["n"].Hello.SandboxLayers = []string{"env", "landlock-v3"}
-	c.mu.Unlock()
-	if on, auto := stateOf(newChat(`{"text":"hi"}`)); !on || !auto {
-		t.Fatalf("plain chat with an exec node: on=%v auto=%v", on, auto)
-	}
-	if on, auto := stateOf(newChat(`{"text":"hi","run_code":false}`)); on || auto {
-		t.Fatalf("explicit off: on=%v auto=%v", on, auto)
+		t.Fatalf("first chat: on=%v auto=%v, want off", on, auto)
 	}
 	if on, auto := stateOf(newChat(`{"text":"hi","run_code":true}`)); !on || auto {
 		t.Fatalf("explicit on: on=%v auto=%v", on, auto)
 	}
+	if on, _ := stateOf(newChat(`{"text":"hi"}`)); on {
+		t.Fatal("run_code in one request changed the default")
+	}
 	ch := newChat(`{"text":"hi"}`)
+	if rec := do("POST", "/api/chats/"+ch.ID+"/runcode", `{"on":true}`); rec.Code != 200 {
+		t.Fatalf("toggle %d", rec.Code)
+	}
+	if on, auto := stateOf(ch); !on || auto {
+		t.Fatalf("after turning on: on=%v auto=%v", on, auto)
+	}
+	if on, auto := stateOf(newChat(`{"text":"hi"}`)); !on || auto {
+		t.Fatalf("chat after switching it on: on=%v auto=%v, want on by choice", on, auto)
+	}
+	if on, _ := stateOf(newChat(`{"text":"hi","run_code":false}`)); on {
+		t.Fatal("explicit off ignored")
+	}
 	if rec := do("POST", "/api/chats/"+ch.ID+"/runcode", `{"on":false}`); rec.Code != 200 {
 		t.Fatalf("toggle %d", rec.Code)
 	}
-	if on, auto := stateOf(ch); on || auto {
-		t.Fatalf("after turning off: on=%v auto=%v", on, auto)
-	}
-	// No node that allows commands: off, as before.
-	c.nodes["n"].ExecEnabled = false
 	if on, _ := stateOf(newChat(`{"text":"hi"}`)); on {
-		t.Fatal("run code on with no exec node")
+		t.Fatal("chat after switching it off starts on")
+	}
+	// The preference route sets the same default (the switch on a chat that is not created yet uses it).
+	m.HandleFunc("POST /api/me/prefs", c.handlePrefs)
+	if rec := do("POST", "/api/me/prefs", `{"run_code":true}`); rec.Code != 200 || !c.runCodeDefault("") {
+		t.Fatalf("prefs run_code: %d %s", rec.Code, rec.Body)
 	}
 }
 

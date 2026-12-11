@@ -24,7 +24,9 @@ async def main():
         await pg.fill("#pw", pw); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(1000)
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
-        # new chats start with Run code on when a node allows commands, so nothing is clicked here
+        # Run code is off until the person switches it on
+        if await pg.get_attribute("#chat-run", "aria-pressed") != "true":
+            await pg.click("#chat-plus"); await pg.click("[data-sk-menu=run]")
         assert await pg.get_attribute("#chat-run", "aria-pressed") == "true"
         await pg.fill("#chat-text", "Sum these numbers and chart them: 3 1 4 1 5 9 2 6")
         await pg.click("#chat-send")

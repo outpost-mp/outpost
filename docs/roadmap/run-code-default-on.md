@@ -1,6 +1,6 @@
 ---
 title: Run code starts on in new chats
-status: Built (this PR); untested with real local models and nodes
+status: Replaced by run-code-default-off (2026-12-10)
 size: S
 e2e: runcode.py
 ---
