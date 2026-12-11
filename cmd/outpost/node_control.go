@@ -426,11 +426,7 @@ func (n *Node) quit() {
 	if n.runningCount() > 0 {
 		time.Sleep(2 * time.Second)
 	}
-	n.llama.stop()
-	n.embed.stop()
-	n.speech.stop()
-	n.rerank.stop()
-	n.rpc.stop(false)
+	n.stopServers(false)
 	n.connMu.Lock()
 	if n.conn != nil {
 		n.conn.CloseNow()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -122,5 +123,52 @@ func TestChatRunCodeDocs(t *testing.T) {
 	run.stub = func(string, string) (*ExecOutput, map[string][]byte, error) { return &ExecOutput{}, nil, nil }
 	if tool, _ := run.tool(); !strings.Contains(tool.Description, "files/sales_data.csv") {
 		t.Fatal(tool.Description)
+	}
+}
+
+// Run code is on in new chats. Web search by a cloud model (the brief asked before the answer) must
+// still happen then: before this was fixed, an answer on the run path never asked for it.
+func TestCloudSearchBriefWithRunCodeOn(t *testing.T) {
+	var searches int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(b), "private stash passage") {
+			t.Errorf("the stash passages were sent to the cloud search: %s", b)
+		}
+		searches++
+		w.Write([]byte(`{"content":[{"type":"text","text":"llama.cpp b9999 came out today (https://example.com/rel)."}],"usage":{"input_tokens":10,"output_tokens":10}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("OUTPOST_ANTHROPIC_URL", srv.URL)
+	for _, runOn := range []bool{true, false} {
+		searches = 0
+		c := chatController(t)
+		enc, err := c.encrypt("k")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.settings.AnthropicKeyEnc, c.settings.ChatWebSearch, c.settings.ClaudeModel = enc, true, "claude-sonnet-5-5"
+		ch := &Chat{ID: "chat_s", RunCode: runOn, dir: c.chatsDir(), Messages: []ChatMsg{{ID: "m1", Role: "user", Text: "what is the newest llama.cpp build?"}}}
+		c.chats[ch.ID] = ch
+		run := c.newCodeRunner(ch, nil)
+		if runOn {
+			run.stub = func(string, string) (*ExecOutput, map[string][]byte, error) { return &ExecOutput{}, nil, nil }
+		}
+		var seen []InferenceSpec
+		infer := scriptedInfer([]*InferenceOutput{{Text: "b9999."}}, nil, &seen)
+		out, note, err := c.chatAnswer(context.Background(), ch.ID, infer, "qwen3-8b", hist("what is the newest llama.cpp build?"), "private stash passage", 8192, 1024, run, nil, nil)
+		if err != nil || out == nil || out.Text != "b9999." {
+			t.Fatalf("run=%v: out=%+v err=%v", runOn, out, err)
+		}
+		if searches != 1 {
+			t.Fatalf("run=%v: %d cloud searches, want exactly 1", runOn, searches)
+		}
+		last := seen[0].Messages[len(seen[0].Messages)-1].Content
+		if !strings.Contains(last, "b9999 came out today") || !strings.Contains(last, "private stash passage") || !strings.Contains(last, "newest llama.cpp build") {
+			t.Fatalf("run=%v: the model's request lacks the search brief, the stash passage or the question: %q", runOn, last)
+		}
+		if !strings.Contains(note, "Searched the web") {
+			t.Fatalf("run=%v: note = %q", runOn, note)
+		}
 	}
 }

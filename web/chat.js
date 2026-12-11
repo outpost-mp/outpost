@@ -185,6 +185,7 @@ function chatStream(id) {
   // A dropped stream reconnects by itself, but whatever was pushed meanwhile (the end of an answer) is lost: say so, then reload the chat once it is back.
   chatES.onerror = () => { if (!chatConnLost && chatCur && chatCur.busy) { chatConnLost = true; toast('Connection lost, reconnecting…', 4000); } };
   chatES.onopen = () => { chatESAt = Date.now(); if (chatConnLost) { chatConnLost = false; chatLive = {}; chatLoadSoon(id); } };
+  chatES.addEventListener('ping', () => { chatESAt = Date.now(); }); // the server's keep-alive every 20 s: the stream is alive, only quiet (a model loading, a program running)
   chatES.onmessage = (e) => {
     chatESAt = Date.now();
     let ev; try { ev = JSON.parse(e.data); } catch (_) { return; }

@@ -220,12 +220,7 @@ func (n *Node) localNodeWatchStdin() {
 	_, _ = io.Copy(io.Discard, os.Stdin)
 	log.Printf("controller closed the pipe; built-in node stopping")
 	n.cancelAll()
-	n.llama.stop()
-	n.sd.stop()
-	n.embed.stop()
-	n.speech.stop()
-	n.rerank.stop()
-	n.rpc.stop(true)
+	n.stopServers(true)
 	os.Exit(0)
 }
 

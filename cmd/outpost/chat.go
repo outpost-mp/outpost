@@ -884,7 +884,6 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		c.setChatLoading(chatID, name)
 		defer c.setChatLoading(chatID, "")
 	}
-	ran := false
 	hist, sumNote := c.withSummary(ctx, chatID, node, hist, ctxTok, maxOut)
 	pre := stashBriefFrom(ctx)
 	pj := projectCtxFrom(ctx) // nil in a plain chat, which builds its request exactly as before projects had chats
@@ -903,46 +902,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			}
 		}
 	}
-	if pj != nil {
-		// A project conversation: the stash passages and the project's tasks and files go after the
-		// newest message, so the prompt before it stays the same from turn to turn.
-		hist, pre = withSearchBrief(hist, strings.TrimSpace(pre+"\n\n"+pj.state)), ""
-	} else if run != nil || c.chatToolsOn() {
-		hist, pre = withSearchBrief(hist, pre), "" // local paths: nothing leaves the cluster
-	}
-	if run != nil && pj == nil {
-		out, note, ran, err = c.answerWithRun(ctx, infer, loaded, hist, ctxTok, maxOut, run)
-	}
-	switch {
-	case pj != nil:
-		var n2 string
-		out, n2, err = c.answerWithProject(ctx, infer, loaded, hist, ctxTok, maxOut, run, pj)
-		note = joinNotes(note, n2)
-	case ran:
-	case c.chatToolsOn():
-		var n2 string
-		out, n2, err = c.answerWithWeb(ctx, infer, loaded, hist, ctxTok, maxOut)
-		note = joinNotes(note, n2)
-	default:
-		brief, n2 := c.chatSearchBrief(ctx, chatID, hist)
-		note = joinNotes(note, n2)
-		if brief != "" { // web text from a cloud search is in this answer (AT-6)
-			outsideFrom(ctx).set()
-			if ct != nil {
-				ct.setTainted()
-			}
-		}
-		hist = withSearchBrief(withSearchBrief(hist, brief), pre)
-		if ct != nil {
-			out, _, err = c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, chatToolset{})
-			if errors.Is(err, errAgentUnsupported) {
-				out, err = nil, nil // this model cannot call tools: answer plainly
-			}
-		}
-		if out == nil && err == nil {
-			out, err = infer(ctx, InferenceSpec{Messages: fitHistory(hist, (ctxTok-maxOut)*3), Params: InferenceParams{MaxTokens: maxOut}})
-		}
-	}
+	out, note, err = c.chatAnswer(ctx, chatID, infer, loaded, hist, pre, ctxTok, maxOut, run, ct, pj)
 	note = joinNotes(note, thinkNote)
 	note = joinNotes(note, contNote)
 	note = joinNotes(note, sumNote)
@@ -1135,4 +1095,67 @@ func (c *Controller) chatRoomLocked(owner string, thread bool) error {
 		return errors.New("too many chats; archive or delete some first")
 	}
 	return nil
+}
+
+// chatAnswer produces one answer on a node's model, by the path the chat's settings call for: a project
+// conversation, Run code, local web search, or a plain answer (with the cluster tools when ct is set).
+// pre is the stash passages for the newest message; ct and pj may be nil.
+func (c *Controller) chatAnswer(ctx context.Context, chatID string, infer inferFn, loaded string, hist []ChatMessage, pre string, ctxTok, maxOut int, run *codeRunner, ct *clusterTools, pj *projectCtx) (out *InferenceOutput, note string, err error) {
+	ran := false
+	// Web search by a cloud model (Settings) comes before the answer, as a brief. It is looked up once,
+	// whether the answer then runs code or not: Run code is on in new chats and must not switch the
+	// search off. It is asked before the stash passages join the message, so those never go to the cloud.
+	cloudBrief := func() string {
+		brief, n2 := c.chatSearchBrief(ctx, chatID, hist)
+		note = joinNotes(note, n2)
+		if brief != "" { // web text from a cloud search is in this answer (AT-6)
+			outsideFrom(ctx).set()
+			if ct != nil {
+				ct.setTainted()
+			}
+		}
+		return brief
+	}
+	briefed := false
+	if run != nil && pj == nil && !c.chatToolsOn() { // with local search, the search tools are in the run toolset
+		hist, briefed = withSearchBrief(hist, cloudBrief()), true
+	}
+	if pj != nil {
+		// A project conversation: the stash passages and the project's tasks and files go after the
+		// newest message, so the prompt before it stays the same from turn to turn.
+		hist, pre = withSearchBrief(hist, strings.TrimSpace(pre+"\n\n"+pj.state)), ""
+	} else if run != nil || c.chatToolsOn() {
+		hist, pre = withSearchBrief(hist, pre), "" // local paths: nothing leaves the cluster
+	}
+	if run != nil && pj == nil {
+		var n2 string
+		out, n2, ran, err = c.answerWithRun(ctx, infer, loaded, hist, ctxTok, maxOut, run)
+		note = joinNotes(note, n2)
+	}
+	switch {
+	case pj != nil:
+		var n2 string
+		out, n2, err = c.answerWithProject(ctx, infer, loaded, hist, ctxTok, maxOut, run, pj)
+		note = joinNotes(note, n2)
+	case ran:
+	case c.chatToolsOn():
+		var n2 string
+		out, n2, err = c.answerWithWeb(ctx, infer, loaded, hist, ctxTok, maxOut)
+		note = joinNotes(note, n2)
+	default:
+		if !briefed { // otherwise it is in hist already
+			hist = withSearchBrief(hist, cloudBrief())
+		}
+		hist = withSearchBrief(hist, pre)
+		if ct != nil {
+			out, _, err = c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, chatToolset{})
+			if errors.Is(err, errAgentUnsupported) {
+				out, err = nil, nil // this model cannot call tools: answer plainly
+			}
+		}
+		if out == nil && err == nil {
+			out, err = infer(ctx, InferenceSpec{Messages: fitHistory(hist, (ctxTok-maxOut)*3), Params: InferenceParams{MaxTokens: maxOut}})
+		}
+	}
+	return out, note, err
 }
