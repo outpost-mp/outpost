@@ -106,34 +106,61 @@ func newKVRec() *kvRec {
 	return &kvRec{ID: hex.EncodeToString(id), Key: key}
 }
 
-// kvMarks is the role and a hash of each message of a prompt.
+// kvMarkLen is the length of one hash in a mark, in hex characters.
+const kvMarkLen = 24
+
+func kvHash(m ChatMessage, content string) string {
+	h := sha256.New()
+	h.Write([]byte(m.Role))
+	h.Write([]byte{0})
+	h.Write([]byte(content))
+	h.Write([]byte{0})
+	h.Write([]byte(m.ToolCallID))
+	for _, tc := range m.ToolCalls {
+		b, _ := json.Marshal(tc)
+		h.Write(b)
+	}
+	for _, img := range m.Images {
+		h.Write([]byte{0})
+		h.Write([]byte(img))
+	}
+	return hex.EncodeToString(h.Sum(nil)[:kvMarkLen/2])
+}
+
+// kvMarks is the role and a hash of each message of a prompt. A message that
+// Outpost added to for this one request (web search results after the
+// person's question, see ChatMessage.own) carries a second hash, of the
+// person's own part alone: the chat stores only that part, so the next prompt
+// has the message without the addition.
 func kvMarks(msgs []ChatMessage) []string {
 	out := make([]string, len(msgs))
 	for i, m := range msgs {
-		h := sha256.New()
-		h.Write([]byte(m.Role))
-		h.Write([]byte{0})
-		h.Write([]byte(m.Content))
-		h.Write([]byte{0})
-		h.Write([]byte(m.ToolCallID))
-		for _, tc := range m.ToolCalls {
-			b, _ := json.Marshal(tc)
-			h.Write(b)
-		}
-		for _, img := range m.Images {
-			h.Write([]byte{0})
-			h.Write([]byte(img))
-		}
 		role := "o"
 		switch {
 		case m.Role == "assistant", m.Role == "tool":
 			role = "a" // the model's own turns and tool results
 		case m.Role == "user" && m.Content == chatContinueAsk:
 			role = "a" // Outpost's own "continue" after a cut-off answer; it is not kept in the chat
+		case m.own < 0:
+			role = "a" // Outpost's own question after an answer (memory); it is not kept in the chat
 		}
-		out[i] = role + hex.EncodeToString(h.Sum(nil)[:12])
+		out[i] = role + kvHash(m, m.Content)
+		if part, added := m.ownPart(); role == "o" && added {
+			out[i] += kvHash(m, part)
+		}
 	}
 	return out
+}
+
+// kvOwnPart is the hash of the person's own part of a marked message.
+func kvOwnPart(mark string) string {
+	if len(mark) >= 1+2*kvMarkLen {
+		return mark[1+kvMarkLen : 1+2*kvMarkLen]
+	}
+	if len(mark) >= 1+kvMarkLen {
+		return mark[1 : 1+kvMarkLen]
+	}
+	return ""
 }
 
 // kvContinues reports whether prompt next may keep the cache made for prompt
@@ -141,14 +168,26 @@ func kvMarks(msgs []ChatMessage) []string {
 // there, unchanged and in place. Only the model's own turns and tool results
 // at the point where the two part may differ: an answer that is asked for
 // again, or the working messages of a tool loop that the stored chat words
-// differently.
+// differently. A message of the person that Outpost added to (search results)
+// may also differ, as long as the person's own part of it is the same and in
+// the same place.
 func kvContinues(prev, next []string) bool {
 	k := 0
 	for k < len(prev) && k < len(next) && prev[k] == next[k] {
 		k++
 	}
-	for _, m := range prev[k:] {
-		if len(m) == 0 || m[0] != 'a' {
+	for i := k; i < len(prev); i++ {
+		m := prev[i]
+		if len(m) == 0 {
+			return false
+		}
+		if m[0] == 'a' {
+			continue
+		}
+		if i >= len(next) || len(next[i]) == 0 || next[i][0] != m[0] {
+			return false
+		}
+		if own := kvOwnPart(m); own == "" || own != kvOwnPart(next[i]) {
 			return false
 		}
 	}
@@ -186,6 +225,18 @@ func (c *Controller) kvMode() string {
 // withChatKV adds the chat's cache id and key to a request that node is about
 // to answer, or returns the request unchanged when chat caches do not apply.
 func (c *Controller) withChatKV(chatID, node string, spec InferenceSpec) InferenceSpec {
+	return c.chatKV(chatID, node, spec, false)
+}
+
+// withChatKVSide is withChatKV for a request that rides on a chat without
+// being part of it (the memory question after an answer). It uses the chat's
+// cache only when its prompt continues the chat's last one, and otherwise
+// runs without one: it never makes the chat start a new cache.
+func (c *Controller) withChatKVSide(chatID, node string, spec InferenceSpec) InferenceSpec {
+	return c.chatKV(chatID, node, spec, true)
+}
+
+func (c *Controller) chatKV(chatID, node string, spec InferenceSpec, side bool) InferenceSpec {
 	spec.KV = nil
 	mode := c.kvMode()
 	if mode == kvModeOff || mode == "" || chatID == "" || c.getChat(chatID) == nil {
@@ -210,6 +261,13 @@ func (c *Controller) withChatKV(chatID, node string, spec InferenceSpec) Inferen
 	stale := c.kvStale
 	c.kvStale = false
 	rec := c.kvRecs[chatID]
+	if side && (rec == nil || !kvContinues(rec.Msgs, marks)) {
+		c.kvMu.Unlock()
+		if stale {
+			c.kvSendDrop(KVDrop{All: true})
+		}
+		return spec
+	}
 	if rec != nil && !kvContinues(rec.Msgs, marks) {
 		drop = append(drop, rec.ID)
 		rec = nil

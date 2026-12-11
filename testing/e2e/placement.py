@@ -50,14 +50,15 @@ async def main():
         await pg.wait_for_selector("#side-tasks")
         await pg.goto(U + "/#/nodes"); await pg.wait_for_selector(".nv-row"); await pg.wait_for_timeout(500)
         await pg.click(".nv-row >> nth=0"); await pg.wait_for_selector("[data-act=model-control]")
-        assert "Model control: Automatic" in await pg.inner_text("body")
-        await pg.click("[data-act=model-control]"); await pg.wait_for_timeout(1200)
-        assert "Model control: Manual" in await pg.inner_text("body")
+        on = "#node-drawer .nset-seg button.on"  # the details panel's Automatic / Manual switch (nodesettings.js)
+        assert await pg.inner_text(on) == "Automatic"
+        await pg.click("#node-drawer [data-act=model-control]"); await pg.wait_for_timeout(1200)
+        assert await pg.inner_text(on) == "Manual"
         st = await pg.evaluate(GET, "/api/placement")
         assert len(st["manual_nodes"]) == 1, st["manual_nodes"]
         await pg.screenshot(path=S + "node-manual.png")
-        await pg.click("[data-act=model-control]"); await pg.wait_for_timeout(1200)
-        assert "Model control: Automatic" in await pg.inner_text("body")
+        await pg.click("#node-drawer [data-act=model-control]"); await pg.wait_for_timeout(1200)
+        assert await pg.inner_text(on) == "Automatic"
         assert not errors, errors
         print("ok")
         await b.close()

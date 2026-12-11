@@ -1,7 +1,9 @@
 'use strict';
 // Ready models card on the Models page (hands-off model placement, see placement.go). Plain script, no modules.
 
-let placement = null, placementAt = 0, placementBusy = false;
+let placement = null, placementAt = 0, placementBusy = false, placeFbEdit = '';
+const PLACE_FB_MAX = 3; // roleMaxFallbacks in placement.go
+const PLACE_FB_ROLES = ['coding', 'general', 'vision']; // roleTakesFallbacks: embeddings vectors don't mix, pictures don't use the lineup
 const ROLE_NAMES = { coding: 'Coding', general: 'General', vision: 'Vision', embeddings: 'Embeddings', pictures: 'Images' };
 const PLACE_ACTIONS = { load: 'Loaded', download: 'Downloaded and loaded', unload: 'Unloaded', remove: 'Removed' };
 
@@ -15,9 +17,27 @@ async function savePlacement(body) {
   try { placement = await post('/api/placement', body); placementAt = Date.now(); renderPlacement(); } catch (e) { toast(e.message); loadPlacement(true); }
 }
 function placeRoleState(r) {
+  if (r.state === 'fallback') return '<span class="pill st-ready" title="The first choice could not be placed or failed to load; a fallback model serves this role">On fallback</span>';
   if (r.state === 'ready') return pill('ready', r.nodes.length > 1 ? `Ready on ${r.nodes.length} nodes` : 'Ready');
   if (r.state === 'missing') return pill('loading', 'Not loaded yet');
   return pill('idle', r.role === 'embeddings' || r.role === 'pictures' ? 'On demand' : 'Loads when asked');
+}
+// The fallback line under a role's model picker: tags plus "edit", "+ fallback", or the pickers while editing.
+function placeFbLine(r, libs) {
+  if (!PLACE_FB_ROLES.includes(r.role)) return '';
+  const fbs = r.fallbacks || [];
+  const name = ROLE_NAMES[r.role];
+  if (placeFbEdit !== r.role) {
+    if (!fbs.length) return `<div class="place-fb"><a href="#" data-act="place-fb-edit" data-role="${r.role}" title="Models to try in order when the ${name} model can't be placed on any node or fails to load">+ fallback</a></div>`;
+    return `<div class="place-fb">If it can't load: ${fbs.map((m) => `<span class="tag">${esc(m)}</span>`).join(' ')} <a href="#" data-act="place-fb-edit" data-role="${r.role}">edit</a></div>`;
+  }
+  const choices = (cur) => (cur && !libs.includes(cur) ? [cur] : []).concat(libs.filter((m) => m !== r.model && (m === cur || !fbs.includes(m)))); // a fallback no longer in the library still shows as itself
+  const pick = fbs.map((m, i) => `<select data-place-fb="${r.role}" data-i="${i}" aria-label="${name} fallback ${i + 1}">${choices(m).map((x) => `<option value="${esc(x)}" ${x === m ? 'selected' : ''}>${esc(x)}</option>`).join('')}<option value="">remove</option></select>`).join('');
+  const add = fbs.length < PLACE_FB_MAX ? `<select data-place-fb="${r.role}" data-i="new" aria-label="Add a ${name} fallback"><option value="" selected>+ add</option>${choices('').map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}</select>` : '';
+  return `<div class="place-fb">If it can't load: ${pick}${add} <a href="#" data-act="place-fb-done">done</a></div>`;
+}
+function placeRolesBody() {
+  return placement.roles.map((r) => ({ role: r.role, model: r.model || '', keep: r.keep, fallbacks: (r.fallbacks || []).slice() }));
 }
 function renderPlacement() {
   const host = $('placement-card');
@@ -25,12 +45,14 @@ function renderPlacement() {
   if (!placement) { setHTML('placement-card', ''); return; }
   const wasOpen = !!document.querySelector('.place-set[open]');
   const p = placement; p.events = p.events || []; p.manual_nodes = p.manual_nodes || [];
-  const libs = ((models && models.models) || []).filter((m) => m.status === 'ready').map((m) => m.name);
+  const ready = ((models && models.models) || []).filter((m) => m.status === 'ready');
+  const libs = ready.map((m) => m.name);
+  const chatLibs = ready.filter((m) => !(m.embedding || m.rerank || m.speech)); // fallback choices: chat models only
   const modeText = { auto: 'Automatic', ask: 'Ask first', loaded: 'Loaded only' }[p.mode];
   const rows = p.roles.map((r) => {
-    const where = r.nodes.map((n) => esc(n.name || n.model)).join(', ') || '<span class="muted">nowhere yet</span>';
+    const where = r.nodes.map((n) => esc(n.name || n.model) + (n.fallback ? ` <span class="muted">(fallback ${esc(n.model)})</span>` : '')).join(', ') || '<span class="muted">nowhere yet</span>';
     const opts = ['<option value="">Auto (best fit)</option>'].concat(libs.map((m) => `<option value="${esc(m)}" ${r.model === m ? 'selected' : ''}>${esc(m)}</option>`)).join('');
-    const modelCell = r.role === 'pictures' || r.role === 'embeddings' ? '<span class="muted">Auto</span>' : `<select data-place-model="${r.role}" aria-label="${ROLE_NAMES[r.role]} model">${opts}</select>`;
+    const modelCell = r.role === 'pictures' || r.role === 'embeddings' ? '<span class="muted">Auto</span>' : `<select data-place-model="${r.role}" aria-label="${ROLE_NAMES[r.role]} model">${opts}</select>${placeFbLine(r, r.role === 'vision' ? chatLibs.filter((m) => m.vision).map((m) => m.name) : chatLibs.map((m) => m.name))}`;
     return `<tr><td><b>${ROLE_NAMES[r.role]}</b></td><td>${modelCell}</td><td>${where}</td>
       <td>${r.role === 'pictures' || r.role === 'embeddings' ? '<span class="muted">On demand</span>' : `<select data-place-keep="${r.role}" aria-label="${ROLE_NAMES[r.role]} keep"><option value="always" ${r.keep === 'always' ? 'selected' : ''}>Always ready</option><option value="demand" ${r.keep === 'demand' ? 'selected' : ''}>On demand</option></select>`}</td>
       <td>${placeRoleState(r)}</td></tr>`;
@@ -58,11 +80,23 @@ document.addEventListener('change', (e) => {
   else if (t.matches('[data-place-gb]')) savePlacement({ auto_gb: parseInt(t.value, 10) });
   else if (t.matches('[data-place-model], [data-place-keep]')) {
     const role = t.dataset.placeModel || t.dataset.placeKeep;
-    const roles = placement.roles.map((r) => ({ role: r.role, model: r.model || '', keep: r.keep }));
+    const roles = placeRolesBody();
     const row = roles.find((r) => r.role === role);
     if (t.dataset.placeModel) row.model = t.value; else row.keep = t.value;
     savePlacement({ roles });
+  } else if (t.matches('[data-place-fb]')) {
+    const roles = placeRolesBody();
+    const row = roles.find((r) => r.role === t.dataset.placeFb);
+    if (t.dataset.i === 'new') { if (t.value) row.fallbacks.push(t.value); } else if (t.value) row.fallbacks[+t.dataset.i] = t.value; else row.fallbacks.splice(+t.dataset.i, 1);
+    savePlacement({ roles });
   }
+});
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-act="place-fb-edit"], [data-act="place-fb-done"]');
+  if (!a) return;
+  e.preventDefault();
+  placeFbEdit = a.dataset.act === 'place-fb-edit' ? a.dataset.role : '';
+  renderPlacement();
 });
 document.addEventListener('click', async (e) => {
   const a = e.target.closest('[data-act="place-undo"]');

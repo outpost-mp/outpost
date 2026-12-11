@@ -80,6 +80,9 @@ chats and on nodes without a GPU, where reading a long chat again can take minut
 - **When a cache is deleted.** When its chat is deleted (the key is deleted, which makes every copy unreadable,
   and the nodes are told to delete the file). When you edit or delete one of your messages in the chat or change
   its instructions (the chat gets a new key, so removed text does not stay in a file). When the setting changes.
+  Web search results and project files that Outpost adds to a question for one answer do not count as an edit.
+  The question Outpost asks the model after an answer to suggest a memory (it lists your saved memories and your
+  last few messages) can be part of the cache until the chat's next message replaces it.
   After 30 days without use. And to make room, see below.
 - **The setting** (Settings → Models → *Chat caches on nodes*): *Keep until the chat is deleted* (the default),
   *Session only* (also deleted when the model unloads or the node restarts), or *Off*.

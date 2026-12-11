@@ -142,15 +142,19 @@ const memorySuggestSystem = `You help an assistant remember durable facts about 
 // separate prompt. A node has one prompt cache per slot, so a separate prompt
 // would replace the chat's cached start and the next message would be read from
 // scratch; as a continuation, the next message still shares the chat's prompt.
-func memoryOnChat(spec InferenceSpec, hist []ChatMessage, answer string) InferenceSpec {
+//
+// hist is best the very prompt the answer was made from (with the search
+// results or tool turns of that request), so the node reads nothing twice.
+// The second result says whether the question now rides on the chat.
+func memoryOnChat(spec InferenceSpec, hist []ChatMessage, answer string) (InferenceSpec, bool) {
 	if len(spec.Messages) != 2 || spec.Messages[0].Content != memorySuggestSystem || len(hist) == 0 {
-		return spec
+		return spec, false
 	}
 	msgs := append([]ChatMessage(nil), hist...)
 	msgs = append(msgs, ChatMessage{Role: "assistant", Content: answer},
-		ChatMessage{Role: "user", Content: spec.Messages[0].Content + "\n\n" + spec.Messages[1].Content})
+		ChatMessage{Role: "user", Content: spec.Messages[0].Content + "\n\n" + spec.Messages[1].Content, own: -1})
 	spec.Messages = msgs
-	return spec
+	return spec, true
 }
 
 var memoryNoneRe = regexp.MustCompile(`(?i)^\W*none\W*$`)

@@ -363,7 +363,7 @@
     <section data-page="nodes" class="hidden">
       <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
       <div class="section-head"><h2>Nodes</h2><span class="sub u2" id="node-count"></span><span class="spacer"></span>
-        <div class="nv-toggle" id="node-view-toggle" role="group" aria-label="Node view" hidden><button data-act="node-view" data-node-view="list">List</button><button data-act="node-view" data-node-view="detail">Detailed list</button></div>
+        <div class="nv-toggle" id="node-view-toggle" role="group" aria-label="Node view"><button data-act="node-view" data-node-view="list">List</button><button data-act="node-view" data-node-view="settings" title="Every node's settings in one table">Settings</button><button data-act="node-view" data-node-view="detail" hidden>Detailed list</button></div>
         <button id="btn-best-all" title="Propose the best coding model for every online node at once, then load them after one confirm"><span aria-hidden="true">★</span> Pick best for all</button>
         <button id="btn-check" title="Run a short model call, a command and a connection test on every online node">Check cluster</button>
         <button id="btn-add" class="primary">Add node</button></div>
@@ -948,6 +948,30 @@
 </div>
 
 <!-- MODALS -->
+<!-- A node's All settings window (nodesettings.js). First of the dialogs, so the ones it opens (hours, clean up, attach) draw above it. -->
+<div id="modal-nset" class="overlay hidden nset-ov">
+  <div class="modal nset" role="dialog" aria-modal="true" aria-labelledby="modal-nset-title">
+    <div class="nset-top"><div id="nset-head" class="nset-headi"></div><span class="u20"></span>
+      <span id="nset-only" class="nset-seg" role="group" aria-label="Show"></span>
+      <button class="small" data-act="nset-close" title="Close (Esc)" aria-label="Close settings">✕</button></div>
+    <div class="nset-main">
+      <nav class="nset-side" aria-label="Sections"><input id="nset-q" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off"><div id="nset-nav"></div></nav>
+      <div id="nset-body" class="nset-body"></div>
+    </div>
+  </div>
+</div>
+<div id="modal-nkset" class="overlay hidden">
+  <div class="modal">
+    <h3>Set on <span id="nkset-count"></span></h3>
+    <label for="nkset-key">Setting</label>
+    <select id="nkset-key"></select>
+    <label for="nkset-val">Value</label>
+    <select id="nkset-sel" aria-label="Value"></select><input id="nkset-val" class="hidden" autocomplete="off">
+    <p class="hint u6" id="nkset-now"></p>
+    <div class="error-msg hidden" id="nkset-err"></div>
+    <div class="modal-foot"><button data-close>Cancel</button><button id="nkset-reset" title="Put the default back on these nodes">Reset to default</button><button class="primary" id="nkset-go">Apply</button></div>
+  </div>
+</div>
 <div id="modal-leave" class="overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="leave-title" aria-describedby="leave-what">
   <div class="modal leave-modal">
     <h3 id="leave-title">Leave without saving?</h3>
@@ -1515,6 +1539,7 @@
 <script src="nodefilter.js"></script>
 <script src="nodes.js"></script>
 <script src="node-actions.js"></script>
+<script src="nodesettings.js"></script>
 <script src="models.js"></script>
 <script src="tryout.js"></script>
 <script src="placement.js"></script>
