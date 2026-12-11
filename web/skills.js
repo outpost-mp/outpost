@@ -65,7 +65,7 @@ function skListHTML() {
     <input type="file" id="sk-file" accept=".zip,.md,.skill" class="hidden">
     ${group('Built in', list.filter((s) => s.builtin))}${group('Yours', list.filter((s) => s.mine))}${group('Shared', list.filter((s) => !s.builtin && !s.mine))}
     ${list.length ? '' : '<p class="muted">No skill matches.</p>'}
-    <p class="sub muted">${own} of ${lim.skills || 50} skills of your own.${skState.on === false ? ' Skills in chat are off in Settings → Chat.' : ''}</p>`;
+    <p class="hint">${own} of ${lim.skills || 50} skills of your own.${skState.on === false ? ' Skills in chat are off in Settings → Chat.' : ''}</p>`;
 }
 
 function skSafety(s, files) {
@@ -108,7 +108,8 @@ function skDetailHTML() {
   if (skState.tab === 'overview') {
     return head + tabs + `<p>${esc(s.description)}</p>
       <div class="sk-try"><b>Try it</b><br><button type="button" class="small" data-sk-act="try">Try in chat</button></div>
-      ${(d.warnings || []).length ? `<div class="warn-text sub">${d.warnings.map(esc).join('<br>')}</div>` : ''}
+      ${cur.outside ? '<div class="warn-text sk-warn">This version came from outside (an upload, or a chat that read the web or a link). Chats that use it ask before every action, whatever Always allow says. Read it, then save it from the editor to mark it as your own.</div>' : ''}
+      ${(d.warnings || []).length ? `<div class="warn-text sk-warn">${d.warnings.map(esc).join('<br>')}</div>` : ''}
       <div class="sk-kv">
         <div><div class="k">Tools it can use</div><div>${(s.tools || []).length ? s.tools.map((t) => `<code class="sk-tool">${esc(t)}</code>`).join(' ') + ' <span class="muted">asks before it runs</span>' : '<span class="muted">None: instructions only</span>'}</div></div>
         <div><div class="k">Version</div><div>${s.builtin ? 'Comes with Outpost' : `${cur.n} · ${esc(ago(cur.created))}`}</div></div>
@@ -128,7 +129,7 @@ function skDetailHTML() {
 function skFilesHTML(files, editing) {
   const body = files[skState.file] ?? '';
   const isMd = /\.md$/i.test(skState.file);
-  const view = editing ? `<textarea id="sk-text" class="mono sk-code" spellcheck="false" aria-label="${esc(skState.file)}">${esc(body)}</textarea>`
+  const view = editing ? `<textarea id="sk-text" data-gen="${skState.gen}" data-file="${esc(skState.file)}" class="mono sk-code" spellcheck="false" aria-label="${esc(skState.file)}">${esc(body)}</textarea>`
     : skState.view === 'preview' && isMd ? `<div class="sk-md chat-text md">${md(body.replace(/^---\n[\s\S]*?\n---\n?/, ''))}</div>` : `<pre class="sk-code">${esc(body)}</pre>`;
   return `<div class="sk-files"><div class="sk-tree">${skTreeHTML(files, editing)}</div><div class="sk-view"><div class="sk-vbar"><span class="mono">/${esc(skState.file)}</span><span class="spacer"></span>
     ${!editing && isMd ? `<span class="seg2 sk-seg" role="group" aria-label="View"><button type="button" class="${skState.view === 'preview' ? 'on' : ''}" data-sk-view="preview">Preview</button><button type="button" class="${skState.view === 'code' ? 'on' : ''}" data-sk-view="code">Code</button></span>` : ''}
@@ -139,18 +140,25 @@ function skEditorHTML(s) {
   const lim = skState.limits || {};
   return `<div class="sk-bar"><b>${skState.newDraft ? 'New skill' : 'Editing'}</b><span class="spacer"></span><button type="button" class="small" data-sk-act="cancel">Cancel</button><button type="button" class="small primary" data-sk-act="save">${skState.newDraft ? 'Save skill' : 'Save version'}</button></div>`
     + skFilesHTML(skState.edit, true)
-    + `<p class="sub muted">${skState.newDraft ? 'SKILL.md needs a name and a description in its front matter.' : `Saving makes the next version; the last ${lim.versions || 10} are kept and any can be restored.`} Text files only: SKILL.md up to ${lim.skill_md_kb || 32} KB, ${lim.files || 20} more files up to ${lim.file_kb || 100} KB each.</p>`;
+    + `<p class="hint">${skState.newDraft ? 'SKILL.md needs a name and a description in its front matter.' : `Saving makes the next version; the last ${lim.versions || 10} are kept and any can be restored.`} Text files only: SKILL.md up to ${lim.skill_md_kb || 32} KB, ${lim.files || 20} more files up to ${lim.file_kb || 100} KB each.</p>`;
 }
 
 function skRender() {
+  skKeepText();
   setHTML('sk-root', `<div class="sk-page"><div class="section-head"><h2>Skills</h2><span class="muted">Instructions a chat loads when it needs them</span></div>
     <div class="sk-grid${skState.sel || skState.newDraft ? ' has-sel' : ''}"><div class="sk-list">${skListHTML()}</div><div class="sk-detail"><a class="sk-back" href="#/skills" data-sk-act="back">‹ All skills</a>${skDetailHTML()}</div></div></div>`);
 }
 
-function skKeepText() { // the textarea's text back into the draft before anything re-renders
+// Unsaved edits (guard.js asks before leaving the page or opening another skill).
+function skDirty() { skKeepText(); return !!skState.edit && JSON.stringify(skState.edit) !== skState.orig; }
+function skDropEdit() { skState.edit = null; skState.newDraft = false; }
+async function skDropOK() { return !skDirty() || askConfirm('Drop your unsaved changes to this skill?', { ok: 'Drop them', danger: true }); }
+
+function skKeepText() { // the textarea's text back into the draft it was drawn from, before anything re-renders
   const t = $('sk-text');
-  if (t && skState.edit) skState.edit[skState.file] = t.value;
+  if (t && skState.edit && t.dataset.gen === String(skState.gen) && t.dataset.file in skState.edit) skState.edit[t.dataset.file] = t.value;
 }
+function skStartEdit(files) { skState.edit = files; skState.orig = JSON.stringify(files); skState.gen = (skState.gen || 0) + 1; }
 
 function skToChat(text, sk) {
   location.hash = '#/chat';
@@ -175,8 +183,8 @@ async function skAct(k) {
       case 'delete': if (!(await askConfirm(`Delete ${s.name}? Its versions go too. Chats that used it keep their answers.`, { ok: 'Delete', danger: true }))) return; await api(`/api/skills/${s.id}`, { method: 'DELETE' }); skState.sel = null; await skLoadList(); location.hash = '#/skills'; return;
       case 'upver': skState.replace = s.id; $('sk-file').click(); return;
       case 'restore': await post(`/api/skills/${s.id}`, { restore: d.version.n }); skState.ver = 0; await skLoadList(); await skLoadDetail(); toast('Restored as a new version'); break;
-      case 'edit': skState.edit = { ...d.files }; skState.file = skState.file || 'SKILL.md'; break;
-      case 'cancel': if (!(await askConfirm('Drop your changes?', { ok: 'Drop them' }))) return; skState.edit = null; if (skState.newDraft) { skState.newDraft = false; skState.sel = skState.sel || null; } break;
+      case 'edit': skStartEdit({ ...d.files }); skState.file = skState.file || 'SKILL.md'; break;
+      case 'cancel': if (!(await skDropOK())) return; skState.edit = null; if (skState.newDraft) { skState.newDraft = false; skState.sel = skState.sel || null; } break;
       case 'save': {
         skKeepText();
         const r = skState.newDraft ? await post('/api/skills', { files: skState.edit }) : await post(`/api/skills/${s.id}`, { files: skState.edit });
@@ -218,7 +226,7 @@ $('sk-root').addEventListener('click', (e) => {
   const n = e.target.closest('[data-sk-new]');
   if (n) {
     n.closest('details.menu')?.removeAttribute('open');
-    if (n.dataset.skNew === 'write') { skState.newDraft = true; skState.edit = { 'SKILL.md': SK_TEMPLATE }; skState.file = 'SKILL.md'; skRender(); }
+    if (n.dataset.skNew === 'write') { skDropOK().then((ok) => { if (!ok) return; skState.newDraft = true; skStartEdit({ 'SKILL.md': SK_TEMPLATE }); skState.file = 'SKILL.md'; skRender(); }); }
     else if (n.dataset.skNew === 'chat') skToChat('Make me a skill that ');
     else { skState.replace = null; $('sk-file').click(); }
     return;

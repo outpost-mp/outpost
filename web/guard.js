@@ -123,6 +123,7 @@ const Guard = (() => {
           } };
       }
     }
+    if (page === 'skills' && typeof skDirty === 'function' && skDirty()) return { what: 'your skill edits', drop: skDropEdit };
     if (page === 'projects') {
       const filled = ['np-name', 'np-url', 'np-branch', 'np-test'].some((i) => $(i) && $(i).value.trim());
       if (filled) return { what: 'the new project form', drop: () => { ['np-name', 'np-url', 'np-branch', 'np-test', 'np-token', 'np-key'].forEach((i) => { $(i).value = ''; }); } };

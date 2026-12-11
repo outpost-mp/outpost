@@ -924,6 +924,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			ct.noCluster = !clusterOn
 			ct.conn = c.newConnectorTools(chatID, ct.user, lastUserText(hist)) // outside MCP servers: only for a node's model, never a cloud one
 			ct.skills = c.newSkillTools(ct.uid, lastUserText(hist))            // skills_chat.go
+			ct.skills.picked(ct, c.chatPickedSkill(chatID))
 			if clusterOn || ct.conn != nil || ct.skills != nil {
 				ctx = context.WithValue(ctx, clusterKey{}, ct)
 			} else {

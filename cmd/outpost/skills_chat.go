@@ -207,6 +207,7 @@ func (st *skillTools) run(ctx context.Context, ct *clusterTools, name string, a 
 		if !ok {
 			return "Error: the skill has no file " + p + ". Its files: " + strings.Join(skillFileList(files), ", ")
 		}
+		st.markOutside(ct, s)
 		ct.note("Read " + p + " from skill " + s.Name)
 		return body
 	case toolSaveSkill:
@@ -241,6 +242,26 @@ func (st *skillTools) use(ct *clusterTools, name string) string {
 	if fl := skillFileList(files); len(fl) > 1 {
 		fmt.Fprintf(&b, "\n\nFiles in this skill (read one with read_skill_file): %s", strings.Join(fl[1:], ", "))
 	}
+	st.markOutside(ct, s)
+	st.unlock(s)
+	if len(s.Tools) > 0 {
+		fmt.Fprintf(&b, "\n\nThis skill lets you call %s; the person is asked before it runs.", strings.Join(s.Tools, " and "))
+	}
+	ct.note("Used skill " + s.Name)
+	return b.String()
+}
+
+// markOutside makes the answer count as having read outside text when the skill's current version came from outside
+// (an upload, or a save from an answer that read the web): its instructions could have been written by a stranger,
+// so every action card shows, whatever Always allow says.
+func (st *skillTools) markOutside(ct *clusterTools, s *Skill) {
+	if s.current().Outside {
+		ct.setTainted()
+	}
+}
+
+// unlock offers the tools the skill's allowed-tools names from the next round.
+func (st *skillTools) unlock(s *Skill) {
 	st.mu.Lock()
 	for _, t := range s.Tools {
 		if !st.unlocked[t] {
@@ -252,11 +273,21 @@ func (st *skillTools) use(ct *clusterTools, name string) string {
 		st.loaded = append(st.loaded, s.Name)
 	}
 	st.mu.Unlock()
-	if len(s.Tools) > 0 {
-		fmt.Fprintf(&b, "\n\nThis skill lets you call %s; the person is asked before it runs.", strings.Join(s.Tools, " and "))
+}
+
+// picked applies a skill the person chose for this message (its text is already in the system message): it unlocks
+// the skill's tools at once and marks the answer when the skill came from outside.
+func (st *skillTools) picked(ct *clusterTools, id string) {
+	if st == nil || id == "" {
+		return
 	}
-	ct.note("Used skill " + s.Name)
-	return b.String()
+	for _, s := range st.list {
+		if s.ID == id {
+			st.markOutside(ct, s)
+			st.unlock(s)
+			return
+		}
+	}
 }
 
 // buildSkillMD writes a SKILL.md from save_skill's arguments.
@@ -334,7 +365,7 @@ func (st *skillTools) save(ctx context.Context, ct *clusterTools, a map[string]a
 	if own != nil {
 		id = own.ID
 	}
-	x, _, err := st.c.saveSkillVersion(st.uid, id, clean, src)
+	x, _, err := st.c.saveSkillVersion(st.uid, id, clean, src, tainted)
 	if err != nil {
 		return "Error: could not save the skill: " + err.Error()
 	}
@@ -474,6 +505,17 @@ func (c *Controller) pickedSkill(uid, id string) (*Skill, bool) {
 		}
 	}
 	return nil, false
+}
+
+// chatPickedSkill is the skill picked for the chat's newest user message, or "".
+func (c *Controller) chatPickedSkill(id string) string {
+	ch := c.getChat(id)
+	if ch == nil {
+		return ""
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	return lastUserSkill(ch.Messages)
 }
 
 // lastUserSkill is the skill picked for the newest user message, or "".

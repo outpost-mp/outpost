@@ -603,15 +603,16 @@ function chatQueueRestore(c) {
   let q = null;
   try { q = JSON.parse(sessionStorage.getItem(chatQueueKey(c.id)) || 'null'); } catch (e) { q = null; }
   if (!q || q.id !== c.id || typeof q.text !== 'string') { if (q) chatQueueForget(c.id); return; }
-  if (c.busy) { chatQueued = { id: c.id, text: q.text, node: q.node || 'auto', images: q.images || [], docs: q.docs || [] }; return; }
+  if (c.busy) { chatQueued = { id: c.id, text: q.text, node: q.node || 'auto', images: q.images || [], docs: q.docs || [], skill: typeof q.skill === 'string' ? q.skill : undefined }; return; }
   chatQueueForget(c.id);
   const box = $('chat-text');
   if (box && !box.value.trim()) { box.value = q.text; toast('Your queued message was not sent. It is back in the box.', 5000); }
 }
 function chatQueueTake(text, images, docs) {
   if (chatQueued) { toast('One message is already queued. Cancel it first to queue another.', 5000); return; }
-  chatQueued = { id: chatCur.id, text, node: $('chat-node').value, images, docs };
+  chatQueued = { id: chatCur.id, text, node: $('chat-node').value, images, docs, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined };
   chatQueueSave(chatQueued);
+  if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null); // the skill goes with the queued message
   $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
   chatQueueButtons(true);
 }
@@ -629,7 +630,7 @@ async function chatQueueFlush() {
   if (!q || chatQueueSending || !chatCur || chatCur.id !== q.id || chatCur.busy) return;
   chatQueueSending = true; chatQueued = null; chatQueueForget(q.id);
   try {
-    await post(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, images: q.images, docs: q.docs });
+    await post(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, images: q.images, docs: q.docs, skill: q.skill });
     if (chatProject) chatSentAt = Date.now();
     await chatLoad(q.id);
   } catch (e) { toast('Queued message not sent: ' + e.message, 6000); $('chat-text').value = q.text; }

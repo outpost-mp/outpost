@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log"
 	"maps"
 	"os"
 	"path"
@@ -68,6 +69,7 @@ type SkillVersion struct {
 	Source  string    `json:"source,omitempty"` // "written by hand", "made in chat “…”", "uploaded", "duplicated from …"
 	Files   int       `json:"files"`
 	Bytes   int       `json:"bytes"`
+	Outside bool      `json:"outside,omitempty"` // uploaded, or saved from an answer that read outside text: chats that load it count as tainted
 }
 
 func (s *Skill) current() SkillVersion {
@@ -386,8 +388,18 @@ func (c *Controller) skillDB() *skillStore {
 	d := filepath.Join(c.dataDir, "skills")
 	if !s.loaded || s.dir != d { // tests use several data folders
 		s.dir, s.list, s.loaded = d, nil, true
-		if b, err := os.ReadFile(filepath.Join(d, "index.json")); err == nil {
-			json.Unmarshal(b, &s.list)
+		p := filepath.Join(d, "index.json")
+		b, err := os.ReadFile(p)
+		if err == nil {
+			err = json.Unmarshal(b, &s.list)
+		}
+		if err != nil && !os.IsNotExist(err) { // keep the damaged index for a person to look at, rather than overwrite it with the next save
+			bad := p + ".damaged-" + time.Now().Format("20060102-150405")
+			log.Printf("skills: %s could not be read (%v); moved to %s and starting with no skills (version files are kept)", p, err, bad)
+			if os.Rename(p, bad) != nil {
+				s.loaded = false // could not move it: try again next time, and never write over it
+			}
+			s.list = nil
 		}
 	}
 	return s
@@ -496,7 +508,9 @@ func (c *Controller) skillFiles(uid, id string, n int) (map[string]string, Skill
 		v = x.Versions[i]
 	}
 	s := c.skillDB()
+	s.mu.Lock() // a save that trims old versions removes their files under this lock
 	b, err := os.ReadFile(s.versionPath(id, v.N))
+	s.mu.Unlock()
 	if err != nil {
 		return nil, v, fmt.Errorf("could not read the skill's files: %v", err)
 	}
@@ -536,7 +550,7 @@ func skillCode(err error) int {
 
 // saveSkillVersion stores files as a new skill (id "") or as the next version of uid's own skill id.
 // It returns the skill and front-matter warnings.
-func (c *Controller) saveSkillVersion(uid, id string, files map[string]string, source string) (*Skill, []string, error) {
+func (c *Controller) saveSkillVersion(uid, id string, files map[string]string, source string, outside bool) (*Skill, []string, error) {
 	files, m, warn, err := checkSkillFiles(files)
 	if err != nil {
 		return nil, nil, err
@@ -570,7 +584,7 @@ func (c *Controller) saveSkillVersion(uid, id string, files map[string]string, s
 		}
 		x = &Skill{ID: newID("skill"), Owner: uid, Created: now}
 	}
-	ver := SkillVersion{N: x.current().N + 1, Created: now, Source: clip(source, 120), Files: len(files), Bytes: skillBytes(files)}
+	ver := SkillVersion{N: x.current().N + 1, Created: now, Source: clip(source, 120), Files: len(files), Bytes: skillBytes(files), Outside: outside}
 	b, _ := json.Marshal(skillVersionFile{N: ver.N, Created: now, Source: ver.Source, Files: files})
 	if err := os.MkdirAll(filepath.Join(s.dir, x.ID), 0o700); err != nil {
 		return nil, nil, err
@@ -689,7 +703,7 @@ func (c *Controller) duplicateSkill(uid, id string) (*Skill, error) {
 	}
 	name := c.freeSkillName(uid, x.Name+"-copy")
 	files[skillMDName] = setSkillName(files[skillMDName], name)
-	out, _, err := c.saveSkillVersion(uid, "", files, "duplicated from "+x.Name)
+	out, _, err := c.saveSkillVersion(uid, "", files, "duplicated from "+x.Name, x.current().Outside)
 	return out, err
 }
 
@@ -705,6 +719,10 @@ func (c *Controller) skillsOff(uid string) []string {
 }
 
 func (c *Controller) setSkillOff(uid, id string, off bool) {
+	known := map[string]bool{id: true}
+	for _, x := range c.skillsFor(uid) { // before c.mu: skillsFor takes the skill store's lock
+		known[x.ID] = true
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	edit := func(l []string) []string {
@@ -712,8 +730,8 @@ func (c *Controller) setSkillOff(uid, id string, off bool) {
 		if off {
 			l = append(l, id)
 		}
-		if len(l) > 2*maxSkillsPerOwner { // drop ids of skills that are long gone first
-			l = l[len(l)-2*maxSkillsPerOwner:]
+		if len(l) > 2*maxSkillsPerOwner { // drop ids of skills that no longer exist
+			l = slices.DeleteFunc(l, func(x string) bool { return !known[x] })
 		}
 		return l
 	}

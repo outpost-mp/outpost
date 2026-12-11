@@ -451,3 +451,62 @@ func TestPickedSkillReachesTheAnswer(t *testing.T) {
 		t.Fatalf("message %+v", ch.Messages[0])
 	}
 }
+
+func TestOutsideSkillsTaintTheAnswer(t *testing.T) {
+	c, a, _ := clusterFixture(t)
+	c.settings.ChatSkillsOff = false
+	code, out, body := skillCall(t, c, nil, "POST", "/api/skills/upload", []byte(skillMD("from-web", "Use when asked about the web.", "allowed-tools: make_image")))
+	if code != 201 {
+		t.Fatalf("upload %d %s", code, body)
+	}
+	id := out["skills"].([]any)[0].(map[string]any)["id"].(string)
+	if x := c.skillFor(adminID, id); !x.current().Outside {
+		t.Fatal("an upload is from outside")
+	}
+	ct := c.newClusterTools(a.ID, true, "")
+	ct.skills = c.newSkillTools(adminID, "")
+	ct.skills.run(context.Background(), ct, toolUseSkill, map[string]any{"name": "from-web"})
+	if !ct.isTainted() {
+		t.Fatal("loading an outside skill must taint the answer")
+	}
+	// Picked by hand: tools unlocked at once, answer tainted.
+	ct2 := c.newClusterTools(a.ID, true, "")
+	ct2.skills = c.newSkillTools(adminID, "")
+	ct2.skills.picked(ct2, id)
+	if !ct2.isTainted() || len(ct2.skills.takeExpanded()) != 1 {
+		t.Fatal("a picked outside skill: taint and tools")
+	}
+	// Built-ins and hand-written versions are not marked; a hand edit clears the mark, a rename keeps it.
+	ct3 := c.newClusterTools(a.ID, true, "")
+	ct3.skills = c.newSkillTools(adminID, "")
+	ct3.skills.run(context.Background(), ct3, toolUseSkill, map[string]any{"name": "image-generation"})
+	if ct3.isTainted() {
+		t.Fatal("a built-in taints")
+	}
+	skillCall(t, c, nil, "POST", "/api/skills/"+id, map[string]any{"rename": "from-web-2"})
+	if !c.skillFor(adminID, id).current().Outside {
+		t.Fatal("rename cleared the mark")
+	}
+	skillCall(t, c, nil, "POST", "/api/skills/"+id, map[string]any{"files": map[string]string{"SKILL.md": skillMD("from-web-2", "checked")}})
+	if c.skillFor(adminID, id).current().Outside {
+		t.Fatal("a hand edit keeps the mark")
+	}
+	if code, _, _ := skillCall(t, c, nil, "POST", "/api/skills/"+id, map[string]any{"shared": true, "rename": "x"}); code != 400 || c.skillFor(adminID, id).Shared {
+		t.Fatalf("sharing mixed with another change: %d", code)
+	}
+}
+
+func TestDamagedSkillIndexIsKept(t *testing.T) {
+	c := skillsFixture(t)
+	dir := filepath.Join(c.dataDir, "skills")
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(filepath.Join(dir, "index.json"), []byte("{not json"), 0o600)
+	skillsDB.loaded = false
+	if len(c.skillsFor(adminID)) != 2 {
+		t.Fatal("built-ins only")
+	}
+	m, _ := filepath.Glob(filepath.Join(dir, "index.json.damaged-*"))
+	if len(m) != 1 {
+		t.Fatalf("damaged index not kept aside: %v", m)
+	}
+}

@@ -113,7 +113,7 @@ func (c *Controller) handleNewSkill(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s, warn, err := c.saveSkillVersion(c.me(r).ID, "", req.Files, "written by hand")
+	s, warn, err := c.saveSkillVersion(c.me(r).ID, "", req.Files, "written by hand", false)
 	if err != nil {
 		writeJSON(w, skillCode(err), map[string]string{"error": err.Error()})
 		return
@@ -138,26 +138,30 @@ func (c *Controller) handleEditSkill(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 403, map[string]string{"error": errSkillNotYours.Error()})
 		return
 	}
-	if req.Shared != nil {
+	if req.Shared != nil && req.Files == nil && req.Rename == "" && req.Restore == 0 {
 		if err := c.setSkillShared(me.ID, me.isAdmin(), id, *req.Shared); err != nil {
 			writeJSON(w, skillCode(err), map[string]string{"error": err.Error()})
 			return
 		}
-		if req.Files == nil && req.Rename == "" && req.Restore == 0 {
-			writeJSON(w, 200, map[string]any{"skill": c.skillFor(me.ID, id)})
-			return
-		}
+		writeJSON(w, 200, map[string]any{"skill": c.skillFor(me.ID, id)})
+		return
 	}
-	files, source := req.Files, "edited by hand"
+	if req.Shared != nil {
+		writeJSON(w, 400, map[string]string{"error": "change sharing on its own, not with other changes"})
+		return
+	}
+	// A version written in the editor is the person's own text; a restore or rename keeps where the text came from.
+	files, source, outside := req.Files, "edited by hand", false
 	switch {
 	case req.Restore > 0:
-		f, _, err := c.skillFiles(me.ID, id, req.Restore)
+		f, v, err := c.skillFiles(me.ID, id, req.Restore)
 		if err != nil {
 			writeJSON(w, skillCode(err), map[string]string{"error": err.Error()})
 			return
 		}
-		files, source = f, fmt.Sprintf("restored version %d", req.Restore)
+		files, source, outside = f, fmt.Sprintf("restored version %d", req.Restore), v.Outside
 	case req.Rename != "":
+		outside = s.current().Outside
 		f, _, err := c.skillFiles(me.ID, id, 0)
 		if err != nil {
 			writeJSON(w, skillCode(err), map[string]string{"error": err.Error()})
@@ -174,7 +178,7 @@ func (c *Controller) handleEditSkill(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "nothing to change"})
 		return
 	}
-	out, warn, err := c.saveSkillVersion(me.ID, id, files, source)
+	out, warn, err := c.saveSkillVersion(me.ID, id, files, source, outside)
 	if err != nil {
 		writeJSON(w, skillCode(err), map[string]string{"error": err.Error()})
 		return
@@ -288,7 +292,7 @@ func (c *Controller) handleUploadSkill(w http.ResponseWriter, r *http.Request) {
 	var saved []*Skill
 	var warn []string
 	for _, files := range sets {
-		s, wn, err := c.saveSkillVersion(uid, replace, files, "uploaded")
+		s, wn, err := c.saveSkillVersion(uid, replace, files, "uploaded", true)
 		if err != nil {
 			name := "a skill"
 			if m, _, e := skillMetaOf(files[skillMDName]); e == nil {
