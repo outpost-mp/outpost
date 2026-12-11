@@ -32,6 +32,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 const (
@@ -46,6 +48,11 @@ const (
 	vllmMinVRAM   = 15 << 30 // a "16 GB" card reports a little under 16 GiB
 	vllmMinDriver = 580      // NVIDIA driver branch the CUDA 13 wheels need
 	vllmMinDisk   = 20 << 30 // room for the environment (about 9 GB) plus the download cache while it installs
+
+	// vllmKVFloor is the least GPU memory a model needs beyond its weights (its KV cache), and
+	// vllmUsable the share of a card vLLM takes by default.
+	vllmKVFloor = 2 << 30
+	vllmUsable  = 0.92
 
 	vllmInstallLimit = 90 * time.Minute
 	vllmReadyLimit   = 15 * time.Minute
@@ -97,14 +104,19 @@ func (v *vllmMgr) eligible() (bool, string) {
 	return vllmEligible(runtime.GOOS, runtime.GOARCH, hw.GPUs, nvidiaDriverVersion())
 }
 
-// vllmAccepts says which version an install request may name: the pinned one (tests widen it).
-var vllmAccepts = func(version string) bool { return version == vllmVersion }
+// vllmAccepts says which version an install request may name: the one this Outpost was checked
+// against or a newer one (the controller offers newer ones as updates). Never an older one, so
+// nobody can be moved onto a vLLM with known holes.
+func vllmAccepts(version string) bool {
+	return vllmVersionRe.MatchString(version) && compareVersions(version, vllmVersion) >= 0
+}
 
 // vllmInstalled is the record written last by a finished install (installed.json).
 type vllmInstalled struct {
 	Version string    `json:"version"`
 	Bytes   int64     `json:"bytes"`
 	At      time.Time `json:"at"`
+	Proven  bool      `json:"proven,omitempty"` // it has served a model on this node at least once
 }
 
 // vllmMgr installs vLLM and supervises `vllm serve`.
@@ -128,18 +140,20 @@ type vllmMgr struct {
 	busy       int
 	lastErr    string
 	tail       *tailBuf
+	opts       ModelLoad  // the load that started the current process
+	cold       *ModelLoad // unloaded for idleness: still this node's model, started again on the next request
+	lastUsed   time.Time
+	idleAfter  time.Duration // 0 = never
+	note       string        // what happened to the last update, for the node's details
+	wakeMu     sync.Mutex
 }
 
 func newVLLMMgr(n *Node) *vllmMgr { return &vllmMgr{n: n} }
 
 func (v *vllmMgr) root() string { return filepath.Join(v.n.dataDir, "engines", engineVLLM) }
 
-// installed returns the vLLM to use: the pinned version when it is installed, else the newest
-// other finished install (the one an older Outpost made), else nil.
-func (v *vllmMgr) installed() (*vllmInstalled, string) {
-	if v == nil {
-		return nil, ""
-	}
+// versions lists the finished installs, newest first.
+func (v *vllmMgr) versions() []vllmInstalled {
 	var recs []vllmInstalled
 	entries, _ := os.ReadDir(v.root())
 	for _, e := range entries {
@@ -151,16 +165,54 @@ func (v *vllmMgr) installed() (*vllmInstalled, string) {
 		if err != nil || json.Unmarshal(b, &rec) != nil || rec.Version != e.Name() {
 			continue
 		}
-		if rec.Version == vllmVersion {
-			return &rec, filepath.Join(v.root(), rec.Version)
-		}
 		recs = append(recs, rec)
 	}
+	sort.Slice(recs, func(i, j int) bool { return recs[i].At.After(recs[j].At) })
+	return recs
+}
+
+// installed returns the vLLM that loads use: the one named in the `current` file, else the newest
+// finished install, else nil.
+func (v *vllmMgr) installed() (*vllmInstalled, string) {
+	if v == nil {
+		return nil, ""
+	}
+	recs := v.versions()
 	if len(recs) == 0 {
 		return nil, ""
 	}
-	sort.Slice(recs, func(i, j int) bool { return recs[i].At.After(recs[j].At) })
+	b, _ := os.ReadFile(filepath.Join(v.root(), "current"))
+	cur := strings.TrimSpace(string(b))
+	for i := range recs {
+		if recs[i].Version == cur {
+			return &recs[i], filepath.Join(v.root(), cur)
+		}
+	}
 	return &recs[0], filepath.Join(v.root(), recs[0].Version)
+}
+
+func (v *vllmMgr) setCurrent(version string) error {
+	return writeFileAtomic(filepath.Join(v.root(), "current"), []byte(version+"\n"), 0o644)
+}
+
+// markProven records that a version served a model here, so a later failure is not blamed on it.
+func (v *vllmMgr) markProven(rec vllmInstalled) {
+	if rec.Proven {
+		return
+	}
+	rec.Proven = true
+	b, _ := json.Marshal(rec)
+	_ = writeFileAtomic(filepath.Join(v.root(), rec.Version, "installed.json"), b, 0o644)
+}
+
+// previous is the finished install to go back to when version does not start: the newest other one.
+func (v *vllmMgr) previous(version string) *vllmInstalled {
+	for _, r := range v.versions() {
+		if r.Version != version {
+			return &r
+		}
+	}
+	return nil
 }
 
 // info is what the node tells the controller about vLLM, or nil when there is nothing to say
@@ -186,7 +238,13 @@ func (v *vllmMgr) info(h *Hello) *EngineInfo {
 	ei := &EngineInfo{Name: engineVLLM, Eligible: ok, Why: why, Installing: v.installing.Load()}
 	if rec != nil {
 		ei.Version, ei.Bytes = rec.Version, rec.Bytes
+		if prev := v.previous(rec.Version); prev != nil {
+			ei.Previous = prev.Version
+		}
 	}
+	v.mu.Lock()
+	ei.Note = v.note
+	v.mu.Unlock()
 	return ei
 }
 
@@ -238,8 +296,10 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 		return errors.New("bad engine request")
 	}
 	if !vllmAccepts(ei.Version) {
-		// The node installs the version its own Outpost was checked against, never one a controller names.
-		return fmt.Errorf("this node's Outpost installs vLLM %s, not %s; update the node and the controller to the same Outpost version", vllmVersion, ei.Version)
+		return fmt.Errorf("this node's Outpost installs vLLM %s or newer, not %s", vllmVersion, ei.Version)
+	}
+	if netguard.On() {
+		return errors.New("local-only mode is on, and vLLM is downloaded from the internet (PyPI); turn local-only mode off for the install")
 	}
 	if !v.installing.CompareAndSwap(false, true) {
 		return errors.New("vLLM is already being installed or removed on this node")
@@ -254,7 +314,8 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 	}
 	root := v.root()
 	dir := filepath.Join(root, ei.Version)
-	if rec, have := v.installed(); rec != nil && rec.Version == ei.Version && have == dir {
+	before, _ := v.installed() // what loads use now; kept beside the new one to go back to
+	if before != nil && before.Version == ei.Version {
 		return nil
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -315,39 +376,29 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 		os.RemoveAll(dir)
 		return err
 	}
-	v.pruneOld(ei.Version)
+	if err := v.setCurrent(ei.Version); err != nil {
+		os.RemoveAll(dir)
+		return err
+	}
+	keep := ""
+	if before != nil {
+		keep = before.Version
+	}
+	v.pruneOld(ei.Version, keep)
+	v.mu.Lock()
+	v.note = ""
+	v.mu.Unlock()
 	log.Printf("vLLM %s installed at %s (%s)", ei.Version, dir, humanBytes(rec.Bytes))
 	return nil
 }
 
-// pruneOld keeps the version just installed and the newest finished one before it (for a
-// rollback of Outpost), and removes the rest.
-func (v *vllmMgr) pruneOld(current string) {
-	type old struct {
-		name string
-		at   time.Time
-	}
-	var olds []old
-	inUse := ""
-	if rec, _ := v.installed(); rec != nil {
-		inUse = rec.Version // the pinned version when it is installed: loads use it, so it is never pruned
-	}
+// pruneOld removes every version folder but the two named: the one in use and the one before it.
+func (v *vllmMgr) pruneOld(current, previous string) {
 	entries, _ := os.ReadDir(v.root())
 	for _, e := range entries {
-		if !e.IsDir() || e.Name() == current || e.Name() == inUse || !vllmVersionRe.MatchString(e.Name()) {
-			continue
+		if e.IsDir() && e.Name() != current && e.Name() != previous && vllmVersionRe.MatchString(e.Name()) {
+			os.RemoveAll(filepath.Join(v.root(), e.Name()))
 		}
-		var rec vllmInstalled
-		b, _ := os.ReadFile(filepath.Join(v.root(), e.Name(), "installed.json"))
-		_ = json.Unmarshal(b, &rec) // an unfinished one has the zero time and goes first
-		olds = append(olds, old{e.Name(), rec.At})
-	}
-	sort.Slice(olds, func(i, j int) bool { return olds[i].at.After(olds[j].at) })
-	for i, o := range olds {
-		if i == 0 && !o.at.IsZero() && (inUse == "" || inUse == current) {
-			continue // one earlier version stays, unless the pinned one is already kept beside the new one
-		}
-		os.RemoveAll(filepath.Join(v.root(), o.name))
 	}
 }
 
@@ -362,6 +413,9 @@ func (v *vllmMgr) remove() {
 	v.begin()
 	v.opMu.Lock() // held across the delete: no load starts vllm from a folder that is going away
 	v.stopLocked(true)
+	v.mu.Lock()
+	v.cold, v.note = nil, ""
+	v.mu.Unlock()
 	if saved := v.n.savedAutoload(); saved != nil && saved.Engine == engineVLLM {
 		v.n.saveAutoload(nil)
 	}
@@ -378,8 +432,19 @@ func (v *vllmMgr) remove() {
 
 // ---- the server ----
 
-// active reports whether vLLM holds this node's model (loading or ready).
+// active reports whether vLLM holds this node's model: loading, ready, or unloaded for idleness
+// and started again on the next request.
 func (v *vllmMgr) active() bool {
+	if v == nil {
+		return false
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.model != "" || v.cold != nil
+}
+
+// running reports whether vllm serve itself is up or starting (not merely idle-unloaded).
+func (v *vllmMgr) running() bool {
 	if v == nil {
 		return false
 	}
@@ -388,13 +453,16 @@ func (v *vllmMgr) active() bool {
 	return v.model != ""
 }
 
-// modelName is the model vLLM holds (loading or ready), or "".
+// modelName is the model vLLM holds (loading, ready or idle-unloaded), or "".
 func (v *vllmMgr) modelName() string {
 	if v == nil {
 		return ""
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.model == "" && v.cold != nil {
+		return v.cold.Name
+	}
 	return v.model
 }
 
@@ -431,7 +499,40 @@ func vllmGPUFraction(keep int64, total uint64, nGPU int) float64 {
 	return min(def, max(0.30, f))
 }
 
-func vllmArgs(dir string, ml ModelLoad, port int, frac float64) []string {
+// vllmCards is how many NVIDIA cards a model of need bytes (weights plus the KV floor) is split
+// across: 1 when the largest card holds it, else 2, 4 or 8 equal shares (vLLM's tensor
+// parallelism wants a power of two), each limited by the smallest card used. 0 = it does not fit.
+func vllmCards(need int64, gpus []GPUInfo, frac float64) int {
+	var sizes []uint64
+	for _, g := range gpus {
+		if g.Vendor == "nvidia" && !g.Integrated {
+			sizes = append(sizes, g.VRAMBytes)
+		}
+	}
+	sort.Slice(sizes, func(i, j int) bool { return sizes[i] > sizes[j] })
+	for _, k := range []int{1, 2, 4, 8} {
+		if k > len(sizes) {
+			break
+		}
+		if float64(need) <= float64(k)*float64(sizes[k-1])*frac {
+			return k
+		}
+	}
+	return 0
+}
+
+// hfWeightBytes is the size of the weights of a Hugging Face folder model.
+func hfWeightBytes(files []ModelFile) int64 {
+	var n int64
+	for _, f := range files {
+		if strings.HasSuffix(strings.ToLower(f.Path), ".safetensors") {
+			n += f.Bytes
+		}
+	}
+	return n
+}
+
+func vllmArgs(dir string, ml ModelLoad, port int, frac float64, cards int) []string {
 	args := []string{"serve", dir, "--host", "127.0.0.1", "--port", strconv.Itoa(port),
 		"--served-model-name", ml.Name,
 		"--load-format", "safetensors", // never a pickle file (.bin, .pt), which can run code when it is read
@@ -441,6 +542,9 @@ func vllmArgs(dir string, ml ModelLoad, port int, frac float64) []string {
 	}
 	if ml.Parallel > 0 {
 		args = append(args, "--max-num-seqs", strconv.Itoa(ml.Parallel))
+	}
+	if cards > 1 {
+		args = append(args, "--tensor-parallel-size", strconv.Itoa(cards))
 	}
 	// Nothing else comes from the controller: llama.cpp's extra arguments mean nothing here, and
 	// vLLM has switches (--trust-remote-code) that run code shipped inside a model folder.
@@ -507,7 +611,11 @@ func (v *vllmMgr) stopIf(ticket int) bool {
 	if newer {
 		return false
 	}
-	return v.stopLocked(true)
+	v.mu.Lock()
+	wasCold := v.cold != nil
+	v.cold = nil
+	v.mu.Unlock()
+	return v.stopLocked(true) || wasCold
 }
 
 // stopLocked needs opMu. clearErr forgets the last failure too (an unload, or another model's load).
@@ -613,22 +721,87 @@ func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
 		return
 	}
 	v.stopLocked(true)
+	v.mu.Lock()
+	v.cold = nil
+	v.mu.Unlock()
 	n.stopSideServers() // vLLM takes nearly the whole card: the picture, embedding and speech servers give theirs back
 	n.touchModel(ml.Name)
-	port, err := freePort()
-	if err != nil {
-		fail("%v", err)
-		return
-	}
+	hw := detectHardware()
 	var total uint64
-	cards := 0
-	for _, g := range detectHardware().GPUs {
+	nv := 0
+	for _, g := range hw.GPUs {
 		if g.Vendor == "nvidia" && !g.Integrated {
 			total += g.VRAMBytes
-			cards++
+			nv++
 		}
 	}
-	args := vllmArgs(filepath.Join(n.modelsDir(), ml.Name), ml, port, vllmGPUFraction(n.keepVRAM.Load(), total, cards))
+	frac := vllmGPUFraction(n.keepVRAM.Load(), total, nv)
+	cards := max(1, vllmCards(hfWeightBytes(m.Files)+vllmKVFloor, hw.GPUs, frac)) // when it fits nowhere, vLLM says so itself
+	err = v.run(ml, ticket, *rec, engineDir, frac, cards)
+	// A version that never served a model here and does not start: try the one before it once. When
+	// that starts, the new version was the cause and goes. When it fails too, the model or the
+	// machine is the likelier cause, so the new version stays and the first error stands.
+	if prev := v.previous(rec.Version); prev != nil && !rec.Proven && (errors.Is(err, errVLLMExited) || errors.Is(err, context.DeadlineExceeded)) && v.newest(ticket) {
+		first := v.lastError()
+		log.Printf("vLLM %s did not start (%s); trying %s, the version before it", rec.Version, first, prev.Version)
+		if v.run(ml, ticket, *prev, filepath.Join(v.root(), prev.Version), frac, cards) == nil {
+			_ = v.setCurrent(prev.Version)
+			os.RemoveAll(engineDir)
+			note := fmt.Sprintf("vLLM %s did not start on this node (%s), so it went back to %s", rec.Version, first, prev.Version)
+			v.mu.Lock()
+			v.note = note
+			v.mu.Unlock()
+			log.Print(note)
+			rec, err = prev, nil
+		} else {
+			v.mu.Lock()
+			v.lastErr = first
+			v.mu.Unlock()
+		}
+	}
+	switch {
+	case err == nil:
+		v.markProven(*rec)
+		ml.ExtraArgs, ml.RPC, ml.RPCPeers = nil, nil, nil
+		n.saveAutoload(&ml)
+		n.opStatus(op, ml.Name, "done", 0, 0, "")
+		n.resendHello()
+		n.pushHeartbeat()
+	case errors.Is(err, context.Canceled) || errors.Is(err, errSuperseded):
+		n.opStatus(op, ml.Name, "failed", 0, 0, opReplaced)
+	default:
+		msg := v.lastError()
+		if msg == "" {
+			msg = err.Error()
+		}
+		n.opStatus(op, ml.Name, "failed", 0, 0, msg)
+		n.pushHeartbeat()
+	}
+}
+
+func (v *vllmMgr) lastError() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.lastErr
+}
+
+// run starts vllm serve from one installed version and waits until it answers. It needs opMu. On
+// failure nothing is left running and lastErr says why (except when a newer request replaced it).
+func (v *vllmMgr) run(ml ModelLoad, ticket int, rec vllmInstalled, engineDir string, frac float64, cards int) error {
+	n := v.n
+	setErr := func(format string, a ...any) error {
+		msg := fmt.Sprintf(format, a...)
+		log.Printf("load %s (vLLM %s): %s", ml.Name, rec.Version, msg)
+		v.mu.Lock()
+		v.lastErr = msg
+		v.mu.Unlock()
+		return errors.New(msg)
+	}
+	port, err := freePort()
+	if err != nil {
+		return setErr("%v", err)
+	}
+	args := vllmArgs(filepath.Join(n.modelsDir(), ml.Name), ml, port, frac, cards)
 	cmd := exec.Command(vllmBin(engineDir), args...)
 	cmd.Dir = engineDir
 	key := randHex(16)
@@ -643,8 +816,7 @@ func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
 	v.mu.Lock()
 	if v.seq != ticket { // checked in the same locked section that makes this load cancellable
 		v.mu.Unlock()
-		n.opStatus(op, ml.Name, "failed", 0, 0, opReplaced)
-		return
+		return errSuperseded
 	}
 	v.cancelLoad = cancel
 	v.mu.Unlock()
@@ -652,19 +824,18 @@ func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
 		v.mu.Lock()
 		v.cancelLoad = nil
 		v.mu.Unlock()
-		fail("vLLM did not start: %v", err)
-		return
+		return setErr("vLLM did not start: %v", err)
 	}
 	log.Printf("vllm serve started (pid %d, port %d, vLLM %s): %s", cmd.Process.Pid, port, rec.Version, strings.Join(args, " "))
 	exited := make(chan struct{})
 	v.mu.Lock()
 	v.cmd, v.exited, v.model, v.port, v.key, v.ready, v.lastErr, v.tail = cmd, exited, ml.Name, port, key, false, "", tail
-	v.loadSeq = ticket
+	v.opts, v.loadSeq = ml, ticket
 	v.gen++
 	gen := v.gen
 	v.mu.Unlock()
 	go v.watch(cmd, exited, gen)
-	n.opStatus(op, ml.Name, "loading", 0, 0, "")
+	n.opStatus("model.load", ml.Name, "loading", 0, 0, "")
 	n.pushHeartbeat()
 	err = v.waitReady(ctx, exited, port, key)
 	v.mu.Lock()
@@ -673,32 +844,123 @@ func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
 		err = errVLLMExited // it answered once and died before this line
 	}
 	if err == nil {
-		v.ready = true
+		v.ready, v.lastUsed = true, time.Now()
 	}
 	v.mu.Unlock()
 	switch {
 	case err == nil:
-		ml.ExtraArgs, ml.RPC, ml.RPCPeers = nil, nil, nil
-		n.saveAutoload(&ml)
-		n.opStatus(op, ml.Name, "done", 0, 0, "")
-		n.resendHello()
-		n.pushHeartbeat()
+		return nil
 	case errors.Is(err, errVLLMExited):
 		v.mu.Lock()
-		msg := v.lastErr // set by watch
-		v.mu.Unlock()
-		if msg == "" {
-			msg = "vLLM exited while loading"
+		if v.lastErr == "" { // watch sets it
+			v.lastErr = "vLLM exited while loading"
 		}
-		n.opStatus(op, ml.Name, "failed", 0, 0, msg)
+		v.mu.Unlock()
+		return err
 	case errors.Is(err, context.Canceled):
 		v.stopLocked(true)
-		n.opStatus(op, ml.Name, "failed", 0, 0, opReplaced)
+		return err
 	default:
 		out := lastLines(tail.String(), 4)
 		v.stopLocked(true)
-		fail("vLLM did not become ready in %d minutes: %s", int(vllmReadyLimit.Minutes()), out)
+		_ = setErr("vLLM did not become ready in %d minutes: %s", int(vllmReadyLimit.Minutes()), out)
+		return err
 	}
+}
+
+// ---- idle unload ----
+
+// setIdle sets how long a ready, unused vLLM model stays loaded; 0 = for ever. vLLM takes minutes
+// to start, so this is its own switch (NodeSettings.EngineIdle), off unless the owner turns it on.
+func (v *vllmMgr) setIdle(d time.Duration) {
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	if v.idleAfter != d {
+		v.idleAfter, v.lastUsed = d, time.Now() // a changed setting starts a fresh wait
+	}
+	v.mu.Unlock()
+}
+
+// idleCheck stops vllm serve when the model has been unused long enough. The model stays this
+// node's model (cold) and starts again on the next request for it.
+func (v *vllmMgr) idleCheck(now time.Time) bool {
+	due := func() bool {
+		return v.idleAfter > 0 && v.cmd != nil && v.ready && v.busy == 0 && now.Sub(v.lastUsed) >= v.idleAfter
+	}
+	v.mu.Lock()
+	ok := due()
+	v.mu.Unlock()
+	if !ok || !v.opMu.TryLock() { // a load or stop is running: look again next time
+		return false
+	}
+	defer v.opMu.Unlock()
+	v.mu.Lock()
+	if !due() {
+		v.mu.Unlock()
+		return false
+	}
+	ml := v.opts
+	v.cold = &ml
+	name, idle := v.model, v.idleAfter
+	v.mu.Unlock()
+	log.Printf("vLLM model %s was idle for %s; unloading it (it starts again on the next request, which takes a few minutes)", name, formatIdleDuration(idle))
+	v.stopLocked(true)
+	v.n.resendHello()
+	return true
+}
+
+func (v *vllmMgr) idleLoop(ctx context.Context) {
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			v.idleCheck(now)
+		}
+	}
+}
+
+// wake starts the idle-unloaded model again when a request for it (or the user starting to
+// type) arrives. It returns once the model answers.
+func (v *vllmMgr) wake(model string) *ErrInfo {
+	if v == nil {
+		return nil
+	}
+	cold := func() *ModelLoad {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		if v.cold == nil || v.model != "" || (model != "" && model != v.cold.Name) {
+			return nil
+		}
+		ml := *v.cold
+		return &ml
+	}
+	if cold() == nil {
+		return nil
+	}
+	v.wakeMu.Lock()
+	defer v.wakeMu.Unlock()
+	ml := cold()
+	if ml == nil {
+		return nil // another request already started it
+	}
+	log.Printf("request for idle-unloaded vLLM model %s; starting it again", ml.Name)
+	vt, lt := v.begin(), v.n.llama.begin()
+	v.load(*ml, vt, lt)
+	v.mu.Lock()
+	ok, why := v.model == ml.Name && v.ready, v.lastErr
+	v.mu.Unlock()
+	if !ok {
+		if why == "" {
+			why = "another load or an unload came first"
+		}
+		return errf("inference_unavailable", true, "starting %s again did not work: %s", ml.Name, why)
+	}
+	return nil
 }
 
 // stopSideServers stops the picture server and the embedding, speech and reranking servers; each
@@ -770,6 +1032,11 @@ func (v *vllmMgr) observe(hb *Heartbeat) {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.model == "" && v.cold != nil { // unloaded for idleness: still this node's model, available, but cold
+		hb.LoadedModel, hb.InferenceRdy, hb.InferenceBusy, hb.LlamaError = v.cold.Name, true, 0, ""
+		hb.Engine, hb.EngineManaged, hb.IdleUnloaded, hb.GPUYielding = vllmLabel, true, true, false
+		return
+	}
 	if v.model == "" {
 		if v.lastErr != "" && hb.LoadedModel == "" && hb.LlamaError == "" {
 			hb.LlamaError = v.lastErr
@@ -783,6 +1050,9 @@ func (v *vllmMgr) observe(hb *Heartbeat) {
 
 // chat answers one request on vllm serve, with the standard OpenAI fields only.
 func (v *vllmMgr) chat(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta)) (*InferenceOutput, *ErrInfo) {
+	if e := v.wake(spec.Model); e != nil {
+		return nil, e
+	}
 	v.mu.Lock()
 	model, ready, port, key := v.model, v.ready, v.port, v.key
 	if model == "" || !ready {
@@ -794,10 +1064,12 @@ func (v *vllmMgr) chat(ctx context.Context, spec InferenceSpec, emit func(reason
 		return nil, errf("model_missing", true, "node serves %s, not %s", model, spec.Model)
 	}
 	v.busy++
+	v.lastUsed = time.Now()
 	v.mu.Unlock()
 	defer func() {
 		v.mu.Lock()
 		v.busy--
+		v.lastUsed = time.Now()
 		v.mu.Unlock()
 	}()
 	cfg := &engineConfig{URL: fmt.Sprintf("http://127.0.0.1:%d", port), Label: vllmLabel}

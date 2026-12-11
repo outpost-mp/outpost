@@ -90,6 +90,7 @@ function nodeFacts(n) {
   if (n.lending_to) model = `<span class="muted">Lending memory to <b class="nv-ink">${esc(n.lending_to)}</b></span>`;
   else if (!n.online) model = '<span class="muted">—</span>';
   else if (!loaded) model = opActive(n) ? '<span class="muted">Setting up a model…</span>' : '<span class="muted">No model loaded</span>';
+  else if (hb.engine && hb.engine_managed) model = `<b>${esc(loaded)}</b> <span class="muted" title="Served by vLLM, which Outpost installed and runs on this node.">· ${hb.idle_unloaded ? 'idle, unloaded' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'} · ${esc(hb.engine)}</span>`;
   else if (hb.engine) model = `<b>${esc(loaded)}</b> <span class="muted" title="Served by a model server this machine's owner attached, not by llama.cpp.">· ${ready ? (hb.inference_busy ? 'working' : 'ready') : 'not answering'} · ${esc(hb.engine)}, attached</span>`;
   else model = `<b>${esc(loaded)}</b> <span class="muted">· ${hb.idle_unloaded ? 'idle, unloaded' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'}</span>`;
   const dot = !n.online ? '' : worst === 'bad' ? 'bad' : worst === 'warn' ? 'warn' : ready ? 'on' : (loaded || n.lending_to) ? 'busy' : 'idle';
@@ -113,7 +114,7 @@ function nodeRow(n, dense) {
   if (dense) {
     const [st] = nodeStatus(n, f);
     const model = n.lending_to ? `<span class="muted">Lending to ${esc(n.lending_to)}</span>` : !n.online ? `<span class="muted">${n.asleep_since ? asleepWord(n) + ' · since ' + ago(n.asleep_since) : n.last_seen ? 'Offline · seen ' + ago(n.last_seen) : 'Never connected'}</span>`
-      : f.loaded ? `<b>${esc(f.loaded)}</b> <span class="muted">· ${esc(st.toLowerCase())}${f.hb && f.hb.engine ? ' · ' + esc(f.hb.engine) + ', attached' : ''}</span>` : '<span class="muted">No model loaded</span>';
+      : f.loaded ? `<b>${esc(f.loaded)}</b> <span class="muted">· ${esc(st.toLowerCase())}${f.hb && f.hb.engine ? ' · ' + esc(f.hb.engine) + (f.hb.engine_managed ? '' : ', attached') : ''}</span>` : '<span class="muted">No model loaded</span>';
     const chip = first && first.lvl !== 'info' ? ` ${nvChips({ issues: [first] })}` : '';
     const act = n.online ? (fixIssue && fixIssue.lvl !== 'info' ? `<button class="small primary" data-act="${fixIssue.act}" data-id="${n.id}">${esc(fixIssue.fix)}</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`)
       : n.can_wake ? `<button class="small" data-act="wake" data-id="${n.id}">Wake</button>` : `<button class="small nv-chev" data-act="node-detail" data-id="${n.id}" aria-expanded="${open}" aria-controls="node-drawer" aria-label="Details for ${esc(nodeName(n))}" title="Show or hide all details and controls for this node">›</button>`;
@@ -402,6 +403,96 @@ async function saveHours(clear) {
 }
 $('hours-go').onclick = () => saveHours(false);
 $('hours-clear').onclick = () => saveHours(true);
+// ---------- optional engines ----------
+// vLLM (node_vllm.go): Outpost installs it on a node that can run it and serves Hugging Face folder
+// models with it. An attached server (node_engine.go): a model server the admin runs on the node's
+// own machine. Both are admin only; a cluster that uses neither sees one short line, or nothing.
+const nodeVLLM = (n) => ((n.hello || {}).engines || []).find((e) => e.name === 'vllm');
+const canAttach = (n) => n.online && ((n.hello || {}).features || []).includes('engine.attach');
+function verCmp(a, b) {
+  const x = String(a || '').split('.').map(Number), y = String(b || '').split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  return 0;
+}
+// vllmNewer is the vLLM version this node could update to, or ''.
+function vllmNewer(e) {
+  const v = state.vllm || {};
+  const best = verCmp(v.latest, v.tested) > 0 ? v.latest : v.tested;
+  return e && e.version && best && verCmp(best, e.version) > 0 ? best : '';
+}
+function attachBtns(n) {
+  const at = (n.hello || {}).attach;
+  if (!canAttach(n) || !at || at.remote) return '';
+  return `<button class="small" data-act="attach" data-id="${n.id}">Change…</button><button class="small" data-act="detach" data-id="${n.id}">Detach</button>`;
+}
+// engineLine is the "Engine" line of the model box. serving: a vLLM model is this node's model now.
+function engineLine(n, serving) {
+  if (!n.online) return '';
+  const e = nodeVLLM(n), parts = [];
+  let note = '';
+  if (e && e.installing) parts.push(serving ? 'updating vLLM…' : 'installing vLLM…');
+  else if (e && e.version) {
+    const nv = vllmNewer(e);
+    parts.push(`vLLM ${esc(e.version)}${serving ? '' : ' installed'}${e.bytes ? ' · ' + bytes(e.bytes) : ''}`);
+    if (nv) parts.push(`<a href="#" data-act="vllm-install" data-id="${n.id}" data-version="${esc(nv)}" title="Installed beside ${esc(e.version)}. If the new version does not start a model on this node, Outpost goes back to ${esc(e.version)} by itself.">Update to ${esc(nv)}…</a>`);
+    else parts.push(`<a href="#" data-act="vllm-check" data-id="${n.id}" title="Ask PyPI whether a newer vLLM exists${(state.vllm || {}).checked ? '. Last checked ' + ago(state.vllm.checked) : ''}">check for a newer one</a>`);
+    parts.push(`<a href="#" data-act="vllm-remove" data-id="${n.id}">Remove vLLM</a>`);
+    if (e.note) note = e.note;
+  } else if (e && e.eligible) parts.push(`vLLM can run here · <a href="#" data-act="vllm-install" data-id="${n.id}" data-version="">Install vLLM…</a>`);
+  if (!serving && canAttach(n)) parts.push(`<a href="#" data-act="attach" data-id="${n.id}" title="Use a model server that already runs on this machine, such as vLLM or Strata, instead of llama.cpp">attach a model server…</a>`);
+  if (!parts.length) return '';
+  return `<div class="sub wrap u15">Engine: ${serving ? '' : 'llama.cpp · '}${parts.join(' · ')}</div>${note ? `<div class="note warn u15">${esc(note)}</div>` : ''}`;
+}
+async function vllmInstall(id, version) {
+  const n = nodeById(id), e = nodeVLLM(n) || {};
+  const msg = e.version
+    ? `Update vLLM on ${nodeName(n)} to ${version}? It is installed beside ${e.version} (about 9 GB more while both are kept). If ${version} does not start a model on this node, Outpost goes back to ${e.version} by itself. Outpost was checked against vLLM ${(state.vllm || {}).tested || e.version}; newer versions are untried.`
+    : `Install vLLM on ${nodeName(n)}? About 9 GB is downloaded from PyPI into this node's Outpost folder; nothing else on the machine changes, and Remove vLLM deletes all of it. vLLM runs Hugging Face folder models on NVIDIA cards and serves many requests at once. Not on vLLM: memory pooling with other nodes and chat caches kept on the node. Outpost switches off vLLM's usage reporting, which would otherwise send hardware and model details to its makers: nothing about your cluster leaves your machines.`;
+  if (!await askConfirm(msg, { ok: e.version ? 'Update' : 'Install' })) return;
+  await post(`/api/nodes/${id}/engine`, { engine: 'vllm', version: version || '' });
+  toast(e.version ? 'Updating vLLM; progress shows on the node' : 'Installing vLLM; progress shows on the node');
+}
+async function vllmCheck() {
+  const r = await post('/api/engines/vllm/check');
+  toast(r.error ? `Could not check: ${r.error}` : verCmp(r.latest, r.tested) > 0 ? `vLLM ${r.latest} is out. Outpost was checked against ${r.tested}.` : `No newer vLLM than ${r.tested || r.latest}.`, 6000);
+}
+async function vllmRemove(id) {
+  const n = nodeById(id);
+  if (!await askConfirm(`Remove vLLM from ${nodeName(n)}? Its folder on the node is deleted. Folder models already downloaded stay until you clean them up.`, { ok: 'Remove', danger: true })) return;
+  await api(`/api/nodes/${id}/engine/vllm`, { method: 'DELETE' });
+  toast('Removing vLLM');
+}
+let attachNodeId = '';
+function openAttach(id) {
+  const n = nodeById(id), at = (n.hello || {}).attach || {};
+  attachNodeId = id;
+  $('attach-node').textContent = nodeName(n);
+  $('attach-url').value = at.url || '';
+  $('attach-label').value = at.label || '';
+  $('attach-model').value = at.model || '';
+  $('attach-key').value = '';
+  $('attach-key').placeholder = at.has_key ? 'A key is set. Leave empty to keep it.' : 'Leave empty if the server needs none';
+  $('attach-err').classList.add('hidden');
+  openModal('modal-attach');
+}
+$('attach-go').onclick = async () => {
+  const btn = $('attach-go');
+  $('attach-err').classList.add('hidden');
+  btn.disabled = true; btn.textContent = 'Checking the server…';
+  try {
+    await post(`/api/nodes/${attachNodeId}/attach`, { url: $('attach-url').value.trim(), key: $('attach-key').value, label: $('attach-label').value.trim(), model: $('attach-model').value.trim() });
+    $('attach-key').value = '';
+    closeModal('modal-attach'); toast('Attached. This node now uses that server.'); refresh();
+  } catch (e) { $('attach-err').textContent = e.message; $('attach-err').classList.remove('hidden'); }
+  btn.disabled = false; btn.textContent = 'Attach';
+};
+async function detachEngine(id) {
+  const n = nodeById(id);
+  if (!await askConfirm(`Detach the model server from ${nodeName(n)}? The node goes back to llama.cpp, and the server's key is deleted from the node. The server itself keeps running.`, { ok: 'Detach' })) return;
+  await api(`/api/nodes/${id}/attach`, { method: 'DELETE' });
+  toast('Detached'); refresh();
+}
+
 function nodeCard(n) {
   const h = n.hello || {}, hb = n.online ? n.heartbeat : null, cpu = h.cpu || {};
   const os = h.os ? `${h.os}/${h.arch}` : 'unknown';
@@ -423,9 +514,20 @@ function nodeCard(n) {
       <div class="row"><span class="dot ${hb && hb.rpc_endpoint ? 'on' : 'busy'}"></span><span class="grow">Lending memory to <b>${esc(n.lending_to)}</b>${hb && hb.rpc_endpoint ? '' : ' · starting'}</span></div>
       <div class="sub wrap u15">Its RAM${(h.gpus || []).length ? ' and VRAM' : ''} hold part of ${esc(n.lending_to)}'s model. Unload that model to get this node back.</div>
       ${opView(n, true)}
+    </div>` : hb && hb.engine && hb.engine_managed ? `<div class="model-box">
+      <div class="row"><span class="dot ${ready ? 'on' : 'busy'}"></span><span class="grow"><b>${esc(loaded)}</b> · ${hb.idle_unloaded ? '<span title="Stopped after sitting idle to free the GPU. It starts again on the next request, which takes a few minutes with vLLM.">idle, unloaded</span>' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'}</span>
+        <button class="small" data-act="load" data-id="${n.id}">Change…</button><button class="small" data-act="unload" data-id="${n.id}">Unload</button></div>
+      ${engineLine(n, true)}
+      <div class="sub u15" title="vLLM takes minutes to start again, so a vLLM model stays loaded unless you turn this on. The wait is the same as for llama.cpp models on this node.">Unloads when idle: ${n.engine_idle ? `${esc(n.idle_unload_effective || '1h')} · <a href="#" data-act="idle" data-id="${n.id}">change</a> · ` : 'off for vLLM · '}<a href="#" data-act="engine-idle" data-id="${n.id}" data-on="${n.engine_idle ? '' : '1'}">${n.engine_idle ? 'turn off' : 'turn on'}</a></div>
+      ${keepFreeLine(n, h)}
+      <div class="sub wrap u15">While a vLLM model is loaded it holds this node's GPU memory, so llama.cpp models cannot load here. Not on vLLM: memory pooling with other nodes and chat caches kept on the node.</div>
+      ${hb.llama_error && !ready ? `<div class="note bad u15">${esc(hb.llama_error)}</div>` : ''}
+      ${opView(n, true)}
     </div>` : hb && hb.engine ? `<div class="model-box">
-      <div class="row"><span class="dot ${ready ? 'on' : 'busy'}"></span><span class="grow">${loaded ? `<b>${esc(loaded)}</b> · ${ready ? (hb.inference_busy ? 'working' : 'ready') : 'not answering'}` : '<span class="muted">Waiting for the attached server</span>'}</span></div>
-      <div class="muted small">Served by ${esc(hb.engine)}, a model server this machine's owner attached. Outpost cannot load, change or unload models here. To go back to llama.cpp, run <code>outpost engine detach</code> on the node.</div>
+      <div class="row"><span class="dot ${ready ? 'on' : 'busy'}"></span><span class="grow">${loaded ? `<b>${esc(loaded)}</b> · ${ready ? (hb.inference_busy ? 'working' : 'ready') : 'not answering'}` : '<span class="muted">Waiting for the attached server</span>'}</span>
+        ${attachBtns(n)}</div>
+      <div class="muted small">Served by ${esc(hb.engine)}, a model server attached to this node${h.attach ? ` at <span class="mono">${esc(h.attach.url)}</span>${h.attach.has_key ? ' (key set)' : ''}` : ''}. Outpost cannot load, change or unload models here. ${h.attach && h.attach.remote ? 'It was set up on the node for a server on another machine: to go back to llama.cpp, run <code>outpost engine detach</code> on the node.' : canAttach(n) ? 'Detach to go back to llama.cpp.' : 'To go back to llama.cpp, run <code>outpost engine detach</code> on the node.'}</div>
+      ${opView(n, true)}
     </div>` : `<div class="model-box">
       <div class="row"><span class="dot ${ready ? 'on' : loaded ? 'busy' : ''}"></span><span class="grow">${loaded ? `<b>${esc(loaded)}</b> · ${hb.gpu_yielding ? '<span title="Unloaded because another program is using the GPU. It loads again after five quiet minutes.">GPU in use by another program</span>' : hb.idle_unloaded ? '<span title="Stopped after sitting idle to free memory. It loads again on the next request.">idle, unloaded</span>' : ready ? (hb.inference_busy ? 'working' : 'ready') : 'starting'}` : '<span class="muted">No model loaded</span>'}</span>
         ${n.online ? `${bestBtn(n)}<button class="small" data-act="load" data-id="${n.id}">${loaded ? 'Change' : 'Load model'}…</button>${loaded ? `<button class="small" data-act="unload" data-id="${n.id}">Unload</button>` : ''}` : ''}</div>
@@ -442,6 +544,7 @@ function nodeCard(n) {
       ${benchLine(n, loaded, ready)}
       ${n.pool_names && n.pool_names.length ? `<div class="sub wrap u15">Pooled with <b>${n.pool_names.map(esc).join(', ')}</b></div>` : ''}
       <div class="sub u15">${h.runtime ? `llama.cpp ${esc(h.runtime.build)} · ${esc(h.runtime.variant)}` : 'llama.cpp installs on first load'}${stored.length ? ' · stored: ' + stored.map((m) => `${esc(m.name)}${inUse.has(m.name) ? '' : ` <a href="#" data-act="rm-node-model" data-id="${n.id}" data-name="${esc(m.name)}" title="Delete from this node">×</a>`}`).join(', ') + (n.online ? ` · <a href="#" data-act="clean" data-id="${n.id}">clean up…</a>` : '') : ''}</div>
+      ${engineLine(n, false)}
       ${hb && hb.llama_error && !ready ? `<div class="note bad u15">${esc(hb.llama_error)}</div>` : ''}
       ${(h.missing_drivers || []).length ? `<div class="note warn u15">${h.missing_drivers.map((g) => esc(g.name || 'A GPU')).join(', ')}: found, but no Vulkan driver for ${h.missing_drivers.length > 1 ? 'them' : 'it'}, so ${h.missing_drivers.length > 1 ? 'they are' : 'it is'} not used. On the node: <code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') ? 'install the NVIDIA driver from your distribution' : 'sudo apt install mesa-vulkan-drivers'}</code>${h.missing_drivers.some((g) => g.vendor === 'nvidia') && h.missing_drivers.some((g) => g.vendor !== 'nvidia') ? ' and <code>sudo apt install mesa-vulkan-drivers</code>' : ''}, then load the model again. Other distributions: the package that provides Vulkan drivers (for example <code>mesa-vulkan-drivers</code> or <code>vulkan-radeon</code>).</div>` : ''}
       ${needsVulkan ? `<div class="note warn u15">GPU found, but no Vulkan driver, so models run on CPU. On the node: <code>sudo apt install libvulkan1 mesa-vulkan-drivers</code>, then load the model again.</div>` : ''}
@@ -873,11 +976,17 @@ function openLoad(id, prefOverride) {
   const n = nodeById(id);
   $('load-node').textContent = nodeName(n);
   $('load-err').classList.add('hidden');
-  const ready = (models && models.models || []).filter((m) => m.status === 'ready');
+  // Folder models (format "hf") run on vLLM, so they are offered only where vLLM is installed; the
+  // file type decides the engine, there is no engine picker.
+  const hasVLLM = !!(nodeVLLM(n) || {}).version;
+  const ready = (models && models.models || []).filter((m) => m.status === 'ready' && (hasVLLM || !m.format));
   const pref = prefOverride || n.load_prefs || {};
   fillProfiles(n);
-  $('load-model').innerHTML = ready.length ? ready.map((m) => `<option value="${esc(m.name)}" ${pref.name === m.name ? 'selected' : ''}>${esc(m.label || m.name)} · ${bytes(m.bytes_total)} · ${isDirect(m) ? 'node downloads' : 'from controller'}</option>`).join('')
-    : '<option value="">No models in the library yet; add one on the Models tab</option>';
+  const opt = (m) => `<option value="${esc(m.name)}" ${pref.name === m.name ? 'selected' : ''}>${esc(m.label || m.name)} · ${bytes(m.bytes_total)} · ${isDirect(m) ? 'node downloads' : 'from controller'}</option>`;
+  const gg = ready.filter((m) => !m.format), hf = ready.filter((m) => m.format);
+  $('load-model').innerHTML = !ready.length ? '<option value="">No models in the library yet; add one on the Models tab</option>'
+    : !hf.length ? gg.map(opt).join('')
+      : `<optgroup label="vLLM (Hugging Face folder models)">${hf.map(opt).join('')}</optgroup>${gg.length ? `<optgroup label="llama.cpp (GGUF files)">${gg.map(opt).join('')}</optgroup>` : ''}`;
   $('load-ngl').value = pref.gpu_layers || '';
   $('load-threads').value = pref.threads || 0;
   $('load-extra').value = (pref.extra_args || []).join(' ');
@@ -1041,6 +1150,7 @@ $('load-ctx-fit').onclick = () => {
 ['load-moe', 'load-moe-n'].forEach((id) => $(id).addEventListener('input', () => onLoadModelChange(parseInt($('load-ctx').value, 10))));
 function updateCtxHint() {
   const el = $('load-ctx-hint');
+  if (loadIsVLLM()) { el.classList.add('hidden'); return; }
   const m = (models && models.models || []).find((x) => x.name === $('load-model').value);
   const n = nodeById(loadNodeId), ctx = parseInt($('load-ctx').value, 10) || 0;
   if (!m || !n || !n.hello || !m.bytes_total || !ctx) { el.classList.add('hidden'); return; }
@@ -1062,9 +1172,40 @@ function updateCtxHint() {
   txt += exact ? ` Worked out from the model file (${cacheName} cache${slots > 1 ? `, ${slots} calls at once, each with the full context` : ''}).` : ' Rough estimate: the model file has not been read yet.';
   el.className = cls; el.textContent = txt;
 }
+// A folder model runs on vLLM: the dialog keeps the model, context and calls at once, and hides
+// everything that is a llama.cpp setting (.llama-only).
+function loadIsVLLM() {
+  const m = (models && models.models || []).find((x) => x.name === $('load-model').value);
+  return !!(m && m.format);
+}
+function vllmLoadNote(m, n) {
+  const fit = $('load-fit'), f = ((models.fits || {})[m.name] || []).find((x) => x.node_id === n.id);
+  const onNode = ((n.hello || {}).models || []).some((x) => x.name === m.name), free = (n.hello || {}).models_free_bytes || 0;
+  const cur = n.online && n.heartbeat && n.heartbeat.loaded_model;
+  let msg = !f ? 'Runs on vLLM.' : f.fit === 'no' ? `Needs about ${bytes(f.need_bytes)} of GPU memory, more than this node has. vLLM cannot put part of a model in system RAM, so it will not load.` : `Runs on vLLM and fits this node's GPU memory (needs about ${bytes(f.need_bytes)}).`;
+  let cls = f && f.fit === 'no' ? 'note bad' : 'note';
+  msg += onNode ? ' Already on this node.' : ` The node downloads ${bytes(m.bytes_total || 0)} from Hugging Face first (it needs internet access).`;
+  if (!onNode && free && m.bytes_total > free) { msg += ` The node has only ${bytes(free)} free, so this will fail.`; cls = 'note bad'; }
+  msg += ` Starting takes a few minutes${cur ? `, and ${cur} is unloaded first` : ''}.`;
+  fit.className = cls; fit.textContent = msg;
+  $('load-go').disabled = !!(f && f.fit === 'no');
+}
 function onLoadModelChange(ctx) {
   const m = (models && models.models || []).find((x) => x.name === $('load-model').value);
   const n = nodeById(loadNodeId);
+  const vl = !!(m && m.format);
+  $('modal-load').classList.toggle('vllm', vl);
+  $('load-go').disabled = false;
+  $('load-slots-label').textContent = vl ? 'Requests at once' : 'Calls at once';
+  $('load-slots').options[0].textContent = vl ? 'Automatic (vLLM batches them)' : '1 (default)';
+  if (vl && n) {
+    $('load-ctx').value = ctx || m.ctx || 8192;
+    CTX_STOPS = [2048, 4096, 8192, 16384, 32768, 65536, 131072];
+    $('load-ctx-range').max = CTX_STOPS.length - 1; $('load-ctx-max').textContent = '128K';
+    syncCtxRange(); $('load-ctx-hint').classList.add('hidden');
+    vllmLoadNote(m, n);
+    return;
+  }
   $('load-ctx').value = ctx || (m && m.ctx) || 8192;
   fillDrafts(m);
   setCtxStops(m); syncCtxRange(); updateCtxHint();
@@ -1164,6 +1305,7 @@ $('load-go').onclick = async () => {
     cache_type: $('load-cache').value, flash_attn: $('load-fa').value, draft: $('load-draft').value, parallel: parseInt($('load-slots').value, 10) || 0, split_mode: $('load-split').value,
     pool: [...document.querySelectorAll('.pool-cb:checked')].map((cb) => cb.value) };
   if (!body.name) return;
+  if (loadIsVLLM()) for (const k of Object.keys(body)) if (!['name', 'ctx', 'parallel'].includes(k)) delete body[k]; // llama.cpp settings mean nothing to vLLM
   try { await post(`/api/nodes/${loadNodeId}/load`, body); closeModal('modal-load'); toast('Setting up the model; progress shows on the node card'); refresh(); }
   catch (e) { $('load-err').textContent = e.message; $('load-err').classList.remove('hidden'); }
 };

@@ -42,6 +42,7 @@ type NodeRec struct {
 	Added       time.Time     `json:"added"`
 	Hello       *Hello        `json:"hello,omitempty"`
 	LoadPrefs   *ModelLoad    `json:"load_prefs,omitempty"`    // last model loaded from the UI
+	EngineIdle  bool          `json:"engine_idle,omitempty"`   // the idle unload also stops a vLLM model on this node (off: vLLM takes minutes to start again)
 	YieldGPU    *bool         `json:"yield_gpu,omitempty"`     // unload the model while another program uses the GPU (gpu_yield.go); nil = on (yieldOn)
 	Profiles    []LoadProfile `json:"load_profiles,omitempty"` // named load settings (load_profiles.go)
 	Pool        []string      `json:"pool,omitempty"`          // helper nodes lending memory to this node's model
@@ -134,6 +135,7 @@ type JobRec struct {
 }
 
 type Controller struct {
+	vllmUp      vllmUpdates      // newest vLLM version known (controller_vllm.go)
 	nodeGone    [2]time.Duration // tests only: grace and check interval for watchNodeGone (zero: the defaults)
 	conn        connStore        // outside MCP servers for chat (connectors.go)
 	v1State     v1StateStore     // stateful /v1/chat/completions (openai_state.go)

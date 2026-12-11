@@ -482,6 +482,10 @@ function chatWriteFold(text, secsWriting) {
 }
 // The green working bar: fills for real while the prompt is read, otherwise sweeps. The live view is rebuilt every second, which
 // would restart the sweep at its offscreen start each time (a flicker); a negative delay set after each render (inline style attributes are blocked by the CSP) resumes it at the clock's phase.
+// chatOnEngine: the node answering runs vLLM or an attached server, not llama.cpp.
+function chatOnEngine(name) {
+  return !!(name && state && (state.nodes || []).some((n) => nodeName(n) === name && n.heartbeat && n.heartbeat.engine));
+}
 function chatWorking(what, detail, pct) {
   const b = pct != null ? bar(pct, 'good') : '<div class="bar"><i class="good sweep"></i></div>';
   return `<div class="working">${b}<span><span class="w-what">${esc(what)}</span>${detail ? ' · ' + esc(detail) : ''}</span></div>`;
@@ -528,6 +532,7 @@ function chatRenderLive() {
   else if (c.think) bw = chatWorking('Thinking', `${secs(c.tThink)} s${c.tok ? ' · ' + c.tok.toLocaleString() + ' tokens' : ''}`);
   else if (c.total && c.read < c.total) bw = chatWorking('Reading your message', `${Math.round(100 * c.read / c.total)}%${c.left > 0 ? ', about ' + c.left + ' s left' : ''}`, 100 * c.read / c.total);
   else if (chatCur.loading) bw = chatWorking('Loading the model', `on ${chatCur.loading}, it was unloaded while idle`);
+  else if (chatOnEngine(c.node)) bw = chatWorking('Reading your message', `${secs(c.t0)} s`); // vLLM and attached servers report no reading progress, so the wait is timed instead
   else bw = chatWorking('Working', '');
   if (c.think) label = c.text ? `Thought for ${secs(c.tThink, c.tWrite)} s` : `Thinking… ${secs(c.tThink)} s`;
   liveHTML(`${rs}<div class="chat-answer">${chatThinkFold('live', label, c.think)}${chatWriteFold(c.text, c.tWrite ? secs(c.tWrite) : 0)}${bw}${reads}<div class="sub">${esc(c.node || '')}${rate ? ' · ' + esc(rate) : ''}</div></div>`);

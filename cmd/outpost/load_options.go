@@ -17,6 +17,7 @@ type LoadOption struct {
 	Coding    bool   `json:"coding"`
 	Vision    bool   `json:"vision"`
 	OnNode    bool   `json:"on_node"`
+	Engine    string `json:"engine,omitempty"` // "vllm": a Hugging Face folder model that vLLM serves; empty = llama.cpp
 	Fit       string `json:"fit"`
 	Need      int64  `json:"need_bytes"`
 	Group     string `json:"group"` // recommended | library | catalog
@@ -87,6 +88,9 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 	for _, m := range c.models {
 		if m.Status != "ready" || m.Embedding || m.Speech || m.Rerank || isAuxName(m.Name) {
 			continue // embedding models are not chat models (embed.go)
+		}
+		if m.Format != "" {
+			continue // vLLM folder models are loaded by hand: never ranked, placed or switched to (vllmOptionsLocked lists them for the dialog)
 		}
 		ce := catalog[m.Name]
 		add(LoadOption{Name: m.Name, Label: m.Label, Bytes: m.BytesTotal, Ctx: m.Ctx, InLibrary: true,
@@ -173,6 +177,9 @@ func (c *Controller) handleLoadOptions(w http.ResponseWriter, r *http.Request) {
 	if opts == nil {
 		opts = []LoadOption{}
 	}
+	c.mu.Lock()
+	opts = append(opts, c.vllmOptionsLocked(id)...)
+	c.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"options": opts, "build_ok": buildOK, "target_tps": saved})
 }
 

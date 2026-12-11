@@ -181,6 +181,7 @@ type Hello struct {
 	CUDABlocked       bool         `json:"-"`                         // controller only: a CUDA install failed here lately
 	MetalFailed       string       `json:"metal_failed,omitempty"`    // the Metal build did not start, so the CPU build is used
 	NoAVX2            bool         `json:"no_avx2,omitempty"`         // x86-64 CPU without AVX2: upstream macOS x64 llama.cpp crashes on it
+	Attach            *AttachInfo  `json:"attach,omitempty"`          // the model server attached to this node, if any (node_engine.go)
 	Engines           []EngineInfo `json:"engines,omitempty"`         // optional engines beside llama.cpp that this node could run or has installed (vLLM, node_vllm.go)
 	LoadedModel       string       `json:"loaded_model"`
 	RollbackTo        string       `json:"rollback_to,omitempty"`  // previous installed Outpost version
@@ -250,6 +251,9 @@ type NodeSettings struct {
 	LocalOnly bool `json:"local_only,omitempty"`
 	// SleepAfterS suspends the machine after this many idle seconds; 0 = never (sleep.go, node_sleep.go).
 	SleepAfterS int `json:"sleep_after_s,omitempty"`
+	// EngineIdle lets the idle unload (IdleUnloadS) stop a vLLM model too. Off unless the owner turns it
+	// on for the node: vLLM takes minutes, not seconds, to start again (node_vllm.go).
+	EngineIdle bool `json:"engine_idle,omitempty"`
 }
 
 // SleepAnswer is the controller's "not now" to a node.sleep_request.
@@ -456,6 +460,8 @@ type EngineInfo struct {
 	Eligible   bool   `json:"eligible,omitempty"`   // this hardware can run it
 	Why        string `json:"why,omitempty"`        // when not eligible: the reason, in plain words
 	Installing bool   `json:"installing,omitempty"` // an install is running
+	Previous   string `json:"previous,omitempty"`   // the version kept beside the one in use, to go back to
+	Note       string `json:"note,omitempty"`       // what happened to the last update, e.g. that it went back
 }
 
 // EngineInstall asks a node to install an engine (engine.install); EngineRemove to delete it (engine.remove).
@@ -463,6 +469,25 @@ type EngineInstall struct {
 	Engine  string       `json:"engine"`
 	Version string       `json:"version"`
 	Uv      *ToolInstall `json:"uv,omitempty"` // how to get uv from the controller, used when the node has none
+}
+
+// EngineAttach asks a node to use a model server running on that same machine (engine.attach), as
+// `outpost engine attach` does on the node itself; an empty URL detaches (engine.detach has no body).
+// The key travels to the node once, over the pinned link, and is kept only there.
+type EngineAttach struct {
+	URL   string `json:"url"`
+	Key   string `json:"key,omitempty"`
+	Label string `json:"label,omitempty"`
+	Model string `json:"model,omitempty"`
+}
+
+// AttachInfo is what a node says about the server attached to it (Hello.Attach). Never the key.
+type AttachInfo struct {
+	URL    string `json:"url"`
+	Label  string `json:"label"`
+	Model  string `json:"model,omitempty"`   // the model asked for; empty = the first the server lists
+	HasKey bool   `json:"has_key,omitempty"` // a key is set
+	Remote bool   `json:"remote,omitempty"`  // the address is another machine (set up on the node with --allow-remote)
 }
 
 type EngineRemove struct {
@@ -696,4 +721,4 @@ type NodePause struct {
 
 // nodeFeatures lists the controller-to-node messages added after 0.8.0, so the
 // controller can tell an older node apart instead of waiting for no answer.
-var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank"}, kvFeatures()...)
+var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "engine.attach"}, kvFeatures()...)

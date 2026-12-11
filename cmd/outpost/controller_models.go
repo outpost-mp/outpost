@@ -378,6 +378,7 @@ var hfRepoRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-
 func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		CatalogID string   `json:"catalog_id"`
+		Format    string   `json:"format"` // "hf": a Hugging Face folder model for vLLM, given by repo alone (controller_vllm.go)
 		Repo      string   `json:"repo"`
 		Files     []string `json:"files"`
 		MMProj    string   `json:"mmproj"` // optional vision projector file of a custom repo
@@ -396,7 +397,26 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 	if req.Storage == "controller" {
 		m.Storage = "controller"
 	}
-	if req.URL != "" {
+	if req.Format == modelFormatHF {
+		repo := strings.Trim(strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(req.Repo), "https://huggingface.co/"), "huggingface.co/"), "/")
+		if !hfRepoRe.MatchString(repo) {
+			writeJSON(w, 400, map[string]string{"error": "give a Hugging Face repo like owner/name"})
+			return
+		}
+		if !c.anyNodeHasVLLM() {
+			writeJSON(w, 409, map[string]string{"error": "no node has vLLM installed yet; install it on a node first, from the node's details"})
+			return
+		}
+		// Nodes download the folder themselves; a copy on the controller would be of no use to llama.cpp nodes.
+		m.Format, m.Storage, m.Repo, m.Label = modelFormatHF, "direct", repo, repo
+		m.Name = req.Name
+		if m.Name == "" {
+			m.Name = strings.ToLower(repo[strings.Index(repo, "/")+1:])
+		}
+	} else if req.Format != "" {
+		writeJSON(w, 400, map[string]string{"error": "unknown model format"})
+		return
+	} else if req.URL != "" {
 		if err := c.prepareURLModel(r.Context(), m, req.URL, req.SHA256, req.Name, req.AllowLocal); err != nil {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
@@ -933,7 +953,29 @@ func (c *Controller) handleHFFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Bytes < out[j].Bytes })
 	sort.Strings(mmprojs)
-	writeJSON(w, 200, map[string]any{"repo": repo, "groups": out, "mmproj": mmprojs})
+	res := map[string]any{"repo": repo, "groups": out, "mmproj": mmprojs}
+	if len(out) == 0 { // no GGUF: is it a folder model that vLLM could serve?
+		entries := make([]hfTreeEntry, 0, len(tree))
+		var size int64
+		for _, t := range tree {
+			entries = append(entries, hfTreeEntry{Type: t.Type, Path: t.Path, Size: t.Size})
+		}
+		if files, err := hfFolderFiles(entries, repo); err == nil {
+			pick := map[string]bool{}
+			for _, f := range files {
+				pick[f] = true
+			}
+			for _, t := range tree {
+				if pick[t.Path] {
+					size += t.Size
+				}
+			}
+			c.mu.Lock()
+			res["folder"] = map[string]any{"files": len(files), "bytes": size, "fits": c.vllmFitsLocked([]ModelFile{{Path: "model.safetensors", Bytes: size}})}
+			c.mu.Unlock()
+		}
+	}
+	writeJSON(w, 200, res)
 }
 
 func modelFilesPresent(dir string, files []ModelFile) bool {

@@ -1041,8 +1041,9 @@
 <div id="modal-load" class="overlay hidden">
   <div class="modal">
     <h3>Load a model on <span id="load-node"></span></h3>
-    <p class="hint">Outpost installs llama.cpp on the node if needed, gets the model onto the node (from Hugging Face or the controller, depending on the model), and starts it. Large models take a while the first time.</p>
-    <div id="load-prof-wrap" class="row2 hidden">
+    <p class="hint llama-only">Outpost installs llama.cpp on the node if needed, gets the model onto the node (from Hugging Face or the controller, depending on the model), and starts it. Large models take a while the first time.</p>
+    <p class="hint vllm-only">This is a Hugging Face folder model, so vLLM runs it. The node downloads it, checks it and starts vLLM with it. vLLM takes the whole model into GPU memory and a few minutes to start.</p>
+    <div id="load-prof-wrap" class="row2 hidden llama-only">
       <div><label for="load-prof">Saved settings for this node</label><select id="load-prof"></select></div>
       <div class="prof-btns"><button type="button" class="small" id="load-prof-del">Delete</button></div>
     </div>
@@ -1052,31 +1053,31 @@
     <div class="row2">
       <div><label for="load-ctx-range">Context size (tokens)</label>
         <div class="ctx-slider"><input id="load-ctx-range" type="range" min="0" max="6" step="1" aria-label="Context size"><input id="load-ctx" type="number" min="512" step="1024" aria-label="Exact context size in tokens"></div>
-        <div class="ctx-ticks" aria-hidden="true"><span>2K</span><button type="button" class="small" id="load-ctx-fit" title="Set the biggest context that fits this node's memory, leaving 10% spare">Largest that fits</button><span id="load-ctx-max">128K</span></div></div>
-      <div><label for="load-tps-r">Target speed (tokens/s)</label>
+        <div class="ctx-ticks" aria-hidden="true"><span>2K</span><button type="button" class="small llama-only" id="load-ctx-fit" title="Set the biggest context that fits this node's memory, leaving 10% spare">Largest that fits</button><span id="load-ctx-max">128K</span></div></div>
+      <div class="llama-only"><label for="load-tps-r">Target speed (tokens/s)</label>
         <div class="tps-slider"><input id="load-tps-r" type="range" min="0" max="7" step="1" aria-label="Target speed"><input id="load-tps-n" type="number" min="1" max="100" step="1" aria-label="Exact target speed in tokens per second"></div>
         <div class="tps-ticks" aria-hidden="true"><span>2</span><button type="button" class="small" id="load-tps-reset" title="Back to the default of 8 tokens/s">Default (8)</button><span>32+</span></div></div>
     </div>
-    <p id="load-tps-hint" class="hint u6"></p>
-    <div class="row2">
+    <p id="load-tps-hint" class="hint u6 llama-only"></p>
+    <div class="row2 llama-only">
       <div><label for="load-ngl">GPU layers</label><select id="load-ngl"><option value="">Automatic (fit to VRAM)</option><option value="all">All on GPU</option><option value="0">CPU only</option></select></div>
       <div><label for="load-cache">Context cache</label><select id="load-cache"><option value="">16-bit (default)</option><option value="q8_0">8-bit (half the memory)</option><option value="q4_0">4-bit (a quarter, slight quality loss)</option></select></div>
     </div>
     <div class="row2">
-      <div><label for="load-slots">Calls at once</label><select id="load-slots"><option value="0">1 (default)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></div>
+      <div><label for="load-slots" id="load-slots-label">Calls at once</label><select id="load-slots"><option value="0">1 (default)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></div>
     </div>
-    <div class="row2 hidden" id="load-moe-wrap">
+    <div class="row2 hidden llama-only" id="load-moe-wrap">
       <div><label for="load-moe">Experts in system RAM</label><select id="load-moe"><option value="">Automatic (default)</option><option value="off">Off</option><option value="all">All experts</option><option value="n">First layers only…</option></select></div>
       <div id="load-moe-n-wrap" class="hidden"><label for="load-moe-n">Layers whose experts move to RAM</label><input id="load-moe-n" type="number" min="1" max="999" value="20"></div>
       <p class="hint" id="load-moe-hint">This model is a mixture of experts. Keeping the expert weights in system RAM leaves the GPU for attention and the context cache, so a model bigger than the GPU can still run quickly. Automatic works out how many layers to move from the memory free on the node, and times the choice once against llama.cpp's own placement.</p>
     </div>
     <p id="load-ctx-hint" class="hint hidden"></p>
-    <details id="load-pool-wrap" class="hidden u6"><summary class="hint">Pool memory from other nodes (for models too big for this one)</summary>
+    <details id="load-pool-wrap" class="hidden u6 llama-only"><summary class="hint">Pool memory from other nodes (for models too big for this one)</summary>
       <p class="hint u8">Helpers lend their RAM and VRAM over your network with llama.cpp's RPC mode; this node runs the model. Helpers stop their own model while lending, and only this node's address can connect to them. Expect slower generation over a home network: best for models that would not fit otherwise. Trusted networks only: pooling traffic is neither encrypted nor authenticated beyond that IP check.</p>
       <div id="load-pool"></div>
       <div id="load-pool-preview" class="u6"></div>
     </details>
-    <details class="u6"><summary class="hint">Advanced</summary>
+    <details class="u6 llama-only"><summary class="hint">Advanced</summary>
       <div class="row2">
         <div><label for="load-threads">CPU threads (0 = automatic)</label><input id="load-threads" type="number" min="0" value="0"></div>
         <div><label for="load-extra">Extra llama-server arguments</label><input id="load-extra" placeholder="--n-cpu-moe 20" class="mono"></div>
@@ -1093,7 +1094,26 @@
     </details>
     <div id="load-tune-panel" class="note hidden"></div>
     <div class="error-msg hidden" id="load-err"></div>
-    <div class="modal-foot"><button data-close>Cancel</button><button id="load-tune" type="button" title="Time a few settings on this node and save the best as a saved setting">Tune this model…</button><button id="load-prof-save" type="button">Save these settings…</button><button class="primary" id="load-go">Load</button></div>
+    <div class="modal-foot"><button data-close>Cancel</button><button id="load-tune" type="button" class="llama-only" title="Time a few settings on this node and save the best as a saved setting">Tune this model…</button><button id="load-prof-save" type="button" class="llama-only">Save these settings…</button><button class="primary" id="load-go">Load</button></div>
+  </div>
+</div>
+
+<div id="modal-attach" class="overlay hidden">
+  <div class="modal">
+    <h3>Attach a model server on <span id="attach-node"></span></h3>
+    <p class="hint">Use a model server that already runs on this machine, such as vLLM or Strata, instead of llama.cpp. It must speak the OpenAI API. While it is attached, Outpost sends this node's work to it and cannot load, change or unload models here.</p>
+    <label for="attach-url">Address</label>
+    <input id="attach-url" class="mono" placeholder="http://127.0.0.1:8000" autocomplete="off" spellcheck="false">
+    <p class="hint">Only an address on the node's own machine (127.0.0.1 or localhost) can be set here. For a server on another machine, run <code>outpost engine attach --allow-remote</code> on the node.</p>
+    <label for="attach-key">Key</label>
+    <input id="attach-key" type="password" autocomplete="new-password" spellcheck="false">
+    <p class="hint">Sent to the node once and kept there in a file only the Outpost service can read. The controller does not keep it and it is never shown again.</p>
+    <div class="row2">
+      <div><label for="attach-label">Name shown in Outpost</label><input id="attach-label" placeholder="vLLM" autocomplete="off" maxlength="24"></div>
+      <div><label for="attach-model">Model (optional)</label><input id="attach-model" placeholder="The first one the server lists" autocomplete="off" spellcheck="false"></div>
+    </div>
+    <div class="error-msg hidden" id="attach-err"></div>
+    <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="attach-go">Attach</button></div>
   </div>
 </div>
 

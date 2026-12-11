@@ -187,7 +187,7 @@ func (c *Controller) stateView() map[string]any {
 		"version": Version, "platform": thisPlatform(), "controller_update_to": ctlUpdate, "users_multi": len(c.users) > 1,
 		"controller_rollback_to": previousVersion(c.agentDir()),
 		"fingerprint":            c.fingerprint, "advertise": c.advertise,
-		"nodes": nodes, "jobs": jobs, "releases": releases, "ops": c.nodeOps, "tool_recs": c.toolRecsLocked(),
+		"nodes": nodes, "jobs": jobs, "releases": releases, "ops": c.nodeOps, "tool_recs": c.toolRecsLocked(), "vllm": c.vllmViewLocked(),
 		"speech_ready":   c.speechReadyLocked(),
 		"has_claude_key": c.settings.AnthropicKeyEnc != "", "default_planner": c.settings.DefaultPlanner,
 		"default_cap_usd": c.settings.DefaultCapUSD, "claude_model": c.settings.ClaudeModel,
@@ -289,7 +289,7 @@ func (c *Controller) nodeSettingsLocked(n *NodeRec) NodeSettings {
 		Sandbox:      effectiveSandbox(c.settings.Sandbox, n.Sandbox),
 		StorageLimit: int64(n.StorageLimitGB * (1 << 30)), StorageFull: n.StorageFull, LocalOnly: c.settings.LocalOnly,
 		SleepAfterS:  int(sleepAfterOf(n) / time.Second),
-		KeepFreeVRAM: n.keepFreeVRAM(), KeepFreeRAM: n.keepFreeRAM()}
+		KeepFreeVRAM: n.keepFreeVRAM(), KeepFreeRAM: n.keepFreeRAM(), EngineIdle: n.EngineIdle}
 }
 
 // pushNodeSettings sends every connected node its settings again.
@@ -322,6 +322,7 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 		Sandbox      *string    `json:"sandbox"`     // "" = use the global setting; off | basic | strict
 		Labels       *[]string  `json:"labels"`
 		YieldGPU     *bool      `json:"yield_gpu"`
+		EngineIdle   *bool      `json:"engine_idle"`
 		Hours        *WorkHours `json:"hours"` // {} or from == to... see hours.go; "clear_hours" removes them
 		ClearHours   bool       `json:"clear_hours"`
 		StorageGB    *float64   `json:"storage_limit_gb"`  // 0 = no limit
@@ -427,6 +428,9 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.Labels != nil {
 		n.Labels = normLabels(*req.Labels)
+	}
+	if req.EngineIdle != nil {
+		n.EngineIdle = *req.EngineIdle
 	}
 	if req.YieldGPU != nil {
 		n.YieldGPU = req.YieldGPU
