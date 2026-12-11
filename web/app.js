@@ -161,6 +161,8 @@ function pageTitle(page) {
 async function loadMe() {
   try { me = await api('/api/me'); } catch (e) { return; }
   applyBrand(me.brand);
+  // The Run code switch of a chat not started yet shows the person's default, which arrives with this answer.
+  try { if (typeof chatButtons === 'function' && chatVisible() && !chatCur) chatButtons(); } catch (e) { /* the chat page is not drawn yet */ }
   $('nav-users').classList.toggle('hidden', me.role !== 'admin');
   renderAccount();
   document.body.classList.toggle('is-user', me.role !== 'admin');
