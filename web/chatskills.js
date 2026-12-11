@@ -4,6 +4,47 @@
 // The card prefills the same requests the Images and 3D pages send, so nothing new is needed on the controller.
 // Loaded after chat.js, images.js and cad.js. No inline styles (the CSP forbids them).
 let chatSkill = null, skillCardState = null, skillDismissed = '', skillPending = null;
+// Skills from the Skills page (skills.js): userSkills is the list from /api/skills (null until loaded); chatUserSkill is
+// a person's own or shared skill picked for the next message, sent as "skill" so its text goes with that message.
+// The two built-in skills keep their own card here (image, cad).
+let userSkills = null, chatUserSkill = null;
+const BUILTIN_SKILL_KIND = { 'image-generation': 'image', '3d-modeling': 'cad' };
+const skillIcon = (s) => (s.builtin ? (BUILTIN_SKILL_KIND[s.name] === 'image' ? '✦' : '◇') : s.mine ? '✎' : '▤');
+async function userSkillsLoad() {
+  try { userSkills = (await api('/api/skills')).skills || []; } catch (e) { userSkills = userSkills || []; return; }
+  if (chatUserSkill && !userSkills.some((x) => x.id === chatUserSkill.id && x.enabled)) chatUserSkill = null;
+  // Each enabled skill is also a slash command (/release-notes text), unless a command already has that name.
+  for (let i = CHAT_COMMANDS.length - 1; i >= 0; i--) if (CHAT_COMMANDS[i].skill) CHAT_COMMANDS.splice(i, 1);
+  for (const sk of userSkills.filter((x) => x.enabled)) {
+    if (CHAT_COMMANDS.some((c) => c.name === sk.name)) continue;
+    chatCommand(sk.name, 'Skill: ' + (sk.description.length > 70 ? sk.description.slice(0, 70) + '…' : sk.description), (arg) => skillSlash(sk, arg), { args: '<request>', when: () => !sk.builtin || !chatProject });
+    CHAT_COMMANDS[CHAT_COMMANDS.length - 1].skill = true;
+  }
+  if (typeof skillRender === 'function') skillRender();
+}
+function chatUserSkillSet(sk) {
+  chatUserSkill = sk ? { id: sk.id, name: sk.name, builtin: false, mine: sk.mine } : null;
+  if (sk) { chatSkill = null; skillCardState = null; }
+  skillRender();
+  $('chat-text').focus();
+}
+// /name text: a built-in opens its card with the text; another skill is picked and the text is sent with it.
+function skillSlash(sk, arg) {
+  const kind = sk.builtin && BUILTIN_SKILL_KIND[sk.name];
+  if (kind) { skillSet(kind); $('chat-text').value = arg; return; }
+  chatUserSkillSet(sk);
+  if (arg) { $('chat-text').value = arg; chatSend(); }
+}
+// The Skills part of the ＋ menu: the person's enabled skills, built-ins first (not in project conversations, which
+// have no picture or 3D card), then Manage skills….
+function skillMenuSkills() {
+  const list = userSkills === null ? [{ builtin: true, name: 'image-generation', enabled: true }, { builtin: true, name: '3d-modeling', enabled: true }] : userSkills.filter((x) => x.enabled);
+  const rows = list.filter((x) => !x.builtin || !chatProject).map((x) => {
+    const kind = x.builtin && BUILTIN_SKILL_KIND[x.name];
+    return `<button type="button" role="menuitem" data-sk-menu="${kind || 'u:' + esc(x.id)}"${!kind && chatUserSkill && chatUserSkill.id === x.id ? ' aria-pressed="true"' : ''}><span aria-hidden="true">${skillIcon(x)}</span> ${kind ? SKILLS[kind].title : esc(x.name)}</button>`;
+  });
+  return `<hr><div class="menu-h">Skills</div>${rows.join('')}<button type="button" role="menuitem" data-sk-menu="manage"><span aria-hidden="true">⚙</span> <span class="muted">Manage skills…</span></button>`;
+}
 const SKILLS = {
   image: { icon: '✦', name: 'Image', title: 'Make an image', hint: 'Describe the picture…', route: '#/image', page: 'image' },
   cad: { icon: '◇', name: '3D model', title: 'Make a 3D model', hint: 'Describe the part (shape and sizes in mm)…', route: '#/cad', page: 'cad' },
@@ -39,7 +80,7 @@ function cadChatOnlyAdd(id) {
 }
 
 function skillSet(k) {
-  chatSkill = k; skillCardState = null; skillRender();
+  chatSkill = k; skillCardState = null; if (k) chatUserSkill = null; skillRender();
   const t = $('chat-text'); if (k) t.placeholder = SKILLS[k].hint; else if (typeof chatPlaceholder === 'function') chatPlaceholder();
   t.focus();
 }
@@ -56,14 +97,12 @@ function skillMenuRender() {
     <button type="button" role="menuitem" data-sk-menu="run" aria-pressed="${run}"><span aria-hidden="true">▶</span> Run code${run ? ' <span class="muted">· on</span>' : ''}</button>
     <button type="button" role="menuitem" data-sk-menu="stash"><span aria-hidden="true">▦</span> Search artifacts${shChatIds().length ? ` <span class="muted">· ${shChatIds().length} on</span>` : ''}</button>
     ${typeof cnMenuItem === 'function' ? cnMenuItem() : ''}
-    ${chatProject ? '' : `<hr><div class="menu-h">Skills</div>
-    <button type="button" role="menuitem" data-sk-menu="image"><span aria-hidden="true">✦</span> Make an image</button>
-    <button type="button" role="menuitem" data-sk-menu="cad"><span aria-hidden="true">◇</span> Make a 3D model</button>`}`);
+    ${skillMenuSkills()}`);
 }
 $('chat-plus').onclick = (e) => {
   e.stopPropagation();
   const open = $('chat-plus-menu').classList.contains('hidden');
-  if (open) { skillMenuRender(); $('chat-plus-menu').classList.remove('hidden'); } else skillMenuClose();
+  if (open) { skillMenuRender(); $('chat-plus-menu').classList.remove('hidden'); if (userSkills === null) userSkillsLoad().then(() => { if (!$('chat-plus-menu').classList.contains('hidden')) skillMenuRender(); }); } else skillMenuClose();
   $('chat-plus').setAttribute('aria-expanded', String(open));
 };
 $('chat-plus-menu').addEventListener('click', (e) => {
@@ -75,6 +114,8 @@ $('chat-plus-menu').addEventListener('click', (e) => {
   else if (k === 'run') $('chat-run').click();
   else if (k === 'stash') shPickOpen();
   else if (k === 'connectors') cnPickOpen();
+  else if (k === 'manage') location.hash = '#/skills';
+  else if (k.startsWith('u:')) chatUserSkillSet((userSkills || []).find((x) => x.id === k.slice(2)) || null);
   else skillSet(k);
 });
 document.addEventListener('click', (e) => { if (!e.target.closest('.plus-wrap')) skillMenuClose(); });
@@ -83,7 +124,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') skillMenuC
 // Chips next to ＋: the chosen skill and Run code when it is on. Also the suggestion under the text.
 function skillRender() {
   const run = $('chat-run').classList.contains('on');
-  setHTML('chat-chips', (chatSkill ? `<button type="button" class="chat-pill on" data-sk-chip="skill" title="Remove" aria-label="${SKILLS[chatSkill].name} skill on. Remove">${SKILLS[chatSkill].icon} ${SKILLS[chatSkill].name} ✕</button>` : '')
+  setHTML('chat-chips', (chatUserSkill ? `<button type="button" class="chat-pill on" data-sk-chip="uskill" title="Remove" aria-label="Skill ${esc(chatUserSkill.name)} on. Remove">${skillIcon(chatUserSkill)} ${esc(chatUserSkill.name)} ✕</button>` : '') + (chatSkill ? `<button type="button" class="chat-pill on" data-sk-chip="skill" title="Remove" aria-label="${SKILLS[chatSkill].name} skill on. Remove">${SKILLS[chatSkill].icon} ${SKILLS[chatSkill].name} ✕</button>` : '')
     + (run ? '<button type="button" class="chat-pill on" data-sk-chip="run" title="Turn off" aria-label="Run code on. Turn off">▶<span class="hide-ph"> Run code</span> ✕</button>' : '')
     + shChatChips() + (typeof cnChips === 'function' ? cnChips() : ''));
   const g = !chatSkill && !skillCardState ? skillGuess($('chat-text').value) : null;
@@ -202,9 +243,11 @@ $('chat-text').addEventListener('keydown', (e) => {
   skillIntercept(e);
 }, true);
 $('chat-text').addEventListener('input', skillRender);
+// Typing "/" lists skills too: load them the first time.
+$('chat-text').addEventListener('input', () => { if (userSkills === null && $('chat-text').value.startsWith('/')) userSkillsLoad().then(() => { if (typeof cmdMenuRender === 'function') cmdMenuRender(); }); });
 $('chat-text').closest('.chat-compose').addEventListener('click', (e) => {
   const chip = e.target.closest('[data-sk-chip]');
-  if (chip) { if (chip.dataset.skChip === 'run') $('chat-run').click(); else if (chip.dataset.skChip === 'stash') shChatSet(shChatIds().filter((x) => x !== chip.dataset.id)); else if (chip.dataset.skChip === 'connector') cnSet(cnChatIds().filter((x) => x !== chip.dataset.id)); else skillSet(null); return; }
+  if (chip) { if (chip.dataset.skChip === 'run') $('chat-run').click(); else if (chip.dataset.skChip === 'stash') shChatSet(shChatIds().filter((x) => x !== chip.dataset.id)); else if (chip.dataset.skChip === 'connector') cnSet(cnChatIds().filter((x) => x !== chip.dataset.id)); else if (chip.dataset.skChip === 'uskill') chatUserSkillSet(null); else skillSet(null); return; }
   const sug = e.target.closest('[data-sk-sug]');
   if (sug) {
     if (sug.dataset.skSug === 'no') { skillDismissed = $('chat-text').value; skillRender(); return; }

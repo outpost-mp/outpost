@@ -361,7 +361,7 @@ function chatBubble(m, i, last) {
     const acts = `<div class="chat-acts">${chatVer(m, busy)}${started ? '' : `<button data-edit="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Change this message and answer again">✎ Edit</button>`}<button data-copy-msg="${i}" title="Copy the text">⧉ Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one">↩ Reply</button>`}${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
     const fwd = chatProject && chatCur.parent_id && (i === 0 || m.from) ? `<div class="pj-fwd">${EMBED ? 'Forwarded from project chat' : `<a href="#/projects/${esc(chatProject)}/chats/${esc(chatCur.parent_id)}">Forwarded from project chat</a>`} ⤴</div>` : '';
     const ago = chatProject && m.at && typeof pjAgo === 'function' ? `<div class="pj-ago">${esc(pjAgo(m.at))}</div>` : '';
-    return `<div class="bubble-row"><div class="bubble-col${chatProject ? ' pj-ucol' : ''}"><div class="bubble" data-mid="${esc(m.id)}">${chatQuoteHTML(m)}${esc(m.text)}${pics}${docs}</div>${acts}${fwd}${ago}</div></div>${pjTaskCards(m.tasks)}`;
+    return `<div class="bubble-row"><div class="bubble-col${chatProject ? ' pj-ucol' : ''}"><div class="bubble" data-mid="${esc(m.id)}">${chatQuoteHTML(m)}${esc(m.text)}${pics}${docs}</div>${m.skill_name ? `<div class="bubble-skill" title="This message was sent with a skill">Skill: <a href="#/skills/${esc(m.skill)}">${esc(m.skill_name)}</a></div>` : ''}${acts}${fwd}${ago}</div></div>${pjTaskCards(m.tasks)}`;
   }
   if (m.cmd) return chatCmdCard(m);
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
@@ -426,10 +426,10 @@ function chatPromptCard(p) {
   if (key !== chatPromptKey) { chatPromptKey = key; chatPromptAt = Date.now(); }
   const size = bytes(p.bytes), where = `<b>${esc(p.node_name)}</b>`;
   if (p.state === 'action') { // a chat tool wants to change the cluster (cluster_tools.go): yes, no or always
-    const yes = { start_task: 'Start task', load_model: 'Load it', unload_model: 'Unload it' }[p.kind] || 'Do it';
+    const yes = { start_task: 'Start task', load_model: 'Load it', unload_model: 'Unload it', save_skill: 'Save skill', make_image: 'Make it', make_3d_model: 'Make it' }[p.kind] || 'Do it';
     return `<div class="chat-prompt"><b>${esc(p.title)}</b>${p.what ? `<div class="act-what">${esc(p.what)}</div>` : ''}${p.quote ? `<div class="act-what act-quote">${esc(p.quote)}</div>` : ''}${p.note ? `<div class="act-note">${esc(p.note)}</div>` : ''}
       <div class="status">Waiting <span id="chat-prompt-left">${p.seconds}</span> s for your OK, then skipping</div>
-      <div class="btns"><button class="btn p" data-prompt="yes">${yes}</button><button class="btn" data-prompt="no">Skip</button><button class="btn" data-prompt="always" title="Do this and stop asking for this kind of action. You can undo it under Settings → Defaults.">Always allow</button></div></div>`;
+      <div class="btns"><button class="btn p" data-prompt="yes">${yes}</button><button class="btn" data-prompt="no">Skip</button>${p.no_always ? '' : '<button class="btn" data-prompt="always" title="Do this and stop asking for this kind of action. You can undo it under Settings → Defaults.">Always allow</button>'}</div></div>`;
   }
   if (p.state === 'allow') {
     const what = { vision: 'read images', coding: 'write code' }[p.need] || 'answer this';
@@ -603,15 +603,16 @@ function chatQueueRestore(c) {
   let q = null;
   try { q = JSON.parse(sessionStorage.getItem(chatQueueKey(c.id)) || 'null'); } catch (e) { q = null; }
   if (!q || q.id !== c.id || typeof q.text !== 'string') { if (q) chatQueueForget(c.id); return; }
-  if (c.busy) { chatQueued = { id: c.id, text: q.text, node: q.node || 'auto', images: q.images || [], docs: q.docs || [] }; return; }
+  if (c.busy) { chatQueued = { id: c.id, text: q.text, node: q.node || 'auto', images: q.images || [], docs: q.docs || [], skill: typeof q.skill === 'string' ? q.skill : undefined }; return; }
   chatQueueForget(c.id);
   const box = $('chat-text');
   if (box && !box.value.trim()) { box.value = q.text; toast('Your queued message was not sent. It is back in the box.', 5000); }
 }
 function chatQueueTake(text, images, docs) {
   if (chatQueued) { toast('One message is already queued. Cancel it first to queue another.', 5000); return; }
-  chatQueued = { id: chatCur.id, text, node: $('chat-node').value, images, docs };
+  chatQueued = { id: chatCur.id, text, node: $('chat-node').value, images, docs, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined };
   chatQueueSave(chatQueued);
+  if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null); // the skill goes with the queued message
   $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
   chatQueueButtons(true);
 }
@@ -629,7 +630,7 @@ async function chatQueueFlush() {
   if (!q || chatQueueSending || !chatCur || chatCur.id !== q.id || chatCur.busy) return;
   chatQueueSending = true; chatQueued = null; chatQueueForget(q.id);
   try {
-    await post(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, images: q.images, docs: q.docs });
+    await post(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, images: q.images, docs: q.docs, skill: q.skill });
     if (chatProject) chatSentAt = Date.now();
     await chatLoad(q.id);
   } catch (e) { toast('Queued message not sent: ' + e.message, 6000); $('chat-text').value = q.text; }
@@ -652,6 +653,7 @@ async function chatSend() {
   try {
     if (!chatCur) {
       const body = { text, node, images, docs };
+      if (typeof chatUserSkill !== 'undefined' && chatUserSkill) body.skill = chatUserSkill.id; // a skill picked for this message (chatskills.js)
       if (chatPendingInstr !== null) body.instructions = chatPendingInstr;
       if (chatPendingRun !== null) body.run_code = chatPendingRun;
       if (chatPendingStash.length) body.stashes = chatPendingStash;
@@ -660,13 +662,15 @@ async function chatSend() {
       if (chatProject && EMBED_PARENT) body.parent_id = EMBED_PARENT; // a new thread in the pane
       const r = await post('/api/chats', body);
       $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
+      if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
       if (chatProject) chatSentAt = Date.now();
       if (EMBED) { location.replace(`#/projects/${chatProject}/chats/${r.id}`); embedTell({ thread: r.id }); return; }
       location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id + (node === 'research' && chatRsPane() ? '/research' : ''); // Research opens in the pane
       return;
     }
-    await post(`/api/chats/${chatCur.id}/messages`, { text, node, images, docs, reply_to: chatReplyTo || undefined });
+    await post(`/api/chats/${chatCur.id}/messages`, { text, node, images, docs, reply_to: chatReplyTo || undefined, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined });
     chatReplySet('');
+    if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
     $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
     if (chatProject) chatSentAt = Date.now();
     await chatLoad(chatCur.id);

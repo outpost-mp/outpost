@@ -289,6 +289,11 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		final := round >= rounds || chatChars(msgs) > budget
 		if ts.cluster != nil {
 			defs = append(defs, toolDefs(ts.cluster.conn.takeExpanded())...) // all_tools was called last round
+			// a skill loaded last round allows make_image or make_3d_model
+			for _, t := range ts.cluster.skills.takeExpanded() {
+				known[t.Name] = true
+				defs = append(defs, toolDefs([]agentTool{t})...)
+			}
 		}
 		spec := InferenceSpec{Messages: msgs, Params: InferenceParams{MaxTokens: maxOut}}
 		if !final {

@@ -200,7 +200,7 @@ function refreshIcons() {
     l.replaceWith(c);
   });
 }
-const PAGES = ['image', 'cad', 'task', 'chat', 'scheduled', 'projects', 'project', 'stash', 'nodes', 'models', 'spending', 'settings', 'users'];
+const PAGES = ['image', 'cad', 'task', 'chat', 'scheduled', 'projects', 'project', 'stash', 'skills', 'nodes', 'models', 'spending', 'settings', 'users'];
 let page = 'chat', pageArg = null;
 // EMBED: this page is a project thread shown in a frame in the project page's side pane (project.js pjFrame).
 // It shows only that conversation; any other address it would open goes to the page around it.
@@ -246,7 +246,7 @@ function route() {
   if (m[1] === 'tasks' && m[2] && !/^#\/tasks\/[\w-]+\/full/.test(location.hash) && matchMedia('(min-width: 900px)').matches) { taskToProject(m[2]); return; }
   const from = page === 'project' ? pageArg : page === 'task' && taskDetail && taskDetail.id === pageArg ? taskDetail.project_id || '' : null; // where a New task opened from here should file its task
   page = m[1] === 'tasks' && m[2] ? 'task' : m[1] === 'projects' && m[2] ? 'project' : m[1] === 'project' ? 'projects' : PAGES.includes(m[1]) ? m[1] : 'chat'; // the root address (and any unknown one) opens Chat
-  pageArg = page === 'task' || page === 'chat' || page === 'project' || page === 'stash' ? m[2] || null : null;
+  pageArg = page === 'task' || page === 'chat' || page === 'project' || page === 'stash' || page === 'skills' ? m[2] || null : null;
   const pm = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/tasks\/([\w-]+)/);
   if (pm && !matchMedia('(min-width: 900px)').matches) { location.replace('#/tasks/' + pm[1] + '/full'); return; } // too narrow for a pane: the task's own page
   const cm = page === 'chat' && location.hash.match(/^#\/chat\/[\w-]+\/tasks\/([\w-]+)/);
@@ -264,7 +264,7 @@ function route() {
   if (typeof pjPlaceTask === 'function') pjPlaceTask();
   if (typeof pjPlaceChat === 'function') pjPlaceChat();
   document.querySelectorAll('.side-nav a, .side-projects').forEach((a) => a.classList.toggle('active', a.dataset.tab === (page === 'project' ? 'projects' : page)));
-  document.querySelector('.page-plain').classList.toggle('hidden', !['scheduled', 'projects', 'stash', 'nodes', 'models', 'spending', 'settings', 'users'].includes(page));
+  document.querySelector('.page-plain').classList.toggle('hidden', !['scheduled', 'projects', 'stash', 'skills', 'nodes', 'models', 'spending', 'settings', 'users'].includes(page));
   document.title = pageTitle(page === 'task' ? '' : ({ new: 'New task', image: 'New image', cad: 'New 3D model' }[page] || page[0].toUpperCase() + page.slice(1)));
   refreshIcons();
   clampHints();
@@ -279,6 +279,7 @@ function route() {
   if (page === 'users') loadUsers();
   if (page === 'chat' && !(chatCur && chatWant === pageArg && !chatProject && pageArg)) chatOpen(pageArg); // moving between a chat's tasks does not reload the chat
   if (page === 'stash') stashRoute();
+  if (page === 'skills') skillsRoute();
   if (page === 'project') projectRoute();
   if (typeof imgRoute === 'function') imgRoute(page);
   if (typeof cadRoute === 'function') cadRoute(page);

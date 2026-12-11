@@ -32,7 +32,7 @@ const (
 	actUnload    = "unload_model"
 )
 
-var actionKinds = []string{actStartTask, actLoadModel, actUnload}
+var actionKinds = []string{actStartTask, actLoadModel, actUnload, toolMakeImage, toolMake3D}
 
 // clusterSystem is added to the system message when the cluster tools are on.
 const clusterSystem = "\n\nYou can look at the cluster and act on it with tools (cluster_status, list_models, list_tasks, task_status, task_files, estimate_speed, and for some people start_task, load_model, unload_model). " +
@@ -66,6 +66,7 @@ type clusterTools struct {
 	conn      *connectorTools
 	noCluster bool
 	connSrc   map[string]bool // connectors whose replies are in this answer
+	skills    *skillTools     // skills_chat.go; nil when skills are off
 	flag      *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
 }
 
@@ -196,11 +197,11 @@ func (ct *clusterTools) tools() []agentTool {
 	if ct.conn != nil {
 		out = append(out, ct.conn.defs...)
 	}
-	return out
+	return append(out, ct.skills.tools()...)
 }
 
 func (ct *clusterTools) has(name string) bool {
-	return slices.Contains(ct.names(), name) || ct.conn.has(name) || (name == connAllTools && ct.conn.shortlisted())
+	return slices.Contains(ct.names(), name) || ct.conn.has(name) || (name == connAllTools && ct.conn.shortlisted()) || ct.skills.has(name)
 }
 
 // system is the text added to the system message for these tools.
@@ -209,6 +210,7 @@ func (ct *clusterTools) system() string {
 	if !ct.noCluster {
 		s = clusterSystem
 	}
+	s += ct.skills.system()
 	if ct.conn != nil {
 		s += connectorSystem
 		if ct.conn.shortlisted() {
@@ -243,6 +245,9 @@ func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) st
 	}
 	if !ct.has(call.Name) {
 		return "Error: this tool is not available to the person you are talking to."
+	}
+	if ct.skills.has(call.Name) {
+		return clipTool(ct.skills.run(ctx, ct, call.Name, args), capChars, "ask for something narrower")
 	}
 	if call.Name == connAllTools {
 		ct.note("Listed all connector tools")

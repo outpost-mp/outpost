@@ -28,7 +28,7 @@ async def main():
             await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-plus"); await pg.wait_for_timeout(600)
             # menu
             await pg.click("#chat-plus"); await pg.wait_for_selector("#chat-plus-menu:not(.hidden)")
-            assert await pg.locator("#chat-plus-menu [data-sk-menu]:not([data-sk-menu=connectors])").count() == 6
+            assert await pg.locator("#chat-plus-menu [data-sk-menu]:not([data-sk-menu=connectors]):not([data-sk-menu=manage]):not([data-sk-menu^='u:'])").count() == 6
             await pg.screenshot(path=S + f"menu-{name}.png")
             await pg.keyboard.press("Escape"); assert await pg.locator("#chat-plus-menu.hidden").count() == 1
             # Run code starts off in a new chat; the menu turns it on and shows a chip, the chip turns it off again
