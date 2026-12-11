@@ -331,7 +331,7 @@ type chatReq struct {
 	ReplyTo string        `json:"reply_to"` // a message of this chat to quote (follow-ups only)
 	// Instructions (new chats only): nil takes the default from Settings.
 	Instructions *string  `json:"instructions"`
-	RunCode      *bool    `json:"run_code"`   // new chats only: nil starts a plain chat with Run code on when some node allows commands; true or false decides
+	RunCode      *bool    `json:"run_code"`   // new chats only: nil takes the owner's default (off until they switched Run code on); true or false decides
 	Need         string   `json:"need"`       // coding | vision | general: answer for this need (Auto only)
 	Stashes      []string `json:"stashes"`    // new chats only: stashes to search
 	Connectors   []string `json:"connectors"` // new chats only: connectors to use (connectors.go)
@@ -410,10 +410,10 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case req.RunCode != nil:
 		ch.RunCode = *req.RunCode
-	case req.ProjectID == "" && req.ParentID == "" && !req.Command && len(c.confinedNodes(c.execNodesForOwner(ch.Owner))) > 0:
-		// Run code is on from the start when the owner has a node that allows commands and confines them
-		// (chat_run.go); on any other node it runs only after the owner switches it on.
-		ch.RunCode, ch.RunCodeAuto = true, true
+	case req.ParentID == "" && !req.Command:
+		// Off unless the owner switched Run code on before: their last choice is the default for new chats
+		// and project conversations (runCodeDefault). Nothing turns it on for them.
+		ch.RunCode = c.runCodeDefault(ch.Owner)
 	}
 	if req.Instructions != nil {
 		ch.Instructions = clipChatInstructions(*req.Instructions)

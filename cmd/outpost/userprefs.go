@@ -18,6 +18,9 @@ type UserPrefs struct {
 	DefaultPlanner   string  `json:"default_planner,omitempty"`
 	// AlwaysAllow are the kinds of cluster action the person said "Always allow" to on a chat card (cluster_tools.go).
 	AlwaysAllow []string `json:"always_allow,omitempty"`
+	// RunCode: new chats and project conversations start with Run code on. Off until the person switches Run
+	// code on somewhere; the switch they last set is kept here (chat_run.go).
+	RunCode bool `json:"run_code,omitempty"`
 }
 
 // prefsFor returns the defaults that apply to the person: their own, else the cluster's.
@@ -40,6 +43,34 @@ func (c *Controller) prefsFor(uid string) (chatInstr, taskInstr, planner string)
 		}
 	}
 	return
+}
+
+// runCodeDefault: whether the person's new chats start with Run code on. It is off until they switch it on
+// themselves; without an account record it is the cluster's setting.
+func (c *Controller) runCodeDefault(uid string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if u := c.userByIDLocked(ownerID(uid)); u != nil {
+		return u.Prefs.RunCode
+	}
+	return c.settings.RunCodeDefault
+}
+
+// setRunCodeDefault records the person's last choice of the Run code switch as their default for new chats.
+func (c *Controller) setRunCodeDefault(uid string, on bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if u := c.userByIDLocked(ownerID(uid)); u != nil {
+		if u.Prefs.RunCode != on {
+			u.Prefs.RunCode = on
+			c.saveUsersLocked()
+		}
+		return
+	}
+	if c.settings.RunCodeDefault != on {
+		c.settings.RunCodeDefault = on
+		c.saveSettingsLocked()
+	}
 }
 
 // setChatInstrDefault makes text the person's default for new chats. Without an account record (the old
@@ -67,12 +98,20 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 		TaskInstructions *string   `json:"task_instructions"`
 		DefaultPlanner   *string   `json:"default_planner"`
 		AlwaysAllow      *[]string `json:"always_allow"` // the whole list; only kinds of cluster action (cluster_tools.go)
+		RunCode          *bool     `json:"run_code"`     // new chats start with Run code on
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req) != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
 		return
 	}
 	me := c.me(r)
+	if req.RunCode != nil { // works without accounts too (the cluster's setting then)
+		c.setRunCodeDefault(me.ID, *req.RunCode)
+		if req.ChatInstructions == nil && req.TaskInstructions == nil && req.DefaultPlanner == nil && req.AlwaysAllow == nil {
+			writeJSON(w, 200, c.prefsView(me.ID))
+			return
+		}
+	}
 	if req.DefaultPlanner != nil {
 		p := strings.TrimSpace(*req.DefaultPlanner)
 		if p != "" {
@@ -141,8 +180,9 @@ func (c *Controller) prefsView(uid string) map[string]any {
 	defer c.mu.Unlock()
 	out := map[string]any{"chat_instructions": "", "task_instructions": "", "default_planner": "", "always_allow": []string{},
 		"cluster_chat_instructions": c.settings.ChatInstructions, "cluster_task_instructions": c.settings.Instructions,
-		"cluster_default_planner": c.settings.DefaultPlanner}
+		"cluster_default_planner": c.settings.DefaultPlanner, "run_code": c.settings.RunCodeDefault}
 	if u := c.userByIDLocked(ownerID(uid)); u != nil {
+		out["run_code"] = u.Prefs.RunCode
 		if v := u.Prefs.ChatInstructions; v != nil {
 			out["chat_instructions"] = *v
 		}

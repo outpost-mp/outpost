@@ -62,6 +62,7 @@ type Settings struct {
 	InstanceName        string         `json:"instance_name,omitempty"`       // brand.go: name shown in the sidebar and tab title; blank = Outpost
 	InstanceAccent      string         `json:"instance_accent,omitempty"`     // brand.go: accent preset id; blank = the default blue
 	APICORSOrigins      []string       `json:"api_cors_origins,omitempty"`    // browser origins allowed to call /v1, /anthropic and /ollama (api_core.go)
+	RunCodeDefault      bool           `json:"run_code_default,omitempty"`    // new chats start with Run code on, for a controller without accounts (userprefs.go)
 	ChatInstructions    string         `json:"chat_instructions,omitempty"`   // default instructions for new chats (chat_versions.go)
 	ChatPersonas        []ChatPersona  `json:"chat_personas,omitempty"`       // named instruction sets a chat can start from (chat_personas.go)
 	PoolingEnabled      *bool          `json:"pooling_enabled,omitempty"`     // memory pooling (llama.cpp RPC); nil until decided, then off unless a pool already existed
