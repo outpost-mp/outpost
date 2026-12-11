@@ -116,9 +116,14 @@ var settingOffers = []offerDef{
 			s.chat.mu.Lock()
 			on := s.chat.RunCode
 			s.chat.mu.Unlock()
-			return !on && len(c.execNodes()) > 0 // with no node that allows commands, the switch would not help
+			// Offered with no node that allows commands too: the page then says so and shows the way to the
+			// Nodes page (chatRunHint in web/chat.js), instead of the person hearing nothing.
+			return !on
 		},
-		hint: func(*Controller) string {
+		hint: func(c *Controller) string {
+			if len(c.execNodes()) == 0 {
+				return "This chat may run code on a node that allows commands. No online node allows them now; you are shown where to switch that on."
+			}
 			return "This chat may run code on a node that allows commands, in the same sandbox as task tests."
 		},
 		apply: func(_ *Controller, s offerScope) error {

@@ -141,6 +141,7 @@ async function offerAnswer(card, act) {
     const r = await post('/api/setting-offer', body);
     card.remove();
     if (act === 'apply') toast(r.retried ? 'Turned on. Answering again…' : 'Turned on');
+    if (act === 'apply' && body.key === 'run_code' && typeof chatRunHint === 'function' && !execCount()) chatRunHint(); // no node allows commands: say so
     if (kind === 'chat' && typeof chatLoad === 'function' && typeof chatVisible === 'function' && chatVisible()) { await chatLoad(id); }
     if (kind === 'project' && typeof pjFetch === 'function' && page === 'project') pjFetch(true);
   } catch (e) { toast(e.message); card.querySelectorAll('button').forEach((b) => { b.disabled = false; }); }

@@ -18,8 +18,8 @@ type UserPrefs struct {
 	DefaultPlanner   string  `json:"default_planner,omitempty"`
 	// AlwaysAllow are the kinds of cluster action the person said "Always allow" to on a chat card (cluster_tools.go).
 	AlwaysAllow []string `json:"always_allow,omitempty"`
-	// RunCode: new chats and project conversations start with Run code on. Off until the person switches Run
-	// code on in a chat or in Settings (Defaults); only Settings turns it off again (chat_run.go).
+	// RunCode: new chats and project conversations start with Run code on. Off unless the person selected it
+	// in Settings (Defaults); the switch in a chat changes that chat only and never this (chat_run.go).
 	RunCode bool `json:"run_code,omitempty"`
 }
 

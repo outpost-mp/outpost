@@ -233,24 +233,26 @@ function chatButtons() {
   $('chat-run').setAttribute('aria-label', 'Run code');
   chatPolishButtons();
 }
-// A new chat starts with Run code as the person's default says (Settings, Defaults; off until they switch it on once).
-// Switching it on anywhere sets that default; switching it off changes only the chat in front of them.
+// The Run code switch belongs to one chat. A chat not started yet shows the person's default (Settings, Defaults; off
+// unless they selected it there); flipping the switch never changes that default.
 function chatRunPending() { return chatPendingRun !== null ? chatPendingRun : !!(me && me.prefs && me.prefs.run_code); }
-function chatRunRemember(on) { if (on && me && me.prefs) me.prefs.run_code = true; }
 async function chatRunToggle() {
-  if (!chatCur) {
-    chatPendingRun = !chatRunPending(); chatRunRemember(chatPendingRun); chatButtons(); if (chatPendingRun) chatRunHint();
-    if (chatPendingRun) post('/api/me/prefs', { run_code: true }).catch(() => {}); // on becomes the default for later chats
-    return;
-  }
+  if (!chatCur) { chatPendingRun = !chatRunPending(); chatButtons(); if (chatPendingRun) chatRunHint(); return; }
   try {
     const r = await post(`/api/chats/${chatCur.id}/runcode`, { on: !chatCur.run_code });
-    chatCur.run_code = !chatCur.run_code; chatRunRemember(chatCur.run_code); chatButtons();
+    chatCur.run_code = !chatCur.run_code; chatButtons();
     if (chatCur.run_code) chatRunHint(r.langs);
   } catch (e) { toast(e.message); }
 }
-function chatRunHint(langs) {
-  if (!execCount()) { toast('Run code is on, but no online node allows commands. Turn on Allow commands for a node on the Nodes page.', 6000); return; }
+// Run code was switched on. With no node that allows commands nothing can run, so say so and offer the way to the
+// Nodes page, where an admin turns on Allow commands for a node (each node has its own switch, off at first).
+async function chatRunHint(langs) {
+  if (!execCount()) {
+    if (me.role !== 'admin') { toast('Run code is on, but no online node allows commands. Ask an admin to turn on Allow commands for a node.', 6000); return; }
+    const go = await askShow({ title: 'No node allows commands', body: 'Run code is on for this chat, but nothing can run yet: no online node allows commands. Turn on Allow commands for a node on the Nodes page.', yes: 'Open Nodes', no: 'Close' });
+    if (go) location.hash = '#/nodes';
+    return;
+  }
   toast(langs && langs.length ? `Run code on: the model can run ${langs.join(', ')}` : 'Run code on', 3500);
 }
 $('chat-run').onclick = chatRunToggle;

@@ -448,11 +448,6 @@ func (c *Controller) handleChatRunCode(w http.ResponseWriter, r *http.Request) {
 	ch.RunCode, ch.RunCodeAuto = req.On, false
 	ch.saveLocked()
 	ch.mu.Unlock()
-	if req.On {
-		// Switching it on is the person saying they want it: their new chats and projects start with it on from
-		// now. Switching it off changes this chat only; the default is turned off in Settings (Defaults).
-		c.setRunCodeDefault(c.me(r).ID, true)
-	}
 	taskLive.changed("chat_" + ch.ID)
 	writeJSON(w, 200, map[string]any{"ok": true, "langs": c.runLangNames()})
 }
