@@ -117,6 +117,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `chatskills.py` | Chat skills: slim sidebar, the ＋ menu, skill chip, suggestion and confirm card, the Run code switch. |
 | `dropzone.py` | Drag and drop of release binaries onto the update bar's Details panel. |
 | `nodebulk.py` | Nodes page tick boxes and bulk bar: ticking a box does not open the details panel, Pause and Resume on the real rig node, History in the details; 12 simulated nodes in light, dark and phone width (set `NODEBULK_OUT` for screenshots). |
+| `nodesettings.py` | Node details panel and All settings window: quick settings, Changed from the defaults with Reset, the window's address, search, Changed switch, Esc, Allow commands from the window and the `?focus=exec` link on the real rig node; 12 simulated nodes in dark, light and phone width (set `NODESET_OUT` for screenshots). |
 | `manynodes.py` | Not a test: helper that the "many nodes" scripts import to simulate N nodes in the browser. |
 | `nodesscale.py` | Nodes page with many simulated nodes: filter bar, summary strip, update chips, compact rows, details panel. |
 | `browserpass.py` | Browser pass: every page and every Settings section in dark, light and phone width; reports script errors, console errors and sideways overflow, and saves screenshots (`BROWSERPASS_OUT`). |
@@ -263,37 +264,49 @@ step says, plus `sw_vers` and `uname -m`. Logs are in `/Library/Application Supp
 `node-console.log`). Report the results as a numbered list (pass, fail or skipped for each step).
 
 1. **Service (RC).** `sudo launchctl print system/io.outpost.node | head -20` shows it running;
-   `/Library/LaunchDaemons/io.outpost.node.plist` and `/usr/local/bin/outpost` exist; `/usr/local/bin/outpost version`
-   matches the version on the Nodes page. *Send back:* the output and the last 50 lines of `node.log`.
+   `/Library/LaunchDaemons/io.outpost.node.plist` and `/usr/local/bin/outpost` exist. The running version is the
+   newest copy in the agent folder, not `/usr/local/bin/outpost` (which stays at the installed version): `ps -axo pid,command
+   | grep "agent/outpost-"` shows a version that matches the Nodes page. Reading `node.log` needs `sudo`; without it,
+   use the node's **Logs** in the UI (lines since the last start). *Send back:* the output and the last 50 lines of `node.log`.
 2. **Local Network (RC, then Mark).** RC: `node.log` has no `no route to host`, and **Check cluster** (or
    `curl` of `/api/state` with the lab token) shows the Mac online with its file-sharing port (8444) reachable.
    Mark: look in **System Settings > Privacy & Security > Local Network** for `outpost`, and say whether macOS ever
    showed a "find devices on local networks" prompt. *Send back:* the Check cluster lines for the Mac and a screenshot of the list.
-3. **Keep-awake (RC).** `pgrep -fl caffeinate` shows `caffeinate -i -w <pid>` with the node's pid;
+3. **Keep-awake (RC).** `pgrep -fl caffeinate` shows exactly **one** `caffeinate -i -w <pid>` with the node's pid (before the
+   2026-12-11 fix each update or rollback added one more; recheck the count after step 5);
    `pmset -g assertions | grep -i PreventUserIdleSystemSleep` lists caffeinate. Over the next night, `pmset -g log |
-   grep -iE "sleep|wake" | tail -30` should show no system sleep while the node ran. *Send back:* those outputs.
+   grep -iE "sleep|wake" | tail -30` should show no system sleep while the node ran. This only proves something if
+   `pmset -g | grep " sleep"` is not 0 (a Mac set never to sleep stays awake without caffeinate). *Send back:* those outputs.
 4. **Metal and speed (RC, then Mark).** RC: the node's GPU in `/api/state` is the Apple GPU (`backend` `metal`).
-   Load a 3B to 8B GGUF fully on the GPU and time a 256-token reply through the `/v1` API with the lab token
-   (2026-11-29 on 1.0.13 measured about 27 tok/s; far below that means Metal is not used from the system service).
-   The llama-server log lines (`ggml_metal_init`, `offloaded N/N layers to GPU`) confirm it. Mark: watch the GPU meter
+   Load a 3B to 8B GGUF fully on the GPU, on this Mac only (`/v1` cannot pick a node, so a model loaded on
+   two nodes may answer from the other one), and time a 256-token reply with the lab token. 2026-12-11 on
+   1.5.2-dev: 25.5 tok/s with a 3B Q4_K_M; far below that means Metal is not used. Newer llama.cpp builds no longer
+   log `ggml_metal_init` or `offloaded N/N layers`, so confirm with the `eval time ... tokens per second` line and
+   GPU use during the reply (`ioreg -r -d 1 -w 0 -c IOAccelerator | grep -o '"Device Utilization %"=[0-9]*'`, about 90%). Mark: watch the GPU meter
    on the node card move during a reply. *Send back:* tok/s, the llama-server lines, and a screenshot of the card.
 5. **Update and rollback (RC).** With a newer build available, update this node from the Nodes page update
    **Details** (or let the per-system first-node rollout pick it: it is the only Mac Apple Silicon node, so it is its
    own first node). Expect it offline briefly, back on the new version within 15 minutes, with no prompt on the Mac.
-   Then **Roll back to vX** in Details: it returns on the old version. Snapshot rules for the lab VMs still apply if the
+   Then **Roll back to vX** in Details: it returns on the old version. A rollback sets the cluster's update
+   hold to the version you left (automatic install then skips it); clear it in **Settings > Updates** afterwards if
+   that is not wanted. Snapshot rules for the lab VMs still apply if the
    controller is updated too. *Send back:* both versions and `node.log` around each restart.
 6. **Add node dialog (RC).** Open **Nodes > Add node** and pick the **Linux / macOS** tab (or call the same endpoint
-   the dialog uses): `darwin-arm64` is listed as present, and the command serves the release matching the
-   controller's own version when the stored programs are newer (PR 516). Do not paste the command yet.
+   the dialog uses): `darwin-arm64` is listed as present. On the **Stable** channel the command serves the release
+   matching the controller's own version when the stored programs are newer (PR 516); on the dev channel it serves
+   the newest stored build, so that part can only be checked on a stable controller. Do not paste the command yet.
    *Send back:* the dialog text or the endpoint's JSON.
 7. **Menu bar item (Mark).** The Outpost item shows in the menu bar for the signed-in user; status, Pause and Quit
-   work; **Start Outpost** after Quit asks for an administrator password and brings the node back. *Send back:* a
-   screenshot and `tray.log` from **Settings > Storage and backup > Download diagnostics**.
+   work; **Start Outpost** after Quit asks for an administrator password and brings the node back. Before the 2026-12-11 fix
+   `~/Library/Logs/Outpost/tray-console.log` said "no node config in /Library/Application Support/outpost/node; join
+   first" and the item never started; check that line is gone on a build with the fix. *Send back:* a screenshot,
+   that file, and `tray.log` from **Settings > Storage and backup > Download diagnostics**.
 8. **Reboot with nobody signed in (Mark).** Restart the Mac and leave it at the login window: the node comes back
    online on the Nodes page by itself within a few minutes. (Claude Desktop and Remote Control stop until someone
    signs in.) *Send back:* the time it came back, or `node-console.log` if it did not.
 9. **Uninstall and one-paste re-install (RC, only with Mark's OK: the lab node goes offline).**
-   `sudo /usr/local/bin/outpost uninstall node` prints that the service was removed and the data kept; the plist is gone,
+   Run uninstall with the running agent copy (from step 1), not the older `/usr/local/bin/outpost`:
+   `sudo "/Library/Application Support/outpost/node/agent/outpost-<version>" uninstall node` prints that the service was removed and the data kept; the plist is gone,
    `pgrep -x outpost` shows nothing, `/Library/Application Support/outpost/node` and `/usr/local/bin/outpost` remain.
    Then paste the one-paste command from step 6 (asks for the password once): "Downloading Outpost for darwin-arm64",
    the service is back, and the **same** node returns online with its models. `curl` sets no quarantine flag, so no

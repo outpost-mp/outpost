@@ -15,8 +15,8 @@ const box = {
   nodeFacts: (n) => ({ h: n.hello || {}, dot: 'ok' }), nodeStatus: () => ['online', 'ok'],
 };
 vm.createContext(box);
-// nodeCard and nodeJobs need the whole page; this test is about the panel around them.
-vm.runInContext(src + '\nnodeCard = () => "<div class=card></div>"; nodeJobs = () => "";\nthis.api = { renderNodeDrawer, open: (id) => { nodeDrawer = id; } };', box);
+// nodeCard, nodePanel (nodesettings.js) and nodeJobs need the whole page; this test is about the panel around them.
+vm.runInContext(src + '\nnodeCard = () => "<div class=card></div>"; nodePanel = () => "<div class=card></div>"; nodeJobs = () => "";\nthis.api = { renderNodeDrawer, open: (id) => { nodeDrawer = id; } };', box);
 const A = box.api;
 let failed = 0, n = 0;
 function ok(name, cond, info) { n++; if (!cond) { failed++; console.error(`FAIL ${name}${info ? '\n  ' + info : ''}`); } }

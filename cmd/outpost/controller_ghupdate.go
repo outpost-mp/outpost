@@ -792,7 +792,9 @@ func (c *Controller) handleGitHubHold(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, c.ghView())
 }
 
-var holdVersionRe = regexp.MustCompile(`^\d+(\.\d+){1,3}$`)
+// holdVersionRe accepts a release ("1.5.2") or a branch build ("1.5.2-dev.93"), which a rollback on the
+// dev channel sets and the lab check must be able to put back.
+var holdVersionRe = regexp.MustCompile(`^\d+(\.\d+){1,3}(-[0-9A-Za-z]+(\.[0-9A-Za-z]+){0,3})?$`)
 
 // handleGitHubChannel switches between Stable ("") and a branch, then checks at once.
 func (c *Controller) handleGitHubChannel(w http.ResponseWriter, r *http.Request) {

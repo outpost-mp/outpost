@@ -764,6 +764,69 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .nd-head .small { min-width: 32px; }
 .nd-body { padding: 14px 16px 24px; }
 .nd-body > .card { margin: 0; } .nd-body > .card > .node-top { display: none; }
+/* Node settings (nodesettings.js): the panel's quick settings and changes, and the All settings window. */
+.nset-h { font-size: 11.5px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); margin: 16px 0 6px; }
+.nset-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.nset-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.nset-row:last-child { border-bottom: 0; }
+.nset-l { display: flex; flex-direction: column; min-width: 0; } .nset-l small { color: var(--muted); font-size: 12px; line-height: 1.35; }
+.nset-v { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.nset-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 2px; }
+.nset-none { margin-top: 10px; }
+.nset-stor { margin-bottom: 4px; }
+.nset-all { width: 100%; margin-top: 16px; }
+.nset-foot { margin-top: 12px; }
+.nset-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
+.nset-seg button { border: 0; border-radius: 0; padding: 3px 10px; font-size: 12.5px; background: transparent; color: var(--muted); }
+.nset-seg button + button { border-left: 1px solid var(--line); }
+.nset-seg button.on { background: var(--tint); color: var(--ink); opacity: 1; cursor: default; }
+.nset-sw { position: relative; display: inline-block; width: 34px; height: 20px; margin: 0; flex: none; cursor: pointer; }
+.nset-sw input { position: absolute; opacity: 0; inset: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; }
+.nset-sw i, .nset-tog i { position: absolute; inset: 0; border-radius: 999px; background: var(--bar); border: 1px solid var(--line); transition: background .12s; pointer-events: none; }
+.nset-sw i::after, .nset-tog i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: left .12s; }
+.nset-sw input:checked + i, .nset-tog.on i { background: var(--accent-fill); border-color: var(--accent-fill); }
+.nset-sw input:checked + i::after, .nset-tog.on i::after { left: 16px; background: #fff; }
+.nset-sw input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
+.nset-tog { position: relative; width: 34px; height: 20px; padding: 0; border: 0; background: none; flex: none; }
+.nset-ov { align-items: center; padding: 3vh 16px; }
+.nset-ov > .modal.nset { width: min(1180px, 100%); height: min(860px, 94vh); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.nset-top { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.nset-headi { display: flex; align-items: center; gap: 8px; min-width: 0; } .nset-name { font-size: 16px; } .nset-headi .small { min-width: 32px; }
+.nset-main { display: grid; grid-template-columns: 200px minmax(0, 1fr); flex: 1; min-height: 0; }
+.nset-side { border-right: 1px solid var(--line); padding: 12px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.nset-side input { margin-bottom: 8px; }
+.nset-nav-i { display: flex; align-items: center; justify-content: space-between; text-align: left; border: 0; background: none; padding: 6px 10px; border-radius: 7px; color: var(--ink); width: 100%; }
+.nset-nav-i:hover { background: var(--tint); } .nset-nav-i.none { color: var(--muted); opacity: .6; }
+.nset-n { font-size: 11px; padding: 0 7px; border-radius: 999px; background: var(--tint); color: var(--accent); }
+.nset-body { overflow-y: auto; padding: 14px 16px 24px; overscroll-behavior: contain; }
+.nset-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.nset-one { max-width: 760px; } .nset-count { margin-bottom: 10px; }
+.nset-sec { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 14px; scroll-margin-top: 8px; }
+.nset-sec h3 { margin: 0; padding: 10px 14px; font-size: 14px; border-bottom: 1px solid var(--line); }
+.nset-sec .nset-row { grid-template-columns: minmax(150px, 1.35fr) minmax(0, 1fr) auto; padding: 9px 14px; }
+.nset-sec .nset-l small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; }
+.nset-row select { width: auto; max-width: 100%; }
+.nset-sec .nset-v { justify-content: flex-start; }
+.nset-sec .nset-row.wide { grid-template-columns: minmax(0, 1fr) auto; }
+.nset-row.wide .nset-w { grid-column: 1 / -1; min-width: 0; }
+.nset-row.wide .nset-w .stor { margin: 4px 0 0; }
+.nset-a { display: flex; gap: 8px; align-items: center; justify-content: flex-end; white-space: nowrap; font-size: 13px; }
+.nset-def { color: var(--muted); font-size: 12px; }
+.nset-row.focus { background: var(--tint); box-shadow: inset 3px 0 0 var(--accent); }
+.nset-l mark { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inherit; border-radius: 3px; }
+.nset-sec .sub { margin: 0; }
+@media (max-width: 1000px) { .nset-cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 700px) {
+  /* Phone: the window fills the screen; sections become chips above one column. */
+  .nset-ov { padding: 0; } .nset-ov > .modal.nset { width: 100%; height: 100%; border-radius: 0; border: 0; }
+  .nset-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .nset-main > * { min-width: 0; }
+  .nset-side { border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; flex-wrap: wrap; gap: 6px; overflow: visible; }
+  .nset-side input { flex: 1 0 100%; margin-bottom: 2px; } #nset-nav { display: flex; gap: 6px; overflow-x: auto; flex: 1 0 100%; min-width: 0; }
+  .nset-nav-i { width: auto; white-space: nowrap; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 12.5px; }
+  .nset-sec .nset-row { grid-template-columns: minmax(0, 1fr) auto; } .nset-sec .nset-v { grid-column: 1 / -1; grid-row: 2; }
+  .nset-sec .nset-row .nset-a { grid-column: 2; grid-row: 1; }
+  .nset-top .nset-of { display: none; }
+}
 /* The panel overlays the page at every width; the list underneath does not move. */
 @media (max-width: 1100px) { .nv-row { grid-template-columns: 180px minmax(0, 1fr) 150px 210px; } .nv-row > .r { display: none; } }
 @media (max-width: 860px) {
@@ -1961,7 +2024,7 @@ body.is-user [data-admin] { display: none !important; }
 
 /* A plain user looks at the cluster but cannot change it: controls on the Nodes and Models pages and in node details are greyed
    and inert (the controller refuses the requests too). Looking things up (details, filters, search, job list) keeps working. */
-body.is-user :is([data-page="nodes"], [data-page="models"], #node-drawer) :is(button, select, input, textarea, summary):not([data-act="node-detail"]):not([data-act="node-chip"]):not([data-act="node-drawer-close"]):not([data-act="node-drawer-go"]):not([data-act="label-filter"]):not([data-act="node-select"]):not([data-act="open-job"]):not([data-act="cat-filter"]):not(#cat-search) { pointer-events: none; opacity: .45; }
+body.is-user :is([data-page="nodes"], [data-page="models"], #node-drawer, #modal-nset) :is(button, select, input, textarea, summary):not([data-act^="nset-"]):not(#nset-q):not([data-act="node-detail"]):not([data-act="node-chip"]):not([data-act="node-drawer-close"]):not([data-act="node-drawer-go"]):not([data-act="label-filter"]):not([data-act="node-select"]):not([data-act="open-job"]):not([data-act="cat-filter"]):not(#cat-search) { pointer-events: none; opacity: .45; }
 body.is-user #btn-add, body.is-user #btn-check, body.is-user #btn-best-all { display: none; }
 .ro-banner { display: none; }
 body.is-user .ro-banner { display: block; margin: 0 0 12px; }

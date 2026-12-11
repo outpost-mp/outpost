@@ -48,11 +48,12 @@ async def main():
             await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(800)
             await pg.goto(U + "/#/nodes"); await pg.wait_for_timeout(800)
             await pg.locator("button[data-act=node-detail]").first.click(); await pg.wait_for_selector("#node-drawer:not(.hidden)")
+            await pg.click("#node-drawer .nset-all"); await pg.wait_for_selector("#modal-nset:not(.hidden)")  # the line lives in All settings
             await pg.wait_for_timeout(500)
             want = {"slower": "GPU slower than CPU (3.9 vs 22 tok/s)", "faster": "GPU 96 tok/s, CPU 21 tok/s",
                     "skipped": "GPU speed not checked"}[case]
-            line = pg.locator("#node-drawer .sub", has_text=want)
-            assert await line.count() == 1, (case, await pg.locator("#node-drawer").inner_text())
+            line = pg.locator("#nset-body .sub", has_text=want)
+            assert await line.count() == 1, (case, await pg.locator("#nset-body").inner_text())
             await line.scroll_into_view_if_needed()
             name = f"{case}-{scheme}" + ("-phone" if size[0] < 500 else "")
             await pg.screenshot(path=S + name + ".png")
