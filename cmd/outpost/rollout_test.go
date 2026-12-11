@@ -206,3 +206,42 @@ func TestRolloutFirstNodeFallsBackToNext(t *testing.T) {
 		t.Fatalf("first nodes %s", got)
 	}
 }
+
+// The model check must not trust a status report kept from before the node restarted: it still says
+// "ready" while the node reloads, and a call sent on it fails with inference_unavailable.
+func TestCheckCanaryModelNeedsFreshReport(t *testing.T) {
+	c := rolloutRig(t)
+	w := rolloutModelWait
+	rolloutModelWait = 300 * time.Millisecond
+	t.Cleanup(func() { rolloutModelWait = w })
+	back := time.Now()
+	set := func(hb *Heartbeat) {
+		c.mu.Lock()
+		c.lastHB["a"] = hb
+		c.mu.Unlock()
+	}
+	// Ready, but received before the node came back: waits, then reports the model did not load.
+	set(&Heartbeat{LoadedModel: "m", InferenceRdy: true, recv: back.Add(-time.Minute)})
+	if err := c.checkCanaryModel("a", back); err == nil || !strings.Contains(err.Error(), "did not load again") {
+		t.Fatalf("stale report: %v", err)
+	}
+	// Fresh but still loading: same.
+	set(&Heartbeat{LoadedModel: "m", InferenceRdy: false, recv: time.Now()})
+	if err := c.checkCanaryModel("a", back); err == nil || !strings.Contains(err.Error(), "did not load again") {
+		t.Fatalf("loading report: %v", err)
+	}
+	// Fresh and ready: goes on to the call (the fake node never answers, so the call itself fails).
+	set(&Heartbeat{LoadedModel: "m", InferenceRdy: true, recv: time.Now()})
+	if err := c.checkCanaryModel("a", back); err == nil || !strings.Contains(err.Error(), "a model call failed") {
+		t.Fatalf("fresh report: %v", err)
+	}
+	// A report that turns fresh and ready while waiting is accepted.
+	set(&Heartbeat{LoadedModel: "m", InferenceRdy: true, recv: back.Add(-time.Minute)})
+	go func() {
+		time.Sleep(80 * time.Millisecond)
+		set(&Heartbeat{LoadedModel: "m", InferenceRdy: true, recv: time.Now()})
+	}()
+	if err := c.checkCanaryModel("a", back); err == nil || !strings.Contains(err.Error(), "a model call failed") {
+		t.Fatalf("late fresh report: %v", err)
+	}
+}

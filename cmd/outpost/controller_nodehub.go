@@ -219,6 +219,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 	case "node.heartbeat":
 		var hb Heartbeat
 		if json.Unmarshal(env.Body, &hb) == nil {
+			hb.recv = time.Now()
 			c.lastHB[nodeID] = &hb
 			c.recordHistLocked(nodeID, &hb, time.Now())
 			if !env.TS.IsZero() {

@@ -277,7 +277,7 @@ func (c *Controller) runRollout(infos []canaryInfo, versions []string, rest []st
 			}
 			log.Printf("rollout: first node %s back on v%s after %s", in.name, version, time.Since(began).Round(time.Millisecond))
 			c.setRolloutChecking(in, version)
-			if err := c.checkCanary(in.id, in.hadModel, in.exec); err != nil {
+			if err := c.checkCanary(in.id, in.hadModel, in.exec, time.Now()); err != nil {
 				results[i] = result{err, "check"}
 			}
 		}(i)
@@ -357,14 +357,14 @@ func (c *Controller) waitCanaryBack(id, version string) error {
 
 // checkCanary runs the quick checks on the updated node. The model call (after its model is
 // loaded again) and the test command do not depend on each other, so they run side by side.
-func (c *Controller) checkCanary(id string, hadModel, exec bool) error {
+func (c *Controller) checkCanary(id string, hadModel, exec bool, since time.Time) error {
 	var wg sync.WaitGroup
 	var modelErr, execErr error
 	if hadModel {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			modelErr = c.checkCanaryModel(id)
+			modelErr = c.checkCanaryModel(id, since)
 		}()
 	}
 	if exec {
@@ -381,14 +381,17 @@ func (c *Controller) checkCanary(id string, hadModel, exec bool) error {
 	return execErr
 }
 
-func (c *Controller) checkCanaryModel(id string) error {
+// since is when the node came back on the new version: only a status report received after it counts.
+// The controller keeps a node's last report across its restart, and that stale one still says the model
+// is ready while the node is in fact reloading it, so a call sent on it fails with inference_unavailable.
+func (c *Controller) checkCanaryModel(id string, since time.Time) error {
 	start := time.Now()
 	deadline := start.Add(rolloutModelWait)
 	for {
 		c.mu.Lock()
 		hb := c.lastHB[id]
 		c.mu.Unlock()
-		if hb != nil && hb.InferenceRdy && hb.LoadedModel != "" {
+		if hb != nil && hb.recv.After(since) && hb.InferenceRdy && hb.LoadedModel != "" {
 			break
 		}
 		if time.Now().After(deadline) {
