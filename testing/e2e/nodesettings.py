@@ -1,6 +1,7 @@
 """Node details panel and All settings window (web/nodesettings.js). On the real rig node: the panel's quick settings,
 Changed from the defaults with Reset, the window (address, search, Changed switch, Esc), Allow commands from the window,
-and the deep link #/nodes/<id>/settings?focus=exec. Then 12 simulated nodes for screenshots in dark, light and phone
+the deep link #/nodes/<id>/settings?focus=exec, and the Settings table (#/nodes?view=settings&focus=exec, Set… on ticked
+nodes, a cell opening the window). Then 12 simulated nodes for screenshots in dark, light and phone
 width (set NODESET_OUT for them). Run against the rig (sh testing/e2e/run.sh up)."""
 import asyncio, os, json, sys
 from playwright.async_api import async_playwright
@@ -88,6 +89,19 @@ async def main():
         await pg.wait_for_selector("#nset-body .nset-row.focus[data-key=exec]")
         await pg.reload(); await pg.wait_for_selector("#nset-body .nset-row.focus[data-key=exec]", timeout=15000)
         await pg.click("#modal-nset [data-act=nset-close]"); await pg.wait_for_selector("#modal-nset.hidden", state="attached")
+        # Settings table: the address marks a column, a cell opens the window, Set… changes the ticked nodes
+        await pg.goto(U + "/#/nodes?view=settings&focus=exec"); await pg.wait_for_selector("#nodes table.nst th.nst-focus[data-col=exec]")
+        await pg.wait_for_function("() => location.hash === '#/nodes'")
+        await pg.check("#nodes table.nst .nk-box"); await pg.click("#node-bulk [data-nk=set]"); await pg.wait_for_selector("#modal-nkset:not(.hidden)")
+        await pg.select_option("#nkset-key", "idle"); await pg.fill("#nkset-val", "20m"); await pg.click("#nkset-go")
+        await pg.wait_for_function(f"() => fetch('/api/state').then(r => r.json()).then(s => s.nodes.find(n => n.id === '{nid}').idle_unload === '20m')", timeout=10000)
+        await pg.wait_for_function("() => /20m/.test(document.querySelector('#nodes table.nst td[data-focus=idle] b')?.textContent || '')", timeout=10000)
+        await pg.check("#nodes table.nst .nk-box"); await pg.click("#node-bulk [data-nk=set]"); await pg.wait_for_selector("#modal-nkset:not(.hidden)")
+        await pg.select_option("#nkset-key", "idle"); await pg.click("#nkset-reset")
+        await pg.wait_for_function(f"() => fetch('/api/state').then(r => r.json()).then(s => !s.nodes.find(n => n.id === '{nid}').idle_unload)", timeout=10000)
+        await pg.click("#nodes table.nst td[data-focus=sandbox]"); await pg.wait_for_selector("#nset-body .nset-row.focus[data-key=sandbox]")
+        await pg.keyboard.press("Escape")
+        await pg.click("#node-view-toggle [data-node-view=list]"); await pg.wait_for_selector("#nodes .nv-row[data-id]")
         assert await pg.evaluate(POST, [f"/api/nodes/{nid}/settings", {"exec_enabled": was_exec}]) == 200
         assert not errs, errs
         await ctx.close()
@@ -108,6 +122,18 @@ async def main():
             await pg.fill("#nset-q", "")
             await pg.click("#nset-nav [data-sec=engine]"); await pg.wait_for_timeout(600)
             await shot(pg, f"engine-{name}")
+            if scheme != "dark" or w < 500: pass
+            else:
+                await pg.keyboard.press("Escape"); await pg.wait_for_timeout(200); await pg.keyboard.press("Escape")  # the window, then the panel
+                await pg.wait_for_selector("#node-drawer.hidden", state="attached")
+                await pg.click("#node-view-toggle [data-node-view=settings]"); await pg.wait_for_selector("#nodes table.nst")
+                for i in (2, 3, 5): await pg.locator("#nodes table.nst .nk-box").nth(i).check()
+                await shot(pg, "table-dark")
+                await pg.click("#node-bulk [data-nk=set]"); await pg.wait_for_selector("#modal-nkset:not(.hidden)")
+                await pg.select_option("#nkset-key", "idle"); await pg.fill("#nkset-val", "30m"); await pg.wait_for_timeout(200)
+                await shot(pg, "bulkset-dark")
+                await pg.click("#modal-nkset [data-close]")
+                await pg.click("#node-view-toggle [data-node-view=list]")
             assert not errs, errs
             await ctx.close()
         await b.close()

@@ -212,6 +212,18 @@ Each node's window has an address, `#/nodes/<node id>/settings`, so it can be bo
 
 The *Detailed list* view (turned on in Settings) still shows every node's full card with all settings inline.
 
+**Settings table.** The *Settings* switch at the top of the Nodes page (List | Settings) shows one row per node
+and one column per common setting: model control, unload when idle, memory kept free, yield the GPU, allow
+commands, sandbox, sleep when idle, working hours, storage limit, target speed, vLLM and an attached server.
+Values changed from the default are bold. Clicking a value opens that node's **All settings…** window at that
+setting. Tick nodes (or *Select all N shown*) and press **Set…** in the bar to change one setting on all of them
+at once: pick the setting, type or choose the value (the dialog lists each ticked node's current value) and
+press **Apply**, or **Reset to default**. Turning Allow commands on for several nodes asks first. Changes go
+four nodes at a time and the bar reports any node that failed. The table has an address too:
+`#/nodes?view=settings&focus=<column>` opens it with that column marked for a few seconds, for example
+`focus=exec` (the chat's Run code alert links there when no node allows commands). The table is meant for
+desktop widths; on a phone it scrolls sideways.
+
 ## Several nodes at once, and a node's history
 
 **Select nodes.** Every row on the Nodes page has a tick box, and each group (Needs attention, Healthy, Offline) has a *select all* beside its title. Once something is ticked, a bar appears above the list: **Pause…**, **Resume**, **Wake**, **Unload model**, **Update** and **Restart**, each with the number of ticked nodes it applies to (for example Wake only counts offline nodes that can be woken). *Select all N shown* follows the filters, so "Offline" plus "Select all" plus Wake wakes every sleeping node. Unload and Restart ask once before they run; Pause now asks if work is running. The actions use the same routes as the buttons in a node's details, four nodes at a time, and a line under the bar says how many finished and names each node that failed and why. Only the nodes that fit an action are touched.

@@ -185,6 +185,7 @@ function renderNodeSettings() {
 }
 // The address decides whether the window is open: #/nodes/<id>/settings[?focus=<key>].
 function nodeSettingsRoute() {
+  if (/^#\/nodes\?/.test(location.hash)) nsetTableRoute();
   const m = location.hash.match(/^#\/nodes\/([\w.-]+)\/settings(?:\?focus=([\w-]+))?$/);
   if (!m) { nsetWant = null; if (!$('modal-nset').classList.contains('hidden')) { nset.closing = true; closeModal('modal-nset'); nset.closing = false; } nset.id = null; return; }
   nsetWant = { id: m[1], focus: m[2] || '' };
@@ -241,3 +242,99 @@ document.addEventListener('click', (e) => {
     case 'nset-reset': nsetReset(id, el.dataset.key).then(refresh); break;
   }
 });
+
+// ---------- the Settings table: every node's settings in one table (Nodes page, List / Settings) ----------
+// Bold = changed from the default. A click on a cell opens that node's window at that setting. Tick boxes
+// feed the bulk bar (node-actions.js), whose Set… changes one setting on every ticked node.
+// Address: #/nodes?view=settings&focus=<column> opens this view with that column marked (a chat's Run code
+// alert uses focus=exec when no node allows commands).
+const NSET_COLS = [['control', 'Model control'], ['idle', 'Unloads idle'], ['keepfree', 'Keep free'], ['yield', 'Yield GPU'], ['exec', 'Commands'], ['sandbox', 'Sandbox'],
+  ['sleep', 'Sleeps'], ['hours', 'Works'], ['usage', 'Storage limit'], ['speed', 'Target speed'], ['vllm', 'vLLM'], ['attach', 'Model server']];
+let nstFocus = '', nstFocusUntil = 0;
+function nsetCell(n, key, r) {
+  const h = n.hello || {};
+  switch (key) {
+    case 'control': return nsetManual(n) ? 'Manual' : 'Automatic';
+    case 'idle': return n.idle_unload_effective || '1h';
+    case 'keepfree': return nsetKeepFree(n) || 'None';
+    case 'yield': return r ? (n.yield_gpu !== false ? 'On' : 'Off') : '';
+    case 'exec': return n.exec_enabled ? 'Allowed' : 'Off';
+    case 'sandbox': return n.exec_enabled ? (n.sandbox || 'Default') : '';
+    case 'sleep': return r ? (n.sleep_after ? 'After ' + n.sleep_after : 'Never') : '';
+    case 'hours': return n.hours ? hoursText(n.hours) : 'Any time';
+    case 'usage': return n.storage_limit_gb ? `${+n.storage_limit_gb.toFixed(1)} GB` : 'None';
+    case 'speed': return `${+(n.target_tps || 8)} tok/s`;
+    case 'vllm': { const e = nodeVLLM(n); return e ? (e.installing ? 'Installing' : e.version ? e.version : e.eligible ? 'Can install' : '') : ''; }
+    case 'attach': return h.attach ? ((n.heartbeat || {}).engine || h.attach.label || 'Attached') : '';
+  }
+  return '';
+}
+function nodeSettingsTable(ns) {
+  const live = Date.now() < nstFocusUntil ? nstFocus : '';
+  const th = NSET_COLS.map(([k, t]) => `<th class="${k === live ? 'nst-focus' : ''}" data-col="${k}">${t}</th>`).join('');
+  const rows = ns.map((n) => {
+    const rs = {}; nsetRows(n).forEach((r) => { rs[r.key] = r; });
+    const f = nodeFacts(n);
+    const td = NSET_COLS.map(([k, t]) => {
+      const r = rs[k], v = nsetCell(n, k, r);
+      return `<td class="${k === live ? 'nst-focus' : ''}${v ? '' : ' muted'}" data-act="nset-open" data-id="${esc(n.id)}" data-focus="${k}" title="${esc(t)} on ${esc(nodeName(n))}${r && r.changed ? ' (changed; default: ' + esc(r.def) + ')' : ''}">${v ? (r && r.changed ? `<b>${esc(v)}</b>` : `<span class="muted">${esc(v)}</span>`) : '—'}</td>`;
+    }).join('');
+    return `<tr data-id="${esc(n.id)}"><td class="nst-box">${nkBox(n)}</td><td class="nst-name" data-act="nset-open" data-id="${esc(n.id)}"><span class="dot ${f.dot}"></span> <b>${esc(nodeName(n))}</b></td>${td}</tr>`;
+  }).join('');
+  return `<div class="nst-note sub">Bold: changed from the default. Click a value to change it, or tick nodes and use <b>Set…</b> to change one setting on all of them.</div>
+    <div class="nv-box nst-wrap"><table class="nst"><thead><tr><th class="nst-box">${nkGroupBox(ns).replace(' select all', '')}</th><th>Node</th>${th}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+// #/nodes?view=settings&focus=<column>
+function nsetTableRoute() {
+  const m = location.hash.match(/^#\/nodes\?(.+)$/);
+  if (!m) return;
+  const q = new URLSearchParams(m[1]);
+  if (q.get('view') === 'settings') { nodeView = 'settings'; nodeDrawer = null; }
+  const f = q.get('focus') || '';
+  if (f && NSET_COLS.some(([k]) => k === f)) { nstFocus = f; nstFocusUntil = Date.now() + 6000; setTimeout(() => { if (page === 'nodes') renderNodes(); }, 6100); }
+  history.replaceState(null, '', '#/nodes');
+  if (state) renderNodes();
+  setTimeout(() => { const c = document.querySelector('#nodes th.nst-focus'); if (c) c.scrollIntoView({ block: 'nearest', inline: 'center' }); }, 50);
+}
+
+// Set… in the bulk bar: one setting on every ticked node.
+const NKSET = {
+  control: { label: 'Model control', opts: [['auto', 'Automatic'], ['manual', 'Manual']], body: (v) => ({ model_control: v }), reset: { model_control: 'auto' } },
+  idle: { label: 'Unloads when idle', ph: 'For example 30m or 2h; 0 means never', body: (v) => ({ idle_unload: v.trim() }), reset: { idle_unload: '' } },
+  keepfree: { label: 'Keep memory free for other programs', ph: 'GB of GPU memory, GB of RAM: for example 4, 8', body: (v) => { const p = v.split(/[,\s]+/).filter(Boolean).map(Number); if (!p.length || p.length > 2 || p.some((x) => !(x >= 0))) throw new Error('Use numbers of GB, like 4 or 4, 8'); return { keep_free_vram_gb: p[0], keep_free_ram_gb: p[1] || 0 }; }, reset: { keep_free_vram_gb: 0, keep_free_ram_gb: 0 } },
+  yield: { label: 'Yield GPU to other programs', opts: [['1', 'On'], ['0', 'Off']], body: (v) => ({ yield_gpu: v === '1' }), reset: { yield_gpu: true } },
+  exec: { label: 'Allow commands', opts: [['1', 'Allowed'], ['0', 'Off']], body: (v) => ({ exec_enabled: v === '1' }), reset: { exec_enabled: false } },
+  sandbox: { label: 'Sandbox', opts: [['', 'Default (Settings)'], ['strict', 'strict'], ['basic', 'basic'], ['off', 'off']], body: (v) => ({ sandbox: v }), reset: { sandbox: '' } },
+  sleep: { label: 'Sleeps when idle', ph: 'For example 30m or 2h; empty means never', body: (v) => ({ sleep_after: v.trim() }), reset: { sleep_after: '' } },
+  usage: { label: 'Storage limit', ph: 'GB; 0 means no limit', body: (v) => { const x = parseFloat(v); if (!(x >= 0)) throw new Error('Use a number of GB, like 200'); return { storage_limit_gb: x }; }, reset: { storage_limit_gb: 0 } },
+  speed: { label: 'Target speed', ph: 'tok/s; 8 is the default', body: (v) => { const x = parseFloat(v); if (!(x > 0)) throw new Error('Use a number of tokens per second, like 8 or 20'); return { target_tps: x === 8 ? 0 : x }; }, reset: { target_tps: 0 } },
+};
+function nksetFill() {
+  const k = $('nkset-key').value, d = NKSET[k], ns = nkPickedNodes();
+  const sel = $('nkset-sel'), txt = $('nkset-val');
+  sel.classList.toggle('hidden', !d.opts); txt.classList.toggle('hidden', !!d.opts);
+  if (d.opts) sel.innerHTML = d.opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+  else { txt.placeholder = d.ph || ''; txt.value = ''; }
+  const now = ns.map((n) => { const r = nsetRows(n).find((x) => x.key === k); const v = nsetCell(n, k, r); return `${esc(nodeName(n))}: ${v ? esc(v) : 'n/a'}${r && !r.changed ? ' (default)' : ''}`; });
+  setHTML('nkset-now', `Now: ${now.join(' · ')}`);
+  $('nkset-err').classList.add('hidden');
+}
+function openBulkSet() {
+  const ns = nkPickedNodes();
+  if (!ns.length) return;
+  $('nkset-count').textContent = `${ns.length} node${ns.length === 1 ? '' : 's'}`;
+  if (!$('nkset-key').options.length) $('nkset-key').innerHTML = Object.entries(NKSET).map(([k, d]) => `<option value="${k}">${esc(d.label)}</option>`).join('');
+  nksetFill();
+  openModal('modal-nkset');
+}
+async function nksetGo(reset) {
+  const k = $('nkset-key').value, d = NKSET[k], ns = nkPickedNodes();
+  let body;
+  try { body = reset ? d.reset : d.body(d.opts ? $('nkset-sel').value : $('nkset-val').value); } catch (e) { $('nkset-err').textContent = e.message; $('nkset-err').classList.remove('hidden'); return; }
+  if (k === 'exec' && body.exec_enabled && !await askConfirm(`Allow commands on ${ns.length} node${ns.length === 1 ? '' : 's'}? Tasks, tests and chats with Run code may then run shell commands there, inside each node's sandbox.`, { ok: 'Allow' })) return;
+  closeModal('modal-nkset');
+  nkRun(`${d.label}${reset ? ': default' : ''}`, ns, (n) => post(`/api/nodes/${n.id}/settings`, body));
+}
+$('nkset-key').addEventListener('change', nksetFill);
+$('nkset-go').onclick = () => nksetGo(false);
+$('nkset-reset').onclick = () => nksetGo(true);
