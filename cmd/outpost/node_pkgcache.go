@@ -179,6 +179,7 @@ func (n *Node) wipeCaches() {
 	removeTree(n.cacheRoot())
 	removeTree(n.pkgStoreDir())
 	removeTree(n.sandboxCacheDir())
+	removeTree(n.kvDir()) // chat caches (node_kvcache.go): sealed, but this node is leaving
 }
 
 // retireCache copies the verified packages out of a task cache, then deletes it.

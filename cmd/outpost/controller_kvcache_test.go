@@ -48,6 +48,11 @@ func TestKVContinues(t *testing.T) {
 	if kvContinues(with(m("assistant", "a2"), m("user", "secret")), with(m("assistant", "a2"))) {
 		t.Error("a removed message of the person must end the cache")
 	}
+	// Auto-continue's own "continue" message is not in the stored chat afterwards.
+	cont := with(m("assistant", "half an answer"), m("user", chatContinueAsk))
+	if !kvContinues(cont, with(m("assistant", "the whole answer"), m("user", "u3"))) {
+		t.Error("an answer that was continued automatically must keep its cache")
+	}
 	// The same text in another role is not the same message.
 	if kvMarks([]ChatMessage{m("user", "x")})[0][1:] == kvMarks([]ChatMessage{m("assistant", "x")})[0][1:] {
 		t.Error("the role is not part of the mark")

@@ -14,9 +14,10 @@ package main
 //     each request of that chat; the node holds it in memory only while that
 //     chat's cache sits on a slot, and never writes or logs it.
 //   - llama-server can only write a plain file, so it is pointed at a private
-//     folder in RAM (/dev/shm). The node seals from there to disk and deletes
-//     the RAM copy. Nothing unsealed is written to a disk. Nodes without such
-//     a folder (Windows, macOS) do not offer the feature.
+//     folder in RAM (under /run, never /dev/shm, which the commands a node
+//     runs can read: node_kvcache_linux.go). The node seals from there to disk
+//     and deletes the RAM copy. Nothing unsealed is written to a disk. Nodes
+//     without such a folder (Windows, macOS) do not offer the feature.
 //   - deleting the chat deletes its key on the controller, which makes every
 //     copy unreadable, and the controller also tells the nodes to delete the
 //     file ("kv.drop").
@@ -73,7 +74,7 @@ var (
 	kvMaxAge       = 30 * 24 * time.Hour // a cache no chat came back for is deleted after this
 	kvStopBudget   = 20 * time.Second    // the most an unload waits for caches to be saved
 	kvCallTimeout  = 3 * time.Minute     // one save or restore inside llama-server
-	kvSpareRAM     = int64(1 << 30)      // RAM left free while a plain copy sits in /dev/shm
+	kvSpareRAM     = int64(1 << 30)      // RAM left free while a plain copy sits in the RAM folder
 	kvGuessPerTok  = int64(256 << 10)    // bytes of cache per token until a save has shown the real figure
 )
 
@@ -144,6 +145,32 @@ func (n *Node) kvBytes(except string) int64 {
 		}
 	}
 	return sum
+}
+
+// kvNoteDrop remembers that the controller dropped a chat's cache (id "" means
+// every chat), whatever server is or is not running, so nothing that was
+// already under way writes its file afterwards.
+func (n *Node) kvNoteDrop(id string) {
+	n.kvDropMu.Lock()
+	defer n.kvDropMu.Unlock()
+	if id == "" {
+		n.kvGoneAll = time.Now()
+		n.kvGone = nil // covered by the time
+		return
+	}
+	if n.kvGone == nil || len(n.kvGone) > 50000 {
+		n.kvGone = map[string]bool{}
+	}
+	n.kvGone[id] = true
+}
+
+// kvIsDropped: the chat was dropped, or every chat was dropped after this
+// chat's cache came onto its slot at since. The controller never uses a
+// dropped id again.
+func (n *Node) kvIsDropped(id string, since time.Time) bool {
+	n.kvDropMu.Lock()
+	defer n.kvDropMu.Unlock()
+	return n.kvGone[id] || !n.kvGoneAll.Before(since)
 }
 
 // kvForget tells the model manager that a chat's file is gone, so a cache
@@ -220,11 +247,13 @@ func (n *Node) kvWipeSession() {
 func (n *Node) kvDrop(d KVDrop) {
 	var ids []string
 	if d.All {
+		n.kvNoteDrop("")
 		n.kvForget("", true)
 	} else {
 		for _, id := range d.IDs {
 			if validKVID(id) {
 				ids = append(ids, id)
+				n.kvNoteDrop(id)
 				n.kvForget(id, true)
 			}
 		}
@@ -303,6 +332,7 @@ type kvSlot struct {
 	tokens  int
 	busy    bool
 	last    time.Time
+	since   time.Time // when this chat's cache came onto the slot
 }
 
 // kvState belongs to one llama-server process. Everything in it is guarded by llamaMgr.mu.
@@ -315,17 +345,6 @@ type kvState struct {
 	loose  int          // requests running on a slot llama-server chose itself (before active)
 	perTok atomic.Int64 // bytes per token seen in the last save
 	speed  float64      // prompt tokens per second seen while reading
-	// dropped are chats the controller said to forget, and dropAll when it said
-	// to forget all: a save that was already under way must not bring a file back.
-	dropped map[string]bool
-	dropAll time.Time
-}
-
-// kvDropped reports whether the chat was dropped since a save of it began.
-func (l *llamaMgr) kvDropped(st *kvState, id string, began time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return st.dropped[id] || st.dropAll.After(began)
 }
 
 func (st *kvState) worth(tokens int) bool {
@@ -342,6 +361,7 @@ func (st *kvState) worth(tokens int) bool {
 func kvModelSig(ml ModelLoad, modelPath string, rt *runtimeRecord) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\n%s\n%d\n%s\n", ml.Name, modelPath, ml.Ctx, ml.CacheType)
+	fmt.Fprintf(h, "%s\n%d\n%s\n%s\n%s\n%q\n", ml.FlashAttn, ml.Parallel, ml.DraftPath, ml.SpecType, ml.SplitMode, ml.ExtraArgs)
 	if st, err := os.Stat(modelPath); err == nil {
 		fmt.Fprintf(h, "%d %d\n", st.Size(), st.ModTime().UnixNano())
 	}
@@ -354,11 +374,32 @@ func kvModelSig(ml ModelLoad, modelPath string, rt *runtimeRecord) string {
 // kvArgBlocks: the owner's own arguments already decide about slot files.
 func kvArgBlocks(args []string) bool {
 	for _, a := range args {
-		if a == "--slot-save-path" || strings.HasPrefix(a, "--slot-save-path=") || a == "--no-slots" {
+		switch {
+		case a == "--slot-save-path", strings.HasPrefix(a, "--slot-save-path="), a == "--no-slots":
 			return true
+		case a == "-np", a == "--parallel", strings.HasPrefix(a, "--parallel="):
+			return true // the node would not know how many slots there are
 		}
 	}
 	return false
+}
+
+// kvStartup deletes, once per run of the node, what an earlier run left
+// behind: plain copies in RAM (the node was killed between a save and its
+// sealing) and session-only caches. The storage loop calls it when the node
+// starts; a load calls it too in case it comes first.
+func (n *Node) kvStartup() {
+	n.kvOnce.Do(func() {
+		sum := sha256.Sum256([]byte(n.dataDir))
+		n.kvTag = hex.EncodeToString(sum[:6])
+		if base, ok := kvRAMBase(); ok {
+			old, _ := filepath.Glob(filepath.Join(base, "outpost-kv-"+n.kvTag+"-*"))
+			for _, p := range old {
+				_ = os.RemoveAll(p)
+			}
+		}
+		n.kvWipeSession()
+	})
 }
 
 // kvNew prepares chat caches for a llama-server about to start, or returns nil
@@ -373,17 +414,7 @@ func (n *Node) kvNew(ml ModelLoad, modelPath string, rt *runtimeRecord, parallel
 	if rt != nil && !n.hasServerFlag(rt.ServerPath, "--slot-save-path") {
 		return nil // a llama.cpp build without slot files must still load
 	}
-	n.kvOnce.Do(func() {
-		// What an earlier run of this node left behind: plain copies in RAM (a
-		// crash between a save and its sealing), session-only caches, old files.
-		sum := sha256.Sum256([]byte(n.dataDir))
-		n.kvTag = hex.EncodeToString(sum[:6])
-		old, _ := filepath.Glob(filepath.Join(base, "outpost-kv-"+n.kvTag+"-*"))
-		for _, p := range old {
-			_ = os.RemoveAll(p)
-		}
-		n.kvWipeSession()
-	})
+	n.kvStartup()
 	n.kvSweep()
 	dir := filepath.Join(base, "outpost-kv-"+n.kvTag+"-"+randHex(8))
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -401,16 +432,6 @@ func (l *llamaMgr) kvFileGone(id string, drop bool) {
 	if l.kv == nil {
 		return
 	}
-	if drop {
-		if id == "" {
-			l.kv.dropAll = time.Now()
-		} else {
-			if l.kv.dropped == nil {
-				l.kv.dropped = map[string]bool{}
-			}
-			l.kv.dropped[id] = true
-		}
-	}
 	for i := range l.kv.slots {
 		s := &l.kv.slots[i]
 		if s.owner == "" || (id != "" && s.owner != id) {
@@ -424,6 +445,13 @@ func (l *llamaMgr) kvFileGone(id string, drop bool) {
 			s.dirty = true
 		}
 	}
+}
+
+// kvCurrent reports whether st still belongs to the running server.
+func (l *llamaMgr) kvCurrent(st *kvState) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.kv == st
 }
 
 // kvServer is how to reach the llama-server a kvState belongs to.
@@ -487,9 +515,10 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 	if ref != nil {
 		next.owner, next.key, next.session, next.rp = ref.ID, ref.Key, ref.Session, ref.Reclaim
 	}
+	next.since = next.last
 	switch {
 	case ref != nil && prev.owner == ref.ID:
-		next.dirty, next.tokens = prev.dirty, prev.tokens
+		next.dirty, next.tokens, next.since = prev.dirty, prev.tokens, prev.since
 	default:
 		if prev.owner != "" && prev.dirty && keep {
 			if err := l.n.kvSave(ctx, st, srv, slot, prev); err != nil {
@@ -503,6 +532,10 @@ func (l *llamaMgr) kvAcquire(ctx context.Context, ref *KVRef) (*kvState, int) {
 				next.tokens = tokens
 			}
 		}
+	}
+	if next.owner != "" && l.n.kvIsDropped(next.owner, next.since) {
+		// Dropped while the slot was being prepared: answer, but keep nothing for it.
+		next.owner, next.key, next.rp = "", nil, nil
 	}
 	l.mu.Lock()
 	if l.kv == st {
@@ -581,6 +614,10 @@ func (n *Node) kvBeforeStop(st *kvState, srv kvServer) {
 			log.Printf("chat caches: out of time while unloading; the rest are not kept")
 			break
 		}
+		// No stored model is removed for a cache here: the model being unloaded
+		// and the one about to load are not protected at this moment. Only
+		// older chat caches make room.
+		s.rp = nil
 		if err := n.kvSave(ctx, st, srv, i, s); err != nil {
 			log.Printf("chat cache %s… was not saved before the unload: %v", s.owner[:8], err)
 		}
@@ -675,8 +712,11 @@ func (n *Node) kvSave(ctx context.Context, st *kvState, srv kvServer, slot int, 
 	}
 	n.kvMu.Lock()
 	defer n.kvMu.Unlock()
-	if n.llama != nil && n.llama.kvDropped(st, s.owner, start) {
+	if n.kvIsDropped(s.owner, s.since) {
 		return errors.New("the chat was deleted or changed meanwhile")
+	}
+	if s.session && (n.llama == nil || !n.llama.kvCurrent(st)) {
+		return errors.New("the model unloaded meanwhile, and this chat's cache is session only")
 	}
 	final := n.kvPath(s.owner, s.session)
 	if err := os.MkdirAll(filepath.Dir(final), 0o700); err != nil {
@@ -723,6 +763,12 @@ func (n *Node) kvRestore(ctx context.Context, st *kvState, srv kvServer, slot in
 	if err != nil {
 		// llama-server may have loaded part of it: empty the slot rather than trust it.
 		_, _ = kvSlotCall(context.Background(), srv, slot, "erase", "")
+		if ctx.Err() == nil {
+			// It refused the file itself (not a cancelled request): it would refuse it every time.
+			n.kvMu.Lock()
+			_ = os.Remove(n.kvPath(ref.ID, ref.Session))
+			n.kvMu.Unlock()
+		}
 		return 0, err
 	}
 	if restored <= 0 {
@@ -743,35 +789,62 @@ func (n *Node) kvOpenTo(plain string, st *kvState, ref *KVRef) (kvHeader, error)
 		return kvHeader{}, errKVNone
 	}
 	defer in.Close()
-	h, _, _, err := kvReadHeader(in)
-	if err == nil && (h.Model != st.model || h.Sig != st.sig) {
-		err = errors.New("it was made with another model or other load settings")
-	}
-	var size int64
-	if err == nil {
-		if info, serr := in.Stat(); serr == nil {
-			size = info.Size()
-		}
-		if rerr := kvRAMRoom(st.dir, size); rerr != nil {
-			return h, rerr // keep the file: there may be room next time
-		}
-		_, err = in.Seek(0, io.SeekStart)
-	}
-	if err == nil {
-		var out *os.File
-		if out, err = os.OpenFile(plain, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
-			_, err = kvOpen(out, in, ref.Key)
-			if cerr := out.Close(); err == nil {
-				err = cerr
-			}
-		}
-	}
-	if err != nil {
+	// unusable: the file itself is no good (damaged, another model, a wrong
+	// key) and is deleted. Any other failure (no RAM, the RAM folder gone
+	// because the model is unloading) keeps it for next time.
+	unusable := func(err error) (kvHeader, error) {
 		_ = os.Remove(path)
 		n.storageChanged()
+		return kvHeader{}, err
+	}
+	h, _, _, err := kvReadHeader(in)
+	if err != nil {
+		return unusable(err)
+	}
+	if h.Model != st.model || h.Sig != st.sig {
+		return unusable(errors.New("it was made with another model or other load settings"))
+	}
+	var size int64
+	if info, serr := in.Stat(); serr == nil {
+		size = info.Size()
+	}
+	if err := kvRAMRoom(st.dir, size); err != nil {
 		return h, err
+	}
+	if _, err := in.Seek(0, io.SeekStart); err != nil {
+		return h, err
+	}
+	out, err := os.OpenFile(plain, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return h, err
+	}
+	var werr error
+	_, err = kvOpen(&kvErrWriter{w: out, err: &werr}, in, ref.Key)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		if werr != nil {
+			return h, err // writing the RAM copy failed: not the file's fault
+		}
+		return unusable(err)
 	}
 	now := time.Now()
 	_ = os.Chtimes(path, now, now) // last used: cleanup removes the oldest first
 	return h, nil
+}
+
+// kvErrWriter remembers a write error, to tell "the RAM copy could not be
+// written" apart from "the file does not open".
+type kvErrWriter struct {
+	w   io.Writer
+	err *error
+}
+
+func (e *kvErrWriter) Write(p []byte) (int, error) {
+	n, err := e.w.Write(p)
+	if err != nil {
+		*e.err = err
+	}
+	return n, err
 }

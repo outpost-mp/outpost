@@ -101,7 +101,9 @@ func (n *Node) storageLoop() {
 	n.mu.Lock()
 	n.storageKick = kick
 	n.mu.Unlock()
+	n.kvStartup() // leftovers of an earlier run (node_kvcache.go)
 	for {
+		n.kvSweep() // chat caches nobody came back for
 		n.refreshStorage()
 		select {
 		case <-time.After(storageEvery):

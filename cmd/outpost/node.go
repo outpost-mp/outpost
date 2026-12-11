@@ -96,7 +96,10 @@ type Node struct {
 	kvMu        sync.Mutex             // one chat cache file operation at a time (node_kvcache.go)
 	kvOnce      sync.Once
 	kvTag       string
-	storeMu     sync.Mutex // guards the package store
+	kvDropMu    sync.Mutex      // guards kvGone and kvGoneAll
+	kvGone      map[string]bool // chat caches the controller dropped
+	kvGoneAll   time.Time       // when it last dropped every one
+	storeMu     sync.Mutex      // guards the package store
 	storeBytes  int64
 	storage     *StorageUse            // last measurement of Outpost's folders (node_storage.go)
 	storageKick chan struct{}          // asks storageLoop to measure again

@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"outpost/internal/sandbox"
 )
 
 // fakeSlots stands in for llama-server's slot files: each slot holds a text,
@@ -560,4 +562,106 @@ func TestKVChatCallUsesTheSlot(t *testing.T) {
 	if !strings.Contains(f.get(0), "chat A again") {
 		t.Errorf("slot after the last request: %q", f.get(0))
 	}
+}
+
+// Commands a node runs for tasks and chats may read and write /dev/shm, so the
+// plain copy of a cache must never be put there.
+func TestKVRAMFolderIsOutOfTheSandboxsReach(t *testing.T) {
+	old := kvRAMDirOverride
+	kvRAMDirOverride = ""
+	defer func() { kvRAMDirOverride = old }()
+	base, ok := kvRAMBase()
+	if !ok {
+		t.Skip("no RAM folder on this machine: chat caches are off here")
+	}
+	pol := sandbox.Build(sandbox.Input{Mode: sandbox.Basic, Dir: t.TempDir(), CacheDir: t.TempDir(), ToolDir: t.TempDir()})
+	for _, p := range append(append([]string{}, pol.RW...), pol.RO...) {
+		if p == base || strings.HasPrefix(base+"/", strings.TrimSuffix(p, "/")+"/") {
+			t.Fatalf("the RAM folder %s is inside %s, which sandboxed commands can reach", base, p)
+		}
+	}
+}
+
+// An unload saves caches without ever removing a stored model: the model that
+// is about to load is not protected at that moment.
+func TestKVUnloadNeverRemovesModels(t *testing.T) {
+	n, f := kvNode(t, 1)
+	writeStoredModel(t, n, "next", 1000, true)
+	age(t, n, "next", 48*time.Hour)
+	a := kvRef(0xa1)
+	a.Reclaim = &Reclaim{Enabled: true, Names: []string{"next"}}
+	turn(t, n, f, a, strings.Repeat("big cache ", 100), 5000)
+	n.applySettings(NodeSettings{StorageLimit: n.measureStorage().Total})
+	l := n.llama
+	l.mu.Lock()
+	st, srv := l.kv, l.kvServerLocked()
+	l.kv, l.cmd, l.model = nil, nil, ""
+	l.mu.Unlock()
+	n.kvBeforeStop(st, srv)
+	if !exist(n, "next") {
+		t.Fatal("saving a cache at unload removed the model that was about to load")
+	}
+	if _, err := os.Stat(n.kvPath(a.ID, false)); err == nil {
+		t.Fatal("there was no room: the cache should not have been kept")
+	}
+}
+
+// A request that is still saving or loading a cache counts as busy, so nothing unloads the model under it.
+func TestKVBusyWhileSaving(t *testing.T) {
+	n, f := kvNode(t, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/slots/") {
+			f.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":6000,\"completion_tokens\":5}}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	n.llama.port, _ = strconv.Atoi(u.Port())
+	turn(t, n, f, kvRef(0xa1), "a", 5000)
+	gate := make(chan struct{})
+	f.mu.Lock()
+	f.gate = gate
+	f.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		n.llama.chatT(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "b"}}, KV: kvRef(0xb2)}, func(bool, string) {}, nil, nil)
+		close(done)
+	}()
+	for i := 0; i < 200 && !strings.Contains(f.called(), "save"); i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, _, busy, _ := n.llama.status(); busy != 1 {
+		t.Errorf("busy is %d while a cache is being saved for a request", busy)
+	}
+	if _, err := n.llama.unloadNow("test"); err != errUnloadBusy {
+		t.Errorf("unload during a save: %v", err)
+	}
+	close(gate)
+	<-done
+	if _, _, busy, _ := n.llama.status(); busy != 0 {
+		t.Errorf("busy is %d after the request", busy)
+	}
+}
+
+// A file that the node cannot unpack right now (no room in RAM) is kept; one llama-server refuses is deleted.
+func TestKVFileKeptOnLocalTrouble(t *testing.T) {
+	n, f := kvNode(t, 1)
+	a := kvRef(0xa1)
+	turn(t, n, f, a, "a", 5000)
+	turn(t, n, f, kvRef(0xb2), "b", 5000)
+	n.llama.mu.Lock()
+	st := n.llama.kv
+	n.llama.mu.Unlock()
+	goodDir := st.dir
+	st.dir = filepath.Join(goodDir, "gone") // as if the RAM folder had been removed by an unload
+	if _, err := n.kvOpenTo(filepath.Join(st.dir, "x.bin"), st, a); err == nil {
+		t.Fatal("expected an error")
+	}
+	if _, err := os.Stat(n.kvPath(a.ID, false)); err != nil {
+		t.Fatal("the sealed file was deleted because of a local problem")
+	}
+	st.dir = goodDir
 }

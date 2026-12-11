@@ -73,8 +73,10 @@ chats and on nodes without a GPU, where reading a long chat again can take minut
   it always is, so an administrator of that node could read it there. Only special confidential-computing hardware
   closes that gap. The file name, size, time and model name are visible on the node.
 - **No unencrypted copy on a disk.** llama.cpp can only write a plain file, so the node points it at a private
-  folder in RAM (`/dev/shm`), encrypts from there to disk and deletes the RAM copy. That is why this works on
-  **Linux nodes only**: Windows and macOS have no such folder, and Outpost does not fall back to a disk there.
+  folder in RAM (under `/run`), encrypts from there to disk and deletes the RAM copy. `/dev/shm` is not used,
+  because the commands a node runs for tasks and chats can read it. That is why this works on **Linux nodes only**,
+  and only where the node can write to `/run` (a node installed as a service can; the node built into the
+  controller cannot): Windows and macOS have no such folder, and Outpost does not fall back to a disk.
 - **When a cache is deleted.** When its chat is deleted (the key is deleted, which makes every copy unreadable,
   and the nodes are told to delete the file). When you edit or delete one of your messages in the chat or change
   its instructions (the chat gets a new key, so removed text does not stay in a file). When the setting changes.

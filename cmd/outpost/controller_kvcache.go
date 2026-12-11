@@ -66,7 +66,12 @@ func (c *Controller) kvLoadLocked() {
 	}
 	c.kvRecs = map[string]*kvRec{}
 	b, err := os.ReadFile(c.kvKeysPath())
+	if os.IsNotExist(err) {
+		return
+	}
 	if err != nil {
+		log.Printf("chat cache keys could not be read (%v); starting with none", err)
+		c.kvStale = true
 		return
 	}
 	if err := json.Unmarshal(b, &c.kvRecs); err != nil {
@@ -80,6 +85,7 @@ func (c *Controller) kvLoadLocked() {
 func (c *Controller) kvSaveLocked() {
 	b, _ := json.Marshal(c.kvRecs)
 	tmp := c.kvKeysPath() + ".tmp"
+	_ = os.Remove(tmp) // never reuse a leftover with other permissions
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		log.Printf("chat cache keys could not be saved: %v", err)
 		return
@@ -119,9 +125,11 @@ func kvMarks(msgs []ChatMessage) []string {
 			h.Write([]byte(img))
 		}
 		role := "o"
-		switch m.Role {
-		case "assistant", "tool":
+		switch {
+		case m.Role == "assistant", m.Role == "tool":
 			role = "a" // the model's own turns and tool results
+		case m.Role == "user" && m.Content == chatContinueAsk:
+			role = "a" // Outpost's own "continue" after a cut-off answer; it is not kept in the chat
 		}
 		out[i] = role + hex.EncodeToString(h.Sum(nil)[:12])
 	}
