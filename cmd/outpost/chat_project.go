@@ -387,11 +387,11 @@ func (c *Controller) answerWithProject(ctx context.Context, infer inferFn, model
 	last := len(h2) - 1
 	if pj.reads.thread != nil && h2[last].Role == "user" {
 		if t := c.namedThreads(pj.p, pj.owner, pj.last); t != "" {
-			h2[last].Content += "\n\n" + t
+			h2[last].addOwn("\n\n" + t)
 		}
 	}
 	if files, names := namedFiles(pj.reads.repo, pj.last, ctxTok-maxOut); files != "" && h2[last].Role == "user" {
-		h2[last].Content += "\n\nProject files the owner's last message names:\n" + files
+		h2[last].addOwn("\n\nProject files the owner's last message names:\n" + files)
 		pj.reads.outside = pj.reads.outside || pj.reads.fromGit
 		for _, n := range names {
 			pj.reads.note("Read " + n)
