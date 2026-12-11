@@ -229,6 +229,16 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 				c.clockSkew[nodeID] = env.TS.Sub(time.Now())
 			}
 			c.nudgeResume()
+			if n := c.nodes[nodeID]; hb.Engine != "" && n != nil && (len(n.Pool) > 0 || n.LoadPrefs != nil) {
+				// Its owner attached a model server: the model Outpost kept loaded there is gone, so
+				// forget it and let the helpers of its pool, if it had one, stop lending.
+				pool := n.Pool
+				n.LoadPrefs, n.Pool = nil, nil
+				c.saveNodesLocked()
+				if len(pool) > 0 {
+					go c.releaseHelpers(pool, nil) // takes c.mu itself
+				}
+			}
 			if hb.RPCEndpoint != "" && !c.poolingOnLocked() {
 				// A node is still lending (it resumed after a restart) while pooling is off.
 				if nc := c.conns[nodeID]; nc != nil {

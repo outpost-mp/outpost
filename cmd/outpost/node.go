@@ -589,7 +589,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			}
 		case "rpc.start":
 			var rs RPCStart
-			if json.Unmarshal(env.Body, &rs) == nil {
+			if json.Unmarshal(env.Body, &rs) == nil && !n.ext.attached() { // an attached server's memory is not Outpost's to lend
 				n.rpc.ops.add(func() { n.rpc.start(rs) }) // in arrival order: a stop sent before a start must not run after it
 			}
 		case "rpc.stop":
@@ -800,10 +800,14 @@ func (n *Node) buildHeartbeat() Heartbeat {
 		// Unloaded for idleness: still this node's model, available, but cold.
 		hb.LoadedModel, hb.InferenceRdy, hb.IdleUnloaded = cold, true, true
 	}
-	n.ext.observe(&hb) // an attached server is the node's model when llama-server has none (node_engine.go)
-	n.llama.yieldObserve(hb.GPUUtilPct, time.Now())
-	if n.llama.isYielding() {
-		hb.InferenceRdy, hb.GPUYielding = false, true
+	// An attached server is the node's model when llama-server has none (node_engine.go). GPU yield
+	// is llama-server's business: there, the owner's server is the program using the GPU.
+	n.ext.observe(&hb)
+	if !n.ext.attached() {
+		n.llama.yieldObserve(hb.GPUUtilPct, time.Now())
+		if n.llama.isYielding() {
+			hb.InferenceRdy, hb.GPUYielding = false, true
+		}
 	}
 	hb.RPCEndpoint = n.rpc.current()
 	hb.ImageServer = n.sd != nil && n.sd.running()

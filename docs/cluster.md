@@ -313,8 +313,9 @@ outpost engine status
 sudo outpost engine detach
 ```
 
-- The node picks the change up within half a minute. It unloads its own llama.cpp model and loads no other
-  while a server is attached. After `detach` it has no model until one is loaded again.
+- The node picks the change up within half a minute. It unloads its own llama.cpp model (after an answer
+  in progress has finished, or after ten minutes) and loads no other while a server is attached. Tuning runs
+  and lending memory to a pool are refused there too. After `detach` it has no model until one is loaded again.
 - The node offers **one** of the server's models: the first it lists, or the one named with `--model`. It shows
   on the Nodes page as that node's model with the label after it ("vLLM, attached"), and chat, tasks and the
   API use it by name like any loaded model. It is not in the model library.

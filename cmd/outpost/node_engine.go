@@ -38,6 +38,10 @@ import (
 // models it serves.
 var engineProbeEvery = 30 * time.Second
 
+// engineBusyGrace is how long after attaching the node's own model may go on finishing answers
+// before it is unloaded regardless.
+const engineBusyGrace = 10 * time.Minute
+
 const engineAttachedMsg = "this node is attached to a model server its owner runs; run `outpost engine detach` on it to load models here"
 
 // engineConfig is engine.json in the node's data folder.
@@ -111,6 +115,7 @@ type extEngine struct {
 	mu      sync.Mutex
 	cfg     *engineConfig // nil = nothing attached
 	stamp   string        // size and time of engine.json when cfg was read
+	since   time.Time     // when cfg was read
 	model   string        // the model this node offers from the server ("" until the server answered)
 	ready   bool
 	busy    int
@@ -152,7 +157,7 @@ func (e *extEngine) reload() bool {
 	cfg, err := loadEngineConfig(e.n.dataDir)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.stamp = stamp
+	e.stamp, e.since = stamp, time.Now()
 	e.cfg, e.model, e.ready, e.lastErr = cfg, "", false, ""
 	switch {
 	case err != nil:
@@ -173,6 +178,13 @@ func (e *extEngine) attached() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.cfg != nil
+}
+
+// sinceAttach is how long ago the current engine.json was read.
+func (e *extEngine) sinceAttach() time.Duration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return time.Since(e.since)
 }
 
 // key reads the server's API key from its file. No key file is no key.
@@ -347,12 +359,15 @@ func (n *Node) releaseLlamaForEngine() bool {
 	if !n.ext.attached() {
 		return false
 	}
-	m, _, _, _ := n.llama.status()
+	m, _, busy, _ := n.llama.status()
 	if m == "" {
 		m = n.llama.coldModel()
 	}
 	if m == "" {
 		return false
+	}
+	if busy > 0 && n.ext.sinceAttach() < engineBusyGrace {
+		return false // an answer is being written: let it finish, and look again at the next pass
 	}
 	log.Printf("attached server: unloading %s, the attached server is this node's model now", m)
 	n.llama.stop()
@@ -553,12 +568,7 @@ func runEngineCmd(args []string, out io.Writer) error {
 			return fmt.Errorf("%w\nNothing was changed. Start the server first, then attach", err)
 		}
 		b, _ := json.MarshalIndent(cfg, "", "  ")
-		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, b, 0o600); err != nil {
-			return err
-		}
-		chownLike(tmp, filepath.Join(*data, "node.json"))
-		if err := os.Rename(tmp, path); err != nil {
+		if err := writeEngineConfig(*data, b); err != nil {
 			return err
 		}
 		pick, _ := pickEngineModel(cfg, models)
@@ -616,6 +626,27 @@ func runEngineCmd(args []string, out io.Writer) error {
 		return nil
 	}
 	return engineUsage()
+}
+
+// writeEngineConfig writes engine.json and gives it node.json's owner. The command usually runs as
+// root while the folder may belong to the node's own account (install node --user), so it stays
+// inside the folder and never follows a link planted there (as install.go does): the file is
+// created fresh under a random name, and the owner is set on the name itself, not on a link's target.
+func writeEngineConfig(dataDir string, b []byte) error {
+	r, err := os.OpenRoot(dataDir)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	if err := writeRootFile(r, "engine.json", b, 0o600); err != nil {
+		return err
+	}
+	if st, err := r.Lstat("node.json"); err == nil {
+		if uid, gid, ok := fileOwner(st); ok {
+			_ = r.Lchown("engine.json", uid, gid)
+		}
+	}
+	return nil
 }
 
 func mustHost(raw string) string {

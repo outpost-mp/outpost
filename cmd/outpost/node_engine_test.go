@@ -389,3 +389,74 @@ func TestControllerLeavesAttachedNodesAlone(t *testing.T) {
 		}
 	}
 }
+
+// Review findings on the first version: the command (run as root) must not write through a link the
+// node's account planted, a running answer is not cut off at attach, GPU yield does not hide the
+// attached model, and tuning and pool lending stay off an attached node.
+func TestEngineAttachDoesNotFollowAPlantedLink(t *testing.T) {
+	f := &fakeOpenAI{models: []string{"m"}}
+	srv := f.serve(t)
+	data := t.TempDir()
+	os.WriteFile(filepath.Join(data, "node.json"), []byte("{}"), 0o600)
+	victim := filepath.Join(t.TempDir(), "victim")
+	os.WriteFile(victim, []byte("keep me"), 0o644)
+	for _, name := range []string{"engine.json", "engine.json.tmp"} {
+		if err := os.Symlink(victim, filepath.Join(data, name)); err != nil {
+			t.Skip("no symlinks here")
+		}
+	}
+	if err := runEngineCmd([]string{"attach", "--url", srv.URL, "--data", data}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "keep me" {
+		t.Fatalf("the link's target was overwritten: %q", b)
+	}
+	if st, err := os.Lstat(engineConfigPath(data)); err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("engine.json should be a fresh regular file: %v %v", st, err)
+	}
+}
+
+func TestAttachWaitsForARunningAnswerAndIgnoresGPUYield(t *testing.T) {
+	f := &fakeOpenAI{models: []string{"served"}}
+	n := attachNode(t, engineConfig{URL: f.serve(t).URL})
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	n.llama.mu.Lock()
+	n.llama.cmd, n.llama.exited, n.llama.model, n.llama.busy = cmd, exited, "local-gguf", 1
+	n.llama.mu.Unlock()
+	if n.releaseLlamaForEngine() {
+		t.Fatal("the node's own model was stopped in the middle of an answer")
+	}
+	n.ext.mu.Lock()
+	n.ext.since = n.ext.since.Add(-engineBusyGrace - 1)
+	n.ext.mu.Unlock()
+	if !n.releaseLlamaForEngine() {
+		t.Fatal("after the grace time the model is unloaded even if busy")
+	}
+	n.llama.yieldMu.Lock()
+	n.llama.yield.yielding = true // the owner's server starting up looked like "another program"
+	n.llama.yieldMu.Unlock()
+	if hb := n.buildHeartbeat(); !hb.InferenceRdy || hb.GPUYielding || hb.LoadedModel != "served" {
+		t.Fatalf("GPU yield hides the attached model: ready %v yielding %v model %q", hb.InferenceRdy, hb.GPUYielding, hb.LoadedModel)
+	}
+	if _, err := n.tuneModel(TuneArgs{Model: "local-gguf"}); err == nil || !strings.Contains(err.Error(), "outpost engine detach") {
+		t.Errorf("tuning on an attached node: %v", err)
+	}
+}
+
+func TestControllerKeepsTuningAndPoolsOffAttachedNodes(t *testing.T) {
+	c := bestAllCtl()
+	c.lastHB["a"].LoadedModel, c.lastHB["a"].Engine = "org/big-model", "vLLM"
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if why := c.tuneBlockedLocked("a", "x"); !strings.Contains(why, "attached") {
+		t.Errorf("tune: %q", why)
+	}
+	if err := c.checkPoolLocked("b", []string{"a"}); err == nil || !strings.Contains(err.Error(), "attached") {
+		t.Errorf("an attached node was accepted as a pool helper: %v", err)
+	}
+}

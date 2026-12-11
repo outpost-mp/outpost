@@ -341,6 +341,9 @@ func runTool(ctx context.Context, tool string, timeout time.Duration, args []str
 // tuneModel runs the grid for one stored model. The node's own model is unloaded for the
 // time and loaded again afterwards. It refuses when inference is running.
 func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
+	if n.ext.attached() {
+		return nil, errors.New(engineAttachedMsg)
+	}
 	rt := n.currentRuntime()
 	if rt == nil {
 		return nil, errors.New("llama.cpp is not installed on this node yet")
@@ -398,7 +401,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 		n.tune.mu.Lock()
 		n.tune.cancel = nil
 		n.tune.mu.Unlock()
-		if prev != nil { // put the model that was loaded back, with the settings it had
+		if prev != nil && !n.ext.attached() { // put the model that was loaded back, with the settings it had (not when a server was attached meanwhile)
 			want := l.beginLoad(prev.Name)
 			go l.loadAt(*prev, want)
 		}
