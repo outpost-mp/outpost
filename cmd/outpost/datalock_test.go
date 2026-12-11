@@ -20,6 +20,26 @@ func TestDirHasFile(t *testing.T) {
 	}
 }
 
+// On a Mac the node's folder is mode 0711: the menu bar item (another user) can pass through but not
+// list it, and must still find node.json (2026-12-11 hand test: "no node config ... join first").
+func TestDirHasFileWithoutListing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can list any folder")
+	}
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "node.json"), []byte("{}"), 0o600)
+	if err := os.Chmod(d, 0o311); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(d, 0o700)
+	if _, err := os.ReadDir(d); err == nil {
+		t.Skip("this system lets the owner list a folder without the read bit")
+	}
+	if !dirHasFile(d, "node.json") {
+		t.Fatal("node.json not found in a folder that can be passed through but not listed")
+	}
+}
+
 // A copy the service does not trust (planted by another account, review P2-16) is never picked as the
 // program to start, even when it carries the highest version.
 func TestSelectTargetSkipsUntrustedCopies(t *testing.T) {

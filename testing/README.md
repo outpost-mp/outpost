@@ -296,9 +296,9 @@ step says, plus `sw_vers` and `uname -m`. Logs are in `/Library/Application Supp
    the newest stored build, so that part can only be checked on a stable controller. Do not paste the command yet.
    *Send back:* the dialog text or the endpoint's JSON.
 7. **Menu bar item (Mark).** The Outpost item shows in the menu bar for the signed-in user; status, Pause and Quit
-   work; **Start Outpost** after Quit asks for an administrator password and brings the node back. Known 2026-12-11:
+   work; **Start Outpost** after Quit asks for an administrator password and brings the node back. Before the 2026-12-11 fix
    `~/Library/Logs/Outpost/tray-console.log` said "no node config in /Library/Application Support/outpost/node; join
-   first", so the menu bar item may not start (it cannot read the root-owned folder). *Send back:* a screenshot,
+   first" and the item never started; check that line is gone on a build with the fix. *Send back:* a screenshot,
    that file, and `tray.log` from **Settings > Storage and backup > Download diagnostics**.
 8. **Reboot with nobody signed in (Mark).** Restart the Mac and leave it at the login window: the node comes back
    online on the Nodes page by itself within a few minutes. (Claude Desktop and Remote Control stop until someone

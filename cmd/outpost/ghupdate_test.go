@@ -128,6 +128,10 @@ func TestSetRollbackHold(t *testing.T) {
 		{`{"version":"v0.10.2"}`, "0.10.2", 200},
 		{`{"version":"latest"}`, "0.10.2", 400},
 		{`{"version":"1.2.3; rm"}`, "0.10.2", 400},
+		{`{"version":"1.5.2-dev.93"}`, "1.5.2-dev.93", 200},
+		{`{"version":"1.5.2-"}`, "1.5.2-dev.93", 400},
+		{`{"version":"1.5.2-dev.93 x"}`, "1.5.2-dev.93", 400},
+		{`{"version":"1.5.2-dev/../x"}`, "1.5.2-dev.93", 400},
 	} {
 		rec := httptest.NewRecorder()
 		c.handleGitHubHold(rec, httptest.NewRequest("POST", "/", strings.NewReader(tc.body)))
