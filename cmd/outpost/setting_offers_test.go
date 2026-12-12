@@ -206,13 +206,21 @@ func TestPastChatsOffer(t *testing.T) {
 	if _, o := c.takeOffer(said, s); o == nil || o.Key != offerPastChats || o.Admin {
 		t.Fatalf("offer for %q: %+v", said, o)
 	}
-	for _, x := range []string{"I don't have access to chat history.", "Each new conversation starts fresh, so I need the details again.", "I have no memory of our previous conversations."} {
+	for _, x := range []string{"I don’t have access to chat history.", "I can’t see our previous conversations.", "Each new conversation starts fresh, so I need the details again.", "I have no memory of our previous conversations."} {
 		if _, o := c.takeOffer(x, s); o == nil || o.Key != offerPastChats {
 			t.Fatalf("no offer for %q", x)
 		}
 	}
-	if _, o := c.takeOffer("Git keeps the history of previous commits, so look there.", s); o != nil {
-		t.Fatalf("false phrase: %+v", o)
+	for _, x := range []string{"Git keeps the history of previous commits, so look there.", "Each session starts fresh, so put the export in ~/.bashrc.",
+		"The server keeps no record of previous sessions after a restart.", "I can't see your other sessions' cookies from here.",
+		"I can't access your machine, so check the earlier sessions in journalctl."} {
+		if _, o := c.takeOffer(x, s); o != nil {
+			t.Fatalf("false phrase %q: %+v", x, o)
+		}
+	}
+	// The project chat path has no chat in its scope, only the person's conversation chat.
+	if _, o := c.takeOffer(said, offerScope{project: &Project{dir: t.TempDir()}, declinedFrom: u}); o == nil || o.Key != offerPastChats {
+		t.Fatalf("project path: %+v", o)
 	}
 	m := mux2(c)
 	m.HandleFunc("POST /api/setting-offer", c.handleSettingOffer)

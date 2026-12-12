@@ -205,10 +205,14 @@ var settingOffers = []offerDef{
 		where:  "Settings → Memory → Let chats look up my past chats and memory",
 		chatOK: true, projOK: true,
 		off: func(c *Controller, s offerScope) bool {
-			if s.chat == nil {
-				return false // a project conversation's card is checked again on the click, with its chat
+			ch := s.chat
+			if ch == nil {
+				ch = s.declinedFrom // the project chat path: the person's own conversation chat
 			}
-			return !c.chatRecallOn(c.chatOwnerOf(s.chat.ID))
+			if ch == nil {
+				return false
+			}
+			return !c.chatRecallOn(ownerID(ch.Owner))
 		},
 		hint: func(*Controller) string {
 			return "For you only: models on your nodes may search and open your own earlier chats and read your memory when you mention earlier work. Each lookup shows under the answer; nothing is sent to Claude or OpenRouter."
@@ -217,7 +221,7 @@ var settingOffers = []offerDef{
 			c.setChatRecall(c.chatOwnerOf(s.chat.ID), true)
 			return nil
 		},
-		phrases: regexp.MustCompile(`(?i)\bI(?:'m| am)?\s+(?:can(?:no|')t|don't|do not|unable to|not able to)\s+(?:have\s+)?(?:access|see|recall|remember|look (?:at|up|back)|view|read|retrieve|search)\b[^.\n]{0,40}\b(?:(?:previous|past|earlier|prior|other|old|our last)\s+(?:chats?|conversations?|sessions?|discussions?)|(?:chat|conversation) history)|\bno (?:memory|record|access to(?: any)?)\s+(?:of\s+)?(?:our\s+|your\s+)?(?:(?:previous|past|earlier|prior)\s+(?:chats?|conversations?|sessions?)|(?:chat|conversation) history)|\beach (?:new )?(?:conversation|chat|session)(?: with me)? starts (?:fresh|from scratch|anew)`),
+		phrases: regexp.MustCompile(`(?i)\bI(?:'m| am)?\s+(?:can(?:no|')t|don't|do not|unable to|not able to)\s+(?:have\s+)?(?:access|see|recall|remember|look (?:at|up|back)|view|read|retrieve|search)\b[^.\n]{0,40}\b(?:(?:our|your|my)\s+(?:previous|past|earlier|prior|old|other|last)\s+(?:chats?|conversations?|discussions?)|(?:previous|past|earlier|prior)\s+(?:chats|conversations)\s+with (?:me|you)|(?:chat|conversation) history)|\bno (?:memory|record|access to(?: any)?)\s+(?:of\s+)?(?:our|your)\s+(?:(?:previous|past|earlier|prior)\s+(?:chats?|conversations?)|(?:chat|conversation) history)|\beach (?:new )?(?:conversation|chat)(?: with me)? starts (?:fresh|from scratch|anew)`),
 	},
 }
 
@@ -350,7 +354,7 @@ func (c *Controller) takeOffer(text string, s offerScope) (string, *SettingOffer
 		text = strings.TrimSpace(offerMarkRe.ReplaceAllString(text, ""))
 	}
 	declined := declinedOffers(s)
-	plain := strings.NewReplacer("**", "", "__", "").Replace(text) // "I **cannot** look at…": emphasis must not hide a phrase
+	plain := strings.NewReplacer("**", "", "__", "", "’", "'").Replace(text) // "I **cannot** look at…", "don’t": emphasis and curly apostrophes must not hide a phrase
 	pick := func(d *offerDef) *SettingOffer {
 		return &SettingOffer{Key: d.key, Why: d.why, Label: d.label, Hint: d.hint(c), Where: d.where, Admin: d.admin, Self: d.self}
 	}
