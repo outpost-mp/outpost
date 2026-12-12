@@ -40,7 +40,7 @@ Always on, because none of it can break a feature:
 - Tests: the environments carry the switches; a source scan fails when a new file starts a model program
   without them.
 
-## Step 2: the setting (Settings → Security → "Programs contacting the internet on their own")
+## Step 2: the setting (Settings → Security → "Phoning home")
 
 | | Off | On | Per chat |
 | --- | --- | --- | --- |

@@ -55,7 +55,7 @@ func NetLockAvailable() (bool, string) {
 		c := sandboxProbe()
 		switch {
 		case c.ABI < 4:
-			netLockWhy = "Linux kernel older than 6.7 (no Landlock network rules)"
+			netLockWhy = "needs Linux kernel 6.7 or newer"
 			return
 		case !c.Seccomp || sysSocket == 0:
 			netLockWhy = "no seccomp filter for this processor"

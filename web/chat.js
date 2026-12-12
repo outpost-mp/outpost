@@ -244,7 +244,7 @@ async function chatNetToggle() {
   try {
     await post(`/api/chats/${chatCur.id}/netopen`, { open: !chatCur.net_open });
     chatCur.net_open = !chatCur.net_open; chatButtons();
-    toast(chatCur.net_open ? 'Code the model runs in this chat may use the internet' : 'Internet for code blocked in this chat', 3500);
+    toast(chatCur.net_open ? 'Programs the model runs in this chat can now use the internet' : 'Internet for code is off for this chat', 3500);
   } catch (e) { toast(e.message); }
 }
 $('chat-net').onclick = chatNetToggle;

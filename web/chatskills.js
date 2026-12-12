@@ -95,7 +95,7 @@ function skillMenuRender() {
   setHTML('chat-plus-menu', `<button type="button" role="menuitem" data-sk-menu="attach"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></span> Attach images or documents</button>
     <button type="button" role="menuitem" data-sk-menu="link"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-link"/></svg></span> Add from link</button>
     <button type="button" role="menuitem" data-sk-menu="run" aria-pressed="${run}"><span aria-hidden="true">▶</span> Run code${run ? ' <span class="muted">· on</span>' : ''}</button>
-    ${$('chat-net').dataset.avail ? `<button type="button" role="menuitem" data-sk-menu="net" aria-pressed="${net}" title="Lets programs the model runs in this chat use the internet. Web search, connectors and package installs never need it."><span aria-hidden="true">⛨</span> Internet for code${net ? ' <span class="muted">· on</span>' : ' <span class="muted">· off</span>'}</button>` : ''}
+    ${$('chat-net').dataset.avail ? `<button type="button" role="menuitem" data-sk-menu="net" aria-pressed="${net}" title="Lets programs the model runs in this chat use the internet. Web search, connectors and tasks work without it."><span aria-hidden="true">⛨</span> Internet for code${net ? ' <span class="muted">· on</span>' : ' <span class="muted">· off</span>'}</button>` : ''}
     <button type="button" role="menuitem" data-sk-menu="stash"><span aria-hidden="true">▦</span> Search artifacts${shChatIds().length ? ` <span class="muted">· ${shChatIds().length} on</span>` : ''}</button>
     ${typeof cnMenuItem === 'function' ? cnMenuItem() : ''}
     ${skillMenuSkills()}`);

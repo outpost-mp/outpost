@@ -1,6 +1,6 @@
 package main
 
-// "Programs contacting the internet on their own" (Settings → Security; docs/plans/no-phoning-home.md).
+// "Phoning home" (Settings → Security; docs/plans/no-phoning-home.md).
 // One cluster-wide choice:
 //
 //	off   nothing beyond the always-on opt-outs (node_quiet.go)
@@ -75,7 +75,7 @@ func (c *Controller) netUnlockedLocked() (online int, cant []netUnlocked) {
 		switch lock {
 		case "ok":
 		case "":
-			cant = append(cant, netUnlocked{c.nodeLabelLocked(id), "runs an older Outpost"})
+			cant = append(cant, netUnlocked{c.nodeLabelLocked(id), "needs an Outpost update"})
 		default:
 			cant = append(cant, netUnlocked{c.nodeLabelLocked(id), lock})
 		}

@@ -52,7 +52,7 @@ func outboundArg(args []string) string {
 
 // ---- the network lock ----
 //
-// With the "programs contacting the internet on their own" setting on, llama.cpp's programs start
+// With the "Phoning home" setting on, llama.cpp's programs start
 // behind sandbox.WrapNetLock: they can listen, and connect only to the pooling helpers. vLLM is
 // not locked: its worker processes talk to each other over loopback TCP on ports Outpost does not
 // know, which a port rule cannot tell from an outside connection; it keeps its opt-outs.

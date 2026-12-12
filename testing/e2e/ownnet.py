@@ -1,4 +1,4 @@
-# Programs contacting the internet on their own: the three-way setting under Settings, Security, and the
+# Phoning home: the three-way setting under Settings, Security, and the
 # "Internet for code" switch in a chat's + menu, which exists only when the setting is Per chat (light, dark, phone).
 import asyncio, os
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -39,7 +39,7 @@ async def main():
             if await mode(pg) != "chat":  # an earlier run stopped half way
                 await pg.click("#set-ownnet [data-v=chat]"); await pg.wait_for_timeout(600)
             assert await mode(pg) == "chat", "Per chat is the setting at first"
-            assert "Each chat has its own switch" in await pg.inner_text("#set-ownnet-mode")
+            assert "unless you turn on Internet for code" in await pg.inner_text("#set-ownnet-mode")
             await pg.screenshot(path=S + f"settings-chat-{scheme}.png")
             # Per chat: the switch is in the + menu once Run code is on, off at first, and shows as a chip while on.
             await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
@@ -57,7 +57,7 @@ async def main():
             assert await pg.locator("[data-sk-chip=net]").count() == 0, "the chip blocks it again"
             if scheme == "light":
                 # On: no switch in any chat. Off: none either.
-                for v, words in [("on", "in any chat"), ("off", "may open their own connections")]:
+                for v, words in [("on", "neither can a program"), ("off", "may connect to the internet")]:
                     await card(pg)
                     await pg.click(f"#set-ownnet [data-v={v}]"); await pg.wait_for_timeout(700)
                     assert await mode(pg) == v and words in await pg.inner_text("#set-ownnet-mode"), v

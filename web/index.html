@@ -624,14 +624,14 @@
           <label class="toggle"><input type="checkbox" id="set-localonly"> <span>Keep the cluster off the internet: block every connection outside your network</span></label>
           <p class="hint">Blocks model and llama.cpp downloads from Hugging Face and GitHub, update checks, Claude and OpenRouter, web search and web pages, remote connectors and git remotes outside your network. Nodes on this version follow the switch. Chat, tasks, local models, releases you upload by hand and rollback keep working. Commands that tasks run (tests, package installs) are cut off only on nodes whose sandbox is <b>strict</b>. Private, loopback and Tailscale addresses count as inside your network. <code>OUTPOST_LOCAL_ONLY=1</code> in a service's environment forces it on.</p>
         </div>
-        <div class="section-head"><h2>Programs contacting the internet on their own</h2></div>
+        <div class="section-head"><h2>Phoning home</h2></div>
         <div class="card" id="set-ownnet-card">
-          <div class="ownnet-row"><span>Block model programs, and programs the model runs in a chat, from opening their own connections</span>
-          <span class="nset-seg" role="group" aria-label="Programs contacting the internet on their own" id="set-ownnet"><button type="button" data-v="off">Off</button><button type="button" data-v="on">On</button><button type="button" data-v="chat">Per chat</button></span></div>
+          <div class="ownnet-row"><span>Stop model programs, and programs a model runs in a chat, from connecting to the internet on their own</span>
+          <span class="nset-seg" role="group" aria-label="Phoning home" id="set-ownnet"><button type="button" data-v="off">Off</button><button type="button" data-v="on">On</button><button type="button" data-v="chat">Per chat</button></span></div>
           <p class="hint" id="set-ownnet-mode"></p>
-          <p class="hint"><b>Always works:</b> web search, connectors, downloads you start, tasks and their package installs, Claude and OpenRouter, pooling. <b>Always off:</b> usage reporting and update checks of model programs and build tools.</p>
+          <p class="hint"><b>Never blocked:</b> web search, connectors, downloads you start, tasks and their package installs, Claude and OpenRouter, pooling. <b>Always off:</b> usage reporting and update checks by model programs and build tools.</p>
           <p class="hint hidden" id="set-ownnet-nodes"></p>
-          <p class="hint">Applies to a model the next time it loads. Not closed off: vLLM and model servers you attached yourself. To close every outside connection, use Local-only mode above.</p>
+          <p class="hint">Takes effect the next time a model loads. Not covered: vLLM and model servers you attached yourself. To block every connection outside your network, use Local-only mode above.</p>
         </div>
         </div>
         <div class="section-head"><h2>Password</h2></div>
