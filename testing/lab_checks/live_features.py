@@ -309,24 +309,29 @@ def kv_cache(x):
     able = [nid for nid, _, _, rec in loaded(x) if hello(nid).get("os") == "linux" and not rec.get("vision")]
     # Since PR 604 a node says it can keep chat caches with the "kv.offload" feature; prefer those nodes.
     able = [nid for nid in able if "kv.offload" in (hello(nid).get("features") or [])] or able
-    pin = {"node": able[0]} if able else {}
     if not able:
         x.lab.say("info", "  no loaded Linux node without a vision model: chat caches cannot come back on any node, the check only reports")
-    t0 = time.time()
-    cid, _, a = new_chat(x, "kv cache", long + "\nHow many items are in the list? Reply with the number only.", **pin)
-    x.lab.say("info", f"  first message: {who(a)}, {time.time() - t0:.1f} s from send to answer (chat {cid[-8:]})")
-    _, b = send(x, cid, "Which colour is item 7? One word.")
-    x.lab.say("info", f"  follow-up: {who(b)}")
-    assert (b.get("cached_tokens") or 0) > 0 or not b.get("prompt_tokens"), "the follow-up reused nothing from the prompt cache"
-    _, _, o = new_chat(x, "kv other", "Write two sentences about lighthouses.", **pin)
-    x.lab.say("info", f"  other chat: {who(o)}")
-    _, c = send(x, cid, "Which colour is item 8? One word.")
-    got, of = c.get("cached_tokens") or 0, c.get("prompt_tokens") or 0
-    # With web search on, a small model's search results ride on the question for one answer only, so the next
-    # prompt shares its start only up to that question. The fair measure is how much had to be read again: about
-    # the last answer plus the new question (roughly 4 characters a token), not the whole chat.
-    expect_new = (len(text_of(b)) + len("Which colour is item 8? One word.")) // 4 + 64
-    read = of - got
-    x.lab.say("info", f"  after another chat (chat caches: {mode}): {who(c)}; read again {read} tokens, last answer and question about {expect_new}")
-    if mode != "off" and able and of and read > max(3 * expect_new + 500, of // 2):
-        x.lab.say("warn", "  the chat's cache did not come back after another chat used the node (most of the chat was read again)")
+    # The first such node is checked; a second one (a GPU node, where a cache is kept only when re-reading the chat
+    # would take at least 4 times as long as saving it) is run too and only reported.
+    for i, nid in enumerate(able[:2] or [None]):
+        pin = {"node": nid} if nid else {}
+        tag = f"[{i + 1}] " if len(able) > 1 else ""
+        t0 = time.time()
+        cid, _, a = new_chat(x, "kv cache", long + "\nHow many items are in the list? Reply with the number only.", **pin)
+        x.lab.say("info", f"  {tag}first message: {who(a)}, {time.time() - t0:.1f} s from send to answer (chat {cid[-8:]})")
+        _, b = send(x, cid, "Which colour is item 7? One word.")
+        x.lab.say("info", f"  {tag}follow-up: {who(b)}")
+        if i == 0:
+            assert (b.get("cached_tokens") or 0) > 0 or not b.get("prompt_tokens"), "the follow-up reused nothing from the prompt cache"
+        _, _, o = new_chat(x, "kv other", "Write two sentences about lighthouses.", **pin)
+        x.lab.say("info", f"  {tag}other chat: {who(o)}")
+        _, c = send(x, cid, "Which colour is item 8? One word.")
+        got, of = c.get("cached_tokens") or 0, c.get("prompt_tokens") or 0
+        # With web search on, a small model's search results ride on the question for one answer only, so the next
+        # prompt shares its start only up to that question. The fair measure is how much had to be read again: about
+        # the last answer plus the new question (roughly 4 characters a token), not the whole chat.
+        expect_new = (len(text_of(b)) + len("Which colour is item 8? One word.")) // 4 + 64
+        read = of - got
+        x.lab.say("info", f"  {tag}after another chat (chat caches: {mode}): {who(c)}; read again {read} tokens, last answer and question about {expect_new}")
+        if i == 0 and mode != "off" and able and of and read > max(3 * expect_new + 500, of // 2):
+            x.lab.say("warn", "  the chat's cache did not come back after another chat used the node (most of the chat was read again)")
