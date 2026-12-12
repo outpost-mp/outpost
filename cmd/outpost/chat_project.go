@@ -249,6 +249,7 @@ func (c *Controller) removeChat(id string) bool {
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-images"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-docs"))
 	os.RemoveAll(filepath.Join(c.chatsDir(), id+"-runs"))
+	c.recallForget(id) // its search vectors too
 	c.kvForgetChat(id) // its cache key goes with it, and the nodes delete the file
 	return true
 }

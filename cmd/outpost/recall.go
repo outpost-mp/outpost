@@ -33,9 +33,9 @@ const (
 )
 
 var recallToolDefs = map[string]agentTool{
-	toolSearchChats: {Name: toolSearchChats, Description: "Searches the person's own earlier chats by words in their titles and messages, newest first among equal matches; with no query it lists the most recent chats. Use when: the person refers to an earlier conversation (\"like we did last week\", \"what did we decide about X\"), or asks you to make a skill from earlier work. Not for: reading a whole chat (use read_chat with an id from here).",
+	toolSearchChats: {Name: toolSearchChats, Description: "Searches the person's own earlier chats by meaning and by words in their titles and messages (by words only when no embedding model is set up), best match first; with no query it lists the most recent chats. Use when: the person refers to an earlier conversation (\"like we did last week\", \"what did we decide about X\"), or asks you to make a skill from earlier work. Not for: reading a whole chat (use read_chat with an id from here).",
 		Params: objSchema(nil, map[string]any{
-			"query":     str("a few words to look for, e.g. gitea runner; empty lists recent chats"),
+			"query":     str("what to look for, in a few words or a short question, e.g. gitea runner setup; empty lists recent chats"),
 			"days":      map[string]any{"type": "integer", "description": "optional: only chats active in the last this many days, e.g. 7 for last week"},
 			"max_chats": map[string]any{"type": "integer", "description": "optional: how many chats (default 8, at most 8)"},
 		})},
@@ -70,6 +70,7 @@ func (c *Controller) chatRecallOn(uid string) bool {
 
 // setChatRecall sets it for the person; without accounts it is the cluster's setting.
 func (c *Controller) setChatRecall(uid string, on bool) {
+	c.recallIx.kick() // index the person's chats for meaning search, or forget them (recall_index.go)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if u := c.userByIDLocked(ownerID(uid)); u != nil {
@@ -164,7 +165,7 @@ func (rt *recallTools) system() string {
 func (rt *recallTools) run(ctx context.Context, ct *clusterTools, name string, a map[string]any) string {
 	switch name {
 	case toolSearchChats:
-		return rt.search(ct, argStr(a, "query"), intArg(a, "days"), intArg(a, "max_chats"))
+		return rt.search(ctx, ct, argStr(a, "query"), intArg(a, "days"), intArg(a, "max_chats"))
 	case toolReadChat:
 		return rt.read(ct, argStr(a, "chat_id"), intArg(a, "from"))
 	case toolReadMemory:
@@ -220,6 +221,9 @@ type recallHit struct {
 	score                       int
 	msgs                        int
 	archived, outside           bool
+	cos                         float32 // closeness in meaning to the question (recall_index.go)
+	byMeaning                   bool    // close enough to count as a match
+	fused                       float64 // rank by words and meaning together (recallRank)
 }
 
 // recallSnippet is a short piece of text around the first of the words it holds (the sidebar search's cut,
@@ -238,7 +242,8 @@ func recallSnippet(text string, words []string) string {
 	return snippetAround(text, low, at, n)
 }
 
-func (rt *recallTools) search(ct *clusterTools, query string, days, want int) string {
+func (rt *recallTools) search(ctx context.Context, ct *clusterTools, query string, days, want int) string {
+	query = strings.TrimSpace(query)
 	words := recallWords(query)
 	if want <= 0 || want > recallHits {
 		want = recallHits
@@ -248,6 +253,13 @@ func (rt *recallTools) search(ct *clusterTools, query string, days, want int) st
 		days = min(days, 3650)
 		since = time.Now().Add(-time.Duration(days) * 24 * time.Hour)
 	}
+	// Meaning first (recall_index.go): it embeds the question on a node, so no lock is held while it runs.
+	var meaning map[string]recallMeaningHit
+	why := ""
+	if query != "" {
+		meaning, why = rt.c.recallMeaning(ctx, query)
+	}
+	list := query == "" || (len(words) == 0 && meaning == nil) // no way to match: list recent chats
 	rt.c.chatMu.Lock()
 	all := make([]*Chat, 0, len(rt.c.chats))
 	for _, ch := range rt.c.chats {
@@ -262,7 +274,7 @@ func (rt *recallTools) search(ct *clusterTools, query string, days, want int) st
 			continue
 		}
 		h := recallHit{id: ch.ID, title: ch.Title, updated: ch.Updated, msgs: len(ch.Messages), archived: ch.Archived, outside: chatOutsideLocked(ch), project: ch.ProjectID}
-		if len(words) == 0 {
+		if list {
 			h.snippet = recallSnippet(firstUserText(ch.Messages), nil)
 		} else {
 			lowTitle := strings.ToLower(ch.Title)
@@ -287,22 +299,23 @@ func (rt *recallTools) search(ct *clusterTools, query string, days, want int) st
 					best, h.snippet = n, recallSnippet(m.Text, words)
 				}
 			}
+			if mh, ok := meaning[ch.ID]; ok {
+				h.cos, h.byMeaning = mh.cos, true
+				if h.snippet == "" && mh.msg >= 0 && mh.msg < len(ch.Messages) {
+					h.snippet = recallSnippet(ch.Messages[mh.msg].Text, nil)
+				}
+			}
 			if h.snippet == "" {
 				h.snippet = recallSnippet(firstUserText(ch.Messages), nil)
 			}
 		}
 		ch.mu.Unlock()
-		if (len(words) > 0 && h.score == 0) || !rt.projectOK(h.project) {
+		if (!list && h.score == 0 && !h.byMeaning) || !rt.projectOK(h.project) {
 			continue
 		}
 		hits = append(hits, h)
 	}
-	sort.Slice(hits, func(i, j int) bool {
-		if hits[i].score != hits[j].score {
-			return hits[i].score > hits[j].score
-		}
-		return hits[i].updated.After(hits[j].updated)
-	})
+	recallRank(hits)
 	total := len(hits)
 	if len(hits) > want {
 		hits = hits[:want]
@@ -312,18 +325,26 @@ func (rt *recallTools) search(ct *clusterTools, query string, days, want int) st
 		label += " for “" + clip(query, 40) + "”"
 	}
 	ct.note(fmt.Sprintf("%s (%d found)", label, total))
+	how := ""
+	if !list {
+		if meaning != nil {
+			how = " Matched by meaning and by words."
+		} else if why != "" {
+			how = " Matched by words only (" + why + ")."
+		}
+	}
 	if total == 0 {
 		if query == "" {
 			return "The person has no other chats yet."
 		}
-		return "No earlier chat matches \"" + query + "\". Try other words, or call search_chats with no query to list recent chats."
+		return "No earlier chat matches \"" + query + "\"." + how + " Try other words, or call search_chats with no query to list recent chats."
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d of the person's chats match", total)
 	if len(hits) < total {
 		fmt.Fprintf(&b, " (the best %d shown)", len(hits))
 	}
-	b.WriteString(". Read one with read_chat.\n")
+	b.WriteString("." + how + " Read one with read_chat.\n")
 	for _, h := range hits {
 		if h.outside {
 			ct.setTainted() // its words may have been written by someone outside the cluster
@@ -339,11 +360,51 @@ func (rt *recallTools) search(ct *clusterTools, query string, days, want int) st
 		if h.archived {
 			b.WriteString(" · archived")
 		}
+		if h.byMeaning && h.score == 0 {
+			b.WriteString(" · close in meaning, other words")
+		}
 		if h.snippet != "" {
 			fmt.Fprintf(&b, "\n  %s", h.snippet)
 		}
 	}
 	return b.String()
+}
+
+// recallRank orders hits best first: by words and by meaning together (reciprocal rank fusion, as the stash does),
+// newest first among equals. Without meaning scores it is the word order; with no scores at all, newest first.
+func recallRank(hits []recallHit) {
+	byWords := make([]int, len(hits))
+	for i := range byWords {
+		byWords[i] = i
+	}
+	byMeaning := append([]int(nil), byWords...)
+	sort.SliceStable(byWords, func(a, b int) bool {
+		x, y := hits[byWords[a]], hits[byWords[b]]
+		if x.score != y.score {
+			return x.score > y.score
+		}
+		return x.updated.After(y.updated)
+	})
+	sort.SliceStable(byMeaning, func(a, b int) bool { return hits[byMeaning[a]].cos > hits[byMeaning[b]].cos })
+	for r, i := range byWords {
+		if hits[i].score > 0 {
+			hits[i].fused += 1 / (rrfK + float64(r+1))
+		}
+	}
+	for r, i := range byMeaning {
+		if hits[i].byMeaning {
+			hits[i].fused += 1 / (rrfK + float64(r+1))
+		}
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].fused != hits[j].fused {
+			return hits[i].fused > hits[j].fused
+		}
+		if hits[i].score != hits[j].score {
+			return hits[i].score > hits[j].score
+		}
+		return hits[i].updated.After(hits[j].updated)
+	})
 }
 
 func firstUserText(msgs []ChatMsg) string {
