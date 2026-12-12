@@ -73,7 +73,7 @@ var docKindExts = map[string]string{
 	// Office 97-2003 (docextract_ole.go)
 	".doc": "doc", ".dot": "doc", ".xls": "xls", ".xlt": "xls", ".ppt": "ppt", ".pps": "ppt", ".pot": "ppt",
 	// saved emails (docextract_mail.go)
-	".eml": "eml", ".msg": "msg",
+	".eml": "eml", ".msg": "msg", ".mbox": "mbox",
 }
 
 // textExts are plain-text and source files the chat reads as they are (JSON, YAML, logs, code, and since 2026-12-12
@@ -99,7 +99,7 @@ var pdfPageMark = regexp.MustCompile(`\[page \d+\]`)
 
 // docMarks are the [page N], [sheet X], [slide N], [notes], [chapter N], [contents] and [file X]
 // lines the readers add; they are not counted as words.
-var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*|slide \d+(?:, hidden)?|notes|chapter \d+|contents|file [^\]\n]*)\]$`)
+var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*|slide \d+(?:, hidden)?|notes|chapter \d+|message \d+|contents|file [^\]\n]*)\]$`)
 
 var errNotDoc = errors.New("not a PDF, Word, Excel, PowerPoint, ODT, ODS, ODP, RTF, EPUB, ZIP, TAR, CSV or email file")
 
@@ -162,6 +162,8 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 		text, err = emlText(data)
 	case "msg":
 		text, err = msgText(data)
+	case "mbox":
+		text, info.Pages, err = mboxText(data, maxText)
 	case "text":
 		if !utf8.Valid(data) {
 			err = errors.New(name + " is not UTF-8 text")
@@ -198,6 +200,8 @@ func docBlock(info DocInfo, text string) string {
 			head += fmt.Sprintf(", %d slides marked [slide N], speaker notes under [notes]", info.Pages)
 		case "epub":
 			head += fmt.Sprintf(", %d chapters marked [chapter N]", info.Pages)
+		case "mbox":
+			head += fmt.Sprintf(", a mailbox of %d messages marked [message N]", info.Pages)
 		case "zip", "tar", "tgz", "tbz":
 			head += fmt.Sprintf(" archive of %d files: a listing under [contents], then the files that were read, each under [file path]", info.Pages)
 		}

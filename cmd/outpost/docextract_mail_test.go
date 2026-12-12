@@ -397,3 +397,34 @@ func gunzipTestdata(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
+func TestMboxText(t *testing.T) {
+	box := "From alice@example.local Mon Dec  1 09:00:00 2026\n" +
+		"From: Alice <alice@example.local>\nSubject: Lunch\nDate: Mon, 01 Dec 2026 09:00:00 +0000\n\nLunch is at the canteen at noon.\n" +
+		">From the menu: soup.\n\n" +
+		"From bob@example.local Mon Dec  1 10:00:00 2026\n" +
+		"From: Bob <bob@example.local>\nSubject: =?UTF-8?Q?Caf=C3=A9_order?=\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: base64\n\n" +
+		"VGhlIGNvZmZlZSBvcmRlciBpcyAxOCBjdXBzLg==\n\n" +
+		"From broken@example.local Mon Dec  1 11:00:00 2026\nnot an email at all\n"
+	text, info, err := extractDocument("inbox.mbox", []byte(box))
+	if err != nil || info.Kind != "mbox" || info.Pages != 3 {
+		t.Fatalf("%v %+v\n%s", err, info, text)
+	}
+	for _, want := range []string{"[message 1]", "Subject: Lunch", "canteen at noon", "From the menu: soup", "[message 2]", "Subject: Café order",
+		"18 cups", "[message 3]", "could not be read"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("lacks %q:\n%s", want, text)
+		}
+	}
+	if !strings.Contains(docBlock(info, text), "a mailbox of 3 messages") {
+		t.Fatal(docBlock(info, text))
+	}
+	if _, _, err := extractDocument("x.mbox", []byte("hello")); err == nil {
+		t.Fatal("not a mailbox was read")
+	}
+	// Many messages stop at the cap.
+	many := strings.Repeat("From a@example.local Mon Dec  1 09:00:00 2026\nSubject: hi\n\nbody\n\n", maxMboxMessages+50)
+	if text, info, err := extractDocument("many.mbox", []byte(many)); err != nil || info.Pages != maxMboxMessages+50 || !strings.Contains(text, "50 more messages not read") {
+		t.Fatalf("%v %d %.200q", err, info.Pages, text[len(text)-200:])
+	}
+}

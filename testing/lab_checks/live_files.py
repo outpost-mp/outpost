@@ -470,15 +470,26 @@ MAIL_EML = (
 )
 
 
+MAIL_MBOX = (
+    "From anna@example.local Mon Dec  1 09:00:00 2026\n"
+    "From: Anna Berg <anna@example.local>\nSubject: Lunch\nDate: Mon, 01 Dec 2026 09:00:00 +0000\n\nLunch moves to 12:30 on Friday.\n\n"
+    "From oskar@example.local Mon Dec  1 10:00:00 2026\n"
+    "From: Oskar Lind <oskar@example.local>\nSubject: Office Wi-Fi\nDate: Mon, 01 Dec 2026 10:00:00 +0000\n"
+    "Content-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: quoted-printable\n\n"
+    "The new Wi-Fi password is lantern-58 from Monday. Please don=E2=80=99t share it.\n\n"
+)
+
+
 @check("live.read-email", "live")
 def read_email(x):
-    """Saved emails: an .eml whose text is base64 inside MIME parts, and an Outlook .msg (cmd/outpost/testdata/mail-ship.msg.gz), one chat each."""
+    """Saved emails: an .eml whose text is base64 inside MIME parts, an Outlook .msg (cmd/outpost/testdata/mail-ship.msg.gz) and an .mbox mailbox, one chat each."""
     need_live(x)
     import gzip, os
     here = os.path.join(os.path.dirname(__file__), "..", "..", "cmd", "outpost", "testdata")
     cases = [
         ("offsite.eml", MAIL_EML.encode(), "When does the offsite bus leave, and who sent the email?", ["07:45", "renee"]),
         ("ship.msg", gzip.decompress(open(os.path.join(here, "mail-ship.msg.gz"), "rb").read()), "Which loading gate does the shipment use, and how many pallets?", ["7", "14"]),
+        ("inbox.mbox", MAIL_MBOX.encode(), "In the mailbox, what is the new Wi-Fi password, and who sent that message?", ["lantern-58", "oskar"]),
     ]
     bad = []
     for name, data, q, words in cases:
