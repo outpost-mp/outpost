@@ -223,15 +223,37 @@ def read_audio(x):
     assert has(t, "thursday"), f"the transcript lacks Thursday: {t!r}"
 
 
+@check("live.read-slides-books-archives", "live")
+def read_slides_books_archives(x):
+    """PowerPoint, OpenDocument slides, EPUB, RTF and zip (readers added in PR 584), one chat each."""
+    need_live(x)
+    from .live_util import make_pptx, make_odp, make_epub, make_zip
+    cases = [
+        ("launch.pptx", make_pptx(["Roadmap", "The launch city is LISBON"]), "Which city is the launch in, according to the slides?", ["lisbon"]),
+        ("budget.odp", make_odp(["Intro", "The travel budget is 880 euros"]), "What is the travel budget in the slides?", ["880"]),
+        ("salt-road.epub", make_epub("The Salt Road", ["Chapter one begins at the harbour.", "The captain is called Orrin Vale."]),
+         "What is the captain called in this book?", ["orrin"]),
+        ("memo.rtf", b"{\\rtf1\\ansi The gate code is 5521.\\par Second line.}", "What is the gate code in the memo?", ["5521"]),
+        ("project.zip", make_zip({"docs/readme.txt": "Project Heron", "data/prices.csv": "item,price\nlamp,31\n"}),
+         "What does the lamp cost according to the files in the zip?", ["31"]),
+    ]
+    bad = []
+    for name, data, q, words in cases:
+        _, _, a = new_chat(x, "read " + name, q + " Answer in a few words.", docs=[doc(name, data)])
+        if not has(text_of(a), *words):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, f"{len(bad)} of {len(cases)} formats answered wrong: " + "; ".join(bad)
+
+
 @check("live.unsupported-types", "live")
 def unsupported_types(x):
-    """Popular formats Outpost may not read (PowerPoint, zip, EPUB, RTF, old Word, MP4) must either be refused with a clear message or,
-    once a reader exists, be accepted (a read check for that type belongs in this file then). Never a crash or a silent empty read."""
-    from .live_util import make_pptx, hold_models
+    """Formats Outpost does not read (old PowerPoint and Word, RAR, 7z, tar.gz, MP4) must be refused with a clear message, never a crash or a
+    silent empty read. When one becomes readable it is reported, and a read check for it belongs above."""
+    from .live_util import hold_models
     hold_models(x)  # an accepted file starts an answer
     gaps = []
-    for name, data in [("deck.pptx", make_pptx("Slide one")), ("bundle.zip", b"PK\x05\x06" + b"\0" * 18), ("book.epub", b"PK\x05\x06" + b"\0" * 18),
-                       ("letter.rtf", b"{\\rtf1 hello}"), ("old.doc", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("clip.mp4", b"\0\0\0\x18ftypmp42" + b"\0" * 20)]:
+    for name, data in [("deck.ppt", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("old.doc", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("bundle.rar", b"Rar!\x1a\x07\x00" + b"\0" * 20),
+                       ("bundle.7z", b"7z\xbc\xaf\x27\x1c" + b"\0" * 20), ("bundle.tar.gz", b"\x1f\x8b\x08" + b"\0" * 20), ("clip.mp4", b"\0\0\0\x18ftypmp42" + b"\0" * 20)]:
         code, res = x.call("POST", "/api/chats", {"text": f"{x.name}: read this", "node": "auto", "docs": [doc(name, data)]})
         if code == 200:
             cid = res.get("id")

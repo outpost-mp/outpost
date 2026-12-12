@@ -369,10 +369,45 @@ def make_odt(paragraphs):
                                 f"<office:body><office:text>{body}</office:text></office:body></office:document-content>"})
 
 
-def make_pptx(text):
-    """Just enough of a PowerPoint file to be recognised as one (Outpost does not read slides yet)."""
-    return _zip({"[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
-                 "ppt/slides/slide1.xml": f'<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><a:t xmlns:a="x">{_esc(text)}</a:t></p:sld>'})
+def make_pptx(slides, notes=None):
+    """A minimal PowerPoint file: one slide per text (slideN.xml in number order; no presentation order list), optional notes for slide 1."""
+    a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+    parts = {"[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                                    '<Default Extension="xml" ContentType="application/xml"/></Types>',
+             "ppt/presentation.xml": f'<?xml version="1.0"?><p:presentation {a}><p:sldIdLst/></p:presentation>'}
+    for i, t in enumerate(slides):
+        parts[f"ppt/slides/slide{i + 1}.xml"] = (f'<?xml version="1.0"?><p:sld {a}><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{_esc(t)}</a:t>'
+                                                 "</a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>")
+    return _zip(parts)
+
+
+def make_odp(slides):
+    """A minimal OpenDocument presentation: one draw:page per text."""
+    pages = "".join(f'<draw:page draw:name="p{i + 1}"><draw:frame><draw:text-box><text:p>{_esc(t)}</text:p></draw:text-box></draw:frame></draw:page>'
+                    for i, t in enumerate(slides))
+    return _zip({"mimetype": "application/vnd.oasis.opendocument.presentation",
+                 "content.xml": '<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+                                'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+                                f'office:version="1.2"><office:body><office:presentation>{pages}</office:presentation></office:body></office:document-content>'})
+
+
+def make_epub(title, chapters):
+    """A minimal EPUB book: container, package with a spine, one XHTML page per chapter text."""
+    items = "".join(f'<item id="c{i}" href="ch{i}.xhtml" media-type="application/xhtml+xml"/>' for i in range(len(chapters)))
+    spine = "".join(f'<itemref idref="c{i}"/>' for i in range(len(chapters)))
+    parts = {"mimetype": "application/epub+zip",
+             "META-INF/container.xml": '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                                       '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+             "OEBPS/content.opf": '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                                  f"<dc:title>{_esc(title)}</dc:title></metadata><manifest>{items}</manifest><spine>{spine}</spine></package>"}
+    for i, t in enumerate(chapters):
+        parts[f"OEBPS/ch{i}.xhtml"] = f'<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>{_esc(t)}</p></body></html>'
+    return _zip(parts)
+
+
+def make_zip(files):
+    """A zip of {path: text}."""
+    return _zip(files)
 
 
 def zip_text(data, prefix):
