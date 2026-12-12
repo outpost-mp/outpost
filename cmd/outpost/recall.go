@@ -14,6 +14,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -82,6 +83,36 @@ func (c *Controller) setChatRecall(uid string, on bool) {
 		c.settings.ChatRecall = on
 		c.saveSettingsLocked()
 	}
+}
+
+// noteChatSender records who posts to a chat's routes (scopeGate, before the handler), so an admin who writes in
+// someone else's chat never gets that person's recall: the next answer looks things up only on the owner's own turn.
+func (c *Controller) noteChatSender(mux *http.ServeMux, r *http.Request, u *User) {
+	_, pat := mux.Handler(r)
+	// (not one string literal: the route tests read such literals as routes)
+	if !strings.HasPrefix(pat, http.MethodPost+" /api/chats/{id}/") {
+		return
+	}
+	ch := c.getChat(pathParam(pat, r.URL.EscapedPath(), "id"))
+	if ch == nil {
+		return
+	}
+	ch.mu.Lock()
+	if u.isAdmin() || owns(u.ID, ch.Owner) { // a plain user's request on another's chat is refused anyway
+		ch.sender = u.ID
+	}
+	ch.mu.Unlock()
+}
+
+// chatSentByOwner: the turn being answered is the chat owner's (or started by Outpost itself, with no request).
+func (c *Controller) chatSentByOwner(id string) bool {
+	ch := c.getChat(id)
+	if ch == nil {
+		return false
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	return ch.sender == "" || owns(ch.sender, ch.Owner)
 }
 
 // newRecallTools is nil when the person has not turned recall on.
@@ -214,6 +245,7 @@ func (rt *recallTools) search(ct *clusterTools, query string, days, want int) st
 	}
 	var since time.Time
 	if days > 0 {
+		days = min(days, 3650)
 		since = time.Now().Add(-time.Duration(days) * 24 * time.Hour)
 	}
 	rt.c.chatMu.Lock()
@@ -345,7 +377,11 @@ func (rt *recallTools) read(ct *clusterTools, id string, from int) string {
 	if outside {
 		ct.setTainted()
 	}
-	ct.note("Opened past chat “" + clip(title, 50) + "” [chat:" + id + "]")
+	tag := id
+	if project != "" {
+		tag += ":" + project // the chip opens it in its project
+	}
+	ct.note("Opened past chat “" + clip(title, 50) + "” [chat:" + tag + "]")
 	return text
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -165,5 +166,32 @@ func TestRecallPref(t *testing.T) {
 	}
 	if code := post(c.users[1], `{"chat_recall":false}`); code != 200 || c.chatRecallOn("u1") {
 		t.Fatal("pref off")
+	}
+}
+
+// An admin who writes in someone else's chat must not get that person's recall.
+func TestRecallOnlyOnTheOwnersTurn(t *testing.T) {
+	c, u := recallFixture(t)
+	if !c.chatSentByOwner(u.ID) {
+		t.Fatal("a chat no request touched yet counts as the owner's")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/chats/{id}/messages", func(http.ResponseWriter, *http.Request) {})
+	send := func(who *User) {
+		r := httptest.NewRequest("POST", "/api/chats/"+u.ID+"/messages", nil)
+		c.noteChatSender(mux, r, who)
+	}
+	send(c.users[0]) // the admin
+	if c.chatSentByOwner(u.ID) {
+		t.Fatal("the admin's turn in sam's chat counted as sam's")
+	}
+	send(c.users[1]) // sam again
+	if !c.chatSentByOwner(u.ID) {
+		t.Fatal("sam's own turn")
+	}
+	c.users = append(c.users, &User{ID: "u2", Name: "kim", Role: roleUser, Created: time.Now()})
+	send(c.users[2]) // a plain user's request on another's chat is refused by scopeGate and changes nothing
+	if !c.chatSentByOwner(u.ID) {
+		t.Fatal("another plain user's refused request changed the sender")
 	}
 }

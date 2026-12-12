@@ -323,8 +323,8 @@ function pjTaskMeta(t) {
 function pjReads(list) {
   if (!list || !list.length) return '';
   return `<div class="pj-reads">${list.map((r) => {
-    const pc = /^(.*) \[chat:([\w-]+)\]$/.exec(r); // a past chat a chat looked up (recall.go): opens it
-    if (pc) return `<a href="#/chat/${esc(pc[2])}" class="pj-read" title="Open this chat">${esc(pc[1])}</a>`;
+    const pc = /^(.*) \[chat:([\w-]+)(?::([\w-]+))?\]$/.exec(r); // a past chat a chat looked up (recall.go): opens it, in its project if it has one
+    if (pc) return `<a href="${pc[3] ? `#/projects/${esc(pc[3])}/chats/${esc(pc[2])}` : `#/chat/${esc(pc[2])}`}" class="pj-read" title="Open this chat">${esc(pc[1])}</a>`;
     const x = /^Read (\S+)(?: (\d+))?/.exec(r);
     return x ? `<a href="#" class="pj-read" data-act="proj-file" data-path="${esc(x[1])}"${x[2] ? ` data-line="${esc(x[2])}"` : ''}>${esc(r)}</a>` : `<span class="pj-read">${esc(r)}</span>`;
   }).join('')}</div>`;

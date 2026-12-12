@@ -281,7 +281,7 @@ with where it applies; not offered while *Use memory* is off). It uses them when
 ("like we set up the runner last week", "what did we decide about X") or ask it to make a skill from how
 something was done before (then `save_skill` shows the result on its usual card). Each lookup is a chip
 under the answer; the chip of an opened chat links to it. Only your own chats: an admin's chats are not
-visible to anyone else and an admin sees no one else's; a project conversation only while you can still open
+visible to anyone else and an admin sees no one else's (an admin writing in someone else's chat gets no lookups); a project conversation only while you can still open
 that project; never the chat being answered; deleted chats are gone. The tools ride the cluster tools
 (`recall.go`), so they are offered to models on your nodes only, never to Claude or OpenRouter, so no earlier
 chat is sent out by them; small models get no tools. A past chat that read outside text (the web, a link, a
