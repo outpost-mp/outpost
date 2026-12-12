@@ -40,7 +40,7 @@ const (
 type Resource struct {
 	ID       string    `json:"id"`
 	Name     string    `json:"name"`
-	Kind     string    `json:"kind"` // pdf | docx | xlsx | odt | csv | text
+	Kind     string    `json:"kind"` // pdf | docx | xlsx | pptx | odt | odp | rtf | epub | zip | csv | text
 	Bytes    int64     `json:"bytes"`
 	Passages int       `json:"passages"`
 	Status   string    `json:"status"`
@@ -332,7 +332,7 @@ func (c *Controller) stashAddResource(s *Stash, name string, data []byte) (*Reso
 	kind := docKind(name)
 	if kind == "" {
 		if !textLike(name, data) {
-			return nil, fmt.Errorf("%s is not a PDF, Word, Excel, OpenDocument or CSV file, and does not look like text", name)
+			return nil, fmt.Errorf("%s is not a PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, zip or CSV file, and does not look like text", name)
 		}
 		kind = "text"
 	}

@@ -247,7 +247,7 @@ func serveArtifactFile(w http.ResponseWriter, r *http.Request, root string) {
 	}
 }
 
-// serveDocText answers with a document's text (PDF, DOCX, XLSX, ODT, CSV), for the viewer.
+// serveDocText answers with a document's text (PDF, Office, OpenDocument, RTF, EPUB, a zip listing, CSV), for the viewer.
 func serveDocText(w http.ResponseWriter, name string, f *os.File, size int64) {
 	if docKind(name) == "" {
 		writeJSON(w, 400, map[string]string{"error": "not a document"})
