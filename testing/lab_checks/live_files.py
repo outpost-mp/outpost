@@ -69,6 +69,10 @@ def _edit(x, label, text, docs):
     need_run(a)
     files = run_files(x, cid, a)
     x.lab.say("info", f"  {label}: {len(a.get('runs') or [])} run(s), files back: {', '.join(files) or 'none'} (model {a.get('model')})")
+    if not files:  # say what the runs printed, so a failure can be traced from the log
+        for r in a.get("runs") or []:
+            tail = ((r.get("error") or "") + (r.get("stderr") or "") + (r.get("stdout") or ""))[-160:].replace("\n", " | ")
+            x.lab.say("info", f"    run exit {r.get('exit')}: {tail}")
     return a, files
 
 

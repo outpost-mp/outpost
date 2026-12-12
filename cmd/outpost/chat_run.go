@@ -212,7 +212,7 @@ func (r *codeRunner) tool() (agentTool, bool) {
 		"Go: a single main package file. Python: only the standard library and what the machine has installed.",
 		strings.Join(langs, ", "), int(chatRunTimeout.Seconds()))
 	if len(r.names) > 0 {
-		desc += " The user's attached files are at: " + strings.Join(r.names, ", ") + " (a name ending in .txt is the text Outpost read from the file of the same name; edit the file itself, and write the result to out/)."
+		desc += " The user's attached files are at: " + strings.Join(r.names, ", ") + " (a name ending in .txt is the text Outpost read from the file of the same name; to change a file, write its new version to out/, by editing it or by building it again)."
 	}
 	return agentTool{Name: "run_code", Description: desc, Params: objSchema([]string{"language", "code"}, map[string]any{
 		"language": map[string]any{"type": "string", "enum": langs, "description": "the language of the code"},

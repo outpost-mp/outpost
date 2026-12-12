@@ -629,8 +629,13 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	if pref != chatResearch {
 		hist[0].Content += c.offerPrompt(scope)
 	}
-	if text, _ := c.explicitSkillText(ownerID(owner), skillID); text != "" { // taken after ch.mu is released: it reads the skill store
+	if text, name := c.explicitSkillText(ownerID(owner), skillID); text != "" { // taken after ch.mu is released: it reads the skill store
 		hist[0].Content += text
+		// A short reminder next to the question as well: in a long system message a model can lose the skill's rule
+		// (live lab run, 2026-12-12). Only the request carries it; the saved message is unchanged.
+		if last := len(hist) - 1; last > 0 && hist[last].Role == "user" {
+			hist[last].Content += "\n\n(The skill " + name + " is picked for this message: follow its instructions in the system message.)"
+		}
 	}
 	taskLive.changed("chat_" + ch.ID)
 	run := c.newCodeRunner(ch, func(node string) {

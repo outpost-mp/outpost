@@ -444,10 +444,13 @@ func TestPickedSkillReachesTheAnswer(t *testing.T) {
 	if len(specs) == 0 || !strings.Contains(specs[0].Messages[0].Content, "picked the skill 3d-modeling") {
 		t.Fatalf("system message lacks the skill: %+v", specs)
 	}
+	if m := specs[0].Messages; !strings.Contains(m[len(m)-1].Content, "The skill 3d-modeling is picked for this message") {
+		t.Fatalf("the question lacks the reminder: %q", m[len(m)-1].Content)
+	}
 	ch := c.getChat(created.ID)
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	if ch.Messages[0].Skill != builtinSkillID+"3d-modeling" || ch.Messages[0].SkillName != "3d-modeling" {
+	if ch.Messages[0].Skill != builtinSkillID+"3d-modeling" || ch.Messages[0].SkillName != "3d-modeling" || strings.Contains(ch.Messages[0].Text, "is picked") {
 		t.Fatalf("message %+v", ch.Messages[0])
 	}
 }
