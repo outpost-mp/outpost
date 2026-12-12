@@ -57,7 +57,6 @@ function renderProjects() {
       <span class="pj-card-pills">${pills || '<span class="muted">No tasks yet</span>'}</span></a>
       <button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
   }).join('');
-  const hb = document.querySelector('[data-page=projects] .section-head [data-act=proj-new]'); if (hb) hb.hidden = !(projects || []).length; // empty: the dashed card is the one New project button
   setHTML('projects-list', `<div class="pj-cards">${cards}${(projects || []).length ? '' : `<button class="pj-card pj-card-new" data-act="proj-new">＋ New project<span class="pj-card-sub">An empty folder, or a clone of a git repository</span></button>`}</div>`); // the header button covers it once there are cards
 }
 

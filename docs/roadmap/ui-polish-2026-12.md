@@ -12,4 +12,4 @@ A run through every page on the e2e rig with 14 simulated nodes, dark mode. Befo
 - Nodes, Settings view: the 14 columns fit a 1440 px window (headers wrap to two lines). Node details: All settings… is a normal button in the button row, not a full-width blue bar.
 - Spending: the cap and the electricity estimate sit side by side with headings and even gaps.
 - Settings: signed-in browsers read "Firefox on Windows" (the full string is in the tooltip); the first sub-heading under a section title has room.
-- Projects shows one New project button when there are none; Users marks your own row "(you)" and offers no Disable or role change on it; New 3D model links to the OpenSCAD install when no node can render; Skills' New skill is a normal button.
+- Users marks your own row "(you)" and offers no Disable or role change on it; New 3D model links to the OpenSCAD install when no node can render; Skills' New skill is a normal button.
