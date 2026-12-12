@@ -283,7 +283,8 @@ button.new-task[aria-expanded="true"] { border-color: var(--muted); }
 /* ---------- new task ---------- */
 .page-new { flex: 1; display: flex; align-items: flex-start; justify-content: center; padding: 12vh 24px 40px; }
 .new-wrap { width: min(760px, 100%); }
-.new-title { font-size: 28px; font-weight: 600; letter-spacing: -.3px; margin: 0 0 6px; }
+/* The opening line of the Images and 3D pages: quiet, like the chat page's (.chat-hello). */
+.new-title { font-size: 16px; font-weight: 500; color: var(--muted); margin: 0 0 6px; }
 .new-sub { color: var(--muted); margin: 0 0 18px; }
 .composer { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 10px 8px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
 .composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
@@ -1724,6 +1725,12 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .clamp.open { display: block; }
 .more-link { font-size: 12px; margin: 0 0 6px; display: inline-block; }
+/* Touch screens and phone width: small links and arrows get a taller tap area without moving anything. */
+@media (pointer: coarse), (max-width: 700px) {
+  .more-link { padding: 8px 14px 8px 0; margin: -8px 0 -2px; }
+  .nv-chev { padding: 10px 12px; margin: -8px -2px; }
+  .msg-tool.shown { padding: 9px 10px; margin: -6px 0 -6px 4px; }
+}
 .clamp1 { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 
 .task-bar-tools .tb-more { display: none; } /* phone only: Files, Activity and Delete fold into it (see the max-width block) */

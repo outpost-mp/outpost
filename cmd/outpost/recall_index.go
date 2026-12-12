@@ -461,15 +461,21 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 		if !c.chatRecallOn(m.owner) {
 			continue // turned off during the pass: the next pass deletes what is kept
 		}
-		// Kept only while the chat is still there: removeChat marks it deleted under ch.mu and then removes the file.
+		// Written without the chat's lock, so a slow disk never holds up the chat's next message. Kept only while
+		// the chat is still there: removeChat marks it deleted under ch.mu and then removes the file, so a file
+		// written around that moment is either removed by it or, seen deleted here, removed now.
+		if err := c.saveRecall(m.id, rv); err != nil {
+			log.Printf("chat %s: search index not saved: %v", m.id, err)
+		}
 		m.ch.mu.Lock()
-		if !m.ch.deleted {
-			if err := c.saveRecall(m.id, rv); err != nil {
-				log.Printf("chat %s: search index not saved: %v", m.id, err)
-			}
+		gone := m.ch.deleted
+		if !gone {
 			c.recallIx.put(m.id, rv)
 		}
 		m.ch.mu.Unlock()
+		if gone {
+			os.Remove(c.recallFile(m.id))
+		}
 	}
 	c.recallIx.mu.Lock()
 	c.recallIx.warned = ""

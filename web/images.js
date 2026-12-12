@@ -214,7 +214,7 @@ function imgSetKind(k) {
   $('img-count').innerHTML = imgCounts[k].map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   $('img-count')._h = $('img-size')._h = undefined;
   $('img-len').classList.toggle('hidden', k !== 'video');
-  $('img-title').textContent = k === 'video' ? 'What should the cluster film?' : 'What should the cluster draw?';
+  $('img-title').textContent = k === 'video' ? 'Describe a short clip for the cluster to film' : 'Describe a picture for the cluster to draw';
   $('img-prompt').placeholder = k === 'video' ? 'Describe the clip. For example: waves rolling onto a beach at sunrise, slow camera pan.' : 'Describe the picture. For example: a lighthouse on a cliff at dusk, oil painting.';
   $('img-model').value = '';
   imgRender();
