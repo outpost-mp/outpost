@@ -56,13 +56,15 @@ async def main():
                 r = await route.fetch(); st = json.loads(await r.body())
                 await route.fulfill(response=r, body=json.dumps(many(st, 12)))
             await pg.route("**/api/state", state)
-            await pg.route("**/api/state/events", lambda r: r.abort())
+            await pg.route("**/api/state/events*", lambda r: r.abort())
             await pg.route("**/api/nodes/*/events", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps({"events": [
                 {"t": "2026-12-10T01:00:00Z", "kind": "connected", "text": "Connected, version 1.4.2"},
                 {"t": "2026-12-10T00:50:00Z", "kind": "load_failed", "text": "Loading qwen3-32b failed", "error": "not enough memory: needs 21 GB, 12 GB free"},
                 {"t": "2026-12-09T22:00:00Z", "kind": "update", "text": "Now on version 1.4.2"},
                 {"t": "2026-12-09T21:59:00Z", "kind": "restart", "text": "Restart asked from the web UI"}]})))
-            await pg.goto(U + "/#/nodes"); await pg.wait_for_selector("#nodes .nk-box")
+            # Load the page again: the live stream opened at sign-in, before the routes above, would
+            # otherwise push the real one-node state a few seconds later and the twelve nodes vanish.
+            await pg.goto(U + "/#/nodes"); await pg.reload(); await pg.wait_for_selector("#nodes .nk-box")
             await pg.wait_for_function("() => document.querySelectorAll('#nodes .nk-box').length === 12", timeout=20000)
             boxes = pg.locator("#nodes .nk-box")
             assert await boxes.count() == 12, await boxes.count()

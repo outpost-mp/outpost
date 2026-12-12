@@ -460,3 +460,29 @@ func TestControllerKeepsTuningAndPoolsOffAttachedNodes(t *testing.T) {
 		t.Errorf("an attached node was accepted as a pool helper: %v", err)
 	}
 }
+
+// A node that is removed from its cluster does not keep the key an admin typed for an attached server.
+func TestRemovedNodeForgetsTheTypedKey(t *testing.T) {
+	n := testNode(t)
+	key := engineKeyPath(n.dataDir)
+	os.WriteFile(key, []byte("sk-typed"), 0o600)
+	b, _ := json.Marshal(engineConfig{URL: "http://127.0.0.1:8000", KeyFile: key})
+	os.WriteFile(engineConfigPath(n.dataDir), b, 0o600)
+	n.wipeCaches()
+	for _, p := range []string{key, engineConfigPath(n.dataDir)} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("%s was left on a removed node", filepath.Base(p))
+		}
+	}
+	// The owner's own attachment, with their own key file, stays.
+	own := filepath.Join(t.TempDir(), "my.key")
+	os.WriteFile(own, []byte("sk-own"), 0o600)
+	b, _ = json.Marshal(engineConfig{URL: "http://127.0.0.1:8000", KeyFile: own})
+	os.WriteFile(engineConfigPath(n.dataDir), b, 0o600)
+	n.wipeCaches()
+	for _, p := range []string{own, engineConfigPath(n.dataDir)} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("the owner's %s was removed", filepath.Base(p))
+		}
+	}
+}

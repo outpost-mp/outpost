@@ -73,7 +73,7 @@ var (
 	kvMinSeconds   = 5.0                 // nor one the node can read again faster than this
 	kvUnknownSpeed = 2000                // tokens that are worth it while the node's reading speed is unknown
 	kvMaxAge       = 30 * 24 * time.Hour // a cache no chat came back for is deleted after this
-	kvStopBudget   = 20 * time.Second    // the most an unload waits for caches to be saved
+	kvStopBudget   = 20 * time.Second    // the most an unload waits for caches to be saved, a llama-server that no longer answers included
 	kvCallTimeout  = 3 * time.Minute     // one save or restore inside llama-server
 	kvSpareRAM     = int64(1 << 30)      // RAM left free while a plain copy sits in its RAM file
 	kvGuessPerTok  = int64(256 << 10)    // bytes of cache per token until a save has shown the real figure
@@ -629,7 +629,7 @@ func (n *Node) kvBeforeStop(st *kvState, srv kvServer) {
 	if st == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), kvStopBudget)
+	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), kvStopping{}, true), kvStopBudget)
 	defer cancel()
 	for i, s := range st.slots {
 		if s.busy || s.owner == "" || !s.dirty || s.session {
@@ -664,14 +664,25 @@ func (n *Node) kvAfterStop(st *kvState) {
 
 // ---------- save and load ----------
 
+// kvStopping marks the context of the saves made before llama-server is stopped.
+type kvStopping struct{}
+
 // errKVUnfinished: the call ended without llama-server's answer, so it may still be at work on the slot's file.
 var errKVUnfinished = errors.New("llama-server did not answer")
 
 // kvSlotCall asks llama-server to save, restore or erase a slot. It does not
 // stop when the request that needed the slot is cancelled: llama-server would
 // carry on with the file regardless, and the node must know when it is done.
+//
+// The one exception is the unload (kvBeforeStop): there the server is stopped
+// whatever the call does, so the call ends with the unload's own budget and a
+// llama-server that no longer answers cannot hold the unload for minutes.
 func kvSlotCall(ctx context.Context, srv kvServer, slot int, action, file string) (int, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), kvCallTimeout)
+	limit := kvCallTimeout
+	if dl, ok := ctx.Deadline(); ok && ctx.Value(kvStopping{}) != nil {
+		limit = min(limit, max(time.Until(dl), time.Second))
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 	defer cancel()
 	body, _ := json.Marshal(map[string]string{"filename": file})
 	req, err := http.NewRequestWithContext(ctx, "POST", srv.base+"/slots/"+strconv.Itoa(slot)+"?action="+action, bytes.NewReader(body))
