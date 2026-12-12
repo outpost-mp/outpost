@@ -309,3 +309,50 @@ func msgText(data []byte) (string, error) {
 	b.WriteString("\n" + strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n")) + "\n")
 	return b.String(), nil
 }
+
+// ---- .mbox ----
+
+const maxMboxMessages = 500
+
+// mboxText reads a mailbox file (.mbox, as Thunderbird, Apple Mail and Gmail's export write it): messages start
+// at a line beginning "From " (after a blank line, or at the top), and a body line that begins "From " is written
+// ">From ". Each message is read like an .eml under [message N]. It returns the text and the number of messages.
+func mboxText(data []byte, maxText int) (string, int, error) {
+	if !bytes.HasPrefix(data, []byte("From ")) {
+		return "", 0, errors.New("not a mailbox file (it does not start with a \"From \" line)")
+	}
+	var msgs [][]byte
+	start := 0
+	for i := 0; i < len(data); {
+		j := bytes.IndexByte(data[i:], '\n')
+		next := len(data)
+		if j >= 0 {
+			next = i + j + 1
+		}
+		if i > 0 && bytes.HasPrefix(data[i:], []byte("From ")) && (i < 2 || data[i-2] == '\n' || (i >= 3 && data[i-2] == '\r' && data[i-3] == '\n')) {
+			msgs = append(msgs, data[start:i])
+			start = i
+		}
+		i = next
+	}
+	msgs = append(msgs, data[start:])
+	var b strings.Builder
+	n := 0
+	for _, m := range msgs {
+		if b.Len() >= maxText || n >= maxMboxMessages {
+			fmt.Fprintf(&b, "\n…(%d more messages not read)\n", len(msgs)-n)
+			break
+		}
+		n++
+		if k := bytes.IndexByte(m, '\n'); k >= 0 { // drop the "From sender date" separator line
+			m = m[k+1:]
+		}
+		m = bytes.ReplaceAll(m, []byte("\n>From "), []byte("\nFrom "))
+		t, err := emlTextDepth(m, 0)
+		if err != nil {
+			t = "(this message could not be read: " + err.Error() + ")\n"
+		}
+		fmt.Fprintf(&b, "\n[message %d]\n%s", n, t)
+	}
+	return strings.TrimSpace(b.String()), len(msgs), nil
+}

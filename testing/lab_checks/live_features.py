@@ -322,6 +322,11 @@ def kv_cache(x):
     x.lab.say("info", f"  other chat: {who(o)}")
     _, c = send(x, cid, "Which colour is item 8? One word.")
     got, of = c.get("cached_tokens") or 0, c.get("prompt_tokens") or 0
-    x.lab.say("info", f"  after another chat (chat caches: {mode}): {who(c)}")
-    if mode != "off" and able and of and got < of // 2:
-        x.lab.say("warn", "  the chat's cache did not come back after another chat used the node")
+    # With web search on, a small model's search results ride on the question for one answer only, so the next
+    # prompt shares its start only up to that question. The fair measure is how much had to be read again: about
+    # the last answer plus the new question (roughly 4 characters a token), not the whole chat.
+    expect_new = (len(text_of(b)) + len("Which colour is item 8? One word.")) // 4 + 64
+    read = of - got
+    x.lab.say("info", f"  after another chat (chat caches: {mode}): {who(c)}; read again {read} tokens, last answer and question about {expect_new}")
+    if mode != "off" and able and of and read > max(3 * expect_new + 500, of // 2):
+        x.lab.say("warn", "  the chat's cache did not come back after another chat used the node (most of the chat was read again)")
