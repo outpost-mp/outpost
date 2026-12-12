@@ -773,3 +773,32 @@ func TestKVSaveOutlivesACancelledRequest(t *testing.T) {
 		t.Fatal("slot file retired or RAM left over after a normal save")
 	}
 }
+
+// An unload does not wait for a llama-server that no longer answers: the save before the stop ends with the
+// unload's own budget, not with the minutes a save may take while the model stays loaded.
+func TestKVUnloadDoesNotWaitForAHungServer(t *testing.T) {
+	old := kvStopBudget
+	kvStopBudget = 300 * time.Millisecond
+	defer func() { kvStopBudget = old }()
+	n, f := kvNode(t, 1)
+	a := kvRef(0xa1)
+	turn(t, n, f, a, "kept", 5000)
+	gate := make(chan struct{})
+	defer close(gate)
+	f.mu.Lock()
+	f.gate = gate // the save never answers
+	f.mu.Unlock()
+	l := n.llama
+	l.mu.Lock()
+	st, srv := l.kv, l.kvServerLocked()
+	l.kv = nil
+	l.mu.Unlock()
+	start := time.Now()
+	n.kvBeforeStop(st, srv)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("the unload waited %s for a server that did not answer", d.Round(time.Millisecond))
+	}
+	if _, err := os.Stat(n.kvPath(a.ID, false)); err == nil {
+		t.Fatal("a cache from a save that never finished was kept")
+	}
+}

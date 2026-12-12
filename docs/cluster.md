@@ -346,7 +346,8 @@ Start your server with an API key and bound to this machine only. Then, as an ad
 (`http://127.0.0.1:8000`), the key, and the name Outpost should show. The node tries the server before it saves
 anything, so a wrong address or key is reported in the dialog. The key is sent to the node once, kept there in
 a file only the Outpost service can read (`engine.key` in the node's data folder), and is not kept by the
-controller or shown again. **Change…** and **Detach** are on the node's model box afterwards. From the web UI
+controller or shown again. Detaching the server, or removing the node from the cluster, deletes that file.
+**Change…** and **Detach** are on the node's model box afterwards. From the web UI
 the address must be the node's own machine.
 
 The same from the node's machine (with the rights the node was installed with), which is also the only way

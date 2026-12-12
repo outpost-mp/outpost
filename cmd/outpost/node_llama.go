@@ -823,12 +823,15 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		tail = lastLines(l.logTail.String(), 4)
 	}
 	l.cmd, l.exited, l.ready = nil, nil, false
+	kv := l.kv // its chat caches went with it: let go of the chats' keys and the RAM files now, not at the next load
+	l.kv = nil
 	lastErr := fmt.Sprintf("llama-server exited (%v): %s", err, tail)
 	if strings.Contains(fmt.Sprint(err), "illegal instruction") {
 		lastErr += ". This CPU lacks an instruction set (usually AVX2) that this llama.cpp build needs. Outpost's compatible build handles this: restart the node on the latest Outpost, and the controller installs it on the next load"
 	}
 	l.lastErr = lastErr
 	l.mu.Unlock()
+	l.n.kvAfterStop(kv)
 	log.Printf("%s", lastErr)
 	if restarts >= 3 && rt != nil && rt.Variant == "macos-x64-compat-metal" {
 		// The Metal build keeps failing: stop asking for it, so the next load installs the CPU build.

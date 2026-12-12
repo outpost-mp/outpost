@@ -180,6 +180,7 @@ func (n *Node) wipeCaches() {
 	removeTree(n.pkgStoreDir())
 	removeTree(n.sandboxCacheDir())
 	removeTree(n.kvDir()) // chat caches (node_kvcache.go): sealed, but this node is leaving
+	n.forgetAttached()    // an attached server's address and the key typed for it (node_engine.go)
 }
 
 // retireCache copies the verified packages out of a task cache, then deletes it.
