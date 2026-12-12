@@ -89,9 +89,17 @@ programs is skipped silently where the node cannot do it.
 
 ## What was built (step 2)
 
-Built as planned, with these differences: vLLM is **not** behind the network lock (its worker processes use
-loopback TCP ports Outpost does not know, and Landlock rules go by port, not address); the lock limits
-connecting only, not listening; a node that cannot close the network for a command runs it as before
-instead of refusing it; the per-chat switch is called **Internet for code** and is shown when the chat has
-Run code on or belongs to a project. Chat Run code keeps its network closed in every mode, except in a
-chat the owner opened under Per chat.
+Built as planned, with these differences, most of them from the review of the finished diff:
+
+- **Task commands are not touched.** The plan closed their network except for download commands. In
+  practice builds and tests fetch dependencies as they run (`go test`, `cargo check`, a setup line that
+  installs and then tests), so the default would have broken tasks, and a command that mixes an install
+  with other code would have kept the network anyway. Their network stays with each node's sandbox mode
+  (strict closes it for everything but download commands). The table above is out of date on that row.
+- **Per chat governs Run code**: the **Internet for code** item in a chat's ＋ menu, shown once Run code is
+  on, opens the network for programs the model runs in that chat. Without it, Run code has no network in
+  any mode, as before.
+- vLLM is **not** behind the network lock (its worker processes use loopback TCP ports Outpost does not
+  know, and Landlock rules go by port, not address).
+- The lock limits connecting, not listening, and its socket filter also refuses MPTCP, SCTP, SMC and
+  amd64's x32 calls, which Landlock's TCP rules do not cover.

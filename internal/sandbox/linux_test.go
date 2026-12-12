@@ -321,6 +321,10 @@ def udp():
     try:
         socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close(); return "ok"
     except OSError as e: return "no"
+def mptcp(p):
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM, 262); s.settimeout(2); s.connect(("127.0.0.1", p)); s.close(); return "ok"
+    except OSError as e: return "no"
 def listen():
     try:
         s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(1); s.close(); return "ok"
@@ -329,8 +333,8 @@ def unix():
     try:
         socket.socketpair()[0].close(); return "ok"
     except OSError as e: return "no"
-print("allowed=" + tcp(%d), "other=" + tcp(%d), "udp=" + udp(), "listen=" + listen(), "unix=" + unix(), "env=" + os.environ.get("OUTPOST_KEY", ""))
-`, okPort, badPort)
+print("allowed=" + tcp(%d), "other=" + tcp(%d), "mptcp=" + mptcp(%d), "udp=" + udp(), "listen=" + listen(), "unix=" + unix(), "env=" + os.environ.get("OUTPOST_KEY", ""))
+`, okPort, badPort, badPort)
 	cmd := exec.Command(py, "-c", script)
 	cmd.Env = append(os.Environ(), "OUTPOST_KEY=kept")
 	if err := WrapNetLock(cmd, []int{okPort}); err != nil {
@@ -345,7 +349,7 @@ print("allowed=" + tcp(%d), "other=" + tcp(%d), "udp=" + udp(), "listen=" + list
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if got, want := strings.TrimSpace(string(out)), "allowed=ok other=no udp=no listen=ok unix=ok env=kept"; got != want {
+	if got, want := strings.TrimSpace(string(out)), "allowed=ok other=no mptcp=no udp=no listen=ok unix=ok env=kept"; got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }

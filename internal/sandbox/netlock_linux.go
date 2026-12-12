@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -21,7 +23,11 @@ import (
 //
 //	Landlock TCP rules (kernel 6.7+): the program may connect only to the listed ports
 //	                                  (the pooling helpers); listening is not limited
-//	seccomp socket filter:            no UDP, raw or packet sockets (so no DNS either), no io_uring
+//	seccomp socket filter:            only unix, netlink and plain TCP sockets: no UDP, raw or packet
+//	                                  sockets (so no DNS either), no MPTCP, SCTP or SMC, no io_uring
+//
+// It is a guard against programs that report or fetch on their own, not a jail: the program keeps
+// its user's file access and may listen, and Landlock's rules go by port, not by address.
 //
 // Unlike Wrap it keeps cmd.Env and inherited files as they are: llama-server's key is in its
 // environment, never on a command line.
@@ -60,7 +66,9 @@ func NetLockAvailable() (bool, string) {
 			netLockWhy = "cannot find the node binary"
 			return
 		}
-		out, err := exec.Command(strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", netLockProbe).CombinedOutput()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", netLockProbe).CombinedOutput()
 		if err != nil {
 			netLockWhy = "the kernel refused the rules: " + strings.TrimSpace(string(out))
 			return
@@ -185,24 +193,33 @@ func netLockProgram(arch, sockNr uint32) []sockFilter {
 		eperm   = 0x00050000 | 1
 		eacces  = 0x00050000 | 13
 	)
+	const (
+		jset   = 0x45       // BPF_JMP|BPF_JSET|BPF_K
+		x32Bit = 0x40000000 // amd64's x32 calls report the same architecture with this bit in the number
+	)
 	return []sockFilter{
 		{ldAbs, 0, 0, 4}, // 0: architecture
 		{jeq, 1, 0, arch},
 		{ret, 0, 0, killPrc},
-		{ldAbs, 0, 0, 0}, // 3: syscall number
-		{jeq, 0, 1, sysIoUringSet},
-		{ret, 0, 0, eperm},
-		{jeq, 1, 0, sockNr}, // 6
-		{ret, 0, 0, allow},
-		{ldAbs, 0, 0, 16},      // 8: socket(domain, ...)
-		{jeq, 6, 0, afUnix},    // 9  -> 16 allow
-		{jeq, 5, 0, afNetlink}, // 10 -> 16 allow
-		{jeq, 1, 0, afInet},    // 11 -> 13
-		{jeq, 0, 4, afInet6},   // 12: else -> 17 deny
-		{ldAbs, 0, 0, 24},      // 13: socket(.., type, ..)
-		{and, 0, 0, 0xf},       // 14: drop SOCK_NONBLOCK and SOCK_CLOEXEC
-		{jeq, 0, 1, 1},         // 15: SOCK_STREAM, else -> 17 deny
-		{ret, 0, 0, allow},     // 16
-		{ret, 0, 0, eacces},    // 17
+		{ldAbs, 0, 0, 0},           // 3: syscall number
+		{jset, 0, 1, x32Bit},       // 4: an x32 call would slip past the numbers below
+		{ret, 0, 0, eperm},         // 5
+		{jeq, 0, 1, sysIoUringSet}, // 6
+		{ret, 0, 0, eperm},         // 7
+		{jeq, 1, 0, sockNr},        // 8
+		{ret, 0, 0, allow},         // 9
+		{ldAbs, 0, 0, 16},          // 10: socket(domain, ...)
+		{jeq, 9, 0, afUnix},        // 11 -> 21 allow
+		{jeq, 8, 0, afNetlink},     // 12 -> 21 allow
+		{jeq, 1, 0, afInet},        // 13 -> 15
+		{jeq, 0, 7, afInet6},       // 14: else -> 22 deny
+		{ldAbs, 0, 0, 24},          // 15: socket(.., type, ..)
+		{and, 0, 0, 0xf},           // 16: drop SOCK_NONBLOCK and SOCK_CLOEXEC
+		{jeq, 0, 4, 1},             // 17: SOCK_STREAM, else -> 22 deny
+		{ldAbs, 0, 0, 32},          // 18: socket(.., .., protocol): plain TCP only. Landlock's rules do not
+		{jeq, 1, 0, 0},             // 19: cover MPTCP (262), SCTP (132) or SMC (256) stream sockets. 0 -> 21 allow
+		{jeq, 0, 1, 6},             // 20: IPPROTO_TCP -> 21 allow, else -> 22 deny
+		{ret, 0, 0, allow},         // 21
+		{ret, 0, 0, eacces},        // 22
 	}
 }

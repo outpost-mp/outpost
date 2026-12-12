@@ -234,7 +234,7 @@ function chatButtons() {
   // "Internet for code" exists only when the cluster's setting is Per chat (ownnet.go). Off at first. Like Run code
   // it lives in the ＋ menu and shows as a chip while on; this hidden button holds its state.
   const perChat = !!(me && me.own_net === 'chat'), open = chatCur ? !!chatCur.net_open : chatPendingNet;
-  $('chat-net').dataset.avail = perChat && (run || !!chatProject) ? '1' : '';
+  $('chat-net').dataset.avail = perChat && run ? '1' : '';
   $('chat-net').classList.toggle('on', perChat && open);
   $('chat-net').setAttribute('aria-pressed', String(perChat && open));
   chatPolishButtons();
@@ -671,7 +671,7 @@ async function chatSend() {
       if (typeof chatUserSkill !== 'undefined' && chatUserSkill) body.skill = chatUserSkill.id; // a skill picked for this message (chatskills.js)
       if (chatPendingInstr !== null) body.instructions = chatPendingInstr;
       if (chatPendingRun !== null) body.run_code = chatPendingRun;
-      if (chatPendingNet) body.net_open = true;
+      if (chatPendingNet && $('chat-net').dataset.avail) body.net_open = true;
       if (chatPendingStash.length) body.stashes = chatPendingStash;
       if (typeof cnPending !== 'undefined' && cnPending.length) body.connectors = cnPending;
       if (chatProject) body.project_id = chatProject;

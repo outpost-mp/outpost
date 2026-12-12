@@ -29,7 +29,6 @@ var (
 	looksSandboxDenied = sandbox.LooksDenied
 	needsNetwork       = sandbox.NeedsNetwork
 	execNetwork        = sandbox.ExecNetwork
-	installCommand     = sandbox.InstallCommand
 	runSandboxChild    = sandbox.RunChild
 )
 

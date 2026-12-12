@@ -98,7 +98,7 @@ func (c *Controller) handleServeJobInput(w http.ResponseWriter, r *http.Request)
 // runExecJobFiles is runExecJob with blob inputs, collected output files and
 // the job's result files returned.
 func (c *Controller) runExecJobFiles(ctx context.Context, nodeID string, argv []string, inputs []FileEntry, srcs map[string]string, collect []string, label string, timeout time.Duration) (*ExecOutput, *JobResult, error) {
-	return c.runExecSpecFiles(ctx, nodeID, ExecSpec{Argv: argv, Stream: true, Network: c.execNetworkFor(ctx, nodeID, argv)}, inputs, srcs, collect, label, timeout)
+	return c.runExecSpecFiles(ctx, nodeID, ExecSpec{Argv: argv, Stream: true, Network: execNetwork(argv)}, inputs, srcs, collect, label, timeout)
 }
 
 // runExecJobFilesNoNet is runExecJobFiles for a program written by a model (chat run_code): the network is

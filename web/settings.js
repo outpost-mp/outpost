@@ -348,9 +348,9 @@ $('set-detailed').addEventListener('change', () => {
 $('set-localnode').addEventListener('change', () => saveSettings({ local_node: $('set-localnode').checked }, $('set-localnode').checked ? 'Starting the node on this controller' : 'Built-in node stopped'));
 // Programs contacting the internet on their own (ownnet.go): Off, On or Per chat.
 const OWNNET_HINT = {
-  off: '<b>Off:</b> model programs and code the model runs may open their own connections, as each node\'s sandbox setting allows.',
-  on: '<b>On:</b> model programs cannot connect outside their own machine, and code the model runs has no network in any chat, except package and source downloads.',
-  chat: '<b>Per chat:</b> model programs cannot connect outside their own machine. Each chat has its own switch for code the model runs (Internet for code in the ＋ menu); new chats start blocked.',
+  off: '<b>Off:</b> model programs may open their own connections. A program the model runs in a chat still has no network.',
+  on: '<b>On:</b> model programs cannot connect outside their own machine, and a program the model runs in a chat has no network, in any chat.',
+  chat: '<b>Per chat:</b> model programs cannot connect outside their own machine. Each chat has its own switch for programs the model runs there (Internet for code in the ＋ menu, with Run code on); new chats start blocked.',
 };
 function ownNetRender() {
   const mode = settings.own_net || 'chat';

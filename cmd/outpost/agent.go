@@ -488,7 +488,7 @@ func (a *agentRun) run(ctx context.Context, command string) string {
 		limit = 10 * time.Second
 	}
 	t.logf("info", "%s: run on %s: %s", a.label, c.nodeLabel(node), firstLine(command, 160))
-	out, res, err := c.runExecJobFiles(c.taskCodeNet(ctx, t), node, c.execArgv(node, command), inputs, srcs, nil, t.Title+" · agent run", limit)
+	out, res, err := c.runExecJobFiles(ctx, node, c.execArgv(node, command), inputs, srcs, nil, t.Title+" · agent run", limit)
 	status := ""
 	if res != nil {
 		status = res.Status
