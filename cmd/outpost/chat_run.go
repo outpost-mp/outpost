@@ -216,7 +216,7 @@ func (r *codeRunner) tool() (agentTool, bool) {
 		"Use it to compute, check or test something instead of guessing, or to make a chart or a file, and for any exact data (hex or binary such as an EDID, checksums, hashes, encodings, conversions). "+
 		"The program runs in an empty folder with a %d-second limit and, where the machine's sandbox can turn it off, no network; print results to stdout. "+
 		"Write files the user should get (charts as PNG or SVG, CSV, text) into the out/ folder; files written there are in out/ again for the next run in this answer. "+
-		"Go: a single main package file. Python: only the standard library and what the machine has installed.",
+		"Go: a single main package file. Python: only the standard library and what the machine has installed; to start Python from inside a program use sys.executable (there may be no \"python\" command).",
 		strings.Join(langs, ", "), int(chatRunTimeout.Seconds()))
 	if len(r.names) > 0 {
 		desc += " The user's attached files are at: " + strings.Join(r.names, ", ") + " (a name ending in .txt is the text Outpost read from the file of the same name; to change a file, write its new version to out/, by editing it or by building it again)."

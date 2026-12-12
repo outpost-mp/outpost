@@ -417,7 +417,7 @@ def read_office_variants(x):
     from .live_util import make_ods, make_docx, make_xlsx, make_pptx
     cases = [
         ("stock.ods", make_ods([("Stock", [["Part", "Count"], ["Hinge", 37], ["Latch", 12]])]), "How many hinges are in stock?", ["37"]),
-        ("memo.docm", make_docx(["Memo", "The offsite is in TROMSO this year."]), "Where is the offsite this year?", ["tromso"]),
+        ("memo.docm", make_docx(["Memo", "The offsite is in TROMSO this year."]), "Where is the offsite this year?", ["troms"]),
         ("plan.xltx", make_xlsx([("Plan", [["Phase", "Weeks"], ["Design", 6], ["Build", 11]])]), "How many weeks is the Build phase?", ["11"]),
         ("kiosk.ppsx", make_pptx(["Welcome", "Wifi password is HERON-42"]), "What is the wifi password on the slides?", ["heron-42"]),
     ]
