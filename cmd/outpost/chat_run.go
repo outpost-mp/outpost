@@ -115,11 +115,20 @@ func (c *Controller) newCodeRunner(ch *Chat, onRun func(string)) *codeRunner {
 	used := map[string]bool{}
 	for _, m := range ch.Messages {
 		for _, d := range m.Docs {
-			name := d.Name
-			if d.Kind != "csv" && d.Kind != "text" {
+			base := "files/" + strings.ReplaceAll(filepath.Base(d.Name), " ", "_")
+			// The uploaded file itself, so code can edit a Word, Excel or CSV file in place (kept since 2026-12-12).
+			if orig := ch.docOrig(d); orig != nil && !used[base] {
+				used[base] = true
+				r.inputs = append(r.inputs, inlineEntry(base, orig))
+				r.names = append(r.names, base)
+				if d.Kind == "csv" || d.Kind == "text" {
+					continue // its text is the file
+				}
+			}
+			name := base
+			if d.Kind != "csv" && d.Kind != "text" || used[name] {
 				name += ".txt"
 			}
-			name = "files/" + strings.ReplaceAll(filepath.Base(name), " ", "_")
 			if used[name] || d.File == "" {
 				continue
 			}
@@ -188,7 +197,7 @@ func (r *codeRunner) tool() (agentTool, bool) {
 		"Go: a single main package file. Python: only the standard library and what the machine has installed.",
 		strings.Join(langs, ", "), int(chatRunTimeout.Seconds()))
 	if len(r.names) > 0 {
-		desc += " The user's attached documents are readable as text at: " + strings.Join(r.names, ", ") + "."
+		desc += " The user's attached files are at: " + strings.Join(r.names, ", ") + " (a name ending in .txt is the text Outpost read from the file of the same name; edit the file itself, and write the result to out/)."
 	}
 	return agentTool{Name: "run_code", Description: desc, Params: objSchema([]string{"language", "code"}, map[string]any{
 		"language": map[string]any{"type": "string", "enum": langs, "description": "the language of the code"},

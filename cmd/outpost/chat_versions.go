@@ -227,6 +227,9 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, d := range m.Docs {
 			copyChatImage(filepath.Join(ch.docsDir(), d.File), filepath.Join(nc.docsDir(), d.File))
+			if d.Orig != "" {
+				copyChatImage(filepath.Join(ch.docsDir(), d.Orig), filepath.Join(nc.docsDir(), d.Orig))
+			}
 		}
 		for _, r := range m.Runs {
 			for _, f := range r.Files {

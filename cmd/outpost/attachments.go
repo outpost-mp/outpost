@@ -124,7 +124,7 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 			if err != nil {
 				return err
 			}
-			docs[i] = chatDoc{info, text}
+			docs[i] = chatDoc{info, text, nil}
 			continue
 		}
 		if !strings.HasSuffix(strings.ToLower(f.Name), ".zip") && !looksLikeText(f.Data) {

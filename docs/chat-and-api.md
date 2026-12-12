@@ -131,7 +131,7 @@ kept in the controller's memory only, so it starts empty after a restart.
 
 **Screenshots in chats.** Paste a screenshot into the message box (Ctrl+V), drop image files on it, or
 use **Attach** in the ＋ menu: up to 5 PNG, JPEG, WebP or GIF images per message, 5 MB each (bigger photos are scaled
-down in the browser first). A message can be just an image ("Describe this image." is asked for you). Only a
+down in the browser first; a WebP picture is turned into PNG when it arrives, because llama.cpp cannot read WebP). A message can be just an image ("Describe this image." is asked for you). Only a
 **Vision** model can read images: one with its projector file (`mmproj`), such as Qwen3.6 or Gemma 4 from
 the Models page. With **Auto** the chat goes to a free node that has one loaded; if no ready node has one
 (or the node you picked does not), the message box says so and the message is not sent. The images are
@@ -170,8 +170,8 @@ online node that allows commands (exec on) can run. Python needs `python3` (or `
 node, as for task tests; Go is the toolchain Outpost installs; shell needs a Linux or macOS node. Each
 program runs as an exec job on the least busy such node, in the same sandbox as task tests, with the network
 closed (in basic and strict mode on Linux; a node whose sandbox is off, or Windows and macOS, cannot close it and the
-program keeps the network there; so does a node still on an older version; and a Linux node whose kernel can neither make a private network space nor apply Landlock network rules, older than 6.7, refuses the program with a message instead of running it with the network), with a 60-second limit, in an empty folder holding the chat's documents as text under
-`files/`. The model sees the output (and its errors, so it can fix the program and run it again), up to
+program keeps the network there; so does a node still on an older version; and a Linux node whose kernel can neither make a private network space nor apply Landlock network rules, older than 6.7, refuses the program with a message instead of running it with the network), with a 60-second limit, in an empty folder holding the chat's documents under
+`files/`: each file as it was uploaded (a CSV keeps its commas, a Word or Excel file is the real file, so code can edit it and write the result to `out/`), and for files other than CSV and plain text also the text Outpost read from it as `files/<name>.txt`. The uploaded file is kept with the chat (up to 8 MB a file; documents fetched from a link, larger files and documents sent before this change go as text only). The model sees the output (and its errors, so it can fix the program and run it again), up to
 6 programs per answer. Files the program writes to `out/` come back: images (PNG, JPEG, GIF, WebP, SVG)
 show under the answer and every file has a download link, up to 12 files; files over 1 MB are left
 out (the model is told which). Each run shows as a card above the answer (language, node, exit

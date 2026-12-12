@@ -25,7 +25,11 @@ const (
 type chatDoc struct {
 	info DocInfo
 	text string
+	raw  []byte // the uploaded file; kept next to the text when small enough, so Run code edits the real file
 }
+
+// maxDocOrig is the largest uploaded document kept as it is for Run code (the same cap as a file the code returns).
+const maxDocOrig = 8 << 20
 
 // readChatDocs decodes and reads the documents sent with a message.
 func readChatDocs(in []imageUpload) ([]chatDoc, error) {
@@ -60,7 +64,7 @@ func readChatDocs(in []imageUpload) ([]chatDoc, error) {
 			info.Warning = "No text was found in this file."
 		}
 		info.Web = u.Web
-		out = append(out, chatDoc{info, text})
+		out = append(out, chatDoc{info, text, raw})
 	}
 	return out, nil
 }
@@ -79,6 +83,12 @@ func (ch *Chat) saveDocs(id string, docs []chatDoc) []DocInfo {
 		if err := writeFileAtomic(filepath.Join(ch.docsDir(), d.info.File), []byte(d.text), 0o600); err != nil {
 			d.info.Warning = "The text could not be saved: " + err.Error()
 			d.info.File = ""
+		}
+		if len(d.raw) > 0 && len(d.raw) <= maxDocOrig && !d.info.Web {
+			d.info.Orig = fmt.Sprintf("%s-%d.orig", id, i+1)
+			if writeFileAtomic(filepath.Join(ch.docsDir(), d.info.Orig), d.raw, 0o600) != nil {
+				d.info.Orig = ""
+			}
 		}
 		out = append(out, d.info)
 	}
@@ -166,6 +176,18 @@ func (f *outsideFlag) set() {
 }
 
 func (f *outsideFlag) get() bool { return f != nil && f.v.Load() }
+
+// docOrig returns the uploaded file itself, or nil when it was not kept (older chats, large files, documents from a link).
+func (ch *Chat) docOrig(d DocInfo) []byte {
+	if d.Orig == "" || strings.ContainsAny(d.Orig, `/\`) {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(ch.docsDir(), d.Orig))
+	if err != nil {
+		return nil
+	}
+	return b
+}
 
 // docText reads a document's saved text.
 func (ch *Chat) docText(d DocInfo) string {

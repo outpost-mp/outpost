@@ -137,13 +137,20 @@ def restore_all(x):
         data = json.load(open(RESTORE_FILE))
     except (OSError, ValueError):
         return 0
-    bad = []
+    bad, left = [], []
     for d in reversed(data):
         try:
-            _put_back(x, d["kind"], d["key"], d["old"])
+            res = _put_back(x, d["kind"], d["key"], d["old"])
+            if isinstance(res, tuple) and res[0] != 200:
+                raise AssertionError(f"returned {res[0]}: {str(res[1])[:120]}")
         except Exception as e:  # keep going: one value that will not go back must not leave the rest
-            bad.append(f"{d['kind']} {d['key']}: {e}")
-    os.remove(RESTORE_FILE)
+            bad.append(f"{d['kind']} {d['key']} (want {d['old']!r}): {e}")
+            left.append(d)
+    if left:  # keep what failed, so the next run's sweep tries again
+        with open(RESTORE_FILE, "w") as f:
+            json.dump(list(reversed(left)), f)
+    else:
+        os.remove(RESTORE_FILE)
     if bad:
         raise AssertionError("could not put back: " + "; ".join(bad))
     return len(data)

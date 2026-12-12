@@ -114,11 +114,16 @@ func TestChatRunCodeDocs(t *testing.T) {
 	c := chatController(t)
 	ch := &Chat{ID: "chat_d", RunCode: true, dir: c.chatsDir()}
 	ch.mu.Lock()
-	ch.Messages = []ChatMsg{{ID: "m1", Role: "user", Text: "x", Docs: ch.saveDocs("m1", []chatDoc{{DocInfo{Name: "sales data.csv", Kind: "csv"}, "a,b\n1,2\n"}, {DocInfo{Name: "spec.pdf", Kind: "pdf"}, "[page 1]\nhello"}})}}
+	ch.Messages = []ChatMsg{{ID: "m1", Role: "user", Text: "x", Docs: ch.saveDocs("m1", []chatDoc{{DocInfo{Name: "sales data.csv", Kind: "csv"}, "a\tb\n1\t2\n", []byte("a,b\n1,2\n")}, {DocInfo{Name: "spec.pdf", Kind: "pdf"}, "[page 1]\nhello", []byte("%PDF-1.4 x")}, {DocInfo{Name: "old.docx", Kind: "docx"}, "words", nil}})}}
 	ch.mu.Unlock()
 	run := c.newCodeRunner(ch, nil)
-	if strings.Join(run.names, " ") != "files/sales_data.csv files/spec.pdf.txt" || len(run.inputs) != 2 {
+	// The uploaded files go as they are (a CSV keeps its commas), Office and PDF files also as text, and a file
+	// whose original was not kept (an older chat) goes as text only.
+	if got := strings.Join(run.names, " "); got != "files/sales_data.csv files/spec.pdf files/spec.pdf.txt files/old.docx.txt" || len(run.inputs) != 4 {
 		t.Fatalf("names=%v inputs=%d", run.names, len(run.inputs))
+	}
+	if ch.docOrig(ch.Messages[0].Docs[0]) == nil || string(ch.docOrig(ch.Messages[0].Docs[0])) != "a,b\n1,2\n" {
+		t.Fatal("the CSV was not kept as uploaded")
 	}
 	run.stub = func(string, string) (*ExecOutput, map[string][]byte, error) { return &ExecOutput{}, nil, nil }
 	if tool, _ := run.tool(); !strings.Contains(tool.Description, "files/sales_data.csv") {

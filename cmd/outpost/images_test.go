@@ -191,3 +191,20 @@ func TestCatalogVisionModels(t *testing.T) {
 		t.Error("hasVision")
 	}
 }
+
+// llama-server cannot read WebP, so an uploaded WebP picture is turned into PNG (live lab run, 2026-12-12).
+func TestDecodeImagesWebPBecomesPNG(t *testing.T) {
+	const badger = "UklGRk4FAABXRUJQVlA4IEIFAABwKQCdASpAAWQAPtFirE6oJaSiJjL7MQAaCWlu4XHhG/Np8o/3b8WvCLHh1lvsx+5/KDkLlJ2VO9P/nvRTSoaAH8o/xv6pex5oG+tuAx+0Zd19N9mLeSYp61xwfgKYeFyqfH7e08qEGgECFI0v/SFBlISr1mgRyDXZ+VmUL5/Z5TwGZi6UIbOa0pyBRDPCf9lEY4r9BCT5+Um7QUY/bzqgM0AMdgo/YHUpINuWIifLcsnMFHcqVbppB/2WVP645WjmlzPMa+LhtFnrOcYkU0yVd7y4X329bl0nxnJKih1Bry2BihCHyKgrrbu+MQVN2NUe3xEc+AE1hlA2euxZ9OZjzZKLXeKkp7RzA56hxjXr6fKYEJSAWondnyLpN/EDfNoBqIOuDnoRouNskOMMHi3O4v/Zmojft/LOo/N0LX04AoiZzVUa+m+zFvJMU9a44TDBsWUAAP7+SDziTUzb+pi3KN+tD9da9YYuMINp4MpR6P2/nYCV6yo/ESQJaWavXNMgH9vbErKSkUJvhxbRIAiTnEHz7aeozBZmQsUD9KAcJKbmKVfbNtqBPY+Qx+1WNUd579OcFR67hLbEgDTwovldUYpdgSwyOfxKLLjg5EyNdLDB5+3V5JSn/MrXqczFZurzy0CfsJPUwVmqIV9qWe3s12dNL4XX6+hgSyq8bnyBOIlUs8ks31Ci0fB9ofvCTZlvjkLte0P7wSXlciya6s/qK+qByO7ZS5Mqz79YZODW7OfDp5Z84Wkm81ziea+LM+aNqgOeGR4lJIrcKsmyJICVshrRQBZejE0b5iZU/qsf2sL6YJsq35cHZztPyboV/n1+/GYf2Dh97XwEyPGhMgcQzJHA4JpCgMzQ8w0yLJdlKU7riLc9iY3kABijnpEXi+GlIyFfm3kFYbjgBKVMUTd4BAkVzWfLcGgZfmCzxPAIVFZLbp7/BRT++LNxiygqFG4fwa2j9uqIM4GiZoXtH8nH4ZFUK5j7LZkj6Im7V5JT7kmlER7yuPx3V3/x5J2fv95OxbdAh346FxBrplHTd0K/z6wPXxd+3xfgyhSpqa15hK9FVyOLNNSa4Pm1+a81oU1MS+ASJlWfW2+AO4MRlftDaaLlOOa/duwmwSYSc/3Z02f8nEYJutKS04j3nRY9P8/Om994z0186qx/1rEegucpmfZcX6sxJkswqzW+1/WL0ZHdEP6pqA/RnvaCiWyJgRP6ZlKcp6s3bOjrgXmd31808luRg2kfM9wdcamuOJse4uOQS8/IQGl4dEzDPkLKAIhiR4h4j5qBU0kpqtW7KhP5cGsSYi+DVsOybrflNq4CajHxUoRkVc74WBJp9dod0huxgfcAio/Y2l0ZZ9cgEFL4Zs6hKlnvG+kRL3OaB2xJc3MoPntxsbF3vjayaxKDCmSB8+8cEGX5ph5xtb/3A/+d/L/upZCrZhSgXJc9T4pyG1QsSNuTSKaeIn84fabrQ/xhKxXVmiNESKz8K2gGlGg0titTRID6Fm3PyJ/s87vG04tJCa1R4MkTaTNHBLdI+mFiLuKjwOceE0/MOxLf1d8Q5RQRsV6z389vGWKI1QL0hitddmGDP9Apv2AdRk0oylQU7aKvVzyzJJj/vj4IInLHJgHdk1r6S5YB0H8laEYddu1LHVm9Swqk2C14ScvTAiMidZws2ApF3P2SzXIJ1cUt8sU02po50lXf35h9BOkEwbX4i+XAoLi91ZZYnGIMw3t46rMmSxX40T3M9cLYsIRstYI9kFYgdLIZ8PZ496fqrgyo4TDHYt6xuvCuLQbgAAAAAA=="
+	imgs, err := decodeImages([]imageUpload{{Name: "badger.webp", Data: badger}})
+	if err != nil || len(imgs) != 1 || imgs[0].Media != "image/png" {
+		t.Fatalf("%v %+v", err, imgs)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(imgs[0].B64)
+	if http.DetectContentType(raw) != "image/png" {
+		t.Fatal("not a PNG")
+	}
+	// A broken WebP file says so instead of reaching the model.
+	if _, err := decodeImages([]imageUpload{{Name: "bad.webp", Data: base64.StdEncoding.EncodeToString([]byte("RIFF\x10\x00\x00\x00WEBPVP8 junkjunk"))}}); err == nil || !strings.Contains(err.Error(), "could not be read") {
+		t.Fatal(err)
+	}
+}

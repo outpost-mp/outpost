@@ -51,6 +51,11 @@ func (ch *Chat) imageURI(name string) string {
 	if _, ok := imageExt[media]; !ok {
 		return ""
 	}
+	if media == "image/webp" { // saved before WebP uploads were turned into PNG; llama-server cannot read WebP
+		if png, err := webpToPNG(raw); err == nil {
+			raw, media = png, "image/png"
+		}
+	}
 	return llmImage{Media: media, B64: base64.StdEncoding.EncodeToString(raw)}.DataURI()
 }
 
