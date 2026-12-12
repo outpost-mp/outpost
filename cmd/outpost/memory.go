@@ -157,6 +157,43 @@ func memoryOnChat(spec InferenceSpec, hist []ChatMessage, answer string) (Infere
 	return spec, true
 }
 
+// memRide remembers the models whose memory question cannot ride on a chat
+// prompt that came with tool definitions: asked with the same definitions and
+// tool use off, the node still read most of the prompt again, so that model's
+// template leaves the definitions out and the two prompts part near the
+// start. For those the question goes back to a prompt of its own. Kept in
+// memory only; one slow question per model after a controller restart.
+type memRide struct {
+	mu  sync.Mutex
+	bad map[string]bool
+}
+
+// memRideMinTok: below this many prompt tokens a miss costs too little to judge by.
+const memRideMinTok = 1000
+
+func (r *memRide) ok(node, model string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.bad[node+"\x00"+model]
+}
+
+// note records what a ride reused: chatPrompt is the tokens of the chat prompt
+// it continued, cached the tokens the node did not have to read again.
+func (r *memRide) note(node, model string, chatPrompt, cached int) {
+	if chatPrompt < memRideMinTok || cached >= chatPrompt/2 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.bad == nil {
+		r.bad = map[string]bool{}
+	}
+	if !r.bad[node+"\x00"+model] {
+		r.bad[node+"\x00"+model] = true
+		log.Printf("memory question: %s reused only %d of %d prompt tokens when it followed a chat with tools; it gets a prompt of its own on that node from now on", model, cached, chatPrompt)
+	}
+}
+
 var memoryNoneRe = regexp.MustCompile(`(?i)^\W*none\W*$`)
 
 // suggestMemory asks the model for one fact from the owner's messages; "" when none.

@@ -94,6 +94,8 @@ chats and on nodes without a GPU, where reading a long chat again can take minut
 - **Not covered yet.** Requests through the API and tasks, pooled models, models loaded with an image projector
   (vision), and chats that include an image. A cache is tied to the node that made it; if the chat is answered on
   another node it is read from the start there.
+  When a model is loaded without chat caches, the node's log says why in one line
+  (`chat caches are off for <model>: ...`).
 
 **If a node drops out while answering,** the chat carries on: once the node has been offline for about 8 seconds,
 the controller drops the partial text, picks another node and answers again from the chat history it holds

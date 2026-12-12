@@ -220,6 +220,7 @@ type Controller struct {
 	place       placementState           // model placement log (placement.go)
 	chatMu      sync.Mutex
 	recallIx    recallIndex       // chat vectors for meaning search (recall_index.go)
+	memRide     memRide           // models whose memory question cannot follow a chat prompt with tools (memory.go)
 	kvMu        sync.Mutex        // guards kvRecs and kvStale (controller_kvcache.go)
 	kvRecs      map[string]*kvRec // chat id -> its cache id and key; nil until first use
 	kvStale     bool              // the keys file was unreadable: tell the nodes to delete their caches

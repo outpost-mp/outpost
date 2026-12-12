@@ -802,3 +802,28 @@ func TestKVUnloadDoesNotWaitForAHungServer(t *testing.T) {
 		t.Fatal("a cache from a save that never finished was kept")
 	}
 }
+
+func TestKVWhyOffNamesTheReason(t *testing.T) {
+	n := storageNode(t)
+	for _, c := range []struct {
+		ml   ModelLoad
+		want string
+	}{
+		{ModelLoad{Name: "m", MMProj: "p.gguf"}, "image projector"},
+		{ModelLoad{Name: "m", ExtraArgs: []string{"-np", "2"}}, "extra arguments"},
+	} {
+		got := n.kvWhyOff(c.ml, nil)
+		if !kvMemSupported() {
+			if !strings.Contains(got, "Linux only") {
+				t.Fatalf("off this system: %q", got)
+			}
+			continue
+		}
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%+v: %q", c.ml, got)
+		}
+	}
+	if kvMemSupported() && n.kvWhyOff(ModelLoad{Name: "m"}, nil) != "" {
+		t.Error("a plain load must have chat caches")
+	}
+}
