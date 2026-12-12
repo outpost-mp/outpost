@@ -382,6 +382,21 @@ def make_odt(paragraphs):
                                 f"<office:body><office:text>{body}</office:text></office:body></office:document-content>"})
 
 
+def make_ods(sheets):
+    """A minimal OpenDocument spreadsheet from [(sheet name, [[cell, ...], ...]), ...]; the last row of each sheet is followed by
+    a million repeated empty rows, as LibreOffice writes them."""
+    tables = ""
+    for name, rows in sheets:
+        body = "".join("<table:table-row>" + "".join(f"<table:table-cell><text:p>{_esc(str(c))}</text:p></table:table-cell>" for c in r)
+                       + "</table:table-row>" for r in rows)
+        body += '<table:table-row table:number-rows-repeated="1048570"><table:table-cell table:number-columns-repeated="1024"/></table:table-row>'
+        tables += f'<table:table table:name="{_esc(name)}">{body}</table:table>'
+    return _zip({"mimetype": "application/vnd.oasis.opendocument.spreadsheet",
+                 "content.xml": '<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+                                'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+                                f'office:version="1.2"><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>'})
+
+
 def make_pptx(slides, notes=None):
     """A minimal PowerPoint file: one slide per text (slideN.xml in number order; no presentation order list), optional notes for slide 1."""
     a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'

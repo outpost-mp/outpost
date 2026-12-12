@@ -158,7 +158,14 @@ func TestWebAcceptsEveryTextType(t *testing.T) {
 	for _, e := range strings.Split(string(a[1]), ",") {
 		accept[e] = true
 	}
+	exts := []string{}
 	for e := range textExts {
+		exts = append(exts, e)
+	}
+	for e := range docKindExts {
+		exts = append(exts, e)
+	}
+	for _, e := range exts {
 		if !re.MatchString("file" + e) {
 			t.Errorf("DOC_EXT in web/tools.js misses %s", e)
 		}
