@@ -174,3 +174,16 @@ func TestWebAcceptsEveryTextType(t *testing.T) {
 		}
 	}
 }
+
+// A CSV goes to the model with tabs between cells; the block says the file itself has commas, so a program
+// reads files/<name> with the right separator.
+func TestDocBlockCSVSeparator(t *testing.T) {
+	text, info, err := extractDocument("sales.csv", []byte("item,qty\nbolts,12\n"))
+	if err != nil || !strings.Contains(docBlock(info, text), "the file itself is comma-separated") {
+		t.Fatalf("%v %q", err, docBlock(info, text))
+	}
+	text, info, _ = extractDocument("sales.tsv", []byte("item\tqty\nbolts\t12\n"))
+	if strings.Contains(docBlock(info, text), "comma-separated") {
+		t.Fatal("a TSV is not comma-separated")
+	}
+}

@@ -177,7 +177,7 @@ program runs as an exec job on the least busy such node, in the same sandbox as 
 closed (in basic and strict mode on Linux; a node whose sandbox is off, or Windows and macOS, cannot close it and the
 program keeps the network there; so does a node still on an older version; and a Linux node whose kernel can neither make a private network space nor apply Landlock network rules, older than 6.7, refuses the program with a message instead of running it with the network), with a 60-second limit, in an empty folder holding the chat's documents under
 `files/`: each file as it was uploaded (a CSV keeps its commas, a Word or Excel file is the real file, so code can edit it and write the result to `out/`), and for files other than CSV and plain text also the text Outpost read from it as `files/<name>.txt`. The uploaded file is kept with the chat (up to 8 MB a file; documents fetched from a link, larger files and documents sent before this change go as text only). The model sees the output (and its errors, so it can fix the program and run it again), up to
-6 programs per answer. Files the program writes to `out/` come back: images (PNG, JPEG, GIF, WebP, SVG)
+6 programs per answer. The files one program writes to `out/` are in `out/` again for the next program in the same answer (up to 16 MB), so a fix can open what the program before it wrote. Files the program writes to `out/` come back: images (PNG, JPEG, GIF, WebP, SVG)
 show under the answer and every file has a download link, up to 12 files; files over 1 MB are left
 out (the model is told which). Each run shows as a card above the answer (language, node, exit
 code, time; open it for the code and output). Files are kept with the chat (`chats/<id>-runs/`) and

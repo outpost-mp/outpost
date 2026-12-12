@@ -75,6 +75,10 @@ type codeRunner struct {
 	onRun  func(node string)
 	mu     sync.Mutex
 	runs   []CodeRun
+	// carry holds the files earlier runs of this answer wrote to out/, put back in out/ for the next run, so a
+	// program can open what the one before it wrote (lab run 5: models expected that). At most maxRunCarry bytes.
+	carry      map[string][]byte
+	carryBytes int
 	// stub (tests) runs the code instead of a node: Python only, on node "stub".
 	stub func(lang, code string) (*ExecOutput, map[string][]byte, error)
 	// confinedOnly: this answer holds text from outside (a web page, a search), so programs only run on a
@@ -107,6 +111,9 @@ func (r *codeRunner) setOutside() {
 // maxRunOrigTotal caps the uploaded files one answer's runs get as they are; past it, files go as text
 // only. All inputs travel inline in one job message, so this keeps it well under the node's read limit.
 const maxRunOrigTotal = 32 << 20
+
+// maxRunCarry caps the out/ files carried from one run to the next within an answer.
+const maxRunCarry = 16 << 20
 
 // newCodeRunner returns nil when the chat does not run code.
 func (c *Controller) newCodeRunner(ch *Chat, onRun func(string)) *codeRunner {
@@ -208,7 +215,7 @@ func (r *codeRunner) tool() (agentTool, bool) {
 	desc := fmt.Sprintf("Run a short program on a cluster machine and get its output. Languages available now: %s. "+
 		"Use it to compute, check or test something instead of guessing, or to make a chart or a file, and for any exact data (hex or binary such as an EDID, checksums, hashes, encodings, conversions). "+
 		"The program runs in an empty folder with a %d-second limit and, where the machine's sandbox can turn it off, no network; print results to stdout. "+
-		"Write files the user should get (charts as PNG or SVG, CSV, text) into the out/ folder. "+
+		"Write files the user should get (charts as PNG or SVG, CSV, text) into the out/ folder; files written there are in out/ again for the next run in this answer. "+
 		"Go: a single main package file. Python: only the standard library and what the machine has installed.",
 		strings.Join(langs, ", "), int(chatRunTimeout.Seconds()))
 	if len(r.names) > 0 {
@@ -314,7 +321,7 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 	if r.onRun != nil {
 		r.onRun(run.Node)
 	}
-	inputs := append([]FileEntry{inlineEntry(file, []byte(run.Code)), inlineEntry("out/.keep", nil)}, r.inputs...)
+	inputs := r.runInputs(file, run.Code)
 	// The network stays closed unless the chat's owner opened it for this chat (ownnet.go), and even then
 	// not for an answer that holds text from outside, which could have told the model what to send where.
 	runJob := r.c.runExecJobFilesNoNet
@@ -357,6 +364,7 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 				skipped = append(skipped, name)
 				continue
 			}
+			r.keep(name, data)
 			rf := RunFile{Name: name, File: run.ID + "-" + name, Bytes: int64(len(data))}
 			if os.MkdirAll(r.ch.runsDir(), 0o700) == nil && writeFileAtomic(filepath.Join(r.ch.runsDir(), rf.File), data, 0o600) == nil {
 				run.Files = append(run.Files, rf)
@@ -384,12 +392,46 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 		for _, f := range run.Files {
 			names = append(names, fmt.Sprintf("out/%s (%s)", f.Name, humanBytes(f.Bytes)))
 		}
-		b.WriteString("Files returned to the user (shown under your answer): " + strings.Join(names, ", ") + "\n")
+		b.WriteString("Files returned to the user (shown under your answer): " + strings.Join(names, ", ") + ". They are in out/ again for your next run in this answer.\n")
 	}
 	if len(skipped) > 0 {
 		b.WriteString("Not returned: " + strings.Join(skipped, ", ") + "\n")
 	}
 	return b.String()
+}
+
+// runInputs are one run's files: the program, out/ with what earlier runs of this answer wrote, and files/.
+func (r *codeRunner) runInputs(file, code string) []FileEntry {
+	inputs := append([]FileEntry{inlineEntry(file, []byte(code)), inlineEntry("out/.keep", nil)}, r.inputs...)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	names := make([]string, 0, len(r.carry))
+	for name := range r.carry {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		inputs = append(inputs, inlineEntry("out/"+name, r.carry[name]))
+	}
+	return inputs
+}
+
+// keep remembers a file a run wrote to out/ for the answer's next runs (replacing an older one of the same name).
+func (r *codeRunner) keep(name string, data []byte) {
+	name = runFileName(name)
+	if strings.HasPrefix(name, ".") {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.carry == nil {
+		r.carry = map[string][]byte{}
+	}
+	old := len(r.carry[name])
+	if r.carryBytes-old+len(data) > maxRunCarry {
+		return
+	}
+	r.carry[name], r.carryBytes = data, r.carryBytes-old+len(data)
 }
 
 // runFileName makes the name of a file a program wrote safe to store and to send in a header. The name
