@@ -320,6 +320,40 @@ def read_code_types(x):
     assert not bad, f"{len(bad)} of {len(CODE_FORMATS)} formats answered wrong: " + "; ".join(bad)
 
 
+MORE_FORMATS = [
+    ("standup.ics", "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nSUMMARY:Standup\nLOCATION:Room Juniper\nDTSTART:20261214T093000Z\nEND:VEVENT\nEND:VCALENDAR\n",
+     "Where is the standup held?", ["juniper"]),
+    ("contact.vcf", "BEGIN:VCARD\nVERSION:3.0\nFN:Tove Lindqvist\nTITLE:Harbour master\nTEL:+46 555 0100\nEND:VCARD\n", "What is this person's job title?", ["master"]),
+    ("film.srt", "1\n00:00:01,000 --> 00:00:03,000\nWhere is the lantern?\n\n2\n00:00:04,000 --> 00:00:06,500\nBehind the copper door.\n", "Where is the lantern, according to the subtitles?", ["copper"]),
+    ("talk.vtt", "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nWelcome to the session on kelp farming.\n", "What is the session about?", ["kelp"]),
+    ("invoice.eml", "From: billing@example.com\nTo: me@example.com\nSubject: Invoice 4471\nContent-Type: text/plain; charset=utf-8\n\nYour invoice 4471 is due on 20 January. Amount: 312 EUR.\n",
+     "What amount is due according to this email?", ["312"]),
+    ("analysis.ipynb", '{"cells": [{"cell_type": "markdown", "source": ["# Rainfall study"]}, {"cell_type": "code", "source": ["THRESHOLD_MM = 38\\n"], "outputs": []}], "nbformat": 4, "nbformat_minor": 5, "metadata": {}}',
+     "What is THRESHOLD_MM in this notebook?", ["38"]),
+    ("places.geojson", '{"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"name": "Pelican Pier"}, "geometry": {"type": "Point", "coordinates": [10.7, 59.9]}}]}',
+     "What is the name of the place in this file?", ["pelican"]),
+    ("hike.gpx", '<?xml version="1.0"?><gpx version="1.1" creator="x"><trk><name>Ridge Loop</name><trkseg><trkpt lat="61.0" lon="8.0"><ele>1402</ele></trkpt></trkseg></trk></gpx>',
+     "What is the name of the track?", ["ridge"]),
+    ("todo.org", "* TODO Renew the passport\n* DONE Book the ferry to Hirtshals\n", "Which item is done?", ["ferry"]),
+]
+
+
+@check("live.read-more-types", "live")
+def read_more_types(x):
+    """Calendar (.ics), contact (.vcf), subtitles (.srt, .vtt), email (.eml), notebook (.ipynb), GeoJSON, GPX and Org files, one chat each."""
+    need_live(x)
+    bad = []
+    for name, content, q, words in MORE_FORMATS:
+        try:
+            _, _, a = new_chat(x, "read " + name, q + " Answer from the attached file, in a few words.", docs=[doc(name, content)])
+        except AssertionError as e:  # refused (an older controller) or no answer: note it, try the rest
+            bad.append(f"{name}: {str(e)[:100]}")
+            continue
+        if not has(text_of(a), *words):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, f"{len(bad)} of {len(MORE_FORMATS)} formats failed: " + "; ".join(bad)
+
+
 @check("live.read-webp", "live")
 def read_webp(x):
     need_live(x)

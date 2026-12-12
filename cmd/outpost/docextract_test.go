@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -128,10 +129,41 @@ func TestExtractTextFiles(t *testing.T) {
 	if err != nil || info.Kind != "text" || text != `{"a": 1}` {
 		t.Fatalf("json: %q %+v %v", text, info, err)
 	}
+	for _, n := range []string{"meeting.ics", "card.vcf", "film.srt", "talk.vtt", "mail.eml", "nb.ipynb", "route.gpx", "map.geojson"} {
+		if !isTextFile(n) {
+			t.Fatal(n)
+		}
+	}
 	if !isTextFile("Dockerfile") || !isTextFile("x.YAML") || isTextFile("x.exe") {
 		t.Fatal("isTextFile")
 	}
 	if _, _, err := extractDocument("bad.log", []byte{0xff, 0xfe, 0x00}); err == nil {
 		t.Fatal("binary should be refused")
+	}
+}
+
+// The browser drops files whose names DOC_EXT does not match, and the chat's file picker greys out what its accept
+// list leaves out, so every extension the controller reads must be in both.
+func TestWebAcceptsEveryTextType(t *testing.T) {
+	js, _ := webFS.ReadFile("web/tools.js")
+	html, _ := webFS.ReadFile("web/index.html")
+	m := regexp.MustCompile(`DOC_EXT = (/.*/i);`).FindSubmatch(js)
+	a := regexp.MustCompile(`id="chat-file" accept="([^"]*)"`).FindSubmatch(html)
+	if m == nil || a == nil {
+		t.Fatal("DOC_EXT or the chat-file accept list not found")
+	}
+	src := strings.TrimSuffix(strings.TrimPrefix(string(m[1]), "/"), "/i")
+	re := regexp.MustCompile("(?i)" + strings.ReplaceAll(src, `\/`, `/`))
+	accept := map[string]bool{}
+	for _, e := range strings.Split(string(a[1]), ",") {
+		accept[e] = true
+	}
+	for e := range textExts {
+		if !re.MatchString("file" + e) {
+			t.Errorf("DOC_EXT in web/tools.js misses %s", e)
+		}
+		if !accept[e] {
+			t.Errorf("the chat-file accept list in web/index.html misses %s", e)
+		}
 	}
 }

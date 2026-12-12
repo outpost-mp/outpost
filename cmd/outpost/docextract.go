@@ -78,12 +78,15 @@ func docKind(name string) string {
 	return ""
 }
 
-// textExts are plain-text and source files the chat reads as they are (JSON, YAML, logs, code). Kind "text".
+// textExts are plain-text and source files the chat reads as they are (JSON, YAML, logs, code, and since 2026-12-12
+// calendars, contacts, subtitles, emails, notebooks and map files, which are text too). Kind "text".
 var textExts = map[string]bool{}
 
 func init() {
 	for _, e := range strings.Fields(`.txt .md .markdown .json .jsonl .ndjson .yaml .yml .toml .ini .cfg .conf .env .properties .xml .html .htm .css .svg .log .sql .sh .bash .zsh .ps1 .bat
-		.py .js .mjs .cjs .ts .tsx .jsx .go .rs .c .h .cc .cpp .hpp .java .kt .swift .rb .php .cs .lua .pl .r .scala .dart .vue .svelte .tex .rst .diff .patch .gradle .tf .proto .graphql .scad`) {
+		.py .js .mjs .cjs .ts .tsx .jsx .go .rs .c .h .cc .cpp .hpp .java .kt .swift .rb .php .cs .lua .pl .r .scala .dart .vue .svelte .tex .rst .diff .patch .gradle .tf .proto .graphql .scad
+		.ics .ical .vcf .srt .vtt .eml .ipynb .geojson .gpx .kml .plist .org .adoc .asciidoc .mdx .hcl .tfvars .nix .cmake .groovy
+		.zig .jl .ex .exs .erl .hs .ml .clj .fs .vb .sol .asm .xaml .csproj`) {
 		textExts[e] = true
 	}
 }
