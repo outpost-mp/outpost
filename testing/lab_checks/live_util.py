@@ -397,6 +397,47 @@ def make_ods(sheets):
                                 f'office:version="1.2"><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>'})
 
 
+def make_xlsb(sheets):
+    """A minimal Excel binary workbook (BIFF12 records in a zip) from [(sheet name, [[cell, ...], ...]), ...]: text cells go through
+    the shared strings, numbers are stored as 8-byte reals."""
+    import struct
+
+    def rec(rid, data=b""):
+        head = bytes([rid & 0x7F | 0x80, rid >> 7]) if rid >= 0x80 else bytes([rid])
+        n, size = len(data), b""
+        while True:
+            c, n = n & 0x7F, n >> 7
+            size += bytes([c | 0x80 if n else c])
+            if not n:
+                break
+        return head + size + data
+
+    def wide(t):
+        u = t.encode("utf-16-le")
+        return struct.pack("<I", len(u) // 2) + u
+
+    shared, parts, book, rels = [], {}, rec(131), ""
+    for i, (name, rows) in enumerate(sheets):
+        body = rec(129)
+        for r in rows:
+            body += rec(0, bytes(17))
+            for col, c in enumerate(r):
+                cell = struct.pack("<II", col, 0)
+                if isinstance(c, (int, float)):
+                    body += rec(5, cell + struct.pack("<d", c))
+                else:
+                    if c not in shared:
+                        shared.append(c)
+                    body += rec(7, cell + struct.pack("<I", shared.index(c)))
+        parts[f"xl/worksheets/sheet{i + 1}.bin"] = body + rec(130)
+        book += rec(156, struct.pack("<II", 0, i + 1) + wide(f"rId{i + 1}") + wide(name))
+        rels += f'<Relationship Id="rId{i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i + 1}.bin"/>'
+    parts["xl/workbook.bin"] = book + rec(132)
+    parts["xl/_rels/workbook.bin.rels"] = f'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>'
+    parts["xl/sharedStrings.bin"] = rec(159, struct.pack("<II", len(shared), len(shared))) + b"".join(rec(19, b"\0" + wide(t)) for t in shared) + rec(160)
+    return _zip(parts)
+
+
 def make_pptx(slides, notes=None):
     """A minimal PowerPoint file: one slide per text (slideN.xml in number order; no presentation order list), optional notes for slide 1."""
     a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'

@@ -414,13 +414,14 @@ def read_more_types(x):
 
 @check("live.read-office-variants", "live")
 def read_office_variants(x):
-    """OpenDocument spreadsheet (.ods), and Word, Excel and PowerPoint macro and template files (.docm, .xltx, .ppsx), one chat each."""
+    """OpenDocument spreadsheet (.ods), an Excel binary workbook (.xlsb), and Word, Excel and PowerPoint macro and template files (.docm, .xltx, .ppsx), one chat each."""
     need_live(x)
-    from .live_util import make_ods, make_docx, make_xlsx, make_pptx
+    from .live_util import make_ods, make_docx, make_xlsx, make_pptx, make_xlsb
     cases = [
         ("stock.ods", make_ods([("Stock", [["Part", "Count"], ["Hinge", 37], ["Latch", 12]])]), "How many hinges are in stock?", ["37"]),
         ("memo.docm", make_docx(["Memo", "The offsite is in TROMSO this year."]), "Where is the offsite this year?", ["troms"]),
         ("plan.xltx", make_xlsx([("Plan", [["Phase", "Weeks"], ["Design", 6], ["Build", 11]])]), "How many weeks is the Build phase?", ["11"]),
+        ("bins.xlsb", make_xlsb([("Bins", [["Bin", "Bolts"], ["North", 412], ["South", 96]])]), "How many bolts are in the North bin?", ["412"]),
         ("kiosk.ppsx", make_pptx(["Welcome", "Wifi password is HERON-42"]), "What is the wifi password on the slides?", ["heron-42"]),
     ]
     bad = []
