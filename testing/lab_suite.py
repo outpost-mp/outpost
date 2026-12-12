@@ -10,6 +10,10 @@ Tiers (OUTPOST_LAB_TIERS, comma-separated, default "read"):
   write    makes throwaway "lab-test-<id>" chats, projects, saved tasks, memory, a group and the one test user
            "lab-test-user" (users cannot be deleted: it is left disabled), then deletes what it made. Hand-started only.
   cluster  loads a model on one node and puts back what was there. Hand-started only; take a snapshot first.
+  live     real chats, 3D models, skills, tasks and file edits on the models already loaded (testing/lab_checks/live_*.py);
+           throwaway items like write; settings it changes are put back (placement goes to Loaded for the run so chats load no
+           model; needs OUTPOST_LAB_PASSWORD). Hand-started only; 1 to 2 hours.
+           Run only these with OUTPOST_LAB_ROWS=lab-live-feature-runs.
 Other variables: OUTPOST_LAB_ROWS (comma-separated legacy row numbers or item slugs to run, default all), OUTPOST_LAB_REPORT (write a
 markdown report to this path), OUTPOST_LAB_LOAD_NODE / OUTPOST_LAB_LOAD_MODEL (cluster tier), OUTPOST_LAB_DOC_URL (row 62).
 """
@@ -54,7 +58,14 @@ def _load_items():
 
 
 def _sweep(x):
-    """Remove leftovers of a crashed earlier run (everything named lab-test-...)."""
+    """Remove leftovers of a crashed earlier run (everything named lab-test-...) and put back settings a killed live run changed."""
+    from lab_checks.live_util import restore_all
+    try:
+        n = restore_all(x)
+        if n:
+            x.lab.say("info", f"put back {n} setting(s) a killed earlier live run had changed")
+    except Exception as e:
+        x.lab.say("warn", str(e))
     for path, key, base in (("/api/chats", "title", "/api/chats/"), ("/api/projects", "name", "/api/projects/"),
                             ("/api/templates", "name", "/api/templates/"), ("/api/groups", "name", "/api/groups/")):
         code, res = x.call("GET", path)
@@ -68,6 +79,23 @@ def _sweep(x):
     for m in ((res or {}).get("memories") or []) if code == 200 else []:
         if (m.get("text") or "").startswith(PREFIX):
             x.call("DELETE", f"/api/memory/{m['id']}")
+    # live tier: skills, 3D models and stashes it made
+    code, res = x.call("GET", "/api/skills")
+    for s in ((res or {}).get("skills") or []) if code == 200 else []:
+        if (s.get("name") or "").startswith(PREFIX) and s.get("mine"):
+            x.call("DELETE", f"/api/skills/{s['id']}")
+            x.lab.say("info", f"swept leftover skill {s['name']}")
+    code, res = x.call("GET", "/api/cad")
+    for m in ((res or {}).get("models") or []) if code == 200 else []:
+        if (m.get("title") or "").startswith(PREFIX):
+            x.call("DELETE", f"/api/cad/{m['id']}")
+    code, res = x.call("GET", "/api/stash")
+    for s in (res if isinstance(res, list) else (res or {}).get("stashes") or []) if code == 200 else []:
+        if (s.get("name") or "").startswith(PREFIX) and os.environ.get("OUTPOST_LAB_PASSWORD"):
+            try:
+                x.admin("DELETE", f"/api/stash/{s['id']}")
+            except Exception as e:  # a stash that will not go must not stop the run
+                x.lab.say("warn", f"could not sweep stash {s.get('name')}: {e}")
 
 
 def run(lab, state):
@@ -76,8 +104,8 @@ def run(lab, state):
     if bad:
         lab.fail(f"unknown OUTPOST_LAB_TIERS: {', '.join(sorted(bad))} (known: {', '.join(TIERS)})")
         return
-    if tiers & {"write", "cluster"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-        lab.fail("tiers write and cluster change the cluster and never run on a schedule")
+    if tiers & {"write", "cluster", "live"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+        lab.fail("tiers write, cluster and live change the cluster and never run on a schedule")
         return
     only = {r.strip() for r in os.environ.get("OUTPOST_LAB_ROWS", "").split(",") if r.strip()}
     rows = json.load(open(MANIFEST))["rows"]
@@ -94,7 +122,7 @@ def run(lab, state):
                 needed.append(cid)
     lab.say("info", f"features stage: {len(needed)} checks, tiers {', '.join(sorted(tiers))}, run {x.name}")
     try:
-        if tiers & {"write", "cluster"}:
+        if tiers & {"write", "cluster", "live"}:
             _sweep(x)
         # user checks first: sharing needs the test user
         needed.sort(key=lambda c: (c != "admin.user-lifecycle",))
