@@ -306,7 +306,6 @@ func (n *Node) autostartRPC() {
 		return
 	}
 	log.Printf("resuming lending memory through the peer server (it was lending before this restart)")
-	//lint:ignore S1016 named fields keep this compiling if the saved config and the message ever differ
 	n.rpc.start(RPCStart{Host: cfg.Host, Threads: cfg.Threads, TLS: cfg.TLS, Token: cfg.Token})
 }
 
