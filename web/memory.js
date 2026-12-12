@@ -24,6 +24,7 @@ async function loadMemory() {
     $('set-mem-suggest').checked = settings.memory_suggest !== false;
     $('set-mem-suggest').disabled = settings.memory_on === false;
   }
+  api('/api/me').then((x) => { $('pref-recall').checked = !!(x.prefs && x.prefs.chat_recall); }).catch(() => {});
   if (document.activeElement !== $('mem-new-scope')) setHTML('mem-new-scope', memScopeOptions($('mem-new-scope').value));
   renderMemory();
 }
@@ -52,6 +53,11 @@ async function memAdd() {
 $('mem-add').onclick = memAdd;
 $('mem-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); memAdd(); } });
 $('set-mem-on').onchange = (e) => saveSettings({ memory_on: e.target.checked }, e.target.checked ? 'Memory on' : 'Memory off: chats start without it');
+$('pref-recall').onchange = async (e) => {
+  const on = e.target.checked;
+  try { await post('/api/me/prefs', { chat_recall: on }); toast(on ? 'Chats can look up your past chats and memory' : 'Chats no longer look up past chats'); }
+  catch (err) { e.target.checked = !on; toast(err.message); }
+};
 $('set-mem-suggest').onchange = (e) => saveSettings({ memory_suggest: e.target.checked }, e.target.checked ? 'Suggestions on' : 'Suggestions off');
 
 // A suggestion card under an answer. where is {chat: id} or {project: id}.

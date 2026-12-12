@@ -91,7 +91,7 @@ func (c *Controller) handleConfigExport(w http.ResponseWriter, r *http.Request) 
 // are never taken from a file (secrets are not in it at all, the rest are this controller's own state).
 var importedSettingFields = map[string]string{
 	"anthropic_key_enc": "keep", "hf_token_enc": "keep", "openrouter_key_enc": "keep", "brave_key_enc": "keep", "github_token_enc": "keep", "backup_pass_enc": "keep",
-	"monthly_cap_asked": "keep", "model_copies_asked": "keep", "pooling_notice": "keep", "github_hold_version": "keep", "backup_enabled": "keep", "backup_dir": "keep", "run_code_default": "keep",
+	"monthly_cap_asked": "keep", "model_copies_asked": "keep", "pooling_notice": "keep", "github_hold_version": "keep", "backup_enabled": "keep", "backup_dir": "keep", "run_code_default": "keep", "chat_recall": "keep",
 	"claude_model": "check", "default_cap_usd": "check", "power_price_kwh": "check", "monthly_cap_usd": "check", "local_only": "check", "local_node": "check",
 	"wake_for_work": "check", "default_planner": "check", "schedules_paused": "check", "auto_order": "check", "openrouter_model": "check",
 	"chat_cluster_tools_off": "check", "chat_skills_off": "check", "skills_off": "keep", "chat_web_search": "check", "chat_search_with": "check", "web_search": "check", "web_allow_private": "check",

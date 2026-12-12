@@ -23,6 +23,8 @@ type UserPrefs struct {
 	RunCode bool `json:"run_code,omitempty"`
 	// SkillsOff are the skills (built in, own or shared) this person turned off (skills.go).
 	SkillsOff []string `json:"skills_off,omitempty"`
+	// ChatRecall: the person's chats may look up their earlier chats and memory (recall.go). Off until they turn it on.
+	ChatRecall bool `json:"chat_recall,omitempty"`
 }
 
 // prefsFor returns the defaults that apply to the person: their own, else the cluster's.
@@ -101,12 +103,20 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 		DefaultPlanner   *string   `json:"default_planner"`
 		AlwaysAllow      *[]string `json:"always_allow"` // the whole list; only kinds of cluster action (cluster_tools.go)
 		RunCode          *bool     `json:"run_code"`     // new chats start with Run code on
+		ChatRecall       *bool     `json:"chat_recall"`  // chats may look up past chats and memory (recall.go)
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req) != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad json"})
 		return
 	}
 	me := c.me(r)
+	if req.ChatRecall != nil { // works without accounts too (the cluster's setting then)
+		c.setChatRecall(me.ID, *req.ChatRecall)
+		if req.RunCode == nil && req.ChatInstructions == nil && req.TaskInstructions == nil && req.DefaultPlanner == nil && req.AlwaysAllow == nil {
+			writeJSON(w, 200, c.prefsView(me.ID))
+			return
+		}
+	}
 	if req.RunCode != nil { // works without accounts too (the cluster's setting then)
 		c.setRunCodeDefault(me.ID, *req.RunCode)
 		if req.ChatInstructions == nil && req.TaskInstructions == nil && req.DefaultPlanner == nil && req.AlwaysAllow == nil {
@@ -182,9 +192,10 @@ func (c *Controller) prefsView(uid string) map[string]any {
 	defer c.mu.Unlock()
 	out := map[string]any{"chat_instructions": "", "task_instructions": "", "default_planner": "", "always_allow": []string{},
 		"cluster_chat_instructions": c.settings.ChatInstructions, "cluster_task_instructions": c.settings.Instructions,
-		"cluster_default_planner": c.settings.DefaultPlanner, "run_code": c.settings.RunCodeDefault}
+		"cluster_default_planner": c.settings.DefaultPlanner, "run_code": c.settings.RunCodeDefault, "chat_recall": c.settings.ChatRecall}
 	if u := c.userByIDLocked(ownerID(uid)); u != nil {
 		out["run_code"] = u.Prefs.RunCode
+		out["chat_recall"] = u.Prefs.ChatRecall
 		if v := u.Prefs.ChatInstructions; v != nil {
 			out["chat_instructions"] = *v
 		}

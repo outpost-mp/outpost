@@ -67,6 +67,7 @@ type clusterTools struct {
 	noCluster bool
 	connSrc   map[string]bool // connectors whose replies are in this answer
 	skills    *skillTools     // skills_chat.go; nil when skills are off
+	recall    *recallTools    // recall.go: the person's past chats and memory; nil unless they turned it on
 	flag      *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
 }
 
@@ -197,11 +198,12 @@ func (ct *clusterTools) tools() []agentTool {
 	if ct.conn != nil {
 		out = append(out, ct.conn.defs...)
 	}
+	out = append(out, ct.recall.tools()...)
 	return append(out, ct.skills.tools()...)
 }
 
 func (ct *clusterTools) has(name string) bool {
-	return slices.Contains(ct.names(), name) || ct.conn.has(name) || (name == connAllTools && ct.conn.shortlisted()) || ct.skills.has(name)
+	return slices.Contains(ct.names(), name) || ct.conn.has(name) || (name == connAllTools && ct.conn.shortlisted()) || ct.skills.has(name) || ct.recall.has(name)
 }
 
 // system is the text added to the system message for these tools.
@@ -210,6 +212,7 @@ func (ct *clusterTools) system() string {
 	if !ct.noCluster {
 		s = clusterSystem
 	}
+	s += ct.recall.system()
 	s += ct.skills.system()
 	if ct.conn != nil {
 		s += connectorSystem
@@ -245,6 +248,9 @@ func (ct *clusterTools) run(ctx context.Context, call toolCall, capChars int) st
 	}
 	if !ct.has(call.Name) {
 		return "Error: this tool is not available to the person you are talking to."
+	}
+	if ct.recall.has(call.Name) {
+		return clipTool(ct.recall.run(ctx, ct, call.Name, args), capChars, "call read_chat again with from= to read on")
 	}
 	if ct.skills.has(call.Name) {
 		return clipTool(ct.skills.run(ctx, ct, call.Name, args), capChars, "ask for something narrower")

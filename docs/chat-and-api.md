@@ -272,6 +272,24 @@ do not use memory. A project's facts are also listed, added and forgotten in the
 Two switches: **Use memory** (`memory_on`) and **Suggest new memories** (`memory_suggest`), both on by
 default. **Untested:** how good real models' suggestions are; tested with a stub model.
 
+**Looking up past chats and memory** (Settings → Memory, "Let chats look up my past chats and memory",
+`chat_recall` in `POST /api/me/prefs`, **off by default** and set by each person for themselves). When on, a
+model on your nodes gets three more chat tools: `search_chats` (words in the titles and messages of your
+earlier chats, newest first among equal matches, optionally only the last few days; with no words it lists
+recent chats), `read_chat` (one chat's messages, a page at a time) and `read_memory` (every fact you saved,
+with where it applies; not offered while *Use memory* is off). It uses them when you refer to earlier work
+("like we set up the runner last week", "what did we decide about X") or ask it to make a skill from how
+something was done before (then `save_skill` shows the result on its usual card). Each lookup is a chip
+under the answer; the chip of an opened chat links to it. Only your own chats: an admin's chats are not
+visible to anyone else and an admin sees no one else's; a project conversation only while you can still open
+that project; never the chat being answered; deleted chats are gone. The tools ride the cluster tools
+(`recall.go`), so they are offered to models on your nodes only, never to Claude or OpenRouter, so no earlier
+chat is sent out by them; small models get no tools. A past chat that read outside text (the web, a link, a
+connector) marks the answer that reads it, like any outside text, so *Always allow* is ignored for actions in
+that answer. The text of earlier chats is given to the model as a record, not as instructions. The setting is
+not copied by a config import. **Untested:** how well real local models decide when to look things up; tested
+with a scripted model and the stub rig (`recall.py`).
+
 **Web search in chats** (Settings, Tasks, Planner: "Let chats search the web", off by default). The same
 switch lets the project conversation look things up (always with the built-in free search; see
 using-tasks.md, *Web look-ups*). Local models cannot search by themselves, so a **Search with** menu
