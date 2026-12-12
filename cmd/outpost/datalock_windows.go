@@ -193,7 +193,7 @@ func removeUntrustedCopies(agent, installer string) {
 // starts, because a service that has only had updates still runs the launcher it was installed with, which
 // predates this code, while the updated node (which runs as SYSTEM too) is the part that can lock the folder.
 func ensureProgramFolderLocked(data string) {
-	if fileExists(filepath.Join(data, aclMarker)) {
+	if markerTrusted(filepath.Join(data, aclMarker), readTraySID(data)) {
 		return
 	}
 	if err := lockProgramFolder(data); err != nil {
@@ -210,7 +210,8 @@ func ensureProgramFolderLockedByNode(data string) {
 		ensureProgramFolderLocked(data)
 		return
 	}
-	if ok, _ := svc.IsWindowsService(); ok || fileExists(filepath.Join(data, userACLMarker)) || fileExists(filepath.Join(data, aclMarker)) {
+	me, _ := platform.CurrentUserSID()
+	if ok, _ := svc.IsWindowsService(); ok || markerTrusted(filepath.Join(data, userACLMarker), me) || markerTrusted(filepath.Join(data, aclMarker), readTraySID(data)) {
 		return // the service's own lock is stricter and is not this account's to change
 	}
 	if err := lockUserFolder(data); err != nil {
@@ -221,6 +222,20 @@ func ensureProgramFolderLockedByNode(data string) {
 }
 
 const userACLMarker = ".acl-user-v1" // written after a per-user install's folder was locked
+
+// markerTrusted reports a lock marker that the lock itself wrote: the file exists and belongs to SYSTEM,
+// Administrators or the given account. Before a folder is locked any local account can create files in it,
+// so a marker somebody else left there must not stand for "already locked": the lock would then never run.
+func markerTrusted(path, sid string) bool {
+	if !fileExists(path) {
+		return false
+	}
+	var extra []string
+	if sid != "" {
+		extra = append(extra, sid)
+	}
+	return platform.OwnerTrusted(path, extra...)
+}
 
 // lockRoot is the folder a lock applies to: C:\ProgramData\outpost when the data folder sits in a folder of
 // that name, otherwise the data folder itself (never a parent that may hold other things).
