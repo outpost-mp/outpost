@@ -300,16 +300,24 @@ def kv_cache(x):
     long = "Here is a list to keep in mind:\n" + "".join(f"{i}. item number {i} is a {['red', 'green', 'blue'][i % 3]} box\n" for i in range(1, 300))
     def who(m):
         return f"node {m.get('node')}, model {m.get('model')}, {m.get('cached_tokens') or 0}/{m.get('prompt_tokens') or 0} cached"
+    # Chat caches are kept only on Linux nodes and not for models loaded with a vision projector (kvNew in
+    # node_kvcache.go), so the chat is pinned to such a node; without one the check only reports.
+    from .live_util import loaded
+    st = {n.get("id"): n for n in (x.ok("GET", "/api/state").get("nodes") or [])}
+    able = [nid for nid, _, _, rec in loaded(x) if ((st.get(nid) or {}).get("hello") or {}).get("os") == "linux" and not rec.get("vision")]
+    pin = {"node": able[0]} if able else {}
+    if not able:
+        x.lab.say("info", "  no loaded Linux node without a vision model: chat caches cannot come back on any node, the check only reports")
     t0 = time.time()
-    cid, _, a = new_chat(x, "kv cache", long + "\nHow many items are in the list? Reply with the number only.")
+    cid, _, a = new_chat(x, "kv cache", long + "\nHow many items are in the list? Reply with the number only.", **pin)
     x.lab.say("info", f"  first message: {who(a)}, {time.time() - t0:.1f} s from send to answer (chat {cid[-8:]})")
     _, b = send(x, cid, "Which colour is item 7? One word.")
     x.lab.say("info", f"  follow-up: {who(b)}")
     assert (b.get("cached_tokens") or 0) > 0 or not b.get("prompt_tokens"), "the follow-up reused nothing from the prompt cache"
-    _, _, o = new_chat(x, "kv other", "Write two sentences about lighthouses.")
+    _, _, o = new_chat(x, "kv other", "Write two sentences about lighthouses.", **pin)
     x.lab.say("info", f"  other chat: {who(o)}")
     _, c = send(x, cid, "Which colour is item 8? One word.")
     got, of = c.get("cached_tokens") or 0, c.get("prompt_tokens") or 0
     x.lab.say("info", f"  after another chat (chat caches: {mode}): {who(c)}")
-    if mode != "off" and of and got < of // 2:
+    if mode != "off" and able and of and got < of // 2:
         x.lab.say("warn", "  the chat's cache did not come back after another chat used the node")
