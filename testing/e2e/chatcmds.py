@@ -2,12 +2,13 @@
 # (no message is sent), unknown /words are ordinary messages. Shots in run/shots/chatcmds/.
 import asyncio, os
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("PW_CHROMIUM") or None, args=["--no-sandbox"])
+        b = await launch(p, executable_path=os.environ.get("PW_CHROMIUM") or None, args=["--no-sandbox"])
         pg = await (await b.new_context(ignore_https_errors=True, viewport={"width": 1200, "height": 800})).new_page()
         errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")

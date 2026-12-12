@@ -4,12 +4,13 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/chattask/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
         errs = []
         for scheme, w in [("light", 1440), ("dark", 390)]:
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": w, "height": 900}, color_scheme=scheme)

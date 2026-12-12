@@ -5,6 +5,7 @@
 # Screenshots go to $OUTPOST_E2E_DIR/shots/panelresize/.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 OUT = E + "shots/panelresize/"
 os.makedirs(OUT, exist_ok=True)
@@ -23,13 +24,15 @@ async def drag(pg, handle, dx):
     box = await handle.bounding_box()
     x, y = box["x"] + box["width"] / 2, box["y"] + 300
     await pg.mouse.move(x, y); await pg.mouse.down()
+    vw = pg.viewport_size["width"]
     for i in range(1, 11):
-        await pg.mouse.move(x + dx * i / 10, y)
+        # stay inside the window: Firefox reports a move past its edge at x 0 and drops the release
+        await pg.mouse.move(min(vw - 1, max(1, x + dx * i / 10)), y)
     await pg.mouse.up()
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
         errors, first = [], None
         for scheme in ("dark", "light"):
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 860}, color_scheme=scheme, device_scale_factor=2)

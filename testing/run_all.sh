@@ -65,7 +65,7 @@ race() {
 
 e2e() {
 	if ! python3 -c 'import playwright' 2>/dev/null; then
-		echo "e2e needs Python Playwright: pip install playwright && playwright install chromium" >&2
+		echo "e2e needs Python Playwright: pip install playwright && playwright install chromium (or the engine in OUTPOST_E2E_BROWSER)" >&2
 		exit 1
 	fi
 	export OUTPOST_E2E_DIR="$ROOT/testing/e2e/run"

@@ -4,6 +4,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/storagechats/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -26,7 +27,7 @@ call("/api/storage?refresh=1")
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
         errs = []
         for scheme, vp in [("dark", (1440, 900)), ("light", (1440, 900)), ("light", (390, 800))]:
             tag = f"{scheme}-{vp[0]}"

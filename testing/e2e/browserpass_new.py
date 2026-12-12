@@ -3,6 +3,7 @@ State is edited in the browser (route on /api/state), so no real model work is n
 import asyncio, os, json, sys, copy
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 OUT = os.environ.get("BROWSERPASS_OUT", E + "pass") + "/"
 os.makedirs(OUT, exist_ok=True)
@@ -44,7 +45,7 @@ def tolerant(fn):
 async def main():
     findings = []
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("PW_CHROMIUM") or None)
         for name, scheme, w, h in MODES:
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme=scheme)
             pg = await ctx.new_page(); errs = []

@@ -3,13 +3,14 @@
 # download, Add node shows one OS at a time, the Chats panel starts closed. Shots go to run/shots/usability1/.
 import asyncio, os
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 S = E + "shots/usability1/"; os.makedirs(S, exist_ok=True)
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
         for scheme, w, h in (("light", 1360, 860), ("dark", 1360, 860), ("phone", 390, 844)):
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme="dark" if scheme != "light" else "light")
             pg = await ctx.new_page(); errs = []

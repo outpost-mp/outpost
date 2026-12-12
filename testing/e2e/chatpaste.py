@@ -2,14 +2,17 @@
 import asyncio, os
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 PASTE = """(t) => { const dt = new DataTransfer(); dt.setData('text/plain', t);
-  document.getElementById('chat-text').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); }"""
+  const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+  if (!ev.clipboardData || !ev.clipboardData.files.length && !ev.clipboardData.getData('text/plain')) Object.defineProperty(ev, 'clipboardData', { value: dt }); // Firefox leaves it empty on a page-made event
+  document.getElementById('chat-text').dispatchEvent(ev); }"""
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900})
         pg = await ctx.new_page(); errs = []
         pg.on("pageerror", lambda e: errs.append(str(e)))

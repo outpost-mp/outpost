@@ -15,11 +15,15 @@ permissions:
 
 jobs:
   e2e:
-    name: e2e (${{ matrix.ref }})
+    name: e2e (${{ matrix.ref }}, ${{ matrix.browser }})
     strategy:
       fail-fast: false
       matrix:
-        ref: [dev, main]
+        # Chromium on both branches; Firefox (the owner's main browser) on dev, which nodes follow and main is promoted from
+        include:
+          - { ref: dev, browser: chromium }
+          - { ref: main, browser: chromium }
+          - { ref: dev, browser: firefox }
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -34,11 +38,13 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y openscad
           python3 -m pip install --user playwright
-          python3 -m playwright install --with-deps chromium
+          python3 -m playwright install --with-deps ${{ matrix.browser }}
       - name: Controller under 10, 25 and 50 simulated nodes
+        if: matrix.browser == 'chromium'
         run: go test -tags perf ./cmd/outpost -run TestControllerUnderManyNodes -v -timeout 5m
       - name: Browser scripts
         env:
+          OUTPOST_E2E_BROWSER: ${{ matrix.browser }}   # testing/e2e/pwlaunch.py
           E2E_FULL: "1"   # also flow.py (the whole task flow, test-and-fix and review) and soak.py; about 5 more minutes
         run: sh testing/run_all.sh e2e
       - name: Logs

@@ -100,6 +100,9 @@ const Guard = (() => {
 
   // What is unsaved right now? { what: [...], save?: async fn, drop: fn } or null.
   function pending() {
+    // A document that is still loading (an embedded thread whose frame is pointed elsewhere, which
+    // Firefox unloads at once) can get here before app.js has run: nothing is unsaved yet.
+    if (typeof page === 'undefined') return null;
     if (page === 'settings') {
       const s = settingsDirty();
       if (s.length) return { what: 'Settings (' + s.join(', ') + ')', drop: settingsReset };

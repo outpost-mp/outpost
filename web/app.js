@@ -659,6 +659,27 @@ function menuKeys(m, closeMenu) {
     else if (e.key === 'Tab') closeMenu(false);
   });
 }
+// Shift+F10 and the menu key open our menus on the items that list them in
+// aria-keyshortcuts. Browsers differ: Chromium turns those keys into a
+// contextmenu event, Firefox does not always, and macOS sends nothing for
+// Shift+F10. So the key itself sends a contextmenu event with no pointer
+// position (the handlers place the menu by the item), and a browser's own
+// keyboard contextmenu right after it is swallowed so the menu opens once.
+let kbMenuUntil = 0;
+document.addEventListener('keydown', (e) => {
+  if (!((e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) || e.key === 'ContextMenu')) return;
+  const el = e.target.closest && e.target.closest('[aria-keyshortcuts~="Shift+F10"]');
+  if (!el) return;
+  e.preventDefault();
+  kbMenuUntil = Date.now() + 600;
+  const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 0, clientY: 0 });
+  ev.opKeyboard = true;
+  el.dispatchEvent(ev);
+});
+document.addEventListener('contextmenu', (e) => {
+  // A right-click (button 2) is never swallowed: only a keyboard menu event, which has button 0.
+  if (!e.opKeyboard && e.button !== 2 && Date.now() < kbMenuUntil) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
 // longPress opens a context menu when a finger rests on an item for half a
 // second (phones have no right-click; iOS Safari sends no contextmenu event).
 // The tap that ends the press does not follow the link, and Android's own

@@ -532,7 +532,8 @@ func TestWaitLoadedSeesFailedOpsAndReloads(t *testing.T) {
 	c := &cliClient{base: srv.URL, token: "t", http: &http.Client{Transport: &http.Transport{TLSClientConfig: pinnedTLS(fpOf(srv))}}}
 	var out, errOut strings.Builder
 	// Already ready before: the first poll alone does not count, the second shows the reload, the third is ready.
-	if code := c.waitLoaded("n1", "m", "", true, time.Minute, time.Millisecond, &out, &errOut); code != 0 || polls.Load() < 3 {
+	// The grace before "already ready" counts is 10 polls of time, so the poll must outlast a TLS handshake under -race.
+	if code := c.waitLoaded("n1", "m", "", true, time.Minute, 50*time.Millisecond, &out, &errOut); code != 0 || polls.Load() < 3 {
 		t.Fatalf("reload: %d after %d polls", code, polls.Load())
 	}
 	// A failed copy shows up in the controller's ops, not in the node's heartbeat.

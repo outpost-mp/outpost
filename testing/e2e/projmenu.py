@@ -3,6 +3,7 @@
 # delete, and a long press on the phone. Screenshots go to $OUTPOST_E2E_DIR/projmenu/.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
+from pwlaunch import BROWSER, launch, grant_clipboard
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 os.makedirs(E + "projmenu", exist_ok=True)
 U = "https://127.0.0.1:18460"
@@ -18,9 +19,9 @@ async def proj(pg, pid):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1360, "height": 860}, color_scheme=SCHEME)
-        await ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=U)
+        await grant_clipboard(ctx, origin=U)
         pg = await ctx.new_page()
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))
@@ -165,24 +166,26 @@ async def main():
 
         # phone: a long press on a pinned row opens the menu, and the press does not open the project
         await pg.evaluate(POST, [f"/api/projects/{pid}", {"pinned": True}])
-        mctx = await b.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, color_scheme=SCHEME)
-        mp = await mctx.new_page()
-        mp.on("pageerror", lambda e: errors.append(str(e)))
-        await login(mp)
-        await mp.click("#side-open"); await mp.wait_for_timeout(600)  # the drawer slides in
-        mpin = mp.locator(f"#side-pins .side-pin[data-proj='{pid}'] .side-pin-link")
-        await mpin.wait_for()
-        bb = await mpin.bounding_box()
-        cdp = await mctx.new_cdp_session(mp)
-        x, y = bb["x"] + 40, bb["y"] + bb["height"] / 2
-        await cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
-        await mp.wait_for_timeout(750)
-        await cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
-        await mp.locator("#proj-ctx").wait_for(state="visible")
-        await mp.wait_for_timeout(300)
-        assert not mp.url.endswith("#/projects/" + pid), mp.url
-        await mp.screenshot(path=E + f"projmenu/{SCHEME}-phone-longpress.png")
-        await mctx.close()
+        # a touch long press needs a CDP session, so it runs in Chromium only
+        if BROWSER == "chromium":
+            mctx = await b.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, color_scheme=SCHEME)
+            mp = await mctx.new_page()
+            mp.on("pageerror", lambda e: errors.append(str(e)))
+            await login(mp)
+            await mp.click("#side-open"); await mp.wait_for_timeout(600)  # the drawer slides in
+            mpin = mp.locator(f"#side-pins .side-pin[data-proj='{pid}'] .side-pin-link")
+            await mpin.wait_for()
+            bb = await mpin.bounding_box()
+            cdp = await mctx.new_cdp_session(mp)
+            x, y = bb["x"] + 40, bb["y"] + bb["height"] / 2
+            await cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+            await mp.wait_for_timeout(750)
+            await cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            await mp.locator("#proj-ctx").wait_for(state="visible")
+            await mp.wait_for_timeout(300)
+            assert not mp.url.endswith("#/projects/" + pid), mp.url
+            await mp.screenshot(path=E + f"projmenu/{SCHEME}-phone-longpress.png")
+            await mctx.close()
 
         await pg.evaluate(POST, [f"/api/projects/{pid}", None, "DELETE"])
         assert not errors, errors

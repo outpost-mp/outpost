@@ -3,6 +3,7 @@ rename, turn off), Duplicate of a built-in, the chat's ＋ menu and / list, pick
 Screenshots in light, dark and phone width go to $SKILLS_OUT when set. Run against the rig (sh testing/e2e/run.sh up)."""
 import asyncio, os, sys
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 OUT = os.environ.get("SKILLS_OUT")
 U = "https://127.0.0.1:18460"
@@ -43,7 +44,7 @@ async def cleanup(pg):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("PW_CHROMIUM") or None)
         ctx, pg, errs = await login(b, "light", 1360, 850)
         await cleanup(pg)
         await pg.goto(U + "/#/skills"); await pg.wait_for_selector("#sk-root .sk-item")

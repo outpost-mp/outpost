@@ -129,6 +129,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `nodebulk.py` | Nodes page tick boxes and bulk bar: ticking a box does not open the details panel, Pause and Resume on the real rig node, History in the details; 12 simulated nodes in light, dark and phone width (set `NODEBULK_OUT` for screenshots). |
 | `nodesettings.py` | Node details panel and All settings window: quick settings, Changed from the defaults with Reset, the window's address, search, Changed switch, Esc, Allow commands from the window and the `?focus=exec` link on the real rig node; the Settings table, its `#/nodes?view=settings&focus=exec` address and Set… with Reset for ticked nodes; 12 simulated nodes in dark, light and phone width (set `NODESET_OUT` for screenshots). |
 | `manynodes.py` | Not a test: helper that the "many nodes" scripts import to simulate N nodes in the browser. |
+| `pwlaunch.py` | Not a test: helper every script launches its browser through; `OUTPOST_E2E_BROWSER` picks Chromium (default), Firefox or WebKit (see below). |
 | `manyperf.py` | Redraw time of the Nodes and Models pages with 1, 50, 100 and 200 simulated nodes (`SIZES`, `RUNS`); fails when a page's p95 redraw passes 250 ms at 100 nodes. The controller side is `sh testing/run_all.sh perf`. |
 | `nodesscale.py` | Nodes page with many simulated nodes: filter bar, summary strip, update chips, compact rows, details panel. |
 | `browserpass.py` | Browser pass: every page and every Settings section in dark, light and phone width; reports script errors, console errors and sideways overflow, and saves screenshots (`BROWSERPASS_OUT`). |
@@ -152,6 +153,12 @@ has something to fix. `mock_claude.py` returns questions when the prompt contain
 first", a one-subtask plan for follow-ups, and a fixed 3-subtask plan otherwise.
 
 Playwright and Chromium are expected to be installed (`pip install playwright && playwright install chromium`).
+
+Every script runs in Firefox or WebKit too: set `OUTPOST_E2E_BROWSER=firefox` (or `webkit`) and install that engine
+(`playwright install firefox`). `testing/e2e/pwlaunch.py` picks the engine, drops the Chromium-only launch flags, and has
+small helpers for what differs (`grant_clipboard`, `permissions`, `console_noise`); a script that needs a Chromium-only
+feature (a CDP session) checks `BROWSER` and skips that part. New scripts should launch with `launch(p, ...)` from it.
+The nightly E2E workflow runs the full set in Firefox on `dev` as well as in Chromium on `dev` and `main`.
 
 ## Screenshots (visual.go)
 `TestRenderShotsWithBrowser` and `TestVisualCheckFixesWhatItSees` run a fake node over a real

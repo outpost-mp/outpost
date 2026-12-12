@@ -4,6 +4,7 @@
 # chosen in the Threads list opens in the pane; on a phone it opens in the main view.
 import asyncio, json, os, ssl, urllib.request, http.cookiejar
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/chatsidebar/"
 os.makedirs(S, exist_ok=True)
@@ -29,7 +30,7 @@ async def main():
     api("/api/login", {"password": pw})
     node = [n for n in api("/api/state")["nodes"] if n.get("online")][0]["id"]
     async with async_playwright() as pwr:
-        b = await pwr.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or None)
+        b = await launch(pwr, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None)
         errs = []
         for scheme, vp in [("light", {"width": 1400, "height": 900}), ("dark", {"width": 1400, "height": 900}), ("phone", {"width": 390, "height": 844})]:
             print("pass", scheme, flush=True)
