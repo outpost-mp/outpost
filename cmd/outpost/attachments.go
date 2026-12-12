@@ -119,7 +119,7 @@ func readCreateRequest(w http.ResponseWriter, r *http.Request) (createReq, []att
 func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 	docs := map[int]chatDoc{}
 	for i, f := range files { // check everything before writing anything
-		if k := docKind(f.Name); k != "" && k != "csv" {
+		if k := docKind(f.Name); k != "" && k != "csv" && k != "zip" { // a .zip is the starting files
 			text, info, err := extractDocument(f.Name, f.Data)
 			if err != nil {
 				return err
@@ -128,7 +128,7 @@ func (c *Controller) applyAttachments(t *Task, files []attachedFile) error {
 			continue
 		}
 		if !strings.HasSuffix(strings.ToLower(f.Name), ".zip") && !looksLikeText(f.Data) {
-			return fmt.Errorf("%s is not a text file. Attach text files, documents (PDF, DOCX, XLSX, ODT) or a .zip; images go with the Image button", f.Name)
+			return fmt.Errorf("%s is not a text file. Attach text files, documents (PDF, DOCX, XLSX, PPTX, ODT, ODP, RTF, EPUB) or a .zip; images go with the Image button", f.Name)
 		}
 		if !strings.HasSuffix(strings.ToLower(f.Name), ".zip") && len(f.Data) > maxTextAttachment {
 			return fmt.Errorf("%s is larger than 1 MB; put big files in a .zip", f.Name)

@@ -369,7 +369,8 @@ function chatBubble(m, i, last) {
     const pics = (m.images || []).length ? `<div class="bubble-imgs">${m.images.map((n) => `<a href="${src(n)}" target="_blank" rel="noopener"><img src="${src(n)}" alt="attached image" loading="lazy"></a>`).join('')}</div>` : '';
     const dsrc = (f) => `/api/chats/${encodeURIComponent(chatCur.id)}/doc?file=${encodeURIComponent(f)}`;
     const docs = (m.docs || []).length ? `<div class="bubble-docs">${m.docs.map((d) => {
-      const what = [d.pages && `${d.pages} ${d.kind === 'xlsx' ? (d.pages === 1 ? 'sheet' : 'sheets') : (d.pages === 1 ? 'page' : 'pages')}`, `${(d.words || 0).toLocaleString()} words`, d.cut && 'cut to fit'].filter(Boolean).join(' · ');
+      const unit = { xlsx: 'sheet', pptx: 'slide', odp: 'slide', epub: 'chapter', zip: 'file' }[d.kind] || 'page';
+      const what = [d.pages && `${d.pages} ${unit}${d.pages === 1 ? '' : 's'}`, `${(d.words || 0).toLocaleString()} words`, d.cut && 'cut to fit'].filter(Boolean).join(' · ');
       return `<span class="doc-chip${d.warning ? ' warn' : ''}"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${esc(what)}</span>${d.file ? ` <a href="${dsrc(d.file)}" target="_blank" rel="noopener" data-view data-view-name="${esc(d.name.replace(/\.[^.]+$/, ''))}.txt" title="Read the text taken from ${esc(d.name)}">Text</a>` : ''}${d.warning ? `<span class="doc-w">${esc(d.warning)}</span>` : ''}</span>`;
     }).join('')}</div>` : '';
     const started = (m.tasks || []).length; // a message that started a task (project conversations) is not answered, so it is not edited

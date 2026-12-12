@@ -76,7 +76,7 @@ func fetchURLDoc(ctx context.Context, raw string, allowPrivate bool, maxBytes in
 		}
 		return strings.TrimSuffix(base, ".pdf") + ".pdf", body, nil
 	case docKind(path.Base(final.Path)) != "" && !strings.HasPrefix(ct, "text/html"):
-		return path.Base(final.Path), body, nil // docx, xlsx, odt, csv by name
+		return path.Base(final.Path), body, nil // docx, xlsx, pptx, odt, rtf, epub, zip, csv by name
 	case ct == "" || strings.HasPrefix(ct, "text/") || strings.Contains(ct, "json") || strings.Contains(ct, "xml"):
 		text := string(body)
 		name := base
@@ -105,7 +105,7 @@ func fetchURLDoc(ctx context.Context, raw string, allowPrivate bool, maxBytes in
 		}
 		return name, []byte(strings.TrimSpace(text)), nil
 	}
-	return "", nil, fmt.Errorf("that link is a %s file; use a page, PDF, Word, Excel or text file", ct)
+	return "", nil, fmt.Errorf("that link is a %s file; use a page, PDF, Word, Excel, PowerPoint, RTF, EPUB, zip or text file", ct)
 }
 
 // handleChatDocURL: POST /api/chats/doc-url {url}. Returns {name, size, data} like a file the browser read itself.

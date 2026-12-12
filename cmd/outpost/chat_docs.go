@@ -37,7 +37,7 @@ func readChatDocs(in []imageUpload) ([]chatDoc, error) {
 	for _, u := range in {
 		name := filepath.Base(strings.ReplaceAll(strings.TrimSpace(u.Name), "\\", "/"))
 		if docKind(name) == "" && !isTextFile(name) {
-			return nil, fmt.Errorf("%s: attach PDF, Word, Excel, OpenDocument, CSV, JSON or other text and code files", name)
+			return nil, fmt.Errorf("%s: attach PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, zip, CSV, JSON or other text and code files", name)
 		}
 		data := u.Data
 		if strings.HasPrefix(data, "data:") {

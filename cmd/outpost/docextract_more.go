@@ -1,0 +1,654 @@
+package main
+
+// More document readers for chat and tasks: PowerPoint (.pptx, slide text and
+// speaker notes), OpenDocument presentations (.odp), RTF, EPUB and .zip archives
+// (a listing of the files, plus the text and documents inside). All pure Go with
+// the standard library. These files come from people and from links, so every
+// reader has limits on the work one file may cause: zip parts are read through
+// LimitReaders (the sizes in a zip header are not trusted), the bytes unpacked
+// from one file are counted against a budget, and the text kept stops at maxDocText.
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"path"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	maxSlides          = 1000      // slides read from one presentation
+	maxEPUBChapters    = 2000      // spine items read from one book
+	maxPartsUnpacked   = 256 << 20 // unpacked bytes of slide or chapter parts read from one file
+	maxZipListed       = 2000      // entries named in a zip's listing
+	maxZipTextFiles    = 200       // text files read from one zip
+	maxZipDocs         = 10        // documents (PDF, DOCX, ...) read from one zip
+	maxZipTextFile     = 4 << 20   // one text file inside a zip
+	maxZipReadUnpacked = 64 << 20  // all files read from one zip, unpacked
+	maxRTFDepth        = 1000      // nested { } groups followed in an RTF file
+	maxRTFBinarySkip   = 64 << 20  // a \binN may not jump further than this
+	zipSkippedDirNames = "__MACOSX .git node_modules .svn .hg"
+)
+
+// partReader hands out zip parts while counting what was unpacked against a budget.
+type partReader struct {
+	zr       *zip.Reader
+	budget   int
+	unpacked int
+}
+
+func (p *partReader) read(name string) ([]byte, error) {
+	if p.unpacked >= p.budget {
+		return nil, errors.New("read limit reached")
+	}
+	b, err := zipPart(p.zr, name)
+	p.unpacked += len(b)
+	return b, err
+}
+
+// zipTarget resolves a relationship target (relative to base's folder, or absolute from the zip root).
+func zipTarget(base, target string) string {
+	if u, err := url.PathUnescape(target); err == nil {
+		target = u
+	}
+	if i := strings.IndexByte(target, '#'); i >= 0 {
+		target = target[:i]
+	}
+	if strings.HasPrefix(target, "/") {
+		return strings.TrimPrefix(path.Clean(target), "/")
+	}
+	return strings.TrimPrefix(path.Join(path.Dir(base), target), "/")
+}
+
+type ooxmlRels struct {
+	Rel []struct {
+		ID     string `xml:"Id,attr"`
+		Type   string `xml:"Type,attr"`
+		Target string `xml:"Target,attr"`
+	} `xml:"Relationship"`
+}
+
+// relsFor reads the relationships of an OOXML part (ppt/slides/slide1.xml -> ppt/slides/_rels/slide1.xml.rels).
+func relsFor(p *partReader, part string) ooxmlRels {
+	var r ooxmlRels
+	if b, err := p.read(path.Join(path.Dir(part), "_rels", path.Base(part)+".rels")); err == nil {
+		xml.Unmarshal(b, &r)
+	}
+	return r
+}
+
+// ---- PowerPoint ----
+
+var (
+	reSlideNum   = regexp.MustCompile(`(\d+)\.xml$`)
+	reEmptyNotes = regexp.MustCompile(`\[notes\]\s*(\n\[slide|\z)`) // a slide whose notes page has no text
+	reEPUBDRM    = regexp.MustCompile(`(?i)URI="[^"]+\.x?html?"`)
+)
+
+func pptxText(data []byte) (string, int, error) {
+	zr, err := openZip(data, "PowerPoint (.pptx)")
+	if err != nil {
+		return "", 0, err
+	}
+	p := &partReader{zr: zr, budget: maxPartsUnpacked}
+	// Slide order comes from presentation.xml's list and its relationships; without them, slideN.xml in number order.
+	var slides []string
+	if b, err := p.read("ppt/presentation.xml"); err == nil {
+		var pres struct {
+			IDs []struct {
+				RID string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
+			} `xml:"sldIdLst>sldId"`
+		}
+		xml.Unmarshal(b, &pres)
+		rels := map[string]string{}
+		for _, r := range relsFor(p, "ppt/presentation.xml").Rel {
+			rels[r.ID] = zipTarget("ppt/presentation.xml", r.Target)
+		}
+		for _, id := range pres.IDs {
+			if t := rels[id.RID]; t != "" {
+				slides = append(slides, t)
+			}
+		}
+	} else {
+		return "", 0, errors.New("not a PowerPoint presentation (ppt/presentation.xml is missing)")
+	}
+	if len(slides) == 0 {
+		for _, f := range zr.File {
+			if strings.HasPrefix(f.Name, "ppt/slides/slide") && strings.HasSuffix(f.Name, ".xml") {
+				slides = append(slides, f.Name)
+			}
+		}
+		num := func(s string) int {
+			m := reSlideNum.FindStringSubmatch(s)
+			if m == nil {
+				return 0
+			}
+			n, _ := strconv.Atoi(m[1])
+			return n
+		}
+		sort.Slice(slides, func(i, j int) bool { return num(slides[i]) < num(slides[j]) })
+	}
+	if len(slides) == 0 {
+		return "", 0, errors.New("the presentation has no slides")
+	}
+	aText := func(n xml.Name) bool { return n.Local == "t" }
+	breaks, tabs := map[string]bool{"p": true}, map[string]bool{"tab": true, "tc": true}
+	var b strings.Builder
+	for i, s := range slides {
+		if i >= maxSlides || b.Len() > maxDocText || p.unpacked >= p.budget {
+			fmt.Fprintf(&b, "\n…(only the first %d of %d slides were read)\n", i, len(slides))
+			break
+		}
+		part, err := p.read(s)
+		if err != nil {
+			continue
+		}
+		mark := fmt.Sprintf("slide %d", i+1)
+		if head := part[:min(len(part), 1024)]; strings.Contains(string(head), ` show="0"`) {
+			mark += ", hidden"
+		}
+		text, _ := xmlText(part, aText, breaks, tabs)
+		fmt.Fprintf(&b, "\n[%s]\n%s\n", mark, strings.TrimSpace(text))
+		for _, r := range relsFor(p, s).Rel {
+			if !strings.HasSuffix(r.Type, "/notesSlide") {
+				continue
+			}
+			np, err := p.read(zipTarget(s, r.Target))
+			if err != nil {
+				break
+			}
+			notes, _ := xmlText(np, aText, breaks, tabs)
+			var keep []string // the notes page repeats the slide number in a placeholder; drop bare numbers
+			for _, ln := range strings.Split(notes, "\n") {
+				if ln = strings.TrimSpace(ln); ln != "" {
+					if _, err := strconv.Atoi(ln); err != nil {
+						keep = append(keep, ln)
+					}
+				}
+			}
+			if len(keep) > 0 {
+				b.WriteString("[notes]\n" + strings.Join(keep, "\n") + "\n")
+			}
+			break
+		}
+	}
+	return b.String(), len(slides), nil
+}
+
+// odpText reads an OpenDocument presentation: each slide (draw:page) under a [slide N] mark.
+func odpText(data []byte) (string, int, error) {
+	zr, err := openZip(data, "OpenDocument presentation (.odp)")
+	if err != nil {
+		return "", 0, err
+	}
+	part, err := zipPart(zr, "content.xml")
+	if err != nil {
+		return "", 0, errors.New("not an OpenDocument presentation (content.xml is missing)")
+	}
+	dec := xml.NewDecoder(bytes.NewReader(part))
+	dec.Strict = false
+	var b strings.Builder
+	depth, slides := 0, 0
+	for b.Len() < maxDocText {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "page":
+				slides++
+				fmt.Fprintf(&b, "\n[slide %d]\n", slides)
+			case "notes":
+				b.WriteString("\n[notes]\n")
+			case "p", "h", "span":
+				depth++
+			case "tab":
+				b.WriteByte('\t')
+			case "line-break":
+				b.WriteByte('\n')
+			}
+		case xml.EndElement:
+			switch t.Name.Local {
+			case "p", "h":
+				depth = max(0, depth-1)
+				b.WriteByte('\n')
+			case "span":
+				depth = max(0, depth-1)
+			}
+		case xml.CharData:
+			if depth > 0 {
+				b.Write(t)
+			}
+		}
+	}
+	return reEmptyNotes.ReplaceAllString(b.String(), "$1"), slides, nil
+}
+
+// ---- EPUB ----
+
+func epubText(data []byte) (string, int, error) {
+	zr, err := openZip(data, "EPUB")
+	if err != nil {
+		return "", 0, err
+	}
+	p := &partReader{zr: zr, budget: maxPartsUnpacked}
+	var container struct {
+		Rootfiles []struct {
+			Path string `xml:"full-path,attr"`
+		} `xml:"rootfiles>rootfile"`
+	}
+	if b, err := p.read("META-INF/container.xml"); err != nil {
+		return "", 0, errors.New("not an EPUB book (META-INF/container.xml is missing)")
+	} else {
+		xml.Unmarshal(b, &container)
+	}
+	if len(container.Rootfiles) == 0 {
+		return "", 0, errors.New("not an EPUB book (no package file is named)")
+	}
+	opfPath := strings.TrimPrefix(container.Rootfiles[0].Path, "/")
+	opf, err := p.read(opfPath)
+	if err != nil {
+		return "", 0, errors.New("not an EPUB book (" + opfPath + " is missing)")
+	}
+	var pkg struct {
+		Title    []string `xml:"metadata>title"`
+		Creator  []string `xml:"metadata>creator"`
+		Manifest []struct {
+			ID   string `xml:"id,attr"`
+			Href string `xml:"href,attr"`
+			Type string `xml:"media-type,attr"`
+		} `xml:"manifest>item"`
+		Spine []struct {
+			IDRef  string `xml:"idref,attr"`
+			Linear string `xml:"linear,attr"`
+		} `xml:"spine>itemref"`
+	}
+	if err := xml.Unmarshal(opf, &pkg); err != nil {
+		return "", 0, errors.New("the EPUB's package file could not be read")
+	}
+	// DRM: the chapters themselves are encrypted (fonts may be obfuscated in any book, that is fine).
+	if enc, err := zipPart(zr, "META-INF/encryption.xml"); err == nil {
+		if reEPUBDRM.Match(enc) {
+			return "", 0, errors.New("the EPUB is DRM-protected; its chapters cannot be read")
+		}
+	}
+	href := map[string]string{}
+	for _, it := range pkg.Manifest {
+		href[it.ID] = zipTarget(opfPath, it.Href)
+	}
+	var chapters []string
+	for _, s := range pkg.Spine {
+		if f := href[s.IDRef]; f != "" {
+			chapters = append(chapters, f)
+		}
+	}
+	if len(chapters) == 0 { // no spine: every page in the book, in name order
+		for _, f := range zr.File {
+			if n := strings.ToLower(f.Name); strings.HasSuffix(n, ".xhtml") || strings.HasSuffix(n, ".html") || strings.HasSuffix(n, ".htm") {
+				chapters = append(chapters, f.Name)
+			}
+		}
+		sort.Strings(chapters)
+	}
+	if len(chapters) == 0 {
+		return "", 0, errors.New("the EPUB has no chapters")
+	}
+	var b strings.Builder
+	if len(pkg.Title) > 0 && strings.TrimSpace(pkg.Title[0]) != "" {
+		b.WriteString(strings.TrimSpace(pkg.Title[0]))
+		if len(pkg.Creator) > 0 && strings.TrimSpace(pkg.Creator[0]) != "" {
+			b.WriteString(" by " + strings.TrimSpace(pkg.Creator[0]))
+		}
+		b.WriteString("\n")
+	}
+	n := 0
+	seen := map[string]bool{}
+	for i, c := range chapters {
+		if i >= maxEPUBChapters || b.Len() > maxDocText || p.unpacked >= p.budget {
+			fmt.Fprintf(&b, "\n…(only the first %d of %d chapters were read)\n", n, len(chapters))
+			break
+		}
+		if seen[c] {
+			continue
+		}
+		seen[c] = true
+		part, err := p.read(c)
+		if err != nil {
+			continue
+		}
+		text := strings.TrimSpace(htmlToText(string(part)))
+		if text == "" { // a cover picture or an empty page: not counted
+			continue
+		}
+		n++
+		fmt.Fprintf(&b, "\n[chapter %d]\n%s\n", n, text)
+	}
+	return b.String(), n, nil
+}
+
+// ---- RTF ----
+
+// rtfSkip are destinations whose text is not part of the document (tables of fonts and colours,
+// pictures, embedded objects, field codes, metadata). Headers and footers are left out too: they
+// repeat on every page.
+var rtfSkip = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`fonttbl colortbl stylesheet info pict object objdata fldinst listtable listoverridetable
+		rsidtbl generator xmlnstbl themedata colorschememapping latentstyles datastore filetbl revtbl pgdsctbl
+		header headerl headerr headerf footer footerl footerr footerf bkmkstart bkmkend mmathPr docvar pnseclvl
+		pntext pntxta pntxtb listpicture shppict nonshppict blipuid wgrffmtfilter fchars lchars author operator
+		title subject keywords comment doccomm creatim revtim printim buptim company hlinkbase passwordhash
+		protusertbl userprops atnid atnauthor annotation atrfstart atrfend`) {
+		rtfSkip[w] = true
+	}
+}
+
+// cp1252 maps bytes 0x80 to 0x9F of Windows code page 1252 (the usual RTF code page); the rest of
+// the high half is the same as Latin-1.
+var cp1252 = [32]rune{'€', 0x81, '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', 0x8D, 'Ž', 0x8F,
+	0x90, '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', 0x9D, 'ž', 'Ÿ'}
+
+func cp1252Rune(c byte) rune {
+	if c >= 0x80 && c < 0xA0 {
+		return cp1252[c-0x80]
+	}
+	return rune(c)
+}
+
+func rtfText(data []byte) (string, error) {
+	start := strings.TrimLeft(string(data[:min(len(data), 64)]), "\ufeff \t\r\n")
+	if !strings.HasPrefix(start, `{\rtf`) {
+		return "", errors.New("not an RTF file")
+	}
+	type state struct {
+		skip bool
+		uc   int // characters that stand in for each \u character
+	}
+	st := state{uc: 1}
+	var stack []state
+	overflow := 0 // groups past maxRTFDepth: counted, not followed
+	var b strings.Builder
+	pendingSkip := 0 // fallback characters still to drop after a \u
+	var high rune    // first half of a surrogate pair
+	put := func(r rune) {
+		if pendingSkip > 0 {
+			pendingSkip--
+			return
+		}
+		if !st.skip {
+			b.WriteRune(r)
+		}
+	}
+	putText := func(s string) {
+		if !st.skip {
+			b.WriteString(s)
+		}
+	}
+	isLetter := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+	i := 0
+	for i < len(data) && b.Len() < maxDocText {
+		c := data[i]
+		switch c {
+		case '{':
+			if len(stack) >= maxRTFDepth {
+				overflow++
+			} else {
+				stack = append(stack, st)
+			}
+			pendingSkip = 0
+			i++
+		case '}':
+			if overflow > 0 {
+				overflow--
+			} else if len(stack) > 0 {
+				st = stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+			}
+			pendingSkip = 0
+			i++
+		case '\r', '\n':
+			i++
+		case '\\':
+			i++
+			if i >= len(data) {
+				break
+			}
+			c2 := data[i]
+			switch {
+			case isLetter(c2):
+				j := i
+				for j < len(data) && isLetter(data[j]) && j-i < 32 {
+					j++
+				}
+				word := string(data[i:j])
+				param, hasParam := 0, false
+				k := j
+				if k < len(data) && data[k] == '-' {
+					k++
+				}
+				d := k
+				for d < len(data) && data[d] >= '0' && data[d] <= '9' && d-k < 10 {
+					d++
+				}
+				if d > k {
+					param, _ = strconv.Atoi(string(data[j:d]))
+					hasParam = true
+					j = d
+				}
+				if j < len(data) && data[j] == ' ' {
+					j++ // the space that ends a control word is not text
+				}
+				i = j
+				switch {
+				case rtfSkip[word]:
+					st.skip = true
+				case word == "par" || word == "line" || word == "sect" || word == "page" || word == "row":
+					putText("\n")
+				case word == "tab" || word == "cell":
+					putText("\t")
+				case word == "emdash":
+					putText("—")
+				case word == "endash":
+					putText("–")
+				case word == "bullet":
+					putText("•")
+				case word == "lquote":
+					putText("‘")
+				case word == "rquote":
+					putText("’")
+				case word == "ldblquote":
+					putText("“")
+				case word == "rdblquote":
+					putText("”")
+				case word == "uc" && hasParam:
+					st.uc = max(0, min(param, 8))
+				case word == "u" && hasParam:
+					r := rune(param)
+					if r < 0 {
+						r += 65536
+					}
+					switch {
+					case r >= 0xD800 && r < 0xDC00:
+						high = r
+					case r >= 0xDC00 && r < 0xE000 && high != 0:
+						putText(string(utf16Pair(high, r)))
+						high = 0
+					default:
+						high = 0
+						putText(string(r))
+					}
+					pendingSkip = st.uc
+				case word == "bin" && hasParam:
+					if param < 0 || param > maxRTFBinarySkip {
+						param = len(data)
+					}
+					i = min(len(data), i+param)
+				}
+			case c2 == '\'':
+				if i+2 < len(data) {
+					if v, err := strconv.ParseUint(string(data[i+1:i+3]), 16, 8); err == nil {
+						put(cp1252Rune(byte(v)))
+					}
+				}
+				i += 3
+			case c2 == '*':
+				st.skip = true // an optional destination this reader does not know
+				i++
+			case c2 == '~':
+				put(' ')
+				i++
+			case c2 == '_':
+				put('-')
+				i++
+			case c2 == '\r' || c2 == '\n':
+				putText("\n")
+				i++
+			case c2 == '\\' || c2 == '{' || c2 == '}':
+				put(rune(c2))
+				i++
+			default: // \- (optional hyphen), \: and other symbols: nothing to show
+				i++
+			}
+		default:
+			if c == '\t' {
+				putText("\t")
+			} else {
+				put(cp1252Rune(c))
+			}
+			i++
+		}
+	}
+	return b.String(), nil
+}
+
+func utf16Pair(hi, lo rune) rune {
+	return (hi-0xD800)<<10 + (lo - 0xDC00) + 0x10000
+}
+
+// ---- zip archives ----
+
+// zipSkippedDir reports whether a zip entry lies under a folder that is never read (git data,
+// dependencies, macOS resource forks); such entries still appear in the listing.
+func zipSkippedDir(name string) bool {
+	for _, part := range strings.Split(name, "/") {
+		for _, d := range strings.Fields(zipSkippedDirNames) {
+			if part == d {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// readZipEntry reads at most limit bytes of one entry; ok is false when the entry is larger.
+func readZipEntry(f *zip.File, limit int) ([]byte, bool, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, false, err
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(io.LimitReader(rc, int64(limit)+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if len(b) > limit {
+		return b[:limit], false, nil
+	}
+	return b, true, nil
+}
+
+// zipText lists a .zip's files and reads the text files and documents inside it (not zips inside
+// zips). It returns the text and the number of files.
+func zipText(data []byte) (string, int, error) {
+	zr, err := openZip(data, "zip")
+	if err != nil {
+		return "", 0, err
+	}
+	var files []*zip.File
+	for _, f := range zr.File {
+		if !f.FileInfo().IsDir() && f.Mode()&0o170000 != 0o120000 { // folders and symlinks are not files
+			files = append(files, f)
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "[contents]\n")
+	for i, f := range files {
+		if i >= maxZipListed {
+			fmt.Fprintf(&b, "…(and %d more files)\n", len(files)-i)
+			break
+		}
+		fmt.Fprintf(&b, "%s (%s)\n", f.Name, humanBytes(int64(f.UncompressedSize64)))
+	}
+	unpacked, textFiles, docs := 0, 0, 0
+	textBudget := maxDocText - 8192 // room left for the "Not read" line, so the final cut does not take it
+	var skipped []string
+	for _, f := range files {
+		if b.Len() >= textBudget || unpacked >= maxZipReadUnpacked {
+			skipped = append(skipped, "the rest (read limit reached)")
+			break
+		}
+		name := f.Name
+		if zipSkippedDir(name) {
+			continue
+		}
+		kind := docKind(name)
+		switch {
+		case kind == "zip" || kind == "":
+			if !isTextFile(name) {
+				continue
+			}
+			if textFiles >= maxZipTextFiles {
+				continue
+			}
+			textFiles++
+			body, whole, err := readZipEntry(f, min(maxZipTextFile, maxZipReadUnpacked-unpacked, textBudget-b.Len()))
+			unpacked += len(body)
+			if err != nil {
+				skipped = append(skipped, name+" (could not be unpacked)")
+				continue
+			}
+			if !utf8.Valid(body) && whole {
+				skipped = append(skipped, name+" (not UTF-8 text)")
+				continue
+			}
+			text := strings.ToValidUTF8(string(body), "")
+			if !whole {
+				text += "\n…(cut: the file is longer)"
+			}
+			fmt.Fprintf(&b, "\n[file %s]\n%s\n", name, strings.TrimSpace(text))
+		default:
+			if docs >= maxZipDocs {
+				skipped = append(skipped, name+fmt.Sprintf(" (only %d documents are read from one zip)", maxZipDocs))
+				continue
+			}
+			docs++
+			body, whole, err := readZipEntry(f, min(maxDocBytes, maxZipReadUnpacked-unpacked))
+			unpacked += len(body)
+			if err != nil || !whole {
+				skipped = append(skipped, name+" (too large or could not be unpacked)")
+				continue
+			}
+			text, _, err := extractDocumentMax(name, body, maxDocBytes, max(1, textBudget-b.Len()))
+			if err != nil {
+				skipped = append(skipped, name+" ("+err.Error()+")")
+				continue
+			}
+			fmt.Fprintf(&b, "\n[file %s]\n%s\n", name, text)
+		}
+	}
+	if len(skipped) > 0 {
+		b.WriteString("\nNot read: " + strings.Join(skipped, "; ") + "\n")
+	}
+	return b.String(), len(files), nil
+}
