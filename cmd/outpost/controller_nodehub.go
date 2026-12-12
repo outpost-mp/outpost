@@ -124,7 +124,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	n.LastAddr = nc.addr
 	seen := c.lastSeen[n.ID]
 	n.LastSeenAt = &seen
-	c.saveNodesLocked()
+	c.saveNodesSoonLocked()
 	// Jobs the controller thinks are running but the node doesn't list are lost.
 	running := map[string]bool{}
 	for _, id := range hello.RunningJobs {
@@ -226,7 +226,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 				if c.clockSkew == nil {
 					c.clockSkew = map[string]time.Duration{}
 				}
-				c.clockSkew[nodeID] = env.TS.Sub(time.Now())
+				c.clockSkew[nodeID] = time.Until(env.TS)
 			}
 			c.nudgeResume()
 			if n := c.nodes[nodeID]; hb.Engine != "" && !hb.EngineManaged && n != nil && (len(n.Pool) > 0 || n.LoadPrefs != nil) {
@@ -302,7 +302,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			if n := c.nodes[nodeID]; n != nil {
 				h.NodeID = nodeID
 				n.Hello = &h
-				c.saveNodesLocked()
+				c.saveNodesSoonLocked()
 			}
 		}
 	case "node.op_status":
@@ -375,7 +375,7 @@ func (c *Controller) saveLastSeenLocked(id string, minStep time.Duration) {
 		return
 	}
 	n.LastSeenAt = &t
-	c.saveNodesLocked()
+	c.saveNodesSoonLocked()
 }
 
 // offlineSweeper drops connections that stop heartbeating and marks their jobs lost after 60 s.

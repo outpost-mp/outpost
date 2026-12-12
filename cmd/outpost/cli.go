@@ -39,6 +39,7 @@ type cliClient struct {
 	http   *http.Client
 	out    io.Writer
 	errOut io.Writer
+	follow bool // waitTask also prints the task's new log lines (--follow)
 }
 
 type cliCommon struct {
@@ -197,9 +198,16 @@ func (c *cliClient) getJSON(path string, v any) ([]byte, error) {
 }
 
 func apiError(code int, b []byte) error {
-	var e struct{ Error string }
-	if json.Unmarshal(b, &e) == nil && e.Error != "" {
-		return fmt.Errorf("controller says (%d): %s", code, e.Error)
+	var e struct{ Error json.RawMessage }
+	if json.Unmarshal(b, &e) == nil && len(e.Error) > 0 {
+		var msg string
+		var oai struct{ Message string } // the OpenAI-style routes answer {"error":{"message":...}}
+		if json.Unmarshal(e.Error, &msg) != nil && json.Unmarshal(e.Error, &oai) == nil {
+			msg = oai.Message
+		}
+		if msg != "" {
+			return fmt.Errorf("controller says (%d): %s", code, msg)
+		}
 	}
 	if code == 401 {
 		return errors.New("the controller refused the token (401): check OUTPOST_TOKEN")
@@ -207,7 +215,7 @@ func apiError(code int, b []byte) error {
 	return fmt.Errorf("controller answered %d", code)
 }
 
-// runCLI runs `status` or `task ...` and returns the process exit code.
+// runCLI runs one client command (status, task, saved, nodes, models, projects, ask, exec, spending, updates, completion) and returns the process exit code.
 func runCLI(args []string, out, errOut io.Writer) int {
 	if len(args) == 0 {
 		return cliUsage(errOut)
@@ -228,7 +236,31 @@ func runCLI(args []string, out, errOut io.Writer) int {
 			return cliTaskRun(args[2:], out, errOut)
 		case "cancel", "approve":
 			return cliTaskAct(args[1], args[2:], out, errOut)
+		case "wait":
+			return cliTaskWait(args[2:], out, errOut)
+		case "answer":
+			return cliTaskAnswer(args[2:], out, errOut)
+		case "logs":
+			return cliTaskLogs(args[2:], out, errOut)
 		}
+	case "nodes":
+		return cliNodes(args[1:], out, errOut)
+	case "models":
+		return cliModels(args[1:], out, errOut)
+	case "saved":
+		return cliSavedCmd(args[1:], out, errOut)
+	case "ask":
+		return cliAsk(args[1:], out, errOut)
+	case "exec":
+		return cliExec(args[1:], out, errOut)
+	case "spending":
+		return cliSpending(args[1:], out, errOut)
+	case "updates":
+		return cliUpdates(args[1:], out, errOut)
+	case "completion":
+		return cliCompletion(args[1:], out, errOut)
+	case "projects":
+		return cliProjects(args[1:], out, errOut)
 	}
 	return cliUsage(errOut)
 }
@@ -240,10 +272,31 @@ func cliUsage(w io.Writer) int {
   outpost task get ID [--files DIR] [--json]
   outpost task cancel ID
   outpost task approve ID   (a plan held for a click needs a token made with "May approve held plans")
-  outpost task run "PROMPT" [--project P] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h] [--json]
+  outpost task run "PROMPT" [--project P] [--planner node:ID|auto] [--attach FILE]... [--wait] [--follow] [--approve] [--timeout 2h] [--json]
+  outpost task wait ID [--approve] [--follow] [--timeout 2h]   (attach to a task that is already running; --follow also prints its log)
+  outpost task logs ID [--follow]
+  outpost task answer ID "ANSWER"...  [--note TEXT]   (the planner's questions in order, "-" for no preference; or a worker's question)
+  outpost saved list
+  outpost saved run NAME|ID [--wait] [--follow] [--approve] [--timeout 2h]   (works with a "Run saved tasks" token, by ID)
+  outpost nodes [--wide]
+  outpost nodes logs NODE [--source node|llama|tray] [--lines 200]
+  outpost nodes bench NODE [--wait]
+  outpost nodes pause NODE [--now] [--for 2h]  |  nodes resume|restart|wake NODE
+  outpost models
+  outpost models load MODEL [--node NODE] [--ctx N] [--wait]
+  outpost models unload NODE
+  outpost models catalog [--coding]
+  outpost models add CATALOG_ID | https://.../model.gguf | OWNER/REPO --file F.gguf | OWNER/REPO --vllm  [--name N] [--store] [--wait]
+  outpost projects [list] | projects get ID --files DIR
+  outpost ask "PROMPT" [--model M] [--system TEXT] [--think]   (piped input is added below the prompt; a "Chat only" token is enough)
+  outpost exec NODE [--timeout 10m] -- COMMAND [ARGS...]   (admins; exits with the command's exit code, Ctrl+C cancels it)
+  outpost spending [--month 2026-11]
+  outpost updates                 (versions of the controller and each node; changes nothing)
+  outpost completion bash|zsh|powershell
 
 common flags: --controller URL (OUTPOST_CONTROLLER), --fingerprint SHA256 (OUTPOST_FINGERPRINT), --trust
-the API token is read from OUTPOST_TOKEN only
+the API token is read from OUTPOST_TOKEN only; loading models and node actions need an admin's Full access token
+NODE is a node's name, ID, or the start of either; MODEL is a library model's name or a part of it
 exit codes: 0 done, 1 failed, 2 needs a person (questions or plan approval), 3 connection or token error, 4 timeout
 `)
 	return 2
@@ -375,14 +428,32 @@ type cliTaskView struct {
 	Plan       *struct {
 		Summary string `json:"summary"`
 	} `json:"plan"`
-	Events []struct {
-		Text string `json:"text"`
-	} `json:"events"`
+	Events   []TaskEvent `json:"events"`
 	Messages []struct {
+		ID        string     `json:"id"`
 		Kind      string     `json:"kind"`
 		Text      string     `json:"text"`
+		Pending   bool       `json:"pending"`
 		Questions []Question `json:"questions"`
 	} `json:"messages"`
+}
+
+// pendingAsk is the oldest question a working agent is waiting on (it waits until someone answers), or nil.
+func (t *cliTaskView) pendingAsk() (id, question string, options []string, ok bool) {
+	switch t.Status {
+	case "done", "failed", "cancelled", "awaiting_answers", "awaiting_approval", "interrupted":
+		return "", "", nil, false // no worker runs now; an older controller may still mark a question pending
+	}
+	for _, m := range t.Messages {
+		if m.Kind == "agent_question" && m.Pending {
+			q := m.Text
+			if len(m.Questions) > 0 {
+				q, options = firstNonEmpty(m.Questions[0].Question, m.Text), m.Questions[0].Options
+			}
+			return m.ID, q, options, true
+		}
+	}
+	return "", "", nil, false
 }
 
 func cliTaskGet(args []string, out, errOut io.Writer) int {
@@ -435,9 +506,14 @@ var cliMaxUnpacked uint64 = 8 << 30 // a variable so a test can lower it
 // downloadFiles fetches the task's zip and unpacks it into dir, refusing names that escape it. It uses its
 // own client without the 60 s limit (a big result on a slow link takes longer), with a 30 minute deadline.
 func (c *cliClient) downloadFiles(id, dir string) error {
+	return c.downloadZip("/api/tasks/"+url.PathEscape(id)+"/download", dir)
+}
+
+// downloadZip streams a zip from path to a temporary file and unpacks it into dir.
+func (c *cliClient) downloadZip(path, dir string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", c.base+"/api/tasks/"+url.PathEscape(id)+"/download", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", c.base+path, nil)
 	if err != nil {
 		return err
 	}
@@ -464,7 +540,7 @@ func (c *cliClient) downloadFiles(id, dir string) error {
 		return err
 	}
 	if n > cliMaxZip {
-		return errors.New("the download is larger than 2 GB; open the task in the web UI instead")
+		return errors.New("the download is larger than 2 GB; use the web UI instead")
 	}
 	return unzipFile(tmp, n, dir)
 }
@@ -553,6 +629,7 @@ func cliTaskRun(args []string, out, errOut io.Writer) int {
 	approve := fs.Bool("approve", false, "approve the plan when it is ready")
 	timeout := fs.Duration("timeout", 2*time.Hour, "with --wait: stop waiting after this long")
 	poll := fs.Duration("poll", 5*time.Second, "with --wait: how often to check")
+	follow := fs.Bool("follow", false, "with --wait: also print the task's log lines as they come (to stderr)")
 	cc.register(fs)
 	prompt, rest := splitPrompt(args)
 	if fs.Parse(rest) != nil || strings.TrimSpace(prompt) == "" {
@@ -600,6 +677,7 @@ func cliTaskRun(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, made.ID)
 		return cliOK
 	}
+	c.follow = *follow
 	return c.waitTask(made.ID, *approve, *timeout, *poll, cc.asJSON, out, errOut)
 }
 
@@ -629,6 +707,7 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 	deadline := time.Now().Add(timeout)
 	last, approved, noted := "", false, false
 	failures := 0
+	var lastEv *TaskEvent
 	for {
 		var t cliTaskView
 		raw, code, err := c.do("GET", "/api/tasks/"+url.PathEscape(id), nil, "")
@@ -650,9 +729,21 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 			continue
 		}
 		failures = 0
+		if c.follow {
+			var evs []TaskEvent
+			evs, lastEv = newEvents(t.Events, lastEv)
+			for _, ev := range evs {
+				printEvent(errOut, ev)
+			}
+		}
 		if t.Status != last {
 			fmt.Fprintf(errOut, "%s: %s\n", time.Now().Format("15:04:05"), t.Status)
 			last = t.Status
+		}
+		if _, q, opts, ok := t.pendingAsk(); ok {
+			// A worker stops until someone answers; the rest of the task goes on, but it cannot finish without it.
+			fmt.Fprintf(errOut, "  ? %s %s\na worker is waiting for an answer: outpost task answer %s \"ANSWER\" (or answer in the web UI)\n", q, strings.Join(opts, " / "), id)
+			return cliNeedsYou
 		}
 		switch t.Status {
 		case "awaiting_approval":
@@ -688,7 +779,7 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 			}
 		case "awaiting_answers":
 			printQuestions(t, errOut)
-			fmt.Fprintf(errOut, "the planner asked questions; answer them in the web UI (task %s)\n", id)
+			fmt.Fprintf(errOut, "the planner asked questions; answer them with outpost task answer %s \"ANSWER 1\" \"ANSWER 2\"... or in the web UI\n", id)
 			return cliNeedsYou
 		case "done":
 			if asJSON {
@@ -719,8 +810,8 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 func printQuestions(t cliTaskView, w io.Writer) {
 	for i := len(t.Messages) - 1; i >= 0; i-- {
 		if m := t.Messages[i]; m.Kind == "questions" {
-			for _, q := range m.Questions {
-				fmt.Fprintf(w, "  ? %s %s\n", q.Question, strings.Join(q.Options, " / "))
+			for i, q := range m.Questions {
+				fmt.Fprintf(w, "  %d. %s %s\n", i+1, q.Question, strings.Join(q.Options, " / "))
 			}
 			return
 		}

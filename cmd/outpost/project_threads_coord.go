@@ -108,10 +108,7 @@ func (c *Controller) findThread(p *Project, uid, ref string) (*Chat, error) {
 	if i := strings.LastIndex(ref, "(chat_"); i >= 0 { // "Title (chat_...)" as the list shows it
 		ref = strings.Trim(ref[i+1:], ") ")
 	}
-	var all []*Chat
-	for _, ch := range c.projectThreads(p, uid) {
-		all = append(all, ch)
-	}
+	all := append([]*Chat(nil), c.projectThreads(p, uid)...)
 	title := func(ch *Chat) string { ch.mu.Lock(); defer ch.mu.Unlock(); return ch.Title }
 	low := strings.ToLower(ref)
 	var exact, part []*Chat

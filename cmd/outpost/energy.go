@@ -25,10 +25,9 @@ const (
 )
 
 type energyLedger struct {
-	Days   map[string]map[string]float64 `json:"days"` // "2026-12-06" -> node id -> watt-hours
-	last   map[string]time.Time
-	dirty  bool
-	loaded bool
+	Days  map[string]map[string]float64 `json:"days"` // "2026-12-06" -> node id -> watt-hours
+	last  map[string]time.Time
+	dirty bool
 }
 
 func (c *Controller) energyPath() string { return filepath.Join(c.dataDir, "energy.json") }

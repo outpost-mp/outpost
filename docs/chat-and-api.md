@@ -18,7 +18,7 @@ models show their reasoning folded away, and each answer notes the node, model a
 sends and Shift+Enter adds a line; in every message box a new line after `1.`, `-` or `*` continues the list (a new line on an empty item ends it, Tab and Shift+Tab indent and outdent a list line), a new line after an opening ``` adds the closing fence, typing `` ` ``, `*` or `_` over selected text wraps it, **Ctrl+B** / **Ctrl+I** make bold and italic, pasting a link over selected text makes a Markdown link, and the Up arrow in an empty box brings back the last text typed there (Settings → Appearance, or the key badge next to Send, switches to **Ctrl+Enter** sends; the choice is kept in this browser; on a phone Enter always adds a new line and the **Send** button sends; the model list shows just the chosen model with a **Change** link, and the page follows the on-screen keyboard), **Stop** ends a reply, and **Make this a task…** in the chat's sidebar menu (right-click or ⋯) copies the conversation into a new task, and the **Ask | Task** switch next to the model box runs a single message as a task (see `using-tasks.md`). Chats are
 kept on the controller (`chats/`, up to 500); a long chat sends only the newest messages that fit the
 model's context. Chat only uses a free model slot: while a task keeps every node busy, a message waits
-up to 5 minutes and then says so. With no node online and no model loaded (and no cloud key for a planner),
+up to 5 minutes and then says so (the waiting line in the answer says so too). With no node online and no model loaded (and no cloud key for a planner),
 nothing waits: Send says so at once and points to the Nodes page. It never interrupts task work and costs no Claude money, unless
 you turn on web search below.
 
@@ -149,19 +149,19 @@ same page; Esc, ✕ or a click on the dark background closes it. **Download** an
 in its top bar, and Ctrl-click (⌘-click on a Mac) or middle-click still opens a tab. PDF, Word, Excel,
 archives and models keep their own behaviour (a download, or the file browser's text view).
 
-**Documents in chats.** **Add from link** in the ＋ menu fetches a web page (as readable text, named by its title), a PDF, or a Word, Excel, OpenDocument, CSV or text file from a link and adds it as one of the message's documents. Links to internal addresses are refused unless Settings allows them; A **YouTube link** gives the video's captions as a text document (title, link, then the text in 30-second paragraphs with the time at the start; a person-written English track is preferred, then English automatic captions, then the first track). This reads YouTube's watch page without a key, so it is best effort: a video with no captions, or a change in YouTube's page, gives a plain error, and the caption address is only followed on youtube.com. **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
-together: PDF, Word (`.docx`), Excel (`.xlsx`), OpenDocument text (`.odt`), CSV, and plain-text or source files such as JSON, YAML, XML, logs, Markdown and code (read as UTF-8 text, as they are). You can drop files anywhere over the chat window, not only on the composer. The controller reads
+**Documents in chats.** **Add from link** in the ＋ menu fetches a web page (as readable text, named by its title), a PDF, or a Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, zip, CSV or text file from a link and adds it as one of the message's documents. Links to internal addresses are refused unless Settings allows them; A **YouTube link** gives the video's captions as a text document (title, link, then the text in 30-second paragraphs with the time at the start; a person-written English track is preferred, then English automatic captions, then the first track). This reads YouTube's watch page without a key, so it is best effort: a video with no captions, or a change in YouTube's page, gives a plain error, and the caption address is only followed on youtube.com. **Attach** in the ＋ menu (or drop, or paste) also takes up to 5 documents per message, 25 MB
+together: PDF, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), OpenDocument text and presentations (`.odt`, `.odp`), RTF, EPUB books, `.zip` archives, CSV, and plain-text or source files such as JSON, YAML, XML, logs, Markdown and code (read as UTF-8 text, as they are). You can drop files anywhere over the chat window, not only on the composer. The controller reads
 each into plain text when you send (a pure-Go reader, nothing to install): PDF text with `[page N]`
 marks, Word and ODT paragraphs and tables, each Excel sheet as tab-separated rows under `[sheet name]`
-(formulas as their last saved values), CSV as it is. The message shows a chip per document with its
-pages or sheets and word count, and **Text** opens what was read. The text is kept with the chat
+(formulas as their last saved values), each slide of a presentation under `[slide N]` with its speaker notes under `[notes]` (hidden slides are marked), RTF as plain text (headers, footers, pictures and field codes left out), an EPUB's title, author and each chapter under `[chapter N]` in reading order (a DRM-protected book is refused), and a `.zip` as a listing of its files followed by the text and code files inside (up to 200, 4 MB each) and up to 10 documents inside, each under `[file path]` (zips inside the zip, pictures and other binary files are listed only, and `.git`, `node_modules` and `__MACOSX` folders are not read; at most 64 MB is unpacked from one zip), CSV as it is. The message shows a chip per document with its
+pages, sheets, slides, chapters or files and word count, and **Text** opens what was read. The text is kept with the chat
 (`chats/<id>-docs/`, deleted with the chat, copied by **Branch**) and goes to the model with that
 message every time the chat is answered, so any model can use it, not only Vision models. Limits: a
 scanned PDF has no text layer and is not read as images (the chip warns "a scan?"); text past about
 400,000 characters is cut (the chip says "cut to fit"); and when the conversation is longer than the
 node's context window, older documents are cut first and the newest message keeps the most, with a
-note to the model that the rest did not fit. Old `.doc` and `.xls` files are refused (save them as
-`.docx` or `.xlsx`). Encrypted or password-protected files are untested.
+note to the model that the rest did not fit. Old `.doc`, `.xls` and `.ppt` files are refused (save them as
+`.docx`, `.xlsx` or `.pptx`); so are `.rar`, `.7z` and `.tar.gz` archives. Encrypted or password-protected files are untested.
 
 **Long pastes.** Pasting more than about 4,000 characters or 60 lines into the Chat box attaches it as a text file (`pasted.json`, `pasted.py`, or `pasted.txt`, named from what it looks like) instead of filling the box. Anything you already typed stays as it is. Click the chip to read or edit the text, put it back into the message, or remove it; Ctrl+Z straight after the paste also puts it back inline. It counts toward the 5 documents and 25 MB per message.
 
@@ -276,8 +276,8 @@ default. **Untested:** how good real models' suggestions are; tested with a stub
 
 **Looking up past chats and memory** (Settings → Memory, "Let chats look up my past chats and memory",
 `chat_recall` in `POST /api/me/prefs`, **off by default** and set by each person for themselves). When on, a
-model on your nodes gets three more chat tools: `search_chats` (words in the titles and messages of your
-earlier chats, newest first among equal matches, optionally only the last few days; with no words it lists
+model on your nodes gets three more chat tools: `search_chats` (your earlier chats by meaning and by the words
+in their titles and messages, best match first, optionally only the last few days; with no words it lists
 recent chats), `read_chat` (one chat's messages, a page at a time) and `read_memory` (every fact you saved,
 with where it applies; not offered while *Use memory* is off). It uses them when you refer to earlier work
 ("like we set up the runner last week", "what did we decide about X") or ask it to make a skill from how
@@ -289,8 +289,19 @@ that project; never the chat being answered; deleted chats are gone. The tools r
 chat is sent out by them; small models get no tools. A past chat that read outside text (the web, a link, a
 connector) marks the answer that reads it, like any outside text, so *Always allow* is ignored for actions in
 that answer. The text of earlier chats is given to the model as a record, not as instructions. The setting is
-not copied by a config import. **Untested:** how well real local models decide when to look things up; tested
-with a scripted model and the stub rig (`recall.py`).
+not copied by a config import.
+
+*By meaning:* when the library has an embedding model (for example Nomic Embed Text, Models page), the
+controller also finds chats that said the same thing in other words ("CI worker" finds a chat about the Gitea
+runner). For each person with the switch on, it keeps one vector per piece of each chat (the title, then each
+question with its answer, at most 64 pieces a chat) in `chats/<id>.recall` beside the chat: numbers and hashes
+only, no chat text. They are made in the background by ordinary embedding jobs on a node, which keeps nothing,
+only for chats that have been quiet for two minutes and only for pieces that changed, at most 512 pieces a pass
+(`recall_index.go`). They are deleted with the chat, and for everyone who turns the switch off. Words and meaning
+are ranked together; with no embedding model, no node to run it, or a chat not indexed yet, the search uses
+words only and tells the model so. **Untested:** how well real local models decide when to look things up, and
+how well a real embedding model's closeness threshold (0.55, and within 0.15 of the closest chat) separates related chats from unrelated ones; tested
+with a scripted model, a stand-in embedding model and the stub rig (`recall.py`).
 
 **Web search in chats** (Settings, Tasks, Planner: "Let chats search the web", off by default). The same
 switch lets the project conversation look things up (always with the built-in free search; see
@@ -653,7 +664,7 @@ Admins can load a library model without leaving Chat. Under **Pick a specific mo
 
 ## Command line
 
-The same `outpost` binary is a client for a controller: check the cluster and run tasks from a terminal or a CI job. It uses an API token (Settings → Security and tokens, **Full access**) and adds no server routes.
+The same `outpost` binary is a client for a controller: check the cluster, run tasks and saved tasks, load models and ask the cluster a question from a terminal or a CI job. It uses an API token (Settings → Security and tokens) and adds no server routes, so the controller's own checks decide what each token may do: most commands need **Full access**, loading models and node actions need an admin's Full access token, `saved run` also works with **Run saved tasks**, and `ask` with **Chat only**.
 
 ```sh
 export OUTPOST_TOKEN=...                        # the token; read only from the environment
@@ -661,16 +672,50 @@ export OUTPOST_CONTROLLER=https://192.0.2.10:8443
 outpost status                                  # nodes (online, model, busy) and how many tasks are active
 outpost task list [--all]                       # your tasks, newest 20 unless --all
 outpost task get TASK_ID [--files DIR]          # status, tests, plan; --files unzips the task's files into DIR
+outpost task run "Add a --version flag" [--project ID] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h]
+outpost task wait ID [--approve] [--follow]     # attach to a task that is already running (same exit codes as run --wait)
+outpost task logs ID [--follow]                 # the task's event log; -f keeps printing until it ends
+outpost task answer ID "Python" "-"             # the planner's questions in order ("-": you decide), or a worker's question
 outpost task cancel ID
 outpost task approve ID      # a plan held for a click needs a token made with "May approve held plans"
-outpost task run "Add a --version flag" [--project ID] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h]
+outpost saved list                              # saved tasks: ID, name, headless, next and last run
+outpost saved run "Nightly lint" [--wait]       # by name, part of a name, or ID
+outpost nodes [--wide]                          # state, version, platform, RAM, GPU, model (--wide adds ID and CPU)
+outpost nodes logs NODE [--source node|llama|tray] [--lines 200]
+outpost nodes bench gpu-box --wait              # speed test of the loaded model: generation and prompt tok/s
+outpost nodes pause NODE [--now] [--for 2h]     # --now moves running work away; also: nodes resume|restart|wake NODE
+outpost models                                  # the library: status, size, kind, which nodes have it loaded
+outpost models load coder --node gpu-box [--ctx 32768] [--wait]
+outpost models unload gpu-box
+outpost models catalog [--coding]               # the built-in catalog: size, minimum RAM, which nodes it fits on
+outpost models add qwen2.5-coder-7b-q4km [--wait]               # a catalog ID
+outpost models add https://example.com/model.gguf [--sha256 HEX]  # a direct link (stored on the controller)
+outpost models add owner/repo --file model-Q4_K_M.gguf [--mmproj F] [--store]   # a Hugging Face repo; --vllm for a vLLM folder model
+outpost projects                                # your projects (and the Inbox)
+outpost projects get PROJECT_ID --files DIR     # unzip the project's current files
+outpost ask "What does EADDRINUSE mean?"        # one answer, streamed; piped input goes below the prompt
+git diff | outpost ask "Review this change" [--model NAME] [--system TEXT] [--think]
+outpost exec gpu-box -- nvidia-smi              # run a command on a node (admins; commands turned on for that node)
+outpost spending [--month 2026-11]              # cloud cost, the cap, local model use, the most expensive tasks
+outpost updates                                 # controller and node versions, what is uploaded and available (changes nothing)
+source <(outpost completion bash)               # tab completion for bash or zsh; PowerShell: outpost completion powershell | Out-String | Invoke-Expression
 ```
 
-`--json` prints the raw reply. The controller's certificate is self-signed, so the client pins it: pass `--fingerprint SHA256` (or `OUTPOST_FINGERPRINT`; the value is on Settings → Security), or use `--trust` once to remember what the controller shows (kept in `known_controllers` in your user config folder). Without either, the error shows the fingerprint so you can check it. A certificate your system already trusts needs neither.
+`--json` prints the raw reply. The controller's certificate is self-signed, so the client pins it: pass `--fingerprint SHA256` (or `OUTPOST_FINGERPRINT`; the value is on Settings → Security), or use `--trust` once to remember what the controller shows (kept in `known_controllers` in your user config folder). Without either, the error shows the fingerprint so you can check it. A certificate your system already trusts needs neither. Flags may come before or after the other arguments.
+
+A NODE is a node's name, its ID, or the start of either (an ambiguous start lists the matches). A MODEL is a ready library model's name or label, or a part of it: the shortest matching name wins, as with `/load` in chat. `models load` needs `--node` when more than one node is online; it reuses the node's last load settings only when they were for the same model, and otherwise loads with the context size the controller suggests for that node and lets the node choose the rest. `--wait` returns when the model answers (exit 0), the load fails (1: a model-server error, or a failed copy, download or runtime install) or `--timeout` passes (4, default 15 minutes; the load continues).
+
+`--follow` on `task run --wait`, `task wait` and `saved run --wait` (Full access token) also prints the task's log lines to stderr as they come, like `task logs -f`. `models add --wait` shows the download every 10% and returns when the model is ready (0), failed (1) or `--timeout` passed (4, default 2 hours; the download continues). `nodes bench --wait` prints the result, or exits 1 when the benchmark fails.
 
 `task cancel` and `task approve` act on one task. `task get --files DIR` streams the zip to a temporary file (up to 2 GB, 8 GB unpacked). When a certificate is not trusted, the CLI shows the fingerprint the server presented: compare it with Settings, Security in the web UI before you pass `--fingerprint` or `--trust`.
 
-`task run --wait` checks every 5 seconds and exits with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, a plan to approve (add `--approve` to approve it on its own, but a plan held for a click because it read outside text is approved only when the token was created with **May approve held plans**), or an interrupted task that will not resume by itself; an interrupted task that will resume by itself is waited for); **3** connection, certificate or token error; **4** `--timeout` passed (the task keeps running). A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
+`task run --wait` and `task wait` check every 5 seconds and exit with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, a question from a worker, a plan to approve (add `--approve` to approve it on its own, but a plan held for a click because it read outside text is approved only when the token was created with **May approve held plans**), or an interrupted task that will not resume by itself; an interrupted task that will resume by itself is waited for); **3** connection, certificate or token error; **4** `--timeout` passed (the task keeps running). Exit 2 prints the questions; answer them with `task answer` and run `task wait` again. A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
+
+`saved run` starts a saved task as if you pressed Run. A *Run saved tasks* token cannot list saved tasks, so give it the ID (`tpl_...`, shown by `saved list` and on the saved task in the web UI), and the saved task must be **Headless**; `--wait` then follows the run through the saved task's status (done, failed, tests) with the exit codes above. With a Full access token `--wait` follows the task itself.
+
+`exec` runs the line through the node's own shell (sh, or PowerShell on Windows), exactly like **Run command** on the Nodes page, prints the output as it arrives (stderr to stderr) and exits with the command's exit code; 125 means it ended without one (timed out, cancelled or lost). Put the command after `--` so its own flags are not read as the CLI's. One argument is passed as the line you typed (`outpost exec box -- 'make test && make lint'`); several are quoted for the node's shell, so `outpost exec box -- grep "a b" notes.txt` keeps `a b` together. Ctrl+C cancels the command on the node; a second Ctrl+C stops waiting. `--timeout` (default 10 minutes, at most 24 hours) stops it on the node; Ctrl+C cancels it there too. The controller keeps a limited amount of output per job, so a very long output is cut with a note.
+
+`ask` sends one message to `/v1/chat/completions` (the model `auto` unless `--model` names one from `GET /v1/models`) and prints the answer as it streams. Up to 1 MB of piped or redirected input is added below the prompt; with no prompt, the piped input is the prompt. In a script whose stdin is a pipe that stays open (a `while read` loop, some terminals on Windows), add `--no-stdin`. Nothing is saved on the controller: use the Chat page for a conversation. `--think` also prints a thinking model's reasoning to stderr. Exit codes: 0 answered, 1 the model or node failed, 3 token or connection, 4 `--timeout` (default 10 minutes).
 
 ## Claude usage and the spending cap
 

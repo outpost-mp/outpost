@@ -35,8 +35,6 @@ var chatWebTools = []agentTool{
 		Params: objSchema([]string{"url"}, map[string]any{"url": str("the page's http(s) address, e.g. https://example.com/docs"), "start": map[string]any{"type": "integer", "description": "optional: character to start from, when an earlier result said it was cut"}})},
 }
 
-var chatToolDefs = toolDefs(chatWebTools)
-
 const chatRunSystem = "\n\nYou can run code with the run_code tool on one of the user's machines. Use it when running something gives a better answer than reasoning alone: arithmetic and data, checking that code works, charts and files, and anything that must be exact: bytes and hex dumps, checksums and hashes, encodings, binary file formats (an EDID, a PNG, a zip), conversions. " +
 	"For exact data do not type it from memory: compute it in the program, print it (hex for binary), write binary files to out/, and check it (a checksum, a decode, a length) before you answer. Never say you cannot generate something a program can produce. " +
 	"Read the output before answering; if the program failed, fix it and run it again. Do not claim results you did not get from a run. Files the program writes to out/ are shown to the user under your answer."

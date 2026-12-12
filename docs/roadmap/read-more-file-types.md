@@ -1,0 +1,9 @@
+---
+title: Read PowerPoint, RTF, EPUB and zip files
+status: Built (this PR); untested on the real cluster
+size: M
+release: 1.0
+checks: live.read-slides-books-archives, live.unsupported-types
+manual: Pure-Go readers on the controller, covered by unit tests in cmd/outpost/docextract_more_test.go; the live lab tier reads hand-built files of each type and checks the refusals (testing/lab_checks/live_files.py).
+---
+Chats, task attachments, project Artifacts, Add from link and the file viewer read more file types into text, all with the standard library inside the binary (`cmd/outpost/docextract_more.go`): PowerPoint `.pptx`/`.pptm` (slide text in presentation order under `[slide N]`, hidden slides marked, speaker notes under `[notes]`), OpenDocument presentations `.odp`, RTF (control words, `\'hh` in code page 1252, `\u` Unicode with surrogate pairs; font, colour, info, header, footer, picture and field-code groups skipped), EPUB (title, author and the spine's chapters in reading order through `htmlToText`; DRM-encrypted chapters are refused, obfuscated fonts are fine) and `.zip` (a listing of up to 2000 files, then up to 200 text files of 4 MB each and up to 10 documents inside; nested zips, binaries, `.git`, `node_modules` and `__MACOSX` are listed only). Limits against zip bombs and huge files: zip parts are read through LimitReaders (header sizes are not trusted), at most 64 MB is unpacked from one zip and 256 MB of slide or chapter parts from one presentation or book, RTF nesting is followed to depth 1000, and the 400,000-character text limit ends every reader early. A `.zip` attached to a task is still the task's starting files, not a document. Old `.ppt`, `.rar`, `.7z` and `.tar.gz` are not read. Untested with real-world files from PowerPoint, Keynote exports, LibreOffice and Calibre beyond the hand-built test files; other RTF code pages than 1252 come out as Latin-1.

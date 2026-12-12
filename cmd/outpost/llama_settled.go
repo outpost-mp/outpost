@@ -248,21 +248,6 @@ func (c *Controller) settledFailNode(id, why string) {
 	c.settledNotify(build, why)
 }
 
-// settledFailBuild drops build when it is the trial, whichever node ran it.
-func (c *Controller) settledFailBuild(build, why string) {
-	rc := c.rtCache
-	rc.stMu.Lock()
-	st := c.settledLockedLoad()
-	if st.Trial != build {
-		rc.stMu.Unlock()
-		return
-	}
-	st.fail(build, why)
-	c.settledSaveLocked()
-	rc.stMu.Unlock()
-	c.settledNotify(build, why)
-}
-
 func (c *Controller) settledNotify(build, why string) {
 	log.Printf("llama.cpp %s failed its trial: %s; nodes stay on the settled build", build, why)
 	go c.deliverNotification("update_failed", "llama.cpp "+build+" was not adopted", fmt.Sprintf("The trial of llama.cpp %s failed: %s. Nodes stay on the settled build and %s is not tried again.", build, why, build), "")

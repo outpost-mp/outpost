@@ -276,7 +276,7 @@
           <div class="pj-panel-b" id="pj-threads" role="tabpanel" aria-labelledby="pj-tab-threads"></div>
           <div class="pj-panel-b hidden" id="pj-context" role="tabpanel" aria-labelledby="pj-tab-context"></div>
           <iframe class="pj-frame hidden" allow="microphone" id="pj-frame" title="Thread" data-chat=""></iframe>
-          <input type="file" id="pj-ctx-file" multiple hidden accept=".pdf,.docx,.xlsx,.odt,.ods,.csv,.txt,.md,.json,.html,.xml,.yaml,.yml,text/*">
+          <input type="file" id="pj-ctx-file" multiple hidden accept=".pdf,.docx,.xlsx,.pptx,.odt,.odp,.rtf,.epub,.zip,.csv,.txt,.md,.json,.html,.xml,.yaml,.yml,text/*">
         </aside>
       </div>
     </section>
@@ -311,7 +311,7 @@
                 <div class="chat-bar">
                   <span class="plus-wrap"><button type="button" class="tb chat-plus" id="chat-plus" aria-haspopup="menu" aria-expanded="false" title="Attach files, run code, or make an image or 3D model" aria-label="Add: attach files, run code, make an image or 3D model">＋</button><div class="plus-menu hidden" id="chat-plus-menu" role="menu"></div></span>
                   <button type="button" class="tb chat-mic hidden" id="chat-mic" aria-pressed="false" title="Dictate: speak, and the text lands here to edit before you send" aria-label="Dictate"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-mic"/></svg></button><span class="mic-time hidden" id="chat-mic-t" aria-live="polite"></span>
-                  <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.webm,.pdf,.docx,.xlsx,.odt,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.log,.md,.txt,.html,.css,.sql,.sh,.py,.js,.ts,.go,.rs,.java,.c,.cpp,.h,text/*" multiple hidden>
+                  <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.webm,.pdf,.docx,.xlsx,.pptx,.odt,.odp,.rtf,.epub,.zip,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.log,.md,.txt,.html,.css,.sql,.sh,.py,.js,.ts,.go,.rs,.java,.c,.cpp,.h,text/*" multiple hidden>
                   <span class="chat-chips" id="chat-chips"></span>
                   <span class="pj-mode hidden" id="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="ask" aria-pressed="true" title="Send to the chat">Ask</button><button type="button" data-mode="task" aria-pressed="false" title="Run this message as a task on the cluster: planned, built on nodes and tested">Task</button><button type="button" data-mode="research" aria-pressed="false" title="Research across nodes; the report is saved to the project's Artifacts">Research</button></span>
                   <select id="chat-node" class="chat-pill" aria-label="Which node answers"></select>
@@ -397,7 +397,7 @@
       <aside id="node-drawer" class="nd hidden" role="region" aria-label="Node details"></aside>
       <div class="section-head"><h2>Recent jobs</h2><span class="sub u2 hide-ph">every model call and command sent to a node</span><span class="spacer"></span>
         <select id="jobs-node" class="jobs-sel hidden" aria-label="Show jobs on node"><option value="">All nodes</option></select>
-        <select id="jobs-status" class="jobs-sel" aria-label="Show jobs with status"><option value="">Any status</option><option value="running">Running</option><option value="failed">Failed</option><option value="succeeded">Succeeded</option></select></div>
+        <select id="jobs-status" class="jobs-sel" aria-label="Show jobs with status"><option value="">Any status</option><option value="running">Running</option><option value="failed">Failed</option><option value="succeeded">Succeeded</option></select><label class="check jobs-bg" title="Chat titles, memory notes, benchmarks and update checks"><input type="checkbox" id="jobs-bg"> Background</label></div>
       <div id="jobs"></div>
     </section>
 
@@ -565,7 +565,7 @@
           <label class="check"><input type="checkbox" id="set-mem-suggest"> Suggest new memories after an answer (one small extra call on the same node)</label>
           </div>
           <label class="check"><input type="checkbox" id="pref-recall"> Let chats look up my past chats and memory</label>
-          <p class="hint">Off by default. A model on your nodes can then search and open your own earlier chats and read your memory when you mention earlier work or ask for a skill made from it. Each lookup shows under the answer; nothing is sent to Claude or OpenRouter.</p>
+          <p class="hint">Off by default. A model on your nodes can then search and open your own earlier chats and read your memory when you mention earlier work or ask for a skill made from it. Each lookup shows under the answer; nothing is sent to Claude or OpenRouter. With an embedding model on the Models page it also finds chats by meaning, not only by their words.</p>
           <div id="mem-list" class="mem-list"></div>
           <div class="mem-add">
             <input id="mem-new" maxlength="300" placeholder="Add a fact, for example The home lab uses Gitea for CI mirrors." aria-label="New memory">
@@ -635,7 +635,7 @@
           <p class="hint" id="set-ownnet-mode"></p>
           <p class="hint"><b>Never blocked:</b> web search, connectors, downloads you start, tasks and their package installs, Claude and OpenRouter, pooling. <b>Always off:</b> usage reporting and update checks by model programs and build tools.</p>
           <p class="hint hidden" id="set-ownnet-nodes"></p>
-          <p class="hint">Takes effect the next time a model loads. Not covered: vLLM and model servers you attached yourself. To block every connection outside your network, use Local-only mode above.</p>
+          <p class="hint">A loaded chat model restarts with the new choice once no answer is running. Not covered: vLLM and model servers you attached yourself. To block every connection outside your network, use Local-only mode above.</p>
         </div>
         </div>
         <div class="section-head"><h2>Password</h2></div>

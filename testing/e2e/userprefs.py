@@ -28,7 +28,7 @@ async def main():
         assert "Cluster default" in await pg.inner_text("#pref-planner option:first-child")
         await pg.fill("#pref-chat", "Answer in British English.")
         await pg.fill("#pref-task", "Prefer small files.")
-        await pg.click("#pref-save")
+        await pg.click(".sb-bar [data-sb=save]")  # one save bar for Settings (SaveBar)
         await pg.get_by_text("Defaults saved").first.wait_for()
         await pg.screenshot(path=E + f"userprefs/{SCHEME}-defaults.png")
         me = await pg.evaluate("() => fetch('/api/me').then(r => r.json())")

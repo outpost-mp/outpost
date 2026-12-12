@@ -40,7 +40,7 @@ const (
 type Resource struct {
 	ID       string    `json:"id"`
 	Name     string    `json:"name"`
-	Kind     string    `json:"kind"` // pdf | docx | xlsx | odt | csv | text
+	Kind     string    `json:"kind"` // pdf | docx | xlsx | pptx | odt | odp | rtf | epub | zip | csv | text
 	Bytes    int64     `json:"bytes"`
 	Passages int       `json:"passages"`
 	Status   string    `json:"status"`
@@ -332,7 +332,7 @@ func (c *Controller) stashAddResource(s *Stash, name string, data []byte) (*Reso
 	kind := docKind(name)
 	if kind == "" {
 		if !textLike(name, data) {
-			return nil, fmt.Errorf("%s is not a PDF, Word, Excel, OpenDocument or CSV file, and does not look like text", name)
+			return nil, fmt.Errorf("%s is not a PDF, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, zip or CSV file, and does not look like text", name)
 		}
 		kind = "text"
 	}
@@ -500,9 +500,7 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 		return errors.New("the resource was removed")
 	}
 	s.dropPassagesLocked(r.ID)
-	for i := range ps {
-		s.idx.ps = append(s.idx.ps, ps[i])
-	}
+	s.idx.ps = append(s.idx.ps, ps...)
 	s.idx.vecs = append(s.idx.vecs, vecs...)
 	s.idx.post = nil
 	r.Status, r.Passages, r.Done = resReady, len(ps), len(ps)

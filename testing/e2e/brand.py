@@ -30,7 +30,7 @@ async def main():
             check((await pg.title()).startswith("Outpost"), "default title " + await pg.title())
             await pg.fill("#brand-name", "Home lab")
             await pg.click("#brand-swatches [data-accent=teal]")
-            await pg.click("#brand-save")
+            await pg.click(".sb-bar [data-sb=save]")
             await pg.wait_for_function("() => document.documentElement.getAttribute('data-accent') === 'teal'")
             check(await pg.inner_text(".side-head .brand") == "Home lab", "sidebar name")
             check((await pg.title()) == "Settings · Home lab", "tab title " + await pg.title())

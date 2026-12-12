@@ -624,6 +624,18 @@ func (n *Node) doAttach(ea EngineAttach) error {
 	return writeFileAtomic(engineConfigPath(n.dataDir), b, 0o600)
 }
 
+// forgetAttached removes the key an admin typed in the web UI when the node leaves its cluster, and
+// the attachment that used it. An attachment the machine's owner made with the command, with a key
+// file of their own or none, is theirs and stays.
+func (n *Node) forgetAttached() {
+	key := engineKeyPath(n.dataDir)
+	if cfg, err := loadEngineConfig(n.dataDir); err == nil && cfg != nil && cfg.KeyFile == key {
+		_ = os.Remove(engineConfigPath(n.dataDir))
+	}
+	_ = os.Remove(key)
+	_ = os.Remove(key + ".new")
+}
+
 // ---- the command: outpost engine attach | detach | status ----
 
 func engineUsage() error {
@@ -702,6 +714,9 @@ func runEngineCmd(args []string, out io.Writer) error {
 			}
 			return err
 		}
+		// A key typed in the web UI was kept here for this attachment only. A key file the owner
+		// named with --key-file is theirs and stays where it is.
+		_ = os.Remove(engineKeyPath(*data))
 		fmt.Fprintln(out, "Detached. The node goes back to its own llama.cpp models within half a minute.")
 		return nil
 	case "status":

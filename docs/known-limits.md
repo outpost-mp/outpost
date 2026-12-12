@@ -6,6 +6,10 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 See also [SECURITY.md](../SECURITY.md) for the security model and its limits (the Linux-only command sandbox, unsigned binaries and checksums).
 
+- Cluster size: the controller has been measured with up to 200 simulated nodes (`sh testing/run_all.sh perf`; at 200,
+  state answers take about 5 ms and every node reconnecting at once takes about 20 ms), but no real cluster larger than about
+  10 nodes has been tried. The state each open tab receives grows with the node count (about 25 KB a second compressed at
+  200 nodes, ten times that for a browser or proxy that does not take gzip).
 - One model per node at a time; each node runs one model call at a time unless it was loaded with
   **Calls at once** above 1. A node lending memory
   to a pool runs no model of its own.

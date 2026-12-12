@@ -134,21 +134,6 @@ func (c *Controller) stopLocalNode() {
 	}
 }
 
-// restartLocalNode asks the supervisor to start the child again.
-func (c *Controller) restartLocalNode() {
-	c.mu.Lock()
-	m := c.localNode
-	c.mu.Unlock()
-	if m == nil {
-		return
-	}
-	m.mu.Lock()
-	if m.stdin != nil {
-		_ = m.stdin.Close() // the child exits cleanly; the supervisor starts it again
-	}
-	m.mu.Unlock()
-}
-
 func (c *Controller) superviseLocalNode(ctx context.Context, m *localNodeMgr, done chan struct{}) {
 	defer close(done)
 	exe, err := os.Executable()
