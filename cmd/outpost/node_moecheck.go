@@ -55,6 +55,8 @@ type moeVerdict struct {
 	Build   string    `json:"build,omitempty"`
 	Note    string    `json:"note,omitempty"`
 	At      time.Time `json:"at"`
+	// Confirmed: the split was timed a second time, after the winner, before it was given up.
+	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 func (n *Node) moeFile() string { return filepath.Join(n.llamaDir(), "moecheck.json") }
@@ -76,11 +78,13 @@ func (n *Node) loadMoeVerdicts() map[string]moeVerdict {
 	return m
 }
 
+// savedMoeVerdict returns the stored verdict for key, or nil when there is none. A verdict against the
+// split that timed the split only once (before Confirmed existed) does not count: the check runs again.
 func (n *Node) savedMoeVerdict(key string) *moeVerdict {
 	n.moeMu.Lock()
 	defer n.moeMu.Unlock()
 	v, ok := n.loadMoeVerdicts()[key]
-	if !ok {
+	if !ok || (v.Winner != moeSplit && !v.Confirmed) {
 		return nil
 	}
 	return &v
@@ -120,6 +124,9 @@ func (n *Node) moeChecks() []MoECheck {
 	n.moeMu.Unlock()
 	var out []MoECheck
 	for _, v := range m {
+		if v.Winner != moeSplit && !v.Confirmed {
+			continue // not used by loads (savedMoeVerdict): checked again on the next load
+		}
 		out = append(out, MoECheck{Model: v.Model, Winner: v.Winner, TPS: v.TPS, BaseTPS: v.BaseTPS, Note: v.Note})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Model < out[j].Model })
@@ -257,6 +264,19 @@ func moePick(base []float64, others map[string][]float64) (string, []float64) {
 	return best, bestV
 }
 
+// fasterOf takes the better of two timings of the same placement, prompt by prompt: other programs can
+// only make a timing slower, so the higher figure is the truer one.
+func fasterOf(a, b []float64) []float64 {
+	if len(a) != len(b) {
+		return a
+	}
+	out := make([]float64, len(a))
+	for i := range a {
+		out[i] = max(a[i], b[i])
+	}
+	return out
+}
+
 // moeTrial runs after the split load is ready and no verdict exists yet: it times the split, then
 // each other placement, keeps the fastest running and records the verdict. It returns the load now
 // running and its epoch; the error is errSuperseded when the load was replaced. Anything unclear (a
@@ -309,7 +329,40 @@ func (l *llamaMgr) moeTrial(rt *runtimeRecord, split ModelLoad, modelPath, op st
 		results[c.Kind] = tps
 	}
 	winner, wv := moePick(baseTPS, results)
-	v := moeVerdict{Model: split.Name, Winner: winner, TPS: mean(wv), BaseTPS: mean(baseTPS), Build: rt.Build, At: time.Now()}
+	confirmed := false
+	if winner != moeSplit {
+		// The split computes on every CPU thread, so one busy program beside it can cut its speed to a
+		// fifth, while an expert cache on the GPU hardly notices. Time it again before giving it up: the
+		// verdict is kept for good.
+		log.Printf("load %s: %s looks faster than Outpost's split (%.1f against %.1f tok/s); timing the split again", split.Name, winner, mean(wv), mean(baseTPS))
+		var err error
+		if _, epoch, err = restore(epoch); err != nil {
+			if errors.Is(err, errSuperseded) {
+				return split, epoch, err
+			}
+			// the split ran a moment ago but does not start now: keep the placement that worked, record nothing
+			log.Printf("load %s: Outpost's split did not start again (%v); using %s", split.Name, err, winner)
+			var ok bool
+			if epoch, ok = l.stopOwn(epoch); !ok {
+				return split, epoch, errSuperseded
+			}
+			if err := l.startAndWait(rt, loads[winner], modelPath, op, epoch); err != nil {
+				return split, epoch, err
+			}
+			return loads[winner], epoch, nil
+		}
+		again, err := l.specBench(epoch)
+		if err != nil {
+			if errors.Is(err, errSuperseded) {
+				return split, epoch, err
+			}
+			log.Printf("load %s: expert placement check stopped: %v", split.Name, err)
+			return split, epoch, nil // the split is running; records nothing
+		}
+		baseTPS, confirmed = fasterOf(baseTPS, again), true
+		winner, wv = moePick(baseTPS, results)
+	}
+	v := moeVerdict{Model: split.Name, Winner: winner, TPS: mean(wv), BaseTPS: mean(baseTPS), Build: rt.Build, At: time.Now(), Confirmed: confirmed}
 	if len(results) == 0 {
 		v.Note = "no other placement started"
 	}

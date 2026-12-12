@@ -38,7 +38,7 @@ func (l *llamaMgr) coldModel() string {
 // never unloaded: its helpers would have to be restarted by the controller.
 func (l *llamaMgr) idleCheck(now time.Time) bool {
 	l.mu.Lock()
-	if l.idleAfter <= 0 || l.cmd == nil || !l.ready || l.busy > 0 || l.opts.pooled() ||
+	if l.idleAfter <= 0 || l.cmd == nil || !l.ready || l.checking > 0 || l.busy > 0 || l.opts.pooled() ||
 		now.Sub(l.lastUsed) < l.idleAfter {
 		l.mu.Unlock()
 		return false
@@ -88,7 +88,7 @@ func (l *llamaMgr) unloadNow(why string) (string, error) {
 	case l.opts.pooled():
 		l.mu.Unlock()
 		return "", errUnloadPooled
-	case !l.ready:
+	case !l.ready || l.checking > 0: // checking: a speed check may be running a placement that is only being tried
 		l.mu.Unlock()
 		return "", errUnloadLoading
 	case l.busy > 0:

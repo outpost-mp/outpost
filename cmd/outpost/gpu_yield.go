@@ -95,7 +95,8 @@ func (l *llamaMgr) yieldObserve(util []int, now time.Time) {
 		}
 	}
 	l.mu.Lock()
-	ours := l.busy > 0 || now.Sub(l.lastUsed) < 20*time.Second
+	// checking: the speed checks of a load: they keep the GPU busy without a request
+	ours := l.busy > 0 || l.checking > 0 || now.Sub(l.lastUsed) < 20*time.Second
 	loaded := l.cmd != nil && l.ready
 	l.mu.Unlock()
 	l.yieldMu.Lock()
