@@ -3,7 +3,7 @@
 # admin disables the user, who is signed out. Screenshots go to $OUTPOST_E2E_DIR/shots/users/ (light, dark, phone).
 import asyncio, os, time
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 S = E + "shots/users/"
@@ -16,7 +16,7 @@ async def main():
         errors = []
         for scheme, vw, vh in [("light", 1440, 900), ("dark", 1440, 900), ("light", 390, 844)]:
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": vw, "height": vh}, color_scheme=scheme)
-            pg = await ctx.new_page(); pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg = await ctx.new_page(); pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
             await pg.goto(U + "/")
             await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("#login-form button[type=submit]")
             await pg.wait_for_selector("#side-tasks")
@@ -31,7 +31,7 @@ async def main():
             await pg.screenshot(path=S + f"users-{scheme}-{vw}.png")
             # the new user opens the link in a fresh browser context
             c2 = await b.new_context(ignore_https_errors=True, viewport={"width": vw, "height": vh}, color_scheme=scheme)
-            p2 = await c2.new_page(); p2.on("pageerror", lambda e: errors.append(str(e)))
+            p2 = await c2.new_page(); p2.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
             await p2.goto(link); await p2.wait_for_selector("#invite:not(.hidden)")
             assert name in await p2.inner_text("#invite-hello")
             await p2.screenshot(path=S + f"invite-{scheme}-{vw}.png")

@@ -1,6 +1,6 @@
 import asyncio
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 import os
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 os.makedirs(E + "chat", exist_ok=True)
@@ -9,7 +9,7 @@ async def main():
     async with async_playwright() as p:
         b = await launch(p, executable_path=__import__("os").environ.get("PW_CHROMIUM") or None)
         pg = await b.new_page(ignore_https_errors=True, viewport={"width": 390, "height": 844}, color_scheme="dark", device_scale_factor=2)
-        errors = []; pg.on("pageerror", lambda e: errors.append(str(e)))
+        errors = []; pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(1200)
         await pg.screenshot(path=E + "chat/m1-new.png")

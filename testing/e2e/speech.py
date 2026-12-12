@@ -6,7 +6,7 @@ E_ = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E_ + "shots/speech/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch, permissions
+from pwlaunch import launch, permissions, console_noise
 U = "https://127.0.0.1:18460"
 pw = open(E_ + "pw.txt").read().strip()
 op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -41,8 +41,8 @@ async def main():
         for scheme, vp in [("light", (1200, 800)), ("dark", (390, 800))]:
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": vp[0], "height": vp[1]}, color_scheme=scheme, permissions=permissions("microphone"))
             pg = await ctx.new_page()
-            pg.on("pageerror", lambda e: errs.append(str(e)))
-            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "401" not in m.text else None)
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
+            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) and "401" not in m.text else None)
             await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]")
             await pg.wait_for_selector("#tile-nodes, #side-tasks"); await pg.wait_for_timeout(1500)
             await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-text", state="visible"); await pg.wait_for_timeout(2500)

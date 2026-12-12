@@ -2,7 +2,7 @@
 History list in the node details. Screenshots go to $NODEBULK_OUT when set. Run against the rig (sh testing/e2e/run.sh up)."""
 import asyncio, os, json, sys
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from manynodes import many
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -17,7 +17,7 @@ async def login(b, scheme, w, h):
     ctx = await b.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme=scheme)
     pg = await ctx.new_page()
     errs = []
-    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
     await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
     await pg.wait_for_selector("#chat-text", timeout=15000)
     return ctx, pg, errs

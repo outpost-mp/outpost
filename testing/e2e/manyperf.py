@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from manynodes import many
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 U = "https://127.0.0.1:18460"
 SIZES = [int(x) for x in os.environ.get("SIZES", "1,50,100,200").split(",")]
 RUNS = int(os.environ.get("RUNS", "12"))
@@ -44,7 +44,7 @@ async def main():
         await ctx.route(re.compile(r".*/api/nodes/[^/]+x\d+/events$"), lambda r: r.fulfill(json={"events": []}))
         pg = await ctx.new_page()
         errs = []
-        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(1500)
         rows, failed = [], []

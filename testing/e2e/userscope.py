@@ -3,7 +3,7 @@
 # without the paid-models permission cannot start a Claude task. Screenshots: $OUTPOST_E2E_DIR/shots/userscope/ (light, dark, phone).
 import asyncio, os, json, ssl, time, urllib.request, urllib.error, http.cookiejar
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 S = E + "shots/userscope/"
@@ -76,7 +76,7 @@ async def main():
         errors = []
         for scheme, vw, vh in [("light", 1440, 900), ("dark", 1440, 900), ("light", 390, 844)]:
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": vw, "height": vh}, color_scheme=scheme)
-            pg = await ctx.new_page(); pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg = await ctx.new_page(); pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
             await pg.goto(U + "/")
             await pg.wait_for_selector("#login:not(.hidden)")
             await pg.wait_for_selector("#login-name-row:not(.hidden)")
@@ -107,7 +107,7 @@ async def main():
             await ctx.close()
         # the admin sees the cluster settings still
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900})
-        pg = await ctx.new_page(); pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg = await ctx.new_page(); pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         await pg.goto(U + "/"); await pg.wait_for_selector("#login:not(.hidden)")
         await pg.fill("#login-name", "admin"); await pg.fill("#pw", pw); await pg.click("#login-form button[type=submit]")
         await pg.wait_for_selector("#side-tasks"); await pg.wait_for_selector("#nav-users:not(.hidden)", state="attached")

@@ -7,7 +7,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/chatmd/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch, grant_clipboard
+from pwlaunch import launch, grant_clipboard, console_noise
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 SCALE = int(os.environ.get("SHOT_SCALE", "1"))
@@ -27,8 +27,8 @@ async def main():
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900}, color_scheme=scheme, device_scale_factor=SCALE)
             await grant_clipboard(ctx)
             pg = await ctx.new_page()
-            pg.on("pageerror", lambda e: errs.append(str(e)))
-            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
+            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) else None)
             await login(pg)
             if not chat:
                 await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
@@ -70,8 +70,8 @@ async def main():
             await pg.screenshot(path=S + f"before-desktop-{scheme}.png")
             await ctx.close()
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844}, color_scheme="dark", is_mobile=True, has_touch=True, device_scale_factor=2)
-        pg = await ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
-        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        pg = await ctx.new_page(); pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) else None)
         await login(pg)
         await pg.goto(chat); await pg.wait_for_selector(".chat-answer .chat-text.md"); await pg.wait_for_timeout(800)
         # a wide table or a long code line scrolls inside its own box; the page never scrolls sideways

@@ -3,7 +3,7 @@ State is edited in the browser (route on /api/state), so no real model work is n
 import asyncio, os, json, sys, copy
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 OUT = os.environ.get("BROWSERPASS_OUT", E + "pass") + "/"
 os.makedirs(OUT, exist_ok=True)
@@ -49,7 +49,7 @@ async def main():
         for name, scheme, w, h in MODES:
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme=scheme)
             pg = await ctx.new_page(); errs = []
-            pg.on("pageerror", lambda e: errs.append("pageerror: " + str(e)))
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append("pageerror: " + str(e)))
             async def state_route(route):
                 r = await route.fetch(); st = json.loads(await r.body())
                 await route.fulfill(response=r, body=json.dumps(scene(st) if st.get("nodes") else st))

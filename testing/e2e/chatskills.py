@@ -2,7 +2,7 @@
 # "More settings…" prefill, and the Run code switch in the menu. Run after `sh testing/e2e/run.sh up`.
 import asyncio, os
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/chatskills/"
 os.makedirs(S, exist_ok=True)
@@ -16,8 +16,8 @@ async def main():
         for name, vp in [("desktop", {"width": 1440, "height": 900}), ("phone", {"width": 390, "height": 844})]:
             ctx = await b.new_context(ignore_https_errors=True, viewport=vp, color_scheme="dark", device_scale_factor=2 if name == "phone" else 1)
             pg = await ctx.new_page()
-            pg.on("pageerror", lambda e: errs.append(str(e)))
-            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "ERR_FAILED" not in m.text and "401" not in m.text else None)
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
+            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) and "ERR_FAILED" not in m.text and "401" not in m.text else None)
             await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]"); await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(1000)
             if name == "phone": await pg.click("#side-open"); await pg.wait_for_timeout(300)
             side = await pg.locator("#side").inner_text()

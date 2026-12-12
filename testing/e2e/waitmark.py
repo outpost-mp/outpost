@@ -45,6 +45,7 @@ async def main():
             assert await pg.locator(".pj-conv-row .pj-row-m.needs").count() == 1, "one waiting row"
             assert "Waiting on you" in await pg.inner_text(".pj-conv-row .pj-row-m.needs")
             await pg.screenshot(path=OUT + name + ".png")
+            await pg.unroute_all(behavior="ignoreErrors")  # a poll still in the route handler must not fail the close (WebKit)
             await ctx.close()
         await b.close()
     print("ok")

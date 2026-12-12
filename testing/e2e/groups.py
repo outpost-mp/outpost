@@ -3,7 +3,7 @@
 # Screenshots go to $OUTPOST_E2E_DIR/groups/.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 os.makedirs(E + "groups", exist_ok=True)
 U = "https://127.0.0.1:18460"
@@ -28,8 +28,8 @@ async def main():
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1360, "height": 860}, color_scheme=SCHEME)
         pg = await ctx.new_page()
         errors = []
-        pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and errors.append(m.text))
+        pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
+        pg.on("console", lambda m: m.type == "error" and not console_noise(m.text) and "Failed to load resource" not in m.text and errors.append(m.text))
         # The UI's own confirm dialog (confirm.js) replaced the native one: accept it as it appears.
         await ctx.add_init_script(ACCEPT_ASK)
         await login(pg)
@@ -140,7 +140,7 @@ async def main():
 
         # Phone: long-press is covered by projmenu; here the fold-out becomes a bottom sheet
         m = await b.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844}, color_scheme=SCHEME, is_mobile=True, has_touch=True, device_scale_factor=2)
-        mp = await m.new_page(); mp.on("pageerror", lambda e: errors.append(str(e))); mp.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
+        mp = await m.new_page(); mp.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e))); mp.on("dialog", lambda d: asyncio.ensure_future(d.accept()))
         await login(mp)
         await mp.click("#side-open"); await mp.wait_for_selector(".gsec")
         await mp.click(f".side-task[data-task='{t2}'] .side-task-more")

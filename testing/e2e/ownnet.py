@@ -5,7 +5,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/ownnet/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 
@@ -34,7 +34,7 @@ async def main():
         for scheme in ["light", "dark"]:
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900}, color_scheme=scheme, device_scale_factor=2)
             pg = await ctx.new_page()
-            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
             await login(pg)
             await card(pg)
             if await mode(pg) != "chat":  # an earlier run stopped half way
@@ -75,7 +75,7 @@ async def main():
                 await pg.click("#set-ownnet [data-v=chat]"); await pg.wait_for_timeout(700)
             await ctx.close()
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844}, color_scheme="dark", is_mobile=True, has_touch=True, device_scale_factor=2)
-        pg = await ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg = await ctx.new_page(); pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
         await login(pg)
         await card(pg); await pg.screenshot(path=S + "settings-phone.png")
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")

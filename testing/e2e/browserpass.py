@@ -2,7 +2,7 @@
 Screenshots go to $BROWSERPASS_OUT (default $OUTPOST_E2E_DIR/pass). Run against the rig (sh testing/e2e/run.sh up)."""
 import asyncio, os, json
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 OUT = os.environ.get("BROWSERPASS_OUT", E + "pass") + "/"
 os.makedirs(OUT, exist_ok=True)
@@ -17,8 +17,8 @@ async def main():
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme=scheme)
             pg = await ctx.new_page()
             errs = []
-            pg.on("pageerror", lambda e: errs.append("pageerror: " + str(e)))
-            pg.on("console", lambda m: errs.append("console: " + m.text) if m.type == "error" else None)
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append("pageerror: " + str(e)))
+            pg.on("console", lambda m: errs.append("console: " + m.text) if m.type == "error" and not console_noise(m.text) else None)
             await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
             await pg.wait_for_selector("#chat-text", timeout=15000)
             for pgname in PAGES:

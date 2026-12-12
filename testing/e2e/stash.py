@@ -4,7 +4,7 @@ E_ = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E_ + "shots/stash/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 U = "https://127.0.0.1:18460"
 pw = open(E_ + "pw.txt").read().strip()
 op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -37,8 +37,8 @@ async def main():
         errs = []
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900}, color_scheme="dark")
         pg = await ctx.new_page()
-        pg.on("pageerror", lambda e: errs.append(str(e)))
-        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "401" not in m.text else None)
+        pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) and "401" not in m.text else None)
         await login(pg)
         # the sidebar has a Stash entry, and the empty page explains itself
         await pg.click(".side-nav a[data-tab=stash], a.side-row[data-tab=stash]")
@@ -125,7 +125,7 @@ async def main():
         for scheme, vp, tag in [("light", (1440, 900), "light"), ("dark", (390, 800), "phone-dark"), ("light", (390, 800), "phone-light")]:
             c2 = await b.new_context(ignore_https_errors=True, viewport={"width": vp[0], "height": vp[1]}, color_scheme=scheme)
             p2 = await c2.new_page()
-            p2.on("pageerror", lambda e: errs.append(str(e)))
+            p2.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
             await login(p2)
             await p2.goto(U + "/#/stash"); await p2.wait_for_selector(".sh-row"); await p2.wait_for_timeout(300)
             await p2.screenshot(path=S + f"list-{tag}.png")

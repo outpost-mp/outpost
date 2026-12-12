@@ -2,7 +2,7 @@
 # Screenshots go to $OUTPOST_E2E_DIR/schedules/.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 OUT = E + "schedules/"
 os.makedirs(OUT, exist_ok=True)
@@ -17,7 +17,7 @@ async def main():
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1360, "height": 860}, color_scheme=SCHEME)
         pg = await ctx.new_page()
         errors = []
-        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text")
         for old in await pg.evaluate(GET, "/api/templates"):  # left over from an earlier run

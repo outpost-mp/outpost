@@ -189,8 +189,10 @@ async function fbDelete(el) {
 // Files (and whole folders) dropped on the project's Threads pane or the open Artifacts dialog
 // go to the project's uploads. A folder is walked with webkitGetAsEntry so it keeps its shape.
 async function dropFiles(dt) {
+  // Both lists are read now: the browser empties the DataTransfer once the drop event is over.
+  const files = [...dt.files || []];
   const entries = [...dt.items || []].map((i) => (i.kind === 'file' && i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
-  if (!entries.length || entries.some((e) => !e)) return [...dt.files || []];
+  if (!entries.length || entries.some((e) => !e)) return files;
   const out = [];
   const walk = async (en, dir) => {
     if (en.isFile) {
@@ -203,7 +205,8 @@ async function dropFiles(dt) {
       for (const k of kids) await walk(k, (dir || '') + en.name + '/');
     }
   };
-  for (const en of entries) await walk(en, '');
+  // An entry that cannot be read (Safari's for some dropped files) falls back to the plain file list.
+  try { for (const en of entries) await walk(en, ''); } catch (e) { return files; }
   return out;
 }
 (function () {

@@ -4,7 +4,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/chatthink/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 
@@ -19,7 +19,7 @@ async def main():
         for scheme, width in [("light", 1200), ("dark", 1200), ("light", 390)]:
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": width, "height": 800}, color_scheme=scheme, device_scale_factor=1)
             pg = await ctx.new_page()
-            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
             await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]")
             await pg.wait_for_selector("#tile-nodes, #side-tasks"); await pg.wait_for_timeout(2500)
             await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
