@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"outpost/internal/sandbox"
 )
@@ -70,12 +71,53 @@ var netLockWarn sync.Once
 // lockEngineNet puts a model program behind the network lock when the controller asked for it.
 // connect lists the TCP ports it may still connect to. A machine that cannot lock runs the program
 // as before: the setting never stops a model from loading.
-func (n *Node) lockEngineNet(cmd *exec.Cmd, connect ...int) {
+func (n *Node) lockEngineNet(cmd *exec.Cmd, connect ...int) bool {
 	if n == nil || !n.netLock.Load() {
-		return
+		return false
 	}
 	if err := sandbox.WrapNetLock(cmd, connect); err != nil {
 		netLockWarn.Do(func() { log.Printf("model programs run without the network lock on this machine: %v", err) })
+		return false
+	}
+	return true
+}
+
+// relockWait and relockGiveUp pace relockLoaded: how often it looks for a quiet moment, and when it stops.
+var relockWait, relockGiveUp = 10 * time.Second, time.Hour
+
+// relockLoad loads the model again (a test replaces it).
+var relockLoad = func(l *llamaMgr, ml ModelLoad) { l.load(ml) }
+
+// relockLoaded brings the running chat model in line with the setting after it changed, or after the
+// node heard it for the first time (a node that restarts loads its model before the controller's
+// settings arrive). The model is loaded again, with the same options, at the first moment no request
+// is running, so no answer is cut off. Only llama-server is reloaded: the embedding, speech and
+// picture servers stop on their own after a few idle minutes, and restarting a pooling helper would
+// break the pooled model on another node.
+func (n *Node) relockLoaded() {
+	if !n.relocking.CompareAndSwap(false, true) {
+		return
+	}
+	defer n.relocking.Store(false)
+	if ok, _ := sandbox.NetLockAvailable(); !ok {
+		return
+	}
+	l := n.llama
+	for end := time.Now().Add(relockGiveUp); time.Now().Before(end); time.Sleep(relockWait) {
+		l.mu.Lock()
+		running, ready, busy, locked, ml := l.cmd != nil, l.ready, l.busy, l.locked, l.opts
+		l.mu.Unlock()
+		want := n.netLock.Load()
+		if !running || locked == want {
+			return // nothing loaded (the next load follows the setting), or it already matches
+		}
+		if !ready || busy > 0 || n.vllm.busyNow() > 0 || n.tuning() {
+			continue
+		}
+		state := map[bool]string{true: "with", false: "without"}[want]
+		log.Printf("reloading %s %s the network lock (Phoning home setting)", ml.Name, state)
+		relockLoad(l, ml)
+		return
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"outpost/internal/sandbox"
 )
@@ -136,5 +137,60 @@ func TestLockEngineNet(t *testing.T) {
 	}
 	if got := addrPorts([]string{"127.0.0.1:5001", "node02.example.local:50052", "bad"}); len(got) != 2 || got[0] != 5001 || got[1] != 50052 {
 		t.Fatalf("addrPorts = %v", got)
+	}
+}
+
+// A running llama-server records whether it was started behind the lock, and a change of the
+// setting (or the first time the node hears it) reloads it at the first moment nothing is running.
+func TestRelockLoaded(t *testing.T) {
+	if ok, why := sandbox.NetLockAvailable(); !ok {
+		t.Skip("no network lock here: " + why)
+	}
+	l, rt, _ := fakeLlamaProc(t)
+	n := l.n
+	n.vllm = newVLLMMgr(n)
+	defer l.stop()
+	n.netLock.Store(true)
+	e, _ := l.stopIf(l.begin())
+	if err := l.start(rt, ModelLoad{Name: "m"}, "/nonexistent.gguf", 0, e); err != nil {
+		t.Fatal(err)
+	}
+	l.mu.Lock()
+	locked := l.locked
+	l.mu.Unlock()
+	if !locked {
+		t.Fatal("started with the setting on, but not recorded as locked")
+	}
+	if err := l.waitReady(e, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	oldWait, oldGive, oldLoad := relockWait, relockGiveUp, relockLoad
+	defer func() { relockWait, relockGiveUp, relockLoad = oldWait, oldGive, oldLoad }()
+	relockWait, relockGiveUp = 20*time.Millisecond, 2*time.Second
+	var reloads []string
+	relockLoad = func(_ *llamaMgr, ml ModelLoad) { reloads = append(reloads, ml.Name) }
+
+	n.relockLoaded() // matches the setting: nothing to do
+	if len(reloads) != 0 {
+		t.Fatalf("reloaded although it matched: %v", reloads)
+	}
+	n.netLock.Store(false)
+	l.mu.Lock()
+	l.busy = 1 // an answer is running: wait for it
+	l.mu.Unlock()
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		l.mu.Lock()
+		l.busy = 0
+		l.mu.Unlock()
+	}()
+	start := time.Now()
+	n.relockLoaded()
+	if len(reloads) != 1 || reloads[0] != "m" {
+		t.Fatalf("reloads = %v, want one of m", reloads)
+	}
+	if time.Since(start) < 140*time.Millisecond {
+		t.Fatal("reloaded while an answer was running")
 	}
 }
