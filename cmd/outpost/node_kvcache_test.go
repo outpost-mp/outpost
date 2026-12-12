@@ -827,3 +827,29 @@ func TestKVWhyOffNamesTheReason(t *testing.T) {
 		t.Error("a plain load must have chat caches")
 	}
 }
+
+// A save makes the next request wait, so a cache is kept only when reading the
+// chat again would cost several times the save (lab run 115: a GPU node saved
+// seven caches at 3 to 4 seconds each and loaded none).
+func TestKVWorthWeighsTheSave(t *testing.T) {
+	st := &kvState{speed: 500} // tokens a second
+	if !st.worth(5000) {
+		t.Fatal("10 s to read again and no save seen yet: keep")
+	}
+	st.saveNs.Store(int64(700 * time.Microsecond)) // 3.5 s for 5000 tokens
+	if st.worth(5000) {
+		t.Fatal("10 s to read again against a 3.5 s save: not worth it")
+	}
+	if !strings.Contains(st.whyNot(5000), "saving them takes about 3.5s") {
+		t.Fatalf("reason: %s", st.whyNot(5000))
+	}
+	st.speed = 80 // a CPU node: over a minute to read again
+	if !st.worth(5000) {
+		t.Fatal("62 s to read again against a 3.5 s save: keep")
+	}
+	st.saveNs.Store(0)
+	st.speed = 2000
+	if st.worth(5000) || !strings.Contains(st.whyNot(5000), "kept from 5s") {
+		t.Fatal("under 5 s to read again is never kept")
+	}
+}

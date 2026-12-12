@@ -62,7 +62,11 @@ chats and on nodes without a GPU, where reading a long chat again can take minut
 - **When a cache is saved.** When another request needs the place a chat's cache occupies, and before a model
   unloads (idle unload, a model switch, an unload from the Nodes page; the unload waits at most 20 seconds for
   this). A cache is only saved when reading the chat again would take the node about 5 seconds or more (and never
-  under 1,000 prompt tokens). Nothing is written while a chat simply continues.
+  under 1,000 prompt tokens), and only when that reading would take at least four times as long as the save itself,
+  because the request that needs the place waits for the save. Nothing is written while a chat simply continues.
+  With web search on, a follow-up reads the last answer again (the search results of the message before are not
+  kept in the chat), so *N of M prompt tokens reused* is lower than without search; the cache still spares
+  everything before that.
 - **Who can read it.** Each chat has a random 256-bit key and a random cache id of its own, kept only on the
   controller (`kvkeys.json` in its data folder, readable by the Outpost account only). The controller sends them with
   that chat's requests; the node keeps the key in memory while the chat's cache is in use and never writes or
