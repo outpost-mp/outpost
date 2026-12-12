@@ -39,6 +39,7 @@ type cliClient struct {
 	http   *http.Client
 	out    io.Writer
 	errOut io.Writer
+	follow bool // waitTask also prints the task's new log lines (--follow)
 }
 
 type cliCommon struct {
@@ -214,7 +215,7 @@ func apiError(code int, b []byte) error {
 	return fmt.Errorf("controller answered %d", code)
 }
 
-// runCLI runs one client command (status, task, saved, nodes, models, ask, exec, spending, updates, completion) and returns the process exit code.
+// runCLI runs one client command (status, task, saved, nodes, models, projects, ask, exec, spending, updates, completion) and returns the process exit code.
 func runCLI(args []string, out, errOut io.Writer) int {
 	if len(args) == 0 {
 		return cliUsage(errOut)
@@ -258,6 +259,8 @@ func runCLI(args []string, out, errOut io.Writer) int {
 		return cliUpdates(args[1:], out, errOut)
 	case "completion":
 		return cliCompletion(args[1:], out, errOut)
+	case "projects":
+		return cliProjects(args[1:], out, errOut)
 	}
 	return cliUsage(errOut)
 }
@@ -269,18 +272,22 @@ func cliUsage(w io.Writer) int {
   outpost task get ID [--files DIR] [--json]
   outpost task cancel ID
   outpost task approve ID   (a plan held for a click needs a token made with "May approve held plans")
-  outpost task run "PROMPT" [--project P] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h] [--json]
-  outpost task wait ID [--approve] [--timeout 2h]      (attach to a task that is already running)
+  outpost task run "PROMPT" [--project P] [--planner node:ID|auto] [--attach FILE]... [--wait] [--follow] [--approve] [--timeout 2h] [--json]
+  outpost task wait ID [--approve] [--follow] [--timeout 2h]   (attach to a task that is already running; --follow also prints its log)
   outpost task logs ID [--follow]
   outpost task answer ID "ANSWER"...  [--note TEXT]   (the planner's questions in order, "-" for no preference; or a worker's question)
   outpost saved list
-  outpost saved run NAME|ID [--wait] [--approve] [--timeout 2h]   (works with a "Run saved tasks" token, by ID)
+  outpost saved run NAME|ID [--wait] [--follow] [--approve] [--timeout 2h]   (works with a "Run saved tasks" token, by ID)
   outpost nodes [--wide]
   outpost nodes logs NODE [--source node|llama|tray] [--lines 200]
+  outpost nodes bench NODE [--wait]
   outpost nodes pause NODE [--now] [--for 2h]  |  nodes resume|restart|wake NODE
   outpost models
   outpost models load MODEL [--node NODE] [--ctx N] [--wait]
   outpost models unload NODE
+  outpost models catalog [--coding]
+  outpost models add CATALOG_ID | https://.../model.gguf | OWNER/REPO --file F.gguf | OWNER/REPO --vllm  [--name N] [--store] [--wait]
+  outpost projects [list] | projects get ID --files DIR
   outpost ask "PROMPT" [--model M] [--system TEXT] [--think]   (piped input is added below the prompt; a "Chat only" token is enough)
   outpost exec NODE [--timeout 10m] -- COMMAND [ARGS...]   (admins; exits with the command's exit code, Ctrl+C cancels it)
   outpost spending [--month 2026-11]
@@ -421,9 +428,7 @@ type cliTaskView struct {
 	Plan       *struct {
 		Summary string `json:"summary"`
 	} `json:"plan"`
-	Events []struct {
-		Text string `json:"text"`
-	} `json:"events"`
+	Events   []TaskEvent `json:"events"`
 	Messages []struct {
 		ID        string     `json:"id"`
 		Kind      string     `json:"kind"`
@@ -501,9 +506,14 @@ var cliMaxUnpacked uint64 = 8 << 30 // a variable so a test can lower it
 // downloadFiles fetches the task's zip and unpacks it into dir, refusing names that escape it. It uses its
 // own client without the 60 s limit (a big result on a slow link takes longer), with a 30 minute deadline.
 func (c *cliClient) downloadFiles(id, dir string) error {
+	return c.downloadZip("/api/tasks/"+url.PathEscape(id)+"/download", dir)
+}
+
+// downloadZip streams a zip from path to a temporary file and unpacks it into dir.
+func (c *cliClient) downloadZip(path, dir string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", c.base+"/api/tasks/"+url.PathEscape(id)+"/download", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", c.base+path, nil)
 	if err != nil {
 		return err
 	}
@@ -530,7 +540,7 @@ func (c *cliClient) downloadFiles(id, dir string) error {
 		return err
 	}
 	if n > cliMaxZip {
-		return errors.New("the download is larger than 2 GB; open the task in the web UI instead")
+		return errors.New("the download is larger than 2 GB; use the web UI instead")
 	}
 	return unzipFile(tmp, n, dir)
 }
@@ -619,6 +629,7 @@ func cliTaskRun(args []string, out, errOut io.Writer) int {
 	approve := fs.Bool("approve", false, "approve the plan when it is ready")
 	timeout := fs.Duration("timeout", 2*time.Hour, "with --wait: stop waiting after this long")
 	poll := fs.Duration("poll", 5*time.Second, "with --wait: how often to check")
+	follow := fs.Bool("follow", false, "with --wait: also print the task's log lines as they come (to stderr)")
 	cc.register(fs)
 	prompt, rest := splitPrompt(args)
 	if fs.Parse(rest) != nil || strings.TrimSpace(prompt) == "" {
@@ -666,6 +677,7 @@ func cliTaskRun(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, made.ID)
 		return cliOK
 	}
+	c.follow = *follow
 	return c.waitTask(made.ID, *approve, *timeout, *poll, cc.asJSON, out, errOut)
 }
 
@@ -695,6 +707,7 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 	deadline := time.Now().Add(timeout)
 	last, approved, noted := "", false, false
 	failures := 0
+	var lastEv *TaskEvent
 	for {
 		var t cliTaskView
 		raw, code, err := c.do("GET", "/api/tasks/"+url.PathEscape(id), nil, "")
@@ -716,6 +729,13 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 			continue
 		}
 		failures = 0
+		if c.follow {
+			var evs []TaskEvent
+			evs, lastEv = newEvents(t.Events, lastEv)
+			for _, ev := range evs {
+				printEvent(errOut, ev)
+			}
+		}
 		if t.Status != last {
 			fmt.Fprintf(errOut, "%s: %s\n", time.Now().Format("15:04:05"), t.Status)
 			last = t.Status

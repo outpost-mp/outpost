@@ -115,6 +115,7 @@ func cliSavedRun(args []string, out, errOut io.Writer) int {
 	approve := fs.Bool("approve", false, "with --wait and a Full access token: approve the plan when it is ready (headless saved tasks approve their own)")
 	timeout := fs.Duration("timeout", 2*time.Hour, "with --wait: stop waiting after this long")
 	poll := fs.Duration("poll", 5*time.Second, "with --wait: how often to check")
+	follow := fs.Bool("follow", false, "with --wait and a Full access token: also print the task's log lines (to stderr)")
 	pos, c, code := cliStart("saved run", "NAME|ID [--wait] [--approve] [--timeout 2h]", fs, &cc, args, 1, 1, out, errOut)
 	if c == nil {
 		return code
@@ -159,6 +160,7 @@ func cliSavedRun(args []string, out, errOut io.Writer) int {
 	}
 	// A Full access token can read the task itself, which tells more (questions, held plans, auto resume).
 	if _, code, err := c.do("GET", "/api/tasks/"+url.PathEscape(made.ID), nil, ""); err == nil && code/100 == 2 {
+		c.follow = *follow
 		return c.waitTask(made.ID, *approve, *timeout, *poll, cc.asJSON, out, errOut)
 	}
 	return c.waitSaved(id, made.ID, *timeout, *poll, cc.asJSON, out, errOut)
@@ -228,10 +230,12 @@ func cliTaskWait(args []string, out, errOut io.Writer) int {
 	approve := fs.Bool("approve", false, "approve the plan when it is ready")
 	timeout := fs.Duration("timeout", 2*time.Hour, "stop waiting after this long")
 	poll := fs.Duration("poll", 5*time.Second, "how often to check")
-	pos, c, code := cliStart("task wait", "ID [--approve] [--timeout 2h]", fs, &cc, args, 1, 1, out, errOut)
+	follow := fs.Bool("follow", false, "also print the task's log lines as they come (to stderr)")
+	pos, c, code := cliStart("task wait", "ID [--approve] [--follow] [--timeout 2h]", fs, &cc, args, 1, 1, out, errOut)
 	if c == nil {
 		return code
 	}
+	c.follow = *follow
 	return c.waitTask(pos[0], *approve, *timeout, *poll, cc.asJSON, out, errOut)
 }
 
@@ -264,36 +268,15 @@ func cliTaskLogs(args []string, out, errOut io.Writer) int {
 			continue
 		}
 		failures = 0
-		start := 0
-		if last != nil {
-			start = len(t.Events)
-			for i := len(t.Events) - 1; i >= 0; i-- {
-				if t.Events[i].Time.Equal(last.Time) && t.Events[i].Text == last.Text {
-					start = i + 1
-					break
-				}
-				if !t.Events[i].Time.After(last.Time) {
-					start = i + 1 // the printed event is gone from the window: the newer ones are new
-					break
-				}
-				start = i
-			}
-		}
-		for _, ev := range t.Events[start:] {
+		var evs []TaskEvent
+		evs, last = newEvents(t.Events, last)
+		for _, ev := range evs {
 			if cc.asJSON {
 				b, _ := json.Marshal(ev)
 				fmt.Fprintln(out, string(b))
-				continue
+			} else {
+				printEvent(out, ev)
 			}
-			lvl := ""
-			if ev.Level != "" && ev.Level != "info" {
-				lvl = strings.ToUpper(ev.Level) + " "
-			}
-			fmt.Fprintf(out, "%s %s%s\n", ev.Time.Local().Format("15:04:05"), lvl, ev.Text)
-		}
-		if n := len(t.Events); n > 0 {
-			ev := t.Events[n-1]
-			last = &ev
 		}
 		if !*follow {
 			return cliOK
@@ -381,4 +364,37 @@ func cliTaskAnswer(args []string, out, errOut io.Writer) int {
 	}
 	fmt.Fprintf(out, "%s: answer sent\n", id)
 	return cliOK
+}
+
+// newEvents returns the events after last, the newest one printed, and the new newest. A task keeps only its last
+// 400 events, so the log is a sliding window and an index into it would stall: events are matched by time and text.
+func newEvents(evs []TaskEvent, last *TaskEvent) ([]TaskEvent, *TaskEvent) {
+	start := 0
+	if last != nil {
+		start = len(evs)
+		for i := len(evs) - 1; i >= 0; i-- {
+			if evs[i].Time.Equal(last.Time) && evs[i].Text == last.Text {
+				start = i + 1
+				break
+			}
+			if !evs[i].Time.After(last.Time) {
+				start = i + 1 // the printed event is gone from the window: the newer ones are new
+				break
+			}
+			start = i
+		}
+	}
+	if n := len(evs); n > 0 {
+		ev := evs[n-1]
+		last = &ev
+	}
+	return evs[start:], last
+}
+
+func printEvent(w io.Writer, ev TaskEvent) {
+	lvl := ""
+	if ev.Level != "" && ev.Level != "info" {
+		lvl = strings.ToUpper(ev.Level) + " "
+	}
+	fmt.Fprintf(w, "%s %s%s\n", ev.Time.Local().Format("15:04:05"), lvl, ev.Text)
 }

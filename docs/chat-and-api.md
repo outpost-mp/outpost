@@ -662,7 +662,7 @@ outpost status                                  # nodes (online, model, busy) an
 outpost task list [--all]                       # your tasks, newest 20 unless --all
 outpost task get TASK_ID [--files DIR]          # status, tests, plan; --files unzips the task's files into DIR
 outpost task run "Add a --version flag" [--project ID] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h]
-outpost task wait ID [--approve]                # attach to a task that is already running (same exit codes as run --wait)
+outpost task wait ID [--approve] [--follow]     # attach to a task that is already running (same exit codes as run --wait)
 outpost task logs ID [--follow]                 # the task's event log; -f keeps printing until it ends
 outpost task answer ID "Python" "-"             # the planner's questions in order ("-": you decide), or a worker's question
 outpost task cancel ID
@@ -671,10 +671,17 @@ outpost saved list                              # saved tasks: ID, name, headles
 outpost saved run "Nightly lint" [--wait]       # by name, part of a name, or ID
 outpost nodes [--wide]                          # state, version, platform, RAM, GPU, model (--wide adds ID and CPU)
 outpost nodes logs NODE [--source node|llama|tray] [--lines 200]
+outpost nodes bench gpu-box --wait              # speed test of the loaded model: generation and prompt tok/s
 outpost nodes pause NODE [--now] [--for 2h]     # --now moves running work away; also: nodes resume|restart|wake NODE
 outpost models                                  # the library: status, size, kind, which nodes have it loaded
 outpost models load coder --node gpu-box [--ctx 32768] [--wait]
 outpost models unload gpu-box
+outpost models catalog [--coding]               # the built-in catalog: size, minimum RAM, which nodes it fits on
+outpost models add qwen2.5-coder-7b-q4km [--wait]               # a catalog ID
+outpost models add https://example.com/model.gguf [--sha256 HEX]  # a direct link (stored on the controller)
+outpost models add owner/repo --file model-Q4_K_M.gguf [--mmproj F] [--store]   # a Hugging Face repo; --vllm for a vLLM folder model
+outpost projects                                # your projects (and the Inbox)
+outpost projects get PROJECT_ID --files DIR     # unzip the project's current files
 outpost ask "What does EADDRINUSE mean?"        # one answer, streamed; piped input goes below the prompt
 git diff | outpost ask "Review this change" [--model NAME] [--system TEXT] [--think]
 outpost exec gpu-box -- nvidia-smi              # run a command on a node (admins; commands turned on for that node)
@@ -686,6 +693,8 @@ source <(outpost completion bash)               # tab completion for bash or zsh
 `--json` prints the raw reply. The controller's certificate is self-signed, so the client pins it: pass `--fingerprint SHA256` (or `OUTPOST_FINGERPRINT`; the value is on Settings → Security), or use `--trust` once to remember what the controller shows (kept in `known_controllers` in your user config folder). Without either, the error shows the fingerprint so you can check it. A certificate your system already trusts needs neither. Flags may come before or after the other arguments.
 
 A NODE is a node's name, its ID, or the start of either (an ambiguous start lists the matches). A MODEL is a ready library model's name or label, or a part of it: the shortest matching name wins, as with `/load` in chat. `models load` needs `--node` when more than one node is online; it reuses the node's last load settings only when they were for the same model, and otherwise loads with the context size the controller suggests for that node and lets the node choose the rest. `--wait` returns when the model answers (exit 0), the load fails (1: a model-server error, or a failed copy, download or runtime install) or `--timeout` passes (4, default 15 minutes; the load continues).
+
+`--follow` on `task run --wait`, `task wait` and `saved run --wait` (Full access token) also prints the task's log lines to stderr as they come, like `task logs -f`. `models add --wait` shows the download every 10% and returns when the model is ready (0), failed (1) or `--timeout` passed (4, default 2 hours; the download continues). `nodes bench --wait` prints the result, or exits 1 when the benchmark fails.
 
 `task cancel` and `task approve` act on one task. `task get --files DIR` streams the zip to a temporary file (up to 2 GB, 8 GB unpacked). When a certificate is not trusted, the CLI shows the fingerprint the server presented: compare it with Settings, Security in the web UI before you pass `--fingerprint` or `--trust`.
 

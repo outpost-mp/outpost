@@ -551,3 +551,97 @@ func (h *headerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 	r.Header.Set(h.k, h.v)
 	return h.base.RoundTrip(r)
 }
+
+func TestCLIModelsAddCatalogBenchProjects(t *testing.T) {
+	var mu sync.Mutex
+	var added map[string]any
+	var modelPolls, benchPolls atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/models", func(w http.ResponseWriter, r *http.Request) {
+		st := "downloading"
+		if modelPolls.Add(1) > 2 {
+			st = "ready"
+		}
+		writeJSON(w, 200, map[string]any{
+			"models":       []map[string]any{{"name": "new-model", "status": st, "bytes_done": 1 << 30, "bytes_total": 2 << 30}},
+			"catalog":      []CatalogEntry{{ID: "coder-7b", Bytes: 4 << 30, MinRAMGB: 8, Coding: true}, {ID: "chat-3b", Bytes: 2 << 30}},
+			"catalog_fits": map[string][]NodeFit{"coder-7b": {{Name: "box", Fit: fitVRAM}, {Name: "tiny", Fit: fitNo}}},
+		})
+	})
+	mux.HandleFunc("POST /api/models", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		added = map[string]any{}
+		json.NewDecoder(r.Body).Decode(&added)
+		mu.Unlock()
+		writeJSON(w, 200, map[string]any{"name": "new-model", "status": "resolving"})
+	})
+	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		node := map[string]any{"id": "nd_1", "name": "box", "online": true, "bench": map[string]any{"model": "m", "gen_tps": 5, "at": "2026-01-01T00:00:00Z"}}
+		if benchPolls.Load() > 0 {
+			node["bench"] = map[string]any{"model": "m", "gen_tps": 42.5, "prompt_tps": 900, "at": "2026-01-02T00:00:00Z"}
+		}
+		writeJSON(w, 200, map[string]any{"nodes": []any{node}})
+	})
+	mux.HandleFunc("POST /api/nodes/nd_1/benchmark", func(w http.ResponseWriter, r *http.Request) {
+		benchPolls.Add(1)
+		writeJSON(w, 202, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, []map[string]any{{"id": "inbox", "name": "Inbox"}, {"id": "prj_1", "name": "Site", "test_command": "npm test"}})
+	})
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	t.Setenv("OUTPOST_TOKEN", "tok")
+	run := func(args ...string) (int, string, string) {
+		return runWith(t, append(args, "--controller", srv.URL, "--fingerprint", fpOf(srv))...)
+	}
+	if code, out, _ := run("models", "catalog", "--coding"); code != 0 || !strings.Contains(out, "box (vram)") || strings.Contains(out, "tiny") || strings.Contains(out, "chat-3b") {
+		t.Fatalf("catalog: %d %q", code, out)
+	}
+	for _, c := range []struct {
+		args []string
+		key  string
+		want any
+	}{
+		{[]string{"coder-7b"}, "catalog_id", "coder-7b"},
+		{[]string{"https://example.com/m.gguf", "--sha256", "ab"}, "url", "https://example.com/m.gguf"},
+		{[]string{"owner/repo", "--file", "a.gguf", "--name", "mine"}, "repo", "owner/repo"},
+		{[]string{"https://huggingface.co/owner/repo", "--vllm"}, "format", modelFormatHF},
+	} {
+		if code, out, e := run(append([]string{"models", "add"}, c.args...)...); code != 0 || out != "new-model\n" {
+			t.Fatalf("add %v: %d %q %q", c.args, code, out, e)
+		}
+		mu.Lock()
+		if added[c.key] != c.want {
+			t.Errorf("add %v: %s = %v in %v", c.args, c.key, added[c.key], added)
+		}
+		mu.Unlock()
+	}
+	if code, out, e := run("models", "add", "coder-7b", "--wait"); code != 0 || !strings.Contains(out, "new-model is ready") || !strings.Contains(e, "50% of 2.0 GB") {
+		t.Fatalf("add --wait: %d %q %q", code, out, e)
+	}
+	if code, out, e := run("nodes", "bench", "box", "--wait", "--timeout", "20s"); code != 0 || !strings.Contains(out, "42.5 tok/s") || !strings.Contains(out, "900 tok/s") {
+		t.Fatalf("bench: %d %q %q", code, out, e)
+	}
+	if code, out, _ := run("projects"); code != 0 || !strings.Contains(out, "prj_1") || !strings.Contains(out, "npm test") {
+		t.Fatalf("projects: %d %q", code, out)
+	}
+	if code, _, _ := run("projects", "get", "prj_1"); code != 2 {
+		t.Fatal("projects get without --files")
+	}
+}
+
+func TestNewEventsFollowsAWindow(t *testing.T) {
+	at := func(i int) TaskEvent { return TaskEvent{Time: time.Unix(int64(i), 0), Text: fmt.Sprint(i)} }
+	evs, last := newEvents([]TaskEvent{at(1), at(2)}, nil)
+	if len(evs) != 2 {
+		t.Fatal(evs)
+	}
+	if evs, _ = newEvents([]TaskEvent{at(1), at(2)}, last); len(evs) != 0 {
+		t.Fatal("repeat", evs)
+	}
+	// Event 2 slid out of the window: 3 and 4 are new.
+	if evs, _ = newEvents([]TaskEvent{at(3), at(4)}, last); len(evs) != 2 || evs[0].Text != "3" {
+		t.Fatal("slid", evs)
+	}
+}

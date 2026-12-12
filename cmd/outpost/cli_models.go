@@ -95,6 +95,10 @@ func cliModels(args []string, out, errOut io.Writer) int {
 			return cliModelLoad(args[1:], out, errOut)
 		case "unload":
 			return cliModelUnload(args[1:], out, errOut)
+		case "catalog":
+			return cliModelCatalog(args[1:], out, errOut)
+		case "add":
+			return cliModelAdd(args[1:], out, errOut)
 		default:
 			return cliUsage(errOut)
 		}

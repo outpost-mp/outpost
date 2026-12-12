@@ -222,6 +222,8 @@ func cliNodes(args []string, out, errOut io.Writer) int {
 			args = args[1:]
 		case "logs":
 			return cliNodeLogs(args[1:], out, errOut)
+		case "bench":
+			return cliNodeBench(args[1:], out, errOut)
 		case "pause", "resume", "restart", "wake":
 			return cliNodeAct(args[0], args[1:], out, errOut)
 		default:
