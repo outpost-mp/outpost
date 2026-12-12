@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"outpost/internal/sandbox"
 )
@@ -136,5 +138,112 @@ func TestLockEngineNet(t *testing.T) {
 	}
 	if got := addrPorts([]string{"127.0.0.1:5001", "node02.example.local:50052", "bad"}); len(got) != 2 || got[0] != 5001 || got[1] != 50052 {
 		t.Fatalf("addrPorts = %v", got)
+	}
+}
+
+// A running llama-server records whether it was started behind the lock. When the setting changes,
+// the model is unloaded at a quiet moment the way an idle unload does it and loaded again (with what
+// was asked for, the saved autoload); it waits while an answer or a load is running, and leaves a
+// pooled model alone. The last setting heard is kept on disk for the next start.
+func TestRelockLoaded(t *testing.T) {
+	if ok, why := sandbox.NetLockAvailable(); !ok {
+		t.Skip("no network lock here: " + why)
+	}
+	l, rt, _ := fakeLlamaProc(t)
+	n := l.n
+	n.vllm = newVLLMMgr(n)
+	defer l.stop()
+	n.loadNetLockState()
+	if !n.netLock.Load() {
+		t.Fatal("with nothing saved, a node starts locked (the default setting locks)")
+	}
+	startFake := func(ml ModelLoad) {
+		e, _ := l.stopIf(l.begin())
+		if err := l.start(rt, ml, "/nonexistent.gguf", 0, e); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.waitReady(e, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	startFake(ModelLoad{Name: "m", CPUMoe: "all"}) // CPUMoe: the node's own addition
+	l.mu.Lock()
+	locked := l.locked
+	l.mu.Unlock()
+	if !locked {
+		t.Fatal("started with the setting on, but not recorded as locked")
+	}
+	n.saveAutoload(&ModelLoad{Name: "m", Ctx: 4096})
+
+	oldWait, oldGive, oldLoad := relockWait, relockGiveUp, relockLoad
+	defer func() { relockWait, relockGiveUp, relockLoad = oldWait, oldGive, oldLoad }()
+	relockWait, relockGiveUp = 20*time.Millisecond, 2*time.Second
+	var mu sync.Mutex
+	var reloads []ModelLoad
+	count := func() int { mu.Lock(); defer mu.Unlock(); return len(reloads) }
+	relockLoad = func(l *llamaMgr, name string) {
+		l.mu.Lock()
+		cold := l.cold
+		l.cold = nil
+		l.mu.Unlock()
+		if cold == nil || cold.Name != name {
+			t.Errorf("nothing waiting to reload for %s", name)
+			return
+		}
+		mu.Lock()
+		reloads = append(reloads, *cold)
+		mu.Unlock()
+	}
+
+	n.relockLoaded() // matches the setting: nothing to do
+	if count() != 0 {
+		t.Fatalf("reloaded although it matched: %v", reloads)
+	}
+
+	n.applySettings(NodeSettings{EngineNetLock: false}) // the change starts a relock of its own; take it over
+	for end := time.Now().Add(3 * time.Second); count() == 0 && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	for n.relocking.Load() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if b, _ := os.ReadFile(n.netLockFile()); string(b) != "0\n" {
+		t.Fatalf("setting not saved for the next start: %q", b)
+	}
+	if count() != 1 || reloads[0].Ctx != 4096 || reloads[0].CPUMoe != "" {
+		t.Fatalf("reloads = %+v, want the saved autoload of m", reloads)
+	}
+	if m, _, _, _ := l.status(); m != "" {
+		t.Fatal("the old server must be stopped before the reload")
+	}
+
+	// An answer or a load in progress: wait for it.
+	startFake(ModelLoad{Name: "m"})
+	l.mu.Lock()
+	l.busy, l.loading = 1, 1
+	l.mu.Unlock()
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		l.mu.Lock()
+		l.busy = 0
+		l.mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+		l.mu.Lock()
+		l.loading = 0
+		l.mu.Unlock()
+	}()
+	n.netLock.Store(true)
+	start := time.Now()
+	n.relockLoaded()
+	if count() != 2 || time.Since(start) < 190*time.Millisecond {
+		t.Fatalf("reloaded while an answer or a load was running (%v, %d reloads)", time.Since(start), len(reloads))
+	}
+
+	// Pooled: left to the controller.
+	startFake(ModelLoad{Name: "p", RPC: []string{"192.0.2.5:50052"}})
+	n.netLock.Store(false)
+	n.relockLoaded()
+	if count() != 2 {
+		t.Fatal("a pooled model was reloaded by the node")
 	}
 }
