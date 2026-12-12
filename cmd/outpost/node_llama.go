@@ -225,8 +225,9 @@ type llamaMgr struct {
 
 	kv *kvState // chat caches of the running server (node_kvcache.go); nil when it has none
 
-	locked  bool // the running server was started behind the network lock (node_quiet.go)
-	loading int  // loads in progress, including their speed checks (relockLoaded waits for them)
+	locked   bool // the running server was started behind the network lock (node_quiet.go)
+	loading  int  // loads in progress, including their speed checks (relockLoaded waits for them)
+	checking int  // speed checks in progress (moeTrial, specTrial): the GPU yield, idle unload and Unload now leave them alone
 }
 
 func newLlamaMgr(n *Node) *llamaMgr { return &llamaMgr{n: n} }
@@ -376,6 +377,20 @@ func (l *llamaMgr) stopCore(allowed func() bool, clearCold bool, ticket int) (in
 	}
 	l.n.kvAfterStop(kv)
 	return epoch, true
+}
+
+// beginCheck marks a load's speed checks as running and returns the call that ends them. Only the
+// checks count, not the whole load: a load that is still hashing its model leaves the old one serving,
+// and that one may still be unloaded.
+func (l *llamaMgr) beginCheck() func() {
+	l.mu.Lock()
+	l.checking++
+	l.mu.Unlock()
+	return func() {
+		l.mu.Lock()
+		l.checking--
+		l.mu.Unlock()
+	}
 }
 
 // load is a request that takes its own ticket (boot autoload, idle wake).
@@ -566,7 +581,9 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		}
 	} else if err == nil && len(moeCands) > 0 {
 		var terr error
+		done := l.beginCheck()
 		ml, epoch, terr = l.moeTrial(rt, ml, modelPath, op, epoch, moeK, moeCands)
+		done()
 		if errors.Is(terr, errSuperseded) {
 			log.Printf("load %s: replaced by a newer request", ml.Name)
 			return false
@@ -574,7 +591,9 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		err = terr
 	} else if trySpec {
 		var terr error
+		done := l.beginCheck()
 		ml, epoch, terr = l.specTrial(rt, ml, modelPath, op, epoch, specTyp, specK)
+		done()
 		if errors.Is(terr, errSuperseded) {
 			log.Printf("load %s: replaced by a newer request", ml.Name)
 			return false
@@ -703,6 +722,16 @@ func hasMoeArg(args []string) bool {
 	return false
 }
 
+// hasThreadsArg is true when the extra arguments already choose the thread count.
+func hasThreadsArg(args []string) bool {
+	for _, a := range args {
+		if a == "-t" || a == "--threads" || strings.HasPrefix(a, "--threads=") {
+			return true
+		}
+	}
+	return false
+}
+
 func hasJinjaArg(args []string) bool {
 	for _, a := range args {
 		if a == "--jinja" || a == "--no-jinja" {
@@ -740,6 +769,8 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	args = append(args, servingArgs(ml)...)
 	if ml.Threads > 0 {
 		args = append(args, "-t", strconv.Itoa(ml.Threads))
+	} else if t := vmThreads(); t > 0 && !hasThreadsArg(ml.ExtraArgs) {
+		args = append(args, "-t", strconv.Itoa(t))
 	}
 	if ml.GPULayers != "" {
 		args = append(args, "-ngl", ml.GPULayers)
