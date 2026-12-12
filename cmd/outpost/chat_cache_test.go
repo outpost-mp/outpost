@@ -187,3 +187,47 @@ func TestChatNodeDropsMidReply(t *testing.T) {
 		t.Fatalf("affinity %+v", ch.aff)
 	}
 }
+
+// A long message must be cut the same way on the next turn while the chat
+// still fits, so the prompt keeps its start and the node's cache holds (it
+// used to be cut to a quarter as soon as it was not the newest). Once the
+// chat no longer fits, older long messages go to the quarter, and stay there.
+func TestClipForContextKeepsThePromptStart(t *testing.T) {
+	long := strings.Repeat("item ", 2000) // 10,000 characters
+	turn := func(extra ...ChatMessage) []ChatMessage {
+		msgs := append([]ChatMessage{{Role: "system", Content: "s"}, {Role: "user", Content: long}}, extra...)
+		clipForContext(msgs, 4000, 6000)
+		return msgs
+	}
+	t1 := turn()
+	if len(t1[1].Content) <= 4000 || len(t1[1].Content) > 4200 || !strings.Contains(t1[1].Content, "cut here") {
+		t.Fatalf("first turn: %d characters", len(t1[1].Content))
+	}
+	t2 := turn(ChatMessage{Role: "assistant", Content: "299"}, ChatMessage{Role: "user", Content: "Which colour is item 7?"})
+	if t2[1].Content != t1[1].Content {
+		t.Fatal("the long message changed on the second turn although the chat still fits")
+	}
+	if !kvContinues(kvMarks(t1), kvMarks(t2)) {
+		t.Fatal("the chat's cache would be dropped on the second turn")
+	}
+	// The chat outgrows the budget: the older long message is cut to the quarter, the same on every later turn.
+	grow := []ChatMessage{{Role: "assistant", Content: strings.Repeat("a", 2500)}, {Role: "user", Content: "more"}}
+	t3 := turn(grow...)
+	if len(t3[1].Content) > 1200 || !strings.HasPrefix(t1[1].Content, t3[1].Content[:1000]) {
+		t.Fatalf("over budget: %d characters", len(t3[1].Content))
+	}
+	t4 := turn(append(grow, ChatMessage{Role: "assistant", Content: "b"}, ChatMessage{Role: "user", Content: "again"})...)
+	if t4[1].Content != t3[1].Content {
+		t.Fatal("the cut changed again after the chat was over budget")
+	}
+	// The newest message keeps the full limit even then, and budget 0 is the older rule.
+	last := turn(append(grow, ChatMessage{Role: "user", Content: long})...)
+	if n := len(last[len(last)-1].Content); n <= 4000 {
+		t.Fatalf("newest message cut to %d", n)
+	}
+	old := []ChatMessage{{Role: "system", Content: "s"}, {Role: "user", Content: long}, {Role: "user", Content: "q"}}
+	clipForContext(old, 4000, 0)
+	if len(old[1].Content) > 1200 {
+		t.Fatal("budget 0 must cut older messages to the quarter")
+	}
+}

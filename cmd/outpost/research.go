@@ -219,7 +219,7 @@ func (c *Controller) runResearch(ctx context.Context, st *researchState, hist []
 		maxOut := min(4096, ctxTok/2)
 		user := "Question: " + question + "\n\nFindings:\n" + findings + "\nNumbered sources:\n" + sources
 		msgs := []ChatMessage{{Role: "system", Content: researchReportSystem}, {Role: "user", Content: user}}
-		clipForContext(msgs, max((ctxTok-maxOut)*3-len(researchReportSystem)-500, 2000))
+		clipForContext(msgs, max((ctxTok-maxOut)*3-len(researchReportSystem)-500, 2000), 0)
 		live := taskLive.begin(st.liveKey, "", "Research", name, false)
 		defer live.End()
 		out, err := c.runInferenceJobLive(ctx, node, InferenceSpec{Messages: msgs, Params: InferenceParams{MaxTokens: maxOut}}, "Research: report", chatTimeout, live)
