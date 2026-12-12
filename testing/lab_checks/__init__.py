@@ -6,14 +6,17 @@ A check is a function decorated with @check("id", tier). It gets a Ctx and eithe
   account  signs in as the one test user "lab-test-user" (reused, disabled again at the end); safe on a schedule
   write    makes throwaway items (names start with the run prefix) on the controller and deletes them again
   cluster  changes node state (loads models) and puts it back; needs a snapshot first
-Every check id must appear in testing/features/manifest.json (testing/roadmap_manifest_test.go checks that in CI).
+  live     drives real chats, 3D models, skills and tasks through the models already loaded on the cluster and checks
+           the results (live_*.py); makes throwaway items like write and deletes them; loads nothing; takes long
+Every check id must be named by a roadmap row (testing/features/manifest.json) or a docs/roadmap/<slug>.md item
+(cmd/outpost/roadmap_manifest_test.go checks that in CI).
 """
 import json
 import os
 import time
 
 CHECKS = {}   # id -> (tier, function)
-TIERS = ("read", "account", "write", "cluster")
+TIERS = ("read", "account", "write", "cluster", "live")
 PREFIX = "lab-test-"
 
 
@@ -68,11 +71,12 @@ class Ctx:
             raise AssertionError(f"{method} {path} (signed in) returned {code}, expected {want}: {str(res)[:200]}")
         return res
 
-    def admin_raw(self, method, path, body=None, timeout=60):
+    def admin_raw(self, method, path, body=None, timeout=60, data=None, ctype="application/json"):
         self.admin("GET", "/api/me")  # signs in (or skips)
         import urllib.request, urllib.error
-        req = urllib.request.Request(self.lab.BASE + path, data=None if body is None else json.dumps(body).encode(), method=method,
-                                     headers={"Content-Type": "application/json"})
+        if data is None and body is not None:
+            data = json.dumps(body).encode()
+        req = urllib.request.Request(self.lab.BASE + path, data=data, method=method, headers={"Content-Type": ctype})
         try:
             with self._opener.open(req, timeout=timeout) as r:
                 return r.status, r.read()
@@ -132,14 +136,15 @@ class Ctx:
             raise AssertionError(f"POST {path} returned {code}: {str(res)[:200]}")
         return res
 
-    def raw(self, method, path, body=None, timeout=60, headers=None):
-        """Plain bytes (streams, downloads, HTML): returns (status, content_type, bytes)."""
+    def raw(self, method, path, body=None, timeout=60, headers=None, data=None, ctype="application/octet-stream"):
+        """Plain bytes (streams, downloads, HTML): returns (status, content_type, bytes). data sends raw bytes instead of JSON."""
         import urllib.request, urllib.error
-        data = None if body is None else json.dumps(body).encode()
+        if data is None and body is not None:
+            data, ctype = json.dumps(body).encode(), "application/json"
         req = urllib.request.Request(self.lab.BASE + path, data=data, method=method)
         req.add_header("Authorization", "Bearer " + self.lab.TOKEN)
         if data is not None:
-            req.add_header("Content-Type", "application/json")
+            req.add_header("Content-Type", ctype)
         for k, v in (headers or {}).items():
             req.add_header(k, v)
         try:
@@ -160,3 +165,4 @@ class Ctx:
 
 def load_all():
     from . import core, apis, chat, projects, admin, cluster, security  # noqa: F401  (importing registers the checks)
+    from . import live_files, live_skills, live_features  # noqa: F401

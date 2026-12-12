@@ -1,0 +1,267 @@
+"""Live tier, files in chat: read Word, Excel, PDF, CSV, JSON and a picture; edit JSON, CSV, Markdown, code, Word and Excel
+files with Run code and check the file that comes back."""
+import csv
+import io
+from . import check, Skip
+from .live_util import (new_chat, vision_node, need_live, need_exec, expect, text_of, trail, run_files, need_run, pick, doc, make_docx,
+                        make_xlsx, make_pdf, zip_text, jsonish, has, WALRUS_PNG)
+
+RUN = "Use the run_code tool (Python). The attached files are in the files/ folder next to your script. "
+OFFICE = "If python-docx or openpyxl is not installed, build the file with the standard library (zipfile and the Office XML parts). "
+
+
+# ---- reading ----
+
+@check("live.read-docx", "live")
+def read_docx(x):
+    need_live(x)
+    d = make_docx(["Site handbook", "The table below lists the codes staff need."],
+                  [["What", "Code"], ["Front door", "1180"], ["Locker", "7319-KESTREL"]])
+    _, _, a = new_chat(x, "read docx", "What is the locker code in the table of the attached Word file? Reply with the code only.",
+                       docs=[doc("handbook.docx", d)])
+    expect(a, "7319", "kestrel")
+
+
+@check("live.read-xlsx", "live")
+def read_xlsx(x):
+    need_live(x)
+    d = make_xlsx([("Summary", [["This workbook holds the Q3 costs on the next sheet."]]),
+                   ("Q3", [["Item", "Amount"], ["Servers", 1250], ["Power", 375], ["Licences", 2140]])])
+    _, _, a = new_chat(x, "read xlsx", "Add up the Amount column on the Q3 sheet of the attached workbook. Reply with the number only.",
+                       docs=[doc("costs.xlsx", d)])
+    expect(a, "3765")
+
+
+@check("live.read-pdf", "live")
+def read_pdf(x):
+    need_live(x)
+    d = make_pdf(["Delivery report", "The parcel left the depot on Tuesday.", "Tracking number: OP-55821-ZX"])
+    _, _, a = new_chat(x, "read pdf", "What is the tracking number in the attached PDF? Reply with it only.", docs=[doc("delivery.pdf", d)])
+    expect(a, "55821")
+
+
+@check("live.read-csv-json", "live")
+def read_csv_json(x):
+    need_live(x)
+    people = "name,team\nAlma,Borealis\nPriya,Atlas\nTomas,Cygnus\n"
+    floors = '{"teams": {"Borealis": {"floor": "A3"}, "Atlas": {"floor": "B12"}, "Cygnus": {"floor": "C7"}}}'
+    _, _, a = new_chat(x, "read csv json", "people.csv says which team each person is in and teams.json says which floor each team is on. "
+                       "Which floor is Priya on? Reply with the floor only.", docs=[doc("people.csv", people), doc("teams.json", floors)])
+    expect(a, "b12")
+
+
+@check("live.read-image", "live")
+def read_image(x):
+    need_live(x)
+    cid, ch, a = new_chat(x, "read image", "What word is written in this picture? Reply with the word only.",
+                          images=[{"name": "word.png", "data": "".join(WALRUS_PNG)}], node=vision_node(x))
+    expect(a, "walrus")
+
+
+# ---- editing with Run code ----
+
+def _edit(x, label, text, docs):
+    need_live(x)
+    need_exec(x)
+    cid, _, a = new_chat(x, label, RUN + text, docs=docs, run_code=True)
+    need_run(a)
+    files = run_files(x, cid, a)
+    x.lab.say("info", f"  {label}: {len(a.get('runs') or [])} run(s), files back: {', '.join(files) or 'none'} (model {a.get('model')})")
+    return a, files
+
+
+@check("live.edit-json", "live")
+def edit_json(x):
+    src = '{"name": "outpost-demo", "port": 8080, "debug": true, "tags": ["a", "b"]}\n'
+    a, files = _edit(x, "edit json", "Change port to 9090 and add the key \"region\" with the value \"eu-west\" in config.json. "
+                     "Keep everything else. Write the result to out/config.json.", [doc("config.json", src)])
+    _, data = pick(files, ".json")
+    j = jsonish(data)
+    assert j.get("port") == 9090, f"port is {j.get('port')!r}"
+    assert j.get("region") == "eu-west", f"region is {j.get('region')!r}"
+    assert j.get("name") == "outpost-demo" and j.get("debug") is True and j.get("tags") == ["a", "b"], f"other keys changed: {j}"
+
+
+@check("live.edit-csv", "live")
+def edit_csv(x):
+    src = "item,qty,price\nbolts,12,0.5\nnuts,30,0.25\nwashers,8,1.5\n"
+    a, files = _edit(x, "edit csv", "Add a column named total to sales.csv, where total = qty * price for each row. "
+                     "Keep the other columns and rows. Write the result to out/sales.csv.", [doc("sales.csv", src)])
+    _, data = pick(files, ".csv")
+    rows = list(csv.DictReader(io.StringIO(data.decode("utf-8", "replace"))))
+    assert rows and "total" in [k.strip().lower() for k in rows[0]], f"no total column: {data[:200]!r}"
+    want = {"bolts": 6.0, "nuts": 7.5, "washers": 12.0}
+    got = {r.get("item", "").strip(): float(next(v for k, v in r.items() if k.strip().lower() == "total")) for r in rows}
+    assert got == want, f"totals {got}, want {want}"
+
+
+@check("live.edit-md", "live")
+def edit_md(x):
+    src = "# Demo tool\n\nA small demo.\n\n## Install\n\nRun make install.\n\n## Usage\n\nRun demo --help.\n"
+    a, files = _edit(x, "edit md", "In README.md, rename the heading \"Usage\" to \"Getting started\" and add a new last section "
+                     "\"## License\" whose text is \"MIT\". Keep everything else. Write the result to out/README.md.", [doc("README.md", src)])
+    _, data = pick(files, ".md")
+    t = data.decode("utf-8", "replace")
+    assert "## Getting started" in t and "## Usage" not in t, "the heading was not renamed"
+    assert "## License" in t and "MIT" in t, "no License section"
+    assert "## Install" in t and "make install" in t, "the Install section was lost"
+
+
+@check("live.edit-code", "live")
+def edit_code(x):
+    calc = "def average(xs):\n    total = 0\n    for v in xs:\n        total += v\n    return total / (len(xs) + 1)\n"
+    test = ("import unittest\nfrom calc import average\n\nclass T(unittest.TestCase):\n    def test_avg(self):\n"
+            "        self.assertEqual(average([2, 4, 6]), 4)\n    def test_one(self):\n        self.assertEqual(average([5]), 5)\n\n"
+            "if __name__ == '__main__':\n    unittest.main()\n")
+    a, files = _edit(x, "edit code", "calc.py has a bug that makes test_calc.py fail. Fix calc.py, write the fixed file to out/calc.py, "
+                     "then run the tests against it (copy test_calc.py next to it and run python -m unittest) and tell me the result.",
+                     [doc("calc.py", calc), doc("test_calc.py", test)])
+    _, data = pick(files, ".py")
+    assert "+ 1)" not in data.decode("utf-8", "replace"), "out/calc.py still has the bug"
+    ran = [r for r in a.get("runs") or [] if r.get("exit") == 0 and "OK" in (r.get("stdout", "") + r.get("stderr", ""))]
+    assert ran, f"no run passed the tests (runs: {trail(a)[:200]})"
+
+
+@check("live.edit-docx", "live")
+def edit_docx(x):
+    d = make_docx(["Quarterly report", "Sales rose by 4 percent.", "The team met twice."])
+    a, files = _edit(x, "edit docx", OFFICE + "In report.docx, change \"4 percent\" to \"9 percent\" and add a last paragraph "
+                     "\"Next review: March.\" Keep the other paragraphs. Write the new Word file to out/report.docx.", [doc("report.docx", d)])
+    _, data = pick(files, ".docx")
+    t = zip_text(data, "word/")
+    assert has(t, "9 percent", "next review", "the team met twice"), f"the new document lacks an edit: {t[:300]!r}"
+    assert "4 percent" not in t, "the old figure is still there"
+
+
+@check("live.edit-xlsx", "live")
+def edit_xlsx(x):
+    d = make_xlsx([("Budget", [["Item", "Cost"], ["Rent", 1200], ["Power", 150]])])
+    a, files = _edit(x, "edit xlsx", OFFICE + "In budget.xlsx, add a row Internet with cost 60, then a row Total with the sum of the costs. "
+                     "Write the new workbook to out/budget.xlsx.", [doc("budget.xlsx", d)])
+    _, data = pick(files, ".xlsx")
+    t = zip_text(data, "xl/")
+    assert has(t, "rent", "internet", "total", "1410"), f"the new workbook lacks the rows or the total 1410: {t[:300]!r}"
+
+
+@check("live.make-chart", "live")
+def make_chart(x):
+    src = "month,visits\nJan,120\nFeb,180\nMar,150\nApr,210\n"
+    a, files = _edit(x, "make chart", "Make a bar chart of visits per month from visits.csv and write it to out/chart.png "
+                     "(or out/chart.svg if no plotting library is installed).", [doc("visits.csv", src)])
+    name, data = pick(files, ".png", ".svg")
+    ok = data[:8] == b"\x89PNG\r\n\x1a\n" if name.lower().endswith(".png") else b"<svg" in data[:2000]
+    assert ok, f"{name} is not a valid picture: {data[:40]!r}"
+
+
+# ---- more of the popular formats ----
+
+# One chat per format: (file name, content, question, words the answer must hold). Every one is read as text by Outpost.
+TEXT_FORMATS = [
+    ("notes.txt", "Shopping list\nmilk\nthe cheese to buy is GRUYERE\nbread\n", "Which cheese is on the list?", ["gruyere"]),
+    ("deploy.yaml", "service:\n  name: api\n  replicas: 7\n  image: example/api:2.4\n", "How many replicas does the service have?", ["7"]),
+    ("app.toml", "[server]\nhost = \"0.0.0.0\"\nport = 6420\n", "Which port does the server use?", ["6420"]),
+    ("feed.xml", "<feed><entry><title>Hello</title><author>Ingrid Vale</author></entry></feed>", "Who is the author of the entry?", ["ingrid"]),
+    ("page.html", "<html><body><h1>Pricing</h1><p>The Pro plan costs 48 dollars a month.</p></body></html>", "What does the Pro plan cost a month?", ["48"]),
+    ("schema.sql", "CREATE TABLE orders (\n  id INTEGER PRIMARY KEY,\n  shipped_on DATE,\n  courier_code TEXT\n);\n", "Which column holds the courier?", ["courier_code"]),
+    ("server.log", "2026-12-01 10:00:01 INFO start\n2026-12-01 10:00:05 ERROR disk full on /var/spool\n2026-12-01 10:00:09 INFO retry\n",
+     "Which path does the error line name?", ["/var/spool"]),
+    ("settings.ini", "[mail]\nhost = mail.example.local\nsender = robot@example.local\n", "What is the sender address?", ["robot@example.local"]),
+    ("main.ts", "export const LIMIT = 250;\nexport function cap(n: number) { return Math.min(n, LIMIT); }\n", "What value is LIMIT?", ["250"]),
+    ("icon.svg", "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><title>Lighthouse logo</title><rect width='10' height='10'/></svg>",
+     "What is the title of this SVG?", ["lighthouse"]),
+    ("data.tsv", "city\tpeople\nOslo\t709000\nBergen\t289000\n", "How many people live in Bergen according to the file?", ["289000"]),
+]
+
+
+@check("live.read-text-types", "live")
+def read_text_types(x):
+    """TXT, YAML, TOML, XML, HTML, SQL, log, INI, TypeScript, SVG and TSV, one chat each."""
+    need_live(x)
+    bad = []
+    for name, content, q, words in TEXT_FORMATS:
+        _, _, a = new_chat(x, "read " + name, q + " Answer from the attached file, in a few words.", docs=[doc(name, content)])
+        if not has(text_of(a), *words):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, f"{len(bad)} of {len(TEXT_FORMATS)} formats answered wrong: " + "; ".join(bad)
+
+
+@check("live.read-odt", "live")
+def read_odt(x):
+    need_live(x)
+    from .live_util import make_odt
+    _, _, a = new_chat(x, "read odt", "What colour is the van in the attached document? Reply with the colour only.",
+                       docs=[doc("fleet.odt", make_odt(["Fleet notes", "The delivery van is painted TEAL."]))])
+    expect(a, "teal")
+
+
+@check("live.read-jpg", "live")
+def read_jpg(x):
+    need_live(x)
+    from .live_util import OTTER_JPG
+    cid, ch, a = new_chat(x, "read jpg", "What word is written in this photo? Reply with the word only.",
+                          images=[{"name": "photo.jpg", "data": "".join(OTTER_JPG)}], node=vision_node(x))
+    expect(a, "otter")
+
+
+@check("live.read-audio", "live")
+def read_audio(x):
+    """Audio files are turned into 16 kHz WAV by the browser and transcribed on a node. The runner makes the WAV with macOS `say`."""
+    import os, shutil, subprocess, tempfile
+    if not shutil.which("say"):
+        raise Skip("no `say` command on the runner (macOS) to make a spoken WAV")
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "s.wav")
+        subprocess.run(["say", "-o", f, "--data-format=LEI16@16000", "--channels=1", "The meeting moves to Thursday at noon."], check=True, timeout=60)
+        wav = open(f, "rb").read()
+    from .live_util import b64
+    code, res = x.call("POST", "/api/speech/transcribe", {"audio": b64(wav)}, timeout=300)
+    if code == 503:
+        raise Skip("no node can transcribe: " + str((res or {}).get("error"))[:120])
+    assert code == 200, f"transcribe returned {code}: {str(res)[:200]}"
+    t = (res or {}).get("text", "")
+    assert has(t, "thursday"), f"the transcript lacks Thursday: {t!r}"
+
+
+@check("live.unsupported-types", "live")
+def unsupported_types(x):
+    """Popular formats Outpost may not read (PowerPoint, zip, EPUB, RTF, old Word, MP4) must either be refused with a clear message or,
+    once a reader exists, be accepted (a read check for that type belongs in this file then). Never a crash or a silent empty read."""
+    from .live_util import make_pptx, hold_models
+    hold_models(x)  # an accepted file starts an answer
+    gaps = []
+    for name, data in [("deck.pptx", make_pptx("Slide one")), ("bundle.zip", b"PK\x05\x06" + b"\0" * 18), ("book.epub", b"PK\x05\x06" + b"\0" * 18),
+                       ("letter.rtf", b"{\\rtf1 hello}"), ("old.doc", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("clip.mp4", b"\0\0\0\x18ftypmp42" + b"\0" * 20)]:
+        code, res = x.call("POST", "/api/chats", {"text": f"{x.name}: read this", "node": "auto", "docs": [doc(name, data)]})
+        if code == 200:
+            cid = res.get("id")
+            x.later(lambda cid=cid: x.call("DELETE", f"/api/chats/{cid}"), "delete chat")
+            x.call("POST", f"/api/chats/{cid}/stop", {})
+            x.call("POST", f"/api/chats/{cid}/meta", {"title": f"{x.name} accepted {name}"})
+            x.lab.say("info", f"  {name}: accepted (Outpost reads it now; add a read check)")
+        elif code != 400 or not (res or {}).get("error"):
+            gaps.append(f"{name}: {code} {str(res)[:80]}")
+        else:
+            x.lab.say("info", f"  {name}: refused: {res['error'][:100]}")
+    assert not gaps, "; ".join(gaps)
+
+
+@check("live.edit-yaml", "live")
+def edit_yaml(x):
+    src = "service:\n  name: api\n  replicas: 2\n  env:\n    LOG_LEVEL: info\n"
+    a, files = _edit(x, "edit yaml", "In deploy.yaml set replicas to 5 and add the environment variable FEATURE_X: \"on\" under env. "
+                     "Keep everything else. Write the result to out/deploy.yaml.", [doc("deploy.yaml", src)])
+    _, data = pick(files, ".yaml", ".yml")
+    t = data.decode("utf-8", "replace")
+    assert "replicas: 5" in t, "replicas is not 5"
+    assert "FEATURE_X" in t and "LOG_LEVEL: info" in t and "name: api" in t, f"an edit is missing or a key was lost: {t[:300]!r}"
+
+
+@check("live.edit-html", "live")
+def edit_html(x):
+    src = "<html><body><h1>Menu</h1><ul><li>Soup</li><li>Salad</li></ul></body></html>\n"
+    a, files = _edit(x, "edit html", "In menu.html add a list item Pie after Salad and change the heading to Today's menu. "
+                     "Write the result to out/menu.html.", [doc("menu.html", src)])
+    _, data = pick(files, ".html", ".htm")
+    t = data.decode("utf-8", "replace")
+    assert "<li>Pie</li>" in t.replace(" ", "") or "Pie" in t, "no Pie item"
+    assert "Today" in t and "Soup" in t and "Salad" in t, f"an edit is missing or an item was lost: {t[:300]!r}"
