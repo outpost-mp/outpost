@@ -1,6 +1,9 @@
 package main
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 // The web UI has no inline scripts, inline event handlers or style attributes (web/ keeps to
 // that; TestWebHasNoInlineCode checks it), so the policy needs no 'unsafe-inline'. Node WebSockets
@@ -23,6 +26,38 @@ func secureHeaders(next http.Handler) http.Handler {
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		// Notifications use the Notification API, which this policy does not cover.
 		h.Set("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=(), usb=()")
+		if crossSiteSessionWrite(r) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"this request came from another web page, not from Outpost; open Outpost and try again there"}` + "\n"))
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// crossSiteSessionWrite reports a request that changes something and that the browser itself says was not made
+// by an Outpost page (Sec-Fetch-Site, which a page's script cannot set), when it either carries the sign-in
+// cookie or goes to the web UI's own API under /api/ (which includes signing in, first-run setup and invite
+// links, where there is no cookie yet). The cookie is SameSite=Strict, which already keeps other sites out; but
+// to a browser a "site" is wider than an origin: another program on the same host name or address (a different
+// port), or on a sibling name of the same domain, is the same site and its pages' requests carry the cookie. No
+// Outpost page makes such a request, so it is refused before any handler sees it. The model APIs (/v1,
+// /anthropic, /ollama, /mcp) stay open to pages of the origins listed in Settings: they send a token, not the
+// cookie. Programs that are not browsers send no Sec-Fetch-Site. Reads are left alone (links and reloads are reads).
+func crossSiteSessionWrite(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "same-origin", "none": // not a browser (or an old one), an Outpost page, or typed by the person
+		return false
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		return true
+	}
+	_, err := r.Cookie("outpost_session")
+	return err == nil
 }

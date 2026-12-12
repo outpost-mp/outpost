@@ -28,6 +28,12 @@ a few people you invited.
    handler). The MCP server sees the whole cluster's tasks, so it refuses non-admins. The `/v1` APIs only run models; chats
    continued with `previous_response_id` belong to the token's owner.
 6. **Paid cloud models** are refused for people without the permission, in the planner choice and in chat and web search.
+7. **Requests from other web pages.** The session cookie is `SameSite=Strict`, so pages of other sites cannot use it. Another
+   program on the same host name or address (a different port) counts as the same site to a browser, so on top of that every
+   request that changes something and is marked by the browser as coming from another origin (`Sec-Fetch-Site`) is refused
+   with 403 before any handler runs when it carries the cookie or goes to `/api/` (so sign-in, first-run setup and invite
+   links are covered too; `crossSiteSessionWrite` in `security_headers.go`). The model APIs with a token from a page of an
+   allowed origin, and programs that are not browsers, are not affected.
 
 ## Found while writing this page (not fixed here)
 
