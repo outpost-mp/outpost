@@ -63,7 +63,8 @@ def read_image(x):
 def _edit(x, label, text, docs):
     need_live(x)
     need_exec(x)
-    cid, _, a = new_chat(x, label, RUN + text, docs=docs, run_code=True)
+    extra = {"docs": docs} if docs else {}
+    cid, _, a = new_chat(x, label, RUN + text, run_code=True, **extra)
     need_run(a)
     files = run_files(x, cid, a)
     x.lab.say("info", f"  {label}: {len(a.get('runs') or [])} run(s), files back: {', '.join(files) or 'none'} (model {a.get('model')})")
@@ -222,15 +223,37 @@ def read_audio(x):
     assert has(t, "thursday"), f"the transcript lacks Thursday: {t!r}"
 
 
+@check("live.read-slides-books-archives", "live")
+def read_slides_books_archives(x):
+    """PowerPoint, OpenDocument slides, EPUB, RTF and zip (readers added in PR 584), one chat each."""
+    need_live(x)
+    from .live_util import make_pptx, make_odp, make_epub, make_zip
+    cases = [
+        ("launch.pptx", make_pptx(["Roadmap", "The launch city is LISBON"]), "Which city is the launch in, according to the slides?", ["lisbon"]),
+        ("budget.odp", make_odp(["Intro", "The travel budget is 880 euros"]), "What is the travel budget in the slides?", ["880"]),
+        ("salt-road.epub", make_epub("The Salt Road", ["Chapter one begins at the harbour.", "The captain is called Orrin Vale."]),
+         "What is the captain called in this book?", ["orrin"]),
+        ("memo.rtf", b"{\\rtf1\\ansi The gate code is 5521.\\par Second line.}", "What is the gate code in the memo?", ["5521"]),
+        ("project.zip", make_zip({"docs/readme.txt": "Project Heron", "data/prices.csv": "item,price\nlamp,31\n"}),
+         "What does the lamp cost according to the files in the zip?", ["31"]),
+    ]
+    bad = []
+    for name, data, q, words in cases:
+        _, _, a = new_chat(x, "read " + name, q + " Answer in a few words.", docs=[doc(name, data)])
+        if not has(text_of(a), *words):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, f"{len(bad)} of {len(cases)} formats answered wrong: " + "; ".join(bad)
+
+
 @check("live.unsupported-types", "live")
 def unsupported_types(x):
-    """Popular formats Outpost may not read (PowerPoint, zip, EPUB, RTF, old Word, MP4) must either be refused with a clear message or,
-    once a reader exists, be accepted (a read check for that type belongs in this file then). Never a crash or a silent empty read."""
-    from .live_util import make_pptx, hold_models
+    """Formats Outpost does not read (old PowerPoint and Word, RAR, 7z, tar.gz, MP4) must be refused with a clear message, never a crash or a
+    silent empty read. When one becomes readable it is reported, and a read check for it belongs above."""
+    from .live_util import hold_models
     hold_models(x)  # an accepted file starts an answer
     gaps = []
-    for name, data in [("deck.pptx", make_pptx("Slide one")), ("bundle.zip", b"PK\x05\x06" + b"\0" * 18), ("book.epub", b"PK\x05\x06" + b"\0" * 18),
-                       ("letter.rtf", b"{\\rtf1 hello}"), ("old.doc", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("clip.mp4", b"\0\0\0\x18ftypmp42" + b"\0" * 20)]:
+    for name, data in [("deck.ppt", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("old.doc", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("bundle.rar", b"Rar!\x1a\x07\x00" + b"\0" * 20),
+                       ("bundle.7z", b"7z\xbc\xaf\x27\x1c" + b"\0" * 20), ("bundle.tar.gz", b"\x1f\x8b\x08" + b"\0" * 20), ("clip.mp4", b"\0\0\0\x18ftypmp42" + b"\0" * 20)]:
         code, res = x.call("POST", "/api/chats", {"text": f"{x.name}: read this", "node": "auto", "docs": [doc(name, data)]})
         if code == 200:
             cid = res.get("id")
@@ -265,3 +288,74 @@ def edit_html(x):
     t = data.decode("utf-8", "replace")
     assert "<li>Pie</li>" in t.replace(" ", "") or "Pie" in t, "no Pie item"
     assert "Today" in t and "Soup" in t and "Salad" in t, f"an edit is missing or an item was lost: {t[:300]!r}"
+
+
+# ---- second batch of formats (2026-12-12 loop): more code and config types, WebP, and files made from scratch ----
+
+CODE_FORMATS = [
+    ("events.jsonl", '{"id": 1, "kind": "start"}\n{"id": 2, "kind": "crash", "host": "web-3"}\n{"id": 3, "kind": "stop"}\n', "Which host had the crash event?", ["web-3"]),
+    ("app.env", "DB_HOST=db.example.local\nDB_POOL=17\nDEBUG=false\n", "What is the DB pool size?", ["17"]),
+    ("Dockerfile", "FROM debian:12-slim\nEXPOSE 7070\nCMD [\"/app/run\"]\n", "Which port does the image expose?", ["7070"]),
+    ("Makefile", "build:\n\tgo build -o bin/fennec ./cmd/fennec\n", "What is the name of the built binary?", ["fennec"]),
+    ("lib.rs", "pub const RETRIES: u32 = 9;\npub fn retries() -> u32 { RETRIES }\n", "What is RETRIES set to?", ["9"]),
+    ("Main.java", "public class Main { static final String GREETING = \"Hej Saga\"; }\n", "What is the greeting?", ["saga"]),
+    ("tool.rb", "TIMEOUT_SECONDS = 45\ndef run; sleep TIMEOUT_SECONDS; end\n", "How many seconds is the timeout?", ["45"]),
+    ("api.proto", "syntax = \"proto3\";\nmessage Parcel { string barcode = 1; int32 weight_grams = 2; }\n", "Which field holds the weight?", ["weight_grams"]),
+    ("change.diff", "--- a/conf.txt\n+++ b/conf.txt\n@@ -1 +1 @@\n-workers=4\n+workers=12\n", "What does the diff change workers to?", ["12"]),
+    ("notes.rst", "Release notes\n=============\n\nThe codename of this release is *Tamarind*.\n", "What is the release codename?", ["tamarind"]),
+    ("paper.tex", "\\documentclass{article}\\begin{document}\\title{Moss growth on north walls}\\end{document}\n", "What is the title of the paper?", ["moss"]),
+    ("bracket.scad", "width = 64;\ncube([width, 10, 3]);\n", "How wide is the bracket in this OpenSCAD file?", ["64"]),
+]
+
+
+@check("live.read-code-types", "live")
+def read_code_types(x):
+    """JSONL, .env, Dockerfile, Makefile, Rust, Java, Ruby, Protocol Buffers, diff, reStructuredText, LaTeX and OpenSCAD, one chat each."""
+    need_live(x)
+    bad = []
+    for name, content, q, words in CODE_FORMATS:
+        _, _, a = new_chat(x, "read " + name, q + " Answer from the attached file, in a few words.", docs=[doc(name, content)])
+        if not has(text_of(a), *words):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, f"{len(bad)} of {len(CODE_FORMATS)} formats answered wrong: " + "; ".join(bad)
+
+
+@check("live.read-webp", "live")
+def read_webp(x):
+    need_live(x)
+    from .live_util import BADGER_WEBP
+    _, _, a = new_chat(x, "read webp", "What word is written in this picture? Reply with the word only.",
+                       images=[{"name": "sign.webp", "data": "".join(BADGER_WEBP)}], node=vision_node(x))
+    expect(a, "badger")
+
+
+@check("live.make-docx", "live")
+def make_docx_new(x):
+    """A Word file made from scratch: Run code writes out/letter.docx and Outpost hands it back."""
+    a, files = _edit(x, "make docx", OFFICE + "Write a short Word letter to out/letter.docx: a heading \"Welcome, Ines\", then a paragraph saying "
+                     "her desk is number 42 on floor 3.", [])
+    _, data = pick(files, ".docx")
+    t = zip_text(data, "word/")
+    assert has(t, "welcome", "ines", "42"), f"the letter lacks the heading or the desk number: {t[:300]!r}"
+
+
+@check("live.make-xlsx", "live")
+def make_xlsx_new(x):
+    """A spreadsheet made from a CSV: Run code writes out/report.xlsx with the rows and a total."""
+    src = "region,sales\nNorth,120\nSouth,95\nEast,210\n"
+    a, files = _edit(x, "make xlsx", OFFICE + "Turn sales.csv into an Excel workbook out/report.xlsx with the same rows and a last row Total "
+                     "with the sum of sales.", [doc("sales.csv", src)])
+    _, data = pick(files, ".xlsx")
+    t = zip_text(data, "xl/")
+    assert has(t, "north", "east", "total", "425"), f"the workbook lacks the rows or the total 425: {t[:300]!r}"
+
+
+@check("live.edit-odt-to-md", "live")
+def odt_to_md(x):
+    """Convert between formats: an OpenDocument file to Markdown."""
+    from .live_util import make_odt
+    a, files = _edit(x, "odt to md", "Convert minutes.odt to Markdown: the first line becomes a # heading and the rest stay as paragraphs. "
+                     "Write it to out/minutes.md.", [doc("minutes.odt", make_odt(["Board minutes", "The budget was approved.", "Next meeting in June."]))])
+    _, data = pick(files, ".md")
+    t = data.decode("utf-8", "replace")
+    assert "# Board minutes" in t and "approved" in t and "June" in t, f"the Markdown lacks the heading or the text: {t[:300]!r}"

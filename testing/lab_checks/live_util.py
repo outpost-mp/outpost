@@ -369,10 +369,45 @@ def make_odt(paragraphs):
                                 f"<office:body><office:text>{body}</office:text></office:body></office:document-content>"})
 
 
-def make_pptx(text):
-    """Just enough of a PowerPoint file to be recognised as one (Outpost does not read slides yet)."""
-    return _zip({"[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
-                 "ppt/slides/slide1.xml": f'<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><a:t xmlns:a="x">{_esc(text)}</a:t></p:sld>'})
+def make_pptx(slides, notes=None):
+    """A minimal PowerPoint file: one slide per text (slideN.xml in number order; no presentation order list), optional notes for slide 1."""
+    a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+    parts = {"[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                                    '<Default Extension="xml" ContentType="application/xml"/></Types>',
+             "ppt/presentation.xml": f'<?xml version="1.0"?><p:presentation {a}><p:sldIdLst/></p:presentation>'}
+    for i, t in enumerate(slides):
+        parts[f"ppt/slides/slide{i + 1}.xml"] = (f'<?xml version="1.0"?><p:sld {a}><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{_esc(t)}</a:t>'
+                                                 "</a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>")
+    return _zip(parts)
+
+
+def make_odp(slides):
+    """A minimal OpenDocument presentation: one draw:page per text."""
+    pages = "".join(f'<draw:page draw:name="p{i + 1}"><draw:frame><draw:text-box><text:p>{_esc(t)}</text:p></draw:text-box></draw:frame></draw:page>'
+                    for i, t in enumerate(slides))
+    return _zip({"mimetype": "application/vnd.oasis.opendocument.presentation",
+                 "content.xml": '<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+                                'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+                                f'office:version="1.2"><office:body><office:presentation>{pages}</office:presentation></office:body></office:document-content>'})
+
+
+def make_epub(title, chapters):
+    """A minimal EPUB book: container, package with a spine, one XHTML page per chapter text."""
+    items = "".join(f'<item id="c{i}" href="ch{i}.xhtml" media-type="application/xhtml+xml"/>' for i in range(len(chapters)))
+    spine = "".join(f'<itemref idref="c{i}"/>' for i in range(len(chapters)))
+    parts = {"mimetype": "application/epub+zip",
+             "META-INF/container.xml": '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                                       '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+             "OEBPS/content.opf": '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                                  f"<dc:title>{_esc(title)}</dc:title></metadata><manifest>{items}</manifest><spine>{spine}</spine></package>"}
+    for i, t in enumerate(chapters):
+        parts[f"OEBPS/ch{i}.xhtml"] = f'<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>{_esc(t)}</p></body></html>'
+    return _zip(parts)
+
+
+def make_zip(files):
+    """A zip of {path: text}."""
+    return _zip(files)
 
 
 def zip_text(data, prefix):
@@ -478,4 +513,24 @@ OTTER_JPG = (
     "LAAD4j/gRPRX6H2AOYiwaH/Fqb9sd2GG+gAeap+C5v1D+yp6QBzEDp0AcxGcwV440r2hp0CABzZVPCs569/aU6TAE10Nfw1W9OF9HFKAAhekOh8TYliu"
     "hMtLTd40K25FVf3m+5f0VD4wBXOJMSwXRX5ZaZ+xjX3Iirsd7lt7rl3AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
     "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH//Z"
+)
+
+# The word BADGER as a WebP picture (same way).
+BADGER_WEBP = (
+    "UklGRk4FAABXRUJQVlA4IEIFAABwKQCdASpAAWQAPtFirE6oJaSiJjL7MQAaCWlu4XHhG/Np8o/3b8WvCLHh1lvsx+5/KDkLlJ2VO9P/nvRTSoaAH8o/"
+    "xv6pex5oG+tuAx+0Zd19N9mLeSYp61xwfgKYeFyqfH7e08qEGgECFI0v/SFBlISr1mgRyDXZ+VmUL5/Z5TwGZi6UIbOa0pyBRDPCf9lEY4r9BCT5+Um7"
+    "QUY/bzqgM0AMdgo/YHUpINuWIifLcsnMFHcqVbppB/2WVP645WjmlzPMa+LhtFnrOcYkU0yVd7y4X329bl0nxnJKih1Bry2BihCHyKgrrbu+MQVN2NUe"
+    "3xEc+AE1hlA2euxZ9OZjzZKLXeKkp7RzA56hxjXr6fKYEJSAWondnyLpN/EDfNoBqIOuDnoRouNskOMMHi3O4v/Zmojft/LOo/N0LX04AoiZzVUa+m+z"
+    "FvJMU9a44TDBsWUAAP7+SDziTUzb+pi3KN+tD9da9YYuMINp4MpR6P2/nYCV6yo/ESQJaWavXNMgH9vbErKSkUJvhxbRIAiTnEHz7aeozBZmQsUD9KAc"
+    "JKbmKVfbNtqBPY+Qx+1WNUd579OcFR67hLbEgDTwovldUYpdgSwyOfxKLLjg5EyNdLDB5+3V5JSn/MrXqczFZurzy0CfsJPUwVmqIV9qWe3s12dNL4XX"
+    "6+hgSyq8bnyBOIlUs8ks31Ci0fB9ofvCTZlvjkLte0P7wSXlciya6s/qK+qByO7ZS5Mqz79YZODW7OfDp5Z84Wkm81ziea+LM+aNqgOeGR4lJIrcKsmy"
+    "JICVshrRQBZejE0b5iZU/qsf2sL6YJsq35cHZztPyboV/n1+/GYf2Dh97XwEyPGhMgcQzJHA4JpCgMzQ8w0yLJdlKU7riLc9iY3kABijnpEXi+GlIyFf"
+    "m3kFYbjgBKVMUTd4BAkVzWfLcGgZfmCzxPAIVFZLbp7/BRT++LNxiygqFG4fwa2j9uqIM4GiZoXtH8nH4ZFUK5j7LZkj6Im7V5JT7kmlER7yuPx3V3/x"
+    "5J2fv95OxbdAh346FxBrplHTd0K/z6wPXxd+3xfgyhSpqa15hK9FVyOLNNSa4Pm1+a81oU1MS+ASJlWfW2+AO4MRlftDaaLlOOa/duwmwSYSc/3Z02f8"
+    "nEYJutKS04j3nRY9P8/Om994z0186qx/1rEegucpmfZcX6sxJkswqzW+1/WL0ZHdEP6pqA/RnvaCiWyJgRP6ZlKcp6s3bOjrgXmd31808luRg2kfM9wd"
+    "camuOJse4uOQS8/IQGl4dEzDPkLKAIhiR4h4j5qBU0kpqtW7KhP5cGsSYi+DVsOybrflNq4CajHxUoRkVc74WBJp9dod0huxgfcAio/Y2l0ZZ9cgEFL4"
+    "Zs6hKlnvG+kRL3OaB2xJc3MoPntxsbF3vjayaxKDCmSB8+8cEGX5ph5xtb/3A/+d/L/upZCrZhSgXJc9T4pyG1QsSNuTSKaeIn84fabrQ/xhKxXVmiNE"
+    "SKz8K2gGlGg0titTRID6Fm3PyJ/s87vG04tJCa1R4MkTaTNHBLdI+mFiLuKjwOceE0/MOxLf1d8Q5RQRsV6z389vGWKI1QL0hitddmGDP9Apv2AdRk0o"
+    "ylQU7aKvVzyzJJj/vj4IInLHJgHdk1r6S5YB0H8laEYddu1LHVm9Swqk2C14ScvTAiMidZws2ApF3P2SzXIJ1cUt8sU02po50lXf35h9BOkEwbX4i+XA"
+    "oLi91ZZYnGIMw3t46rMmSxX40T3M9cLYsIRstYI9kFYgdLIZ8PZ496fqrgyo4TDHYt6xuvCuLQbgAAAAAA=="
 )
