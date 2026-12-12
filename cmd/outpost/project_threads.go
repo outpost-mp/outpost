@@ -169,6 +169,7 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 	}
 	par.mu.Lock()
 	owner, node, parent, runCode, instr := par.Owner, par.Node, par.ParentID, par.RunCode, par.Instructions
+	netOpen := par.NetOpen
 	stashes := append([]string(nil), par.Stashes...)
 	par.mu.Unlock()
 	if parent != "" {
@@ -181,7 +182,7 @@ func (c *Controller) startProjectThreads(p *Project, parentID string, blocks []t
 	for _, b := range blocks {
 		now := time.Now()
 		ch := &Chat{ID: newID("chat"), Owner: owner, Title: b.title, Node: node, ProjectID: p.ID, ParentID: parentID,
-			RunCode: runCode, Instructions: instr, Stashes: stashes, Created: now, Updated: now, dir: c.chatsDir()}
+			RunCode: runCode, NetOpen: netOpen, Instructions: instr, Stashes: stashes, Created: now, Updated: now, dir: c.chatsDir()}
 		c.chatMu.Lock()
 		if err := c.chatRoomLocked(owner, true); err != nil {
 			c.chatMu.Unlock()

@@ -288,8 +288,9 @@ func (c *Controller) nodeSettingsLocked(n *NodeRec) NodeSettings {
 		IdleUnloadS: int(idle / time.Second), YieldGPU: n.yieldOn(),
 		Sandbox:      effectiveSandbox(c.settings.Sandbox, n.Sandbox),
 		StorageLimit: int64(n.StorageLimitGB * (1 << 30)), StorageFull: n.StorageFull, LocalOnly: c.settings.LocalOnly,
-		SleepAfterS:  int(sleepAfterOf(n) / time.Second),
-		KeepFreeVRAM: n.keepFreeVRAM(), KeepFreeRAM: n.keepFreeRAM(), EngineIdle: n.EngineIdle}
+		EngineNetLock: normOwnNet(c.settings.OwnNet) != ownNetOff,
+		SleepAfterS:   int(sleepAfterOf(n) / time.Second),
+		KeepFreeVRAM:  n.keepFreeVRAM(), KeepFreeRAM: n.keepFreeRAM(), EngineIdle: n.EngineIdle}
 }
 
 // pushNodeSettings sends every connected node its settings again.

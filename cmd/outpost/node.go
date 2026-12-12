@@ -107,6 +107,7 @@ type Node struct {
 	metalFailed string                 // the Metal build kept failing to start on this Mac (until restart)
 	keepVRAM    atomic.Int64           // GPU memory the owner keeps free for other programs, bytes (keepfree.go)
 	keepRAM     atomic.Int64           // RAM likewise
+	netLock     atomic.Bool            // model programs start behind the network lock (node_quiet.go)
 	storageMax  int64                  // storage limit in bytes from the controller; 0 = none
 	storageFull string                 // "" removes old models at the limit, "refuse" refuses
 	limitNote   string                 // last model copy refused by the limit, shown on the node card
@@ -719,6 +720,7 @@ func (n *Node) applySettings(s NodeSettings) {
 	n.storageMax, n.storageFull = s.StorageLimit, s.StorageFull
 	n.sleepSet(time.Duration(s.SleepAfterS) * time.Second)
 	netguard.SetOn(s.LocalOnly)
+	n.netLock.Store(s.EngineNetLock)
 }
 
 func (n *Node) runningIDs() []string {
@@ -762,6 +764,7 @@ func (n *Node) hello() Hello {
 		Features:    nodeFeatures,
 		Tools:       n.toolInventory(false), Shell: nodeShell(),
 		Sandbox: n.sandboxMode(), SandboxLayers: sandboxLayers(n.sandboxMode()),
+		NetLock: netLockState(),
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
 		n.mu.Lock()

@@ -240,6 +240,16 @@ func LooksDenied(exit int, stdout, stderr string) bool {
 // controller to turn the network on for those steps only.
 var networkCommandRe = regexp.MustCompile(`(?i)\b(go (get|mod download|mod tidy|install|work sync)|npm (i|install|ci|add|update)|npx |pnpm (i|install|add)|yarn( install| add)?|pip3? (install|download)|uv (pip|sync|add|venv|run|python)|python3? -m pip|poetry install|cargo (fetch|build|install|add)|apt(-get)? |git (clone|fetch|pull|ls-remote)|curl |wget |bundle install|composer install|mvn |gradle|dotnet restore)\b`)
 
+// installCommandRe is the narrower list used when commands a model runs are kept off the network
+// (package main, ownnet.go): package managers and source fetches, but not curl, wget, npx or uv run,
+// which reach whatever address the command names.
+var installCommandRe = regexp.MustCompile(`(?i)\b(go (get|mod download|mod tidy|install|work sync)|npm (i|install|ci|add|update)|pnpm (i|install|add)|yarn( install| add)?|pip3? (install|download)|uv (pip|sync|add|venv|python)|python3? -m pip|poetry install|cargo (fetch|build|install|add)|apt(-get)? |git (clone|fetch|pull|ls-remote)|bundle install|composer install|mvn |gradle|dotnet restore)\b`)
+
+// InstallCommand reports whether a command installs packages or fetches source.
+func InstallCommand(argv []string) bool {
+	return installCommandRe.MatchString(strings.Join(argv, " "))
+}
+
 func NeedsNetwork(argv []string) bool {
 	return networkCommandRe.MatchString(strings.Join(argv, " "))
 }

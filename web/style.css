@@ -776,6 +776,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .nset-stor { margin-bottom: 4px; }
 .nset-all { width: 100%; margin-top: 16px; }
 .nset-foot { margin-top: 12px; }
+.ownnet-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .nset-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
 .nset-seg button { border: 0; border-radius: 0; padding: 3px 10px; font-size: 12.5px; background: transparent; color: var(--muted); }
 .nset-seg button + button { border-left: 1px solid var(--line); }

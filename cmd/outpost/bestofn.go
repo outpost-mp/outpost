@@ -391,7 +391,7 @@ func (c *Controller) syntaxCheck(ctx context.Context, t *Task, spec PlanSubtask,
 	if c.execStub != nil {
 		out, err = c.execStub(ctx, node, c.execArgv(node, cmds...), inputs)
 	} else {
-		out, _, err = c.runExecJob(ctx, node, c.execArgv(node, cmds...), inputs, t.Title+" · syntax check "+spec.ID, bonCheckTime)
+		out, _, err = c.runExecJob(c.taskCodeNet(ctx, t), node, c.execArgv(node, cmds...), inputs, t.Title+" · syntax check "+spec.ID, bonCheckTime)
 	}
 	if err != nil {
 		return true, "" // the check itself failed to run

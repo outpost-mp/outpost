@@ -86,3 +86,12 @@ programs is skipped silently where the node cannot do it.
 - An attached server (Strata, others) is not started by Outpost and is not confined.
 - DNS look-ups made by Outpost itself still go to the configured DNS server.
 - Windows and macOS model programs are quiet (step 1) but not confined until step 3.
+
+## What was built (step 2)
+
+Built as planned, with these differences: vLLM is **not** behind the network lock (its worker processes use
+loopback TCP ports Outpost does not know, and Landlock rules go by port, not address); the lock limits
+connecting only, not listening; a node that cannot close the network for a command runs it as before
+instead of refusing it; the per-chat switch is called **Internet for code** and is shown when the chat has
+Run code on or belongs to a project. Chat Run code keeps its network closed in every mode, except in a
+chat the owner opened under Per chat.

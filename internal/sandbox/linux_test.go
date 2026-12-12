@@ -294,3 +294,58 @@ func TestSandboxDevNarrowed(t *testing.T) {
 		t.Error("a sandboxed job created a file in /dev")
 	}
 }
+
+// A model program behind the network lock: it can listen and be reached on loopback, connect to
+// an allowed port, and nothing else: no other TCP port, no UDP (so no DNS), and its environment
+// and inherited files are untouched.
+func TestNetLock(t *testing.T) {
+	if ok, why := NetLockAvailable(); !ok {
+		t.Skip("no network lock here: " + why)
+	}
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not found")
+	}
+	okLn, _ := net.Listen("tcp", "127.0.0.1:0")
+	badLn, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer okLn.Close()
+	defer badLn.Close()
+	okPort, badPort := okLn.Addr().(*net.TCPAddr).Port, badLn.Addr().(*net.TCPAddr).Port
+	script := fmt.Sprintf(`
+import socket, os
+def tcp(p):
+    try:
+        socket.create_connection(("127.0.0.1", p), 2).close(); return "ok"
+    except OSError as e: return "no"
+def udp():
+    try:
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close(); return "ok"
+    except OSError as e: return "no"
+def listen():
+    try:
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(1); s.close(); return "ok"
+    except OSError as e: return "no"
+def unix():
+    try:
+        socket.socketpair()[0].close(); return "ok"
+    except OSError as e: return "no"
+print("allowed=" + tcp(%d), "other=" + tcp(%d), "udp=" + udp(), "listen=" + listen(), "unix=" + unix(), "env=" + os.environ.get("OUTPOST_KEY", ""))
+`, okPort, badPort)
+	cmd := exec.Command(py, "-c", script)
+	cmd.Env = append(os.Environ(), "OUTPOST_KEY=kept")
+	if err := WrapNetLock(cmd, []int{okPort}); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range cmd.Args {
+		if strings.Contains(a, "kept") {
+			t.Fatal("the environment leaked onto the command line")
+		}
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got, want := strings.TrimSpace(string(out)), "allowed=ok other=no udp=no listen=ok unix=ok env=kept"; got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}

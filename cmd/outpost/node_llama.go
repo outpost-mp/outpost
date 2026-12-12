@@ -764,7 +764,8 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	}
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
-	cmd.WaitDelay = 5 * time.Second // don't hang on output pipes a stray child keeps open
+	cmd.WaitDelay = 5 * time.Second                // don't hang on output pipes a stray child keeps open
+	l.n.lockEngineNet(cmd, addrPorts(rpcAddrs)...) // it may still reach the pooling helpers
 	if err := cmd.Start(); err != nil {
 		stopRPCForwards(fwds)
 		l.n.kvAfterStop(kv)

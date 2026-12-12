@@ -213,6 +213,7 @@ func (r *rpcMgr) launch(bin, bind string, cfg rpcConfig, restarts, wantGen int) 
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
 	cmd.WaitDelay = 5 * time.Second
+	r.n.lockEngineNet(cmd) // it only listens, on 127.0.0.1 behind the gatekeeper
 	if err := cmd.Start(); err != nil {
 		return err
 	}
