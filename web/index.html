@@ -397,7 +397,7 @@
       <aside id="node-drawer" class="nd hidden" role="region" aria-label="Node details"></aside>
       <div class="section-head"><h2>Recent jobs</h2><span class="sub u2 hide-ph">every model call and command sent to a node</span><span class="spacer"></span>
         <select id="jobs-node" class="jobs-sel hidden" aria-label="Show jobs on node"><option value="">All nodes</option></select>
-        <select id="jobs-status" class="jobs-sel" aria-label="Show jobs with status"><option value="">Any status</option><option value="running">Running</option><option value="failed">Failed</option><option value="succeeded">Succeeded</option></select></div>
+        <select id="jobs-status" class="jobs-sel" aria-label="Show jobs with status"><option value="">Any status</option><option value="running">Running</option><option value="failed">Failed</option><option value="succeeded">Succeeded</option></select><label class="check jobs-bg" title="Chat titles, memory notes, benchmarks and update checks"><input type="checkbox" id="jobs-bg"> Background</label></div>
       <div id="jobs"></div>
     </section>
 
@@ -565,7 +565,7 @@
           <label class="check"><input type="checkbox" id="set-mem-suggest"> Suggest new memories after an answer (one small extra call on the same node)</label>
           </div>
           <label class="check"><input type="checkbox" id="pref-recall"> Let chats look up my past chats and memory</label>
-          <p class="hint">Off by default. A model on your nodes can then search and open your own earlier chats and read your memory when you mention earlier work or ask for a skill made from it. Each lookup shows under the answer; nothing is sent to Claude or OpenRouter.</p>
+          <p class="hint">Off by default. A model on your nodes can then search and open your own earlier chats and read your memory when you mention earlier work or ask for a skill made from it. Each lookup shows under the answer; nothing is sent to Claude or OpenRouter. With an embedding model on the Models page it also finds chats by meaning, not only by their words.</p>
           <div id="mem-list" class="mem-list"></div>
           <div class="mem-add">
             <input id="mem-new" maxlength="300" placeholder="Add a fact, for example The home lab uses Gitea for CI mirrors." aria-label="New memory">
@@ -635,7 +635,7 @@
           <p class="hint" id="set-ownnet-mode"></p>
           <p class="hint"><b>Never blocked:</b> web search, connectors, downloads you start, tasks and their package installs, Claude and OpenRouter, pooling. <b>Always off:</b> usage reporting and update checks by model programs and build tools.</p>
           <p class="hint hidden" id="set-ownnet-nodes"></p>
-          <p class="hint">Takes effect the next time a model loads. Not covered: vLLM and model servers you attached yourself. To block every connection outside your network, use Local-only mode above.</p>
+          <p class="hint">A loaded chat model restarts with the new choice once no answer is running. Not covered: vLLM and model servers you attached yourself. To block every connection outside your network, use Local-only mode above.</p>
         </div>
         </div>
         <div class="section-head"><h2>Password</h2></div>

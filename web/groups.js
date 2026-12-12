@@ -1,7 +1,7 @@
 'use strict';
 // Sidebar groups (groups.go). Loads after app.js and shares its globals.
 // The sidebar list is Pinned, then one collapsible section per group, then No group.
-// Inside a group, items are ordered by status (statusRank in app.js), newest first.
+// Inside a group, working, waiting and failed items come first by status (statusRank in app.js); finished tasks and idle chats follow newest first under date headings (sideDayBucket).
 // Tasks and chats both live in it. Move an item into a group by dragging its row onto
 // a group, or from the row's menu: Move to group ▸.
 
@@ -53,6 +53,16 @@ function groupHeadHTML(g, count, needs, closed) {
 }
 
 // renderSideTasks draws the sidebar list. A rename or a drag in progress must survive polling.
+// sideDayBucket names the date heading a finished task or idle chat sits under in the sidebar.
+function sideDayBucket(t) {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const day = 864e5, start = d0.getTime();
+  if (t >= start) return 'Today';
+  if (t >= start - day) return 'Yesterday';
+  if (t >= start - 7 * day) return 'Previous 7 days';
+  if (t >= start - 30 * day) return 'Previous 30 days';
+  return 'Older';
+}
 function renderSideTasks(force) {
   if (!tasks || ((renamingId || renamingGroupId) && !force) || sideDragging) return;
   renderGroupBar();
@@ -76,7 +86,10 @@ function renderSideTasks(force) {
   const html = (it, tag) => it.t ? sideTaskHTML(it.t, pnames[it.t.project_id], tag ? groupById(it.g) : null, snip(it)) : sideChatHTML(it.c, tag ? groupById(it.g) : null, snip(it));
   const iconKey = (it) => it.t ? taskIconKey(it.t) : (it.c.busy ? 'chatbusy' : 'chat');
   const rank = (it) => statusRank(iconKey(it));
-  const byStatus = (a, b) => (rank(a) - rank(b)) || byNewest(a, b);
+  // Working, waiting and failed items stay on top by status; finished tasks and idle chats follow newest first, under date headings.
+  const SETTLED = statusRank('stopped');
+  const settled = (it) => rank(it) >= SETTLED;
+  const byStatus = (a, b) => (settled(a) && settled(b) ? 0 : rank(a) - rank(b)) || byNewest(a, b);
   const pinned = items.filter((i) => i.t && i.t.pinned);
   const rest = items.filter((i) => !(i.t && i.t.pinned));
   sideDupWhen = new Map(); // same-title neighbours in the order shown get a time (USE-2)
@@ -98,7 +111,14 @@ function renderSideTasks(force) {
     const closed = !bare && !!groupClosed[id || '_none'];
     const head = g ? groupHeadHTML(g, list.length, nd, closed)
       : bare ? '' : `<div class="gsec-h gc-none" data-gtoggle="_none" tabindex="0" role="button" aria-expanded="${!closed}"><span class="gchev" aria-hidden="true">${closed ? '▸' : '▾'}</span><i class="gsq" aria-hidden="true"></i><span class="gname">No group</span><span class="gct">${list.length}</span></div>`;
-    const body = list.length ? list.map((i) => html(i, false)).join('') : (g ? `<p class="side-empty gempty">Drag a task or chat here.</p>` : '');
+    const days = new Set(list.filter(settled).map((i) => sideDayBucket(i.time)));
+    let last = null;
+    const body = list.length ? list.map((i) => {
+      const b = settled(i) && days.size > 1 ? sideDayBucket(i.time) : ''; // no headings when everything is from the same day
+      const h = b && b !== last ? `<div class="side-group side-day">${b}</div>` : '';
+      if (b) last = b;
+      return h + html(i, false);
+    }).join('') : (g ? `<p class="side-empty gempty">Drag a task or chat here.</p>` : '');
     return `<div class="gsec${closed ? ' closed' : ''}" data-gsec="${esc(id)}">${head}${body}</div>`;
   };
   const out = pinHTML + groups.map(sec).join('') + sec(null);

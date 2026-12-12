@@ -3,10 +3,13 @@ package main
 import (
 	"log"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"outpost/internal/sandbox"
 )
@@ -70,12 +73,93 @@ var netLockWarn sync.Once
 // lockEngineNet puts a model program behind the network lock when the controller asked for it.
 // connect lists the TCP ports it may still connect to. A machine that cannot lock runs the program
 // as before: the setting never stops a model from loading.
-func (n *Node) lockEngineNet(cmd *exec.Cmd, connect ...int) {
+func (n *Node) lockEngineNet(cmd *exec.Cmd, connect ...int) bool {
 	if n == nil || !n.netLock.Load() {
-		return
+		return false
 	}
 	if err := sandbox.WrapNetLock(cmd, connect); err != nil {
 		netLockWarn.Do(func() { log.Printf("model programs run without the network lock on this machine: %v", err) })
+		return false
+	}
+	return true
+}
+
+// netLockFile keeps the last Phoning home setting the node heard, so that after a restart its model
+// starts the way the controller wants before the controller's settings arrive. No file: locked,
+// because the default setting (Per chat) locks.
+func (n *Node) netLockFile() string { return filepath.Join(n.dataDir, "engine-net-lock") }
+
+func (n *Node) loadNetLockState() {
+	b, err := os.ReadFile(n.netLockFile())
+	n.netLock.Store(err != nil || strings.TrimSpace(string(b)) != "0")
+}
+
+func (n *Node) saveNetLockState(on bool) {
+	v := "0"
+	if on {
+		v = "1"
+	}
+	if err := os.WriteFile(n.netLockFile(), []byte(v+"\n"), 0o600); err != nil {
+		log.Printf("could not save the Phoning home setting: %v", err)
+	}
+}
+
+// relockWait and relockGiveUp pace relockLoaded: how often it looks for a quiet moment, and when it stops.
+var relockWait, relockGiveUp = 10 * time.Second, time.Hour
+
+// relockLoad loads the model again after relockLoaded unloaded it (a test replaces it).
+var relockLoad = func(l *llamaMgr, name string) { _ = l.wake(name) }
+
+// relockLoaded brings the running chat model in line with the Phoning home setting after it changed.
+// At a quiet moment (loaded, ready, no answer running, no load or check in progress) it unloads the
+// model the way an idle unload does and loads it again at once: a request that arrives in between
+// waits for the reload instead of failing, and a load or unload someone starts meanwhile wins. It
+// reloads what was asked for (the saved autoload), not the node's own additions, so its automatic
+// choices are made again. Pooled models are left to the controller, like an idle unload leaves them;
+// they follow the setting at their next load. The embedding, speech and picture servers stop on their
+// own after a few idle minutes.
+func (n *Node) relockLoaded() {
+	if !n.relocking.CompareAndSwap(false, true) {
+		return
+	}
+	defer n.relocking.Store(false)
+	if ok, _ := sandbox.NetLockAvailable(); !ok {
+		return
+	}
+	l := n.llama
+	tries := 0
+	for end := time.Now().Add(relockGiveUp); time.Now().Before(end) && tries < 3; time.Sleep(relockWait) {
+		if n.tuning() || n.vllm.busyNow() > 0 {
+			continue
+		}
+		want := n.netLock.Load()
+		l.mu.Lock()
+		switch {
+		case l.cmd == nil && l.loading == 0:
+			l.mu.Unlock()
+			return // nothing loaded: the next load (or idle wake) follows the setting
+		case l.cmd != nil && l.ready && l.locked == want && l.loading == 0:
+			l.mu.Unlock()
+			return // already matches
+		case l.cmd != nil && l.opts.pooled():
+			l.mu.Unlock()
+			log.Printf("pooled model %s keeps its network lock state until the controller loads it again", l.model)
+			return
+		case l.cmd == nil || !l.ready || l.busy > 0 || l.loading > 0:
+			l.mu.Unlock()
+			continue
+		}
+		ml := l.opts
+		if saved := n.savedAutoload(); saved != nil && saved.Name == ml.Name {
+			ml = *saved
+		}
+		l.cold = &ml // set before stopping, so a request arriving now waits and reloads
+		name, epoch := l.model, l.epoch
+		l.mu.Unlock()
+		tries++
+		log.Printf("reloading %s %s the network lock (Phoning home setting)", name, map[bool]string{true: "with", false: "without"}[want])
+		l.finishCold(epoch)
+		relockLoad(l, name)
 	}
 }
 

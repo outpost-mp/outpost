@@ -194,7 +194,9 @@ function clusterSummary(nodes) {
   const speed = facts.reduce((a, [, f]) => a + (f.tps || 0), 0);
   let vTot = 0, vUsed = 0, nG = 0;
   on.forEach((n) => (((n.hello || {}).gpus) || []).forEach((g, i) => { if (g.vendor === 'apple') return; nG++; vTot += g.vram_bytes || 0; vUsed += (n.heartbeat && n.heartbeat.vram_used_bytes && n.heartbeat.vram_used_bytes[i]) || 0; }));
-  const att = nodes.map((n) => [n, nodeFacts(n)]).filter(([, f]) => f.worst === 'bad' || f.worst === 'warn');
+  // Needs attention: a warning or error, or offline without being asleep on purpose (Sleep when idle).
+  const att = nodes.map((n) => [n, nodeFacts(n)]).filter(([n, f]) => f.worst === 'bad' || f.worst === 'warn' || (!n.online && !n.asleep_since));
+  const attWhy = (n, f) => { const i = f.issues.find((x) => x.lvl === 'bad' || x.lvl === 'warn'); return i ? i.short.toLowerCase() : 'offline'; };
   const off = nodes.filter((n) => !n.online);
   const cell = (v, k, tip, cls = '') => `<div class="${cls}" title="${esc(tip || '')}"><b>${v}</b><span>${esc(k)}</span></div>`;
   return `<div class="strip">
@@ -203,7 +205,7 @@ function clusterSummary(nodes) {
     ${cell(`${jobs} / ${slots}`, 'jobs running')}
     ${cell(speed ? `${Math.round(speed).toLocaleString()} tok/s` : '—', 'cluster speed', 'sum of loaded models')}
     ${cell(nG ? bytes(vTot - vUsed) : '—', nG ? `free VRAM on ${nG} GPU${nG > 1 ? 's' : ''}` : 'no GPUs', nG ? `of ${bytes(vTot)}` : '')}
-    ${cell(att.length, 'need attention', att.map(([n, f]) => `${nodeName(n)}: ${f.issues.find((i) => i.lvl === 'bad' || i.lvl === 'warn').short.toLowerCase()}`).join(' · '), att.length ? 'w' : '')}
+    ${cell(att.length, 'need attention', att.map(([n, f]) => `${nodeName(n)}: ${attWhy(n, f)}`).join(' · '), att.length ? 'w' : '')}
   </div>`;
 }
 // The filter bar sits above #nodes (outside what renderNodes redraws), so typing in it keeps focus.
@@ -305,6 +307,7 @@ const recHidden = {};
 function toolRecBanners() {
   return (state.tool_recs || []).filter((r) => {
     if (recHidden[r.tool] === undefined) { try { recHidden[r.tool] = !!localStorage.getItem('outpost-rec-' + r.tool); } catch (e) { recHidden[r.tool] = false; } }
+    if (r.tool === 'openscad') { try { if (!localStorage.getItem('outpost.cadSeen')) return false; } catch (e) { /* show it */ } } // offered once someone opened New 3D model
     return !recHidden[r.tool];
   }).map((r) => {
     const busy = Object.values(state.ops || {}).some((o) => o && o.op === 'toolchain' && o.target === r.tool && !['done', 'ready', 'failed'].includes(o.state));

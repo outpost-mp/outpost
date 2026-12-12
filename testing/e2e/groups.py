@@ -55,11 +55,11 @@ async def main():
         assert await pg.locator(".gsec[data-gsec=''] .side-chat").count() == 1
         assert await pg.locator(f".side-task[data-task='{t1}'] svg.sico").count() == 1  # a status icon, not a dot
         assert await pg.locator(f".side-task[data-task='{t1}'] .tdot").count() == 0
-        # inside a group the stopped tasks (rank 6) come before the idle chat (rank 7); an answering chat sorts first
+        # inside a group, stopped tasks and idle chats are settled: newest first (the chat was made last), under date headings when they span days
         await until(pg, "() => !(sideChats || []).some((c) => c.busy)")
         await pg.evaluate("() => renderSideTasks(true)")
         rows = await pg.eval_on_selector_all(".gsec[data-gsec=''] .side-task", "els => els.map(e => e.dataset.chat ? 'chat' : 'task')")
-        assert rows[-1] == 'chat' and rows.count('task') >= 2, rows
+        assert rows[0] == 'chat' and rows.count('task') >= 2, rows
 
         # New group from the bar
         await pg.click("[data-group-add]")

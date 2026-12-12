@@ -31,8 +31,8 @@ async def main():
             assert await pg.input_value("#set-ghhours") == "6", "default shows as 6 hours"
 
             # Daily through the form
-            await pg.select_option("#set-ghhours", "24")
-            await pg.click("#set-ghupd-save"); await pg.wait_for_timeout(800)
+            await pg.focus("#set-ghhours"); await pg.select_option("#set-ghhours", "24")  # focus first, as a person would: the save bar notes the old value on focus
+            await pg.click(".sb-bar [data-sb=save]"); await pg.wait_for_timeout(800)
             s = await pg.evaluate(GET, "/api/settings")
             assert s.get("github_check_hours") == 24, s.get("github_check_hours")
             st = await pg.evaluate(GET, "/api/state")

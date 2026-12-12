@@ -108,6 +108,7 @@ type Node struct {
 	keepVRAM    atomic.Int64           // GPU memory the owner keeps free for other programs, bytes (keepfree.go)
 	keepRAM     atomic.Int64           // RAM likewise
 	netLock     atomic.Bool            // model programs start behind the network lock (node_quiet.go)
+	relocking   atomic.Bool            // a relockLoaded is waiting for a quiet moment
 	storageMax  int64                  // storage limit in bytes from the controller; 0 = none
 	storageFull string                 // "" removes old models at the limit, "refuse" refuses
 	limitNote   string                 // last model copy refused by the limit, shown on the node card
@@ -135,6 +136,7 @@ func runNode(args []string) error {
 		jobs: map[string]context.CancelFunc{}, wsLastUsed: map[string]time.Time{}, stats: newStatSampler(),
 		args: stripJoin(os.Args[1:]), local: *local}
 	n.llama = newLlamaMgr(n)
+	n.loadNetLockState() // before any model starts
 	n.sd = newSDMgr(n)
 	n.ext = newExtEngine(n)
 	n.vllm = newVLLMMgr(n)
@@ -720,7 +722,10 @@ func (n *Node) applySettings(s NodeSettings) {
 	n.storageMax, n.storageFull = s.StorageLimit, s.StorageFull
 	n.sleepSet(time.Duration(s.SleepAfterS) * time.Second)
 	netguard.SetOn(s.LocalOnly)
-	n.netLock.Store(s.EngineNetLock)
+	if n.netLock.Swap(s.EngineNetLock) != s.EngineNetLock {
+		n.saveNetLockState(s.EngineNetLock) // a restart starts the model this way, before settings arrive
+		go n.relockLoaded()
+	}
 }
 
 func (n *Node) runningIDs() []string {

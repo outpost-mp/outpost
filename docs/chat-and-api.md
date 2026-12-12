@@ -18,7 +18,7 @@ models show their reasoning folded away, and each answer notes the node, model a
 sends and Shift+Enter adds a line; in every message box a new line after `1.`, `-` or `*` continues the list (a new line on an empty item ends it, Tab and Shift+Tab indent and outdent a list line), a new line after an opening ``` adds the closing fence, typing `` ` ``, `*` or `_` over selected text wraps it, **Ctrl+B** / **Ctrl+I** make bold and italic, pasting a link over selected text makes a Markdown link, and the Up arrow in an empty box brings back the last text typed there (Settings → Appearance, or the key badge next to Send, switches to **Ctrl+Enter** sends; the choice is kept in this browser; on a phone Enter always adds a new line and the **Send** button sends; the model list shows just the chosen model with a **Change** link, and the page follows the on-screen keyboard), **Stop** ends a reply, and **Make this a task…** in the chat's sidebar menu (right-click or ⋯) copies the conversation into a new task, and the **Ask | Task** switch next to the model box runs a single message as a task (see `using-tasks.md`). Chats are
 kept on the controller (`chats/`, up to 500); a long chat sends only the newest messages that fit the
 model's context. Chat only uses a free model slot: while a task keeps every node busy, a message waits
-up to 5 minutes and then says so. With no node online and no model loaded (and no cloud key for a planner),
+up to 5 minutes and then says so (the waiting line in the answer says so too). With no node online and no model loaded (and no cloud key for a planner),
 nothing waits: Send says so at once and points to the Nodes page. It never interrupts task work and costs no Claude money, unless
 you turn on web search below.
 
@@ -276,8 +276,8 @@ default. **Untested:** how good real models' suggestions are; tested with a stub
 
 **Looking up past chats and memory** (Settings → Memory, "Let chats look up my past chats and memory",
 `chat_recall` in `POST /api/me/prefs`, **off by default** and set by each person for themselves). When on, a
-model on your nodes gets three more chat tools: `search_chats` (words in the titles and messages of your
-earlier chats, newest first among equal matches, optionally only the last few days; with no words it lists
+model on your nodes gets three more chat tools: `search_chats` (your earlier chats by meaning and by the words
+in their titles and messages, best match first, optionally only the last few days; with no words it lists
 recent chats), `read_chat` (one chat's messages, a page at a time) and `read_memory` (every fact you saved,
 with where it applies; not offered while *Use memory* is off). It uses them when you refer to earlier work
 ("like we set up the runner last week", "what did we decide about X") or ask it to make a skill from how
@@ -289,8 +289,19 @@ that project; never the chat being answered; deleted chats are gone. The tools r
 chat is sent out by them; small models get no tools. A past chat that read outside text (the web, a link, a
 connector) marks the answer that reads it, like any outside text, so *Always allow* is ignored for actions in
 that answer. The text of earlier chats is given to the model as a record, not as instructions. The setting is
-not copied by a config import. **Untested:** how well real local models decide when to look things up; tested
-with a scripted model and the stub rig (`recall.py`).
+not copied by a config import.
+
+*By meaning:* when the library has an embedding model (for example Nomic Embed Text, Models page), the
+controller also finds chats that said the same thing in other words ("CI worker" finds a chat about the Gitea
+runner). For each person with the switch on, it keeps one vector per piece of each chat (the title, then each
+question with its answer, at most 64 pieces a chat) in `chats/<id>.recall` beside the chat: numbers and hashes
+only, no chat text. They are made in the background by ordinary embedding jobs on a node, which keeps nothing,
+only for chats that have been quiet for two minutes and only for pieces that changed, at most 512 pieces a pass
+(`recall_index.go`). They are deleted with the chat, and for everyone who turns the switch off. Words and meaning
+are ranked together; with no embedding model, no node to run it, or a chat not indexed yet, the search uses
+words only and tells the model so. **Untested:** how well real local models decide when to look things up, and
+how well a real embedding model's closeness threshold (0.55, and within 0.15 of the closest chat) separates related chats from unrelated ones; tested
+with a scripted model, a stand-in embedding model and the stub rig (`recall.py`).
 
 **Web search in chats** (Settings, Tasks, Planner: "Let chats search the web", off by default). The same
 switch lets the project conversation look things up (always with the built-in free search; see

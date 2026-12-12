@@ -219,6 +219,7 @@ type Controller struct {
 	chatSw      chatSwitchState          // model switching for chat (chat_switch.go)
 	place       placementState           // model placement log (placement.go)
 	chatMu      sync.Mutex
+	recallIx    recallIndex       // chat vectors for meaning search (recall_index.go)
 	kvMu        sync.Mutex        // guards kvRecs and kvStale (controller_kvcache.go)
 	kvRecs      map[string]*kvRec // chat id -> its cache id and key; nil until first use
 	kvStale     bool              // the keys file was unreadable: tell the nodes to delete their caches
@@ -349,6 +350,7 @@ func runController(args []string) error {
 	go c.heartbeatLoop()
 	go c.storageLoop()
 	go c.kvLoop()
+	go c.recallIndexLoop()
 	go c.digestLoop()
 	go c.weeklyLoop()
 	c.mu.Lock()

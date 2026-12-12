@@ -224,6 +224,9 @@ type llamaMgr struct {
 	yield     gpuYield
 
 	kv *kvState // chat caches of the running server (node_kvcache.go); nil when it has none
+
+	locked  bool // the running server was started behind the network lock (node_quiet.go)
+	loading int  // loads in progress, including their speed checks (relockLoaded waits for them)
 }
 
 func newLlamaMgr(n *Node) *llamaMgr { return &llamaMgr{n: n} }
@@ -381,6 +384,14 @@ func (l *llamaMgr) load(ml ModelLoad) { l.loadAt(ml, l.beginLoad(ml.Name)) }
 // loadAt runs a load for the request that holds ticket want (from begin). It reports false when a newer
 // request replaced it (nothing is reported to the controller then).
 func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
+	l.mu.Lock()
+	l.loading++
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		l.loading--
+		l.mu.Unlock()
+	}()
 	op := "model.load"
 	fail := func(format string, a ...any) {
 		msg := fmt.Sprintf(format, a...)
@@ -764,8 +775,8 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	}
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
-	cmd.WaitDelay = 5 * time.Second                // don't hang on output pipes a stray child keeps open
-	l.n.lockEngineNet(cmd, addrPorts(rpcAddrs)...) // it may still reach the pooling helpers
+	cmd.WaitDelay = 5 * time.Second                          // don't hang on output pipes a stray child keeps open
+	locked := l.n.lockEngineNet(cmd, addrPorts(rpcAddrs)...) // it may still reach the pooling helpers
 	if err := cmd.Start(); err != nil {
 		stopRPCForwards(fwds)
 		l.n.kvAfterStop(kv)
@@ -783,6 +794,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		return errSuperseded
 	}
 	l.cmd, l.exited, l.port, l.model, l.opts, l.ready, l.lastErr, l.logTail = cmd, exited, port, ml.Name, ml, false, "", tail
+	l.locked = locked
 	l.key = key
 	oldFwds := l.fwds
 	l.fwds = fwds

@@ -389,7 +389,7 @@ saved opens on the List.)
 host, OS, GPU, loaded model or label; quick filters All, Online, Offline, Needs attention, Has GPU, No model
 and Can update, each with a count; one chip per label; **Sort** by status, name or speed, remembered in this
 browser) and one-line rows with a column header (offline rows keep **Wake** where it works). The update bar
-above the list says how many nodes can update. **Recent jobs** shows the latest 8 with a node filter, a status filter and **Show more**.
+above the list says how many nodes can update. **Recent jobs** shows the latest 8 with a node filter, a status filter and **Show more**. Housekeeping calls (chat titles, memory notes, summaries, benchmarks, update checks) are left out unless they failed; tick **Background** to see them. The **need attention** tile counts nodes with a warning and nodes that are offline (not ones asleep under Sleep when idle). The offer to install OpenSCAD shows only once someone in that browser has opened New 3D model.
 **Pick best** (on every List row and the full card, next to **Load model…**) opens a short
 list of the three best coding models for that node, best first, each with how it fits, the expected
 speed on CPU machines, the reason and how much would be downloaded. Choose one and press **Load this

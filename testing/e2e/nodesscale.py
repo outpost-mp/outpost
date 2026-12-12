@@ -79,6 +79,7 @@ async def main():
             await pg.keyboard.press("Escape"); await pg.wait_for_timeout(200)
             assert await pg.locator("#node-drawer").is_hidden()
             # jobs
+            await pg.check("#jobs-bg"); await pg.wait_for_timeout(200)  # the simulated jobs copy the rig's, which may be housekeeping calls
             rows = await pg.locator("#jobs tbody tr").count()
             assert rows == 8, f"jobs start at 8 rows: {rows}"
             await pg.click("[data-act=jobs-more]"); await pg.wait_for_timeout(200)
