@@ -431,6 +431,7 @@ func (c *Controller) answerProjectCloud(ctx context.Context, ch *Chat, p *Projec
 // applyProjectBlocks takes the task and research blocks out of an answer written through the chat
 // engine and starts the tasks.
 func (c *Controller) applyProjectBlocks(ch *Chat, p *Project, msg *ChatMsg, scope offerScope, tainted bool) {
+	scope.model = msg.Model // a small model gets no tools: no card for a tool feature
 	pm := c.projectBlocks(p, ch.ID, msg.Text, scope, tainted)
 	msg.Text, msg.Offer, msg.Tasks, msg.Threads, msg.research = pm.Text, pm.Offer, pm.Tasks, pm.Threads, pm.research
 	msg.Note = joinNotes(msg.Note, pm.Note)

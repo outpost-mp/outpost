@@ -60,6 +60,18 @@ async def main():
             ans = await pg.locator(".chat-answer").last.inner_text()
             assert "Set up the lab runner" in ans, ans
             await pg.screenshot(path=S + f"chat-{scheme}.png")
+            if scheme == "light":
+                # a setting a click cannot choose: the card only links to it (admin chat, no connector set up)
+                await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
+                await pg.fill("#chat-text", "connect to my notes app and read today's list")
+                await pg.click("#chat-send"); await idle(pg)
+                card = pg.locator(".offer-card[data-offer-key=connectors]")
+                await card.wait_for(timeout=30000)
+                assert await card.locator("[data-offer-apply]").count() == 0, "a link-only card has no Turn on button"
+                await pg.screenshot(path=S + "offer-link-light.png")
+                await card.locator("button[data-offer-link]").click(); await pg.wait_for_timeout(900)
+                assert "#/settings" in pg.url and await pg.is_visible("#cn-card"), pg.url
+                await pg.go_back(); await pg.wait_for_timeout(600)
             if scheme == "dark":
                 link = pg.locator("a.pj-read", has_text="Opened past chat").last
                 href = await link.get_attribute("href")

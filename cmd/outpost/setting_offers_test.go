@@ -78,6 +78,9 @@ func TestOfferPrompt(t *testing.T) {
 	c.settings.ChatRecall = true
 	c.settings.ChatClusterToolsOff, c.settings.ChatSkillsOff = false, false
 	ch.RunCode = true
+	c.conn.mu.Lock()
+	c.conn.loaded, c.conn.items = true, []*Connector{{ID: "cn1", Name: "notes"}}
+	c.conn.mu.Unlock()
 	if p := c.offerPrompt(offerScope{chat: ch}); p != "" {
 		t.Fatalf("nothing off, prompt %q", p)
 	}
@@ -277,5 +280,38 @@ func TestSettingOfferWhoMayClick(t *testing.T) {
 	}
 	if code := click(c.users[0], a.ID, "skills"); code != 200 || c.settings.ChatSkillsOff {
 		t.Fatalf("admin turning skills on: %d", code)
+	}
+}
+
+// Mark (2026-12-12): no card for a tool feature when a small model answered, since it gets no tools anyway; and
+// settings a click cannot choose get a card that links to them instead.
+func TestOfferSmallModelAndLinkOnly(t *testing.T) {
+	c, a, u := clusterFixture(t)
+	said := "I cannot look at your previous chats."
+	if _, o := c.takeOffer(said, offerScope{chat: u, model: "qwen2.5-1.5b-instruct-q4_k_m.gguf"}); o != nil && o.Key == offerPastChats {
+		t.Fatalf("past_chats offered for a small model: %+v", o)
+	}
+	if _, o := c.takeOffer(said, offerScope{chat: u, model: "qwen3-30b-a3b-q4_k_m.gguf"}); o == nil || o.Key != offerPastChats || o.Link != "set-mem#pref-recall" {
+		t.Fatalf("past_chats for a big model: %+v", o)
+	}
+	c.settings.ChatSkillsOff = false
+	if _, o := c.takeOffer("[[offer: connectors]]", offerScope{chat: a}); o == nil || !o.LinkOnly || o.Link == "" {
+		t.Fatalf("connectors link card for the admin: %+v", o)
+	}
+	if _, o := c.takeOffer("[[offer: connectors]]", offerScope{chat: u}); o != nil {
+		t.Fatalf("a cluster link card in a plain user's chat: %+v", o)
+	}
+	c.setSkillOff("u1", "sk1", true)
+	if _, o := c.takeOffer("[[offer: skill_off]]", offerScope{chat: u}); o == nil || !o.LinkOnly || o.Link != "#/skills" {
+		t.Fatalf("skill_off card: %+v", o)
+	}
+	m := mux2(c)
+	m.HandleFunc("POST /api/setting-offer", c.handleSettingOffer)
+	r := httptest.NewRequest("POST", "/api/setting-offer", strings.NewReader(`{"chat":"`+a.ID+`","msg":"m","key":"connectors","act":"apply"}`))
+	c.withUser(r, c.users[0])
+	rec := httptest.NewRecorder()
+	m.ServeHTTP(rec, r)
+	if rec.Code != 400 {
+		t.Fatalf("a link-only card was applied: %d", rec.Code)
 	}
 }

@@ -37,6 +37,10 @@ type SettingOffer struct {
 	Where string `json:"where,omitempty"` // where the setting lives, to change it back
 	Admin bool   `json:"admin,omitempty"` // changes Settings for the whole cluster (an admin's call once there are other users)
 	Self  bool   `json:"self,omitempty"`  // changes one of the person's own settings, not this chat's
+	// Link is where the setting lives: "set-<section>" or "set-<section>#<element id>" on the Settings page, or a
+	// "#/…" page. A card with LinkOnly has no apply button: a click cannot make the choice, the link goes there.
+	Link     string `json:"link,omitempty"`
+	LinkOnly bool   `json:"link_only,omitempty"`
 }
 
 // offerScope is where an answer was written: a chat or a project conversation.
@@ -45,18 +49,24 @@ type offerScope struct {
 	project *Project
 	// declinedFrom: the project's conversation chat, whose "Not now" answers count here (chat_project.go).
 	declinedFrom *Chat
+	// model answered (when known): a small one gets no chat tools, so cards for tool features are not offered.
+	model string
 }
 
 type offerDef struct {
-	key    string
-	about  string // for the model: what the feature does
-	why    string
-	label  string
-	where  string
-	admin  bool
-	self   bool // a per-person setting: only the conversation's owner may click it
-	chatOK bool // offered in chats
-	projOK bool // offered in project conversations
+	key   string
+	about string // for the model: what the feature does
+	why   string
+	label string
+	where string
+	admin bool
+	self  bool // a per-person setting: only the conversation's owner may click it
+	tools bool // the feature is a set of chat tools: no use offering it for a small model, which gets none
+	link  string
+	// linkOnly: one click cannot make the choice (which connector, which skill, security); the card links there.
+	linkOnly bool
+	chatOK   bool // offered in chats
+	projOK   bool // offered in project conversations
 	// off reports whether the feature is off here and one click could turn it on.
 	off func(c *Controller, s offerScope) bool
 	// hint describes what turning it on does (may depend on other settings).
@@ -79,6 +89,7 @@ var settingOffers = []offerDef{
 		why:    "Web search is off, so this could not be looked up.",
 		label:  "Turn on web search",
 		where:  "Settings → Tasks → Planner → Let chats search the web",
+		link:   "set-tasks#set-chatweb",
 		admin:  true,
 		chatOK: true, projOK: true,
 		off: func(c *Controller, _ offerScope) bool {
@@ -143,6 +154,7 @@ var settingOffers = []offerDef{
 		why:    "Memory is off, so this will not be remembered.",
 		label:  "Turn on memory",
 		where:  "Settings → Memory",
+		link:   "set-mem#set-mem-on",
 		admin:  true,
 		chatOK: true, projOK: true,
 		off: func(c *Controller, _ offerScope) bool { return !c.memoryOn() },
@@ -158,10 +170,12 @@ var settingOffers = []offerDef{
 	},
 	{
 		key:    "cluster_tools",
+		tools:  true,
 		about:  "checking the cluster (nodes, loaded models, tasks, speed estimates) and, for admins, loading or unloading a model, with tools",
 		why:    "Cluster tools are off, so the nodes, models and tasks could not be checked.",
 		label:  "Turn on cluster tools",
 		where:  "Settings → Tasks → Planner → Let chats use cluster tools",
+		link:   "set-tasks#set-clustertools",
 		admin:  true,
 		chatOK: true, projOK: true,
 		off: func(c *Controller, _ offerScope) bool { return !c.clusterToolsOn() },
@@ -177,10 +191,12 @@ var settingOffers = []offerDef{
 	},
 	{
 		key:    "skills",
+		tools:  true,
 		about:  "using, making and saving skills (instructions for particular jobs, such as making pictures or 3D models)",
 		why:    "Skills are off, so no skill could be used or saved.",
 		label:  "Turn on skills",
 		where:  "Settings → Tasks → Planner → Let chats use skills",
+		link:   "set-tasks#set-chatskills",
 		admin:  true,
 		chatOK: true, projOK: true,
 		off: func(c *Controller, _ offerScope) bool { return !c.skillsOn() },
@@ -199,10 +215,12 @@ var settingOffers = []offerDef{
 		// (handleSettingOffer), so an admin writing in someone else's chat can never switch on that person's lookups.
 		key:    offerPastChats,
 		self:   true,
+		tools:  true,
 		about:  "looking up the owner's own earlier chats and saved memory, when they refer to an earlier conversation, decision or piece of work",
 		why:    "Looking up your past chats is off, so earlier conversations could not be checked.",
 		label:  "Turn on past-chat lookups",
 		where:  "Settings → Memory → Let chats look up my past chats and memory",
+		link:   "set-mem#pref-recall",
 		chatOK: true, projOK: true,
 		off: func(c *Controller, s offerScope) bool {
 			ch := s.chat
@@ -222,6 +240,56 @@ var settingOffers = []offerDef{
 			return nil
 		},
 		phrases: regexp.MustCompile(`(?i)\bI(?:'m| am)?\s+(?:can(?:no|')t|don't|do not|unable to|not able to)\s+(?:have\s+)?(?:access|see|recall|remember|look (?:at|up|back)|view|read|retrieve|search)\b[^.\n]{0,40}\b(?:(?:our|your|my)\s+(?:previous|past|earlier|prior|old|other|last)\s+(?:chats?|conversations?|discussions?)|(?:previous|past|earlier|prior)\s+(?:chats|conversations)\s+with (?:me|you)|(?:chat|conversation) history)|\bno (?:memory|record|access to(?: any)?)\s+(?:of\s+)?(?:our|your)\s+(?:(?:previous|past|earlier|prior)\s+(?:chats?|conversations?)|(?:chat|conversation) history)|\beach (?:new )?(?:conversation|chat)(?: with me)? starts (?:fresh|from scratch|anew)`),
+	},
+	{
+		key:      "connectors",
+		about:    "reaching an outside service (a notes app, a home automation hub, another MCP server) through a connector; none is set up yet",
+		why:      "No connector is set up, so no outside service could be reached.",
+		label:    "Open Connectors in Settings",
+		where:    "Settings → API keys → Connectors",
+		link:     "set-keys#cn-card",
+		linkOnly: true,
+		admin:    true,
+		chatOK:   true, projOK: true,
+		off: func(c *Controller, _ offerScope) bool { return len(c.connectorsFor(adminID, true)) == 0 },
+		hint: func(*Controller) string {
+			return "A connector needs the server's address and maybe a key, so it is added by hand; then turn it on in a chat from the ＋ menu."
+		},
+	},
+	{
+		key:      "local_only",
+		about:    "reaching anything outside the local network (web search, web pages, Claude, OpenRouter, model downloads), which local-only mode blocks",
+		why:      "Local-only mode is on, so nothing outside your network could be reached.",
+		label:    "Open Security in Settings",
+		where:    "Settings → Security → Keep the cluster off the internet",
+		link:     "set-sec#set-localonly",
+		linkOnly: true,
+		admin:    true,
+		chatOK:   true, projOK: true,
+		off: func(c *Controller, _ offerScope) bool {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return c.settings.LocalOnly
+		},
+		hint: func(*Controller) string {
+			return "Local-only mode is a security choice, so it is not switched off from a chat."
+		},
+	},
+	{
+		key:      "skill_off",
+		about:    "using a skill the owner turned off for themselves",
+		why:      "A skill that fits is turned off for you.",
+		label:    "Open Skills",
+		where:    "the Skills page",
+		link:     "#/skills",
+		linkOnly: true,
+		self:     true,
+		tools:    true,
+		chatOK:   true, projOK: true,
+		off: func(c *Controller, s offerScope) bool { return c.skillsOn() && len(c.skillsOff(s.owner(c))) > 0 },
+		hint: func(*Controller) string {
+			return "Which skill to turn back on is your choice, so the card opens the Skills page."
+		},
 	},
 }
 
@@ -268,6 +336,9 @@ func (d *offerDef) fits(s offerScope) bool {
 func (c *Controller) offerOpen(d *offerDef, s offerScope, declined []string) bool {
 	if d.admin && !c.isAdminUID(s.owner(c)) {
 		return false
+	}
+	if d.tools && s.model != "" && smallModel(s.model) {
+		return false // turning it on would not help: small models get no chat tools (chat.go)
 	}
 	return d.fits(s) && !slices.Contains(declined, d.key) && d.off(c, s)
 }
@@ -336,7 +407,7 @@ func (c *Controller) offerPrompt(s offerScope) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return "\n\nThese features are switched off here, and the owner can switch one on with a single click:\n" + strings.Join(lines, "\n") +
+	return "\n\nThese features are switched off here, and the owner can switch one on (most with a single click):\n" + strings.Join(lines, "\n") +
 		"\nIf you cannot do what the owner asked only because one of them is off, say so in one short sentence, give the best answer you can without it, and end your answer with a line like [[offer: " + first + "]] naming that feature. Use it only when the feature is really needed, at most once per answer."
 }
 
@@ -356,7 +427,7 @@ func (c *Controller) takeOffer(text string, s offerScope) (string, *SettingOffer
 	declined := declinedOffers(s)
 	plain := strings.NewReplacer("**", "", "__", "", "’", "'").Replace(text) // "I **cannot** look at…", "don’t": emphasis and curly apostrophes must not hide a phrase
 	pick := func(d *offerDef) *SettingOffer {
-		return &SettingOffer{Key: d.key, Why: d.why, Label: d.label, Hint: d.hint(c), Where: d.where, Admin: d.admin, Self: d.self}
+		return &SettingOffer{Key: d.key, Why: d.why, Label: d.label, Hint: d.hint(c), Where: d.where, Admin: d.admin, Self: d.self, Link: d.link, LinkOnly: d.linkOnly}
 	}
 	for _, k := range marked {
 		if d := offerDefFor(k); d != nil && c.offerOpen(d, s, declined) {
@@ -422,6 +493,10 @@ func (c *Controller) handleSettingOffer(w http.ResponseWriter, r *http.Request) 
 	}
 	if !d.fits(fit) {
 		writeJSON(w, 400, map[string]string{"error": "that setting does not apply here"})
+		return
+	}
+	if d.linkOnly && req.Act == "apply" {
+		writeJSON(w, 400, map[string]string{"error": "this setting is changed where the card links to"})
 		return
 	}
 	if d.self && !owns(c.me(r).ID, c.chatOwnerOf(s.chat.ID)) {

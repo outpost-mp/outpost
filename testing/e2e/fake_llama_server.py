@@ -257,6 +257,10 @@ def agent_turn(self, body):
         return
     names = [t.get("function", {}).get("name") for t in body.get("tools", [])]
     last_u = next((m["content"] for m in reversed(body["messages"]) if m["role"] == "user"), "")
+    if "connect to my notes app" in str(last_u).lower():
+        # No connector set up (recall.py): the card links to Settings instead of switching anything.
+        stream_tool_calls(self, [], "No connector is set up, so I cannot reach your notes app.\n\n[[offer: connectors]]")
+        return
     if "search_chats" not in names and "look at my previous chats" in str(last_u).lower():
         # Lookups off (recall.py): a model that says so plainly, as real ones do; the phrase brings the offer card.
         stream_tool_calls(self, [], "I **cannot** look at your previous chats — I don't have access to chat history.")

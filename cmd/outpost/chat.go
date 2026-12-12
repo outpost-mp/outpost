@@ -681,7 +681,9 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			case proj != nil:
 				c.applyProjectBlocks(ch, proj, &msg, scope, outFlag.get() || pj.tainted() || chatOutside(ch))
 			default:
-				msg.Text, msg.Offer = c.takeOffer(msg.Text, scope)
+				sc := scope
+				sc.model = msg.Model // a small model gets no tools: no card for a tool feature
+				msg.Text, msg.Offer = c.takeOffer(msg.Text, sc)
 			}
 		}
 		ch.mu.Lock()
