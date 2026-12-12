@@ -6,7 +6,7 @@ import io
 import re
 from . import check, Skip
 from .live_util import (new_chat, vision_node, need_live, need_exec, expect, text_of, trail, run_files, need_run, pick, doc, make_docx,
-                        make_xlsx, make_pdf, zip_text, jsonish, has, WALRUS_PNG)
+                        make_xlsx, make_pdf, zip_text, jsonish, has, WALRUS_PNG, need_valid_office)
 
 RUN = "Use the run_code tool (Python). The attached files are in the files/ folder next to your script. "
 OFFICE = "If python-docx or openpyxl is not installed, build the file with the standard library (zipfile and the Office XML parts). "
@@ -146,6 +146,7 @@ def edit_docx(x):
     t = zip_text(data, "word/")
     assert has(t, "9 percent", "next review", "the team met twice"), f"the new document lacks an edit: {t[:300]!r}"
     assert "4 percent" not in t, "the old figure is still there"
+    need_valid_office(x, "report.docx", data)
 
 
 @check("live.edit-xlsx", "live")
@@ -161,6 +162,7 @@ def edit_xlsx(x):
     assert "1410" in t or formula, f"the new workbook lacks the total 1410 (as a number or a SUM of the costs): {t[:300]!r}"
     if not ("1410" in t):
         x.lab.say("info", "  the total is a formula with no saved result: a viewer that does not recalculate shows it empty")
+    need_valid_office(x, "budget.xlsx", data)
 
 
 @check("live.make-chart", "live")
@@ -573,6 +575,7 @@ def make_docx_new(x):
     _, data = pick(files, ".docx")
     t = zip_text(data, "word/")
     assert has(t, "welcome", "ines", "42"), f"the letter lacks the heading or the desk number: {t[:300]!r}"
+    need_valid_office(x, "letter.docx", data)
 
 
 @check("live.make-xlsx", "live")
@@ -584,6 +587,7 @@ def make_xlsx_new(x):
     _, data = pick(files, ".xlsx")
     t = zip_text(data, "xl/")
     assert has(t, "north", "east", "total", "425"), f"the workbook lacks the rows or the total 425: {t[:300]!r}"
+    need_valid_office(x, "report.xlsx", data)
 
 
 @check("live.edit-odt-to-md", "live")

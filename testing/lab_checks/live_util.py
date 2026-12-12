@@ -562,3 +562,72 @@ BADGER_WEBP = (
     "ylQU7aKvVzyzJJj/vj4IInLHJgHdk1r6S5YB0H8laEYddu1LHVm9Swqk2C14ScvTAiMidZws2ApF3P2SzXIJ1cUt8sU02po50lXf35h9BOkEwbX4i+XA"
     "oLi91ZZYnGIMw3t46rMmSxX40T3M9cLYsIRstYI9kFYgdLIZ8PZ496fqrgyo4TDHYt6xuvCuLQbgAAAAAA=="
 )
+
+
+_OFFICE_MAIN = {".docx": "word/document.xml", ".xlsx": "xl/workbook.xml", ".pptx": "ppt/presentation.xml"}
+_XLSX_CELL_TYPES = {"b", "d", "e", "inlineStr", "n", "s", "str"}
+
+
+def office_problem(name, data):
+    """What is wrong with the structure of a .docx, .xlsx or .pptx file, or "" (the rules of officecheck.go: a file can
+    hold the right words and still be one Word or Excel calls damaged)."""
+    import xml.etree.ElementTree as ET
+    main = _OFFICE_MAIN.get(os.path.splitext(name.lower())[1])
+    if not main:
+        return ""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return "it is not a zip archive"
+    names = set(z.namelist())
+    for need in ("[Content_Types].xml", "_rels/.rels", main):
+        if need not in names:
+            return f"the part {need} is missing"
+    local = lambda tag: tag.rsplit("}", 1)[-1]
+    roots = {}
+    for n in sorted(names):
+        if not n.lower().endswith((".xml", ".rels")):
+            continue
+        try:
+            roots[n] = ET.fromstring(z.read(n))
+        except ET.ParseError as e:
+            return f"the part {n} is not well-formed XML ({e})"
+    if main == "word/document.xml":
+        doc = roots[main]
+        if local(doc.tag) != "document":
+            return f"the root of {main} is {local(doc.tag)}, not document"
+        kids = [local(k.tag) for k in doc]
+        if kids.count("body") != 1:
+            return f"{main} has {kids.count('body')} bodies"
+        extra = [k for k in kids if k not in ("body", "background")]
+        if extra:
+            return f"in {main}, a {extra[0]} element is outside the document body"
+    if main == "xl/workbook.xml":
+        sst = roots.get("xl/sharedStrings.xml")
+        shared = len([k for k in sst if local(k.tag) == "si"]) if sst is not None else -1
+        for n, root in roots.items():
+            if not (n.startswith("xl/worksheets/") and n.count("/") == 2):
+                continue
+            for c in root.iter():
+                if local(c.tag) != "c":
+                    continue
+                t = c.get("t")
+                if t and t not in _XLSX_CELL_TYPES:
+                    return f'in {n}, cell {c.get("r")} has t="{t}", which Excel does not know'
+                v = next((k for k in c if local(k.tag) == "v"), None)
+                if t == "inlineStr" and v is not None:
+                    return f'in {n}, cell {c.get("r")} has t="inlineStr" and a <v>'
+                if t == "s":
+                    try:
+                        ok = 0 <= int((v.text or "").strip()) < shared
+                    except (ValueError, AttributeError):
+                        ok = False
+                    if not ok:
+                        return f'in {n}, cell {c.get("r")} points at a shared string that is not there'
+    return ""
+
+
+def need_valid_office(x, name, data):
+    """Fails the check when an Office file that came back would not open properly; says what is wrong."""
+    p = office_problem(name, data)
+    assert not p, f"{name} has the right words but a damaged structure, so Word or Excel may refuse or repair it: {p}"
