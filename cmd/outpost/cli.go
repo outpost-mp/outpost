@@ -197,9 +197,16 @@ func (c *cliClient) getJSON(path string, v any) ([]byte, error) {
 }
 
 func apiError(code int, b []byte) error {
-	var e struct{ Error string }
-	if json.Unmarshal(b, &e) == nil && e.Error != "" {
-		return fmt.Errorf("controller says (%d): %s", code, e.Error)
+	var e struct{ Error json.RawMessage }
+	if json.Unmarshal(b, &e) == nil && len(e.Error) > 0 {
+		var msg string
+		var oai struct{ Message string } // the OpenAI-style routes answer {"error":{"message":...}}
+		if json.Unmarshal(e.Error, &msg) != nil && json.Unmarshal(e.Error, &oai) == nil {
+			msg = oai.Message
+		}
+		if msg != "" {
+			return fmt.Errorf("controller says (%d): %s", code, msg)
+		}
 	}
 	if code == 401 {
 		return errors.New("the controller refused the token (401): check OUTPOST_TOKEN")
@@ -207,7 +214,7 @@ func apiError(code int, b []byte) error {
 	return fmt.Errorf("controller answered %d", code)
 }
 
-// runCLI runs `status` or `task ...` and returns the process exit code.
+// runCLI runs `status`, `task ...`, `nodes ...`, `models ...`, `saved ...` or `ask` and returns the process exit code.
 func runCLI(args []string, out, errOut io.Writer) int {
 	if len(args) == 0 {
 		return cliUsage(errOut)
@@ -228,7 +235,21 @@ func runCLI(args []string, out, errOut io.Writer) int {
 			return cliTaskRun(args[2:], out, errOut)
 		case "cancel", "approve":
 			return cliTaskAct(args[1], args[2:], out, errOut)
+		case "wait":
+			return cliTaskWait(args[2:], out, errOut)
+		case "answer":
+			return cliTaskAnswer(args[2:], out, errOut)
+		case "logs":
+			return cliTaskLogs(args[2:], out, errOut)
 		}
+	case "nodes":
+		return cliNodes(args[1:], out, errOut)
+	case "models":
+		return cliModels(args[1:], out, errOut)
+	case "saved":
+		return cliSavedCmd(args[1:], out, errOut)
+	case "ask":
+		return cliAsk(args[1:], out, errOut)
 	}
 	return cliUsage(errOut)
 }
@@ -241,9 +262,22 @@ func cliUsage(w io.Writer) int {
   outpost task cancel ID
   outpost task approve ID   (a plan held for a click needs a token made with "May approve held plans")
   outpost task run "PROMPT" [--project P] [--planner node:ID|auto] [--attach FILE]... [--wait] [--approve] [--timeout 2h] [--json]
+  outpost task wait ID [--approve] [--timeout 2h]      (attach to a task that is already running)
+  outpost task logs ID [--follow]
+  outpost task answer ID "ANSWER"...  [--note TEXT]   (the planner's questions in order, "-" for no preference; or a worker's question)
+  outpost saved list
+  outpost saved run NAME|ID [--wait] [--approve] [--timeout 2h]   (works with a "Run saved tasks" token, by ID)
+  outpost nodes [--wide]
+  outpost nodes logs NODE [--source node|llama|tray] [--lines 200]
+  outpost nodes pause NODE [--now] [--for 2h]  |  nodes resume|restart|wake NODE
+  outpost models
+  outpost models load MODEL [--node NODE] [--ctx N] [--wait]
+  outpost models unload NODE
+  outpost ask "PROMPT" [--model M] [--system TEXT] [--think]   (piped input is added below the prompt; a "Chat only" token is enough)
 
 common flags: --controller URL (OUTPOST_CONTROLLER), --fingerprint SHA256 (OUTPOST_FINGERPRINT), --trust
-the API token is read from OUTPOST_TOKEN only
+the API token is read from OUTPOST_TOKEN only; loading models and node actions need an admin's Full access token
+NODE is a node's name, ID, or the start of either; MODEL is a library model's name or a part of it
 exit codes: 0 done, 1 failed, 2 needs a person (questions or plan approval), 3 connection or token error, 4 timeout
 `)
 	return 2
@@ -379,10 +413,26 @@ type cliTaskView struct {
 		Text string `json:"text"`
 	} `json:"events"`
 	Messages []struct {
+		ID        string     `json:"id"`
 		Kind      string     `json:"kind"`
 		Text      string     `json:"text"`
+		Pending   bool       `json:"pending"`
 		Questions []Question `json:"questions"`
 	} `json:"messages"`
+}
+
+// pendingAsk is the oldest question a working agent is waiting on (it waits until someone answers), or nil.
+func (t *cliTaskView) pendingAsk() (id, question string, options []string, ok bool) {
+	for _, m := range t.Messages {
+		if m.Kind == "agent_question" && m.Pending {
+			q := m.Text
+			if len(m.Questions) > 0 {
+				q, options = firstNonEmpty(m.Questions[0].Question, m.Text), m.Questions[0].Options
+			}
+			return m.ID, q, options, true
+		}
+	}
+	return "", "", nil, false
 }
 
 func cliTaskGet(args []string, out, errOut io.Writer) int {
@@ -654,6 +704,11 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 			fmt.Fprintf(errOut, "%s: %s\n", time.Now().Format("15:04:05"), t.Status)
 			last = t.Status
 		}
+		if _, q, opts, ok := t.pendingAsk(); ok {
+			// A worker stops until someone answers; the rest of the task goes on, but it cannot finish without it.
+			fmt.Fprintf(errOut, "  ? %s %s\na worker is waiting for an answer: outpost task answer %s \"ANSWER\" (or answer in the web UI)\n", q, strings.Join(opts, " / "), id)
+			return cliNeedsYou
+		}
 		switch t.Status {
 		case "awaiting_approval":
 			if t.HoldReason != "" && !approve {
@@ -688,7 +743,7 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 			}
 		case "awaiting_answers":
 			printQuestions(t, errOut)
-			fmt.Fprintf(errOut, "the planner asked questions; answer them in the web UI (task %s)\n", id)
+			fmt.Fprintf(errOut, "the planner asked questions; answer them with outpost task answer %s \"ANSWER 1\" \"ANSWER 2\"... or in the web UI\n", id)
 			return cliNeedsYou
 		case "done":
 			if asJSON {
@@ -719,8 +774,8 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 func printQuestions(t cliTaskView, w io.Writer) {
 	for i := len(t.Messages) - 1; i >= 0; i-- {
 		if m := t.Messages[i]; m.Kind == "questions" {
-			for _, q := range m.Questions {
-				fmt.Fprintf(w, "  ? %s %s\n", q.Question, strings.Join(q.Options, " / "))
+			for i, q := range m.Questions {
+				fmt.Fprintf(w, "  %d. %s %s\n", i+1, q.Question, strings.Join(q.Options, " / "))
 			}
 			return
 		}
