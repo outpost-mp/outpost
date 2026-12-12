@@ -133,3 +133,25 @@ func TestTaskMemory(t *testing.T) {
 		t.Fatalf("no project: %q", got)
 	}
 }
+
+// The memory question follows a chat prompt with tools only while that keeps
+// the node from reading the prompt again; a model that reads it again anyway
+// goes back to a prompt of its own, on that node only.
+func TestMemRideFallsBackPerModel(t *testing.T) {
+	var r memRide
+	if !r.ok("n1", "m") {
+		t.Fatal("a model starts out allowed")
+	}
+	r.note("n1", "m", 8000, 7900) // reused: fine
+	r.note("n1", "m", 500, 0)     // too small to judge by
+	if !r.ok("n1", "m") {
+		t.Fatal("a good ride or a small prompt turned it off")
+	}
+	r.note("n1", "m", 8000, 300) // read almost everything again
+	if r.ok("n1", "m") {
+		t.Fatal("a model that reads the prompt again must fall back")
+	}
+	if !r.ok("n2", "m") || !r.ok("n1", "other") {
+		t.Fatal("the fallback is per node and model")
+	}
+}

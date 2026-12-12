@@ -987,15 +987,36 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			// the start, so a prompt without them shares almost nothing with it,
 			// and the node saves and brings back the chat's cache around this
 			// question instead.
+			//
+			// When the prompt came with tool definitions, the question carries the
+			// same definitions with tool use switched off, because the model's
+			// template writes them near the start and a prompt without them would
+			// share almost nothing with the chat's. Whether a model's template
+			// keeps them in the prompt then is checked from the answer (memRide).
 			from, said, same := fitHistory(hist, (ctxTok-maxOut)*3), text, false
-			if len(sent.Messages) > 0 && len(sent.Tools) == 0 && sentOut != nil && strings.TrimSpace(sentOut.Text) != "" && len(sentOut.ToolCalls) == 0 {
+			withTools := len(sent.Tools) > 0
+			if len(sent.Messages) > 0 && sentOut != nil && strings.TrimSpace(sentOut.Text) != "" && len(sentOut.ToolCalls) == 0 &&
+				(!withTools || c.memRide.ok(node, sentOut.Model)) {
 				from, said, same = sent.Messages, sentOut.Text, true
 			}
 			spec, on := memoryOnChat(spec, from, said)
-			if on && same {
-				spec = c.withChatKVSide(chatID, node, spec)
+			if !on || !same {
+				return c.runInferenceJob(ctx, node, spec, "Chat: memory", 2*time.Minute)
 			}
-			return c.runInferenceJob(ctx, node, spec, "Chat: memory", 2*time.Minute)
+			if withTools {
+				spec.Tools, spec.Params.ToolChoice = sent.Tools, json.RawMessage(`"none"`)
+			}
+			spec = c.withChatKVSide(chatID, node, spec)
+			out, err := c.runInferenceJob(ctx, node, spec, "Chat: memory", 2*time.Minute)
+			if withTools && err == nil && out != nil {
+				c.memRide.note(node, sentOut.Model, sentOut.PromptTokens, out.CachedTokens)
+				if t := strings.TrimSpace(out.Text); strings.HasPrefix(t, "<") || strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+					o := *out
+					o.Text = "" // a tool call written out as text is not a fact to remember
+					out = &o
+				}
+			}
+			return out, err
 		}
 		msg.Suggest = suggestMemory(ctx, plain, owner, c.mem().forScope(c.chatOwnerOf(chatID), pj.memScope()))
 	}

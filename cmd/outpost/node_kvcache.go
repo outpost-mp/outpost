@@ -416,11 +416,10 @@ func (n *Node) kvStartup() {
 // llama.cpp build that does not list --slot-save-path). The caller passes
 // st.mem to llama-server as its extra files and kvSlotDir as the slot folder.
 func (n *Node) kvNew(ml ModelLoad, modelPath string, rt *runtimeRecord, parallel int) *kvState {
-	if !kvMemOK() || ml.pooled() || ml.MMProj != "" || kvArgBlocks(ml.ExtraArgs) {
+	if why := n.kvWhyOff(ml, rt); why != "" {
+		// Said once per load: without it nothing shows why a chat is read again from the start.
+		log.Printf("chat caches are off for %s: %s", ml.Name, why)
 		return nil
-	}
-	if rt != nil && !n.hasServerFlag(rt.ServerPath, "--slot-save-path") {
-		return nil // a llama.cpp build without slot files must still load
 	}
 	n.kvStartup()
 	n.kvSweep()
@@ -435,6 +434,23 @@ func (n *Node) kvNew(ml ModelLoad, modelPath string, rt *runtimeRecord, parallel
 		st.mem = append(st.mem, f)
 	}
 	return st
+}
+
+// kvWhyOff says why a load cannot have chat caches, or "" when it can.
+func (n *Node) kvWhyOff(ml ModelLoad, rt *runtimeRecord) string {
+	switch {
+	case !kvMemOK():
+		return "this system has no files in RAM that only the node and llama-server can reach (Linux only), and an unencrypted copy is never put on a disk"
+	case ml.pooled():
+		return "the model is pooled over several nodes"
+	case ml.MMProj != "":
+		return "it is loaded with an image projector (vision), and llama-server cannot save the cache of such a model"
+	case kvArgBlocks(ml.ExtraArgs):
+		return "its extra arguments set the slots or the slot folder themselves"
+	case rt != nil && !n.hasServerFlag(rt.ServerPath, "--slot-save-path"):
+		return "this llama.cpp build has no --slot-save-path" // such a build must still load
+	}
+	return ""
 }
 
 func (st *kvState) closeMem() {
