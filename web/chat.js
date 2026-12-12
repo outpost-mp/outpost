@@ -42,7 +42,7 @@ function chatChrome() {
   $('chat-main').classList.toggle('in-project', proj);
   $('pj-mode').classList.remove('hidden');
   $('pj-mode').classList.toggle('plain', !proj); // a plain chat has Ask and Task; Research is chosen in the model box
-  $('chat-note').classList.toggle('hidden', proj);
+  $('chat-note').classList.add('hidden'); // the wait rule shows in the answer while a chat waits for a node
   setHTML('chat-new', proj ? '＋ <span class="hide-ph">New thread</span>' : '＋ <span class="hide-ph">New chat</span>');
   chatPlaceholder();
 }
@@ -542,7 +542,7 @@ function chatRenderLive() {
     liveHTML(`<div class="chat-answer">${c.think ? chatThinkFold('live', 'Thought', c.think) : ''}${chatWriteFold(c.text, 0)}${reads2}</div>`);
     return;
   }
-  if (!calls.length) { liveHTML(chatCur.busy === 'waiting' ? `<div class="chat-answer">${chatWorking('Waiting', 'for a free node')}${reads}</div>` : (chatCur.busy ? `<div class="chat-answer">${chatWorking(reads ? 'Reading the project' : 'Working', '')}${reads}</div>` : '')); return; }
+  if (!calls.length) { liveHTML(chatCur.busy === 'waiting' ? `<div class="chat-answer">${chatWorking('Waiting', 'for a free node · task work goes first, up to 5 minutes')}${reads}</div>` : (chatCur.busy ? `<div class="chat-answer">${chatWorking(reads ? 'Reading the project' : 'Working', '')}${reads}</div>` : '')); return; }
   const c = calls[0], now = Date.now();
   const rate = liveRate(Object.assign({}, c, { text: c.text }));
   const secs = (a, b) => Math.max(1, Math.round(((b || now) - a) / 1000));

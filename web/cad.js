@@ -32,6 +32,7 @@ async function cadPoll() {
 
 function cadRender() {
   if (!cadInfo) return;
+  try { localStorage.setItem('outpost.cadSeen', '1'); } catch (e) { /* private mode */ }
   // Which node's model writes the file.
   const sel = $('cad-node'), cur = sel.value || 'auto';
   const nodes = cadInfo.model_nodes || [];

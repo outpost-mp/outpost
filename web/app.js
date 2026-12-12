@@ -415,7 +415,7 @@ function updatesAvailable() { const u = updateCounts(); return u.nodes + (u.ctl 
 
 function renderBadges() {
   const offline = state.nodes.filter((n) => !n.online).length;
-  const bn = $('badge-nodes'); bn.textContent = offline; bn.className = 'badge warn' + (offline ? '' : ' hidden'); bn.title = `${offline} offline`;
+  const bn = $('badge-nodes'); bn.textContent = offline + ' off'; bn.className = 'badge warn' + (offline ? '' : ' hidden'); bn.title = `${offline} offline`;
   const up = updatesAvailable();
   const sc = (state.templates || []).filter((t) => t.schedule && !t.paused).length;
   const bs = $('badge-sched'); bs.textContent = state.schedules_paused ? '⏸' : sc; bs.className = 'badge side-badge' + (state.schedules_paused ? ' warn' : '') + (sc || state.schedules_paused ? '' : ' hidden');
@@ -779,7 +779,7 @@ function renderAccount() {
   $('acct-av').textContent = name.trim().charAt(0).toUpperCase();
   $('acct-name').textContent = name;
   const n = (typeof state !== 'undefined' && state && state.nodes) || [], off = n.filter((x) => !x.online).length;
-  setHTML('acct-sub', `${off ? '<span class="tdot needs"></span>' : ''}Nodes: ${n.length}${settings && settings.local_only ? ' · Local only' : ''}`);
+  setHTML('acct-sub', `${off ? '<span class="tdot needs"></span>' : ''}${off ? `${n.length - off} of ${n.length} nodes online` : `${n.length} node${n.length === 1 ? '' : 's'} online`}${settings && settings.local_only ? ' · Local only' : ''}`);
   $('acct-sub').title = off ? `${off} of ${n.length} nodes offline` : 'All nodes online';
 }
 (function () {
@@ -807,7 +807,10 @@ function renderJobs() {
     sel.value = jobsNode;
   }
   sel.classList.toggle('hidden', nodes.length < 2);
-  const all = state.jobs.filter((j) => (!jobsNode || j.node_id === jobsNode) && (!jobsStatus || JOB_STATUS[jobsStatus].includes(j.status)));
+  // Housekeeping calls (chat titles, memory notes, benchmarks, update checks) stay out of the list unless they failed or Background is ticked.
+  const bg = (j) => /^(Chat|Project chat): (title|memory|summary)$|^Benchmark$|^Update check$|^llama\.cpp trial check$/.test(j.command || '');
+  const showBg = $('jobs-bg') && $('jobs-bg').checked;
+  const all = state.jobs.filter((j) => (showBg || !bg(j) || JOB_STATUS.failed.includes(j.status)) && (!jobsNode || j.node_id === jobsNode) && (!jobsStatus || JOB_STATUS[jobsStatus].includes(j.status)));
   const jobs = all.slice(0, jobsLimit);
   setHTML('jobs', !jobs.length ? `<div class="empty">${state.jobs.length ? 'No jobs match.' : 'No jobs yet.'}</div>` :
     `<div class="table-wrap"><table><thead><tr><th>Status</th><th>Node</th><th>What</th><th>Started</th></tr></thead><tbody>${
@@ -816,6 +819,7 @@ function renderJobs() {
 }
 $('jobs-node').addEventListener('change', () => { jobsNode = $('jobs-node').value; jobsLimit = JOBS_STEP; renderJobs(); });
 $('jobs-status').addEventListener('change', () => { jobsStatus = $('jobs-status').value; jobsLimit = JOBS_STEP; renderJobs(); });
+$('jobs-bg').addEventListener('change', () => { jobsLimit = JOBS_STEP; renderJobs(); });
 
 // sideResizer puts a drag handle on the left edge of a right-hand side panel
 // (the project's Threads panel, the chats list). Dragging, or the arrow keys on

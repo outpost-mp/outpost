@@ -387,6 +387,7 @@ $('set-save').onclick = () => saveSettings({ default_planner: $('set-planner').v
 function autosaveCard(btnId) {
   const btn = $(btnId), card = btn.closest('.card');
   btn.closest('.modal-foot').classList.add('hidden');
+  card.dataset.autosave = '1';
   let t = null;
   card.addEventListener('change', () => { clearTimeout(t); t = setTimeout(() => { quietSave = true; btn.click(); quietSave = false; }, 300); });
 }
@@ -501,3 +502,79 @@ function uaShort(ua) {
   if (!b) return ua.length > 40 ? ua.slice(0, 40) + '…' : ua;
   return o ? `${b} on ${o}` : b;
 }
+
+// ---------- one save bar for Settings ----------
+// Cards no longer carry their own Save buttons: changing a field marks its card, and a bar at the bottom of the
+// page saves every changed card at once (or puts the old values back). Each card's original Save button still does
+// the work; it is hidden (class sb-btn) and clicked from here, so every save keeps its own checks and messages.
+// Cards that save as soon as a box is ticked have no Save button and never show up in the bar.
+const SaveBar = (() => {
+  const root = () => document.querySelector('section[data-page="settings"]');
+  const orig = new Map(); // field -> value when first touched
+  const val = (el) => (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value);
+  const saveBtn = (card) => card && [...card.querySelectorAll('button.primary')].find((b) => /-save$/.test(b.id) && /^Save/.test(b.textContent.trim()) && !b.closest('.modal'));
+  const cardOf = (el) => { const c = el.closest('.card'); return c && c.closest('.set-sec') && !c.dataset.autosave && saveBtn(c) ? c : null; }; // autosave cards (autosaveCard) need no bar
+  let bar = null;
+  function mark() {
+    const r = root(); if (!r) return;
+    r.querySelectorAll('button.primary[id$="-save"]').forEach((b) => { if (saveBtn(b.closest('.card')) === b && b.closest('.set-sec')) b.classList.add('sb-btn'); });
+  }
+  function dirtyCards() {
+    const out = new Map(); // card -> labels changed
+    for (const [el, o] of orig) {
+      if (!el.isConnected) { orig.delete(el); continue; }
+      if (val(el) === o) continue;
+      const c = cardOf(el); if (!c) continue;
+      const sec = c.closest('.set-sec'), t = sec && sec.querySelector('.set-sec-title');
+      if (!out.has(c)) out.set(c, t ? t.textContent.trim() : '');
+    }
+    return out;
+  }
+  function draw() {
+    if (!bar) {
+      const m = document.querySelector('section[data-page="settings"] .set-main'); if (!m) return;
+      bar = document.createElement('div'); bar.className = 'sb-bar hidden'; bar.setAttribute('role', 'status');
+      bar.innerHTML = '<span class="sb-what"></span><span class="spacer"></span><button type="button" data-sb="drop">Discard</button><button type="button" class="primary" data-sb="save">Save</button>';
+      m.appendChild(bar);
+      bar.addEventListener('click', (e) => { const b = e.target.closest('[data-sb]'); if (b) (b.dataset.sb === 'save' ? save() : drop()); });
+    }
+    const d = dirtyCards(), secs = [...new Set(d.values())].filter(Boolean);
+    bar.classList.toggle('hidden', !d.size);
+    bar.querySelector('.sb-what').textContent = d.size ? `${d.size} unsaved change${d.size === 1 ? '' : 's'}${secs.length ? ' in ' + secs.join(', ') : ''}` : '';
+  }
+  let saving = false;
+  async function save() {
+    if (saving) return;
+    saving = true; bar.querySelector('[data-sb=save]').disabled = true;
+    // One card at a time, so a confirm dialog (a new update source, say) never stacks on another. quietSave stops
+    // saveSettings reloading the form, which would put server values over the cards not saved yet.
+    try {
+      for (const c of dirtyCards().keys()) {
+        const b = saveBtn(c);
+        quietSave = true;
+        try { await (b.onclick ? b.onclick() : b.click()); } catch (e) { toast(e.message); }
+        for (const el of [...orig.keys()]) if (c.contains(el)) orig.delete(el);
+      }
+    } finally {
+      quietSave = false; saving = false; bar.querySelector('[data-sb=save]').disabled = false;
+      Guard.settingsReset(); draw();
+      if (page === 'settings') loadSettings();
+    }
+  }
+  function drop() {
+    for (const [el, o] of orig) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = o; else el.value = o; el.dispatchEvent(new Event('input', { bubbles: true })); }
+    orig.clear(); Guard.settingsReset(); draw();
+  }
+  const note = (el) => {
+    const r = root();
+    if (!r || !r.contains(el) || !el.matches('input, textarea, select') || el.type === 'file' || el.id === 'set-q' || el.onchange || !cardOf(el)) return; // a field with its own onchange saves itself
+    if (!orig.has(el)) orig.set(el, el.type === 'checkbox' ? !el.checked : val(el));
+  };
+  document.addEventListener('focusin', (e) => { const el = e.target; const r = root(); if (r && r.contains(el) && el.matches('input:not([type=checkbox]):not([type=radio]), textarea, select') && !el.onchange && el.type !== 'file' && cardOf(el) && !orig.has(el)) orig.set(el, val(el)); }, true);
+  document.addEventListener('change', (e) => { if (e.isTrusted && (e.target.type === 'checkbox' || e.target.type === 'radio')) note(e.target); draw(); }, true);
+  document.addEventListener('input', () => { if (page === 'settings') draw(); }, true);
+  // A card's own Save (Enter in a field, or a handler) saved it: forget its fields.
+  document.addEventListener('click', (e) => { const b = e.target.closest('button.sb-btn'); if (b) { const c = b.closest('.card'); for (const el of [...orig.keys()]) if (c.contains(el)) orig.delete(el); setTimeout(draw, 0); } }, true);
+  return { mark, draw, reset: () => { orig.clear(); draw(); } };
+})();
+SaveBar.mark();
