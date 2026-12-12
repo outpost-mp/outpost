@@ -255,6 +255,20 @@ def agent_turn(self, body):
             urls = re.findall(r"https://example\.org/\S+", body["messages"][-1]["content"])
             stream_tool_calls(self, [], "".join(f"- A finding about: {q} ({u})\n" for u in urls[:2]))
         return
+    names = [t.get("function", {}).get("name") for t in body.get("tools", [])]
+    last_u = next((m["content"] for m in reversed(body["messages"]) if m["role"] == "user"), "")
+    if "search_chats" in names and "how we set up the lab runner" in str(last_u).lower():
+        # Recall (recall.py, recall.go): search past chats, open the best one, read memory, then answer from them.
+        if done == 0: stream_tool_calls(self, [("search_chats", {"query": "lab runner", "days": 30})], "")
+        elif done == 1:
+            ids = re.findall(r"- (chat_\w+) ·", body["messages"][-1]["content"])
+            stream_tool_calls(self, [("read_chat", {"chat_id": ids[0] if ids else "c_none"})], "")
+        elif done == 2 and "read_memory" in names: stream_tool_calls(self, [("read_memory", {})], "")
+        else:
+            got = "runner" in "".join(str(m["content"]) for m in body["messages"] if m["role"] == "tool")
+            stream_tool_calls(self, [], ("From your chat “Set up the lab runner”: you registered the runner with the host label only, "
+                "and kept its token in a file outside the repo." if got else "I could not find that chat."))
+        return
     if any(t.get("function", {}).get("name") == "run_code" for t in body.get("tools", [])) and any(
             "Sum these numbers and chart them" in str(m.get("content")) for m in body["messages"] if m["role"] == "user"):
         # Run code in chat (runcode.py): a program with a bug, the fixed one, then the answer.

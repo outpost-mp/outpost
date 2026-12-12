@@ -559,6 +559,8 @@
           <label class="check"><input type="checkbox" id="set-mem-on"> Use memory in chats, project chats and project tasks</label>
           <label class="check"><input type="checkbox" id="set-mem-suggest"> Suggest new memories after an answer (one small extra call on the same node)</label>
           </div>
+          <label class="check"><input type="checkbox" id="pref-recall"> Let chats look up my past chats and memory</label>
+          <p class="hint">Off by default. A model on your nodes can then search and open your own earlier chats and read your memory when you mention earlier work or ask for a skill made from it. Each lookup shows under the answer; nothing is sent to Claude or OpenRouter.</p>
           <div id="mem-list" class="mem-list"></div>
           <div class="mem-add">
             <input id="mem-new" maxlength="300" placeholder="Add a fact, for example The home lab uses Gitea for CI mirrors." aria-label="New memory">

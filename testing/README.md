@@ -88,6 +88,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `projresearch.py` | Project research: with chat web search on, the node planner looks an unknown name up ("Searched the web" chip), starts research, lanes run live with Stop, the report lands in the conversation and in the project's Stash, the Stash link opens it (light, dark, phone). |
 | `projectreads.py` | Project conversation reads files: chips for list, search and read calls, `path:line` links opening the read-only file viewer (light and dark). |
 | `preview.py` | Live preview: HTML and Mermaid answers become cards; the sandboxed panel runs scripts with network and cookies blocked, Code tab, versions, Save to project, dark and phone. |
+| `recall.py` | Looking up past chats and memory: the switch in Settings → Memory starts off and is saved; a chat that refers to earlier work searches, opens the past chat (chip links to it) and reads memory; nothing is looked up when off (light, dark, phone). |
 | `memory.py` | Memory: add a fact in Settings, take a suggestion under a chat answer with Edit first, edit and list (light, dark, phone). |
 | `docs.py` | Documents in chat: a PDF and an XLSX through 📎 (composer chips, the model gets the text, message chips with pages, sheets and words, the Text link) and a scanned PDF's warning (light, dark, phone). |
 | `runcode.py` | Run code in chat: turn it on for a new chat, the model's first Python program fails and the fixed one runs on the node for real; run cards (code, output, SVG chart, CSV download), toggle remembered (light, dark, phone). |

@@ -142,7 +142,8 @@ type Chat struct {
 	projRes      bool    // the busy work is a project research run (chat_project.go)
 	dir          string
 	cancel       context.CancelFunc
-	deleted      bool // set when the chat is removed: saveLocked then does nothing
+	deleted      bool   // set when the chat is removed: saveLocked then does nothing
+	sender       string // who last posted to this chat's routes (recall.go); memory only
 	mu           sync.Mutex
 }
 
@@ -933,7 +934,10 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			ct.conn = c.newConnectorTools(chatID, ct.user, lastUserText(hist)) // outside MCP servers: only for a node's model, never a cloud one
 			ct.skills = c.newSkillTools(ct.uid, lastUserText(hist))            // skills_chat.go
 			ct.skills.picked(ct, c.chatPickedSkill(chatID))
-			if clusterOn || ct.conn != nil || ct.skills != nil {
+			if c.chatSentByOwner(chatID) {
+				ct.recall = c.newRecallTools(ct.uid, chatID) // recall.go: only when the person turned it on, and only for their own turn
+			}
+			if clusterOn || ct.conn != nil || ct.skills != nil || ct.recall != nil {
 				ctx = context.WithValue(ctx, clusterKey{}, ct)
 			} else {
 				ct = nil
