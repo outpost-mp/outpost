@@ -75,7 +75,7 @@ async def main():
         await pg.wait_for_selector("#sk-text"); await pg.fill("#sk-text", "# Notes\n\n## Decisions\n")
         await pg.click("[data-sk-act=save]")
         await pg.wait_for_selector("#sk-ver")
-        assert "v2 · current" in await pg.inner_text("#sk-ver")
+        assert "v2 · current" in await pg.text_content("#sk-ver")  # Firefox gives no inner text for a select
         await shot(pg, "versions-light")
         await pg.select_option("#sk-ver", "1"); await pg.wait_for_selector("[data-sk-act=restore]")
         assert await pg.locator("[data-sk-file='templates/notes.md']").count() == 0

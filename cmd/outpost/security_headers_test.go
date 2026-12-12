@@ -69,3 +69,52 @@ func TestWebHasNoInlineCode(t *testing.T) {
 		}
 	}
 }
+
+// A write that the browser marks as coming from another origin never reaches a handler when it carries the
+// sign-in cookie or goes to the web UI's API; everything else does.
+func TestCrossSiteSessionWriteRefused(t *testing.T) {
+	reached := false
+	h := secureHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true }))
+	for _, tc := range []struct {
+		method, site string
+		cookie, want bool
+		path         string
+	}{
+		{"POST", "cross-site", false, false, "/api/setup"}, // no cookie yet: first-run setup, sign-in, invite links
+		{"POST", "same-site", false, false, "/api/login"},
+		{"POST", "same-origin", false, true, "/api/login"},
+		{"POST", "", false, true, "/api/login"},
+		{"POST", "cross-site", false, true, "/v1/chat/completions"}, // a page of an allowed origin, with a token
+		{"POST", "cross-site", true, false, "/v1/chat/completions"},
+		{"PATCH", "cross-site", true, false, "/mcp"},
+		{"POST", "cross-site", true, false, ""},
+		{"POST", "same-site", true, false, ""}, // another port or a sibling name: the cookie is sent, the page is not Outpost's
+		{"DELETE", "same-site", true, false, ""},
+		{"PUT", "cross-site", true, false, ""},
+		{"POST", "same-origin", true, true, ""},
+		{"POST", "none", true, true, ""},
+		{"POST", "", true, true, ""},          // curl, the CLI, an old browser
+		{"GET", "cross-site", true, true, ""}, // a link from another site only reads
+		{"OPTIONS", "cross-site", true, true, ""},
+	} {
+		reached = false
+		if tc.path == "" {
+			tc.path = "/api/groups"
+		}
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.site != "" {
+			r.Header.Set("Sec-Fetch-Site", tc.site)
+		}
+		if tc.cookie {
+			r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "x"})
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if reached != tc.want {
+			t.Errorf("%s %s site=%q cookie=%v: reached handler = %v, want %v", tc.method, tc.path, tc.site, tc.cookie, reached, tc.want)
+		}
+		if !tc.want && (w.Code != 403 || w.Header().Get("Content-Security-Policy") == "") {
+			t.Errorf("%s site=%q: status %d, want 403 with the usual headers", tc.method, tc.site, w.Code)
+		}
+	}
+}
