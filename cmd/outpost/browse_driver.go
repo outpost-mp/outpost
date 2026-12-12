@@ -580,7 +580,11 @@ func runBrowseDriver(args []string) int {
 		return fail("%v", err)
 	}
 	cargs := []string{"--headless=new", "--remote-debugging-pipe", "--no-sandbox", "--disable-gpu", "--no-first-run",
-		"--disable-background-networking", "--user-data-dir=" + profile, "--window-size=1280,900",
+		"--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps",
+		"--disable-domain-reliability", "--disable-breakpad", "--disable-client-side-phishing-detection", "--no-pings",
+		"--no-default-browser-check", "--metrics-recording-only",
+		"--disable-features=OptimizationHints,MediaRouter,Translate,AutofillServerCommunication,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions",
+		"--user-data-dir=" + profile, "--window-size=1280,900",
 		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "about:blank"}
 	cmd := exec.CommandContext(context.Background(), *chrome, cargs...)
 	if tmp, ok := shortTempDir(); ok { // Chromium puts a unix socket in TMPDIR, and its path may not exceed about 100 characters

@@ -243,6 +243,7 @@ func (n *Node) cacheEnv(dir string, network bool) []string {
 		"UV_CACHE_DIR=" + filepath.Join(dir, "uv"), "UV_PYTHON_INSTALL_DIR=" + filepath.Join(dir, "uv-python"),
 		"UV_LINK_MODE=copy", "UV_PYTHON_PREFERENCE=system",
 	}
+	env = append(env, sandbox.QuietEnv...) // the same opt-outs a sandboxed command gets
 	if px := sandbox.GoProxy(n.pkgStoreDir(), os.Getenv("GOPROXY"), network); px != "" {
 		env = append(env, "GOPROXY="+px)
 	}

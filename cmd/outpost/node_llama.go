@@ -748,6 +748,9 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 	if len(rpcAddrs) > 0 {
 		args = append(args, "--rpc", strings.Join(rpcAddrs, ","))
 	}
+	if bad := outboundArg(ml.ExtraArgs); bad != "" {
+		return fmt.Errorf("the extra argument %s makes llama-server fetch or run things on its own, which Outpost does not allow: download the model on the Models page instead", bad)
+	}
 	if !hasJinjaArg(ml.ExtraArgs) {
 		args = append(args, "--jinja") // the model's own chat template, which tool calling needs
 	}

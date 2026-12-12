@@ -175,6 +175,7 @@ func Build(in Input) *Policy {
 		"UV_CACHE_DIR=" + filepath.Join(in.CacheDir, "uv"), "UV_PYTHON_INSTALL_DIR=" + filepath.Join(in.CacheDir, "uv-python"),
 		"UV_LINK_MODE=copy", "UV_PYTHON_PREFERENCE=system", "UV_NO_CONFIG=1",
 	}
+	env = append(env, QuietEnv...) // no usage reporting or update checks from the tools a command starts
 	for _, k := range sandboxPassEnv {
 		for _, kv := range in.HostEnv {
 			if strings.HasPrefix(kv, k+"=") {
