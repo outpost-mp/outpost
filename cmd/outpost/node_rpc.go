@@ -2,11 +2,12 @@ package main
 
 // Pooling: a helper node runs llama.cpp's RPC server (ggml-rpc-server) so a
 // main node's llama-server can place part of a model in the helper's RAM/VRAM.
-// llama.cpp's RPC protocol has neither authentication nor encryption. Outpost
-// keeps ggml-rpc-server on 127.0.0.1 and puts a gatekeeper in front that
-// accepts only the main node's source IP (spoofable on a hostile LAN). Nothing
-// listens unless the controller has pooling enabled (off by default) and asks
-// this node to lend; the listener closes when the pool ends. Trusted LANs only.
+// llama.cpp's RPC protocol has neither authentication nor encryption, so Outpost
+// keeps ggml-rpc-server on 127.0.0.1 and lets the main node in only through this
+// node's peer server: pinned TLS plus the pool's token (startTLS, serveStream).
+// Nothing runs unless the controller has pooling enabled (off by default) and asks
+// this node to lend. The older way, an open port that checked the caller's address,
+// is gone: a request for it is refused.
 
 import (
 	"encoding/json"
@@ -20,7 +21,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -39,7 +39,6 @@ type rpcMgr struct {
 	mu       sync.Mutex
 	cmd      *exec.Cmd
 	exited   chan struct{} // closed once cmd.Wait returns
-	gate     net.Listener  // the gatekeeper in front of the RPC server
 	target   string        // the RPC server's loopback address
 	endpoint string
 	token    string // the TLS pool's stream token, while lending that way
@@ -60,6 +59,12 @@ func newRPCMgr(n *Node) *rpcMgr {
 // errRPCSuperseded says a launch lost to a stop or another start while it was starting.
 var errRPCSuperseded = errors.New("lending was stopped or restarted while the RPC server was starting")
 
+// rpcPortFree is portFree; a variable so a test can stand in for a port taken just after the look.
+var rpcPortFree = portFree
+
+// rpcSettle is how long a starting RPC server must stay up after its port first answers.
+const rpcSettle = 2 * time.Second
+
 // poolRegrantEvery is how often a TLS pool's stream token is granted again, so it never
 // runs out while the node still lends (a variable so a test can shorten it).
 var poolRegrantEvery = time.Hour
@@ -73,19 +78,6 @@ func (r *rpcMgr) current() string {
 		return ""
 	}
 	return r.endpoint
-}
-
-func isLocalIP(host string) bool {
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	for _, l := range localIPs() {
-		if l.Equal(ip) {
-			return true
-		}
-	}
-	return false
 }
 
 func portFree(host string, port int) bool {
@@ -107,6 +99,12 @@ func (r *rpcMgr) start(rs RPCStart) {
 		msg := fmt.Sprintf(format, a...)
 		log.Printf("rpc: %s", msg)
 		n.opStatus("rpc", "serve", "failed", 0, 0, msg)
+	}
+	if !rs.TLS {
+		// Plain lending (an open port that checked only the caller's address) is gone: no controller
+		// since 1.0 asks for it. Refused before anything is stopped, so the node's own model stays.
+		fail("this controller asked to lend memory without TLS, which this node no longer does; update the controller")
+		return
 	}
 	rt := n.currentRuntime()
 	if rt == nil {
@@ -134,69 +132,17 @@ func (r *rpcMgr) start(rs RPCStart) {
 	wantGen := r.gen
 	r.mu.Unlock()
 
-	if rs.TLS {
-		r.startTLS(bin, rs, wantGen)
-		return
-	}
-
-	bind := rs.Host
-	if !isLocalIP(bind) {
-		// The controller sees this node through NAT or a proxy, so its address is not ours.
-		// Still allow-list only; the port is open to the whole network for as long as the pool lasts.
-		bind = "0.0.0.0"
-		log.Printf("rpc: %q is not an address of this machine; listening on all interfaces (allow-list still applies)", rs.Host)
-	}
-	port := rs.Port
-	if port == 0 {
-		if b, err := os.ReadFile(n.rpcConfigPath()); err == nil {
-			var old rpcConfig
-			if json.Unmarshal(b, &old) == nil {
-				port = old.Port
-			}
-		}
-	}
-	if port == 0 || !portFree(bind, port) {
-		port = 0
-		for p := 50052; p < 50100; p++ {
-			if portFree(bind, p) {
-				port = p
-				break
-			}
-		}
-	}
-	if port == 0 {
-		fail("no free port for the RPC server")
-		return
-	}
-	threads := rs.Threads
-	if threads <= 0 {
-		threads = runtime.NumCPU()
-	}
-	if len(rs.Allow) == 0 {
-		fail("no main node given; refusing to open the RPC server to everyone")
-		return
-	}
-	cfg := rpcConfig{Host: rs.Host, Port: port, Allow: rs.Allow, Threads: threads}
-	if err := r.launch(bin, bind, cfg, 0, wantGen); err != nil {
-		fail("%v", err)
-		return
-	}
-	b, _ := json.Marshal(cfg)
-	_ = writeFileAtomic(n.rpcConfigPath(), b, 0o644)
-	n.pushHeartbeat()
-	n.resendHello()
-	n.opStatus("rpc", "serve", "ready", 0, 0, "")
+	r.startTLS(bin, rs, wantGen)
 }
 
-// launch starts ggml-rpc-server on 127.0.0.1 and, the first time, the
-// gatekeeper on bind:cfg.Port that forwards only connections from cfg.Allow.
+// launch starts ggml-rpc-server on 127.0.0.1; the peer server's serveStream is its only way in.
 // wantGen is the generation the caller started under: when a stop or another start
 // moved r.gen meanwhile, the new process is killed and errRPCSuperseded returned,
 // so no stray RPC server keeps lending memory.
-func (r *rpcMgr) launch(bin, bind string, cfg rpcConfig, restarts, wantGen int) error {
+func (r *rpcMgr) launch(bin string, cfg rpcConfig, restarts, wantGen int) error {
 	local := 0
 	for p := 50152; p < 50300; p++ {
-		if portFree("127.0.0.1", p) {
+		if rpcPortFree("127.0.0.1", p) {
 			local = p
 			break
 		}
@@ -213,76 +159,74 @@ func (r *rpcMgr) launch(bin, bind string, cfg rpcConfig, restarts, wantGen int) 
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
 	cmd.WaitDelay = 5 * time.Second
-	r.n.lockEngineNet(cmd) // it only listens, on 127.0.0.1 behind the gatekeeper
+	r.n.lockEngineNet(cmd) // it only listens, on 127.0.0.1 behind the peer server
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	// The only Wait for this process (exec.Cmd.Wait may be called once): everything below, and
+	// stop(), waits on exited instead.
+	exited := make(chan struct{})
+	var waitErr error
+	go func() { waitErr = cmd.Wait(); close(exited) }()
+	kill := func() { _ = cmd.Process.Kill(); <-exited }
 	// Wait until it accepts connections.
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(local))
-	ok := false
-	for i := 0; i < 50; i++ {
+	ok, gone := false, false
+	for i := 0; i < 50 && !ok && !gone; i++ {
 		if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
 			c.Close()
 			ok = true
 			break
 		}
-		time.Sleep(200 * time.Millisecond)
+		select {
+		case <-exited:
+			gone = true
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
-	if !ok {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+	if ok {
+		// An answer on the port is not enough: another program on this machine may have taken the
+		// port after portFree looked. The RPC server gives up when it cannot have its port, so it
+		// must still be running rpcSettle after the port answered. (A server that needs longer than
+		// that to reach its port is not caught here; the watcher below then drops the target.)
+		select {
+		case <-exited:
+			gone = true
+		case <-time.After(rpcSettle):
+		}
+	}
+	if !ok || gone {
+		kill()
+		if gone {
+			return fmt.Errorf("RPC server stopped while starting (%v): %s", waitErr, lastLines(tail.String(), 3))
+		}
 		return fmt.Errorf("RPC server did not start: %s", lastLines(tail.String(), 3))
 	}
+	// No LAN port: the RPC server stays on loopback and serveStream (below) is its only way in.
 	endpoint := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-	r.mu.Lock()
-	gate := r.gate
-	r.mu.Unlock()
-	opened := false
-	if cfg.TLS {
-		// No LAN port: the RPC server stays on loopback and serveStream (below) is its only way in.
-		if pi := r.n.peerInfo(); pi != nil {
-			endpoint = net.JoinHostPort(cfg.Host, strconv.Itoa(pi.Port))
-		}
-	} else if gate == nil {
-		ln, err := net.Listen("tcp", net.JoinHostPort(bind, strconv.Itoa(cfg.Port)))
-		if err != nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			return fmt.Errorf("cannot listen on port %d: %v", cfg.Port, err)
-		}
-		gate, opened = ln, true
+	if pi := r.n.peerInfo(); pi != nil {
+		endpoint = net.JoinHostPort(cfg.Host, strconv.Itoa(pi.Port))
 	}
 	r.mu.Lock()
 	if r.gen != wantGen {
 		r.mu.Unlock()
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait() // the watcher below has not started, so this is the only Wait
-		if opened {
-			gate.Close()
-		}
+		kill()
 		return errRPCSuperseded
 	}
-	r.gate, r.target = gate, addr
-	exited := make(chan struct{})
+	r.target = addr
 	r.cmd, r.exited, r.endpoint = cmd, exited, endpoint
 	r.gen++
 	gen := r.gen
 	r.mu.Unlock()
-	if opened {
-		go r.serveGate(gate, cfg.Allow)
-	}
-	if cfg.TLS {
-		log.Printf("lending memory: RPC server on loopback, reached only through the peer server at %s over pinned TLS (%d threads)", endpoint, cfg.Threads)
-	} else {
-		log.Printf("lending memory: RPC server on %s, open only to %s (%d threads)", endpoint, strings.Join(cfg.Allow, ", "), cfg.Threads)
-	}
+	log.Printf("lending memory: RPC server on loopback, reached only through the peer server at %s over pinned TLS (%d threads)", endpoint, cfg.Threads)
 	go func() {
-		err := cmd.Wait()
-		close(exited)
+		<-exited
+		err := waitErr
 		r.mu.Lock()
 		mine := r.gen == gen
 		if mine {
 			r.cmd, r.exited = nil, nil
+			r.target = "" // nothing of ours listens there now: pool streams are refused until the restart
 		}
 		r.mu.Unlock()
 		if !mine {
@@ -299,7 +243,7 @@ func (r *rpcMgr) launch(bin, bind string, cfg rpcConfig, restarts, wantGen int) 
 			if stopped {
 				return
 			}
-			if e := r.launch(bin, bind, cfg, restarts+1, gen); e != nil && !errors.Is(e, errRPCSuperseded) {
+			if e := r.launch(bin, cfg, restarts+1, gen); e != nil && !errors.Is(e, errRPCSuperseded) {
 				log.Printf("RPC server restart failed: %v", e)
 			}
 		}
@@ -318,8 +262,8 @@ func (r *rpcMgr) stop(forget bool) {
 // stopInner is stop for callers that already hold opMu.
 func (r *rpcMgr) stopInner(forget bool) {
 	r.mu.Lock()
-	cmd, exited, gate, tok := r.cmd, r.exited, r.gate, r.token
-	r.cmd, r.exited, r.endpoint, r.gate, r.token = nil, nil, "", nil, ""
+	cmd, exited, tok := r.cmd, r.exited, r.token
+	r.cmd, r.exited, r.endpoint, r.target, r.token = nil, nil, "", "", ""
 	if r.tokStop != nil {
 		close(r.tokStop)
 		r.tokStop = nil
@@ -328,9 +272,6 @@ func (r *rpcMgr) stopInner(forget bool) {
 	r.mu.Unlock()
 	if tok != "" {
 		r.n.peerRevokeStream(tok)
-	}
-	if gate != nil {
-		gate.Close()
 	}
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Signal(osInterrupt())
@@ -355,16 +296,17 @@ func (n *Node) autostartRPC() {
 		return
 	}
 	var cfg rpcConfig
-	if json.Unmarshal(b, &cfg) != nil || (cfg.Port == 0 && !cfg.TLS) {
+	if json.Unmarshal(b, &cfg) != nil {
 		return
 	}
-	if cfg.TLS {
-		log.Printf("resuming lending memory through the peer server (it was lending before this restart)")
-	} else {
-		log.Printf("resuming lending memory on port %d (it was lending before this restart)", cfg.Port)
+	if !cfg.TLS {
+		// Saved by a version that lent memory on an open port; that kind of lending is gone.
+		log.Printf("not resuming lending memory: it was set up without TLS by an older version; start the pool again from the controller")
+		os.Remove(n.rpcConfigPath())
+		return
 	}
-	//lint:ignore S1016 named fields keep this compiling if the saved config and the message ever differ
-	n.rpc.start(RPCStart{Host: cfg.Host, Port: cfg.Port, Allow: cfg.Allow, Threads: cfg.Threads, TLS: cfg.TLS, Token: cfg.Token})
+	log.Printf("resuming lending memory through the peer server (it was lending before this restart)")
+	n.rpc.start(RPCStart{Host: cfg.Host, Threads: cfg.Threads, TLS: cfg.TLS, Token: cfg.Token})
 }
 
 func fileExists(p string) bool {
@@ -374,37 +316,14 @@ func fileExists(p string) bool {
 
 func (n *Node) rpcCacheDir() string { return filepath.Join(n.llamaDir(), "rpc-cache") }
 
-// serveGate accepts connections on the LAN port and forwards only those from
-// allowed IPs (the main node) to the RPC server on loopback. llama.cpp's RPC
-// server has no authentication of its own.
-func (r *rpcMgr) serveGate(ln net.Listener, allow []string) {
-	allowed := map[string]bool{"127.0.0.1": true, "::1": true} // same-machine only; not reachable from the LAN
-	for _, a := range allow {
-		if ip := net.ParseIP(a); ip != nil {
-			allowed[ip.String()] = true
-		}
-	}
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			return // closed by stop()
-		}
-		host, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
-		ip := net.ParseIP(host)
-		if ip == nil || !allowed[ip.String()] {
-			log.Printf("rpc gatekeeper: refused connection from %s (only %s may connect)", host, strings.Join(allow, ", "))
-			conn.Close()
-			continue
-		}
-		go r.forward(conn)
-	}
-}
-
 func (r *rpcMgr) forward(in net.Conn) {
 	defer in.Close()
 	r.mu.Lock()
 	target := r.target
 	r.mu.Unlock()
+	if target == "" {
+		return
+	}
 	out, err := net.DialTimeout("tcp", target, 5*time.Second)
 	if err != nil {
 		return
@@ -450,7 +369,7 @@ func (r *rpcMgr) startTLS(bin string, rs RPCStart, wantGen int) {
 	r.mu.Lock()
 	r.token = rs.Token
 	r.mu.Unlock()
-	if err := r.launch(bin, "", cfg, 0, wantGen); err != nil {
+	if err := r.launch(bin, cfg, 0, wantGen); err != nil {
 		r.mu.Lock()
 		if r.token == rs.Token {
 			r.token = ""

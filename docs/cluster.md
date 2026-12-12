@@ -109,11 +109,10 @@ own, so Outpost never exposes it:
   helper. The token is made per helper when the pool starts, stops working when the pool ends, and is kept
   in memory (and in the helper's `rpc.json`, readable only by the node's account, so a helper that restarts
   can resume). A compromised node that is already in the pool still has full RPC power over the other one.
-- **Plain pools** (a node not yet updated): a gatekeeper on the pool port accepts connections only from the
-  main node's IP address. That is a source-IP check, which a hostile network can spoof, and everything
-  that crosses the pool (weights and activations) travels in clear text. Use plain pools only on a network
-  you trust and keep the pool port closed to everything else with your firewall. Updating every node
-  switches the next pool to TLS by itself.
+- **Plain pools are gone.** Older versions could pool through an open port that checked only the main
+  node's address, in clear text. The controller stopped asking for that in 1.0, and a node now refuses
+  such a request and does not resume a pool that was set up that way: update the controller and every
+  node, then start the pool again.
 
 Expect slower generation than a single machine. Every token crosses your network, so wired
 gigabit or faster is best. TLS adds a little work per message; its cost on the real cluster has not been measured yet. Use it for models that would not fit otherwise, not for speed.
