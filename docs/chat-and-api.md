@@ -332,9 +332,18 @@ Offered today:
 | Turn on web search | *Let chats search the web*, for every chat and project. With no Claude key saved, *Search with* becomes the free built-in search | Settings → Tasks → Planner |
 | Turn on Run code | This chat only. Offered only when some node allows commands | The Run code switch above the message box |
 | Turn on memory | *Use memory*, everywhere | Settings → Memory |
+| Turn on cluster tools | *Let chats use cluster tools*, everywhere | Settings → Tasks → Planner |
+| Turn on skills | *Let chats use skills*, everywhere | Settings → Tasks → Planner |
+| Turn on past-chat lookups | *Let chats look up my past chats and memory*, for you only. Also caught when a model says it cannot see previous chats or chat history | Settings → Memory |
 
-Missing API keys, a node's *Allow commands* switch and memory pooling are not offered: each needs a
-choice the card cannot make for you. Picking another model already has its own prompt (*Let chat switch
+Cards that change Settings for everyone (web search, memory, cluster tools, skills) are offered only in an
+admin's conversations, and only an admin can click them. Anyone can answer the cards in their own
+conversations that change only that chat (Run code) or only their own setting (past-chat lookups), and
+nobody can turn on someone else's lookups, an admin included.
+
+Missing API keys, a node's *Allow commands* switch, memory pooling, connectors and stashes (which one?),
+a skill you turned off (which one?), *Local-only mode* and *Allow private addresses* (security choices) are
+not offered: each needs a choice the card cannot make for you. Picking another model already has its own prompt (*Let chat switch
 models*). The cards are web UI only; API answers never carry them. **Untested:** how often real local
 models add the mark (tested with a stub model).
 

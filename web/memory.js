@@ -131,7 +131,7 @@ function offerCard(m, where) {
   const o = m.offer;
   if (!o) return '';
   const key = where.chat ? `chat:${where.chat}` : `project:${where.project}`;
-  const scope = o.admin ? 'Changes Settings for the whole cluster' : 'Changes this chat only';
+  const scope = o.admin ? 'Changes Settings for the whole cluster' : o.self ? 'Changes your own setting only' : 'Changes this chat only';
   const hint = [o.hint, o.where ? `${scope}; change it back in ${o.where}.` : scope + '.'].filter(Boolean).join(' ');
   return `<div class="offer-card" data-offer-where="${esc(key)}" data-offer-msg="${esc(m.id)}" data-offer-key="${esc(o.key)}">
     <div class="offer-t">⚙️ ${esc(o.why)}</div><div class="offer-h">${esc(hint)}</div>

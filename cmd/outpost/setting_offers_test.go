@@ -71,7 +71,12 @@ func TestOfferPrompt(t *testing.T) {
 	if !strings.Contains(p, "- web_search:") || !strings.Contains(p, "- run_code:") || strings.Contains(p, "- memory:") || !strings.Contains(p, "[[offer: web_search]]") {
 		t.Fatalf("prompt %q", p)
 	}
+	if !strings.Contains(p, "- past_chats:") {
+		t.Fatalf("past_chats missing while lookups are off: %q", p)
+	}
 	c.settings.ChatWebSearch = true
+	c.settings.ChatRecall = true
+	c.settings.ChatClusterToolsOff, c.settings.ChatSkillsOff = false, false
 	ch.RunCode = true
 	if p := c.offerPrompt(offerScope{chat: ch}); p != "" {
 		t.Fatalf("nothing off, prompt %q", p)
@@ -190,5 +195,87 @@ func TestSettingOfferDismissAndProjectApply(t *testing.T) {
 	}
 	if !c.settings.ChatWebSearch || c.settings.ChatSearchWith != "local" || pcv.Messages[1].Offer != nil || len(pcv.Messages) != 2 {
 		t.Fatalf("after project apply: %+v %q %+v", c.settings.ChatWebSearch, c.settings.ChatSearchWith, pcv.Messages)
+	}
+}
+
+// Mark's example (2026-12-12): a node model said it cannot look at previous chats; the card must come up.
+func TestPastChatsOffer(t *testing.T) {
+	c, _, u := clusterFixture(t)
+	s := offerScope{chat: u}
+	said := "I **cannot** look at your previous chats — I don't have access to chat history. Each conversation with me starts fresh."
+	if _, o := c.takeOffer(said, s); o == nil || o.Key != offerPastChats || o.Admin {
+		t.Fatalf("offer for %q: %+v", said, o)
+	}
+	for _, x := range []string{"I don’t have access to chat history.", "I can’t see our previous conversations.", "Each new conversation starts fresh, so I need the details again.", "I have no memory of our previous conversations."} {
+		if _, o := c.takeOffer(x, s); o == nil || o.Key != offerPastChats {
+			t.Fatalf("no offer for %q", x)
+		}
+	}
+	for _, x := range []string{"Git keeps the history of previous commits, so look there.", "Each session starts fresh, so put the export in ~/.bashrc.",
+		"The server keeps no record of previous sessions after a restart.", "I can't see your other sessions' cookies from here.",
+		"I can't access your machine, so check the earlier sessions in journalctl."} {
+		if _, o := c.takeOffer(x, s); o != nil {
+			t.Fatalf("false phrase %q: %+v", x, o)
+		}
+	}
+	// The project chat path has no chat in its scope, only the person's conversation chat.
+	if _, o := c.takeOffer(said, offerScope{project: &Project{dir: t.TempDir()}, declinedFrom: u}); o == nil || o.Key != offerPastChats {
+		t.Fatalf("project path: %+v", o)
+	}
+	m := mux2(c)
+	m.HandleFunc("POST /api/setting-offer", c.handleSettingOffer)
+	// The card's answer is not the latest, so a click does not start a new answer that outlives the test.
+	u.Messages = []ChatMsg{{ID: "m1", Role: "user", Text: "q"}, {ID: "m2", Role: "assistant", Text: "a", Offer: &SettingOffer{Key: offerPastChats}}, {ID: "m3", Role: "user", Text: "later"}}
+	click := func(who *User) int {
+		r := httptest.NewRequest("POST", "/api/setting-offer", strings.NewReader(`{"chat":"`+u.ID+`","msg":"m2","key":"past_chats","act":"apply"}`))
+		c.withUser(r, who)
+		rec := httptest.NewRecorder()
+		m.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	// An admin cannot switch on someone else's lookups, not even through a card in that person's chat.
+	if code := click(c.users[0]); code != 403 || c.chatRecallOn("u1") || c.chatRecallOn(adminID) {
+		t.Fatalf("admin click: %d u1=%v admin=%v", code, c.chatRecallOn("u1"), c.chatRecallOn(adminID))
+	}
+	if code := click(c.users[1]); code != 200 || !c.chatRecallOn("u1") || c.chatRecallOn(adminID) {
+		t.Fatalf("owner click: %d u1=%v admin=%v", code, c.chatRecallOn("u1"), c.chatRecallOn(adminID))
+	}
+	if _, o := c.takeOffer(said, s); o != nil {
+		t.Fatalf("offered while on: %+v", o)
+	}
+}
+
+// Plain users may answer cards in their own conversations: Run code and their own lookups, never a cluster setting,
+// and never in someone else's chat. Cluster settings are not even offered in their chats.
+func TestSettingOfferWhoMayClick(t *testing.T) {
+	c, a, u := clusterFixture(t)
+	c.settings.ChatSkillsOff = true
+	if _, o := c.takeOffer("[[offer: skills]]", offerScope{chat: u}); o != nil {
+		t.Fatalf("a cluster setting offered in a plain user's chat: %+v", o)
+	}
+	if _, o := c.takeOffer("[[offer: skills]]", offerScope{chat: a}); o == nil || !o.Admin {
+		t.Fatalf("skills not offered to the admin: %+v", o)
+	}
+	m := mux2(c)
+	m.HandleFunc("POST /api/setting-offer", c.handleSettingOffer)
+	click := func(who *User, chat, key string) int {
+		r := httptest.NewRequest("POST", "/api/setting-offer", strings.NewReader(`{"chat":"`+chat+`","msg":"m","key":"`+key+`","act":"apply"}`))
+		c.withUser(r, who)
+		rec := httptest.NewRecorder()
+		m.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	sam := c.users[1]
+	if code := click(sam, u.ID, "skills"); code != 403 || !c.settings.ChatSkillsOff {
+		t.Fatalf("plain user changed a cluster setting: %d", code)
+	}
+	if code := click(sam, a.ID, "run_code"); code != 404 || a.RunCode {
+		t.Fatalf("plain user answered a card in the admin's chat: %d", code)
+	}
+	if code := click(sam, u.ID, "run_code"); code != 200 || !u.RunCode {
+		t.Fatalf("plain user's own Run code: %d", code)
+	}
+	if code := click(c.users[0], a.ID, "skills"); code != 200 || c.settings.ChatSkillsOff {
+		t.Fatalf("admin turning skills on: %d", code)
 	}
 }

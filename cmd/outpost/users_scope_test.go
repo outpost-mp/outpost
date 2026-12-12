@@ -76,7 +76,7 @@ func TestRouteScopeIsClassifiedAndFailsClosed(t *testing.T) {
 		"GET /api/users", "POST /api/users", "POST /api/users/{id}", "GET /api/audit", "POST /api/placement",
 		"POST /api/placement/undo", "POST /api/tokens", "DELETE /api/nodes/{id}", "POST /api/diagnostics",
 		"POST /api/schedules/pause", "POST /api/github-updates/install", "GET /api/jobs/{id}", "POST /api/runtime/check",
-		"POST /api/setting-offer", "GET /api/hf/files", "POST /api/images/models/{id}/install", "POST /api/nodes/{id}/toolchain",
+		"GET /api/hf/files", "POST /api/images/models/{id}/install", "POST /api/nodes/{id}/toolchain",
 	} {
 		if !admin[p] && scopeRule(p).kind != scopeAdmin {
 			t.Errorf("%s must be admin-only", p)

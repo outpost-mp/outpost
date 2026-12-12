@@ -75,6 +75,19 @@ async def main():
         await pg.click("#chat-send"); await idle(pg)
         await pg.wait_for_selector(".pj-read", timeout=30000)
         await pg.screenshot(path=S + "chat-phone.png")
+        # off: a model that says it cannot see past chats gets the card, and the card turns lookups on for this person
+        await prefs(pg, False)
+        await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(400)
+        await pg.fill("#chat-text", "are you able to look at my previous chats with you?")
+        await pg.click("#chat-send"); await idle(pg)
+        card = pg.locator(".offer-card[data-offer-key=past_chats]")
+        await card.wait_for(timeout=30000)
+        assert "your own setting" in await card.inner_text(), await card.inner_text()
+        await pg.screenshot(path=S + "offer-phone.png")
+        await card.locator("[data-offer-apply]").click(); await pg.wait_for_timeout(800)
+        on = await pg.evaluate("async () => (await (await fetch('/api/me', {credentials: 'same-origin'})).json()).prefs.chat_recall")
+        assert on is True, on
+        await idle(pg)
         # off again: no lookups
         await prefs(pg, False)
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(400)
