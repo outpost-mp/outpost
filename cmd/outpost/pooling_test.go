@@ -2,9 +2,10 @@ package main
 
 import (
 	"bytes"
-	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -92,20 +93,29 @@ func TestPoolingSettingToggleDissolvesPools(t *testing.T) {
 	}
 }
 
-func TestRPCGateClosesWhenPoolEnds(t *testing.T) {
-	r := &rpcMgr{}
-	if r.current() != "" || r.gate != nil {
-		t.Fatal("an idle node must not listen")
+// A request to lend memory the old way (an open port, no TLS) is refused, and the node's own
+// work is left alone; a lending setup saved that way is not resumed after a restart.
+func TestPlainLendingRefused(t *testing.T) {
+	n := &Node{dataDir: t.TempDir()}
+	n.rpc = newRPCMgr(n)
+	n.rpc.start(RPCStart{Host: "192.0.2.5", Port: 50052, Allow: []string{"192.0.2.9"}, Threads: 1})
+	n.rpc.mu.Lock()
+	lending := n.rpc.cmd != nil || n.rpc.endpoint != "" || n.rpc.target != ""
+	n.rpc.mu.Unlock()
+	if lending {
+		t.Fatal("a plain lending request started lending")
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Skip(err)
+	if err := os.MkdirAll(filepath.Dir(n.rpcConfigPath()), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
-	r.gate = ln
-	r.stop(false)
-	if c, err := net.Dial("tcp", addr); err == nil {
-		c.Close()
-		t.Fatal("gatekeeper port still open after the pool ended")
+	if err := os.WriteFile(n.rpcConfigPath(), []byte(`{"host":"192.0.2.5","port":50052,"allow":["192.0.2.9"],"threads":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n.autostartRPC()
+	if fileExists(n.rpcConfigPath()) {
+		t.Fatal("a plain lending setup must be dropped, not resumed")
+	}
+	if n.rpc.current() != "" {
+		t.Fatal("lending resumed without TLS")
 	}
 }

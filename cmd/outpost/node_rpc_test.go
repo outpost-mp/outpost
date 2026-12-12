@@ -100,9 +100,9 @@ func TestRPCLaunchSupersededLeavesNoProcess(t *testing.T) {
 	r.mu.Lock()
 	r.gen = 5
 	r.mu.Unlock()
-	cfg := rpcConfig{Host: "127.0.0.1", Threads: 1}
+	cfg := rpcConfig{Host: "127.0.0.1", Threads: 1, TLS: true}
 	// a stop (gen bump) happened after the caller read gen 5
-	err := r.launch(bin, "127.0.0.1", cfg, 0, 4)
+	err := r.launch(bin, cfg, 0, 4)
 	if !errors.Is(err, errRPCSuperseded) {
 		t.Fatalf("want errRPCSuperseded, got %v", err)
 	}
@@ -112,7 +112,7 @@ func TestRPCLaunchSupersededLeavesNoProcess(t *testing.T) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.cmd != nil || r.gate != nil {
+	if r.cmd != nil || r.target != "" {
 		t.Fatal("a superseded launch left state behind")
 	}
 }
@@ -126,10 +126,10 @@ func TestRPCTwoLaunchesOneProcess(t *testing.T) {
 	cfg := rpcConfig{Host: "127.0.0.1", Port: 0, Threads: 1, TLS: true}
 	// Two starts that both read the same generation: the second one to store loses. (In the
 	// program opMu also keeps them apart; this is the second line of defence.)
-	if err := r.launch(bin, "", cfg, 0, want); err != nil {
+	if err := r.launch(bin, cfg, 0, want); err != nil {
 		t.Fatalf("first launch: %v", err)
 	}
-	if err := r.launch(bin, "", cfg, 0, want); !errors.Is(err, errRPCSuperseded) {
+	if err := r.launch(bin, cfg, 0, want); !errors.Is(err, errRPCSuperseded) {
 		t.Fatalf("second launch with the same generation: want errRPCSuperseded, got %v", err)
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -209,5 +209,42 @@ func TestOpQueueOrder(t *testing.T) {
 		if v != i {
 			t.Fatalf("out of order at %d: %d", i, v)
 		}
+	}
+}
+
+// Another program on the machine takes the loopback port between the look and the RPC server's
+// start: the port answers, but it is not our server (which gave up), so the launch must fail
+// and nothing may be left pointing at the stranger.
+func TestRPCLaunchRefusesAPortSomeoneElseHolds(t *testing.T) {
+	n, bin := fakeRPCNode(t)
+	r := n.rpc
+	// 50152 is the first port launch tries; the stand-in look-up says it is free.
+	other, err := net.Listen("tcp", "127.0.0.1:50152")
+	if err != nil {
+		t.Skip("port 50152 is in use on this machine:", err)
+	}
+	defer other.Close()
+	go func() {
+		for {
+			c, err := other.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	rpcPortFree = func(string, int) bool { return true }
+	defer func() { rpcPortFree = portFree }()
+	r.mu.Lock()
+	want := r.gen
+	r.mu.Unlock()
+	err = r.launch(bin, rpcConfig{Host: "127.0.0.1", Threads: 1, TLS: true}, 0, want)
+	if err == nil {
+		t.Fatal("launch took a port held by another program for its own RPC server")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cmd != nil || r.target != "" || r.endpoint != "" {
+		t.Fatalf("a failed launch left state behind: target %q endpoint %q", r.target, r.endpoint)
 	}
 }
