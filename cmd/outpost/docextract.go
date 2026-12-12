@@ -68,16 +68,18 @@ var docKindExts = map[string]string{
 	".csv": "csv", ".tsv": "csv",
 	// Office 97-2003 (docextract_ole.go)
 	".doc": "doc", ".dot": "doc", ".xls": "xls", ".xlt": "xls", ".ppt": "ppt", ".pps": "ppt", ".pot": "ppt",
+	// saved emails (docextract_mail.go)
+	".eml": "eml", ".msg": "msg",
 }
 
 // textExts are plain-text and source files the chat reads as they are (JSON, YAML, logs, code, and since 2026-12-12
-// calendars, contacts, subtitles, emails, notebooks and map files, which are text too). Kind "text".
+// calendars, contacts, subtitles, notebooks and map files, which are text too). Kind "text".
 var textExts = map[string]bool{}
 
 func init() {
 	for _, e := range strings.Fields(`.txt .md .markdown .json .jsonl .ndjson .yaml .yml .toml .ini .cfg .conf .env .properties .xml .html .htm .css .svg .log .sql .sh .bash .zsh .ps1 .bat
 		.py .js .mjs .cjs .ts .tsx .jsx .go .rs .c .h .cc .cpp .hpp .java .kt .swift .rb .php .cs .lua .pl .r .scala .dart .vue .svelte .tex .rst .diff .patch .gradle .tf .proto .graphql .scad
-		.ics .ical .vcf .srt .vtt .eml .ipynb .geojson .gpx .kml .plist .org .adoc .asciidoc .mdx .hcl .tfvars .nix .cmake .groovy
+		.ics .ical .vcf .srt .vtt .ipynb .geojson .gpx .kml .plist .org .adoc .asciidoc .mdx .hcl .tfvars .nix .cmake .groovy
 		.zig .jl .ex .exs .erl .hs .ml .clj .fs .vb .sol .asm .xaml .csproj`) {
 		textExts[e] = true
 	}
@@ -95,7 +97,7 @@ var pdfPageMark = regexp.MustCompile(`\[page \d+\]`)
 // lines the readers add; they are not counted as words.
 var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*|slide \d+(?:, hidden)?|notes|chapter \d+|contents|file [^\]\n]*)\]$`)
 
-var errNotDoc = errors.New("not a PDF, Word, Excel, PowerPoint, ODT, ODS, ODP, RTF, EPUB, ZIP or CSV file")
+var errNotDoc = errors.New("not a PDF, Word, Excel, PowerPoint, ODT, ODS, ODP, RTF, EPUB, ZIP, CSV or email file")
 
 // extractDocument returns the document's text and what was read.
 func extractDocument(name string, data []byte) (text string, info DocInfo, err error) {
@@ -148,6 +150,10 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 		text, info.Pages, err = zipText(data)
 	case "csv":
 		text, err = csvText(name, data)
+	case "eml":
+		text, err = emlText(data)
+	case "msg":
+		text, err = msgText(data)
 	case "text":
 		if !utf8.Valid(data) {
 			err = errors.New(name + " is not UTF-8 text")
