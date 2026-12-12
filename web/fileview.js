@@ -16,7 +16,7 @@
 // left for Download. Nothing is rendered as HTML, so a file cannot run script in the page.
 
 const FV_MAX = 2 * 1024 * 1024;
-const FV_SKIP = /\.(pdf|docx?|xlsx?|xlsm|pptx?|odt|ods|zip|gz|tgz|tar|7z|rar|xz|bz2|zst|exe|msi|dll|so|dylib|bin|gguf|safetensors|stl|3mf|iso|img|dmg|woff2?|ttf|otf)$/i;
+const FV_SKIP = /\.(pdf|docx?|xlsx?|xlsm|pptx?|pptm|odt|ods|odp|rtf|epub|zip|gz|tgz|tar|7z|rar|xz|bz2|zst|exe|msi|dll|so|dylib|bin|gguf|safetensors|stl|3mf|iso|img|dmg|woff2?|ttf|otf)$/i;
 const fv = { list: [], i: 0, el: null, back: null, seq: 0 };
 
 // The kind of viewer a file name needs: img, video, audio, csv, json or text.

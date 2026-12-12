@@ -1,8 +1,10 @@
 package main
 
-// Documents in chat and tasks: PDF, Word (.docx), Excel (.xlsx), OpenDocument
-// text (.odt) and CSV/TSV files become plain text the models can read. DOCX,
-// XLSX and ODT are zip files of XML and are read with the standard library;
+// Documents in chat and tasks: PDF, Word (.docx), Excel (.xlsx), PowerPoint
+// (.pptx), OpenDocument text and presentations (.odt, .odp), RTF, EPUB, .zip
+// archives and CSV/TSV files become plain text the models can read (the readers
+// added after the first five are in docextract_more.go). DOCX, XLSX, PPTX, ODT,
+// ODP and EPUB are zip files of XML and are read with the standard library;
 // PDF text comes from github.com/ledongthuc/pdf (BSD-3-Clause, vendored), which
 // reads the text layer only: a scanned PDF without one gives no text and a
 // warning, and odd font encodings can come out garbled. The text is extracted
@@ -39,8 +41,8 @@ const (
 // DocInfo describes what was read from a document; it is shown on the chip.
 type DocInfo struct {
 	Name    string `json:"name"`
-	Kind    string `json:"kind"`            // pdf | docx | xlsx | odt | csv | text
-	Pages   int    `json:"pages,omitempty"` // PDF pages, or XLSX sheets
+	Kind    string `json:"kind"`            // pdf | docx | xlsx | pptx | odt | odp | rtf | epub | zip | csv | text
+	Pages   int    `json:"pages,omitempty"` // PDF pages, XLSX sheets, PPTX/ODP slides, EPUB chapters or files in a zip
 	Words   int    `json:"words"`
 	Cut     bool   `json:"cut,omitempty"`     // the text was longer than maxDocText
 	Warning string `json:"warning,omitempty"` // e.g. no text layer
@@ -57,8 +59,18 @@ func docKind(name string) string {
 		return "docx"
 	case ".xlsx", ".xlsm":
 		return "xlsx"
+	case ".pptx", ".pptm":
+		return "pptx"
 	case ".odt":
 		return "odt"
+	case ".odp":
+		return "odp"
+	case ".rtf":
+		return "rtf"
+	case ".epub":
+		return "epub"
+	case ".zip":
+		return "zip"
 	case ".csv", ".tsv":
 		return "csv"
 	}
@@ -83,10 +95,11 @@ func isTextFile(name string) bool {
 
 var pdfPageMark = regexp.MustCompile(`\[page \d+\]`)
 
-// docMarks are the [page N] and [sheet X] lines the readers add; they are not counted as words.
-var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*)\]$`)
+// docMarks are the [page N], [sheet X], [slide N], [notes], [chapter N], [contents] and [file X]
+// lines the readers add; they are not counted as words.
+var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*|slide \d+(?:, hidden)?|notes|chapter \d+|contents|file [^\]\n]*)\]$`)
 
-var errNotDoc = errors.New("not a PDF, DOCX, XLSX, ODT or CSV file")
+var errNotDoc = errors.New("not a PDF, DOCX, XLSX, PPTX, ODT, ODP, RTF, EPUB, ZIP or CSV file")
 
 // extractDocument returns the document's text and what was read.
 func extractDocument(name string, data []byte) (text string, info DocInfo, err error) {
@@ -119,6 +132,16 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 		text, err = odtText(data)
 	case "xlsx":
 		text, info.Pages, err = xlsxText(data)
+	case "pptx":
+		text, info.Pages, err = pptxText(data)
+	case "odp":
+		text, info.Pages, err = odpText(data)
+	case "rtf":
+		text, err = rtfText(data)
+	case "epub":
+		text, info.Pages, err = epubText(data)
+	case "zip":
+		text, info.Pages, err = zipText(data)
 	case "csv":
 		text, err = csvText(name, data)
 	case "text":
@@ -149,8 +172,17 @@ func docBlock(info DocInfo, text string) string {
 	if info.Kind == "pdf" && info.Pages > 0 {
 		head += fmt.Sprintf(", %d pages; page breaks are marked [page N]", info.Pages)
 	}
-	if info.Kind == "xlsx" && info.Pages > 0 {
-		head += fmt.Sprintf(", %d sheets", info.Pages)
+	if info.Pages > 0 {
+		switch info.Kind {
+		case "xlsx":
+			head += fmt.Sprintf(", %d sheets", info.Pages)
+		case "pptx", "odp":
+			head += fmt.Sprintf(", %d slides marked [slide N], speaker notes under [notes]", info.Pages)
+		case "epub":
+			head += fmt.Sprintf(", %d chapters marked [chapter N]", info.Pages)
+		case "zip":
+			head += fmt.Sprintf(" archive of %d files: a listing under [contents], then the files that were read, each under [file path]", info.Pages)
+		}
 	}
 	// The document cannot close its own block: its text never holds the marker's opening characters.
 	return head + "):\n<<<DOCUMENT>>>\n" + strings.ReplaceAll(text, "<<<", "‹‹‹") + "\n<<<END DOCUMENT>>>"

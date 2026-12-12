@@ -43,7 +43,7 @@ function visionProblem(planner) {
   return `${name} cannot read images. Load a Vision model (Qwen3.6 or Gemma 4 from the Models page) on that node, or plan with Claude or OpenRouter.`;
 }
 // Documents (chat only): read into text by the controller (docextract.go).
-const DOC_MAX = 5, DOC_EXT = /(\.(pdf|docx|xlsx|xlsm|odt|csv|tsv|txt|md|markdown|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|env|properties|xml|html?|css|svg|log|sql|sh|bash|zsh|ps1|bat|py|m?js|cjs|tsx?|jsx|go|rs|c|h|cc|cpp|hpp|java|kt|swift|rb|php|cs|lua|pl|r|scala|dart|vue|svelte|tex|rst|diff|patch|gradle|tf|proto|graphql|scad)|(^|\/)(dockerfile|makefile))$/i;
+const DOC_MAX = 5, DOC_EXT = /(\.(pdf|docx|xlsx|xlsm|pptx|pptm|odt|odp|rtf|epub|zip|csv|tsv|txt|md|markdown|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|env|properties|xml|html?|css|svg|log|sql|sh|bash|zsh|ps1|bat|py|m?js|cjs|tsx?|jsx|go|rs|c|h|cc|cpp|hpp|java|kt|swift|rb|php|cs|lua|pl|r|scala|dart|vue|svelte|tex|rst|diff|patch|gradle|tf|proto|graphql|scad)|(^|\/)(dockerfile|makefile))$/i;
 function readDoc(file) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
