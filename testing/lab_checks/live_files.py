@@ -293,12 +293,12 @@ def read_slides_books_archives(x):
 
 @check("live.unsupported-types", "live")
 def unsupported_types(x):
-    """Formats Outpost does not read (old PowerPoint and Word, RAR, 7z, tar.gz, MP4) must be refused with a clear message, never a crash or a
-    silent empty read. When one becomes readable it is reported, and a read check for it belongs above."""
+    """Formats Outpost does not read (RAR, 7z, tar.gz, MP4) and damaged old Office files must be refused with a clear message, never a
+    crash or a silent empty read. When one becomes readable it is reported, and a read check for it belongs above."""
     from .live_util import hold_models
     hold_models(x)  # an accepted file starts an answer
     gaps = []
-    for name, data in [("deck.ppt", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("old.doc", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("bundle.rar", b"Rar!\x1a\x07\x00" + b"\0" * 20),
+    for name, data in [("broken.ppt", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("broken.doc", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("bundle.rar", b"Rar!\x1a\x07\x00" + b"\0" * 20),
                        ("bundle.7z", b"7z\xbc\xaf\x27\x1c" + b"\0" * 20), ("bundle.tar.gz", b"\x1f\x8b\x08" + b"\0" * 20), ("clip.mp4", b"\0\0\0\x18ftypmp42" + b"\0" * 20)]:
         code, res = x.call("POST", "/api/chats", {"text": f"{x.name}: read this", "node": "auto", "docs": [doc(name, data)]})
         if code == 200:
@@ -413,6 +413,30 @@ def read_office_variants(x):
     ]
     bad = []
     for name, data, q, words in cases:
+        try:
+            _, _, a = new_chat(x, "read " + name, q + " Answer from the attached file, in a few words.", docs=[doc(name, data)])
+        except AssertionError as e:
+            bad.append(f"{name}: {str(e)[:100]}")
+            continue
+        if not has(text_of(a), *words):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, f"{len(bad)} of {len(cases)} files failed: " + "; ".join(bad)
+
+
+@check("live.read-office97", "live")
+def read_office97(x):
+    """Word, Excel and PowerPoint 97-2003 files (.doc, .xls, .ppt; written by LibreOffice, kept in cmd/outpost/testdata), one chat each."""
+    need_live(x)
+    import gzip, os
+    here = os.path.join(os.path.dirname(__file__), "..", "..", "cmd", "outpost", "testdata")
+    cases = [
+        ("memo.doc", "Where is the offsite this year?", ["troms"]),
+        ("calc.xls", "What is the Total in the Sum row?", ["13.5"]),
+        ("deck.ppt", "What is the wifi password on the slides?", ["heron-42"]),
+    ]
+    bad = []
+    for name, q, words in cases:
+        data = gzip.decompress(open(os.path.join(here, f"office97-{name}.gz"), "rb").read())
         try:
             _, _, a = new_chat(x, "read " + name, q + " Answer from the attached file, in a few words.", docs=[doc(name, data)])
         except AssertionError as e:

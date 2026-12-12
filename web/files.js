@@ -15,7 +15,7 @@ const FB_TYPES = [
   ['audio', /\.(mp3|wav|ogg|oga|m4a|flac|opus)$/i],
   ['video', /\.(mp4|m4v|webm|mov|ogv)$/i],
   ['pdf', /\.pdf$/i],
-  ['doc', /\.(docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|pptx|pptm|potx|ppsx|odt|ods|odp|rtf|epub|zip)$/i],
+  ['doc', /\.(doc|dot|xls|xlt|ppt|pps|pot|docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|pptx|pptm|potx|ppsx|odt|ods|odp|rtf|epub|zip)$/i],
   ['csv', /\.(csv|tsv)$/i],
   ['stl', /\.stl$/i],
 ];
