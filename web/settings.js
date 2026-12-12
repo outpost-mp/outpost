@@ -212,7 +212,7 @@ async function loadSecurity() {
     const [ss, tk, tl] = await Promise.all([api('/api/sessions'), api('/api/apitokens'), admin ? api('/api/tls') : Promise.resolve({})]);
     const lk = settings ? settings.locked_ips || [] : [];
     $('sec-lock').textContent = settings ? `${settings.login_failures} failed sign-in${settings.login_failures === 1 ? '' : 's'} in the last 15 minutes.` + (lk.length ? ` Locked out: ${lk.join(', ')}.` : '') + ' After 10 failures an address is blocked for 15 minutes.' : '';
-    setHTML('sessions-list', ss.map((s) => `<div class="rowline"><span>${esc(s.ip || 'unknown')} · ${esc((s.ua || '').slice(0, 60))} <span class="muted">· signed in ${ago(s.created)}</span>${s.current ? ' ' + pill('done', 'this browser') : ''}</span>${s.current ? '' : `<button class="danger" data-sess="${esc(s.id)}">Sign out</button>`}</div>`).join('') || '<p class="muted">None</p>');
+    setHTML('sessions-list', ss.map((s) => `<div class="rowline"><span>${esc(s.ip || 'unknown')} · <span title="${esc(s.ua || '')}">${esc(uaShort(s.ua))}</span> <span class="muted">· signed in ${ago(s.created)}</span>${s.current ? ' ' + pill('done', 'this browser') : ''}</span>${s.current ? '' : `<button class="danger" data-sess="${esc(s.id)}">Sign out</button>`}</div>`).join('') || '<p class="muted">None</p>');
     setHTML('tokens-list', tk.map((t) => `<div class="rowline"><span>${esc(t.name)}${t.scope === 'chat' ? ' ' + pill('ready', 'chat only') : t.scope === 'images' ? ' ' + pill('ready', 'chat and images') : t.scope === 'mcp' ? ' ' + pill('ready', 'MCP only') : t.scope === 'run' ? ' ' + pill('ready', 'run saved tasks') : ' ' + pill('warn', 'full access') + (t.approve_held ? ' ' + pill('warn', 'approves held plans') : '')} <span class="muted">${t.owner && !t.mine ? '· ' + esc(t.owner) + ' ' : ''}· created ${ago(t.created)}${t.last_used && !t.last_used.startsWith('0001') ? ' · last used ' + ago(t.last_used) : ' · never used'}</span></span><button class="danger" data-tok="${esc(t.id)}">Revoke</button></div>`).join('') || '<p class="muted">No tokens yet.</p>');
     setHTML('agent-hint', 'To connect an editor, agent or Claude Code, create a token (Chat only, or MCP only for MCP clients) and see <b>Connect a tool</b> below.');
     connectRender();
@@ -490,3 +490,14 @@ $('brand-reset').onclick = async () => {
 };
 
 ['set-save', 'set-run-save', 'set-autofree-save'].forEach(autosaveCard);
+
+// uaShort turns a browser's user-agent string into "Firefox on Windows"; the full string stays in the tooltip.
+function uaShort(ua) {
+  ua = ua || '';
+  if (!ua) return 'unknown browser';
+  const b = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari'
+    : /^curl\//.test(ua) ? 'curl' : /^outpost/i.test(ua) ? 'Outpost command line' : '';
+  const o = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'macOS' : /Linux|X11/.test(ua) ? 'Linux' : '';
+  if (!b) return ua.length > 40 ? ua.slice(0, 40) + '…' : ua;
+  return o ? `${b} on ${o}` : b;
+}

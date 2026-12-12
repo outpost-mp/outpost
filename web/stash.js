@@ -70,7 +70,7 @@ function shRenderList() {
   }).join('');
   const body = rows ? `<div class="card sh-list">${rows}</div>`
     : `<div class="card sh-empty"><p><b>Drop files anywhere on this page to start</b></p><p class="sub wrap">PDF, Word, Excel, text, Markdown, CSV and code files go into a new folder, or <a href="#" data-sh="choose-first">choose files</a>. Select the folder in a chat to have answers drawn from it. Projects keep theirs with the project.</p><input type="file" id="sh-file-first" multiple hidden></div>`;
-  setHTML('sh-root', `<div class="sh-top"><h1>Artifacts</h1><span class="spacer"></span><button class="small primary" data-sh="new">＋ New folder</button></div>
+  setHTML('sh-root', `<div class="sh-top"><h1>Artifacts</h1><span class="spacer"></span><button class="primary" data-sh="new">＋ New folder</button></div>
     <p class="sh-lead">Documents your chats and tasks can search before they answer. Kept on the controller only: nodes keep none of it and nothing is sent to the cloud.</p>
     ${shBanner(d.embed_ready)}${body}`);
 }

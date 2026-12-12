@@ -363,7 +363,7 @@
     <!-- NODES -->
     <section data-page="nodes" class="hidden">
       <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
-      <div class="section-head"><h2>Nodes</h2><span class="sub u2" id="node-count"></span><span class="spacer"></span>
+      <div class="section-head page-head"><h2>Nodes</h2><span class="sub u2" id="node-count"></span><span class="spacer"></span>
         <div class="nv-toggle" id="node-view-toggle" role="group" aria-label="Node view"><button data-act="node-view" data-node-view="list">List</button><button data-act="node-view" data-node-view="settings" title="Every node's settings in one table">Settings</button><button data-act="node-view" data-node-view="detail" hidden>Detailed list</button></div>
         <button id="btn-best-all" title="Propose the best coding model for every online node at once, then load them after one confirm"><span aria-hidden="true">★</span> Pick best for all</button>
         <button id="btn-check" title="Run a short model call, a command and a connection test on every online node">Check cluster</button>
@@ -404,6 +404,7 @@
     <!-- MODELS -->
     <section data-page="models" class="hidden">
       <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
+      <div class="section-head page-head"><h2>Models</h2><span class="sub u2">what your nodes run, and where it comes from</span></div>
       <div id="placement-card"></div>
       <div class="section-head"><h2>Model library</h2><span class="sub u2" id="models-disk"></span><span class="spacer"></span><button class="small" id="try-open" title="Replay your recent chat questions on a model that is loaded now and read its answers beside the old ones">Try a model on my chats…</button></div>
       <p class="hint">Each model is either <b>downloaded by each node</b> straight from Hugging Face when you load it (uses no controller space; nodes need internet), or <b>stored on the controller</b> once and copied to nodes over your network.</p>
@@ -455,7 +456,7 @@
 
     <!-- USERS -->
     <section data-page="users" class="hidden">
-      <div class="section-head"><h2>Users</h2><span class="sub u2">Who can sign in to this controller</span></div>
+      <div class="section-head page-head"><h2>Users</h2><span class="sub u2">Who can sign in to this controller</span></div>
       <div class="card us-add">
         <form id="us-form" class="us-form">
           <label class="chip-input">Name <input id="us-name" type="text" maxlength="40" autocomplete="off" aria-label="New user's name"></label>
@@ -472,7 +473,7 @@
 
     <!-- SPENDING -->
     <section data-page="spending" class="hidden">
-      <div class="section-head"><h2>Spending</h2><span class="sub u2">Claude and OpenRouter, from every cloud planner call</span><span class="spacer"></span>
+      <div class="section-head page-head"><h2>Spending</h2><span class="sub u2">Claude and OpenRouter, from every cloud planner call</span><span class="spacer"></span>
         <label class="chip-input">month <select id="sp-month" aria-label="Month"></select></label></div>
       <div class="note warn hidden" id="sp-paused" role="status"></div>
       <div class="tiles" id="sp-tiles"></div>
@@ -481,8 +482,10 @@
       <div class="section-head" id="sp-top-h"><h2>Most expensive tasks</h2></div>
       <div id="sp-top"></div>
       <div id="sp-none" class="empty hidden">No cloud planner calls this month, so nothing was spent.</div>
+      <div class="sp-lower">
       <div class="card settings-form sp-cap" id="sp-cap-card">
-        <label for="sp-cap">Monthly cap for all tasks <span class="hint">(dollars; 0 or empty turns it off)</span></label>
+        <div class="section-head"><h2>Monthly cap</h2></div>
+        <label for="sp-cap">Cap for all tasks <span class="hint">(dollars; 0 or empty turns it off)</span></label>
         <div class="sp-cap-row"><input id="sp-cap" type="number" min="0" step="1" inputmode="decimal" placeholder="off"><button class="primary" id="sp-cap-save">Save</button><span class="sub" id="sp-cap-msg" role="status"></span></div>
         <p class="hint">When the month's cloud spend would pass the cap, tasks pause before their next Claude or OpenRouter call and wait until you raise the cap, switch them to a local planner, or the next month starts. Tasks on local planners keep running. Each task's own cap still applies too.</p>
       </div>
@@ -492,6 +495,7 @@
         <label for="sp-kwh">Price of one kWh <span class="hint">(any currency; empty shows kWh only)</span></label>
         <div class="sp-cap-row"><input id="sp-kwh" type="number" min="0" step="0.01" inputmode="decimal" placeholder="off"><button class="primary" id="sp-kwh-save">Save</button><span class="sub" id="sp-kwh-msg" role="status"></span></div>
       </div>
+      </div>
     </section>
 
     <!-- PROJECTS -->
@@ -500,7 +504,7 @@
         <h1>Scheduled <span class="sub">saved tasks</span></h1>
         <span class="spacer"></span>
         <button class="sc-switch" id="sc-pause-all" role="switch" aria-checked="false" title="Stops every schedule without changing them; Run now still works"><span class="knob" aria-hidden="true"></span> Pause all</button>
-        <button class="small primary" id="sc-new" title="Switch a chat to Task mode, write the request, then press Save for later">＋ New saved task</button>
+        <button class="primary" id="sc-new" title="Switch a chat to Task mode, write the request, then press Save for later">＋ New saved task</button>
       </div>
       <p class="sc-tz" id="sc-tz"></p>
       <div id="sc-banner"></div>
@@ -508,7 +512,7 @@
     </section>
 
     <section data-page="projects" class="hidden">
-      <div class="section-head"><h2>Projects</h2><span class="spacer"></span><button class="primary small" data-act="proj-new">＋ New project</button></div>
+      <div class="section-head page-head"><h2>Projects</h2><span class="spacer"></span><button class="primary" data-act="proj-new">＋ New project</button></div>
       <p class="hint">Files and chats that belong together. Every task starts from the project's current files, and one task works in a project at a time.</p>
       <div id="projects-filter" class="nf hidden"><input id="pj-q" type="search" placeholder="Filter projects" aria-label="Filter projects" autocomplete="off"><button class="chip on" data-pjchip="all">All</button><button class="chip" data-pjchip="waiting">Waiting on you</button><button class="chip" data-pjchip="working">Working</button></div>
       <div id="projects-list"></div>

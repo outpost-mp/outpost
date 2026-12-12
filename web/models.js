@@ -145,7 +145,11 @@ function renderModels() {
       <div class="sub nv-wrap clamp1" title="${esc(c.for)} · ${esc(c.notes)}">${esc(c.for)} · ${esc(c.notes)}</div></div>
       <span class="sub" title="needs about ${c.min_ram_gb} GB RAM+VRAM">${bytes(c.bytes)}</span><span class="sub" title="${esc(fitTitle)}">${fitTxt}</span><div class="cat-act">${act}</div></div>`;
   };
-  setHTML('catalog', shown.length ? `<div class="cat-rows">${shown.map(catRow).join('')}</div>` : `<div class="empty">${onlineN || catFilter === 'all' || catFilter === 'vision' ? 'No models match.' : 'No nodes are online, so nothing can be sized.'}</div>`);
+  // A long catalog (40 models) made this page over 4,000 px tall: the best ten show, the rest are one click away.
+  // A search or a filter always shows everything it matches.
+  const cut = !catAll && !q && catFilter === 'all' && shown.length > CAT_FIRST ? shown.length - CAT_FIRST : 0;
+  const more = cut ? `<div class="cat-more"><button class="small" data-act="cat-all">Show all ${shown.length} models</button><span class="sub">${cut} more, sorted by what fits your nodes</span></div>` : '';
+  setHTML('catalog', shown.length ? `<div class="cat-rows">${(cut ? shown.slice(0, CAT_FIRST) : shown).map(catRow).join('')}</div>${more}` : `<div class="empty">${onlineN || catFilter === 'all' || catFilter === 'vision' ? 'No models match.' : 'No nodes are online, so nothing can be sized.'}</div>`);
   // Hardware advisor: bigger models the cluster cannot run well yet and what would change that (advisor.go).
   const adv = models.advice || [];
   setHTML('advisor-card', !adv.length ? '' : `<details class="card advisor"><summary><b>What would unlock more</b> <span class="sub">${adv.length} bigger model${adv.length > 1 ? 's' : ''} your nodes cannot run well yet</span></summary>
@@ -156,7 +160,8 @@ function renderModels() {
     `<div class="table-wrap"><table><thead><tr><th>Build</th><th>For</th><th>Size</th><th>Downloaded</th></tr></thead><tbody>${rts.map((r) => `<tr><td>${esc(r.build)}</td><td>${esc(r.variant)}</td><td>${bytes(r.bytes)}</td><td>${ago(r.downloaded)}</td></tr>`).join('')}</tbody></table></div>`);
 }
 let hfRepo = '', hfGroups = [];
-let catFilter = 'all', catQuery = '';
+let catFilter = 'all', catQuery = '', catAll = false;
+const CAT_FIRST = 10;
 $('cat-search').addEventListener('input', (e) => { catQuery = e.target.value; renderModels(); });
 // A repo with no GGUF files but a model folder (config, tokenizer, safetensors weights): vLLM can
 // serve it. Offered only once a node has vLLM, because nothing else can run it.

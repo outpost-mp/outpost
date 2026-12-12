@@ -774,7 +774,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .nset-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: 2px; }
 .nset-none { margin-top: 10px; }
 .nset-stor { margin-bottom: 4px; }
-.nset-all { width: 100%; margin-top: 16px; }
+.nset-foot { margin-top: 16px; }
 .nset-foot { margin-top: 12px; }
 .ownnet-row { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .nset-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
@@ -2408,3 +2408,34 @@ textarea.sk-code { flex: 1; min-height: 400px; border: 0; border-radius: 0 0 var
   .fv.fv-doc .fv-nav { top: auto; bottom: 14px; transform: none; opacity: .8; }
   .fv-tab { display: none; }
 }
+
+/* ---------- UI polish 2026-12 (docs/roadmap/ui-polish-2026-12.md) ---------- */
+/* One page-title style: every top-level page starts with the same sentence-case title, a muted line and full-size buttons.
+   Sub-section heads inside a page keep the small upper-case look of .section-head h2. */
+.section-head.page-head { margin: 4px 0 14px; }
+.section-head.page-head h2, .sc-top h1, .sh-top h1 { font-size: 20px; font-weight: 600; text-transform: none; letter-spacing: -.2px; color: var(--ink); }
+.sc-top h1 .sub { font-size: 13px; }
+.sk-page .section-head.page-head { align-items: baseline; }
+/* Chat's empty page has one quiet line above the cards, so they do not float alone in the middle. */
+.chat-msgs > .chat-hello { max-width: 720px; width: 100%; margin: auto auto 10px; padding: 0 4px; font-size: 16px; font-weight: 500; color: var(--muted); }
+.chat-hello + .chat-pick-h { margin-top: 0; }
+@media (max-width: 860px) { .chat-msgs > .chat-hello { margin: 8px auto 6px; font-size: 15px; } }
+/* Models: the catalog shows ten rows until Show all. */
+.cat-more { display: flex; align-items: center; gap: 10px; justify-content: center; padding: 10px 0 2px; }
+/* Spending: the cap and the electricity estimate sit side by side, with the same gap as the tiles above. */
+#sp-none { margin-top: 12px; }
+.sp-lower { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; margin-top: 12px; align-items: start; }
+.sp-lower > .sp-cap { margin-top: 0; max-width: none; }
+.sp-lower > #sp-energy .section-head { margin-top: 0; }
+/* Settings: the first sub-heading under a section title no longer touches it. */
+.set-sec-title + div > .section-head:first-child, .set-sec-title + .section-head { margin-top: 16px; }
+/* Skills: New skill is a normal button beside the search, not a full-width bar. */
+.sk-new { align-self: flex-start; } .sk-new > summary.primary { padding: 5px 14px; }
+/* Nodes, Settings view: 14 columns fit a 1440 px window; long titles wrap to two lines. */
+.nst th { white-space: normal; line-height: 1.25; vertical-align: bottom; padding: 8px 8px; }
+.nst td { padding: 6px 8px; }
+/* Ready models: "Not loaded" is a quiet state, not an outlined badge that looks like a button. */
+#placement-card .pill.st-idle { border-color: transparent; color: var(--muted); padding-left: 0; }
+.sp-lower > .sp-cap .section-head { margin-top: 0; }
+/* Models catalog: the ▾ half of Add and load on… is blue only on the row whose button is blue (the pick for this cluster). */
+.split-more > summary:not(.primary) { background: var(--panel); border-color: var(--line); color: inherit; }

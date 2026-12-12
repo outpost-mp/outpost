@@ -40,7 +40,9 @@ function cadRender() {
   const r = cadInfo.render_nodes || [];
   $('cad-optline').textContent = (r.length ? `Renders on ${r.join(', ')} (OpenSCAD, CPU)` : 'No node can render yet') +
     ` · ${nodes.length ? nodes.length + ' node' + (nodes.length === 1 ? '' : 's') + ' with a model ready' : 'no node has a model loaded'} · kept like images (Settings)`;
-  setHTML('cad-note', cadInfo.note ? `<div class="card note-card">${md(cadInfo.note)}</div>` : '');
+  // No node renders yet: the note says why, and the Nodes page has the one-click install (admins only).
+  const go = !r.length && me.role === 'admin' ? `<div class="btns"><button class="small primary" type="button" data-act="goto" data-to="#/nodes">Install OpenSCAD on the Nodes page</button></div>` : '';
+  setHTML('cad-note', cadInfo.note ? `<div class="card note-card">${md(cadInfo.note)}${go}</div>` : '');
 
   // Working now.
   const busy = cadList.filter(cadBusy);
