@@ -163,7 +163,7 @@ func testProjectIn(t *testing.T, c *Controller, id, name string) *Project {
 func TestProjectChatPrefixStable(t *testing.T) {
 	c := chatController(t)
 	p := testProjectIn(t, c, "proj_a", "dice")
-	c.nodes["n"].LoadPrefs.Ctx = 8192 // the project prompt is long; the fake node echoes it back each turn
+	c.nodes["n"].LoadPrefs.Ctx = 12288 // the project prompt is long (and lists every setting that is off here); the fake node echoes it back each turn
 	p.Instructions, p.TestCommand = "Use pytest.", "pytest -q"
 	os.WriteFile(filepath.Join(p.repoDir(), "roll.py"), []byte("def roll(): pass\n"), 0o644)
 	var specs []InferenceSpec
