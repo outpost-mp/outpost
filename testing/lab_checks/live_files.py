@@ -303,7 +303,7 @@ def read_slides_books_archives(x):
 
 @check("live.unsupported-types", "live")
 def unsupported_types(x):
-    """Formats Outpost does not read (RAR, 7z, tar.gz, MP4) and damaged old Office files must be refused with a clear message, never a
+    """Formats Outpost does not read (RAR, 7z, MP4), a damaged tar.gz and damaged old Office files must be refused with a clear message, never a
     crash or a silent empty read. When one becomes readable it is reported, and a read check for it belongs above."""
     from .live_util import hold_models
     hold_models(x)  # an accepted file starts an answer
@@ -490,6 +490,42 @@ def read_email(x):
         if not has(text_of(a), *words):
             bad.append(f"{name}: {text_of(a)[:80]!r}")
     assert not bad, f"{len(bad)} of {len(cases)} emails failed: " + "; ".join(bad)
+
+
+def _tar_gz(files):
+    import tarfile, gzip
+    b = io.BytesIO()
+    with tarfile.open(fileobj=b, mode="w") as t:
+        for name, data in files:
+            i = tarfile.TarInfo(name)
+            i.size = len(data)
+            t.addfile(i, io.BytesIO(data))
+    return gzip.compress(b.getvalue())
+
+
+@check("live.read-archives", "live")
+def read_archives(x):
+    """A .tar.gz with a README and a nested folder, and a single gzip-compressed log (.log.gz), one chat each."""
+    need_live(x)
+    import gzip
+    tgz = _tar_gz([("release/README.md", b"# Harbor tool\nVersion 3.8. Install with make install.\n"),
+                   ("release/config/defaults.toml", b"[net]\nlisten_port = 5193\n"),
+                   ("release/bin/harbor", b"\x7fELF\x02\x01\x01binary")])
+    log = gzip.compress(b"09:12 INFO start\n09:13 WARN slow disk\n09:14 ERROR job 8812 failed: quota exceeded\n")
+    cases = [
+        ("harbor-3.8.tar.gz", tgz, "Which port does the default config listen on, and what version is the tool?", ["5193", "3.8"]),
+        ("worker.log.gz", log, "Which job failed, and why?", ["8812", "quota"]),
+    ]
+    bad = []
+    for name, data, q, words in cases:
+        try:
+            _, _, a = new_chat(x, "read " + name, q + " Answer from the attached file, in a few words.", docs=[doc(name, data)])
+        except AssertionError as e:
+            bad.append(f"{name}: {str(e)[:100]}")
+            continue
+        if not has(text_of(a), *words):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, f"{len(bad)} of {len(cases)} archives failed: " + "; ".join(bad)
 
 
 @check("live.read-webp", "live")

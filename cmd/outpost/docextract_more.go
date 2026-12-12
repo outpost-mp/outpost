@@ -568,59 +568,62 @@ func readZipEntry(f *zip.File, limit int) ([]byte, bool, error) {
 	return b, true, nil
 }
 
-// zipText lists a .zip's files and reads the text files and documents inside it (not zips inside
-// zips). It returns the text and the number of files.
+// zipText lists a .zip's files and reads the text files and documents inside it (not archives inside
+// archives). It returns the text and the number of files.
 func zipText(data []byte) (string, int, error) {
 	zr, err := openZip(data, "zip")
 	if err != nil {
 		return "", 0, err
 	}
-	var files []*zip.File
-	for _, f := range zr.File {
-		if !f.FileInfo().IsDir() && f.Mode()&0o170000 != 0o120000 { // folders and symlinks are not files
-			files = append(files, f)
+	return archiveText("zip", func(each func(name string, size int64, read func(limit int) ([]byte, bool, error)) bool) {
+		for _, f := range zr.File {
+			if f.FileInfo().IsDir() || f.Mode()&0o170000 == 0o120000 { // folders and symlinks are not files
+				continue
+			}
+			if !each(f.Name, int64(f.UncompressedSize64), func(limit int) ([]byte, bool, error) { return readZipEntry(f, limit) }) {
+				return
+			}
 		}
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "[contents]\n")
-	for i, f := range files {
-		if i >= maxZipListed {
-			fmt.Fprintf(&b, "…(and %d more files)\n", len(files)-i)
-			break
-		}
-		fmt.Fprintf(&b, "%s (%s)\n", f.Name, humanBytes(int64(f.UncompressedSize64)))
-	}
-	unpacked, textFiles, docs := 0, 0, 0
+	})
+}
+
+// archiveText lists an archive's files and reads the text files and documents inside it, in archive order
+// (archives inside it are listed only). walk calls each for every file until each returns false; read may be
+// called once, during that call. It returns the text and the number of files.
+func archiveText(what string, walk func(each func(name string, size int64, read func(limit int) ([]byte, bool, error)) bool)) (string, int, error) {
+	var list, b strings.Builder
+	unpacked, textFiles, docs, n := 0, 0, 0, 0
 	textBudget := maxDocText - 8192 // room left for the "Not read" line, so the final cut does not take it
 	var skipped []string
-	for _, f := range files {
-		if b.Len() >= textBudget || unpacked >= maxZipReadUnpacked {
+	full := false
+	walk(func(name string, size int64, read func(limit int) ([]byte, bool, error)) bool {
+		n++
+		if n <= maxZipListed {
+			fmt.Fprintf(&list, "%s (%s)\n", name, humanBytes(size))
+		}
+		if full || zipSkippedDir(name) {
+			return true
+		}
+		if list.Len()+b.Len() >= textBudget || unpacked >= maxZipReadUnpacked {
 			skipped = append(skipped, "the rest (read limit reached)")
-			break
+			full = true
+			return true
 		}
-		name := f.Name
-		if zipSkippedDir(name) {
-			continue
-		}
-		kind := docKind(name)
-		switch {
-		case kind == "zip" || kind == "":
-			if !isTextFile(name) {
-				continue
-			}
-			if textFiles >= maxZipTextFiles {
-				continue
+		switch kind := docKind(name); {
+		case archiveKinds[kind] || kind == "":
+			if !isTextFile(name) || textFiles >= maxZipTextFiles {
+				return true
 			}
 			textFiles++
-			body, whole, err := readZipEntry(f, min(maxZipTextFile, maxZipReadUnpacked-unpacked, textBudget-b.Len()))
+			body, whole, err := read(max(0, min(maxZipTextFile, maxZipReadUnpacked-unpacked, textBudget-list.Len()-b.Len())))
 			unpacked += len(body)
 			if err != nil {
 				skipped = append(skipped, name+" (could not be unpacked)")
-				continue
+				return true
 			}
 			if !utf8.Valid(body) && whole {
 				skipped = append(skipped, name+" (not UTF-8 text)")
-				continue
+				return true
 			}
 			text := strings.ToValidUTF8(string(body), "")
 			if !whole {
@@ -629,29 +632,37 @@ func zipText(data []byte) (string, int, error) {
 			fmt.Fprintf(&b, "\n[file %s]\n%s\n", name, strings.TrimSpace(text))
 		default:
 			if docs >= maxZipDocs {
-				skipped = append(skipped, name+fmt.Sprintf(" (only %d documents are read from one zip)", maxZipDocs))
-				continue
+				skipped = append(skipped, name+fmt.Sprintf(" (only %d documents are read from one %s)", maxZipDocs, what))
+				return true
 			}
 			docs++
-			body, whole, err := readZipEntry(f, min(maxDocBytes, maxZipReadUnpacked-unpacked))
+			body, whole, err := read(min(maxDocBytes, maxZipReadUnpacked-unpacked))
 			unpacked += len(body)
 			if err != nil || !whole {
 				skipped = append(skipped, name+" (too large or could not be unpacked)")
-				continue
+				return true
 			}
-			text, _, err := extractDocumentMax(name, body, maxDocBytes, max(1, textBudget-b.Len()))
+			text, _, err := extractDocumentMax(name, body, maxDocBytes, max(1, textBudget-list.Len()-b.Len()))
 			if err != nil {
 				skipped = append(skipped, name+" ("+err.Error()+")")
-				continue
+				return true
 			}
 			fmt.Fprintf(&b, "\n[file %s]\n%s\n", name, text)
 		}
+		return true
+	})
+	if n > maxZipListed {
+		fmt.Fprintf(&list, "…(and %d more files)\n", n-maxZipListed)
 	}
+	out := "[contents]\n" + list.String() + b.String()
 	if len(skipped) > 0 {
-		b.WriteString("\nNot read: " + strings.Join(skipped, "; ") + "\n")
+		out += "\nNot read: " + strings.Join(skipped, "; ") + "\n"
 	}
-	return b.String(), len(files), nil
+	return out, n, nil
 }
+
+// archiveKinds are the archives an archive lists but does not open.
+var archiveKinds = map[string]bool{"zip": true, "tar": true, "tgz": true, "tbz": true, "gz": true}
 
 // ---- OpenDocument spreadsheet ----
 

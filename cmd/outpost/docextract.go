@@ -53,6 +53,9 @@ type DocInfo struct {
 
 // docKind returns the kind for a file name, or "" when it is not a document.
 func docKind(name string) string {
+	if k := archiveKindOf(name); k != "" {
+		return k
+	}
 	return docKindExts[strings.ToLower(path.Ext(name))]
 }
 
@@ -65,6 +68,7 @@ var docKindExts = map[string]string{
 	".pptx": "pptx", ".pptm": "pptx", ".potx": "pptx", ".ppsx": "pptx",
 	".odt": "odt", ".ods": "ods", ".odp": "odp",
 	".rtf": "rtf", ".epub": "epub", ".zip": "zip",
+	".tar": "tar", ".tgz": "tgz", ".tbz2": "tbz", ".gz": "gz", // and .tar.gz, .tar.bz2 (archiveKindOf; docextract_tar.go)
 	".csv": "csv", ".tsv": "csv",
 	// Office 97-2003 (docextract_ole.go)
 	".doc": "doc", ".dot": "doc", ".xls": "xls", ".xlt": "xls", ".ppt": "ppt", ".pps": "ppt", ".pot": "ppt",
@@ -97,7 +101,7 @@ var pdfPageMark = regexp.MustCompile(`\[page \d+\]`)
 // lines the readers add; they are not counted as words.
 var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*|slide \d+(?:, hidden)?|notes|chapter \d+|contents|file [^\]\n]*)\]$`)
 
-var errNotDoc = errors.New("not a PDF, Word, Excel, PowerPoint, ODT, ODS, ODP, RTF, EPUB, ZIP, CSV or email file")
+var errNotDoc = errors.New("not a PDF, Word, Excel, PowerPoint, ODT, ODS, ODP, RTF, EPUB, ZIP, TAR, CSV or email file")
 
 // extractDocument returns the document's text and what was read.
 func extractDocument(name string, data []byte) (text string, info DocInfo, err error) {
@@ -148,6 +152,10 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 		text, info.Pages, err = epubText(data)
 	case "zip":
 		text, info.Pages, err = zipText(data)
+	case "tar", "tgz", "tbz":
+		text, info.Pages, err = tarText(data, info.Kind)
+	case "gz":
+		text, err = gunzipText(name, data, maxText)
 	case "csv":
 		text, err = csvText(name, data)
 	case "eml":
@@ -190,7 +198,7 @@ func docBlock(info DocInfo, text string) string {
 			head += fmt.Sprintf(", %d slides marked [slide N], speaker notes under [notes]", info.Pages)
 		case "epub":
 			head += fmt.Sprintf(", %d chapters marked [chapter N]", info.Pages)
-		case "zip":
+		case "zip", "tar", "tgz", "tbz":
 			head += fmt.Sprintf(" archive of %d files: a listing under [contents], then the files that were read, each under [file path]", info.Pages)
 		}
 	}
