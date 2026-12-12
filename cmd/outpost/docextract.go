@@ -53,29 +53,19 @@ type DocInfo struct {
 
 // docKind returns the kind for a file name, or "" when it is not a document.
 func docKind(name string) string {
-	switch strings.ToLower(path.Ext(name)) {
-	case ".pdf":
-		return "pdf"
-	case ".docx":
-		return "docx"
-	case ".xlsx", ".xlsm":
-		return "xlsx"
-	case ".pptx", ".pptm":
-		return "pptx"
-	case ".odt":
-		return "odt"
-	case ".odp":
-		return "odp"
-	case ".rtf":
-		return "rtf"
-	case ".epub":
-		return "epub"
-	case ".zip":
-		return "zip"
-	case ".csv", ".tsv":
-		return "csv"
-	}
-	return ""
+	return docKindExts[strings.ToLower(path.Ext(name))]
+}
+
+// docKindExts maps the file types read by a parser of their own to that parser. Word, Excel and PowerPoint
+// macro files and templates are the same zip formats as the plain files.
+var docKindExts = map[string]string{
+	".pdf":  "pdf",
+	".docx": "docx", ".docm": "docx", ".dotx": "docx", ".dotm": "docx",
+	".xlsx": "xlsx", ".xlsm": "xlsx", ".xltx": "xlsx", ".xltm": "xlsx",
+	".pptx": "pptx", ".pptm": "pptx", ".potx": "pptx", ".ppsx": "pptx",
+	".odt": "odt", ".ods": "ods", ".odp": "odp",
+	".rtf": "rtf", ".epub": "epub", ".zip": "zip",
+	".csv": "csv", ".tsv": "csv",
 }
 
 // textExts are plain-text and source files the chat reads as they are (JSON, YAML, logs, code, and since 2026-12-12
@@ -103,7 +93,7 @@ var pdfPageMark = regexp.MustCompile(`\[page \d+\]`)
 // lines the readers add; they are not counted as words.
 var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*|slide \d+(?:, hidden)?|notes|chapter \d+|contents|file [^\]\n]*)\]$`)
 
-var errNotDoc = errors.New("not a PDF, DOCX, XLSX, PPTX, ODT, ODP, RTF, EPUB, ZIP or CSV file")
+var errNotDoc = errors.New("not a PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP, RTF, EPUB, ZIP or CSV file")
 
 // extractDocument returns the document's text and what was read.
 func extractDocument(name string, data []byte) (text string, info DocInfo, err error) {
@@ -134,6 +124,8 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 		text, err = docxText(data)
 	case "odt":
 		text, err = odtText(data)
+	case "ods":
+		text, info.Pages, err = odsText(data)
 	case "xlsx":
 		text, info.Pages, err = xlsxText(data)
 	case "pptx":

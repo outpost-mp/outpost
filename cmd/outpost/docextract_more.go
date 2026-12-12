@@ -652,3 +652,103 @@ func zipText(data []byte) (string, int, error) {
 	}
 	return b.String(), len(files), nil
 }
+
+// ---- OpenDocument spreadsheet ----
+
+// odsText reads an OpenDocument spreadsheet (.ods) like an Excel workbook: "[sheet name]" and one line per row with
+// tab-separated cells. Repeated rows and cells (number-rows-repeated, number-columns-repeated: a sheet often ends in a
+// million repeated empty rows) are written out only while they hold text, and at most odsMaxRepeat times.
+func odsText(data []byte) (string, int, error) {
+	const odsMaxRepeat, odsMaxCols = 100, 200
+	zr, err := openZip(data, "OpenDocument spreadsheet (.ods)")
+	if err != nil {
+		return "", 0, err
+	}
+	part, err := zipPart(zr, "content.xml")
+	if err != nil {
+		return "", 0, errors.New("not an OpenDocument spreadsheet (content.xml is missing)")
+	}
+	attr := func(t xml.StartElement, name string) string {
+		for _, a := range t.Attr {
+			if a.Name.Local == name {
+				return a.Value
+			}
+		}
+		return ""
+	}
+	repeat := func(t xml.StartElement, name string) int {
+		n, err := strconv.Atoi(attr(t, name))
+		if err != nil || n < 1 {
+			return 1
+		}
+		return n
+	}
+	dec := xml.NewDecoder(bytes.NewReader(part))
+	dec.Strict = false
+	var b strings.Builder
+	var row []string
+	var cell strings.Builder
+	sheets, rowRep, cellRep, inCell, paras := 0, 1, 1, false, 0
+	for b.Len() < maxDocText && sheets <= maxXLSXSheets {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			switch t.Name.Local {
+			case "table":
+				if t.Name.Space != "" && !strings.Contains(t.Name.Space, "table") {
+					continue
+				}
+				sheets++
+				fmt.Fprintf(&b, "\n[sheet %s]\n", firstNonEmpty(attr(t, "name"), fmt.Sprint("Sheet", sheets)))
+			case "table-row":
+				row, rowRep = row[:0], repeat(t, "number-rows-repeated")
+			case "table-cell", "covered-table-cell":
+				inCell, paras, cellRep = true, 0, repeat(t, "number-columns-repeated")
+				cell.Reset()
+			case "p":
+				if inCell && paras > 0 {
+					cell.WriteByte(' ')
+				}
+				paras++
+			case "s":
+				if inCell {
+					cell.WriteByte(' ')
+				}
+			}
+		case xml.EndElement:
+			switch t.Name.Local {
+			case "table-cell", "covered-table-cell":
+				v := strings.TrimSpace(strings.NewReplacer("\t", " ", "\n", " ").Replace(cell.String()))
+				n := min(cellRep, odsMaxCols-len(row))
+				if v != "" {
+					n = min(n, odsMaxRepeat)
+				}
+				for i := 0; i < n; i++ {
+					row = append(row, v)
+				}
+				inCell = false
+			case "table-row":
+				for len(row) > 0 && row[len(row)-1] == "" {
+					row = row[:len(row)-1]
+				}
+				if len(row) > 0 {
+					line := strings.Join(row, "\t") + "\n"
+					for i := 0; i < min(rowRep, odsMaxRepeat) && b.Len() < maxDocText; i++ {
+						b.WriteString(line)
+					}
+				}
+			}
+		case xml.CharData:
+			if inCell && paras > 0 {
+				cell.Write(t)
+			}
+		}
+	}
+	if sheets == 0 {
+		return "", 0, errors.New("the spreadsheet has no sheets")
+	}
+	return b.String(), sheets, nil
+}

@@ -210,3 +210,27 @@ func TestNewReadersJunk(t *testing.T) {
 		extractDocument(name, data) // an error is fine; a panic fails the test
 	}
 }
+
+func TestOdsText(t *testing.T) {
+	content := `<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>
+<table:table table:name="Budget">
+<table:table-row><table:table-cell><text:p>Item</text:p></table:table-cell><table:table-cell table:number-columns-repeated="2"/><table:table-cell><text:p>Cost</text:p></table:table-cell></table:table-row>
+<table:table-row table:number-rows-repeated="2"><table:table-cell><text:p>Rent</text:p></table:table-cell><table:table-cell table:number-columns-repeated="16380"/></table:table-row>
+<table:table-row table:number-rows-repeated="1048570"><table:table-cell table:number-columns-repeated="1024"/></table:table-row>
+</table:table>
+<table:table table:name="Notes"><table:table-row><table:table-cell><text:p>first</text:p><text:p>second<text:s/>line</text:p></table:table-cell></table:table-row></table:table>
+</office:spreadsheet></office:body></office:document-content>`
+	text, info, err := extractDocument("budget.ods", testZip(map[string]string{"content.xml": content, "mimetype": "application/vnd.oasis.opendocument.spreadsheet"}))
+	if err != nil || info.Kind != "ods" || info.Pages != 2 {
+		t.Fatal(err, info)
+	}
+	want := "[sheet Budget]\nItem\t\t\tCost\nRent\nRent\n\n[sheet Notes]\nfirst second line"
+	if text != want {
+		t.Fatalf("got %q\nwant %q", text, want)
+	}
+	for _, n := range []string{"a.docm", "a.dotx", "a.xltx", "a.potx", "a.ppsx"} {
+		if docKind(n) == "" {
+			t.Fatal(n)
+		}
+	}
+}

@@ -400,6 +400,29 @@ def read_more_types(x):
     assert not bad, f"{len(bad)} of {len(MORE_FORMATS)} formats failed: " + "; ".join(bad)
 
 
+@check("live.read-office-variants", "live")
+def read_office_variants(x):
+    """OpenDocument spreadsheet (.ods), and Word, Excel and PowerPoint macro and template files (.docm, .xltx, .ppsx), one chat each."""
+    need_live(x)
+    from .live_util import make_ods, make_docx, make_xlsx, make_pptx
+    cases = [
+        ("stock.ods", make_ods([("Stock", [["Part", "Count"], ["Hinge", 37], ["Latch", 12]])]), "How many hinges are in stock?", ["37"]),
+        ("memo.docm", make_docx(["Memo", "The offsite is in TROMSO this year."]), "Where is the offsite this year?", ["tromso"]),
+        ("plan.xltx", make_xlsx([("Plan", [["Phase", "Weeks"], ["Design", 6], ["Build", 11]])]), "How many weeks is the Build phase?", ["11"]),
+        ("kiosk.ppsx", make_pptx(["Welcome", "Wifi password is HERON-42"]), "What is the wifi password on the slides?", ["heron-42"]),
+    ]
+    bad = []
+    for name, data, q, words in cases:
+        try:
+            _, _, a = new_chat(x, "read " + name, q + " Answer from the attached file, in a few words.", docs=[doc(name, data)])
+        except AssertionError as e:
+            bad.append(f"{name}: {str(e)[:100]}")
+            continue
+        if not has(text_of(a), *words):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, f"{len(bad)} of {len(cases)} files failed: " + "; ".join(bad)
+
+
 @check("live.read-webp", "live")
 def read_webp(x):
     need_live(x)
