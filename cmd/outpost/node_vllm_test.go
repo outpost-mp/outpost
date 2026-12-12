@@ -443,7 +443,7 @@ func TestVLLMServesAFolderModel(t *testing.T) {
 	if !n.vllm.stop() {
 		t.Error("stop must report that a model was loaded")
 	}
-	if err := syscall.Kill(seen.PID, 0); err == nil {
+	if testPidAlive(seen.PID) {
 		t.Errorf("vllm serve (pid %d) is still running after the unload", seen.PID)
 	}
 	if hb := n.buildHeartbeat(); hb.LoadedModel != "" || hb.Engine != "" || hb.EngineManaged {
@@ -538,7 +538,7 @@ func TestVLLMStopInterruptsASlowStart(t *testing.T) {
 	b, _ := os.ReadFile(out)
 	json.Unmarshal(b, &seen)
 	if seen.PID != 0 {
-		if err := syscall.Kill(seen.PID, 0); err == nil {
+		if testPidAlive(seen.PID) {
 			t.Errorf("vllm serve (pid %d) is still running", seen.PID)
 		}
 	}

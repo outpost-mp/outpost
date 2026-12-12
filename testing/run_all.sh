@@ -29,6 +29,7 @@ fast() {
 	step "go vet"
 	go vet ./...
 	go vet -tags perf ./cmd/outpost # keeps the many-nodes perf test compiling
+	GOOS=windows go vet ./... # keeps the Windows code and the tests compiling for Windows
 	step "go test"
 	go test ./...
 	step "JavaScript syntax (node --check)"

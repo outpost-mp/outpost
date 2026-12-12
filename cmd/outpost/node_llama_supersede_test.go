@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -174,7 +173,7 @@ func fakeAlive(t *testing.T, dir string) []int {
 	var out []int
 	for _, e := range ents {
 		pid, err := strconv.Atoi(e.Name())
-		if err != nil || syscall.Kill(pid, 0) != nil {
+		if err != nil || !testPidAlive(pid) {
 			continue
 		}
 		if b, err := os.ReadFile("/proc/" + e.Name() + "/stat"); err == nil {
