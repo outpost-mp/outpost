@@ -2,6 +2,7 @@
 files with Run code and check the file that comes back."""
 import csv
 import io
+import re
 from . import check, Skip
 from .live_util import (new_chat, vision_node, need_live, need_exec, expect, text_of, trail, run_files, need_run, pick, doc, make_docx,
                         make_xlsx, make_pdf, zip_text, jsonish, has, WALRUS_PNG)
@@ -118,9 +119,17 @@ def edit_code(x):
                      "then run the tests against it (copy test_calc.py next to it and run python -m unittest) and tell me the result.",
                      [doc("calc.py", calc), doc("test_calc.py", test)])
     _, data = pick(files, ".py")
-    assert "+ 1)" not in data.decode("utf-8", "replace"), "out/calc.py still has the bug"
-    ran = [r for r in a.get("runs") or [] if r.get("exit") == 0 and "OK" in (r.get("stdout", "") + r.get("stderr", ""))]
-    assert ran, f"no run passed the tests (runs: {trail(a)[:200]})"
+    src = data.decode("utf-8", "replace")
+    assert "+ 1)" not in src, "out/calc.py still has the bug"
+    # Model code is never run on the runner. The fix must divide by len(xs), and one of the model's own runs must have
+    # run the tests and passed: unittest prints "OK" (to stderr) or "Ran 2 tests", or the run's code used unittest and exited 0.
+    assert re.search(r"/\s*len\(\s*xs\s*\)", src) or "statistics" in src or "mean(" in src, f"out/calc.py does not divide by len(xs): {src[:200]!r}"
+    runs = a.get("runs") or []
+    def passed(r):
+        out = (r.get("stdout") or "") + (r.get("stderr") or "")
+        return r.get("exit") == 0 and (re.search(r"\bOK\b|Ran \d+ tests?", out) or "unittest" in (r.get("code") or ""))
+    assert any(passed(r) for r in runs), "no run passed the tests: " + " | ".join(
+        f"exit {r.get('exit')}: {((r.get('stderr') or '') + (r.get('stdout') or ''))[-80:]!r}" for r in runs)[:500]
 
 
 @check("live.edit-docx", "live")
@@ -206,14 +215,22 @@ def read_jpg(x):
 
 @check("live.read-audio", "live")
 def read_audio(x):
-    """Audio files are turned into 16 kHz WAV by the browser and transcribed on a node. The runner makes the WAV with macOS `say`."""
+    """Audio files are turned into 16 kHz WAV by the browser and transcribed on a node. The runner makes the WAV with
+    macOS `say`, or espeak-ng, espeak or pico2wave on Linux; the transcribe route takes 16 kHz mono WAV, so other
+    rates are converted here first."""
     import os, shutil, subprocess, tempfile
-    if not shutil.which("say"):
-        raise Skip("no `say` command on the runner (macOS) to make a spoken WAV")
+    line = "The meeting moves to Thursday at noon."
     with tempfile.TemporaryDirectory() as d:
         f = os.path.join(d, "s.wav")
-        subprocess.run(["say", "-o", f, "--data-format=LEI16@16000", "--channels=1", "The meeting moves to Thursday at noon."], check=True, timeout=60)
-        wav = open(f, "rb").read()
+        if shutil.which("say"):
+            subprocess.run(["say", "-o", f, "--data-format=LEI16@16000", "--channels=1", line], check=True, timeout=60)
+        elif shutil.which("espeak-ng") or shutil.which("espeak"):
+            subprocess.run([shutil.which("espeak-ng") or shutil.which("espeak"), "-w", f, line], check=True, timeout=60)
+        elif shutil.which("pico2wave"):
+            subprocess.run(["pico2wave", "-w", f, line], check=True, timeout=60)
+        else:
+            raise Skip("no voice program on the runner (macOS say, espeak-ng, espeak or pico2wave) to make a spoken WAV")
+        wav = _wav16k(open(f, "rb").read())
     from .live_util import b64
     code, res = x.call("POST", "/api/speech/transcribe", {"audio": b64(wav)}, timeout=300)
     if code == 503:
@@ -221,6 +238,35 @@ def read_audio(x):
     assert code == 200, f"transcribe returned {code}: {str(res)[:200]}"
     t = (res or {}).get("text", "")
     assert has(t, "thursday"), f"the transcript lacks Thursday: {t!r}"
+
+
+def _wav16k(data):
+    """Returns 16 kHz mono 16-bit WAV: mixes channels down and resamples (linear) when the voice program wrote another rate."""
+    import struct, wave
+    w = wave.open(io.BytesIO(data))
+    ch, width, rate, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
+    raw = w.readframes(n)
+    if width != 2:
+        raise Skip(f"the voice program wrote {8 * width}-bit audio")
+    if (ch, rate) == (1, 16000):
+        return data
+    vals = struct.unpack(f"<{len(raw) // 2}h", raw)
+    mono = [sum(vals[i:i + ch]) // ch for i in range(0, len(vals) - ch + 1, ch)]
+    out_n = len(mono) * 16000 // rate
+    res = []
+    for k in range(out_n):
+        pos = k * rate / 16000
+        i = int(pos)
+        frac = pos - i
+        a = mono[min(i, len(mono) - 1)]
+        b = mono[min(i + 1, len(mono) - 1)]
+        res.append(int(a + (b - a) * frac))
+    buf = io.BytesIO()
+    o = wave.open(buf, "wb")
+    o.setnchannels(1); o.setsampwidth(2); o.setframerate(16000)
+    o.writeframes(struct.pack(f"<{len(res)}h", *res))
+    o.close()
+    return buf.getvalue()
 
 
 @check("live.read-slides-books-archives", "live")

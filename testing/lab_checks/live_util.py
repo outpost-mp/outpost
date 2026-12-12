@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import unicodedata
 import time
 import uuid
 import zipfile
@@ -95,8 +96,13 @@ def trail(msg):
 
 def has(text, *words):
     """True when every word is in text (case-insensitive; thousands separators ignored)."""
-    t = re.sub(r"(?<=\d)[,  ](?=\d{3}\b)", "", (text or "").lower())
-    return all(w.lower() in t for w in words)
+    t = re.sub(r"(?<=\d)[,  ](?=\d{3}\b)", "", _fold(text or ""))
+    return all(_fold(w) in t for w in words)
+
+
+def _fold(s):
+    """Lower case without accents, so "Gruyère" matches "gruyere"."""
+    return "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
 
 
 def expect(msg, *words, what="the answer"):
