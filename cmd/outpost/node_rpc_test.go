@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -73,7 +72,7 @@ func alivePIDs(t *testing.T, dir string) []int {
 		if err != nil {
 			continue
 		}
-		if syscall.Kill(pid, 0) == nil {
+		if testPidAlive(pid) {
 			if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil && len(b) > 0 {
 				// a killed child that nobody has reaped yet is a zombie, not a stray server
 				if i := lastIndexByte(b, ')'); i >= 0 && i+2 < len(b) && b[i+2] == 'Z' {
