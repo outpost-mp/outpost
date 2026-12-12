@@ -2,11 +2,12 @@
 
 A live check makes its items with names that start with the run prefix (lab-test-<run>), so they are easy to see in
 Outpost while the run goes and the sweep in lab_suite.py finds them if a run dies. Each check registers its own cleanup.
-Nothing here loads or unloads a model: a model-switch question is answered "use the loaded model".
+Nothing here loads or unloads a model: hold_models() sets placement to Loaded and empties Always allow for the run (put back after).
 """
 import base64
 import io
 import json
+import os
 import re
 import time
 import uuid
@@ -51,18 +52,24 @@ def wait_answer(x, cid, before, approve=(), timeout=ANSWER_TIMEOUT):
     while time.time() < end:
         ch = x.ok("GET", f"/api/chats/{cid}")
         p = ch.get("prompt") or {}
-        if p and p.get("id", p.get("state")) not in answered:
+        key = p.get("id") or f"{p.get('state')}:{p.get('deadline_ms')}"
+        if p and key not in answered:
             st = p.get("state")
             if st == "action":
-                act = "yes" if p.get("kind") in approve or any(p.get("kind", "").startswith(a) for a in approve if a.endswith(":")) else "no"
-                x.call("POST", f"/api/chats/{cid}/prompt", {"action": act, "id": p.get("id")})
-                x.lab.say("info", f"  answered card {p.get('kind')} ({p.get('title', '')[:60]}): {act}")
-                answered.add(p.get("id"))
+                act = "yes" if p.get("kind") in approve else "no"
+                code, _ = x.call("POST", f"/api/chats/{cid}/prompt", {"action": act, "id": p.get("id")})
+                if code == 200:
+                    x.lab.say("info", f"  answered card {p.get('kind')} ({p.get('title', '')[:60]}): {act}")
+                    answered.add(key)
             elif st in ("ask", "allow"):
-                x.call("POST", f"/api/chats/{cid}/prompt", {"action": "loaded"})
-                x.lab.say("info", f"  declined loading {p.get('label') or p.get('model') or 'another model'}: answered with the loaded model")
-                answered.add(p.get("id", st))
-                declined = True
+                code, _ = x.call("POST", f"/api/chats/{cid}/prompt", {"action": "loaded"})
+                if code == 200:
+                    x.lab.say("info", f"  declined loading {p.get('label') or p.get('model') or 'another model'}: answered with the loaded model")
+                    answered.add(key)
+                    declined = True
+            elif st == "working":
+                x.call("POST", f"/api/chats/{cid}/stop", {})
+                raise AssertionError(f"the chat started loading a model ({p.get('label') or p.get('model')}) although placement is Loaded; stopped it")
         msgs = ch.get("messages") or []
         if not ch.get("busy") and len(msgs) >= before + 2 and msgs[-1].get("role") == "assistant":
             last = msgs[-1]
@@ -98,22 +105,94 @@ def expect(msg, *words, what="the answer"):
         raise AssertionError(f"{what} lacks {', '.join(words)}: {t[:300]!r} (model {msg.get('model')}, trail: {trail(msg)[:200]})")
 
 
-# ---- settings put back at the end ----
+# ---- settings put back at the end (and by the next run's sweep if this run was killed) ----
+
+RESTORE_FILE = os.environ.get("OUTPOST_LAB_RESTORE_FILE") or os.path.join(os.path.expanduser("~"), ".outpost-lab-live-restore.json")
+
+
+def _remember(kind, key, old):
+    """Writes the old value to the restore file before the change, so a killed run is put right by the next run."""
+    try:
+        data = json.load(open(RESTORE_FILE))
+    except (OSError, ValueError):
+        data = []
+    if not any(d["kind"] == kind and d["key"] == key for d in data):  # the first old value is the real one
+        data.append({"kind": kind, "key": key, "old": old})
+        with open(RESTORE_FILE, "w") as f:
+            json.dump(data, f)
+
+
+def _put_back(x, kind, key, old):
+    if kind == "setting":
+        return x.call("POST", "/api/settings", {key: old})
+    if kind == "pref":
+        return x.call("POST", "/api/me/prefs", {key: old})
+    if kind == "placement":
+        return x.admin("POST", "/api/placement", {"mode": old})
+
+
+def restore_all(x):
+    """Puts back every value in the restore file (newest change last), then removes the file. Used at stage end and by the sweep."""
+    try:
+        data = json.load(open(RESTORE_FILE))
+    except (OSError, ValueError):
+        return 0
+    bad = []
+    for d in reversed(data):
+        try:
+            _put_back(x, d["kind"], d["key"], d["old"])
+        except Exception as e:  # keep going: one value that will not go back must not leave the rest
+            bad.append(f"{d['kind']} {d['key']}: {e}")
+    os.remove(RESTORE_FILE)
+    if bad:
+        raise AssertionError("could not put back: " + "; ".join(bad))
+    return len(data)
+
+
+def _once_restore(x):
+    if not x.state.get("live_restore"):
+        x.state["live_restore"] = True
+        x.later(lambda: restore_all(x), "put back settings the live checks changed")
+
 
 def set_setting(x, key, value):
     old = x.ok("GET", "/api/settings").get(key)
     if old == value:
         return
+    _remember("setting", key, old)
+    _once_restore(x)
     x.ok("POST", "/api/settings", {key: value})
-    x.later(lambda: x.call("POST", "/api/settings", {key: old}), f"restore setting {key}")
 
 
 def set_pref(x, key, value):
     old = (x.ok("GET", "/api/me").get("prefs") or {}).get(key)
+    if isinstance(value, bool):
+        old = bool(old)
+    elif isinstance(value, list):
+        old = list(old or [])
     if old == value:
         return
+    _remember("pref", key, old)
+    _once_restore(x)
     x.ok("POST", "/api/me/prefs", {key: value})
-    x.later(lambda: x.call("POST", "/api/me/prefs", {key: bool(old) if isinstance(value, bool) else old}), f"restore pref {key}")
+
+
+def hold_models(x):
+    """Once per run: chats may not load, download or remove models. Model placement goes to "loaded" (whatever is loaded
+    answers; chat never switches models) and the token owner's Always allow list is emptied for the run, so every cluster
+    action (load_model, unload_model, ...) shows a card, which wait_answer answers no. Needs the admin password because
+    placement is a session-only route; without it the live checks that send chats are skipped."""
+    if x.state.get("live_hold"):
+        return
+    if not os.environ.get("OUTPOST_LAB_PASSWORD"):
+        raise Skip("needs OUTPOST_LAB_PASSWORD: the live tier sets model placement to Loaded so chats never load models")
+    old = x.ok("GET", "/api/placement").get("mode") or "auto"
+    if old != "loaded":
+        _remember("placement", "mode", old)
+        _once_restore(x)
+        x.admin("POST", "/api/placement", {"mode": "loaded"})
+    set_pref(x, "always_allow", [])
+    x.state["live_hold"] = True
 
 
 # ---- nodes ----
@@ -129,7 +208,28 @@ def need_exec(x):
 
 
 def need_live(x):
+    """A check that sends chats: a real model must be loaded, and chats are kept from loading models (hold_models)."""
     x.need_real_model()
+    hold_models(x)
+
+
+def loaded(x):
+    """[(node id, node name, loaded model, library record)] for online nodes with a chat model loaded."""
+    lib = {m.get("name"): m for m in (x.ok("GET", "/api/models").get("models") or [])}
+    out = []
+    for n in nodes(x):
+        lm = (n.get("heartbeat") or {}).get("loaded_model")
+        if lm:
+            out.append((n.get("id"), n.get("name"), lm, lib.get(lm) or {}))
+    return out
+
+
+def vision_node(x):
+    """The id of a node whose loaded model reads pictures, or Skip."""
+    for nid, name, lm, rec in loaded(x):
+        if rec.get("vision"):
+            return nid
+    raise Skip("no loaded model reads pictures (no vision model loaded; the check never loads one)")
 
 
 # ---- Run code results ----

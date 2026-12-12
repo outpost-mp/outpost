@@ -177,7 +177,7 @@ Tiers (`OUTPOST_LAB_TIERS`): **read** (reads, plus model calls that store nothin
 cannot be deleted; deleted again at the end; hand-started only) and **cluster** (loads `OUTPOST_LAB_LOAD_MODEL` on
 `OUTPOST_LAB_LOAD_NODE` and restores what was loaded; take a snapshot first; hand-started only) and **live** (real chats, file
 reads and edits, 3D models, skills, recall, tasks and more on the models already loaded, checking the results; throwaway items as in
-write, settings put back, nothing loaded; 1 to 2 hours; hand-started only; `docs/roadmap/lab-live-feature-runs.md` lists the checks). `OUTPOST_LAB_PASSWORD` (the admin
+write, settings put back, model placement held at Loaded during the run so no model is loaded, needs `OUTPOST_LAB_PASSWORD`; 1 to 2 hours; hand-started only; `docs/roadmap/lab-live-feature-runs.md` lists the checks). `OUTPOST_LAB_PASSWORD` (the admin
 password) lets it use routes that refuse API tokens (users, sessions, TLS, backup, config export); without it those checks are
 skipped, as is anything that needs a loaded model when none is loaded. `OUTPOST_LAB_ROWS=26,chat-cluster-tools` runs only those rows or items and
 `OUTPOST_LAB_REPORT=path.md` writes the per-row table (pass, fail, skipped, rig only, other stage, NO CHECK). Against the local

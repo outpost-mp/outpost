@@ -54,7 +54,7 @@ def cad_edit(x):
     if "live_cad" not in x.state:
         raise Skip("live.cad-make did not make a model")
     cid, first, ver = x.state["live_cad"]
-    x.ok("POST", f"/api/cad/{cid}/ask", {"text": "Make the hole 20 mm wide instead. Keep the cube 40 mm."})
+    x.ok("POST", f"/api/cad/{cid}/ask", {"text": "Make the hole 20 mm wide instead. Keep the cube 40 mm."}, want=202)
     time.sleep(3)
     m = _cad_wait(x, cid)
     assert m.get("version") != ver, "the model's version did not change"
@@ -117,6 +117,7 @@ def versions(x):
     assert ch["messages"][0]["text"].startswith("Name one vegetable"), "the edit did not replace the question"
     b = x.ok("POST", f"/api/chats/{cid}/branch", {"msg_id": a3["id"]})["id"]
     x.later(lambda: x.call("DELETE", f"/api/chats/{b}"), "delete branch")
+    x.call("POST", f"/api/chats/{b}/meta", {"title": f"{x.name} branch"})
     assert len(x.ok("GET", f"/api/chats/{b}").get("messages") or []) >= 2, "the branch has no messages"
 
 
@@ -145,11 +146,11 @@ def stash(x):
     assert code in (200, 201), f"adding the document returned {code}: {raw[:200]!r}"
 
     def ready():
-        v = x.admin("GET", f"/api/stash/{sid}")
+        v = x.admin("GET", f"/api/stash/{sid}")["stash"]
         st = (v.get("status") or "").lower()
         if v.get("failed"):
-            raise Skip(f"the stash could not index the document ({st}); is an embedding model available?")
-        return v if v.get("passages") and "index" not in st and "queue" not in st else None
+            raise AssertionError(f"the stash could not index the document ({st})")
+        return v if v.get("passages") and st == "ready" else None
     x.wait("the stash index", ready, 300, every=5)
     _, _, a = new_chat(x, "stash", "Who is the night shift supervisor? Answer in a few words.", stashes=[sid])
     expect(a, "odalys")
@@ -197,7 +198,7 @@ def task_fix(x):
     x.ok("POST", f"/api/projects/{pid}/file", {"path": "test_calc.py", "content":
           "import unittest\nfrom calc import add\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n\n"
           "if __name__ == '__main__':\n    unittest.main()\n"})
-    payload = json.dumps({"prompt": f"{x.name}: fix add() in calc.py so test_calc.py passes. Change nothing else.", "project": pid})
+    payload = json.dumps({"prompt": f"{x.name}: fix add() in calc.py so test_calc.py passes. Change nothing else.", "project": pid, "planner": "auto"})
     body, ctype = _multipart({"payload": payload}, [])
     code, _, raw = x.raw("POST", "/api/tasks", data=body, ctype=ctype, timeout=120)
     assert code in (200, 201), f"POST /api/tasks returned {code}: {raw[:200]!r}"
@@ -272,6 +273,8 @@ def code_network(x):
 @check("live.trigger-upload", "live")
 def trigger_upload(x):
     """A saved task with Start when "a file is uploaded to this project's Artifacts" starts when a CSV is uploaded. The run is cancelled at once."""
+    from .live_util import hold_models
+    hold_models(x)  # the triggered run plans on a node: it must not load a model either
     pid = _project(x, "trigger")
     t = x.ok("POST", "/api/templates", {"name": f"{x.name} trigger", "request": {"prompt": "Write summary.txt saying hello.", "project": pid, "planner": "auto"},
                                         "triggers": [{"event": "artifact_added", "project": pid, "match": "*.csv"}]})

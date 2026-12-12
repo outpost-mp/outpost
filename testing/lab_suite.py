@@ -11,7 +11,8 @@ Tiers (OUTPOST_LAB_TIERS, comma-separated, default "read"):
            "lab-test-user" (users cannot be deleted: it is left disabled), then deletes what it made. Hand-started only.
   cluster  loads a model on one node and puts back what was there. Hand-started only; take a snapshot first.
   live     real chats, 3D models, skills, tasks and file edits on the models already loaded (testing/lab_checks/live_*.py);
-           throwaway items like write, settings it turns on are put back, nothing is loaded. Hand-started only; 1 to 2 hours.
+           throwaway items like write; settings it changes are put back (placement goes to Loaded for the run so chats load no
+           model; needs OUTPOST_LAB_PASSWORD). Hand-started only; 1 to 2 hours.
            Run only these with OUTPOST_LAB_ROWS=lab-live-feature-runs.
 Other variables: OUTPOST_LAB_ROWS (comma-separated legacy row numbers or item slugs to run, default all), OUTPOST_LAB_REPORT (write a
 markdown report to this path), OUTPOST_LAB_LOAD_NODE / OUTPOST_LAB_LOAD_MODEL (cluster tier), OUTPOST_LAB_DOC_URL (row 62).
@@ -57,7 +58,14 @@ def _load_items():
 
 
 def _sweep(x):
-    """Remove leftovers of a crashed earlier run (everything named lab-test-...)."""
+    """Remove leftovers of a crashed earlier run (everything named lab-test-...) and put back settings a killed live run changed."""
+    from lab_checks.live_util import restore_all
+    try:
+        n = restore_all(x)
+        if n:
+            x.lab.say("info", f"put back {n} setting(s) a killed earlier live run had changed")
+    except Exception as e:
+        x.lab.say("warn", str(e))
     for path, key, base in (("/api/chats", "title", "/api/chats/"), ("/api/projects", "name", "/api/projects/"),
                             ("/api/templates", "name", "/api/templates/"), ("/api/groups", "name", "/api/groups/")):
         code, res = x.call("GET", path)

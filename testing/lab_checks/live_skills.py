@@ -21,12 +21,12 @@ def _make(x, name, desc, body):
 
 
 def _forget_new(x, before):
-    """Deletes skills that appeared since `before` (ids), whatever the model named them."""
-    def go():
-        for s in _skills(x):
-            if s.get("id") not in before and s.get("mine") and not s.get("builtin"):
-                x.call("DELETE", f"/api/skills/{s['id']}")
-    x.later(go, "delete skills made in chat")
+    """Registers the delete of each skill that appeared since `before` (ids), whatever the model named it. Call it right
+    after the chat answered, so a skill the owner makes by hand later in the run is never touched."""
+    for s in _skills(x):
+        if s.get("id") not in before and s.get("mine") and not s.get("builtin"):
+            before.add(s["id"])
+            x.later(lambda sid=s["id"]: x.call("DELETE", f"/api/skills/{sid}"), "delete skill made in chat " + s.get("name", ""))
 
 
 @check("live.skill-api", "live")
@@ -70,11 +70,12 @@ def skill_make_in_chat(x):
     _need_skills(x)
     set_setting(x, "chat_cluster_tools", True)
     before = {s["id"] for s in _skills(x)}
-    _forget_new(x, before)
+    seen = set(before)
     name = f"{x.name}-relnotes"
     cid, _, a = new_chat(x, "make skill",
                          f"Make me a skill named {name} for writing release notes: group the changes under the headings Added, Fixed "
                          "and Changed, one line per change, newest first. Save it as a skill.", approve=("save_skill",))
+    _forget_new(x, seen)
     new = [s for s in _skills(x) if s["id"] not in before]
     assert new, f"no skill was saved (answer: {text_of(a)[:200]!r}; trail: {trail(a)[:200]})"
     s = next((k for k in new if k["name"] == name), new[0])
@@ -87,6 +88,7 @@ def skill_make_in_chat(x):
     # change it in the same chat
     _, a2 = send(x, cid, f"Change the skill {s['name']}: add a rule that every release note ends with the line \"Thanks to all contributors.\" "
                  "Save the new version.", approve=("save_skill",))
+    _forget_new(x, seen)
     got = x.ok("GET", f"/api/skills/{s['id']}")
     vers = got["skill"].get("versions") or []
     if len(vers) < 2:
@@ -133,13 +135,10 @@ def chat_to_3d(x):
     if not cad.get("render_nodes"):
         raise Skip("no node can render 3D models (OpenSCAD): " + (cad.get("note") or "")[:120])
     before = {r["id"] for r in cad.get("models") or []}
-
-    def forget():
-        for r in x.ok("GET", "/api/cad").get("models") or []:
-            if r.get("id") not in before:
-                x.call("DELETE", f"/api/cad/{r['id']}")
-    x.later(forget, "delete 3D models made from chat")
     _, _, a = new_chat(x, "chat to 3d", "Make a 3D model of a simple phone stand: a 80 mm wide base plate 5 mm thick, a back plate "
                        "70 mm tall leaning back 15 degrees, and a 10 mm lip at the front. Use the 3D modelling skill.",
                        approve=("make_3d_model",))
+    for r in x.ok("GET", "/api/cad").get("models") or []:  # right after the answer: only the model this chat started
+        if r.get("id") not in before:
+            x.later(lambda rid=r["id"]: x.call("DELETE", f"/api/cad/{rid}"), "delete 3D model made from chat")
     assert "3d model" in trail(a).lower(), f"the chat did not start a 3D model (trail: {trail(a)[:200]}; answer: {text_of(a)[:200]!r})"

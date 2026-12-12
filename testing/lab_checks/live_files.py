@@ -3,7 +3,7 @@ files with Run code and check the file that comes back."""
 import csv
 import io
 from . import check, Skip
-from .live_util import (new_chat, need_live, need_exec, expect, text_of, trail, run_files, need_run, pick, doc, make_docx,
+from .live_util import (new_chat, vision_node, need_live, need_exec, expect, text_of, trail, run_files, need_run, pick, doc, make_docx,
                         make_xlsx, make_pdf, zip_text, jsonish, has, WALRUS_PNG)
 
 RUN = "Use the run_code tool (Python). The attached files are in the files/ folder next to your script. "
@@ -54,9 +54,7 @@ def read_csv_json(x):
 def read_image(x):
     need_live(x)
     cid, ch, a = new_chat(x, "read image", "What word is written in this picture? Reply with the word only.",
-                          images=[{"name": "word.png", "data": "".join(WALRUS_PNG)}], need="vision")
-    if ch.get("_declined"):
-        raise Skip("no vision model is loaded (the chat offered to load one; the check never loads models)")
+                          images=[{"name": "word.png", "data": "".join(WALRUS_PNG)}], node=vision_node(x))
     expect(a, "walrus")
 
 
@@ -201,9 +199,7 @@ def read_jpg(x):
     need_live(x)
     from .live_util import OTTER_JPG
     cid, ch, a = new_chat(x, "read jpg", "What word is written in this photo? Reply with the word only.",
-                          images=[{"name": "photo.jpg", "data": "".join(OTTER_JPG)}], need="vision")
-    if ch.get("_declined"):
-        raise Skip("no vision model is loaded (the chat offered to load one; the check never loads models)")
+                          images=[{"name": "photo.jpg", "data": "".join(OTTER_JPG)}], node=vision_node(x))
     expect(a, "otter")
 
 
@@ -228,8 +224,10 @@ def read_audio(x):
 
 @check("live.unsupported-types", "live")
 def unsupported_types(x):
-    """Popular formats Outpost does not read yet (PowerPoint, zip, EPUB, RTF, old Word, MP4) must be refused with a clear message, not a crash."""
-    from .live_util import make_pptx
+    """Popular formats Outpost may not read (PowerPoint, zip, EPUB, RTF, old Word, MP4) must either be refused with a clear message or,
+    once a reader exists, be accepted (a read check for that type belongs in this file then). Never a crash or a silent empty read."""
+    from .live_util import make_pptx, hold_models
+    hold_models(x)  # an accepted file starts an answer
     gaps = []
     for name, data in [("deck.pptx", make_pptx("Slide one")), ("bundle.zip", b"PK\x05\x06" + b"\0" * 18), ("book.epub", b"PK\x05\x06" + b"\0" * 18),
                        ("letter.rtf", b"{\\rtf1 hello}"), ("old.doc", b"\xd0\xcf\x11\xe0" + b"\0" * 60), ("clip.mp4", b"\0\0\0\x18ftypmp42" + b"\0" * 20)]:
@@ -237,7 +235,9 @@ def unsupported_types(x):
         if code == 200:
             cid = res.get("id")
             x.later(lambda cid=cid: x.call("DELETE", f"/api/chats/{cid}"), "delete chat")
-            gaps.append(f"{name} was accepted")
+            x.call("POST", f"/api/chats/{cid}/stop", {})
+            x.call("POST", f"/api/chats/{cid}/meta", {"title": f"{x.name} accepted {name}"})
+            x.lab.say("info", f"  {name}: accepted (Outpost reads it now; add a read check)")
         elif code != 400 or not (res or {}).get("error"):
             gaps.append(f"{name}: {code} {str(res)[:80]}")
         else:
