@@ -89,7 +89,7 @@ func relsFor(p *partReader, part string) ooxmlRels {
 
 var (
 	reSlideNum   = regexp.MustCompile(`(\d+)\.xml$`)
-	reEmptyNotes = regexp.MustCompile(`\[notes\]\s*(\n\[slide|\z)`) // a slide whose notes page has no text
+	reEmptyNotes = regexp.MustCompile(`\[notes\]\s*(\n\[slide|\n\[notes|\z)`) // a slide whose notes page has no text
 	reEPUBDRM    = regexp.MustCompile(`(?i)URI="[^"]+\.x?html?"`)
 )
 

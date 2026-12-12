@@ -66,6 +66,8 @@ var docKindExts = map[string]string{
 	".odt": "odt", ".ods": "ods", ".odp": "odp",
 	".rtf": "rtf", ".epub": "epub", ".zip": "zip",
 	".csv": "csv", ".tsv": "csv",
+	// Office 97-2003 (docextract_ole.go)
+	".doc": "doc", ".dot": "doc", ".xls": "xls", ".xlt": "xls", ".ppt": "ppt", ".pps": "ppt", ".pot": "ppt",
 }
 
 // textExts are plain-text and source files the chat reads as they are (JSON, YAML, logs, code, and since 2026-12-12
@@ -93,7 +95,7 @@ var pdfPageMark = regexp.MustCompile(`\[page \d+\]`)
 // lines the readers add; they are not counted as words.
 var docMarks = regexp.MustCompile(`(?m)^\[(?:page \d+|sheet [^\]\n]*|slide \d+(?:, hidden)?|notes|chapter \d+|contents|file [^\]\n]*)\]$`)
 
-var errNotDoc = errors.New("not a PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP, RTF, EPUB, ZIP or CSV file")
+var errNotDoc = errors.New("not a PDF, Word, Excel, PowerPoint, ODT, ODS, ODP, RTF, EPUB, ZIP or CSV file")
 
 // extractDocument returns the document's text and what was read.
 func extractDocument(name string, data []byte) (text string, info DocInfo, err error) {
@@ -124,6 +126,12 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 		text, err = docxText(data)
 	case "odt":
 		text, err = odtText(data)
+	case "doc":
+		text, err = docText(data)
+	case "xls":
+		text, info.Pages, err = xlsText(data)
+	case "ppt":
+		text, info.Pages, err = pptText(data)
 	case "ods":
 		text, info.Pages, err = odsText(data)
 	case "xlsx":
