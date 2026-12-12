@@ -173,8 +173,10 @@ cannot keep it crash-looping. Restart it after fixing the cause (see the control
 
 ## Sign-in security, API tokens, certificate and backups
 
-**Settings → Sign-in security.** After 10 failed sign-ins from one address in 15 minutes that address
-is blocked for 15 minutes (the page shows the failure count). It lists every signed-in browser (as "Firefox on Windows"; hover for the full browser string) with
+**Settings → Sign-in security.** After 10 wrong passwords for one name from one address in 15 minutes,
+that name is blocked at that address for 15 minutes; other people behind the same address can still sign in, and the
+same person can still sign in from elsewhere. After 30 failed sign-ins from one address, whatever the names, the whole
+address is blocked for 15 minutes (the page shows the failure count and who is blocked, as "name at address"). It lists every signed-in browser (as "Firefox on Windows"; hover for the full browser string) with
 Sign out, and **Sign out everywhere**. **API tokens** are named, shown once, stored hashed, and sent
 as `Authorization: Bearer opt_…`. When you create one you choose what it can do: **Chat only** (the
 default), **Chat and images**, **MCP only**, **Run saved tasks** (starts a Headless saved task and reads its status, nothing else;

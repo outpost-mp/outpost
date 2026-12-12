@@ -16,13 +16,20 @@ import (
 	"time"
 )
 
-// Login hardening (0.7): failed-login lockout per IP, a list of signed-in
+// Login hardening (0.7): failed-login lockout, a list of signed-in
 // sessions, and named API tokens for scripts. Tokens are stored hashed.
+//
+// Lockout: lockoutFails wrong passwords for one name from one address lock only that name
+// at that address, so one person's typos (or someone guessing at their name) never lock out
+// the others behind the same address, and nobody can lock a person out from elsewhere.
+// lockoutAddrFails wrong sign-ins from one address, whatever the names, lock the address,
+// so guessing across many names is still stopped.
 
 const (
-	lockoutFails  = 10
-	lockoutWindow = 15 * time.Minute
-	sessionTTL    = 7 * 24 * time.Hour
+	lockoutFails     = 10
+	lockoutAddrFails = 30
+	lockoutWindow    = 15 * time.Minute
+	sessionTTL       = 7 * 24 * time.Hour
 )
 
 type sessionMeta struct {
@@ -96,7 +103,49 @@ func (c *Controller) sweepAuthLocked(now time.Time) {
 	}
 }
 
-// lockedLocked reports whether ip is locked out; must hold c.mu.
+// Keys of c.loginFails: the bare address counts every failed sign-in from it, loginKeyLocked
+// one person's failures from it, and attemptKey the failed setup and invite-link attempts.
+//
+// loginKeyLocked keys by the account the typed name means (the first admin for no name), so
+// spellings that reach the same account share one count; names that are nobody's share one
+// count per address, so typed text is never kept or shown. Must hold c.mu.
+func (c *Controller) loginKeyLocked(ip, name string) string {
+	var u *User
+	if strings.TrimSpace(name) == "" {
+		u = c.userByIDLocked(adminID)
+	} else {
+		u = c.userByNameLocked(name)
+	}
+	if u == nil {
+		return ip + "\x00"
+	}
+	return ip + "\x00" + u.ID
+}
+func attemptKey(ip string) string { return ip + "\x01" }
+
+// lockoutLimit is how many failures lock a key of c.loginFails.
+func lockoutLimit(key string) int {
+	if strings.ContainsAny(key, "\x00\x01") {
+		return lockoutFails
+	}
+	return lockoutAddrFails
+}
+
+// lockoutLabelLocked is how a locked key is shown in Settings; must hold c.mu.
+func (c *Controller) lockoutLabelLocked(key string) string {
+	if ip, id, ok := strings.Cut(key, "\x00"); ok {
+		if u := c.userByIDLocked(id); id != "" && u != nil {
+			return u.Name + " at " + ip
+		}
+		return "unknown names at " + ip
+	}
+	if ip, ok := strings.CutSuffix(key, "\x01"); ok {
+		return "setup and invite links at " + ip
+	}
+	return "everyone at " + key
+}
+
+// lockedLocked reports whether a key of c.loginFails is locked out; must hold c.mu.
 func (c *Controller) lockedLocked(ip string, now time.Time) (bool, time.Time) {
 	var keep []time.Time
 	for _, t := range c.loginFails[ip] {
@@ -109,7 +158,7 @@ func (c *Controller) lockedLocked(ip string, now time.Time) (bool, time.Time) {
 		return false, time.Time{}
 	}
 	c.loginFails[ip] = keep
-	if len(keep) >= lockoutFails {
+	if len(keep) >= lockoutLimit(ip) {
 		return true, keep[len(keep)-1].Add(lockoutWindow)
 	}
 	return false, time.Time{}
@@ -121,11 +170,13 @@ func (c *Controller) lockoutStatus() (failures int, locked []string) {
 	now := time.Now()
 	for ip := range c.loginFails {
 		if l, _ := c.lockedLocked(ip, now); l {
-			locked = append(locked, ip)
+			locked = append(locked, c.lockoutLabelLocked(ip))
 		}
 	}
-	for _, v := range c.loginFails {
-		failures += len(v)
+	for k, v := range c.loginFails {
+		if !strings.Contains(k, "\x00") { // a failed sign-in is also counted under its address
+			failures += len(v)
+		}
 	}
 	sort.Strings(locked)
 	return
@@ -254,31 +305,51 @@ func (c *Controller) authWith(h http.HandlerFunc, allowToken bool) http.HandlerF
 
 func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
+	var req struct{ Name, Password string }
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
 	c.mu.Lock()
 	if c.loginFails == nil {
 		c.loginFails = map[string][]time.Time{}
 	}
-	locked, until := c.lockedLocked(ip, time.Now())
+	now := time.Now()
+	nameKey := c.loginKeyLocked(ip, req.Name)
+	what := "for this name from this address"
+	locked, until := c.lockedLocked(nameKey, now)
+	if l, u := c.lockedLocked(ip, now); l {
+		locked, until, what = true, u, "from this address"
+	}
+	if !locked {
+		// Counted before the password is checked (and taken back on success), so sign-ins sent
+		// side by side cannot all pass the check before any of them is counted.
+		c.loginFails[nameKey] = append(c.loginFails[nameKey], now)
+		c.loginFails[ip] = append(c.loginFails[ip], now)
+	}
 	c.mu.Unlock()
 	if locked {
 		w.Header().Set("Retry-After", strconv.Itoa(int(time.Until(until).Seconds())+1))
-		writeJSON(w, 429, map[string]string{"error": "too many failed sign-ins from this address; try again in " + time.Until(until).Round(time.Minute).String()})
+		writeJSON(w, 429, map[string]string{"error": "too many failed sign-ins " + what + "; try again in " + time.Until(until).Round(time.Minute).String()})
 		return
 	}
-	var req struct{ Name, Password string }
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
 	who := c.authenticate(req.Name, req.Password)
 	if who == nil {
 		c.auditAs("", req.Name, ip, "login.fail", "")
-		c.mu.Lock()
-		c.loginFails[ip] = append(c.loginFails[ip], time.Now())
-		c.mu.Unlock()
 		time.Sleep(500 * time.Millisecond)
 		writeJSON(w, 401, map[string]string{"error": "wrong name or password"})
 		return
 	}
 	c.mu.Lock()
-	delete(c.loginFails, ip)
+	// A good sign-in clears that person's count and takes back its own entry under the address. The
+	// rest of the address count stays: one account must not reset it between guesses at others.
+	delete(c.loginFails, nameKey)
+	for i, t := range c.loginFails[ip] {
+		if t.Equal(now) {
+			c.loginFails[ip] = append(c.loginFails[ip][:i:i], c.loginFails[ip][i+1:]...)
+			break
+		}
+	}
+	if len(c.loginFails[ip]) == 0 {
+		delete(c.loginFails, ip)
+	}
 	tok := c.newSessionLocked(r, who.ID)
 	c.mu.Unlock()
 	c.auditAs(who.ID, who.Name, ip, "login", "")

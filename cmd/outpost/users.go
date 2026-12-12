@@ -441,7 +441,7 @@ func (c *Controller) handleInviteAccept(w http.ResponseWriter, r *http.Request) 
 	if c.loginFails == nil {
 		c.loginFails = map[string][]time.Time{}
 	}
-	locked, until := c.lockedLocked(ip, time.Now())
+	locked, until := c.lockedLocked(attemptKey(ip), time.Now())
 	c.mu.Unlock()
 	if locked {
 		writeJSON(w, 429, map[string]string{"error": "too many attempts from this address; try again in " + time.Until(until).Round(time.Minute).String()})
@@ -463,7 +463,7 @@ func (c *Controller) handleInviteAccept(w http.ResponseWriter, r *http.Request) 
 	c.mu.Lock()
 	u := c.inviteUserLocked(r.PathValue("token"))
 	if u == nil {
-		c.loginFails[ip] = append(c.loginFails[ip], time.Now())
+		c.loginFails[attemptKey(ip)] = append(c.loginFails[attemptKey(ip)], time.Now())
 		c.mu.Unlock()
 		writeJSON(w, 404, map[string]string{"error": "this link has expired or was already used; ask an admin for a new one"})
 		return
