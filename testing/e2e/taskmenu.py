@@ -2,7 +2,7 @@
 # rename, pin, copy link and prompt, duplicate, delete, and the phone layout.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
-from pwlaunch import launch, grant_clipboard
+from pwlaunch import launch, grant_clipboard, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 os.makedirs(E + "menu", exist_ok=True)
 U = "https://127.0.0.1:18460"
@@ -18,9 +18,9 @@ async def main():
         await grant_clipboard(ctx, origin=U)
         pg = await ctx.new_page()
         errors = []
-        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         # network errors (401 before login, 404 for a deleted task) are expected; CSP violations are not
-        pg.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and errors.append(m.text))
+        pg.on("console", lambda m: m.type == "error" and not console_noise(m.text) and "Failed to load resource" not in m.text and errors.append(m.text))
         # The UI's own confirm dialog (confirm.js) replaced the native one: accept it as it appears.
         await pg.add_init_script("new MutationObserver(() => { const b = document.querySelector('#modal-ask:not(.hidden) #ask-yes'); if (b) b.click(); }).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['class']})")
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
@@ -127,7 +127,7 @@ async def main():
             await pg.evaluate("(p) => fetch('/api/tasks', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({prompt: p})})", prompt)
         m = await b.new_context(ignore_https_errors=True, color_scheme=SCHEME, **p.devices["Pixel 7"])
         mp = await m.new_page()
-        mp.on("pageerror", lambda e: errors.append(str(e)))
+        mp.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         await mp.goto(U + "/"); await mp.fill("#pw", open(E + "pw.txt").read().strip()); await mp.click("button[type=submit]")
         await mp.wait_for_selector("#chat-text"); await mp.wait_for_timeout(2500)
         await mp.click("#side-open"); await mp.wait_for_timeout(400)

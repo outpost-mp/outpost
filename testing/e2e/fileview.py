@@ -8,7 +8,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/fileview/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 
@@ -52,7 +52,7 @@ async def main():
         for scheme, vp in [("light", {"width": 1440, "height": 900}), ("dark", {"width": 1440, "height": 900}), ("phone", {"width": 390, "height": 844})]:
             ctx = await b.new_context(ignore_https_errors=True, viewport=vp, color_scheme="light" if scheme == "light" else "dark", device_scale_factor=2 if scheme == "phone" else 1, accept_downloads=True)
             pg = await ctx.new_page()
-            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
             async def serve(route):
                 ct, body = FILES[route.request.url.rsplit("/", 1)[1]]
                 await route.fulfill(status=200, content_type=ct, body=body)

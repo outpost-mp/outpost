@@ -28,7 +28,7 @@ async def main():
             # the fake nodes exist only in the browser: their History (node details) is empty, not a 404
             await ctx.route(re.compile(r".*/api/nodes/[^/]+x\d+/events$"), lambda r: r.fulfill(json={"events": []}))
             pg = await ctx.new_page()
-            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
             pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) and "401" not in m.text else None)
             await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]")
             await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(1500)
@@ -94,7 +94,7 @@ async def main():
         async def route2(r):
             resp = await r.fetch(); st = await resp.json(); await r.fulfill(response=resp, json=many(st, N))
         await ctx.route("**/api/state/events*", lambda r: r.abort()); await ctx.route("**/api/state", route2)
-        pg = await ctx.new_page(); pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg = await ctx.new_page(); pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]"); await pg.wait_for_selector("#side-tasks", state="attached")
         await pg.goto(U + "/#/nodes"); await pg.wait_for_selector(".nv-box.dense"); await pg.wait_for_timeout(800)
         assert await pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"), "no sideways page scroll on the phone"

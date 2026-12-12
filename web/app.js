@@ -331,7 +331,8 @@ $('recovered-banner').addEventListener('click', async (e) => {
 // ---------- polling ----------
 let failures = 0;
 async function refresh() {
-  try { state = await api('/api/state'); failures = 0; $('offline-banner').classList.add('hidden'); notifyPushed = undefined; if (!stateES) groupsPushed = false; } // polling: ask for notifications (and groups, off the stream) each time
+  // A reply cut off mid-body (Safari cancels fetches as the page reloads) parses as null; keep the last state.
+  try { const s = await api('/api/state'); if (!s) throw new Error('empty reply'); state = s; failures = 0; $('offline-banner').classList.add('hidden'); notifyPushed = undefined; if (!stateES) groupsPushed = false; } // polling: ask for notifications (and groups, off the stream) each time
   catch (e) {
     if (e.message === 'login required') return;
     if (++failures >= 2) $('offline-banner').classList.remove('hidden');

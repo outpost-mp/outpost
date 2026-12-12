@@ -1,7 +1,7 @@
 # Projects page: "New task in this project" in a card's menu opens the new-task page with that project picked.
 import asyncio, os
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 
@@ -11,7 +11,7 @@ async def main():
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1360, "height": 860})
         pg = await ctx.new_page()
         errors = []
-        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text")
         r = await pg.evaluate("() => fetch('/api/projects', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: 'e2e-newtask'})}).then(r => r.json())")

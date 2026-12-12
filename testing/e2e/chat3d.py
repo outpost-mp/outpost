@@ -4,7 +4,7 @@
 # Needs `openscad` on PATH for the last part. Run after `sh testing/e2e/run.sh up`.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/chat3d/"
 os.makedirs(S, exist_ok=True)
@@ -27,8 +27,8 @@ async def main():
         for name, vp, scheme in [("desktop-light", {"width": 1440, "height": 900}, "light"), ("desktop-dark", {"width": 1440, "height": 900}, "dark"), ("phone", {"width": 390, "height": 844}, "dark")]:
             ctx = await b.new_context(ignore_https_errors=True, viewport=vp, color_scheme=scheme, device_scale_factor=2)
             pg = await ctx.new_page()
-            pg.on("pageerror", lambda e: errs.append(str(e)))
-            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "ERR_FAILED" not in m.text and "401" not in m.text else None)
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
+            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) and "ERR_FAILED" not in m.text and "401" not in m.text else None)
             await login(pg); await new_chat(pg)
             # 1. clear request: Send opens the 3D card, nothing is sent to chat
             await pg.fill("#chat-text", MARK); await pg.click("#chat-send")

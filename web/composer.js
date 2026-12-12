@@ -9,7 +9,9 @@ const COMPOSER_LIST = /^(\s*)(?:([-*+])|(\d{1,9})([.)]))\s+(.*)$/;
 // Replace [from, to) with text and select [selFrom, selTo). execCommand keeps the browser's undo stack; setRangeText is the fallback.
 function composerReplace(ta, from, to, text, selFrom, selTo) {
   ta.focus(); ta.setSelectionRange(from, to);
-  if (!(document.execCommand && document.execCommand('insertText', false, text))) { ta.setRangeText(text, from, to, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); }
+  // Removing text goes through 'delete': Safari's insertText with '' also eats a line break that ends the box.
+  const cmd = text ? 'insertText' : (from === to ? '' : 'delete');
+  if (cmd && !(document.execCommand && document.execCommand(cmd, false, text))) { ta.setRangeText(text, from, to, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); }
   ta.setSelectionRange(selFrom, selTo === undefined ? selFrom : selTo);
 }
 // Is position pos inside an open ``` code fence?

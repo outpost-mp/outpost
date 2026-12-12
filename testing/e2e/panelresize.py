@@ -5,7 +5,7 @@
 # Screenshots go to $OUTPOST_E2E_DIR/shots/panelresize/.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 OUT = E + "shots/panelresize/"
 os.makedirs(OUT, exist_ok=True)
@@ -37,7 +37,7 @@ async def main():
         for scheme in ("dark", "light"):
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 860}, color_scheme=scheme, device_scale_factor=2)
             pg = await ctx.new_page()
-            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
             await login(pg)
             pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Dice roller " + scheme}]))["id"]
             first = first or pid

@@ -3,7 +3,7 @@
 # window keeps the old inline research. Shots in $OUTPOST_E2E_DIR/shots/researchpane/.
 import asyncio, os
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/researchpane/"
 os.makedirs(S, exist_ok=True)
@@ -19,7 +19,7 @@ async def main():
         b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
         errs = []
         pg = await (await b.new_context(ignore_https_errors=True, viewport={"width": 1400, "height": 900})).new_page()
-        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(1000)
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")

@@ -3,7 +3,7 @@
 # Run after `sh testing/e2e/run.sh up`.
 import asyncio, os
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/tokenscope/"
 os.makedirs(S, exist_ok=True)
@@ -14,7 +14,7 @@ async def open_security(b, scheme, w, h):
     ctx = await b.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme=scheme, device_scale_factor=2)
     pg = await ctx.new_page()
     errs = []
-    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
     await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]"); await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(800)
     await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#set-nav a")
     await pg.locator("#set-nav a", has_text="Security").first.click(); await pg.wait_for_selector("#tok-name", state="visible")

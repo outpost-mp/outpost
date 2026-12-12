@@ -3,7 +3,7 @@
 # download, Add node shows one OS at a time, the Chats panel starts closed. Shots go to run/shots/usability1/.
 import asyncio, os
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 S = E + "shots/usability1/"; os.makedirs(S, exist_ok=True)
@@ -14,7 +14,7 @@ async def main():
         for scheme, w, h in (("light", 1360, 860), ("dark", 1360, 860), ("phone", 390, 844)):
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme="dark" if scheme != "light" else "light")
             pg = await ctx.new_page(); errs = []
-            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
             await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
             await pg.wait_for_selector("#side", state="attached")
             # New project dialog

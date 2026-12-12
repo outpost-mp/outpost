@@ -2,7 +2,7 @@
 # Ctrl+B / Ctrl+I, pasting a link over selected text, Up arrow recall. Checked in the Chat box and the new-task box.
 import asyncio, os
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 
@@ -51,7 +51,7 @@ async def main():
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1600, "height": 900})
         pg = await ctx.new_page()
         errors = []
-        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         await login(pg)
         await pg.evaluate("() => localStorage.removeItem('outpost.chatSendKey')")
         await pg.goto(U + "/#/chat"); await pg.reload(); await pg.wait_for_selector("#chat-text")

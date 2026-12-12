@@ -2,7 +2,7 @@
 # Run after `sh testing/e2e/run.sh up` (needs at least one task, e.g. after flow.py).
 import asyncio, os
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/settingsphone/"
 os.makedirs(S, exist_ok=True)
@@ -18,8 +18,8 @@ async def main():
         errs = []
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900}, color_scheme="dark")
         pg = await ctx.new_page()
-        pg.on("pageerror", lambda e: errs.append(str(e)))
-        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "ERR_FAILED" not in m.text and "401" not in m.text else None)
+        pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) and "ERR_FAILED" not in m.text and "401" not in m.text else None)
         await login(pg)
         await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#set-nav a"); await pg.wait_for_timeout(600)
         vis = await pg.evaluate("[...document.querySelectorAll('section.set-sec')].filter(s=>!s.classList.contains('hidden')).length")
@@ -38,7 +38,7 @@ async def main():
         # phone task header
         ph = await b.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844}, color_scheme="dark", device_scale_factor=2)
         pp = await ph.new_page()
-        pp.on("pageerror", lambda e: errs.append(str(e)))
+        pp.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
         await login(pp)
         await pp.click("#side-open"); await pp.wait_for_timeout(300)
         if await pp.locator(".side-task:not(.side-chat)").count() == 0:

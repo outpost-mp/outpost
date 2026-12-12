@@ -18,7 +18,17 @@ async def launch(p, **kw):
     if BROWSER == "firefox":
         # Chromium's --use-fake-device-for-media-stream and --use-fake-ui-for-media-stream
         kw.setdefault("firefox_user_prefs", {"media.navigator.streams.fake": True, "media.navigator.permission.disabled": True})
-    return await getattr(p, BROWSER).launch(**kw)
+    b = await getattr(p, BROWSER).launch(**kw)
+    if BROWSER == "webkit":
+        # WebKit applies the page's CSP to Playwright itself: a string given to wait_for_function is refused
+        # (no 'unsafe-eval') and so is the <style> a screenshot adds. Chromium and Firefox still check the CSP.
+        for name in ("new_context", "new_page"):
+            orig = getattr(b, name)
+            async def wrapped(*a, _orig=orig, **k):
+                k.setdefault("bypass_csp", True)
+                return await _orig(*a, **k)
+            setattr(b, name, wrapped)
+    return b
 
 
 def permissions(*names):
@@ -27,16 +37,26 @@ def permissions(*names):
     return [n for n in names if not (BROWSER == "firefox" and n == "microphone")]
 
 
+_NOISE = (
+    # a request cut off on purpose (a script that aborts the state stream) or by a navigation
+    "ERR_FAILED", "establish a connection", "was interrupted while the page was loading", "due to access control checks",
+    # WebKit: a viewport key it does not know (Chromium uses it for the phone keyboard), and the <style> that
+    # Playwright adds for a screenshot, which the page's CSP refuses
+    'Viewport argument key "interactive-widget"', "Refused to apply a stylesheet because its hash",
+)
+
+
 def console_noise(text):
-    """Console errors that only say a request was cut off on purpose (a script that aborts the state
-    stream, a page that navigates): Chromium logs ERR_FAILED, Firefox "can't establish a connection"."""
-    return "ERR_FAILED" in text or "establish a connection" in text or "was interrupted while the page was loading" in text
+    """Console messages and page errors that are not the page's fault: requests cut off by a navigation or on
+    purpose (WebKit rejects the fetches a reload cancels), and messages the test tool itself causes."""
+    return any(n in text for n in _NOISE)
 
 
 async def grant_clipboard(ctx, **kw):
-    """Allow clipboard reads and writes where the engine has those permissions (Chromium and WebKit
-    name them; Firefox lets a page write after a click and read in automation without asking)."""
+    """Allow clipboard reads and writes where the engine has those permissions. Chromium knows both,
+    WebKit only clipboard-read, and Firefox ignores them (a page there writes after a click)."""
+    names = ["clipboard-read"] if BROWSER == "webkit" else ["clipboard-read", "clipboard-write"]  # WebKit has no clipboard-write
     try:
-        await ctx.grant_permissions(["clipboard-read", "clipboard-write"], **kw)
+        await ctx.grant_permissions(names, **kw)
     except Exception:
         pass

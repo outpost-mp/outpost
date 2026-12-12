@@ -4,7 +4,7 @@
 # chosen in the Threads list opens in the pane; on a phone it opens in the main view.
 import asyncio, json, os, ssl, urllib.request, http.cookiejar
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/chatsidebar/"
 os.makedirs(S, exist_ok=True)
@@ -43,8 +43,8 @@ async def main():
             kw = dict(is_mobile=True, has_touch=True) if scheme == "phone" else {}
             ctx = await b.new_context(ignore_https_errors=True, viewport=vp, color_scheme="light" if scheme == "light" else "dark", device_scale_factor=2, **kw)
             pg = await ctx.new_page()
-            pg.on("pageerror", lambda e: errs.append(str(e)))
-            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "401" not in m.text else None)
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
+            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) and "401" not in m.text else None)
             await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]")
             await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(800)
             phone = scheme == "phone"

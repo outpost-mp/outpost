@@ -33,7 +33,7 @@ async def main():
                 else: await r.continue_()
             await ctx.route("**/api/state/events*", lambda r: r.abort()); await ctx.route("**/api/state", route2)
             pg = await ctx.new_page()
-            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
             pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) and "401" not in m.text else None)
             await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]"); await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(1200)
             sim["on"] = True

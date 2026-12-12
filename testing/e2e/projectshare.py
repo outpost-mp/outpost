@@ -3,7 +3,7 @@
 # Screenshots: $OUTPOST_E2E_DIR/projectshare/.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
-from pwlaunch import launch
+from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 os.makedirs(E + "projectshare", exist_ok=True)
 U = "https://127.0.0.1:18460"
@@ -19,7 +19,7 @@ async def main():
         errors = []
         pg, sp = await owner_ctx.new_page(), await sam_ctx.new_page()
         for x in (pg, sp):
-            x.on("pageerror", lambda e: errors.append(str(e)))
+            x.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text")
         name = "sam" + str(os.getpid())
