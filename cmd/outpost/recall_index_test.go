@@ -96,6 +96,11 @@ func TestRecallFindsChatsByMeaning(t *testing.T) {
 	if out := ct.run(ctx, toolCall{Name: toolSearchChats, Args: `{"query":"password"}`}, 20000); strings.Contains(out, "chat_x") || strings.Contains(out, "hunter2") {
 		t.Fatalf("another person's chat by meaning:\n%s", out)
 	}
+	// Another person's closer chat does not push this person's own match out: the cut relative to the closest
+	// chat counts only chats the search may return. (The admin's chat is the closest to this question by far.)
+	if out := ct.run(ctx, toolCall{Name: toolSearchChats, Args: `{"query":"gitea worker token password stew broth"}`}, 20000); !strings.Contains(out, "chat_s2") || strings.Contains(out, "chat_x") {
+		t.Fatalf("own match lost to another person's closer chat:\n%s", out)
+	}
 	// Word matches still count and rank with meaning.
 	if out := ct.run(ctx, toolCall{Name: toolSearchChats, Args: `{"query":"tomato stew"}`}, 20000); !strings.Contains(out, "chat_s2") {
 		t.Fatalf("soup chat:\n%s", out)

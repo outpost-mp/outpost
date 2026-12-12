@@ -317,3 +317,27 @@ func TestCLIZipTooBig(t *testing.T) {
 		t.Fatal("nothing may be written")
 	}
 }
+
+// The API token is never sent over plain http to another machine.
+func TestCLIRefusesPlainHTTP(t *testing.T) {
+	t.Setenv("OUTPOST_TOKEN", "tok")
+	for addr, ok := range map[string]bool{
+		"http://192.0.2.10:8443":    false,
+		"http://example.local:8443": false,
+		"ftp://192.0.2.10":          false,
+		"https://192.0.2.10:8443":   true,
+		"192.0.2.10:8443":           true, // https is assumed
+		"http://127.0.0.1:8443":     true,
+		"http://localhost:8443":     true,
+		"http://[::1]:8443":         true,
+	} {
+		var out, errOut bytes.Buffer
+		cc, code := newCLIClient(cliCommon{controller: addr, fingerprint: strings.Repeat("ab", 32)}, &out, &errOut)
+		if (cc != nil) != ok {
+			t.Errorf("%s: client made = %v, want %v (%s)", addr, cc != nil, ok, errOut.String())
+		}
+		if !ok && (code != cliConnError || !strings.Contains(errOut.String(), "https://")) {
+			t.Errorf("%s: code %d, message %q", addr, code, errOut.String())
+		}
+	}
+}

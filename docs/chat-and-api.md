@@ -668,7 +668,7 @@ The same `outpost` binary is a client for a controller: check the cluster, run t
 
 ```sh
 export OUTPOST_TOKEN=...                        # the token; read only from the environment
-export OUTPOST_CONTROLLER=https://192.0.2.10:8443
+export OUTPOST_CONTROLLER=https://192.0.2.10:8443   # https only: the token is never sent over plain http, except to this machine (127.0.0.1, localhost)
 outpost status                                  # nodes (online, model, busy) and how many tasks are active
 outpost task list [--all]                       # your tasks, newest 20 unless --all
 outpost task get TASK_ID [--files DIR]          # status, tests, plan; --files unzips the task's files into DIR

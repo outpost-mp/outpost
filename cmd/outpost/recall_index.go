@@ -545,9 +545,9 @@ type recallMeaningHit struct {
 	msg int
 }
 
-// recallMeaning scores the indexed chats against the question. A nil map means words only; why says why (for the
-// model).
-func (c *Controller) recallMeaning(ctx context.Context, query string) (hits map[string]recallMeaningHit, why string) {
+// recallMeaning scores the indexed chats in may (the chats the search may return) against the question. A nil map
+// means words only; why says why (for the model).
+func (c *Controller) recallMeaning(ctx context.Context, query string, may map[string]bool) (hits map[string]recallMeaningHit, why string) {
 	m, err := c.embedModel("")
 	if err != nil {
 		return nil, "no embedding model in the library"
@@ -556,8 +556,8 @@ func (c *Controller) recallMeaning(ctx context.Context, query string) (hits map[
 	c.recallIx.kick() // catch up with chats changed since the last pass
 	c.recallIx.mu.Lock()
 	n := 0
-	for _, rv := range c.recallIx.chats {
-		if rv.Model == m.Name {
+	for id, rv := range c.recallIx.chats {
+		if may[id] && rv.Model == m.Name {
 			n++
 		}
 	}
@@ -579,7 +579,7 @@ func (c *Controller) recallMeaning(ctx context.Context, query string) (hits map[
 	c.recallIx.mu.Lock()
 	defer c.recallIx.mu.Unlock()
 	for id, rv := range c.recallIx.chats {
-		if rv.Model != res.Model || rv.Dim != len(q) {
+		if !may[id] || rv.Model != res.Model || rv.Dim != len(q) {
 			continue
 		}
 		best := recallMeaningHit{cos: -2}
