@@ -85,7 +85,7 @@ func (e *nodeEvents) saveLocked(c *Controller) {
 	if c.dataDir == "" { // a test controller without a data folder must not write into the working directory
 		return
 	}
-	if !asyncStateWrites {
+	if !asyncStateWrites || controllerClosing.Load() {
 		e.writeLocked(c)
 		return
 	}
