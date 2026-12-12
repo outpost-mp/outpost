@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -111,5 +112,29 @@ func TestEngineStartsUseQuietEnv(t *testing.T) {
 		case !other:
 			t.Errorf("%s starts a program: if it is a model program give it llamaEnv or vllmEnv and add it to engineStarts, otherwise add it to otherStarts", f)
 		}
+	}
+}
+
+func TestLockEngineNet(t *testing.T) {
+	n := &Node{}
+	cmd := exec.Command("/bin/true", "a")
+	n.lockEngineNet(cmd, 1)
+	if cmd.Path != "/bin/true" {
+		t.Fatal("locked although the setting is off")
+	}
+	n.netLock.Store(true)
+	n.lockEngineNet(cmd, 5000)
+	if ok, _ := sandbox.NetLockAvailable(); ok {
+		if len(cmd.Args) < 6 || cmd.Args[1] != "sandbox-child" || cmd.Args[3] != "5000" || cmd.Args[4] != "/bin/true" || cmd.Args[5] != "a" {
+			t.Fatalf("args = %v", cmd.Args)
+		}
+		if err := cmd.Run(); err != nil { // the test binary is the sandbox child (sandbox_alias_test.go)
+			t.Fatalf("a locked program did not run: %v", err)
+		}
+	} else if cmd.Path != "/bin/true" {
+		t.Fatal("a machine that cannot lock must run the program as before")
+	}
+	if got := addrPorts([]string{"127.0.0.1:5001", "node02.example.local:50052", "bad"}); len(got) != 2 || got[0] != 5001 || got[1] != 50052 {
+		t.Fatalf("addrPorts = %v", got)
 	}
 }

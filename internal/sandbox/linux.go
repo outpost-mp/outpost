@@ -162,6 +162,18 @@ func RunChild(args []string) {
 		}
 		os.Exit(0)
 	}
+	if len(args) > 0 && args[0] == netLockProbe {
+		runtime.LockOSThread()
+		if err := applyNetLock(nil); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(args) > 0 && args[0] == netLockFlag {
+		runNetLockChild(args[1:])
+		return
+	}
 	runtime.LockOSThread() // Landlock and seccomp apply per thread; exec from this one
 	die := func(code int, format string, a ...any) {
 		fmt.Fprintf(os.Stderr, "outpost sandbox: "+format+"\n", a...)

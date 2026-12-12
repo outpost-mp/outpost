@@ -283,6 +283,7 @@ func (m *sdMgr) ensure(ctx context.Context, spec GenSpec, modelDir string) error
 	cmd := newSDCmd(rt.ServerPath, args)
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
+	m.n.lockEngineNet(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

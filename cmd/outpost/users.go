@@ -280,7 +280,7 @@ func (c *Controller) revokeUserLocked(id string) {
 
 func (c *Controller) handleMe(w http.ResponseWriter, r *http.Request) {
 	u := c.me(r)
-	writeJSON(w, 200, map[string]any{"id": u.ID, "name": u.Name, "role": u.Role, "paid": u.Paid || u.isAdmin(), "prefs": c.prefsView(u.ID), "brand": c.brandView()})
+	writeJSON(w, 200, map[string]any{"id": u.ID, "name": u.Name, "role": u.Role, "paid": u.Paid || u.isAdmin(), "prefs": c.prefsView(u.ID), "brand": c.brandView(), "own_net": c.ownNetMode()})
 }
 
 func (c *Controller) handleListUsers(w http.ResponseWriter, r *http.Request) {

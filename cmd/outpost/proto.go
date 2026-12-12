@@ -193,6 +193,7 @@ type Hello struct {
 	Peer              *PeerInfo    `json:"peer,omitempty"`           // where this node serves model files to other nodes
 	Sandbox           string       `json:"sandbox,omitempty"`        // mode exec jobs run in on this node (empty on nodes older than the sandbox)
 	SandboxLayers     []string     `json:"sandbox_layers,omitempty"` // what that mode enforces here, e.g. landlock-v3, netns, seccomp
+	NetLock           string       `json:"net_lock,omitempty"`       // "ok" when this node can lock the network of its model programs, otherwise the reason it cannot; empty on older nodes
 	FreedNote         string       `json:"freed_note,omitempty"`     // last automatic disk cleanup, e.g. "Freed 12.0 GB by removing X"
 	FreedAt           int64        `json:"freed_at,omitempty"`       // unix seconds of that cleanup
 	LimitNote         string       `json:"limit_note,omitempty"`     // last model copy refused by the storage limit
@@ -251,6 +252,9 @@ type NodeSettings struct {
 	LocalOnly bool `json:"local_only,omitempty"`
 	// SleepAfterS suspends the machine after this many idle seconds; 0 = never (sleep.go, node_sleep.go).
 	SleepAfterS int `json:"sleep_after_s,omitempty"`
+	// EngineNetLock: model programs start behind the network lock (node_quiet.go): no connections of
+	// their own outside this machine. A node that cannot do it runs them as before and says why (Hello.NetLock).
+	EngineNetLock bool `json:"engine_net_lock,omitempty"`
 	// EngineIdle lets the idle unload (IdleUnloadS) stop a vLLM model too. Off unless the owner turns it
 	// on for the node: vLLM takes minutes, not seconds, to start again (node_vllm.go).
 	EngineIdle bool `json:"engine_idle,omitempty"`

@@ -40,7 +40,7 @@ Always on, because none of it can break a feature:
 - Tests: the environments carry the switches; a source scan fails when a new file starts a model program
   without them.
 
-## Step 2: the setting (Settings → Security → "Programs contacting the internet on their own")
+## Step 2: the setting (Settings → Security → "Phoning home")
 
 | | Off | On | Per chat |
 | --- | --- | --- | --- |
@@ -86,3 +86,20 @@ programs is skipped silently where the node cannot do it.
 - An attached server (Strata, others) is not started by Outpost and is not confined.
 - DNS look-ups made by Outpost itself still go to the configured DNS server.
 - Windows and macOS model programs are quiet (step 1) but not confined until step 3.
+
+## What was built (step 2)
+
+Built as planned, with these differences, most of them from the review of the finished diff:
+
+- **Task commands are not touched.** The plan closed their network except for download commands. In
+  practice builds and tests fetch dependencies as they run (`go test`, `cargo check`, a setup line that
+  installs and then tests), so the default would have broken tasks, and a command that mixes an install
+  with other code would have kept the network anyway. Their network stays with each node's sandbox mode
+  (strict closes it for everything but download commands). The table above is out of date on that row.
+- **Per chat governs Run code**: the **Internet for code** item in a chat's ＋ menu, shown once Run code is
+  on, opens the network for programs the model runs in that chat. Without it, Run code has no network in
+  any mode, as before.
+- vLLM is **not** behind the network lock (its worker processes use loopback TCP ports Outpost does not
+  know, and Landlock rules go by port, not address).
+- The lock limits connecting, not listening, and its socket filter also refuses MPTCP, SCTP, SMC and
+  amd64's x32 calls, which Landlock's TCP rules do not cover.

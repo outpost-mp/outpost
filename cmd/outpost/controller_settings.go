@@ -64,6 +64,7 @@ type Settings struct {
 	InstanceName        string         `json:"instance_name,omitempty"`       // brand.go: name shown in the sidebar and tab title; blank = Outpost
 	InstanceAccent      string         `json:"instance_accent,omitempty"`     // brand.go: accent preset id; blank = the default blue
 	APICORSOrigins      []string       `json:"api_cors_origins,omitempty"`    // browser origins allowed to call /v1, /anthropic and /ollama (api_core.go)
+	OwnNet              string         `json:"own_net,omitempty"`             // ownnet.go: off | on | chat (default): programs contacting the internet on their own
 	RunCodeDefault      bool           `json:"run_code_default,omitempty"`    // new chats start with Run code on, for a controller without accounts (userprefs.go)
 	ChatRecall          bool           `json:"chat_recall,omitempty"`         // chats may look up past chats and memory, for a controller without accounts (recall.go); off by default
 	ChatInstructions    string         `json:"chat_instructions,omitempty"`   // default instructions for new chats (chat_versions.go)
@@ -234,7 +235,9 @@ func (c *Controller) settingsView() map[string]any {
 		p := claudePrices[id]
 		models = append(models, map[string]any{"id": id, "label": p.Label, "in": p.In, "out": p.Out})
 	}
+	netOnline, netCant := c.netUnlockedLocked()
 	v := map[string]any{
+		"own_net_online": netOnline, "own_net_unlocked": netCant,
 		"has_anthropic_key": ak != "", "anthropic_key_hint": keyHint(ak),
 		"has_hf_token": hf != "", "claude_model": c.settings.ClaudeModel,
 		"has_openrouter_key": ork != "", "openrouter_key_hint": keyHint(ork), "openrouter_model": c.settings.OpenRouterModel,
@@ -242,7 +245,7 @@ func (c *Controller) settingsView() map[string]any {
 		"openrouter_label": openRouterLabel(c.settings.OpenRouterModel),
 		"default_cap_usd":  c.settings.DefaultCapUSD, "default_planner": c.settings.DefaultPlanner, "auto_order": normAutoOrder(c.settings.AutoOrder), "monthly_cap_usd": c.settings.MonthlyCapUSD, "monthly_cap_asked": c.settings.MonthlyCapAsked,
 		"claude_models": models, "login_failures": fails, "locked_ips": locked,
-		"local_only": c.settings.LocalOnly, "wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
+		"local_only": c.settings.LocalOnly, "own_net": normOwnNet(c.settings.OwnNet), "wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
 		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
 		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_skills": !c.settings.ChatSkillsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate,
 		"auto_free": !c.settings.AutoFreeOff, "pooling_enabled": c.poolingOnLocked(), "pooling_notice": c.settings.PoolingNotice,
@@ -276,6 +279,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		ClaudeModel     *string   `json:"claude_model"`
 		DefaultCapUSD   *float64  `json:"default_cap_usd"`
 		LocalOnly       *bool     `json:"local_only"`
+		OwnNet          *string   `json:"own_net"`
 		WakeForWork     *bool     `json:"wake_for_work"`
 		LocalNode       *bool     `json:"local_node"`
 		DefaultPlanner  *string   `json:"default_planner"`
@@ -525,6 +529,10 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		c.settings.LocalOnly = *req.LocalOnly
 		netguard.SetOn(c.settings.LocalOnly)
 		localOnlyChanged = true
+	}
+	if req.OwnNet != nil && normOwnNet(*req.OwnNet) != normOwnNet(c.settings.OwnNet) {
+		c.settings.OwnNet = normOwnNet(*req.OwnNet)
+		localOnlyChanged = true // pushed to the nodes the same way
 	}
 	if req.WakeForWork != nil {
 		c.settings.WakeForWork = *req.WakeForWork

@@ -2,7 +2,7 @@
 // Chat page. Plain script, no modules: shares globals with app.js and loads after it (see index.html).
 
 // ---------- chat (chat.go) ----------
-let chatESAt = 0, chatConnLost = false, chatES = null, chatESId = '', chatCur = null, chatLive = {}, chatLast = null, chatPickOpen = false, chatEditing = null, chatReplyTo = '', chatPendingInstr = null, chatPendingRun = null, chatPendingStash = [];
+let chatESAt = 0, chatConnLost = false, chatES = null, chatESId = '', chatCur = null, chatLive = {}, chatLast = null, chatPickOpen = false, chatEditing = null, chatReplyTo = '', chatPendingInstr = null, chatPendingRun = null, chatPendingNet = false, chatPendingStash = [];
 // The conversation view serves two pages: the Chat page (chats with no project) and the project page, where it
 // is moved into the middle of the page (project.js pjPlaceChat). chatProject is the project id while it shows one
 // of a project's conversations; chatWant is the chat id it should show ('' is a new, empty one).
@@ -14,7 +14,7 @@ const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
 const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
 const chatPhone = () => window.matchMedia('(max-width: 700px)').matches;
-function chatReset() { chatCur = null; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
+function chatReset() { chatCur = null; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
   pjModeSet('ask', true);
@@ -231,8 +231,23 @@ function chatButtons() {
   $('chat-run').setAttribute('aria-pressed', String(run));
   setHTML('chat-run', `▶<span class="hide-ph"> Run code${run ? ': on' : ''}</span>`);
   $('chat-run').setAttribute('aria-label', 'Run code');
+  // "Internet for code" exists only when the cluster's setting is Per chat (ownnet.go). Off at first. Like Run code
+  // it lives in the ＋ menu and shows as a chip while on; this hidden button holds its state.
+  const perChat = !!(me && me.own_net === 'chat'), open = chatCur ? !!chatCur.net_open : chatPendingNet;
+  $('chat-net').dataset.avail = perChat && run ? '1' : '';
+  $('chat-net').classList.toggle('on', perChat && open);
+  $('chat-net').setAttribute('aria-pressed', String(perChat && open));
   chatPolishButtons();
 }
+async function chatNetToggle() {
+  if (!chatCur) { chatPendingNet = !chatPendingNet; chatButtons(); return; }
+  try {
+    await post(`/api/chats/${chatCur.id}/netopen`, { open: !chatCur.net_open });
+    chatCur.net_open = !chatCur.net_open; chatButtons();
+    toast(chatCur.net_open ? 'Programs the model runs in this chat can now use the internet' : 'Internet for code is off for this chat', 3500);
+  } catch (e) { toast(e.message); }
+}
+$('chat-net').onclick = chatNetToggle;
 // The Run code switch belongs to one chat. A chat not started yet shows the person's default (Settings, Defaults; off
 // unless they selected it there); flipping the switch never changes that default.
 function chatRunPending() { return chatPendingRun !== null ? chatPendingRun : !!(me && me.prefs && me.prefs.run_code); }
@@ -656,6 +671,7 @@ async function chatSend() {
       if (typeof chatUserSkill !== 'undefined' && chatUserSkill) body.skill = chatUserSkill.id; // a skill picked for this message (chatskills.js)
       if (chatPendingInstr !== null) body.instructions = chatPendingInstr;
       if (chatPendingRun !== null) body.run_code = chatPendingRun;
+      if (chatPendingNet && $('chat-net').dataset.avail) body.net_open = true;
       if (chatPendingStash.length) body.stashes = chatPendingStash;
       if (typeof cnPending !== 'undefined' && cnPending.length) body.connectors = cnPending;
       if (chatProject) body.project_id = chatProject;

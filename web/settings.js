@@ -104,6 +104,7 @@ async function loadSettings() {
   if (document.activeElement !== $('set-health-red')) $('set-health-red').value = settings.health_red || 15;
   $('set-wake').checked = !!settings.wake_for_work;
   $('set-localonly').checked = !!settings.local_only;
+  ownNetRender();
   $('set-localnode').checked = !!settings.local_node;
   $('set-sandbox').value = settings.sandbox || 'basic';
   $('set-idle-now').textContent = settings.idle_unload_effective ? 'Nodes unload after: ' + settings.idle_unload_effective + (settings.idle_unload ? '' : ' (default)') : '';
@@ -345,6 +346,29 @@ $('set-detailed').addEventListener('change', () => {
   toast(showDetailed ? 'Detailed list view shown on the Nodes page' : 'Detailed list view hidden');
 });
 $('set-localnode').addEventListener('change', () => saveSettings({ local_node: $('set-localnode').checked }, $('set-localnode').checked ? 'Starting the node on this controller' : 'Built-in node stopped'));
+// Phoning home (ownnet.go): Off, On or Per chat.
+const OWNNET_HINT = {
+  off: '<b>Off:</b> model programs may connect to the internet. A program a model runs in a chat still cannot.',
+  on: '<b>On:</b> model programs cannot reach the internet, and neither can a program a model runs in a chat.',
+  chat: '<b>Per chat:</b> model programs cannot reach the internet. A program a model runs in a chat cannot either, unless you turn on Internet for code in that chat\'s ＋ menu (shown when Run code is on).',
+};
+function ownNetRender() {
+  const mode = settings.own_net || 'chat';
+  $('set-ownnet').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === mode));
+  setHTML('set-ownnet-mode', OWNNET_HINT[mode]);
+  const cant = settings.own_net_unlocked || [], el = $('set-ownnet-nodes');
+  el.classList.toggle('hidden', mode === 'off' || !cant.length);
+  if (cant.length) {
+    const shown = cant.slice(0, 6).map(n => `<b>${esc(n.name)}</b> (${esc(n.why)})`).join(', ');
+    setHTML('set-ownnet-nodes', `<span class="tdot needs"></span>${cant.length} of ${settings.own_net_online} online ${settings.own_net_online === 1 ? 'node' : 'nodes'} cannot block model programs yet and run them as before: ${shown}${cant.length > 6 ? ` and ${cant.length - 6} more` : ''}.`);
+  }
+}
+$('set-ownnet').addEventListener('click', e => {
+  const b = e.target.closest('button[data-v]');
+  if (!b || b.classList.contains('on')) return;
+  if (me) me.own_net = b.dataset.v;
+  saveSettings({ own_net: b.dataset.v }, { off: 'Phoning home is no longer blocked', on: 'Phoning home blocked in every chat', chat: 'Phoning home blocked; each chat has its own switch' }[b.dataset.v]);
+});
 $('set-localonly').addEventListener('change', () => saveSettings({ local_only: $('set-localonly').checked }, $('set-localonly').checked ? 'Local-only mode on' : 'Local-only mode off'));
 $('set-wake').addEventListener('change', () => saveSettings({ wake_for_work: $('set-wake').checked }, $('set-wake').checked ? 'Nodes are woken for waiting tasks' : 'Automatic wake off'));
 $('set-kvcache-save').onclick = () => saveSettings({ kv_cache: $('set-kvcache').value }, 'Chat caches saved');

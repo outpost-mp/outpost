@@ -134,6 +134,7 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 	tail := &tailBuf{}
 	cmd.Stdout, cmd.Stderr = tail, tail
 	cmd.WaitDelay = 5 * time.Second
+	e.n.lockEngineNet(cmd)
 	if err := cmd.Start(); err != nil {
 		return 0, errf("internal", true, "could not start llama-server: %v", err)
 	}
