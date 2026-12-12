@@ -202,18 +202,30 @@ func (ch *Chat) docText(d DocInfo) string {
 }
 
 // clipForContext cuts any message longer than limit characters (a long
-// document) so the conversation fits the node's context; the newest message
-// keeps the most.
-func clipForContext(msgs []ChatMessage, limit int) {
-	for i := range msgs {
-		if i == 0 || len(msgs[i].Content) <= limit {
-			continue
+// document) so the conversation fits the node's context. Once the whole
+// conversation is longer than budget characters, the long messages before
+// the newest are cut to a quarter of that, to leave room for what follows.
+//
+// A message is cut the same way on every turn until that point: it used to be
+// cut to the quarter as soon as it was no longer the newest, so the second
+// message of a chat with a long document changed the prompt in the middle
+// and the node read everything after it again (lab runs 4 to 7, 2026-12-12),
+// even when there was room for the document as it was. budget 0 keeps that
+// older rule, for a prompt that is sent once.
+func clipForContext(msgs []ChatMessage, limit, budget int) {
+	cut := func(i, keep int) {
+		if len(msgs[i].Content) > keep {
+			msgs[i].Content = strings.ToValidUTF8(msgs[i].Content[:keep], "") + "\n…[cut here: the rest does not fit this model's context window. Say so if the answer needs the part that was cut.]"
 		}
-		keep := limit
-		if i < len(msgs)-1 {
-			keep = limit / 4
-		}
-		msgs[i].Content = strings.ToValidUTF8(msgs[i].Content[:keep], "") + "\n…[cut here: the rest does not fit this model's context window. Say so if the answer needs the part that was cut.]"
+	}
+	for i := 1; i < len(msgs); i++ {
+		cut(i, limit)
+	}
+	if budget > 0 && chatChars(msgs) <= budget {
+		return
+	}
+	for i := 1; i < len(msgs)-1; i++ {
+		cut(i, limit/4)
 	}
 }
 

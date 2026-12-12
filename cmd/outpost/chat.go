@@ -899,7 +899,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	maxOut := chatOutCap(ctxTok, c.nodeSpeed(node))
 	name := c.nodeLabel(node)
 	hist = append([]ChatMessage(nil), hist...)
-	clipForContext(hist, max((ctxTok-maxOut)*3-len(hist[0].Content)-2000, 2000)) // a long document must still leave room
+	clipForContext(hist, max((ctxTok-maxOut)*3-len(hist[0].Content)-2000, 2000), (ctxTok-maxOut)*3) // a long document must still leave room
 	// The last prompt this answer was made from and what came back, for the
 	// memory question to carry on from.
 	var sent InferenceSpec

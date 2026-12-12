@@ -104,8 +104,9 @@ chats and on nodes without a GPU, where reading a long chat again can take minut
 **If a node drops out while answering,** the chat carries on: once the node has been offline for about 8 seconds,
 the controller drops the partial text, picks another node and answers again from the chat history it holds
 (up to two other nodes), with a note under the answer. This is slower because the new node reads the whole prompt.
-A document attached to a chat is cut shorter on later messages than on the first one, so the cache is
-mostly missed after the message that carried the document.
+A message or attached document that is too long for the model's context is cut to fit, and stays cut the same
+way on later messages, so the cache holds. Only when the whole chat no longer fits are older long messages cut
+to a quarter of that, once, and the message after that reads the chat again from there.
 
 **Auto picks a model for each message.** Auto works out what a message needs: **vision** when a picture is
 attached, **coding** when it looks like code work (code blocks, file names such as `main.go`, words like
