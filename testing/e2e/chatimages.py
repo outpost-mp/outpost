@@ -8,6 +8,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/chatimages/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 MODE = sys.argv[1] if len(sys.argv) > 1 else "novision"
@@ -20,12 +21,14 @@ def png(w=64, h=40):
 PASTE = """async (b64) => {
   const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   const dt = new DataTransfer(); dt.items.add(new File([bin], 'shot.png', { type: 'image/png' }));
-  document.getElementById('chat-text').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+  if (!ev.clipboardData || !ev.clipboardData.files.length && !ev.clipboardData.getData('text/plain')) Object.defineProperty(ev, 'clipboardData', { value: dt }); // Firefox leaves it empty on a page-made event
+  document.getElementById('chat-text').dispatchEvent(ev);
 }"""
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
         errs = []
         for scheme, vp in [("dark", {"width": 1440, "height": 900}), ("light", {"width": 1440, "height": 900}), ("phone", {"width": 390, "height": 844})]:
             ctx = await b.new_context(ignore_https_errors=True, viewport=vp, color_scheme="light" if scheme == "light" else "dark", device_scale_factor=2 if scheme == "phone" else 1)

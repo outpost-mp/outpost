@@ -5,6 +5,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/preview/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 
@@ -27,6 +28,16 @@ graph LR
   B --> D[Node 2]
 ```"""
 
+async def pvframe(pg):
+    # the preview iframe's own document once it loaded; Firefox's frame_locator can stay on the
+    # about:blank it starts with, so find the frame each time instead
+    for _ in range(150):
+        h = await pg.query_selector("#pv-frame")
+        f = h and await h.content_frame()
+        if f and "/preview/frame" in f.url: return f
+        await pg.wait_for_timeout(100)
+    raise AssertionError("the preview frame never loaded")
+
 async def idle(pg):
     await pg.wait_for_timeout(700)
     await pg.wait_for_function("() => !document.querySelector('#chat-stop') || document.querySelector('#chat-stop').classList.contains('hidden')", timeout=60000)
@@ -34,7 +45,7 @@ async def idle(pg):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
         errs = []
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900}, color_scheme="light", device_scale_factor=2)
         pg = await ctx.new_page()
@@ -50,11 +61,11 @@ async def main():
         cards = await pg.locator(".pv-card").all_inner_texts()
         assert len(cards) == 2 and "pomodoro-timer.html" in cards[0] and "version 2" in cards[1], cards
         await pg.click(".pv-card >> nth=1 >> button")
-        fr = pg.frame_locator("#pv-frame")
+        fr = await pvframe(pg)
         await fr.locator("#net").filter(has_text="blocked").wait_for(timeout=10000)
         assert await fr.locator("#t").inner_text() == "24:59", "scripts run"
         assert await fr.locator("#ck").inner_text() == "cookies blocked"
-        assert "Version 2 of 2" in await pg.inner_text("#pv-ver")
+        assert await pg.eval_on_selector("#pv-ver", "s => s.selectedOptions[0].text") == "Version 2 of 2"
         await pg.screenshot(path=S + "html-light.png")
         await pg.click("#pv-tab-code"); await pg.wait_for_selector("#pv-code:not(.hidden)")
         assert "50:00" in await pg.inner_text("#pv-code")
@@ -67,7 +78,7 @@ async def main():
         await pg.emulate_media(color_scheme="dark")
         await pg.fill("#chat-text", DIAGRAM); await pg.click("#chat-send"); await idle(pg)
         await pg.click(".pv-card:has-text('diagram.mmd') >> button")
-        await pg.frame_locator("#pv-frame").locator("svg").first.wait_for(timeout=20000)
+        await (await pvframe(pg)).locator("svg").first.wait_for(timeout=20000)
         await pg.wait_for_timeout(500)
         await pg.screenshot(path=S + "mermaid-dark.png")
         await pg.click("#pv-x")

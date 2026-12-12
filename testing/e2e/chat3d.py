@@ -4,6 +4,7 @@
 # Needs `openscad` on PATH for the last part. Run after `sh testing/e2e/run.sh up`.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/chat3d/"
 os.makedirs(S, exist_ok=True)
@@ -21,7 +22,7 @@ async def new_chat(pg):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None, args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None, args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
         errs = []
         for name, vp, scheme in [("desktop-light", {"width": 1440, "height": 900}, "light"), ("desktop-dark", {"width": 1440, "height": 900}, "dark"), ("phone", {"width": 390, "height": 844}, "dark")]:
             ctx = await b.new_context(ignore_https_errors=True, viewport=vp, color_scheme=scheme, device_scale_factor=2)

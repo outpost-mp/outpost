@@ -5,6 +5,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/projectreads/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 ctxs = ssl.create_default_context(); ctxs.check_hostname = False; ctxs.verify_mode = ssl.CERT_NONE
@@ -29,7 +30,7 @@ async def main():
     open(repo + "/wordcount/core.py", "w").write("def count_words(text):\n    counts = {}\n    for w in text.lower().split():\n        counts[w] = counts.get(w, 0) + 1\n    return counts\n")
     open(repo + "/wordcount/cli.py", "w").write("import sys\nfrom .core import count_words\n\ndef main(argv):\n    print(count_words(' '.join(argv)))\n")
     async with async_playwright() as pwr:
-        b = await pwr.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(pwr, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
         errs = []
         for scheme in ["light", "dark"]:
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 860}, color_scheme=scheme, device_scale_factor=2)

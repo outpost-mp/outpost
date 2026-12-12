@@ -2,6 +2,7 @@
 History list in the node details. Screenshots go to $NODEBULK_OUT when set. Run against the rig (sh testing/e2e/run.sh up)."""
 import asyncio, os, json, sys
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from manynodes import many
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -23,7 +24,7 @@ async def login(b, scheme, w, h):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("PW_CHROMIUM") or None)
         # 1. The real node: tick it, pause and resume through the bar, read its History.
         ctx, pg, errs = await login(b, "light", 1360, 850)
         await pg.goto(U + "/#/nodes"); await pg.wait_for_selector("#nodes .nk-box")

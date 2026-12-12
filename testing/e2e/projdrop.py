@@ -3,6 +3,7 @@
 # Shots in $OUTPOST_E2E_DIR/shots/projdrop/.
 import os
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 import asyncio
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 OUT = E + "shots/projdrop/"
@@ -29,7 +30,7 @@ async def until(pg, expr, timeout=15000):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(**({"executable_path": os.environ["PW_CHROMIUM"]} if os.environ.get("PW_CHROMIUM") else {}))
+        b = await launch(p, **({"executable_path": os.environ["PW_CHROMIUM"]} if os.environ.get("PW_CHROMIUM") else {}))
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1400, "height": 900})
         pg = await ctx.new_page()
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")

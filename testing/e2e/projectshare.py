@@ -3,6 +3,7 @@
 # Screenshots: $OUTPOST_E2E_DIR/projectshare/.
 import asyncio, os, sys
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 os.makedirs(E + "projectshare", exist_ok=True)
 U = "https://127.0.0.1:18460"
@@ -12,7 +13,7 @@ GET = "(u) => fetch(u).then(async r => ({code: r.status, body: await r.json().ca
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
         mk = lambda: b.new_context(ignore_https_errors=True, viewport={"width": 1360, "height": 860}, color_scheme=SCHEME)
         owner_ctx, sam_ctx = await mk(), await mk()
         errors = []

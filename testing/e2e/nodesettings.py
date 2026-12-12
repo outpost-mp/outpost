@@ -5,6 +5,7 @@ nodes, a cell opening the window). Then 12 simulated nodes for screenshots in da
 width (set NODESET_OUT for them). Run against the rig (sh testing/e2e/run.sh up)."""
 import asyncio, os, json, sys
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from manynodes import many
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -47,7 +48,7 @@ def dress(st):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("PW_CHROMIUM") or None)
         # 1. The real node.
         ctx, pg, errs = await login(b, "dark", 1440, 900)
         st = await pg.evaluate(GET, "/api/state"); n = st["nodes"][0]; nid = n["id"]; was_exec = bool(n.get("exec_enabled"))

@@ -3,6 +3,7 @@
 # Run after `sh testing/e2e/run.sh up`.
 import asyncio, os
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/tokenscope/"
 os.makedirs(S, exist_ok=True)
@@ -27,7 +28,7 @@ async def create(pg, name, scope):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
         ctx, pg, errs = await open_security(b, "light", 1440, 1000)
         assert await pg.locator("#tok-chat, #tok-mcp, #tok-img").count() == 0, "the old checkboxes are gone"
         assert await pg.locator("input[name=tok-scope]").count() == 5

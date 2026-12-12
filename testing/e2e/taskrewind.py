@@ -5,6 +5,7 @@
 # Run after `sh testing/e2e/run.sh up`; takes about two task runs on the stub.
 import asyncio, json, os, re
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
@@ -32,7 +33,7 @@ async def run_to_done(pg):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
         errs = []
         ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1360, "height": 900})
         pg = await ctx.new_page()

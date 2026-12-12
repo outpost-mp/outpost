@@ -3,6 +3,7 @@
 # without the paid-models permission cannot start a Claude task. Screenshots: $OUTPOST_E2E_DIR/shots/userscope/ (light, dark, phone).
 import asyncio, os, json, ssl, time, urllib.request, urllib.error, http.cookiejar
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 S = E + "shots/userscope/"
@@ -71,7 +72,7 @@ assert call(adm, "/api/users/" + uid, {"paid": False})[0] == 200
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
         errors = []
         for scheme, vw, vh in [("light", 1440, 900), ("dark", 1440, 900), ("light", 390, 844)]:
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": vw, "height": vh}, color_scheme=scheme)

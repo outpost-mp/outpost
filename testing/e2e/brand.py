@@ -3,6 +3,7 @@
 # Shots in $OUTPOST_E2E_DIR/shots/brand/.
 import asyncio, json, os, ssl, urllib.request, http.cookiejar
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/brand/"
 os.makedirs(S, exist_ok=True)
@@ -14,7 +15,7 @@ def check(c, msg):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or None)
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None)
         for scheme, vp in [("light", {"width": 1280, "height": 800}), ("dark", {"width": 1280, "height": 800}), ("phone", {"width": 390, "height": 800})]:
             ctx = await b.new_context(viewport=vp, ignore_https_errors=True)
             await ctx.add_init_script("localStorage.setItem('outpost.theme','%s')" % ("light" if scheme == "phone" else scheme))

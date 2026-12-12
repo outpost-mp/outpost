@@ -6,6 +6,7 @@ E_ = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E_ + "shots/speech/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
+from pwlaunch import launch, permissions
 U = "https://127.0.0.1:18460"
 pw = open(E_ + "pw.txt").read().strip()
 op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -34,11 +35,11 @@ assert row.get("speech") and not row.get("vision"), row
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None,
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None,
                                     args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         errs = []
         for scheme, vp in [("light", (1200, 800)), ("dark", (390, 800))]:
-            ctx = await b.new_context(ignore_https_errors=True, viewport={"width": vp[0], "height": vp[1]}, color_scheme=scheme, permissions=["microphone"])
+            ctx = await b.new_context(ignore_https_errors=True, viewport={"width": vp[0], "height": vp[1]}, color_scheme=scheme, permissions=permissions("microphone"))
             pg = await ctx.new_page()
             pg.on("pageerror", lambda e: errs.append(str(e)))
             pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "401" not in m.text else None)

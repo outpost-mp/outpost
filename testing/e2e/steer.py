@@ -1,6 +1,7 @@
 # Send a note while the planner is working: the pass restarts with the note.
 import asyncio, os
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 os.makedirs(E + "chat", exist_ok=True)
 U = "https://127.0.0.1:18460"
@@ -16,7 +17,7 @@ async def wait_status(pg, words, timeout=60):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
         pg = await b.new_page(ignore_https_errors=True, viewport={"width": 1360, "height": 900})
         errors = []
         pg.on("pageerror", lambda e: errors.append(str(e)))

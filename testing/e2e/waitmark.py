@@ -4,6 +4,7 @@
 # server side). Light, dark and phone shots in $OUTPOST_E2E_DIR/shots/waitmark/.
 import asyncio, json, os
 from playwright.async_api import async_playwright
+from pwlaunch import launch
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 OUT = E + "shots/waitmark/"
 os.makedirs(OUT, exist_ok=True)
@@ -12,7 +13,7 @@ POST = "(a) => fetch(a[0], {method: 'POST', headers: {'Content-Type': 'applicati
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or None, args=["--no-sandbox"])
         for name, scheme, vp in (("light", "light", (1440, 860)), ("dark", "dark", (1440, 860)), ("phone", "dark", (390, 800))):
             ctx = await b.new_context(ignore_https_errors=True, viewport={"width": vp[0], "height": vp[1]}, color_scheme=scheme, device_scale_factor=2)
             pg = await ctx.new_page()
