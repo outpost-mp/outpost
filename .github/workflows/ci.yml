@@ -86,8 +86,9 @@ jobs:
         run: sh testing/run_all.sh race
 
   staticcheck:
-    # Fable review job J-8: staticcheck's bug checks (SA*, without deprecation notices). A finding blocks the pull request;
-    # a deliberate exception takes a `//lint:ignore SA#### reason` comment.
+    # Fable review job J-8: staticcheck's bug checks (SA*, without deprecation notices), simplifications (S*) and unused
+    # code (U1000, checked for Linux, Windows, macOS and the e2e and perf tags; testing/staticcheck.sh has the details and
+    # the pinned version). A finding blocks the pull request; a deliberate exception takes a `//lint:ignore <check> reason` comment.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,7 +98,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -checks "SA*,-SA1019" ./cmd/... ./internal/... ./transfer/...
+        run: sh testing/staticcheck.sh
 
   vulncheck:
     # Reports known vulnerabilities in the Go standard library and the vendored modules

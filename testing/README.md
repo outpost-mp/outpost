@@ -8,6 +8,7 @@ One entry point, `sh testing/run_all.sh`:
 | `sh testing/run_all.sh` (or `fast`) | A `gofmt` check, `go vet`, all unit tests, `node --check` on every `web/*.js`, and a build for all five platforms. |
 | `sh testing/run_all.sh race` | Unit tests with the race detector (needs gcc). |
 | `sh testing/run_all.sh e2e` | Starts the local rig, runs the standard set of browser scripts (the `scripts=` list in `run_all.sh`; each is described below), stops the rig. Needs Python Playwright; it stops with an error if that is missing instead of skipping. `E2E_FULL=1` (the nightly run) adds every other browser script except the `shots.py` helper, then `flow.py` (about 4 minutes) and `soak.py`; about 30 more minutes in all. |
+| `sh testing/run_all.sh perf` | The controller under 10, 50, 100 and 200 simulated nodes (`cmd/outpost/perf_nodes_test.go`, build tag `perf`, about a minute; `OUTPOST_PERF_NODES` and `OUTPOST_PERF_SECONDS` change the sizes and run length). Each node is a real WebSocket client sending a heartbeat every second while pages read `/api/state` and `/api/models` and three tabs hold the state stream; then every node drops and reconnects at once. It prints one line per size (latencies, stream bytes, main-lock wait, CPU, heap, goroutines) and fails at 100 nodes or fewer on a slow `/api/state` or `/api/models`, a main-lock wait over 50 ms in steady state or 1 s during the reconnect, more than 10 s to reconnect, heap growth over 50 MB or leftover goroutines. `E2E_FULL=1` runs it at the end of `e2e`. |
 | `sh testing/run_all.sh all` | `fast`, then `race`, then `e2e`. |
 
 CI runs `fast`, `race` and an informational `govulncheck` on every pull request. `e2e` is run by hand and nightly by `.github/workflows/e2e.yml` (the standard set below); `.github/workflows/soak.yml` runs `soak.py` nightly.
@@ -19,6 +20,10 @@ The Linux sandbox tests (`internal/sandbox/linux_test.go`) run real sandboxed co
     CGO_ENABLED=1 go test -race ./...     # also run on every pull request
 
 Every pull request also runs `govulncheck` (informational: it reports, it does not block).
+
+Every pull request also runs `sh testing/staticcheck.sh` (blocking): staticcheck's bug checks, simplifications and
+unused code, at a pinned version. Unused code is judged across Linux, Windows, macOS and the `e2e` and `perf` tags, so
+a helper used only on Windows is not reported. A deliberate exception takes a `//lint:ignore <check> <reason>` comment.
 
 `TestLockOrder` (`cmd/outpost/lockcheck_test.go`) reads the package's source and fails when a function
 takes a lock it already holds (through a helper such as `c.nodeLabel()` under `c.mu`) or when two places take
@@ -124,6 +129,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `nodebulk.py` | Nodes page tick boxes and bulk bar: ticking a box does not open the details panel, Pause and Resume on the real rig node, History in the details; 12 simulated nodes in light, dark and phone width (set `NODEBULK_OUT` for screenshots). |
 | `nodesettings.py` | Node details panel and All settings window: quick settings, Changed from the defaults with Reset, the window's address, search, Changed switch, Esc, Allow commands from the window and the `?focus=exec` link on the real rig node; the Settings table, its `#/nodes?view=settings&focus=exec` address and Set… with Reset for ticked nodes; 12 simulated nodes in dark, light and phone width (set `NODESET_OUT` for screenshots). |
 | `manynodes.py` | Not a test: helper that the "many nodes" scripts import to simulate N nodes in the browser. |
+| `manyperf.py` | Redraw time of the Nodes and Models pages with 1, 50, 100 and 200 simulated nodes (`SIZES`, `RUNS`); fails when a page's p95 redraw passes 250 ms at 100 nodes. The controller side is `sh testing/run_all.sh perf`. |
 | `nodesscale.py` | Nodes page with many simulated nodes: filter bar, summary strip, update chips, compact rows, details panel. |
 | `browserpass.py` | Browser pass: every page and every Settings section in dark, light and phone width; reports script errors, console errors and sideways overflow, and saves screenshots (`BROWSERPASS_OUT`). |
 | `browserpass_new.py` | Browser pass, newer features with state edited in the browser: first-task load progress, sleeping nodes, llama.cpp line, Web search card, MoE load option, plan cards, the folded answer and a queued message kept over a reload. |

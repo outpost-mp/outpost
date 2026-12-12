@@ -57,7 +57,7 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	modelsJSON, _ := json.Marshal(models)
 	rtsJSON, _ := json.Marshal(rts)
 	c.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
+	writeJSONGzip(w, r, 200, map[string]any{"catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
 		"fits": fits, "catalog_fits": catFits, "suggested": suggestCoding(cat, catFits, 4), "advice": advice, "recommended": recommended,
 		"disk_free": diskFree(c.modelsStoreDir()), "found": c.foundModels()})
 }

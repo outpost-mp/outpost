@@ -2,6 +2,7 @@
 
 package main
 
+//lint:ignore U1000 the field of this type (statSampler.win) is only read on Windows
 type winStats struct{}
 
 func windowsCPU(*CPUInfo)                       {}

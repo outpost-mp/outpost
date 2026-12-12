@@ -98,7 +98,7 @@ func (c *Controller) handleBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+backupName()+`"`)
-	c.files.flush() // the latest node list, sessions and tokens (asyncwrite.go)
+	c.flushState() // the latest node list, sessions and tokens (asyncwrite.go)
 	if err := writeBackup(w, c.dataDir, req.Passphrase, req.Big); err != nil {
 		log.Printf("backup: %v", err)
 	}
@@ -189,7 +189,7 @@ func (c *Controller) runScheduledBackup() error {
 	if err != nil {
 		return err
 	}
-	c.files.flush()
+	c.flushState()
 	err = writeBackup(f, c.dataDir, pass, false)
 	if err == nil {
 		err = f.Sync()
@@ -284,7 +284,7 @@ func stopControllerService() bool {
 // into agent/state-before-<version>/ before an update is installed, keeping the last two, so that a bad update
 // that rewrote them in a newer shape can be undone by hand (docs/operations.md). An error stops the update.
 func (c *Controller) saveStateBeforeUpdate(version string) error {
-	c.files.flush()
+	c.flushState()
 	items, err := backupItems(c.dataDir, false)
 	if err != nil {
 		return err

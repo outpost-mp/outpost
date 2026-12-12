@@ -27,7 +27,6 @@ var (
 	sandboxLayers      = sandbox.Layers
 	sandboxNote        = sandbox.Note
 	looksSandboxDenied = sandbox.LooksDenied
-	needsNetwork       = sandbox.NeedsNetwork
 	execNetwork        = sandbox.ExecNetwork
 	runSandboxChild    = sandbox.RunChild
 )
