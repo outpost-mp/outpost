@@ -20,7 +20,7 @@ function placeRoleState(r) {
   if (r.state === 'fallback') return '<span class="pill st-ready" title="The first choice could not be placed or failed to load; a fallback model serves this role">On fallback</span>';
   if (r.state === 'ready') return pill('ready', r.nodes.length > 1 ? `Ready on ${r.nodes.length} nodes` : 'Ready');
   if (r.state === 'missing') return pill('loading', 'Not loaded yet');
-  return pill('idle', r.role === 'embeddings' || r.role === 'pictures' ? 'On demand' : 'Loads when asked');
+  return pill('idle', 'Not loaded'); // Keep already says On demand; State says what is true now
 }
 // The fallback line under a role's model picker: tags plus "edit", "+ fallback", or the pickers while editing.
 function placeFbLine(r, libs) {

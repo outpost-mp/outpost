@@ -119,8 +119,8 @@ function nodePanel(n) {
   return `${nodeCard(n, true)}
     <div class="nset-h">Quick settings</div><div class="nset-card">${quick.join('')}</div>
     ${changed}${stor}
-    <button class="primary nset-all" data-act="nset-open" data-id="${n.id}">All settings…</button>
     <div class="node-foot nset-foot">
+      <button class="small nset-all" data-act="nset-open" data-id="${n.id}" title="Every setting of this node in one window">All settings…</button>
       <button class="small" data-act="restart" data-id="${n.id}" ${n.online && !n.restarting ? '' : 'disabled'} title="Restart the Outpost service on this node">${n.restarting ? 'Restarting…' : 'Restart'}</button>
       <button class="small" data-act="logs" data-id="${n.id}" ${n.online ? '' : 'disabled'} title="Show this node's recent log">Logs</button>
       <button class="small" data-act="run" data-id="${n.id}" ${n.online && n.exec_enabled ? '' : 'disabled'} title="${n.exec_enabled ? 'Run a command on this node' : 'Turn on Allow commands first'}">Run…</button>

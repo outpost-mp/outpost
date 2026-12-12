@@ -347,6 +347,8 @@ document.addEventListener('click', async (e) => {
       case 'node-select': nodeSel = id; renderNodes(); return;
       case 'node-view': setNodeView(el.dataset.nodeView); return;
       case 'cat-filter': catFilter = el.dataset.catFilter; renderModels(); return;
+      case 'cat-all': catAll = true; renderModels(); return;
+      case 'goto': location.hash = el.dataset.to; return;
       case 'run': openRun(id); break;
       case 'catalog-add': await post('/api/models', { catalog_id: id, storage: el.dataset.storage }); toast(el.dataset.storage === 'direct' ? 'Added. Nodes download it when you load it.' : 'Downloading to the controller'); break;
       case 'model-load-fit': {

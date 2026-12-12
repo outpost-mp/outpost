@@ -23,12 +23,13 @@ function usAgo(t) {
 function renderUsers() {
   const rows = usData.map((u) => {
     const state = u.disabled ? pill('failed', 'Disabled') : u.pending ? pill('pending', 'Invited') : pill('succeeded', 'Active');
-    return `<tr data-id="${esc(u.id)}"><td><b>${esc(u.name)}</b></td>
-      <td><select data-us="role" aria-label="Role of ${esc(u.name)}"><option value="user"${u.role === 'user' ? ' selected' : ''}>User</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>Admin</option></select></td>
+    const self = u.name === me.name; // your own row: no Disable or role change here (that would lock you out); Settings changes your password
+    return `<tr data-id="${esc(u.id)}"><td><b>${esc(u.name)}</b>${self ? ' <span class="muted">(you)</span>' : ''}</td>
+      <td><select data-us="role" ${self ? 'disabled title="Another admin can change your role"' : ''} aria-label="Role of ${esc(u.name)}"><option value="user"${u.role === 'user' ? ' selected' : ''}>User</option><option value="admin"${u.role === 'admin' ? ' selected' : ''}>Admin</option></select></td>
       <td><label class="check us-paid" title="May use Claude and OpenRouter, which cost money. Admins always may."><input type="checkbox" data-us="paid" ${u.paid ? 'checked' : ''} ${u.role === 'admin' ? 'disabled' : ''} aria-label="Paid cloud models for ${esc(u.name)}"></label></td>
       <td>${state}</td><td class="sub">${esc(usAgo(u.last_login))}</td>
-      <td class="us-act"><button class="small" data-us="invite" title="Make a one-time link to set a new password">${u.pending ? 'New link' : 'Reset password'}</button>
-        <button class="small${u.disabled ? '' : ' danger'}" data-us="disable">${u.disabled ? 'Enable' : 'Disable'}</button></td></tr>`;
+      <td class="us-act">${self ? '<a class="link-btn" href="#/settings" title="Change your own password under Security">Change password in Settings</a>' : `<button class="small" data-us="invite" title="Make a one-time link to set a new password">${u.pending ? 'New link' : 'Reset password'}</button>
+        <button class="small${u.disabled ? '' : ' danger'}" data-us="disable">${u.disabled ? 'Enable' : 'Disable'}</button>`}</td></tr>`;
   }).join('');
   setHTML('us-list', `<table class="us-table"><thead><tr><th>Name</th><th>Role</th><th>Paid cloud models</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table>`);
 }
