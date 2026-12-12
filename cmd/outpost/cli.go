@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -110,6 +111,12 @@ func newCLIClient(cc cliCommon, out, errOut io.Writer) (*cliClient, int) {
 	if !strings.Contains(base, "://") {
 		base = "https://" + base
 	}
+	// The API token goes out with every request, so it is only ever sent over TLS. Plain http is taken for this
+	// machine alone (a controller behind a local proxy, and the tests).
+	if u, err := url.Parse(base); err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackHost(u.Hostname()))) {
+		fmt.Fprintln(errOut, "error: the controller URL must start with https:// (the API token is never sent over plain http, except to this machine)")
+		return nil, cliConnError
+	}
 	fp := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(cc.fingerprint), ":", ""))
 	if fp == "" {
 		fp = readKnown(base)
@@ -131,6 +138,15 @@ func newCLIClient(cc cliCommon, out, errOut io.Writer) (*cliClient, int) {
 		tr.TLSClientConfig = pinnedTLS(got)
 	}
 	return &cliClient{base: base, token: token, http: &http.Client{Transport: tr, Timeout: 60 * time.Second}, out: out, errOut: errOut}, 0
+}
+
+// isLoopbackHost reports whether host names this machine: localhost or a loopback address.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // fetchFingerprint connects without verification and returns the server certificate's fingerprint.

@@ -253,19 +253,30 @@ func (rt *recallTools) search(ctx context.Context, ct *clusterTools, query strin
 		days = min(days, 3650)
 		since = time.Now().Add(-time.Duration(days) * 24 * time.Hour)
 	}
-	// Meaning first (recall_index.go): it embeds the question on a node, so no lock is held while it runs.
-	var meaning map[string]recallMeaningHit
-	why := ""
-	if query != "" {
-		meaning, why = rt.c.recallMeaning(ctx, query)
-	}
-	list := query == "" || (len(words) == 0 && len(meaning) == 0) // no way to match: list recent chats
 	rt.c.chatMu.Lock()
 	all := make([]*Chat, 0, len(rt.c.chats))
 	for _, ch := range rt.c.chats {
 		all = append(all, ch)
 	}
 	rt.c.chatMu.Unlock()
+	// Meaning first (recall_index.go): it embeds the question on a node, so no lock is held while it runs. Only the
+	// chats this search may return are scored: another person's chat must not decide which of this person's count
+	// as close (the cut is relative to the closest chat).
+	var meaning map[string]recallMeaningHit
+	why := ""
+	if query != "" {
+		may := map[string]bool{}
+		for _, ch := range all {
+			ch.mu.Lock()
+			ok, project := rt.mayRecallLocked(ch) && (since.IsZero() || !ch.Updated.Before(since)) && len(ch.Messages) > 0, ch.ProjectID
+			ch.mu.Unlock()
+			if ok && rt.projectOK(project) {
+				may[ch.ID] = true
+			}
+		}
+		meaning, why = rt.c.recallMeaning(ctx, query, may)
+	}
+	list := query == "" || (len(words) == 0 && len(meaning) == 0) // no way to match: list recent chats
 	var hits []recallHit
 	for _, ch := range all {
 		ch.mu.Lock()
