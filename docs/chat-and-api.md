@@ -300,7 +300,7 @@ only for chats that have been quiet for two minutes and only for pieces that cha
 (`recall_index.go`). They are deleted with the chat, and for everyone who turns the switch off. Words and meaning
 are ranked together; with no embedding model, no node to run it, or a chat not indexed yet, the search uses
 words only and tells the model so. **Untested:** how well real local models decide when to look things up, and
-how well a real embedding model's closeness threshold (0.5) separates related chats from unrelated ones; tested
+how well a real embedding model's closeness threshold (0.55, and within 0.15 of the closest chat) separates related chats from unrelated ones; tested
 with a scripted model, a stand-in embedding model and the stub rig (`recall.py`).
 
 **Web search in chats** (Settings, Tasks, Planner: "Let chats search the web", off by default). The same

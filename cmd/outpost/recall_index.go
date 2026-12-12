@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,13 +36,15 @@ const (
 	recallIdxChunkChars = 1200             // characters per piece
 	recallIdxMsgChars   = 6000             // characters of one message that are indexed
 	recallIdxMaxChunks  = 64               // pieces of one chat (the start and the end of a longer one)
-	recallIdxMaxTotal   = 100000           // pieces in all (about 300 MB of vectors at 768 numbers each)
+	recallIdxMaxTotal   = 50000            // pieces in all (about 150 MB of vectors at 768 numbers each); the oldest chats give way
 	recallIdxPassChunks = 512              // new pieces embedded in one pass
 	recallIdxSettle     = 2 * time.Minute  // a chat is indexed once it has been quiet this long
 	recallIdxEvery      = 15 * time.Minute // between passes when nothing is left to do
 	recallIdxPassTime   = 30 * time.Minute // one pass at most
 	recallQueryWait     = 30 * time.Second // embedding the question at most; then words only
-	recallMinCos        = 0.5              // a chat this close in meaning to the question is a match
+	recallMinCos        = 0.55             // a chat this close in meaning to the question is a match
+	recallCosBand       = 0.15             // and no further than this below the closest chat
+	recallRetry         = time.Hour        // a chat that could not be indexed is tried again after this
 	recallFileExt       = ".recall"
 )
 
@@ -64,8 +67,10 @@ type recallVecs struct {
 type recallIndex struct {
 	mu     sync.Mutex
 	chats  map[string]*recallVecs
-	total  int // pieces in all
+	total  int        // pieces in all
+	loadMu sync.Mutex // held while the saved vectors are read (recallLoad)
 	loaded bool
+	failed map[string]time.Time // chats that could not be indexed, until when they are left alone
 	once   sync.Once
 	kickCh chan struct{}
 	warned string // the last indexing error logged, so a missing node is not logged every pass
@@ -127,7 +132,8 @@ func (c *Controller) recallForget(id string) {
 
 // recallFP identifies a chat's state (ch.mu held): a changed chat is indexed again.
 func recallFP(ch *Chat) string {
-	return fmt.Sprintf("%d|%d|%s", len(ch.Messages), ch.Updated.UnixNano(), ch.Title)
+	// A hash, so the file holds no chat text, not even the title.
+	return strconv.FormatUint(recallHash(fmt.Sprintf("%d|%d|%s", len(ch.Messages), ch.Updated.UnixNano(), ch.Title)), 16)
 }
 
 type recallChunk struct {
@@ -238,13 +244,12 @@ func readRecall(path string) (*recallVecs, error) {
 
 // recallLoad reads the saved vectors once, for chats that still exist; others are deleted.
 func (c *Controller) recallLoad() {
-	c.recallIx.mu.Lock()
-	done := c.recallIx.loaded
-	c.recallIx.loaded = true
-	c.recallIx.mu.Unlock()
-	if done {
+	c.recallIx.loadMu.Lock() // a search and the first pass may both get here: the second waits for the first
+	defer c.recallIx.loadMu.Unlock()
+	if c.recallIx.loaded {
 		return
 	}
+	c.recallIx.loaded = true
 	ents, _ := os.ReadDir(c.chatsDir())
 	for _, e := range ents {
 		name := e.Name()
@@ -253,7 +258,8 @@ func (c *Controller) recallLoad() {
 		}
 		id := strings.TrimSuffix(name, recallFileExt)
 		path := filepath.Join(c.chatsDir(), name)
-		if c.getChat(id) == nil {
+		ch := c.getChat(id)
+		if ch == nil {
 			os.Remove(path)
 			continue
 		}
@@ -262,7 +268,11 @@ func (c *Controller) recallLoad() {
 			os.Remove(path)
 			continue
 		}
-		c.recallIx.put(id, rv)
+		ch.mu.Lock() // as in the pass: a chat being deleted keeps no entry
+		if !ch.deleted {
+			c.recallIx.put(id, rv)
+		}
+		ch.mu.Unlock()
 	}
 }
 
@@ -315,6 +325,7 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 	// Whose chats are indexed: only people with recall on (asked without any chat lock held).
 	on := map[string]bool{}
 	keep := map[string]bool{}
+	updated := map[string]time.Time{}
 	var todo []recallMeta
 	for _, m := range metas {
 		o := ownerID(m.owner)
@@ -327,7 +338,8 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 			continue
 		}
 		keep[m.id] = true
-		if rv := c.recallIx.get(m.id); m.ready && (rv == nil || rv.FP != m.fp) {
+		updated[m.id] = m.updated
+		if rv := c.recallIx.get(m.id); m.ready && (rv == nil || rv.FP != m.fp) && !c.recallIx.leftAlone(m.id, now) {
 			todo = append(todo, m)
 		}
 	}
@@ -351,6 +363,7 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 	}
 	sort.Slice(todo, func(i, j int) bool { return todo[i].updated.After(todo[j].updated) })
 	budget := recallIdxPassChunks
+	fails := 0
 	for _, m := range todo {
 		if ctx.Err() != nil {
 			return true
@@ -381,13 +394,12 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 		if len(missing) > budget && budget < recallIdxPassChunks {
 			return true // the next pass goes on (a chat bigger than one pass still gets a pass to itself)
 		}
-		c.recallIx.mu.Lock()
-		full := c.recallIx.total-lenHash(old)+len(chunks) > recallIdxMaxTotal
-		c.recallIx.mu.Unlock()
-		if full {
-			continue // the oldest chats stay words-only
+		if !c.recallMakeRoom(m.id, m.updated, len(chunks)-lenHash(old), updated) {
+			c.recallIx.leaveAlone(m.id, now) // older than everything indexed: stays words-only
+			continue
 		}
 		got := map[uint64][]float32{}
+		bad := false
 		dim := 0
 		for k := range reuse {
 			dim = len(reuse[k])
@@ -398,7 +410,16 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 			res, err := recallEmbedFn(c, ctx, "document", batch)
 			if err != nil {
 				c.recallWarn("chat search index: " + err.Error())
-				return false
+				if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return false
+				}
+				fails++
+				if fails >= 3 {
+					return false // more likely the node or the model than these chats: the next pass tries again
+				}
+				c.recallIx.leaveAlone(m.id, now)
+				bad = true
+				break
 			}
 			if res.Model != model.Name || len(res.Vectors) != len(batch) {
 				return true // the default embedding model changed under us: start again
@@ -408,11 +429,20 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 					dim = len(v)
 				}
 				if len(v) != dim {
-					return false
+					bad = true // a dimension that does not match the vectors kept: drop them, try again later
 				}
 				got[recallHash(batch[j])] = v
 			}
+			if bad {
+				c.recallIx.leaveAlone(m.id, now)
+				c.recallForget(m.id)
+				break
+			}
 		}
+		if bad {
+			continue
+		}
+		fails = 0
 		budget -= len(missing)
 		rv := &recallVecs{Model: model.Name, Dim: dim, FP: fp, Hash: hashes, Msg: make([]int, len(chunks))}
 		rv.vecs = make([]float32, 0, dim*len(chunks))
@@ -425,7 +455,11 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 			rv.vecs = append(rv.vecs, v...)
 		}
 		if len(chunks) == 0 || dim == 0 {
+			c.recallIx.leaveAlone(m.id, now)
 			continue
+		}
+		if !c.chatRecallOn(m.owner) {
+			continue // turned off during the pass: the next pass deletes what is kept
 		}
 		// Kept only while the chat is still there: removeChat marks it deleted under ch.mu and then removes the file.
 		m.ch.mu.Lock()
@@ -441,6 +475,51 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 	c.recallIx.warned = ""
 	c.recallIx.mu.Unlock()
 	return false
+}
+
+// leftAlone: the chat could not be indexed a short while ago (no pieces, no room, or the embed failed).
+func (ix *recallIndex) leftAlone(id string, now time.Time) bool {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	until, ok := ix.failed[id]
+	if ok && now.After(until) {
+		delete(ix.failed, id)
+		return false
+	}
+	return ok
+}
+
+func (ix *recallIndex) leaveAlone(id string, now time.Time) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	if ix.failed == nil {
+		ix.failed = map[string]time.Time{}
+	}
+	ix.failed[id] = now.Add(recallRetry)
+}
+
+// recallMakeRoom makes room for grow more pieces for a chat last active at upd, by forgetting chats older than it
+// (oldest first); false when there is not enough room even so.
+func (c *Controller) recallMakeRoom(id string, upd time.Time, grow int, updated map[string]time.Time) bool {
+	for {
+		c.recallIx.mu.Lock()
+		if c.recallIx.total+grow <= recallIdxMaxTotal {
+			c.recallIx.mu.Unlock()
+			return true
+		}
+		oldest := ""
+		for k := range c.recallIx.chats {
+			if k != id && updated[k].Before(upd) && (oldest == "" || updated[k].Before(updated[oldest])) {
+				oldest = k
+			}
+		}
+		c.recallIx.mu.Unlock()
+		if oldest == "" {
+			return false
+		}
+		c.recallForget(oldest)
+		c.recallIx.leaveAlone(oldest, time.Now())
+	}
 }
 
 func lenHash(rv *recallVecs) int {
@@ -516,6 +595,15 @@ func (c *Controller) recallMeaning(ctx context.Context, query string) (hits map[
 		}
 		if best.cos >= recallMinCos {
 			hits[id] = best
+		}
+	}
+	var top float32
+	for _, h := range hits {
+		top = max(top, h.cos)
+	}
+	for id, h := range hits {
+		if h.cos < top-recallCosBand {
+			delete(hits, id) // far behind the closest chat: more noise than match
 		}
 	}
 	return hits, ""

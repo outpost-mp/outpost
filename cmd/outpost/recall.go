@@ -70,7 +70,7 @@ func (c *Controller) chatRecallOn(uid string) bool {
 
 // setChatRecall sets it for the person; without accounts it is the cluster's setting.
 func (c *Controller) setChatRecall(uid string, on bool) {
-	c.recallIx.kick() // index the person's chats for meaning search, or forget them (recall_index.go)
+	defer c.recallIx.kick() // once the setting is stored: index the person's chats for meaning search, or forget them (recall_index.go)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if u := c.userByIDLocked(ownerID(uid)); u != nil {
@@ -259,7 +259,7 @@ func (rt *recallTools) search(ctx context.Context, ct *clusterTools, query strin
 	if query != "" {
 		meaning, why = rt.c.recallMeaning(ctx, query)
 	}
-	list := query == "" || (len(words) == 0 && meaning == nil) // no way to match: list recent chats
+	list := query == "" || (len(words) == 0 && len(meaning) == 0) // no way to match: list recent chats
 	rt.c.chatMu.Lock()
 	all := make([]*Chat, 0, len(rt.c.chats))
 	for _, ch := range rt.c.chats {

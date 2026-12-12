@@ -78,8 +78,8 @@ func TestRecallFindsChatsByMeaning(t *testing.T) {
 		t.Fatal("vectors not saved:", err)
 	}
 	b, _ := os.ReadFile(c.recallFile("chat_s1"))
-	if strings.Contains(string(b), "gitea") {
-		t.Fatal("the vectors file holds chat text")
+	if strings.Contains(string(b), "gitea") || strings.Contains(string(b), "lab runner") {
+		t.Fatal("the vectors file holds chat text or its title")
 	}
 	ct := recallCT(c, u.ID)
 	// "worker" is in no chat: words alone find nothing, meaning finds the runner chat.
@@ -179,6 +179,26 @@ func TestRecallFallsBackToWords(t *testing.T) {
 	out = recallCT(c2, u2.ID).run(ctx, toolCall{Name: toolSearchChats, Args: `{"query":"gitea runner"}`}, 20000)
 	if !strings.Contains(out, "chat_s1") || !strings.Contains(out, "could not be used") {
 		t.Fatalf("failing model:\n%s", out)
+	}
+}
+
+func TestRecallFailedChatDoesNotBlockOthers(t *testing.T) {
+	c, _, f := recallEmbedFixture(t)
+	recallEmbedFn = func(c *Controller, ctx context.Context, role string, texts []string) (*EmbedResult, error) {
+		for _, x := range texts {
+			if strings.Contains(x, "Soup") {
+				return nil, os.ErrInvalid
+			}
+		}
+		return f.embed(c, ctx, role, texts)
+	}
+	c.chats["chat_s2"].Updated = time.Now().Add(-time.Minute * 3) // newest: tried first
+	c.recallIndexPass(context.Background())
+	if c.recallIx.get("chat_s1") == nil || c.recallIx.get("chat_s2") != nil {
+		t.Fatalf("indexed: %v", c.recallIx.chats)
+	}
+	if !c.recallIx.leftAlone("chat_s2", time.Now()) || c.recallIx.leftAlone("chat_s2", time.Now().Add(2*recallRetry)) {
+		t.Fatal("a failed chat should be left alone for a while, then tried again")
 	}
 }
 
