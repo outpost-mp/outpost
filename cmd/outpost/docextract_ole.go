@@ -230,7 +230,7 @@ func docText(data []byte) (string, error) {
 	if flags&0x0100 != 0 {
 		return "", errors.New("the Word document is password protected")
 	}
-	if le.Uint16(wd[2:]) < 101 { // nFib: Word 6 and 95 files have a different layout
+	if le.Uint16(wd[2:]) < 0xC0 { // nFib: Word 97 is 0xC1; Word 6 (101) and 95 (104) files have a different layout
 		return "", errors.New("Word documents older than Word 97 are not read; save it as .docx")
 	}
 	table := f.stream("0Table")
@@ -267,10 +267,11 @@ func docText(data []byte) (string, error) {
 		if i+3 > len(clx) {
 			return "", errors.New("the Word document's text table is damaged")
 		}
-		i += 3 + int(int16(le.Uint16(clx[i+1:])))
-		if i < 0 {
+		size := int(int16(le.Uint16(clx[i+1:])))
+		if size < 0 { // the format allows 0 to 0x3FA2; a negative size would walk backwards, or in place, forever
 			return "", errors.New("the Word document's text table is damaged")
 		}
+		i += 3 + size
 	}
 	if i+5 > len(clx) || clx[i] != 0x02 {
 		return "", errors.New("the Word document's text table is damaged")
@@ -289,7 +290,7 @@ func docText(data []byte) (string, error) {
 		if cpEnd <= cpStart {
 			continue
 		}
-		chars := int64(cpEnd - cpStart)
+		chars := min(int64(cpEnd-cpStart), int64(maxDocText*2-raw.Len()))
 		pcd := plc[4*(n+1)+8*k:]
 		fc := le.Uint32(pcd[2:])
 		if fc&(1<<30) != 0 { // 8-bit text, at half the stored offset
@@ -359,6 +360,8 @@ func cleanWordText(s string) string {
 }
 
 // ---- Excel 97-2003 ----
+
+var cellClean = strings.NewReplacer("\t", " ", "\n", " ", "\r", " ")
 
 // biffReader walks BIFF8 records, gluing CONTINUE records to the record before them while remembering where each
 // piece started (a string split across them starts the next piece with a new flags byte).
@@ -438,6 +441,12 @@ func biffString(r biffRec, pos int, wide16 bool, rich bool) (string, int, bool) 
 	high := fl&0x01 != 0
 	var sb strings.Builder
 	for got := 0; got < cch; {
+		if k := sort.SearchInts(r.breaks, pos); got == 0 && k < len(r.breaks) && r.breaks[k] == pos && pos < len(d) {
+			// The characters start exactly at a CONTINUE piece, which begins with its own flags byte.
+			high = d[pos]&0x01 != 0
+			pos++
+			continue
+		}
 		// The characters may run into the next CONTINUE piece, which starts with its own flags byte.
 		end := len(d)
 		if k := sort.SearchInts(r.breaks, pos+1); k < len(r.breaks) {
@@ -518,7 +527,7 @@ func xlsText(data []byte) (string, int, error) {
 				if !ok {
 					break
 				}
-				sst, pos = append(sst, s), np
+				sst, pos = append(sst, cellClean.Replace(s)), np
 			}
 		case 0x000A: // EOF of the globals
 			return false
@@ -550,7 +559,9 @@ func xlsText(data []byte) (string, int, error) {
 		return num(x)
 	}
 	var b strings.Builder
-	walked := 0 // bytes of records read for all sheets together: a sheet without its EOF reads on to the end of the stream
+	seenPos := map[int]bool{}
+	cellBytes := 0 // text kept in cells, for all sheets together
+	walked := 0    // bytes of records read for all sheets together: a sheet without its EOF reads on to the end of the stream
 	for si, sh := range sheets {
 		if si >= maxXLSXSheets || b.Len() > maxDocText || walked > maxXLSXUnpacked {
 			break
@@ -558,15 +569,23 @@ func xlsText(data []byte) (string, int, error) {
 		if sh.pos < 0 || sh.pos >= len(wb) {
 			continue
 		}
+		if seenPos[sh.pos] { // two sheet entries naming the same records are read once
+			continue
+		}
+		seenPos[sh.pos] = true
 		cells := map[[2]int]string{}
-		maxRow, maxCol := -1, -1
 		set := func(row, col int, v string) {
-			if col >= 200 || row >= 1<<16 || len(cells) > 200000 {
+			if col >= 200 || row >= 1<<16 || cellBytes > 2*maxDocText {
 				return
 			}
-			v = strings.NewReplacer("\t", " ", "\n", " ", "\r", " ").Replace(v)
+			if len(v) > maxDocText/4 {
+				v = v[:maxDocText/4]
+			}
+			if old, ok := cells[[2]int{row, col}]; ok {
+				cellBytes -= len(old)
+			}
 			cells[[2]int{row, col}] = v
-			maxRow, maxCol = max(maxRow, row), max(maxCol, col)
+			cellBytes += len(v) + 1
 		}
 		formulaAt := [2]int{-1, -1} // a string formula's value comes in the STRING record after it
 		first := true
@@ -598,7 +617,7 @@ func xlsText(data []byte) (string, int, error) {
 			case 0x0204: // LABEL
 				if len(d) >= 8 {
 					if s, _, ok := biffString(r, 6, true, false); ok {
-						set(row, col, s)
+						set(row, col, cellClean.Replace(s))
 					}
 				}
 			case 0x0203: // NUMBER
@@ -633,7 +652,7 @@ func xlsText(data []byte) (string, int, error) {
 			case 0x0207: // STRING: the value of the string formula before it
 				if formulaAt[0] >= 0 {
 					if s, _, ok := biffString(r, 0, true, false); ok {
-						set(formulaAt[0], formulaAt[1], s)
+						set(formulaAt[0], formulaAt[1], cellClean.Replace(s))
 					}
 					formulaAt = [2]int{-1, -1}
 				}
@@ -641,21 +660,35 @@ func xlsText(data []byte) (string, int, error) {
 			return true
 		})
 		fmt.Fprintf(&b, "\n[sheet %s]\n", sh.name)
-		for row := 0; row <= maxRow && b.Len() <= maxDocText; row++ {
-			line := make([]string, maxCol+1)
-			empty := true
-			for col := 0; col <= maxCol; col++ {
-				if v, ok := cells[[2]int{row, col}]; ok {
-					line[col], empty = v, false
+		// Only rows and cells that exist are visited (a lone cell far down the sheet costs nothing extra).
+		keys := make([][2]int, 0, len(cells))
+		for k := range cells {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool {
+			if keys[i][0] != keys[j][0] {
+				return keys[i][0] < keys[j][0]
+			}
+			return keys[i][1] < keys[j][1]
+		})
+		for i := 0; i < len(keys) && b.Len() <= maxDocText; {
+			row, col := keys[i][0], 0
+			var line strings.Builder
+			for ; i < len(keys) && keys[i][0] == row; i++ {
+				for ; col < keys[i][1]; col++ {
+					line.WriteByte('\t')
+				}
+				line.WriteString(cells[keys[i]])
+				if line.Len() > maxDocText {
+					break
 				}
 			}
-			if empty {
-				continue
+			for i < len(keys) && keys[i][0] == row { // the rest of a row cut short
+				i++
 			}
-			for len(line) > 0 && line[len(line)-1] == "" {
-				line = line[:len(line)-1]
+			if t := strings.TrimRight(line.String(), "\t"); t != "" {
+				b.WriteString(t + "\n")
 			}
-			b.WriteString(strings.Join(line, "\t") + "\n")
 		}
 	}
 	return b.String(), len(sheets), nil
