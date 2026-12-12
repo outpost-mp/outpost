@@ -132,10 +132,25 @@ function offerCard(m, where) {
   if (!o) return '';
   const key = where.chat ? `chat:${where.chat}` : `project:${where.project}`;
   const scope = o.admin ? 'Changes Settings for the whole cluster' : o.self ? 'Changes your own setting only' : 'Changes this chat only';
-  const hint = [o.hint, o.where ? `${scope}; change it back in ${o.where}.` : scope + '.'].filter(Boolean).join(' ');
+  const place = o.where ? (o.link ? `<a href="#" data-offer-link="${esc(o.link)}">${esc(o.where)}</a>` : esc(o.where)) : '';
+  const hint = o.link_only ? [esc(o.hint || ''), place ? `It is in ${place}.` : ''].filter(Boolean).join(' ')
+    : [esc(o.hint || ''), place ? `${esc(scope)}; change it back in ${place}.` : esc(scope) + '.'].filter(Boolean).join(' ');
+  const main = o.link_only ? `<button class="small primary" data-offer-link="${esc(o.link)}">${esc(o.label)}</button>` : `<button class="small primary" data-offer-apply>${esc(o.label)} and try again</button>`;
   return `<div class="offer-card" data-offer-where="${esc(key)}" data-offer-msg="${esc(m.id)}" data-offer-key="${esc(o.key)}">
-    <div class="offer-t">⚙️ ${esc(o.why)}</div><div class="offer-h">${esc(hint)}</div>
-    <div class="mem-sug-acts"><button class="small primary" data-offer-apply>${esc(o.label)} and try again</button><button class="small" data-offer-dismiss>Not now</button></div></div>`;
+    <div class="offer-t">⚙️ ${esc(o.why)}</div><div class="offer-h">${hint}</div>
+    <div class="mem-sug-acts">${main}<button class="small" data-offer-dismiss>Not now</button></div></div>`;
+}
+
+// offerOpenLink goes where a setting lives: "set-<section>#<element>" on the Settings page, or a "#/…" page.
+function offerOpenLink(link) {
+  if (link.startsWith('#/')) { location.hash = link; return; }
+  const [sec, el] = link.split('#');
+  location.hash = '#/settings';
+  setTimeout(() => {
+    const a = document.querySelector(`#set-nav a[href="#${sec}"]`); if (a) a.click();
+    const t = el && document.getElementById(el);
+    if (t) { t.scrollIntoView({ block: 'center' }); if (t.focus) t.focus({ preventScroll: true }); }
+  }, 150);
 }
 
 async function offerAnswer(card, act) {
@@ -154,6 +169,8 @@ async function offerAnswer(card, act) {
 }
 
 document.addEventListener('click', (e) => {
+  const lk = e.target.closest('.offer-card [data-offer-link]');
+  if (lk) { e.preventDefault(); offerOpenLink(lk.dataset.offerLink); return; }
   const t = e.target.closest('button');
   const card = t && t.closest('.offer-card');
   if (!card) return;

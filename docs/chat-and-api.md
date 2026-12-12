@@ -338,14 +338,22 @@ Offered today:
 | Turn on skills | *Let chats use skills*, everywhere | Settings → Tasks → Planner |
 | Turn on past-chat lookups | *Let chats look up my past chats and memory*, for you only. Also caught when a model says it cannot see previous chats or chat history | Settings → Memory |
 
+The place named on each card is a link that opens that part of Settings. Cards for features that are chat tools
+(past-chat lookups, cluster tools, skills) are not shown when a small model answered, because small models get
+no chat tools, so turning the setting on would not change the answer.
+
+Some settings need a choice a click cannot make, so their card has no **Turn on** button, only a link to where
+the setting lives: **Open Connectors in Settings** (no connector is set up yet; admins), **Open Security in
+Settings** (*Local-only mode* is on; admins) and **Open Skills** (you turned off one of your skills).
+
 Cards that change Settings for everyone (web search, memory, cluster tools, skills) are offered only in an
 admin's conversations, and only an admin can click them. Anyone can answer the cards in their own
 conversations that change only that chat (Run code) or only their own setting (past-chat lookups), and
 nobody can turn on someone else's lookups, an admin included.
 
-Missing API keys, a node's *Allow commands* switch, memory pooling, connectors and stashes (which one?),
-a skill you turned off (which one?), *Local-only mode* and *Allow private addresses* (security choices) are
-not offered: each needs a choice the card cannot make for you. Picking another model already has its own prompt (*Let chat switch
+Missing API keys, a node's *Allow commands* switch (the Run code card already points to the Nodes page),
+memory pooling, stashes and *Allow private addresses* get no card at all: the error where they block says
+what to change. Picking another model already has its own prompt (*Let chat switch
 models*). The cards are web UI only; API answers never carry them. **Untested:** how often real local
 models add the mark (tested with a stub model).
 
