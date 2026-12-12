@@ -298,13 +298,18 @@ def kv_cache(x):
     need_live(x)
     mode = x.ok("GET", "/api/settings").get("kv_cache")
     long = "Here is a list to keep in mind:\n" + "".join(f"{i}. item number {i} is a {['red', 'green', 'blue'][i % 3]} box\n" for i in range(1, 300))
+    def who(m):
+        return f"node {m.get('node')}, model {m.get('model')}, {m.get('cached_tokens') or 0}/{m.get('prompt_tokens') or 0} cached"
+    t0 = time.time()
     cid, _, a = new_chat(x, "kv cache", long + "\nHow many items are in the list? Reply with the number only.")
+    x.lab.say("info", f"  first message: {who(a)}, {time.time() - t0:.1f} s from send to answer (chat {cid[-8:]})")
     _, b = send(x, cid, "Which colour is item 7? One word.")
-    x.lab.say("info", f"  follow-up: {b.get('cached_tokens', 0)} of {b.get('prompt_tokens', 0)} prompt tokens from the cache (node {b.get('node')})")
+    x.lab.say("info", f"  follow-up: {who(b)}")
     assert (b.get("cached_tokens") or 0) > 0 or not b.get("prompt_tokens"), "the follow-up reused nothing from the prompt cache"
-    new_chat(x, "kv other", "Write two sentences about lighthouses.")
+    _, _, o = new_chat(x, "kv other", "Write two sentences about lighthouses.")
+    x.lab.say("info", f"  other chat: {who(o)}")
     _, c = send(x, cid, "Which colour is item 8? One word.")
     got, of = c.get("cached_tokens") or 0, c.get("prompt_tokens") or 0
-    x.lab.say("info", f"  after another chat (chat caches: {mode}): {got} of {of} prompt tokens from the cache")
+    x.lab.say("info", f"  after another chat (chat caches: {mode}): {who(c)}")
     if mode != "off" and of and got < of // 2:
         x.lab.say("warn", "  the chat's cache did not come back after another chat used the node")
