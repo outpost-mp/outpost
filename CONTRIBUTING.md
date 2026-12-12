@@ -39,7 +39,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 | `node.go`, `node_*.go`, `hw*.go` | The node: connection, jobs, command execution, llama-server and stable-diffusion supervision, model files, peer copies, storage, hardware detection |
 | `install*.go`, `service_windows.go`, `relaunch_*.go`, `tray*.go`, `update*.go` | Services (systemd, Windows service, macOS LaunchDaemon), tray icons, self-update and rollback |
 | `backup.go`, `internal/store` | Encrypted backups, safe file writes |
-| `cli.go`, `cli_nodes.go`, `cli_models.go`, `cli_saved.go`, `cli_ask.go`, `doctor.go`, `diagnostics.go` | The command line client (`outpost status`, `task`, `saved`, `nodes`, `models`, `ask`), `outpost doctor`, diagnostics download |
+| `cli.go`, `cli_nodes.go`, `cli_models.go`, `cli_saved.go`, `cli_ask.go`, `cli_exec.go`, `doctor.go`, `diagnostics.go` | The command line client (`outpost status`, `task`, `saved`, `nodes`, `models`, `ask`, `exec`, `spending`, `updates`, `completion`), `outpost doctor`, diagnostics download |
 | `cad.go`, `imggen.go`, `research.go`, `weblookup.go`, `websearch.go`, `visual.go` | 3D models, image generation, research mode, web look-ups, screenshots for visual review |
 | `internal/llm` | Claude and OpenRouter clients, prices, request and tool types |
 | `internal/sandbox` | The command sandbox (Linux Landlock and seccomp, Windows job object). The node runs its own binary as `sandbox-child` |

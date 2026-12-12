@@ -382,3 +382,69 @@ func TestCLIAnswerPlannerAndAgentQuestions(t *testing.T) {
 		t.Fatalf("nothing to answer: %d %q", code, e)
 	}
 }
+
+func TestCLIExecSpendingUpdatesCompletion(t *testing.T) {
+	var polls atomic.Int32
+	var gotCmd string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"version": "1.2.0", "platform": "linux-amd64", "controller_update_to": "1.2.5",
+			"releases":       []map[string]any{{"platform": "linux-amd64", "version": "1.2.5"}},
+			"github_updates": map[string]any{"enabled": true, "latest": "1.2.5", "host": "GitHub"},
+			"nodes": []map[string]any{{"id": "nd_1", "name": "box", "online": true, "heartbeat": map[string]any{},
+				"hello": map[string]any{"agent_version": "1.2.0", "os": "linux", "arch": "amd64"}}}})
+	})
+	mux.HandleFunc("POST /api/nodes/nd_1/jobs", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Command string `json:"command"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		gotCmd = req.Command
+		writeJSON(w, 200, map[string]string{"job_id": "job_1"})
+	})
+	mux.HandleFunc("GET /api/jobs/job_1", func(w http.ResponseWriter, r *http.Request) {
+		// Output arrives over three polls, the last chunk again in the final reply: nothing may print twice.
+		switch polls.Add(1) {
+		case 1:
+			writeJSON(w, 200, map[string]any{"status": "running", "chunks": []outChunk{{Seq: 0, Stream: "stdout", Data: "a\n"}}})
+		case 2:
+			writeJSON(w, 200, map[string]any{"status": "running", "chunks": []outChunk{{Seq: 0, Stream: "stdout", Data: "a\n"}, {Seq: 1, Stream: "stderr", Data: "warn\n"}}})
+		default:
+			writeJSON(w, 200, map[string]any{"status": "failed", "exec_output": map[string]any{"exit_code": 7},
+				"chunks": []outChunk{{Seq: 0, Stream: "stdout", Data: "a\n"}, {Seq: 1, Stream: "stderr", Data: "warn\n"}, {Seq: 2, Stream: "stdout", Data: "b\n"}}})
+		}
+	})
+	mux.HandleFunc("GET /api/spending", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"month": r.URL.Query().Get("month"), "total": 1.5, "claude": 1.5, "calls": 3, "tasks": 1, "cap_usd": 10,
+			"top": []map[string]any{{"id": "task_1", "title": "Big job", "usd": 1.5}}, "local": map[string]any{"calls": 4, "out": 100, "avg_tps": 12.5}})
+	})
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	t.Setenv("OUTPOST_TOKEN", "tok")
+	run := func(args ...string) (int, string, string) {
+		return runWith(t, append([]string{args[0], "--controller", srv.URL, "--fingerprint", fpOf(srv)}, args[1:]...)...)
+	}
+	code, out, e := run("exec", "box", "--poll", "5ms", "--", "ls", "-la")
+	if code != 7 || out != "a\nb\n" || e != "warn\n" || gotCmd != "ls -la" {
+		t.Fatalf("exec: %d %q %q cmd %q", code, out, e, gotCmd)
+	}
+	if code, _, _ := run("exec", "box"); code != 2 {
+		t.Fatalf("exec without a command: %d", code)
+	}
+	if code, out, _ := run("spending", "--month", "2026-11"); code != 0 || !strings.Contains(out, "2026-11: $1.50") || !strings.Contains(out, "15% used") ||
+		!strings.Contains(out, "12.5 tok/s") || !strings.Contains(out, "Big job") {
+		t.Fatalf("spending: %d %q", code, out)
+	}
+	if code, out, _ := run("updates"); code != 0 || !strings.Contains(out, "update to 1.2.5 ready") || !strings.Contains(out, "latest 1.2.5") ||
+		!strings.Contains(out, "1 node(s) can be updated") {
+		t.Fatalf("updates: %d %q", code, out)
+	}
+	for _, sh := range []string{"bash", "zsh", "powershell"} {
+		if code, out, _ := runWith(t, "completion", sh); code != 0 || !strings.Contains(out, "outpost") || !strings.Contains(out, "unload") {
+			t.Fatalf("completion %s: %d", sh, code)
+		}
+	}
+	if code, _, _ := runWith(t, "completion", "fish"); code != 2 {
+		t.Fatal("unknown shell")
+	}
+}

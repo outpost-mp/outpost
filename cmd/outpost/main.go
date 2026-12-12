@@ -40,7 +40,7 @@ Run in the foreground:
   outpost node --join TOKEN [--data DIR] [--name NAME]   (first run)
   outpost node [--data DIR]                              (later runs)
 
-  outpost status | task | saved | nodes | models | ask   (command line client for a controller; "outpost task" alone shows help)
+  outpost status | task | saved | nodes | models | ask | exec | spending | updates | completion   (command line client for a controller; "outpost task" alone shows help)
   outpost version
   outpost tray [--data DIR]              (status icon: pause work, join another controller, quit)
   outpost repin --fingerprint SHA256 [--data DIR]
@@ -101,7 +101,7 @@ func main() {
 		err = runEngineCmd(os.Args[2:], os.Stdout)
 	case "doctor":
 		err = runDoctor(os.Args[2:])
-	case "status", "task", "nodes", "models", "saved", "ask":
+	case "status", "task", "nodes", "models", "saved", "ask", "exec", "spending", "updates", "completion":
 		os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
 	case "version", "--version", "-v":
 		fmt.Println(versionString())

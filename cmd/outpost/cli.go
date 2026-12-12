@@ -214,7 +214,7 @@ func apiError(code int, b []byte) error {
 	return fmt.Errorf("controller answered %d", code)
 }
 
-// runCLI runs `status`, `task ...`, `nodes ...`, `models ...`, `saved ...` or `ask` and returns the process exit code.
+// runCLI runs one client command (status, task, saved, nodes, models, ask, exec, spending, updates, completion) and returns the process exit code.
 func runCLI(args []string, out, errOut io.Writer) int {
 	if len(args) == 0 {
 		return cliUsage(errOut)
@@ -250,6 +250,14 @@ func runCLI(args []string, out, errOut io.Writer) int {
 		return cliSavedCmd(args[1:], out, errOut)
 	case "ask":
 		return cliAsk(args[1:], out, errOut)
+	case "exec":
+		return cliExec(args[1:], out, errOut)
+	case "spending":
+		return cliSpending(args[1:], out, errOut)
+	case "updates":
+		return cliUpdates(args[1:], out, errOut)
+	case "completion":
+		return cliCompletion(args[1:], out, errOut)
 	}
 	return cliUsage(errOut)
 }
@@ -274,6 +282,10 @@ func cliUsage(w io.Writer) int {
   outpost models load MODEL [--node NODE] [--ctx N] [--wait]
   outpost models unload NODE
   outpost ask "PROMPT" [--model M] [--system TEXT] [--think]   (piped input is added below the prompt; a "Chat only" token is enough)
+  outpost exec NODE [--timeout 10m] -- COMMAND [ARGS...]   (admins; exits with the command's exit code, Ctrl+C cancels it)
+  outpost spending [--month 2026-11]
+  outpost updates                 (versions of the controller and each node; changes nothing)
+  outpost completion bash|zsh|powershell
 
 common flags: --controller URL (OUTPOST_CONTROLLER), --fingerprint SHA256 (OUTPOST_FINGERPRINT), --trust
 the API token is read from OUTPOST_TOKEN only; loading models and node actions need an admin's Full access token

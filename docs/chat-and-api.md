@@ -677,6 +677,10 @@ outpost models load coder --node gpu-box [--ctx 32768] [--wait]
 outpost models unload gpu-box
 outpost ask "What does EADDRINUSE mean?"        # one answer, streamed; piped input goes below the prompt
 git diff | outpost ask "Review this change" [--model NAME] [--system TEXT] [--think]
+outpost exec gpu-box -- nvidia-smi              # run a command on a node (admins; commands turned on for that node)
+outpost spending [--month 2026-11]              # cloud cost, the cap, local model use, the most expensive tasks
+outpost updates                                 # controller and node versions, what is uploaded and available (changes nothing)
+source <(outpost completion bash)               # tab completion for bash or zsh; PowerShell: outpost completion powershell | Out-String | Invoke-Expression
 ```
 
 `--json` prints the raw reply. The controller's certificate is self-signed, so the client pins it: pass `--fingerprint SHA256` (or `OUTPOST_FINGERPRINT`; the value is on Settings → Security), or use `--trust` once to remember what the controller shows (kept in `known_controllers` in your user config folder). Without either, the error shows the fingerprint so you can check it. A certificate your system already trusts needs neither. Flags may come before or after the other arguments.
@@ -688,6 +692,8 @@ A NODE is a node's name, its ID, or the start of either (an ambiguous start list
 `task run --wait` and `task wait` check every 5 seconds and exit with: **0** the task is done and its tests passed (or there were none); **1** it failed, was cancelled, or its tests fail; **2** it stopped for a person (the planner's questions, a question from a worker, a plan to approve (add `--approve` to approve it on its own, but a plan held for a click because it read outside text is approved only when the token was created with **May approve held plans**), or an interrupted task that will not resume by itself; an interrupted task that will resume by itself is waited for); **3** connection, certificate or token error; **4** `--timeout` passed (the task keeps running). Exit 2 prints the questions; answer them with `task answer` and run `task wait` again. A token with the *run saved tasks* scope cannot use `task run`; use a Full access token, which acts as its owner (same projects, same paid-model permission as in the web UI).
 
 `saved run` starts a saved task as if you pressed Run. A *Run saved tasks* token cannot list saved tasks, so give it the ID (`tpl_...`, shown by `saved list` and on the saved task in the web UI), and the saved task must be **Headless**; `--wait` then follows the run through the saved task's status (done, failed, tests) with the exit codes above. With a Full access token `--wait` follows the task itself.
+
+`exec` runs the line through the node's own shell (sh, or PowerShell on Windows), exactly like **Run command** on the Nodes page, prints the output as it arrives (stderr to stderr) and exits with the command's exit code; 125 means it ended without one (timed out, cancelled or lost). Put the command after `--` so its own flags are not read as the CLI's. `--timeout` (default 10 minutes, at most 24 hours) stops it on the node; Ctrl+C cancels it there too. The controller keeps a limited amount of output per job, so a very long output is cut with a note.
 
 `ask` sends one message to `/v1/chat/completions` (the model `auto` unless `--model` names one from `GET /v1/models`) and prints the answer as it streams. Up to 1 MB of piped input is added below the prompt; with no prompt, the piped input is the prompt. Nothing is saved on the controller: use the Chat page for a conversation. `--think` also prints a thinking model's reasoning to stderr. Exit codes: 0 answered, 1 the model or node failed, 3 token or connection, 4 `--timeout` (default 10 minutes).
 
