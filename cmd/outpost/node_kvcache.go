@@ -355,23 +355,42 @@ type kvState struct {
 	active bool         // a chat cache has been used: from then on the node chooses the slot of every request
 	loose  int          // requests running on a slot llama-server chose itself (before active)
 	perTok atomic.Int64 // bytes per token seen in the last save
+	saveNs atomic.Int64 // nanoseconds per token the last save took, start to finish
 	speed  float64      // prompt tokens per second seen while reading
 }
 
+// kvSaveFactor: a cache is kept only when reading the chat again would take
+// this many times as long as saving it. A save makes the request that needs
+// the slot wait, and is wasted when the chat never comes back (the lab's GPU
+// node spent 3 to 4 seconds on each of seven saves and loaded none of them),
+// and coming back costs a load of about the same length.
+const kvSaveFactor = 4
+
+// worth reports whether a cache of tokens is worth a file on this node.
 func (st *kvState) worth(tokens int) bool {
 	if tokens < kvMinTokens {
 		return false
 	}
-	if st.speed > 0 {
-		return float64(tokens)/st.speed >= kvMinSeconds
+	if st.speed <= 0 {
+		return tokens >= kvUnknownSpeed
 	}
-	return tokens >= kvUnknownSpeed
+	again := float64(tokens) / st.speed
+	return again >= kvMinSeconds && again >= kvSaveFactor*st.saveSecs(tokens)
+}
+
+// saveSecs is how long saving tokens would take, going by the last save; 0 before any.
+func (st *kvState) saveSecs(tokens int) float64 {
+	return float64(tokens) * float64(st.saveNs.Load()) / 1e9
 }
 
 // whyNot says why worth refused a cache of tokens, for the log.
 func (st *kvState) whyNot(tokens int) string {
 	if st.speed > 0 && tokens >= kvMinTokens {
-		return fmt.Sprintf("%d tokens, which this node reads again in %.1fs (kept from %.0fs)", tokens, float64(tokens)/st.speed, kvMinSeconds)
+		again := float64(tokens) / st.speed
+		if save := st.saveSecs(tokens); again >= kvMinSeconds && save > 0 {
+			return fmt.Sprintf("%d tokens, which this node reads again in %.1fs, and saving them takes about %.1fs (kept when reading takes %d times as long)", tokens, again, save, kvSaveFactor)
+		}
+		return fmt.Sprintf("%d tokens, which this node reads again in %.1fs (kept from %.0fs)", tokens, again, kvMinSeconds)
 	}
 	return fmt.Sprintf("%d tokens is too few to be worth a file", tokens)
 }
@@ -804,7 +823,11 @@ func (n *Node) kvSave(ctx context.Context, st *kvState, srv kvServer, slot int, 
 		_ = os.Remove(tmp)
 		return err
 	}
-	log.Printf("chat cache %s… saved: %d tokens, %s, %.1fs", s.owner[:8], saved, humanBytes(info.Size()), time.Since(start).Seconds())
+	took := time.Since(start)
+	if saved > 0 {
+		st.saveNs.Store(took.Nanoseconds() / int64(saved))
+	}
+	log.Printf("chat cache %s… saved: %d tokens, %s, %.1fs", s.owner[:8], saved, humanBytes(info.Size()), took.Seconds())
 	n.storageChanged()
 	return nil
 }
