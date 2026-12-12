@@ -225,7 +225,8 @@ type llamaMgr struct {
 
 	kv *kvState // chat caches of the running server (node_kvcache.go); nil when it has none
 
-	locked bool // the running server was started behind the network lock (node_quiet.go)
+	locked  bool // the running server was started behind the network lock (node_quiet.go)
+	loading int  // loads in progress, including their speed checks (relockLoaded waits for them)
 }
 
 func newLlamaMgr(n *Node) *llamaMgr { return &llamaMgr{n: n} }
@@ -383,6 +384,14 @@ func (l *llamaMgr) load(ml ModelLoad) { l.loadAt(ml, l.beginLoad(ml.Name)) }
 // loadAt runs a load for the request that holds ticket want (from begin). It reports false when a newer
 // request replaced it (nothing is reported to the controller then).
 func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
+	l.mu.Lock()
+	l.loading++
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		l.loading--
+		l.mu.Unlock()
+	}()
 	op := "model.load"
 	fail := func(format string, a ...any) {
 		msg := fmt.Sprintf(format, a...)

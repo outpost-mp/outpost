@@ -3,7 +3,9 @@ package main
 import (
 	"log"
 	"net"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -82,18 +84,40 @@ func (n *Node) lockEngineNet(cmd *exec.Cmd, connect ...int) bool {
 	return true
 }
 
+// netLockFile keeps the last Phoning home setting the node heard, so that after a restart its model
+// starts the way the controller wants before the controller's settings arrive. No file: locked,
+// because the default setting (Per chat) locks.
+func (n *Node) netLockFile() string { return filepath.Join(n.dataDir, "engine-net-lock") }
+
+func (n *Node) loadNetLockState() {
+	b, err := os.ReadFile(n.netLockFile())
+	n.netLock.Store(err != nil || strings.TrimSpace(string(b)) != "0")
+}
+
+func (n *Node) saveNetLockState(on bool) {
+	v := "0"
+	if on {
+		v = "1"
+	}
+	if err := os.WriteFile(n.netLockFile(), []byte(v+"\n"), 0o600); err != nil {
+		log.Printf("could not save the Phoning home setting: %v", err)
+	}
+}
+
 // relockWait and relockGiveUp pace relockLoaded: how often it looks for a quiet moment, and when it stops.
 var relockWait, relockGiveUp = 10 * time.Second, time.Hour
 
-// relockLoad loads the model again (a test replaces it).
-var relockLoad = func(l *llamaMgr, ml ModelLoad) { l.load(ml) }
+// relockLoad loads the model again after relockLoaded unloaded it (a test replaces it).
+var relockLoad = func(l *llamaMgr, name string) { _ = l.wake(name) }
 
-// relockLoaded brings the running chat model in line with the setting after it changed, or after the
-// node heard it for the first time (a node that restarts loads its model before the controller's
-// settings arrive). The model is loaded again, with the same options, at the first moment no request
-// is running, so no answer is cut off. Only llama-server is reloaded: the embedding, speech and
-// picture servers stop on their own after a few idle minutes, and restarting a pooling helper would
-// break the pooled model on another node.
+// relockLoaded brings the running chat model in line with the Phoning home setting after it changed.
+// At a quiet moment (loaded, ready, no answer running, no load or check in progress) it unloads the
+// model the way an idle unload does and loads it again at once: a request that arrives in between
+// waits for the reload instead of failing, and a load or unload someone starts meanwhile wins. It
+// reloads what was asked for (the saved autoload), not the node's own additions, so its automatic
+// choices are made again. Pooled models are left to the controller, like an idle unload leaves them;
+// they follow the setting at their next load. The embedding, speech and picture servers stop on their
+// own after a few idle minutes.
 func (n *Node) relockLoaded() {
 	if !n.relocking.CompareAndSwap(false, true) {
 		return
@@ -103,21 +127,39 @@ func (n *Node) relockLoaded() {
 		return
 	}
 	l := n.llama
-	for end := time.Now().Add(relockGiveUp); time.Now().Before(end); time.Sleep(relockWait) {
-		l.mu.Lock()
-		running, ready, busy, locked, ml := l.cmd != nil, l.ready, l.busy, l.locked, l.opts
-		l.mu.Unlock()
-		want := n.netLock.Load()
-		if !running || locked == want {
-			return // nothing loaded (the next load follows the setting), or it already matches
-		}
-		if !ready || busy > 0 || n.vllm.busyNow() > 0 || n.tuning() {
+	tries := 0
+	for end := time.Now().Add(relockGiveUp); time.Now().Before(end) && tries < 3; time.Sleep(relockWait) {
+		if n.tuning() || n.vllm.busyNow() > 0 {
 			continue
 		}
-		state := map[bool]string{true: "with", false: "without"}[want]
-		log.Printf("reloading %s %s the network lock (Phoning home setting)", ml.Name, state)
-		relockLoad(l, ml)
-		return
+		want := n.netLock.Load()
+		l.mu.Lock()
+		switch {
+		case l.cmd == nil && l.loading == 0:
+			l.mu.Unlock()
+			return // nothing loaded: the next load (or idle wake) follows the setting
+		case l.cmd != nil && l.ready && l.locked == want && l.loading == 0:
+			l.mu.Unlock()
+			return // already matches
+		case l.cmd != nil && l.opts.pooled():
+			l.mu.Unlock()
+			log.Printf("pooled model %s keeps its network lock state until the controller loads it again", l.model)
+			return
+		case l.cmd == nil || !l.ready || l.busy > 0 || l.loading > 0:
+			l.mu.Unlock()
+			continue
+		}
+		ml := l.opts
+		if saved := n.savedAutoload(); saved != nil && saved.Name == ml.Name {
+			ml = *saved
+		}
+		l.cold = &ml // set before stopping, so a request arriving now waits and reloads
+		name, epoch := l.model, l.epoch
+		l.mu.Unlock()
+		tries++
+		log.Printf("reloading %s %s the network lock (Phoning home setting)", name, map[bool]string{true: "with", false: "without"}[want])
+		l.finishCold(epoch)
+		relockLoad(l, name)
 	}
 }
 

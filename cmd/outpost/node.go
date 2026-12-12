@@ -58,64 +58,63 @@ type Node struct {
 	cfg           NodeConfig
 	fpMu          sync.RWMutex // guards cfg.Fingerprint (changes on a certificate swap)
 
-	mu            sync.Mutex
-	execEnabled   bool
-	sandbox       string // mode from the controller: off | basic | strict
-	hbSeconds     int
-	jobs          map[string]context.CancelFunc
-	wsLastUsed    map[string]time.Time
-	conn          *websocket.Conn
-	connMu        sync.Mutex
-	stats         *statSampler
-	updating      bool
-	args          []string
-	llama         *llamaMgr
-	sd            *sdMgr     // stable-diffusion.cpp server for image generation (node_sd.go)
-	embed         *embedMgr  // embedding server, on demand (node_embed.go)
-	speech        *embedMgr  // speech-to-text server, on demand (node_speech.go)
-	ext           *extEngine // a model server the machine's owner attached (node_engine.go); nil in bare test nodes
-	vllm          *vllmMgr   // optional vLLM engine (node_vllm.go)
-	rerank        *embedMgr  // reranking server, on demand (node_rerank.go)
-	rpc           *rpcMgr
-	sleep         nodeSleep       // sleep when idle (node_sleep.go); its own lock
-	paused        bool            // no new work (tray icon or web UI); kept in <data>/paused
-	pausedBy      string          // tray | web
-	pausedUntil   time.Time       // resume on its own after this (zero: no end)
-	stoppedJobs   map[string]bool // jobs cancelled by "Pause now" in the tray; reported as retryable
-	online        bool            // connected and welcomed by the controller
-	problem       string          // why connecting fails, when the tray can help (node_lnp.go)
-	lnpAsked      time.Time       // last time the macOS Local Network prompt was requested
-	tools         toolCache
-	peer          peerState
-	artifacts     map[string]string // "<job>/<path>" -> file on disk, served to the controller
-	freedNote     string            // last automatic disk cleanup, shown on the node card
-	freedAt       int64
-	busyModels    map[string]int         // models being written right now; cleanup skips them
-	fetchMu       sync.Mutex             // guards fetchStops
-	fetchStops    map[string]*fetchStop  // running model downloads by model name, so Pause can stop one
-	verifyMu      sync.Mutex             // serialises model re-checks (node_verify.go)
-	scopes        map[string]*cacheScope // task build caches in use (node_pkgcache.go)
-	kvMu          sync.Mutex             // one chat cache file operation at a time (node_kvcache.go)
-	kvOnce        sync.Once
-	kvDropMu      sync.Mutex      // guards kvGone and kvGoneAll
-	kvGone        map[string]bool // chat caches the controller dropped
-	kvGoneAll     time.Time       // when it last dropped every one
-	storeMu       sync.Mutex      // guards the package store
-	storeBytes    int64
-	storage       *StorageUse            // last measurement of Outpost's folders (node_storage.go)
-	storageKick   chan struct{}          // asks storageLoop to measure again
-	metalFailed   string                 // the Metal build kept failing to start on this Mac (until restart)
-	keepVRAM      atomic.Int64           // GPU memory the owner keeps free for other programs, bytes (keepfree.go)
-	keepRAM       atomic.Int64           // RAM likewise
-	netLock       atomic.Bool            // model programs start behind the network lock (node_quiet.go)
-	relockChecked atomic.Bool            // relockLoaded has run once since the node started
-	relocking     atomic.Bool            // a relockLoaded is waiting for a quiet moment
-	storageMax    int64                  // storage limit in bytes from the controller; 0 = none
-	storageFull   string                 // "" removes old models at the limit, "refuse" refuses
-	limitNote     string                 // last model copy refused by the limit, shown on the node card
-	roomMu        sync.Mutex             // one room check (and its cleanup) at a time (reserveRoom)
-	pendingRoom   map[string]pendingCopy // model copies in progress, by model name
-	limitAt       int64
+	mu          sync.Mutex
+	execEnabled bool
+	sandbox     string // mode from the controller: off | basic | strict
+	hbSeconds   int
+	jobs        map[string]context.CancelFunc
+	wsLastUsed  map[string]time.Time
+	conn        *websocket.Conn
+	connMu      sync.Mutex
+	stats       *statSampler
+	updating    bool
+	args        []string
+	llama       *llamaMgr
+	sd          *sdMgr     // stable-diffusion.cpp server for image generation (node_sd.go)
+	embed       *embedMgr  // embedding server, on demand (node_embed.go)
+	speech      *embedMgr  // speech-to-text server, on demand (node_speech.go)
+	ext         *extEngine // a model server the machine's owner attached (node_engine.go); nil in bare test nodes
+	vllm        *vllmMgr   // optional vLLM engine (node_vllm.go)
+	rerank      *embedMgr  // reranking server, on demand (node_rerank.go)
+	rpc         *rpcMgr
+	sleep       nodeSleep       // sleep when idle (node_sleep.go); its own lock
+	paused      bool            // no new work (tray icon or web UI); kept in <data>/paused
+	pausedBy    string          // tray | web
+	pausedUntil time.Time       // resume on its own after this (zero: no end)
+	stoppedJobs map[string]bool // jobs cancelled by "Pause now" in the tray; reported as retryable
+	online      bool            // connected and welcomed by the controller
+	problem     string          // why connecting fails, when the tray can help (node_lnp.go)
+	lnpAsked    time.Time       // last time the macOS Local Network prompt was requested
+	tools       toolCache
+	peer        peerState
+	artifacts   map[string]string // "<job>/<path>" -> file on disk, served to the controller
+	freedNote   string            // last automatic disk cleanup, shown on the node card
+	freedAt     int64
+	busyModels  map[string]int         // models being written right now; cleanup skips them
+	fetchMu     sync.Mutex             // guards fetchStops
+	fetchStops  map[string]*fetchStop  // running model downloads by model name, so Pause can stop one
+	verifyMu    sync.Mutex             // serialises model re-checks (node_verify.go)
+	scopes      map[string]*cacheScope // task build caches in use (node_pkgcache.go)
+	kvMu        sync.Mutex             // one chat cache file operation at a time (node_kvcache.go)
+	kvOnce      sync.Once
+	kvDropMu    sync.Mutex      // guards kvGone and kvGoneAll
+	kvGone      map[string]bool // chat caches the controller dropped
+	kvGoneAll   time.Time       // when it last dropped every one
+	storeMu     sync.Mutex      // guards the package store
+	storeBytes  int64
+	storage     *StorageUse            // last measurement of Outpost's folders (node_storage.go)
+	storageKick chan struct{}          // asks storageLoop to measure again
+	metalFailed string                 // the Metal build kept failing to start on this Mac (until restart)
+	keepVRAM    atomic.Int64           // GPU memory the owner keeps free for other programs, bytes (keepfree.go)
+	keepRAM     atomic.Int64           // RAM likewise
+	netLock     atomic.Bool            // model programs start behind the network lock (node_quiet.go)
+	relocking   atomic.Bool            // a relockLoaded is waiting for a quiet moment
+	storageMax  int64                  // storage limit in bytes from the controller; 0 = none
+	storageFull string                 // "" removes old models at the limit, "refuse" refuses
+	limitNote   string                 // last model copy refused by the limit, shown on the node card
+	roomMu      sync.Mutex             // one room check (and its cleanup) at a time (reserveRoom)
+	pendingRoom map[string]pendingCopy // model copies in progress, by model name
+	limitAt     int64
 }
 
 func (n *Node) agentDir() string { return filepath.Join(n.dataDir, "agent") }
@@ -137,6 +136,7 @@ func runNode(args []string) error {
 		jobs: map[string]context.CancelFunc{}, wsLastUsed: map[string]time.Time{}, stats: newStatSampler(),
 		args: stripJoin(os.Args[1:]), local: *local}
 	n.llama = newLlamaMgr(n)
+	n.loadNetLockState() // before any model starts
 	n.sd = newSDMgr(n)
 	n.ext = newExtEngine(n)
 	n.vllm = newVLLMMgr(n)
@@ -722,8 +722,9 @@ func (n *Node) applySettings(s NodeSettings) {
 	n.storageMax, n.storageFull = s.StorageLimit, s.StorageFull
 	n.sleepSet(time.Duration(s.SleepAfterS) * time.Second)
 	netguard.SetOn(s.LocalOnly)
-	if n.netLock.Swap(s.EngineNetLock) != s.EngineNetLock || !n.relockChecked.Swap(true) {
-		go n.relockLoaded() // the setting changed, or this is the first time the node hears it
+	if n.netLock.Swap(s.EngineNetLock) != s.EngineNetLock {
+		n.saveNetLockState(s.EngineNetLock) // a restart starts the model this way, before settings arrive
+		go n.relockLoaded()
 	}
 }
 
