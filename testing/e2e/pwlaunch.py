@@ -19,6 +19,32 @@ async def launch(p, **kw):
         # Chromium's --use-fake-device-for-media-stream and --use-fake-ui-for-media-stream
         kw.setdefault("firefox_user_prefs", {"media.navigator.streams.fake": True, "media.navigator.permission.disabled": True})
     b = await getattr(p, BROWSER).launch(**kw)
+    if BROWSER == "firefox":
+        # Playwright's Firefox forgets a context's color_scheme after the first page load (found 2026-12-12: every
+        # "dark" Firefox run was light), so each page is told again whenever its main frame loads a document.
+        import asyncio
+        def keep_scheme(page, scheme):
+            def again(frame):
+                if frame == page.main_frame and not page.is_closed():
+                    asyncio.ensure_future(_quiet(page.emulate_media(color_scheme=scheme)))
+            page.on("framenavigated", again)
+        async def _quiet(coro):
+            try:
+                await coro
+            except Exception:
+                pass  # the page closed meanwhile
+        orig_ctx, orig_page = b.new_context, b.new_page
+        async def new_context(*a, **k):
+            ctx = await orig_ctx(*a, **k)
+            if k.get("color_scheme"):
+                ctx.on("page", lambda pg, s=k["color_scheme"]: keep_scheme(pg, s))
+            return ctx
+        async def new_page(*a, **k):
+            pg = await orig_page(*a, **k)
+            if k.get("color_scheme"):
+                keep_scheme(pg, k["color_scheme"])
+            return pg
+        b.new_context, b.new_page = new_context, new_page
     if BROWSER == "webkit":
         # WebKit applies the page's CSP to Playwright itself: a string given to wait_for_function is refused
         # (no 'unsafe-eval') and so is the <style> a screenshot adds. Chromium and Firefox still check the CSP.
