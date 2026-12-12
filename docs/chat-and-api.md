@@ -136,7 +136,7 @@ storage limit or remove models on the Models page). Pinning a node or a model ne
 kept in the controller's memory only, so it starts empty after a restart.
 
 **Screenshots in chats.** Paste a screenshot into the message box (Ctrl+V), drop image files on it, or
-use **Attach** in the ＋ menu: up to 5 PNG, JPEG, WebP or GIF images per message, 5 MB each (bigger photos are scaled
+use **Attach** in the ＋ menu: up to 5 PNG, JPEG, WebP, GIF, BMP or TIFF images per message (WebP, BMP and TIFF are turned into PNG first; a multi-page TIFF gives its first page; browsers other than Safari cannot shrink or preview a TIFF, so one over 5 MB is refused), 5 MB each (bigger photos are scaled
 down in the browser first; a WebP picture is turned into PNG when it arrives, because llama.cpp cannot read WebP). A message can be just an image ("Describe this image." is asked for you). Only a
 **Vision** model can read images: one with its projector file (`mmproj`), such as Qwen3.6 or Gemma 4 from
 the Models page. With **Auto** the chat goes to a free node that has one loaded; if no ready node has one

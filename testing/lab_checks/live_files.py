@@ -548,6 +548,23 @@ def read_webp(x):
     expect(a, "badger")
 
 
+@check("live.read-bmp-tiff", "live")
+def read_bmp_tiff(x):
+    """BMP and TIFF pictures (cmd/outpost/testdata/badger.{bmp,tif}.gz) are turned into PNG for the vision model, one chat each."""
+    need_live(x)
+    import base64, gzip, os
+    here = os.path.join(os.path.dirname(__file__), "..", "..", "cmd", "outpost", "testdata")
+    node = vision_node(x)
+    bad = []
+    for name in ("badger.bmp", "badger.tif"):
+        data = gzip.decompress(open(os.path.join(here, name + ".gz"), "rb").read())
+        _, _, a = new_chat(x, "read " + name, "What word is written in this picture? Reply with the word only.",
+                           images=[{"name": name, "data": base64.b64encode(data).decode()}], node=node)
+        if not has(text_of(a), "badger"):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, "; ".join(bad)
+
+
 @check("live.make-docx", "live")
 def make_docx_new(x):
     """A Word file made from scratch: Run code writes out/letter.docx and Outpost hands it back."""

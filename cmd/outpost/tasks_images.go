@@ -13,12 +13,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/image/bmp"
+	"golang.org/x/image/tiff"
 	"golang.org/x/image/webp"
 )
 
@@ -58,15 +62,15 @@ func decodeImages(in []imageUpload) ([]llmImage, error) {
 		if len(raw) > maxImageBytes {
 			return nil, fmt.Errorf("%s is larger than %d MB", u.Name, maxImageBytes>>20)
 		}
-		media := http.DetectContentType(raw)
-		if _, ok := imageExt[media]; !ok {
-			return nil, fmt.Errorf("%s: only PNG, JPEG, WebP and GIF images are supported", u.Name)
+		media := sniffImage(raw)
+		if _, ok := imageExt[media]; !ok && toPNGName[media] == "" {
+			return nil, fmt.Errorf("%s: only PNG, JPEG, WebP, GIF, BMP and TIFF images are supported", u.Name)
 		}
-		if media == "image/webp" {
-			// llama-server cannot read WebP ("Failed to load image"), so it is turned into PNG once, here.
-			png, err := webpToPNG(raw)
+		if kind := toPNGName[media]; kind != "" {
+			// llama-server cannot read WebP ("Failed to load image"), BMP or TIFF, so they are turned into PNG once, here.
+			png, err := imageToPNG(media, raw)
 			if err != nil {
-				return nil, fmt.Errorf("%s: this WebP image could not be read (%v); try PNG or JPEG", u.Name, err)
+				return nil, fmt.Errorf("%s: this %s image could not be read (%v); try PNG or JPEG", u.Name, kind, err)
 			}
 			raw, media = png, "image/png"
 		}
@@ -187,17 +191,45 @@ func readJSONBody(w http.ResponseWriter, r *http.Request, v any) error {
 	return json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImageBodyBytes)).Decode(v)
 }
 
+// toPNGName names the picture types that are turned into PNG before a model sees them.
+var toPNGName = map[string]string{"image/webp": "WebP", "image/bmp": "BMP", "image/tiff": "TIFF"}
+
+// sniffImage is http.DetectContentType plus TIFF, which it does not know.
+func sniffImage(raw []byte) string {
+	if bytes.HasPrefix(raw, []byte("II*\x00")) || bytes.HasPrefix(raw, []byte("MM\x00*")) {
+		return "image/tiff"
+	}
+	return http.DetectContentType(raw)
+}
+
 // webpToPNG decodes a WebP picture (lossy, lossless or with alpha; animated files are refused by the
 // decoder) and encodes it as PNG. The PNG must still fit the per-image limit.
-func webpToPNG(raw []byte) ([]byte, error) {
-	cfg, err := webp.DecodeConfig(bytes.NewReader(raw))
+func webpToPNG(raw []byte) ([]byte, error) { return imageToPNG("image/webp", raw) }
+
+// imageToPNG decodes a WebP, BMP or TIFF picture (a multi-page TIFF gives its first page) and encodes it as
+// PNG. The size is checked before decoding, so a small file cannot claim a huge picture, and the PNG must
+// still fit the per-image limit.
+func imageToPNG(media string, raw []byte) ([]byte, error) {
+	var cfgOf func(io.Reader) (image.Config, error)
+	var dec func(io.Reader) (image.Image, error)
+	switch media {
+	case "image/webp":
+		cfgOf, dec = webp.DecodeConfig, webp.Decode
+	case "image/bmp":
+		cfgOf, dec = bmp.DecodeConfig, bmp.Decode
+	case "image/tiff":
+		cfgOf, dec = tiff.DecodeConfig, tiff.Decode
+	default:
+		return nil, fmt.Errorf("%s is not converted", media)
+	}
+	cfg, err := cfgOf(bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Width*cfg.Height > 16_000_000 { // checked before decoding, so a small file cannot claim a huge picture
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > 16_000_000 {
 		return nil, fmt.Errorf("%dx%d pixels is too large", cfg.Width, cfg.Height)
 	}
-	img, err := webp.Decode(bytes.NewReader(raw))
+	img, err := dec(bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}

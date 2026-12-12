@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"golang.org/x/image/bmp"
+	"golang.org/x/image/tiff"
 	"image"
 	"image/png"
 	"net/http"
@@ -206,5 +209,65 @@ func TestDecodeImagesWebPBecomesPNG(t *testing.T) {
 	// A broken WebP file says so instead of reaching the model.
 	if _, err := decodeImages([]imageUpload{{Name: "bad.webp", Data: base64.StdEncoding.EncodeToString([]byte("RIFF\x10\x00\x00\x00WEBPVP8 junkjunk"))}}); err == nil || !strings.Contains(err.Error(), "could not be read") {
 		t.Fatal(err)
+	}
+}
+
+// BMP and TIFF pictures (scans, old screenshots) are turned into PNG too; a TIFF that claims a huge size is refused
+// before it is decoded.
+func TestDecodeImagesBMPAndTIFFBecomePNG(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 40, 30))
+	for i := range src.Pix {
+		src.Pix[i] = byte(i)
+	}
+	var bb, tb bytes.Buffer
+	if err := bmp.Encode(&bb, src); err != nil {
+		t.Fatal(err)
+	}
+	if err := tiff.Encode(&tb, src, &tiff.Options{Compression: tiff.Deflate}); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"scan.bmp": bb.Bytes(), "scan.tif": tb.Bytes()} {
+		imgs, err := decodeImages([]imageUpload{{Name: name, Data: base64.StdEncoding.EncodeToString(data)}})
+		if err != nil || len(imgs) != 1 || imgs[0].Media != "image/png" {
+			t.Fatalf("%s: %v %+v", name, err, imgs)
+		}
+		raw, _ := base64.StdEncoding.DecodeString(imgs[0].B64)
+		got, err := png.Decode(bytes.NewReader(raw))
+		if err != nil || got.Bounds().Dx() != 40 || got.Bounds().Dy() != 30 {
+			t.Fatalf("%s: %v %v", name, err, got.Bounds())
+		}
+	}
+	// A TIFF header that claims 100000 x 100000 pixels.
+	huge := tb.Bytes()
+	for _, bad := range [][]byte{append([]byte("II*\x00"), make([]byte, 40)...), patchTIFFSize(huge)} {
+		if _, err := decodeImages([]imageUpload{{Name: "bad.tif", Data: base64.StdEncoding.EncodeToString(bad)}}); err == nil || !strings.Contains(err.Error(), "could not be read") {
+			t.Fatalf("bad TIFF: %v", err)
+		}
+	}
+}
+
+// patchTIFFSize rewrites the ImageWidth and ImageLength tags of a little-endian TIFF to 100000.
+func patchTIFFSize(in []byte) []byte {
+	b := append([]byte(nil), in...)
+	le := binary.LittleEndian
+	ifd := int(le.Uint32(b[4:]))
+	n := int(le.Uint16(b[ifd:]))
+	for i := 0; i < n; i++ {
+		e := ifd + 2 + 12*i
+		if tag := le.Uint16(b[e:]); tag == 256 || tag == 257 {
+			le.PutUint16(b[e+2:], 4) // LONG
+			le.PutUint32(b[e+8:], 100000)
+		}
+	}
+	return b
+}
+
+// The lab's live.read-bmp-tiff pictures convert.
+func TestBadgerFixturesConvert(t *testing.T) {
+	for _, name := range []string{"badger.bmp.gz", "badger.tif.gz"} {
+		raw := gunzipTestdata(t, "testdata/"+name)
+		if _, err := decodeImages([]imageUpload{{Name: name, Data: base64.StdEncoding.EncodeToString(raw)}}); err != nil {
+			t.Fatal(name, err)
+		}
 	}
 }
