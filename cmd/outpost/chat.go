@@ -995,8 +995,13 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			// keeps them in the prompt then is checked from the answer (memRide).
 			from, said, same := fitHistory(hist, (ctxTok-maxOut)*3), text, false
 			withTools := len(sent.Tools) > 0
+			// With tools it must also fit: that prompt, its answer and the question
+			// (the shorter prompt below always fits), and the node must report what
+			// it reused (an attached server does not).
+			hb := c.hbOf(node)
 			if len(sent.Messages) > 0 && sentOut != nil && strings.TrimSpace(sentOut.Text) != "" && len(sentOut.ToolCalls) == 0 &&
-				(!withTools || c.memRide.ok(node, sentOut.Model)) {
+				(!withTools || (c.memRide.ok(node, sentOut.Model) && hb != nil && hb.Engine == "" &&
+					sentOut.PromptTokens+sentOut.OutputTokens+chatChars(spec.Messages)/3+spec.Params.MaxTokens+256 <= ctxTok)) {
 				from, said, same = sent.Messages, sentOut.Text, true
 			}
 			spec, on := memoryOnChat(spec, from, said)

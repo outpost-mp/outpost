@@ -440,7 +440,7 @@ func (n *Node) kvNew(ml ModelLoad, modelPath string, rt *runtimeRecord, parallel
 func (n *Node) kvWhyOff(ml ModelLoad, rt *runtimeRecord) string {
 	switch {
 	case !kvMemOK():
-		return "this system has no files in RAM that only the node and llama-server can reach (Linux only), and an unencrypted copy is never put on a disk"
+		return "this system has no files in RAM that only the node and llama-server can reach (they exist on Linux), and an unencrypted copy is never put on a disk"
 	case ml.pooled():
 		return "the model is pooled over several nodes"
 	case ml.MMProj != "":

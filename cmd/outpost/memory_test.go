@@ -147,7 +147,13 @@ func TestMemRideFallsBackPerModel(t *testing.T) {
 	if !r.ok("n1", "m") {
 		t.Fatal("a good ride or a small prompt turned it off")
 	}
-	r.note("n1", "m", 8000, 300) // read almost everything again
+	r.note("n1", "m", 8000, 300) // read almost everything again: once can be another request on the slot
+	r.note("n1", "m", 8000, 7900)
+	r.note("n1", "m", 8000, 300)
+	if !r.ok("n1", "m") {
+		t.Fatal("single misses with a good ride between them turned it off")
+	}
+	r.note("n1", "m", 8000, 300) // twice in a row
 	if r.ok("n1", "m") {
 		t.Fatal("a model that reads the prompt again must fall back")
 	}

@@ -164,8 +164,9 @@ func memoryOnChat(spec InferenceSpec, hist []ChatMessage, answer string) (Infere
 // start. For those the question goes back to a prompt of its own. Kept in
 // memory only; one slow question per model after a controller restart.
 type memRide struct {
-	mu  sync.Mutex
-	bad map[string]bool
+	mu   sync.Mutex
+	bad  map[string]bool
+	miss map[string]int // misses in a row; one can be another request that took the slot in between
 }
 
 // memRideMinTok: below this many prompt tokens a miss costs too little to judge by.
@@ -180,16 +181,24 @@ func (r *memRide) ok(node, model string) bool {
 // note records what a ride reused: chatPrompt is the tokens of the chat prompt
 // it continued, cached the tokens the node did not have to read again.
 func (r *memRide) note(node, model string, chatPrompt, cached int) {
-	if chatPrompt < memRideMinTok || cached >= chatPrompt/2 {
+	if chatPrompt < memRideMinTok {
 		return
 	}
+	k := node + "\x00" + model
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.bad == nil {
-		r.bad = map[string]bool{}
+	if cached >= chatPrompt/2 {
+		delete(r.miss, k)
+		return
 	}
-	if !r.bad[node+"\x00"+model] {
-		r.bad[node+"\x00"+model] = true
+	if r.bad == nil {
+		r.bad, r.miss = map[string]bool{}, map[string]int{}
+	}
+	if r.miss[k]++; r.miss[k] < 2 {
+		return
+	}
+	if !r.bad[k] {
+		r.bad[k] = true
 		log.Printf("memory question: %s reused only %d of %d prompt tokens when it followed a chat with tools; it gets a prompt of its own on that node from now on", model, cached, chatPrompt)
 	}
 }

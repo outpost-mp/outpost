@@ -814,7 +814,7 @@ func TestKVWhyOffNamesTheReason(t *testing.T) {
 	} {
 		got := n.kvWhyOff(c.ml, nil)
 		if !kvMemSupported() {
-			if !strings.Contains(got, "Linux only") {
+			if !strings.Contains(got, "on Linux") {
 				t.Fatalf("off this system: %q", got)
 			}
 			continue
