@@ -316,6 +316,7 @@
                   <span class="pj-mode hidden" id="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="ask" aria-pressed="true" title="Send to the chat">Ask</button><button type="button" data-mode="task" aria-pressed="false" title="Run this message as a task on the cluster: planned, built on nodes and tested">Task</button><button type="button" data-mode="research" aria-pressed="false" title="Research across nodes; the report is saved to the project's Artifacts">Research</button></span>
                   <select id="chat-node" class="chat-pill" aria-label="Which node answers"></select>
                   <button type="button" class="hidden" id="chat-run" aria-pressed="false" tabindex="-1" aria-hidden="true">▶ Run code</button>
+                  <button type="button" class="hidden" id="chat-net" aria-pressed="false" tabindex="-1" aria-hidden="true">Internet for code</button>
                   <span class="grow"></span>
                   <button type="button" class="kbd kbd-btn hide-ph" id="chat-key">Enter</button>
                   <button class="small danger hidden" id="chat-stop">Stop</button>
@@ -622,6 +623,15 @@
         <div class="card">
           <label class="toggle"><input type="checkbox" id="set-localonly"> <span>Keep the cluster off the internet: block every connection outside your network</span></label>
           <p class="hint">Blocks model and llama.cpp downloads from Hugging Face and GitHub, update checks, Claude and OpenRouter, web search and web pages, remote connectors and git remotes outside your network. Nodes on this version follow the switch. Chat, tasks, local models, releases you upload by hand and rollback keep working. Commands that tasks run (tests, package installs) are cut off only on nodes whose sandbox is <b>strict</b>. Private, loopback and Tailscale addresses count as inside your network. <code>OUTPOST_LOCAL_ONLY=1</code> in a service's environment forces it on.</p>
+        </div>
+        <div class="section-head"><h2>Phoning home</h2></div>
+        <div class="card" id="set-ownnet-card">
+          <div class="ownnet-row"><span>Stop model programs, and programs a model runs in a chat, from connecting to the internet on their own</span>
+          <span class="nset-seg" role="group" aria-label="Phoning home" id="set-ownnet"><button type="button" data-v="off">Off</button><button type="button" data-v="on">On</button><button type="button" data-v="chat">Per chat</button></span></div>
+          <p class="hint" id="set-ownnet-mode"></p>
+          <p class="hint"><b>Never blocked:</b> web search, connectors, downloads you start, tasks and their package installs, Claude and OpenRouter, pooling. <b>Always off:</b> usage reporting and update checks by model programs and build tools.</p>
+          <p class="hint hidden" id="set-ownnet-nodes"></p>
+          <p class="hint">Takes effect the next time a model loads. Not covered: vLLM and model servers you attached yourself. To block every connection outside your network, use Local-only mode above.</p>
         </div>
         </div>
         <div class="section-head"><h2>Password</h2></div>

@@ -291,7 +291,16 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 		r.onRun(run.Node)
 	}
 	inputs := append([]FileEntry{inlineEntry(file, []byte(run.Code)), inlineEntry("out/.keep", nil)}, r.inputs...)
-	out, res, err := r.c.runExecJobFilesNoNet(ctx, node, argv, inputs, nil, []string{"out/*"}, "Chat: run "+run.Lang, chatRunTimeout)
+	// The network stays closed unless the chat's owner opened it for this chat (ownnet.go), and even then
+	// not for an answer that holds text from outside, which could have told the model what to send where.
+	runJob := r.c.runExecJobFilesNoNet
+	r.mu.Lock()
+	confinedRun := r.confinedOnly
+	r.mu.Unlock()
+	if !confinedRun && r.c.chatNetOpen(r.ch) {
+		runJob = r.c.runExecJobFilesNet
+	}
+	out, res, err := runJob(ctx, node, argv, inputs, nil, []string{"out/*"}, "Chat: run "+run.Lang, chatRunTimeout)
 	if err != nil {
 		r.c.releaseJobFiles(node, res)
 		run.Error = err.Error()

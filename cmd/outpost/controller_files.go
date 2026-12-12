@@ -107,6 +107,11 @@ func (c *Controller) runExecJobFilesNoNet(ctx context.Context, nodeID string, ar
 	return c.runExecSpecFiles(ctx, nodeID, ExecSpec{Argv: argv, Stream: true, Network: "deny"}, inputs, srcs, collect, label, timeout)
 }
 
+// runExecJobFilesNet is runExecJobFilesNoNet for a chat whose owner opened the network for code the model runs there.
+func (c *Controller) runExecJobFilesNet(ctx context.Context, nodeID string, argv []string, inputs []FileEntry, srcs map[string]string, collect []string, label string, timeout time.Duration) (*ExecOutput, *JobResult, error) {
+	return c.runExecSpecFiles(ctx, nodeID, ExecSpec{Argv: argv, Stream: true, Network: "allow"}, inputs, srcs, collect, label, timeout)
+}
+
 // runExecSpecFiles is runExecJobFiles for a spec the caller built (a built-in helper sets Self).
 func (c *Controller) runExecSpecFiles(ctx context.Context, nodeID string, es ExecSpec, inputs []FileEntry, srcs map[string]string, collect []string, label string, timeout time.Duration) (*ExecOutput, *JobResult, error) {
 	spec, _ := json.Marshal(es)

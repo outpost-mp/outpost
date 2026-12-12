@@ -120,6 +120,7 @@ type Chat struct {
 	MemTries     int      `json:"mem_tries,omitempty"`     // answers that asked for a memory suggestion (memory.go)
 	Connectors   []string `json:"connectors,omitempty"`    // connectors (connectors.go) this chat may use
 	RunCode      bool     `json:"run_code,omitempty"`      // the model may run code on an exec node (chat_run.go)
+	NetOpen      bool     `json:"net_open,omitempty"`      // "Per chat" only: code the model runs here may use the network (ownnet.go); closed at first
 	RunCodeAuto  bool     `json:"run_code_auto,omitempty"` // Run code was on from the start (some node allows commands), not chosen by the owner: quiet when it cannot be used
 	RunOn        string   `json:"run_on,omitempty"`        // while Busy is "running": the node running it
 	Stashes      []string `json:"stashes,omitempty"`       // stashes searched before each answer (stash_chat.go)
@@ -222,6 +223,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/chats/doc-url", c.auth(c.handleChatDocURL))
 	mux.HandleFunc("POST /api/speech/transcribe", c.auth(c.handleSpeechTranscribe))
 	mux.HandleFunc("POST /api/chats/{id}/runcode", c.auth(c.handleChatRunCode))
+	mux.HandleFunc("POST /api/chats/{id}/netopen", c.auth(c.handleChatNetOpen))
 	mux.HandleFunc("POST /api/setting-offer", c.auth(c.handleSettingOffer))
 	mux.HandleFunc("POST /api/chats/{id}/stash", c.auth(c.handleChatStash))
 	mux.HandleFunc("GET /api/chats/{id}/run-file", c.auth(c.handleChatRunFile))
@@ -336,6 +338,7 @@ type chatReq struct {
 	ReplyTo string        `json:"reply_to"` // a message of this chat to quote (follow-ups only)
 	// Instructions (new chats only): nil takes the default from Settings.
 	Instructions *string  `json:"instructions"`
+	NetOpen      bool     `json:"net_open"`   // new chats only: the owner opened the network for code the model runs (Per chat setting; ownnet.go)
 	RunCode      *bool    `json:"run_code"`   // new chats only: nil takes the owner's default (off until they switched Run code on); true or false decides
 	Need         string   `json:"need"`       // coding | vision | general: answer for this need (Auto only)
 	Stashes      []string `json:"stashes"`    // new chats only: stashes to search
@@ -426,6 +429,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		// and project conversations (runCodeDefault). Nothing turns it on for them.
 		ch.RunCode = c.runCodeDefault(ch.Owner)
 	}
+	ch.NetOpen = req.NetOpen && c.ownNetMode() == ownNetChat
 	if req.Instructions != nil {
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	} else {
