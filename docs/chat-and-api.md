@@ -18,7 +18,7 @@ models show their reasoning folded away, and each answer notes the node, model a
 sends and Shift+Enter adds a line; in every message box a new line after `1.`, `-` or `*` continues the list (a new line on an empty item ends it, Tab and Shift+Tab indent and outdent a list line), a new line after an opening ``` adds the closing fence, typing `` ` ``, `*` or `_` over selected text wraps it, **Ctrl+B** / **Ctrl+I** make bold and italic, pasting a link over selected text makes a Markdown link, and the Up arrow in an empty box brings back the last text typed there (Settings → Appearance, or the key badge next to Send, switches to **Ctrl+Enter** sends; the choice is kept in this browser; on a phone Enter always adds a new line and the **Send** button sends; the model list shows just the chosen model with a **Change** link, and the page follows the on-screen keyboard), **Stop** ends a reply, and **Make this a task…** in the chat's sidebar menu (right-click or ⋯) copies the conversation into a new task, and the **Ask | Task** switch next to the model box runs a single message as a task (see `using-tasks.md`). Chats are
 kept on the controller (`chats/`, up to 500); a long chat sends only the newest messages that fit the
 model's context. Chat only uses a free model slot: while a task keeps every node busy, a message waits
-up to 5 minutes and then says so. With no node online and no model loaded (and no cloud key for a planner),
+up to 5 minutes and then says so (the waiting line in the answer says so too). With no node online and no model loaded (and no cloud key for a planner),
 nothing waits: Send says so at once and points to the Nodes page. It never interrupts task work and costs no Claude money, unless
 you turn on web search below.
 
