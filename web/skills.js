@@ -145,7 +145,7 @@ function skEditorHTML(s) {
 
 function skRender() {
   skKeepText();
-  setHTML('sk-root', `<div class="sk-page"><div class="section-head"><h2>Skills</h2><span class="muted">Instructions a chat loads when it needs them</span></div>
+  setHTML('sk-root', `<div class="sk-page"><div class="section-head page-head"><h2>Skills</h2><span class="muted">Instructions a chat loads when it needs them</span></div>
     <div class="sk-grid${skState.sel || skState.newDraft ? ' has-sel' : ''}"><div class="sk-list">${skListHTML()}</div><div class="sk-detail"><a class="sk-back" href="#/skills" data-sk-act="back">‹ All skills</a>${skDetailHTML()}</div></div></div>`);
 }
 

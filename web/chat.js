@@ -148,7 +148,7 @@ function chatPickRender() {
   const specific = ready ? `<div class="mpick"><button type="button" class="link-btn" data-specific="1" aria-expanded="${chatSpecific}">${picked ? `Using ${esc(label)} · change…` : 'Pick a specific model…'}</button>${chatSpecific ? `<div class="mpick-list">${rows}${chatLoadMore()}</div>` : ''}</div>` : '';
   // A project page picks who answers in the box under the text (Ask | Task | Research and the model list), so it shows no cards.
   const pickHTML = chatProject ? `<p class="hint chat-ready">${ready} ${ready === 1 ? 'model' : 'models'} ready</p>`
-    : `<div class="chat-pick-h"><span>Answer with</span><span class="grow"></span><span>${ready} ${ready === 1 ? 'model' : 'models'} ready</span></div><div class="chat-pick">${lead.join('')}${specific}</div>`;
+    : `<h1 class="new-title chat-hello">What should the cluster work on?</h1><div class="chat-pick-h"><span>Answer with</span><span class="grow"></span><span>${ready} ${ready === 1 ? 'model' : 'models'} ready</span></div><div class="chat-pick">${lead.join('')}${specific}</div>`;
   setHTML('chat-msgs', pjEmptyHead() + pickHTML
     + (pjMode === 'task' ? startersHTML() : '')
     + (ready ? '' : (setupCardHTML() || (() => {

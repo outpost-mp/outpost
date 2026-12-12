@@ -48,7 +48,8 @@ All of these exist in `web/style.css`. Reuse them. Do not add a one-off style fo
 | Primary action (one per view or dialog) | `button.primary` (solid blue) |
 | Other actions | plain `button`, or `button.small` in dense rows |
 | Dangerous action | `button.danger` |
-| A page's title and tools | `.section-head` (small upper-case muted title, optional muted `.sub`, `.spacer`, buttons on the right). Artifacts and Scheduled use `h1` styled the same way. |
+| A page's title and tools | `.section-head.page-head` (20 px sentence-case title, optional muted `.sub`, `.spacer`, full-size buttons on the right). Artifacts and Scheduled use `h1` styled the same way. Every top-level page has one. |
+| A heading inside a page | `.section-head` (small upper-case muted title, optional `.sub`, `.spacer`, buttons) |
 | A group of related controls | `.card` (panel color, 1 px `--line` border, 10 px radius) |
 | Status | `pill('state')` from `app.js`, never a hand-written span |
 | Count in the sidebar | `.badge` (`.badge.warn` for attention, `.badge.upd` for updates) |

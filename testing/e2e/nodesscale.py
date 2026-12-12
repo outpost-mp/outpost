@@ -37,7 +37,7 @@ async def main():
             assert await pg.locator(".strip > div").count() == 6
             assert await pg.locator(".nv-box.dense").count() == 0
             assert await pg.locator("[data-node-view=grid]").count() == 0 and await pg.locator(".gc").count() == 0, "the Grid view is gone"
-            assert await pg.locator("#node-view-toggle").is_hidden(), "no view switch unless the Detailed list is turned on"
+            assert await pg.locator("[data-node-view=detail]").is_hidden(), "no Detailed list choice unless the Detailed list is turned on"  # List / Settings always show since #568
             # many nodes: compact one-line rows grouped into Needs attention / Healthy / Offline
             count["n"] = N
             await pg.evaluate("refresh()"); await pg.wait_for_selector(".nv-box.dense"); await pg.wait_for_timeout(1000)
