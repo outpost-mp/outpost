@@ -194,7 +194,7 @@ func webpToPNG(raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Width*cfg.Height > 40_000_000 { // checked before decoding, so a small file cannot claim a huge picture
+	if cfg.Width*cfg.Height > 16_000_000 { // checked before decoding, so a small file cannot claim a huge picture
 		return nil, fmt.Errorf("%dx%d pixels is too large", cfg.Width, cfg.Height)
 	}
 	img, err := webp.Decode(bytes.NewReader(raw))

@@ -104,42 +104,57 @@ func (r *codeRunner) setOutside() {
 	r.mu.Unlock()
 }
 
+// maxRunOrigTotal caps the uploaded files one answer's runs get as they are; past it, files go as text
+// only. All inputs travel inline in one job message, so this keeps it well under the node's read limit.
+const maxRunOrigTotal = 32 << 20
+
 // newCodeRunner returns nil when the chat does not run code.
 func (c *Controller) newCodeRunner(ch *Chat, onRun func(string)) *codeRunner {
 	ch.mu.Lock()
-	defer ch.mu.Unlock()
 	if !ch.RunCode {
+		ch.mu.Unlock()
 		return nil
 	}
 	r := &codeRunner{c: c, ch: ch, onRun: onRun, auto: ch.RunCodeAuto, confinedOnly: ch.RunCodeAuto}
-	used := map[string]bool{}
+	var docs []DocInfo
 	for _, m := range ch.Messages {
-		for _, d := range m.Docs {
-			base := "files/" + strings.ReplaceAll(filepath.Base(d.Name), " ", "_")
-			// The uploaded file itself, so code can edit a Word, Excel or CSV file in place (kept since 2026-12-12).
-			if orig := ch.docOrig(d); orig != nil && !used[base] {
-				used[base] = true
-				r.inputs = append(r.inputs, inlineEntry(base, orig))
-				r.names = append(r.names, base)
-				if d.Kind == "csv" || d.Kind == "text" {
-					continue // its text is the file
+		docs = append(docs, m.Docs...)
+	}
+	ch.mu.Unlock()
+	// The files are read without the chat's lock: they are written once and never changed.
+	used := map[string]bool{}
+	origLeft := int64(maxRunOrigTotal)
+	for i := len(docs) - 1; i >= 0; i-- { // newest first, so the newest files keep their originals when the cap is reached
+		d := docs[i]
+		var ins []FileEntry
+		var names []string
+		add := func(name string, data []byte) {
+			used[name] = true
+			ins, names = append(ins, inlineEntry(name, data)), append(names, name)
+		}
+		base := "files/" + strings.ReplaceAll(filepath.Base(d.Name), " ", "_")
+		textToo := true
+		// The uploaded file itself, so code can edit a Word, Excel or CSV file in place (kept since 2026-12-12).
+		if !used[base] && d.Orig != "" && !strings.ContainsAny(d.Orig, `/\`) {
+			if st, err := os.Stat(filepath.Join(ch.docsDir(), d.Orig)); err == nil && st.Size() <= origLeft {
+				if orig := ch.docOrig(d); orig != nil {
+					origLeft -= int64(len(orig))
+					add(base, orig)
+					textToo = d.Kind != "csv" && d.Kind != "text" // otherwise its text is the file
 				}
 			}
-			name := base
-			if d.Kind != "csv" && d.Kind != "text" || used[name] {
-				name += ".txt"
-			}
-			if used[name] || d.File == "" {
-				continue
-			}
-			text := ch.docText(d)
-			if strings.HasPrefix(text, "(the text of this document") {
-				continue
-			}
-			used[name] = true
-			r.inputs = append(r.inputs, inlineEntry(name, []byte(text)))
-			r.names = append(r.names, name)
 		}
+		name := base
+		if d.Kind != "csv" && d.Kind != "text" || used[name] {
+			name += ".txt"
+		}
+		if textToo && !used[name] && d.File != "" {
+			if text := ch.docText(d); !strings.HasPrefix(text, "(the text of this document") {
+				add(name, []byte(text))
+			}
+		}
+		// Kept in the order the files were sent.
+		r.inputs, r.names = append(ins, r.inputs...), append(names, r.names...)
 	}
 	return r
 }
@@ -436,21 +451,34 @@ const runsSummaryHead = "[Code run for this answer:"
 // stripFakeRunSummary removes run summary blocks a model wrote into its own answer: the real summary
 // is added to the history by Outpost, never shown, so one in the answer text is always a copy.
 func stripFakeRunSummary(s string) string {
+	out := s
 	for {
-		i := strings.Index(s, runsSummaryHead)
+		i := strings.Index(out, runsSummaryHead+"\n- ")
 		if i < 0 {
-			return s
+			break
 		}
-		// The block ends at the first "]" that ends a line (its output is on one line), or at the end.
-		end := len(s)
-		if j := strings.Index(s[i:], "]\n"); j >= 0 {
-			end = i + j + 1
-		} else if strings.HasSuffix(strings.TrimSpace(s), "]") {
-			end = len(strings.TrimSpace(s))
+		// The block is the header, then "- " lines (each run's output is on one line); it ends with the
+		// first such line whose last character is "]". Anything else is not a copied block: keep it.
+		lines := strings.Split(out[i:], "\n")
+		end := -1
+		for k := 1; k < len(lines); k++ {
+			if !strings.HasPrefix(lines[k], "- ") {
+				break
+			}
+			if strings.HasSuffix(strings.TrimRight(lines[k], " "), "]") && (k+1 == len(lines) || !strings.HasPrefix(lines[k+1], "- ")) {
+				end = k
+				break
+			}
 		}
-		before, after := strings.TrimSpace(s[:i]), strings.TrimSpace(s[end:])
-		s = strings.TrimSpace(before + "\n\n" + after)
+		if end < 0 {
+			break
+		}
+		out = strings.TrimSpace(strings.TrimSpace(out[:i]) + "\n\n" + strings.TrimSpace(strings.Join(lines[end+1:], "\n")))
 	}
+	if out == "" { // nothing but the copy: leave it rather than show an empty answer
+		return s
+	}
+	return out
 }
 
 // runsSummary is what later turns see of an answer's runs.

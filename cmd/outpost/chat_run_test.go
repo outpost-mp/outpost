@@ -184,7 +184,11 @@ func TestStripFakeRunSummary(t *testing.T) {
 		"Done.\n\n[Code run for this answer:\n- python on n1: exit 0, output: NET 200]":           "Done.",
 		"[Code run for this answer:\n- python on n1: exit 0, output: [1, 2]]\nIt printed [1, 2].": "It printed [1, 2].",
 		"No block here [x]": "No block here [x]",
-		"A\n[Code run for this answer:\n- python on n1: exit 0]\nB\n[Code run for this answer:\n- go]": "A\n\nB",
+		"A\n[Code run for this answer:\n- python on n1: exit 0]\nB\n[Code run for this answer:\n- go: x]": "A\n\nB",
+		"[Code run for this answer:\n- python on n1: exit 0, output: [1]\n- go on n1: exit 0]\nok":        "ok",
+		"[Code run for this answer:\n- python on n1: exit 0, output: 42] So it is 42.":                    "[Code run for this answer:\n- python on n1: exit 0, output: 42] So it is 42.",
+		"The header is [Code run for this answer: and then\nx = [1]\nmore":                                "The header is [Code run for this answer: and then\nx = [1]\nmore",
+		"[Code run for this answer:\n- python on n1: exit 0]":                                             "[Code run for this answer:\n- python on n1: exit 0]",
 	} {
 		if got := stripFakeRunSummary(in); got != want {
 			t.Errorf("%q: got %q, want %q", in, got, want)

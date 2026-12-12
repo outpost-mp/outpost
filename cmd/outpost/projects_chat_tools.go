@@ -108,7 +108,7 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 		return "error: the arguments are not a JSON object: " + err.Error()
 	}
 	s := func(k string) string { v, _ := args[k].(string); return v }
-	if pr.fromGit && call.Name != "read_thread" && call.Name != "web_search" && call.Name != "read_page" && call.Name != "list_artifacts" && call.Name != "read_artifact" {
+	if pr.fromGit && call.Name != "read_thread" && call.Name != "web_search" && call.Name != "read_page" {
 		pr.outside = true
 	}
 	if pr.web != nil && (call.Name == "web_search" || call.Name == "read_page") {

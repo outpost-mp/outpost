@@ -325,7 +325,7 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 				out.ToolCalls, out.Text = wireCalls(tc), rest
 			}
 		}
-		if len(out.ToolCalls) == 0 && !final && ts.run != nil && !faked && strings.Contains(out.Text, runsSummaryHead) && len(ts.run.done()) == runsBefore {
+		if len(out.ToolCalls) == 0 && !final && round+1 < rounds && ts.run != nil && !faked && strings.Contains(out.Text, runsSummaryHead) && len(ts.run.done()) == runsBefore {
 			// The model copied an earlier turn's run summary instead of running anything (live lab run,
 			// 2026-12-12): that block claims a run that did not happen. Ask once for a real call.
 			faked = true

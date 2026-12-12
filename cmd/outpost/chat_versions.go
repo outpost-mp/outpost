@@ -242,6 +242,8 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 	if err := c.chatRoomLocked(nc.Owner, false); err != nil {
 		c.chatMu.Unlock()
 		os.RemoveAll(filepath.Join(nc.dir, nc.ID+"-images"))
+		os.RemoveAll(nc.docsDir())
+		os.RemoveAll(nc.runsDir())
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
