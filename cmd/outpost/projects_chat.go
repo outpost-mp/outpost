@@ -568,6 +568,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	pr := newProjectReads(repo)
 	pr.fromGit = p.GitURL != ""
+	pr.withArtifacts(p.artifactsDir())
 	if pc.conv != nil && pc.conv.parentID() == "" { // threads are read by the project chat only
 		pr.thread = func(ref string) string { return c.threadTranscript(p, uid, ref) }
 	}
@@ -593,7 +594,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	defer onNote(nil)
 	var text string
-	resp, err := projectToolLoop(ctx, step, system+projectToolsHelp+webHelp, user, maxOut, resCap, budget, pr, onNote)
+	resp, err := projectToolLoop(ctx, step, system+projectToolsHelp+pr.artifactsHelp()+webHelp, user, maxOut, resCap, budget, pr, onNote)
 	if errors.Is(err, errAgentUnsupported) && ctx.Err() == nil {
 		// No tools: put the files the owner's message names in front of the model.
 		u := user

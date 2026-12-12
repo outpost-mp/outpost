@@ -7,15 +7,19 @@ package main
 // bytes inside the inference request and keep nothing.
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/image/webp"
 )
 
 const (
@@ -57,6 +61,14 @@ func decodeImages(in []imageUpload) ([]llmImage, error) {
 		media := http.DetectContentType(raw)
 		if _, ok := imageExt[media]; !ok {
 			return nil, fmt.Errorf("%s: only PNG, JPEG, WebP and GIF images are supported", u.Name)
+		}
+		if media == "image/webp" {
+			// llama-server cannot read WebP ("Failed to load image"), so it is turned into PNG once, here.
+			png, err := webpToPNG(raw)
+			if err != nil {
+				return nil, fmt.Errorf("%s: this WebP image could not be read (%v); try PNG or JPEG", u.Name, err)
+			}
+			raw, media = png, "image/png"
 		}
 		out = append(out, llmImage{Media: media, B64: base64.StdEncoding.EncodeToString(raw)})
 	}
@@ -103,6 +115,11 @@ func (t *Task) roundImages() []llmImage {
 		}
 		media := http.DetectContentType(raw)
 		if _, ok := imageExt[media]; ok {
+			if media == "image/webp" { // saved before WebP uploads were turned into PNG
+				if png, err := webpToPNG(raw); err == nil {
+					raw, media = png, "image/png"
+				}
+			}
 			out = append(out, llmImage{Media: media, B64: base64.StdEncoding.EncodeToString(raw)})
 		}
 	}
@@ -168,4 +185,28 @@ func (c *Controller) handleTaskImage(w http.ResponseWriter, r *http.Request) {
 // readJSONBody decodes a request that may carry images (larger limit).
 func readJSONBody(w http.ResponseWriter, r *http.Request, v any) error {
 	return json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImageBodyBytes)).Decode(v)
+}
+
+// webpToPNG decodes a WebP picture (lossy, lossless or with alpha; animated files are refused by the
+// decoder) and encodes it as PNG. The PNG must still fit the per-image limit.
+func webpToPNG(raw []byte) ([]byte, error) {
+	cfg, err := webp.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Width*cfg.Height > 16_000_000 { // checked before decoding, so a small file cannot claim a huge picture
+		return nil, fmt.Errorf("%dx%d pixels is too large", cfg.Width, cfg.Height)
+	}
+	img, err := webp.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	if buf.Len() > maxImageBytes {
+		return nil, fmt.Errorf("it is larger than %d MB as PNG", maxImageBytes>>20)
+	}
+	return buf.Bytes(), nil
 }

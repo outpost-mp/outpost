@@ -227,6 +227,9 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, d := range m.Docs {
 			copyChatImage(filepath.Join(ch.docsDir(), d.File), filepath.Join(nc.docsDir(), d.File))
+			if d.Orig != "" {
+				copyChatImage(filepath.Join(ch.docsDir(), d.Orig), filepath.Join(nc.docsDir(), d.Orig))
+			}
 		}
 		for _, r := range m.Runs {
 			for _, f := range r.Files {
@@ -239,6 +242,8 @@ func (c *Controller) handleChatBranch(w http.ResponseWriter, r *http.Request) {
 	if err := c.chatRoomLocked(nc.Owner, false); err != nil {
 		c.chatMu.Unlock()
 		os.RemoveAll(filepath.Join(nc.dir, nc.ID+"-images"))
+		os.RemoveAll(nc.docsDir())
+		os.RemoveAll(nc.runsDir())
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}

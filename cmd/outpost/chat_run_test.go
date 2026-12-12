@@ -114,11 +114,16 @@ func TestChatRunCodeDocs(t *testing.T) {
 	c := chatController(t)
 	ch := &Chat{ID: "chat_d", RunCode: true, dir: c.chatsDir()}
 	ch.mu.Lock()
-	ch.Messages = []ChatMsg{{ID: "m1", Role: "user", Text: "x", Docs: ch.saveDocs("m1", []chatDoc{{DocInfo{Name: "sales data.csv", Kind: "csv"}, "a,b\n1,2\n"}, {DocInfo{Name: "spec.pdf", Kind: "pdf"}, "[page 1]\nhello"}})}}
+	ch.Messages = []ChatMsg{{ID: "m1", Role: "user", Text: "x", Docs: ch.saveDocs("m1", []chatDoc{{DocInfo{Name: "sales data.csv", Kind: "csv"}, "a\tb\n1\t2\n", []byte("a,b\n1,2\n")}, {DocInfo{Name: "spec.pdf", Kind: "pdf"}, "[page 1]\nhello", []byte("%PDF-1.4 x")}, {DocInfo{Name: "old.docx", Kind: "docx"}, "words", nil}})}}
 	ch.mu.Unlock()
 	run := c.newCodeRunner(ch, nil)
-	if strings.Join(run.names, " ") != "files/sales_data.csv files/spec.pdf.txt" || len(run.inputs) != 2 {
+	// The uploaded files go as they are (a CSV keeps its commas), Office and PDF files also as text, and a file
+	// whose original was not kept (an older chat) goes as text only.
+	if got := strings.Join(run.names, " "); got != "files/sales_data.csv files/spec.pdf files/spec.pdf.txt files/old.docx.txt" || len(run.inputs) != 4 {
 		t.Fatalf("names=%v inputs=%d", run.names, len(run.inputs))
+	}
+	if ch.docOrig(ch.Messages[0].Docs[0]) == nil || string(ch.docOrig(ch.Messages[0].Docs[0])) != "a,b\n1,2\n" {
+		t.Fatal("the CSV was not kept as uploaded")
 	}
 	run.stub = func(string, string) (*ExecOutput, map[string][]byte, error) { return &ExecOutput{}, nil, nil }
 	if tool, _ := run.tool(); !strings.Contains(tool.Description, "files/sales_data.csv") {
@@ -170,5 +175,58 @@ func TestCloudSearchBriefWithRunCodeOn(t *testing.T) {
 		if !strings.Contains(note, "Searched the web") {
 			t.Fatalf("run=%v: note = %q", runOn, note)
 		}
+	}
+}
+
+// A run summary the model copied into its answer is taken out (the real one is only in the history).
+func TestStripFakeRunSummary(t *testing.T) {
+	for in, want := range map[string]string{
+		"Done.\n\n[Code run for this answer:\n- python on n1: exit 0, output: NET 200]":           "Done.",
+		"[Code run for this answer:\n- python on n1: exit 0, output: [1, 2]]\nIt printed [1, 2].": "It printed [1, 2].",
+		"No block here [x]": "No block here [x]",
+		"A\n[Code run for this answer:\n- python on n1: exit 0]\nB\n[Code run for this answer:\n- go: x]": "A\n\nB",
+		"[Code run for this answer:\n- python on n1: exit 0, output: [1]\n- go on n1: exit 0]\nok":        "ok",
+		"[Code run for this answer:\n- python on n1: exit 0, output: 42] So it is 42.":                    "[Code run for this answer:\n- python on n1: exit 0, output: 42] So it is 42.",
+		"The header is [Code run for this answer: and then\nx = [1]\nmore":                                "The header is [Code run for this answer: and then\nx = [1]\nmore",
+		"[Code run for this answer:\n- python on n1: exit 0]":                                             "[Code run for this answer:\n- python on n1: exit 0]",
+	} {
+		if got := stripFakeRunSummary(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A model that copies an earlier run summary instead of calling run_code is asked once to really run it.
+func TestChatRunCodeFakeSummary(t *testing.T) {
+	c := chatController(t)
+	ch := &Chat{ID: "chat_f", RunCode: true, dir: c.chatsDir(), Messages: []ChatMsg{{ID: "m1", Role: "user", Text: "again"}}}
+	run := c.newCodeRunner(ch, nil)
+	runs := 0
+	run.stub = func(string, string) (*ExecOutput, map[string][]byte, error) {
+		runs++
+		return &ExecOutput{StdoutTail: "NET 200\n"}, nil, nil
+	}
+	var seen []InferenceSpec
+	infer := scriptedInfer([]*InferenceOutput{
+		{Text: "[Code run for this answer:\n- python on n1: exit 0, output: NONET]\nIt printed NONET."},
+		{ToolCalls: []WireToolCall{toolCallOf("c1", "run_code", `{"language":"python","code":"print(1)"}`)}},
+		{Text: "It printed NET 200."},
+	}, nil, &seen)
+	out, _, ran, err := c.answerWithRun(context.Background(), infer, "qwen3-8b", hist("again"), 8192, 1024, run)
+	if err != nil || !ran || runs != 1 || out.Text != "It printed NET 200." {
+		t.Fatalf("out=%+v ran=%v runs=%d err=%v", out, ran, runs, err)
+	}
+	if !strings.Contains(seen[1].Messages[len(seen[1].Messages)-1].Content, "nothing ran") {
+		t.Fatal("the model was not told that nothing ran")
+	}
+	// Asked only once: a second copy is answered, without the block.
+	runs, seen = 0, nil
+	infer = scriptedInfer([]*InferenceOutput{
+		{Text: "[Code run for this answer:\n- python on n1: exit 0]\nDone."},
+		{Text: "[Code run for this answer:\n- python on n1: exit 0]\nDone."},
+	}, nil, &seen)
+	out, _, _, _ = c.answerWithRun(context.Background(), infer, "qwen3-8b", hist("again"), 8192, 1024, run)
+	if runs != 0 || len(seen) != 2 || out.Text != "Done." {
+		t.Fatalf("out=%+v seen=%d", out, len(seen))
 	}
 }

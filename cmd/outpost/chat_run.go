@@ -104,33 +104,57 @@ func (r *codeRunner) setOutside() {
 	r.mu.Unlock()
 }
 
+// maxRunOrigTotal caps the uploaded files one answer's runs get as they are; past it, files go as text
+// only. All inputs travel inline in one job message, so this keeps it well under the node's read limit.
+const maxRunOrigTotal = 32 << 20
+
 // newCodeRunner returns nil when the chat does not run code.
 func (c *Controller) newCodeRunner(ch *Chat, onRun func(string)) *codeRunner {
 	ch.mu.Lock()
-	defer ch.mu.Unlock()
 	if !ch.RunCode {
+		ch.mu.Unlock()
 		return nil
 	}
 	r := &codeRunner{c: c, ch: ch, onRun: onRun, auto: ch.RunCodeAuto, confinedOnly: ch.RunCodeAuto}
-	used := map[string]bool{}
+	var docs []DocInfo
 	for _, m := range ch.Messages {
-		for _, d := range m.Docs {
-			name := d.Name
-			if d.Kind != "csv" && d.Kind != "text" {
-				name += ".txt"
-			}
-			name = "files/" + strings.ReplaceAll(filepath.Base(name), " ", "_")
-			if used[name] || d.File == "" {
-				continue
-			}
-			text := ch.docText(d)
-			if strings.HasPrefix(text, "(the text of this document") {
-				continue
-			}
+		docs = append(docs, m.Docs...)
+	}
+	ch.mu.Unlock()
+	// The files are read without the chat's lock: they are written once and never changed.
+	used := map[string]bool{}
+	origLeft := int64(maxRunOrigTotal)
+	for i := len(docs) - 1; i >= 0; i-- { // newest first, so the newest files keep their originals when the cap is reached
+		d := docs[i]
+		var ins []FileEntry
+		var names []string
+		add := func(name string, data []byte) {
 			used[name] = true
-			r.inputs = append(r.inputs, inlineEntry(name, []byte(text)))
-			r.names = append(r.names, name)
+			ins, names = append(ins, inlineEntry(name, data)), append(names, name)
 		}
+		base := "files/" + strings.ReplaceAll(filepath.Base(d.Name), " ", "_")
+		textToo := true
+		// The uploaded file itself, so code can edit a Word, Excel or CSV file in place (kept since 2026-12-12).
+		if !used[base] && d.Orig != "" && !strings.ContainsAny(d.Orig, `/\`) {
+			if st, err := os.Stat(filepath.Join(ch.docsDir(), d.Orig)); err == nil && st.Size() <= origLeft {
+				if orig := ch.docOrig(d); orig != nil {
+					origLeft -= int64(len(orig))
+					add(base, orig)
+					textToo = d.Kind != "csv" && d.Kind != "text" // otherwise its text is the file
+				}
+			}
+		}
+		name := base
+		if d.Kind != "csv" && d.Kind != "text" || used[name] {
+			name += ".txt"
+		}
+		if textToo && !used[name] && d.File != "" {
+			if text := ch.docText(d); !strings.HasPrefix(text, "(the text of this document") {
+				add(name, []byte(text))
+			}
+		}
+		// Kept in the order the files were sent.
+		r.inputs, r.names = append(ins, r.inputs...), append(names, r.names...)
 	}
 	return r
 }
@@ -188,7 +212,7 @@ func (r *codeRunner) tool() (agentTool, bool) {
 		"Go: a single main package file. Python: only the standard library and what the machine has installed.",
 		strings.Join(langs, ", "), int(chatRunTimeout.Seconds()))
 	if len(r.names) > 0 {
-		desc += " The user's attached documents are readable as text at: " + strings.Join(r.names, ", ") + "."
+		desc += " The user's attached files are at: " + strings.Join(r.names, ", ") + " (a name ending in .txt is the text Outpost read from the file of the same name; edit the file itself, and write the result to out/)."
 	}
 	return agentTool{Name: "run_code", Description: desc, Params: objSchema([]string{"language", "code"}, map[string]any{
 		"language": map[string]any{"type": "string", "enum": langs, "description": "the language of the code"},
@@ -419,13 +443,51 @@ func (r *codeRunner) done() []CodeRun {
 	return append([]CodeRun(nil), r.runs...)
 }
 
+// runsSummaryHead starts the block later turns see of an answer's runs. A model sometimes copies it
+// instead of calling run_code; chatWithToolset asks again then, and stripFakeRunSummary keeps a copy
+// out of the answer.
+const runsSummaryHead = "[Code run for this answer:"
+
+// stripFakeRunSummary removes run summary blocks a model wrote into its own answer: the real summary
+// is added to the history by Outpost, never shown, so one in the answer text is always a copy.
+func stripFakeRunSummary(s string) string {
+	out := s
+	for {
+		i := strings.Index(out, runsSummaryHead+"\n- ")
+		if i < 0 {
+			break
+		}
+		// The block is the header, then "- " lines (each run's output is on one line); it ends with the
+		// first such line whose last character is "]". Anything else is not a copied block: keep it.
+		lines := strings.Split(out[i:], "\n")
+		end := -1
+		for k := 1; k < len(lines); k++ {
+			if !strings.HasPrefix(lines[k], "- ") {
+				break
+			}
+			if strings.HasSuffix(strings.TrimRight(lines[k], " "), "]") && (k+1 == len(lines) || !strings.HasPrefix(lines[k+1], "- ")) {
+				end = k
+				break
+			}
+		}
+		if end < 0 {
+			break
+		}
+		out = strings.TrimSpace(strings.TrimSpace(out[:i]) + "\n\n" + strings.TrimSpace(strings.Join(lines[end+1:], "\n")))
+	}
+	if out == "" { // nothing but the copy: leave it rather than show an empty answer
+		return s
+	}
+	return out
+}
+
 // runsSummary is what later turns see of an answer's runs.
 func runsSummary(runs []CodeRun) string {
 	if len(runs) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\n[Code run for this answer:")
+	b.WriteString("\n\n" + runsSummaryHead)
 	for _, r := range runs {
 		fmt.Fprintf(&b, "\n- %s on %s: ", r.Lang, firstNonEmpty(r.Node, "no node"))
 		if r.Error != "" {

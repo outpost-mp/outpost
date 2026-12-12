@@ -533,8 +533,9 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   renames files, when the planner is Claude or OpenRouter (it costs money), and when you have
   already seen a plan and asked for changes. **Start as task** keeps the usual plan review.
   Before answering it can **read the project's files** with read-only tools: list files, read a file
-  or a range of lines, search (plain text or a regular expression) and outline (declarations only),
-  at most 12 calls per answer. Each call shows as a chip above the answer ("Read src/app.go 1-80");
+  or a range of lines, search (plain text or a regular expression) and outline (declarations only), and, when the project's
+  **Artifacts** hold files, list and read those too (`list_artifacts`, `read_artifact`; PDF, Word, Excel and other documents
+  as their text; chips say "Read Artifacts/prices.csv"), at most 12 calls per answer. Each call shows as a chip above the answer ("Read src/app.go 1-80");
   file names and `path:line` references in the answer are links that open a read-only viewer at that
   line (the **Files** list opens it too). Files hidden by `.outpostignore` stay hidden. It still cannot
   change files or run commands; tasks do that. Models that cannot call tools (llama-server without tool

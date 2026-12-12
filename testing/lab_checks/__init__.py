@@ -65,7 +65,7 @@ class Ctx:
             if code != 200:
                 self._opener = None
                 raise AssertionError(f"sign-in returned {code}: {str(res)[:120]}")
-            self.later(lambda: self._session("POST", "/api/logout", {}), "sign out")
+            self._signed_in = True  # signed out in cleanup() after every other step: a restore may still need the sign-in
         code, res = self._session(method, path, body, timeout)
         if code != want:
             raise AssertionError(f"{method} {path} (signed in) returned {code}, expected {want}: {str(res)[:200]}")
@@ -109,6 +109,12 @@ class Ctx:
                 fn()
             except Exception as e:  # keep going: one stuck item must not leave the rest behind
                 bad.append(f"cleanup {label or fn}: {e}")
+        if getattr(self, "_signed_in", False):
+            self._signed_in = False
+            try:
+                self._session("POST", "/api/logout", {})
+            except Exception:
+                pass
         return bad
 
     def online(self):

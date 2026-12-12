@@ -60,6 +60,8 @@ type projectReads struct {
 	// written; outside says one of them went into this answer (it is then treated like a web page).
 	fromGit bool
 	outside bool
+	// arts is the project's Artifacts folder, read by list_artifacts and read_artifact; "" when it holds nothing (projects_chat_artifacts.go).
+	arts string
 }
 
 // tools is what the model is offered: the read tools, plus the web tools when web search is on.
@@ -67,6 +69,9 @@ func (pr *projectReads) tools() []agentTool {
 	t := projectReadTools
 	if pr.thread != nil {
 		t = append(append([]agentTool(nil), t...), threadReadTool)
+	}
+	if pr.arts != "" {
+		t = append(append([]agentTool(nil), t...), toolListArtifacts, toolReadArtifact)
 	}
 	if pr.web == nil {
 		return t
@@ -125,6 +130,9 @@ func (pr *projectReads) run(call toolCall, resCap int) string {
 			return i
 		}
 		return 0
+	}
+	if out, ok := pr.runArtifactTool(call.Name, s, n, resCap); ok {
+		return out
 	}
 	switch call.Name {
 	case "read_thread":

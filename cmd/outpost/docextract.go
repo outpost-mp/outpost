@@ -47,6 +47,7 @@ type DocInfo struct {
 	Cut     bool   `json:"cut,omitempty"`     // the text was longer than maxDocText
 	Warning string `json:"warning,omitempty"` // e.g. no text layer
 	File    string `json:"file,omitempty"`    // where the text is kept (chat docs)
+	Orig    string `json:"orig,omitempty"`    // where the uploaded file itself is kept (chat docs), for Run code (chat_run.go)
 	Web     bool   `json:"web,omitempty"`     // fetched from a link: text an outsider may have written
 }
 
