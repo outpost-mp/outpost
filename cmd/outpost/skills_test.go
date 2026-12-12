@@ -513,3 +513,60 @@ func TestDamagedSkillIndexIsKept(t *testing.T) {
 		t.Fatalf("damaged index not kept aside: %v", m)
 	}
 }
+
+// The owner's rule (2026-12-12): a skill an admin shared stays shared when that admin later becomes a
+// plain user or the account is turned off. The former admin still owns it, but sharing is an admin's switch.
+func TestSharedSkillOutlivesItsAdmin(t *testing.T) {
+	c := skillsFixture(t)
+	second := &User{ID: "u2", Name: "pat", Role: roleAdmin, Created: time.Now()}
+	c.users = append(c.users, second)
+	sam := c.users[1]
+	_, out, _ := skillCall(t, c, second, "POST", "/api/skills", map[string]any{"files": map[string]string{"SKILL.md": skillMD("pats", "d")}})
+	id := out["skill"].(map[string]any)["id"].(string)
+	if code, _, body := skillCall(t, c, second, "POST", "/api/skills/"+id, map[string]any{"shared": true}); code != 200 {
+		t.Fatalf("share %d %s", code, body)
+	}
+	sees := func(when string) {
+		t.Helper()
+		if code, _, _ := skillCall(t, c, sam, "GET", "/api/skills/"+id, nil); code != 200 {
+			t.Fatalf("%s: sam reads the shared skill: %d", when, code)
+		}
+		if _, ok := c.pickedSkill("u1", id); !ok {
+			t.Fatalf("%s: sam can no longer pick the shared skill", when)
+		}
+	}
+	second.Role = roleUser
+	sees("after the admin became a user")
+	if code, _, _ := skillCall(t, c, second, "POST", "/api/skills/"+id, map[string]any{"shared": false}); code != 403 {
+		t.Fatalf("a former admin changes sharing: %d", code)
+	}
+	if code, _, body := skillCall(t, c, second, "POST", "/api/skills/"+id, map[string]any{"files": map[string]string{"SKILL.md": skillMD("pats", "newer")}}); code != 200 {
+		t.Fatalf("the owner edits their skill after losing admin: %d %s", code, body)
+	}
+	second.Disabled = true
+	sees("after the account was turned off")
+}
+
+// The owner's rule (2026-12-12): a skill saved in a chat belongs to the chat's owner, whoever posted there.
+func TestSavedSkillGoesToTheChatsOwner(t *testing.T) {
+	c, _, userChat := clusterFixture(t)
+	c.settings.ChatSkillsOff = false
+	ct := c.newClusterTools(userChat.ID, true, "")
+	if ct == nil || ct.uid != "u1" {
+		t.Fatalf("the chat's tools are not its owner's: %+v", ct)
+	}
+	st := c.newSkillTools(ct.uid, "")
+	ct.skills = st
+	card := answerCard(t, c, userChat, "yes")
+	args := map[string]any{"name": "weekly-report", "description": "Use when the person asks for the weekly report.", "instructions": "List what shipped."}
+	if out := st.run(context.Background(), ct, toolSaveSkill, args); !strings.Contains(out, "Saved skill weekly-report") {
+		t.Fatalf("save %q", out)
+	}
+	<-card
+	if c.ownSkillByName("u1", "weekly-report") == nil {
+		t.Fatal("the skill did not go to the chat's owner")
+	}
+	if c.ownSkillByName(adminID, "weekly-report") != nil {
+		t.Fatal("the skill went to the admin")
+	}
+}
