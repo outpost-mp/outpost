@@ -257,6 +257,10 @@ def agent_turn(self, body):
         return
     names = [t.get("function", {}).get("name") for t in body.get("tools", [])]
     last_u = next((m["content"] for m in reversed(body["messages"]) if m["role"] == "user"), "")
+    if "search_chats" not in names and "look at my previous chats" in str(last_u).lower():
+        # Lookups off (recall.py): a model that says so plainly, as real ones do; the phrase brings the offer card.
+        stream_tool_calls(self, [], "I **cannot** look at your previous chats — I don't have access to chat history.")
+        return
     if "search_chats" in names and "how we set up the lab runner" in str(last_u).lower():
         # Recall (recall.py, recall.go): search past chats, open the best one, read memory, then answer from them.
         if done == 0: stream_tool_calls(self, [("search_chats", {"query": "lab runner", "days": 30})], "")

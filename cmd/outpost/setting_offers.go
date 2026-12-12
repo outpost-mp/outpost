@@ -36,6 +36,7 @@ type SettingOffer struct {
 	Hint  string `json:"hint,omitempty"`  // what the change does, cost included
 	Where string `json:"where,omitempty"` // where the setting lives, to change it back
 	Admin bool   `json:"admin,omitempty"` // changes Settings for the whole cluster (an admin's call once there are other users)
+	Self  bool   `json:"self,omitempty"`  // changes one of the person's own settings, not this chat's
 }
 
 // offerScope is where an answer was written: a chat or a project conversation.
@@ -53,6 +54,7 @@ type offerDef struct {
 	label  string
 	where  string
 	admin  bool
+	self   bool // a per-person setting: only the conversation's owner may click it
 	chatOK bool // offered in chats
 	projOK bool // offered in project conversations
 	// off reports whether the feature is off here and one click could turn it on.
@@ -154,7 +156,72 @@ var settingOffers = []offerDef{
 			return c.saveSettingsLocked()
 		},
 	},
+	{
+		key:    "cluster_tools",
+		about:  "checking the cluster (nodes, loaded models, tasks, speed estimates) and, for admins, loading or unloading a model, with tools",
+		why:    "Cluster tools are off, so the nodes, models and tasks could not be checked.",
+		label:  "Turn on cluster tools",
+		where:  "Settings → Tasks → Planner → Let chats use cluster tools",
+		admin:  true,
+		chatOK: true, projOK: true,
+		off: func(c *Controller, _ offerScope) bool { return !c.clusterToolsOn() },
+		hint: func(*Controller) string {
+			return "Models on your nodes may check the nodes, models and tasks; anything that changes the cluster still asks first."
+		},
+		apply: func(c *Controller, _ offerScope) error {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.settings.ChatClusterToolsOff = false
+			return c.saveSettingsLocked()
+		},
+	},
+	{
+		key:    "skills",
+		about:  "using, making and saving skills (instructions for particular jobs, such as making pictures or 3D models)",
+		why:    "Skills are off, so no skill could be used or saved.",
+		label:  "Turn on skills",
+		where:  "Settings → Tasks → Planner → Let chats use skills",
+		admin:  true,
+		chatOK: true, projOK: true,
+		off: func(c *Controller, _ offerScope) bool { return !c.skillsOn() },
+		hint: func(*Controller) string {
+			return "Models on your nodes may use everyone's turned-on skills and offer to save new ones; saving always asks first."
+		},
+		apply: func(c *Controller, _ offerScope) error {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.settings.ChatSkillsOff = false
+			return c.saveSettingsLocked()
+		},
+	},
+	{
+		// Per person (recall.go): the card turns it on for the chat's owner only, and only the owner may click it
+		// (handleSettingOffer), so an admin writing in someone else's chat can never switch on that person's lookups.
+		key:    offerPastChats,
+		self:   true,
+		about:  "looking up the owner's own earlier chats and saved memory, when they refer to an earlier conversation, decision or piece of work",
+		why:    "Looking up your past chats is off, so earlier conversations could not be checked.",
+		label:  "Turn on past-chat lookups",
+		where:  "Settings → Memory → Let chats look up my past chats and memory",
+		chatOK: true, projOK: true,
+		off: func(c *Controller, s offerScope) bool {
+			if s.chat == nil {
+				return false // a project conversation's card is checked again on the click, with its chat
+			}
+			return !c.chatRecallOn(c.chatOwnerOf(s.chat.ID))
+		},
+		hint: func(*Controller) string {
+			return "For you only: models on your nodes may search and open your own earlier chats and read your memory when you mention earlier work. Each lookup shows under the answer; nothing is sent to Claude or OpenRouter."
+		},
+		apply: func(c *Controller, s offerScope) error {
+			c.setChatRecall(c.chatOwnerOf(s.chat.ID), true)
+			return nil
+		},
+		phrases: regexp.MustCompile(`(?i)\bI(?:'m| am)?\s+(?:can(?:no|')t|don't|do not|unable to|not able to)\s+(?:have\s+)?(?:access|see|recall|remember|look (?:at|up|back)|view|read|retrieve|search)\b[^.\n]{0,40}\b(?:(?:previous|past|earlier|prior|other|old|our last)\s+(?:chats?|conversations?|sessions?|discussions?)|(?:chat|conversation) history)|\bno (?:memory|record|access to(?: any)?)\s+(?:of\s+)?(?:our\s+|your\s+)?(?:(?:previous|past|earlier|prior)\s+(?:chats?|conversations?|sessions?)|(?:chat|conversation) history)|\beach (?:new )?(?:conversation|chat|session)(?: with me)? starts (?:fresh|from scratch|anew)`),
+	},
 }
+
+const offerPastChats = "past_chats"
 
 // webSearchWithOnApply is who searches once web search is turned on from a card:
 // what Settings already says if that can work, else the free built-in search
@@ -191,10 +258,40 @@ func (d *offerDef) fits(s offerScope) bool {
 	return (s.chat != nil && d.chatOK) || (s.project != nil && d.projOK)
 }
 
-// offerOpen reports whether d may be offered here now: it fits, it is off, and
-// the owner did not say Not now to it in this conversation.
+// offerOpen reports whether d may be offered here now: it fits, it is off, the
+// owner did not say Not now to it in this conversation, and the owner could click
+// it (a cluster setting is offered only in an admin's conversation).
 func (c *Controller) offerOpen(d *offerDef, s offerScope, declined []string) bool {
+	if d.admin && !c.isAdminUID(s.owner(c)) {
+		return false
+	}
 	return d.fits(s) && !slices.Contains(declined, d.key) && d.off(c, s)
+}
+
+// owner is the person whose conversation this is.
+func (s offerScope) owner(c *Controller) string {
+	switch {
+	case s.chat != nil:
+		return ownerID(s.chat.Owner) // set when the chat is made and never changed
+	case s.declinedFrom != nil:
+		return ownerID(s.declinedFrom.Owner)
+	case s.project != nil:
+		s.project.mu.Lock()
+		defer s.project.mu.Unlock()
+		return ownerID(s.project.Owner)
+	}
+	return ""
+}
+
+// isAdminUID: the person is an enabled admin (the single password, with no accounts, is the admin).
+func (c *Controller) isAdminUID(uid string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.users) == 0 {
+		return uid == "" || ownerID(uid) == adminID
+	}
+	u := c.activeUserLocked(ownerID(uid))
+	return u != nil && u.isAdmin()
 }
 
 // declinedOffers is what the owner said Not now to in this conversation.
@@ -253,8 +350,9 @@ func (c *Controller) takeOffer(text string, s offerScope) (string, *SettingOffer
 		text = strings.TrimSpace(offerMarkRe.ReplaceAllString(text, ""))
 	}
 	declined := declinedOffers(s)
+	plain := strings.NewReplacer("**", "", "__", "").Replace(text) // "I **cannot** look at…": emphasis must not hide a phrase
 	pick := func(d *offerDef) *SettingOffer {
-		return &SettingOffer{Key: d.key, Why: d.why, Label: d.label, Hint: d.hint(c), Where: d.where, Admin: d.admin}
+		return &SettingOffer{Key: d.key, Why: d.why, Label: d.label, Hint: d.hint(c), Where: d.where, Admin: d.admin, Self: d.self}
 	}
 	for _, k := range marked {
 		if d := offerDefFor(k); d != nil && c.offerOpen(d, s, declined) {
@@ -263,17 +361,18 @@ func (c *Controller) takeOffer(text string, s offerScope) (string, *SettingOffer
 	}
 	for i := range settingOffers {
 		d := &settingOffers[i]
-		if d.phrases != nil && d.phrases.MatchString(text) && c.offerOpen(d, s, declined) {
+		if d.phrases != nil && d.phrases.MatchString(plain) && c.offerOpen(d, s, declined) {
 			return text, pick(d)
 		}
 	}
 	return text, nil
 }
 
-// mayChangeSetting is where a per-user permission check goes once Outpost has
-// more than one user: today every signed-in session and full-access API token
-// is the owner (scoped tokens never reach this handler, see authWith).
-func (c *Controller) mayChangeSetting(_ *http.Request, _ *offerDef) bool { return true }
+// mayChangeSetting: a cluster setting is an admin's to change; the rest (this chat's Run code, the person's own
+// lookups) are the conversation's owner's, checked in handleSettingOffer.
+func (c *Controller) mayChangeSetting(r *http.Request, d *offerDef) bool {
+	return !d.admin || c.me(r).isAdmin()
+}
 
 // handleSettingOffer answers a card: {"chat"|"project", "msg", "key", "act": "apply"|"dismiss"}.
 // apply turns the setting on, takes the card off the message and, when that
@@ -298,12 +397,13 @@ func (c *Controller) handleSettingOffer(w http.ResponseWriter, r *http.Request) 
 	var s offerScope
 	switch {
 	case req.Chat != "":
-		if s.chat = c.getChat(req.Chat); s.chat == nil {
+		// Plain users reach this route (userAny): only for their own chats; an admin may answer a card anywhere.
+		if s.chat = c.getChat(req.Chat); s.chat == nil || !(owns(c.me(r).ID, s.chat.Owner) || c.me(r).isAdmin()) {
 			writeJSON(w, 404, map[string]string{"error": "no such chat"})
 			return
 		}
 	case req.Project != "":
-		if s.project = c.getProject(req.Project); s.project == nil {
+		if s.project = c.getProject(req.Project); s.project == nil || c.projectAccess(c.me(r).ID, s.project) == "" {
 			writeJSON(w, 404, map[string]string{"error": "no such project"})
 			return
 		}
@@ -318,6 +418,10 @@ func (c *Controller) handleSettingOffer(w http.ResponseWriter, r *http.Request) 
 	}
 	if !d.fits(fit) {
 		writeJSON(w, 400, map[string]string{"error": "that setting does not apply here"})
+		return
+	}
+	if d.self && !owns(c.me(r).ID, c.chatOwnerOf(s.chat.ID)) {
+		writeJSON(w, 403, map[string]string{"error": "only the chat's owner can turn on lookups of their own past chats"})
 		return
 	}
 	if req.Act == "apply" && !c.mayChangeSetting(r, d) {
