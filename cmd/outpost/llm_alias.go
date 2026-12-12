@@ -15,9 +15,6 @@ type (
 	agentMsg     = llm.Msg
 	ToolDef      = llm.ToolDef
 	WireToolCall = llm.WireToolCall
-	fileBlock    = llm.FileBlock
-	claudePrice  = llm.Price
-	orModel      = llm.ORModel
 	orCatalog    = llm.ORCatalog
 )
 

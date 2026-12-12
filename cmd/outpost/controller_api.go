@@ -3,11 +3,13 @@ package main
 // Persistence, the UI API (state, tokens, node settings) and one-off jobs. Split out of controller.go.
 
 import (
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -45,6 +47,7 @@ func (c *Controller) loadNodes() error {
 
 // saveNodesLocked must be called with c.mu held.
 func (c *Controller) saveNodesLocked() {
+	c.nodesDue = false
 	list := make([]*NodeRec, 0, len(c.nodes))
 	for _, n := range c.nodes {
 		list = append(list, n)
@@ -59,9 +62,67 @@ func (c *Controller) saveNodesLocked() {
 	}
 }
 
+// nodesSaveDelay is how long saveNodesSoonLocked waits before it saves the node list.
+var nodesSaveDelay = 2 * time.Second
+
+// saveNodesSoonLocked saves the node list within nodesSaveDelay, once however often it is asked. It is for changes that
+// are cheap to lose in a crash (last seen times, a reconnecting node's hello, which it sends again on its next
+// connect): when many nodes connect or drop at once (a controller restart, a network blip) the list is encoded once
+// instead of once per node while c.mu is held, which with 100 or more nodes froze the controller for seconds. A change
+// that must not be lost, such as a new node's key, calls saveNodesLocked. flushNodes writes a booked save at once.
+// c.mu must be held.
+func (c *Controller) saveNodesSoonLocked() {
+	if !asyncStateWrites { // tests: save in place, as before
+		c.saveNodesLocked()
+		return
+	}
+	if c.nodesDue {
+		return
+	}
+	c.nodesDue = true
+	time.AfterFunc(nodesSaveDelay, c.flushNodes)
+}
+
+// flushNodes writes a booked node list save now (shutdown, backup, or the timer of saveNodesSoonLocked).
+func (c *Controller) flushNodes() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.nodesDue {
+		c.saveNodesLocked()
+	}
+}
+
 func hashSecret(salt, secret string) string {
 	h := sha256.Sum256([]byte(salt + ":" + secret))
 	return hex.EncodeToString(h[:])
+}
+
+// writeJSONGzip is writeJSON compressed for a browser that takes gzip. It is for the big answers the pages fetch
+// often (/api/state, /api/models), which are 10 to 25 times smaller compressed with many nodes.
+func writeJSONGzip(w http.ResponseWriter, r *http.Request, code int, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "encoding the answer failed"})
+		return
+	}
+	writeBytesGzip(w, r, code, b)
+}
+
+// writeBytesGzip sends b, already JSON, compressed when the client takes gzip.
+func writeBytesGzip(w http.ResponseWriter, r *http.Request, code int, b []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	var out io.Writer = w
+	if acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+		zw, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		defer zw.Close()
+		out = zw
+	}
+	w.WriteHeader(code)
+	_, _ = out.Write(b)
+	_, _ = out.Write([]byte("\n"))
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -126,13 +187,27 @@ func (c *Controller) runningLocked(nodeID string) int {
 }
 
 func (c *Controller) handleState(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, c.stateFor(c.me(r), c.stateView()))
+	writeBytesGzip(w, r, 200, c.stateJSON(c.me(r)))
 }
 
-// stateView is what /api/state returns (and what the state stream pushes).
-func (c *Controller) stateView() map[string]any {
+// stateJSON is what /api/state returns (and what the state stream pushes) for u, encoded. It is encoded while c.mu is
+// held: the view points into live records (nodes, update and rollout state, templates) that node messages and
+// handlers change under c.mu, and encoding it after the unlock was a data race (found by perf_nodes_test.go under
+// -race; a map changed while it was encoded can stop the controller).
+func (c *Controller) stateJSON(u *User) []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	b, err := json.Marshal(c.stateFor(u, c.stateViewLocked()))
+	if err != nil {
+		log.Printf("encoding the cluster state failed: %v", err)
+		return []byte("{}")
+	}
+	return b
+}
+
+// stateViewLocked builds the state view. It holds pointers to live records, so encode it before c.mu is released
+// (stateJSON). c.mu must be held.
+func (c *Controller) stateViewLocked() map[string]any {
 	nodes := make([]nodeView, 0, len(c.nodes))
 	for id, n := range c.nodes {
 		v := nodeView{NodeRec: n, MaxJobs: c.effectiveMaxLocked(n), RunningJobs: c.runningLocked(id),

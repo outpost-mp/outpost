@@ -165,9 +165,7 @@ func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		DNSNames:     []string{"localhost", host},
 	}
-	for _, ip := range localIPs() {
-		tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
-	}
+	tmpl.IPAddresses = append(tmpl.IPAddresses, localIPs()...)
 	tmpl.IPAddresses = append(tmpl.IPAddresses, net.ParseIP("127.0.0.1"))
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {

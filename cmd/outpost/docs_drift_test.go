@@ -27,12 +27,11 @@ var docsRoutesNotBuilt = map[string]bool{
 }
 
 type repoFiles struct {
-	root  string
-	all   map[string]bool // slash paths relative to root
-	base  map[string]bool // base names
-	code  string          // concatenated source (tests included), scripts and workflows
-	docs  []string        // markdown files that are checked
-	roots []string
+	root string
+	all  map[string]bool // slash paths relative to root
+	base map[string]bool // base names
+	code string          // concatenated source (tests included), scripts and workflows
+	docs []string        // markdown files that are checked
 }
 
 func loadRepoFiles(t *testing.T) *repoFiles {

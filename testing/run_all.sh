@@ -5,12 +5,13 @@
 #   sh testing/run_all.sh fast     gofmt check, go vet, unit tests, JavaScript syntax check, cross-build of all five platforms
 #   sh testing/run_all.sh race     unit tests with the race detector (needs gcc for cgo)
 #   sh testing/run_all.sh e2e      starts the local rig, runs the browser scripts, stops the rig
+#   sh testing/run_all.sh perf     the controller under 10 to 200 simulated nodes (cmd/outpost/perf_nodes_test.go, about a minute)
 #   sh testing/run_all.sh all      fast, then race, then e2e
 #
 # CI runs "fast" and "race" (.github/workflows/ci.yml). "e2e" needs Python Playwright
 # and Chromium (see testing/README.md); it stops with an error if they are missing
 # rather than skipping, so a green run always means the scripts ran.
-# E2E_FULL=1 adds the slow scripts (flow.py, about 4 minutes, and soak.py).
+# E2E_FULL=1 adds the slow scripts (flow.py, about 4 minutes, and soak.py) and the perf step.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -27,6 +28,7 @@ fast() {
 	fi
 	step "go vet"
 	go vet ./...
+	go vet -tags perf ./cmd/outpost # keeps the many-nodes perf test compiling
 	step "go test"
 	go test ./...
 	step "JavaScript syntax (node --check)"
@@ -51,6 +53,11 @@ fast() {
 	[ "$failed" = 0 ] || { echo "a cross-build failed" >&2; exit 1; }
 }
 
+perf() {
+	step "controller with many simulated nodes (go test -tags perf)"
+	OUTPOST_PERF_NODES="${OUTPOST_PERF_NODES:-10,50,100,200}" go test -tags perf -count=1 -timeout 20m -run TestControllerUnderManyNodes -v ./cmd/outpost
+}
+
 race() {
 	step "go test -race"
 	CGO_ENABLED=1 go test -race ./...
@@ -70,7 +77,7 @@ e2e() {
 	# E2E_FULL (the nightly run) also runs every other browser script, about 25 more minutes; until 2026-12-11 these
 	# only ran by hand, so they had gone stale unseen. shots.py is a screenshot helper, not a test, and stays out.
 	if [ "${E2E_FULL:-}" = 1 ]; then
-		scripts="$scripts advisor.py assume.py brand.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py projectshare.py projpane.py projresearch.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py nodebulk.py manynodes.py nodesscale.py nodesettings.py"
+		scripts="$scripts advisor.py assume.py brand.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py projectshare.py projpane.py projresearch.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py nodebulk.py manynodes.py nodesscale.py nodesettings.py manyperf.py"
 		scripts="$scripts flow.py soak.py"
 	fi
 	# update_rollback.py goes last: it uploads a higher version, which later scripts would show as an available update.
@@ -90,6 +97,9 @@ e2e() {
 			cp "$OUTPOST_E2E_DIR/node.log" "$OUTPOST_E2E_DIR/failed/${s%.py}-node.log" 2>/dev/null || true
 		fi
 	done
+	if [ "${E2E_FULL:-}" = 1 ] && ! (perf); then
+		failed="$failed perf_nodes_test.go"
+	fi
 	if [ -n "$failed" ]; then
 		echo "e2e: these scripts failed:$failed" >&2
 		exit 1
@@ -100,7 +110,8 @@ case "${1:-fast}" in
 fast) fast ;;
 race) race ;;
 e2e) e2e ;;
+perf) perf ;;
 all) fast; race; e2e ;;
-*) echo "usage: sh testing/run_all.sh [fast|race|e2e|all]" >&2; exit 2 ;;
+*) echo "usage: sh testing/run_all.sh [fast|race|e2e|perf|all]" >&2; exit 2 ;;
 esac
 step "done: ${1:-fast} passed"

@@ -91,14 +91,6 @@ func (c *Controller) rankCanariesLocked(ids []string) []string {
 	return out
 }
 
-// pickCanaryLocked is the best first node among ids.
-func (c *Controller) pickCanaryLocked(ids []string) string {
-	if r := c.rankCanariesLocked(ids); len(r) > 0 {
-		return r[0]
-	}
-	return ""
-}
-
 // canaryInfo is what the check needs to know about a first node, read before its update starts
 // (an update restarts the node and clears its heartbeat).
 type canaryInfo struct {

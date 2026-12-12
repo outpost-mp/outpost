@@ -30,6 +30,9 @@ func TestStateStreamPushesChanges(t *testing.T) {
 	if ct := res.Header.Get("Content-Type"); ct != "text/event-stream" {
 		t.Fatalf("content type %q", ct)
 	}
+	if !res.Uncompressed { // Go's client asks for gzip and unpacks it: each event must arrive whole, flushed
+		t.Fatal("the stream is not compressed for a client that takes gzip")
+	}
 	sc := bufio.NewScanner(res.Body)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	next := func() string {

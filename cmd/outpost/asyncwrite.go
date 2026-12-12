@@ -83,6 +83,15 @@ func writePending(path string, p *pendingWrite) {
 	}
 }
 
+// flushState writes every booked state save now and returns once it is on disk: the node list and node history
+// (saved a moment after a change, see saveNodesSoonLocked and nodeEvents.saveLocked), then every queued file.
+// c.mu must not be held.
+func (c *Controller) flushState() {
+	c.flushNodes()
+	c.flushNodeEvents()
+	c.files.flush()
+}
+
 // flush returns once every write handed over so far is on disk (or failed).
 func (a *asyncFiles) flush() {
 	for {

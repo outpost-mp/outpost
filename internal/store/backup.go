@@ -98,11 +98,10 @@ func backupItems(dir string, big bool) ([]string, error) {
 func BackupItems(dir string, big bool) ([]string, error) { return backupItems(dir, big) }
 
 type chunkWriter struct {
-	w    io.Writer
-	gcm  cipher.AEAD
-	buf  []byte
-	ctr  uint64
-	done bool
+	w   io.Writer
+	gcm cipher.AEAD
+	buf []byte
+	ctr uint64
 }
 
 func (c *chunkWriter) nonce() []byte {

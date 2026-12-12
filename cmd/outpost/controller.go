@@ -245,6 +245,7 @@ type Controller struct {
 	cardOnce   sync.Once
 	stateHub   stateHub       // pushed /api/state (state_stream.go)
 	files      asyncFiles     // state files written outside c.mu (asyncwrite.go)
+	nodesDue   bool           // a node list save is booked (saveNodesSoonLocked)
 	hb         heartbeatState // the outgoing heartbeat (heartbeat.go)
 	safeMode   bool           // crash-loop start: auto-resume and schedules off (safemode.go)
 }

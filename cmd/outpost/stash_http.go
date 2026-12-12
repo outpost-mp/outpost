@@ -120,11 +120,6 @@ func (c *Controller) handleStashCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, c.stashViewOf(s))
 }
 
-type resourceView struct {
-	*Resource
-	Page string `json:"-"`
-}
-
 func (c *Controller) handleStashGet(w http.ResponseWriter, r *http.Request) {
 	s := c.stashGet(r.PathValue("id"))
 	if s == nil {

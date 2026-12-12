@@ -193,26 +193,25 @@ func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress
 // ---------- llama-server supervision ----------
 
 type llamaMgr struct {
-	n        *Node
-	mu       sync.Mutex
-	newest   string // model named by the newest ticket when it was a load ("" for any other request)
-	cmd      *exec.Cmd
-	exited   chan struct{} // closed by watch once cmd.Wait returns (Wait must run only once)
-	port     int
-	model    string
-	opts     ModelLoad
-	ready    bool
-	busy     int
-	served   int // requests ever taken by chatT: lets a timing run notice that something else used the server
-	lastErr  string
-	logTail  *tailBuf
-	stopping bool
-	gen      int           // bumps on every start/stop so stale watchers exit
-	epoch    int           // bumps on every stop (not on a crash restart): a load that finds it changed was replaced
-	seq      int           // tickets handed out by begin, in arrival order
-	acted    int           // the newest ticket that stopped the server: older tickets are stale
-	key      string        // random key this llama-server was started with (LLAMA_API_KEY); commands in the exec sandbox on the same node cannot read it
-	fwds     []*rpcForward // loopback forwarders to the helpers of a TLS pool (node_rpc_forward.go)
+	n       *Node
+	mu      sync.Mutex
+	newest  string // model named by the newest ticket when it was a load ("" for any other request)
+	cmd     *exec.Cmd
+	exited  chan struct{} // closed by watch once cmd.Wait returns (Wait must run only once)
+	port    int
+	model   string
+	opts    ModelLoad
+	ready   bool
+	busy    int
+	served  int // requests ever taken by chatT: lets a timing run notice that something else used the server
+	lastErr string
+	logTail *tailBuf
+	gen     int           // bumps on every start/stop so stale watchers exit
+	epoch   int           // bumps on every stop (not on a crash restart): a load that finds it changed was replaced
+	seq     int           // tickets handed out by begin, in arrival order
+	acted   int           // the newest ticket that stopped the server: older tickets are stale
+	key     string        // random key this llama-server was started with (LLAMA_API_KEY); commands in the exec sandbox on the same node cannot read it
+	fwds    []*rpcForward // loopback forwarders to the helpers of a TLS pool (node_rpc_forward.go)
 
 	// idle unload: after idleAfter without a request the process is stopped and
 	// cold remembers what to load again when the next request arrives.

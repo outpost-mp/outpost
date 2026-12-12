@@ -35,7 +35,12 @@ type nodeEvents struct {
 	mu     sync.Mutex
 	path   string
 	events map[string][]nodeEvent
+	due    bool // a save is booked (saveLocked)
 }
+
+// nodeEventsSaveDelay is how long a change to the history waits before it is saved, so that many nodes connecting or
+// dropping at once cost one encode of the whole file instead of one each.
+var nodeEventsSaveDelay = 2 * time.Second
 
 func (c *Controller) nodeEventsStore() *nodeEvents {
 	c.eventsOnce.Do(func() {
@@ -74,12 +79,43 @@ func (c *Controller) recordNodeEvent(node, kind, text, errText string) {
 	e.saveLocked(c)
 }
 
+// saveLocked books a save of the history within nodeEventsSaveDelay (at once in tests). A crash loses at most that
+// much history. e.mu must be held.
 func (e *nodeEvents) saveLocked(c *Controller) {
 	if c.dataDir == "" { // a test controller without a data folder must not write into the working directory
 		return
 	}
+	if !asyncStateWrites {
+		e.writeLocked(c)
+		return
+	}
+	if e.due {
+		return
+	}
+	e.due = true
+	time.AfterFunc(nodeEventsSaveDelay, func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.due {
+			e.writeLocked(c)
+		}
+	})
+}
+
+func (e *nodeEvents) writeLocked(c *Controller) {
+	e.due = false
 	if b, err := json.Marshal(e.events); err == nil {
 		c.files.write(e.path, b, 0o600, false)
+	}
+}
+
+// flushNodeEvents writes a booked save of the history now.
+func (c *Controller) flushNodeEvents() {
+	e := c.nodeEventsStore()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.due {
+		e.writeLocked(c)
 	}
 }
 

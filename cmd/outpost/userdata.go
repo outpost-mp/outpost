@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -270,12 +269,6 @@ func filterTemplates(tv []templateView, uid string) []templateView {
 		}
 	}
 	return out
-}
-
-func decodeJSONMap(b []byte) map[string]json.RawMessage {
-	m := map[string]json.RawMessage{}
-	_ = json.Unmarshal(b, &m)
-	return m
 }
 
 // userMayPay reports whether the user may spend on paid cloud models (Claude, OpenRouter): admins always, others by permission.

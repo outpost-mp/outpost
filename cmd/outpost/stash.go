@@ -500,9 +500,7 @@ func (c *Controller) stashIndexResource(ctx context.Context, s *Stash, r *Resour
 		return errors.New("the resource was removed")
 	}
 	s.dropPassagesLocked(r.ID)
-	for i := range ps {
-		s.idx.ps = append(s.idx.ps, ps[i])
-	}
+	s.idx.ps = append(s.idx.ps, ps...)
 	s.idx.vecs = append(s.idx.vecs, vecs...)
 	s.idx.post = nil
 	r.Status, r.Passages, r.Done = resReady, len(ps), len(ps)

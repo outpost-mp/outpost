@@ -208,7 +208,6 @@ type winStats struct {
 	prevIdle, prevTotal uint64
 	query               uintptr
 	engine, memory      uintptr // counter handles
-	pdhOK               bool
 }
 
 func filetime(ft syscall.Filetime) uint64 {
