@@ -304,7 +304,11 @@ def kv_cache(x):
     # node_kvcache.go), so the chat is pinned to such a node; without one the check only reports.
     from .live_util import loaded
     st = {n.get("id"): n for n in (x.ok("GET", "/api/state").get("nodes") or [])}
-    able = [nid for nid, _, _, rec in loaded(x) if ((st.get(nid) or {}).get("hello") or {}).get("os") == "linux" and not rec.get("vision")]
+    def hello(nid):
+        return (st.get(nid) or {}).get("hello") or {}
+    able = [nid for nid, _, _, rec in loaded(x) if hello(nid).get("os") == "linux" and not rec.get("vision")]
+    # Since PR 604 a node says it can keep chat caches with the "kv.offload" feature; prefer those nodes.
+    able = [nid for nid in able if "kv.offload" in (hello(nid).get("features") or [])] or able
     pin = {"node": able[0]} if able else {}
     if not able:
         x.lab.say("info", "  no loaded Linux node without a vision model: chat caches cannot come back on any node, the check only reports")

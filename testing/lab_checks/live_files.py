@@ -1,5 +1,6 @@
 """Live tier, files in chat: read Word, Excel, PDF, CSV, JSON and a picture; edit JSON, CSV, Markdown, code, Word and Excel
 files with Run code and check the file that comes back."""
+import base64
 import csv
 import io
 import re
@@ -69,10 +70,10 @@ def _edit(x, label, text, docs):
     need_run(a)
     files = run_files(x, cid, a)
     x.lab.say("info", f"  {label}: {len(a.get('runs') or [])} run(s), files back: {', '.join(files) or 'none'} (model {a.get('model')})")
-    if not files:  # say what the runs printed, so a failure can be traced from the log
-        for r in a.get("runs") or []:
-            tail = ((r.get("error") or "") + (r.get("stderr") or "") + (r.get("stdout") or ""))[-160:].replace("\n", " | ")
-            x.lab.say("info", f"    run exit {r.get('exit')}: {tail}")
+    # Say what each run printed, so a failure (no file, or a wrong one) can be traced from the log.
+    for r in a.get("runs") or []:
+        tail = ((r.get("error") or "") + (r.get("stderr") or "") + (r.get("stdout") or ""))[-160:].replace("\n", " | ")
+        x.lab.say("info", f"    run exit {r.get('exit')}: {tail}")
     return a, files
 
 
@@ -154,7 +155,12 @@ def edit_xlsx(x):
                      "Write the new workbook to out/budget.xlsx.", [doc("budget.xlsx", d)])
     _, data = pick(files, ".xlsx")
     t = zip_text(data, "xl/")
-    assert has(t, "rent", "internet", "total", "1410"), f"the new workbook lacks the rows or the total 1410: {t[:300]!r}"
+    assert has(t, "rent", "internet", "total"), f"the new workbook lacks the rows: {t[:300]!r}"
+    # The total may be the number or a formula over the three costs (openpyxl saves formulas without a result).
+    formula = re.search(r"SUM\(\s*\$?B\$?[12]\s*:\s*\$?B\$?4\s*\)|B2\s*\+\s*B3\s*\+\s*B4", t, re.I)
+    assert "1410" in t or formula, f"the new workbook lacks the total 1410 (as a number or a SUM of the costs): {t[:300]!r}"
+    if not ("1410" in t):
+        x.lab.say("info", "  the total is a formula with no saved result: a viewer that does not recalculate shows it empty")
 
 
 @check("live.make-chart", "live")
@@ -449,6 +455,41 @@ def read_office97(x):
         if not has(text_of(a), *words):
             bad.append(f"{name}: {text_of(a)[:80]!r}")
     assert not bad, f"{len(bad)} of {len(cases)} files failed: " + "; ".join(bad)
+
+
+MAIL_EML = (
+    "From: =?UTF-8?Q?Ren=C3=A9e_Lamb?= <renee@example.local>\r\n"
+    "To: team@example.local\r\n"
+    "Subject: =?UTF-8?B?T2Zmc2l0ZSDigJMgZmluYWwgZGV0YWlscw==?=\r\n"
+    "Date: Tue, 01 Dec 2026 09:30:00 +0100\r\n"
+    "MIME-Version: 1.0\r\n"
+    "Content-Type: multipart/alternative; boundary=\"b1\"\r\n\r\n"
+    "--b1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+    + base64.encodebytes("Hello all,\n\nThe offsite bus leaves at 07:45 from the north car park. Bring a rain jacket.\n\nRenée\n".encode()).decode().replace("\n", "\r\n")
+    + "--b1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>(html copy)</p>\r\n--b1--\r\n"
+)
+
+
+@check("live.read-email", "live")
+def read_email(x):
+    """Saved emails: an .eml whose text is base64 inside MIME parts, and an Outlook .msg (cmd/outpost/testdata/mail-ship.msg.gz), one chat each."""
+    need_live(x)
+    import gzip, os
+    here = os.path.join(os.path.dirname(__file__), "..", "..", "cmd", "outpost", "testdata")
+    cases = [
+        ("offsite.eml", MAIL_EML.encode(), "When does the offsite bus leave, and who sent the email?", ["07:45", "renee"]),
+        ("ship.msg", gzip.decompress(open(os.path.join(here, "mail-ship.msg.gz"), "rb").read()), "Which loading gate does the shipment use, and how many pallets?", ["7", "14"]),
+    ]
+    bad = []
+    for name, data, q, words in cases:
+        try:
+            _, _, a = new_chat(x, "read " + name, q + " Answer from the attached email, in a few words.", docs=[doc(name, data)])
+        except AssertionError as e:
+            bad.append(f"{name}: {str(e)[:100]}")
+            continue
+        if not has(text_of(a), *words):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, f"{len(bad)} of {len(cases)} emails failed: " + "; ".join(bad)
 
 
 @check("live.read-webp", "live")

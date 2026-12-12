@@ -1,0 +1,311 @@
+package main
+
+// Saved emails: .eml (internet mail, RFC 5322 with MIME parts) and .msg (Outlook, a compound file read with
+// docextract_ole.go). Both come out as a short header block (From, To, Cc, Date, Subject, Attachments) and the
+// message text. Attachments are listed by name and not read.
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net/mail"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	maxMailParts = 200     // MIME parts walked in one email, nested ones included
+	maxMailDepth = 6       // multipart and forwarded-message nesting
+	maxMailPart  = 8 << 20 // decoded bytes kept from one part
+)
+
+// mailHead writes the header block shared by both readers.
+func mailHead(b *strings.Builder, from, to, cc, date, subject string, attach []string) {
+	for _, kv := range [][2]string{{"From", from}, {"To", to}, {"Cc", cc}, {"Date", date}, {"Subject", subject}} {
+		if v := strings.TrimSpace(kv[1]); v != "" {
+			fmt.Fprintf(b, "%s: %s\n", kv[0], v)
+		}
+	}
+	if len(attach) > 0 {
+		fmt.Fprintf(b, "Attachments (not read): %s\n", strings.Join(attach, ", "))
+	}
+}
+
+// ---- .eml ----
+
+// mailCharset turns text in the named charset into UTF-8. UTF-8 and ASCII pass through, Latin-1 and Windows-1252
+// are mapped; other charsets are kept when the bytes happen to be UTF-8 and otherwise cleaned of invalid bytes.
+func mailCharset(charset string, b []byte) string {
+	switch strings.ToLower(strings.TrimSpace(charset)) {
+	case "iso-8859-1", "latin1", "latin-1", "windows-1252", "cp1252", "iso-8859-15":
+		return decode1252(b)
+	}
+	return strings.ToValidUTF8(string(b), "")
+}
+
+var mailWords = &mime.WordDecoder{CharsetReader: func(charset string, in io.Reader) (io.Reader, error) {
+	b, err := io.ReadAll(io.LimitReader(in, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	return strings.NewReader(mailCharset(charset, b)), nil
+}}
+
+func mailHeader(h mail.Header, key string) string {
+	v := h.Get(key)
+	if d, err := mailWords.DecodeHeader(v); err == nil {
+		v = d
+	}
+	return strings.Join(strings.Fields(v), " ")
+}
+
+// mailWalk collects the text of one email's parts: plain text and HTML separately (an alternative pair keeps
+// one), and the names of attachments.
+type mailWalk struct {
+	plain, html []string
+	attach      []string
+	parts       int
+	forwards    []string
+}
+
+func (w *mailWalk) part(header map[string][]string, body io.Reader, depth int) {
+	w.parts++
+	if w.parts > maxMailParts || depth > maxMailDepth {
+		return
+	}
+	get := func(k string) string {
+		if v := header[k]; len(v) > 0 {
+			return v[0]
+		}
+		return ""
+	}
+	ctype, params, err := mime.ParseMediaType(get("Content-Type"))
+	if err != nil || ctype == "" {
+		ctype, params = "text/plain", map[string]string{}
+	}
+	disp, dparams, _ := mime.ParseMediaType(get("Content-Disposition"))
+	name := dparams["filename"]
+	if name == "" {
+		name = params["name"]
+	}
+	if d, err := mailWords.DecodeHeader(name); err == nil {
+		name = d
+	}
+	switch enc := strings.ToLower(strings.TrimSpace(get("Content-Transfer-Encoding"))); enc {
+	case "base64":
+		body = base64.NewDecoder(base64.StdEncoding, body) // skips the line breaks
+	case "quoted-printable":
+		body = quotedprintable.NewReader(body)
+	}
+	if strings.HasPrefix(ctype, "multipart/") {
+		mr := multipart.NewReader(body, params["boundary"])
+		alt := ctype == "multipart/alternative"
+		before := len(w.plain)
+		for w.parts <= maxMailParts {
+			p, err := mr.NextRawPart()
+			if err != nil {
+				break
+			}
+			w.part(p.Header, p, depth+1)
+			if alt && len(w.plain) > before { // an alternative's plain text is enough
+				for {
+					if _, err := mr.NextRawPart(); err != nil {
+						break
+					}
+				}
+				break
+			}
+		}
+		return
+	}
+	if disp == "attachment" || (name != "" && disp != "inline") || !(strings.HasPrefix(ctype, "text/") || ctype == "message/rfc822") {
+		if name == "" {
+			name = "unnamed " + ctype
+		}
+		w.attach = append(w.attach, name)
+		return
+	}
+	data, _ := io.ReadAll(io.LimitReader(body, maxMailPart))
+	switch ctype {
+	case "message/rfc822":
+		if t, err := emlTextDepth(data, depth+1); err == nil {
+			w.forwards = append(w.forwards, t)
+		}
+	case "text/html":
+		w.html = append(w.html, htmlToText(mailCharset(params["charset"], data)))
+	default:
+		w.plain = append(w.plain, mailCharset(params["charset"], data))
+	}
+}
+
+func emlText(data []byte) (string, error) {
+	t, err := emlTextDepth(data, 0)
+	if err != nil && utf8.Valid(data) { // not a parseable email: read it as the plain text it was read as before
+		return string(data), nil
+	}
+	return t, err
+}
+
+func emlTextDepth(data []byte, depth int) (string, error) {
+	m, err := mail.ReadMessage(bytes.NewReader(data))
+	if err != nil {
+		return "", fmt.Errorf("not an email: %w", err)
+	}
+	if m.Header.Get("From") == "" && m.Header.Get("Subject") == "" && m.Header.Get("Content-Type") == "" {
+		return "", errors.New("not an email: no From, Subject or Content-Type header")
+	}
+	w := &mailWalk{}
+	w.part(m.Header, m.Body, depth)
+	var b strings.Builder
+	date := mailHeader(m.Header, "Date")
+	if d, err := m.Header.Date(); err == nil {
+		date = d.Format("2006-01-02 15:04 -0700")
+	}
+	mailHead(&b, mailHeader(m.Header, "From"), mailHeader(m.Header, "To"), mailHeader(m.Header, "Cc"), date, mailHeader(m.Header, "Subject"), w.attach)
+	body := w.plain
+	if strings.TrimSpace(strings.Join(body, "")) == "" {
+		body = w.html
+	}
+	b.WriteString("\n" + strings.TrimSpace(strings.ReplaceAll(strings.Join(body, "\n\n"), "\r\n", "\n")) + "\n")
+	for _, f := range w.forwards {
+		b.WriteString("\n[forwarded message]\n" + f)
+	}
+	return b.String(), nil
+}
+
+// ---- .msg (Outlook) ----
+
+// msgProps finds the string properties of one message, recipient or attachment storage: "__substg1.0_IIIITTTT"
+// streams, where IIII is the property id and TTTT its type (001F UTF-16, 001E 8-bit text, 0102 binary). It maps
+// "IIIITTTT" to the stream's directory entry, which is read only when asked for.
+type msgPropSet struct {
+	f   *oleFile
+	idx map[string]int
+}
+
+func msgProps(f *oleFile, kids []int) msgPropSet {
+	p := msgPropSet{f, map[string]int{}}
+	for _, c := range kids {
+		e := f.entries[c]
+		if e.typ == 2 && len(e.name) == 20 && strings.HasPrefix(strings.ToUpper(e.name), "__SUBSTG1.0_") {
+			p.idx[strings.ToUpper(e.name[12:])] = c
+		}
+	}
+	return p
+}
+
+func (p msgPropSet) raw(key string) ([]byte, bool) {
+	i, ok := p.idx[key]
+	if !ok {
+		return nil, false
+	}
+	return p.f.streamAt(i), true
+}
+
+func msgString(p msgPropSet, id string) string {
+	if b, ok := p.raw(id + "001F"); ok {
+		return strings.TrimRight(decodeUTF16LE(b), "\x00")
+	}
+	if b, ok := p.raw(id + "001E"); ok {
+		return strings.TrimRight(decode1252(bytes.TrimRight(b, "\x00")), "\x00")
+	}
+	return ""
+}
+
+// msgTime finds a time property (type 0040, a FILETIME) in the storage's fixed-size property stream; the
+// top-level message's stream has a 32-byte header, then 16-byte entries.
+func msgTime(f *oleFile, kids []int, ids ...uint16) string {
+	for _, c := range kids {
+		if !strings.EqualFold(f.entries[c].name, "__properties_version1.0") {
+			continue
+		}
+		s := f.streamAt(c)
+		for _, id := range ids {
+			for off := 32; off+16 <= len(s); off += 16 {
+				tag := binary.LittleEndian.Uint32(s[off:])
+				if tag>>16 != uint32(id) || tag&0xFFFF != 0x0040 {
+					continue
+				}
+				ft := int64(binary.LittleEndian.Uint64(s[off+8:]))
+				if ft <= 0 {
+					continue
+				}
+				// FILETIME counts 100 ns steps from 1601; Unix time starts 11644473600 seconds later.
+				t := time.Unix(ft/10_000_000-11644473600, 0).UTC()
+				if t.Year() > 1980 && t.Year() < 3000 {
+					return t.Format("2006-01-02 15:04 UTC")
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func msgText(data []byte) (string, error) {
+	f, err := openOLE(data)
+	if err != nil {
+		return "", errors.New(strings.Replace(err.Error(), "an Office 97-2003 file", "an Outlook message", 1))
+	}
+	top := f.children(0)
+	root := msgProps(f, top)
+	if len(root.idx) == 0 {
+		return "", errors.New("not an Outlook message (no message properties)")
+	}
+	from := msgString(root, "0C1A")
+	addr := msgString(root, "5D01") // the sender's SMTP address; 0C1F may be an Exchange path instead
+	if addr == "" {
+		if a := msgString(root, "0C1F"); strings.Contains(a, "@") {
+			addr = a
+		}
+	}
+	if addr != "" && !strings.Contains(from, addr) {
+		from = strings.TrimSpace(from + " <" + addr + ">")
+	}
+	var attach []string
+	walked := 0 // directory entries visited in attachment storages: a damaged tree can share one subtree between many
+	for _, c := range top {
+		e := f.entries[c]
+		if e.typ != 1 || !strings.HasPrefix(strings.ToLower(e.name), "__attach_version1.0_") {
+			continue
+		}
+		kids := f.children(c)
+		if walked += len(kids); walked > len(f.entries)+64 || len(attach) >= 500 {
+			break
+		}
+		p := msgProps(f, kids)
+		name := msgString(p, "3707") // long file name, then short, then display name
+		if name == "" {
+			name = msgString(p, "3704")
+		}
+		if name == "" {
+			name = msgString(p, "3001")
+		}
+		if name == "" {
+			name = "unnamed attachment"
+		}
+		attach = append(attach, name)
+	}
+	var b strings.Builder
+	mailHead(&b, from, msgString(root, "0E04"), msgString(root, "0E03"), msgTime(f, top, 0x0039, 0x0E06), msgString(root, "0037"), attach)
+	body := msgString(root, "1000")
+	if strings.TrimSpace(body) == "" {
+		h := msgString(root, "1013")
+		if h == "" {
+			b, _ := root.raw("10130102")
+			h = string(b) // HTML body as bytes, in the message's code page (UTF-8 in practice)
+		}
+		body = htmlToText(strings.ToValidUTF8(h, ""))
+	}
+	if _, rtf := root.idx["10090102"]; strings.TrimSpace(body) == "" && rtf {
+		body = "(The message text is stored only as compressed RTF, which is not read.)"
+	}
+	b.WriteString("\n" + strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n")) + "\n")
+	return b.String(), nil
+}

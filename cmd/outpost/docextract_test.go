@@ -129,7 +129,7 @@ func TestExtractTextFiles(t *testing.T) {
 	if err != nil || info.Kind != "text" || text != `{"a": 1}` {
 		t.Fatalf("json: %q %+v %v", text, info, err)
 	}
-	for _, n := range []string{"meeting.ics", "card.vcf", "film.srt", "talk.vtt", "mail.eml", "nb.ipynb", "route.gpx", "map.geojson"} {
+	for _, n := range []string{"meeting.ics", "card.vcf", "film.srt", "talk.vtt", "nb.ipynb", "route.gpx", "map.geojson"} {
 		if !isTextFile(n) {
 			t.Fatal(n)
 		}

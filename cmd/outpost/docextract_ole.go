@@ -39,10 +39,11 @@ type oleFile struct {
 }
 
 type oleEntry struct {
-	name  string
-	typ   byte // 1 storage, 2 stream, 5 root
-	start uint32
-	size  uint64
+	name               string
+	typ                byte // 1 storage, 2 stream, 5 root
+	start              uint32
+	size               uint64
+	left, right, child uint32 // directory tree links (sibling tree of each storage); oleFreeSect when none
 }
 
 func openOLE(data []byte) (*oleFile, error) {
@@ -112,7 +113,8 @@ func openOLE(data []byte) (*oleFile, error) {
 		if shift == 9 {
 			size &= 0xFFFFFFFF // version 3 files: the high half is undefined
 		}
-		f.entries = append(f.entries, oleEntry{name: string(utf16.Decode(u)), typ: e[66], start: le.Uint32(e[116:]), size: size})
+		f.entries = append(f.entries, oleEntry{name: string(utf16.Decode(u)), typ: e[66], start: le.Uint32(e[116:]), size: size,
+			left: le.Uint32(e[68:]), right: le.Uint32(e[72:]), child: le.Uint32(e[76:])})
 	}
 	if len(f.entries) == 0 || f.entries[0].typ != 5 {
 		return nil, errors.New("the compound file has no root entry")
@@ -166,36 +168,69 @@ func (f *oleFile) chain(start uint32, limit int) ([]byte, error) {
 
 // stream returns the named stream (directory names compare without case), or nil.
 func (f *oleFile) stream(name string) []byte {
-	for _, e := range f.entries {
-		if e.typ != 2 || !strings.EqualFold(e.name, name) {
-			continue
+	for i, e := range f.entries {
+		if e.typ == 2 && strings.EqualFold(e.name, name) {
+			return f.streamAt(i)
 		}
-		size := int(min(e.size, maxOLEStream))
-		if e.size < f.cutoff {
-			// A small stream lives in the mini stream, in 64-byte mini sectors chained by the mini FAT.
-			var out []byte
-			seen := map[uint32]bool{}
-			for s := e.start; s < oleEndOfChain && len(out) < size; {
-				off := int(s) * 64
-				if seen[s] || int(s) >= len(f.miniFAT) || off+64 > len(f.miniStream) {
-					return nil
-				}
-				seen[s] = true
-				out = append(out, f.miniStream[off:off+64]...)
-				s = f.miniFAT[s]
-			}
-			if len(out) < size {
-				return nil
-			}
-			return out[:size]
-		}
-		b, err := f.chain(e.start, size)
-		if err != nil || len(b) < size {
-			return nil
-		}
-		return b[:size]
 	}
 	return nil
+}
+
+// children returns the directory entries directly inside storage i (in tree order). Each entry is visited once,
+// so a damaged tree that loops or shares a subtree cannot make the walk longer than the directory.
+func (f *oleFile) children(i int) []int {
+	if i < 0 || i >= len(f.entries) {
+		return nil
+	}
+	var out, stack []int
+	seen := map[uint32]bool{}
+	n := f.entries[i].child
+	for {
+		for n < uint32(len(f.entries)) && !seen[n] { // go left as far as the tree goes
+			seen[n] = true
+			stack = append(stack, int(n))
+			n = f.entries[n].left
+		}
+		if len(stack) == 0 {
+			return out
+		}
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		out = append(out, top)
+		n = f.entries[top].right
+	}
+}
+
+// streamAt returns the stream at directory entry i, or nil.
+func (f *oleFile) streamAt(i int) []byte {
+	if i < 0 || i >= len(f.entries) || f.entries[i].typ != 2 {
+		return nil
+	}
+	e := f.entries[i]
+	size := int(min(e.size, maxOLEStream))
+	if e.size < f.cutoff {
+		// A small stream lives in the mini stream, in 64-byte mini sectors chained by the mini FAT.
+		var out []byte
+		seen := map[uint32]bool{}
+		for s := e.start; s < oleEndOfChain && len(out) < size; {
+			off := int(s) * 64
+			if seen[s] || int(s) >= len(f.miniFAT) || off+64 > len(f.miniStream) {
+				return nil
+			}
+			seen[s] = true
+			out = append(out, f.miniStream[off:off+64]...)
+			s = f.miniFAT[s]
+		}
+		if len(out) < size {
+			return nil
+		}
+		return out[:size]
+	}
+	b, err := f.chain(e.start, size)
+	if err != nil || len(b) < size {
+		return nil
+	}
+	return b[:size]
 }
 
 func decode1252(b []byte) string {

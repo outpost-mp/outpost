@@ -1,0 +1,8 @@
+---
+title: Chats read saved emails (.eml and Outlook .msg)
+status: Built (this PR); untested on the real cluster
+size: M
+release: 1.5
+checks: live.read-email
+---
+Saved emails were read badly or not at all: an `.eml` was read as raw text, so a body in base64 or quoted-printable (most mail from phones and webmail) came out as encoded noise, and Outlook's `.msg` was refused. `docextract_mail.go` reads both into a short header block (From, To, Cc, Date, Subject, the names of attachments) and the message text. `.eml` uses the standard library (`net/mail`, `mime`, `mime/multipart`, `quotedprintable`): encoded-word headers, nested multipart (the plain part of an alternative pair, else the HTML part as text), Latin-1 and Windows-1252 bodies, and forwarded messages (`message/rfc822`) under `[forwarded message]`; at most 200 parts and 6 levels deep. A `.eml` that is not an email is still read as the text it is. `.msg` reuses the compound-file reader of [read-office-97-files](read-office-97-files.md), which now walks each storage's sibling tree (`children`, every entry visited once): subject, sender name and SMTP address (an Exchange path is not shown as an address), To and Cc, the sent time, the plain body or else the HTML body as text, and attachment names. Not read: attachments themselves (listed only), messages whose text is only compressed RTF (said in the text), and code pages other than 1252 for old 8-bit `.msg` text. Checked against three real Outlook messages from an open-source parser's test set (not in the repo; `TestMsgSamples` with `OUTPOST_MSG_SAMPLES`); the committed fixture `cmd/outpost/testdata/mail-ship.msg.gz` is built by the test helper `buildCFB`.
