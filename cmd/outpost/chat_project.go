@@ -324,6 +324,7 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	p.mu.Unlock()
 	pj := &projectCtx{p: p, owner: ch.Owner, state: "The project's current tasks and files (for your reference):" + c.projectState(p, ch.Owner), reads: newProjectReads(repo), ws: &webStats{}, webOn: c.projectWebOn()}
 	pj.reads.fromGit = gitURL != ""
+	pj.reads.withArtifacts(p.artifactsDir())
 	if ch.ParentID == "" { // threads are read by the project chat only
 		pj.reads.thread = func(ref string) string { return c.threadTranscript(p, ch.Owner, ref) }
 	}
@@ -334,6 +335,7 @@ func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	if pj.reads.thread != nil {
 		pj.help += projectThreadHelp
 	}
+	pj.help += pj.reads.artifactsHelp()
 	ch.mu.Lock()
 	for i := len(ch.Messages) - 1; i >= 0; i-- {
 		if ch.Messages[i].Role == "user" {

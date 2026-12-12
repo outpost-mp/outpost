@@ -177,3 +177,52 @@ func TestCloudSearchBriefWithRunCodeOn(t *testing.T) {
 		}
 	}
 }
+
+// A run summary the model copied into its answer is taken out (the real one is only in the history).
+func TestStripFakeRunSummary(t *testing.T) {
+	for in, want := range map[string]string{
+		"Done.\n\n[Code run for this answer:\n- python on n1: exit 0, output: NET 200]":           "Done.",
+		"[Code run for this answer:\n- python on n1: exit 0, output: [1, 2]]\nIt printed [1, 2].": "It printed [1, 2].",
+		"No block here [x]": "No block here [x]",
+		"A\n[Code run for this answer:\n- python on n1: exit 0]\nB\n[Code run for this answer:\n- go]": "A\n\nB",
+	} {
+		if got := stripFakeRunSummary(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A model that copies an earlier run summary instead of calling run_code is asked once to really run it.
+func TestChatRunCodeFakeSummary(t *testing.T) {
+	c := chatController(t)
+	ch := &Chat{ID: "chat_f", RunCode: true, dir: c.chatsDir(), Messages: []ChatMsg{{ID: "m1", Role: "user", Text: "again"}}}
+	run := c.newCodeRunner(ch, nil)
+	runs := 0
+	run.stub = func(string, string) (*ExecOutput, map[string][]byte, error) {
+		runs++
+		return &ExecOutput{StdoutTail: "NET 200\n"}, nil, nil
+	}
+	var seen []InferenceSpec
+	infer := scriptedInfer([]*InferenceOutput{
+		{Text: "[Code run for this answer:\n- python on n1: exit 0, output: NONET]\nIt printed NONET."},
+		{ToolCalls: []WireToolCall{toolCallOf("c1", "run_code", `{"language":"python","code":"print(1)"}`)}},
+		{Text: "It printed NET 200."},
+	}, nil, &seen)
+	out, _, ran, err := c.answerWithRun(context.Background(), infer, "qwen3-8b", hist("again"), 8192, 1024, run)
+	if err != nil || !ran || runs != 1 || out.Text != "It printed NET 200." {
+		t.Fatalf("out=%+v ran=%v runs=%d err=%v", out, ran, runs, err)
+	}
+	if !strings.Contains(seen[1].Messages[len(seen[1].Messages)-1].Content, "nothing ran") {
+		t.Fatal("the model was not told that nothing ran")
+	}
+	// Asked only once: a second copy is answered, without the block.
+	runs, seen = 0, nil
+	infer = scriptedInfer([]*InferenceOutput{
+		{Text: "[Code run for this answer:\n- python on n1: exit 0]\nDone."},
+		{Text: "[Code run for this answer:\n- python on n1: exit 0]\nDone."},
+	}, nil, &seen)
+	out, _, _, _ = c.answerWithRun(context.Background(), infer, "qwen3-8b", hist("again"), 8192, 1024, run)
+	if runs != 0 || len(seen) != 2 || out.Text != "Done." {
+		t.Fatalf("out=%+v seen=%d", out, len(seen))
+	}
+}

@@ -428,13 +428,38 @@ func (r *codeRunner) done() []CodeRun {
 	return append([]CodeRun(nil), r.runs...)
 }
 
+// runsSummaryHead starts the block later turns see of an answer's runs. A model sometimes copies it
+// instead of calling run_code; chatWithToolset asks again then, and stripFakeRunSummary keeps a copy
+// out of the answer.
+const runsSummaryHead = "[Code run for this answer:"
+
+// stripFakeRunSummary removes run summary blocks a model wrote into its own answer: the real summary
+// is added to the history by Outpost, never shown, so one in the answer text is always a copy.
+func stripFakeRunSummary(s string) string {
+	for {
+		i := strings.Index(s, runsSummaryHead)
+		if i < 0 {
+			return s
+		}
+		// The block ends at the first "]" that ends a line (its output is on one line), or at the end.
+		end := len(s)
+		if j := strings.Index(s[i:], "]\n"); j >= 0 {
+			end = i + j + 1
+		} else if strings.HasSuffix(strings.TrimSpace(s), "]") {
+			end = len(strings.TrimSpace(s))
+		}
+		before, after := strings.TrimSpace(s[:i]), strings.TrimSpace(s[end:])
+		s = strings.TrimSpace(before + "\n\n" + after)
+	}
+}
+
 // runsSummary is what later turns see of an answer's runs.
 func runsSummary(runs []CodeRun) string {
 	if len(runs) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\n[Code run for this answer:")
+	b.WriteString("\n\n" + runsSummaryHead)
 	for _, r := range runs {
 		fmt.Fprintf(&b, "\n- %s on %s: ", r.Lang, firstNonEmpty(r.Node, "no node"))
 		if r.Error != "" {

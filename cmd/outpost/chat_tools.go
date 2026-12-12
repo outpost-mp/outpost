@@ -281,6 +281,10 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	// One result may take about a third of the budget, so a few of them and the conversation fit.
 	capChars := max(min(chatToolPageCap, ctxTok, budget/3), chatToolKeepMin)
 	parseFails, badCalls := 0, 0
+	faked, runsBefore := false, 0
+	if ts.run != nil {
+		runsBefore = len(ts.run.done())
+	}
 	for round := 0; ; round++ {
 		// Cut older tool results until the request fits; when it still does not, answer now.
 		shrinkToolResults(msgs, budget)
@@ -321,7 +325,16 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 				out.ToolCalls, out.Text = wireCalls(tc), rest
 			}
 		}
+		if len(out.ToolCalls) == 0 && !final && ts.run != nil && !faked && strings.Contains(out.Text, runsSummaryHead) && len(ts.run.done()) == runsBefore {
+			// The model copied an earlier turn's run summary instead of running anything (live lab run,
+			// 2026-12-12): that block claims a run that did not happen. Ask once for a real call.
+			faked = true
+			msgs = append(msgs, ChatMessage{Role: "assistant", Content: out.Text},
+				ChatMessage{Role: "user", Content: "You wrote a code run summary, but nothing ran: Outpost writes that block only after a real run. Call the run_code tool to run the code now."})
+			continue
+		}
 		if len(out.ToolCalls) == 0 || final {
+			out.Text = stripFakeRunSummary(out.Text)
 			return out, st, nil
 		}
 		msgs = append(msgs, ChatMessage{Role: "assistant", Content: out.Text, ToolCalls: out.ToolCalls})

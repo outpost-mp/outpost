@@ -176,7 +176,7 @@ program keeps the network there; so does a node still on an older version; and a
 show under the answer and every file has a download link, up to 12 files; files over 1 MB are left
 out (the model is told which). Each run shows as a card above the answer (language, node, exit
 code, time; open it for the code and output). Files are kept with the chat (`chats/<id>-runs/`) and
-deleted with it; the node keeps nothing. Later messages see a one-line summary of each run. Models of
+deleted with it; the node keeps nothing. Later messages see a one-line summary of each run (a model that copies such a summary instead of running code is told once that nothing ran and asked to call the tool, and a copied summary is taken out of the answer). Models of
 about 3B and smaller, and servers without tool calling, answer without running anything and the note
 under the answer says so. Untested: real models writing and fixing code in a loop, Go and shell runs on
 real nodes, and Windows nodes (shell is not offered there; Python and Go should work but are untested).

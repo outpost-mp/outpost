@@ -1,0 +1,111 @@
+package main
+
+// Project Artifacts for the project's chats: list_artifacts and read_artifact let a project chat see
+// the files uploaded to the project's Artifacts (and task outputs kept there), which list_files and
+// read_file do not reach, because those read the project's code folder. Found by the live lab run of
+// 2026-12-12: a chat asked about prices.csv in the Artifacts looked only at the code. Read-only, like
+// the other project tools; documents (PDF, Word, Excel, ...) are read as their text.
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+var (
+	toolListArtifacts = agentTool{Name: "list_artifacts", Description: "Lists the files in the project's Artifacts: files the owner uploaded to the project (data, documents, notes) and outputs kept there. Use when: the owner mentions an uploaded file, or a file that list_files does not show.",
+		Params: objSchema(nil, map[string]any{"dir": str("folder inside the Artifacts (optional)")})}
+	toolReadArtifact = agentTool{Name: "read_artifact", Description: "Returns the text of one file in the project's Artifacts (PDF, Word, Excel and other documents as their text). Use when: you know its path from list_artifacts.",
+		Params: objSchema([]string{"path"}, map[string]any{"path": str("path inside the Artifacts, as list_artifacts shows it"),
+			"start_line": map[string]any{"type": "integer", "description": "first line to return (1-based, optional)"},
+			"end_line":   map[string]any{"type": "integer", "description": "last line to return (optional)"}})}
+)
+
+const projectArtifactsHelp = `
+
+The project also has Artifacts: files the owner uploaded to the project, kept apart from the code. list_files and read_file do not see them; use list_artifacts and read_artifact. When the owner names a file you cannot find with list_files, look in the Artifacts.`
+
+// withArtifacts lets pr read the project's Artifacts folder when it holds any file.
+func (pr *projectReads) withArtifacts(dir string) {
+	if files, _, _ := listUploads(dir); len(files) > 0 {
+		pr.arts = dir
+	}
+}
+
+// artifactsHelp is the system text for the Artifacts tools ("" when they are not offered).
+func (pr *projectReads) artifactsHelp() string {
+	if pr.arts == "" {
+		return ""
+	}
+	return projectArtifactsHelp
+}
+
+// runArtifactTool runs list_artifacts or read_artifact; ok is false for any other tool.
+func (pr *projectReads) runArtifactTool(name string, s func(string) string, n func(string) int, resCap int) (string, bool) {
+	if pr.arts == "" || (name != "list_artifacts" && name != "read_artifact") {
+		return "", false
+	}
+	if name == "list_artifacts" {
+		dir := readRel(s("dir"))
+		pr.note("Listed " + strings.TrimSuffix("Artifacts/"+dir, "/"))
+		files, _, cut := listUploads(pr.arts)
+		var b strings.Builder
+		for _, f := range files {
+			if dir != "" && !strings.HasPrefix(f.Path, dir+"/") {
+				continue
+			}
+			fmt.Fprintf(&b, "%s (%s)\n", f.Path, humanBytes(f.Bytes))
+		}
+		if cut {
+			b.WriteString("…(more files than can be listed)\n")
+		}
+		if b.Len() == 0 {
+			return "no files in the Artifacts" + map[bool]string{true: " folder " + dir, false: ""}[dir != ""], true
+		}
+		return clipText(b.String(), resCap), true
+	}
+	rel := readRel(s("path"))
+	rel = strings.TrimPrefix(rel, "Artifacts/")
+	if rel == "" {
+		return "error: path is required", true
+	}
+	from, to := n("start_line"), n("end_line")
+	pr.note("Read Artifacts/" + rel)
+	if docKind(rel) == "" || docKind(rel) == "text" || docKind(rel) == "csv" {
+		return readFileText(pr.arts, rel, from, to, resCap), true
+	}
+	p, err := safeJoin(pr.arts, rel)
+	if err != nil {
+		return "error: " + err.Error(), true
+	}
+	st, err := os.Stat(p)
+	if err != nil || !st.Mode().IsRegular() {
+		return "error: no such file " + rel + " (use list_artifacts)", true
+	}
+	if st.Size() > maxDocBytes {
+		return fmt.Sprintf("error: larger than %d MB, too big to read here", maxDocBytes>>20), true
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "error: " + err.Error(), true
+	}
+	text, info, err := extractDocument(rel, b)
+	if err != nil {
+		return "error: " + err.Error(), true
+	}
+	if info.Warning != "" {
+		text = "(" + info.Warning + ")\n\n" + text
+	}
+	if from > 0 || to > 0 {
+		lines := strings.Split(text, "\n")
+		from = max(from, 1)
+		if to < from || to > len(lines) {
+			to = len(lines)
+		}
+		if from > len(lines) {
+			return fmt.Sprintf("error: the text has %d lines", len(lines)), true
+		}
+		text = strings.Join(lines[from-1:to], "\n")
+	}
+	return clipText(text, resCap), true
+}
