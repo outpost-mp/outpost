@@ -242,7 +242,7 @@ func extractZip(src, dest string) error {
 }
 
 func llamaEnv(dir string) []string {
-	env := os.Environ()
+	env := append(os.Environ(), engineQuietEnv...)
 	switch runtime.GOOS {
 	case "linux":
 		env = append(env, "LD_LIBRARY_PATH="+dir+string(os.PathListSeparator)+os.Getenv("LD_LIBRARY_PATH"))

@@ -272,6 +272,7 @@ func vllmInstallEnv(root, dir string) []string {
 		"VIRTUAL_ENV="+filepath.Join(dir, "venv"),
 		"VLLM_NO_USAGE_STATS=1",
 		"DO_NOT_TRACK=1",
+		"HF_HUB_DISABLE_TELEMETRY=1",
 	)
 }
 
@@ -580,11 +581,11 @@ func vllmArgs(dir string, ml ModelLoad, port int, frac float64, cards int) []str
 // line, for the same reason as llama-server's (llamaServerEnv). Downloads are off: vLLM serves
 // the folder Outpost fetched and checked, and never fetches anything itself.
 func vllmEnv(engineDir, key string) []string {
-	return append(os.Environ(),
+	return append(append(os.Environ(), engineQuietEnv...),
 		"VLLM_API_KEY="+key,
 		"VLLM_NO_USAGE_STATS=1",
-		"DO_NOT_TRACK=1",
 		"HF_HUB_OFFLINE=1",
+		"HF_DATASETS_OFFLINE=1",
 		"TRANSFORMERS_OFFLINE=1",
 		"HF_HOME="+filepath.Join(engineDir, "hf"),
 		"VLLM_CACHE_ROOT="+filepath.Join(engineDir, "cache"),
