@@ -596,10 +596,7 @@ func xlsText(data []byte) (string, int, error) {
 			}
 			if first {
 				first = false
-				if r.typ != 0x0809 {
-					return false
-				}
-				return true
+				return r.typ == 0x0809 // a sheet starts with its BOF
 			}
 			row, col := 0, 0
 			if len(d) >= 4 {
