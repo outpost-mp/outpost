@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -45,13 +46,124 @@ func TestLoginLockout(t *testing.T) {
 		t.Fatalf("other ip: %d", w.Code)
 	}
 	fails, locked := c.lockoutStatus()
-	if fails != lockoutFails || len(locked) != 1 || locked[0] != "10.0.0.9" {
+	if fails != lockoutFails || len(locked) != 1 || !strings.HasSuffix(locked[0], " at 10.0.0.9") || strings.HasPrefix(locked[0], "everyone") {
 		t.Fatalf("status %d %v", fails, locked)
 	}
 	// Failures older than the window stop counting.
-	c.loginFails["10.0.0.9"] = []time.Time{time.Now().Add(-lockoutWindow - time.Minute)}
+	old := []time.Time{time.Now().Add(-lockoutWindow - time.Minute)}
+	c.loginFails = map[string][]time.Time{"10.0.0.9": old, "10.0.0.9\x00" + adminID: old}
 	if w := login(c, "10.0.0.9", "correct horse"); w.Code != 200 {
 		t.Fatalf("after window: %d", w.Code)
+	}
+}
+
+func loginAs(c *Controller, ip, name, pw string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"Name":"`+name+`","Password":"`+pw+`"}`))
+	r.RemoteAddr = ip + ":1234"
+	w := httptest.NewRecorder()
+	c.handleLogin(w, r)
+	return w
+}
+
+// Ten wrong passwords for one person lock only that person at that address; the address as a
+// whole locks after lockoutAddrFails, whatever the names.
+func TestLoginLockoutPerName(t *testing.T) {
+	c := authTestController(t)
+	c.mu.Lock()
+	c.users = append(c.users, &User{ID: "u_dana", Name: "Dana", Pw: c.userByIDLocked(adminID).Pw})
+	admin := c.userByIDLocked(adminID).Name
+	c.mu.Unlock()
+	for i := 0; i < lockoutFails; i++ {
+		if w := loginAs(c, "10.0.0.9", "Dana", "nope"); w.Code != 401 {
+			t.Fatalf("attempt %d: %d", i, w.Code)
+		}
+	}
+	// Other spellings of the name are the same person; the right password does not help now.
+	for _, name := range []string{" dana", "DANA"} {
+		if w := loginAs(c, "10.0.0.9", name, "correct horse"); w.Code != 429 || !strings.Contains(w.Body.String(), "for this name") {
+			t.Fatalf("%q should be locked at this address: %d %s", name, w.Code, w.Body)
+		}
+	}
+	// The admin behind the same address still signs in, and that does not unlock dana
+	// or wipe the address count.
+	if w := login(c, "10.0.0.9", "correct horse"); w.Code != 200 {
+		t.Fatalf("another person at the same address: %d", w.Code)
+	}
+	if w := loginAs(c, "10.0.0.9", "dana", "correct horse"); w.Code != 429 {
+		t.Fatalf("dana unlocked by someone else's sign-in: %d", w.Code)
+	}
+	if n := len(c.loginFails["10.0.0.9"]); n != lockoutFails {
+		t.Fatalf("address count after a good sign-in: %d", n)
+	}
+	// dana from another address is not locked.
+	if w := loginAs(c, "10.0.0.10", "dana", "correct horse"); w.Code != 200 {
+		t.Fatalf("dana elsewhere: %d", w.Code)
+	}
+	if _, locked := c.lockoutStatus(); len(locked) != 1 || locked[0] != "Dana at 10.0.0.9" {
+		t.Fatalf("locked %v", locked)
+	}
+	// The first admin with no name and by name is one person: ten in all, not ten each.
+	for i := 0; i < lockoutFails; i++ {
+		name := ""
+		if i%2 == 1 {
+			name = admin
+		}
+		if w := loginAs(c, "10.0.0.12", name, "nope"); w.Code != 401 {
+			t.Fatalf("admin attempt %d: %d", i, w.Code)
+		}
+	}
+	if w := login(c, "10.0.0.12", "correct horse"); w.Code != 429 {
+		t.Fatalf("admin should be locked at this address: %d", w.Code)
+	}
+	// Names that are nobody's share one count, and what was typed is not kept.
+	for i := 0; i < lockoutFails; i++ {
+		if w := loginAs(c, "10.0.0.13", "nobody"+strconv.Itoa(i), "nope"); w.Code != 401 {
+			t.Fatalf("unknown %d: %d", i, w.Code)
+		}
+	}
+	if w := loginAs(c, "10.0.0.13", "someone-else", "nope"); w.Code != 429 {
+		t.Fatalf("unknown names should be locked at this address: %d", w.Code)
+	}
+	for k := range c.loginFails {
+		if strings.Contains(k, "nobody") {
+			t.Fatalf("typed name kept in %q", k)
+		}
+	}
+	if w := loginAs(c, "10.0.0.13", "dana", "correct horse"); w.Code != 200 {
+		t.Fatalf("a real person at that address: %d", w.Code)
+	}
+	// Guessing across people locks the address itself.
+	for i := 0; i < lockoutAddrFails; i++ {
+		name := []string{"dana", "", "nobody"}[i%3]
+		if w := loginAs(c, "10.0.0.11", name, "nope"); w.Code != 401 {
+			t.Fatalf("spray %d: %d", i, w.Code)
+		}
+	}
+	if w := loginAs(c, "10.0.0.11", "dana", "correct horse"); w.Code != 429 || !strings.Contains(w.Body.String(), "from this address") {
+		t.Fatalf("address should be locked: %d %s", w.Code, w.Body)
+	}
+	if fails, _ := c.lockoutStatus(); fails != 3*lockoutFails+lockoutAddrFails {
+		t.Fatalf("failures counted %d", fails)
+	}
+}
+
+// Failed setup and invite-link attempts keep their own count of ten per address.
+func TestAttemptLockoutKey(t *testing.T) {
+	c := authTestController(t)
+	for i := 0; i < lockoutFails; i++ {
+		c.loginFails[attemptKey("10.0.0.9")] = append(c.loginFails[attemptKey("10.0.0.9")], time.Now())
+	}
+	c.mu.Lock()
+	l, _ := c.lockedLocked(attemptKey("10.0.0.9"), time.Now())
+	c.mu.Unlock()
+	if !l {
+		t.Fatal("ten failed attempts should lock setup and invite links")
+	}
+	if w := login(c, "10.0.0.9", "correct horse"); w.Code != 200 {
+		t.Fatalf("sign-in is counted apart from setup and invite links: %d", w.Code)
+	}
+	if _, locked := c.lockoutStatus(); len(locked) != 1 || locked[0] != "setup and invite links at 10.0.0.9" {
+		t.Fatalf("locked %v", locked)
 	}
 }
 

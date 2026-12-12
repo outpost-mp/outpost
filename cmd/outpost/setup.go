@@ -88,7 +88,7 @@ func (c *Controller) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if c.loginFails == nil {
 		c.loginFails = map[string][]time.Time{}
 	}
-	locked, until := c.lockedLocked(ip, time.Now())
+	locked, until := c.lockedLocked(attemptKey(ip), time.Now())
 	c.mu.Unlock()
 	if locked {
 		writeJSON(w, 429, map[string]string{"error": "too many attempts from this address; try again in " + time.Until(until).Round(time.Minute).String()})
@@ -96,7 +96,7 @@ func (c *Controller) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(code int, msg string) {
 		c.mu.Lock()
-		c.loginFails[ip] = append(c.loginFails[ip], time.Now())
+		c.loginFails[attemptKey(ip)] = append(c.loginFails[attemptKey(ip)], time.Now())
 		c.mu.Unlock()
 		time.Sleep(500 * time.Millisecond)
 		writeJSON(w, code, map[string]string{"error": msg})
