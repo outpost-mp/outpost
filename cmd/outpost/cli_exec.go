@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -43,8 +44,21 @@ func cliExec(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, "error:", err)
 		return cliFailed
 	}
-	// The node runs the line through its own shell (sh -c, or PowerShell on Windows), as the Nodes page does.
-	command := strings.Join(pos[1:], " ")
+	// The node runs the line through its own shell (sh -c, or PowerShell on Windows), as the Nodes page does. One
+	// argument is that line as typed; several are quoted for that shell so "a b" stays one argument.
+	shell := shellSh
+	if h := n.Hello; h != nil {
+		switch {
+		case h.Shell != "":
+			shell = h.Shell
+		case h.OS == "windows":
+			shell = shellCmd
+		}
+	}
+	command := pos[1]
+	if len(pos) > 2 {
+		command = shellJoin(shell, pos[1:])
+	}
 	body, _ := json.Marshal(map[string]any{"command": command, "timeout_s": int((*timeout + time.Second - 1) / time.Second)})
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(n.ID)+"/jobs", strings.NewReader(string(body)), "application/json")
 	if err != nil {
@@ -53,7 +67,7 @@ func cliExec(args []string, out, errOut io.Writer) int {
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))
-		if status == 401 {
+		if status == 401 || status == 403 {
 			return cliConnError
 		}
 		return cliFailed
@@ -128,10 +142,16 @@ func (c *cliClient) followJob(id string, poll time.Duration, intr <-chan os.Sign
 		}
 		select {
 		case <-intr:
-			if !cancelled {
-				cancelled = true
-				fmt.Fprintln(errOut, "\ncancelling the command on the node...")
-				_, _, _ = c.do("POST", "/api/jobs/"+url.PathEscape(id)+"/cancel", strings.NewReader("{}"), "application/json")
+			if cancelled {
+				fmt.Fprintf(errOut, "stopped waiting; job %s may still be running on the node\n", id)
+				return 130
+			}
+			cancelled = true
+			fmt.Fprintln(errOut, "\ncancelling the command on the node (Ctrl+C again to stop waiting)...")
+			if b, code, err := c.do("POST", "/api/jobs/"+url.PathEscape(id)+"/cancel", strings.NewReader("{}"), "application/json"); err != nil {
+				fmt.Fprintln(errOut, "cancel failed:", err)
+			} else if code/100 != 2 {
+				fmt.Fprintln(errOut, "cancel failed:", apiError(code, b))
 			}
 		case <-time.After(poll):
 		}
@@ -376,4 +396,29 @@ func psList(s []string) string {
 		q[i] = "'" + v + "'"
 	}
 	return strings.Join(q, ", ")
+}
+
+// shellSafe matches an argument that needs no quoting in any of the node shells.
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_./:=@%+,-]+$`)
+
+// shellJoin quotes each argument that needs it for the node's shell and joins them into one command line.
+func shellJoin(shell string, args []string) string {
+	q := make([]string, len(args))
+	for i, a := range args {
+		switch {
+		case shellSafe.MatchString(a):
+			q[i] = a
+		case shell == shellPowerShell:
+			q[i] = "'" + strings.ReplaceAll(a, "'", "''") + "'"
+		case shell == shellCmd:
+			q[i] = `"` + strings.ReplaceAll(a, `"`, `""`) + `"`
+		default:
+			q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+	}
+	line := strings.Join(q, " ")
+	if shell == shellPowerShell && !shellSafe.MatchString(args[0]) {
+		line = "& " + line // a quoted first word is a string to PowerShell unless it is called
+	}
+	return line
 }

@@ -74,6 +74,7 @@ type cliNode struct {
 		CPU          CPUInfo   `json:"cpu"`
 		RAMBytes     uint64    `json:"ram_bytes"`
 		GPUs         []GPUInfo `json:"gpus"`
+		Shell        string    `json:"shell"`
 	} `json:"hello"`
 	Heartbeat *struct {
 		LoadedModel   string `json:"loaded_model"`
@@ -392,7 +393,7 @@ func cliNodeAct(verb string, args []string, out, errOut io.Writer) int {
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))
-		if status == 401 {
+		if status == 401 || status == 403 {
 			return cliConnError
 		}
 		return cliFailed

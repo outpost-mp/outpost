@@ -246,7 +246,8 @@ func cliTaskLogs(args []string, out, errOut io.Writer) int {
 	if c == nil {
 		return code
 	}
-	shown, failures := 0, 0
+	var last *TaskEvent // the newest event printed; the task keeps only its last 400, so an index would stall
+	failures := 0
 	for {
 		var t struct {
 			Status     string      `json:"status"`
@@ -263,10 +264,22 @@ func cliTaskLogs(args []string, out, errOut io.Writer) int {
 			continue
 		}
 		failures = 0
-		if shown > len(t.Events) { // the log was trimmed or rewound: start again from what is there
-			shown = 0
+		start := 0
+		if last != nil {
+			start = len(t.Events)
+			for i := len(t.Events) - 1; i >= 0; i-- {
+				if t.Events[i].Time.Equal(last.Time) && t.Events[i].Text == last.Text {
+					start = i + 1
+					break
+				}
+				if !t.Events[i].Time.After(last.Time) {
+					start = i + 1 // the printed event is gone from the window: the newer ones are new
+					break
+				}
+				start = i
+			}
 		}
-		for _, ev := range t.Events[shown:] {
+		for _, ev := range t.Events[start:] {
 			if cc.asJSON {
 				b, _ := json.Marshal(ev)
 				fmt.Fprintln(out, string(b))
@@ -278,7 +291,10 @@ func cliTaskLogs(args []string, out, errOut io.Writer) int {
 			}
 			fmt.Fprintf(out, "%s %s%s\n", ev.Time.Local().Format("15:04:05"), lvl, ev.Text)
 		}
-		shown = len(t.Events)
+		if n := len(t.Events); n > 0 {
+			ev := t.Events[n-1]
+			last = &ev
+		}
 		if !*follow {
 			return cliOK
 		}
@@ -358,7 +374,7 @@ func cliTaskAnswer(args []string, out, errOut io.Writer) int {
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, rb))
-		if status == 401 {
+		if status == 401 || status == 403 {
 			return cliConnError
 		}
 		return cliFailed

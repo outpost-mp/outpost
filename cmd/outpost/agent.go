@@ -551,6 +551,11 @@ func (a *agentRun) ask(ctx context.Context, question string, options []string) (
 	defer func() {
 		t.mu.Lock()
 		delete(t.asks, id)
+		for i := range t.Messages { // a cancelled or redone worker no longer waits: its question is not open any more
+			if t.Messages[i].ID == id {
+				t.Messages[i].Pending = false
+			}
+		}
 		if st := t.subtaskIfAny(a.subtask); st != nil {
 			st.Waiting = false
 		}

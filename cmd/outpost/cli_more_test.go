@@ -448,3 +448,106 @@ func TestCLIExecSpendingUpdatesCompletion(t *testing.T) {
 		t.Fatal("unknown shell")
 	}
 }
+
+func TestShellJoinQuotesForEachShell(t *testing.T) {
+	args := []string{"grep", "a b", "it's", "-n"}
+	for shell, want := range map[string]string{
+		shellSh:         `grep 'a b' 'it'\''s' -n`,
+		shellPowerShell: `grep 'a b' 'it''s' -n`,
+		shellCmd:        `grep "a b" "it's" -n`,
+	} {
+		if got := shellJoin(shell, args); got != want {
+			t.Errorf("%s: %s, want %s", shell, got, want)
+		}
+	}
+	if got := shellJoin(shellPowerShell, []string{`C:\Program Files\x.exe`, "-v"}); got != `& 'C:\Program Files\x.exe' -v` {
+		t.Errorf("powershell call: %s", got)
+	}
+}
+
+func TestCLITaskLogsFollowsPastTheEventWindow(t *testing.T) {
+	// The task keeps only its newest events: each poll the window slides by two, the length stays the same.
+	var polls atomic.Int32
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/tasks/task_1", func(w http.ResponseWriter, r *http.Request) {
+		p := int(polls.Add(1)) - 1
+		var evs []TaskEvent
+		for i := 2 * p; i < 2*p+5; i++ {
+			evs = append(evs, TaskEvent{Time: base.Add(time.Duration(i) * time.Second), Text: fmt.Sprintf("ev%d", i)})
+		}
+		st := "running"
+		if p == 3 {
+			st = "done"
+		}
+		writeJSON(w, 200, map[string]any{"status": st, "events": evs})
+	})
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	t.Setenv("OUTPOST_TOKEN", "tok")
+	code, out, _ := runWith(t, "task", "logs", "task_1", "-f", "--poll", "5ms", "--controller", srv.URL, "--fingerprint", fpOf(srv))
+	var want []string
+	for i := 0; i <= 10; i++ {
+		want = append(want, fmt.Sprintf("ev%d", i))
+	}
+	var got []string
+	for _, ln := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Fields(ln)
+		got = append(got, f[len(f)-1])
+	}
+	if code != 0 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("follow: %d %v", code, got)
+	}
+}
+
+func TestPendingAskOnlyWhileWorking(t *testing.T) {
+	var v cliTaskView
+	json.Unmarshal([]byte(`{"status":"cancelled","messages":[{"id":"m","kind":"agent_question","pending":true,"text":"q"}]}`), &v)
+	if _, _, _, ok := v.pendingAsk(); ok {
+		t.Fatal("a cancelled task has no open worker question")
+	}
+	v.Status = "running"
+	if _, q, _, ok := v.pendingAsk(); !ok || q != "q" {
+		t.Fatal("running task question not found")
+	}
+}
+
+func TestWaitLoadedSeesFailedOpsAndReloads(t *testing.T) {
+	var polls atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		p := polls.Add(1)
+		node := map[string]any{"id": "n1", "name": "n1", "online": true, "heartbeat": map[string]any{"loaded_model": "m", "inference_ready": true}}
+		ops := map[string]any{}
+		if r.URL.Query().Get("fail") == "" && p == 2 {
+			node["heartbeat"] = map[string]any{"loaded_model": "m"} // the reload: not ready for a moment
+		}
+		if strings.Contains(r.Header.Get("X-Case"), "fail") {
+			ops["n1"] = map[string]any{"op": "model.push", "target": "m", "state": "failed", "error": "disk full"}
+		}
+		writeJSON(w, 200, map[string]any{"nodes": []any{node}, "ops": ops})
+	})
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	c := &cliClient{base: srv.URL, token: "t", http: &http.Client{Transport: &http.Transport{TLSClientConfig: pinnedTLS(fpOf(srv))}}}
+	var out, errOut strings.Builder
+	// Already ready before: the first poll alone does not count, the second shows the reload, the third is ready.
+	if code := c.waitLoaded("n1", "m", "", true, time.Minute, time.Millisecond, &out, &errOut); code != 0 || polls.Load() < 3 {
+		t.Fatalf("reload: %d after %d polls", code, polls.Load())
+	}
+	// A failed copy shows up in the controller's ops, not in the node's heartbeat.
+	c.http.Transport = &headerRT{base: c.http.Transport, k: "X-Case", v: "fail"}
+	if code := c.waitLoaded("n1", "m", "", false, time.Minute, time.Millisecond, &out, &errOut); code != cliFailed || !strings.Contains(errOut.String(), "disk full") {
+		t.Fatalf("failed op: %d %q", code, errOut.String())
+	}
+}
+
+type headerRT struct {
+	base http.RoundTripper
+	k, v string
+}
+
+func (h *headerRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	r.Header.Set(h.k, h.v)
+	return h.base.RoundTrip(r)
+}

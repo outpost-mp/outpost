@@ -225,9 +225,9 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 			}
 		}
 	}
-	before := ""
-	if node.Heartbeat != nil {
-		before = node.Heartbeat.LlamaError
+	before, wasReady := "", false
+	if h := node.Heartbeat; h != nil {
+		before, wasReady = h.LlamaError, h.LoadedModel == m.Name && h.InferenceRdy
 	}
 	body, _ := json.Marshal(req)
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(node.ID)+"/load", strings.NewReader(string(body)), "application/json")
@@ -237,7 +237,7 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))
-		if status == 401 {
+		if status == 401 || status == 403 {
 			return cliConnError
 		}
 		return cliFailed
@@ -246,17 +246,31 @@ func cliModelLoad(args []string, out, errOut io.Writer) int {
 	if !*wait {
 		return cliOK
 	}
-	return c.waitLoaded(node.ID, m.Name, before, *timeout, 3*time.Second, out, errOut)
+	return c.waitLoaded(node.ID, m.Name, before, wasReady, *timeout, 3*time.Second, out, errOut)
 }
 
-// waitLoaded polls the cluster state until the node serves the model, reports a new model-server error, or the
-// timeout passes.
-func (c *cliClient) waitLoaded(nodeID, model, oldErr string, timeout, poll time.Duration, out, errOut io.Writer) int {
+// waitLoaded polls the cluster state until the node serves the model, the load fails (a model-server error, or a
+// failed download, copy or runtime install that the controller reports in its ops), or the timeout passes. When the
+// model was already loaded and ready, "ready" counts only after the reload was seen (or after a short grace period,
+// in case the node kept it as it was).
+func (c *cliClient) waitLoaded(nodeID, model, oldErr string, wasReady bool, timeout, poll time.Duration, out, errOut io.Writer) int {
 	deadline := time.Now().Add(timeout)
-	failures := 0
+	grace := time.Now().Add(10 * poll)
+	failures, seen := 0, !wasReady
 	for {
 		time.Sleep(poll)
-		st, _, err := c.state()
+		var ops struct {
+			Ops map[string]*struct {
+				Op     string `json:"op"`
+				Target string `json:"target"`
+				State  string `json:"state"`
+				Error  string `json:"error"`
+			} `json:"ops"`
+		}
+		st, raw, err := c.state()
+		if err == nil {
+			_ = json.Unmarshal(raw, &ops)
+		}
 		if err != nil {
 			if failures++; failures >= waitMaxFailures {
 				fmt.Fprintln(errOut, "error:", err)
@@ -264,13 +278,25 @@ func (c *cliClient) waitLoaded(nodeID, model, oldErr string, timeout, poll time.
 			}
 		} else {
 			failures = 0
+			if op := ops.Ops[nodeID]; op != nil && op.Target == model {
+				if op.State == "failed" {
+					fmt.Fprintf(errOut, "error: %s failed: %s\n", firstNonEmpty(op.Op, "load"), firstNonEmpty(op.Error, "no reason given"))
+					return cliFailed
+				}
+				if op.State != "ready" && op.State != "done" {
+					seen = true
+				}
+			}
 			for i := range st.Nodes {
 				n := &st.Nodes[i]
 				if n.ID != nodeID || n.Heartbeat == nil {
 					continue
 				}
 				h := n.Heartbeat
-				if h.LoadedModel == model && h.InferenceRdy {
+				if h.LoadedModel != model || !h.InferenceRdy {
+					seen = true
+				}
+				if h.LoadedModel == model && h.InferenceRdy && (seen || time.Now().After(grace)) {
 					fmt.Fprintf(out, "%s is ready on %s\n", model, n.label())
 					return cliOK
 				}
@@ -311,7 +337,7 @@ func cliModelUnload(args []string, out, errOut io.Writer) int {
 	}
 	if status/100 != 2 {
 		fmt.Fprintln(errOut, "error:", apiError(status, b))
-		if status == 401 {
+		if status == 401 || status == 403 {
 			return cliConnError
 		}
 		return cliFailed

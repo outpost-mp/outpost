@@ -24,7 +24,8 @@ var (
 	cliStdin      io.Reader = os.Stdin
 	cliStdinPiped           = func() bool {
 		fi, err := os.Stdin.Stat()
-		return err == nil && fi.Mode()&os.ModeCharDevice == 0
+		// Only a pipe or a redirected file: a terminal, or nothing at all (a service, a cron job), is not read.
+		return err == nil && (fi.Mode()&os.ModeNamedPipe != 0 || fi.Mode().IsRegular())
 	}
 )
 
@@ -38,6 +39,7 @@ func cliAsk(args []string, out, errOut io.Writer) int {
 	system := fs.String("system", "", "a system prompt")
 	think := fs.Bool("think", false, "also print a thinking model's reasoning (to stderr)")
 	timeout := fs.Duration("timeout", 10*time.Minute, "give up after this long")
+	noStdin := fs.Bool("no-stdin", false, "do not read piped input (for scripts whose stdin is a pipe that stays open)")
 	pos, c, code := cliStart("ask", `"PROMPT" [--model M] [--system TEXT] [--think] [--timeout 10m]  (piped input is added below the prompt)`, fs, &cc, args, 0, -1, out, errOut)
 	if c == nil {
 		return code
@@ -46,7 +48,7 @@ func cliAsk(args []string, out, errOut io.Writer) int {
 	if prompt == "-" {
 		prompt = ""
 	}
-	if cliStdinPiped() {
+	if !*noStdin && cliStdinPiped() {
 		b, err := io.ReadAll(io.LimitReader(cliStdin, cliMaxStdin+1))
 		if err != nil {
 			fmt.Fprintln(errOut, "error: reading input:", err)
