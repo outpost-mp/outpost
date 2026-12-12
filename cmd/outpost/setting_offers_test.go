@@ -224,7 +224,8 @@ func TestPastChatsOffer(t *testing.T) {
 	}
 	m := mux2(c)
 	m.HandleFunc("POST /api/setting-offer", c.handleSettingOffer)
-	u.Messages = []ChatMsg{{ID: "m1", Role: "user", Text: "q"}, {ID: "m2", Role: "assistant", Text: "a", Offer: &SettingOffer{Key: offerPastChats}}}
+	// The card's answer is not the latest, so a click does not start a new answer that outlives the test.
+	u.Messages = []ChatMsg{{ID: "m1", Role: "user", Text: "q"}, {ID: "m2", Role: "assistant", Text: "a", Offer: &SettingOffer{Key: offerPastChats}}, {ID: "m3", Role: "user", Text: "later"}}
 	click := func(who *User) int {
 		r := httptest.NewRequest("POST", "/api/setting-offer", strings.NewReader(`{"chat":"`+u.ID+`","msg":"m2","key":"past_chats","act":"apply"}`))
 		c.withUser(r, who)
