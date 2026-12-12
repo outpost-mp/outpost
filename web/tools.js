@@ -5,7 +5,7 @@
 // ---------- image attachments (row 19) ----------
 // Images become data URIs in memory and go with the message; the controller
 // keeps them with the task. Big photos are scaled down first (Claude takes 5 MB per image).
-const IMG_MAX = 5, IMG_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const IMG_MAX = 5, IMG_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp', 'image/tiff'];
 function readImage(file) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
@@ -92,7 +92,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
         try { docs.push(await readDoc(f)); } catch (e) { toast(e.message, 4000); }
         continue;
       }
-      if (!IMG_TYPES.includes(f.type)) { toast(`${f.name || 'That file'} is not ${withDocs ? 'an image, a document (PDF, Word, Excel, CSV) or a text or code file such as JSON' : 'a PNG, JPEG, WebP or GIF image'}`, 4000); continue; }
+      if (!IMG_TYPES.includes(f.type)) { toast(`${f.name || 'That file'} is not ${withDocs ? 'an image, a document (PDF, Word, Excel, CSV) or a text or code file such as JSON' : 'a PNG, JPEG, WebP, GIF, BMP or TIFF image'}`, 4000); continue; }
       if (items.length >= IMG_MAX) { toast(`At most ${IMG_MAX} images per message`, 4000); break; }
       try { items.push(await readImage(f)); } catch (e) { toast(e.message, 4000); }
     }
