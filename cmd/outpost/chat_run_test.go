@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -51,6 +52,30 @@ func TestChatRunCodeLoop(t *testing.T) {
 	runs := run.done()
 	if len(runs) != 1 || runs[0].Node != "stub" || len(runs[0].Files) != 1 {
 		t.Fatalf("runs = %+v", runs)
+	}
+	// The next run of this answer finds the file in out/ again; a later file of the same name replaces it, and
+	// the carried files stop at maxRunCarry.
+	if !strings.Contains(last.Content, "in out/ again") {
+		t.Fatalf("the tool result does not say the files stay: %q", last.Content)
+	}
+	has := func(name, want string) bool {
+		for _, in := range run.runInputs("main.py", "x") {
+			if in.Path == name {
+				b, _ := base64.StdEncoding.DecodeString(in.InlineB64)
+				return string(b) == want
+			}
+		}
+		return false
+	}
+	if !has("out/chart.svg", "<svg/>") {
+		t.Fatalf("out/chart.svg not carried: %+v", run.runInputs("main.py", "x"))
+	}
+	run.keep("chart.svg", []byte("<svg v2/>"))
+	run.keep("../evil", []byte("x"))
+	run.keep(".hidden", []byte("x"))
+	run.keep("huge.bin", make([]byte, maxRunCarry))
+	if !has("out/chart.svg", "<svg v2/>") || has("out/huge.bin", "") || len(run.runInputs("main.py", "x")) != 3 {
+		t.Fatalf("carry = %+v", run.runInputs("main.py", "x"))
 	}
 	if b, err := os.ReadFile(filepath.Join(ch.runsDir(), runs[0].Files[0].File)); err != nil || string(b) != "<svg/>" {
 		t.Fatalf("file %v %q", err, b)

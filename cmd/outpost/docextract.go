@@ -202,6 +202,11 @@ func docBlock(info DocInfo, text string) string {
 			head += fmt.Sprintf(" archive of %d files: a listing under [contents], then the files that were read, each under [file path]", info.Pages)
 		}
 	}
+	if first, _, _ := strings.Cut(text, "\n"); info.Kind == "csv" && strings.Contains(first, "\t") && !strings.HasSuffix(strings.ToLower(info.Name), ".tsv") {
+		// Shown with tabs between cells, but the file itself (files/ in Run code) keeps its commas (lab run 5:
+		// models read it with sep="\t" and found no columns).
+		head += ", shown here with tabs between cells; the file itself is comma-separated"
+	}
 	// The document cannot close its own block: its text never holds the marker's opening characters.
 	return head + "):\n<<<DOCUMENT>>>\n" + strings.ReplaceAll(text, "<<<", "‹‹‹") + "\n<<<END DOCUMENT>>>"
 }
