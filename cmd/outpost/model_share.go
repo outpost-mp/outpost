@@ -46,6 +46,7 @@ type ModelShare struct {
 const (
 	maxModelShares  = 16
 	shareScanEvery  = 2 * time.Minute
+	shareWatchEvery = 10 * time.Second // how often a folder that was not found is looked for again (a share mounted just now)
 	shareScanWait   = 20 * time.Second // how long a scan may take before the folder counts as not responding
 	shareScanDepth  = 4                // folder levels below the share's root that are searched
 	shareScanMaxEnt = 20000            // entries read per scan; a bigger tree is cut short (and says so)
@@ -414,11 +415,55 @@ func (c *Controller) shareScanLoop() {
 	s.mu.Unlock()
 	for {
 		c.scanAllShares()
-		select {
-		case <-k:
-		case <-time.After(shareScanEvery):
+		next := time.After(shareScanEvery)
+	wait:
+		for {
+			select {
+			case <-k:
+				break wait
+			case <-next:
+				break wait
+			case <-time.After(shareWatchEvery):
+				if c.missingShareAppeared() {
+					break wait
+				}
+			}
 		}
 	}
+}
+
+// missingShareAppeared reports whether a folder last seen as not found exists now, so a share mounted
+// after it was added is read within seconds instead of at the next full scan. Each stat runs in its own
+// goroutine and is given up on after a few seconds: an automount point can hang while it mounts.
+func (c *Controller) missingShareAppeared() bool {
+	s := &c.modelShares
+	s.mu.Lock()
+	var paths []string
+	for id, sh := range s.roots {
+		if st := s.status[id]; st != nil && !st.busy && st.State == "missing" {
+			paths = append(paths, sh.Path)
+		}
+	}
+	s.mu.Unlock()
+	found := make(chan bool, len(paths))
+	for _, p := range paths {
+		go func() {
+			fi, err := os.Stat(p)
+			found <- err == nil && fi.IsDir()
+		}()
+	}
+	limit := time.After(5 * time.Second)
+	for range paths {
+		select {
+		case ok := <-found:
+			if ok {
+				return true
+			}
+		case <-limit:
+			return false
+		}
+	}
+	return false
 }
 
 // applyShareState marks the library's network folder models offline or back, from the latest scans, and

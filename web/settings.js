@@ -581,7 +581,12 @@ const SaveBar = (() => {
 SaveBar.mark();
 
 // Model folders on the network (model_share.go): folders the controller's OS has mounted, read for models.
+let shareWatch = 0;
 function renderShares(list) {
+  // A folder that is not found yet (a share being mounted) or being read is looked at again every 10 s
+  // while this card is on screen; the controller rescans it by itself within seconds of it appearing.
+  clearTimeout(shareWatch);
+  if (list.some((s) => s.state === 'missing' || s.state === 'checking')) shareWatch = setTimeout(() => { if ($('set-shares').offsetParent) loadShares(); }, 10000);
   const stateText = (s) => s.state === 'ok' ? `<span class="st-ready">Reachable</span> <span class="muted">· ${s.models} model${s.models === 1 ? '' : 's'}${s.free ? ' · ' + bytes(s.free) + ' free' : ''}${s.truncated ? ' · too many files: only part was searched' : ''}</span>`
     : s.state === 'checking' ? '<span class="muted">Checking…</span>'
     : `<span class="st-failed">${s.state === 'missing' ? 'Not found' : s.state === 'slow' ? 'Not responding' : 'Cannot read'}</span> <span class="muted">· ${esc(s.error || '')}${s.offline_models ? ` · ${s.offline_models} library model${s.offline_models === 1 ? '' : 's'} offline` : ''}</span>`;

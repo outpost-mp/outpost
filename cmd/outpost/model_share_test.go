@@ -447,3 +447,21 @@ func TestShareModelsNotFreedOrReleased(t *testing.T) {
 		t.Fatal("unstore allowed")
 	}
 }
+
+// A folder added before its share was mounted is noticed by the quick check once it exists.
+func TestShareMissingThenMounted(t *testing.T) {
+	c := chatController(t)
+	dir := filepath.Join(t.TempDir(), "later")
+	c.setShares([]ModelShare{{ID: "m", Name: "Later", Path: dir}})
+	c.scanAllShares()
+	if st := c.modelShares.status["m"]; st == nil || st.State != "missing" {
+		t.Fatalf("state before mount: %+v", st)
+	}
+	if c.missingShareAppeared() {
+		t.Fatal("a folder that does not exist was reported as appeared")
+	}
+	os.MkdirAll(dir, 0o755)
+	if !c.missingShareAppeared() {
+		t.Fatal("the folder appeared but was not noticed")
+	}
+}
