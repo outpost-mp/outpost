@@ -109,6 +109,7 @@ def project_lifecycle(x):
     # Delete the copy: it leaves the list, its files and its chats go with it.
     cid = x.ok("GET", f"/api/chats?project={did}")
     chats = [c.get("id") for c in (cid or []) if c.get("id")]
+    assert chats, "the copy's chat is not listed under the project, so its deletion cannot be checked"
     _clean_project(x, did)
     assert _listed(x, did) is None, "the deleted project is still listed"
     code, _, _ = x.raw("GET", f"/api/projects/{did}/file?path=data/colours.txt")

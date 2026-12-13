@@ -92,6 +92,7 @@ func (n *Node) pushModel(mp ModelPush) {
 		return
 	}
 	var before int64
+	kept := false // a file already on disk was kept by its size alone, without hashing
 	n.opStatus(op, mp.Name, "downloading", 0, total, "")
 	for i, f := range mp.Files {
 		if !validName(f.Path) {
@@ -101,6 +102,7 @@ func (n *Node) pushModel(mp ModelPush) {
 		dst := filepath.Join(dir, f.Path)
 		if st, err := os.Stat(dst); err == nil && st.Size() == f.Bytes {
 			before += f.Bytes
+			kept = true
 			continue
 		}
 		base := before
@@ -124,7 +126,7 @@ func (n *Node) pushModel(mp ModelPush) {
 		fail("%v", err)
 		return
 	}
-	n.markVerified(mp.Name, true) // just checked on arrival
+	n.markVerified(mp.Name, !kept) // checked on arrival; a kept file is hashed before the first load instead
 	n.touchModel(mp.Name)
 	log.Printf("model %s stored (%s)", mp.Name, humanBytes(total))
 	n.resendHello() // before "done": the controller checks the model list next

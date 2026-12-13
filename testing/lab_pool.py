@@ -28,6 +28,8 @@ Steps, following /testing/README.md "Lab checks" and the pooling test plan:
      TLS: a stream with a wrong token is closed without "OK", and the plain pool port is not open;
      plain: a connection to the helper's RPC port is closed at once by the gatekeeper
   5. one short chat answer from the pooled model, then a longer answer for generation speed (tok/s)
+  5b. the helper's Outpost is restarted in the middle of the pool (OUTPOST_LAB_POOL_RESTART=0 skips this): the
+     controller puts the pool back by itself and the pooled model answers again
   6. pooling is switched off again: main unloads, the helper stops lending, a plain pool's port closes
 Afterwards the pooling setting is put back as it was and each node's own model (if it had one)
 is loaded again with its last load settings, even when a step failed.
@@ -186,6 +188,51 @@ def _port_closed(host, port):
             return False
     except OSError:
         return True
+
+
+def _helper_restart(lab, main, helper, model, timeout):
+    """Step 5b: the helper's Outpost is restarted in the middle of the pool. The controller must put the pool back by
+    itself: the helper lends again, main loads the model again (a new load operation) and answers. The danger this
+    looks for is main left without a model, or serving on without the helper."""
+    op_before = _op(_state(lab), main["id"]).get("updated")
+    code, res = lab.call("POST", f"/api/nodes/{helper['id']}/restart", {})
+    if code != 200:
+        lab.fail(f"restarting {helper['name']} returned {code}: {(res or {}).get('error', res)}")
+        return
+
+    def gone(st):
+        h = _find(st, helper["name"])
+        return not (h or {}).get("online") or not ((h or {}).get("heartbeat") or {}).get("rpc_endpoint") or None
+    if not _wait(lab, f"{helper['name']} stopped lending (restart in the middle of the pool)", gone, 180):
+        return
+    started = time.time()
+
+    def back(st):
+        m, h = _find(st, main["name"]), _find(st, helper["name"])
+        hb, op = (m or {}).get("heartbeat") or {}, _op(st, main["id"])
+        if op.get("updated") != op_before and op.get("op") == "model.load" and op.get("state") == "failed":
+            lab.fail(f"{main['name']}: the load after the helper's restart failed: {op.get('error') or 'no detail'}")
+            return "error"
+        if _loaded(m) == model and hb.get("inference_ready") and op.get("updated") != op_before \
+                and helper["name"] in (m.get("pool_names") or []) and (h or {}).get("lending_to") == main["name"] \
+                and ((h or {}).get("heartbeat") or {}).get("rpc_endpoint"):
+            return h
+        return None
+    if not _wait(lab, f"pool back after {helper['name']} restarted ({main['name']} serving {model} with it lending)", back, timeout):
+        m = _find(_state(lab), main["name"])
+        lab.say("info", f"  {main['name']} now: loaded {_loaded(m) or 'nothing'}, pool {(m or {}).get('pool_names') or []}")
+        return
+    code, res = lab.call("POST", "/v1/chat/completions", {
+        "model": model, "max_tokens": 32, "temperature": 0,
+        "messages": [{"role": "user", "content": "Reply with the single word: ok"}]}, timeout=600)
+    try:
+        text = res["choices"][0]["message"]["content"].strip() if code == 200 else ""
+    except (KeyError, IndexError, TypeError, AttributeError):
+        text = ""
+    if text:
+        lab.say("ok", f"pooled model answered {text[:40]!r} after the helper's restart; the pool was back in {int(time.time() - started)} s")
+    else:
+        lab.fail(f"chat after the helper's restart returned {code}: {str(res)[:200]}")
 
 
 def _set_pooling(lab, on):
@@ -349,6 +396,8 @@ def run(lab, st):
                 lab.fail("pooled model answered with empty text")
         else:
             lab.fail(f"chat with the pooled model returned {code}: {res}")
+        if code == 200 and os.environ.get("OUTPOST_LAB_POOL_RESTART", "1") != "0":
+            _helper_restart(lab, main, helper, model, timeout)
     finally:
         # Step 6 and the clean-up: switching pooling off dissolves every pool.
         if _set_pooling(lab, False):

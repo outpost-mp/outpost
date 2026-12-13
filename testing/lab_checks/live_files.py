@@ -180,7 +180,7 @@ def make_chart(x):
 # One chat per format: (file name, content, question, words the answer must hold). Every one is read as text by Outpost.
 TEXT_FORMATS = [
     ("notes.txt", "Shopping list\nmilk\nthe cheese to buy is GRUYERE\nbread\n", "Which cheese is on the list?", ["gruyere"]),
-    ("deploy.yaml", "service:\n  name: api\n  replicas: 7\n  image: example/api:2.4\n", "How many replicas does the service have?", ["7"]),
+    ("deploy.yaml", "service:\n  name: api\n  replicas: 17\n  image: example/api:2.4\n", "How many replicas does the service have?", ["17"]),
     ("app.toml", "[server]\nhost = \"0.0.0.0\"\nport = 6420\n", "Which port does the server use?", ["6420"]),
     ("feed.xml", "<feed><entry><title>Hello</title><author>Ingrid Vale</author></entry></feed>", "Who is the author of the entry?", ["ingrid"]),
     ("page.html", "<html><body><h1>Pricing</h1><p>The Pro plan costs 48 dollars a month.</p></body></html>", "What does the Pro plan cost a month?", ["48"]),
@@ -613,7 +613,12 @@ def make_xlsx_new(x):
                      "with the sum of sales.", [doc("sales.csv", src)])
     _, data = pick(files, ".xlsx")
     t = zip_text(data, "xl/")
-    assert has(t, "north", "east", "total", "425"), f"the workbook lacks the rows or the total 425: {t[:300]!r}"
+    assert has(t, "north", "east", "total"), f"the workbook lacks the rows: {t[:300]!r}"
+    # As in live.edit-xlsx: the total may be the number or a formula over the three sales (openpyxl saves no result).
+    formula = re.search(r"SUM\(\s*\$?B\$?[12]\s*:\s*\$?B\$?4\s*\)|B2\s*\+\s*B3\s*\+\s*B4", t, re.I)
+    assert "425" in t or formula, f"the workbook lacks the total 425 (as a number or a SUM of the sales): {t[:300]!r}"
+    if "425" not in t:
+        x.lab.say("info", "  the total is a formula with no saved result: a viewer that does not recalculate shows it empty")
     need_valid_office(x, "report.xlsx", data)
 
 
