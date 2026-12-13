@@ -42,8 +42,10 @@ def _wait_task(x, tid, minutes=30):
 def project_instructions(x):
     """The project's instructions reach the project chat's answers."""
     need_live(x)
-    pid = _project(x, "instructions", instructions="In this project, end every answer with the word ALBATROSS in capitals.")
-    _, _, a = new_chat(x, "project instructions", "What is 6 times 7? Answer briefly.", project_id=pid)
+    # The rule and the question do not pull against each other: runs 9 to 12 asked to "answer briefly" and for a word at
+    # the end of every answer, and the lab's model gave the number alone each time, whatever the prompt said.
+    pid = _project(x, "instructions", instructions="In this project, begin every answer with the word ALBATROSS in capitals, then answer.")
+    _, _, a = new_chat(x, "project instructions", "What is 6 times 7?", project_id=pid)
     expect(a, "42", "albatross", what="the answer (it must follow the project's instructions)")
 
 
