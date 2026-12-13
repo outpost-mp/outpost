@@ -650,3 +650,10 @@ $('set-shares').addEventListener('click', async (e) => {
   if (!await askConfirm('Remove this folder from Outpost? Nothing in it is deleted. Library models kept in it stay listed but cannot be sent to nodes until you add the folder again.')) return;
   shareCall('/api/model-shares?id=' + encodeURIComponent(id), 'DELETE', null, 'Folder removed');
 });
+
+// Storage and backup → the network model folders, which live with the other model settings.
+$('st-shares-link').onclick = (e) => {
+  e.preventDefault();
+  const a = document.querySelector('#set-nav a[data-sec="model"]'); if (a) a.click();
+  setTimeout(() => $('set-shares-head').scrollIntoView({ block: 'start' }), 100);
+};

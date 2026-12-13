@@ -830,7 +830,7 @@
             <div class="modal-foot"><button class="primary" id="set-model-source-save">Save</button></div>
           </details>
         </div>
-        <div class="section-head"><h2>Model folders on the network</h2></div>
+        <div class="section-head" id="set-shares-head"><h2>Model folders on the network</h2></div>
         <div class="card">
           <p class="hint">Point Outpost at a folder where you keep GGUF models, such as an NFS or SMB share. The share must be mounted on the controller: use <b>Mount a share</b> below for a one-line command from a server and a path, or mount it yourself (<a href="https://github.com/outpost-mp/outpost/blob/main/docs/install.md#model-folders-on-the-network" target="_blank" rel="noopener">how</a>). Outpost never keeps share passwords. Models in the folder show under <b>Found on a disk</b> on the Models page, or join the library by themselves with <b>Add new models</b>. They stay in the folder: nodes copy them from the controller when they need them. With <b>Download here</b>, models you store on the controller are downloaded into that folder instead, and <b>Remove</b> on the Models page deletes those again; Outpost never deletes models it found there.</p>
           <div id="set-shares"></div>
@@ -945,6 +945,7 @@
         <div class="section-head"><h2>Storage</h2></div>
         <div class="card" id="storage-card">
           <p class="hint">How the controller's disk is used. Below 10% (or 5 GB) free, a warning shows at the top of every page and a <i>disk low</i> notification is sent.</p>
+          <p class="hint">Keeping models on a NAS (NFS or SMB) instead of this disk is set up under <a href="#set-shares-head" id="st-shares-link">Settings → Models → Model folders on the network</a>.</p>
           <div id="st-bar" class="st-bar" role="img" aria-label="Disk use"></div>
           <div id="st-legend" class="st-legend"></div>
           <div class="st-chats-head"><button class="small" id="st-chats-btn" aria-expanded="false">Chats by size</button>
