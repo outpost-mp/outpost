@@ -140,6 +140,7 @@ type Controller struct {
 	conn        connStore        // outside MCP servers for chat (connectors.go)
 	v1State     v1StateStore     // stateful /v1/chat/completions (openai_state.go)
 	mu          sync.Mutex
+	modelShares shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu
 	inferStub   func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
 	loadStub    func(ctx context.Context, plan *chatLoadPlan) error                                              // tests: stands in for loading a model on a node (runChatLoad)
 	execStub    func(ctx context.Context, nodeID string, argv []string, inputs []FileEntry) (*ExecOutput, error) // tests: stands in for the best-of-N syntax check
@@ -367,6 +368,7 @@ func runController(args []string) error {
 	go c.cadLoop()
 	go c.templateLoop()
 	go c.modelVerifyLoop()
+	go c.shareScanLoop()
 	go c.stallLoop()
 	go c.histSaveLoop()
 	if c.localNodeOn() {
@@ -480,6 +482,11 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/models", c.auth(c.handleAddModel))
 	mux.HandleFunc("POST /api/models/url-check", c.auth(c.handleURLCheck))
 	mux.HandleFunc("POST /api/models/adopt", c.auth(c.handleAdoptModel))
+	mux.HandleFunc("GET /api/model-shares", c.auth(c.handleShares))
+	mux.HandleFunc("POST /api/model-shares", c.auth(c.handleShares))
+	mux.HandleFunc("DELETE /api/model-shares", c.auth(c.handleShares))
+	mux.HandleFunc("POST /api/model-shares/rescan", c.auth(c.handleSharesRescan))
+	mux.HandleFunc("POST /api/model-shares/{id}", c.auth(c.handleShareUpdate))
 	mux.HandleFunc("POST /api/models/{name}/pin", c.auth(c.handlePinModel))
 	mux.HandleFunc("POST /api/models/upload", c.auth(c.handleUploadStart))
 	mux.HandleFunc("PUT /api/models/{name}/upload/{index}", c.auth(c.handleUploadChunk))

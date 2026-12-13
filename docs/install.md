@@ -527,3 +527,35 @@ node, with the reason and a one-click **Load**. How it is chosen:
    model OpenRouter offers. Without a key a local model on one of your nodes plans for free.
 4. **New task:** in Chat, switch to **Task**, describe what to build and click **Start task**. See [Using tasks](using-tasks.md).
 
+
+## Model folders on the network
+
+If you already keep GGUF models on a NAS or file server, the controller can use that folder as part of its model library instead of keeping its own copy. Outpost **does not mount shares itself**: the controller's operating system mounts the NFS or SMB share, and you give Outpost the mounted folder under **Settings → Models → Model folders on the network**. That keeps share passwords out of Outpost and works the same on Linux, Windows and macOS. Nodes never need the share: they copy a model from the controller (which reads it from the share) or from another node that has it, as for any model stored on the controller.
+
+Each folder in the list shows whether it answers, how many models it holds and how much space is free. The controller reads every folder at start, every two minutes and when you click **Rescan now**; it looks four folder levels deep and skips hidden folders, symbolic links and folders with an unfinished `.part` file. In each folder, every GGUF file (or complete set of split parts) is one model, and a vision projector (`mmproj`, F16 first) in the same folder goes with each of them.
+
+- Models in the folder show on the Models page under *Found on a disk, not in the library*, with **Add to library** and **Add all N from (folder)**. Adding reads each file once to check its SHA-256 (one model at a time, so a large model over a 1 Gbit/s network takes a few minutes); nothing is copied to the controller. Such a model has a *Network folder* tag and is not pinned (the folder keeps the original).
+- **Add new models** (per folder) adds every model that appears in the folder by itself, the same way.
+- **Download here** (one folder at most) makes models you store on the controller (Hugging Face with *Store on controller*, or *Download from URL*) download into `<folder>/<model name>/` instead of the controller's disk. Uploads from the browser still go to the controller. Turning it on checks that the controller can write there first. **Remove** on the Models page deletes the files of a model Outpost downloaded into the folder; it never deletes a model it found there (that only leaves the library). Models in a network folder are never freed automatically and cannot be released to a node: the folder is the library.
+- If the folder stops answering (the NAS is off, the mount is gone), the folder row says *Not found* or *Not responding*, its models get a *Folder offline* tag, and loading one on a node that does not have it yet fails at once with that reason. Nodes that already hold a copy keep running it. The tag clears by itself when the folder answers again.
+- If a file in the folder changes size or disappears while the folder answers, the model turns failed; **Check again** reads and checks it again.
+- Removing a folder from the list deletes nothing in it. Its library models stay listed but cannot be sent to nodes until you add the folder again.
+- The controller does not check network folder files in its weekly integrity check (that would read the whole NAS every week); the two-minute scan checks their sizes, and a node checks the SHA-256 of every copy it receives.
+
+**Mounting the share.** Mount it so that it comes back after a reboot and does not hang the controller when the NAS is away. Examples (replace the server, share and paths with yours):
+
+Linux, NFS (`/etc/fstab`, needs the `nfs-common` package):
+```
+192.0.2.20:/volume1/models  /mnt/nas/models  nfs  soft,timeo=150,retrans=3,nofail,_netdev,x-systemd.automount  0  0
+```
+Linux, SMB (`/etc/fstab`, needs `cifs-utils`; the password goes in a file only root can read: `sudo install -m 600 /dev/null /root/.smb-models` and put `username=...` and `password=...` lines in it):
+```
+//192.0.2.20/models  /mnt/nas/models  cifs  credentials=/root/.smb-models,uid=0,gid=0,file_mode=0644,dir_mode=0755,soft,nofail,_netdev,x-systemd.automount  0  0
+```
+Then `sudo mkdir -p /mnt/nas/models && sudo mount -a`. `soft` lets a read fail instead of hanging forever when the NAS goes away (Outpost then marks the folder offline); `nofail` and `x-systemd.automount` keep a missing NAS from holding up boot.
+
+The Linux controller service is confined: it can read any folder, but it can write only to its data folder, `/mnt`, `/media` and folders it was installed with. **Download here** therefore works for a share mounted under `/mnt` or `/media`; for another place, run `sudo outpost install controller --allow-write /srv/models` once (with your other install options). The share must also let root write: on NFS that means no `root_squash` for the controller (or `all_squash` to a user who owns the folder), on SMB the `uid=0` above.
+
+Windows: the controller service runs as Local System, which does not see drive letters mapped in a user's session. Use the UNC path (`\\nas.example.local\models`) and give the controller computer's account (`DOMAIN\COMPUTER$`, or on a workgroup NAS a share that allows it) read access, and write access for **Download here**; or run the Outpost service as a user who has access.
+
+macOS: shares mounted in Finder belong to the signed-in user and disappear at log-out. Mount it for the system with autofs instead: add `/-  auto_nas` to `/etc/auto_master`, create `/etc/auto_nas` with a line such as `/System/Volumes/Data/nas/models  -fstype=smbfs  ://user:password@nas.example.local/models` (or `-fstype=nfs 192.0.2.20:/volume1/models`), make it readable by root only, and run `sudo automount -vc`. Then add `/System/Volumes/Data/nas/models` in Outpost.

@@ -33,7 +33,7 @@ func (c *Controller) verifyStore() []string {
 	}
 	var jobs []job
 	for _, m := range c.models {
-		if m.Status != "ready" || m.Storage != "controller" {
+		if m.Status != "ready" || m.Storage != "controller" || m.Share != "" { // network folders: the scan checks sizes (model_share.go)
 			continue
 		}
 		for _, f := range m.Files {

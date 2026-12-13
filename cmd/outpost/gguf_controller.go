@@ -39,7 +39,9 @@ func (c *Controller) readModelShape(ctx context.Context, m *ModelRec) (*ModelSha
 	var local string
 	for _, f := range m.Files {
 		if !isMMProj(f.Path) {
-			local = filepath.Join(c.modelsStoreDir(), m.Name, f.Path)
+			if d := c.modelFileDir(m); d != "" {
+				local = filepath.Join(d, f.Path)
+			}
 			break
 		}
 	}

@@ -368,12 +368,18 @@ document.addEventListener('click', async (e) => {
         $('smp-err').classList.add('hidden'); openModal('modal-sampling'); break;
       }
       case 'model-pin': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/pin`, { pinned: el.dataset.pinned === '1' }); toast(el.dataset.pinned === '1' ? 'Pinned: never removed to make room' : 'Unpinned'); break;
-      case 'model-adopt': await post('/api/models/adopt', { where: el.dataset.where, node: el.dataset.node, name: el.dataset.name }); toast('Checking the files; it appears in the library when done'); break;
+      case 'model-adopt': await post('/api/models/adopt', { where: el.dataset.where, node: el.dataset.node, share: el.dataset.share, dir: el.dataset.dir, name: el.dataset.name }); toast('Checking the files; it appears in the library when done'); break;
+      case 'model-adopt-all': {
+        const list = ((models && models.found) || []).filter((f) => f.where === 'share' && f.share === el.dataset.share);
+        let n = 0;
+        for (const f of list) { try { await post('/api/models/adopt', { where: 'share', share: f.share, dir: f.dir, name: f.name }); n++; } catch (e) { /* a name already taken: skipped */ } }
+        toast(`Adding ${n} model${n === 1 ? '' : 's'}; each is checked in turn and appears in the library when done`); break;
+      }
       case 'model-pause': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/pause`); toast('Download paused; Resume continues from where it stopped'); break;
       case 'model-resume': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/resume`); toast('Resuming download'); break;
       case 'node-fetch-pause': await post(`/api/nodes/${id}/pause-download`); toast('Download paused on the node; Resume continues from where it stopped'); break;
       case 'node-fetch-resume': await post(`/api/nodes/${id}/load`, { name: el.dataset.name }); toast('Resuming'); break;
-      case 'model-retry': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/retry`); toast('Resuming download'); break;
+      case 'model-retry': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/retry`); toast(el.textContent === 'Check again' ? 'Checking the files again' : 'Resuming download'); break;
       case 'model-delete': if (await askConfirm(`Remove ${el.dataset.name} from the library (and its files from the controller, if stored there)? Copies already on nodes stay; delete those on the node card.`)) await api(`/api/models/${encodeURIComponent(el.dataset.name)}`, { method: 'DELETE' }); break;
       case 'install-tool': { const t = el.dataset.tool; await post(`/api/nodes/${id}/toolchain`, { tool: t, libs: el.dataset.libs === '1' }); toast(el.dataset.libs === '1' ? 'Installing system libraries' : `Downloading ${toolName(t)} to the controller, then the node`); break; }
       case 'rec-install': { const t = el.dataset.tool, sel = document.querySelector(`[data-rec-node="${t}"]`); if (!sel || !sel.value) break; await post(`/api/nodes/${sel.value}/toolchain`, { tool: t }); toast(`Downloading ${toolName(t)} to the controller, then the node; progress shows on the node card`); break; }

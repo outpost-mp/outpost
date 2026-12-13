@@ -264,12 +264,17 @@ type ModelRec struct {
 	SourceURLs []string   `json:"source_urls,omitempty"`
 	WantSHA    string     `json:"want_sha256,omitempty"` // optional SHA-256 the user gave for a single-file URL download
 	AllowLocal bool       `json:"allow_local,omitempty"` // the URL may name an address on the local network
-	cancel     context.CancelFunc
-	gen        int               // bumped by every start, so a cancelled run cannot change the record of a newer one
-	running    chan struct{}     // closed when the latest run's goroutine has exited
-	uploading  bool              // a chunk is being written (model_upload.go)
-	hashers    map[int]*upHasher // running SHA-256 of each upload file, fed while it is written
-	Hashing    bool              `json:"hashing,omitempty"` // an uploaded file is being checked (model_upload.go); not kept across restarts
+	// Source "share": the files stay in a network folder (model_share.go): Share is its ID in the settings,
+	// ShareDir the model's folder inside it ("/" separators). Offline is set while that folder does not answer.
+	Share     string `json:"share,omitempty"`
+	ShareDir  string `json:"share_dir,omitempty"`
+	Offline   bool   `json:"offline,omitempty"`
+	cancel    context.CancelFunc
+	gen       int               // bumped by every start, so a cancelled run cannot change the record of a newer one
+	running   chan struct{}     // closed when the latest run's goroutine has exited
+	uploading bool              // a chunk is being written (model_upload.go)
+	hashers   map[int]*upHasher // running SHA-256 of each upload file, fed while it is written
+	Hashing   bool              `json:"hashing,omitempty"` // an uploaded file is being checked (model_upload.go); not kept across restarts
 }
 
 // hasVision reports whether the model comes with a vision projector file.
@@ -314,7 +319,7 @@ func (c *Controller) loadModels() {
 		} else if m.Status == "downloading" || m.Status == "resolving" {
 			m.Status, m.Error = "failed", "interrupted by a controller restart; click Retry to resume"
 		}
-		if m.Storage != "direct" && m.Status == "ready" && len(m.Files) > 0 && !modelFilesPresent(filepath.Join(c.modelsStoreDir(), e.Name()), m.Files) {
+		if m.Storage != "direct" && m.Share == "" && m.Status == "ready" && len(m.Files) > 0 && !modelFilesPresent(filepath.Join(c.modelsStoreDir(), e.Name()), m.Files) {
 			// A model record restored from a backup (the files are not in a normal backup) or files deleted by hand.
 			m.Status, m.Error = "failed", "the model files are missing on the controller; click Retry to download them again"
 			if m.Source == "upload" {
@@ -330,7 +335,10 @@ func (c *Controller) loadModels() {
 		if m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
 			go c.fillModelShape(&m) // models added before the header was read
 		}
-		if m.Status == "uploading" && (m.Source == "upload" || m.Source == "disk") {
+		if m.Status == "uploading" && m.Source == "share" {
+			mp := c.models[m.Name]
+			defer func() { go c.checkShareModel(mp) }() // the check was cut short by the restart
+		} else if m.Status == "uploading" && (m.Source == "upload" || m.Source == "disk") {
 			mp := c.models[m.Name]
 			defer func() { go c.finishUploadProgress(mp, mp.Name) }() // files that were whole when the controller stopped still need their checksums
 		}
@@ -478,6 +486,7 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "that model is already in the library"})
 		return
 	}
+	c.placeDownloadLocked(m) // a network folder marked for downloads (model_share.go)
 	c.models[m.Name] = m
 	c.startModelWorkLocked(m)
 	c.mu.Unlock()
@@ -494,8 +503,7 @@ func (c *Controller) setModelProgress(m *ModelRec, done, total int64) {
 // in Settings) or from the URLs of a "Download from URL" model, resuming .part files. gen is the run's
 // number (startModelWorkLocked): a run that was paused, restarted or removed changes nothing.
 func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
-	dir := filepath.Join(c.modelsStoreDir(), m.Name)
-	_ = os.MkdirAll(dir, 0o755)
+	dir := c.modelFileDir(m) // the store, or a network folder marked for downloads (model_share.go)
 	c.mu.Lock()
 	urlSrc, urls, allowLocal, wantOne := m.Source == "url", append([]string{}, m.SourceURLs...), m.AllowLocal, m.WantSHA
 	repo, hfFiles := m.Repo, append([]string{}, m.HFFiles...)
@@ -516,6 +524,17 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 		if ctx.Err() == nil {
 			go c.deliverNotification("model_failed", "Model download failed", fmt.Sprintf("%s could not be downloaded to the controller: %v. Retry on the Models page.", m.Name, err), "")
 		}
+	}
+	if dir == "" {
+		fail(errors.New("the network folder this model was being downloaded to is no longer set under Settings → Models"))
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		if m.Share != "" {
+			err = fmt.Errorf("%v. %s", err, shareWriteHint(filepath.Dir(dir)))
+		}
+		fail(err)
+		return
 	}
 	base := c.modelBase()
 	token := c.hfTokenFor(base)
@@ -573,7 +592,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 			have += min(st.Size(), sizes[i])
 		}
 	}
-	if free := diskFree(c.modelsStoreDir()); free > 0 && uint64(total-have) > free {
+	if free := diskFree(dir); free > 0 && uint64(total-have) > free {
 		fail(fmt.Errorf("not enough disk space on the controller: need %s, have %s", humanBytes(total-have), humanBytes(int64(free))))
 		return
 	}
@@ -809,6 +828,7 @@ func (c *Controller) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "no such model"})
 		return
 	}
+	c.removeShareDownload(m, run) // a model Outpost downloaded into a network folder; found ones are left there
 	go func() {
 		if trash != "" {
 			os.RemoveAll(trash)
@@ -850,6 +870,13 @@ func (c *Controller) handleRetryModel(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "only failed downloads can be retried"})
 		return
 	}
+	if m.Source == "share" {
+		m.Hashing, m.Error = true, ""
+		c.mu.Unlock()
+		go c.checkShareModel(m)
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
 	if m.Source == "upload" || m.Source == "disk" || m.Source == "node" {
 		c.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "this model cannot be retried here: remove it and add it again (for an upload, choose the files again under Upload a model)"})
@@ -871,18 +898,24 @@ func (c *Controller) handleServeModelFile(w http.ResponseWriter, r *http.Request
 	c.mu.Lock()
 	m, ok := c.models[name]
 	var f ModelFile
+	var dir string
+	offline := false
 	if ok && m.Status == "ready" && err == nil && idx >= 0 && idx < len(m.Files) {
-		f = m.Files[idx]
+		f, dir, offline = m.Files[idx], c.modelFileDir(m), m.Offline
 	} else {
 		ok = false
 	}
 	c.mu.Unlock()
-	if !ok {
+	if !ok || dir == "" {
 		writeJSON(w, 404, ErrInfo{Code: "no_model", Message: "model not available"})
 		return
 	}
+	if offline {
+		writeJSON(w, 503, ErrInfo{Code: "share_offline", Message: "the network folder that holds this model is not responding"})
+		return
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	http.ServeFile(w, r, filepath.Join(c.modelsStoreDir(), name, f.Path))
+	http.ServeFile(w, r, filepath.Join(dir, f.Path))
 }
 
 // handleHFFiles lists .gguf files in a Hugging Face repo, grouping split parts.

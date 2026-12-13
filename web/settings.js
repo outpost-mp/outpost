@@ -111,6 +111,7 @@ async function loadSettings() {
   $('set-pooling').checked = !!settings.pooling_enabled;
   $('set-keep-copies').checked = !!settings.keep_model_copies;
   if (document.activeElement !== $('set-model-source')) $('set-model-source').value = settings.model_source || '';
+  loadShares();
   $('set-autofree').checked = settings.auto_free !== false;
   $('set-pooling-notice').classList.toggle('hidden', !settings.pooling_notice);
   $('set-agent').checked = settings.agent_mode !== false; $('set-websearch').checked = !!settings.web_search; $('set-chatweb').checked = !!settings.chat_web_search; $('set-clustertools').checked = settings.chat_cluster_tools !== false; $('set-chatskills').checked = settings.chat_skills !== false; $('set-chatsearchwith').value = settings.chat_search_with || ''; $('set-webprivate').checked = !!settings.web_allow_private;
@@ -578,3 +579,41 @@ const SaveBar = (() => {
   return { mark, draw, reset: () => { orig.clear(); draw(); } };
 })();
 SaveBar.mark();
+
+// Model folders on the network (model_share.go): folders the controller's OS has mounted, read for models.
+function renderShares(list) {
+  const stateText = (s) => s.state === 'ok' ? `<span class="st-ready">Reachable</span> <span class="muted">· ${s.models} model${s.models === 1 ? '' : 's'}${s.free ? ' · ' + bytes(s.free) + ' free' : ''}${s.truncated ? ' · too many files: only part was searched' : ''}</span>`
+    : s.state === 'checking' ? '<span class="muted">Checking…</span>'
+    : `<span class="st-failed">${s.state === 'missing' ? 'Not found' : s.state === 'slow' ? 'Not responding' : 'Cannot read'}</span> <span class="muted">· ${esc(s.error || '')}${s.offline_models ? ` · ${s.offline_models} library model${s.offline_models === 1 ? '' : 's'} offline` : ''}</span>`;
+  setHTML('set-shares', !list.length ? '<p class="muted">No folders yet.</p>' : `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Folder on the controller</th><th>State</th><th></th></tr></thead><tbody>${list.map((s) => `<tr>
+    <td><b>${esc(s.name)}</b></td><td class="mono">${esc(s.path)}</td><td>${stateText(s)}</td>
+    <td class="r"><div class="btns u24">
+      <label class="check" title="Every model that appears in this folder joins the library by itself (its files are checked first, one model at a time)"><input type="checkbox" data-share-auto="${esc(s.id)}" ${s.auto_add ? 'checked' : ''}> Add new models</label>
+      <label class="check" title="Models you store on the controller are downloaded into this folder instead of the controller's disk. One folder at most."><input type="checkbox" data-share-dl="${esc(s.id)}" ${s.downloads ? 'checked' : ''}> Download here</label>
+      <button class="small danger" data-share-del="${esc(s.id)}">Remove</button></div></td></tr>`).join('')}</tbody></table></div>`);
+}
+async function loadShares() {
+  try { renderShares((await api('/api/model-shares')).shares || []); } catch (e) { /* not an admin, or offline: the card stays as it was */ }
+}
+async function shareCall(path, method, body, msg) {
+  try { renderShares((await api(path, { method, body: body ? JSON.stringify(body) : undefined })).shares || []); if (msg) toast(msg); } catch (e) { toast(e.message); loadShares(); }
+}
+$('set-share-add').onclick = async () => {
+  const path = $('set-share-path').value.trim();
+  if (!path) return toast('Enter the folder\'s path on the controller');
+  await shareCall('/api/model-shares', 'POST', { path, name: $('set-share-name').value.trim() }, 'Folder added; reading it now');
+  $('set-share-path').value = ''; $('set-share-name').value = '';
+  setTimeout(loadShares, 3000);
+};
+$('set-share-rescan').onclick = () => shareCall('/api/model-shares/rescan', 'POST', null, 'Folders read again');
+$('set-shares').addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.shareAuto) shareCall('/api/model-shares/' + encodeURIComponent(t.dataset.shareAuto), 'POST', { auto_add: t.checked }, t.checked ? 'New models in this folder will be added to the library' : 'New models in this folder will wait under Found on a disk');
+  if (t.dataset.shareDl) shareCall('/api/model-shares/' + encodeURIComponent(t.dataset.shareDl), 'POST', { downloads: t.checked }, t.checked ? 'Models stored on the controller will be downloaded into this folder' : 'Models stored on the controller will be downloaded to the controller again');
+});
+$('set-shares').addEventListener('click', async (e) => {
+  const id = e.target.dataset && e.target.dataset.shareDel;
+  if (!id) return;
+  if (!await askConfirm('Remove this folder from Outpost? Nothing in it is deleted. Library models kept in it stay listed but cannot be sent to nodes until you add the folder again.')) return;
+  shareCall('/api/model-shares?id=' + encodeURIComponent(id), 'DELETE', null, 'Folder removed');
+});
