@@ -41,7 +41,7 @@ func (n *Node) readStamps() map[string]verifyStamp {
 	return m
 }
 
-// modelSig is the size and modification time of each file of a model, or "" when one cannot be read.
+// modelSig is the size, modification time and recorded SHA-256 of each file of a model, or "" when one cannot be read.
 func (n *Node) modelSig(name string) string {
 	m, err := n.modelManifest(name)
 	if err != nil || len(m.Files) == 0 {
@@ -56,7 +56,7 @@ func (n *Node) modelSig(name string) string {
 		if err != nil {
 			return ""
 		}
-		fmt.Fprintf(&b, "%s:%d:%d;", f.Path, st.Size(), st.ModTime().UnixNano())
+		fmt.Fprintf(&b, "%s:%d:%d:%s;", f.Path, st.Size(), st.ModTime().UnixNano(), f.SHA256)
 	}
 	return b.String()
 }
