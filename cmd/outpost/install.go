@@ -127,8 +127,8 @@ func systemdQuote(s string) string {
 //
 // Left out on purpose: PrivateDevices, DeviceAllow and ProtectClock (each switches on a device filter that
 // hides the GPU from the built-in node), a system call filter (Chromium and llama.cpp builds vary too
-// much to promise a list), and a dedicated account (file ownership, its own plan: see
-// docs/roadmap/controller-service-confinement.md).
+// much to promise a list), and a dedicated account (dropped by the owner on 2026-12-13: Outpost adds
+// no account to the machine; see docs/roadmap/service-lockdown-second-pass.md).
 const controllerHardening = `NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
