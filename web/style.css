@@ -2186,7 +2186,15 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 #chat-msgs #nt-saved { max-width: 720px; margin: 18px auto 0; }
 .taskopts .opts-grid { flex-wrap: wrap; min-width: 0; }
 .taskopts .opts-grid > *, .taskopts select { min-width: 0; max-width: 100%; }
-@media (max-width: 700px) { .taskopts .opts-grid .opt-field { flex: 1 1 100%; } }
+/* One row for the project chip and the options line; the options card and errors take their own rows. The chips'
+   selects lose their own border so a chip reads as one pill, and the planner box keeps its width cap on desktop. */
+.taskopts { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 14px; }
+.taskopts > #nt-opts, .taskopts > #nt-err { flex: 1 1 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.taskopts .optline { justify-content: flex-start; }
+.taskopts .chip-input { gap: 4px; }
+.taskopts .chip-input select { width: auto; border: 0; background: transparent; padding: 2px; font-size: 12.5px; }
+.taskopts .opts-grid .opt-field { max-width: 260px; }
+@media (max-width: 700px) { .taskopts .opts-grid .opt-field { flex: 1 1 100%; max-width: 100%; } }
 .pref-lbl { display: block; margin-top: 10px; }
 .share-add { display: flex; gap: 8px; margin: 12px 0; }
 .share-add select:first-child { flex: 1; min-width: 0; }
