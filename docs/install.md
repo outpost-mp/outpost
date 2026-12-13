@@ -317,7 +317,20 @@ can check detection without joining.
 ## First run
 
 In order: open the controller's web UI and set the admin password (see above), add a node, load a model on it,
-then use Chat. Until a node has a model ready, the empty chat window (the page Outpost opens on) shows a short checklist in its centre: **Add a node** (opens the join command) or **Use this controller** (runs a node on the controller's own machine, see cluster.md), **Pick a model for <node>** (the same best-fit picker as on the Nodes page) and an optional cloud key (not needed, a node plans for free). Done steps are ticked. Each step you have not done has a ✕ to dismiss it (remembered in this browser). The card disappears once a node has a model ready or every step is dismissed.
+then use Chat.
+
+**Setup steps.** On a fresh controller, right after the password, a short setup wizard walks through the rest. Every step after the password has **Skip**, and **Finish later** closes it from any step; it is shown once, to the admin, and never to a controller that was set up before it existed. Each step only changes a setting that already exists, so all of it can be changed later in Settings:
+
+1. **Password** (the screen above).
+2. **Name**: the name and color from Settings → Display and alerts → Name and color, and the address nodes will connect to (`--advertise`), so a wrong address is caught before the first paste.
+3. **Where models live**: on the nodes (the default) or also keep a copy on the controller (Settings → Models → Model copies on the controller), plus an optional Hugging Face token for gated models. The controller's free disk is shown.
+4. **First node**: the same one-paste join command as **Add node**, which turns into the node's name and hardware once it joins (a fresh code is ready for the next machine), and a box to run models on the controller itself.
+5. **Starter model**: one row per online node with the best picks from **Pick best** and a **Load** button; download and load progress shows in the row and keeps going if you move on.
+6. **Privacy and updates**: update checks (off, check, or check and install), blocking phoning home (off, on, per chat) and Local-only mode, with today's defaults, and the HTTPS certificate in use, with **Use my own certificate** to paste or choose a PEM certificate chain and key (the same upload as Settings → Security → HTTPS certificate: connected nodes are re-pinned first, and the browser may ask you to accept the new certificate).
+
+A summary follows, with **Start a chat**. **Settings → Display and alerts → Run setup again** opens the wizard again at any time.
+
+Until a node has a model ready, the empty chat window (the page Outpost opens on) shows a short checklist in its centre: **Add a node** (opens the join command) or **Use this controller** (runs a node on the controller's own machine, see cluster.md), **Pick a model for <node>** (the same best-fit picker as on the Nodes page) and an optional cloud key (not needed, a node plans for free). Done steps are ticked. Each step you have not done has a ✕ to dismiss it (remembered in this browser). The card disappears once a node has a model ready or every step is dismissed.
 
 **Which model to pick.** The **Models** page sizes every built-in model against your nodes and lists the ones
 that fit first, so you rarely need this list. Roughly, by the memory a model can use (VRAM on a GPU, RAM on a

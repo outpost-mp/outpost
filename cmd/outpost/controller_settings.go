@@ -60,6 +60,7 @@ type Settings struct {
 	ModelSource         string         `json:"model_source,omitempty"`        // model_source.go: where models are downloaded from instead of huggingface.co (a mirror or proxy)
 	ModelShares         []ModelShare   `json:"model_shares,omitempty"`        // model_share.go: model folders on the network (mounted by the OS), read only
 	KeepModelCopies     bool           `json:"keep_model_copies,omitempty"`   // keep the controller's copy of a model after a node holds it (default: free it)
+	SetupWizard         string         `json:"setup_wizard,omitempty"`        // setup_wizard.go: "" (not decided yet), "due" (fresh install, show it) or "done"
 	MemorySuggestOff    bool           `json:"memory_suggest_off,omitempty"`  // memory.go: no "Remember …?" suggestions under answers   // MCP clients may approve plans; default the owner approves in the web UI
 	TrustedProxies      string         `json:"trusted_proxies,omitempty"`     // trustedproxy.go: reverse proxies whose X-Forwarded-For is believed
 	InstanceName        string         `json:"instance_name,omitempty"`       // brand.go: name shown in the sidebar and tab title; blank = Outpost
@@ -239,7 +240,7 @@ func (c *Controller) settingsView() map[string]any {
 	}
 	netOnline, netCant := c.netUnlockedLocked()
 	v := map[string]any{
-		"own_net_online": netOnline, "own_net_unlocked": netCant,
+		"own_net_online": netOnline, "own_net_unlocked": netCant, "setup_wizard_due": c.settings.SetupWizard == wizardDue,
 		"has_anthropic_key": ak != "", "anthropic_key_hint": keyHint(ak),
 		"has_hf_token": hf != "", "claude_model": c.settings.ClaudeModel,
 		"has_openrouter_key": ork != "", "openrouter_key_hint": keyHint(ork), "openrouter_model": c.settings.OpenRouterModel,
@@ -315,6 +316,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		MCPAllowApprove  *bool          `json:"mcp_allow_approve"`
 		MemoryOn         *bool          `json:"memory_on"`
 		KeepModelCopies  *bool          `json:"keep_model_copies"`
+		SetupWizardDone  *bool          `json:"setup_wizard_done"`
 		ModelSource      *string        `json:"model_source"` // "" = huggingface.co
 		MemorySuggest    *bool          `json:"memory_suggest"`
 		WebSearch        *bool          `json:"web_search"`
@@ -566,6 +568,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.KeepModelCopies != nil {
 		c.settings.KeepModelCopies = *req.KeepModelCopies
+	}
+	if req.SetupWizardDone != nil && *req.SetupWizardDone {
+		c.settings.SetupWizard = wizardDone // finished or closed with Finish later; never set back to due
 	}
 	if req.ModelSource != nil {
 		c.settings.ModelSource, _ = cleanModelSource(*req.ModelSource) // validated above

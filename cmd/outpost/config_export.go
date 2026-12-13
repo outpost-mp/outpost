@@ -96,7 +96,7 @@ var importedSettingFields = map[string]string{
 	"wake_for_work": "check", "default_planner": "check", "schedules_paused": "check", "auto_order": "check", "openrouter_model": "check",
 	"chat_cluster_tools_off": "check", "chat_skills_off": "check", "skills_off": "keep", "chat_web_search": "check", "chat_search_with": "check", "web_search": "check", "web_allow_private": "check",
 	"auto_resume_off": "check", "best_of_n": "check", "agent_off": "check", "instructions": "check", "mcp_allow_paid": "check", "mcp_allow_approve": "check",
-	"memory_off": "check", "keep_model_copies": "check", "model_source": "check", "model_shares": "keep", "memory_suggest_off": "check", "trusted_proxies": "check", "api_cors_origins": "check", "instance_name": "check", "instance_accent": "check",
+	"memory_off": "check", "keep_model_copies": "check", "setup_wizard": "keep", "model_source": "check", "model_shares": "keep", "memory_suggest_off": "check", "trusted_proxies": "check", "api_cors_origins": "check", "instance_name": "check", "instance_accent": "check",
 	"chat_instructions": "check", "chat_personas": "check", "pooling_enabled": "check", "auto_free_off": "check", "github_updates_off": "check",
 	"github_auto_install": "check", "github_check_hours": "check", "github_repo": "check", "update_host_kind": "check", "llama_build": "check",
 	"llama_repo": "check", "github_branch": "check", "sandbox": "check", "searxng_url": "check", "health_amber": "check", "health_red": "check", "idle_unload": "check", "kv_cache": "check",

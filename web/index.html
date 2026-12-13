@@ -67,7 +67,7 @@
 
 <div id="setup" class="card hidden">
   <h1>Set up Outpost</h1>
-  <p class="sub wrap">Choose an admin password. You only do this once.</p>
+  <p class="sub wrap">Choose an admin password. You only do this once. A few optional steps follow, each one skippable.</p>
   <div class="note u7"><b>Whoever opens this page first sets the password</b> and controls this cluster. Do it now, from a machine you trust; once it is set, this screen never appears again.</div>
   <div class="note hidden u7" id="setup-blocked">This address is not allowed to do first-run setup. Open the web UI from the local network, or start the controller with <code>--setup-allow-from</code>.</div>
   <form id="setup-form">
@@ -78,6 +78,8 @@
   </form>
   <p class="legal">Free software under the <a href="/licenses">AGPL-3.0</a> · <a href="https://github.com/outpost-mp/outpost" target="_blank" rel="noopener">Source code</a></p>
 </div>
+
+<div id="wizard" class="hidden" role="dialog" aria-label="Set up Outpost"></div>
 
 <div id="app" class="hidden">
   <div class="topbar">
@@ -602,6 +604,9 @@
             <p class="hint">Applies to everyone who signs in to this controller, so two Outposts open in two tabs look different. Status colors never change.</p>
             <div class="modal-foot"><button id="brand-reset">Reset</button><button class="primary" id="brand-save">Save</button></div>
           </details>
+        </div>
+        <div class="card set-row">
+          <span><b>Setup steps</b> <span class="muted">· name, where models live, first node, starter model, privacy and updates</span></span><button class="small" id="wiz-again">Run setup again</button>
         </div>
         </div>
         <div data-admin>
@@ -1577,6 +1582,7 @@
 <script src="settings-search.js"></script>
 <script src="users.js"></script>
 <script src="dialogs.js"></script>
+<script src="wizard.js"></script>
 <script src="tools.js"></script>
 <script src="speech.js"></script>
 <script src="images.js"></script>

@@ -336,6 +336,7 @@ func runController(args []string) error {
 	if err := c.loadAdmin(*resetPw); err != nil {
 		return err
 	}
+	c.decideSetupWizard()
 
 	mux := c.controllerRoutes()
 	srv := &http.Server{
