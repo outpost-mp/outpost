@@ -15,11 +15,16 @@
 #   -Version X.Y.Z     gitea-runner version (default below)
 #   -BaseUrl URL       download folder if the runner moves (default https://dl.gitea.com/gitea-runner; files are
 #                      <base>/<version>/gitea-runner-<version>-windows-amd64.exe and .exe.sha256)
-#   -SkipTools         do not install Git, Node.js, Python and Go with winget (install them yourself, machine-wide)
+#   -SkipTools         do not install Git, Node.js, Python and Go (install them yourself, machine-wide)
+#   -PythonVersion X.Y.Z  Python version for the direct download when winget is missing (default below)
 #   -RunnerDir DIR     runner folder (default C:\ProgramData\gitea-runner): config, registration, job folders
 #
+# Works on Windows 10 and 11 and on Windows Server 2022 and 2025 with the Desktop Experience.
+#
 # What it does: installs Git, Node.js LTS (the checkout action needs it), Python 3 (the update stage runs
-# testing/lab_smoke.py) and Go (the gotest stage) machine-wide with winget; downloads gitea-runner and checks
+# testing/lab_smoke.py) and Go (the gotest stage) machine-wide with winget, or, where winget is missing
+# (Server 2022 and older), from each publisher's own site after checking the SHA-256 where one is published
+# and always the installer's Authenticode signer; downloads gitea-runner and checks
 # its SHA-256; locks the runner folder to SYSTEM and Administrators (it will hold the runner's credentials);
 # registers the runner (only if it is not registered yet); and adds a scheduled task "Gitea runner" that starts
 # it as SYSTEM at boot and restarts it if it stops. Running it again is safe: finished steps are skipped.
@@ -42,6 +47,7 @@ param(
     [string]$Version = '5.4.1',
     [string]$BaseUrl = 'https://dl.gitea.com/gitea-runner',
     [switch]$SkipTools,
+    [string]$PythonVersion = '3.13.5',
     [string]$RunnerDir = 'C:\ProgramData\gitea-runner'
 )
 
@@ -67,26 +73,101 @@ if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { Die "only x86-64 Windows is suppo
 function Refresh-Path {
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
 }
+$ProgressPreference = 'SilentlyContinue'   # Windows PowerShell 5.1 downloads crawl with a progress bar
+
+function Get-Download([string]$Url, [string]$Out) {
+    try { Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri $Url -OutFile $Out } catch { Die "download failed: $Url ($($_.Exception.Message))" }
+}
+
+# Checks a downloaded installer: SHA-256 when the publisher gives one, and always a valid Authenticode signature
+# from the expected publisher.
+function Test-Installer([string]$File, [string]$Sha256, [string]$Signer) {
+    if ($Sha256) {
+        $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $File).Hash.ToLower()
+        if ($got -ne $Sha256.ToLower()) { Die "checksum does not match for $(Split-Path -Leaf $File): not installing" }
+    }
+    $sig = Get-AuthenticodeSignature -LiteralPath $File
+    if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch [regex]::Escape($Signer)) {
+        Die ("{0}: signature is {1}, signer '{2}', expected '{3}': not installing" -f (Split-Path -Leaf $File), $sig.Status, $(if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }), $Signer)
+    }
+}
+
+function Invoke-Installer([string]$File, [string[]]$Arguments) {
+    if ($File -like '*.msi') { $p = Start-Process -FilePath msiexec.exe -ArgumentList (@('/i', ('"' + $File + '"')) + $Arguments) -Wait -PassThru }
+    else { $p = Start-Process -FilePath $File -ArgumentList $Arguments -Wait -PassThru }
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Die "$(Split-Path -Leaf $File) failed with exit code $($p.ExitCode)" }
+}
+
+# Direct downloads for Windows without winget (Windows Server 2022 and older): each tool from its
+# publisher's own site, newest stable (Python: -PythonVersion), installed machine-wide and silently.
+function Install-Direct([string]$Cmd, [string]$Tmp) {
+    switch ($Cmd) {
+        'git' {
+            $rel = Invoke-RestMethod -ErrorAction Stop -UseBasicParsing -Uri 'https://api.github.com/repos/git-for-windows/git/releases/latest'
+            $a = @($rel.assets | Where-Object { $_.name -match '^Git-[0-9.]+-64-bit\.exe$' })[0]
+            if (-not $a) { Die 'no 64-bit Git installer in the latest git-for-windows release' }
+            $f = Join-Path $Tmp $a.name; Get-Download $a.browser_download_url $f
+            $sha = ''; if (($a.PSObject.Properties.Name -contains 'digest') -and ([string]$a.digest -match '^sha256:([0-9a-f]{64})$')) { $sha = $Matches[1] }
+            Test-Installer $f $sha 'Johannes Schindelin'
+            Invoke-Installer $f @('/VERYSILENT', '/NORESTART', '/NOCANCEL', '/SP-', '/SUPPRESSMSGBOXES', '/ALLUSERS')
+        }
+        'node' {
+            $idx = Invoke-RestMethod -ErrorAction Stop -UseBasicParsing -Uri 'https://nodejs.org/dist/index.json'
+            $v = @($idx | Where-Object { $_.lts -and ($_.files -contains 'win-x64-msi') })[0].version
+            if (-not $v) { Die 'could not find the current Node.js LTS' }
+            $name = "node-$v-x64.msi"; $f = Join-Path $Tmp $name
+            Get-Download "https://nodejs.org/dist/$v/$name" $f
+            $sums = (Invoke-WebRequest -ErrorAction Stop -UseBasicParsing -Uri "https://nodejs.org/dist/$v/SHASUMS256.txt").Content
+            $line = @($sums -split "`n" | Where-Object { $_ -match ('\s' + [regex]::Escape($name) + '\s*$') })[0]
+            if (-not $line) { Die "no checksum for $name" }
+            Test-Installer $f (($line.Trim() -split '\s+')[0]) 'OpenJS Foundation'
+            Invoke-Installer $f @('/qn', '/norestart')
+        }
+        'py' {
+            $name = "python-$PythonVersion-amd64.exe"; $f = Join-Path $Tmp $name
+            Get-Download "https://www.python.org/ftp/python/$PythonVersion/$name" $f
+            Test-Installer $f '' 'Python Software Foundation'
+            Invoke-Installer $f @('/quiet', 'InstallAllUsers=1', 'PrependPath=1', 'Include_launcher=1', 'InstallLauncherAllUsers=1', 'Include_test=0')
+        }
+        'go' {
+            $rel = Invoke-RestMethod -ErrorAction Stop -UseBasicParsing -Uri 'https://go.dev/dl/?mode=json'
+            $file = @(@($rel | Where-Object { $_.stable })[0].files | Where-Object { $_.os -eq 'windows' -and $_.arch -eq 'amd64' -and $_.kind -eq 'installer' })[0]
+            if (-not $file) { Die 'could not find the Go Windows installer on go.dev' }
+            $f = Join-Path $Tmp $file.filename; Get-Download ('https://go.dev/dl/' + $file.filename) $f
+            Test-Installer $f $file.sha256 'Google'
+            Invoke-Installer $f @('/qn', '/norestart')
+        }
+    }
+}
+
 $addedTools = $false
 if (-not $SkipTools) {
     Step 'tools (Git, Node.js, Python 3, Go)'
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        Die 'winget is missing (Windows 10 21H1+ and Windows 11 have it as "App Installer"); install it or the tools by hand and use -SkipTools'
-    }
+    $haveWinget = [bool](Get-Command winget -ErrorAction SilentlyContinue)
+    if (-not $haveWinget) { Write-Host 'winget is not here (Windows Server 2022 and older): downloading each tool from its publisher instead' }
     $tools = @(
         @{ Id = 'Git.Git'; Cmd = 'git' },
         @{ Id = 'OpenJS.NodeJS.LTS'; Cmd = 'node' },
-        @{ Id = 'Python.Python.3.12'; Cmd = 'py' },
+        @{ Id = 'Python.Python.3.13'; Cmd = 'py' },
         @{ Id = 'GoLang.Go'; Cmd = 'go' }
     )
-    foreach ($t in $tools) {
-        if (Get-Command $t.Cmd -ErrorAction SilentlyContinue) { Write-Host ("{0}: already installed" -f $t.Cmd); continue }
-        Write-Host ("installing {0} ..." -f $t.Id)
-        & winget install --id $t.Id -e --scope machine --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-        if ($LASTEXITCODE -ne 0) { Die ("winget could not install {0} (exit {1}); install it machine-wide by hand and run again" -f $t.Id, $LASTEXITCODE) }
-        $addedTools = $true
-        Refresh-Path
-    }
+    $tmpTools = Join-Path $env:TEMP ('outpost-runner-tools-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tmpTools -ErrorAction Stop | Out-Null
+    try {
+        foreach ($t in $tools) {
+            if (Get-Command $t.Cmd -ErrorAction SilentlyContinue) { Write-Host ("{0}: already installed" -f $t.Cmd); continue }
+            if ($haveWinget) {
+                Write-Host ("installing {0} with winget ..." -f $t.Id)
+                & winget install --id $t.Id -e --scope machine --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+                if ($LASTEXITCODE -ne 0) { Die ("winget could not install {0} (exit {1}); install it machine-wide by hand and run again" -f $t.Id, $LASTEXITCODE) }
+            } else {
+                Write-Host ("installing {0} from its publisher ..." -f $t.Cmd)
+                Install-Direct $t.Cmd $tmpTools
+            }
+            $addedTools = $true
+            Refresh-Path
+        }
+    } finally { Remove-Item -LiteralPath $tmpTools -Recurse -Force -ErrorAction SilentlyContinue }
 }
 foreach ($c in 'git', 'node', 'py', 'go') {
     if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { Write-Host "warning: $c is not on PATH yet (restart Windows after this script)" -ForegroundColor Yellow }

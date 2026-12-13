@@ -82,12 +82,13 @@ skipped, covered only by the local rig or another stage, or **NO CHECK**. Detail
 A second runner on a **Windows PC or VM that is also an Outpost node** runs `.gitea/workflows/lab-windows.yml` (the
 **Lab (Windows)** workflow, nightly and by hand). It checks the node service on that same machine, so prefer a VM you
 can snapshot over a PC you use: jobs run as SYSTEM without isolation.
-1. Install Windows 10 or 11 (x86-64), set its network to **Private**, and make it a node: **Add node → Windows** in an
+1. Install Windows 10 or 11 (x86-64), or Windows Server 2022 or 2025 with the Desktop Experience, set its network to **Private**, and make it a node: **Add node → Windows** in an
    Administrator PowerShell.
 2. In the mirror: **Settings → Actions → Runners → Create new runner**, copy the token into a file on the machine.
 3. In an Administrator PowerShell, from a checkout or a download of `scripts/lab-runner-setup-windows.ps1`:
    `powershell -ExecutionPolicy Bypass -File lab-runner-setup-windows.ps1 -Instance https://gitea.example.local -TokenFile $HOME\token.txt`
-   It installs Git, Node.js, Python 3 and Go with winget (`-SkipTools` if you install them yourself), installs gitea-runner
+   It installs Git, Node.js, Python 3 and Go with winget, or where winget is missing (Server 2022) straight from each publisher
+   with the checksum and signature checked (`-SkipTools` if you install them yourself), installs gitea-runner
    (checksum checked) in `C:\ProgramData\gitea-runner`, registers with the label `lab-windows:host` and starts it as SYSTEM
    at boot from a scheduled task. **Restart Windows once** afterwards so the runner sees the new tools. Delete the token file.
 4. It uses the same secrets as the Lab workflow; nothing more to add. Take a snapshot.
@@ -95,6 +96,10 @@ can snapshot over a PC you use: jobs run as SYSTEM without isolation.
    locks, firewall, Defender, `node.log`), `gotest` (`go vet` and `go test ./...` on Windows), and by hand only `update`
    (update, roll back and update this node, then the node check again; restarts the node three times, so snapshot
    first; the controller needs two releases, as for the Linux update stage). `update_node` defaults to the computer name.
+On **Windows Server** the results differ from a desktop Windows a user runs: Defender has server defaults (no
+SmartScreen, no tamper protection by default, different cloud protection), there is no Microsoft Store or consumer
+Defender UI, and a desktop session is rarer, so a Server runner says little about SmartScreen prompts or what a home PC's
+Defender does to a fresh update. Windows 10 or 11 is the closer match when one is available.
 Never give this runner `ubuntu-24.04` or `windows-latest` as a label. Tray, reboot survival and a clean-PC install stay
 by hand (`testing/windows/check-windows.ps1` with prompts, `-Reboot`). **Untested: no Windows runner has run it yet.**
 
