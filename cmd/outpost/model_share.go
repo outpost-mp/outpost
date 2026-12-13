@@ -855,6 +855,9 @@ func (c *Controller) handleShareUpdate(w http.ResponseWriter, r *http.Request) {
 func shareWriteHint(dir string) string {
 	switch runtime.GOOS {
 	case "linux":
+		if d := filepath.Clean(dir); strings.HasPrefix(d, "/mnt/") || strings.HasPrefix(d, "/media/") {
+			return "The folder is under /" + strings.SplitN(d, "/", 3)[1] + ", which the controller's service may write to, so the share itself refuses the controller's user (root). On NFS the server maps root to nobody (root_squash): let root write in the share's settings (on TrueNAS: edit the NFS share, Advanced, Maproot User root and Maproot Group wheel), or map every user to one that owns the folder. On SMB the share's user needs write access (the mount uses uid=0)."
+		}
 		return "The controller's service may write only to its data folder, /mnt, /media and folders it was installed with: mount the share under /mnt or /media, or run sudo outpost install controller --allow-write " + dir + " once. The share must also let the controller's user (root) write, e.g. no root_squash on NFS, or uid=0 in the SMB mount options."
 	case "windows":
 		return "The Outpost service runs as Local System, which reaches a share through the controller computer's own account (DOMAIN\\COMPUTER$): give that account write access on the share, or run the service as a user who has it."
