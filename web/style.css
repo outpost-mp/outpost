@@ -863,9 +863,9 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .chip { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; color: var(--muted); }
 .chip.on { border-color: var(--accent); color: var(--accent); background: var(--tint); }
 .cat-rows { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
-.cat-row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 170px 190px; gap: 14px; align-items: center; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+.cat-row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 170px 290px; gap: 14px; align-items: center; padding: 11px 14px; border-bottom: 1px solid var(--line); }
 .cat-row:last-child { border-bottom: 0; }
-.cat-act { display: flex; justify-content: flex-end; }
+.cat-act { display: flex; justify-content: flex-end; } .cat-act > .btns { flex-wrap: nowrap; justify-content: flex-end; }
 .split-btn { display: inline-flex; position: relative; }
 .split-btn > button { border-radius: 8px 0 0 8px; }
 .split-more > summary { list-style: none; cursor: pointer; border: 1px solid var(--accent-fill); background: var(--accent-fill); color: var(--accent-ink); border-left-color: color-mix(in srgb, var(--accent-ink) 35%, var(--accent-fill)); border-radius: 0 8px 8px 0; padding: 3px 8px; font-size: 12px; }
@@ -874,7 +874,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .split-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; border: 0; white-space: normal; background: none; padding: 7px 10px; }
 .split-menu button:hover { background: var(--tint); }
 .split-menu .sub { margin: 0; white-space: normal; }
-@media (max-width: 860px) { .cat-row { grid-template-columns: minmax(0, 1fr) auto; } .cat-row > span { display: none; } }
+@media (max-width: 860px) { .cat-row { grid-template-columns: minmax(0, 1fr) auto; } .cat-row > span { display: none; } .cat-act .cat-store { display: none; } }
 .recovered-list { margin: 4px 0 8px 18px; padding: 0; }
 .recovered-banner { margin: 0; border-radius: 0; }
 

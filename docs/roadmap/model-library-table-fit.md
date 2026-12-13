@@ -13,3 +13,4 @@ dragged wider or narrower, kept per browser in localStorage (double-click resets
 "Store all on controller" stores every nodes-download model at once (one `POST /api/models/{name}/store` each), and
 `/api/models` now returns `download_share` so the confirm can say where they go. A download row in a network folder says
 "downloading to network folder".
+Discover models rows have a Store on controller button beside Add and load on… (and beside Load on… for a library model that nodes download), Mark's ask of 2026-12-13.
