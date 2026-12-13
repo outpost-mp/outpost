@@ -59,7 +59,7 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	writeJSONGzip(w, r, 200, map[string]any{"catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
 		"fits": fits, "catalog_fits": catFits, "suggested": suggestCoding(cat, catFits, 4), "advice": advice, "recommended": recommended,
-		"disk_free": diskFree(c.modelsStoreDir()), "found": c.foundModels()})
+		"disk_free": diskFree(c.modelsStoreDir()), "found": c.foundModels(), "share_names": c.shareNames()})
 }
 
 // startModelWorkLocked resolves a direct model's files on Hugging Face, or
@@ -247,6 +247,7 @@ func (c *Controller) handleStoreModel(w http.ResponseWriter, r *http.Request) {
 		m.cancel()
 	}
 	m.Storage = "controller"
+	c.placeDownloadLocked(m) // into a network folder marked for downloads, if there is one
 	c.startModelWorkLocked(m)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -267,6 +268,10 @@ func (c *Controller) unstoreModel(name string) error {
 	if !ok || m.Storage == "direct" {
 		c.mu.Unlock()
 		return errors.New("that model is not stored on the controller")
+	}
+	if m.Share != "" {
+		c.mu.Unlock()
+		return errors.New("this model is kept in a network folder; remove the model to take it out of the library")
 	}
 	if m.Source != "" {
 		c.mu.Unlock()
@@ -336,6 +341,10 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 	c.mu.Unlock()
 	if m == nil || m.Storage == "direct" || m.Status != "ready" {
 		writeJSON(w, 409, map[string]string{"error": "that model is not stored (and ready) on the controller"})
+		return
+	}
+	if m.Share != "" {
+		writeJSON(w, 409, map[string]string{"error": "this model is kept in a network folder; there is no controller copy to release"})
 		return
 	}
 	if m.Source != "" {

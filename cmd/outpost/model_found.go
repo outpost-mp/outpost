@@ -24,6 +24,10 @@ type foundModel struct {
 	Bytes    int64       `json:"bytes"`
 	Files    []ModelFile `json:"files"`
 	Loose    bool        `json:"loose,omitempty"`
+	// Where "share": a model in a network folder (model_share.go).
+	Share     string `json:"share,omitempty"`
+	ShareName string `json:"share_name,omitempty"`
+	Dir       string `json:"dir,omitempty"`
 }
 
 // controllerStrays lists .gguf folders and loose files in the controller's models folder that are not
@@ -73,6 +77,10 @@ func (c *Controller) controllerStrays() []foundModel {
 func (c *Controller) foundModels() []foundModel {
 	out := c.controllerStrays()
 	c.mu.Lock()
+	known := c.knownModelPlacesLocked()
+	c.mu.Unlock()
+	out = append(out, c.shareFoundModels(known)...)
+	c.mu.Lock()
 	for id, n := range c.nodes {
 		if n.Hello == nil {
 			continue
@@ -89,7 +97,13 @@ func (c *Controller) foundModels() []foundModel {
 		if out[i].Name != out[j].Name {
 			return out[i].Name < out[j].Name
 		}
-		return out[i].NodeName < out[j].NodeName
+		if out[i].NodeName != out[j].NodeName {
+			return out[i].NodeName < out[j].NodeName
+		}
+		if out[i].ShareName != out[j].ShareName {
+			return out[i].ShareName < out[j].ShareName
+		}
+		return out[i].Dir < out[j].Dir
 	})
 	return out
 }
@@ -100,6 +114,8 @@ func (c *Controller) handleAdoptModel(w http.ResponseWriter, r *http.Request) {
 		Where string `json:"where"`
 		Node  string `json:"node"`
 		Name  string `json:"name"`
+		Share string `json:"share"`
+		Dir   string `json:"dir"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || !validName(req.Name) {
 		writeJSON(w, 400, map[string]string{"error": "bad request"})
@@ -114,13 +130,21 @@ func (c *Controller) handleAdoptModel(w http.ResponseWriter, r *http.Request) {
 	}
 	var fm *foundModel
 	for _, f := range c.foundModels() {
-		if f.Where == req.Where && f.Name == req.Name && (req.Where == "controller" || f.Node == req.Node) {
+		if f.Where == req.Where && f.Name == req.Name && (req.Where == "controller" || req.Where == "node" && f.Node == req.Node || req.Where == "share" && f.Share == req.Share && f.Dir == req.Dir) {
 			f := f
 			fm = &f
 		}
 	}
 	if fm == nil {
 		writeJSON(w, 404, map[string]string{"error": "that model is no longer there"})
+		return
+	}
+	if fm.Where == "share" {
+		if msg := c.adoptFromShare(fm); msg != "" {
+			writeJSON(w, 409, map[string]string{"error": msg})
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	}
 	if fm.Where == "controller" {

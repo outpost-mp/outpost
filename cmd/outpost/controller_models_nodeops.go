@@ -551,6 +551,12 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, nc *nodeC
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		c.mu.Lock()
+		off, share := m.Offline, m.Share
+		c.mu.Unlock()
+		if off {
+			return fmt.Errorf("%s is kept in the network folder %s, which is not responding; check that the share is mounted on the controller", m.Name, c.shareName(share))
+		}
 		c.setNodeOp(id, OpStatus{Op: "model.push", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files)})
 		if err := nc.send("model.push", ModelPush{Name: m.Name, Files: m.Files, Reclaim: c.reclaimFor(id, m.Name)}); err != nil {
 			return err
@@ -571,8 +577,8 @@ func (c *Controller) freeControllerCopy(nodeID, name string) {
 	c.mu.Lock()
 	keep := c.settings.KeepModelCopies
 	m := c.models[name]
-	stored := m != nil && m.Storage != "direct" && m.Status == "ready" && m.Repo != ""
-	for id, op := range c.nodeOps { // another node is still being sent this model from the controller's files
+	stored := m != nil && m.Storage != "direct" && m.Status == "ready" && m.Repo != "" && m.Share == "" // a network folder is the library: kept
+	for id, op := range c.nodeOps {                                                                     // another node is still being sent this model from the controller's files
 		if id != nodeID && (op.Op == "model.push" || op.Op == "model.load") && op.Target == name && op.State != "ready" && op.State != "done" && op.State != "failed" {
 			stored = false
 		}
