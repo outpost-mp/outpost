@@ -63,9 +63,9 @@ a.tile:hover { border-color: var(--muted); }
 .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
 .sub { color: var(--muted); font-size: 12px; margin: 4px 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wrap { white-space: normal; }
-.metric { display: grid; grid-template-columns: 44px 1fr 130px; align-items: center; gap: 8px; font-size: 12px; margin: 5px 0; }
+.metric { display: grid; grid-template-columns: 44px minmax(48px, 1fr) minmax(130px, auto); align-items: center; gap: 8px; font-size: 12px; margin: 5px 0; }
 .metric .k { color: var(--muted); }
-.metric .v { text-align: right; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.metric .v { white-space: nowrap; text-align: right; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
 .bar { height: 6px; background: var(--bar); border-radius: 3px; overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .4s; }
 .bar > i.hot { background: var(--warn); }
@@ -73,8 +73,8 @@ a.tile:hover { border-color: var(--muted); }
 .bar > i.bad { background: var(--bad); }
 .bar.thick { height: 8px; border-radius: 4px; }
 .model-box { margin-top: 10px; padding: 10px 12px; background: var(--bg); border-radius: 8px; font-size: 12.5px; }
-.model-box .row { display: flex; align-items: center; gap: 8px; }
-.model-box .row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-box .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; row-gap: 6px; } /* on a phone the buttons go under the model name */
+.model-box .row .grow { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); flex-wrap: wrap; }
 .toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; margin: 0; }
 .toggle input { width: auto; }
@@ -808,6 +808,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .nset-sec .nset-row { grid-template-columns: minmax(150px, 1.35fr) minmax(0, 1fr) auto; padding: 9px 14px; }
 .nset-sec .nset-l small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; }
 .nset-row select { width: auto; max-width: 100%; }
+.nset-row select[data-pause] { field-sizing: content; max-width: 220px; } /* sized to "Pause…", not its longest choice, so it never covers the label */
 .nset-sec .nset-v { justify-content: flex-start; }
 .nset-sec .nset-row.wide { grid-template-columns: minmax(0, 1fr) auto; }
 .nset-row.wide .nset-w { grid-column: 1 / -1; min-width: 0; }
@@ -1014,8 +1015,9 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
   .chat-bar .grow { display: none; }
   .chat-dock { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   .chat-bar .hide-ph, .chat-top .hide-ph { display: none; }
-  .chat-main.in-project .chat-bar { flex-wrap: wrap; row-gap: 6px; }
-  .chat-main.in-project .chat-bar .chat-pill { flex: 1 1 120px; }
+  .chat-main.in-project .chat-bar, .chat-bar:has(#pj-mode:not(.hidden)) { flex-wrap: wrap; row-gap: 6px; }
+  .chat-main.in-project .chat-bar .chat-pill, .chat-bar:has(#pj-mode:not(.hidden)) .chat-pill { flex: 1 1 120px; } /* with Ask/Task shown the model box takes its own line rather than shrink to "A…" */
+  .chat-main.in-project .chat-bar > #chat-send, .chat-bar:has(#pj-mode:not(.hidden)) > #chat-send { margin-left: auto; } /* Send stays at the right when it wraps */
   .pj-main .chat-top { padding: 3px 12px; }
 }
 
@@ -2199,7 +2201,8 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 
 /* Task mode of the chat: project, attach, options line and the options card under the box */
 .taskopts { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
-.taskopts-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.taskopts-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; max-width: 100%; }
+.taskopts-row #nt-project { max-width: min(100%, 320px); text-overflow: ellipsis; } /* a long project name never pushes the row past the chat box */
 .taskopts .optline { margin: 0; }
 .chat-pick ~ .starters, #chat-msgs .starters { max-width: 720px; margin: 18px auto 0; }
 #chat-msgs #nt-saved { max-width: 720px; margin: 18px auto 0; }

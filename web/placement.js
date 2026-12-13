@@ -14,7 +14,7 @@ async function loadPlacement(force) {
   renderPlacement();
 }
 async function savePlacement(body) {
-  try { placement = await post('/api/placement', body); placementAt = Date.now(); renderPlacement(); } catch (e) { toast(e.message); loadPlacement(true); }
+  try { placement = await post('/api/placement', body); placementAt = Date.now(); renderPlacement(); } catch (e) { toast(e.message); $('placement-card')._h = null; loadPlacement(true); } // drawn again even though its HTML is unchanged, so no menu keeps the refused value
 }
 function placeRoleState(r) {
   if (r.state === 'fallback') return '<span class="pill st-ready" title="The first choice could not be placed or failed to load; a fallback model serves this role">On fallback</span>';

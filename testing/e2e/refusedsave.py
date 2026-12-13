@@ -1,6 +1,6 @@
 # Controls that save as soon as they change must show the saved value again when the controller refuses the
 # change: Settings boxes (memory, local-only, wake, built-in node, cards that save themselves) and a chat answer's
-# "Try on…" menu. Also: the phone Settings search icon sits inside its box. Run after `sh testing/e2e/run.sh up`.
+# "Try on…" menu, a user's role. Also: the phone Settings search icon sits inside its box. Run after `sh testing/e2e/run.sh up`.
 import asyncio, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright.async_api import async_playwright
@@ -50,6 +50,14 @@ async def main():
         assert await pg.locator("[data-tryon]").last.input_value() == "", "Try on goes back to its label"
         await ctx.unroute("**/api/**", h)
         await pg.evaluate("([p]) => fetch(p, {method: 'DELETE', credentials: 'same-origin'})", [f"/api/chats/{chat}"])
+        # Users: a refused role change shows the saved role again (the table's HTML is unchanged, so it must redraw anyway)
+        uid = (await pg.evaluate(POST, ["/api/users", {"name": "refused-save-" + os.urandom(3).hex(), "role": "user"}]))["user"]["id"]
+        await pg.goto(U + "/#/users"); await pg.wait_for_selector(f'tr[data-id="{uid}"] [data-us=role]')
+        h = await refuse(ctx)
+        await pg.select_option(f'tr[data-id="{uid}"] [data-us=role]', "admin"); await pg.wait_for_timeout(1000)
+        assert await pg.input_value(f'tr[data-id="{uid}"] [data-us=role]') == "user", "the refused role goes back"
+        await ctx.unroute("**/api/**", h)
+        await pg.evaluate(POST, [f"/api/users/{uid}", {"disabled": True}])
         # phone: the search icon is inside the Settings search box
         await pg.set_viewport_size({"width": 390, "height": 844})
         await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(800)
