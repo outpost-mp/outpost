@@ -49,6 +49,7 @@ func TestEnergyLedger(t *testing.T) {
 }
 
 func TestRaplAndHwmonPower(t *testing.T) {
+	unixOnly(t)
 	dir := t.TempDir()
 	z := filepath.Join(dir, "intel-rapl:0")
 	os.MkdirAll(z, 0o755)

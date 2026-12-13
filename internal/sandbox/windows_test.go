@@ -5,6 +5,7 @@ package sandbox
 import (
 	"os/exec"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -41,9 +42,12 @@ func TestJobObjectKillsLeftovers(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Skip(err)
 	}
+	start := time.Now()
 	release := Attach(cmd, Basic, 0)
 	release() // closing the job kills the process
-	if err := cmd.Wait(); err == nil {
-		t.Error("process should have been killed by the job object")
+	// A process ended by closing its job may still report exit code 0, so judge by time: ping -n 30 runs ~29 s.
+	_ = cmd.Wait()
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("process should have been killed by the job object, but ran %s", d)
 	}
 }

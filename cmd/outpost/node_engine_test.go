@@ -339,7 +339,7 @@ func TestEngineCommand(t *testing.T) {
 		t.Fatalf("attach: %q %v", out, err)
 	}
 	st, err := os.Stat(engineConfigPath(data))
-	if err != nil || st.Mode().Perm()&0o077 != 0 {
+	if err != nil || (unixModes() && st.Mode().Perm()&0o077 != 0) {
 		t.Fatalf("engine.json must be private: %v %v", st.Mode(), err)
 	}
 	b, _ := os.ReadFile(engineConfigPath(data))

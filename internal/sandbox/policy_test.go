@@ -20,6 +20,9 @@ func TestEffectiveSandbox(t *testing.T) {
 }
 
 func TestBuildSandboxPolicy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux policy with Unix paths; on Windows only the job object applies")
+	}
 	in := Input{Mode: Strict, Dir: "/data/work/ws1", ToolDir: "/data/toolchains", CacheDir: "/data/sandbox-cache",
 		GoBin:   "/data/toolchains/go/bin",
 		HostEnv: []string{"PATH=/x", "ANTHROPIC_API_KEY=secret", "HTTPS_PROXY=http://p:3128", "HOME=/root", "GOFLAGS=-v"},
@@ -100,7 +103,7 @@ func TestSandboxNotes(t *testing.T) {
 	if Note(Off, true) != "" {
 		t.Error("off has no note")
 	}
-	if !strings.Contains(Note(Strict, false), "network was OFF") {
+	if runtime.GOOS == "linux" && !strings.Contains(Note(Strict, false), "network was OFF") { // only Linux confines the network
 		t.Error("strict note should say the network was off")
 	}
 	if !LooksDenied(1, "", "dial tcp: lookup proxy.golang.org: no such host") || LooksDenied(0, "permission denied", "") || LooksDenied(1, "FAIL TestX", "") {
@@ -142,6 +145,9 @@ func TestExtraROTakesAFile(t *testing.T) {
 }
 
 func TestPolicyDevIsNarrow(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux policy with Unix paths; on Windows only the job object applies")
+	}
 	p := Build(Input{Mode: Basic, Dir: "/w", CacheDir: "/c", ExtraRW: []string{"/dev/dri", "/", "/dev/", "dev", ""}})
 	has := map[string]bool{}
 	for _, rw := range p.RW {

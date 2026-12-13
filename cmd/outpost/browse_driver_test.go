@@ -205,6 +205,7 @@ func TestBrowseDriverRealChromium(t *testing.T) {
 
 // B-0: the driver stops at once, with the reason, when this process cannot listen on loopback.
 func TestBrowseDriverFailsFastWhenLoopbackBlocked(t *testing.T) {
+	unixOnly(t)
 	old := localListenProbe
 	localListenProbe = func() error { return errors.New("operation not permitted") }
 	defer func() { localListenProbe = old }()

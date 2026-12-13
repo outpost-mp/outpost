@@ -958,7 +958,7 @@ func TestAttachFromTheController(t *testing.T) {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(engineKeyPath(n.dataDir))
-	if err != nil || st.Mode().Perm() != 0o600 {
+	if err != nil || (unixModes() && st.Mode().Perm() != 0o600) {
 		t.Fatalf("key file: %v %v", st, err)
 	}
 	n.ext.probe(context.Background())

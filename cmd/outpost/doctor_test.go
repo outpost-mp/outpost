@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -53,7 +55,10 @@ func TestDoctorFolder(t *testing.T) {
 	if r := find(rs, "data folder"); r == nil || r.Level != "ok" {
 		t.Fatalf("%+v", rs)
 	}
-	if rs := doctorFolder("/proc/nope/x"); rs[0].Level != "bad" {
+	// A folder below a plain file can be created on no system (/proc/nope/x could be on Windows).
+	file := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(file, []byte("x"), 0o600)
+	if rs := doctorFolder(filepath.Join(file, "x")); rs[0].Level != "bad" {
 		t.Fatalf("unwritable folder: %+v", rs)
 	}
 }

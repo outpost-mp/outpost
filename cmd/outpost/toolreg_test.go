@@ -40,7 +40,7 @@ func TestUnpackUV(t *testing.T) {
 	if err := unpackUV(tgz, stage); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := os.Stat(filepath.Join(stage, "bin", "uv")); err != nil || st.Mode()&0o111 == 0 {
+	if st, err := os.Stat(filepath.Join(stage, "bin", "uv")); err != nil || (unixModes() && st.Mode()&0o111 == 0) {
 		t.Fatalf("uv not unpacked executable: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(stage, ".x")); err == nil {

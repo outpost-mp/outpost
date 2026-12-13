@@ -73,6 +73,7 @@ func TestHandEditedUnitIsLeftAlone(t *testing.T) {
 }
 
 func TestUnitWritableSurvivesReinstall(t *testing.T) {
+	unixOnly(t)
 	args := []string{"controller", "--data", "/var/lib/outpost/controller", "--listen", ":8443"}
 	u := unitTextWith("controller", "Outpost controller", "root", "", args, unitOpts{Writable: []string{"/backups/my nas", "/srv/50% b"}})
 	got := unitWritable(u)
@@ -85,6 +86,7 @@ func TestUnitWritableSurvivesReinstall(t *testing.T) {
 }
 
 func TestConfinementPropsCoverEveryRule(t *testing.T) {
+	unixOnly(t)
 	u := unitTextWith("controller", "Outpost controller", "root", "", []string{"controller", "--data", "/d"}, unitOpts{Writable: []string{"/b"}})
 	props := strings.Join(confinementProps(u), "\n")
 	for _, l := range strings.Split(strings.TrimSpace(controllerHardening), "\n") {
@@ -103,6 +105,7 @@ func TestConfinementPropsCoverEveryRule(t *testing.T) {
 }
 
 func TestSavedBackupDir(t *testing.T) {
+	unixOnly(t)
 	d := t.TempDir()
 	if savedBackupDir(d) != "" {
 		t.Error("no settings: no folder")
@@ -147,6 +150,7 @@ func TestMigrateControllerUnitNeedsSystemd(t *testing.T) {
 // A folder that would hand back what the confinement takes away is refused wherever it came from; the
 // installer never takes one from settings.json, which the confined service can write.
 func TestWritableAllowed(t *testing.T) {
+	unixOnly(t)
 	for _, bad := range []string{"/", "/etc", "/etc/cron.d", "/usr/local/bin", "/var", "/var/spool/cron", "/root", "/root/.ssh", "/home", "/boot", "/run/x", "/srv", "/mnt", "relative", "/var/lib", "/etc/../etc/x", "/srv/../etc"} {
 		if writableAllowed(bad) {
 			t.Errorf("%s must not be allowed", bad)
@@ -164,6 +168,7 @@ func TestWritableAllowed(t *testing.T) {
 }
 
 func TestPathAllowedBy(t *testing.T) {
+	unixOnly(t)
 	if !pathAllowedBy("/mnt/nas/b", "/d", nil) || !pathAllowedBy("/d/backups", "/d", nil) || !pathAllowedBy("/srv/b/x", "/d", []string{"/srv/b"}) {
 		t.Error("a folder inside an allowed one is allowed")
 	}

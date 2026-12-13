@@ -66,11 +66,16 @@ func (n *Node) collectFiles(dir, jobID string, patterns []string) ([]FileEntry, 
 	seen := map[string]bool{}
 	var inline, blobs int64
 	for _, pat := range patterns {
-		if _, err := safeJoin(dir, pat); err != nil {
+		// The pattern is checked as text (glob characters cannot be resolved as a path on Windows),
+		// then every match with its links resolved.
+		if _, err := safeJoinLexical(dir, pat); err != nil {
 			return out, err.(*ErrInfo)
 		}
 		matches, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(pat)))
 		for _, m := range matches {
+			if !withinRootResolved(dir, m) {
+				return out, errf("path_denied", false, "pattern %q leaves the workspace through a link", pat)
+			}
 			info, err := os.Lstat(m)
 			if err != nil || !info.Mode().IsRegular() || seen[m] {
 				continue

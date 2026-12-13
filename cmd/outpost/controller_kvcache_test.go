@@ -244,7 +244,7 @@ func TestChatKVKeysAndRotation(t *testing.T) {
 
 	// The keys file: owner-only, survives a restart, and holds no chat text.
 	st, err := os.Stat(c.kvKeysPath())
-	if err != nil || st.Mode().Perm() != 0o600 {
+	if err != nil || (unixModes() && st.Mode().Perm() != 0o600) {
 		t.Fatalf("keys file: %v %v", err, st)
 	}
 	raw, _ := os.ReadFile(c.kvKeysPath())

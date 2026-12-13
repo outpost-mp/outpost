@@ -60,12 +60,14 @@ func TestAdoptAgentConfig(t *testing.T) {
 }
 
 func TestLaunchAgentPath(t *testing.T) {
+	unixOnly(t)
 	if got := launchAgentPath("/Users/x"); got != "/Users/x/Library/LaunchAgents/io.outpost.node.plist" {
 		t.Fatal(got)
 	}
 }
 
 func TestLaunchdTrayPlist(t *testing.T) {
+	unixOnly(t)
 	p := launchdTrayPlist("/Users/a&b/.outpost/outpost", "/Users/a&b/.outpost/node", "/tmp/tray.log")
 	for _, want := range []string{"<string>io.outpost.tray</string>", "<string>tray</string>", "<string>/Users/a&amp;b/.outpost/outpost</string>", "<key>RunAtLoad</key>", "<string>Aqua</string>", "<string>/tmp/tray.log</string>"} {
 		if !strings.Contains(p, want) {
