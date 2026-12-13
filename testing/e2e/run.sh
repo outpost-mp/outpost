@@ -54,7 +54,7 @@ echo "$PW" > pw.txt
 
 C="curl -sk -b $RUN/jar -c $RUN/jar -H content-type:application/json"
 $C -X POST $U/api/setup -d "{\"password\":\"$PW\"}" >/dev/null
-$C -X POST $U/api/settings -d '{"anthropic_key":"sk-test-key","default_planner":"claude","default_cap_usd":2}' >/dev/null
+$C -X POST $U/api/settings -d '{"anthropic_key":"sk-test-key","default_planner":"claude","default_cap_usd":2,"setup_wizard_done":true}' >/dev/null
 TOK=$($C -X POST $U/api/tokens -d '{}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
 
 # the fake server rides inside the stub llama.cpp archive in fixtures/ctl-seed/runtime
