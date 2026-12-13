@@ -246,7 +246,7 @@ def web_search(x):
     assert "search" in t or "http" in text_of(a), f"the answer shows no web search (trail: {t[:200]}; answer: {text_of(a)[:200]!r})"
     # The answer must hold a Go version number (1.2x or later), not only the word "go".
     import re
-    assert re.search(r"\b1\.[2-9]\d(\.\d+)?\b", text_of(a)), f"the answer names no Go version: {text_of(a)[:200]!r} (trail: {t[:200]})"
+    assert re.search(r"(?<![\d.])1\.[2-9]\d(\.\d+)?(?![\d])", text_of(a)), f"the answer names no Go version: {text_of(a)[:200]!r} (trail: {t[:200]})"
 
 
 @check("live.code-network", "live")
