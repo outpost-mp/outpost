@@ -260,7 +260,7 @@ let shNames = {}, shPickList = null;
 const shChatIds = () => (typeof chatCur !== 'undefined' && chatCur ? chatCur.stashes : chatPendingStash) || [];
 async function shChatSet(ids) {
   if (chatCur) {
-    try { const r = await post(`/api/chats/${chatCur.id}/stash`, { ids }); chatCur.stashes = r.stashes || []; } catch (e) { toast(e.message); return; }
+    try { const r = await post(`/api/chats/${chatCur.id}/stash`, { ids }); chatCur.stashes = r.stashes || []; } catch (e) { toast(e.message); shPickRender(); return; } // the box goes back to what the chat has
   } else chatPendingStash = ids.slice();
   chatButtons();
   shPickRender();

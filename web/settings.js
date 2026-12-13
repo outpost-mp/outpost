@@ -274,8 +274,16 @@ let quietSave = false; // an autosave must not redraw the form under the user's 
 async function saveSettings(body, msg) {
   const quiet = quietSave; quietSave = false;
   const hadKey = !!(settings && (settings.has_anthropic_key || settings.has_openrouter_key));
-  try { settings = await post('/api/settings', body); Guard.settingsSaved(); toast(msg); if (!quiet) loadSettings(); refresh(); } catch (e) { toast(e.message); return; }
+  try { settings = await post('/api/settings', body); Guard.settingsSaved(); toast(msg); if (!quiet) loadSettings(); refresh(); }
+  catch (e) {
+    toast(e.message);
+    // A box that saves as soon as it is ticked (or a card that saves itself) must not keep showing the refused value:
+    // read the saved settings back. The save bar reloads by itself after its own saves; fields still waiting in it keep what was typed.
+    if (!SaveBar.saving()) SaveBar.reload();
+    return false;
+  }
   if (!hadKey && (body.anthropic_key || body.openrouter_key)) askMonthlyCap();
+  return true;
 }
 // Asked once, when the first cloud key is saved: money should have a limit before the first task, not after the bill.
 async function askMonthlyCap() {
@@ -367,8 +375,8 @@ function ownNetRender() {
 $('set-ownnet').addEventListener('click', e => {
   const b = e.target.closest('button[data-v]');
   if (!b || b.classList.contains('on')) return;
-  if (me) me.own_net = b.dataset.v;
-  saveSettings({ own_net: b.dataset.v }, { off: 'Phoning home is no longer blocked', on: 'Phoning home blocked in every chat', chat: 'Phoning home blocked; each chat has its own switch' }[b.dataset.v]);
+  const v = b.dataset.v;
+  saveSettings({ own_net: v }, { off: 'Phoning home is no longer blocked', on: 'Phoning home blocked in every chat', chat: 'Phoning home blocked; each chat has its own switch' }[v]).then((ok) => { if (ok && me) me.own_net = v; });
 });
 $('set-localonly').addEventListener('change', () => saveSettings({ local_only: $('set-localonly').checked }, $('set-localonly').checked ? 'Local-only mode on' : 'Local-only mode off'));
 $('set-wake').addEventListener('change', () => saveSettings({ wake_for_work: $('set-wake').checked }, $('set-wake').checked ? 'Nodes are woken for waiting tasks' : 'Automatic wake off'));
@@ -576,7 +584,14 @@ const SaveBar = (() => {
   document.addEventListener('input', () => { if (page === 'settings') draw(); }, true);
   // A card's own Save (Enter in a field, or a handler) saved it: forget its fields.
   document.addEventListener('click', (e) => { const b = e.target.closest('button.sb-btn'); if (b) { const c = b.closest('.card'); for (const el of [...orig.keys()]) if (c.contains(el)) orig.delete(el); setTimeout(draw, 0); } }, true);
-  return { mark, draw, reset: () => { orig.clear(); draw(); } };
+  // loadSettings puts the saved values in every field; a field changed but not saved yet keeps its new value.
+  async function reload() {
+    const keep = [...orig].filter(([el, o]) => el.isConnected && val(el) !== o).map(([el]) => [el, val(el)]);
+    await loadSettings();
+    for (const [el, v] of keep) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; }
+    draw();
+  }
+  return { mark, draw, reload, saving: () => saving, reset: () => { orig.clear(); draw(); } };
 })();
 SaveBar.mark();
 

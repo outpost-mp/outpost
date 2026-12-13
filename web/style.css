@@ -453,7 +453,7 @@ fieldset.q[disabled] .opt span { opacity: .6; cursor: default; }
   .settings.set-layout { display: block; }
   .set-nav { top: 46px; margin-bottom: 14px; z-index: 5; flex-direction: row; overflow-x: auto; background: var(--bg); border-bottom: 1px solid var(--line); padding: 6px 0; }
   .set-nav a { white-space: nowrap; flex: none; }
-  .set-main > .set-search { position: static; padding-top: 0; } /* the tab strip is the sticky one on a phone; a sticky search box would cover the top bar */
+  .set-main > .set-search { position: relative; padding-top: 0; } /* the tab strip is the sticky one on a phone; a sticky search box would cover the top bar */
   .set-nav .set-nav-h { flex: none; align-self: center; margin: 0 4px 0 0; }
   .set-sec { scroll-margin-top: 96px; }
   .p-list li { grid-template-columns: 18px minmax(0, 1fr); }
@@ -977,7 +977,7 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 .chat-acts button, .chat-acts select { background: none; border: 0; color: var(--muted); font-size: 12px; padding: 3px 7px; border-radius: 6px; cursor: pointer; width: auto; }
 .chat-acts button:hover, .chat-acts select:hover { background: var(--tint); color: var(--ink); }
 .chat-acts button:disabled { opacity: .35; cursor: default; background: none; }
-.chat-acts select { field-sizing: content; max-width: 160px; padding-right: 22px; }
+.chat-acts select { field-sizing: content; max-width: 160px; padding-right: 4px; } /* the native arrow already has its own room */
 .chat-acts .ver { font-size: 12px; color: var(--muted); padding: 0 2px; font-variant-numeric: tabular-nums; }
 .bubble-col { display: flex; flex-direction: column; align-items: flex-end; max-width: 82%; min-width: 0; }
 .bubble-col .bubble { max-width: 100%; }
@@ -1874,7 +1874,8 @@ div.working .w-what { color: var(--work); font-weight: 600; }
 .upd-chip.bad { background: color-mix(in srgb, var(--bad) 14%, var(--panel)); color: var(--bad); }
 .upd-cardprog { margin-top: 6px; }
 .badge.upd { background: var(--accent-fill); color: var(--accent-ink); }
-@media (max-width: 700px) { .upd-bar .g { flex-basis: calc(100% - 30px); } .upd-panel { padding: 4px 10px 10px; } .upd-panel .hide-ph { display: none; } }
+@media (max-width: 700px) { .upd-bar .g { flex-basis: calc(100% - 30px); } .upd-panel { padding: 4px 10px 10px; } .upd-panel .hide-ph { display: none; }
+  .upd-panel table.noprog th:nth-child(6), .upd-panel table.noprog td:nth-child(6) { display: none; } .upd-panel td > b { white-space: nowrap; } /* node names do not break at their hyphens */ }
 .upd-bar.ok .ic { color: var(--good); }
 
 /* Chat polish: personas, export, compare, print */

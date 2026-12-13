@@ -114,6 +114,8 @@ function renderUpdates() {
   if (!grouped) for (const n of state.nodes) rows.push(nodeUpdRow(n));
   else rows.push(...updGroupRows(state.nodes));
   setHTML('upd-table', llamaLineHTML() + `<table><thead><tr><th class="u26"></th><th>Machine</th><th class="hide-ph">Platform</th><th>Running</th><th>Available</th><th>Progress</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>`);
+  // On a phone an empty Progress column only pushes the buttons out of view; it comes back while something installs.
+  const ut = $('upd-table').querySelector('table'); if (ut) ut.classList.toggle('noprog', ![...ut.querySelectorAll('tbody td:nth-child(6)')].some((td) => td.textContent.trim()));
   const uc = updateCounts(), ro = state.rollout, ue = state.update_everything;
   const roRunning = ro && !ro.ended, ueRunning = ue && !ue.ended;
   const recent = (x) => x && x.ended && Date.now() - new Date(x.ended) < 24 * 3600e3;

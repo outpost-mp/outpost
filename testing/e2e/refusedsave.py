@@ -1,0 +1,60 @@
+# Controls that save as soon as they change must show the saved value again when the controller refuses the
+# change: Settings boxes (memory, local-only, wake, built-in node, cards that save themselves) and a chat answer's
+# "Try on…" menu. Also: the phone Settings search icon sits inside its box. Run after `sh testing/e2e/run.sh up`.
+import asyncio, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from playwright.async_api import async_playwright
+from pwlaunch import launch
+E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
+U = "https://127.0.0.1:18460"
+pw = open(E + "pw.txt").read().strip()
+POST = """async ([p, b]) => { const r = await fetch(p, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)}); return r.json(); }"""
+
+
+async def refuse(ctx):
+    async def h(r):
+        if r.request.method != "GET": await r.fulfill(status=500, json={"error": "refused by the test"})
+        else: await r.fallback()
+    await ctx.route("**/api/**", h)
+    return h
+
+
+async def main():
+    async with async_playwright() as p:
+        b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
+        ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1440, "height": 900})
+        pg = await ctx.new_page()
+        await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]"); await pg.wait_for_selector("#side-tasks")
+        chat = (await pg.evaluate(POST, ["/api/chats", {"text": "Refused save check", "node": "auto"}]))["id"]
+        await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(1200)
+        h = await refuse(ctx)
+        for sec, box in [("mem", "#set-mem-on"), ("sec", "#set-localonly"), ("nodes", "#set-wake"), ("nodes", "#set-autofree"), ("tasks", "#set-websearch")]:
+            await pg.click(f'#set-nav a[data-sec="{sec}"]'); await pg.wait_for_timeout(300)
+            before = await pg.is_checked(box)
+            await pg.click(box); await pg.wait_for_timeout(1500)  # autosave cards wait 300 ms, then the reload
+            assert await pg.is_checked(box) == before, f"{box} keeps the refused value"
+        assert await pg.locator(".sb-bar:not(.hidden)").count() == 0, "a refused autosave leaves nothing in the save bar"
+        # a field waiting in the save bar keeps what was typed when another box's save is refused
+        await pg.click('#set-nav a[data-sec="tasks"]'); await pg.wait_for_timeout(300)
+        await pg.fill("#set-instr", "typed, not saved"); await pg.wait_for_timeout(200)
+        await pg.click("#set-websearch"); await pg.wait_for_timeout(1500)
+        assert await pg.input_value("#set-instr") == "typed, not saved", "unsaved typing survives the reload"
+        await ctx.unroute("**/api/**", h)
+        await pg.click(".sb-bar [data-sb=drop]")
+        # chat: "Try on…" is a menu and goes back to its label
+        await pg.goto(U + f"/#/chat/{chat}"); await pg.wait_for_selector("[data-tryon]", timeout=30000); await pg.wait_for_timeout(800)
+        h = await refuse(ctx)
+        sel = pg.locator("[data-tryon]").last
+        opts = await sel.evaluate("s => [...s.options].map(o => o.value).filter(Boolean)")
+        await sel.select_option(opts[0]); await pg.wait_for_timeout(800)
+        assert await pg.locator("[data-tryon]").last.input_value() == "", "Try on goes back to its label"
+        await ctx.unroute("**/api/**", h)
+        await pg.evaluate("([p]) => fetch(p, {method: 'DELETE', credentials: 'same-origin'})", [f"/api/chats/{chat}"])
+        # phone: the search icon is inside the Settings search box
+        await pg.set_viewport_size({"width": 390, "height": 844})
+        await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(800)
+        ico, box = await pg.locator(".set-search .ss-ico").bounding_box(), await pg.locator("#set-q").bounding_box()
+        assert box["x"] <= ico["x"] <= box["x"] + 40, f"search icon inside the box: {ico} {box}"
+        await b.close()
+        print("refusedsave: ok")
+asyncio.run(main())
