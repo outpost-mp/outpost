@@ -343,7 +343,11 @@ func TestEngineCommand(t *testing.T) {
 		t.Fatalf("engine.json must be private: %v %v", st.Mode(), err)
 	}
 	b, _ := os.ReadFile(engineConfigPath(data))
-	if strings.Contains(string(b), `"k"`) || !strings.Contains(string(b), keyFile) {
+	var saved struct {
+		KeyFile string `json:"key_file"`
+	}
+	_ = json.Unmarshal(b, &saved) // compared decoded: JSON doubles the backslashes of a Windows path
+	if strings.Contains(string(b), `"k"`) || saved.KeyFile != keyFile {
 		t.Fatalf("engine.json should name the key file, not hold the key: %s", b)
 	}
 	if out, err := run("status"); err != nil || !strings.Contains(out, "ready, offering m2") {

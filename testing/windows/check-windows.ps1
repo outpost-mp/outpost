@@ -298,7 +298,10 @@ function Test-NodeLog {
     if (-not (Test-Path -LiteralPath $NodeLog)) { Add-Result 'FAIL' 'node.log exists' "$NodeLog is missing"; return }
     $item = Get-Item -LiteralPath $NodeLog
     $age = (Get-Date) - $item.LastWriteTime
-    if ($age.TotalMinutes -lt 15) { Add-Result 'PASS' ('node.log was written ' + [int]$age.TotalMinutes + ' minute(s) ago') } else { Add-Result 'WARN' 'node.log is recent' ('last written ' + $item.LastWriteTime) }
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($age.TotalMinutes -lt 15) { Add-Result 'PASS' ('node.log was written ' + [int]$age.TotalMinutes + ' minute(s) ago') }
+    elseif ($svc -and $svc.Status -eq 'Running') { Add-Result 'PASS' ('node.log last written ' + [int]$age.TotalMinutes + ' minute(s) ago; the service is running (an idle node logs little)') }
+    else { Add-Result 'WARN' 'node.log is recent' ('last written ' + $item.LastWriteTime + ' and the service is not running') }
     $tail = @(Get-Content -LiteralPath $NodeLog -Tail 600 -ErrorAction SilentlyContinue)
     $hard = @($tail | Where-Object { $_ -match '(?i)ignoring .* its owner is not|panic:|fatal|access is denied|Access to the path' })
     if ($hard.Count -eq 0) { Add-Result 'PASS' 'node.log (last 600 lines) has no lock, panic or access-denied lines' }
