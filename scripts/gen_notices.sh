@@ -40,22 +40,27 @@ cat bundled/LICENSE-libgomp.txt
 echo
 cat <<'H'
 -------------------------------------------------------------------------------
-Mermaid 11.17.2 (MIT; bundled as preview/mermaid.min.js.gz, compiled into the binary)
+Mermaid 12.4.1 (MIT; bundled as preview/mermaid.min.js.gz, compiled into the binary)
 -------------------------------------------------------------------------------
 
 The live-preview frame draws Mermaid diagrams with the official minified build from
 https://github.com/mermaid-js/mermaid (npm package mermaid, dist/mermaid.min.js). That build
 bundles Mermaid's own runtime dependencies: @braintree/sanitize-url, @iconify/utils,
-@mermaid-js/parser, @upsetjs/venn.js, cytoscape, cytoscape-cose-bilkent, cytoscape-fcose, d3,
-d3-sankey, dagre-d3-es, dayjs, DOMPurify, es-toolkit, fastdom, KaTeX, khroma, marked, roughjs,
-stylis, ts-dedent and uuid, each under a permissive licence (MIT, ISC, BSD-3-Clause, Apache-2.0,
-or Apache-2.0 / MPL-2.0 at the user's choice for DOMPurify). Their licence texts come with their
-npm packages; DOMPurify's notice is kept in the bundle.
+@mermaid-js/parser, @upsetjs/venn.js, chevrotain, cytoscape, cytoscape-cose-bilkent,
+cytoscape-fcose, d3, d3-sankey, dagre-d3-es, dayjs, DOMPurify, elkjs, es-toolkit, KaTeX, khroma,
+marked, roughjs, stylis and ts-dedent, each under a permissive licence (MIT, ISC, BSD-3-Clause,
+Apache-2.0, or Apache-2.0 / MPL-2.0 at the user's choice for DOMPurify), except elkjs, which is
+EPL-2.0 OR GPL-3.0-or-later and is used here under GPL-3.0-or-later (source:
+https://github.com/kieler/elkjs). Their licence texts come with their npm packages; DOMPurify's
+notice is kept in the bundle. Mermaid's own third-party notice (code ported from Pele, MIT)
+follows its licence.
 
 [LICENSE]
 
 H
 cat bundled/LICENSE-mermaid.txt
+echo
+cat bundled/NOTICES-mermaid.txt
 echo
 cat <<'H'
 -------------------------------------------------------------------------------
