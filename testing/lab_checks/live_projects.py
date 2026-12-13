@@ -71,7 +71,7 @@ def project_chat_task(x):
     assert code == 200 and b"def greet" in src, f"greet.py is not in the project ({code}): {src[:160]!r}"
     assert b"Hello" in src, f"greet.py does not build the greeting: {src[:200]!r}"
     if t.get("test_status") == "failing":
-        raise AssertionError("the task finished with failing tests")
+        raise AssertionError(f"the task finished with failing tests (test command {t.get('test_command')!r}): {str(t.get('test_output'))[-400:]!r}")
     # The task is listed with the project, and the project chat shows its card with the result.
     tasks = [k for k in (x.ok("GET", "/api/tasks") or []) if k.get("id") == tids[0]]
     assert tasks and tasks[0].get("project_id") == pid, f"the task is not filed under the project: {tasks[:1]}"

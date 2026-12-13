@@ -879,7 +879,7 @@ When a task or research you started finishes, a message marked "From Outpost" te
 		fmt.Fprintf(&b, "Git: each finished task is committed to branch %s.\n", branch)
 	}
 	if s := strings.TrimSpace(instr); s != "" {
-		fmt.Fprintf(&b, "\nProject instructions (the owner's standing rules):\n%s\n", clip(s, 3000))
+		fmt.Fprintf(&b, "\nProject instructions (the owner's standing rules; follow them in every answer, also where they differ from the guidance above):\n%s\n", clip(s, 3000))
 	}
 	return b.String()
 }
