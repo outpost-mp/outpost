@@ -1,0 +1,449 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCleanShare(t *testing.T) {
+	data := t.TempDir()
+	others := []ModelShare{{ID: "a", Name: "NAS", Path: "/mnt/nas/models"}}
+	bad := []string{"", "relative/models", "/", "/mnt/nas", "/mnt/nas/models/sub", data, filepath.Join(data, "models"), filepath.Dir(data)}
+	if runtime.GOOS == "windows" {
+		t.Skip("unix paths")
+	}
+	for _, p := range bad {
+		if _, err := cleanShare(p, "", data, others); err == nil {
+			t.Errorf("%q accepted", p)
+		}
+	}
+	sh, err := cleanShare(" /mnt/other/gguf/ ", "", data, others)
+	if err != nil || sh.Path != "/mnt/other/gguf" || sh.Name != "gguf" || len(sh.ID) != 8 {
+		t.Fatalf("%+v %v", sh, err)
+	}
+	sh, _ = cleanShare("/srv/m", "a\x01very long name that goes on and on for more than forty", data, nil)
+	if strings.ContainsRune(sh.Name, 1) || len([]rune(sh.Name)) != 40 {
+		t.Fatalf("name %q", sh.Name)
+	}
+	many := make([]ModelShare, maxModelShares)
+	for i := range many {
+		many[i] = ModelShare{Path: "/srv/s" + string(rune('a'+i))}
+	}
+	if _, err := cleanShare("/srv/zz", "", data, many); err == nil {
+		t.Fatal("more than the maximum accepted")
+	}
+	for _, rel := range []string{"../x", "/abs", "a/../../b", `a\b`} {
+		if shareRelOK(rel) {
+			t.Errorf("rel %q accepted", rel)
+		}
+	}
+	if !shareRelOK("") || !shareRelOK("a/b") {
+		t.Fatal("good rel refused")
+	}
+}
+
+func TestScanShareTree(t *testing.T) {
+	root := t.TempDir()
+	mk := func(rel string, n int) {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, ggufBytes(n, 'x'), 0o644)
+	}
+	mk("Solo-Q4_K_M.gguf", 100)
+	mk("gemma/gemma-3-27b-Q4_K_M.gguf", 200)
+	mk("gemma/gemma-3-27b-Q8_0.gguf", 300)
+	mk("gemma/mmproj-BF16.gguf", 10)
+	mk("gemma/mmproj-F16.gguf", 11)
+	mk("big/Big-Q3-00001-of-00002.gguf", 50)
+	mk("big/Big-Q3-00002-of-00002.gguf", 60)
+	mk("broken/Broken-00001-of-00003.gguf", 50) // a part is missing
+	mk(".hidden/Hidden.gguf", 10)
+	mk("copying/Copying.gguf", 10)
+	os.WriteFile(filepath.Join(root, "copying", "other.gguf.part"), []byte("x"), 0o644)
+	mk("a/b/c/d/Deep4.gguf", 10)
+	mk("a/b/c/d/e/Deep5.gguf", 10) // below the depth limit
+	os.WriteFile(filepath.Join(root, "notes.txt"), []byte("hi"), 0o644)
+	if runtime.GOOS != "windows" {
+		os.Symlink(filepath.Join(root, "Solo-Q4_K_M.gguf"), filepath.Join(root, "Link.gguf"))
+	}
+	finds, sizes, cut, err := scanShareTree(root)
+	if err != nil || cut {
+		t.Fatal(err, cut)
+	}
+	got := map[string]shareFind{}
+	for _, f := range finds {
+		got[f.Name] = f
+	}
+	want := []string{"solo-q4_k_m", "gemma-3-27b-q4_k_m", "gemma-3-27b-q8_0", "big-q3", "deep4"}
+	if len(got) != len(want) {
+		t.Fatalf("finds: %+v", finds)
+	}
+	for _, w := range want {
+		if _, ok := got[w]; !ok {
+			t.Fatalf("missing %s in %+v", w, finds)
+		}
+	}
+	g := got["gemma-3-27b-q8_0"]
+	if g.Dir != "gemma" || len(g.Files) != 2 || g.Files[1].Path != "mmproj-F16.gguf" || g.Bytes != int64(len(ggufBytes(300, 'x'))+len(ggufBytes(11, 'x'))) {
+		t.Fatalf("gemma: %+v", g)
+	}
+	if b := got["big-q3"]; len(b.Files) != 2 || b.Dir != "big" {
+		t.Fatalf("split: %+v", b)
+	}
+	if got["deep4"].Dir != "a/b/c/d" {
+		t.Fatalf("deep: %+v", got["deep4"])
+	}
+	if sizes["gemma/gemma-3-27b-Q4_K_M.gguf"] == 0 {
+		t.Fatalf("sizes: %v", sizes)
+	}
+	if _, _, _, err := scanShareTree(filepath.Join(root, "nope")); !os.IsNotExist(err) {
+		t.Fatalf("missing root: %v", err)
+	}
+}
+
+// shareController is a test controller with one network folder that holds one model.
+func shareController(t *testing.T) (*Controller, string, ModelShare) {
+	c := chatController(t)
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "qwen"), 0o755)
+	os.WriteFile(filepath.Join(root, "qwen", "Qwen3-8B-Q4_K_M.gguf"), ggufBytes(800, 'q'), 0o644)
+	sh := ModelShare{ID: "s1", Name: "NAS", Path: root}
+	c.settings.ModelShares = []ModelShare{sh}
+	c.setShares(c.settings.ModelShares)
+	c.scanAllShares()
+	return c, root, sh
+}
+
+func TestAdoptFromShareKeepsFilesInPlace(t *testing.T) {
+	c, root, _ := shareController(t)
+	found := c.foundModels()
+	if len(found) != 1 || found[0].Where != "share" || found[0].ShareName != "NAS" || found[0].Dir != "qwen" {
+		t.Fatalf("found: %+v", found)
+	}
+	body, _ := json.Marshal(map[string]string{"where": "share", "share": "s1", "dir": "qwen", "name": found[0].Name})
+	rr := httptest.NewRecorder()
+	c.handleAdoptModel(rr, httptest.NewRequest("POST", "/api/models/adopt", bytes.NewReader(body)))
+	if rr.Code != 200 {
+		t.Fatalf("adopt: %d %s", rr.Code, rr.Body)
+	}
+	name := found[0].Name
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.models[name].Status == "ready" })
+	c.mu.Lock()
+	m := c.models[name]
+	if m.Source != "share" || m.Storage != "controller" || m.Pinned || m.Files[0].SHA256 == "" || m.ShareDir != "qwen" {
+		t.Fatalf("record: %+v", m)
+	}
+	c.mu.Unlock()
+	// nothing was copied into the controller's store, and the share is unchanged
+	if _, err := os.Stat(filepath.Join(c.modelsStoreDir(), name, "Qwen3-8B-Q4_K_M.gguf")); err == nil {
+		t.Fatal("the file was copied to the controller")
+	}
+	if _, err := os.Stat(filepath.Join(root, "qwen", "Qwen3-8B-Q4_K_M.gguf")); err != nil {
+		t.Fatal("the file left the share")
+	}
+	if len(c.foundModels()) != 0 {
+		t.Fatal("still listed as found")
+	}
+	// removing it from the library leaves the share alone
+	req := httptest.NewRequest("DELETE", "/api/models/"+name, nil)
+	req.SetPathValue("name", name)
+	rr = httptest.NewRecorder()
+	c.handleDeleteModel(rr, req)
+	time.Sleep(100 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(root, "qwen", "Qwen3-8B-Q4_K_M.gguf")); err != nil {
+		t.Fatal("remove deleted the file on the share")
+	}
+}
+
+func adoptShareModel(t *testing.T, c *Controller) *ModelRec {
+	t.Helper()
+	f := c.foundModels()[0]
+	if msg := c.adoptFromShare(&f); msg != "" {
+		t.Fatal(msg)
+	}
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.models[f.Name].Status == "ready" })
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.models[f.Name]
+}
+
+func TestShareModelServedAndOffline(t *testing.T) {
+	c, root, _ := shareController(t)
+	m := adoptShareModel(t, c)
+	key := addTestNodeKey(t, c)
+	serve := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/api/node/models/"+m.Name+"/0", nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.SetPathValue("name", m.Name)
+		req.SetPathValue("index", "0")
+		rr := httptest.NewRecorder()
+		c.handleServeModelFile(rr, req)
+		return rr
+	}
+	if rr := serve(); rr.Code != 200 || rr.Body.Len() != int(m.Files[0].Bytes) {
+		t.Fatalf("serve: %d %d", rr.Code, rr.Body.Len())
+	}
+	// the share goes away (unmounted): its models are offline and are not served
+	moved := root + "-gone"
+	if err := os.Rename(root, moved); err != nil {
+		t.Fatal(err)
+	}
+	c.scanAllShares()
+	c.mu.Lock()
+	off, st := m.Offline, m.Status
+	c.mu.Unlock()
+	if !off || st != "ready" {
+		t.Fatalf("offline %v status %s", off, st)
+	}
+	if rr := serve(); rr.Code != 503 {
+		t.Fatalf("served while offline: %d", rr.Code)
+	}
+	if s := c.shareStatuses(); s[0].State != "missing" || s[0].Offline != 1 {
+		t.Fatalf("status: %+v", s)
+	}
+	os.Rename(moved, root)
+	c.scanAllShares()
+	c.mu.Lock()
+	off = m.Offline
+	c.mu.Unlock()
+	if off {
+		t.Fatal("still offline after the share came back")
+	}
+}
+
+func TestShareModelChangedThenCheckAgain(t *testing.T) {
+	c, root, _ := shareController(t)
+	m := adoptShareModel(t, c)
+	old := m.Files[0].SHA256
+	os.WriteFile(filepath.Join(root, "qwen", "Qwen3-8B-Q4_K_M.gguf"), ggufBytes(900, 'z'), 0o644)
+	c.scanAllShares()
+	c.mu.Lock()
+	st, msg := m.Status, m.Error
+	c.mu.Unlock()
+	if st != "failed" || !strings.Contains(msg, "changed") {
+		t.Fatalf("after change: %s %q", st, msg)
+	}
+	req := httptest.NewRequest("POST", "/api/models/"+m.Name+"/retry", nil)
+	req.SetPathValue("name", m.Name)
+	rr := httptest.NewRecorder()
+	c.handleRetryModel(rr, req)
+	if rr.Code != 200 {
+		t.Fatalf("retry: %d %s", rr.Code, rr.Body)
+	}
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return m.Status == "ready" })
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m.Files[0].SHA256 == "" || m.Files[0].SHA256 == old || m.Files[0].Bytes != int64(len(ggufBytes(900, 'z'))) {
+		t.Fatalf("after check again: %+v", m.Files[0])
+	}
+}
+
+func TestShareNotGGUFRefused(t *testing.T) {
+	c, root, _ := shareController(t)
+	os.WriteFile(filepath.Join(root, "qwen", "Qwen3-8B-Q4_K_M.gguf"), []byte("not a model at all"), 0o644)
+	c.scanAllShares()
+	f := c.foundModels()[0]
+	if msg := c.adoptFromShare(&f); msg != "" {
+		t.Fatal(msg)
+	}
+	waitFor(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.models[f.Name].Status == "failed" })
+}
+
+func TestShareOfflineRefusesNodeCopy(t *testing.T) {
+	c, _, _ := shareController(t)
+	m := adoptShareModel(t, c)
+	c.mu.Lock()
+	m.Offline = true
+	c.mu.Unlock()
+	err := c.ensureModelOnNode(t.Context(), "nobody", nil, m)
+	if err == nil || !strings.Contains(err.Error(), "not responding") {
+		t.Fatalf("err: %v", err)
+	}
+}
+
+func TestSharesHandlerAddRemove(t *testing.T) {
+	c := chatController(t)
+	dir := t.TempDir()
+	call := func(method, url, body string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		c.handleShares(rr, httptest.NewRequest(method, url, strings.NewReader(body)))
+		return rr
+	}
+	if rr := call("POST", "/api/model-shares", `{"path":"relative"}`); rr.Code != 400 {
+		t.Fatalf("relative accepted: %d", rr.Code)
+	}
+	rr := call("POST", "/api/model-shares", `{"path":`+strconvQuote(dir)+`,"name":"NAS"}`)
+	if rr.Code != 200 {
+		t.Fatalf("add: %d %s", rr.Code, rr.Body)
+	}
+	c.mu.Lock()
+	id := c.settings.ModelShares[0].ID
+	c.mu.Unlock()
+	var saved Settings
+	b, _ := os.ReadFile(c.settingsPath())
+	json.Unmarshal(b, &saved)
+	if len(saved.ModelShares) != 1 || saved.ModelShares[0].Path != filepath.Clean(dir) {
+		t.Fatalf("not saved: %s", b)
+	}
+	if rr := call("DELETE", "/api/model-shares?id="+id, ""); rr.Code != 200 {
+		t.Fatalf("delete: %d", rr.Code)
+	}
+	if rr := call("DELETE", "/api/model-shares?id="+id, ""); rr.Code != 404 {
+		t.Fatalf("second delete: %d", rr.Code)
+	}
+	if c.shareRoot(id) != "" {
+		t.Fatal("root kept")
+	}
+}
+
+func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+// A folder that hangs (a dead NFS mount) must not block the controller: the scan gives up waiting and
+// marks it not responding, and a second scan does not start another reader.
+func TestShareSlowScanDoesNotBlock(t *testing.T) {
+	c := chatController(t)
+	c.setShares([]ModelShare{{ID: "h", Name: "Hung", Path: "/hung"}})
+	s := &c.modelShares
+	s.mu.Lock()
+	s.status["h"].busy, s.status["h"].started = true, time.Now().Add(-time.Minute) // a reader is stuck inside the share
+	s.mu.Unlock()
+	start := time.Now()
+	c.scanAllShares() // nothing new starts; returns at once
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("scan waited on a busy folder")
+	}
+	if st := c.shareStatuses()[0]; st.State != "slow" {
+		t.Fatalf("state: %+v", st)
+	}
+	c.mu.Lock()
+	ok := c.mu.TryLock()
+	c.mu.Unlock()
+	_ = ok
+}
+
+var _ = http.MethodGet
+
+func addTestNodeKey(t *testing.T, c *Controller) string {
+	t.Helper()
+	c.mu.Lock()
+	c.nodes["share-node"] = &NodeRec{ID: "share-node", KeyHash: hashSecret("node", "share-key")}
+	c.mu.Unlock()
+	return "share-key"
+}
+
+func TestShareAutoAdd(t *testing.T) {
+	c, _, _ := shareController(t)
+	c.mu.Lock()
+	c.settings.ModelShares[0].AutoAdd = true
+	list := append([]ModelShare{}, c.settings.ModelShares...)
+	c.mu.Unlock()
+	c.setShares(list)
+	c.scanAllShares()
+	waitFor(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		m := c.models["qwen3-8b-q4_k_m"]
+		return m != nil && m.Status == "ready"
+	})
+	if len(c.foundModels()) != 0 {
+		t.Fatal("auto-added model still listed as found")
+	}
+}
+
+func TestShareDownloadFolder(t *testing.T) {
+	c, root, _ := shareController(t)
+	other := t.TempDir()
+	c.mu.Lock()
+	c.settings.ModelShares = append(c.settings.ModelShares, ModelShare{ID: "s2", Name: "Other", Path: other})
+	list := append([]ModelShare{}, c.settings.ModelShares...)
+	c.mu.Unlock()
+	c.setShares(list)
+	set := func(id string, on bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/model-shares/"+id, strings.NewReader(`{"downloads":`+map[bool]string{true: "true", false: "false"}[on]+`}`))
+		req.SetPathValue("id", id)
+		rr := httptest.NewRecorder()
+		c.handleShareUpdate(rr, req)
+		return rr
+	}
+	if rr := set("s1", true); rr.Code != 200 {
+		t.Fatalf("%d %s", rr.Code, rr.Body)
+	}
+	if rr := set("s2", true); rr.Code != 200 {
+		t.Fatalf("%d %s", rr.Code, rr.Body)
+	}
+	c.mu.Lock()
+	if c.settings.ModelShares[0].Downloads || !c.settings.ModelShares[1].Downloads {
+		t.Fatalf("two download folders: %+v", c.settings.ModelShares)
+	}
+	m := &ModelRec{Name: "fresh", Storage: "controller"}
+	c.placeDownloadLocked(m)
+	direct := &ModelRec{Name: "direct", Storage: "direct"}
+	c.placeDownloadLocked(direct)
+	c.mu.Unlock()
+	if m.Share != "s2" || m.ShareDir != "fresh" || direct.Share != "" {
+		t.Fatalf("placed: %+v %+v", m, direct)
+	}
+	if got := c.modelFileDir(m); got != filepath.Join(other, "fresh") {
+		t.Fatalf("dir %s", got)
+	}
+	// Remove deletes what Outpost downloaded into the folder, and only that
+	os.MkdirAll(filepath.Join(other, "fresh"), 0o755)
+	os.WriteFile(filepath.Join(other, "fresh", "fresh.gguf"), ggufBytes(10, 'f'), 0o644)
+	os.WriteFile(filepath.Join(other, "keep.gguf"), ggufBytes(10, 'k'), 0o644)
+	m.Files = []ModelFile{{Path: "fresh.gguf"}}
+	// without Outpost's mark the folder is someone else's: left alone
+	c.removeShareDownload(m, nil)
+	time.Sleep(400 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(other, "fresh", "fresh.gguf")); err != nil {
+		t.Fatal("a folder without the mark was deleted")
+	}
+	// Outpost's own download folder is not offered as a find
+	os.WriteFile(filepath.Join(other, "fresh", shareDownloadMark), nil, 0o644)
+	c.scanAllShares()
+	for _, f := range c.foundModels() {
+		if f.Share == "s2" && f.Dir == "fresh" {
+			t.Fatalf("own download offered as found: %+v", f)
+		}
+	}
+	c.removeShareDownload(m, nil)
+	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(other, "fresh")); return os.IsNotExist(err) })
+	if _, err := os.Stat(filepath.Join(other, "keep.gguf")); err != nil {
+		t.Fatal("another file was removed")
+	}
+	// a model found in a folder is never deleted from it
+	found := &ModelRec{Name: "qwen", Source: "share", Share: "s1", ShareDir: "qwen", Files: []ModelFile{{Path: "Qwen3-8B-Q4_K_M.gguf"}}}
+	c.removeShareDownload(found, nil)
+	time.Sleep(400 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(root, "qwen", "Qwen3-8B-Q4_K_M.gguf")); err != nil {
+		t.Fatal("a found model's file was deleted")
+	}
+	// a folder that cannot be written is refused
+	if os.Geteuid() != 0 && runtime.GOOS != "windows" {
+		ro := t.TempDir()
+		os.Chmod(ro, 0o555)
+		c.mu.Lock()
+		c.settings.ModelShares = append(c.settings.ModelShares, ModelShare{ID: "s3", Name: "RO", Path: ro})
+		list = append([]ModelShare{}, c.settings.ModelShares...)
+		c.mu.Unlock()
+		c.setShares(list)
+		if rr := set("s3", true); rr.Code != 409 {
+			t.Fatalf("read-only folder accepted: %d", rr.Code)
+		}
+	}
+}
+
+func TestShareModelsNotFreedOrReleased(t *testing.T) {
+	c, _, _ := shareController(t)
+	m := adoptShareModel(t, c)
+	if err := c.unstoreModel(m.Name); err == nil {
+		t.Fatal("unstore allowed")
+	}
+}

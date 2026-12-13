@@ -432,7 +432,7 @@ Asked 2026-12-02 after the README question "how do dependencies like llama.cpp g
 
 ### Dropped (do not revive)
 
-- **SMB or NFS model share** between nodes (node-to-node transfers, row 13, replace it; an NFS folder is still fine as a backup target).
+- **SMB or NFS model share** between nodes (node-to-node transfers, row 13, replace it; an NFS folder is still fine as a backup target). *Reopened 2026-12-12 in another form, at the owner's request: the controller reads models from mounted network folders, see [roadmap/network-model-folders.md](roadmap/network-model-folders.md).*
 - **Mock or simulated dev cluster** for contributors (the e2e rig with a stub Claude and fake llama-server is the answer).
 - **Mesh or Python 3D generation**: 3D is OpenSCAD only.
 - **Cron syntax** for schedules (the Scheduled page uses hours, daily, days, weekly, monthly).

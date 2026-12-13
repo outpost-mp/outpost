@@ -2512,3 +2512,6 @@ body.wiz-on { overflow: hidden; }
 .wz-cert { margin-top: 6px; }
 .wz-cert textarea { font-family: var(--mono); font-size: 12px; }
 .wz-cert .link-btn { font-size: 12px; margin-left: 6px; }
+/* Settings → Models → Model folders on the network */
+#set-share-path { flex: 1; min-width: 220px; }
+#set-share-name { width: 180px; }

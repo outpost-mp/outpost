@@ -58,6 +58,7 @@ type Settings struct {
 	MemoryOff           bool           `json:"memory_off,omitempty"`          // memory.go: leave remembered facts out of chats and project conversations
 	ModelCopiesAsked    bool           `json:"model_copies_asked,omitempty"`  // the one-time upgrade check of KeepModelCopies has run (migrateModelCopies)
 	ModelSource         string         `json:"model_source,omitempty"`        // model_source.go: where models are downloaded from instead of huggingface.co (a mirror or proxy)
+	ModelShares         []ModelShare   `json:"model_shares,omitempty"`        // model_share.go: model folders on the network (mounted by the OS), read only
 	KeepModelCopies     bool           `json:"keep_model_copies,omitempty"`   // keep the controller's copy of a model after a node holds it (default: free it)
 	SetupWizard         string         `json:"setup_wizard,omitempty"`        // setup_wizard.go: "" (not decided yet), "due" (fresh install, show it) or "done"
 	MemorySuggestOff    bool           `json:"memory_suggest_off,omitempty"`  // memory.go: no "Remember …?" suggestions under answers   // MCP clients may approve plans; default the owner approves in the web UI
@@ -124,6 +125,7 @@ func (c *Controller) loadSettings() {
 	if c.settings.DefaultCapUSD <= 0 {
 		c.settings.DefaultCapUSD = 2
 	}
+	c.setShares(c.settings.ModelShares)
 }
 
 // migrateModelCopies runs once, after the models are loaded. Before "free the controller's copy" existed, a model

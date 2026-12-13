@@ -101,9 +101,13 @@ func checkUploadFiles(files []uploadFile) ([]uploadFile, string) {
 }
 
 // uploadHave is how many bytes of each file are on disk (a finished file counts in full).
+// It may be called with or without c.mu held (Name, Source, Share and ShareDir never change after a record is made).
 func (c *Controller) uploadHave(m *ModelRec) []int64 {
-	dir := filepath.Join(c.modelsStoreDir(), m.Name)
+	dir := c.modelFileDir(m)
 	out := make([]int64, len(m.Files))
+	if dir == "" {
+		return out
+	}
 	for i, f := range m.Files {
 		if st, err := os.Stat(filepath.Join(dir, f.Path)); err == nil {
 			out[i] = st.Size()
@@ -321,16 +325,20 @@ type upHasher struct {
 // restart or an error), one file at a time in the background, then lets the upload finish.
 func (c *Controller) hashUploads(m *ModelRec, name string) {
 	for {
+		// The files are looked at without c.mu held: a network folder (model_share.go) can block.
 		c.mu.Lock()
+		dir, files, live := c.modelFileDir(m), append([]ModelFile{}, m.Files...), c.models[name] == m
+		c.mu.Unlock()
 		idx := -1
-		for i, f := range m.Files {
-			if f.SHA256 == "" && c.models[name] == m {
-				if st, err := os.Stat(filepath.Join(c.modelsStoreDir(), name, f.Path)); err == nil && st.Size() == f.Bytes {
+		for i, f := range files {
+			if f.SHA256 == "" && live && dir != "" {
+				if st, err := os.Stat(filepath.Join(dir, f.Path)); err == nil && st.Size() == f.Bytes {
 					idx = i
 					break
 				}
 			}
 		}
+		c.mu.Lock()
 		if idx < 0 {
 			m.Hashing = false
 			c.mu.Unlock()
@@ -339,7 +347,7 @@ func (c *Controller) hashUploads(m *ModelRec, name string) {
 		}
 		f := m.Files[idx]
 		c.mu.Unlock()
-		sum, _, err := fileSHA256(filepath.Join(c.modelsStoreDir(), name, f.Path))
+		sum, _, err := fileSHA256(filepath.Join(dir, f.Path))
 		c.mu.Lock()
 		if err != nil {
 			m.Hashing, m.Status, m.Error = false, "failed", "could not check "+f.Path+": "+err.Error()
