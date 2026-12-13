@@ -47,12 +47,6 @@ func killProcGroup(cmd *exec.Cmd) {
 	}
 }
 
-var fromGoroutine bool // TEMP
-
-func runSandboxedE(t *testing.T, mode string, spec ExecSpec) (r sbRun, dir string) {
-	return runSandboxed(t, mode, spec)
-}
-
 func runSandboxed(t *testing.T, mode string, spec ExecSpec) (r sbRun, dir string) {
 	t.Helper()
 	root := t.TempDir()
@@ -91,11 +85,8 @@ func runSandboxed(t *testing.T, mode string, spec ExecSpec) (r sbRun, dir string
 			dump := procGroupDump(cmd.Process.Pid)
 			killProcGroup(cmd)
 			<-done
-			t.Errorf("sandboxed command %q (mode %s, network %q) still running after %s; killed it.\nstdout %q\nstderr %q\n%s",
+			t.Fatalf("sandboxed command %q (mode %s, network %q) still running after %s; killed it.\nstdout %q\nstderr %q\n%s",
 				spec.Argv, mode, spec.Network, sandboxedRunLimit, so.String(), se.String(), dump)
-			if !fromGoroutine {
-				t.FailNow()
-			}
 		}
 	}
 	killProcGroup(cmd)
@@ -110,9 +101,7 @@ func runSandboxed(t *testing.T, mode string, spec ExecSpec) (r sbRun, dir string
 
 // sandboxedRunLimit is how long one sandboxed test command may take. They all finish in well under a
 // second; with the race detector the child takes a second or two to start.
-var sandboxedRunLimit = 60 * time.Second
-
-var dumpExtra func(taskDir string) string // TEMP
+const sandboxedRunLimit = 60 * time.Second
 
 // procGroupDump describes every process in the process group pgid, and each of its threads, from
 // /proc: what it is, its state, and the kernel function and system call it is waiting in when the
@@ -148,9 +137,6 @@ func procGroupDump(pgid int) string {
 				state = ts[j+2 : j+3]
 			}
 			fmt.Fprintf(&b, "    thread %s (%s) state %s wchan %s syscall %s\n", filepath.Base(td), read(td+"/comm"), state, read(td+"/wchan"), read(td+"/syscall"))
-			if dumpExtra != nil {
-				b.WriteString(dumpExtra(td))
-			}
 		}
 	}
 	return b.String()

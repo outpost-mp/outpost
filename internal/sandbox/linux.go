@@ -159,9 +159,6 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 	exe = strings.TrimSuffix(exe, " (deleted)")
 	cmd.Path, cmd.Args = exe, []string{exe, "sandbox-child", p.Encode()}
 	cmd.Env = []string{}
-	if os.Getenv("SB_OLD_PROBE") != "" { // TEMP
-		cmd.Env = []string{"SB_OLD_PROBE=1"}
-	}
 	if p.NetNS {
 		setNetNS(cmd)
 	}
@@ -332,9 +329,6 @@ func llFSMask(abi int) uint64 {
 
 func applyLandlock(p *Policy) error {
 	abi := landlockABI()
-	if os.Getenv("SB_OLD_PROBE") != "" { // TEMP
-		abi = sandboxProbe().ABI
-	}
 	if abi < 1 {
 		return fmt.Errorf("not supported")
 	}
