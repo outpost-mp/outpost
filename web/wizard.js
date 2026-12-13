@@ -97,7 +97,7 @@ function wizBody() {
       <p class="wz-sub">A node is any machine that runs models: a desktop with a GPU, a spare server, a Mac. Paste this on it.</p>
       <div class="nv-toggle" role="group" aria-label="Operating system of the new machine"><button type="button" data-wz-os="unix" class="${w.os === 'unix' ? 'on' : ''}">Linux / macOS</button><button type="button" data-wz-os="win" class="${w.os === 'win' ? 'on' : ''}">Windows</button></div>
       <label>${w.os === 'win' ? 'Paste in an <b>Administrator</b> PowerShell' : 'Paste on the new machine (it downloads Outpost from this controller and installs it)'}</label>
-      <div class="codebox"><span id="wz-cmd">${addToken ? esc((w.os === 'win' ? addToken.curl_win : addToken.curl_unix) || '') : 'Making a join code…'}</span><button type="button" data-wz="copy">Copy</button></div>
+      <div class="codebox"><span id="wz-cmd" class="clip">${addToken ? esc((w.os === 'win' ? addToken.curl_win : addToken.curl_unix) || '') : 'Making a join code…'}</span><button type="button" data-wz="copy">Copy</button></div>
       <p class="hint u4">The code works once and expires in 1 hour; a new one appears here as soon as a node uses it. More nodes can be added any time from the Nodes page.</p>
       <div id="wz-live">${wizNodeLive()}</div>
       <label class="wz-check"><input type="checkbox" id="wz-local" ${w.local ? 'checked' : ''}><span>Or run models on this controller too<small>For a one-machine setup. Leaves 2 GB of RAM for the controller.</small></span></label>

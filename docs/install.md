@@ -63,7 +63,7 @@ curl -fsSk --pinnedpubkey 'sha256//<controller key>' 'https://192.0.2.10:8443/in
 ```
 
 and on Windows (the other tab) paste the PowerShell command into an **Administrator PowerShell**
-(Windows PowerShell 5.1 or PowerShell 7). On Linux and macOS the script works out the platform; both
+(Windows PowerShell 5.1 with .NET Framework 4.7.1 or later, which Windows 10 1709 and newer have, or PowerShell 7). On Linux and macOS the script works out the platform; both
 then download the matching binary from the controller, check its SHA-256 against the uploaded
 release and run `install node --join` (using `sudo` on Linux when needed). The connection is pinned
 to the controller's own certificate, so no `-k` trust-on-first-use is involved. The downloads only

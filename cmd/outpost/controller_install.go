@@ -150,7 +150,13 @@ try {
 }
 
 // psQuote quotes s for a single-quoted PowerShell string.
-func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+func psQuote(s string) string {
+	// PowerShell also ends a single-quoted string at the curly quotes U+2018 to U+201B.
+	for _, q := range []string{"'", "\u2018", "\u2019", "\u201a", "\u201b"} {
+		s = strings.ReplaceAll(s, q, q+q)
+	}
+	return "'" + s + "'"
+}
 
 // psFetchType is a small C# helper for psCommand: an HTTPS GET pinned to the
 // controller's certificate by SHA-256 fingerprint of the raw certificate (the
@@ -160,8 +166,8 @@ func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 // Windows PowerShell 5.1 needs System.Net.Http referenced by path; PowerShell 7
 // must not be given references, or it drops its defaults.
 const psFetchType = `using System;using System.Net.Http;using System.Security.Cryptography;` +
-	`public static class OutpostFetch{public static byte[] Get(string u,string f){bool bad=false;` +
-	`var h=new HttpClientHandler();h.ServerCertificateCustomValidationCallback=(m,c,ch,e)=>{bool ok=c!=null&&BitConverter.ToString(SHA256.Create().ComputeHash(c.RawData)).Replace("-","").ToLower()==f;if(!ok)bad=true;return ok;};` +
+	`public static class OutpostFetch1{public static byte[] Get(string u,string f){bool bad=false;` +
+	`var h=new HttpClientHandler();h.SslProtocols=System.Security.Authentication.SslProtocols.Tls12;h.ServerCertificateCustomValidationCallback=(m,c,ch,e)=>{bool ok=c!=null&&BitConverter.ToString(SHA256.Create().ComputeHash(c.RawData)).Replace("-","").ToLower()==f;if(!ok)bad=true;return ok;};` +
 	`using(var w=new HttpClient(h)){w.Timeout=TimeSpan.FromMinutes(30);HttpResponseMessage r;` +
 	`try{r=w.GetAsync(u).GetAwaiter().GetResult();}catch(HttpRequestException x){if(bad)throw new Exception("The controller certificate does not match this command. Make a new code in the Add node dialog and copy the command again.");throw new Exception("Could not reach the controller: "+x.Message);}` +
 	`if(!r.IsSuccessStatusCode)throw new Exception(r.Content.ReadAsStringAsync().GetAwaiter().GetResult().Trim());` +
@@ -176,17 +182,19 @@ const psFetchType = `using System;using System.Net.Http;using System.Security.Cr
 // it runs no downloaded script text at all. It downloads, over a pinned
 // connection, the expected SHA-256 of outpost.exe and then the exe, checks the
 // hash and runs the exe's own installer. Everything is inside & { } so the
-// user's session keeps no variables, only the small OutpostFetch type.
+// user's session keeps no variables, only the small OutpostFetch1 type (bump
+// the number whenever psFetchType changes, so an open session does not reuse an
+// older definition).
 func psCommand(base, fp, code string) string {
 	return `& { $ErrorActionPreference='Stop'; ` +
 		`if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Open PowerShell as Administrator and paste the command again.' }; ` +
 		`Add-Type -AssemblyName System.Net.Http; ` +
-		`if (-not ('OutpostFetch' -as [type])) { $r=@{}; if ($PSVersionTable.PSEdition -ne 'Core') { $r.ReferencedAssemblies=[Net.Http.HttpClient].Assembly.Location }; Add-Type @r -TypeDefinition '` + psFetchType + `' }; ` +
+		`if (-not ('OutpostFetch1' -as [type])) { $r=@{}; if ($PSVersionTable.PSEdition -ne 'Core') { $r.ReferencedAssemblies=[Net.Http.HttpClient].Assembly.Location }; try { Add-Type @r -TypeDefinition '` + psFetchType + `' } catch { throw 'This PC needs .NET Framework 4.7.1 or later (or PowerShell 7) for this command. Use Other ways in the Add node dialog to download Outpost instead.' } }; ` +
 		`$f=` + psQuote(strings.ToLower(fp)) + `; $b=` + psQuote(base) + `; $t=` + psQuote(code) + `; $q=[uri]::EscapeDataString($t); ` +
 		`$exe=Join-Path $env:TEMP ('outpost-'+[guid]::NewGuid()+'.exe'); ` +
 		`try { Write-Host 'Downloading Outpost from this controller ...'; ` +
-		`$want=[Text.Encoding]::UTF8.GetString([OutpostFetch]::Get("$b/install/sha256/windows-amd64?t=$q",$f)).Trim(); ` +
-		`[IO.File]::WriteAllBytes($exe,[OutpostFetch]::Get("$b/install/bin/windows-amd64?t=$q",$f)); ` +
+		`$want=[Text.Encoding]::UTF8.GetString([OutpostFetch1]::Get("$b/install/sha256/windows-amd64?t=$q",$f)).Trim(); ` +
+		`[IO.File]::WriteAllBytes($exe,[OutpostFetch1]::Get("$b/install/bin/windows-amd64?t=$q",$f)); ` +
 		`if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $want) { throw 'Checksum mismatch; not installing.' }; ` +
 		`& $exe install node --join $t } ` +
 		`finally { Remove-Item $exe -Force -ErrorAction SilentlyContinue } }`

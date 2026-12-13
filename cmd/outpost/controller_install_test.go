@@ -133,6 +133,9 @@ func TestPSCommandPinsAndChecks(t *testing.T) {
 	if strings.Contains(psFetchType, "'") {
 		t.Error("psFetchType sits in a single-quoted PowerShell string and must not contain a single quote")
 	}
+	if got := psQuote("a'b\u2019c"); got != "'a''b\u2019\u2019c'" {
+		t.Errorf("psQuote = %s", got)
+	}
 	if strings.Contains(cmd, "\n") {
 		t.Error("command must be one line")
 	}
