@@ -1,5 +1,6 @@
-# README screenshots: retakes the seven dark-mode images in docs/images/ from the local rig
-# (stub Claude, fake model), at 1280x800 and deviceScaleFactor 2. Run on a fresh rig:
+# README screenshots: retakes the eight dark-mode images in docs/images/ from the local rig
+# (stub Claude, fake model), at 1280x800 and deviceScaleFactor 2.5 (3200x2000 files,
+# sharp when GitHub or a browser zooms in; a wider viewport only adds empty margins, since the chat column has a fixed width). Run on a fresh rig:
 #   OUTPOST_E2E_DIR=$PWD/testing/e2e/run python3 testing/e2e/shots.py [out-dir]
 # out-dir defaults to $OUTPOST_E2E_DIR/shots/readme/; pass docs/images to replace the committed ones.
 # The Nodes shot copies the rig's one node in the browser (manynodes.py), so names are examples.
@@ -38,12 +39,20 @@ async def shot(pg, name):
 async def main():
     async with async_playwright() as p:
         b = await launch(p)
-        ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 800}, color_scheme="dark", device_scale_factor=2)
+        ctx = await b.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 800}, color_scheme="dark", device_scale_factor=2.5)
         pg = await ctx.new_page()
         errors = []
         pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(1500)
+
+        # 0. A plain chat answer (the fake model's markdown sample, without its must-stay-text HTML line), scrolled to the top
+        await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-text")
+        await pg.fill("#chat-text", "readme sample: what should I do with onions that are about to go bad")
+        await pg.click("#chat-send")
+        await pg.wait_for_selector("#chat-msgs > .chat-answer .chat-text.md", timeout=60000); await pg.wait_for_timeout(1500)
+        await pg.evaluate("$('chat-msgs').scrollTop = 0")
+        await shot(pg, "chat-dark")
 
         # 1. Chat in Task mode with its options open
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-text")

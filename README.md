@@ -8,12 +8,16 @@ Outpost is a self-hosted system for fanning programming tasks out across your ow
 describe a task in a web page. A planner (Claude, OpenRouter, or a local model on one of your
 machines) splits it into small subtasks. You approve the plan, your machines write the pieces in
 parallel with local models (llama.cpp), and Outpost reviews the result, runs the tests, fixes
-failures and hands you a zip. It also does general chat (with documents, screenshots, code running and research across nodes), makes 3D models, and offers OpenAI-compatible, Anthropic, Ollama and MCP endpoints.
+failures and hands you a zip. It also does general chat (with documents, screenshots, code running and research across nodes), makes 3D models, offers OpenAI-compatible, Anthropic, Ollama and MCP endpoints, and has a command line client.
 
 It is a single self-contained binary with two modes, and no other software to install:
 
 - **Controller**: the web UI, planning, job dispatch, and storage for models and releases. One per cluster.
 - **Node**: runs llama.cpp and commands for the controller. Keeps no job data after a job, apart from chat caches that are encrypted with keys only the controller holds (you can turn them off). As many as you like.
+
+![A chat answer with headings, lists, a table and a link, and the message box docked at the bottom](docs/images/chat-dark.png)
+
+*Chat: ask anything, attach documents or screenshots, and the best free node answers. Formatted answers, live previews, versions and branching.*
 
 ![Chat in Task mode: the chat box with its task options, and sample tasks to start from](docs/images/task-mode-dark.png)
 
@@ -49,9 +53,9 @@ model and demo data, so the output text is canned, not real model output.
 ## Quick start
 
 1. **Install the controller** on one always-on machine ([commands below](#install)).
-2. **Open its web UI** (`https://<controller>:8443`), accept the self-signed certificate warning and choose an admin password.
-3. **Add each other machine as a node**: on the **Nodes** page click **Add node** and paste the single command it shows.
-4. **Load a model** on a node (the UI recommends one that fits each machine) and, if you want, add a Claude or OpenRouter key under Settings.
+2. **Open its web UI** (`https://<controller>:8443`), accept the self-signed certificate warning and choose an admin password. A short setup wizard follows (name, where models live, first node, a starter model, privacy and updates); every step can be skipped and changed later in Settings.
+3. **Add each other machine as a node**: paste the single command the wizard shows, or later click **Add node** on the **Nodes** page.
+4. **Load a model** on a node (the wizard and the Models page suggest ones that fit each machine) and, if you want, add a Claude or OpenRouter key under Settings.
 5. **Describe a task**, answer any questions, approve the plan, and download the result.
 
 ## Key features
@@ -61,13 +65,15 @@ model and demo data, so the output text is canned, not real model output.
 - **Projects.** Each project keeps its files, git settings and instructions, and has a page where you talk to the project (it can start tasks for you) next to a Threads panel of its tasks. Right-click a project to edit, pin, duplicate (files, settings and instructions, with a warning for git projects) or delete it, and pick a planner per project.
 - **Flexible planners.** Claude, OpenRouter, a local model on a node, or *Auto (local)* and *Auto (local + API)*, which try your own nodes first and optionally fall back to the cloud in an order you set.
 - **Smart routing.** The biggest, fastest loaded model gets the hardest work; benchmarks, best-of-N on spare nodes (compare the versions side by side), and optional memory pooling across machines (experimental, off by default).
-- **Model management.** Browse and download models from Hugging Face, with per-node fit estimates, **Pick best** and a target speed slider, a per-node storage limit, per-node task models and automatic disk clean-up.
-- **Chat.** Edit and resend, regenerate or try an answer on another node, switch between versions, branch a chat, per-chat instructions and search. Attach screenshots for a Vision model or PDF, Word, Excel, ODT and CSV documents; let the model run code on an exec node; turn on web search; use **Research (across nodes)** for a cited report; HTML, SVG, Markdown and Mermaid replies get a live preview. Optional memory carries facts across chats and project conversations, and the project conversation can read the project's files.
+- **Model management.** Browse and download models from Hugging Face or a web address, or upload your own, with per-node fit estimates, **Pick best** and a target speed slider, a per-node storage limit, per-node task models and automatic disk clean-up. vLLM can run alongside llama.cpp as an optional engine, and a model server you run yourself can be attached to a node.
+- **Chat.** Edit and resend, regenerate or try an answer on another node, switch between versions, branch a chat, per-chat instructions and search. Attach screenshots for a Vision model, or documents: PDF, Word, Excel and PowerPoint (old and new formats), OpenDocument, Apple Pages, Numbers and Keynote, RTF, EPUB, CSV, saved emails and mailboxes, calendars, contacts, notebooks, and zip or tar archives; let the model run code on an exec node; turn on web search; use **Research (across nodes)** for a cited report; HTML, SVG, Markdown and Mermaid replies get a live preview. Optional memory carries facts across chats and project conversations, chats can look up your earlier chats by words and by meaning, and the project conversation can read the project's files. A long chat's prompt cache can be kept on its node, encrypted with a key only the controller holds, so follow-ups answer sooner.
 - **Use the cluster from other tools.** An OpenAI-compatible `/v1` API, plus Anthropic Messages and Ollama APIs (with a CORS allow-list for browser tools), and Outpost as an MCP server for Claude Code and Claude Desktop. **Connect a tool** in the UI shows the settings to paste.
+- **Command line.** The same binary is a client for the controller: `outpost status`, `outpost task run "..." --wait`, saved tasks, nodes, models and `outpost ask`, with an API token, for terminals and CI jobs.
+- **Accounts.** Admins and plain users, invite links, per-person chats, projects (which can be shared) and API tokens, and an audit log.
 - **Skills.** Folders of instructions, laid out like Claude's skills, that a chat loads when they fit: two built in (image generation and 3D modelling), your own written by hand, uploaded or made by asking in a chat, with versions, download and sharing.
 - **3D models.** A chat model writes an OpenSCAD file, an exec node with OpenSCAD installed renders it, and you view it in the browser and download the STL.
-- **Hands-off operation.** Saved and scheduled tasks (with a Scheduled page and catch-up after a restart), working hours, Wake-on-LAN, notifications, a spending cap per task and per month for cloud planners (with a Spending page), and tasks that resume after a controller restart.
-- **Safe to run.** Lockout and API tokens, encrypted backups, Linux command sandbox, a clean per-task build and package cache on nodes (nothing built from your code is kept), and in-UI updates with rollback. See [SECURITY.md](SECURITY.md).
+- **Hands-off operation.** Saved and scheduled tasks (with a Scheduled page and catch-up after a restart) and tasks that start when something happens (a task finishes, a file is uploaded, a node goes offline), working hours, Wake-on-LAN, notifications, a spending cap per task and per month for cloud planners (with a Spending page), and tasks that resume after a controller restart.
+- **Safe to run.** Lockout and API tokens, encrypted backups, Linux command sandbox, model programs kept from phoning home (always told not to, and on Linux nodes with a recent kernel blocked from the network unless you allow it), a Local-only mode that keeps the whole cluster off the internet, a clean per-task build and package cache on nodes (nothing built from your code is kept), and in-UI updates with rollback. See [SECURITY.md](SECURITY.md).
 
 ## Install
 
@@ -90,7 +96,7 @@ sudo chmod +x ~/outpost-linux-amd64 && sudo ~/outpost-linux-amd64 install contro
 ```
 
 The controller's address is detected automatically; add `--advertise https://HOST:8443` only if nodes must reach it by another name or address. If the machine runs a firewall (for example `sudo ufw allow 8443/tcp`), open the web UI port 8443 on it yourself: the install opens only the nodes' file-sharing port 8444, and only on nodes. The first install sets
-no password: open the web UI straight away and choose one on the "Set up Outpost" screen. Whoever
+no password: open the web UI straight away and choose one on the "Set up Outpost" screen; the setup wizard then walks through the rest. Whoever
 opens it first sets the password, and by default only LAN addresses are accepted for this step.
 
 ### Nodes
