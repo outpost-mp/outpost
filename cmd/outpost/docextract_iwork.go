@@ -34,7 +34,8 @@ func snappyBlock(src []byte, max int) ([]byte, error) {
 		return nil, bad
 	}
 	src = src[w:]
-	dst := make([]byte, 0, n)
+	// The claimed size is only a limit: room is set aside in step with the input, so a few bytes cannot ask for 64 MB.
+	dst := make([]byte, 0, min(n, uint64(64*len(src)+64)))
 	for len(src) > 0 {
 		tag := src[0]
 		src = src[1:]
@@ -85,23 +86,27 @@ func snappyBlock(src []byte, max int) ([]byte, error) {
 			dst = append(dst, dst[len(dst)-offset])
 		}
 	}
+	if uint64(len(dst)) != n {
+		return nil, bad
+	}
 	return dst, nil
 }
 
-// iwaUnpack joins the chunks of one part: a zero byte, a 3-byte length, then a Snappy block.
+// iwaUnpack joins the chunks of one part: a zero byte, a 3-byte length, then a Snappy block. With an error it returns
+// what it had unpacked, for the caller's budget.
 func iwaUnpack(data []byte) ([]byte, error) {
 	var out []byte
 	for len(data) >= 4 {
 		if data[0] != 0 {
-			return nil, errors.New("damaged part")
+			return out, errors.New("damaged part")
 		}
 		n := int(data[1]) | int(data[2])<<8 | int(data[3])<<16
 		if n > len(data)-4 {
-			return nil, errors.New("damaged part")
+			return out, errors.New("damaged part")
 		}
 		chunk, err := snappyBlock(data[4:4+n], iwaMaxPart-len(out))
 		if err != nil {
-			return nil, err
+			return out, err // what was unpacked so far still counts against the file's budget
 		}
 		out = append(out, chunk...)
 		data = data[4+n:]
@@ -256,10 +261,26 @@ var iwaTextClean = strings.NewReplacer("￼", "", " ", "\n", " ", "\n", "\x0
 type iwaDoc struct {
 	objs  map[uint64]iwaObj
 	order []uint64 // ids in the order read
+	// A crafted file can point at one big object from a million places. Each text, list, tile and table frame is
+	// therefore read once, and the text held for cells has a limit.
+	texts    map[uint64]iwaText
+	lists    map[uint64]map[uint64]string
+	seen     map[uint64]bool // list segments, tiles and table frames already read
+	listSize int
 }
+
+type iwaText struct {
+	s    string
+	kind int
+}
+
+const iwaMaxListText = 4 * maxDocText // text kept from all string lists of one file
 
 // storageText is the text of a TSWP.StorageArchive and its kind (0 body, 1 header, 2 footnote, 3 text box, 4 note, 5 cell).
 func (d *iwaDoc) storageText(id uint64) (string, int) {
+	if t, ok := d.texts[id]; ok {
+		return t.s, t.kind
+	}
 	o, ok := d.objs[id]
 	if !ok || o.typ != iwaStorage {
 		return "", -1
@@ -274,12 +295,18 @@ func (d *iwaDoc) storageText(id uint64) (string, int) {
 			parts = append(parts, string(b))
 		}
 	})
-	return strings.TrimSpace(iwaTextClean.Replace(strings.ToValidUTF8(strings.Join(parts, ""), ""))), kind
+	t := iwaText{strings.TrimSpace(iwaTextClean.Replace(strings.ToValidUTF8(strings.Join(parts, ""), ""))), kind}
+	d.texts[id] = t
+	return t.s, t.kind
 }
 
 // dataList reads a table's list of strings, or of rich text cells, by key.
 func (d *iwaDoc) dataList(id uint64) map[uint64]string {
+	if l, ok := d.lists[id]; ok {
+		return l
+	}
 	out := map[uint64]string{}
+	d.lists[id] = out
 	var entries func(msg []byte, depth int)
 	entries = func(msg []byte, depth int) {
 		pbEach(msg, func(num int, _ uint64, b []byte) {
@@ -308,9 +335,14 @@ func (d *iwaDoc) dataList(id uint64) map[uint64]string {
 						s, _ = d.storageText(st)
 					}
 				}
+				if d.listSize += len(s) + 16; d.listSize > iwaMaxListText {
+					return
+				}
 				out[key] = cellClean.Replace(strings.ToValidUTF8(s, ""))
 			case 4: // a segment of a long list, kept as an object of its own
-				if seg, ok := d.objs[pbRef(b)]; ok && depth < 2 {
+				ref := pbRef(b)
+				if seg, ok := d.objs[ref]; ok && depth < 2 && !d.seen[ref] {
+					d.seen[ref] = true
 					entries(seg.msg, depth+1)
 				}
 			}
@@ -357,9 +389,10 @@ func (d *iwaDoc) tableText(o iwaObj) (name string, text string) {
 	oldRows := 0 // rows kept only in the cell layout from before 2019
 	for _, id := range tiles {
 		t, ok := d.objs[id]
-		if !ok || t.typ != iwaTile {
+		if !ok || t.typ != iwaTile || d.seen[id] || out.Len() >= maxDocText {
 			continue
 		}
+		d.seen[id] = true
 		rows := map[int]string{}
 		last := -1
 		pbEach(t.msg, func(num int, v uint64, f []byte) {
@@ -479,7 +512,7 @@ func iwaCell(buf []byte, off int, strs, rich map[uint64]string) string {
 			return strs[sid]
 		}
 	case 5:
-		if math.IsNaN(secs) || math.Abs(secs) > 1e11 {
+		if math.IsNaN(secs) || math.Abs(secs) > 9e9 { // about 285 years either side of 2001: what a time.Duration holds
 			return ""
 		}
 		t := iwaEpoch.Add(time.Duration(secs * float64(time.Second)))
@@ -509,7 +542,7 @@ func iworkText(data []byte, kind string) (string, int, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	d := &iwaDoc{objs: map[uint64]iwaObj{}}
+	d := &iwaDoc{objs: map[uint64]iwaObj{}, texts: map[uint64]iwaText{}, lists: map[uint64]map[uint64]string{}, seen: map[uint64]bool{}}
 	total, parts, old := 0, 0, false
 	for _, f := range zr.File {
 		if f.Name == "index.apxl" || f.Name == "index.xml" || f.Name == "Index.zip" || strings.HasSuffix(f.Name, ".apxl.gz") {
@@ -531,10 +564,10 @@ func iworkText(data []byte, kind string) (string, int, error) {
 			continue
 		}
 		plain, err := iwaUnpack(raw)
+		total += len(plain) // a part that fails late was unpacked all the same
 		if err != nil {
 			continue
 		}
-		total += len(plain)
 		iwaObjects(plain, f.Name, func(o iwaObj) {
 			if _, dup := d.objs[o.id]; !dup {
 				d.objs[o.id] = o
@@ -581,7 +614,8 @@ func iworkText(data []byte, kind string) (string, int, error) {
 			})
 			count++
 			for _, in := range infos {
-				if ti, ok := d.objs[in]; ok && ti.typ == iwaTableInfo {
+				if ti, ok := d.objs[in]; ok && ti.typ == iwaTableInfo && !d.seen[in] {
+					d.seen[in] = true
 					pbEach(ti.msg, func(num int, _ uint64, f []byte) {
 						if num == 2 {
 							table("sheet "+name+", ", pbRef(f))

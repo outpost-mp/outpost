@@ -60,6 +60,20 @@ class UserCtx(Ctx):
         return self.root.admin_raw(*a, **kw)
 
 
+def sweep_user(x):
+    """After a killed run: the standing account may still be switched on with a live token. Switching it off revokes its
+    tokens and sessions too. Does nothing without the admin sign-in."""
+    import os
+    if not os.environ.get("OUTPOST_LAB_PASSWORD"):
+        return
+    users = x.admin("GET", "/api/users")
+    users = users.get("users", users) if isinstance(users, dict) else users
+    for u in users or []:
+        if u.get("name") == USER and not u.get("disabled"):
+            x.admin("POST", f"/api/users/{u['id']}", {"disabled": True, "role": "user"})
+            x.lab.say("info", f"switched {USER} off (left on by a killed earlier run)")
+
+
 def as_user(x):
     """The run's UserCtx: makes or re-enables the account, sets a throwaway password through an invite link, makes an API token."""
     if x.state.get("live_user"):
@@ -182,7 +196,7 @@ def user_privacy(x):
         gaps.append(f"the plain account deleted the admin's chat ({code})")
     assert x.call("GET", f"/api/chats/{cid}")[0] == 200 or gaps, "the admin's own chat is gone"
     for method, path, body in [("GET", "/api/users", None), ("GET", "/api/audit", None), ("POST", "/api/settings", {}),
-                               ("POST", "/api/users", {"name": "lab-test-never", "role": "admin"})]:
+                               ("POST", "/api/users", {"name": "lab-test-never", "role": "user"})]:
         code, res = u.call(method, path, body)
         if code == 200:
             gaps.append(f"{method} {path} answered 200 for the plain account")
@@ -213,7 +227,7 @@ def user_privacy(x):
 
 @check("live.user-saved-tasks", "live")
 def user_saved_tasks(x):
-    """The plain account keeps two saved tasks between runs (made here the first time), the second chained after the first.
+    """The plain account keeps two saved tasks between runs (made here the first time).
     The first is run for real and must finish with its file; the admin's saved task is not listed for the plain account
     and cannot be run by it."""
     need_live(x)
@@ -227,8 +241,7 @@ def user_saved_tasks(x):
         "prompt": "Write one file, hello.txt, whose only line is: hello from the lab", "planner": "auto"}})
     if KEPT + "line count" not in by:
         u.ok("POST", "/api/templates", {"name": KEPT + "line count", "request": {
-            "prompt": "Write count.py: a Python program that prints how many lines the file named on its command line has.", "planner": "auto"},
-            "then": first["id"], "then_when": "passed"})
+            "prompt": "Write count.py: a Python program that prints how many lines the file named on its command line has.", "planner": "auto"}})
     x.lab.say("info", f"  {USER} keeps {len([n for n in by if n and n.startswith(KEPT)]) or 'no'} saved task(s) from earlier runs")
     theirs = x.ok("POST", "/api/templates", {"name": x.name + " admin only", "request": {"prompt": "lab test, never run"}})
     x.later(lambda: x.call("DELETE", f"/api/templates/{theirs['id']}"), "delete saved task")

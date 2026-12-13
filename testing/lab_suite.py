@@ -66,6 +66,11 @@ def _sweep(x):
             x.lab.say("info", f"put back {n} setting(s) a killed earlier live run had changed")
     except Exception as e:
         x.lab.say("warn", str(e))
+    try:
+        from lab_checks.live_users import sweep_user
+        sweep_user(x)
+    except Exception as e:
+        x.lab.say("warn", f"could not check the standing test account: {e}")
     for path, key, base in (("/api/chats", "title", "/api/chats/"), ("/api/projects", "name", "/api/projects/"),
                             ("/api/templates", "name", "/api/templates/"), ("/api/groups", "name", "/api/groups/")):
         code, res = x.call("GET", path)

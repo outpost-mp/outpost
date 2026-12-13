@@ -15,7 +15,10 @@ import (
 	"strings"
 )
 
-const xlsbMaxCols = 200 // cells kept from one row, as for .ods
+const (
+	xlsbMaxCols = 200       // cells kept from one row, as for .ods
+	xlsbMaxWalk = 256 << 20 // sheet bytes read from one workbook
+)
 
 // biff12 walks the records of one part; each returns false to stop. A record that runs past the data ends the walk.
 func biff12(data []byte, each func(id int, d []byte) bool) {
@@ -109,8 +112,8 @@ func xlsbText(data []byte) (string, int, error) {
 		biff12(part, func(id int, d []byte) bool {
 			if id == 19 { // BrtSSTItem: a flags byte, then the string
 				s, _, _ := xlsbString(d, 1)
-				if kept += len(s); kept > 2*maxDocText {
-					s = ""
+				if kept += len(s) + 16; kept > 4*maxDocText {
+					return false // later strings read as empty cells
 				}
 				shared = append(shared, cellClean.Replace(s))
 			}
@@ -125,18 +128,21 @@ func xlsbText(data []byte) (string, int, error) {
 	}
 	le := binary.LittleEndian
 	var b strings.Builder
+	read, walked := map[string]bool{}, 0 // each sheet part once, and a limit on all of them together
 	for _, sh := range sheets {
 		if b.Len() >= maxDocText {
 			break
 		}
 		b.WriteString("\n[sheet " + sh.name + "]\n")
-		if sh.part == "" {
+		if sh.part == "" || read[sh.part] || walked > xlsbMaxWalk {
 			continue
 		}
+		read[sh.part] = true
 		part, err := zipPart(zr, sh.part)
 		if err != nil {
 			continue
 		}
+		walked += len(part)
 		row := map[int]string{}
 		flush := func() {
 			if len(row) == 0 {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSnappyBlock(t *testing.T) {
@@ -201,4 +202,36 @@ func FuzzIwork(f *testing.F) {
 	f.Fuzz(func(t *testing.T, part []byte) {
 		_, _, _ = extractDocument("f.numbers", testZip(map[string]string{"Index/Document.iwa": string(part)}))
 	})
+}
+
+// A crafted file must not buy much work with few bytes: chunks that claim 64 MB and give one byte, and a table whose
+// tile list names one tile thousands of times.
+func TestIworkCraftedIsCheap(t *testing.T) {
+	var part []byte
+	for i := 0; i < 2000; i++ { // each chunk: claims 64 MB, holds a 1-byte literal
+		block := append(pbVar(nil, 64<<20), 0, 'x')
+		part = append(part, 0, byte(len(block)), 0, 0)
+		part = append(part, block...)
+	}
+	start := time.Now()
+	if _, _, err := extractDocument("bomb.numbers", testZip(map[string]string{"Index/Document.iwa": string(part)})); err == nil {
+		t.Fatal("no error")
+	}
+	var refs []byte
+	for i := 0; i < 5000; i++ {
+		refs = append(refs, pbBytes(1, pbBytes(2, pbInt(1, 50)))...)
+	}
+	rowInfo := append(pbInt(1, 0), pbBytes(6, make([]byte, 64))...)
+	rowInfo = append(rowInfo, pbBytes(7, bytes.Repeat([]byte{0xFF, 0xFF}, 255))...)
+	tile := bytes.Repeat(pbBytes(5, rowInfo), 2000)
+	table := append(pbBytes(8, []byte("T")), pbBytes(4, pbBytes(3, refs))...)
+	doc := testZip(map[string]string{"Index/Document.iwa": iwaPart(iwaObject(50, iwaTile, tile), iwaObject(51, iwaTable, table),
+		iwaObject(52, iwaStorage, iwaStorageMsg(0, "kept")))})
+	text, _, err := extractDocument("refs.numbers", doc)
+	if err != nil || !strings.Contains(text, "kept") {
+		t.Fatalf("%v %q", err, text)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("crafted files took %v", d)
+	}
 }
