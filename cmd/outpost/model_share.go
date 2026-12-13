@@ -46,6 +46,7 @@ type ModelShare struct {
 const (
 	maxModelShares  = 16
 	shareScanEvery  = 2 * time.Minute
+	shareWatchEvery = 10 * time.Second // how often a folder that was not found is looked for again (a share mounted just now)
 	shareScanWait   = 20 * time.Second // how long a scan may take before the folder counts as not responding
 	shareScanDepth  = 4                // folder levels below the share's root that are searched
 	shareScanMaxEnt = 20000            // entries read per scan; a bigger tree is cut short (and says so)
@@ -414,11 +415,55 @@ func (c *Controller) shareScanLoop() {
 	s.mu.Unlock()
 	for {
 		c.scanAllShares()
-		select {
-		case <-k:
-		case <-time.After(shareScanEvery):
+		next := time.After(shareScanEvery)
+	wait:
+		for {
+			select {
+			case <-k:
+				break wait
+			case <-next:
+				break wait
+			case <-time.After(shareWatchEvery):
+				if c.missingShareAppeared() {
+					break wait
+				}
+			}
 		}
 	}
+}
+
+// missingShareAppeared reports whether a folder last seen as not found exists now, so a share mounted
+// after it was added is read within seconds instead of at the next full scan. Each stat runs in its own
+// goroutine and is given up on after a few seconds: an automount point can hang while it mounts.
+func (c *Controller) missingShareAppeared() bool {
+	s := &c.modelShares
+	s.mu.Lock()
+	var paths []string
+	for id, sh := range s.roots {
+		if st := s.status[id]; st != nil && !st.busy && st.State == "missing" {
+			paths = append(paths, sh.Path)
+		}
+	}
+	s.mu.Unlock()
+	found := make(chan bool, len(paths))
+	for _, p := range paths {
+		go func() {
+			fi, err := os.Stat(p)
+			found <- err == nil && fi.IsDir()
+		}()
+	}
+	limit := time.After(5 * time.Second)
+	for range paths {
+		select {
+		case ok := <-found:
+			if ok {
+				return true
+			}
+		case <-limit:
+			return false
+		}
+	}
+	return false
 }
 
 // applyShareState marks the library's network folder models offline or back, from the latest scans, and
@@ -810,6 +855,9 @@ func (c *Controller) handleShareUpdate(w http.ResponseWriter, r *http.Request) {
 func shareWriteHint(dir string) string {
 	switch runtime.GOOS {
 	case "linux":
+		if d := filepath.Clean(dir); strings.HasPrefix(d, "/mnt/") || strings.HasPrefix(d, "/media/") {
+			return "The folder is under /" + strings.SplitN(d, "/", 3)[1] + ", which the controller's service may write to, so the share itself refuses the controller's user (root). On NFS the server maps root to nobody (root_squash): let root write in the share's settings (on TrueNAS: edit the NFS share, Advanced, Maproot User root and Maproot Group wheel), or map every user to one that owns the folder. On SMB the share's user needs write access (the mount uses uid=0)."
+		}
 		return "The controller's service may write only to its data folder, /mnt, /media and folders it was installed with: mount the share under /mnt or /media, or run sudo outpost install controller --allow-write " + dir + " once. The share must also let the controller's user (root) write, e.g. no root_squash on NFS, or uid=0 in the SMB mount options."
 	case "windows":
 		return "The Outpost service runs as Local System, which reaches a share through the controller computer's own account (DOMAIN\\COMPUTER$): give that account write access on the share, or run the service as a user who has it."
@@ -875,7 +923,7 @@ func (c *Controller) handleShares(w http.ResponseWriter, r *http.Request) {
 		c.setShares(keep)
 		c.applyShareState()
 	}
-	writeJSON(w, 200, map[string]any{"shares": c.shareStatuses(), "os": runtime.GOOS, "mount_base": shareMountBase()})
+	writeJSON(w, 200, map[string]any{"shares": c.shareStatuses(), "os": runtime.GOOS, "mount_base": shareMountBase(), "exe": runningExe()})
 }
 
 // handleSharesRescan scans every network folder now and returns the result (it waits at most shareScanWait).

@@ -85,7 +85,7 @@ async def main():
             await pg.click("#set-mount-go")
             await pg.wait_for_selector("#set-mount-cmd")
             cmd = await pg.inner_text("#set-mount-cmd")
-            assert cmd == "sudo outpost share mount smb '//192.0.2.20/AI Models' --user 'admin' --name 'ai-models'", cmd
+            assert cmd.startswith("sudo '/") and cmd.endswith(" share mount smb '//192.0.2.20/AI Models' --user 'admin' --name 'ai-models'"), cmd
             await pg.wait_for_selector("#set-shares >> text=\"/mnt/outpost/ai-models\"")
             await pg.locator("#set-share-mount").scroll_into_view_if_needed(); await pg.screenshot(path=S + "mount-light.png")
             assert not errs, errs

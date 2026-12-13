@@ -581,7 +581,12 @@ const SaveBar = (() => {
 SaveBar.mark();
 
 // Model folders on the network (model_share.go): folders the controller's OS has mounted, read for models.
+let shareWatch = 0;
 function renderShares(list) {
+  // A folder that is not found yet (a share being mounted) or being read is looked at again every 10 s
+  // while this card is on screen; the controller rescans it by itself within seconds of it appearing.
+  clearTimeout(shareWatch);
+  if (list.some((s) => s.state === 'missing' || s.state === 'checking')) shareWatch = setTimeout(() => { if ($('set-shares').offsetParent) loadShares(); }, 10000);
   const stateText = (s) => s.state === 'ok' ? `<span class="st-ready">Reachable</span> <span class="muted">· ${s.models} model${s.models === 1 ? '' : 's'}${s.free ? ' · ' + bytes(s.free) + ' free' : ''}${s.truncated ? ' · too many files: only part was searched' : ''}</span>`
     : s.state === 'checking' ? '<span class="muted">Checking…</span>'
     : `<span class="st-failed">${s.state === 'missing' ? 'Not found' : s.state === 'slow' ? 'Not responding' : 'Cannot read'}</span> <span class="muted">· ${esc(s.error || '')}${s.offline_models ? ` · ${s.offline_models} library model${s.offline_models === 1 ? '' : 's'} offline` : ''}</span>`;
@@ -592,11 +597,11 @@ function renderShares(list) {
       <label class="check" title="Models you store on the controller are downloaded into this folder instead of the controller's disk. One folder at most."><input type="checkbox" data-share-dl="${esc(s.id)}" ${s.downloads ? 'checked' : ''}> Download here</label>
       <button class="small danger" data-share-del="${esc(s.id)}">Remove</button></div></td></tr>`).join('')}</tbody></table></div>`);
 }
-let shareOS = '', shareMountBase = '/mnt/outpost';
+let shareOS = '', shareMountBase = '/mnt/outpost', shareExe = '';
 async function loadShares() {
   try {
     const r = await api('/api/model-shares');
-    shareOS = r.os || ''; shareMountBase = r.mount_base || shareMountBase;
+    shareOS = r.os || ''; shareMountBase = r.mount_base || shareMountBase; shareExe = r.exe || '';
     renderShares(r.shares || []);
     const win = shareOS === 'windows';
     $('set-mount-form').classList.toggle('hidden', win);
@@ -604,6 +609,8 @@ async function loadShares() {
   } catch (e) { /* not an admin, or offline: the card stays as it was */ }
 }
 // Mount a share: the command for `outpost share mount` (share_mount.go), run with sudo on the controller.
+// It names the running binary by full path: plain `outpost` is the copy from the first install, which
+// web-UI updates do not replace.
 const shq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 function mountName(target) {
   const last = target.replace(/[\\/]+$/, '').split(/[\\/:]/).pop() || 'share';
@@ -620,12 +627,13 @@ $('set-mount-go').onclick = async () => {
   if (kind === 'nfs' && !/^[^:\s]+:\//.test(target)) return toast('Give the NFS share as server:/path, for example 192.0.2.20:/volume1/models');
   if (kind === 'smb') { target = target.replace(/\\/g, '/'); if (!target.startsWith('//')) target = '//' + target.replace(/^\/+/, ''); if (!/^\/\/[^/]+\/./.test(target)) return toast('Give the SMB share as //server/share'); if (!user) return toast('Enter the SMB user name'); }
   const name = mountName($('set-mount-name').value.trim() || target.slice(target.indexOf('/', kind === 'smb' ? 2 : 0)));
-  const cmd = `sudo outpost share mount ${kind} ${shq(target)}${kind === 'smb' ? ' --user ' + shq(user) : ''} --name ${shq(name)}`;
+  const exe = shareExe ? shq(shareExe) : 'outpost';
+  const cmd = `sudo ${exe} share mount ${kind} ${shq(target)}${kind === 'smb' ? ' --user ' + shq(user) : ''} --name ${shq(name)}`;
   const mp = shareMountBase + '/' + name;
   await shareCall('/api/model-shares', 'POST', { path: mp, name }, 'Folder added; it turns reachable once the command has run');
   setHTML('set-mount-out', `<p class="hint">Run this on the controller's machine (it asks for ${kind === 'smb' ? 'the SMB password and ' : ''}your sudo password), then click <b>Rescan now</b>:</p>
     <div class="btns"><code class="mono" id="set-mount-cmd">${esc(cmd)}</code><button class="small" id="set-mount-copy">Copy</button></div>
-    <p class="hint">To undo: <code>sudo outpost share unmount ${esc(name)}</code>, then Remove the folder above.</p>`);
+    <p class="hint">To undo: <code>${esc(`sudo ${exe} share unmount ${shq(name)}`)}</code>, then Remove the folder above.</p>`);
   $('set-mount-copy').onclick = () => { navigator.clipboard.writeText(cmd).then(() => toast('Copied'), () => toast('Select the command and copy it')); };
 };
 async function shareCall(path, method, body, msg) {
