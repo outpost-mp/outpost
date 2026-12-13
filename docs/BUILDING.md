@@ -65,7 +65,7 @@ one needs a hand promotion. To let the nightly run do it, create the environment
 holding the secret `OUTPOST_PROMOTE_TOKEN`: a fine-grained token for this repository only with Contents and Workflows
 read and write. The push is a fast-forward (it fails rather than merge), starts the release build by itself, and `dev` never
 needs `main` merged back. Anything under `.github/` (workflows, scripts, actions) still waits for a person, because such a change could carry code
-that reads the signing key (meanwhile the nightly run promotes the newest ready commit from before that change): read the diff, then start **Promote** by hand with `allow_sensitive` ticked (no pull request,
+that reads the signing key (meanwhile the nightly run promotes the newest ready commit from before that change): read the diff, then start **Promote** by hand with `allow_sensitive` ticked and `commit` set to the full sha you read (it promotes that commit and nothing newer; no pull request,
 no merge commit). Untick "Allow administrators to bypass configured protection rules" on the `promote` environment. Without the secret nothing changes from before.
 
 If the key above ever differs from `release_sign.go` in the source you trust, believe the source. The

@@ -31,6 +31,9 @@ on:
         description: Promote even though dev changes the files that sign or publish releases (build.yml, llama-compat.yml, promote.yml, the sign scripts); a person reads that diff first
         type: boolean
         default: false
+      commit:
+        description: With allow_sensitive, the full dev commit whose .github/ diff you read; nothing newer is promoted, and the run fails if that commit is not ready
+        default: ''
       skip_lab:
         description: Promote even though the lab update test has not passed (only matters when OUTPOST_REQUIRE_LAB is true)
         type: boolean
@@ -65,6 +68,7 @@ jobs:
           REQUIRE_LAB: ${{ vars.OUTPOST_REQUIRE_LAB }}
           SKIP_LAB: ${{ inputs.skip_lab }}
           ALLOW_SENSITIVE: ${{ inputs.allow_sensitive }}
+          READ_COMMIT: ${{ inputs.commit }}
           HAVE_PROMOTE_TOKEN: ${{ secrets.OUTPOST_PROMOTE_TOKEN != '' }}
         run: |
           set -eu
@@ -82,15 +86,27 @@ jobs:
           # not count). Three pages cover about two weeks of dev at today's pace; an older commit is simply not considered.
           CI=$(for page in 1 2 3; do
             gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=dev&per_page=100&page=$page" \
-              --jq '.workflow_runs[]|select(.event=="push" or .event=="workflow_dispatch")|{id,head_sha,status,created_at}'
+              --jq '.workflow_runs[]|select(.event=="push" or .event=="workflow_dispatch")|{id,head_sha,status,created_at}' || exit 1
           done | jq -s '.')
           # Reverts on dev: a commit "R reverts T" keeps every commit from T up to (not including) R off main.
+          # The revert's own text names T either as "This reverts commit <sha>" (git revert) or, when a GitHub "Revert" pull
+          # request was squashed with its description, as "Reverts <owner>/<repo>#N": then T is the dev commit whose subject ends "(#N)".
           REVERTS=$(for R in $(git rev-list "$MAIN..$DEV"); do
-            git log -1 --format=%B "$R" | grep -oE 'This reverts commit [0-9a-f]{40}' | sed "s/^This reverts commit /$R /" || true
+            BODY=$(git log -1 --format=%B "$R")
+            grep -oE 'This reverts commit [0-9a-f]{40}' <<<"$BODY" | sed "s/^This reverts commit /$R /" || true
+            for N in $(grep -oE "^Reverts $GITHUB_REPOSITORY#[0-9]+" <<<"$BODY" | sed 's/.*#//' || true); do
+              git log --first-parent --format='%H %s' "$MAIN..$DEV" | grep -E " \\(#$N\\)$" | cut -c1-40 | sed "s/^/$R /" || true
+            done
           done)
           # Candidates newest first, along dev's own line (pull requests are squashed into it); at most 100.
           PICK=""
           HELD_GITHUB=""
+          # A hand run with allow_sensitive promotes only the commit whose .github/ diff the person read, or nothing.
+          if [ "$ALLOW_SENSITIVE" = true ]; then
+            case "$READ_COMMIT" in
+              *[!0-9a-f]*|'') echo "::error::allow_sensitive needs the input commit: the full sha of the dev commit whose .github/ diff you read."; exit 1;; esac
+            [ "${#READ_COMMIT}" = 40 ] || { echo "::error::commit must be the full 40-character sha."; exit 1; }
+          fi
           for C in $(git rev-list --first-parent "$MAIN..$DEV" | head -n 100); do
             S=${C:0:7}
             git merge-base --is-ancestor "$MAIN" "$C" || continue
@@ -142,17 +158,22 @@ jobs:
                 continue
               fi
             fi
+            if [ "$ALLOW_SENSITIVE" = true ] && [ "$C" != "$READ_COMMIT" ]; then echo "$S: not the commit named in the input commit."; continue; fi
             PICK=$C
             break
           done
           if [ -n "$HELD_GITHUB" ]; then
             if [ "$HAVE_PROMOTE_TOKEN" = true ]; then
               echo "::warning::Some ready commits change files under .github/ and wait for a person (see the summary)."
-              note "The ready commit ${HELD_GITHUB:0:7} changes files under .github/ compared with main and waits for a person: read the diff (git diff $MAIN $HELD_GITHUB -- .github), then run Promote by hand with allow_sensitive ticked."
+              note "The ready commit ${HELD_GITHUB:0:7} changes files under .github/ compared with main and waits for a person: read the diff (git diff $MAIN $HELD_GITHUB -- .github), then run Promote by hand with allow_sensitive ticked and commit set to $HELD_GITHUB."
             else
               echo "::warning::Some ready commits change workflow files and wait for a person (see the summary)."
               note "The ready commit ${HELD_GITHUB:0:7} changes workflow files compared with main, which the workflow token may not push. Promote by hand: git fetch origin && git push origin $HELD_GITHUB:refs/heads/main (then check that 'Build binaries' started on main)."
             fi
+          fi
+          if [ "$ALLOW_SENSITIVE" = true ] && [ -z "$PICK" ]; then
+            echo "::error::The commit named in the input commit ($READ_COMMIT) is not ready to promote (see the log above for why); nothing promoted."
+            exit 1
           fi
           if [ -z "$PICK" ]; then
             if [ -n "$HELD_GITHUB" ]; then echo "::error::Nothing promoted tonight: the commits that are ready wait for a person (see the summary)."; exit 1; fi
