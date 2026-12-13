@@ -104,6 +104,7 @@ func main() {
 	case "doctor":
 		err = runDoctor(os.Args[2:])
 	case "share":
+		cliSwitchToNewest(os.Args[1:])
 		err = runShareCmd(os.Args[2:], os.Stdout)
 	case "status", "task", "nodes", "models", "saved", "ask", "exec", "spending", "updates", "completion", "projects":
 		os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))

@@ -120,6 +120,20 @@ func defaultShareName(p string) string {
 	return n
 }
 
+// runningExe is the full path of the running binary, for commands the UI asks a person to paste.
+// `outpost` on sudo's PATH is /usr/local/bin/outpost, the copy from the first install: web-UI
+// updates go to <data>/agent, so that copy can be many versions old (it may not know the command).
+func runningExe() string {
+	self, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(self); err == nil {
+		self = r
+	}
+	return self
+}
+
 func shareMountBase() string {
 	if runtime.GOOS == "darwin" {
 		return shareMountBaseDarwin
