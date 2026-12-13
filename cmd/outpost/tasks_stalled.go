@@ -31,8 +31,10 @@ func activeStatus(s string) bool {
 func lastSign(t *Task, now time.Time) time.Time {
 	var last time.Time
 	for i := len(t.Events) - 1; i >= 0; i-- {
-		if !t.stallNote.IsZero() && t.Events[i].Time.Equal(t.stallNote) {
-			continue // our own warning is not a sign of life
+		// Our own warning is not a sign of life. Matched by time and level: on Windows the clock is coarse
+		// enough that a real event can carry the very same time.
+		if !t.stallNote.IsZero() && t.Events[i].Time.Equal(t.stallNote) && t.Events[i].Level == "warn" {
+			continue
 		}
 		last = t.Events[i].Time
 		break

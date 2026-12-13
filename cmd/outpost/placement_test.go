@@ -121,7 +121,7 @@ func TestChatSwitchAutoLoadsWithoutAsking(t *testing.T) {
 	go func() { _, note, _ = c.chatSwitch(context.Background(), "c1", "auto", hist); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(3 * time.Second):
+	case <-time.After(20 * time.Second): // well under the one-minute prompt; a busy Windows runner needed more than 3 s
 		t.Fatal("chatSwitch waited for an answer in automatic mode")
 	}
 	if got == nil || !got.Download || !strings.Contains(note, "Loaded") {
