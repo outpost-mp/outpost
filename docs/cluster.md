@@ -205,6 +205,11 @@ left searches setting names and their help text across all sections, and **Chang
 from the defaults. ‹ and › move to the previous or next node in the list's order without closing; Esc or ✕
 closes it. On a phone the window fills the screen and the sections become a row of chips.
 
+A node is named after its machine's host name when it joins. If the machine is renamed later, the node takes the
+new host name the next time it connects (after the restart the rename needs) and its history notes the change. A
+name typed under **Identity**, or given to `install node --name`, is kept: the name only follows the host name
+while it still matches it.
+
 Each node's window has an address, `#/nodes/<node id>/settings`, so it can be bookmarked or linked; adding
 `?focus=<setting>` scrolls to one setting and marks it, for example `?focus=exec` for Allow commands (also
 `idle`, `keepfree`, `yield`, `speed`, `hours`, `sleep`, `sandbox`, `usage`, `vllm`, `attach`, `labels`), or

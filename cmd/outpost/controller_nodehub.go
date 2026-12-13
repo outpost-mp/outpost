@@ -99,6 +99,11 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		go old.conn.Close(websocket.StatusGoingAway, "replaced by new connection")
 	}
 	hello.NodeID = n.ID
+	if n.Hello != nil {
+		if from, to, ok := followHostname(n, n.Hello.Hostname, hello.Hostname); ok {
+			c.recordNodeEvent(n.ID, "renamed", "Host name changed from "+from+" to "+to, "")
+		}
+	}
 	n.Hello = &hello
 	delete(c.restarts, n.ID)
 	if len(n.Pool) > 0 && n.LoadPrefs != nil && hello.LoadedModel == "" {
@@ -444,4 +449,33 @@ func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
 	}
 	log.Printf("node %s: %s", n.ID, msg)
 	return displayName(n) + ": " + msg
+}
+
+// autoNodeName is the name Outpost gives a node whose machine is called host:
+// the host name itself, or "host (controller)" for the built-in node.
+func autoNodeName(n *NodeRec, host string) string {
+	if n.Local {
+		return strings.TrimSpace(host + " (controller)")
+	}
+	return host
+}
+
+// followHostname renames a node whose machine was renamed. The name only follows
+// the host name while it still is the automatic one for the host name the node
+// reported last time: a name the owner typed (or passed to join with --name) is
+// never changed. It reports the old and new name when it renamed the node.
+func followHostname(n *NodeRec, prevHost, newHost string) (from, to string, ok bool) {
+	prevHost, newHost = strings.TrimSpace(prevHost), strings.TrimSpace(newHost)
+	if prevHost == "" || newHost == "" || n.Name == "" || prevHost == newHost {
+		return "", "", false
+	}
+	if !strings.EqualFold(n.Name, autoNodeName(n, prevHost)) {
+		return "", "", false
+	}
+	from, to = n.Name, autoNodeName(n, newHost)
+	if from == to {
+		return "", "", false
+	}
+	n.Name = to
+	return from, to, true
 }
