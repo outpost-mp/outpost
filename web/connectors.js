@@ -90,7 +90,7 @@ function cnChips() {
 }
 async function cnSet(ids) {
   if (typeof chatCur !== 'undefined' && chatCur) {
-    try { const r = await post(`/api/chats/${chatCur.id}/connectors`, { ids }); chatCur.connectors = r.connectors || []; } catch (e) { toast(e.message); cnPickRender(); return; } // the box goes back to what the chat has
+    try { const r = await post(`/api/chats/${chatCur.id}/connectors`, { ids }); chatCur.connectors = r.connectors || []; } catch (e) { toast(e.message); const pop = $('cn-pop'); if (pop) pop._h = null; cnPickRender(); return; } // drawn again (same HTML), so the box goes back to what the chat has
   } else cnPending = ids.slice();
   if (typeof chatButtons === 'function') chatButtons();
   cnPickRender();

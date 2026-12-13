@@ -44,7 +44,7 @@ function usShowInvite(name, path, expires) {
 
 async function usErr(fn) {
   $('us-err').classList.add('hidden');
-  try { return await fn(); } catch (e) { $('us-err').textContent = e.message; $('us-err').classList.remove('hidden'); }
+  try { return await fn(); } catch (e) { $('us-err').textContent = e.message; $('us-err').classList.remove('hidden'); $('us-list')._h = null; } // the next draw puts back what was saved, even when its HTML is unchanged
 }
 
 $('us-form').onsubmit = (e) => {
