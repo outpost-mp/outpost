@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -60,20 +62,35 @@ var (
 	capsVal  sandboxCaps
 )
 
+// probeLimit bounds the helper processes that the probes start. They finish in milliseconds; the
+// limit is there so that a probe that never returns cannot hold a node's first job, or its start.
+const probeLimit = 10 * time.Second
+
 func sandboxProbe() sandboxCaps {
 	capsOnce.Do(func() {
-		abi, _, e := syscall.Syscall(sysLandlockCreate, 0, 0, llCreateVersion)
-		if e == 0 {
-			capsVal.ABI = int(abi)
-		}
+		capsVal.ABI = landlockABI()
 		capsVal.Seccomp = seccompArch != 0
 		if exe, err := os.Executable(); err == nil {
-			cmd := exec.Command(exe, "sandbox-child", "--probe")
+			ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", "--probe")
+			cmd.WaitDelay = time.Second
 			setNetNS(cmd)
 			capsVal.UserNetNS = cmd.Run() == nil
 		}
 	})
 	return capsVal
+}
+
+// landlockABI asks the kernel for its Landlock version, 0 when it has none. It is one system call
+// and starts nothing, so the sandbox child may use it: the child must not run sandboxProbe, whose
+// helper process would be started (and waited for) inside every sandboxed command.
+func landlockABI() int {
+	abi, _, e := syscall.Syscall(sysLandlockCreate, 0, 0, llCreateVersion)
+	if e != 0 {
+		return 0
+	}
+	return int(abi)
 }
 
 func setNetNS(cmd *exec.Cmd) {
@@ -311,7 +328,7 @@ func llFSMask(abi int) uint64 {
 }
 
 func applyLandlock(p *Policy) error {
-	abi := sandboxProbe().ABI
+	abi := landlockABI()
 	if abi < 1 {
 		return fmt.Errorf("not supported")
 	}

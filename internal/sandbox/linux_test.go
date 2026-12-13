@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // The test binary doubles as the sandbox child, the same way the real binary does.
@@ -70,8 +71,23 @@ func runSandboxed(t *testing.T, mode string, spec ExecSpec) (r sbRun, dir string
 	}
 	var so, se bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &so, &se
-	if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
+	cmd.WaitDelay = 5 * time.Second // a stray process holding the pipes must not hold the test either
+	if err := cmd.Start(); err != nil {
 		t.Logf("start failed: %v", err)
+	} else {
+		// A sandboxed command that never exits used to hold the whole test run until go test's own
+		// timeout (25 minutes in CI) with nothing to say which process was stuck, or where.
+		done := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(sandboxedRunLimit):
+			dump := procGroupDump(cmd.Process.Pid)
+			killProcGroup(cmd)
+			<-done
+			t.Fatalf("sandboxed command %q (mode %s, network %q) still running after %s; killed it.\nstdout %q\nstderr %q\n%s",
+				spec.Argv, mode, spec.Network, sandboxedRunLimit, so.String(), se.String(), dump)
+		}
 	}
 	killProcGroup(cmd)
 	r.stdout, r.stderr = so.String(), se.String()
@@ -81,6 +97,56 @@ func runSandboxed(t *testing.T, mode string, spec ExecSpec) (r sbRun, dir string
 		r.exit = -1
 	}
 	return
+}
+
+// sandboxedRunLimit is how long one sandboxed test command may take. They all finish in well under a
+// second; with the race detector the child takes a second or two to start.
+const sandboxedRunLimit = 60 * time.Second
+
+// procGroupDump describes every process in the process group pgid, and each of its threads, from
+// /proc: what it is, its state, and the kernel function and system call it is waiting in when the
+// kernel lets this user see them.
+func procGroupDump(pgid int) string {
+	var b strings.Builder
+	read := func(path string) string {
+		d, err := os.ReadFile(path)
+		if err != nil {
+			return "?"
+		}
+		return strings.TrimSpace(strings.ReplaceAll(string(d), "\x00", " "))
+	}
+	fmt.Fprintf(&b, "processes in group %d (kernel %s, sandbox %+v):\n", pgid, read("/proc/sys/kernel/osrelease"), sandboxProbe())
+	procs, _ := filepath.Glob("/proc/[0-9]*")
+	for _, dir := range procs {
+		// /proc/<pid>/stat is "pid (comm) state ppid pgrp ..."; comm may hold spaces and brackets.
+		stat := read(dir + "/stat")
+		i := strings.LastIndex(stat, ")")
+		if i < 0 {
+			continue
+		}
+		f := strings.Fields(stat[i+1:])
+		if len(f) < 3 || f[2] != fmt.Sprint(pgid) {
+			continue
+		}
+		fmt.Fprintf(&b, "  pid %s parent %s state %s exe %s\n    cmdline: %.300s\n", filepath.Base(dir), f[1], f[0], linkOr(dir+"/exe"), read(dir+"/cmdline"))
+		tasks, _ := filepath.Glob(dir + "/task/[0-9]*")
+		for _, td := range tasks {
+			ts := read(td + "/stat")
+			state := "?"
+			if j := strings.LastIndex(ts, ")"); j >= 0 && len(ts) > j+2 {
+				state = ts[j+2 : j+3]
+			}
+			fmt.Fprintf(&b, "    thread %s (%s) state %s wchan %s syscall %s\n", filepath.Base(td), read(td+"/comm"), state, read(td+"/wchan"), read(td+"/syscall"))
+		}
+	}
+	return b.String()
+}
+
+func linkOr(path string) string {
+	if l, err := os.Readlink(path); err == nil {
+		return l
+	}
+	return "?"
 }
 
 func needLandlock(t *testing.T) {
