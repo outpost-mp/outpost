@@ -64,6 +64,9 @@ func decodeImages(in []imageUpload) ([]llmImage, error) {
 		}
 		media := sniffImage(raw)
 		if _, ok := imageExt[media]; !ok && toPNGName[media] == "" {
+			if isHEIC(raw) {
+				return nil, fmt.Errorf("%s is a HEIC photo (the iPhone camera format), which is not read; save or share it as JPEG and send that", u.Name)
+			}
 			return nil, fmt.Errorf("%s: only PNG, JPEG, WebP, GIF, BMP and TIFF images are supported", u.Name)
 		}
 		if kind := toPNGName[media]; kind != "" {
@@ -241,4 +244,17 @@ func imageToPNG(media string, raw []byte) ([]byte, error) {
 		return nil, fmt.Errorf("it is larger than %d MB as PNG", maxImageBytes>>20)
 	}
 	return buf.Bytes(), nil
+}
+
+// isHEIC reports an HEIF container (HEIC photos, AVIF): an "ftyp" box naming one of their brands. There is no decoder
+// for them in pure Go, so they are refused with a message of their own.
+func isHEIC(raw []byte) bool {
+	if len(raw) < 12 || string(raw[4:8]) != "ftyp" {
+		return false
+	}
+	switch string(raw[8:12]) {
+	case "heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1", "avif", "avis":
+		return true
+	}
+	return false
 }

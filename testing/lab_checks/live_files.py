@@ -436,6 +436,32 @@ def read_office_variants(x):
     assert not bad, f"{len(bad)} of {len(cases)} files failed: " + "; ".join(bad)
 
 
+@check("live.read-apple", "live")
+def read_apple(x):
+    """Apple Numbers, Pages and Keynote files, one chat each: a real Numbers file (kept in cmd/outpost/testdata) and a Pages and a
+    Keynote file built here."""
+    need_live(x)
+    import gzip, os
+    from .live_util import make_iwork
+    here = os.path.join(os.path.dirname(__file__), "..", "..", "cmd", "outpost", "testdata")
+    cases = [
+        ("stock.numbers", gzip.decompress(open(os.path.join(here, "iwork-stock.numbers.gz"), "rb").read()), "What is the Count for Hinge in the Parts table?", ["37"]),
+        ("memo.pages", make_iwork({"Index/Document.iwa": [(0, "Memo. The offsite is in BERGEN this year."), (3, "Bring a coat.")]}), "Where is the offsite this year?", ["bergen"]),
+        ("kiosk.key", make_iwork({"Index/Slide-1.iwa": [(3, "Welcome"), (3, "Wifi password is OSPREY-77")], "Index/Slide-2.iwa": [(3, "Thanks")]}),
+         "What is the wifi password on the slides?", ["osprey-77"]),
+    ]
+    bad = []
+    for name, data, q, words in cases:
+        try:
+            _, _, a = new_chat(x, "read " + name, q + " Answer from the attached file, in a few words.", docs=[doc(name, data)])
+        except AssertionError as e:
+            bad.append(f"{name}: {str(e)[:100]}")
+            continue
+        if not has(text_of(a), *words):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, f"{len(bad)} of {len(cases)} files failed: " + "; ".join(bad)
+
+
 @check("live.read-office97", "live")
 def read_office97(x):
     """Word, Excel and PowerPoint 97-2003 files (.doc, .xls, .ppt; written by LibreOffice, kept in cmd/outpost/testdata), one chat each."""

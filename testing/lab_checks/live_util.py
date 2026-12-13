@@ -163,12 +163,14 @@ def restore_all(x):
 
 
 def _once_restore(x):
+    x = getattr(x, "root", x)
     if not x.state.get("live_restore"):
         x.state["live_restore"] = True
         x.later(lambda: restore_all(x), "put back settings the live checks changed")
 
 
 def set_setting(x, key, value):
+    x = getattr(x, "root", x)  # settings are the cluster's: a plain account's check (live_users.py) has the admin set them
     old = x.ok("GET", "/api/settings").get(key)
     if old == value:
         return
@@ -178,6 +180,9 @@ def set_setting(x, key, value):
 
 
 def set_pref(x, key, value):
+    if hasattr(x, "root"):  # the standing test account's own preference: set, and left as it is
+        x.ok("POST", "/api/me/prefs", {key: value})
+        return
     old = (x.ok("GET", "/api/me").get("prefs") or {}).get(key)
     if isinstance(value, bool):
         old = bool(old)
@@ -195,6 +200,7 @@ def hold_models(x):
     answers; chat never switches models) and the token owner's Always allow list is emptied for the run, so every cluster
     action (load_model, unload_model, ...) shows a card, which wait_answer answers no. Needs the admin password because
     placement is a session-only route; without it the live checks that send chats are skipped."""
+    x = getattr(x, "root", x)  # a plain account's checks (live_users.py): the hold is the run's, made by the admin
     if x.state.get("live_hold"):
         return
     if not os.environ.get("OUTPOST_LAB_PASSWORD"):
@@ -436,6 +442,33 @@ def make_xlsb(sheets):
     parts["xl/_rels/workbook.bin.rels"] = f'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>'
     parts["xl/sharedStrings.bin"] = rec(159, struct.pack("<II", len(shared), len(shared))) + b"".join(rec(19, b"\0" + wide(t)) for t in shared) + rec(160)
     return _zip(parts)
+
+
+def make_iwork(parts):
+    """A minimal Apple Pages or Keynote file: {part name: [(storage kind, text), ...]}. Each part is one Snappy chunk of literals
+    holding text storage objects (kind 0 body, 3 text box, 4 presenter note), the way the reader's own tests build them."""
+    def var(v):
+        out = b""
+        while v >= 0x80:
+            out, v = out + bytes([v & 0x7F | 0x80]), v >> 7
+        return out + bytes([v])
+
+    def field(num, data):
+        return var(num << 3 | 2) + var(len(data)) + data
+
+    files, oid = {}, 100
+    for name, texts in parts.items():
+        plain = b""
+        for kind, text in texts:
+            oid += 1
+            msg = var(1 << 3) + var(kind) + field(3, text.encode())
+            head = var(1 << 3) + var(oid) + field(2, var(1 << 3) + var(2001) + var(3 << 3) + var(len(msg)))
+            plain += var(len(head)) + head + msg
+        block = var(len(plain))
+        while plain:
+            block, plain = block + bytes([(min(len(plain), 60) - 1) << 2]) + plain[:60], plain[60:]
+        files[name] = b"\0" + len(block).to_bytes(3, "little") + block
+    return _zip(files)
 
 
 def make_pptx(slides, notes=None):
