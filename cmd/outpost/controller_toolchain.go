@@ -92,7 +92,32 @@ func (c *Controller) execArgv(id string, cmds ...string) []string {
 	if n := c.nodes[id]; n != nil {
 		h = n.Hello
 	}
+	if py := nodePython3(h); py != "" {
+		cmds = append([]string(nil), cmds...)
+		for i := range cmds {
+			cmds[i] = barePythonRe.ReplaceAllString(cmds[i], "${1}"+py+"${2}")
+		}
+	}
 	return shellChainArgv(h, cmds...)
+}
+
+// barePythonRe finds the bare word python where a command starts: at the start of the line or after ; & | ( { or a
+// newline, with any VAR=value words in front. A path such as .venv/bin/python is not matched.
+var barePythonRe = regexp.MustCompile(`((?:^|[;&|({\n])\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)python(\s|$)`)
+
+// nodePython3 is "python3" for a node that is not Windows and reports its Python under that name: many Linux and
+// macOS machines have no plain "python", and planners write it anyway, so a test command would end in
+// "python: not found". "" leaves commands as written.
+func nodePython3(h *Hello) string {
+	if h == nil || h.OS == "windows" {
+		return ""
+	}
+	for _, t := range h.Tools {
+		if t.Name == "python" && t.Cmd == "python3" {
+			return "python3"
+		}
+	}
+	return ""
 }
 
 func toolLabel(t ToolInfo) string {
