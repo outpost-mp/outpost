@@ -171,6 +171,8 @@ class H(BaseHTTPRequestHandler):
             text, finish = "This answer is long and gets cut off right he", "length"  # auto-continue (chatthink.py)
         elif user.startswith("Please continue from exactly") and any("length test" in str(m.get("content")) for m in body["messages"]):
             text = "re, then carries on to the end."
+        elif "readme sample" in user:
+            text = MARKDOWN_SAMPLE.split("\n<script>")[0]  # the same answer without the must-stay-text HTML line (shots.py)
         elif "markdown sample" in user:
             text = MARKDOWN_SAMPLE  # the chat page's markdown test (chatmd.py)
         elif "```html" in user or "```mermaid" in user:
