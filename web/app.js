@@ -83,8 +83,72 @@ function setHTML(el, html) {
   if (typeof el === 'string') el = $(el);
   if (el._h === html) { el._pend = undefined; return; }
   if (Date.now() - selForce > 1500 && selectionIn(el)) { el._pend = html; selWaiting.add(el); return; }
-  el.innerHTML = html; el._h = html; el._pend = undefined; selWaiting.delete(el);
+  swapHTML(el, html); el._h = html; el._pend = undefined; selWaiting.delete(el);
 }
+// Redraws keep what the user was doing in a table: its sideways scroll and any menu or list opened in it
+// (a details with data-keep). Polling redraws a table whenever a row changes, such as a download's progress.
+function swapHTML(el, html) {
+  const wraps = el.querySelectorAll('.table-wrap'), scroll = [...wraps].map((w) => w.scrollLeft);
+  const open = [...el.querySelectorAll('details[open][data-keep]')].map((d) => d.dataset.keep);
+  el.innerHTML = html;
+  initColResize(el);
+  if (scroll.some((x) => x)) el.querySelectorAll('.table-wrap').forEach((w, i) => { if (scroll[i]) w.scrollLeft = scroll[i]; });
+  if (open.length) el.querySelectorAll('details[data-keep]').forEach((d) => { if (open.includes(d.dataset.keep)) d.open = true; });
+}
+// Resizable columns: a table with data-resize="<name>" gets a grip on each header's right edge. Widths are kept per
+// browser (localStorage outpost.cols.<name>); double-click a grip to go back to automatic widths.
+function colWidthsKey(t) { return 'outpost.cols.' + t.dataset.resize; }
+function applyColWidths(t) {
+  let w = null; try { w = JSON.parse(localStorage.getItem(colWidthsKey(t)) || 'null'); } catch (e) { w = null; }
+  const ths = [...t.querySelectorAll('thead th')];
+  if (!Array.isArray(w) || w.length !== ths.length) { t.style.tableLayout = t.style.width = ''; ths.forEach((th) => { th.style.width = ''; }); return; }
+  ths.forEach((th, i) => { th.style.width = w[i] + 'px'; });
+  t.style.tableLayout = 'fixed'; t.style.width = w.reduce((a, b) => a + b, 0) + 'px';
+}
+function initColResize(root) {
+  root.querySelectorAll('table[data-resize]').forEach((t) => {
+    t.querySelectorAll('thead th').forEach((th, i, all) => {
+      if (i === all.length - 1 || th.querySelector('.col-grip')) return;
+      const g = document.createElement('span'); g.className = 'col-grip'; g.title = 'Drag to resize. Double-click for automatic widths.';
+      g.setAttribute('aria-hidden', 'true'); th.appendChild(g);
+    });
+    applyColWidths(t);
+  });
+}
+document.addEventListener('pointerdown', (e) => {
+  const g = e.target.closest && e.target.closest('.col-grip'); if (!g) return;
+  e.preventDefault();
+  const t = g.closest('table'), ths = [...t.querySelectorAll('thead th')], i = ths.indexOf(g.parentElement);
+  const w = ths.map((th) => th.getBoundingClientRect().width), x0 = e.clientX, w0 = w[i];
+  const set = () => { try { localStorage.setItem(colWidthsKey(t), JSON.stringify(w.map(Math.round))); } catch (err) { /* private mode: widths last until the next redraw */ } applyColWidths(t); };
+  const move = (ev) => { w[i] = Math.max(48, w0 + ev.clientX - x0); set(); };
+  const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); document.body.classList.remove('col-resizing'); };
+  document.body.classList.add('col-resizing');
+  addEventListener('pointermove', move); addEventListener('pointerup', up);
+});
+document.addEventListener('dblclick', (e) => {
+  const g = e.target.closest && e.target.closest('.col-grip'); if (!g) return;
+  const t = g.closest('table'); try { localStorage.removeItem(colWidthsKey(t)); } catch (err) { /* nothing kept */ }
+  applyColWidths(t);
+});
+// A menu in a table that scrolls sideways: placed with position: fixed under its button, so it is not clipped and
+// the table keeps its scroll. Scrolling anything else closes it, because a fixed menu would no longer sit under the button.
+function placeTableMenu(d) {
+  const wrap = d.closest('.table-wrap'), list = d.querySelector(':scope > .menu-list, :scope > .holders-list');
+  if (!wrap || !list) return;
+  wrap.classList.toggle('hscroll', wrap.scrollWidth > wrap.clientWidth + 1);
+  if (!wrap.classList.contains('hscroll')) { list.style.top = list.style.left = list.style.right = ''; return; }
+  const r = d.querySelector('summary').getBoundingClientRect();
+  list.style.right = 'auto';
+  list.style.left = Math.max(8, Math.min(r.right - list.offsetWidth, innerWidth - list.offsetWidth - 8)) + 'px';
+  const below = r.bottom + 4, h = list.offsetHeight;
+  list.style.top = (below + h > innerHeight - 8 && r.top - h - 4 > 8 ? r.top - h - 4 : below) + 'px';
+}
+document.addEventListener('toggle', (e) => { const d = e.target; if (d.open && d.closest && d.closest('.table-wrap')) placeTableMenu(d); }, true);
+document.addEventListener('scroll', (e) => {
+  document.querySelectorAll('.table-wrap.hscroll details[open]').forEach((d) => { if (!(e.target instanceof Node) || !d.contains(e.target)) d.open = false; });
+}, true);
+addEventListener('resize', () => document.querySelectorAll('.table-wrap.hscroll details[open]').forEach((d) => { d.open = false; }));
 const nodeName = (n) => n.name || (n.hello && n.hello.hostname) || n.id;
 const nodeById = (id) => state && state.nodes.find((n) => n.id === id);
 

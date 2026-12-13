@@ -56,10 +56,17 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	// them under the lock, and reading them after it was a data race.
 	modelsJSON, _ := json.Marshal(models)
 	rtsJSON, _ := json.Marshal(rts)
+	dlShare := "" // the network folder that Store on controller downloads into (placeDownloadLocked), if one is marked
+	for _, sh := range c.settings.ModelShares {
+		if sh.Downloads {
+			dlShare = sh.ID
+			break
+		}
+	}
 	c.mu.Unlock()
 	writeJSONGzip(w, r, 200, map[string]any{"catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
 		"fits": fits, "catalog_fits": catFits, "suggested": suggestCoding(cat, catFits, 4), "advice": advice, "recommended": recommended,
-		"disk_free": diskFree(c.modelsStoreDir()), "found": c.foundModels(), "share_names": c.shareNames()})
+		"disk_free": diskFree(c.modelsStoreDir()), "found": c.foundModels(), "share_names": c.shareNames(), "download_share": dlShare})
 }
 
 // startModelWorkLocked resolves a direct model's files on Hugging Face, or
