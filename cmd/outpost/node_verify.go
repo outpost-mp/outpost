@@ -5,6 +5,12 @@ package main
 // SHA-256 recorded when they arrived, which catches disk corruption. A model
 // is also checked right before it is loaded if the background pass has not got
 // to it yet. A model that fails is deleted so the controller can send it again.
+//
+// Hashing a large model takes minutes, and a node that follows every build gets
+// a new version many times a day: each update then held the first load of every
+// model until its hash was done (six silent minutes for an 18 GB model on the
+// lab). So a model whose files have the same size and modification time as at
+// its last check is not hashed again within verifyEvery, whatever the version.
 
 import (
 	"encoding/json"
@@ -13,7 +19,60 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+// verifyEvery is how long a check stays good for files that have not changed since (size and modification time).
+const verifyEvery = 7 * 24 * time.Hour
+
+// verifyStamp is when a model was last hashed and what its files looked like then.
+type verifyStamp struct {
+	At  int64  `json:"at"`
+	Sig string `json:"sig"`
+}
+
+func (n *Node) stampPath() string { return filepath.Join(n.modelsDir(), ".verified-at.json") }
+
+func (n *Node) readStamps() map[string]verifyStamp {
+	m := map[string]verifyStamp{}
+	if b, err := os.ReadFile(n.stampPath()); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// modelSig is the size and modification time of each file of a model, or "" when one cannot be read.
+func (n *Node) modelSig(name string) string {
+	m, err := n.modelManifest(name)
+	if err != nil || len(m.Files) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, f := range m.Files {
+		if !validName(f.Path) {
+			return ""
+		}
+		st, err := os.Stat(filepath.Join(n.modelsDir(), name, f.Path))
+		if err != nil {
+			return ""
+		}
+		fmt.Fprintf(&b, "%s:%d:%d;", f.Path, st.Size(), st.ModTime().UnixNano())
+	}
+	return b.String()
+}
+
+// verifiedFresh reports that a model needs no hashing now: this version checked it, or an earlier one did within
+// verifyEvery and the files are as they were then.
+func (n *Node) verifiedFresh(name string) bool {
+	if n.readVerified()[name] == Version {
+		return true
+	}
+	st, ok := n.readStamps()[name]
+	if !ok || st.Sig == "" || time.Since(time.Unix(st.At, 0)) > verifyEvery || time.Unix(st.At, 0).After(time.Now().Add(time.Hour)) {
+		return false
+	}
+	return st.Sig == n.modelSig(name)
+}
 
 // verifiedPath records, per model, the Outpost version that last verified it.
 func (n *Node) verifiedPath() string { return filepath.Join(n.modelsDir(), ".verified.json") }
@@ -35,14 +94,25 @@ func (n *Node) markVerified(name string, set bool) {
 	}
 	b, _ := json.Marshal(m)
 	_ = writeFileAtomic(n.verifiedPath(), b, 0o644)
+	st := n.readStamps()
+	if sig := n.modelSig(name); set && sig != "" {
+		st[name] = verifyStamp{At: time.Now().Unix(), Sig: sig}
+	} else {
+		delete(st, name)
+	}
+	b, _ = json.Marshal(st)
+	_ = writeFileAtomic(n.stampPath(), b, 0o644)
 }
 
 // verifyModel hashes the files of one model unless this version already did.
 // A mismatch removes the model and returns an error naming the file.
 func (n *Node) verifyModel(name string) error {
+	if n.verifiedFresh(name) { // before the lock: a load must not wait behind the background pass hashing another model
+		return nil
+	}
 	n.verifyMu.Lock()
 	defer n.verifyMu.Unlock()
-	if n.readVerified()[name] == Version {
+	if n.verifiedFresh(name) {
 		return nil
 	}
 	m, err := n.modelManifest(name)
@@ -56,6 +126,7 @@ func (n *Node) verifyModel(name string) error {
 	for _, f := range m.Files {
 		total += f.Bytes
 	}
+	log.Printf("checking model %s against its recorded SHA-256 (%.1f GB); a load of it waits for this", name, float64(total)/1e9)
 	n.opStatus("model.verify", name, "verifying", 0, total, "")
 	for _, f := range m.Files {
 		if !validName(f.Path) {
@@ -88,7 +159,7 @@ func (n *Node) verifyModel(name string) error {
 // verifyModelsBackground checks every stored model once per version.
 func (n *Node) verifyModelsBackground() {
 	for _, mi := range n.listModels() {
-		if n.readVerified()[mi.Name] == Version || n.protectedModels()[mi.Name] {
+		if n.verifiedFresh(mi.Name) || n.protectedModels()[mi.Name] {
 			continue // protected: loaded or copying; load() checks before start
 		}
 		if err := n.verifyModel(mi.Name); err != nil {

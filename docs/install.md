@@ -486,7 +486,9 @@ node, with the reason and a one-click **Load**. How it is chosen:
    **Integrity re-check:** after a node starts on a new Outpost version it hashes each stored model once in the
    background and compares it with the SHA-256 recorded when the model arrived (a model about to load is checked
    first). A mismatch means the file is corrupt on disk: the node deletes that model and reports it, and loading
-   it again fetches a fresh copy.
+   it again fetches a fresh copy. A model whose files have the same size and modification time as at a check in
+   the last 7 days is not hashed again after an update, so a node that follows every build does not hold its
+   first load for minutes each time; `node.log` says when a load waits for a check.
    **Node-to-node copies:** if another online node already holds the model, the new node copies it from up
    to 3 such nodes over the LAN (TCP port 8444, 64 MiB chunks, resumable) instead of downloading again or
    pulling it from the controller. The controller supplies the expected SHA-256, the peers' certificate
