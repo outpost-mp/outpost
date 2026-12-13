@@ -244,7 +244,9 @@ def web_search(x):
     _, _, a = new_chat(x, "web search", "Search the web: what is the current stable version of the Go programming language? Give the version and the page you read.")
     t = trail(a).lower()
     assert "search" in t or "http" in text_of(a), f"the answer shows no web search (trail: {t[:200]}; answer: {text_of(a)[:200]!r})"
-    expect(a, "go")
+    # The answer must hold a Go version number (1.2x or later), not only the word "go".
+    import re
+    assert re.search(r"\b1\.[2-9]\d(\.\d+)?\b", text_of(a)), f"the answer names no Go version: {text_of(a)[:200]!r} (trail: {t[:200]})"
 
 
 @check("live.code-network", "live")
