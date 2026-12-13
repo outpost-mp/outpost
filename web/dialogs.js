@@ -264,7 +264,7 @@ document.addEventListener('change', async (e) => {
   }
   const diff = e.target.closest('[data-diff]');
   if (diff) {
-    try { await post(`/api/tasks/${curTask()}/difficulty`, { subtask: diff.dataset.diff, difficulty: diff.value }); } catch (err) { toast(err.message); }
+    try { await post(`/api/tasks/${curTask()}/difficulty`, { subtask: diff.dataset.diff, difficulty: diff.value }); [...diff.options].forEach((o) => { o.defaultSelected = o.value === diff.value; }); } catch (err) { toast(err.message); const was = [...diff.options].find((o) => o.defaultSelected); if (was) diff.value = was.value; }
     return;
   }
   const tier = e.target.closest('[data-tier]');

@@ -81,7 +81,7 @@ async function openPjShare(id) {
     if (!$('pj-share-who').value) { toast('Pick a person'); return; }
     try { await post(`/api/projects/${encodeURIComponent(id)}/share`, { user_id: $('pj-share-who').value, role: $('pj-share-role').value }); await again(); } catch (e) { toast(e.message, 4000); }
   };
-  b.querySelectorAll('[data-share-role]').forEach((s) => { s.onchange = async () => { try { await post(`/api/projects/${encodeURIComponent(id)}/share`, { user_id: s.dataset.shareRole, role: s.value }); toast('Saved'); } catch (e) { toast(e.message, 4000); } }; });
+  b.querySelectorAll('[data-share-role]').forEach((s) => { s.onchange = async () => { try { await post(`/api/projects/${encodeURIComponent(id)}/share`, { user_id: s.dataset.shareRole, role: s.value }); toast('Saved'); [...s.options].forEach((o) => { o.defaultSelected = o.value === s.value; }); } catch (e) { toast(e.message, 4000); const was = [...s.options].find((o) => o.defaultSelected); if (was) s.value = was.value; } }; });
   b.querySelectorAll('[data-share-rm]').forEach((x) => { x.onclick = async () => { try { await api(`/api/projects/${encodeURIComponent(id)}/share/${encodeURIComponent(x.dataset.shareRm)}`, { method: 'DELETE' }); await again(); } catch (e) { toast(e.message, 4000); } }; });
   $('pj-share-done').onclick = () => closeModal('modal-pj-share');
   openModal('modal-pj-share');

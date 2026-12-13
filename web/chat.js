@@ -727,9 +727,10 @@ $('chat-msgs').addEventListener('click', (e) => { const cl = e.target.closest('[
   chatAct(e.target); });
 $('chat-msgs').addEventListener('change', (e) => {
   const sel = e.target.closest('[data-tryon]');
-  if (sel && sel.value) chatDo('regenerate', { msg_id: sel.dataset.tryon, node: sel.value });
+  // These selects are menus: put "Try on…" back at once, so a refused answer never leaves a node shown as picked.
+  if (sel && sel.value) { const node = sel.value; sel.value = ''; chatDo('regenerate', { msg_id: sel.dataset.tryon, node }); }
   const nd = e.target.closest('[data-need]');
-  if (nd && nd.value) chatDo('regenerate', { msg_id: nd.dataset.need, need: nd.value });
+  if (nd && nd.value) chatDo('regenerate', { msg_id: nd.dataset.need, need: nd.value }).then((ok) => { if (!ok && nd.isConnected) { const was = [...nd.options].find((o) => o.defaultSelected); if (was) nd.value = was.value; } });
 });
 // Reactions on an answer (chat_react.go): right-click (or long-press) an answer for the menu.
 const CHAT_GOOD = ['👍', '❤️', '🎉'], CHAT_BAD = ['👎', '😕'];
@@ -829,7 +830,7 @@ async function chatAct(t) {
   else if (b('instr')) chatInstrOpen();
 }
 async function chatDo(what, body) {
-  try { await post(`/api/chats/${chatCur.id}/${what}`, body); await chatLoad(chatCur.id); chatListChanged(); } catch (e) { toast(e.message); chatRender(); }
+  try { await post(`/api/chats/${chatCur.id}/${what}`, body); await chatLoad(chatCur.id); chatListChanged(); return true; } catch (e) { toast(e.message); chatRender(); return false; }
 }
 async function chatInstrOpen() {
   let val = chatCur ? chatCur.instructions || '' : chatPendingInstr;
