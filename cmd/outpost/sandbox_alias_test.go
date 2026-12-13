@@ -36,6 +36,9 @@ func TestMain(m *testing.M) {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "pdf-text" {
+		if os.Getenv("OUTPOST_TEST_PDF_HANG") == "1" {
+			select {} // stands in for a parser loop, so docextract_pdf_test.go can check the child is killed
+		}
 		runPDFText()
 		return
 	}
