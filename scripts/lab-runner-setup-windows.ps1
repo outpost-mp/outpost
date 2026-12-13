@@ -219,15 +219,27 @@ if (-not (Test-Path -LiteralPath $conf)) {
         if (Test-Path -LiteralPath $conf) { $text = Get-Content -LiteralPath $conf -Raw }
     }
     if (-not $text -or -not $text.Trim()) { Die "could not create the runner config (this gitea-runner has neither 'generate-config' nor 'config init')" }
-    # Host jobs keep their folders under the runner folder, not SYSTEM's profile.
-    $work = (Join-Path $RunnerDir 'work') -replace '\\', '/'
-    if ($text -match '(?m)^(\s*)workdir_parent:.*$') {
-        $text = [regex]::Replace($text, '(?m)^(\s*)workdir_parent:.*$', ('${1}workdir_parent: ' + $work))
-    } else {
-        Write-Host "note: no host.workdir_parent in the generated config; jobs will use the runner's default folder" -ForegroundColor Yellow
-    }
     [IO.File]::WriteAllText($conf, $text, (New-Object Text.UTF8Encoding($false)))
 }
+# Host jobs must keep their folders under the runner folder, not in SYSTEM's profile: there Windows reports
+# the path as both C:\Windows\system32 and C:\Windows\System32, and git's case-sensitive includeIf then drops
+# the checkout action's auth header, so every checkout of a private mirror fails with "could not read Username".
+# Checked on every run, so running this script again fixes a runner set up by an older copy.
+$text = Get-Content -LiteralPath $conf -Raw
+$work = (Join-Path $RunnerDir 'work') -replace '\\', '/'
+$line = 'workdir_parent: ' + $work
+$fixed = $text
+if ($text -match '(?m)^[ \t]+workdir_parent:.*$') {
+    $fixed = [regex]::Replace($text, '(?m)^([ \t]+)workdir_parent:.*$', ('${1}' + $line))
+} elseif ($text -match '(?m)^host:[ \t]*\r?$') {
+    $fixed = [regex]::Replace($text, '(?m)^host:[ \t]*\r?$', ("host:`n  " + $line), 1)
+} else {
+    $fixed = $text.TrimEnd() + "`n`nhost:`n  " + $line + "`n"
+}
+if ($fixed -ne $text) {
+    [IO.File]::WriteAllText($conf, $fixed, (New-Object Text.UTF8Encoding($false)))
+    Write-Host "set host.workdir_parent to $work"
+} else { Write-Host "host.workdir_parent is $work" }
 Write-Host "config: $conf"
 
 # ---- registration ----------------------------------------------------------------------------------
@@ -265,6 +277,9 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
     -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 Register-ScheduledTask -ErrorAction Stop -TaskName 'Gitea runner' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+# Restart it so a changed config or exe is picked up (a job running right now is stopped).
+Stop-ScheduledTask -TaskName 'Gitea runner' -ErrorAction SilentlyContinue
+Get-Process -Name 'gitea-runner' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-ScheduledTask -TaskName 'Gitea runner'
 Start-Sleep -Seconds 3
 if (-not (Get-Process -Name 'gitea-runner' -ErrorAction SilentlyContinue)) { Die ('the runner did not start; run it by hand to see why: & "' + $exe + '" daemon --config "' + $conf + '"') }
