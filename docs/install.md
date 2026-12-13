@@ -356,6 +356,15 @@ models (Qwen3.5, Qwen3.6, Qwen3.8, Gemma 4, gpt-oss) need a current llama.cpp bu
   network. Uses controller space; nodes need no internet.
 
 You can switch later: **Free controller space** or **Store on controller** on the library row.
+**Store all on controller** (above the library, shown while any model is downloaded by nodes) does the same for every
+such model at once, after a confirm that shows the total size and the controller's free space; with a network folder
+marked *Download here* they go into that folder instead. vLLM folder models and models from a web address or an upload
+are left as they are.
+
+The library table fits a desktop window: the row buttons stack, and a model held by more than one node shows a
+**N nodes** chip that opens the list. Drag the edge of a column heading to resize it; the widths are kept in this
+browser, and double-clicking an edge goes back to automatic widths. On a narrow window the table scrolls sideways and
+keeps its place when a download's progress updates or a **⋯** menu opens.
 
 **Download models from.** Settings → Models → *Advanced: where models are downloaded from* replaces `huggingface.co` for the controller and every node (a mirror, a caching proxy, a copy inside your company). Empty keeps Hugging Face. The address must serve the same API and file paths as Hugging Face. Your Hugging Face token is only sent to huggingface.co, never to the address you set, so a gated model cannot be fetched through a mirror that does not serve it openly. Downloads are still checked against the SHA-256 the server publishes. The address is yours to trust: whatever it serves ends up on your nodes. ModelScope has a different API and is not supported. Nodes on an older version refuse a mirror address until updated. The model catalog needs no mirror: the controller keeps the last good catalog it verified in its data folder.
 

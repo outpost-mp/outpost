@@ -1681,7 +1681,22 @@ pre.code .pj-hl { background: var(--tint); display: inline-block; min-width: 100
 .nf .chip.on { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-ink); }
 .nf .chip.on i { color: inherit; opacity: .8; }
 .nf-count { margin: 0 0 8px; }
-#models-list td:nth-child(2), #models-list td:nth-child(4) { white-space: nowrap; }
+#models-list td:nth-child(2) { white-space: nowrap; }
+/* Model library fits a desktop width: Stored puts the network folder's name over a quieter "network folder" line, Status and On nodes stay narrow, and the row
+   buttons stack (the main Load button on top), so the actions column is never cut off. */
+#models-list td.mstat { min-width: 120px; max-width: 170px; }
+#models-list td:first-child { min-width: 240px; } #models-list td:first-child > .sub { overflow-wrap: anywhere; }
+#models-list td.mstore { max-width: 190px; } #models-list td.mstore > span { display: inline-block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; vertical-align: middle; }
+#models-list .holder1 { display: inline-block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+#models-list .macts { max-width: 210px; margin-left: auto; }
+#models-list .macts > button { white-space: nowrap; }
+#models-list .macts > .primary { order: -1; }
+table[data-resize] th { position: relative; }
+table[data-resize][style*="fixed"] td { overflow-wrap: anywhere; } table[data-resize][style*="fixed"] td .pill { white-space: normal; }
+.col-grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 1; touch-action: none; }
+.col-grip::after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 3px; width: 2px; border-radius: 1px; background: var(--line); opacity: 0; }
+th:hover > .col-grip::after, .col-resizing .col-grip::after { opacity: 1; }
+body.col-resizing { cursor: col-resize; user-select: none; }
 .upd-banner { display: flex; align-items: center; gap: 10px; font-size: 12.5px; padding: 7px 12px; border-radius: 8px; background: var(--tint); margin: 0 0 10px; flex-wrap: wrap; }
 .small-link { font-size: 12.5px; }
 .nv-row.dn { grid-template-columns: 18px minmax(120px, 1.1fr) 130px minmax(150px, 1.4fr) 200px 76px 80px; gap: 12px; padding: 0 12px; min-height: 36px; font-size: 12.5px; }
@@ -1721,7 +1736,10 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 .menu-list a:hover { background: var(--tint); }
 .card-actions details.menu { position: relative; }
 .card-actions details.menu .menu-list { top: auto; bottom: calc(100% + 4px); left: 0; right: auto; } /* opens upward: the result card is the last thing above the composer */
-.table-wrap:has(details[open]) { overflow: visible; } .table-wrap:has(details[open]) table { overflow: visible; }
+/* An open menu in a table must not be clipped. A table that fits lets it overflow; one that scrolls sideways keeps
+   its scroll (switching overflow would jump it back to the left) and the menu is placed with position: fixed (app.js). */
+.table-wrap:not(.hscroll):has(details[open]) { overflow: visible; } .table-wrap:not(.hscroll):has(details[open]) table { overflow: visible; }
+.table-wrap.hscroll details[open] > .menu-list, .table-wrap.hscroll details[open] > .holders-list { position: fixed; }
 .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .clamp.open { display: block; }
 .more-link { font-size: 12px; margin: 0 0 6px; display: inline-block; }

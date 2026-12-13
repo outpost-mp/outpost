@@ -358,6 +358,16 @@ document.addEventListener('click', async (e) => {
         toast(bad ? `Started on ${fits.length - bad} node(s); ${bad} failed to start` : `Loading on ${fits.map((f) => f.name).join(', ')}; progress shows on the node cards`); break;
       }
       case 'hf-add': { const g = hfGroups[+el.dataset.i]; await post('/api/models', { repo: hfRepo, files: g.files, mmproj: ($('hf-mmproj') || {}).value || '', storage: el.dataset.storage }); toast(el.dataset.storage === 'direct' ? 'Added. Nodes download it when you load it.' : 'Downloading to the controller'); break; }
+      case 'model-store-all': {
+        const list = storeAllList(); if (!list.length) break;
+        const total = list.reduce((a, m) => a + (m.bytes_total || 0), 0);
+        const dl = models.download_share ? ((models.share_names || {})[models.download_share] || 'a network folder') : '';
+        const room = dl ? `They go into the network folder ${dl}.` : `The controller has ${bytes(models.disk_free)} free.${total > models.disk_free ? ' That is not enough for all of them: the downloads that do not fit will fail.' : ''}`;
+        if (!await askConfirm(`Download ${list.length} model${list.length > 1 ? 's' : ''} (${bytes(total)} in all) ${dl ? 'into ' + dl : 'to the controller'}, so nodes copy them over your network instead of from Hugging Face? ${room} Copies already on nodes stay.`)) break;
+        let ok = 0, fail = '';
+        for (const m of list) { try { await post(`/api/models/${encodeURIComponent(m.name)}/store`); ok++; } catch (err) { fail = fail || `${m.name}: ${err.message}`; } }
+        toast(`Downloading ${ok} model${ok === 1 ? '' : 's'} ${dl ? 'to ' + dl : 'to the controller'}${fail ? `. Not started: ${fail}` : ''}`, fail ? 7000 : 3000); break;
+      }
       case 'model-store': await post(`/api/models/${encodeURIComponent(el.dataset.name)}/store`); toast('Downloading to the controller'); break;
       case 'model-release': if (await askConfirm(`Copy ${el.dataset.name} to a node, then delete it from the controller? It stays in the library; other nodes copy it from that node (or download it from Hugging Face if that node is gone).`)) { const r = await post(`/api/models/${encodeURIComponent(el.dataset.name)}/release`); toast(r && r.pushed ? `Copying to ${r.node}; the controller copy is freed when it arrives` : `Freed controller space; ${r && r.node} already has it`); } break;
       case 'model-unstore': if (await askConfirm(`Delete ${el.dataset.name}'s files from the controller? It stays in the library; nodes that need it download it from Hugging Face. Copies already on nodes stay.`)) { await post(`/api/models/${encodeURIComponent(el.dataset.name)}/unstore`); toast('Freed controller space'); } break;

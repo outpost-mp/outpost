@@ -47,33 +47,35 @@ function openPick(name, isCatalog) {
   openModal('modal-pick');
 }
 const isDirect = (m) => m.storage === 'direct';
+// Models that Store all on controller would download: the same ones that show a Store on controller item.
+const storeAllList = () => ((models && models.models) || []).filter((m) => isDirect(m) && m.status === 'ready' && !m.format && !m.source);
 function storageLabel(m) {
   if (m.share) {
     const where = esc(((models && models.share_names) || {})[m.share] || 'a removed folder');
-    return m.source === 'share' ? `<span title="Kept in this network folder; nodes copy it from the controller, which reads it from there">${where} (network folder)</span>`
-      : `<span title="Downloaded into this network folder; nodes copy it from the controller, which reads it from there">${where} (network folder)</span>`;
+    return `<span title="${m.source === 'share' ? 'Kept in this network folder' : 'Downloaded into this network folder'}; nodes copy it from the controller, which reads it from there">${where}<div class="sub">network folder</div></span>`;
   }
-  if (m.source === 'url') return '<span title="Downloaded from a web address to the controller; nodes copy it from there">On controller (from URL)</span>';
-  if (m.source === 'upload') return '<span title="Uploaded through this page; nodes copy it from the controller">On controller (uploaded)</span>';
+  if (m.source === 'url') return '<span title="Downloaded from a web address to the controller; nodes copy it from there">On controller<div class="sub">from URL</div></span>';
+  if (m.source === 'upload') return '<span title="Uploaded through this page; nodes copy it from the controller">On controller<div class="sub">uploaded</div></span>';
   return isDirect(m) ? '<span title="Each node downloads it from Hugging Face when you load it">Nodes download</span>'
     : '<span title="Downloaded once to the controller and copied to nodes over your network">On controller</span>';
 }
 const FIT_TEXT = { vram: 'fits in VRAM', split: 'split VRAM + RAM (slower)', ram: 'runs on CPU', no: 'does not fit' };
 const FIT_CLS = { vram: 'st-done', split: 'st-loading', ram: 'st-loading', no: 'st-failed' };
-function fitBadges(fits) {
+function fitBadges(fits, max = 6) {
   if (!fits || !fits.length) return '';
-  if (fits.length > 6) { // many nodes: one badge per kind of fit, the node names in the hover text
+  if (fits.length > max) { // many nodes: one badge per kind of fit, the node names in the hover text
     const kinds = ['vram', 'split', 'ram', 'no'].map((k) => [k, fits.filter((f) => f.fit === k)]).filter(([, l]) => l.length);
     return `<div class="fit-badges u23">${kinds.map(([k, l]) => `<span class="pill ${FIT_CLS[k]}" title="${esc(l.map((f) => f.name).join(', '))}">${FIT_TEXT[k]} on ${l.length}</span>`).join('')}</div>`;
   }
   return `<div class="fit-badges u23">${fits.map((f) => `<span class="pill ${FIT_CLS[f.fit]}" title="${esc(f.name)}: ${FIT_TEXT[f.fit]}; needs about ${bytes(f.need_bytes)}${f.online ? '' : ' (node offline)'}">${esc(f.name)} · ${FIT_TEXT[f.fit]}</span>`).join('')}</div>`;
 }
 // Library row buttons: Load stays visible; the rest fold into a ⋯ menu once there are more than two.
-function rowActs(acts) {
+// key names the ⋯ menu so it stays open when the table is redrawn (setHTML keeps details with data-keep open).
+function rowActs(acts, key) {
   if (acts.length <= 2) return acts.join('');
   const keep = acts.filter((a) => /primary|data-act="pick-model"|model-retry|model-resume|model-pause/.test(a) && !/danger/.test(a)).slice(0, 2);
   const rest = acts.filter((a) => !keep.includes(a));
-  return keep.join('') + `<details class="menu"><summary class="small" aria-label="More actions">⋯</summary><div class="menu-list">${rest.join('')}</div></details>`;
+  return keep.join('') + `<details class="menu"${key ? ` data-keep="${key}"` : ''}><summary class="small" aria-label="More actions">⋯</summary><div class="menu-list">${rest.join('')}</div></details>`;
 }
 function renderModels() {
   if (!models) return;
@@ -81,10 +83,13 @@ function renderModels() {
   setHTML('models-disk', `${bytes(models.disk_free)} free on the controller`);
   const holders = (name) => state.nodes.filter((n) => n.hello && (n.hello.models || []).some((m) => m.name === name)).map(nodeName);
   const list = models.models;
+  const toStore = storeAllList(), dl = models.download_share ? ((models.share_names || {})[models.download_share] || 'a network folder') : '';
+  $('store-all').classList.toggle('hidden', !toStore.length);
+  $('store-all').title = toStore.length ? `Download the ${toStore.length} model${toStore.length > 1 ? 's' : ''} that nodes now fetch from Hugging Face ${dl ? 'into ' + dl : 'to the controller'} once, so nodes copy them over your network` : '';
   setHTML('models-list', !list.length ? `<div class="empty">No models yet. Pick one below.</div>` :
-    `<div class="table-wrap"><table><thead><tr><th>Model</th><th>Size</th><th>Tier</th><th>Stored</th><th>Status</th><th>On nodes</th><th></th></tr></thead><tbody>${list.map((m) => {
+    `<div class="table-wrap"><table data-resize="models"><thead><tr><th>Model</th><th>Size</th><th>Tier</th><th>Stored</th><th>Status</th><th>On nodes</th><th></th></tr></thead><tbody>${list.map((m) => {
       const pct = m.bytes_total ? 100 * m.bytes_done / m.bytes_total : 0;
-      const status = m.status === 'downloading' ? `<div class="prog"><span>downloading to controller ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}</div>`
+      const status = m.status === 'downloading' ? `<div class="prog"><span>downloading to ${m.share ? 'network folder' : 'controller'} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}</div>`
         : m.status === 'paused' ? `<div class="prog"><span>${pill('paused', 'paused')} at ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}${m.error ? `<span class="muted">${esc(m.error)}</span>` : ''}</div>`
         : m.status === 'uploading' && m.source === 'disk' ? pill('loading', 'checking files')
         : m.status === 'uploading' && m.source === 'share' ? `<div class="prog"><span>${pill('loading', 'checking files')} ${m.hashing && m.bytes_done ? bytes(m.bytes_done) + ' of ' + bytes(m.bytes_total) : '<span class="muted">waiting for its turn</span>'}</span>${bar(pct, 'good')}</div>`
@@ -107,8 +112,8 @@ function renderModels() {
       if ((!(m.embedding || m.rerank) || m.sampling) && !hf) acts.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
       acts.push(`<button class="small" data-act="model-pin" data-name="${nm}" data-pinned="${m.pinned ? '' : '1'}" title="${m.pinned ? 'Unpin: a node may remove it to make room when its disk is full' : 'Pin: never removed from a node to make room'}">${m.pinned ? 'Unpin' : 'Pin'}</button>`);
       acts.push(`<button class="small danger" data-act="model-delete" data-name="${nm}">${['downloading', 'paused', 'uploading'].includes(m.status) ? 'Cancel' : 'Remove'}</button>`);
-      return `<tr><td><b>${esc(m.label || m.name)}</b>${m.vision ? ' <span class="pill st-ready" title="Reads images: loaded with its vision projector">Vision</span>' : ''}${hf ? ' <span class="pill st-pending" title="A Hugging Face folder model. vLLM runs it, on nodes where vLLM is installed. Load it from such a node\'s Change… dialog on the Nodes page.">vLLM</span>' : ''}${m.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases">Embedding</span>' : ''}${m.rerank ? ' <span class="pill st-pending" title="Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${m.pinned ? ' <span class="pill st-pending" title="Pinned: never removed from a node to make room. Unpin it from the ⋯ menu.">Pinned</span>' : ''}${m.source === 'url' || m.source === 'upload' ? ` <span class="pill st-pending" title="${m.source === 'url' ? 'Downloaded from a web address' : 'Uploaded from your computer'}">${m.source === 'url' ? 'From URL' : 'Uploaded'}</span>` : ''}${m.share ? ' <span class="pill st-pending" title="Its files are in a network folder (Settings → Models)">Network folder</span>' : ''}${m.offline ? ' <span class="pill st-failed" title="The network folder is not responding">Folder offline</span>' : ''}${m.sampling ? ' <span class="pill st-pending" title="Custom sampler settings are set for this model">Custom sampling</span>' : ''}${recFor(m.name)}<div class="sub u22">${esc(m.repo)}</div>${m.status === 'ready' ? fitBadges((models.fits || {})[m.name]) : ''}</td><td>${m.bytes_total ? bytes(m.bytes_total) : '—'}</td><td>${m.embedding ? '<span class="muted">—</span>' : `<select class="small" data-tier="${nm}" aria-label="Model strength" title="Used to route hard subtasks to the strongest model">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td><td>${storageLabel(m)}</td><td>${status}</td>
-        <td>${!h.length ? '<span class="muted">none</span>' : h.length <= 3 ? h.map(esc).join(', ') : `<details class="holders"><summary>${h.length} nodes</summary><div class="holders-list">${h.map(esc).join('<br>')}</div></details>`}</td><td class="r"><div class="btns u24">${rowActs(acts)}</div></td></tr>`;
+      return `<tr><td><b>${esc(m.label || m.name)}</b>${m.vision ? ' <span class="pill st-ready" title="Reads images: loaded with its vision projector">Vision</span>' : ''}${hf ? ' <span class="pill st-pending" title="A Hugging Face folder model. vLLM runs it, on nodes where vLLM is installed. Load it from such a node\'s Change… dialog on the Nodes page.">vLLM</span>' : ''}${m.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases">Embedding</span>' : ''}${m.rerank ? ' <span class="pill st-pending" title="Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${m.pinned ? ' <span class="pill st-pending" title="Pinned: never removed from a node to make room. Unpin it from the ⋯ menu.">Pinned</span>' : ''}${m.source === 'url' || m.source === 'upload' ? ` <span class="pill st-pending" title="${m.source === 'url' ? 'Downloaded from a web address' : 'Uploaded from your computer'}">${m.source === 'url' ? 'From URL' : 'Uploaded'}</span>` : ''}${m.share ? ' <span class="pill st-pending" title="Its files are in a network folder (Settings → Models)">Network folder</span>' : ''}${m.offline ? ' <span class="pill st-failed" title="The network folder is not responding">Folder offline</span>' : ''}${m.sampling ? ' <span class="pill st-pending" title="Custom sampler settings are set for this model">Custom sampling</span>' : ''}${recFor(m.name)}<div class="sub u22">${esc(m.repo)}</div>${m.status === 'ready' ? fitBadges((models.fits || {})[m.name], 3) : ''}</td><td>${m.bytes_total ? bytes(m.bytes_total) : '—'}</td><td>${m.embedding ? '<span class="muted">—</span>' : `<select class="small" data-tier="${nm}" aria-label="Model strength" title="Used to route hard subtasks to the strongest model">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td><td class="mstore">${storageLabel(m)}</td><td class="mstat">${status}</td>
+        <td>${!h.length ? '<span class="muted">none</span>' : h.length === 1 ? `<span class="holder1" title="${esc(h[0])}">${esc(h[0])}</span>` : `<details class="holders" data-keep="holders:${nm}"><summary>${h.length} nodes</summary><div class="holders-list">${h.map(esc).join('<br>')}</div></details>`}</td><td class="r"><div class="btns u24 macts">${rowActs(acts, 'menu:' + nm)}</div></td></tr>`;
     }).join('')}</tbody></table></div>`);
   const found = models.found || [];
   const shareFinds = {}; found.filter((f) => f.where === 'share').forEach((f) => { (shareFinds[f.share] = shareFinds[f.share] || []).push(f); });
