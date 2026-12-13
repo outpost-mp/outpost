@@ -10,6 +10,8 @@ require (
 	golang.org/x/sys v0.51.0
 )
 
-require github.com/ledongthuc/pdf v0.0.0-20261020125853-5e46805f718e
+require github.com/ledongthuc/pdf v0.0.0-20261209143936-5d80f2d4399e
 
 require golang.org/x/image v0.49.0
+
+require golang.org/x/text v0.45.0 // indirect

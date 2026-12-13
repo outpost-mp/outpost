@@ -25,16 +25,30 @@ func tinyPDF(objs []string) []byte {
 	return b.Bytes()
 }
 
-// A page tree that lists itself as a child loops forever in the parser; the child is stopped.
-func TestPDFSelfReferencingPageTreeIsStopped(t *testing.T) {
+// A PDF that loops the parser forever is stopped: the child is killed after pdfChildTimeout.
+// The parser now bounds its own page-tree walk, so a child that never answers stands in for the next loop.
+func TestPDFChildThatHangsIsStopped(t *testing.T) {
 	old := pdfChildTimeout
 	pdfChildTimeout = 3 * time.Second
 	defer func() { pdfChildTimeout = old }()
-	d := tinyPDF([]string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [2 0 R] /Count 1 >>"})
+	t.Setenv("OUTPOST_TEST_PDF_HANG", "1")
 	start := time.Now()
-	_, _, err := extractDocument("loop.pdf", d)
+	_, _, err := extractDocument("loop.pdf", tinyPDF([]string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>"}))
 	if err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Fatalf("want a timeout error, got %v", err)
+	}
+	if time.Since(start) > 15*time.Second {
+		t.Fatalf("took %s", time.Since(start))
+	}
+}
+
+// A page tree that lists itself as a child used to loop forever in the parser; it now ends quickly with no text.
+func TestPDFSelfReferencingPageTreeEndsQuickly(t *testing.T) {
+	d := tinyPDF([]string{"<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [2 0 R] /Count 1 >>"})
+	start := time.Now()
+	text, _, _ := extractDocument("loop.pdf", d)
+	if strings.TrimSpace(text) != "" {
+		t.Fatalf("want no text, got %q", text)
 	}
 	if time.Since(start) > 15*time.Second {
 		t.Fatalf("took %s", time.Since(start))
