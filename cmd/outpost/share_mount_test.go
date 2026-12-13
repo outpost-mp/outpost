@@ -49,6 +49,7 @@ func TestShareSpecCheck(t *testing.T) {
 }
 
 func TestFstabEntryAndEdit(t *testing.T) {
+	unixOnly(t)
 	s := shareSpec{Kind: "smb", Server: "192.0.2.20", Path: "AI Models", User: "admin", Name: "nas"}
 	e := s.fstabEntry("/mnt/outpost/nas", "/etc/outpost/shares/nas.cred")
 	lines := strings.Split(strings.TrimSpace(e), "\n")

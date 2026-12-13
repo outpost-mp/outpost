@@ -489,7 +489,7 @@ func validatePlan(p *Plan) error {
 	var pats []string
 	for _, a := range p.Artifacts {
 		a = strings.TrimPrefix(strings.TrimSpace(a), "./")
-		if _, err := safeJoin("/repo", a); err != nil || a == "" {
+		if _, err := safeJoinLexical("/repo", a); err != nil || a == "" {
 			return fmt.Errorf("the artifact pattern %q is not a path inside the project", a)
 		}
 		pats = append(pats, a)

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The test binary doubles as the sandbox child, the same way the real binary
@@ -37,7 +38,9 @@ func TestMain(m *testing.M) {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "pdf-text" {
 		if os.Getenv("OUTPOST_TEST_PDF_HANG") == "1" {
-			select {} // stands in for a parser loop, so docextract_pdf_test.go can check the child is killed
+			// stands in for a parser loop, so docextract_pdf_test.go can check the child is killed. Not select{}:
+			// with nothing else running, Go on Windows reports that as a deadlock and exits at once.
+			time.Sleep(time.Hour)
 		}
 		runPDFText()
 		return

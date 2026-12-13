@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -142,7 +143,11 @@ func TestLegacyPasswordUpgrade(t *testing.T) {
 }
 
 func TestSafeJoin(t *testing.T) {
-	for _, bad := range []string{"../x", "/etc/passwd", "a/../../x", ""} {
+	bads := []string{"../x", "/etc/passwd", `\etc\passwd`, `\\server\share\x`, "a/../../x", ""}
+	if runtime.GOOS == "windows" {
+		bads = append(bads, "C:x", `C:\x`, "a.txt:stream") // drive-relative paths and alternate data streams
+	}
+	for _, bad := range bads {
 		if _, err := safeJoin("/root", bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

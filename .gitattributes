@@ -1,0 +1,3 @@
+# Keep LF line endings in every checkout, also on Windows, where Git turns core.autocrlf on by default:
+# tests read docs, vendor/modules.txt, scripts and test data byte for byte, and the release build embeds web/.
+* text=auto eol=lf

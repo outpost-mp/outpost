@@ -6,6 +6,7 @@ import (
 )
 
 func TestControllerUnitIsConfined(t *testing.T) {
+	unixOnly(t)
 	u := unitTextWith("controller", "Outpost controller", "root", "", []string{"controller", "--data", "/home/me/outpost data", "--listen", ":8443"},
 		unitOpts{Writable: []string{"/backups/50% off", "/home/me/outpost data", "relative", "/srv/b"}})
 	for _, want := range []string{unitFormatMark, "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=read-only", "PrivateTmp=yes",

@@ -45,7 +45,7 @@ func TestConnectGitToExistingProject(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(p.repoDir(), "mine.txt")); err != nil || p.GitURL != "" {
 		t.Fatalf("failed connect changed the project: %v %q", err, p.GitURL)
 	}
-	if code := call(`{"git_url":"` + bare + `","git_branch":"feature/x","git_push":true}`); code != 200 {
+	if code := call(jsonBody(t, map[string]any{"git_url": bare, "git_branch": "feature/x", "git_push": true})); code != 200 {
 		t.Fatalf("connect: %d", code)
 	}
 	for _, f := range []string{"mine.txt", "README.md", ".git/HEAD"} {
@@ -59,7 +59,17 @@ func TestConnectGitToExistingProject(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(p.dir, ".connect")); err == nil {
 		t.Error("scratch folder left behind")
 	}
-	if code := call(`{"git_url":"` + bare + `"}`); code != 409 {
+	if code := call(jsonBody(t, map[string]any{"git_url": bare})); code != 409 {
 		t.Fatalf("second connect: %d", code)
 	}
+}
+
+// jsonBody encodes a request body; a Windows path holds backslashes, which a hand-built JSON string would break.
+func jsonBody(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }

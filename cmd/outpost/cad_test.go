@@ -191,7 +191,8 @@ func (ct *cadTest) call(t *testing.T, h http.HandlerFunc, method, path, id, body
 
 func (ct *cadTest) wait(t *testing.T, id string) *CadRec {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	// Generous: every log line saves meta.json, which is slow on Windows with Defender scanning the temp folder.
+	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		ct.c.cad.mu.Lock()
 		rec := ct.c.cad.recs[id]

@@ -191,7 +191,8 @@ func TestTaskPatch(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, "README.md"), []byte("# demo\n"), 0o644)
 		os.WriteFile(filepath.Join(dir, "old.txt"), []byte("old\n"), 0o644)
 		os.WriteFile(filepath.Join(dir, "p.patch"), []byte(all), 0o644)
-		cmd := exec.Command("git", "apply", "p.patch")
+		// core.autocrlf=false: Git for Windows turns it on by default and would write CRLF into main.go.
+		cmd := exec.Command("git", "-c", "core.autocrlf=false", "apply", "p.patch")
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git apply: %v\n%s", err, out)

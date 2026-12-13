@@ -964,16 +964,28 @@ func (n *Node) workspaceJanitor() {
 
 // safeJoin resolves rel inside root and refuses anything that escapes it.
 func safeJoin(root, rel string) (string, error) {
-	if rel == "" || filepath.IsAbs(rel) || strings.Contains(rel, "\x00") {
+	p, err := safeJoinLexical(root, rel)
+	if err != nil {
+		return "", err
+	}
+	if !withinRootResolved(root, p) {
+		return "", errf("path_denied", false, "path %q leaves the workspace through a link", rel)
+	}
+	return p, nil
+}
+
+// safeJoinLexical is safeJoin without following links: it only looks at the text of rel. A path that
+// starts with / or \ is refused on every platform (on Windows it is relative to the drive, not the
+// workspace), and so is any ':' on Windows (a drive letter such as C:x, or an alternate data stream).
+func safeJoinLexical(root, rel string) (string, error) {
+	if rel == "" || filepath.IsAbs(rel) || strings.Contains(rel, "\x00") || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, `\`) ||
+		(runtime.GOOS == "windows" && strings.Contains(rel, ":")) {
 		return "", errf("path_denied", false, "bad path %q", rel)
 	}
 	p := filepath.Join(root, filepath.FromSlash(rel))
 	r, err := filepath.Rel(root, p)
 	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 		return "", errf("path_denied", false, "path %q leaves the workspace", rel)
-	}
-	if !withinRootResolved(root, p) {
-		return "", errf("path_denied", false, "path %q leaves the workspace through a link", rel)
 	}
 	return p, nil
 }

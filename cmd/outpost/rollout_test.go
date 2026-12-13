@@ -20,6 +20,11 @@ func rolloutRig(t *testing.T) *Controller {
 		c.conns[id] = fakeNodeServer(t, c, nil, false)
 	}
 	c.lastHB["b"] = &Heartbeat{LoadedModel: ""}
+	// The controller updates itself from the release for the platform it runs on, which is not linux-amd64
+	// when the tests run on Windows or a Mac.
+	if p := thisPlatform(); c.releases[p] == nil {
+		c.releases[p] = &Release{Platform: p, Version: "9.9.9"}
+	}
 	return c
 }
 
