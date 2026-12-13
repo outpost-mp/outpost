@@ -592,9 +592,42 @@ function renderShares(list) {
       <label class="check" title="Models you store on the controller are downloaded into this folder instead of the controller's disk. One folder at most."><input type="checkbox" data-share-dl="${esc(s.id)}" ${s.downloads ? 'checked' : ''}> Download here</label>
       <button class="small danger" data-share-del="${esc(s.id)}">Remove</button></div></td></tr>`).join('')}</tbody></table></div>`);
 }
+let shareOS = '', shareMountBase = '/mnt/outpost';
 async function loadShares() {
-  try { renderShares((await api('/api/model-shares')).shares || []); } catch (e) { /* not an admin, or offline: the card stays as it was */ }
+  try {
+    const r = await api('/api/model-shares');
+    shareOS = r.os || ''; shareMountBase = r.mount_base || shareMountBase;
+    renderShares(r.shares || []);
+    const win = shareOS === 'windows';
+    $('set-mount-form').classList.toggle('hidden', win);
+    $('set-mount-hint').textContent = win ? 'On Windows nothing needs mounting: add the share above as \\\\server\\share (the Outpost service must be allowed to read it; see how).' : $('set-mount-hint').textContent;
+  } catch (e) { /* not an admin, or offline: the card stays as it was */ }
 }
+// Mount a share: the command for `outpost share mount` (share_mount.go), run with sudo on the controller.
+const shq = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+function mountName(target) {
+  const last = target.replace(/[\\/]+$/, '').split(/[\\/:]/).pop() || 'share';
+  return last.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 40) || 'share';
+}
+$('set-mount-kind').onchange = () => {
+  const smb = $('set-mount-kind').value === 'smb';
+  $('set-mount-user').classList.toggle('hidden', !smb);
+  $('set-mount-target').placeholder = smb ? '//192.0.2.20/models' : '192.0.2.20:/volume1/models';
+};
+$('set-mount-go').onclick = async () => {
+  const kind = $('set-mount-kind').value, user = $('set-mount-user').value.trim();
+  let target = $('set-mount-target').value.trim();
+  if (kind === 'nfs' && !/^[^:\s]+:\//.test(target)) return toast('Give the NFS share as server:/path, for example 192.0.2.20:/volume1/models');
+  if (kind === 'smb') { target = target.replace(/\\/g, '/'); if (!target.startsWith('//')) target = '//' + target.replace(/^\/+/, ''); if (!/^\/\/[^/]+\/./.test(target)) return toast('Give the SMB share as //server/share'); if (!user) return toast('Enter the SMB user name'); }
+  const name = mountName($('set-mount-name').value.trim() || target.slice(target.indexOf('/', kind === 'smb' ? 2 : 0)));
+  const cmd = `sudo outpost share mount ${kind} ${shq(target)}${kind === 'smb' ? ' --user ' + shq(user) : ''} --name ${shq(name)}`;
+  const mp = shareMountBase + '/' + name;
+  await shareCall('/api/model-shares', 'POST', { path: mp, name }, 'Folder added; it turns reachable once the command has run');
+  setHTML('set-mount-out', `<p class="hint">Run this on the controller's machine (it asks for ${kind === 'smb' ? 'the SMB password and ' : ''}your sudo password), then click <b>Rescan now</b>:</p>
+    <div class="btns"><code class="mono" id="set-mount-cmd">${esc(cmd)}</code><button class="small" id="set-mount-copy">Copy</button></div>
+    <p class="hint">To undo: <code>sudo outpost share unmount ${esc(name)}</code>, then Remove the folder above.</p>`);
+  $('set-mount-copy').onclick = () => { navigator.clipboard.writeText(cmd).then(() => toast('Copied'), () => toast('Select the command and copy it')); };
+};
 async function shareCall(path, method, body, msg) {
   try { renderShares((await api(path, { method, body: body ? JSON.stringify(body) : undefined })).shares || []); if (msg) toast(msg); } catch (e) { toast(e.message); loadShares(); }
 }

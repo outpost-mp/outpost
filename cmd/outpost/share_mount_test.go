@@ -1,0 +1,104 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestParseShareTarget(t *testing.T) {
+	cases := []struct{ kind, in, server, path string }{
+		{"nfs", "192.0.2.20:/volume1/models", "192.0.2.20", "/volume1/models"},
+		{"nfs", "[2001:db8::1]:/export", "[2001:db8::1]", "/export"},
+		{"smb", "//nas.example.local/models/gguf", "nas.example.local", "models/gguf"},
+		{"smb", `\\nas\models`, "nas", "models"},
+	}
+	for _, c := range cases {
+		s, p, err := parseShareTarget(c.kind, c.in)
+		if err != nil || s != c.server || p != c.path {
+			t.Errorf("%s %s: %q %q %v", c.kind, c.in, s, p, err)
+		}
+	}
+	for _, bad := range [][2]string{{"nfs", "nas/models"}, {"smb", "//nas"}, {"ftp", "x"}} {
+		if _, _, err := parseShareTarget(bad[0], bad[1]); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+}
+
+func TestShareSpecCheck(t *testing.T) {
+	good := shareSpec{Kind: "smb", Server: "192.0.2.20", Path: "AI Models/gguf", User: "admin"}
+	if err := good.check(); err != nil || good.Name != "gguf" {
+		t.Fatalf("%v %+v", err, good)
+	}
+	bad := []shareSpec{
+		{Kind: "nfs", Server: "nas;rm", Path: "/x"},
+		{Kind: "nfs", Server: "nas", Path: "relative"},
+		{Kind: "nfs", Server: "nas", Path: "/a/../etc"},
+		{Kind: "nfs", Server: "nas", Path: "/a,uid=0"},
+		{Kind: "nfs", Server: "nas", Path: "/a\nb"},
+		{Kind: "nfs", Server: "nas", Path: "/a#b"},
+		{Kind: "smb", Server: "nas", Path: "m", User: ""},
+		{Kind: "smb", Server: "nas", Path: "m", User: "a b"},
+		{Kind: "nfs", Server: "nas", Path: "/m", Name: "../etc"},
+	}
+	for _, s := range bad {
+		if err := s.check(); err == nil {
+			t.Errorf("accepted %+v", s)
+		}
+	}
+}
+
+func TestFstabEntryAndEdit(t *testing.T) {
+	s := shareSpec{Kind: "smb", Server: "192.0.2.20", Path: "AI Models", User: "admin", Name: "nas"}
+	e := s.fstabEntry("/mnt/outpost/nas", "/etc/outpost/shares/nas.cred")
+	lines := strings.Split(strings.TrimSpace(e), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], shareFstabMark+"nas ") {
+		t.Fatalf("entry: %q", e)
+	}
+	f := strings.Fields(lines[1])
+	if len(f) != 6 || f[0] != `//192.0.2.20/AI\040Models` || f[1] != "/mnt/outpost/nas" || f[2] != "cifs" || !strings.Contains(f[3], "credentials=/etc/outpost/shares/nas.cred") || strings.Contains(e, "password") {
+		t.Fatalf("fields: %q", f)
+	}
+	n := shareSpec{Kind: "nfs", Server: "192.0.2.20", Path: "/volume1/models", Name: "models"}
+	if f := strings.Fields(strings.Split(n.fstabEntry("/mnt/outpost/models", ""), "\n")[1]); f[2] != "nfs" || !strings.Contains(f[3], "soft") || !strings.Contains(f[3], "nofail") {
+		t.Fatalf("nfs: %q", f)
+	}
+	base := "UUID=abc / ext4 defaults 0 1\n"
+	one, found := fstabWith(base, "nas", e)
+	if found || !strings.HasPrefix(one, base) || !strings.HasSuffix(one, e) {
+		t.Fatalf("add: %q", one)
+	}
+	two, _ := fstabWith(one, "models", n.fstabEntry("/mnt/outpost/models", ""))
+	again, found := fstabWith(two, "nas", e) // replaced, not doubled
+	if !found || strings.Count(again, shareFstabMark+"nas ") != 1 || !strings.Contains(again, "models") {
+		t.Fatalf("replace: %q", again)
+	}
+	gone, found := fstabWith(again, "nas", "")
+	if !found || strings.Contains(gone, "192.0.2.20/AI") || !strings.Contains(gone, "UUID=abc") || !strings.Contains(gone, "/volume1/models") {
+		t.Fatalf("remove: %q", gone)
+	}
+	if _, found := fstabWith(gone, "na", ""); found {
+		t.Fatal("a prefix of another name matched")
+	}
+	// a mark whose entry was deleted by hand: the next, unrelated line stays
+	odd := shareFstabMark + "old (added by outpost share mount)\nUUID=xyz /home ext4 defaults 0 2\n"
+	kept, found := fstabWith(odd, "old", "")
+	if !found || kept != "UUID=xyz /home ext4 defaults 0 2\n" {
+		t.Fatalf("hand-edited: %q", kept)
+	}
+}
+
+func TestShareCredAndAutofs(t *testing.T) {
+	s := shareSpec{Kind: "smb", Server: "nas.example.local", Path: "models", User: "admin", Domain: "HOME", Name: "nas"}
+	if _, err := s.shareCredText("a\nb"); err == nil {
+		t.Fatal("line break accepted")
+	}
+	txt, _ := s.shareCredText("p@ss word")
+	if txt != "username=admin\npassword=p@ss word\ndomain=HOME\n" {
+		t.Fatalf("%q", txt)
+	}
+	a := s.autofsEntry("/System/Volumes/Data/outpost-shares/nas", "p@ss/w:rd")
+	if !strings.Contains(a, "-fstype=smbfs") || strings.Contains(a, "p@ss/w:rd@") || !strings.Contains(a, "@nas.example.local/models") {
+		t.Fatalf("autofs: %q", a)
+	}
+}

@@ -832,7 +832,7 @@
         </div>
         <div class="section-head"><h2>Model folders on the network</h2></div>
         <div class="card">
-          <p class="hint">Point Outpost at a folder where you keep GGUF models, such as an NFS or SMB share. Mount the share on the controller first, in its operating system (<a href="https://github.com/outpost-mp/outpost/blob/main/docs/install.md#model-folders-on-the-network" target="_blank" rel="noopener">how to mount a share</a>); Outpost does not mount shares itself or keep their passwords. Models in the folder show under <b>Found on a disk</b> on the Models page, or join the library by themselves with <b>Add new models</b>. They stay in the folder: nodes copy them from the controller when they need them. With <b>Download here</b>, models you store on the controller are downloaded into that folder instead, and <b>Remove</b> on the Models page deletes those again; Outpost never deletes models it found there.</p>
+          <p class="hint">Point Outpost at a folder where you keep GGUF models, such as an NFS or SMB share. The share must be mounted on the controller: use <b>Mount a share</b> below for a one-line command from a server and a path, or mount it yourself (<a href="https://github.com/outpost-mp/outpost/blob/main/docs/install.md#model-folders-on-the-network" target="_blank" rel="noopener">how</a>). Outpost never keeps share passwords. Models in the folder show under <b>Found on a disk</b> on the Models page, or join the library by themselves with <b>Add new models</b>. They stay in the folder: nodes copy them from the controller when they need them. With <b>Download here</b>, models you store on the controller are downloaded into that folder instead, and <b>Remove</b> on the Models page deletes those again; Outpost never deletes models it found there.</p>
           <div id="set-shares"></div>
           <div class="btns u3">
             <input id="set-share-path" placeholder="/mnt/nas/models" autocomplete="off" spellcheck="false" aria-label="Folder on the controller">
@@ -840,6 +840,17 @@
             <button class="primary" id="set-share-add">Add folder</button>
             <button id="set-share-rescan">Rescan now</button>
           </div>
+          <details class="u3" id="set-share-mount"><summary>Mount a share: server and path</summary>
+            <p class="hint" id="set-mount-hint">Fill in the share and Outpost writes the one command to paste on the controller's machine. It mounts the share now and after every restart (installing nfs-common or cifs-utils if needed), asks for an SMB password there and keeps it in a file only root can read, and the folder is added above.</p>
+            <div id="set-mount-form" class="btns u3">
+              <select id="set-mount-kind" aria-label="Share type"><option value="nfs">NFS</option><option value="smb">SMB (Windows share, Samba)</option></select>
+              <input id="set-mount-target" placeholder="192.0.2.20:/volume1/models" autocomplete="off" spellcheck="false" aria-label="Server and path">
+              <input id="set-mount-user" placeholder="User name" autocomplete="off" spellcheck="false" aria-label="SMB user name" class="hidden">
+              <input id="set-mount-name" placeholder="Name (optional)" autocomplete="off" spellcheck="false" aria-label="Name">
+              <button class="primary" id="set-mount-go">Show the command</button>
+            </div>
+            <div id="set-mount-out"></div>
+          </details>
         </div>
         <div class="section-head"><h2>Memory pooling</h2></div>
         <div class="card">

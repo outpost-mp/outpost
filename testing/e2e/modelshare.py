@@ -28,8 +28,9 @@ async def shot(ctx_args, p, b, name, url, sel):
 
 async def main():
     share = tempfile.mkdtemp(prefix="nas-")
-    fake(share + "/qwen/Share-Qwen-Q4_K_M.gguf", 3 << 20)
-    fake(share + "/gemma/Share-Gemma-Q4_K_M.gguf", 2 << 20)
+    tag = os.path.basename(share)[-4:].lower().replace("_", "x")  # model names differ on every run (the rig keeps its library)
+    fake(share + f"/qwen/Share-Qwen{tag}-Q4_K_M.gguf", 3 << 20)
+    fake(share + f"/gemma/Share-Gemma{tag}-Q4_K_M.gguf", 2 << 20)
     fake(share + "/gemma/mmproj-F16.gguf", 1 << 20)
     try:
         async with async_playwright() as p:
@@ -41,6 +42,9 @@ async def main():
             await pg.goto(U + "/")
             await pg.fill("#pw", pw); await pg.click("button[type=submit]")
             await pg.wait_for_selector("#tile-nodes, #side-tasks"); await pg.wait_for_timeout(1000)
+            # start from no folders (the rig keeps its settings between runs)
+            await pg.evaluate("""async () => { const r = await (await fetch('/api/model-shares')).json();
+                for (const s of r.shares || []) await fetch('/api/model-shares?id=' + s.id, { method: 'DELETE' }); }""")
             await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#set-share-add", state="attached")
             await pg.evaluate("document.querySelector('#set-nav a[data-sec=model]').click()"); await pg.wait_for_timeout(500)
             await pg.locator("#set-share-add").scroll_into_view_if_needed()
@@ -53,16 +57,16 @@ async def main():
                 await pg.click("#set-share-rescan"); await pg.wait_for_timeout(500)
             assert "2 models" in await pg.inner_text("#set-shares"), await pg.inner_text("#set-shares")
             await pg.locator("#set-shares").scroll_into_view_if_needed(); await pg.screenshot(path=S + "settings-light.png")
-            await pg.goto(U + "/#/models"); await pg.wait_for_selector("#found-models >> text=In network folder NAS", timeout=20000)
-            await pg.click("#found-models tr:has-text('share-qwen') >> text=Add to library")
+            await pg.goto(U + "/#/models"); await pg.wait_for_selector(f"#found-models >> text=share-gemma{tag}", timeout=20000)
+            await pg.click(f"#found-models tr:has-text('share-qwen{tag}') >> text=Add to library")
             await pg.wait_for_selector("#models-list >> text=Network folder", timeout=20000)
             for _ in range(60):
                 t = await pg.inner_text("#models-list")
-                if "share-qwen" in t and "checking" not in t.lower(): break
+                if f"share-qwen{tag}" in t and "checking" not in t.lower(): break
                 await pg.wait_for_timeout(500)
             t = await pg.inner_text("#models-list")
             assert "failed" not in t.lower(), t
-            assert not os.path.exists(E + "ctl/models/share-qwen-q4_k_m/Share-Qwen-Q4_K_M.gguf"), "copied to the controller"
+            assert not os.path.exists(E + f"ctl/models/share-qwen{tag}-q4_k_m/Share-Qwen{tag}-Q4_K_M.gguf"), "copied to the controller"
             await pg.locator("#found-models").scroll_into_view_if_needed(); await pg.screenshot(path=S + "models-light.png", full_page=False)
             # Add new models: the second model joins by itself
             await pg.goto(U + "/#/settings"); await pg.wait_for_selector("[data-share-auto]", state="attached")
@@ -70,8 +74,20 @@ async def main():
             await pg.check("[data-share-auto]")
             for _ in range(60):
                 await pg.goto(U + "/#/models"); await pg.wait_for_timeout(700)
-                if "share-gemma" in await pg.inner_text("#models-list"): break
-            assert "share-gemma" in await pg.inner_text("#models-list"), "auto-add"
+                if f"share-gemma{tag}" in await pg.inner_text("#models-list"): break
+            assert f"share-gemma{tag}" in await pg.inner_text("#models-list"), "auto-add"
+            # Mount a share: the page writes the sudo command and adds /mnt/outpost/<name> (not mounted: Not found)
+            await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#set-share-mount", state="attached")
+            await pg.evaluate("document.querySelector('#set-nav a[data-sec=model]').click()"); await pg.wait_for_timeout(500)
+            await pg.click("#set-share-mount summary")
+            await pg.select_option("#set-mount-kind", "smb")
+            await pg.fill("#set-mount-target", "//192.0.2.20/AI Models"); await pg.fill("#set-mount-user", "admin")
+            await pg.click("#set-mount-go")
+            await pg.wait_for_selector("#set-mount-cmd")
+            cmd = await pg.inner_text("#set-mount-cmd")
+            assert cmd == "sudo outpost share mount smb '//192.0.2.20/AI Models' --user 'admin' --name 'ai-models'", cmd
+            await pg.wait_for_selector("#set-shares >> text=\"/mnt/outpost/ai-models\"")
+            await pg.locator("#set-share-mount").scroll_into_view_if_needed(); await pg.screenshot(path=S + "mount-light.png")
             assert not errs, errs
             await ctx.close()
             for name, args in [("settings-dark.png", dict(viewport={"width": 1280, "height": 1000}, color_scheme="dark", device_scale_factor=2)),

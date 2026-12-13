@@ -543,7 +543,7 @@ node, with the reason and a one-click **Load**. How it is chosen:
 
 ## Model folders on the network
 
-If you already keep GGUF models on a NAS or file server, the controller can use that folder as part of its model library instead of keeping its own copy. Outpost **does not mount shares itself**: the controller's operating system mounts the NFS or SMB share, and you give Outpost the mounted folder under **Settings → Models → Model folders on the network**. That keeps share passwords out of Outpost and works the same on Linux, Windows and macOS. Nodes never need the share: they copy a model from the controller (which reads it from the share) or from another node that has it, as for any model stored on the controller.
+If you already keep GGUF models on a NAS or file server, the controller can use that folder as part of its model library instead of keeping its own copy. The controller's operating system mounts the NFS or SMB share, and Outpost reads the mounted folder, which you add under **Settings → Models → Model folders on the network**. The running service never mounts anything itself (it is not allowed to) and never sees a share password. On Linux and macOS, **Mount a share** in that card does the mounting for you from a server and a path (see below); on Windows, enter the share as `\\server\share`. Nodes never need the share: they copy a model from the controller (which reads it from the share) or from another node that has it, as for any model stored on the controller.
 
 Each folder in the list shows whether it answers, how many models it holds and how much space is free. The controller reads every folder at start, every two minutes and when you click **Rescan now**; it looks four folder levels deep and skips hidden folders, symbolic links and folders with an unfinished `.part` file. In each folder, every GGUF file (or complete set of split parts) is one model, and a vision projector (`mmproj`, F16 first) in the same folder goes with each of them.
 
@@ -555,7 +555,14 @@ Each folder in the list shows whether it answers, how many models it holds and h
 - Removing a folder from the list deletes nothing in it. Its library models stay listed but cannot be sent to nodes until you add the folder again.
 - The controller does not check network folder files in its weekly integrity check (that would read the whole NAS every week); the two-minute scan checks their sizes, and a node checks the SHA-256 of every copy it receives.
 
-**Mounting the share.** Mount it so that it comes back after a reboot and does not hang the controller when the NAS is away. Examples (replace the server, share and paths with yours):
+**Mount a share (Linux and macOS).** Choose NFS or SMB, enter the share (`192.0.2.20:/volume1/models` or `//192.0.2.20/models`), the SMB user name and optionally a name, and click **Show the command**. Outpost adds the folder (`/mnt/outpost/<name>`, on macOS `/System/Volumes/Data/outpost-shares/<name>`) and shows one command to paste on the controller's machine, for example:
+```
+sudo outpost share mount nfs '192.0.2.20:/volume1/models' --name 'models'
+sudo outpost share mount smb '//192.0.2.20/models' --user 'admin' --name 'models'
+```
+It installs the mount helper if it is missing (`nfs-common`/`nfs-utils` or `cifs-utils`, with the system's package manager; `--no-install` refuses instead), asks for the SMB password at the terminal and keeps it in `/etc/outpost/shares/<name>.cred` (root only, mode 600), adds an entry marked `# outpost-share <name>` to `/etc/fstab` with the options below (the old file is kept as `/etc/fstab.outpost-bak`), and mounts the share. On macOS it writes an autofs map, `/etc/auto_outpost` (root only; the SMB password is in it), and adds it to `/etc/auto_master`. Then click **Rescan now**. `sudo outpost share list` shows the shares it added; `sudo outpost share unmount <name>` unmounts one and removes its entry and password file (nothing on the share is deleted). `/mnt` is writable for the confined Linux service, so **Download here** works on such a share if the share itself lets root write.
+
+**Mounting it yourself.** Mount it so that it comes back after a reboot and does not hang the controller when the NAS is away. Examples (replace the server, share and paths with yours):
 
 Linux, NFS (`/etc/fstab`, needs the `nfs-common` package):
 ```
