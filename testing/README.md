@@ -232,10 +232,10 @@ once, and main may already be serving the same model unpooled). It then checks t
 for a **TLS pool** (both nodes report `peer.stream`), a pooling stream with a wrong token is closed without `OK` and the
 plain pool port 50052 is not open; for a **plain pool**, the helper's RPC port closes a connection from the runner at once
 (the main-node-only allow-list), and a TLS-capable pair that falls back to the plain path is a failure. It gets one chat
-answer, reports generation speed (tok/s) on a longer answer, then switches pooling off and checks the pool dissolves (and a
+answer, reports generation speed (tok/s) on a longer answer, restarts the helper's Outpost in the middle of the pool and waits for the controller to put the pool back and the model to answer again (`OUTPOST_LAB_POOL_RESTART=0` skips this; never run on the real cluster yet), then switches pooling off and checks the pool dissolves (and a
 plain pool's port closes). The pooling setting is put back and each node's own model is loaded again afterwards, even
 after a failure. For a fair load time, pick a model main is not already running.
-Not covered: a helper or main restart mid-pool, more than one helper, Windows or macOS helpers, revoking the TLS token
+Not covered: a main restart mid-pool, more than one helper, Windows or macOS helpers, revoking the TLS token
 when the pool ends (the runner never sees the real token).
 The inspect and update stages passed on the real cluster on 2026-11-22; the pool stage ran on the real cluster on 2026-12-05 with the old check, which passed main's existing unpooled model as the
 pool (fixed since; the new check has run only against a simulated controller); tray, phone, Windows install and real GPU loads are still by hand.
