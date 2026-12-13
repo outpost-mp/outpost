@@ -637,7 +637,11 @@ $('set-mount-go').onclick = async () => {
   $('set-mount-copy').onclick = () => { navigator.clipboard.writeText(cmd).then(() => toast('Copied'), () => toast('Select the command and copy it')); };
 };
 async function shareCall(path, method, body, msg) {
-  try { renderShares((await api(path, { method, body: body ? JSON.stringify(body) : undefined })).shares || []); if (msg) toast(msg); } catch (e) { toast(e.message); loadShares(); }
+  try { renderShares((await api(path, { method, body: body ? JSON.stringify(body) : undefined })).shares || []); if (msg) toast(msg); } catch (e) {
+    toast(e.message);
+    $('set-shares')._h = undefined; // draw the table again even if unchanged, so a refused tick is undone on screen
+    loadShares();
+  }
 }
 $('set-share-add').onclick = async () => {
   const path = $('set-share-path').value.trim();
