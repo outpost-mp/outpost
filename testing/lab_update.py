@@ -10,6 +10,8 @@ What it does, on the node named in OUTPOST_LAB_UPDATE_NODE:
   1. if the node is older than that release: update it (Update button)
   2. roll it back to the version before (Rollback button)
   3. update it again to the release
+Before each step it waits (up to OUTPOST_LAB_TRANSFER_WAIT seconds, default 1800) until the controller
+lists no transfers (model downloads, uploads, copies to nodes), so a restart never cuts one off.
 After each step the node must come back online on the expected version within
 OUTPOST_LAB_UPDATE_TIMEOUT seconds (default 600), still list every model file it had, keep its
 node settings (name, exec, max jobs, sandbox, idle unload, labels, storage limit, hours) and, if a
@@ -21,6 +23,9 @@ It never touches the controller's own version or any other node.
 """
 import os
 import time
+
+# How long to wait for model downloads, uploads and copies before a restart (OUTPOST_LAB_TRANSFER_WAIT, seconds).
+TRANSFER_WAIT = int(os.environ.get("OUTPOST_LAB_TRANSFER_WAIT", "1800") or 1800)
 
 SETTINGS = ("name", "exec_enabled", "max_jobs_override", "sandbox", "idle_unload", "labels",
             "storage_limit_gb", "storage_full", "hours", "yield_gpu")
@@ -104,7 +109,32 @@ def _check_kept(lab, name, before, n):
     lab.fail(f"{name}: model {before['loaded']} was not loaded again within 5 minutes")
 
 
+def _wait_transfers(lab, timeout):
+    """Wait until the controller moves no files (state "transfers": model downloads, uploads, copies to
+    nodes) and is not waiting to restart, so no restart in this stage cuts one off. False after timeout."""
+    deadline, said = time.time() + timeout, False
+    while True:
+        code, st = lab.call("GET", "/api/state")
+        if code == 200 and isinstance(st, dict):
+            moving = st.get("transfers") or []
+            hold = st.get("restart_hold") or {}
+            if hold.get("state") == "waiting" and not hold.get("ended"):
+                moving = moving or ["the controller is waiting to restart"]
+            if not moving:
+                return True
+            if not said:
+                lab.say("info", "waiting for transfers to finish first: " + "; ".join(moving[:5]))
+                said = True
+        if time.time() > deadline:
+            return False
+        time.sleep(10)
+
+
 def _step(lab, name, nid, action, want, before, timeout):
+    if not _wait_transfers(lab, TRANSFER_WAIT):
+        lab.fail(f"{name}: files were still moving after {TRANSFER_WAIT} s, so it was not restarted for {action}; "
+                 "try again when the Models page shows no downloads or copies")
+        return None
     lab.say("info", f"{name}: {action} to {want}")
     code, res = lab.call("POST", f"/api/nodes/{nid}/{action}")
     if code != 200:

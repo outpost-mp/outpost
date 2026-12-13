@@ -13,7 +13,7 @@ import (
 // "Update everything": the nodes one-first (rollout.go), then the controller, in one click. The controller step
 // comes last because it restarts this process; nothing is left to remember afterwards.
 type everythingState struct {
-	State   string     `json:"state"` // nodes | waiting_tasks | controller | done | failed
+	State   string     `json:"state"` // nodes | waiting_tasks | waiting_transfers | controller | done | failed
 	Text    string     `json:"text"`
 	Started time.Time  `json:"started"`
 	Ended   *time.Time `json:"ended,omitempty"`
@@ -78,7 +78,7 @@ func (c *Controller) restartIntoRelease(rel *Release, tag string) error {
 // startEverything begins the chain. It reports how many nodes will update and whether the controller will.
 func (c *Controller) startEverything() (nodes int, controller bool, canary string, err error) {
 	c.mu.Lock()
-	if c.everything.running() {
+	if c.everything.running() || c.restartHold.waiting() {
 		c.mu.Unlock()
 		return 0, false, "", errors.New("an update is already running")
 	}
@@ -152,8 +152,19 @@ func (c *Controller) runEverything(ids []string, controller bool) {
 		c.endEverything("done", "All nodes are updated; the controller is already current.")
 		return
 	}
+	// Model downloads, uploads and copies to nodes would be cut off: wait for them (restart_hold.go).
+	if err := c.holdForTransfers("update everything", rel.Version, func(text string) {
+		c.setEverything("waiting_transfers", "Nodes are updated. "+text)
+	}); err != nil {
+		c.endEverything("failed", "Nodes are updated, but "+err.Error())
+		return
+	}
+	c.mu.Lock()
+	h := c.restartHold
+	c.mu.Unlock()
 	c.setEverything("controller", fmt.Sprintf("Restarting the controller on v%s", rel.Version))
 	if err := c.restartIntoRelease(rel, "update everything"); err != nil {
+		c.endHold(h, "failed", "The controller update failed: "+err.Error())
 		c.endEverything("failed", "Nodes are updated, but the controller update failed: "+err.Error())
 		return
 	}

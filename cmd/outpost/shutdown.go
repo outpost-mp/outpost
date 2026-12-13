@@ -43,6 +43,7 @@ func (c *Controller) prepareRestart(why string) {
 		return
 	}
 	log.Printf("%s: saving tasks before exit", why)
+	c.markDownloadsForResume() // downloads cut off here continue once the controller is back (restart_hold.go)
 	c.flushTasks()
 	c.stopLocalNode()
 }

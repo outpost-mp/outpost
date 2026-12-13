@@ -215,6 +215,7 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.uploading = true
+	m.lastChunk = time.Now() // an upload counts as running for a while after each chunk (restart_hold.go)
 	f := m.Files[idx]
 	// The SHA-256 is computed while the chunks arrive, so the last chunk of a huge file does not have to
 	// read it all again inside one request. A hasher that is not at this offset (after a restart or an

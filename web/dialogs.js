@@ -398,6 +398,8 @@ document.addEventListener('click', async (e) => {
       case 'node-update': await post(`/api/nodes/${id}/update`); toast('Update sent'); break;
       case 'ctl-update': await updateController(); return;
       case 'ctl-rollback': await rollbackController(); return;
+      case 'hold-now': await restartHoldAction('now'); return;
+      case 'hold-cancel': await restartHoldAction('cancel'); return;
       case 'node-rollback': {
         const n = nodeById(id);
         if (!await askConfirm(`Roll ${nodeName(n)} back to v${n.hello.rollback_to}? It restarts on that version and stays there until you update it again.`)) return;

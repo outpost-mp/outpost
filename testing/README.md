@@ -223,7 +223,9 @@ release for its platform (Updates tab, or fetched from the update repository). I
 rolls it back to its previous copy, then updates it again, and after each switch checks the node is back on the right
 version within `OUTPOST_LAB_UPDATE_TIMEOUT` seconds (600), lists the same model files, kept its node settings and reloaded
 a loaded model within 5 minutes. A rollback holds auto-install at the version left; the stage puts the hold back as it was
-(`POST /api/github-updates/hold`), even after a failure. It never updates the controller.
+(`POST /api/github-updates/hold`), even after a failure. Before each restart it waits until the controller lists no
+transfers (`transfers` in `/api/state`: model downloads, uploads, copies to nodes) for up to `OUTPOST_LAB_TRANSFER_WAIT`
+seconds (1800), and fails rather than cut one off. It never updates the controller.
 **Stage `pool`** (`testing/lab_pool.py`) **changes two nodes**: set `OUTPOST_LAB_POOL_MAIN`, `OUTPOST_LAB_POOL_HELPER` and
 `OUTPOST_LAB_POOL_MODEL` (a ready library model, ideally too big for main alone; the workflow has matching inputs).
 Refused on a scheduled run. It checks that a pooled load is refused while pooling is off, switches pooling on, loads the

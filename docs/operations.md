@@ -23,7 +23,7 @@ releases from a fork, make your own key with the three lines at the top of `.git
 empty to keep unsigned releases. Under
 **Settings → Updates from a git host** you can switch the checks off, or switch on **Install them
 automatically**: idle nodes update first (busy ones are retried at the next check), then the
-controller (it waits up to 10 minutes for the nodes' downloads to finish first), and only when no task is planning, running or testing. **Update everything** on the Updates
+controller, only when no task is planning, running or testing and no files are moving (see *Transfers hold the controller restart* below); otherwise it waits for the next check. **Update everything** on the Updates
 tab does the same once, on request. After a rollback, automatic install skips the version you left
 (and older ones) until a newer release appears. Nothing but the version check and the downloads goes to
 that server. This path has only been tested against stub servers, not the live GitHub, GitLab or Gitea APIs.
@@ -32,7 +32,7 @@ that server. This path has only been tested against stub servers, not the live G
 reload and a test command where the node has them, run side by side); if that node fails it is rolled back and nothing else is touched,
 the controller included. Once it passes, the other nodes update, then the controller restarts last, after the
 nodes' downloads have finished and once no task is planning, running or testing (it waits up to an hour for running
-tasks, then stops and says so). The page shows each step and a failure sends the usual "Update stopped" notification.
+tasks, then stops and says so) and no transfer is running (below). The page shows each step and a failure sends the usual "Update stopped" notification.
 Offline nodes are skipped and update when they are back. **Choose individually…** brings back an Update button per
 machine and per platform group (when a machine has nothing newer, its button is greyed out as **Up to date**, so the
 column never empties), and **Roll back** stays on every row. The sidebar badge and the button count the same
@@ -40,6 +40,8 @@ things: online nodes that can update now, plus the controller. Your own binaries
 (folded away; dropping files anywhere on the page opens it). The chain is not saved across a controller restart, which
 is fine because the restart is its last step. Only tested against stub nodes; a Windows node as the first node, the
 real restart path and Windows are untested.
+
+**Transfers hold the controller restart.** A controller restart cuts off whatever it is moving, so **Update controller**, **Update everything** and **Install now** first wait until none of these is running: model downloads to the controller or to a network folder (Hugging Face, Download from URL, Store all on controller), uploads from the Models page or of release files, files nodes are copying from the controller (models, update binaries, llama.cpp builds, task inputs), and model downloads or copies running on nodes (the load that waits for them would be lost). While it waits, the update bar says what it is waiting for and has **Restart now** (cuts them off) and **Cancel** (the controller keeps its version). There is no time limit: a transfer that receives nothing for 2 minutes already stops by itself. Automatic install never waits and never cuts anything off: it skips the controller and tries again at the next check. A **Roll back** of the controller does not wait, since it is the way out of a broken version; its confirm box names what it would cut off. Downloads to the controller that a planned restart cuts off (Restart now, a rollback, a service stop) continue by themselves once it is back; after a crash they wait for **Resume**, as before. An upload continues when you choose the same file again, and a copy to a node continues from its partial file the next time the model is loaded. `GET /api/state` lists the running transfers under `transfers` and the waiting restart under `restart_hold`; `POST /api/controller/restart-hold` with `{"action":"now"}` or `{"action":"cancel"}` is the two buttons.
 
 **Dev builds and the nightly promotion.** Pull requests merge into the `dev` branch, and every push to `dev` is built as a prerelease (below). Once a night (02:30 Indianapolis) the *Promote dev to main* workflow moves `main` up to the newest `dev` commit whose CI passed (`check`, `race` and `staticcheck`) at least three hours ago, even while newer commits are still being tested; a commit a later dev commit reverted is held back; that is what publishes the stable release the install command and automatic updates follow. A promotion that changes only documentation publishes nothing, and a commit that changes files under `.github/` waits for a person (older commits before it still go through). It does not run the lab update test, which only the owner's network can reach: run it against the dev build the day before a release you care about. To follow dev yourself, pick it under **Update channel** below.
 

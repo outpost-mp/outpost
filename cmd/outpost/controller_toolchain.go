@@ -25,7 +25,7 @@ const minGoMinor = 24
 func (c *Controller) toolchainRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/nodes/{id}/toolchain", c.auth(c.handleInstallToolchain))
 	mux.HandleFunc("DELETE /api/nodes/{id}/toolchain/{tool}", c.auth(c.handleRemoveToolchain))
-	mux.HandleFunc("GET /v1/toolchain/{tool}/{file}", c.handleServeToolchain)
+	mux.HandleFunc("GET /v1/toolchain/{tool}/{file}", c.counting(&c.serving, c.handleServeToolchain))
 	mux.HandleFunc("POST /api/nodes/{id}/engine", c.auth(c.handleInstallEngine))
 	mux.HandleFunc("DELETE /api/nodes/{id}/engine/{engine}", c.auth(c.handleRemoveEngine))
 	mux.HandleFunc("POST /api/engines/{engine}/check", c.auth(c.handleCheckEngine))

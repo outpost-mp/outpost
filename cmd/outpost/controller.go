@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -214,6 +215,9 @@ type Controller struct {
 	rollout     *rolloutState            // the last one-node-first update (rollout.go)
 	everything  *everythingState         // the last Update everything run (update_everything.go)
 	restartHook func(*Release) error     // tests: replaces the controller install and restart
+	restartHold *restartHold             // an update restart waiting for transfers to finish (restart_hold.go)
+	serving     atomic.Int64             // files being streamed to nodes right now (restart_hold.go)
+	relUploads  atomic.Int64             // release uploads being received right now
 	clockSkew   map[string]time.Duration // node clock minus controller clock, from heartbeats
 	projects    map[string]*Project      // see projects.go
 	chats       map[string]*Chat         // chat.go, guarded by chatMu
@@ -442,12 +446,13 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/nodes/{id}/jobs", c.auth(c.handleNewJob))
 	mux.HandleFunc("GET /api/jobs/{id}", c.auth(c.handleGetJob))
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", c.auth(c.handleCancelJob))
-	mux.HandleFunc("POST /api/releases", c.auth(c.handleUploadRelease))
+	mux.HandleFunc("POST /api/releases", c.auth(c.counting(&c.relUploads, c.handleUploadRelease)))
 	mux.HandleFunc("DELETE /api/releases/{platform}", c.auth(c.handleDeleteRelease))
 	mux.HandleFunc("POST /api/nodes/{id}/update", c.auth(c.handleUpdateNode))
 	mux.HandleFunc("POST /api/update-all", c.auth(c.handleUpdateAll))
 	mux.HandleFunc("POST /api/update-everything", c.auth(c.handleUpdateEverything))
 	mux.HandleFunc("POST /api/controller/update", c.auth(c.handleUpdateController))
+	mux.HandleFunc("POST /api/controller/restart-hold", c.auth(c.handleRestartHold))
 	mux.HandleFunc("POST /api/github-updates/check", c.auth(c.handleCheckGitHub))
 	mux.HandleFunc("POST /api/github-updates/install", c.auth(c.handleInstallGitHub))
 	mux.HandleFunc("POST /api/github-updates/test", c.auth(c.handleTestGitHub))
@@ -458,12 +463,12 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/nodes/{id}/rollback", c.auth(c.handleRollbackNode))
 	mux.HandleFunc("POST /api/nodes/{id}/restart", c.auth(c.handleRestartNode))
 	mux.HandleFunc("POST /api/nodes/{id}/pause", c.auth(c.handlePauseNode))
-	mux.HandleFunc("GET /v1/releases/{platform}", c.handleServeRelease)
-	mux.HandleFunc("GET /v1/runtime/{variant}", c.handleServeRuntime)
+	mux.HandleFunc("GET /v1/releases/{platform}", c.counting(&c.serving, c.handleServeRelease))
+	mux.HandleFunc("GET /v1/runtime/{variant}", c.counting(&c.serving, c.handleServeRuntime))
 	c.installRoutes(mux)
 	c.toolchainRoutes(mux)
-	mux.HandleFunc("GET /v1/models/{name}/files/{index}", c.handleServeModelFile)
-	mux.HandleFunc("GET /v1/jobs/{id}/inputs", c.handleServeJobInput)
+	mux.HandleFunc("GET /v1/models/{name}/files/{index}", c.counting(&c.serving, c.handleServeModelFile))
+	mux.HandleFunc("GET /v1/jobs/{id}/inputs", c.counting(&c.serving, c.handleServeJobInput))
 	mux.HandleFunc("GET /api/settings", c.auth(c.handleGetSettings))
 	mux.HandleFunc("POST /api/settings", c.auth(c.handleSaveSettings))
 	mux.HandleFunc("GET /api/notifications", c.auth(c.handleNotifications))

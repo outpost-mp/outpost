@@ -1,0 +1,9 @@
+---
+title: Controller update restart waits for transfers
+status: Built (this PR); untested on the real cluster
+size: M
+release: 1.0
+stages: update
+manual: Restart now and Cancel on a real multi-GB download need a hand check on the cluster; the unit tests use stub transfers.
+---
+Asked by Mark (2026-12-13): when the cluster updates, the controller must not restart until transfers are complete. Every update path that restarts the controller (Update controller, Update everything, Install now) first waits, in `holdForTransfers` (`cmd/outpost/restart_hold.go`), until nothing is moving: controller model downloads (also into a network folder, and Store all), web uploads (a chunk in the last 2 minutes) and release uploads, files nodes are pulling from the controller (counted on the serving routes: model files, update binaries, llama.cpp builds, toolchains, task inputs), node update downloads, and model downloads or copies running on nodes (`model.push`, `model.fetch`, `runtime`, `toolchain` ops with a progress report in the last 5 minutes). The update bar lists them with **Restart now** and **Cancel** (`POST /api/controller/restart-hold`); there is no timeout, because a transfer with no data for 2 minutes already ends. Automatic install never waits and never forces: it skips and retries at the next check, which replaces the old "update the controller anyway after 10 minutes of node downloads". Rollback is not held (its confirm names what it cuts off). Downloads a planned restart cuts off (Restart now, rollback, service stop) are marked in `prepareRestart` and resume by themselves (`ModelRec.ResumeOnStart`); after a crash they still wait for Resume. The lab `update` stage (`testing/lab_update.py`) waits for `transfers` to be empty before each node restart (`OUTPOST_LAB_TRANSFER_WAIT`, 1800 s). Untested: the real cluster, Windows and macOS controllers, and a browser upload in progress during the wait.
