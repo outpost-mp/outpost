@@ -275,6 +275,8 @@ func (c *Controller) stateViewLocked() map[string]any {
 		"disk_warning":          c.diskWarning(),
 		"rollout":               c.rollout,
 		"update_everything":     c.everything,
+		"restart_hold":          c.restartHold,
+		"transfers":             c.transfersLocked(),
 		"labels":                c.allLabelsLocked(),
 		"templates":             c.templateViewsLocked(),
 		"schedules_paused":      c.settings.SchedulesPaused,

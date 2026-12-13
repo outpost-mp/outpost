@@ -71,7 +71,7 @@ func TestRouteScopeIsClassifiedAndFailsClosed(t *testing.T) {
 	// Everything that changes the cluster or reaches secrets must be admin-only.
 	for _, p := range []string{
 		"POST /api/nodes/{id}/load", "POST /api/nodes/{id}/jobs", "POST /api/models", "DELETE /api/models/{name}",
-		"POST /api/releases", "POST /api/controller/update", "POST /api/update-all", "POST /api/tls", "POST /api/backup",
+		"POST /api/releases", "POST /api/controller/update", "POST /api/controller/restart-hold", "POST /api/update-all", "POST /api/tls", "POST /api/backup",
 		"POST /api/config/import", "GET /api/config/export", "POST /api/storage", "POST /api/spending/cap",
 		"GET /api/users", "POST /api/users", "POST /api/users/{id}", "GET /api/audit", "POST /api/placement",
 		"POST /api/placement/undo", "POST /api/tokens", "DELETE /api/nodes/{id}", "POST /api/diagnostics",

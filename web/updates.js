@@ -7,6 +7,7 @@ let ctlUpdating = false;
 let updPanel = null; // Details panel: null opens it by itself while an update runs or fails, true/false is the user's choice
 let updIndiv = false; // per-machine Update buttons are hidden until "Choose individually…"
 let ctlWaiting = false;
+let holdWatched = ''; // the restart (its start time) this page already waits for, so it is waited for once
 function nodeUpdRow(n) {
     const h = n.hello || {}, u = n.update;
     let prog = '';
@@ -119,11 +120,15 @@ function renderUpdates() {
   const uc = updateCounts(), ro = state.rollout, ue = state.update_everything;
   const roRunning = ro && !ro.ended, ueRunning = ue && !ue.ended;
   const recent = (x) => x && x.ended && Date.now() - new Date(x.ended) < 24 * 3600e3;
+  // A controller restart that waits for downloads, uploads or copies to finish (restart_hold.go).
+  const hold = state.restart_hold, holdWaiting = hold && !hold.ended && hold.state === 'waiting';
+  const holdFailed = hold && hold.state === 'failed' && recent(hold);
   // One line for the whole run when Update everything is running or just ended badly, else the node rollout.
   const note = ueRunning || (ue && ue.state === 'failed' && recent(ue)) ? { text: (roRunning && ueRunning ? `${ro.text}${ro.rest ? `; ${ro.rest} more wait until it passes a quick check` : ''}` : ue.text) + (ueRunning ? '…' : ''), bad: ue.state === 'failed' }
     : roRunning ? { text: `${ro.text}${ro.rest ? `; ${ro.rest} more wait until it passes a quick check` : ''}…`, bad: false }
-    : recent(ro) && ro.state === 'failed' ? { text: `${ro.text} (${ago(ro.ended)})`, bad: true } : null;
-  const total = uc.nodes + (uc.ctl ? 1 : 0), working = roRunning || ueRunning || ctlUpdating;
+    : recent(ro) && ro.state === 'failed' ? { text: `${ro.text} (${ago(ro.ended)})`, bad: true }
+    : holdFailed ? { text: `${hold.text} (${ago(hold.ended)})`, bad: true } : null;
+  const total = uc.nodes + (uc.ctl ? 1 : 0), working = roRunning || ueRunning || ctlUpdating || holdWaiting;
   const parts = [uc.nodes ? `${uc.nodes} node${uc.nodes === 1 ? '' : 's'}` : '', uc.ctl ? 'the controller' : ''].filter(Boolean);
   const to = state.controller_update_to || (state.nodes.find((n) => n.update_to) || {}).update_to;
   const g = state.github_updates || {};
@@ -144,7 +149,12 @@ function renderUpdates() {
     const units = flagged.length + (roRunning ? ro.rest || 0 : 0) + (uc.ctl ? 1 : 0);
     const pct = units ? Math.min(97, Math.max(6, 100 * (done + partial) / units)) : 6;
     const wbar = `<div class="bar"><i class="good live w${Math.round(pct)}"><b class="shimmer"></b></i></div>`;
-    bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>Updating${to ? ' to v' + esc(to) : ''}</b>${note ? ': ' + esc(note.text) : ctlUpdating ? ': the controller is installing and restarting…' : ''}<div class="upd-prog">${wbar}</div></span>${det}<button id="btn-upd-all" disabled>Updating…</button></div>`;
+    // While the restart waits: what it waits for (first three, the rest counted) and the two ways out of the wait.
+    const hw = holdWaiting ? hold.waiting || [] : [];
+    const holdLine = holdWaiting ? `<span class="sub" title="${esc(hw.join('\n'))}">${esc(hw.slice(0, 3).join(' · '))}${hw.length > 3 ? ` · ${hw.length - 3} more` : ''}</span>` : '';
+    const holdBtns = holdWaiting ? `<button class="small" data-act="hold-cancel" title="Do not restart the controller now; it keeps running v${esc(state.version)}">Cancel</button><button class="small danger" data-act="hold-now" title="Restart now and cut these transfers off. Downloads to the controller continue by themselves afterwards; uploads and copies to nodes start again from where they stopped the next time.">Restart now</button>` : `<button id="btn-upd-all" disabled>Updating…</button>`;
+    const headText = holdWaiting && !ueRunning ? hold.text + '…' : note ? note.text : ctlUpdating ? 'the controller is installing and restarting…' : '';
+    bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>Updating${to ? ' to v' + esc(to) : ''}</b>${headText ? ': ' + esc(headText) : ''}${holdLine}<div class="upd-prog">${wbar}</div></span>${det}${holdBtns}</div>`;
   } else if (note && note.bad) {
     bar0 = `<div class="upd-bar bad"><span class="ic" aria-hidden="true">⚠</span><span class="g"><b>Update stopped</b>: ${esc(note.text)}</span>${det}${total ? `<button id="btn-upd-all" class="primary" data-act="upd-all">Try again</button>` : ''}</div>`;
   } else if (total) {
@@ -161,6 +171,7 @@ function renderUpdates() {
   $('upd-panel').classList.toggle('hidden', !open);
   $('btn-upd-indiv').setAttribute('aria-pressed', updIndiv);
   $('btn-upd-indiv').textContent = updIndiv ? 'Hide per-machine buttons' : 'Choose individually…';
+  if (hold && !hold.ended && hold.state === 'restarting' && !ueRunning && !ctlWaiting && holdWatched !== hold.started) { holdWatched = hold.started; ctlWaiting = true; waitControllerBack(hold.version, 'update', () => { ctlWaiting = false; }); }
   if (ueRunning && ue.state === 'controller' && !ctlWaiting) { ctlWaiting = true; ctlUpdating = true; waitControllerBack(state.controller_update_to, 'update', () => { ctlWaiting = false; }); }
   const rel = state.releases || [];
   $('upl-n').textContent = rel.length ? `· ${rel.length} uploaded` : '';
@@ -234,7 +245,7 @@ async function updateEverything() {
   const uc = updateCounts();
   const parts = [uc.nodes ? `${uc.nodes} node${uc.nodes === 1 ? '' : 's'}` : '', uc.ctl ? 'the controller' : ''].filter(Boolean).join(' and ');
   const order = uc.nodes ? 'One node goes first and is checked; if it fails it is rolled back and nothing else is touched. ' : '';
-  const ctl = uc.ctl ? 'The controller updates last and restarts: tasks on a local planner pick up where they stopped, Claude and OpenRouter tasks wait for you to press Resume, and it waits for running tasks to finish first. ' : '';
+  const ctl = uc.ctl ? 'The controller updates last and restarts: tasks on a local planner pick up where they stopped, Claude and OpenRouter tasks wait for you to press Resume, and it waits for running tasks and for model downloads, uploads and copies to nodes to finish first. ' : '';
   if (!await askConfirm(`Update ${parts}? ${order}${ctl}`.trim(), { ok: 'Update everything' })) return;
   try {
     const r = await post('/api/update-everything');
@@ -245,30 +256,57 @@ async function updateEverything() {
 $('btn-upd-indiv').onclick = () => { updIndiv = !updIndiv; renderUpdates(); };
 // Wait for the restarted controller to answer on the expected version, then reload the page.
 async function waitControllerBack(version, word, done) {
-  ctlUpdating = true; renderUpdates(); toast('Controller restarting…');
+  const since = Date.now();
+  // "Restarting" is said once the restart begins, not while it still waits for transfers (the bar shows those).
+  let said = false;
+  const say = () => { if (!said) { said = true; ctlUpdating = true; renderUpdates(); toast('Controller restarting…'); } };
+  if (word !== 'update') say();
   for (let i = 0; i < 90; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     try {
       const r = await fetch('/api/state', { credentials: 'same-origin' });
-      if (r.ok && (await r.json()).version === version) { location.reload(); return; }
-    } catch (e) {}
+      const st = r.ok ? await r.json() : null;
+      if (st && st.version === version) { location.reload(); return; }
+      const h = st && st.restart_hold;
+      // Still waiting for transfers (the bar shows them): the 90 seconds start once the restart begins.
+      if (word === 'update' && h && !h.ended && h.state === 'waiting') { i = -1; continue; }
+      // An update that was cancelled or failed after this wait began ends it; an older one says nothing here.
+      if (word === 'update' && h && h.ended && (h.state === 'cancelled' || h.state === 'failed') && new Date(h.ended) > since - 2000) { ctlUpdating = false; if (done) done(); renderUpdates(); if (h.state === 'failed') toast(h.text, 6000); return; }
+      say();
+    } catch (e) { say(); }
   }
   ctlUpdating = false;
   if (done) done();
   toast(`The controller did not come back on the ${word === 'rollback' ? 'old' : 'new'} version; check journalctl -u outpost-controller`, 6000);
 }
+async function restartHoldAction(action) {
+  if (action === 'now') {
+    const n = ((state.restart_hold || {}).waiting || []).length;
+    if (!await askConfirm(`Restart the controller now and cut off ${n === 1 ? 'the transfer' : 'the ' + n + ' transfers'} it is waiting for? Downloads to the controller continue by themselves once it is back; uploads and copies to nodes continue from where they stopped the next time they run.`, { ok: 'Restart now', danger: true })) return;
+  }
+  try {
+    await post('/api/controller/restart-hold', { action });
+    if (action === 'cancel') toast('The controller keeps running v' + state.version);
+  } catch (e) { toast(e.message, 6000); }
+  refresh();
+}
 async function rollbackController() {
   const to = state.controller_rollback_to;
-  if (!await askConfirm(`Roll the controller back to v${to}? It restarts on that version and stays there until you install an update.`)) return;
+  const tr = state.transfers || [];
+  // A rollback does not wait (it is the way out of a broken version), so say what it would cut off.
+  const cut = tr.length ? ` It restarts at once and cuts off ${tr.length === 1 ? 'a transfer' : tr.length + ' transfers'}: ${tr.slice(0, 3).join('; ')}${tr.length > 3 ? '…' : ''}. Downloads to the controller continue by themselves afterwards.` : '';
+  if (!await askConfirm(`Roll the controller back to v${to}? It restarts on that version and stays there until you install an update.${cut}`)) return;
   try { await post('/api/controller/rollback'); } catch (e) { toast(e.message); return; }
   await waitControllerBack(to, 'rollback');
 }
 
 async function updateController() {
-  if (!await askConfirm(`Update the controller to v${state.controller_update_to} and restart it? Working tasks on a local planner pick up where they stopped once their node is back; Claude and OpenRouter tasks wait for you to press Resume.`)) return;
+  if (!await askConfirm(`Update the controller to v${state.controller_update_to} and restart it? It first waits for model downloads, uploads and copies to nodes to finish. Working tasks on a local planner pick up where they stopped once their node is back; Claude and OpenRouter tasks wait for you to press Resume.`)) return;
   const target = state.controller_update_to;
-  try { await post('/api/controller/update'); } catch (e) { toast(e.message); return; }
-  await waitControllerBack(target, 'update');
+  let r;
+  try { r = await post('/api/controller/update'); } catch (e) { toast(e.message); return; }
+  if (r && r.waiting && r.waiting.length) toast(`The controller restarts once ${r.waiting.length === 1 ? 'a transfer finishes' : r.waiting.length + ' transfers finish'}; the bar above shows them`, 6000);
+  if (!ctlWaiting) { ctlWaiting = true; await waitControllerBack(target, 'update', () => { ctlWaiting = false; holdWatched = (state.restart_hold || {}).started || holdWatched; }); }
 }
 function uploadRelease(f, onProgress) {
   return new Promise((resolve, reject) => {

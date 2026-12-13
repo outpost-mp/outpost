@@ -266,15 +266,20 @@ type ModelRec struct {
 	AllowLocal bool       `json:"allow_local,omitempty"` // the URL may name an address on the local network
 	// Source "share": the files stay in a network folder (model_share.go): Share is its ID in the settings,
 	// ShareDir the model's folder inside it ("/" separators). Offline is set while that folder does not answer.
-	Share     string `json:"share,omitempty"`
-	ShareDir  string `json:"share_dir,omitempty"`
-	Offline   bool   `json:"offline,omitempty"`
-	cancel    context.CancelFunc
-	gen       int               // bumped by every start, so a cancelled run cannot change the record of a newer one
-	running   chan struct{}     // closed when the latest run's goroutine has exited
-	uploading bool              // a chunk is being written (model_upload.go)
-	hashers   map[int]*upHasher // running SHA-256 of each upload file, fed while it is written
-	Hashing   bool              `json:"hashing,omitempty"` // an uploaded file is being checked (model_upload.go); not kept across restarts
+	Share    string `json:"share,omitempty"`
+	ShareDir string `json:"share_dir,omitempty"`
+	Offline  bool   `json:"offline,omitempty"`
+	// ResumeOnStart is set on a running download when the controller restarts on purpose (an update, a
+	// rollback, a service stop): the download continues by itself once the controller is back. A download cut
+	// off by a crash has no mark and waits for Resume, as before.
+	ResumeOnStart bool `json:"resume_on_start,omitempty"`
+	cancel        context.CancelFunc
+	gen           int               // bumped by every start, so a cancelled run cannot change the record of a newer one
+	running       chan struct{}     // closed when the latest run's goroutine has exited
+	uploading     bool              // a chunk is being written (model_upload.go)
+	lastChunk     time.Time         // when the last upload chunk arrived (restart_hold.go)
+	hashers       map[int]*upHasher // running SHA-256 of each upload file, fed while it is written
+	Hashing       bool              `json:"hashing,omitempty"` // an uploaded file is being checked (model_upload.go); not kept across restarts
 }
 
 // hasVision reports whether the model comes with a vision projector file.
@@ -314,7 +319,13 @@ func (c *Controller) loadModels() {
 		if m.Storage == "" {
 			m.Storage = "controller"
 		}
-		if m.Status == "downloading" && m.Storage != "direct" {
+		resume := m.ResumeOnStart
+		m.ResumeOnStart = false // the mark is for this start only (markDownloadsForResume)
+		if m.Status == "downloading" && m.Storage != "direct" && resume {
+			m.Status, m.Error = "paused", "" // resumed below, once every record is loaded
+			mp := &m
+			defer func() { go c.resumeAfterRestart(mp) }() // after resumeDelay, and not in safe mode
+		} else if m.Status == "downloading" && m.Storage != "direct" {
 			m.Status, m.Error = "paused", "stopped by a controller restart; click Resume to continue"
 		} else if m.Status == "downloading" || m.Status == "resolving" {
 			m.Status, m.Error = "failed", "interrupted by a controller restart; click Retry to resume"

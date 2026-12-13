@@ -16,9 +16,37 @@ func everythingRig(t *testing.T) (*Controller, *int) {
 	nw := nodeUpdateWait
 	nodeUpdateWait = 100 * time.Millisecond // the fake nodes never finish their downloads
 	t.Cleanup(func() { nodeUpdateWait = nw })
+	hp := holdPoll
+	holdPoll = 10 * time.Millisecond
+	t.Cleanup(func() { holdPoll = hp })
 	restarts := new(int)
 	c.restartHook = func(*Release) error { *restarts++; return nil }
 	return c, restarts
+}
+
+// finishNodeUpdates is the nodes reporting their update done, once the controller restart waits for them.
+func finishNodeUpdates(t *testing.T, c *Controller, restarts *int) {
+	t.Helper()
+	for i := 0; i < 500; i++ {
+		c.mu.Lock()
+		st := ""
+		if c.everything != nil {
+			st = c.everything.State
+		}
+		if st == "waiting_transfers" {
+			if *restarts != 0 {
+				t.Error("the controller restarted while node updates were downloading")
+			}
+			for _, u := range c.updates {
+				u.State = "done"
+			}
+			c.mu.Unlock()
+			return
+		}
+		c.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the controller restart never waited for the node downloads")
 }
 
 func waitEverything(t *testing.T, c *Controller) everythingState {
@@ -54,6 +82,7 @@ func TestUpdateEverythingNodesThenController(t *testing.T) {
 	c.mu.Lock()
 	c.nodes["a"].Hello.AgentVersion = "9.9.9" // the canary is back on the new version
 	c.mu.Unlock()
+	finishNodeUpdates(t, c, restarts)
 	e := waitEverything(t, c)
 	if e.State != "done" || *restarts != 1 {
 		t.Fatalf("state %+v restarts %d", e, *restarts)

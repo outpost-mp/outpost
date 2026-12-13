@@ -453,7 +453,7 @@ func (c *Controller) ghLoop() {
 			last = time.Now()
 			if check, auto := c.ghEnabled(); check {
 				if _, err := c.checkGitHub(context.Background()); err == nil && auto && c.ghBranch() == "" {
-					c.autoInstall()
+					c.autoInstall(false)
 				}
 			}
 		}
@@ -513,8 +513,10 @@ func (c *Controller) waitNodeUpdates(ids []string, max time.Duration) bool {
 
 // autoInstall updates idle nodes, then the controller once no node update is in flight and no
 // task is working. Anything skipped (busy node, running task) is retried by the next check.
-// It never installs a version at or below the hold set by a rollback.
-func (c *Controller) autoInstall() {
+// It never installs a version at or below the hold set by a rollback. The controller is never
+// restarted while files are moving (restart_hold.go): the automatic run skips it and the next check
+// tries again; Install now (manual) waits for them, with Restart now and Cancel on the Updates page.
+func (c *Controller) autoInstall(manual bool) {
 	c.mu.Lock()
 	hold := c.settings.GitHubHoldVersion
 	var ids []string
@@ -533,7 +535,7 @@ func (c *Controller) autoInstall() {
 	}
 	c.mu.Lock()
 	rel := c.releases[thisPlatform()]
-	ok := rel != nil && compareVersions(rel.Version, Version) > 0 && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running()
+	ok := rel != nil && compareVersions(rel.Version, Version) > 0 && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running() && !c.restartHold.active()
 	if ok {
 		for _, u := range c.updates {
 			if time.Since(u.Updated) < 10*time.Minute && (u.State == "sent" || u.State == "downloading" || u.State == "installing" || u.State == "restarting") {
@@ -548,8 +550,10 @@ func (c *Controller) autoInstall() {
 	if len(ids) > 0 {
 		// The controller serves the node downloads, so restarting it mid-download would cut them
 		// off. Wait until each node has its binary installed ("restarting") or has failed.
-		if !c.waitNodeUpdates(ids, nodeUpdateWait) {
-			log.Printf("auto-install: node updates still running after %s; updating the controller anyway", nodeUpdateWait)
+		if !c.waitNodeUpdates(ids, nodeUpdateWait) && !manual {
+			// Restarting now would cut those downloads off; the next check tries again.
+			log.Printf("auto-install: node updates still running after %s; the controller update waits for the next check", nodeUpdateWait)
+			return
 		}
 		// A task may have started while the nodes updated; the next check retries.
 		if c.tasksBusy() {
@@ -557,9 +561,20 @@ func (c *Controller) autoInstall() {
 			return
 		}
 	}
-	log.Printf("auto-install: updating the controller to %s", rel.Version)
-	if err := c.restartIntoRelease(rel, "auto-install"); err != nil {
-		log.Printf("auto-install: controller: %v", err)
+	if !manual {
+		if list := c.transfers(); len(list) > 0 {
+			log.Printf("auto-install: the controller update waits for the next check; still moving: %s", strings.Join(list, "; "))
+			return
+		}
+		log.Printf("auto-install: updating the controller to %s", rel.Version)
+		if err := c.restartIntoRelease(rel, "auto-install"); err != nil {
+			log.Printf("auto-install: controller: %v", err)
+		}
+		return
+	}
+	log.Printf("install now: updating the controller to %s", rel.Version)
+	if err := c.updateControllerHeld(rel, "install now", true); err != nil {
+		log.Printf("install now: controller: %v", err)
 	}
 }
 
@@ -610,7 +625,7 @@ func (c *Controller) handleInstallGitHub(w http.ResponseWriter, r *http.Request)
 	c.settings.GitHubHoldVersion = ""
 	_ = c.saveSettingsLocked()
 	c.mu.Unlock()
-	go c.autoInstall()
+	go c.autoInstall(true)
 	writeJSON(w, 200, c.ghView())
 }
 

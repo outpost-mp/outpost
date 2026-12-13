@@ -266,33 +266,52 @@ func (c *Controller) handleUpdateSelected(w http.ResponseWriter, r *http.Request
 	writeJSON(w, 200, map[string]any{"started": 1, "canary": c.nodeLabel(canary), "waiting": len(ids) - 1, "skipped": skipped})
 }
 
-// handleUpdateController installs the release for the controller's own
-// platform and restarts into it. The web UI is embedded, so it updates too.
+// handleUpdateController installs the release for the controller's own platform and restarts into it.
+// The web UI is embedded, so it updates too. The restart first waits for transfers (restart_hold.go):
+// the answer says what it waits for, and the Updates bar shows it with Restart now and Cancel.
 func (c *Controller) handleUpdateController(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
-	rel := c.releases[thisPlatform()]
+	rel := c.controllerReleaseLocked()
+	busy := c.restartHold.active() || c.everything.running()
+	waiting := c.transfersLocked()
 	c.mu.Unlock()
-	if rel == nil || compareVersions(rel.Version, Version) <= 0 {
+	if rel == nil {
 		writeJSON(w, 409, map[string]string{"error": "no newer release uploaded for " + thisPlatform()})
 		return
 	}
-	if err := c.saveStateBeforeUpdate(rel.Version); err != nil {
-		writeJSON(w, 500, map[string]string{"error": "the update was not started: " + err.Error()})
+	if busy {
+		writeJSON(w, 409, map[string]string{"error": "an update of the controller is already running; see the Updates page"})
 		return
 	}
-	if _, err := installRelease(c.releasePath(rel.Platform), c.agentDir(), rel.Version, rel.SHA256); err != nil {
-		writeJSON(w, 500, map[string]string{"error": err.Error()})
-		return
-	}
-	log.Printf("controller update to %s installed; restarting", rel.Version)
-	writeJSON(w, 200, map[string]string{"version": rel.Version})
+	log.Printf("controller update to %s requested", rel.Version)
+	writeJSON(w, 200, map[string]any{"version": rel.Version, "waiting": waiting})
 	go func() {
-		time.Sleep(500 * time.Millisecond)
-		c.prepareRestart("update installed")
-		relaunch(c.agentDir(), os.Args[1:])
-		controllerClosing.Store(false)
-		log.Printf("controller restart failed; still running %s", Version)
+		time.Sleep(500 * time.Millisecond) // let the answer reach the page
+		c.updateControllerHeld(rel, "update", false)
 	}()
+}
+
+// updateControllerHeld waits for transfers, then installs rel and restarts into it. A failure or a Cancel is
+// kept in the hold, where the Updates bar shows it. It only returns when the restart did not happen.
+func (c *Controller) updateControllerHeld(rel *Release, why string, waitTasks bool) error {
+	h, err := c.holdForTransfers(why, rel.Version, waitTasks, nil)
+	if err != nil {
+		return err
+	}
+	// The wait may have been long: install the release that is there now (a check may have replaced it).
+	c.mu.Lock()
+	rel = c.controllerReleaseLocked()
+	c.mu.Unlock()
+	if rel == nil {
+		c.endHold(h, "done", "The controller already runs the newest release.")
+		return nil
+	}
+	if err := c.restartIntoRelease(rel, why); err != nil {
+		c.endHold(h, "failed", "The controller update failed: "+err.Error())
+		return err
+	}
+	c.endHold(h, "done", "Restarted") // only reached when a test replaces the restart
+	return nil
 }
 
 // ---- sessions survive controller restarts (and updates) ----
@@ -385,6 +404,8 @@ func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Req
 		time.Sleep(500 * time.Millisecond)
 		c.prepareRestart("rollback")
 		restartInto(target.path, os.Args[1:])
+		controllerClosing.Store(false)
+		c.clearResumeMarks()
 		log.Printf("controller rollback restart failed; still running %s", Version)
 	}()
 }
