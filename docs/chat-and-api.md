@@ -266,8 +266,9 @@ while a task works in that project; an existing file with that name is replaced)
 `.html`, `.svg`, `.md` or `.mmd` get a **Preview** button in the file viewer. The preview runs in a
 sandboxed frame with its own policy: the page's scripts run, but it has no cookies, cannot reach
 Outpost's pages or API and cannot load anything from the network (no external scripts, images or
-fonts; inline ones work). Mermaid 11 is bundled in the binary (about 1 MB, compressed) and loaded only
-when a diagram is shown. **Untested:** Safari and real phones; tested in Chromium on the local rig.
+fonts; inline ones work). Mermaid 12 is bundled in the binary (about 1.7 MB, compressed) and loaded only
+when a diagram is shown. Flowcharts, class, state and ER diagrams are laid out with ELK (Mermaid 12's
+default); a diagram can ask for the older layout with `layout: dagre` in its front matter. **Untested:** Safari and real phones; tested in Chromium on the local rig.
 
 **Memory** (Settings → Memory) is a list of short facts, each for everywhere or for one project, added
 to the start of every chat and project conversation ("Prefers Go and plain JavaScript"). Add one by
