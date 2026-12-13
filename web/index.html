@@ -1093,18 +1093,19 @@
       <div class="codebox"><span id="cmd-curl"></span><button data-copy="cmd-curl">Copy</button></div>
     </div>
     <div id="add-win" class="hidden">
-      <label>Paste in an <b>Administrator</b> PowerShell or Command Prompt</label>
-      <div class="codebox"><span id="cmd-curlwin"></span><button data-copy="cmd-curlwin">Copy</button></div>
+      <label>Paste in an <b>Administrator</b> PowerShell</label>
+      <div class="codebox"><span id="cmd-curlwin" class="clip"></span><button data-copy="cmd-curlwin">Copy</button></div>
+      <p class="hint u4">It runs no script from the web: it downloads Outpost from this controller over a connection pinned to its certificate, checks the file's SHA-256, then runs Outpost's own installer. Rather not paste? Use <b>Other ways</b> below to download the program.</p>
     </div>
     <p id="add-noplat" class="note hidden u7"></p>
     <details class="u6"><summary class="hint">Other ways: copy the binary yourself, or run over SSH</summary>
     <label for="ssh-target">Run over SSH from this computer (optional, for example admin@192.0.2.11)</label>
     <input id="ssh-target" placeholder="user@host" autocomplete="off">
-    <label>Linux (with <code>outpost-linux-amd64</code> already in the node's home folder)</label>
+    <label>Linux (with <code>outpost-linux-amd64</code> already in the node's home folder) <a id="dl-linux" class="dl-bin" data-plat="linux-amd64" href="#" download>Download</a></label>
     <div class="codebox"><span id="cmd-linux"></span><button data-copy="cmd-linux">Copy</button></div>
-    <label>Windows (<b>Administrator</b> PowerShell in the folder with <code>outpost-windows-amd64.exe</code>; installs the Outpost Node service, which starts at boot with nobody signed in)</label>
+    <label>Windows (<b>Administrator</b> PowerShell in the folder with <code>outpost-windows-amd64.exe</code>; installs the Outpost Node service, which starts at boot with nobody signed in) <a id="dl-win" class="dl-bin" data-plat="windows-amd64" href="#" download>Download</a></label>
     <div class="codebox"><span id="cmd-win"></span><button data-copy="cmd-win">Copy</button></div>
-    <label>macOS (Terminal, with <code>sudo</code>; installs a system service that starts at boot, plus a menu bar item)</label>
+    <label>macOS (Terminal, with <code>sudo</code>; installs a system service that starts at boot, plus a menu bar item) <a id="dl-mac" class="dl-bin" data-plat="darwin-arm64" href="#" download>Download</a></label>
     <div class="codebox"><span id="cmd-mac"></span><button data-copy="cmd-mac">Copy</button></div>
     </details>
     <p class="hint u4">The node connects to <code id="add-url"></code>. If that address is wrong, reinstall the controller with <code>--advertise https://IP:8443</code>.</p>

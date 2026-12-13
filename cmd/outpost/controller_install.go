@@ -17,7 +17,7 @@ import (
 //
 //	curl -fsSk --pinnedpubkey sha256//... 'https://CONTROLLER/install.sh?t=CODE' | sh
 //
-// The script (and install.ps1 for Windows) finds the machine's platform,
+// The script (Windows: a PowerShell command, psCommand) finds the machine's platform,
 // downloads the matching binary from this controller, checks its SHA-256 and
 // runs the normal `install node --join CODE`. Everything is served only to a
 // holder of an unused, unexpired join code, and only to LAN addresses unless the
@@ -149,14 +149,53 @@ try {
 `
 }
 
-// psBootstrap is the one-liner for Windows: it pins this controller's
-// certificate by fingerprint, then runs the script.
-func psBootstrap(base, fp, code string) string {
-	return `powershell -NoProfile -ExecutionPolicy Bypass -Command "Add-Type 'using System.Net;using System.Security.Cryptography.X509Certificates;public class OP{public static void Pin(string f){ServicePointManager.ServerCertificateValidationCallback=(s,c,ch,e)=>new X509Certificate2(c).GetCertHashString(\"SHA256\").ToLower()==f;}}'; [OP]::Pin('` + fp + `'); [Net.ServicePointManager]::SecurityProtocol='Tls12'; iex ((New-Object Net.WebClient).DownloadString('` + base + `/install.ps1?t=` + url.QueryEscape(code) + `'))"`
+// psQuote quotes s for a single-quoted PowerShell string.
+func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+
+// psFetchType is a small C# helper for psCommand: an HTTPS GET pinned to the
+// controller's certificate by SHA-256 fingerprint of the raw certificate (the
+// same fingerprint nodes pin). It uses HttpClient, which works on Windows
+// PowerShell 5.1 (.NET Framework 4.7.1 or later) and PowerShell 7, where the old
+// ServicePointManager callback no longer compiles. It changes no global state.
+// Windows PowerShell 5.1 needs System.Net.Http referenced by path; PowerShell 7
+// must not be given references, or it drops its defaults.
+const psFetchType = `using System;using System.Net.Http;using System.Security.Cryptography;` +
+	`public static class OutpostFetch{public static byte[] Get(string u,string f){bool bad=false;` +
+	`var h=new HttpClientHandler();h.ServerCertificateCustomValidationCallback=(m,c,ch,e)=>{bool ok=c!=null&&BitConverter.ToString(SHA256.Create().ComputeHash(c.RawData)).Replace("-","").ToLower()==f;if(!ok)bad=true;return ok;};` +
+	`using(var w=new HttpClient(h)){w.Timeout=TimeSpan.FromMinutes(30);HttpResponseMessage r;` +
+	`try{r=w.GetAsync(u).GetAwaiter().GetResult();}catch(HttpRequestException x){if(bad)throw new Exception("The controller certificate does not match this command. Make a new code in the Add node dialog and copy the command again.");throw new Exception("Could not reach the controller: "+x.Message);}` +
+	`if(!r.IsSuccessStatusCode)throw new Exception(r.Content.ReadAsStringAsync().GetAwaiter().GetResult().Trim());` +
+	`return r.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();}}}`
+
+// psCommand is the paste for an Administrator PowerShell. It is written so that
+// it does not look like a ClickFix attack to browser add-ons such as uBlock
+// Origin, whose clipboard filter flags commands that start "powershell" with
+// -ExecutionPolicy Bypass, -NoProfile or -WindowStyle Hidden, or that use iex,
+// Invoke-Expression, DownloadString or Invoke-WebRequest (the test
+// TestInstallCommandsNotClickFix holds those shapes). That is also what it does:
+// it runs no downloaded script text at all. It downloads, over a pinned
+// connection, the expected SHA-256 of outpost.exe and then the exe, checks the
+// hash and runs the exe's own installer. Everything is inside & { } so the
+// user's session keeps no variables, only the small OutpostFetch type.
+func psCommand(base, fp, code string) string {
+	return `& { $ErrorActionPreference='Stop'; ` +
+		`if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Open PowerShell as Administrator and paste the command again.' }; ` +
+		`Add-Type -AssemblyName System.Net.Http; ` +
+		`if (-not ('OutpostFetch' -as [type])) { $r=@{}; if ($PSVersionTable.PSEdition -ne 'Core') { $r.ReferencedAssemblies=[Net.Http.HttpClient].Assembly.Location }; Add-Type @r -TypeDefinition '` + psFetchType + `' }; ` +
+		`$f=` + psQuote(strings.ToLower(fp)) + `; $b=` + psQuote(base) + `; $t=` + psQuote(code) + `; $q=[uri]::EscapeDataString($t); ` +
+		`$exe=Join-Path $env:TEMP ('outpost-'+[guid]::NewGuid()+'.exe'); ` +
+		`try { Write-Host 'Downloading Outpost from this controller ...'; ` +
+		`$want=[Text.Encoding]::UTF8.GetString([OutpostFetch]::Get("$b/install/sha256/windows-amd64?t=$q",$f)).Trim(); ` +
+		`[IO.File]::WriteAllBytes($exe,[OutpostFetch]::Get("$b/install/bin/windows-amd64?t=$q",$f)); ` +
+		`if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $want) { throw 'Checksum mismatch; not installing.' }; ` +
+		`& $exe install node --join $t } ` +
+		`finally { Remove-Item $exe -Force -ErrorAction SilentlyContinue } }`
 }
 
-// The pinned callback above runs in the same process for the script's own
-// downloads too, so the script needs no pin logic of its own.
+// The old Windows one-liner (powershell -ExecutionPolicy Bypass ... iex
+// DownloadString install.ps1) matched those filters; /install.ps1 is still
+// served so a copy made before the update works for its last hour, and for
+// people who prefer to read the script first.
 
 func (c *Controller) handleInstallSum(w http.ResponseWriter, r *http.Request) {
 	if _, ok := c.installAuth(w, r); !ok {
@@ -182,7 +221,12 @@ func (c *Controller) handleInstallBin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no release uploaded for "+p, http.StatusNotFound)
 		return
 	}
+	name := "outpost-" + p // the name the Add node dialog's commands expect
+	if strings.HasPrefix(p, "windows-") {
+		name += ".exe"
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	http.ServeFile(w, r, path)
 }
 
@@ -198,7 +242,7 @@ func (c *Controller) installCommands(code string) map[string]string {
 	base := c.advertise
 	return map[string]string{
 		"curl_unix": "curl -fsSk --pinnedpubkey 'sha256//" + c.spkiPin() + "' '" + base + "/install.sh?t=" + url.QueryEscape(code) + "' | sh",
-		"curl_win":  psBootstrap(base, c.fingerprintNow(), code),
+		"curl_win":  psCommand(base, c.fingerprintNow(), code),
 	}
 }
 

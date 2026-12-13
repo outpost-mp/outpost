@@ -42,6 +42,13 @@ function addOsRender() {
   const missing = want.filter((p) => !have.includes(p)), np = $('add-noplat');
   np.textContent = missing.length ? `The one-paste command needs each system's program on this controller. Missing: ${missing.join(', ')}. ${addFetching ? 'The controller is downloading them from the latest release; this updates by itself.' : 'Upload them in the Details panel of the Nodes page.'}` : '';
   np.classList.toggle('hidden', !missing.length);
+  // Download links for "Other ways": the controller serves each program to a holder of the join code.
+  const tok = (addToken && addToken.token) || '';
+  document.querySelectorAll('.dl-bin').forEach((a) => {
+    const p = a.dataset.plat;
+    a.href = `/install/bin/${p}?t=${encodeURIComponent(tok)}`;
+    a.classList.toggle('hidden', !tok || !have.includes(p));
+  });
 }
 document.querySelectorAll('[data-addos]').forEach((b) => { b.onclick = () => { addOs = b.dataset.addos; addOsRender(); }; });
 function showAddToken(note) {
