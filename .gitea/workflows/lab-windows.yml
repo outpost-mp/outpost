@@ -1,0 +1,92 @@
+name: Lab (Windows)
+
+# Runs on the home network, NOT on GitHub, like lab.yml. A Windows PC or VM that is also an Outpost node
+# runs a Gitea Actions runner with the label lab-windows (set up with scripts/lab-runner-setup-windows.ps1)
+# and picks these jobs up. The checks look at the node service installed on that same machine, so the
+# runner must be a node of the lab controller. Do not give this runner ubuntu-24.04 or windows-latest:
+# Gitea also lists the mirror's .github/workflows/ files and would send it those jobs.
+#
+# Stages (input "stages"; the nightly run uses the default):
+#   node    the Windows node check, testing/windows/check-windows.ps1 -NoPrompts: service, running agent,
+#           folder locks, firewall rule and network profile, Defender detections, node.log; read-only
+#   gotest  go vet and go test ./... built and run natively on Windows (job objects, service, tray, paths)
+#   update  updates this machine's node to the controller's other release, rolls back and updates again
+#           (testing/lab_update.py), then runs the node check again (Defender, locks, firewall after an
+#           update). Restarts the node three times: snapshot the VM first. Never runs on the schedule.
+#
+# Secrets: the same mirror secrets as lab.yml (OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN, OUTPOST_LAB_FINGERPRINT).
+# See testing/LAB.md, "Windows lab runner".
+on:
+  workflow_dispatch:
+    inputs:
+      stages:
+        description: "Stages: node, gotest (read-only, default); update restarts this machine's node three times (snapshot first)"
+        default: "node,gotest"
+      update_node:
+        description: "For the update stage: node name to update (default: this machine's computer name)"
+        default: ""
+  schedule:
+    - cron: "45 8 * * *"
+
+defaults:
+  run:
+    shell: powershell
+
+jobs:
+  windows:
+    runs-on: lab-windows
+    timeout-minutes: 120
+    env:
+      OUTPOST_WIN_STAGES: ${{ github.event.inputs.stages || 'node,gotest' }}
+      # Keep Go's caches in the runner folder, not in SYSTEM's profile.
+      GOPATH: C:\ProgramData\gitea-runner\go
+      GOCACHE: C:\ProgramData\gitea-runner\go-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Node check (service, locks, firewall, Defender, node.log)
+        if: ${{ !cancelled() && contains(env.OUTPOST_WIN_STAGES, 'node') }}
+        env:
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
+        run: |
+          $dir = Join-Path $PWD 'windows-report\node'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File testing\windows\check-windows.ps1 -NoPrompts -Controller "$env:OUTPOST_LAB_URL" -ReportDir $dir
+          exit $LASTEXITCODE
+
+      - name: go vet and go test on Windows
+        if: ${{ !cancelled() && contains(env.OUTPOST_WIN_STAGES, 'gotest') }}
+        run: |
+          go version
+          if ($LASTEXITCODE -ne 0) { Write-Host 'go is not on the runner PATH (restart Windows after the setup script)'; exit 1 }
+          go vet ./...
+          $vet = $LASTEXITCODE
+          go test -count=1 -timeout 30m ./...
+          $test = $LASTEXITCODE
+          Write-Host "go vet exit $vet, go test exit $test"
+          if ($vet -ne 0 -or $test -ne 0) { exit 1 }
+
+      - name: Update, roll back and update this node
+        if: ${{ !cancelled() && contains(env.OUTPOST_WIN_STAGES, 'update') && github.event_name != 'schedule' }}
+        env:
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
+          OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
+          OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
+          OUTPOST_LAB_STAGES: update
+          OUTPOST_LAB_UPDATE_NODE: ${{ github.event.inputs.update_node }}
+        run: |
+          if (-not $env:OUTPOST_LAB_UPDATE_NODE) { $env:OUTPOST_LAB_UPDATE_NODE = $env:COMPUTERNAME }
+          Write-Host "update stage on node $env:OUTPOST_LAB_UPDATE_NODE"
+          py -3 testing\lab_smoke.py
+          exit $LASTEXITCODE
+
+      - name: Node check after the update (also after a failed one)
+        if: ${{ !cancelled() && contains(env.OUTPOST_WIN_STAGES, 'update') && github.event_name != 'schedule' }}
+        env:
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
+        run: |
+          $dir = Join-Path $PWD 'windows-report\after-update'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File testing\windows\check-windows.ps1 -NoPrompts -Controller "$env:OUTPOST_LAB_URL" -ReportDir $dir
+          exit $LASTEXITCODE
+

@@ -78,6 +78,26 @@ for example `lab-live-feature-runs` for only the live checks. Add the optional s
 sessions, TLS and backup can sign in; without it they are skipped. The run ends with a table of every roadmap row: passed, failed,
 skipped, covered only by the local rig or another stage, or **NO CHECK**. Details and how to add a check: `testing/README.md`.
 
+## Windows lab runner
+A second runner on a **Windows PC or VM that is also an Outpost node** runs `.gitea/workflows/lab-windows.yml` (the
+**Lab (Windows)** workflow, nightly and by hand). It checks the node service on that same machine, so prefer a VM you
+can snapshot over a PC you use: jobs run as SYSTEM without isolation.
+1. Install Windows 10 or 11 (x86-64), set its network to **Private**, and make it a node: **Add node → Windows** in an
+   Administrator PowerShell.
+2. In the mirror: **Settings → Actions → Runners → Create new runner**, copy the token into a file on the machine.
+3. In an Administrator PowerShell, from a checkout or a download of `scripts/lab-runner-setup-windows.ps1`:
+   `powershell -ExecutionPolicy Bypass -File lab-runner-setup-windows.ps1 -Instance https://gitea.example.local -TokenFile $HOME\token.txt`
+   It installs Git, Node.js, Python 3 and Go with winget (`-SkipTools` if you install them yourself), installs gitea-runner
+   (checksum checked) in `C:\ProgramData\gitea-runner`, registers with the label `lab-windows:host` and starts it as SYSTEM
+   at boot from a scheduled task. **Restart Windows once** afterwards so the runner sees the new tools. Delete the token file.
+4. It uses the same secrets as the Lab workflow; nothing more to add. Take a snapshot.
+5. **Actions → Lab (Windows) → Run workflow.** Stages: `node` (the Windows node check without prompts: service, folder
+   locks, firewall, Defender, `node.log`), `gotest` (`go vet` and `go test ./...` on Windows), and by hand only `update`
+   (update, roll back and update this node, then the node check again; restarts the node three times, so snapshot
+   first; the controller needs two releases, as for the Linux update stage). `update_node` defaults to the computer name.
+Never give this runner `ubuntu-24.04` or `windows-latest` as a label. Tray, reboot survival and a clean-PC install stay
+by hand (`testing/windows/check-windows.ps1` with prompts, `-Reboot`). **Untested: no Windows runner has run it yet.**
+
 ## Troubleshooting
 - **`unknown url type` / `400` with no body:** `OUTPOST_LAB_URL` lacks `https://` or says `http://`.
 - **`Cannot find: node in PATH`:** Node.js is missing on the runner; re-run the setup script (or `sudo apt-get install nodejs`).
