@@ -103,6 +103,37 @@ Defender does to a fresh update. Windows 10 or 11 is the closer match when one i
 Never give this runner `ubuntu-24.04` or `windows-latest` as a label. Tray, reboot survival and a clean-PC install stay
 by hand (`testing/windows/check-windows.ps1` with prompts, `-Reboot`). **Untested: no Windows runner has run it yet.**
 
+## macOS lab runner
+A third runner on a **Mac that is also an Outpost node** runs `.gitea/workflows/lab-macos.yml` (the **Lab (macOS)**
+workflow, nightly and by hand). It checks the node service on that same Mac and runs the Go tests on macOS (on Apple
+Silicon that is darwin/arm64 and Metal, which no CI job covers). Unlike the Windows runner, jobs do **not** run as an
+administrator: the setup script gives the runner its own hidden **standard** account, so a job cannot read files your
+own account keeps (tokens, keys) or change the system. It still runs code from your mirror, so point it only at a mirror you control.
+1. Make the Mac a node (**Add node → macOS**) and turn system sleep off (**System Settings → Energy → Prevent automatic
+   sleeping**, or `sudo pmset -a sleep 0`); a sleeping runner misses its jobs. Install Apple's Command Line Tools
+   (`xcode-select --install`) if `git --version` asks for them.
+2. Get a registration token: **Site Administration → Actions → Runners → Create new runner** for a runner every
+   repository can use, or the mirror's **Settings → Actions → Runners** for that repository only. Save it in a file, for example `~/token`.
+3. From your own (admin) account, with a checkout or a download of `scripts/lab-runner-setup-macos.sh`:
+   `sudo sh lab-runner-setup-macos.sh --instance https://gitea.example.local --token-file ~/token`
+   It creates the account `gitea-runner` if missing (standard, hidden, no password, so nobody can sign in to it; `--user` picks
+   another), **checks that this account cannot read your Documents folder** (`--protect DIR` for other folders; it stops if one is
+   readable), downloads Go and Node.js into that account's home with their checksums checked (nothing installed system-wide),
+   installs gitea-runner (checksum checked; `--binary FILE` for one you downloaded yourself), registers with the label
+   `lab-macos:host` and starts it as the LaunchDaemon `local.gitea-runner`, which runs as that account at boot without anyone
+   signed in. A daemon, not a LaunchAgent, because macOS 15's Local Network privacy blocks agents from reaching Gitea on the LAN.
+   Delete the token file afterwards. The runner log is `/Users/gitea-runner/runner/runner.log`.
+4. It uses the same secrets as the Lab workflow; nothing more to add.
+5. **Actions → Lab (macOS) → Run workflow.** Stages: `node` (`testing/macos/check_macos.py`: the node's LaunchDaemon and process,
+   installed version, Apple GPU and Metal, sleep, that the runner is not an admin and cannot read other accounts' Documents, and
+   the controller's view of this node: online, version, Metal build, no Local Network block), `gotest` (`go vet` and
+   `go test ./...` on macOS, as a standard account), and by hand only `update` (update, roll back and update this node, then the
+   node check again; restarts the node three times; the controller needs two releases). `update_node` is this Mac's node name in
+   Outpost; leave it empty when it is the Mac's hostname.
+To remove it: `sudo launchctl bootout system/local.gitea-runner`, delete `/Library/LaunchDaemons/local.gitea-runner.plist` and
+`/usr/local/bin/gitea-runner`, delete the account in **System Settings → Users & Groups** (or `sudo sysadminctl -deleteUser gitea-runner`), and delete the runner in Gitea.
+Never give this runner `ubuntu-24.04` or `macos-latest` as a label. **Untested: no Mac runner has run it yet.**
+
 ## Troubleshooting
 - **`unknown url type` / `400` with no body:** `OUTPOST_LAB_URL` lacks `https://` or says `http://`.
 - **`Cannot find: node in PATH`:** Node.js is missing on the runner; re-run the setup script (or `sudo apt-get install nodejs`).
