@@ -503,7 +503,9 @@ func (c *Controller) setModelProgress(m *ModelRec, done, total int64) {
 // in Settings) or from the URLs of a "Download from URL" model, resuming .part files. gen is the run's
 // number (startModelWorkLocked): a run that was paused, restarted or removed changes nothing.
 func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
-	dir := c.modelFileDir(m) // the store, or a network folder marked for downloads (model_share.go)
+	c.mu.Lock()
+	dir, toShare := c.modelFileDir(m), m.Share != "" // the store, or a network folder marked for downloads (model_share.go)
+	c.mu.Unlock()
 	c.mu.Lock()
 	urlSrc, urls, allowLocal, wantOne := m.Source == "url", append([]string{}, m.SourceURLs...), m.AllowLocal, m.WantSHA
 	repo, hfFiles := m.Repo, append([]string{}, m.HFFiles...)
@@ -529,12 +531,27 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 		fail(errors.New("the network folder this model was being downloaded to is no longer set under Settings → Models"))
 		return
 	}
+	if toShare {
+		// Outpost deletes only folders it made (the mark); a folder of that name that someone else made is left alone.
+		if _, err := os.Stat(dir); err == nil {
+			if _, err := os.Lstat(filepath.Join(dir, shareDownloadMark)); err != nil {
+				fail(fmt.Errorf("a folder called %s is already in the network folder; add its model from Found on a disk on this page instead, or rename that folder", filepath.Base(dir)))
+				return
+			}
+		}
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		if m.Share != "" {
+		if toShare {
 			err = fmt.Errorf("%v. %s", err, shareWriteHint(filepath.Dir(dir)))
 		}
 		fail(err)
 		return
+	}
+	if toShare {
+		if err := os.WriteFile(filepath.Join(dir, shareDownloadMark), []byte("Made by Outpost for a model download; Outpost deletes this folder when the model is removed.\n"), 0o644); err != nil {
+			fail(fmt.Errorf("%v. %s", err, shareWriteHint(filepath.Dir(dir))))
+			return
+		}
 	}
 	base := c.modelBase()
 	token := c.hfTokenFor(base)
@@ -898,10 +915,10 @@ func (c *Controller) handleServeModelFile(w http.ResponseWriter, r *http.Request
 	c.mu.Lock()
 	m, ok := c.models[name]
 	var f ModelFile
-	var dir string
+	var dir, share string
 	offline := false
 	if ok && m.Status == "ready" && err == nil && idx >= 0 && idx < len(m.Files) {
-		f, dir, offline = m.Files[idx], c.modelFileDir(m), m.Offline
+		f, dir, offline, share = m.Files[idx], c.modelFileDir(m), m.Offline, m.Share
 	} else {
 		ok = false
 	}
@@ -912,6 +929,10 @@ func (c *Controller) handleServeModelFile(w http.ResponseWriter, r *http.Request
 	}
 	if offline {
 		writeJSON(w, 503, ErrInfo{Code: "share_offline", Message: "the network folder that holds this model is not responding"})
+		return
+	}
+	if share != "" && !shareFileInside(c.shareRoot(share), filepath.Join(dir, f.Path)) {
+		writeJSON(w, 404, ErrInfo{Code: "no_model", Message: "model file leads outside its network folder"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")

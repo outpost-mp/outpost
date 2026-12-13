@@ -77,10 +77,7 @@ func (c *Controller) controllerStrays() []foundModel {
 func (c *Controller) foundModels() []foundModel {
 	out := c.controllerStrays()
 	c.mu.Lock()
-	known := map[string]bool{}
-	for n := range c.models {
-		known[n] = true
-	}
+	known := c.knownModelPlacesLocked()
 	c.mu.Unlock()
 	out = append(out, c.shareFoundModels(known)...)
 	c.mu.Lock()

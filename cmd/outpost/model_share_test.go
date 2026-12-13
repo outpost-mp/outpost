@@ -313,7 +313,7 @@ func TestShareSlowScanDoesNotBlock(t *testing.T) {
 	c.setShares([]ModelShare{{ID: "h", Name: "Hung", Path: "/hung"}})
 	s := &c.modelShares
 	s.mu.Lock()
-	s.status["h"].busy = true // a reader is stuck inside the share
+	s.status["h"].busy, s.status["h"].started = true, time.Now().Add(-time.Minute) // a reader is stuck inside the share
 	s.mu.Unlock()
 	start := time.Now()
 	c.scanAllShares() // nothing new starts; returns at once
@@ -399,6 +399,20 @@ func TestShareDownloadFolder(t *testing.T) {
 	os.WriteFile(filepath.Join(other, "fresh", "fresh.gguf"), ggufBytes(10, 'f'), 0o644)
 	os.WriteFile(filepath.Join(other, "keep.gguf"), ggufBytes(10, 'k'), 0o644)
 	m.Files = []ModelFile{{Path: "fresh.gguf"}}
+	// without Outpost's mark the folder is someone else's: left alone
+	c.removeShareDownload(m, nil)
+	time.Sleep(400 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(other, "fresh", "fresh.gguf")); err != nil {
+		t.Fatal("a folder without the mark was deleted")
+	}
+	// Outpost's own download folder is not offered as a find
+	os.WriteFile(filepath.Join(other, "fresh", shareDownloadMark), nil, 0o644)
+	c.scanAllShares()
+	for _, f := range c.foundModels() {
+		if f.Share == "s2" && f.Dir == "fresh" {
+			t.Fatalf("own download offered as found: %+v", f)
+		}
+	}
 	c.removeShareDownload(m, nil)
 	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(other, "fresh")); return os.IsNotExist(err) })
 	if _, err := os.Stat(filepath.Join(other, "keep.gguf")); err != nil {

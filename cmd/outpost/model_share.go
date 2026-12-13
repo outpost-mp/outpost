@@ -76,6 +76,7 @@ type shareStatus struct {
 	finds     []shareFind // models in the folder
 	sizes     map[string]int64
 	busy      bool
+	started   time.Time // when the running scan began
 }
 
 // shareState is the controller's view of its network folders. The zero value is ready to use.
@@ -150,7 +151,7 @@ func (c *Controller) shareName(id string) string {
 // modelFileDir is the folder that holds a library model's files: its folder in the controller's store, or
 // for a model kept in a network folder (found there, or downloaded there), its place in that folder ("" when
 // the folder is no longer set). It reads only fields that never change after a record is made, so it may be
-// called with or without c.mu held.
+// called with or without c.mu held, except for a record that may still get a download folder (placeDownloadLocked sets Share under c.mu before its download starts).
 func (c *Controller) modelFileDir(m *ModelRec) string {
 	if m.Share == "" {
 		return filepath.Join(c.modelsStoreDir(), m.Name)
@@ -297,13 +298,16 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, trun
 		}
 		var files []ModelFile
 		var subs []string
-		partial := false
+		partial, ours := false, false
 		for _, e := range entries {
 			if seen++; seen > shareScanMaxEnt {
 				truncated = true
 				return
 			}
 			name := e.Name()
+			if name == shareDownloadMark {
+				ours = true // a model Outpost downloaded here: already in the library, not a find
+			}
 			if strings.HasPrefix(name, ".") || e.Type()&fs.ModeSymlink != 0 {
 				continue
 			}
@@ -324,7 +328,7 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, trun
 				sizes[path.Join(rel, name)] = info.Size()
 			}
 		}
-		if !partial {
+		if !partial && !ours {
 			finds = append(finds, groupGGUF(rel, files)...)
 		}
 		sort.Strings(subs)
@@ -373,7 +377,7 @@ func (c *Controller) scanAllShares() {
 		if st == nil || st.busy {
 			continue
 		}
-		st.busy = true
+		st.busy, st.started = true, time.Now()
 		started = append(started, sh)
 	}
 	s.mu.Unlock()
@@ -393,7 +397,7 @@ func (c *Controller) scanAllShares() {
 	}
 	s.mu.Lock()
 	for _, st := range s.status {
-		if st.busy && st.State != "slow" && time.Since(st.Checked) > shareScanWait {
+		if st.busy && st.State != "slow" && time.Since(st.started) >= shareScanWait {
 			st.State, st.Error = "slow", "the folder is not responding"
 		}
 	}
@@ -467,6 +471,7 @@ func (c *Controller) applyShareState() {
 }
 
 // shareFoundModels lists the models in network folders that are not in the library.
+// known holds the library's names and, as "share\x00dir", the network folder places its models use.
 func (c *Controller) shareFoundModels(known map[string]bool) []foundModel {
 	s := &c.modelShares
 	s.mu.Lock()
@@ -478,7 +483,7 @@ func (c *Controller) shareFoundModels(known map[string]bool) []foundModel {
 			continue
 		}
 		for _, f := range st.finds {
-			if known[f.Name] {
+			if known[f.Name] || known[id+"\x00"+f.Dir] {
 				continue
 			}
 			out = append(out, foundModel{Where: "share", Share: id, ShareName: sh.Name, Dir: f.Dir, Name: f.Name, Bytes: f.Bytes, Files: f.Files})
@@ -540,15 +545,48 @@ func (c *Controller) adoptFromShare(fm *foundModel) string {
 	return ""
 }
 
-// shareHashing lets one network folder model be checked at a time, so adding a whole folder does not read
-// every file over the network at once.
-var shareHashing = make(chan struct{}, 1)
+// shareHashing lets one model per network folder be checked at a time, so adding a whole folder does not read
+// every file over the network at once, and a folder that hangs holds up only its own models.
+var shareHashing sync.Map // share ID -> chan struct{} (capacity 1)
+
+func shareTurn(id string) chan struct{} {
+	ch, _ := shareHashing.LoadOrStore(id, make(chan struct{}, 1))
+	return ch.(chan struct{})
+}
+
+// shareDownloadMark is the file Outpost puts in a folder it makes in a network folder for a download. Only a
+// folder with it is ever deleted (removeShareDownload), and the scan does not offer its files as finds.
+const shareDownloadMark = ".outpost-download"
+
+// knownModelPlacesLocked is the library's model names plus the network folder place of each model kept in
+// one ("share\x00dir"), so a find in the same place is not offered again. c.mu must be held.
+func (c *Controller) knownModelPlacesLocked() map[string]bool {
+	known := map[string]bool{}
+	for n, m := range c.models {
+		known[n] = true
+		if m.Share != "" {
+			known[m.Share+"\x00"+m.ShareDir] = true
+		}
+	}
+	return known
+}
+
+// shareFileInside resolves symbolic links and says whether p is still inside the share's root.
+func shareFileInside(root, p string) bool {
+	rr, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	rp, err := filepath.EvalSymlinks(p)
+	return err == nil && inside(rp, rr)
+}
 
 // checkShareModel reads a network folder model's files again: size, the GGUF mark and the SHA-256 of each.
 // Used when it is added and by Check again; the model turns ready when every file is checked.
 func (c *Controller) checkShareModel(m *ModelRec) {
-	shareHashing <- struct{}{}
-	defer func() { <-shareHashing }()
+	turn := shareTurn(m.Share)
+	turn <- struct{}{}
+	defer func() { <-turn }()
 	c.mu.Lock()
 	dir, files := c.modelFileDir(m), append([]ModelFile{}, m.Files...)
 	live := c.models[m.Name] == m
@@ -574,6 +612,10 @@ func (c *Controller) checkShareModel(m *ModelRec) {
 		st, err := os.Stat(p)
 		if err != nil {
 			fail("cannot read " + f.Path + " in the network folder: " + err.Error())
+			return
+		}
+		if !shareFileInside(c.shareRoot(m.Share), p) {
+			fail(f.Path + " leads outside the network folder (a symbolic link)")
 			return
 		}
 		if !isGGUFFile(p) {
@@ -615,10 +657,7 @@ func (c *Controller) checkShareModel(m *ModelRec) {
 // autoAddShares adds what the folders marked "Add new models automatically" hold and the library does not.
 func (c *Controller) autoAddShares() {
 	c.mu.Lock()
-	known := map[string]bool{}
-	for n := range c.models {
-		known[n] = true
-	}
+	known := c.knownModelPlacesLocked()
 	auto := map[string]bool{}
 	for _, sh := range c.settings.ModelShares {
 		auto[sh.ID] = sh.AutoAdd
@@ -677,6 +716,9 @@ func (c *Controller) removeShareDownload(m *ModelRec, run chan struct{}) {
 			return
 		}
 		dir := filepath.Join(root, m.Name)
+		if _, err := os.Lstat(filepath.Join(dir, shareDownloadMark)); err != nil {
+			return // not a folder Outpost made: leave it alone
+		}
 		for _, f := range files {
 			os.Remove(filepath.Join(dir, f.Path))
 			os.Remove(filepath.Join(dir, f.Path+".part"))
@@ -684,6 +726,7 @@ func (c *Controller) removeShareDownload(m *ModelRec, run chan struct{}) {
 		for _, f := range hf {
 			os.Remove(filepath.Join(dir, path.Base(f)+".part"))
 		}
+		os.Remove(filepath.Join(dir, shareDownloadMark))
 		if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			log.Printf("removing %s from network folder: %v (other files are left there)", m.Name, err)
 		}
