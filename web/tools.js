@@ -43,7 +43,7 @@ function visionProblem(planner) {
   return `${name} cannot read images. Load a Vision model (Qwen3.6 or Gemma 4 from the Models page) on that node, or plan with Claude or OpenRouter.`;
 }
 // Documents (chat only): read into text by the controller (docextract.go).
-const DOC_MAX = 5, DOC_EXT = /(\.(pdf|doc|dot|xls|xlt|ppt|pps|pot|docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|pptx|pptm|potx|ppsx|odt|ods|odp|rtf|epub|zip|tar|tgz|tbz2|gz|csv|tsv|msg|mbox|txt|md|markdown|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|env|properties|xml|html?|css|svg|log|sql|sh|bash|zsh|ps1|bat|py|m?js|cjs|tsx?|jsx|go|rs|c|h|cc|cpp|hpp|java|kt|swift|rb|php|cs|lua|pl|r|scala|dart|vue|svelte|tex|rst|diff|patch|gradle|tf|proto|graphql|scad|ics|ical|vcf|srt|vtt|eml|ipynb|geojson|gpx|kml|plist|org|adoc|asciidoc|mdx|hcl|tfvars|nix|cmake|groovy|zig|jl|exs?|erl|hs|ml|clj|fs|vb|sol|asm|xaml|csproj)|(^|\/)(dockerfile|makefile))$/i;
+const DOC_MAX = 5, DOC_EXT = /(\.(pdf|doc|dot|xls|xlt|ppt|pps|pot|docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|xlsb|numbers|pages|key|pptx|pptm|potx|ppsx|odt|ods|odp|rtf|epub|zip|tar|tgz|tbz2|gz|csv|tsv|msg|mbox|txt|md|markdown|json|jsonl|ndjson|ya?ml|toml|ini|cfg|conf|env|properties|xml|html?|css|svg|log|sql|sh|bash|zsh|ps1|bat|py|m?js|cjs|tsx?|jsx|go|rs|c|h|cc|cpp|hpp|java|kt|swift|rb|php|cs|lua|pl|r|scala|dart|vue|svelte|tex|rst|diff|patch|gradle|tf|proto|graphql|scad|ics|ical|vcf|srt|vtt|eml|ipynb|geojson|gpx|kml|plist|org|adoc|asciidoc|mdx|hcl|tfvars|nix|cmake|groovy|zig|jl|exs?|erl|hs|ml|clj|fs|vb|sol|asm|xaml|csproj)|(^|\/)(dockerfile|makefile))$/i;
 function readDoc(file) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
@@ -92,6 +92,7 @@ function imageAttach(pre, getPlanner, warnEl, withDocs) {
         try { docs.push(await readDoc(f)); } catch (e) { toast(e.message, 4000); }
         continue;
       }
+      if (/^image\/hei[cf]/.test(f.type) || /\.hei[cf]$/i.test(f.name || '')) { toast(`${f.name || 'That photo'} is a HEIC photo (the iPhone camera format), which is not read. Save or share it as JPEG and send that`, 5000); continue; }
       if (!IMG_TYPES.includes(f.type)) { toast(`${f.name || 'That file'} is not ${withDocs ? 'an image, a document (PDF, Word, Excel, CSV) or a text or code file such as JSON' : 'a PNG, JPEG, WebP, GIF, BMP or TIFF image'}`, 4000); continue; }
       if (items.length >= IMG_MAX) { toast(`At most ${IMG_MAX} images per message`, 4000); break; }
       try { items.push(await readImage(f)); } catch (e) { toast(e.message, 4000); }

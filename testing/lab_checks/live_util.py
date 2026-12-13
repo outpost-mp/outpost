@@ -163,12 +163,14 @@ def restore_all(x):
 
 
 def _once_restore(x):
+    x = getattr(x, "root", x)
     if not x.state.get("live_restore"):
         x.state["live_restore"] = True
         x.later(lambda: restore_all(x), "put back settings the live checks changed")
 
 
 def set_setting(x, key, value):
+    x = getattr(x, "root", x)  # settings are the cluster's: a plain account's check (live_users.py) has the admin set them
     old = x.ok("GET", "/api/settings").get(key)
     if old == value:
         return
@@ -178,6 +180,9 @@ def set_setting(x, key, value):
 
 
 def set_pref(x, key, value):
+    if hasattr(x, "root"):  # the standing test account's own preference: set, and left as it is
+        x.ok("POST", "/api/me/prefs", {key: value})
+        return
     old = (x.ok("GET", "/api/me").get("prefs") or {}).get(key)
     if isinstance(value, bool):
         old = bool(old)
@@ -195,6 +200,7 @@ def hold_models(x):
     answers; chat never switches models) and the token owner's Always allow list is emptied for the run, so every cluster
     action (load_model, unload_model, ...) shows a card, which wait_answer answers no. Needs the admin password because
     placement is a session-only route; without it the live checks that send chats are skipped."""
+    x = getattr(x, "root", x)  # a plain account's checks (live_users.py): the hold is the run's, made by the admin
     if x.state.get("live_hold"):
         return
     if not os.environ.get("OUTPOST_LAB_PASSWORD"):
@@ -397,6 +403,74 @@ def make_ods(sheets):
                                 f'office:version="1.2"><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>'})
 
 
+def make_xlsb(sheets):
+    """A minimal Excel binary workbook (BIFF12 records in a zip) from [(sheet name, [[cell, ...], ...]), ...]: text cells go through
+    the shared strings, numbers are stored as 8-byte reals."""
+    import struct
+
+    def rec(rid, data=b""):
+        head = bytes([rid & 0x7F | 0x80, rid >> 7]) if rid >= 0x80 else bytes([rid])
+        n, size = len(data), b""
+        while True:
+            c, n = n & 0x7F, n >> 7
+            size += bytes([c | 0x80 if n else c])
+            if not n:
+                break
+        return head + size + data
+
+    def wide(t):
+        u = t.encode("utf-16-le")
+        return struct.pack("<I", len(u) // 2) + u
+
+    shared, parts, book, rels = [], {}, rec(131), ""
+    for i, (name, rows) in enumerate(sheets):
+        body = rec(129)
+        for r in rows:
+            body += rec(0, bytes(17))
+            for col, c in enumerate(r):
+                cell = struct.pack("<II", col, 0)
+                if isinstance(c, (int, float)):
+                    body += rec(5, cell + struct.pack("<d", c))
+                else:
+                    if c not in shared:
+                        shared.append(c)
+                    body += rec(7, cell + struct.pack("<I", shared.index(c)))
+        parts[f"xl/worksheets/sheet{i + 1}.bin"] = body + rec(130)
+        book += rec(156, struct.pack("<II", 0, i + 1) + wide(f"rId{i + 1}") + wide(name))
+        rels += f'<Relationship Id="rId{i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i + 1}.bin"/>'
+    parts["xl/workbook.bin"] = book + rec(132)
+    parts["xl/_rels/workbook.bin.rels"] = f'<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>'
+    parts["xl/sharedStrings.bin"] = rec(159, struct.pack("<II", len(shared), len(shared))) + b"".join(rec(19, b"\0" + wide(t)) for t in shared) + rec(160)
+    return _zip(parts)
+
+
+def make_iwork(parts):
+    """A minimal Apple Pages or Keynote file: {part name: [(storage kind, text), ...]}. Each part is one Snappy chunk of literals
+    holding text storage objects (kind 0 body, 3 text box, 4 presenter note), the way the reader's own tests build them."""
+    def var(v):
+        out = b""
+        while v >= 0x80:
+            out, v = out + bytes([v & 0x7F | 0x80]), v >> 7
+        return out + bytes([v])
+
+    def field(num, data):
+        return var(num << 3 | 2) + var(len(data)) + data
+
+    files, oid = {}, 100
+    for name, texts in parts.items():
+        plain = b""
+        for kind, text in texts:
+            oid += 1
+            msg = var(1 << 3) + var(kind) + field(3, text.encode())
+            head = var(1 << 3) + var(oid) + field(2, var(1 << 3) + var(2001) + var(3 << 3) + var(len(msg)))
+            plain += var(len(head)) + head + msg
+        block = var(len(plain))
+        while plain:
+            block, plain = block + bytes([(min(len(plain), 60) - 1) << 2]) + plain[:60], plain[60:]
+        files[name] = b"\0" + len(block).to_bytes(3, "little") + block
+    return _zip(files)
+
+
 def make_pptx(slides, notes=None):
     """A minimal PowerPoint file: one slide per text (slideN.xml in number order; no presentation order list), optional notes for slide 1."""
     a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
@@ -562,3 +636,72 @@ BADGER_WEBP = (
     "ylQU7aKvVzyzJJj/vj4IInLHJgHdk1r6S5YB0H8laEYddu1LHVm9Swqk2C14ScvTAiMidZws2ApF3P2SzXIJ1cUt8sU02po50lXf35h9BOkEwbX4i+XA"
     "oLi91ZZYnGIMw3t46rMmSxX40T3M9cLYsIRstYI9kFYgdLIZ8PZ496fqrgyo4TDHYt6xuvCuLQbgAAAAAA=="
 )
+
+
+_OFFICE_MAIN = {".docx": "word/document.xml", ".xlsx": "xl/workbook.xml", ".pptx": "ppt/presentation.xml"}
+_XLSX_CELL_TYPES = {"b", "d", "e", "inlineStr", "n", "s", "str"}
+
+
+def office_problem(name, data):
+    """What is wrong with the structure of a .docx, .xlsx or .pptx file, or "" (the rules of officecheck.go: a file can
+    hold the right words and still be one Word or Excel calls damaged)."""
+    import xml.etree.ElementTree as ET
+    main = _OFFICE_MAIN.get(os.path.splitext(name.lower())[1])
+    if not main:
+        return ""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return "it is not a zip archive"
+    names = set(z.namelist())
+    for need in ("[Content_Types].xml", "_rels/.rels", main):
+        if need not in names:
+            return f"the part {need} is missing"
+    local = lambda tag: tag.rsplit("}", 1)[-1]
+    roots = {}
+    for n in sorted(names):
+        if not n.lower().endswith((".xml", ".rels")):
+            continue
+        try:
+            roots[n] = ET.fromstring(z.read(n))
+        except ET.ParseError as e:
+            return f"the part {n} is not well-formed XML ({e})"
+    if main == "word/document.xml":
+        doc = roots[main]
+        if local(doc.tag) != "document":
+            return f"the root of {main} is {local(doc.tag)}, not document"
+        kids = [local(k.tag) for k in doc]
+        if kids.count("body") != 1:
+            return f"{main} has {kids.count('body')} bodies"
+        extra = [k for k in kids if k not in ("body", "background")]
+        if extra:
+            return f"in {main}, a {extra[0]} element is outside the document body"
+    if main == "xl/workbook.xml":
+        sst = roots.get("xl/sharedStrings.xml")
+        shared = len([k for k in sst if local(k.tag) == "si"]) if sst is not None else -1
+        for n, root in roots.items():
+            if not (n.startswith("xl/worksheets/") and n.count("/") == 2):
+                continue
+            for c in root.iter():
+                if local(c.tag) != "c":
+                    continue
+                t = c.get("t")
+                if t and t not in _XLSX_CELL_TYPES:
+                    return f'in {n}, cell {c.get("r")} has t="{t}", which Excel does not know'
+                v = next((k for k in c if local(k.tag) == "v"), None)
+                if t == "inlineStr" and v is not None:
+                    return f'in {n}, cell {c.get("r")} has t="inlineStr" and a <v>'
+                if t == "s":
+                    try:
+                        ok = 0 <= int((v.text or "").strip()) < shared
+                    except (ValueError, AttributeError):
+                        ok = False
+                    if not ok:
+                        return f'in {n}, cell {c.get("r")} points at a shared string that is not there'
+    return ""
+
+
+def need_valid_office(x, name, data):
+    """Fails the check when an Office file that came back would not open properly; says what is wrong."""
+    p = office_problem(name, data)
+    assert not p, f"{name} has the right words but a damaged structure, so Word or Excel may refuse or repair it: {p}"

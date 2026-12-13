@@ -61,7 +61,8 @@ perf() {
 
 race() {
 	step "go test -race"
-	CGO_ENABLED=1 go test -race ./...
+	# The default 10 minutes is no longer enough for cmd/outpost with the race detector on a CI runner.
+	CGO_ENABLED=1 go test -race -timeout 25m ./...
 }
 
 e2e() {

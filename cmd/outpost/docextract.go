@@ -64,7 +64,8 @@ func docKind(name string) string {
 var docKindExts = map[string]string{
 	".pdf":  "pdf",
 	".docx": "docx", ".docm": "docx", ".dotx": "docx", ".dotm": "docx",
-	".xlsx": "xlsx", ".xlsm": "xlsx", ".xltx": "xlsx", ".xltm": "xlsx",
+	".xlsx": "xlsx", ".xlsm": "xlsx", ".xltx": "xlsx", ".xltm": "xlsx", ".xlsb": "xlsb",
+	".numbers": "numbers", ".pages": "pages", ".key": "key", // Apple iWork (docextract_iwork.go)
 	".pptx": "pptx", ".pptm": "pptx", ".potx": "pptx", ".ppsx": "pptx",
 	".odt": "odt", ".ods": "ods", ".odp": "odp",
 	".rtf": "rtf", ".epub": "epub", ".zip": "zip",
@@ -142,6 +143,10 @@ func extractDocumentMax(name string, data []byte, maxBytes, maxText int) (text s
 		text, info.Pages, err = odsText(data)
 	case "xlsx":
 		text, info.Pages, err = xlsxText(data)
+	case "xlsb":
+		text, info.Pages, err = xlsbText(data)
+	case "numbers", "pages", "key":
+		text, info.Pages, err = iworkText(data, info.Kind)
 	case "pptx":
 		text, info.Pages, err = pptxText(data)
 	case "odp":
@@ -194,7 +199,7 @@ func docBlock(info DocInfo, text string) string {
 	}
 	if info.Pages > 0 {
 		switch info.Kind {
-		case "xlsx":
+		case "xlsx", "xlsb", "numbers":
 			head += fmt.Sprintf(", %d sheets", info.Pages)
 		case "pptx", "odp":
 			head += fmt.Sprintf(", %d slides marked [slide N], speaker notes under [notes]", info.Pages)

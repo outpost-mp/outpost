@@ -6,7 +6,7 @@ import io
 import re
 from . import check, Skip
 from .live_util import (new_chat, vision_node, need_live, need_exec, expect, text_of, trail, run_files, need_run, pick, doc, make_docx,
-                        make_xlsx, make_pdf, zip_text, jsonish, has, WALRUS_PNG)
+                        make_xlsx, make_pdf, zip_text, jsonish, has, WALRUS_PNG, need_valid_office)
 
 RUN = "Use the run_code tool (Python). The attached files are in the files/ folder next to your script. "
 OFFICE = "If python-docx or openpyxl is not installed, build the file with the standard library (zipfile and the Office XML parts). "
@@ -146,6 +146,7 @@ def edit_docx(x):
     t = zip_text(data, "word/")
     assert has(t, "9 percent", "next review", "the team met twice"), f"the new document lacks an edit: {t[:300]!r}"
     assert "4 percent" not in t, "the old figure is still there"
+    need_valid_office(x, "report.docx", data)
 
 
 @check("live.edit-xlsx", "live")
@@ -161,6 +162,7 @@ def edit_xlsx(x):
     assert "1410" in t or formula, f"the new workbook lacks the total 1410 (as a number or a SUM of the costs): {t[:300]!r}"
     if not ("1410" in t):
         x.lab.say("info", "  the total is a formula with no saved result: a viewer that does not recalculate shows it empty")
+    need_valid_office(x, "budget.xlsx", data)
 
 
 @check("live.make-chart", "live")
@@ -412,14 +414,41 @@ def read_more_types(x):
 
 @check("live.read-office-variants", "live")
 def read_office_variants(x):
-    """OpenDocument spreadsheet (.ods), and Word, Excel and PowerPoint macro and template files (.docm, .xltx, .ppsx), one chat each."""
+    """OpenDocument spreadsheet (.ods), an Excel binary workbook (.xlsb), and Word, Excel and PowerPoint macro and template files (.docm, .xltx, .ppsx), one chat each."""
     need_live(x)
-    from .live_util import make_ods, make_docx, make_xlsx, make_pptx
+    from .live_util import make_ods, make_docx, make_xlsx, make_pptx, make_xlsb
     cases = [
         ("stock.ods", make_ods([("Stock", [["Part", "Count"], ["Hinge", 37], ["Latch", 12]])]), "How many hinges are in stock?", ["37"]),
         ("memo.docm", make_docx(["Memo", "The offsite is in TROMSO this year."]), "Where is the offsite this year?", ["troms"]),
         ("plan.xltx", make_xlsx([("Plan", [["Phase", "Weeks"], ["Design", 6], ["Build", 11]])]), "How many weeks is the Build phase?", ["11"]),
+        ("bins.xlsb", make_xlsb([("Bins", [["Bin", "Bolts"], ["North", 412], ["South", 96]])]), "How many bolts are in the North bin?", ["412"]),
         ("kiosk.ppsx", make_pptx(["Welcome", "Wifi password is HERON-42"]), "What is the wifi password on the slides?", ["heron-42"]),
+    ]
+    bad = []
+    for name, data, q, words in cases:
+        try:
+            _, _, a = new_chat(x, "read " + name, q + " Answer from the attached file, in a few words.", docs=[doc(name, data)])
+        except AssertionError as e:
+            bad.append(f"{name}: {str(e)[:100]}")
+            continue
+        if not has(text_of(a), *words):
+            bad.append(f"{name}: {text_of(a)[:80]!r}")
+    assert not bad, f"{len(bad)} of {len(cases)} files failed: " + "; ".join(bad)
+
+
+@check("live.read-apple", "live")
+def read_apple(x):
+    """Apple Numbers, Pages and Keynote files, one chat each: a real Numbers file (kept in cmd/outpost/testdata) and a Pages and a
+    Keynote file built here."""
+    need_live(x)
+    import gzip, os
+    from .live_util import make_iwork
+    here = os.path.join(os.path.dirname(__file__), "..", "..", "cmd", "outpost", "testdata")
+    cases = [
+        ("stock.numbers", gzip.decompress(open(os.path.join(here, "iwork-stock.numbers.gz"), "rb").read()), "What is the Count for Hinge in the Parts table?", ["37"]),
+        ("memo.pages", make_iwork({"Index/Document.iwa": [(0, "Memo. The offsite is in BERGEN this year."), (3, "Bring a coat.")]}), "Where is the offsite this year?", ["bergen"]),
+        ("kiosk.key", make_iwork({"Index/Slide-1.iwa": [(3, "Welcome"), (3, "Wifi password is OSPREY-77")], "Index/Slide-2.iwa": [(3, "Thanks")]}),
+         "What is the wifi password on the slides?", ["osprey-77"]),
     ]
     bad = []
     for name, data, q, words in cases:
@@ -573,6 +602,7 @@ def make_docx_new(x):
     _, data = pick(files, ".docx")
     t = zip_text(data, "word/")
     assert has(t, "welcome", "ines", "42"), f"the letter lacks the heading or the desk number: {t[:300]!r}"
+    need_valid_office(x, "letter.docx", data)
 
 
 @check("live.make-xlsx", "live")
@@ -584,6 +614,7 @@ def make_xlsx_new(x):
     _, data = pick(files, ".xlsx")
     t = zip_text(data, "xl/")
     assert has(t, "north", "east", "total", "425"), f"the workbook lacks the rows or the total 425: {t[:300]!r}"
+    need_valid_office(x, "report.xlsx", data)
 
 
 @check("live.edit-odt-to-md", "live")

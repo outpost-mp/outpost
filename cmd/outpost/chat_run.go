@@ -346,7 +346,7 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 // report keeps the run's output and files and writes what the model sees.
 func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node string) string {
 	run.Exit, run.Stdout, run.Stderr = out.ExitCode, clipTail(out.StdoutTail, 20000), clipTail(out.StderrTail, 20000)
-	var skipped []string
+	var skipped, problems []string
 	if res != nil {
 		var blobs bool
 		for _, f := range res.Files {
@@ -365,6 +365,9 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 				continue
 			}
 			r.keep(name, data)
+			if p := officeFileProblem(name, data); p != "" {
+				problems = append(problems, fmt.Sprintf("out/%s would not open properly in Word, Excel or PowerPoint: %s. Fix the program and write the file again.", name, p))
+			}
 			rf := RunFile{Name: name, File: run.ID + "-" + name, Bytes: int64(len(data))}
 			if os.MkdirAll(r.ch.runsDir(), 0o700) == nil && writeFileAtomic(filepath.Join(r.ch.runsDir(), rf.File), data, 0o600) == nil {
 				run.Files = append(run.Files, rf)
@@ -396,6 +399,9 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 	}
 	if len(skipped) > 0 {
 		b.WriteString("Not returned: " + strings.Join(skipped, ", ") + "\n")
+	}
+	for _, p := range problems {
+		b.WriteString("Problem: " + p + "\n")
 	}
 	return b.String()
 }
