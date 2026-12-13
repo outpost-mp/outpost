@@ -875,7 +875,7 @@ func (c *Controller) handleShares(w http.ResponseWriter, r *http.Request) {
 		c.setShares(keep)
 		c.applyShareState()
 	}
-	writeJSON(w, 200, map[string]any{"shares": c.shareStatuses()})
+	writeJSON(w, 200, map[string]any{"shares": c.shareStatuses(), "os": runtime.GOOS, "mount_base": shareMountBase()})
 }
 
 // handleSharesRescan scans every network folder now and returns the result (it waits at most shareScanWait).

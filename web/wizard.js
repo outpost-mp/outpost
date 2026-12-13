@@ -48,9 +48,11 @@ async function wizClose() {
   refresh();
 }
 
-// A slot for the network model share (thread "Use network shares for model storage"): once that setting exists,
-// this returns its option for step 3. Empty until then, so the step shows only today's two choices.
-function wizShareSlot() { return ''; }
+// The network model folders (model_share.go, share_mount.go): not a choice here, a pointer to where it is set up,
+// since mounting a share needs a command on the controller's machine.
+function wizShareSlot() {
+  return `<div class="o"><span><b>On a NAS or file server</b> <span class="wz-tag">later</span><small>Keep models on an NFS or SMB share. After setup, Settings → Models → Model folders on the network mounts it from a server and a path, adds the models in it to the library, and can download new models there.</small></span></div>`;
+}
 
 function wizRail() {
   return `<ol class="wz-rail" aria-label="Setup steps">${WIZ_STEPS.map((t, i) => {

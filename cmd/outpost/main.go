@@ -50,6 +50,8 @@ Run in the foreground:
   outpost engine attach --url http://127.0.0.1:8000 [--key-file FILE] [--label NAME] | detach | status
                                         (node: use a model server you run yourself, such as vLLM, instead of llama.cpp)
   outpost doctor [--controller URL] [--fingerprint SHA256] [--data DIR]
+  outpost share mount nfs SERVER:/PATH | smb //SERVER/SHARE --user USER [--name NAME]   (sudo; a model folder on the network)
+  outpost share unmount NAME | list
                                         (check this machine before or after joining: folder, controller, clock, ports, GPU)
 `, Version)
 }
@@ -101,6 +103,8 @@ func main() {
 		err = runEngineCmd(os.Args[2:], os.Stdout)
 	case "doctor":
 		err = runDoctor(os.Args[2:])
+	case "share":
+		err = runShareCmd(os.Args[2:], os.Stdout)
 	case "status", "task", "nodes", "models", "saved", "ask", "exec", "spending", "updates", "completion", "projects":
 		os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
 	case "version", "--version", "-v":
