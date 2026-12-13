@@ -62,12 +62,21 @@ address and a join code already filled in, for the OS of the browser you are usi
 curl -fsSk --pinnedpubkey 'sha256//<controller key>' 'https://192.0.2.10:8443/install.sh?t=<code>' | sh
 ```
 
-and on Windows (the other tab) paste the PowerShell command into an **Administrator** terminal. The script works out
-the platform, downloads the matching binary from the controller, checks its SHA-256 against the
-uploaded release and runs `install node --join` (using `sudo` on Linux when needed). The connection
-is pinned to the controller's own certificate, so no `-k` trust-on-first-use is involved. The
-downloads only work with an unused, unexpired join code and only from private/LAN addresses
-(widen with `--setup-allow-from`). **Untested on real Windows, macOS and the real cluster.**
+and on Windows (the other tab) paste the PowerShell command into an **Administrator PowerShell**
+(Windows PowerShell 5.1 with .NET Framework 4.7.1 or later, which Windows 10 1709 and newer have, or PowerShell 7). On Linux and macOS the script works out the platform; both
+then download the matching binary from the controller, check its SHA-256 against the uploaded
+release and run `install node --join` (using `sudo` on Linux when needed). The connection is pinned
+to the controller's own certificate, so no `-k` trust-on-first-use is involved. The downloads only
+work with an unused, unexpired join code and only from private/LAN addresses (widen with
+`--setup-allow-from`). **Untested on real Windows, macOS and the real cluster.**
+
+The Windows command runs no script from the web: no `iex`, no `-ExecutionPolicy Bypass`, no
+`DownloadString`. Those are what browser add-ons such as uBlock Origin look for to stop "ClickFix"
+attacks (a web page that tricks you into pasting a command), and the older Windows command used them,
+so copying it showed "uBlock Origin blocked a potential ClickFix attack". If a security add-on still
+warns, open **Other ways** in the dialog, click **Download** beside Windows and run the short
+`outpost-windows-amd64.exe install node --join` command shown there instead. The old script is still
+served at `https://CONTROLLER:8443/install.ps1?t=CODE` for anyone who wants to read it first.
 
 **Copying the binary yourself.** Put `outpost-linux-amd64` in the node's home folder (any way you like), then on the **Nodes** tab
 click **Add node** and paste the one command it gives you. If you type the node's SSH target (for

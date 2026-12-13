@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -76,5 +77,66 @@ func TestInstallEndpoints(t *testing.T) {
 	c.tokens["sekrit"] = time.Now().Add(-time.Minute)
 	if w := installGet(c, "/install.sh?t="+tok, "192.168.1.50"); w.Code != 401 {
 		t.Fatalf("expired: %d", w.Code)
+	}
+}
+
+// clickFixShapes are the command shapes that ClickFix clipboard filters flag
+// (uBlock Origin's prevent-clipboard-write rule in uAssets
+// filters/filters-general.txt, checked 2026-12-13, plus a margin). Copying a
+// command that matches one makes uBlock Origin block the copy and warn "potential
+// ClickFix attack", so the Add node commands must match none of them.
+var clickFixShapes = []string{
+	`(?m)(^|\\)powershell(\.exe)?\b`, // the filter's PowerShell rules all need the command to start with it
+	`(?m)^cmd(\.exe)? `,
+	`\biex\b`, `Invoke-Expression`, `Invoke-WebRequest`, `-UseBasicParsing`, `\birm\b`,
+	`-e(xecution)?p(olicy)? (b(ypass)?|u(nrestricted)?)\b`, `-w(indowStyle)? h(idden)?\b`, `-NoP\b`, `-enc\b`,
+	`base64 -d`, `(?m)^curl -s\b`, `(?m)^wget `, `\bmshta\b`, `\bcertutil\b`, `(?m)^\$url\b`,
+	`\| *(bash|zsh)\b`,
+}
+
+func TestInstallCommandsNotClickFix(t *testing.T) {
+	c, _ := installTestController(t)
+	cmds := c.installCommands(mustToken(c, "sekrit"))
+	if len(cmds) < 2 {
+		t.Fatalf("want both commands, got %v", cmds)
+	}
+	for name, cmd := range cmds {
+		for _, shape := range clickFixShapes {
+			if regexp.MustCompile(`(?i)` + shape).MatchString(cmd) {
+				t.Errorf("%s matches ClickFix filter shape %q:\n%s", name, shape, cmd)
+			}
+		}
+	}
+	// The old one-liner must still be caught by the list, or the list has gone stale.
+	old := `powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ((New-Object Net.WebClient).DownloadString('https://192.0.2.1:8443/install.ps1?t=x'))"`
+	if !regexp.MustCompile(`(?i)` + clickFixShapes[0]).MatchString(old) {
+		t.Fatal("shape list no longer catches the old command")
+	}
+}
+
+func TestPSCommandPinsAndChecks(t *testing.T) {
+	cmd := psCommand("https://192.0.2.1:8443", "ABCDEF", "co'de")
+	for _, want := range []string{
+		`$f='abcdef'`, // lower case, as the C# side compares
+		`$b='https://192.0.2.1:8443'`,
+		`$t='co''de'`, // single quotes doubled for PowerShell
+		`/install/sha256/windows-amd64?t=$q`,
+		`/install/bin/windows-amd64?t=$q`,
+		`Get-FileHash $exe -Algorithm SHA256`,
+		`install node --join $t`,
+		`ServerCertificateCustomValidationCallback`,
+	} {
+		if !strings.Contains(cmd, want) {
+			t.Errorf("command lacks %q:\n%s", want, cmd)
+		}
+	}
+	if strings.Contains(psFetchType, "'") {
+		t.Error("psFetchType sits in a single-quoted PowerShell string and must not contain a single quote")
+	}
+	if got := psQuote("a'b\u2019c"); got != "'a''b\u2019\u2019c'" {
+		t.Errorf("psQuote = %s", got)
+	}
+	if strings.Contains(cmd, "\n") {
+		t.Error("command must be one line")
 	}
 }

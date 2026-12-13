@@ -115,6 +115,7 @@ td.cmd { font-family: var(--mono); font-size: 12.5px; max-width: 420px; overflow
 .modal .hint, .hint { color: var(--muted); font-size: 12.5px; margin: 0 0 6px; }
 .modal-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
 .codebox { position: relative; background: var(--code-bg); color: var(--code-ink); border-radius: 8px; padding: 10px 70px 10px 12px; font-family: var(--mono); font-size: 12.5px; word-break: break-all; white-space: pre-wrap; }
+.codebox .clip { display: block; max-height: 8.5em; overflow-y: auto; }
 .codebox button { position: absolute; top: 6px; right: 6px; background: #2a2c31; color: #ddd; border-color: #3a3c42; font-size: 11px; padding: 3px 8px; }
 pre.out { background: var(--code-bg); color: var(--code-ink); border-radius: 8px; padding: 12px; font-family: var(--mono); font-size: 12.5px; min-height: 80px; max-height: 50vh; overflow: auto; white-space: pre-wrap; word-break: break-word; margin: 8px 0; }
 pre.out .err { color: var(--stderr); }
