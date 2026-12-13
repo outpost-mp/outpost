@@ -28,6 +28,7 @@ import (
 // Timings, shortened by tests.
 var (
 	holdPoll      = time.Second
+	resumeDelay   = 5 * time.Second // after start-up, before downloads cut off by a planned restart continue
 	uploadIdleFor = 2 * time.Minute // an upload with no chunk for this long has stopped (the page was closed)
 	nodeOpFresh   = 5 * time.Minute // a node transfer with no progress report for this long is not counted
 )
@@ -45,6 +46,9 @@ type restartHold struct {
 }
 
 func (h *restartHold) waiting() bool { return h != nil && h.Ended == nil && h.State == "waiting" }
+
+// active is a hold that is waiting or installing: no second controller update may start meanwhile.
+func (h *restartHold) active() bool { return h != nil && h.Ended == nil }
 
 // counting wraps a handler that moves a file, so a restart can see that it is running.
 func (c *Controller) counting(n *atomic.Int64, h http.HandlerFunc) http.HandlerFunc {
@@ -115,21 +119,24 @@ func (c *Controller) transfers() []string {
 // errHoldCancelled is returned by holdForTransfers when the owner pressed Cancel.
 var errHoldCancelled = errors.New("the controller restart was cancelled; it still runs v" + Version)
 
-// holdForTransfers waits until no transfer runs, or the owner presses Restart now (it returns nil for both),
-// or Cancel (errHoldCancelled). It returns at once when nothing is moving. onWait, when set, is told what it
-// waits for on each poll (Update everything shows it on its own line). Afterwards the hold stays in
-// /api/state with State "restarting"; endHold records a failure.
-func (c *Controller) holdForTransfers(why, version string, onWait func(text string)) error {
+// holdForTransfers waits until no transfer runs (and, with waitTasks, no task works), or the owner presses
+// Restart now (it returns the hold and nil for both), or Cancel (errHoldCancelled). It returns at once when
+// nothing is moving. onWait, when set, is told what it waits for on each poll (Update everything shows it on
+// its own line). Afterwards the hold stays in /api/state with State "restarting"; endHold records the end.
+func (c *Controller) holdForTransfers(why, version string, waitTasks bool, onWait func(text string)) (*restartHold, error) {
 	c.mu.Lock()
-	if c.restartHold.waiting() {
+	if c.restartHold.active() {
 		c.mu.Unlock()
-		return errors.New("the controller is already waiting to restart")
+		return nil, errors.New("the controller is already waiting to restart")
 	}
 	h := &restartHold{Version: version, Why: why, State: "waiting", Started: time.Now(), wake: make(chan struct{}, 1)}
 	c.restartHold = h
 	c.mu.Unlock()
 	logged := false
 	for {
+		// Checked first, outside c.mu (it takes each task's lock): a task started while transfers ran
+		// would be cut off as well. Update controller alone does not wait for tasks (they resume).
+		tasks := waitTasks && c.tasksBusy()
 		c.mu.Lock()
 		// A press (handleRestartHold) changes State under c.mu, so it is seen here before anything else.
 		switch h.State {
@@ -137,25 +144,31 @@ func (c *Controller) holdForTransfers(why, version string, onWait func(text stri
 			c.mu.Unlock()
 			c.endHold(h, "cancelled", "Cancelled: the controller was not restarted and still runs v"+Version+".")
 			log.Printf("%s: controller restart cancelled", why)
-			return errHoldCancelled
+			return h, errHoldCancelled
 		case "restarting":
 			cut := strings.Join(h.Waiting, "; ")
 			h.Text, h.Waiting = "Restarting the controller on v"+version+" now, as asked", nil
 			c.mu.Unlock()
 			log.Printf("%s: Restart now pressed; cutting off: %s", why, cut)
-			return nil
+			return h, nil
 		}
 		list := c.transfersLocked()
+		if tasks {
+			list = append(list, "running tasks")
+		}
 		if len(list) == 0 {
 			h.State, h.Waiting, h.Text = "restarting", nil, "Restarting the controller on v"+version
 			c.mu.Unlock()
 			if logged {
 				log.Printf("%s: transfers finished; restarting the controller", why)
 			}
-			return nil
+			return h, nil
 		}
 		h.Waiting = list
 		h.Text = fmt.Sprintf("Waiting for %d transfer%s to finish before restarting the controller", len(list), map[bool]string{true: "", false: "s"}[len(list) == 1])
+		if tasks && len(list) == 1 {
+			h.Text = "Waiting for running tasks to finish before restarting the controller"
+		}
 		text := h.Text
 		c.mu.Unlock()
 		if !logged {
@@ -222,12 +235,31 @@ func (c *Controller) markDownloadsForResume() {
 	}
 }
 
-// resumeAfterRestart continues a download that a planned restart cut off.
+// clearResumeMarks undoes markDownloadsForResume when the restart did not happen, so a later crash still
+// leaves them waiting for Resume.
+func (c *Controller) clearResumeMarks() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, m := range c.models {
+		if m.ResumeOnStart {
+			m.ResumeOnStart = false
+			c.saveModelLocked(m)
+		}
+	}
+}
+
+// resumeAfterRestart continues a download that a planned restart cut off, once start-up is done. In safe mode
+// (a crash loop, safemode.go) nothing starts by itself: it waits for Resume.
 func (c *Controller) resumeAfterRestart(m *ModelRec) {
+	time.Sleep(resumeDelay)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.models[m.Name] != m || m.Status != "paused" {
 		return // removed, or already resumed by hand
+	}
+	if c.safeMode {
+		m.Error = "stopped by a controller restart; click Resume to continue"
+		return
 	}
 	log.Printf("model %s: continuing the download a controller restart cut off", m.Name)
 	c.startModelWorkLocked(m)

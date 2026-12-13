@@ -7,6 +7,7 @@ let ctlUpdating = false;
 let updPanel = null; // Details panel: null opens it by itself while an update runs or fails, true/false is the user's choice
 let updIndiv = false; // per-machine Update buttons are hidden until "Choose individually…"
 let ctlWaiting = false;
+let holdWatched = ''; // the restart (its start time) this page already waits for, so it is waited for once
 function nodeUpdRow(n) {
     const h = n.hello || {}, u = n.update;
     let prog = '';
@@ -170,7 +171,7 @@ function renderUpdates() {
   $('upd-panel').classList.toggle('hidden', !open);
   $('btn-upd-indiv').setAttribute('aria-pressed', updIndiv);
   $('btn-upd-indiv').textContent = updIndiv ? 'Hide per-machine buttons' : 'Choose individually…';
-  if (hold && !hold.ended && hold.state === 'restarting' && !ueRunning && !ctlWaiting) { ctlWaiting = true; ctlUpdating = true; waitControllerBack(hold.version, 'update', () => { ctlWaiting = false; }); }
+  if (hold && !hold.ended && hold.state === 'restarting' && !ueRunning && !ctlWaiting && holdWatched !== hold.started) { holdWatched = hold.started; ctlWaiting = true; waitControllerBack(hold.version, 'update', () => { ctlWaiting = false; }); }
   if (ueRunning && ue.state === 'controller' && !ctlWaiting) { ctlWaiting = true; ctlUpdating = true; waitControllerBack(state.controller_update_to, 'update', () => { ctlWaiting = false; }); }
   const rel = state.releases || [];
   $('upl-n').textContent = rel.length ? `· ${rel.length} uploaded` : '';
@@ -255,7 +256,11 @@ async function updateEverything() {
 $('btn-upd-indiv').onclick = () => { updIndiv = !updIndiv; renderUpdates(); };
 // Wait for the restarted controller to answer on the expected version, then reload the page.
 async function waitControllerBack(version, word, done) {
-  ctlUpdating = true; renderUpdates(); toast('Controller restarting…');
+  const since = Date.now();
+  // "Restarting" is said once the restart begins, not while it still waits for transfers (the bar shows those).
+  let said = false;
+  const say = () => { if (!said) { said = true; ctlUpdating = true; renderUpdates(); toast('Controller restarting…'); } };
+  if (word !== 'update') say();
   for (let i = 0; i < 90; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     try {
@@ -264,9 +269,11 @@ async function waitControllerBack(version, word, done) {
       if (st && st.version === version) { location.reload(); return; }
       const h = st && st.restart_hold;
       // Still waiting for transfers (the bar shows them): the 90 seconds start once the restart begins.
-      if (h && !h.ended && h.state === 'waiting') { i = -1; continue; }
-      if (h && h.ended && (h.state === 'cancelled' || h.state === 'failed') && Date.now() - new Date(h.ended) < 120e3) { ctlUpdating = false; if (done) done(); renderUpdates(); if (h.state === 'failed') toast(h.text, 6000); return; }
-    } catch (e) {}
+      if (word === 'update' && h && !h.ended && h.state === 'waiting') { i = -1; continue; }
+      // An update that was cancelled or failed after this wait began ends it; an older one says nothing here.
+      if (word === 'update' && h && h.ended && (h.state === 'cancelled' || h.state === 'failed') && new Date(h.ended) > since - 2000) { ctlUpdating = false; if (done) done(); renderUpdates(); if (h.state === 'failed') toast(h.text, 6000); return; }
+      say();
+    } catch (e) { say(); }
   }
   ctlUpdating = false;
   if (done) done();
@@ -277,8 +284,10 @@ async function restartHoldAction(action) {
     const n = ((state.restart_hold || {}).waiting || []).length;
     if (!await askConfirm(`Restart the controller now and cut off ${n === 1 ? 'the transfer' : 'the ' + n + ' transfers'} it is waiting for? Downloads to the controller continue by themselves once it is back; uploads and copies to nodes continue from where they stopped the next time they run.`, { ok: 'Restart now', danger: true })) return;
   }
-  try { await post('/api/controller/restart-hold', { action }); } catch (e) { toast(e.message, 6000); }
-  if (action === 'cancel') toast('The controller keeps running v' + state.version);
+  try {
+    await post('/api/controller/restart-hold', { action });
+    if (action === 'cancel') toast('The controller keeps running v' + state.version);
+  } catch (e) { toast(e.message, 6000); }
   refresh();
 }
 async function rollbackController() {
@@ -297,7 +306,7 @@ async function updateController() {
   let r;
   try { r = await post('/api/controller/update'); } catch (e) { toast(e.message); return; }
   if (r && r.waiting && r.waiting.length) toast(`The controller restarts once ${r.waiting.length === 1 ? 'a transfer finishes' : r.waiting.length + ' transfers finish'}; the bar above shows them`, 6000);
-  if (!ctlWaiting) { ctlWaiting = true; await waitControllerBack(target, 'update', () => { ctlWaiting = false; }); }
+  if (!ctlWaiting) { ctlWaiting = true; await waitControllerBack(target, 'update', () => { ctlWaiting = false; holdWatched = (state.restart_hold || {}).started || holdWatched; }); }
 }
 function uploadRelease(f, onProgress) {
   return new Promise((resolve, reject) => {

@@ -324,7 +324,7 @@ func (c *Controller) loadModels() {
 		if m.Status == "downloading" && m.Storage != "direct" && resume {
 			m.Status, m.Error = "paused", "" // resumed below, once every record is loaded
 			mp := &m
-			defer func() { go c.resumeAfterRestart(mp) }()
+			defer func() { go c.resumeAfterRestart(mp) }() // after resumeDelay, and not in safe mode
 		} else if m.Status == "downloading" && m.Storage != "direct" {
 			m.Status, m.Error = "paused", "stopped by a controller restart; click Resume to continue"
 		} else if m.Status == "downloading" || m.Status == "resolving" {

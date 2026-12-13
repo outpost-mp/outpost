@@ -272,7 +272,7 @@ func (c *Controller) handleUpdateSelected(w http.ResponseWriter, r *http.Request
 func (c *Controller) handleUpdateController(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	rel := c.controllerReleaseLocked()
-	busy := c.restartHold.waiting() || c.everything.running()
+	busy := c.restartHold.active() || c.everything.running()
 	waiting := c.transfersLocked()
 	c.mu.Unlock()
 	if rel == nil {
@@ -287,24 +287,31 @@ func (c *Controller) handleUpdateController(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, 200, map[string]any{"version": rel.Version, "waiting": waiting})
 	go func() {
 		time.Sleep(500 * time.Millisecond) // let the answer reach the page
-		c.updateControllerHeld(rel, "update")
+		c.updateControllerHeld(rel, "update", false)
 	}()
 }
 
 // updateControllerHeld waits for transfers, then installs rel and restarts into it. A failure or a Cancel is
 // kept in the hold, where the Updates bar shows it. It only returns when the restart did not happen.
-func (c *Controller) updateControllerHeld(rel *Release, why string) error {
-	if err := c.holdForTransfers(why, rel.Version, nil); err != nil {
+func (c *Controller) updateControllerHeld(rel *Release, why string, waitTasks bool) error {
+	h, err := c.holdForTransfers(why, rel.Version, waitTasks, nil)
+	if err != nil {
 		return err
 	}
+	// The wait may have been long: install the release that is there now (a check may have replaced it).
 	c.mu.Lock()
-	h := c.restartHold
+	rel = c.controllerReleaseLocked()
 	c.mu.Unlock()
-	err := c.restartIntoRelease(rel, why)
-	if err != nil && h != nil {
-		c.endHold(h, "failed", "The controller update failed: "+err.Error())
+	if rel == nil {
+		c.endHold(h, "done", "The controller already runs the newest release.")
+		return nil
 	}
-	return err
+	if err := c.restartIntoRelease(rel, why); err != nil {
+		c.endHold(h, "failed", "The controller update failed: "+err.Error())
+		return err
+	}
+	c.endHold(h, "done", "Restarted") // only reached when a test replaces the restart
+	return nil
 }
 
 // ---- sessions survive controller restarts (and updates) ----
@@ -397,6 +404,8 @@ func (c *Controller) handleRollbackController(w http.ResponseWriter, r *http.Req
 		time.Sleep(500 * time.Millisecond)
 		c.prepareRestart("rollback")
 		restartInto(target.path, os.Args[1:])
+		controllerClosing.Store(false)
+		c.clearResumeMarks()
 		log.Printf("controller rollback restart failed; still running %s", Version)
 	}()
 }

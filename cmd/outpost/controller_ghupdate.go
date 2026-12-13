@@ -535,7 +535,7 @@ func (c *Controller) autoInstall(manual bool) {
 	}
 	c.mu.Lock()
 	rel := c.releases[thisPlatform()]
-	ok := rel != nil && compareVersions(rel.Version, Version) > 0 && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running() && !c.restartHold.waiting()
+	ok := rel != nil && compareVersions(rel.Version, Version) > 0 && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running() && !c.restartHold.active()
 	if ok {
 		for _, u := range c.updates {
 			if time.Since(u.Updated) < 10*time.Minute && (u.State == "sent" || u.State == "downloading" || u.State == "installing" || u.State == "restarting") {
@@ -573,7 +573,7 @@ func (c *Controller) autoInstall(manual bool) {
 		return
 	}
 	log.Printf("install now: updating the controller to %s", rel.Version)
-	if err := c.updateControllerHeld(rel, "install now"); err != nil {
+	if err := c.updateControllerHeld(rel, "install now", true); err != nil {
 		log.Printf("install now: controller: %v", err)
 	}
 }

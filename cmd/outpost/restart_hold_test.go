@@ -19,9 +19,9 @@ func holdRig(t *testing.T) *Controller {
 		c.nodes[id].Hello.AgentVersion = "9.9.9" // nodes are current: only the controller updates
 	}
 	c.tasks, c.models, c.nodeOps = map[string]*Task{}, map[string]*ModelRec{}, map[string]*nodeOpView{}
-	hp := holdPoll
-	holdPoll = 5 * time.Millisecond
-	t.Cleanup(func() { holdPoll = hp })
+	hp, rd := holdPoll, resumeDelay
+	holdPoll, resumeDelay = 5*time.Millisecond, 0
+	t.Cleanup(func() { holdPoll, resumeDelay = hp, rd })
 	return c
 }
 
@@ -84,12 +84,12 @@ func TestHoldWaitsForTransfersThenRestarts(t *testing.T) {
 	c := holdRig(t)
 	c.models["dl"] = &ModelRec{Name: "dl", Status: "downloading"}
 	done := make(chan error, 1)
-	go func() { done <- c.holdForTransfers("update", "9.9.9", nil) }()
+	go func() { _, err := c.holdForTransfers("update", "9.9.9", false, nil); done <- err }()
 	h := waitHold(t, c, "waiting")
 	if len(h.Waiting) != 1 || !strings.Contains(h.Waiting[0], "dl") {
 		t.Fatalf("waiting for %v", h.Waiting)
 	}
-	if err := c.holdForTransfers("update", "9.9.9", nil); err == nil {
+	if _, err := c.holdForTransfers("update", "9.9.9", false, nil); err == nil {
 		t.Fatal("a second hold started while one waits")
 	}
 	select {
@@ -123,7 +123,7 @@ func TestHoldRestartNowAndCancel(t *testing.T) {
 	c.models["dl"] = &ModelRec{Name: "dl", Status: "downloading"}
 
 	done := make(chan error, 1)
-	go func() { done <- c.holdForTransfers("update", "9.9.9", nil) }()
+	go func() { _, err := c.holdForTransfers("update", "9.9.9", false, nil); done <- err }()
 	waitHold(t, c, "waiting")
 	if code := pressHold(t, c, "now"); code != 200 {
 		t.Fatalf("Restart now: %d", code)
@@ -134,8 +134,12 @@ func TestHoldRestartNowAndCancel(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("Restart now: %v", err)
 	}
+	c.mu.Lock()
+	h := c.restartHold
+	c.mu.Unlock()
+	c.endHold(h, "done", "") // what the caller does once the restart is behind it
 
-	go func() { done <- c.holdForTransfers("update", "9.9.9", nil) }()
+	go func() { _, err := c.holdForTransfers("update", "9.9.9", false, nil); done <- err }()
 	waitHold(t, c, "waiting")
 	if code := pressHold(t, c, "cancel"); code != 200 {
 		t.Fatalf("Cancel: %d", code)
@@ -180,7 +184,7 @@ func TestUpdateControllerWaitsForTransfers(t *testing.T) {
 	c.mu.Lock()
 	c.models["dl"].Status = "ready"
 	c.mu.Unlock()
-	waitHold(t, c, "restarting")
+	waitHold(t, c, "done")
 	for i := 0; i < 200 && restarts.Load() == 0; i++ {
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -239,5 +243,22 @@ func TestPlannedRestartResumesDownloads(t *testing.T) {
 	}
 	if cr := c.models["crashed"]; cr.Status != "paused" || !strings.Contains(cr.Error, "click Resume") {
 		t.Fatalf("crashed: %+v", cr)
+	}
+}
+
+func TestHoldWaitsForTasksWhenAsked(t *testing.T) {
+	c := holdRig(t)
+	c.tasks["t1"] = &Task{ID: "t1", Status: "running"}
+	done := make(chan error, 1)
+	go func() { _, err := c.holdForTransfers("install now", "9.9.9", true, nil); done <- err }()
+	h := waitHold(t, c, "waiting")
+	if len(h.Waiting) != 1 || h.Waiting[0] != "running tasks" {
+		t.Fatalf("waiting for %v", h.Waiting)
+	}
+	c.tasks["t1"].mu.Lock()
+	c.tasks["t1"].Status = "succeeded"
+	c.tasks["t1"].mu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

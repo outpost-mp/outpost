@@ -71,6 +71,7 @@ func (c *Controller) restartIntoRelease(rel *Release, tag string) error {
 	c.prepareRestart("update installed")
 	relaunch(c.agentDir(), os.Args[1:])
 	controllerClosing.Store(false) // still running: the restart did not happen
+	c.clearResumeMarks()
 	log.Printf("%s: controller restart failed; still running %s", tag, Version)
 	return errors.New("the controller did not restart; it is still running v" + Version)
 }
@@ -78,7 +79,7 @@ func (c *Controller) restartIntoRelease(rel *Release, tag string) error {
 // startEverything begins the chain. It reports how many nodes will update and whether the controller will.
 func (c *Controller) startEverything() (nodes int, controller bool, canary string, err error) {
 	c.mu.Lock()
-	if c.everything.running() || c.restartHold.waiting() {
+	if c.everything.running() || c.restartHold.active() {
 		c.mu.Unlock()
 		return 0, false, "", errors.New("an update is already running")
 	}
@@ -153,21 +154,33 @@ func (c *Controller) runEverything(ids []string, controller bool) {
 		return
 	}
 	// Model downloads, uploads and copies to nodes would be cut off: wait for them (restart_hold.go).
-	if err := c.holdForTransfers("update everything", rel.Version, func(text string) {
+	// A task started meanwhile is waited for too.
+	h, err := c.holdForTransfers("update everything", rel.Version, true, func(text string) {
 		c.setEverything("waiting_transfers", "Nodes are updated. "+text)
-	}); err != nil {
+	})
+	if errors.Is(err, errHoldCancelled) {
+		c.endEverything("done", "Nodes are updated; the controller restart was cancelled, so it still runs v"+Version+".")
+		return
+	}
+	if err != nil {
 		c.endEverything("failed", "Nodes are updated, but "+err.Error())
 		return
 	}
 	c.mu.Lock()
-	h := c.restartHold
+	rel = c.controllerReleaseLocked() // the wait may have been long: a check may have replaced the release
 	c.mu.Unlock()
+	if rel == nil {
+		c.endHold(h, "done", "The controller already runs the newest release.")
+		c.endEverything("done", "All nodes are updated; the controller is already current.")
+		return
+	}
 	c.setEverything("controller", fmt.Sprintf("Restarting the controller on v%s", rel.Version))
 	if err := c.restartIntoRelease(rel, "update everything"); err != nil {
 		c.endHold(h, "failed", "The controller update failed: "+err.Error())
 		c.endEverything("failed", "Nodes are updated, but the controller update failed: "+err.Error())
 		return
 	}
+	c.endHold(h, "done", "Restarted") // only reached when a test replaces the restart
 	c.endEverything("done", "Everything is updated.")
 }
 

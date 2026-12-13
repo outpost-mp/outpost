@@ -47,7 +47,9 @@ func clearStarts(dir string) { _ = os.Remove(filepath.Join(dir, "starts.json")) 
 // and adds the banner note; either way it schedules the all-clear.
 func (c *Controller) checkSafeMode() {
 	if recordStart(c.dataDir, time.Now()) {
+		c.mu.Lock() // resumeAfterRestart (restart_hold.go) may already be waiting to read it
 		c.safeMode = true
+		c.mu.Unlock()
 		c.noteRecovered("Safe mode: the controller started " + "3 times in 5 minutes, so automatic resume and scheduled tasks are off for this run. Look at the log for the cause, then restart; tasks can still be resumed by hand.")
 	}
 	time.AfterFunc(crashLoopWindow, func() { clearStarts(c.dataDir) })
