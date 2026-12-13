@@ -389,7 +389,8 @@ the other buttons into **⋯**. Long help paragraphs show two lines with a **Mor
 **Discover models** lists the built-in models as compact rows, the ones suggested for your nodes first (the best ten show until **Show all N models**; a search or a filter always shows every match),
 with a search box and filters (**Fits my nodes**, **Fits in VRAM**, **Vision**). Each row says how many
 online nodes it fits (hover for each node); the per-node detail is in the **Add and load on…** picker,
-and the **▾** next to it has **Add · nodes download** and **Store on controller**. On a ready model,
+and the **▾** next to it has **Add · nodes download** and **Store on controller**. **Store on controller** is also a
+button of its own beside it, and beside **Load on…** for a model in the library that nodes download. On a ready model,
 **Load on N nodes it fits** loads it on every online node where it fits fully in VRAM (this replaces
 whatever those nodes had loaded). **Load on…** opens a node picker (fit per node, and which model it
 would replace). A built-in model that is not in the library yet has **Add and load on…**, which adds it
