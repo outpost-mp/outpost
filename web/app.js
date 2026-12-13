@@ -108,6 +108,7 @@ function showApp() {
   loadMe();
   $('login').classList.add('hidden'); $('setup').classList.add('hidden'); $('invite').classList.add('hidden'); $('app').classList.remove('hidden'); route();
   refresh(); startStateStream();
+  if (typeof wizMaybe === 'function') wizMaybe(); // the first-run setup wizard, once (wizard.js)
 }
 // The controller pushes state over one stream (state_stream.go); polling every 2 s
 // is the fallback when the stream does not work (a buffering proxy, an old controller).
