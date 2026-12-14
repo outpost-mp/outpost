@@ -314,11 +314,6 @@ func compatRepo() string {
 	return ghDefaultRepo
 }
 
-// mergeCompatAssets fetches the compatible builds and merges them into rels.
-func (c *Controller) mergeCompatAssets(ctx context.Context, base string, rels []ghRelease) []ghRelease {
-	return mergeCompat(rels, c.fetchCompatReleases(ctx, base))
-}
-
 // fetchCompatReleases lists the compatible builds. A failure here only means nodes that need a
 // compatible build cannot get one yet; upstream builds are unaffected, so it returns nothing.
 func (c *Controller) fetchCompatReleases(ctx context.Context, base string) []ghRelease {

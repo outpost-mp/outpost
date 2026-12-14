@@ -436,7 +436,7 @@ func (c *Controller) currentSettings() Settings {
 	return c.settings
 }
 
-// planEmptyNode is planChatLoad restricted to online, idle nodes with no model loaded.
+// planEmptyNode is planChatLoadWith restricted to online, idle nodes with no model loaded.
 // With anyKind a named model (a role's fallback) need not suit need.
 func (c *Controller) planEmptyNode(need, only string, anyKind bool) *chatLoadPlan {
 	c.mu.Lock()

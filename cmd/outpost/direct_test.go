@@ -95,7 +95,7 @@ func TestNodeFetchesDirect(t *testing.T) {
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "coder-Q4_K_M.gguf.part"), content[:len(content)/2], 0o644)
 	f := m.Files[0]
-	n.fetchModel(ModelFetch{Name: "coder", Files: []ModelFetchFile{{ModelFile: f, URL: hfURL(m.Repo, m.HFFiles[0])}}})
+	n.fetchModel(ModelFetch{Name: "coder", Files: []ModelFetchFile{{ModelFile: f, URL: hfURLAt(hfBase(), m.Repo, m.HFFiles[0])}}})
 	got, err := os.ReadFile(filepath.Join(dir, "coder-Q4_K_M.gguf"))
 	if err != nil || string(got) != string(content) {
 		t.Fatalf("file wrong after resumed download: %v (%d bytes)", err, len(got))
@@ -120,7 +120,7 @@ func TestNodeRejectsCorruptDownload(t *testing.T) {
 	bad := fakeHF(t, content, true)
 	useHF(t, bad)
 	n := testNode(t)
-	n.fetchModel(ModelFetch{Name: "coder", Files: []ModelFetchFile{{ModelFile: m.Files[0], URL: hfURL(m.Repo, m.HFFiles[0])}}})
+	n.fetchModel(ModelFetch{Name: "coder", Files: []ModelFetchFile{{ModelFile: m.Files[0], URL: hfURLAt(hfBase(), m.Repo, m.HFFiles[0])}}})
 	if _, err := n.modelManifest("coder"); err == nil {
 		t.Fatal("corrupt download accepted")
 	}

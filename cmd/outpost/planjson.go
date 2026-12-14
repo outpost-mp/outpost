@@ -6,21 +6,13 @@ package main
 // first attempt stays free, so models that work today are not changed, and a
 // llama.cpp build without schema support simply answers without it.
 
-import (
-	"encoding/json"
-	"errors"
-)
+import "encoding/json"
 
 // parseError marks an answer that was not valid JSON.
 type parseError struct{ err error }
 
 func (e *parseError) Error() string { return e.err.Error() }
 func (e *parseError) Unwrap() error { return e.err }
-
-func parseFailed(err error) bool {
-	var pe *parseError
-	return errors.As(err, &pe)
-}
 
 func (t *Task) cloudPlanner() bool {
 	t.mu.Lock()

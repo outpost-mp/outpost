@@ -61,7 +61,7 @@ func TestUsersMigrateAdminJSON(t *testing.T) {
 	if len(c2.users) != 1 || c2.users[0].ID != adminID || !c2.users[0].isAdmin() || c2.needsSetup() {
 		t.Fatalf("not migrated: %+v", c2.users)
 	}
-	if !c2.checkPassword("correct horse") || c2.checkPassword("nope") {
+	if c2.authenticate("", "correct horse") == nil || c2.authenticate("", "nope") != nil {
 		t.Error("password check")
 	}
 	// Changing the password keeps admin.json in step, so a rollback still signs in.
@@ -71,7 +71,7 @@ func TestUsersMigrateAdminJSON(t *testing.T) {
 	c3 := &Controller{dataDir: dir}
 	_ = os.Remove(filepath.Join(dir, "users.json"))
 	_ = c3.loadAdmin(false)
-	if !c3.checkPassword("second password") {
+	if c3.authenticate("", "second password") == nil {
 		t.Error("admin.json was not kept in step")
 	}
 }

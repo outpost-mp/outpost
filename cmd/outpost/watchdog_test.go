@@ -46,7 +46,7 @@ func TestWatchdogRestartsHungServer(t *testing.T) {
 	l := idleTestMgr("m", nil)
 	l.port = hungLlama(t, &healthy)
 	start := time.Now()
-	out, e := l.chat(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}}, func(string) {})
+	out, e := l.chatT(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}}, func(bool, string) {}, nil, nil)
 	if out != nil || e == nil || e.Code != "model_hung" || !e.Retryable {
 		t.Fatalf("out=%v err=%+v", out, e)
 	}
@@ -72,7 +72,7 @@ func TestWatchdogLeavesSlowButHealthyServer(t *testing.T) {
 	l.port = hungLlama(t, &healthy)
 	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
 	defer cancel()
-	out, e := l.chat(ctx, InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}}, func(string) {})
+	out, e := l.chatT(ctx, InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}}, func(bool, string) {}, nil, nil)
 	if out != nil || e != nil {
 		t.Fatalf("a healthy slow server was treated as hung: %+v", e)
 	}

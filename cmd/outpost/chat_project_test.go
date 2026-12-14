@@ -697,11 +697,11 @@ func TestChatTaskOwnership(t *testing.T) {
 // A chat message that was run as a task is followed by a short assistant line in the model's history,
 // so the turns alternate; messages without tasks are unchanged.
 func TestChatHistoryTaskMessage(t *testing.T) {
-	h := chatHistory([]ChatMsg{
+	h := chatHistoryDocs([]ChatMsg{
 		{ID: "1", Role: "user", Text: "hi"}, {ID: "2", Role: "assistant", Text: "hello"},
 		{ID: "3", Role: "user", Text: "build it", Tasks: []string{"task_1"}},
 		{ID: "4", Role: "user", Text: "and then?"},
-	})
+	}, nil, nil)
 	roles := ""
 	for _, m := range h {
 		roles += m.Role[:1]

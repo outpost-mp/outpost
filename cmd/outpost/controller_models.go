@@ -665,8 +665,6 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 	c.fillModelShape(m)
 }
 
-func hfURL(repo, file string) string { return hfURLAt(hfBase(), repo, file) }
-
 func hfURLAt(base, repo, file string) string {
 	parts := strings.Split(file, "/")
 	for i := range parts {

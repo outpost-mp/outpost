@@ -561,10 +561,6 @@ func (c *cliClient) downloadZip(path, dir string) error {
 	return unzipFile(tmp, n, dir)
 }
 
-func unzipSafe(b []byte, dir string) error {
-	return unzipReader(bytes.NewReader(b), int64(len(b)), dir)
-}
-
 func unzipFile(f *os.File, size int64, dir string) error { return unzipReader(f, size, dir) }
 
 func unzipReader(r io.ReaderAt, size int64, dir string) error {

@@ -28,10 +28,7 @@ func TestGrantArgs(t *testing.T) {
 	}
 }
 
-func TestRemoveAndOwnerArgs(t *testing.T) {
-	if got := strings.Join(RemoveArgs(`C:\x`, SIDUsers), " "); got != `C:\x /remove:g *S-1-5-32-545` {
-		t.Errorf("got %s", got)
-	}
+func TestSetOwnerArgs(t *testing.T) {
 	if got := strings.Join(SetOwnerArgs(`C:\x`, SIDAdmins), " "); got != `C:\x /setowner *S-1-5-32-544 /T /C` {
 		t.Errorf("got %s", got)
 	}

@@ -49,7 +49,7 @@ func projectWebRig(t *testing.T, webOn bool, replies ...string) (*Controller, *P
 	json.Unmarshal(w.Body.Bytes(), &created)
 	p := c.projects[created.ID]
 	pc := p.chatLog()
-	pc.add(ProjectChatMsg{Role: "user", Text: "build a replacement to hermes ai"})
+	pc.Messages = append(pc.Messages, ProjectChatMsg{Role: "user", Text: "build a replacement to hermes ai"})
 	return c, p, pc, func() []map[string]any { mu.Lock(); defer mu.Unlock(); return bodies }
 }
 

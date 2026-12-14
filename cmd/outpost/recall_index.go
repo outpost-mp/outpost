@@ -614,10 +614,3 @@ func (c *Controller) recallMeaning(ctx context.Context, query string, may map[st
 	}
 	return hits, ""
 }
-
-// recallIndexed counts the chats that have vectors.
-func (c *Controller) recallIndexed() int {
-	c.recallIx.mu.Lock()
-	defer c.recallIx.mu.Unlock()
-	return len(c.recallIx.chats)
-}

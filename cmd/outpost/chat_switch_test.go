@@ -119,13 +119,13 @@ func bigCPU() *Hello {
 func TestPlanChatLoad(t *testing.T) {
 	// A coding model is wanted, the node has none: download the best fit.
 	c := switchCtl(bigCPU(), "")
-	p, why := c.planChatLoad(needCoding)
+	p, why := c.planChatLoadWith(needCoding, false)
 	if p == nil || !p.Download || len(p.Removals) != 0 || p.Node != "n" {
 		t.Fatalf("download plan: %+v (%s)", p, why)
 	}
 	// Not allowed on the node: no plan, with a reason.
 	c.nodes["n"].ChatSwitch = bp(false)
-	if p, why := c.planChatLoad(needCoding); p != nil || why == "" {
+	if p, why := c.planChatLoadWith(needCoding, false); p != nil || why == "" {
 		t.Errorf("planned on a node that did not opt in: %+v", p)
 	}
 	c.nodes["n"].ChatSwitch = bp(true)
@@ -133,18 +133,18 @@ func TestPlanChatLoad(t *testing.T) {
 	id := "qwen2.5-coder-7b-q4km"
 	libModel(c, id, true)
 	c.nodes["n"].Hello.Models = []ModelInfo{{Name: id, Bytes: catalogEntry(id).Bytes}}
-	if p, _ := c.planChatLoad(needCoding); p == nil || p.Download || p.Model != id {
+	if p, _ := c.planChatLoadWith(needCoding, false); p == nil || p.Download || p.Model != id {
 		t.Errorf("on-disk plan: %+v", p)
 	}
 	// Busy nodes and nodes chat switched a moment ago are left alone.
 	c.reserved = map[string]int{"n": 1}
-	if p, _ := c.planChatLoad(needCoding); p != nil {
+	if p, _ := c.planChatLoadWith(needCoding, false); p != nil {
 		t.Errorf("planned on a busy node")
 	}
 	c.reserved = nil
 	c.lastHB["n"].LoadedModel = "something"
 	c.chatSw.noteSwitch("n")
-	if p, _ := c.planChatLoad(needCoding); p != nil {
+	if p, _ := c.planChatLoadWith(needCoding, false); p != nil {
 		t.Errorf("planned inside the cooldown")
 	}
 }
@@ -180,7 +180,7 @@ func TestPlanChatLoadMakesRoomByType(t *testing.T) {
 		on = append(on, ModelInfo{Name: general, Bytes: catalogEntry(general).Bytes})
 	}
 	c.nodes["n"].Hello.Models = on
-	p, why := c.planChatLoad(needVision)
+	p, why := c.planChatLoadWith(needVision, false)
 	if p == nil || p.Model == "" || !p.Download {
 		t.Fatalf("no plan: %s", why)
 	}
@@ -199,7 +199,7 @@ func TestPlanChatLoadMakesRoomByType(t *testing.T) {
 	for _, m := range on {
 		c.chatSw.touch("n", m.Name)
 	}
-	p, _ = c.planChatLoad(needVision)
+	p, _ = c.planChatLoadWith(needVision, false)
 	if p != nil && len(p.Removals) > 0 {
 		t.Errorf("removed a model used a moment ago: %v", names(p.Removals))
 	}

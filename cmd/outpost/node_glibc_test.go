@@ -99,7 +99,7 @@ func TestCompatReleaseWithoutUpstreamEntry(t *testing.T) {
 	defer srv.Close()
 	c := &Controller{}
 	up := ghRelease{TagName: "b2"}
-	rels := c.mergeCompatAssets(context.Background(), srv.URL, []ghRelease{{TagName: "b3"}, up})
+	rels := mergeCompat([]ghRelease{{TagName: "b3"}, up}, c.fetchCompatReleases(context.Background(), srv.URL))
 	// b2 is in the upstream list: its asset is merged. v1.0.0 is not: it becomes a release of its own.
 	build, _, _, _ := newestAsset(rels, "linux-arm64-cpu-compat")
 	if build != "b2" {

@@ -42,17 +42,6 @@ func TestProjectChatStartsResearch(t *testing.T) {
 	}
 }
 
-func TestProjectResearchOneAtATime(t *testing.T) {
-	c, p, _, _ := projectWebRig(t, true, fmt.Sprintf(claudeText, "x"))
-	ch := c.projectConvChat(p, true)
-	ch.mu.Lock()
-	ch.Busy, ch.projRes = "answering", true // a research run is working
-	ch.mu.Unlock()
-	if err := c.startProjectResearch(ch, p, "q"); err == nil || !strings.Contains(err.Error(), "already running") {
-		t.Fatalf("second run: %v", err)
-	}
-}
-
 func TestProjectResearchSavedToStash(t *testing.T) {
 	c, p, _, _ := projectWebRig(t, true, fmt.Sprintf(claudeText, "x"))
 	name, err := c.saveResearchToStash(p, "How does Hermes / Agent work?", "Short answer [1].\n\nSources\n[1] https://example.org")

@@ -534,15 +534,9 @@ func (m *sdMgr) loadedKey() string {
 	return m.loaded
 }
 
-// generate submits one image job to sd-server, reports the step to the controller
-// and returns the PNG bytes.
-func (m *sdMgr) generate(ctx context.Context, jobID string, n *Node, spec GenSpec) ([]byte, *ErrInfo) {
-	b, _, e := m.generateExt(ctx, jobID, n, spec)
-	return b, e
-}
-
-// generateExt is generate that also says which file type the result is (png, or
-// webm, avi or webp for a clip).
+// generateExt submits one image or clip job to sd-server, reports the step to the
+// controller and returns the bytes and which file type they are (png, or webm,
+// avi or webp for a clip).
 func (m *sdMgr) generateExt(ctx context.Context, jobID string, n *Node, spec GenSpec) ([]byte, string, *ErrInfo) {
 	client := &http.Client{Timeout: 30 * time.Second}
 	endpoint, ext := "/sdcpp/v1/img_gen", "png"

@@ -184,11 +184,11 @@ func TestRestoreStagedLeavesFolderAloneWhenBackupIsBad(t *testing.T) {
 	}
 	dst := t.TempDir()
 	os.WriteFile(filepath.Join(dst, "admin.json"), []byte("old"), 0o600)
-	if _, _, err := RestoreStaged(bytes.NewReader(buf.Bytes()), dst, "wrong-passphrase"); err == nil {
+	if _, _, err := RestoreStagedChecked(bytes.NewReader(buf.Bytes()), dst, "wrong-passphrase", nil); err == nil {
 		t.Fatal("wrong passphrase must fail")
 	}
 	cut := buf.Bytes()[:buf.Len()-40]
-	if _, _, err := RestoreStaged(bytes.NewReader(cut), dst, "hunter2hunter2"); err == nil {
+	if _, _, err := RestoreStagedChecked(bytes.NewReader(cut), dst, "hunter2hunter2", nil); err == nil {
 		t.Fatal("a cut-off backup must fail")
 	}
 	if b, _ := os.ReadFile(filepath.Join(dst, "admin.json")); string(b) != "old" {
@@ -220,7 +220,7 @@ func TestRestoreStagedMovesStaleStateAsideAndKeepsCaches(t *testing.T) {
 	w(dst, "agent/outpost-1.0.0", "program copy")
 	w(dst, "models/m1/big.gguf", "weights")
 	w(dst, "models/m1/model.json", "record-on-disk")
-	n, aside, err := RestoreStaged(bytes.NewReader(buf.Bytes()), dst, "hunter2hunter2")
+	n, aside, err := RestoreStagedChecked(bytes.NewReader(buf.Bytes()), dst, "hunter2hunter2", nil)
 	if err != nil || n != 3 || aside == "" {
 		t.Fatalf("restore: n=%d aside=%q err=%v", n, aside, err)
 	}
@@ -313,7 +313,7 @@ func TestRestoreStagedFullBackup(t *testing.T) {
 				write(dir, "models/m/model.json", `{"name":"m","old":true}`)
 				write(dir, "models/other/other.gguf", "kept")
 			}
-			_, aside, err := RestoreStaged(bytes.NewReader(buf.Bytes()), dir, "pw")
+			_, aside, err := RestoreStagedChecked(bytes.NewReader(buf.Bytes()), dir, "pw", nil)
 			if err != nil {
 				t.Fatalf("restore: %v", err)
 			}

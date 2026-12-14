@@ -80,7 +80,7 @@ func TestChatRunCodeLoop(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(ch.runsDir(), runs[0].Files[0].File)); err != nil || string(b) != "<svg/>" {
 		t.Fatalf("file %v %q", err, b)
 	}
-	h := chatHistory([]ChatMsg{{Role: "user", Text: "q"}, {Role: "assistant", Text: "a", Runs: runs}})
+	h := chatHistoryDocs([]ChatMsg{{Role: "user", Text: "q"}, {Role: "assistant", Text: "a", Runs: runs}}, nil, nil)
 	if !strings.Contains(h[2].Content, "python on stub: exit 0, output: 5050") || !strings.Contains(h[2].Content, "wrote out/chart.svg") {
 		t.Fatalf("history = %q", h[2].Content)
 	}

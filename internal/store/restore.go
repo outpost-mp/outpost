@@ -8,19 +8,14 @@ import (
 	"time"
 )
 
-// RestoreStaged unpacks a backup next to dir first and only touches dir once the whole archive has been read
+// RestoreStagedChecked unpacks a backup next to dir first and only touches dir once the whole archive has been read
 // cleanly, so a damaged or wrong-passphrase backup leaves dir exactly as it was. Then, for every item the backup
 // holds, and every other item a backup would hold (state the backup does not know about: files deleted since
 // the backup), the existing copy is moved to dir/.before-restore-<time>/ (nothing is deleted) and the restored
 // one is moved in. Caches a normal backup leaves out (models, runtime, releases, agent...) stay in place; the
 // restored model records are merged into models/ one by one. It returns how many files were restored and where
-// the old copies went ("" when there was nothing to move aside).
-func RestoreStaged(r io.Reader, dir, pass string) (int, string, error) {
-	return RestoreStagedChecked(r, dir, pass, nil)
-}
-
-// RestoreStagedChecked is RestoreStaged with a check run on the unpacked backup before anything in dir is touched;
-// an error from it stops the restore and leaves dir exactly as it was.
+// the old copies went ("" when there was nothing to move aside). check, when set, runs on the unpacked backup
+// before anything in dir is touched; an error from it stops the restore and leaves dir exactly as it was.
 func RestoreStagedChecked(r io.Reader, dir, pass string, check func(stage string) error) (int, string, error) {
 	stamp := time.Now().Format("20060102-150405")
 	stage := filepath.Join(dir, ".restore-"+stamp)

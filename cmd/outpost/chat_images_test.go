@@ -112,7 +112,7 @@ func TestChatHistoryKeepsNewestImages(t *testing.T) {
 		{Role: "assistant", Error: "failed"},
 		{Role: "user", Text: "c", Images: []string{"4"}},
 	}
-	h := chatHistoryWith(msgs, func(n string) string { return "data:" + n })
+	h := chatHistoryDocs(msgs, func(n string) string { return "data:" + n }, nil)
 	got := [][]string{}
 	for _, m := range h[1:] {
 		got = append(got, m.Images)
@@ -121,7 +121,7 @@ func TestChatHistoryKeepsNewestImages(t *testing.T) {
 	if len(h) != 5 || len(got[0]) != 1 || got[0][0] != "data:2" || got[2][0] != "data:3" || got[3][0] != "data:4" {
 		t.Fatalf("history %+v", h)
 	}
-	if plain := chatHistory(msgs); len(plain[1].Images) != 0 {
-		t.Fatal("chatHistory without a loader attached images")
+	if plain := chatHistoryDocs(msgs, nil, nil); len(plain[1].Images) != 0 {
+		t.Fatal("chatHistoryDocs without a loader attached images")
 	}
 }

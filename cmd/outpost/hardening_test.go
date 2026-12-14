@@ -376,7 +376,7 @@ func freshController(t *testing.T) *Controller {
 
 func TestFirstRunSetup(t *testing.T) {
 	c := freshController(t)
-	if !c.needsSetup() || c.checkPassword("") || c.checkPassword("anything") {
+	if !c.needsSetup() || c.authenticate("", "") != nil || c.authenticate("", "anything") != nil {
 		t.Fatal("a fresh controller must have no password and accept none")
 	}
 	if w := setupPost(c, "10.0.0.5", "short"); w.Code != 400 {
@@ -386,17 +386,17 @@ func TestFirstRunSetup(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Header().Get("Set-Cookie"), "outpost_session=") {
 		t.Fatalf("setup: %d %v", w.Code, w.Header())
 	}
-	if c.needsSetup() || !c.checkPassword("a long enough one") {
+	if c.needsSetup() || c.authenticate("", "a long enough one") == nil {
 		t.Fatal("password not stored")
 	}
 	// Never again once a password exists.
-	if w := setupPost(c, "10.0.0.5", "another password"); w.Code != 409 || !c.checkPassword("a long enough one") {
+	if w := setupPost(c, "10.0.0.5", "another password"); w.Code != 409 || c.authenticate("", "a long enough one") == nil {
 		t.Fatalf("second setup: %d", w.Code)
 	}
 	// Survives a restart.
 	c2 := &Controller{dataDir: c.dataDir}
 	c2.loadAdmin(false)
-	if c2.needsSetup() || !c2.checkPassword("a long enough one") {
+	if c2.needsSetup() || c2.authenticate("", "a long enough one") == nil {
 		t.Fatal("password lost on reload")
 	}
 }
