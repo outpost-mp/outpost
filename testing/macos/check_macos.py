@@ -12,7 +12,8 @@ account (scripts/lab-runner-setup-macos.sh), so it reads only what any account c
 
 Environment: the same as testing/lab_smoke.py (OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN, OUTPOST_LAB_FINGERPRINT), plus
   OUTPOST_MAC_NODE   the node's name in Outpost (default: the node whose hostname is this Mac's)
-Exit code 0 when every check passed, 1 otherwise. Only the Python standard library is used.
+Exit code 0 when every check passed, 1 otherwise. Only the Python standard library is used, and it must run on
+Python 3.9: the workflow uses Apple's /usr/bin/python3 from the Command Line Tools.
 """
 import os
 import platform
@@ -167,7 +168,8 @@ def check_controller(local_version):
         fail(f"{name}: the Metal build did not start, so it runs on the CPU: {h.get('metal_failed')}")
     gpus = h.get("gpus") or []
     if gpus:
-        say("ok", f"{name}: GPU {', '.join(f"{g.get('name') or '?'} ({g.get('backend') or 'no backend'})" for g in gpus)}")
+        listed = ", ".join("%s (%s)" % (g.get("name") or "?", g.get("backend") or "no backend") for g in gpus)
+        say("ok", f"{name}: GPU {listed}")
     elif want_arch == "arm64":
         fail(f"{name}: no GPU reported on Apple Silicon")
     rt = h.get("runtime") or {}
