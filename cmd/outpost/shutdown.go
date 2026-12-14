@@ -33,7 +33,8 @@ func (c *Controller) flushTasks() {
 	for _, t := range list {
 		t.flush()
 	}
-	c.flushState() // nodes, sessions and API tokens (asyncwrite.go)
+	c.flushState()         // nodes, sessions and API tokens (asyncwrite.go)
+	c.localUsage().flush() // the local-model usage count is otherwise saved at most every 20 seconds (localusage.go)
 }
 
 // prepareRestart is called right before this process is replaced (update,

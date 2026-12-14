@@ -87,6 +87,18 @@ e2e() {
 	# A failing script does not stop the run: the scripts after it still run, and the failures are listed at the end
 	# (one red script used to hide the 24 behind it). OUTPOST_E2E_ONLY="a.py b.py" runs just those (pull requests).
 	if [ -n "${OUTPOST_E2E_ONLY:-}" ]; then scripts="$OUTPOST_E2E_ONLY"; fi
+	# A run for a second browser (OUTPOST_E2E_BROWSER, the nightly Firefox job) is there for what the browser changes.
+	# Scripts that open no browser (soak.py, backup_restore.py and the like) and the perf step give the same result as
+	# in the Chromium run of the same branch, so they are left out here.
+	other_browser=""
+	case "${OUTPOST_E2E_BROWSER:-chromium}" in chromium) ;; *) other_browser=1 ;; esac
+	if [ -n "$other_browser" ] && [ -z "${OUTPOST_E2E_ONLY:-}" ]; then
+		kept=""
+		for s in $scripts; do
+			if grep -qE 'pwlaunch|playwright' "testing/e2e/$s"; then kept="$kept $s"; else echo "no browser in $s: left to the Chromium run"; fi
+		done
+		scripts="$kept"
+	fi
 	failed=""
 	for s in $scripts; do
 		step "e2e: $s"
@@ -99,7 +111,7 @@ e2e() {
 			cp "$OUTPOST_E2E_DIR/node.log" "$OUTPOST_E2E_DIR/failed/${s%.py}-node.log" 2>/dev/null || true
 		fi
 	done
-	if [ "${E2E_FULL:-}" = 1 ] && ! (perf); then
+	if [ "${E2E_FULL:-}" = 1 ] && [ -z "$other_browser" ] && ! (perf); then
 		failed="$failed perf_nodes_test.go"
 	fi
 	if [ -n "$failed" ]; then
