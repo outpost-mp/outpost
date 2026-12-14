@@ -494,7 +494,7 @@ func cleanHostname(s string) string {
 	var b strings.Builder
 	n := 0
 	for _, r := range s {
-		if r == utf8.RuneError || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		if r == utf8.RuneError || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			continue
 		}
 		if n++; n > maxHostnameRunes {

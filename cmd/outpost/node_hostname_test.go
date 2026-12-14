@@ -36,14 +36,15 @@ func TestFollowHostname(t *testing.T) {
 func TestCleanHostname(t *testing.T) {
 	long := strings.Repeat("a", 300)
 	cases := map[string]string{
-		"  gamer  ":          "gamer",
-		"box\nnode02 joined": "boxnode02 joined",
-		"evil\u202egnp.exe":  "evilgnp.exe",
-		"tab\there":          "tabhere",
-		"bad\xffbyte":        "badbyte",
-		"DESKTOP-ÄÖ":         "DESKTOP-ÄÖ",
-		long:                 long[:maxHostnameRunes],
-		"":                   "",
+		"  gamer  ":              "gamer",
+		"box\nnode02 joined":     "boxnode02 joined",
+		"evil\u202egnp.exe":      "evilgnp.exe",
+		"tab\there":              "tabhere",
+		"line\u2028sep\u2029par": "lineseppar",
+		"bad\xffbyte":            "badbyte",
+		"DESKTOP-ÄÖ":             "DESKTOP-ÄÖ",
+		long:                     long[:maxHostnameRunes],
+		"":                       "",
 	}
 	for in, want := range cases {
 		if got := cleanHostname(in); got != want {
