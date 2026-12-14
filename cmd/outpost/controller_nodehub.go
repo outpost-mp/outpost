@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 )
@@ -22,6 +24,7 @@ func (c *Controller) handleJoin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, ErrInfo{Code: "bad_request", Message: "bad json"})
 		return
 	}
+	req.Hostname = cleanHostname(req.Hostname)
 	c.mu.Lock()
 	exp, ok := c.tokens[req.Secret]
 	if ok {
@@ -85,6 +88,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		conn.Close(websocket.StatusPolicyViolation, "expected node.hello")
 		return
 	}
+	hello.Hostname = cleanHostname(hello.Hostname)
 	proto, protoOK := negotiateProtocol(hello.Protocol)
 	if !protoOK {
 		_ = nc.send("node.welcome", Welcome{Accepted: false, Error: errf("unsupported_protocol", false, "controller speaks v%d", ProtocolVersion)})
@@ -478,4 +482,25 @@ func followHostname(n *NodeRec, prevHost, newHost string) (from, to string, ok b
 	}
 	n.Name = to
 	return from, to, true
+}
+
+// maxHostnameRunes caps the host name a node reports. Real host names (a full DNS name) are at most 253 bytes.
+const maxHostnameRunes = 253
+
+// cleanHostname tidies the host name a node reports at join and on every connect. It becomes the node's name,
+// goes into the node history, logs and the cluster tools' text, and since #643 a node changes it at will, so
+// control and formatting characters (line breaks, bidi overrides) are dropped and the length is capped.
+func cleanHostname(s string) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		if r == utf8.RuneError || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		if n++; n > maxHostnameRunes {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }
