@@ -6,7 +6,6 @@
 // network, no cookies and no access to Outpost.
 
 const PV_LABEL = { html: 'HTML', svg: 'SVG', mermaid: 'Mermaid', md: 'Markdown' };
-const PV_EXT = { html: 'html', svg: 'svg', mermaid: 'mmd', md: 'md' };
 let pvItems = [];      // previewable things on the page now; data-pv indexes this
 let pvCur = null;      // { list: [items of the same name], i }
 let pvTab = 'preview';
