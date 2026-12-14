@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path"
 	"strings"
 	"testing"
 )
@@ -50,18 +51,20 @@ func TestShareSpecCheck(t *testing.T) {
 
 func TestFstabEntryAndEdit(t *testing.T) {
 	unixOnly(t)
+	// fstabWith finds an entry by its mount point under shareMountBase(), which differs on macOS.
+	nasMP, modelsMP := path.Join(shareMountBase(), "nas"), path.Join(shareMountBase(), "models")
 	s := shareSpec{Kind: "smb", Server: "192.0.2.20", Path: "AI Models", User: "admin", Name: "nas"}
-	e := s.fstabEntry("/mnt/outpost/nas", "/etc/outpost/shares/nas.cred")
+	e := s.fstabEntry(nasMP, "/etc/outpost/shares/nas.cred")
 	lines := strings.Split(strings.TrimSpace(e), "\n")
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], shareFstabMark+"nas ") {
 		t.Fatalf("entry: %q", e)
 	}
 	f := strings.Fields(lines[1])
-	if len(f) != 6 || f[0] != `//192.0.2.20/AI\040Models` || f[1] != "/mnt/outpost/nas" || f[2] != "cifs" || !strings.Contains(f[3], "credentials=/etc/outpost/shares/nas.cred") || strings.Contains(e, "password") {
+	if len(f) != 6 || f[0] != `//192.0.2.20/AI\040Models` || f[1] != nasMP || f[2] != "cifs" || !strings.Contains(f[3], "credentials=/etc/outpost/shares/nas.cred") || strings.Contains(e, "password") {
 		t.Fatalf("fields: %q", f)
 	}
 	n := shareSpec{Kind: "nfs", Server: "192.0.2.20", Path: "/volume1/models", Name: "models"}
-	if f := strings.Fields(strings.Split(n.fstabEntry("/mnt/outpost/models", ""), "\n")[1]); f[2] != "nfs" || !strings.Contains(f[3], "soft") || !strings.Contains(f[3], "nofail") {
+	if f := strings.Fields(strings.Split(n.fstabEntry(modelsMP, ""), "\n")[1]); f[2] != "nfs" || !strings.Contains(f[3], "soft") || !strings.Contains(f[3], "nofail") {
 		t.Fatalf("nfs: %q", f)
 	}
 	base := "UUID=abc / ext4 defaults 0 1\n"
@@ -69,7 +72,7 @@ func TestFstabEntryAndEdit(t *testing.T) {
 	if found || !strings.HasPrefix(one, base) || !strings.HasSuffix(one, e) {
 		t.Fatalf("add: %q", one)
 	}
-	two, _ := fstabWith(one, "models", n.fstabEntry("/mnt/outpost/models", ""))
+	two, _ := fstabWith(one, "models", n.fstabEntry(modelsMP, ""))
 	again, found := fstabWith(two, "nas", e) // replaced, not doubled
 	if !found || strings.Count(again, shareFstabMark+"nas ") != 1 || !strings.Contains(again, "models") {
 		t.Fatalf("replace: %q", again)
