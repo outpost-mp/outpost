@@ -89,7 +89,7 @@ func (l *localUsage) saveLocked(now time.Time) {
 	_ = writeFileAtomic(l.path, b, 0o600)
 }
 
-// flush writes the ledger (called when the controller stops, and by tests).
+// flush writes the ledger (flushTasks calls it when the controller stops, restarts or updates).
 func (l *localUsage) flush() {
 	l.mu.Lock()
 	defer l.mu.Unlock()

@@ -163,7 +163,9 @@ Every script runs in Firefox or WebKit too: set `OUTPOST_E2E_BROWSER=firefox` (o
 (`playwright install firefox`). `testing/e2e/pwlaunch.py` picks the engine, drops the Chromium-only launch flags, and has
 small helpers for what differs (`grant_clipboard`, `permissions`, `console_noise`); a script that needs a Chromium-only
 feature (a CDP session) checks `BROWSER` and skips that part. New scripts should launch with `launch(p, ...)` from it.
-The nightly E2E workflow runs the full set in Firefox on `dev` as well as in Chromium on `dev` and `main`.
+The nightly E2E workflow runs the full set in Firefox on `dev` as well as in Chromium on `dev` and `main`. A run for
+another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`,
+`labsuite.py`, `manynodes.py`) and the perf step: the Chromium run of the same branch already covers them.
 
 ## Screenshots (visual.go)
 `TestRenderShotsWithBrowser` and `TestVisualCheckFixesWhatItSees` run a fake node over a real
