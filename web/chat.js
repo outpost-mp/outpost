@@ -705,7 +705,6 @@ function composerEnterSends(e) {
   return !chatCtrlSend() || e.ctrlKey || e.metaKey;
 }
 // Placeholder / hint wording for the current setting.
-const composerKeyHint = (verb) => (chatTouch() ? '' : chatCtrlSend() ? `Ctrl+Enter ${verb} · Enter adds a line` : `Enter ${verb} · Shift+Enter adds a line`);
 function chatSendKeySet(ctrl) {
   try { if (ctrl) localStorage.setItem('outpost.chatSendKey', 'ctrl'); else localStorage.removeItem('outpost.chatSendKey'); } catch (e) { /* storage optional */ }
   chatPlaceholder();
