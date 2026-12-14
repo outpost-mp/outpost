@@ -10,7 +10,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"regexp"
@@ -38,17 +37,6 @@ func splitResearchBlocks(text string) (string, string) {
 		q = strings.TrimSpace(m[1])
 	}
 	return strings.TrimSpace(researchBlockRe.ReplaceAllString(text, "")), q
-}
-
-// startProjectResearch runs a research question in the project's conversation chat when it is idle.
-func (c *Controller) startProjectResearch(ch *Chat, p *Project, question string) error {
-	ch.mu.Lock()
-	defer ch.mu.Unlock()
-	if ch.Busy != "" {
-		return errors.New("research is already running in this project; wait for it or press Stop")
-	}
-	c.beginProjectResearchLocked(ch, p, question)
-	return nil
 }
 
 // beginProjectResearchLocked adds a live research answer to the conversation and runs it in the

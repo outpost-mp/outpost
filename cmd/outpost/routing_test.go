@@ -39,13 +39,13 @@ func TestChooseNodeHard(t *testing.T) {
 	big := nodeScore{ID: "big", Tier: tierLarge, Speed: 10}
 	small := nodeScore{ID: "small", Tier: tierSmall, Speed: 80}
 	all := []nodeScore{big, small}
-	if got := chooseNode("hard", []nodeScore{small}, all, time.Second); got != "" {
+	if got := chooseNodeSteered("hard", []nodeScore{small}, all, time.Second, true); got != "" {
 		t.Errorf("hard should wait for the strong node, got %q", got)
 	}
-	if got := chooseNode("hard", []nodeScore{small}, all, 3*time.Minute); got != "small" {
+	if got := chooseNodeSteered("hard", []nodeScore{small}, all, 3*time.Minute, true); got != "small" {
 		t.Errorf("hard should take any free node after the wait, got %q", got)
 	}
-	if got := chooseNode("hard", []nodeScore{big, small}, all, 0); got != "big" {
+	if got := chooseNodeSteered("hard", []nodeScore{big, small}, all, 0, true); got != "big" {
 		t.Errorf("hard should take the strongest free node, got %q", got)
 	}
 }
@@ -54,23 +54,23 @@ func TestChooseNodeEasyAndNormal(t *testing.T) {
 	big := nodeScore{ID: "big", Tier: tierLarge, Speed: 10}
 	small := nodeScore{ID: "small", Tier: tierSmall, Speed: 80}
 	all := []nodeScore{big, small}
-	if got := chooseNode("easy", all, all, 0); got != "small" {
+	if got := chooseNodeSteered("easy", all, all, 0, true); got != "small" {
 		t.Errorf("easy should take the fastest node, got %q", got)
 	}
-	if got := chooseNode("normal", all, all, 0); got != "big" {
+	if got := chooseNodeSteered("normal", all, all, 0, true); got != "big" {
 		t.Errorf("normal should favour the stronger tier, got %q", got)
 	}
 	// A fast medium node beats a very slow large one.
 	med := nodeScore{ID: "med", Tier: tierMedium, Speed: 50}
 	slowLarge := nodeScore{ID: "slow", Tier: tierLarge, Speed: 2}
-	if got := chooseNode("normal", []nodeScore{med, slowLarge}, nil, 0); got != "med" {
+	if got := chooseNodeSteered("normal", []nodeScore{med, slowLarge}, nil, 0, true); got != "med" {
 		t.Errorf("normal should weigh speed too, got %q", got)
 	}
 	// No speeds known: the tier decides.
-	if got := chooseNode("normal", []nodeScore{{ID: "a", Tier: tierSmall}, {ID: "b", Tier: tierMedium}}, nil, 0); got != "b" {
+	if got := chooseNodeSteered("normal", []nodeScore{{ID: "a", Tier: tierSmall}, {ID: "b", Tier: tierMedium}}, nil, 0, true); got != "b" {
 		t.Errorf("got %q", got)
 	}
-	if got := chooseNode("easy", nil, all, 0); got != "" {
+	if got := chooseNodeSteered("easy", nil, all, 0, true); got != "" {
 		t.Errorf("no free node should return empty, got %q", got)
 	}
 }
@@ -208,17 +208,17 @@ func TestScorecardSteersHardAndEasy(t *testing.T) {
 	big := scored("big", tierLarge, 10, 0.1, 25)
 	med := scored("med", tierMedium, 10, 0.95, 25)
 	all := []nodeScore{big, med}
-	if got := chooseNode("hard", all, all, 0); got != "med" {
+	if got := chooseNodeSteered("hard", all, all, 0, true); got != "med" {
 		t.Errorf("hard should skip a model that keeps failing, got %q", got)
 	}
 	// med is free, big is busy: med is already the strongest, so no waiting.
-	if got := chooseNode("hard", []nodeScore{med}, all, 0); got != "med" {
+	if got := chooseNodeSteered("hard", []nodeScore{med}, all, 0, true); got != "med" {
 		t.Errorf("hard should not wait for a weaker-scoring node, got %q", got)
 	}
 	fastBad := scored("fast", tierSmall, 40, 0.1, 25)
 	slowGood := scored("slow", tierSmall, 30, 0.9, 25)
 	all = []nodeScore{fastBad, slowGood}
-	if got := chooseNode("easy", all, all, 0); got != "slow" {
+	if got := chooseNodeSteered("easy", all, all, 0, true); got != "slow" {
 		t.Errorf("easy should weigh the clean rate, got %q", got)
 	}
 }

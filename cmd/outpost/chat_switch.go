@@ -10,7 +10,7 @@ package main
 // a countdown (chatPrompt). Removals and big downloads never go ahead on a
 // timeout alone; chat then answers with whatever is loaded.
 //
-// planChatLoad, pickEvictions and classifyNeed are pure or nearly so, so they
+// planChatLoadWith, pickEvictions and classifyNeed are pure or nearly so, so they
 // can be tested without a cluster.
 
 import (
@@ -280,17 +280,12 @@ func (c *Controller) freeForModelsLocked(id string, n *NodeRec) int64 {
 	return free
 }
 
-// planChatLoad finds the cheapest way to get a model for need onto an allowed,
-// idle node, or says why it cannot. c.mu must not be held.
-func (c *Controller) planChatLoad(need string) (*chatLoadPlan, string) {
-	return c.planChatLoadFor(need, "", false, false)
-}
-
-// whyNoOptIn is planChatLoad's reason when no node has chat switching turned on.
+// whyNoOptIn is planChatLoadWith's reason when no node has chat switching turned on.
 const whyNoOptIn = "no node allows chat to switch models (turn on Let chat switch models here on the Nodes page)"
 
-// planChatLoadWith is planChatLoad; ignoreOptIn also considers nodes that have not allowed switching,
-// to show what turning it on would do (the "Allow" prompt). Nothing is changed by planning.
+// planChatLoadWith finds the cheapest way to get a model for need onto an allowed,
+// idle node, or says why it cannot. c.mu must not be held. ignoreOptIn also considers nodes that have
+// not allowed switching, to show what turning it on would do (the "Allow" prompt). Nothing is changed by planning.
 func (c *Controller) planChatLoadWith(need string, ignoreOptIn bool) (*chatLoadPlan, string) {
 	return c.planChatLoadFor(need, "", false, ignoreOptIn)
 }

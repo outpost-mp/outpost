@@ -375,7 +375,7 @@ func TestLlamaChatToolCalls(t *testing.T) {
 			{Role: "assistant", ToolCalls: wireCalls([]toolCall{call("call_0", "list_files", `{}`)})}, {Role: "tool", ToolCallID: "call_0", Content: "a.go"}},
 		Tools: toolDefs([]agentTool{toolReadFile, toolSearch}),
 	}
-	out, e := l.chat(context.Background(), spec, func(string) {})
+	out, e := l.chatT(context.Background(), spec, func(bool, string) {}, nil, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -396,7 +396,7 @@ func TestLlamaChatToolCalls(t *testing.T) {
 
 	// A plain request carries no tools and returns no calls.
 	got = nil
-	if _, e := l.chat(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}}, func(string) {}); e != nil {
+	if _, e := l.chatT(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}}, func(bool, string) {}, nil, nil); e != nil {
 		t.Fatal(e)
 	}
 	if _, has := got["tools"]; has {
@@ -515,7 +515,7 @@ func TestLlamaChatStreamsReasoning(t *testing.T) {
 	l := newLlamaMgr(nil)
 	l.cmd, l.ready, l.port, l.model = &exec.Cmd{}, true, port, "m"
 	var live string
-	out, e := l.chat(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "review"}}}, func(s string) { live += s })
+	out, e := l.chatT(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "review"}}}, func(_ bool, s string) { live += s }, nil, nil)
 	if e != nil {
 		t.Fatal(e)
 	}

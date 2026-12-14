@@ -6,7 +6,7 @@ package main
 // model and language on Settings, so a choice of model rests on real results
 // rather than benchmark guesses. Routing uses it too, but only for a model with
 // at least scoreMinSubtasks scored subtasks in the task's language (see
-// chooseNode); below that, or on a new install, it changes nothing.
+// chooseNodeSteered); below that, or on a new install, it changes nothing.
 // Kept in scorecard.json in the controller's data folder; deleted tasks stay
 // counted.
 

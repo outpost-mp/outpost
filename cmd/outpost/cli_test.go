@@ -152,7 +152,7 @@ func TestCLIRunWithoutWaitPrintsID(t *testing.T) {
 }
 
 func TestCLIUnzipSafe(t *testing.T) {
-	mk := func(names ...string) []byte {
+	mk := func(names ...string) *bytes.Reader {
 		var b bytes.Buffer
 		zw := zip.NewWriter(&b)
 		for _, n := range names {
@@ -160,17 +160,18 @@ func TestCLIUnzipSafe(t *testing.T) {
 			w.Write([]byte("x"))
 		}
 		zw.Close()
-		return b.Bytes()
+		return bytes.NewReader(b.Bytes())
 	}
 	dir := t.TempDir()
-	if err := unzipSafe(mk("a/b.txt", "c.txt"), dir); err != nil {
+	r := mk("a/b.txt", "c.txt")
+	if err := unzipReader(r, r.Size(), dir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "a", "b.txt")); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"../evil", "a/../../evil", "/abs", `a\..\evil`} {
-		if err := unzipSafe(mk(bad), t.TempDir()); err == nil {
+		if r := mk(bad); unzipReader(r, r.Size(), t.TempDir()) == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
@@ -303,14 +304,15 @@ func TestCLIZipTooBig(t *testing.T) {
 	w, _ := zw.Create("a.txt")
 	w.Write([]byte("x"))
 	zw.Close()
-	if err := unzipSafe(buf.Bytes(), t.TempDir()); err != nil {
+	r := bytes.NewReader(buf.Bytes())
+	if err := unzipReader(r, r.Size(), t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	old := cliMaxUnpacked
 	cliMaxUnpacked = 0
 	defer func() { cliMaxUnpacked = old }()
 	dir := t.TempDir()
-	if err := unzipSafe(buf.Bytes(), dir); err == nil {
+	if err := unzipReader(r, r.Size(), dir); err == nil {
 		t.Fatal("over the cap must be refused")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "a.txt")); err == nil {

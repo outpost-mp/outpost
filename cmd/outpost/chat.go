@@ -712,17 +712,6 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	}()
 }
 
-// chatHistory turns the stored messages into the model's conversation.
-// Failed answers are left out.
-func chatHistory(msgs []ChatMsg) []ChatMessage { return chatHistoryWith(msgs, nil) }
-
-// chatHistoryWith also attaches saved images (read through load) to the
-// newest messages that have some, at most chatHistoryImages in all; older
-// images are left out of the call but stay in the chat.
-func chatHistoryWith(msgs []ChatMsg, load func(string) string) []ChatMessage {
-	return chatHistoryDocs(msgs, load, nil)
-}
-
 // quoteReply returns the "> quote" lines for a message that replies to the one with id, or "".
 func quoteReply(msgs []ChatMsg, id string) string {
 	if id == "" {
@@ -748,7 +737,11 @@ func quoteReply(msgs []ChatMsg, id string) string {
 	return ""
 }
 
-// chatHistoryDocs also puts each message's documents (read through doc) after its text.
+// chatHistoryDocs turns the stored messages into the model's conversation.
+// Failed answers are left out. It attaches saved images (read through load) to
+// the newest messages that have some, at most chatHistoryImages in all (older
+// images are left out of the call but stay in the chat), and puts each
+// message's documents (read through doc) after its text.
 func chatHistoryDocs(msgs []ChatMsg, load func(string) string, doc func(DocInfo) string) []ChatMessage {
 	out := []ChatMessage{{Role: "system", Content: chatBase()}}
 	left := chatHistoryImages
@@ -830,18 +823,9 @@ func fitStart(msgs []ChatMessage, budget int) int {
 	return start
 }
 
-// answerChat waits for a free node, runs the call and returns the assistant message.
-func (c *Controller) answerChat(ctx context.Context, chatID, pref string, hist []ChatMessage, started func()) ChatMsg {
-	return c.answerChatMem(ctx, chatID, pref, hist, false, started)
-}
-
-// answerChatMem is answerChat that, with askMem, also asks the same node for a
-// fact to remember once the answer is in (memory.go).
-func (c *Controller) answerChatMem(ctx context.Context, chatID, pref string, hist []ChatMessage, askMem bool, started func()) ChatMsg {
-	return c.answerChatRun(ctx, chatID, pref, hist, askMem, nil, started)
-}
-
-// answerChatRun is answerChatMem that, with run set, lets the model run code (chat_run.go).
+// answerChatRun waits for a free node, runs the call and returns the assistant message.
+// With askMem it also asks the same node for a fact to remember once the answer is in
+// (memory.go); with run set it lets the model run code (chat_run.go).
 func (c *Controller) answerChatRun(ctx context.Context, chatID, pref string, hist []ChatMessage, askMem bool, run *codeRunner, started func()) ChatMsg {
 	need, note, abort := c.chatSwitch(ctx, chatID, pref, hist)
 	if abort != nil {

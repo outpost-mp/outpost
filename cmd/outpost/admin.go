@@ -91,9 +91,6 @@ func (c *Controller) needsSetup() bool {
 	return true
 }
 
-// checkPassword verifies the primary admin's password (kept for callers that have no name).
-func (c *Controller) checkPassword(pw string) bool { return c.authenticate("", pw) != nil }
-
 func validNewPassword(pw string) error {
 	if len(pw) < 8 {
 		return errors.New("use at least 8 characters")

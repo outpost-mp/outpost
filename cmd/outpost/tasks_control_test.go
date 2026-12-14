@@ -41,9 +41,6 @@ func TestPlanSchemaIsValidJSON(t *testing.T) {
 	if err := json.Unmarshal(planSchema, &v); err != nil {
 		t.Fatal(err)
 	}
-	if !parseFailed(&parseError{os.ErrInvalid}) || parseFailed(os.ErrInvalid) {
-		t.Fatal("parseFailed")
-	}
 }
 
 func TestLineDeltaAndRoundStats(t *testing.T) {

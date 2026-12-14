@@ -170,7 +170,7 @@ func TestChatNodeDropsMidReply(t *testing.T) {
 		c.mu.Unlock()
 	}()
 	start := time.Now()
-	msg := c.answerChat(context.Background(), "c1", "auto", chatHistory([]ChatMsg{{Role: "user", Text: "hello"}}), func() {})
+	msg := c.answerChatRun(context.Background(), "c1", "auto", chatHistoryDocs([]ChatMsg{{Role: "user", Text: "hello"}}, nil, nil), false, nil, func() {})
 	if msg.Error != "" || msg.Text != "echo: hello" || msg.Node != "second" {
 		t.Fatalf("answer %+v", msg)
 	}

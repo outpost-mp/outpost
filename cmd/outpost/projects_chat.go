@@ -77,7 +77,6 @@ type projectChatView struct {
 }
 
 const (
-	maxProjectChatMsgs  = 400
 	maxProjectChatChars = 16000 // one message from the owner
 	maxChatTasks        = 3     // tasks one answer may start
 	projectChatOut      = 2000  // answer tokens
@@ -122,27 +121,10 @@ func (p *Project) chatLog() *projectChat {
 	return v.(*projectChat)
 }
 
-func (pc *projectChat) saveLocked() {
-	if len(pc.Messages) > maxProjectChatMsgs {
-		pc.Messages = append([]ProjectChatMsg(nil), pc.Messages[len(pc.Messages)-maxProjectChatMsgs:]...)
-	}
-	b, _ := json.MarshalIndent(pc, "", "  ")
-	if err := writeFileAtomic(pc.path, b, 0o600); err != nil {
-		log.Printf("project chat: save failed: %v", err)
-	}
-}
-
 func (pc *projectChat) view() projectChatView {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 	return projectChatView{Messages: append([]ProjectChatMsg{}, pc.Messages...), Busy: pc.busy, Reading: pc.reading}
-}
-
-func (pc *projectChat) add(m ProjectChatMsg) {
-	pc.mu.Lock()
-	defer pc.mu.Unlock()
-	pc.Messages = append(pc.Messages, m)
-	pc.saveLocked()
 }
 
 func (c *Controller) projectChatRoutes(mux *http.ServeMux) {
@@ -839,10 +821,8 @@ func sortTasksByCreated(list []*Task) {
 	sort.Slice(list, func(i, j int) bool { return list[i].Created.Before(list[j].Created) })
 }
 
-// projectChatSystem describes the job and the project's current state.
-func (c *Controller) projectChatSystem(p *Project) string { return c.projectChatSystemFor(p, p.Owner) }
-
-// projectChatSystemFor is the system prompt for one person's conversation: their memory and their own tasks.
+// projectChatSystemFor describes the job and the project's current state: the system prompt for one
+// person's conversation, with their memory and their own tasks.
 func (c *Controller) projectChatSystemFor(p *Project, uid string) string {
 	s := projectGuidance(p, true)
 	if m := c.memoryPrompt(uid, p.ID); m != "" {

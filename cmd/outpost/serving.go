@@ -15,17 +15,6 @@ import (
 
 const maxSlots = 4
 
-// kvFactor is the KV cache size relative to the 16-bit cache.
-func kvFactor(cacheType string) float64 {
-	switch cacheType {
-	case "q8_0":
-		return 34.0 / 64 // 32 values in 34 bytes vs 64 bytes
-	case "q4_0":
-		return 18.0 / 64
-	}
-	return 1
-}
-
 // checkServing validates and normalises the serving options of a load request.
 func (c *Controller) checkServing(cacheType, flash *string, draft, main string, parallel *int) error {
 	switch *cacheType {

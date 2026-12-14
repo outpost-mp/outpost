@@ -22,8 +22,8 @@ func TestServingArgs(t *testing.T) {
 	if len(servingArgs(ModelLoad{})) != 0 {
 		t.Fatal("defaults must add nothing")
 	}
-	if kvFactor("q4_0") >= kvFactor("q8_0") || kvFactor("") != 1 {
-		t.Fatal("kvFactor")
+	if kvCacheFactor("q4_0") >= kvCacheFactor("q8_0") || kvCacheFactor("") != 1 {
+		t.Fatal("kvCacheFactor")
 	}
 }
 
@@ -155,7 +155,7 @@ func TestLlamaChatProgressAndSchemaFallback(t *testing.T) {
 	l.cmd, l.ready, l.port, l.model = &exec.Cmd{}, true, port, "m"
 	var progs []promptProgress
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "plan"}}, Params: InferenceParams{JSONSchema: planSchema}}
-	out, e := l.chatP(context.Background(), spec, func(bool, string) {}, func(p promptProgress) { progs = append(progs, p) })
+	out, e := l.chatT(context.Background(), spec, func(bool, string) {}, func(p promptProgress) { progs = append(progs, p) }, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -170,7 +170,7 @@ func TestLlamaChatProgressAndSchemaFallback(t *testing.T) {
 	}
 	// Without a callback nothing asks for progress.
 	bodies = nil
-	if _, e := l.chat(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "x"}}}, func(string) {}); e != nil {
+	if _, e := l.chatT(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "x"}}}, func(bool, string) {}, nil, nil); e != nil {
 		t.Fatal(e)
 	}
 	if bodies[0]["return_progress"] != nil {
@@ -200,7 +200,7 @@ func TestLlamaChatCachedTokens(t *testing.T) {
 	l := newLlamaMgr(nil)
 	l.cmd, l.ready, l.port, l.model = &exec.Cmd{}, true, port, "m"
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}}
-	out, e := l.chatP(context.Background(), spec, func(bool, string) {}, func(promptProgress) {})
+	out, e := l.chatT(context.Background(), spec, func(bool, string) {}, func(promptProgress) {}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -208,14 +208,14 @@ func TestLlamaChatCachedTokens(t *testing.T) {
 		t.Fatalf("cache_prompt %v, out %+v", body["cache_prompt"], out)
 	}
 	usage = `"usage":{"prompt_tokens":800,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":700}}`
-	out, e = l.chat(context.Background(), spec, func(string) {})
+	out, e = l.chatT(context.Background(), spec, func(bool, string) {}, nil, nil)
 	if e != nil || out.CachedTokens != 700 {
 		t.Fatalf("usage block: %v %+v", e, out)
 	}
 	// Builds that send neither progress nor usage details still report timings.
 	body = nil
 	usage = `"usage":{"prompt_tokens":800,"completion_tokens":2},"timings":{"cache_n":650,"prompt_n":150}`
-	out, e = l.chat(context.Background(), spec, func(string) {})
+	out, e = l.chatT(context.Background(), spec, func(bool, string) {}, nil, nil)
 	if e != nil || out.CachedTokens != 650 || out.PromptTokens != 800 {
 		t.Fatalf("timings: %v %+v", e, out)
 	}

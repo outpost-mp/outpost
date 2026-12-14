@@ -69,12 +69,12 @@ func TestLlamaThinkBudgetStopsAndNoThinkIsSent(t *testing.T) {
 	l := newLlamaMgr(nil)
 	l.cmd, l.ready, l.port, l.model = &exec.Cmd{}, true, port, "m"
 	spec := InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "hi"}}, Params: InferenceParams{MaxTokens: 100, ThinkBudget: 10}}
-	out, e := l.chat(context.Background(), spec, func(string) {})
+	out, e := l.chatT(context.Background(), spec, func(bool, string) {}, nil, nil)
 	if e != nil || out == nil || out.FinishReason != "think_limit" || out.Text != "" {
 		t.Fatalf("%v %+v", e, out)
 	}
 	spec.Params.ThinkBudget, spec.Params.NoThink = 0, true
-	out, e = l.chat(context.Background(), spec, func(string) {})
+	out, e = l.chatT(context.Background(), spec, func(bool, string) {}, nil, nil)
 	if e != nil || out.Text != "direct" || body["chat_template_kwargs"] == nil {
 		t.Fatalf("%v %+v %v", e, out, body)
 	}

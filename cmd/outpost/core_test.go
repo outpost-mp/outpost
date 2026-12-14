@@ -125,10 +125,10 @@ func TestLegacyPasswordUpgrade(t *testing.T) {
 	if err := c.loadAdmin(false); err != nil || c.needsSetup() {
 		t.Fatalf("existing password lost: %v", err)
 	}
-	if c.checkPassword("wrong") {
+	if c.authenticate("", "wrong") != nil {
 		t.Fatal("wrong password accepted")
 	}
-	if !c.checkPassword("old-password") {
+	if c.authenticate("", "old-password") == nil {
 		t.Fatal("legacy password rejected")
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "admin.json"))
@@ -137,7 +137,7 @@ func TestLegacyPasswordUpgrade(t *testing.T) {
 	}
 	c2 := &Controller{dataDir: dir}
 	c2.loadAdmin(false)
-	if !c2.checkPassword("old-password") {
+	if c2.authenticate("", "old-password") == nil {
 		t.Fatal("upgraded hash does not verify after reload")
 	}
 }

@@ -158,7 +158,10 @@ func TestRecallVectorsGoWithChatOrSetting(t *testing.T) {
 	}
 	c.setChatRecall("u1", false)
 	c.recallIndexPass(ctx)
-	if c.recallIndexed() != 0 {
+	c.recallIx.mu.Lock()
+	indexed := len(c.recallIx.chats)
+	c.recallIx.mu.Unlock()
+	if indexed != 0 {
 		t.Fatal("vectors kept after recall was turned off")
 	}
 	if _, err := os.Stat(c.recallFile("chat_s1")); !os.IsNotExist(err) {

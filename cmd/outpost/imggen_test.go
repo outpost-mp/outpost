@@ -49,18 +49,18 @@ func TestImageFit(t *testing.T) {
 		{"sdxl-turbo is one file, so there is nothing to offload on 8 GB", sdxl, 8 * gb, 16 * gb, fitNo, false},
 	}
 	for _, tc := range cases {
-		fit, off := imageFit(tc.d, 1024, 1024, 0, tc.vram, tc.ram)
+		fit, off := genFit(tc.d, 1024, 1024, 0, 0, tc.vram, tc.ram)
 		if fit != tc.fit || off != tc.offload {
 			t.Errorf("%s: got %s offload=%v, want %s offload=%v", tc.name, fit, off, tc.fit, tc.offload)
 		}
 	}
 	// A bigger picture needs more memory; a measured compute buffer replaces the guess.
-	small, _ := estimateImage(flux, 512, 512, 0)
-	big, _ := estimateImage(flux, 1536, 1536, 0)
+	small, _ := estimateGen(flux, 512, 512, 0, 0)
+	big, _ := estimateGen(flux, 1536, 1536, 0, 0)
 	if big <= small {
 		t.Fatal("a bigger picture should need more memory")
 	}
-	if f, _ := estimateImage(flux, 1024, 1024, 100<<20); f >= big {
+	if f, _ := estimateGen(flux, 1024, 1024, 0, 100<<20); f >= big {
 		t.Fatal("an observed compute buffer should replace the estimate")
 	}
 }
@@ -203,7 +203,7 @@ func TestSDGenerateAgainstFakeServer(t *testing.T) {
 	n := &Node{}
 	n.sd = &sdMgr{n: n, testURL: srv.URL}
 	spec := GenSpec{Kind: genImage, Prompt: "a cat", Negative: "blurry", Width: 512, Height: 512, Steps: 4, CFG: 1, Sampler: "euler", Seed: 42}
-	got, e := n.sd.generate(context.Background(), "job_x", n, spec)
+	got, _, e := n.sd.generateExt(context.Background(), "job_x", n, spec)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -235,7 +235,7 @@ func TestSDGenerateCancel(t *testing.T) {
 	n.sd = &sdMgr{n: n, testURL: srv.URL}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(200 * time.Millisecond); cancel() }()
-	_, e := n.sd.generate(ctx, "j", n, GenSpec{Prompt: "x", Width: 512, Height: 512, Steps: 1})
+	_, _, e := n.sd.generateExt(ctx, "j", n, GenSpec{Prompt: "x", Width: 512, Height: 512, Steps: 1})
 	if e == nil || e.Code != "cancelled" || !cancelled.Load() {
 		t.Fatalf("want a cancelled error and a cancel request to sd-server, got %v cancelled=%v", e, cancelled.Load())
 	}

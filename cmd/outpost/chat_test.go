@@ -182,7 +182,7 @@ func TestChatNoNode(t *testing.T) {
 	defer func() { chatWait = old }()
 	c := chatController(t)
 	c.lastHB = map[string]*Heartbeat{}
-	msg := c.answerChat(context.Background(), "x", "auto", chatHistory([]ChatMsg{{Role: "user", Text: "hi"}}), func() {})
+	msg := c.answerChatRun(context.Background(), "x", "auto", chatHistoryDocs([]ChatMsg{{Role: "user", Text: "hi"}}, nil, nil), false, nil, func() {})
 	if !strings.Contains(msg.Error, "no node has a model ready") {
 		t.Fatalf("error %q", msg.Error)
 	}
@@ -195,9 +195,9 @@ func TestChatNoNodeFailsFast(t *testing.T) {
 	chatWait = time.Minute
 	defer func() { chatWait = old }()
 	c := chatController(t)
-	hist := chatHistory([]ChatMsg{{Role: "user", Text: "hi"}})
+	hist := chatHistoryDocs([]ChatMsg{{Role: "user", Text: "hi"}}, nil, nil)
 	start := time.Now()
-	msg := c.answerChat(context.Background(), "x", "auto", hist, func() {})
+	msg := c.answerChatRun(context.Background(), "x", "auto", hist, false, nil, func() {})
 	if !strings.Contains(msg.Error, "Nodes page") || time.Since(start) > 5*time.Second {
 		t.Fatalf("want an instant error, got %q after %s", msg.Error, time.Since(start))
 	}
@@ -210,7 +210,7 @@ func TestChatNoNodeFailsFast(t *testing.T) {
 	}
 	chatWait = 700 * time.Millisecond
 	start = time.Now()
-	msg = c.answerChat(context.Background(), "x", "auto", hist, func() {})
+	msg = c.answerChatRun(context.Background(), "x", "auto", hist, false, nil, func() {})
 	if !strings.Contains(msg.Error, "busy") || time.Since(start) < 600*time.Millisecond {
 		t.Fatalf("a busy node must be waited for, got %q after %s", msg.Error, time.Since(start))
 	}
@@ -374,11 +374,11 @@ func TestChatByModel(t *testing.T) {
 	var specs []InferenceSpec
 	var mu sync.Mutex
 	fakeInferNode(t, c, "n", &specs, &mu)
-	hist := chatHistory([]ChatMsg{{Role: "user", Text: "hi"}})
-	if msg := c.answerChat(context.Background(), "x", "model:m", hist, func() {}); msg.Error != "" {
+	hist := chatHistoryDocs([]ChatMsg{{Role: "user", Text: "hi"}}, nil, nil)
+	if msg := c.answerChatRun(context.Background(), "x", "model:m", hist, false, nil, func() {}); msg.Error != "" {
 		t.Fatalf("model m is loaded on n: %q", msg.Error)
 	}
-	msg := c.answerChat(context.Background(), "x", "model:other", hist, func() {})
+	msg := c.answerChatRun(context.Background(), "x", "model:other", hist, false, nil, func() {})
 	if !strings.Contains(msg.Error, "no ready node has other loaded") {
 		t.Fatalf("error %q", msg.Error)
 	}

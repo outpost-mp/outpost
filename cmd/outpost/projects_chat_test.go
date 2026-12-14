@@ -113,7 +113,7 @@ func TestProjectChatSystemPrompt(t *testing.T) {
 	c.projects[p.ID] = p
 	c.tasks["task_s"] = &Task{ID: "task_s", Title: "Add roll", ProjectID: p.ID, Status: "awaiting_answers", Created: time.Now(), dir: t.TempDir(),
 		Messages: []TaskMessage{{Role: "user", Kind: "text", Text: "add a roll function"}}}
-	s := c.projectChatSystem(p)
+	s := c.projectChatSystemFor(p, p.Owner)
 	for _, want := range []string{`"dice"`, "[start task]", "Use pytest.", "pytest -q", "Add roll (task_s) [awaiting_answers, waiting on the owner]: add a roll function", "roll.py"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("system prompt lacks %q:\n%s", want, s)

@@ -967,12 +967,6 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 	return errors.New("timed out waiting for llama-server to load the model")
 }
 
-// chat runs one OpenAI-style chat completion against llama-server, streaming
-// tokens through emit. It returns the final text and usage.
-func (l *llamaMgr) chat(ctx context.Context, spec InferenceSpec, emit func(string)) (*InferenceOutput, *ErrInfo) {
-	return l.chatP(ctx, spec, func(_ bool, s string) { emit(s) }, nil)
-}
-
 // promptProgress is llama-server's report while it reads the prompt
 // (return_progress; older builds ignore the request and send none).
 type promptProgress struct {
@@ -985,13 +979,10 @@ type promptProgress struct {
 // maxThinkKeep caps how much thinking text is kept with an answer.
 const maxThinkKeep = 64 << 10
 
-// chatP is chat with an optional prompt-progress callback.
-// emit gets reasoning (thinking models) with reasoning true, the answer with false.
-func (l *llamaMgr) chatP(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress)) (*InferenceOutput, *ErrInfo) {
-	return l.chatT(ctx, spec, emit, prog, nil)
-}
-
-// chatT is chatP with an optional tool-call callback: tool gets every streamed
+// chatT runs one OpenAI-style chat completion against llama-server, streaming
+// tokens through emit, and returns the final text and usage. emit gets reasoning
+// (thinking models) with reasoning true, the answer with false; prog, when set,
+// gets the prompt progress. tool, when set, gets every streamed
 // tool_calls fragment as llama-server sends it (OpenAI delta shape), so the
 // controller can pass them on to /v1 clients while the model is still writing.
 func (l *llamaMgr) chatT(ctx context.Context, spec InferenceSpec, emit func(reasoning bool, text string), prog func(promptProgress), tool func(ToolDelta)) (*InferenceOutput, *ErrInfo) {

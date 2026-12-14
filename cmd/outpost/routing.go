@@ -4,7 +4,7 @@ package main
 //
 // Each node with a loaded model gets a short benchmark once the model is ready;
 // real subtasks then refine its speed figure. Models have a tier (Small, Medium,
-// Large) and plan subtasks a difficulty (easy, normal, hard). chooseNode and
+// Large) and plan subtasks a difficulty (easy, normal, hard). chooseNodeSteered and
 // pickReviewer turn those into placement decisions and are pure so they can be
 // tested without a cluster.
 
@@ -157,13 +157,6 @@ func bestOf(ns []nodeScore, better func(a, b nodeScore) bool) string {
 	return sorted[0].ID
 }
 
-// chooseNode picks the node for a subtask from the free workers, or "" to wait.
-// all is every ready worker, busy or not; waited is how long the subtask has
-// been ready.
-func chooseNode(difficulty string, free, all []nodeScore, waited time.Duration) string {
-	return chooseNodeSteered(difficulty, free, all, waited, true)
-}
-
 // chooseNodeWhy returns the pick and what it would have been without the
 // scorecard, so the task log can say when the scorecard changed the outcome.
 func chooseNodeWhy(difficulty string, free, all []nodeScore, waited time.Duration) (node, plain string) {
@@ -172,6 +165,9 @@ func chooseNodeWhy(difficulty string, free, all []nodeScore, waited time.Duratio
 	return
 }
 
+// chooseNodeSteered picks the node for a subtask from the free workers, or "" to wait.
+// all is every ready worker, busy or not; waited is how long the subtask has
+// been ready. steered false ignores the scorecard.
 func chooseNodeSteered(difficulty string, free, all []nodeScore, waited time.Duration, steered bool) string {
 	if len(free) == 0 {
 		return ""

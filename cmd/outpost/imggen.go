@@ -141,14 +141,6 @@ const (
 	maxVideoFrames   = 129
 )
 
-// estimateImage returns the memory a generation needs: full with everything in
-// GPU memory, and gpu with the text encoders and VAE waiting in system RAM.
-// observed, when above zero, is a compute buffer a node measured on a real run
-// at about this size and replaces the per-megapixel guess.
-func estimateImage(d *ImageModelDef, w, h int, observed int64) (full, gpu int64) {
-	return estimateGen(d, w, h, 0, observed)
-}
-
 // videoLatentFrames is how many latent frames a clip of n frames has (4 frames per latent, plus one).
 func videoLatentFrames(frames int) int {
 	if frames < 1 {
@@ -157,8 +149,12 @@ func videoLatentFrames(frames int) int {
 	return (frames-1)/4 + 1
 }
 
-// estimateGen is estimateImage for pictures (frames 0) and clips: for a clip the
-// compute buffer also grows with the number of latent frames.
+// estimateGen returns the memory a generation needs: full with everything in
+// GPU memory, and gpu with the text encoders and VAE waiting in system RAM.
+// observed, when above zero, is a compute buffer a node measured on a real run
+// at about this size and replaces the per-megapixel guess. It covers pictures
+// (frames 0) and clips: for a clip the compute buffer also grows with the
+// number of latent frames.
 func estimateGen(d *ImageModelDef, w, h, frames int, observed int64) (full, gpu int64) {
 	total, aux := d.Bytes()
 	compute := observed
@@ -177,14 +173,10 @@ func estimateGen(d *ImageModelDef, w, h, frames int, observed int64) (full, gpu 
 	return
 }
 
-// imageFit classifies the model on a node with the given memory (the same levels
-// as LLMs: fitVRAM, fitSplit, fitRAM, fitNo). offload reports that the node has to
-// keep the text encoders and VAE in system RAM (--offload-to-cpu).
-func imageFit(d *ImageModelDef, w, h int, observed, vram, ram int64) (fit string, offload bool) {
-	return genFit(d, w, h, 0, observed, vram, ram)
-}
-
-// genFit is imageFit for clips too (frames above 0).
+// genFit classifies the model on a node with the given memory (the same levels
+// as LLMs: fitVRAM, fitSplit, fitRAM, fitNo), for pictures (frames 0) and clips.
+// offload reports that the node has to keep the text encoders and VAE in system
+// RAM (--offload-to-cpu).
 func genFit(d *ImageModelDef, w, h, frames int, observed, vram, ram int64) (fit string, offload bool) {
 	full, gpu := estimateGen(d, w, h, frames, observed)
 	_, aux := d.Bytes()

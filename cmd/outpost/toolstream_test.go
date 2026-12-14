@@ -40,7 +40,7 @@ func TestChatToolDeltas(t *testing.T) {
 		t.Fatalf("assembled %+v", out.ToolCalls)
 	}
 	// Without a callback nothing changes.
-	if _, e := l.chatP(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "x"}}}, func(bool, string) {}, nil); e != nil {
+	if _, e := l.chatT(context.Background(), InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "x"}}}, func(bool, string) {}, nil, nil); e != nil {
 		t.Fatal(e)
 	}
 }
