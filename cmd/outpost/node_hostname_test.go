@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestFollowHostname(t *testing.T) {
 	cases := []struct {
@@ -26,6 +29,26 @@ func TestFollowHostname(t *testing.T) {
 		_, _, ok := followHostname(&n, tc.prev, tc.next)
 		if ok != tc.wantRenamed || n.Name != tc.want {
 			t.Errorf("%s: got name %q renamed %v, want %q %v", tc.name, n.Name, ok, tc.want, tc.wantRenamed)
+		}
+	}
+}
+
+func TestCleanHostname(t *testing.T) {
+	long := strings.Repeat("a", 300)
+	cases := map[string]string{
+		"  gamer  ":              "gamer",
+		"box\nnode02 joined":     "boxnode02 joined",
+		"evil\u202egnp.exe":      "evilgnp.exe",
+		"tab\there":              "tabhere",
+		"line\u2028sep\u2029par": "lineseppar",
+		"bad\xffbyte":            "badbyte",
+		"DESKTOP-ÄÖ":             "DESKTOP-ÄÖ",
+		long:                     long[:maxHostnameRunes],
+		"":                       "",
+	}
+	for in, want := range cases {
+		if got := cleanHostname(in); got != want {
+			t.Errorf("cleanHostname(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
