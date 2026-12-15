@@ -245,7 +245,7 @@ plain pool's port closes). The pooling setting is put back and each node's own m
 after a failure. For a fair load time, pick a model main is not already running.
 **Stage `share`** (`testing/lab_share.py`) **changes one node and the network model folder**: the share must already be
 mounted on the controller and listed under Settings → Models → Model folders on the network. Refused on a scheduled run. It
-downloads a small model (`lab-share-test`, Qwen3.5 0.8B, about 0.7 GB; `OUTPOST_LAB_SHARE_REPO`/`_FILE` change it) with
+downloads a small model (`lab-share-test`, Qwen2.5-Coder 0.5B, about 0.5 GB, no thinking phase; `OUTPOST_LAB_SHARE_REPO`/`_FILE` change it) with
 "Store on the controller" into the folder that has **Download here** ticked (`OUTPOST_LAB_SHARE_FOLDER` picks one; if none is
 ticked and one folder is reachable it ticks that one and unticks it afterwards, which is also the write check), checks the
 library record points into the folder, that a rescan does not offer it again as found, loads it on `OUTPOST_LAB_SHARE_NODE`
