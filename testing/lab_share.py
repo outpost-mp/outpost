@@ -169,12 +169,13 @@ def _load_and_chat(lab, node, timeout):
     load_s = int(time.time() - start)
     t0 = time.time()
     code, res = lab.call("POST", "/v1/chat/completions", {
-        "model": NAME, "max_tokens": 24, "temperature": 0,
+        "model": NAME, "max_tokens": 1024, "temperature": 0,  # room for a thinking model's reasoning first
         "messages": [{"role": "user", "content": "Reply with the single word: ready"}]}, timeout=180)
     text = ""
     if code == 200:
         try:
-            text = res["choices"][0]["message"]["content"] or ""
+            msg = res["choices"][0]["message"]
+            text = msg.get("content") or msg.get("reasoning_content") or ""
         except (KeyError, IndexError, TypeError):
             pass
     if code != 200 or not text.strip():
