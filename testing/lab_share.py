@@ -14,8 +14,9 @@ Environment:
                            nothing loaded, else the first online node)
   OUTPOST_LAB_SHARE_FOLDER name of the network folder to use (default: the one with Download here ticked; if none is
                            ticked but exactly one folder is reachable, the test ticks it and unticks it afterwards)
-  OUTPOST_LAB_SHARE_REPO   Hugging Face repo of the test model (default unsloth/Qwen3.5-0.8B-GGUF, about 0.7 GB)
-  OUTPOST_LAB_SHARE_FILE   .gguf file in that repo (default Qwen3.5-0.8B-Q4_K_M.gguf)
+  OUTPOST_LAB_SHARE_REPO   Hugging Face repo of the test model (default Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF, about 0.5 GB;
+                           a model without a thinking phase, so a short answer is a real answer)
+  OUTPOST_LAB_SHARE_FILE   .gguf file in that repo (default qwen2.5-coder-0.5b-instruct-q4_k_m.gguf)
   OUTPOST_LAB_SHARE_TIMEOUT seconds the download and the load may each take (default 1800)
 
 Steps:
@@ -107,8 +108,8 @@ def _download(lab, sh, timeout):
             return False
         lab.call("DELETE", f"/api/models/{NAME}")
         time.sleep(5)
-    repo = os.environ.get("OUTPOST_LAB_SHARE_REPO", "unsloth/Qwen3.5-0.8B-GGUF").strip()
-    f = os.environ.get("OUTPOST_LAB_SHARE_FILE", "Qwen3.5-0.8B-Q4_K_M.gguf").strip()
+    repo = os.environ.get("OUTPOST_LAB_SHARE_REPO", "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF").strip()
+    f = os.environ.get("OUTPOST_LAB_SHARE_FILE", "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf").strip()
     code, res = lab.call("POST", "/api/models", {"repo": repo, "files": [f], "name": NAME, "storage": "controller"})
     if code != 200:
         lab.fail(f"download request returned {code}: {(res or {}).get('error', res)}")
@@ -169,7 +170,8 @@ def _load_and_chat(lab, node, timeout):
     load_s = int(time.time() - start)
     t0 = time.time()
     code, res = lab.call("POST", "/v1/chat/completions", {
-        "model": NAME, "max_tokens": 1024, "temperature": 0,  # room for a thinking model's reasoning first
+        "model": NAME, "max_tokens": 256, "temperature": 0,
+        "chat_template_kwargs": {"enable_thinking": False},  # a thinking model would spend the tokens before answering
         "messages": [{"role": "user", "content": "Reply with the single word: ready"}]}, timeout=180)
     text = ""
     if code == 200:
