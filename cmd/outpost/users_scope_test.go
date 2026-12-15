@@ -71,11 +71,11 @@ func TestRouteScopeIsClassifiedAndFailsClosed(t *testing.T) {
 	// Everything that changes the cluster or reaches secrets must be admin-only.
 	for _, p := range []string{
 		"POST /api/nodes/{id}/load", "POST /api/nodes/{id}/jobs", "POST /api/models", "DELETE /api/models/{name}",
-		"POST /api/releases", "POST /api/controller/update", "POST /api/controller/restart-hold", "POST /api/update-all", "POST /api/tls", "POST /api/backup",
+		"POST /api/releases", "POST /api/controller/update", "POST /api/controller/restart-hold", "POST /api/tls", "POST /api/backup",
 		"POST /api/config/import", "GET /api/config/export", "POST /api/storage", "POST /api/spending/cap",
 		"GET /api/users", "POST /api/users", "POST /api/users/{id}", "GET /api/audit", "POST /api/placement",
 		"POST /api/placement/undo", "POST /api/tokens", "DELETE /api/nodes/{id}", "POST /api/diagnostics",
-		"POST /api/schedules/pause", "POST /api/github-updates/install", "GET /api/jobs/{id}", "POST /api/runtime/check",
+		"POST /api/schedules/pause", "GET /api/jobs/{id}", "POST /api/runtime/check",
 		"GET /api/hf/files", "POST /api/images/models/{id}/install", "POST /api/nodes/{id}/toolchain",
 	} {
 		if !admin[p] && scopeRule(p).kind != scopeAdmin {
@@ -156,7 +156,7 @@ func TestUsersCannotReachEachOthersItems(t *testing.T) {
 	}
 	// Cluster controls are closed.
 	for _, c2 := range [][2]string{{"POST", "/api/nodes/n1/load"}, {"POST", "/api/models"}, {"GET", "/api/users"}, {"POST", "/api/tls"},
-		{"POST", "/api/backup"}, {"POST", "/api/releases"}, {"GET", "/api/audit"}, {"POST", "/api/placement"}, {"POST", "/api/update-all"}, {"POST", "/api/nodes/update"}, {"GET", "/api/nodes/n1/events"}} {
+		{"POST", "/api/backup"}, {"POST", "/api/releases"}, {"GET", "/api/audit"}, {"POST", "/api/placement"}, {"POST", "/api/nodes/update"}, {"GET", "/api/nodes/n1/events"}} {
 		if code := call(c2[0], c2[1]); code != 403 {
 			t.Errorf("%s %s by a user: %d, want 403", c2[0], c2[1], code)
 		}

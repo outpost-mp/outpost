@@ -198,12 +198,12 @@ func TestAutoInstallSkipsControllerWhileTransfersRun(t *testing.T) {
 	restarts := 0
 	c.restartHook = func(*Release) error { restarts++; return nil }
 	c.models["dl"] = &ModelRec{Name: "dl", Status: "downloading"}
-	c.autoInstall(false)
+	c.autoInstall()
 	if restarts != 0 || holdState(c).State != "" {
 		t.Fatalf("automatic install restarted (%d) or waited (%+v) during a download", restarts, holdState(c))
 	}
 	c.models["dl"].Status = "ready"
-	c.autoInstall(false)
+	c.autoInstall()
 	if restarts != 1 {
 		t.Fatalf("restarts %d once the download finished", restarts)
 	}

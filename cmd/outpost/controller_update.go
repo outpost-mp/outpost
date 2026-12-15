@@ -200,27 +200,8 @@ func (c *Controller) startNodeUpdate(id string) error {
 	return nc.send("node.update", msg)
 }
 
-func (c *Controller) handleUpdateAll(w http.ResponseWriter, r *http.Request) {
-	c.mu.Lock()
-	var ids []string
-	for id, n := range c.nodes {
-		if c.conns[id] != nil && c.updateCandidateLocked(n) != nil {
-			ids = append(ids, id)
-		}
-	}
-	c.mu.Unlock()
-	sort.Strings(ids)
-	// One node first; the rest follow once it passes a quick check (rollout.go).
-	canary, err := c.startRollout(ids)
-	if err != nil {
-		writeJSON(w, 409, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, 200, map[string]any{"started": 1, "canary": c.nodeLabel(canary), "waiting": len(ids) - 1})
-}
-
 // handleUpdateSelected is "Update" on ticked nodes: POST /api/nodes/update {"ids":["a","b"]}.
-// It goes through the same canary rollout as Update all (one node per platform first, the rest only
+// It goes through the canary rollout (one node per platform first, the rest only
 // after it passes, rolled back if it fails), so ticking nodes never skips that guard. Nodes that are
 // offline, built in, or already current are left out and named in "skipped".
 func (c *Controller) handleUpdateSelected(w http.ResponseWriter, r *http.Request) {

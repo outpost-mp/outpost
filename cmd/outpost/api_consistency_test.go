@@ -17,7 +17,6 @@ import (
 var apiConsistencySkip = map[string]bool{
 	"GET /api/state/events":         true, // streams forever
 	"POST /api/controller/update":   true, // would restart the controller
-	"POST /api/update-all":          true,
 	"POST /api/config/import":       true,
 	"POST /api/backup":              true,
 	"POST /api/tls":                 true,
