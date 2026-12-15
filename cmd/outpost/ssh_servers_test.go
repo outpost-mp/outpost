@@ -516,13 +516,18 @@ func TestSSHChatTool(t *testing.T) {
 		t.Fatalf("notes: %v", ct.allNotes())
 	}
 	// The next command asks again, and says the answer already holds outside text.
+	// One watcher reads the card's note and then answers it, so the card cannot be gone before it is read.
 	note := make(chan string, 1)
 	go func() {
-		for i := 0; i < 300; i++ {
+		m := http.NewServeMux()
+		m.HandleFunc("POST /api/chats/{id}/prompt", c.handleChatPrompt)
+		for i := 0; i < 1000; i++ {
 			a.mu.Lock()
 			p := a.Prompt
 			a.mu.Unlock()
 			if p != nil && p.State == "action" {
+				body, _ := json.Marshal(map[string]string{"action": "no", "id": p.ID})
+				m.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/chats/"+a.ID+"/prompt", strings.NewReader(string(body))))
 				note <- p.Note
 				return
 			}
@@ -530,11 +535,9 @@ func TestSSHChatTool(t *testing.T) {
 		}
 		note <- ""
 	}()
-	card = answerCard(t, c, a, "no")
 	if out, ok := ct.exec(ctx, toolSSHRun, map[string]any{"server": "nas", "command": "id"}); ok || out != actionDeclined {
 		t.Fatalf("second command: %q %v", out, ok)
 	}
-	<-card
 	if got := <-note; !strings.Contains(got, "read outside text first") {
 		t.Fatalf("the second card should warn about outside text: %q", got)
 	}
