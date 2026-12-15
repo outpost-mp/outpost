@@ -250,7 +250,7 @@ func TestHoldWaitsForTasksWhenAsked(t *testing.T) {
 	c := holdRig(t)
 	c.tasks["t1"] = &Task{ID: "t1", Status: "running"}
 	done := make(chan error, 1)
-	go func() { _, err := c.holdForTransfers("install now", "9.9.9", true, nil); done <- err }()
+	go func() { _, err := c.holdForTransfers("update everything", "9.9.9", true, nil); done <- err }()
 	h := waitHold(t, c, "waiting")
 	if len(h.Waiting) != 1 || h.Waiting[0] != "running tasks" {
 		t.Fatalf("waiting for %v", h.Waiting)

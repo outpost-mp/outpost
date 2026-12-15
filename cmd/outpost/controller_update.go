@@ -268,14 +268,14 @@ func (c *Controller) handleUpdateController(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, 200, map[string]any{"version": rel.Version, "waiting": waiting})
 	go func() {
 		time.Sleep(500 * time.Millisecond) // let the answer reach the page
-		c.updateControllerHeld(rel, "update", false)
+		c.updateControllerHeld(rel, "update")
 	}()
 }
 
 // updateControllerHeld waits for transfers, then installs rel and restarts into it. A failure or a Cancel is
 // kept in the hold, where the Updates bar shows it. It only returns when the restart did not happen.
-func (c *Controller) updateControllerHeld(rel *Release, why string, waitTasks bool) error {
-	h, err := c.holdForTransfers(why, rel.Version, waitTasks, nil)
+func (c *Controller) updateControllerHeld(rel *Release, why string) error {
+	h, err := c.holdForTransfers(why, rel.Version, false, nil)
 	if err != nil {
 		return err
 	}
