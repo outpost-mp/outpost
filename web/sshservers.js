@@ -20,7 +20,7 @@ function ssRow(x) {
   return `<details class="cn-row"${!x.trusted || x.pending ? ' open' : ''} data-ss-row="${id}"><summary><b>${esc(x.name)}</b> <span class="muted">${where}</span> ${state}</summary>
       ${pinned}${pending}${noKey}${pub}
       <label class="check"><input type="checkbox" data-ss-chat="${id}"${x.chat ? ' checked' : ''}> Chats may use this server</label>
-      <div class="btns u3">${x.pending ? `<button type="button" class="primary" data-ss-act="trust" data-id="${id}" data-fp="${esc(x.pending)}">Trust this key</button>` : ''}${x.trusted && !x.pending ? `<button type="button" data-ss-act="test" data-id="${id}">Test connection</button>` : ''}<button type="button" data-ss-act="scan" data-id="${id}">Check host key again</button><button type="button" class="danger" data-ss-act="remove" data-id="${id}" data-name="${esc(x.name)}">Remove</button></div>
+      <div class="btns u3 ss-acts">${x.pending ? `<button type="button" class="primary" data-ss-act="trust" data-id="${id}" data-fp="${esc(x.pending)}">Trust this key</button>` : ''}${x.trusted && !x.pending ? `<button type="button" data-ss-act="test" data-id="${id}">Test connection</button>` : ''}<button type="button" data-ss-act="scan" data-id="${id}">Check host key again</button><button type="button" class="danger" data-ss-act="remove" data-id="${id}" data-name="${esc(x.name)}">Remove</button></div>
     </details>`;
 }
 function ssRender() {

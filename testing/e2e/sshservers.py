@@ -48,6 +48,8 @@ async def main():
                 await pg.click("[data-ss-act=test]"); await pg.wait_for_timeout(1500)
                 text = await row.inner_text()
                 assert "ready" in text and "Host key (pinned)" in text and "ssh-ed25519" in text, text
+                box, card = await pg.locator("[data-ss-act=remove]").bounding_box(), await row.bounding_box()
+                assert box["x"] + box["width"] <= card["x"] + card["width"] + 1, "the Remove button stays inside the card"
                 html = await pg.content()
                 assert "PRIVATE KEY" not in html and "key_enc" not in html, "the private key never reaches the page"
                 await pg.locator("#ss-card").scroll_into_view_if_needed()
