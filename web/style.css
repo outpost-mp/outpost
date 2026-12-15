@@ -2242,6 +2242,7 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .cn-tool select { width: auto; flex: none; }
 .cn-tname { overflow-wrap: anywhere; }
 .cn-add { margin-top: 10px; }
+.ss-fp { font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
 
 /* speech: microphone button and transcript chip (speech.js) */
 .tb.chat-mic { justify-content: center; width: 32px; height: 32px; padding: 0; }

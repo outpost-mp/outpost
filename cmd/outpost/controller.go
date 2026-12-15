@@ -139,6 +139,7 @@ type Controller struct {
 	vllmUp      vllmUpdates      // newest vLLM version known (controller_vllm.go)
 	nodeGone    [2]time.Duration // tests only: grace and check interval for watchNodeGone (zero: the defaults)
 	conn        connStore        // outside MCP servers for chat (connectors.go)
+	sshs        sshStore         // saved SSH servers (ssh_servers.go)
 	v1State     v1StateStore     // stateful /v1/chat/completions (openai_state.go)
 	mu          sync.Mutex
 	modelShares shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu

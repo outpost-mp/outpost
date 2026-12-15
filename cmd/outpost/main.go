@@ -106,7 +106,7 @@ func main() {
 	case "share":
 		cliSwitchToNewest(os.Args[1:])
 		err = runShareCmd(os.Args[2:], os.Stdout)
-	case "status", "task", "nodes", "models", "saved", "ask", "exec", "spending", "updates", "completion", "projects":
+	case "status", "task", "nodes", "models", "saved", "ask", "exec", "ssh", "spending", "updates", "completion", "projects":
 		os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
 	case "version", "--version", "-v":
 		fmt.Println(versionString())

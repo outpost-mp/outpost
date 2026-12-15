@@ -68,6 +68,7 @@ type clusterTools struct {
 	connSrc   map[string]bool // connectors whose replies are in this answer
 	skills    *skillTools     // skills_chat.go; nil when skills are off
 	recall    *recallTools    // recall.go: the person's past chats and memory; nil unless they turned it on
+	ssh       bool            // ssh_chat.go: this answer may run commands on saved SSH servers (an admin's own plain chat)
 	flag      *outsideFlag    // this answer's own mark (chat_docs.go); nil for typed commands
 }
 
@@ -159,6 +160,7 @@ func (ct *clusterTools) allNotes() []string {
 
 var clusterToolDefs = map[string]agentTool{
 	"estimate_speed": estimateSpeedDef,
+	toolSSHRun:       sshRunDef,
 	"cluster_status": {Name: "cluster_status", Description: "Returns the nodes online, the model each has loaded, whether it is busy, and how many tasks run or wait. Use when: asked about the nodes, what is loaded or how busy the cluster is. Not for: the models available to load (use list_models) or one task (use task_status).", Params: objSchema(nil, map[string]any{})},
 	"list_models":    {Name: "list_models", Description: "Returns the models in the library that are ready to load, with their size and which nodes have each loaded. Use when: asked what models exist or before load_model. Not for: what a node has loaded right now (use cluster_status).", Params: objSchema(nil, map[string]any{})},
 	"list_tasks": {Name: "list_tasks", Description: "Returns the person's most recent tasks with id, title and status. Use when: asked what tasks exist or to find a task id. Not for: details of one task (use task_status).",
@@ -187,6 +189,9 @@ func (ct *clusterTools) names() []string {
 	if ct.admin {
 		n = append(n, actLoadModel, actUnload)
 	}
+	if ct.sshOffered() {
+		n = append(n, toolSSHRun)
+	}
 	return n
 }
 
@@ -210,7 +215,7 @@ func (ct *clusterTools) has(name string) bool {
 func (ct *clusterTools) system() string {
 	s := ""
 	if !ct.noCluster {
-		s = clusterSystem
+		s = clusterSystem + ct.sshSystem()
 	}
 	s += ct.recall.system()
 	s += ct.skills.system()
@@ -329,6 +334,8 @@ func (ct *clusterTools) exec(ctx context.Context, name string, a map[string]any)
 		return ct.loadModel(ctx, argStr(a, "model"), argStr(a, "node"))
 	case actUnload:
 		return ct.unloadModel(ctx, argStr(a, "node"))
+	case toolSSHRun:
+		return ct.sshRunTool(ctx, argStr(a, "server"), argStr(a, "command"), intArg(a, "timeout_s"))
 	}
 	return "unknown tool " + name, false
 }

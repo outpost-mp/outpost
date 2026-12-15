@@ -231,7 +231,7 @@ func apiError(code int, b []byte) error {
 	return fmt.Errorf("controller answered %d", code)
 }
 
-// runCLI runs one client command (status, task, saved, nodes, models, projects, ask, exec, spending, updates, completion) and returns the process exit code.
+// runCLI runs one client command (status, task, saved, nodes, models, projects, ask, exec, ssh, spending, updates, completion) and returns the process exit code.
 func runCLI(args []string, out, errOut io.Writer) int {
 	if len(args) == 0 {
 		return cliUsage(errOut)
@@ -269,6 +269,8 @@ func runCLI(args []string, out, errOut io.Writer) int {
 		return cliAsk(args[1:], out, errOut)
 	case "exec":
 		return cliExec(args[1:], out, errOut)
+	case "ssh":
+		return cliSSH(args[1:], out, errOut)
 	case "spending":
 		return cliSpending(args[1:], out, errOut)
 	case "updates":
@@ -306,6 +308,8 @@ func cliUsage(w io.Writer) int {
   outpost projects [list] | projects get ID --files DIR
   outpost ask "PROMPT" [--model M] [--system TEXT] [--think]   (piped input is added below the prompt; a "Chat only" token is enough)
   outpost exec NODE [--timeout 10m] -- COMMAND [ARGS...]   (admins; exits with the command's exit code, Ctrl+C cancels it)
+  outpost ssh                                     (admins; the saved SSH servers)
+  outpost ssh SERVER [--timeout 60s] -- COMMAND [ARGS...]   (admins; the controller runs it on that server and this exits with its exit code)
   outpost spending [--month 2026-11]
   outpost updates                 (versions of the controller and each node; changes nothing)
   outpost completion bash|zsh|powershell

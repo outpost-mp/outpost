@@ -29,6 +29,7 @@ var chatCommands = []chatCommand{
 	{"start", "<request>", "Start a task with the local planner", false, actStartTask},
 	{"load", "<model> [on <node>]", "Load a library model on a node", true, ""},
 	{"unload", "<node>", "Unload a node's model", true, actUnload},
+	{"ssh", "<server> <command>", "Run a command on a saved SSH server", true, toolSSHRun},
 }
 
 // commandsFor is the list this person sees: admin-only commands are left out for everyone else.
@@ -107,6 +108,18 @@ func (c *Controller) runCommand(r *http.Request, ch *Chat, text string) string {
 			return missing("a node name from /status")
 		}
 		args["node"] = rest
+	case "ssh":
+		// The person typing must be the chat's owner and an admin, and the chat a plain one: the run is recorded
+		// under the owner's name and its output stays in their history.
+		if u := c.me(r); u == nil || !u.isAdmin() || !owns(u.ID, ch.Owner) || ch.ProjectID != "" {
+			return "/ssh works only in an admin's own chat, outside projects."
+		}
+		server, command, _ := strings.Cut(rest, " ")
+		if server == "" || strings.TrimSpace(command) == "" {
+			return missing("a saved server's name, then the command")
+		}
+		args["server"], args["command"] = server, strings.TrimSpace(command)
+		ct.ssh = true
 	}
 	ct.asked = true
 	out, _ := ct.exec(r.Context(), cmd.Tool, args)
@@ -146,7 +159,8 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) {
 	ch.mu.Lock()
 	ch.Messages = append(ch.Messages,
 		ChatMsg{ID: newID("m"), Role: "user", Text: text, At: now},
-		ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: strings.Fields(text)[0], At: now})
+		// What /ssh printed came from another machine: it stays in the history, so the mark stays with it.
+		ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: strings.Fields(text)[0], At: now, Outside: strings.EqualFold(strings.Fields(text)[0], "/ssh")})
 	ch.Updated = now
 	ch.saveLocked()
 	ch.mu.Unlock()

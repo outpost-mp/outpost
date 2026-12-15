@@ -233,6 +233,7 @@ func (c *Controller) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/chats/{id}/prompt", c.auth(c.handleChatPrompt))
 	mux.HandleFunc("POST /api/chats/{id}/command", c.auth(c.handleChatCommand))
 	c.connectorRoutes(mux)
+	c.sshRoutes(mux)
 	mux.HandleFunc("GET /api/chat-commands", c.auth(c.handleChatCommands))
 	mux.HandleFunc("POST /api/chats/{id}/react", c.auth(c.handleChatReact))
 	mux.HandleFunc("POST /api/chats/{id}/regenerate", c.auth(c.handleChatRegenerate))
@@ -931,6 +932,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			ct.skills.picked(ct, c.chatPickedSkill(chatID))
 			if c.chatSentByOwner(chatID) {
 				ct.recall = c.newRecallTools(ct.uid, chatID) // recall.go: only when the person turned it on, and only for their own turn
+				ct.ssh = ct.admin && pj == nil               // ssh_chat.go: an admin's own turn in a plain chat
 			}
 			if clusterOn || ct.conn != nil || ct.skills != nil || ct.recall != nil {
 				ctx = context.WithValue(ctx, clusterKey{}, ct)
