@@ -1,6 +1,6 @@
 package main
 
-// Canary updates: "Update all" (and GitHub auto-install) updates one node per operating system and
+// Canary updates: Update on ticked nodes, Update everything and GitHub auto-install update one node per operating system and
 // architecture first (a build that is fine on Linux can be broken on Windows or macOS), waits for each
 // to come back on the new version, runs a quick check on it (a short model call if it had a model
 // loaded, an echo command if commands are on), and only then updates the rest. If any first node

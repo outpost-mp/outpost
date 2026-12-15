@@ -5,7 +5,7 @@ package main
 // browser, and files nodes are pulling from it (model copies, update binaries, llama.cpp builds, task inputs).
 // It also forgets the model loads that wait on a node's own download or copy. So every update path that
 // restarts the controller asks holdForTransfers first:
-//   - Update controller, Update everything and Install now wait; the Updates bar names what they wait for
+//   - Update controller and Update everything wait; the Updates bar names what they wait for
 //     and offers Restart now and Cancel. There is no timeout: a transfer that stops moving already ends by
 //     itself (downloadStallTimeout), so a wait cannot hang on a dead connection.
 //   - Automatic install never waits and never forces: it skips, and the next check tries again.
@@ -36,7 +36,7 @@ var (
 // restartHold is an update restart that waits for transfers. It is shown in /api/state as restart_hold.
 type restartHold struct {
 	Version string        `json:"version"`
-	Why     string        `json:"why"`   // "update", "update everything", "install now"
+	Why     string        `json:"why"`   // "update", "update everything"
 	State   string        `json:"state"` // waiting | restarting | cancelled | failed
 	Text    string        `json:"text"`
 	Waiting []string      `json:"waiting"` // what it waits for, one line each

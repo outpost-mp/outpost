@@ -43,10 +43,6 @@ func commandsFor(u *User) []chatCommand {
 	return out
 }
 
-func (c *Controller) handleChatCommands(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, commandsFor(c.me(r)))
-}
-
 func commandHelp(u *User) string {
 	var sb strings.Builder
 	sb.WriteString("Commands you can type:\n")
