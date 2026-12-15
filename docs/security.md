@@ -51,6 +51,7 @@ a few people you invited.
 ## Other controls (summary)
 
 - Passwords: PBKDF2; invite links expire in 24 hours; the last admin cannot be demoted or disabled; an audit log (`audit.log`).
+- SSH servers (optional, admins only): the controller can run commands on machines an admin saved. Logins are encrypted on the controller, the host key is pinned and must be trusted by an admin first, every command a chat model asks for needs a click (no Always allow), and each run is in the audit log. A command has the full rights of the user it signs in as on that server, so use a limited user. See [chat-and-api.md](chat-and-api.md#ssh-servers-running-commands-on-other-machines).
 - Browser: strict Content-Security-Policy with no inline code, `X-Frame-Options` (same-origin only, for the project pane),
   `nosniff`, no referrer. The controller closes idle connections after 2 minutes.
 - Windows node folder: `C:\ProgramData\outpost` is writable by SYSTEM and administrators only (the service runs the newest program in `agent\` as SYSTEM, and a default ProgramData folder lets any local account write there), and the service ignores programs owned by anyone else. Untested on real Windows. A per-user install (`--no-service`) locks the folder to that person, SYSTEM and administrators instead (also untested on real Windows).

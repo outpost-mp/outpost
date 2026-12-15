@@ -1,0 +1,867 @@
+package main
+
+// SSH servers: other machines an admin's chat (or `outpost ssh`) may run a command on over SSH.
+//
+// Rules, all enforced here:
+//   - Admins only. The connection is made by the controller; a node never sees a login.
+//   - Logins (a key pair Outpost makes per server, or a password) are stored encrypted in ssh_servers.json and are
+//     never sent back to the browser.
+//   - The host key is pinned. Nothing is sent to a server (no login either) until an admin has trusted the key it
+//     showed, and a different key later blocks the server until an admin trusts the new one.
+//   - One command per call, no terminal, no forwarding, a time limit and an output cap.
+//
+// The chat tool that uses this (every command asks on a card first) is in ssh_chat.go. See docs/chat-and-api.md.
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"golang.org/x/crypto/ssh"
+
+	"outpost/internal/netguard"
+)
+
+const (
+	maxSSHServers     = 50
+	sshAuthKey        = "key"
+	sshAuthPassword   = "password"
+	sshDialTimeout    = 15 * time.Second
+	sshDefaultTimeout = 60 * time.Second
+	sshMaxTimeout     = 10 * time.Minute
+	sshMaxCommand     = 2000      // characters: the whole command must fit on the approval card
+	sshMaxLines       = 20        // lines of a command, for the same reason
+	sshMaxOutput      = 256 << 10 // bytes kept of each of stdout and stderr
+	sshMaxParallel    = 4
+)
+
+type SSHServer struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Host        string    `json:"host"`
+	Port        int       `json:"port"`
+	User        string    `json:"user"`
+	Auth        string    `json:"auth"`                   // key | password
+	KeyEnc      string    `json:"key_enc,omitempty"`      // the private key (OpenSSH PEM), encrypted
+	PublicKey   string    `json:"public_key,omitempty"`   // the authorized_keys line for it
+	PasswordEnc string    `json:"password_enc,omitempty"` // encrypted
+	HostKey     string    `json:"host_key,omitempty"`     // pinned: an authorized_keys-style line; empty = not trusted yet
+	Pending     string    `json:"pending,omitempty"`      // the key the server showed last, waiting for an admin to trust it
+	NoChat      bool      `json:"no_chat,omitempty"`      // chats may not use it (the command line still may)
+	Tested      time.Time `json:"tested,omitzero"`
+	Error       string    `json:"error,omitempty"` // why the last test or scan failed
+}
+
+type sshStore struct {
+	mu     sync.Mutex // a leaf lock: nothing else is taken while it is held
+	loaded bool
+	items  []*SSHServer
+	sem    chan struct{}
+	// dial is replaced by tests; nil means a guarded TCP dial.
+	dial func(ctx context.Context, addr string) (net.Conn, error)
+}
+
+func (c *Controller) sshPath() string { return filepath.Join(c.dataDir, "ssh_servers.json") }
+
+func (c *Controller) sshLoadLocked() {
+	if c.sshs.loaded {
+		return
+	}
+	c.sshs.loaded = true
+	if b, err := os.ReadFile(c.sshPath()); err == nil {
+		if err := json.Unmarshal(b, &c.sshs.items); err != nil {
+			// Unreadable: start empty, but keep the file so the next save does not destroy what was in it.
+			c.sshs.items = nil
+			_ = writeFileAtomic(c.sshPath()+".bad", b, 0o600)
+			log.Printf("ssh servers: %s cannot be read (%v); a copy is kept as ssh_servers.json.bad", c.sshPath(), err)
+		}
+	}
+}
+
+func (c *Controller) sshSaveLocked() error {
+	b, _ := json.MarshalIndent(c.sshs.items, "", "  ")
+	return writeFileAtomic(c.sshPath(), b, 0o600)
+}
+
+// sshByID returns a copy.
+func (c *Controller) sshByID(id string) *SSHServer {
+	c.sshs.mu.Lock()
+	defer c.sshs.mu.Unlock()
+	c.sshLoadLocked()
+	for _, s := range c.sshs.items {
+		if s.ID == id {
+			cp := *s
+			return &cp
+		}
+	}
+	return nil
+}
+
+// sshByName finds a server by its exact name (case does not matter) or id; never by a part of the name.
+func (c *Controller) sshByName(name string) *SSHServer {
+	name = strings.ToLower(strings.TrimSpace(name))
+	c.sshs.mu.Lock()
+	defer c.sshs.mu.Unlock()
+	c.sshLoadLocked()
+	for _, s := range c.sshs.items {
+		if s.Name == name || s.ID == name {
+			cp := *s
+			return &cp
+		}
+	}
+	return nil
+}
+
+// sshUpdate changes one server under the lock and saves; false when it is gone.
+func (c *Controller) sshUpdate(id string, f func(*SSHServer)) (*SSHServer, error) {
+	c.sshs.mu.Lock()
+	defer c.sshs.mu.Unlock()
+	c.sshLoadLocked()
+	for _, s := range c.sshs.items {
+		if s.ID == id {
+			f(s)
+			cp := *s
+			return &cp, c.sshSaveLocked()
+		}
+	}
+	return nil, nil
+}
+
+// sshChatNames are the servers a chat may use right now: trusted host key, and not switched off for chats.
+func (c *Controller) sshChatNames() []string {
+	c.sshs.mu.Lock()
+	defer c.sshs.mu.Unlock()
+	c.sshLoadLocked()
+	var out []string
+	for _, s := range c.sshs.items {
+		if s.HostKey != "" && !s.NoChat {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
+type sshView struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Host        string    `json:"host"`
+	Port        int       `json:"port"`
+	User        string    `json:"user"`
+	Auth        string    `json:"auth"`
+	PublicKey   string    `json:"public_key,omitempty"`
+	Trusted     bool      `json:"trusted"`
+	Fingerprint string    `json:"fingerprint,omitempty"` // of the pinned key
+	KeyType     string    `json:"key_type,omitempty"`
+	Pending     string    `json:"pending,omitempty"` // fingerprint of the key waiting to be trusted
+	PendingType string    `json:"pending_type,omitempty"`
+	Chat        bool      `json:"chat"`
+	Tested      time.Time `json:"tested,omitzero"`
+	Error       string    `json:"error,omitempty"`
+}
+
+func sshFingerprint(line string) (string, string) {
+	k, err := sshParseKeyLine(line)
+	if err != nil {
+		return "", ""
+	}
+	return ssh.FingerprintSHA256(k), k.Type()
+}
+
+func sshParseKeyLine(line string) (ssh.PublicKey, error) {
+	if line == "" {
+		return nil, errors.New("no key")
+	}
+	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	return k, err
+}
+
+func sshKeyLine(k ssh.PublicKey) string {
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k)))
+}
+
+func sshViewOf(s *SSHServer) sshView {
+	v := sshView{ID: s.ID, Name: s.Name, Host: s.Host, Port: s.Port, User: s.User, Auth: s.Auth, PublicKey: s.PublicKey,
+		Trusted: s.HostKey != "", Chat: !s.NoChat, Tested: s.Tested, Error: s.Error}
+	v.Fingerprint, v.KeyType = sshFingerprint(s.HostKey)
+	v.Pending, v.PendingType = sshFingerprint(s.Pending)
+	return v
+}
+
+var (
+	sshNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
+	sshUserRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`)
+	sshHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+)
+
+// sshCleanHost accepts a host name or an IP address (IPv6 with or without brackets), nothing else.
+func sshCleanHost(h string) (string, error) {
+	h = strings.TrimSpace(h)
+	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		h = h[1 : len(h)-1]
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.String(), nil
+	}
+	if !sshHostRe.MatchString(h) {
+		return "", errors.New("the address must be a host name or an IP address, without a port or user")
+	}
+	return h, nil
+}
+
+func (s *SSHServer) addr() string  { return net.JoinHostPort(s.Host, strconv.Itoa(s.Port)) }
+func (s *SSHServer) login() string { return s.User + "@" + s.Host }
+
+// sshNewKey makes an ed25519 key pair: the private key as OpenSSH PEM and the authorized_keys line.
+func sshNewKey(comment string) (string, string, error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	blk, err := ssh.MarshalPrivateKey(priv, comment)
+	if err != nil {
+		return "", "", err
+	}
+	sp, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		return "", "", err
+	}
+	return string(pem.EncodeToMemory(blk)), sshKeyLine(sp) + " " + comment, nil
+}
+
+// ---- connecting ----
+
+func (c *Controller) sshDialConn(ctx context.Context, addr string) (net.Conn, error) {
+	if d := c.sshs.dial; d != nil {
+		return d(ctx, addr)
+	}
+	// Local-only mode: the guard resolves the name itself and dials only addresses inside the network.
+	return netguard.DialContext((&net.Dialer{Timeout: sshDialTimeout}).DialContext)(ctx, "tcp", addr)
+}
+
+// sshHostKeyAlgos are the host key algorithms that go with a pinned key, so the server offers that key and no other.
+func sshHostKeyAlgos(k ssh.PublicKey) []string {
+	if k.Type() == ssh.KeyAlgoRSA {
+		return []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}
+	}
+	return []string{k.Type()}
+}
+
+var errSSHScanDone = errors.New("host key read")
+
+// sshPlainHostKeyAlgos: plain host keys only, never host certificates. A certificate changes on every renewal and
+// its fingerprint is not the one ssh-keygen prints for the server's key file, so it cannot be pinned.
+var sshPlainHostKeyAlgos = []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}
+
+// sshScan connects just far enough to read the server's host key. No login is sent: the handshake is stopped
+// at the host key, which comes before authentication. algos says which kinds of key to ask for.
+func (c *Controller) sshScan(ctx context.Context, s *SSHServer, algos []string) (ssh.PublicKey, error) {
+	ctx, cancel := context.WithTimeout(ctx, sshDialTimeout)
+	defer cancel()
+	conn, err := c.sshDialConn(ctx, s.addr())
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(sshDialTimeout))
+	var got ssh.PublicKey
+	cfg := &ssh.ClientConfig{User: s.User, Timeout: sshDialTimeout, HostKeyAlgorithms: algos,
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			got = key
+			return errSSHScanDone
+		}}
+	_, _, _, err = ssh.NewClientConn(conn, s.addr(), cfg)
+	if got != nil {
+		return got, nil
+	}
+	if err == nil {
+		err = errors.New("the server sent no host key")
+	}
+	return nil, err
+}
+
+// errSSHHostKey: the server showed a key other than the pinned one.
+var errSSHHostKey = errors.New("the server's host key is not the one you trusted; nothing was sent to it. Check the server, then trust the new key under Settings → API keys → SSH servers")
+
+// sshConnect opens an authenticated connection to a server whose host key is trusted.
+func (c *Controller) sshConnect(ctx context.Context, s *SSHServer) (*ssh.Client, error) {
+	pinned, err := sshParseKeyLine(s.HostKey)
+	if err != nil {
+		return nil, errors.New("the server's host key has not been trusted yet (Settings → API keys → SSH servers)")
+	}
+	var auth ssh.AuthMethod
+	switch s.Auth {
+	case sshAuthPassword:
+		pw, err := c.decrypt(s.PasswordEnc)
+		if err != nil || pw == "" {
+			return nil, errors.New("no password is saved for this server")
+		}
+		auth = ssh.Password(pw)
+	default:
+		pemText, err := c.decrypt(s.KeyEnc)
+		if err != nil || pemText == "" {
+			return nil, errors.New("the key for this server cannot be read; remove the server and add it again")
+		}
+		signer, err := ssh.ParsePrivateKey([]byte(pemText))
+		if err != nil {
+			return nil, errors.New("the key for this server cannot be read; remove the server and add it again")
+		}
+		auth = ssh.PublicKeys(signer)
+	}
+	mismatch := false
+	cfg := &ssh.ClientConfig{User: s.User, Auth: []ssh.AuthMethod{auth}, Timeout: sshDialTimeout,
+		HostKeyAlgorithms: sshHostKeyAlgos(pinned),
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			if key.Type() != pinned.Type() || !bytes.Equal(key.Marshal(), pinned.Marshal()) {
+				mismatch = true
+				return errSSHHostKey
+			}
+			return nil
+		}}
+	dctx, cancel := context.WithTimeout(ctx, sshDialTimeout)
+	defer cancel()
+	conn, err := c.sshDialConn(dctx, s.addr())
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Now().Add(sshDialTimeout))
+	cc, chans, reqs, err := ssh.NewClientConn(conn, s.addr(), cfg)
+	if err != nil {
+		conn.Close()
+		if mismatch {
+			return nil, errSSHHostKey
+		}
+		// A server that no longer offers the pinned key type fails in key exchange, before the callback runs.
+		if strings.Contains(err.Error(), "no common algorithm for host key") {
+			return nil, errSSHHostKey
+		}
+		if strings.Contains(err.Error(), "unable to authenticate") {
+			if s.Auth == sshAuthPassword {
+				return nil, errors.New("the server refused the password")
+			}
+			return nil, fmt.Errorf("the server refused the key: add Outpost's public key for this server to ~/.ssh/authorized_keys of %s there", s.User)
+		}
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return ssh.NewClient(cc, chans, reqs), nil
+}
+
+// capWriter keeps the first max bytes and counts the rest.
+type capWriter struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	max  int
+	lost int
+}
+
+func (w *capWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if room := w.max - w.buf.Len(); room > 0 {
+		w.buf.Write(p[:min(room, len(p))])
+		w.lost += len(p) - min(room, len(p))
+	} else {
+		w.lost += len(p)
+	}
+	return len(p), nil
+}
+
+func (w *capWriter) cut() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.lost > 0
+}
+
+func (w *capWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return strings.ToValidUTF8(w.buf.String(), "�")
+}
+
+type sshResult struct {
+	Stdout    string `json:"stdout"`
+	Stderr    string `json:"stderr"`
+	ExitCode  int    `json:"exit_code"` // -1: the command ended without one (killed by a signal, or the connection dropped)
+	Truncated bool   `json:"truncated,omitempty"`
+	TimedOut  bool   `json:"timed_out,omitempty"`
+}
+
+// sshCheckCommand: one command, short enough to read in full on a card, with nothing in it that could hide part of
+// it from the person who approves it.
+func sshCheckCommand(cmd string) error {
+	if strings.TrimSpace(cmd) == "" {
+		return errors.New("give a command to run")
+	}
+	if len([]rune(cmd)) > sshMaxCommand {
+		return fmt.Errorf("the command is longer than %d characters; put long scripts in a file on the server and run that", sshMaxCommand)
+	}
+	if strings.Count(cmd, "\n") >= sshMaxLines {
+		return fmt.Errorf("the command has more than %d lines; put long scripts in a file on the server and run that", sshMaxLines)
+	}
+	for _, r := range cmd {
+		switch {
+		case r == '\n' || r == '\t':
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r), r == ' ', r == ' ':
+			return errors.New("the command contains control or invisible characters")
+		}
+	}
+	return nil
+}
+
+func sshClampTimeout(d time.Duration) time.Duration {
+	if d <= 0 {
+		return sshDefaultTimeout
+	}
+	return min(d, sshMaxTimeout)
+}
+
+// sshRun runs one command on a server and waits for it. An error means it could not be run at all; a command that
+// ran and failed is a result with its exit code.
+func (c *Controller) sshRun(ctx context.Context, s *SSHServer, command string, timeout time.Duration) (*sshResult, error) {
+	if err := sshCheckCommand(command); err != nil {
+		return nil, err
+	}
+	timeout = sshClampTimeout(timeout)
+	c.sshs.mu.Lock()
+	if c.sshs.sem == nil {
+		c.sshs.sem = make(chan struct{}, sshMaxParallel)
+	}
+	sem := c.sshs.sem
+	c.sshs.mu.Unlock()
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	client, err := c.sshConnect(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	defer client.Close()
+	// The time limit covers everything after sign-in: opening the session and starting the command too, so a
+	// server that stops answering cannot hold this call (and its slot) for ever. Closing the connection is what
+	// unblocks every step.
+	stdout, stderr := &capWriter{max: sshMaxOutput}, &capWriter{max: sshMaxOutput}
+	type outcome struct {
+		started bool
+		err     error
+	}
+	var smu sync.Mutex
+	var sess *ssh.Session
+	done := make(chan outcome, 1)
+	go func() {
+		se, err := client.NewSession()
+		if err != nil {
+			done <- outcome{false, err}
+			return
+		}
+		defer se.Close()
+		se.Stdout, se.Stderr = stdout, stderr
+		if err := se.Start(command); err != nil {
+			done <- outcome{false, err}
+			return
+		}
+		smu.Lock()
+		sess = se
+		smu.Unlock()
+		done <- outcome{true, se.Wait()}
+	}()
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	res := &sshResult{}
+	var out outcome
+	finished := false
+	select {
+	case out = <-done:
+		finished = true
+	case <-t.C:
+		res.TimedOut = true
+	case <-ctx.Done():
+	}
+	if !finished {
+		// Without a terminal, closing the connection does not always stop the program, so ask the server to kill
+		// it first, but never wait on a server that has stopped listening.
+		smu.Lock()
+		se := sess
+		smu.Unlock()
+		if se != nil {
+			sig := make(chan struct{})
+			go func() { _ = se.Signal(ssh.SIGKILL); close(sig) }()
+			select {
+			case <-sig:
+			case <-time.After(2 * time.Second):
+			}
+		}
+		client.Close()
+		if !res.TimedOut {
+			return nil, ctx.Err()
+		}
+		res.ExitCode = -1
+		res.Stdout, res.Stderr, res.Truncated = stdout.String(), stderr.String(), stdout.cut() || stderr.cut()
+		return res, nil
+	}
+	if !out.started {
+		return nil, out.err
+	}
+	res.Stdout, res.Stderr, res.Truncated = stdout.String(), stderr.String(), stdout.cut() || stderr.cut()
+	var ee *ssh.ExitError
+	switch err := out.err; {
+	case err == nil:
+	case errors.As(err, &ee):
+		res.ExitCode = ee.ExitStatus()
+		if ee.Signal() != "" {
+			res.ExitCode = -1
+		}
+	default: // the connection dropped or the server sent no exit status
+		res.ExitCode = -1
+		if res.Stderr == "" {
+			res.Stderr = err.Error()
+		}
+	}
+	return res, nil
+}
+
+// sshAuditText is the audit line of one run. The log cuts long details, so the line carries the length and a
+// fingerprint of the whole command before the command itself: a long command cannot hide its end from the log.
+func sshAuditText(server, outcome, command string) string {
+	h := sha256.Sum256([]byte(command))
+	return fmt.Sprintf("%s (%s; %d chars, sha256 %s): %s", server, outcome, len([]rune(command)), hex.EncodeToString(h[:8]), command)
+}
+
+// authAdminToken is for the two routes `outpost ssh` calls: an admin's session, or an admin's Full access API
+// token (the same rule as running a command on a node). Everything that changes a server stays session-only.
+func (c *Controller) authAdminToken(h http.HandlerFunc) http.HandlerFunc {
+	return c.auth(func(w http.ResponseWriter, r *http.Request) {
+		if !c.me(r).isAdmin() {
+			writeJSON(w, 403, map[string]string{"error": "only an admin can do this"})
+			return
+		}
+		h(w, r)
+	})
+}
+
+// ---- routes (admins only: none of these is in the user route table, so scopeGate refuses everyone else too) ----
+
+func (c *Controller) sshRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/ssh-servers", c.authAdminToken(c.handleListSSH))
+	mux.HandleFunc("POST /api/ssh-servers", c.authAdmin(c.handleAddSSH))
+	mux.HandleFunc("POST /api/ssh-servers/{id}", c.authAdmin(c.handleEditSSH))
+	mux.HandleFunc("POST /api/ssh-servers/{id}/scan", c.authAdmin(c.handleScanSSH))
+	mux.HandleFunc("POST /api/ssh-servers/{id}/trust", c.authAdmin(c.handleTrustSSH))
+	mux.HandleFunc("POST /api/ssh-servers/{id}/test", c.authAdmin(c.handleTestSSH))
+	mux.HandleFunc("POST /api/ssh-servers/{id}/run", c.authAdminToken(c.handleRunSSH))
+	mux.HandleFunc("DELETE /api/ssh-servers/{id}", c.authAdmin(c.handleDeleteSSH))
+}
+
+func (c *Controller) handleListSSH(w http.ResponseWriter, r *http.Request) {
+	c.sshs.mu.Lock()
+	c.sshLoadLocked()
+	out := make([]sshView, 0, len(c.sshs.items))
+	for _, s := range c.sshs.items {
+		out = append(out, sshViewOf(s))
+	}
+	c.sshs.mu.Unlock()
+	writeJSON(w, 200, out)
+}
+
+func (c *Controller) handleAddSSH(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name     string `json:"name"`
+		Host     string `json:"host"`
+		Port     int    `json:"port"`
+		User     string `json:"user"`
+		Auth     string `json:"auth"`
+		Password string `json:"password"`
+	}
+	if err := readJSONBody(w, r, &req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		return
+	}
+	bad := func(msg string) { writeJSON(w, 400, map[string]string{"error": msg}) }
+	s := &SSHServer{ID: newID("ssh"), Name: strings.ToLower(strings.TrimSpace(req.Name)), User: strings.TrimSpace(req.User), Port: req.Port, Auth: req.Auth}
+	if !sshNameRe.MatchString(s.Name) {
+		bad("the name must be one word of letters, digits, dots and dashes, such as web01")
+		return
+	}
+	host, err := sshCleanHost(req.Host)
+	if err != nil {
+		bad(err.Error())
+		return
+	}
+	s.Host = host
+	if !sshUserRe.MatchString(s.User) {
+		bad("give the user to sign in as, such as admin")
+		return
+	}
+	if s.Port == 0 {
+		s.Port = 22
+	}
+	if s.Port < 1 || s.Port > 65535 {
+		bad("the port must be between 1 and 65535")
+		return
+	}
+	switch s.Auth {
+	case sshAuthPassword:
+		if req.Password == "" || len(req.Password) > 1024 {
+			bad("give the password")
+			return
+		}
+		if s.PasswordEnc, err = c.encrypt(req.Password); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+	case sshAuthKey, "":
+		s.Auth = sshAuthKey
+		priv, pub, err := sshNewKey("outpost-" + s.Name)
+		if err == nil {
+			s.KeyEnc, err = c.encrypt(priv)
+		}
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		s.PublicKey = pub
+	default:
+		bad("sign in with a key or a password")
+		return
+	}
+	c.sshs.mu.Lock()
+	c.sshLoadLocked()
+	msg := ""
+	if len(c.sshs.items) >= maxSSHServers {
+		msg = fmt.Sprintf("at most %d servers", maxSSHServers)
+	}
+	for _, o := range c.sshs.items {
+		if o.Name == s.Name {
+			msg = "there is already a server with that name"
+		}
+	}
+	if msg == "" {
+		c.sshs.items = append(c.sshs.items, s)
+		err = c.sshSaveLocked()
+	}
+	c.sshs.mu.Unlock()
+	if msg != "" {
+		bad(msg)
+		return
+	}
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	c.audit(r, "ssh.add", s.Name+" "+s.login())
+	c.sshScanInto(r.Context(), s.ID) // read the host key for the admin to compare; it is not trusted yet
+	writeJSON(w, 200, sshViewOf(c.sshByID(s.ID)))
+}
+
+// sshScanInto reads the server's host key and records it as waiting to be trusted (or the error).
+func (c *Controller) sshScanInto(ctx context.Context, id string) {
+	s := c.sshByID(id)
+	if s == nil {
+		return
+	}
+	// A server may hold several host keys. Ask for the pinned kind first, so a server that only gained another
+	// kind of key is not reported as changed; if it no longer shows the pinned key, read whatever it shows now.
+	var key ssh.PublicKey
+	var err error
+	if pinned, perr := sshParseKeyLine(s.HostKey); perr == nil {
+		if k, e := c.sshScan(ctx, s, sshHostKeyAlgos(pinned)); e == nil && sshKeyLine(k) == s.HostKey {
+			key = k
+		}
+	}
+	if key == nil {
+		key, err = c.sshScan(ctx, s, sshPlainHostKeyAlgos)
+	}
+	_, _ = c.sshUpdate(id, func(x *SSHServer) {
+		if err != nil {
+			x.Error = "could not read the host key: " + err.Error()
+			return
+		}
+		x.Error = ""
+		if line := sshKeyLine(key); line == x.HostKey {
+			x.Pending = ""
+		} else {
+			x.Pending = line
+		}
+	})
+}
+
+func (c *Controller) handleEditSSH(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Chat     *bool   `json:"chat"`
+		Password *string `json:"password"`
+	}
+	if err := readJSONBody(w, r, &req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		return
+	}
+	enc := ""
+	if req.Password != nil {
+		if *req.Password == "" || len(*req.Password) > 1024 {
+			writeJSON(w, 400, map[string]string{"error": "give the password"})
+			return
+		}
+		var err error
+		if enc, err = c.encrypt(*req.Password); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	wrongAuth := false
+	s, err := c.sshUpdate(r.PathValue("id"), func(x *SSHServer) {
+		if enc != "" && x.Auth != sshAuthPassword {
+			wrongAuth = true
+			return
+		}
+		if req.Chat != nil {
+			x.NoChat = !*req.Chat
+		}
+		if enc != "" {
+			x.PasswordEnc = enc
+		}
+	})
+	switch {
+	case s == nil:
+		writeJSON(w, 404, map[string]string{"error": "no such server"})
+	case wrongAuth:
+		writeJSON(w, 400, map[string]string{"error": "this server signs in with a key"})
+	case err != nil:
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+	default:
+		c.audit(r, "ssh.edit", s.Name)
+		writeJSON(w, 200, sshViewOf(s))
+	}
+}
+
+func (c *Controller) handleScanSSH(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if c.sshByID(id) == nil {
+		writeJSON(w, 404, map[string]string{"error": "no such server"})
+		return
+	}
+	c.sshScanInto(r.Context(), id)
+	writeJSON(w, 200, sshViewOf(c.sshByID(id)))
+}
+
+// handleTrustSSH pins the key that is waiting, but only if it is the one whose fingerprint the admin was shown.
+func (c *Controller) handleTrustSSH(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Fingerprint string `json:"fingerprint"`
+	}
+	if err := readJSONBody(w, r, &req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		return
+	}
+	ok := false
+	s, err := c.sshUpdate(r.PathValue("id"), func(x *SSHServer) {
+		if fp, _ := sshFingerprint(x.Pending); fp != "" && fp == req.Fingerprint {
+			x.HostKey, x.Pending, x.Error, ok = x.Pending, "", "", true
+		}
+	})
+	switch {
+	case s == nil:
+		writeJSON(w, 404, map[string]string{"error": "no such server"})
+	case !ok:
+		writeJSON(w, 409, map[string]string{"error": "the server's key changed since it was shown; check it again"})
+	case err != nil:
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+	default:
+		c.audit(r, "ssh.trust", s.Name+" "+req.Fingerprint)
+		writeJSON(w, 200, sshViewOf(s))
+	}
+}
+
+// handleTestSSH signs in and out again, to check the key or password works.
+func (c *Controller) handleTestSSH(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s := c.sshByID(id)
+	if s == nil {
+		writeJSON(w, 404, map[string]string{"error": "no such server"})
+		return
+	}
+	client, err := c.sshConnect(r.Context(), s)
+	if err == nil {
+		client.Close()
+	}
+	s, _ = c.sshUpdate(id, func(x *SSHServer) {
+		x.Tested, x.Error = time.Now(), ""
+		if err != nil {
+			x.Error = err.Error()
+		}
+	})
+	if s == nil {
+		writeJSON(w, 404, map[string]string{"error": "no such server"})
+		return
+	}
+	writeJSON(w, 200, sshViewOf(s))
+}
+
+// handleRunSSH POST /api/ssh-servers/{id}/run {command, timeout_s}: what `outpost ssh` calls. The id may be the name.
+func (c *Controller) handleRunSSH(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Command  string `json:"command"`
+		TimeoutS int    `json:"timeout_s"`
+	}
+	if err := readJSONBody(w, r, &req); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		return
+	}
+	s := c.sshByName(r.PathValue("id"))
+	if s == nil {
+		writeJSON(w, 404, map[string]string{"error": "no such server"})
+		return
+	}
+	res, err := c.sshRun(r.Context(), s, req.Command, time.Duration(req.TimeoutS)*time.Second)
+	if err != nil {
+		c.audit(r, "ssh.run", sshAuditText(s.Name, "not run: "+clipText(err.Error(), 80), req.Command))
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	c.audit(r, "ssh.run", sshAuditText(s.Name, fmt.Sprintf("exit %d", res.ExitCode), req.Command))
+	writeJSON(w, 200, res)
+}
+
+func (c *Controller) handleDeleteSSH(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	c.sshs.mu.Lock()
+	c.sshLoadLocked()
+	name := ""
+	var err error
+	for i, s := range c.sshs.items {
+		if s.ID == id {
+			name = s.Name
+			c.sshs.items = append(c.sshs.items[:i], c.sshs.items[i+1:]...) // its key and password go with it
+			err = c.sshSaveLocked()
+			break
+		}
+	}
+	c.sshs.mu.Unlock()
+	switch {
+	case name == "":
+		writeJSON(w, 404, map[string]string{"error": "no such server"})
+	case err != nil:
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+	default:
+		c.audit(r, "ssh.delete", name)
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
+}

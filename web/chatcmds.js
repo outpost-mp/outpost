@@ -134,3 +134,4 @@ chatCommand('task', 'One task: questions, plan, progress', (a) => chatServerComm
 chatCommand('files', "A task's files, or one file", (a) => chatServerCommand('files', a), { args: '<task> [path]' });
 chatCommand('start', 'Start a task with the local planner', (a) => chatServerCommand('start', a), { args: '<request>', when: () => !chatProject });
 chatCommand('unload', "Unload a node's model", (a) => chatServerCommand('unload', a), { args: '<node>', admin: true });
+chatCommand('ssh', 'Run a command on a saved SSH server', (a) => chatServerCommand('ssh', a), { args: '<server> <command>', admin: true });

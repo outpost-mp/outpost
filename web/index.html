@@ -797,6 +797,26 @@
             <div class="modal-foot"><button class="primary" id="cn-add">Add connector</button></div>
           </div>
         </div>
+        <div class="section-head"><h2>SSH servers</h2></div>
+        <div class="card" id="ss-card">
+          <p class="hint">Other machines an admin's chat may run commands on over SSH, for example a web server or a NAS. A chat runs a command only when you ask it to, and <b>every command shows a card you must approve first</b>; typing <code>/ssh web01 uptime</code> runs it at once. Only admins can use this, in their own chats answered by a model on your nodes. The connection comes from the controller; logins are stored encrypted there and are never sent to nodes or back to the browser. A command can do anything its user may do on that server, so sign in as a user with only the rights you need.</p>
+          <div id="ss-list"></div>
+          <div class="cn-add">
+            <div class="row2">
+              <div><label for="ss-name">Name</label><input id="ss-name" placeholder="web01" autocomplete="off" spellcheck="false"></div>
+              <div><label for="ss-host">Address</label><input id="ss-host" placeholder="192.0.2.40 or server.example.local" autocomplete="off" spellcheck="false"></div>
+            </div>
+            <div class="row2">
+              <div><label for="ss-user">User</label><input id="ss-user" placeholder="admin" autocomplete="off" spellcheck="false"></div>
+              <div><label for="ss-port">Port</label><input id="ss-port" placeholder="22" inputmode="numeric" autocomplete="off"></div>
+            </div>
+            <div class="row2">
+              <div><label for="ss-auth">Sign in with</label><select id="ss-auth"><option value="key">A new key Outpost makes for this server (recommended)</option><option value="password">A password</option></select></div>
+              <div id="ss-pw-wrap" class="hidden"><label for="ss-pw">Password</label><input id="ss-pw" type="password" autocomplete="off"></div>
+            </div>
+            <div class="modal-foot"><button class="primary" id="ss-add">Add server</button></div>
+          </div>
+        </div>
         <div class="section-head"><h2>Hugging Face</h2></div>
         <div class="card">
           <p class="hint">Only needed for gated models (accept the model's license on huggingface.co first).</p>
@@ -1606,6 +1626,7 @@
 <script src="chatcmds.js"></script>
 <script src="chatpolish.js"></script>
 <script src="connectors.js"></script>
+<script src="sshservers.js"></script>
 <script src="skills.js"></script>
 <script src="boot.js"></script>
 </body>

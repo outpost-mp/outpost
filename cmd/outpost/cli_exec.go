@@ -324,6 +324,7 @@ var cliCommands = map[string][]string{
 	"projects":   {"list", "get"},
 	"ask":        nil,
 	"exec":       nil,
+	"ssh":        nil,
 	"spending":   nil,
 	"updates":    nil,
 	"completion": {"bash", "zsh", "powershell"},

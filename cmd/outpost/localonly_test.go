@@ -25,6 +25,7 @@ var outboundReviewed = map[string]string{
 	"cmd/outpost/node_rpc.go":         "memory pooling between nodes on the local network",
 	"cmd/outpost/node_toolinstall.go": "apt-get download: refused in local-only mode",
 	"cmd/outpost/projects_git.go":     "git remote: host checked with netguard.CheckHost",
+	"cmd/outpost/ssh_servers.go":      "SSH to servers an admin saved: dialer wrapped with netguard.DialContext",
 	"cmd/outpost/weblookup.go":        "web look-ups: dialer wrapped with netguard.DialContext",
 	"cmd/outpost/wol.go":              "Wake-on-LAN broadcast on the local network",
 	"transfer/link.go":                "link test between cluster nodes, pinned peers on the local network",
