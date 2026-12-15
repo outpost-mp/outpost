@@ -57,7 +57,7 @@ func TestRoadmapRowsHaveManifestEntries(t *testing.T) {
 			ids[m[1]] = true
 		}
 	}
-	stages := map[string]bool{"smoke": true, "inspect": true, "update": true, "pool": true}
+	stages := map[string]bool{"smoke": true, "inspect": true, "update": true, "pool": true, "share": true}
 	validate := func(k string, checks, e2e, stg []string, manual string) {
 		if len(checks)+len(e2e)+len(stg) == 0 && strings.TrimSpace(manual) == "" {
 			t.Errorf("%s has no check and no manual reason", k)

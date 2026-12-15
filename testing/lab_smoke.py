@@ -31,6 +31,8 @@ Environment:
   OUTPOST_LAB_UPDATE_TIMEOUT  (update) seconds each switch may take, default 600
                          "pool" CHANGES the cluster: memory pooling across two nodes
                          (testing/lab_pool.py, which lists its variables); refused on a scheduled run
+                         "share" CHANGES the cluster: downloads a small model into the network model folder,
+                         loads it on one node and removes it again (testing/lab_share.py); refused on a schedule
   "features" runs one check per roadmap row (testing/lab_suite.py, tiers read/write/cluster in OUTPOST_LAB_TIERS);
                          read is the default and is safe on a schedule, write and cluster are refused on a schedule
   OUTPOST_LAB_SKIP_PEER  optional (inspect): node names the runner cannot reach on their sharing port
@@ -232,12 +234,12 @@ def check_chat():
 
 if __name__ == "__main__":
     stages = {x.strip() for x in os.environ.get("OUTPOST_LAB_STAGES", "smoke").split(",") if x.strip()} or {"smoke"}
-    unknown = stages - {"smoke", "inspect", "update", "pool", "features"}
+    unknown = stages - {"smoke", "inspect", "update", "pool", "share", "features"}
     if unknown:
-        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, features)", file=sys.stderr)
+        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, share, features)", file=sys.stderr)
         sys.exit(2)
-    if stages & {"update", "pool"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-        print("stages update and pool change the cluster and never run on a schedule; start them by hand", file=sys.stderr)
+    if stages & {"update", "pool", "share"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+        print("stages update, pool and share change the cluster and never run on a schedule; start them by hand", file=sys.stderr)
         sys.exit(2)
     pin_certificate()
     state = check_state()
@@ -256,6 +258,10 @@ if __name__ == "__main__":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import lab_pool
         lab_pool.run(sys.modules[__name__], state)
+    if "share" in stages:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import lab_share
+        lab_share.run(sys.modules[__name__], state)
     if "features" in stages:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import lab_suite

@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       stages:
-        description: "Stages: smoke, inspect, features (read-only by default); update restarts one node three times; pool tests memory pooling on two nodes"
+        description: "Stages: smoke, inspect, features (read-only by default); update restarts one node three times; pool tests memory pooling on two nodes; share downloads a model into the network model folder and loads it on load_node"
         default: "smoke,inspect,features"
       tiers:
         description: "For the features stage: read and account (default, safe; account signs in as the disabled test user lab-test-user and needs the OUTPOST_LAB_PASSWORD secret), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first), live (real chats, file edits, 3D models, skills and tasks on the loaded models; 1 to 2 hours; snapshot first)"
@@ -36,7 +36,7 @@ on:
         description: "For the features stage: only these roadmap rows or item slugs, comma-separated (e.g. lab-live-feature-runs); empty = all"
         default: ""
       load_node:
-        description: "For the features stage, cluster tier: node to load a model on, then restore"
+        description: "For the features stage, cluster tier, and the share stage: node to load a model on, then restore"
         default: ""
       load_model:
         description: "For the features stage, cluster tier: library model to load"
