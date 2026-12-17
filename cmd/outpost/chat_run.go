@@ -79,6 +79,9 @@ type codeRunner struct {
 	// program can open what the one before it wrote (lab run 5: models expected that). At most maxRunCarry bytes.
 	carry      map[string][]byte
 	carryBytes int
+	// skillIn are the extra files of the skills this answer loaded, under skills/<name>/, so a program can
+	// import a skill's script (office.py) instead of copying it into the code (set before each run).
+	skillIn []FileEntry
 	// stub (tests) runs the code instead of a node: Python only, on node "stub".
 	stub func(lang, code string) (*ExecOutput, map[string][]byte, error)
 	// confinedOnly: this answer holds text from outside (a web page, a search), so programs only run on a
@@ -411,6 +414,7 @@ func (r *codeRunner) runInputs(file, code string) []FileEntry {
 	inputs := append([]FileEntry{inlineEntry(file, []byte(code)), inlineEntry("out/.keep", nil)}, r.inputs...)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	inputs = append(inputs, r.skillIn...)
 	names := make([]string, 0, len(r.carry))
 	for name := range r.carry {
 		names = append(names, name)
@@ -420,6 +424,13 @@ func (r *codeRunner) runInputs(file, code string) []FileEntry {
 		inputs = append(inputs, inlineEntry("out/"+name, r.carry[name]))
 	}
 	return inputs
+}
+
+// setSkills sets the loaded skills' files for the next runs.
+func (r *codeRunner) setSkills(in []FileEntry) {
+	r.mu.Lock()
+	r.skillIn = in
+	r.mu.Unlock()
 }
 
 // keep remembers a file a run wrote to out/ for the answer's next runs (replacing an older one of the same name).

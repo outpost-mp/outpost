@@ -6,10 +6,10 @@
 let chatSkill = null, skillCardState = null, skillDismissed = '', skillPending = null;
 // Skills from the Skills page (skills.js): userSkills is the list from /api/skills (null until loaded); chatUserSkill is
 // a person's own or shared skill picked for the next message, sent as "skill" so its text goes with that message.
-// The two built-in skills keep their own card here (image, cad).
+// The image and 3D built-ins keep their own card here (image, cad); the other built-ins are picked like any skill.
 let userSkills = null, chatUserSkill = null;
 const BUILTIN_SKILL_KIND = { 'image-generation': 'image', '3d-modeling': 'cad' };
-const skillIcon = (s) => (s.builtin ? (BUILTIN_SKILL_KIND[s.name] === 'image' ? '✦' : '◇') : s.mine ? '✎' : '▤');
+const skillIcon = (s) => (s.builtin ? ({ image: '✦', cad: '◇' }[BUILTIN_SKILL_KIND[s.name]] || '▣') : s.mine ? '✎' : '▤');
 async function userSkillsLoad() {
   try { userSkills = (await api('/api/skills')).skills || []; } catch (e) { userSkills = userSkills || []; return; }
   if (chatUserSkill && !userSkills.some((x) => x.id === chatUserSkill.id && x.enabled)) chatUserSkill = null;
@@ -17,7 +17,7 @@ async function userSkillsLoad() {
   for (let i = CHAT_COMMANDS.length - 1; i >= 0; i--) if (CHAT_COMMANDS[i].skill) CHAT_COMMANDS.splice(i, 1);
   for (const sk of userSkills.filter((x) => x.enabled)) {
     if (CHAT_COMMANDS.some((c) => c.name === sk.name)) continue;
-    chatCommand(sk.name, 'Skill: ' + (sk.description.length > 70 ? sk.description.slice(0, 70) + '…' : sk.description), (arg) => skillSlash(sk, arg), { args: '<request>', when: () => !sk.builtin || !chatProject });
+    chatCommand(sk.name, 'Skill: ' + (sk.description.length > 70 ? sk.description.slice(0, 70) + '…' : sk.description), (arg) => skillSlash(sk, arg), { args: '<request>', when: () => !BUILTIN_SKILL_KIND[sk.name] || !chatProject });
     CHAT_COMMANDS[CHAT_COMMANDS.length - 1].skill = true;
   }
   if (typeof skillRender === 'function') skillRender();
@@ -35,11 +35,12 @@ function skillSlash(sk, arg) {
   chatUserSkillSet(sk);
   if (arg) { $('chat-text').value = arg; chatSend(); }
 }
-// The Skills part of the ＋ menu: the person's enabled skills, built-ins first (not in project conversations, which
-// have no picture or 3D card), then Manage skills….
+// The Skills part of the ＋ menu: the image and 3D cards (not in project conversations, which have no such card),
+// then the person's own and shared skills, then Manage skills…. The other built-ins (15 of them) would make the menu
+// too long; they are in the / list and on the Skills page.
 function skillMenuSkills() {
   const list = userSkills === null ? [{ builtin: true, name: 'image-generation', enabled: true }, { builtin: true, name: '3d-modeling', enabled: true }] : userSkills.filter((x) => x.enabled);
-  const rows = list.filter((x) => !x.builtin || !chatProject).map((x) => {
+  const rows = list.filter((x) => (x.builtin ? BUILTIN_SKILL_KIND[x.name] && !chatProject : true)).map((x) => {
     const kind = x.builtin && BUILTIN_SKILL_KIND[x.name];
     return `<button type="button" role="menuitem" data-sk-menu="${kind || 'u:' + esc(x.id)}"${!kind && chatUserSkill && chatUserSkill.id === x.id ? ' aria-pressed="true"' : ''}><span aria-hidden="true">${skillIcon(x)}</span> ${kind ? SKILLS[kind].title : esc(x.name)}</button>`;
   });

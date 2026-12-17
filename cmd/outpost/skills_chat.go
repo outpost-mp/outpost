@@ -240,7 +240,7 @@ func (st *skillTools) use(ct *clusterTools, name string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Skill %s (version %d). Follow these instructions for this request.\n\n%s", s.Name, v.N, strings.TrimSpace(body))
 	if fl := skillFileList(files); len(fl) > 1 {
-		fmt.Fprintf(&b, "\n\nFiles in this skill (read one with read_skill_file): %s", strings.Join(fl[1:], ", "))
+		fmt.Fprintf(&b, "\n\nFiles in this skill (read one with read_skill_file): %s. In run_code they are also in the folder skills/%s/.", strings.Join(fl[1:], ", "), s.Name)
 	}
 	st.markOutside(ct, s)
 	st.unlock(s)
@@ -249,6 +249,62 @@ func (st *skillTools) use(ct *clusterTools, name string) string {
 	}
 	ct.note("Used skill " + s.Name)
 	return b.String()
+}
+
+// runFiles are the extra files (not SKILL.md) of the skills loaded in this answer, as run_code inputs under
+// skills/<name>/<path>. Paths were cleaned when the skill was saved (cleanSkillPath) and are cleaned again here.
+func (st *skillTools) runFiles() []FileEntry {
+	if st == nil {
+		return nil
+	}
+	st.mu.Lock()
+	names := slices.Clone(st.loaded)
+	st.mu.Unlock()
+	var out []FileEntry
+	for _, name := range names {
+		if s := st.find(name); s != nil {
+			out = append(out, st.c.skillRunFiles(st.uid, s)...)
+		}
+	}
+	return out
+}
+
+// skillRunFiles is one skill's extra files as run_code inputs under skills/<name>/.
+func (c *Controller) skillRunFiles(uid string, s *Skill) []FileEntry {
+	files, _, err := c.skillFiles(uid, s.ID, 0)
+	if err != nil {
+		return nil
+	}
+	var out []FileEntry
+	for _, p := range skillFileList(files) {
+		cp, err := cleanSkillPath(p)
+		if err != nil || cp == skillMDName {
+			continue
+		}
+		out = append(out, inlineEntry("skills/"+s.Name+"/"+cp, []byte(files[p])))
+	}
+	return out
+}
+
+// pickedSkillRunFiles gives run_code the files of the skill picked for the chat's newest message when the answer
+// has no skill tools (a cloud model, or a project chat): its text is in the system message and may name them.
+// A picked skill from outside makes the run count as outside text.
+func (c *Controller) pickedSkillRunFiles(ch *Chat) (in []FileEntry, outside bool) {
+	if ch == nil || !c.skillsOn() {
+		return nil, false
+	}
+	ch.mu.Lock()
+	id, owner := lastUserSkill(ch.Messages), ch.Owner
+	ch.mu.Unlock()
+	if id == "" {
+		return nil, false
+	}
+	uid := ownerID(owner)
+	s := c.skillFor(uid, id)
+	if s == nil {
+		return nil, false
+	}
+	return c.skillRunFiles(uid, s), s.current().Outside
 }
 
 // markOutside makes the answer count as having read outside text when the skill's current version came from outside

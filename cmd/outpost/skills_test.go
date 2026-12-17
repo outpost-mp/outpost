@@ -65,14 +65,20 @@ func skillCall(t *testing.T, c *Controller, u *User, method, path string, body a
 
 func TestBuiltinSkillsParse(t *testing.T) {
 	bs := builtinSkills()
-	if len(bs) != 2 {
-		t.Fatalf("want 2 built-in skills, got %d", len(bs))
+	names := []string{"3d-modeling", "cluster-troubleshooter", "code-review", "data-and-charts", "diagrams", "git-ci-helper", "home-lab-helper",
+		"image-generation", "meeting-notes", "office-documents", "research-report", "shell-scripting", "spreadsheet-formulas", "study-and-explain",
+		"translate", "web-page", "write-and-summarize"}
+	if len(bs) != len(names) {
+		t.Fatalf("want %d built-in skills, got %d", len(names), len(bs))
 	}
 	want := map[string]string{"3d-modeling": toolMake3D, "image-generation": toolMakeImage}
-	for _, b := range bs {
-		tool, ok := want[b.skill.Name]
-		if !ok || len(b.skill.Tools) != 1 || b.skill.Tools[0] != tool || !b.skill.Builtin || b.skill.Description == "" {
+	for i, b := range bs {
+		tool := want[b.skill.Name]
+		if b.skill.Name != names[i] || !b.skill.Builtin || b.skill.Description == "" || (tool == "") != (len(b.skill.Tools) == 0) || (tool != "" && b.skill.Tools[0] != tool) {
 			t.Fatalf("built-in %+v", b.skill)
+		}
+		if _, _, _, err := checkSkillFiles(b.files); err != nil && !strings.Contains(err.Error(), "built-in") {
+			t.Fatalf("%s: %v", b.skill.Name, err)
 		}
 		if builtinSkillByID(b.skill.ID) == nil || builtinSkillByName(b.skill.Name) == nil {
 			t.Fatalf("lookup %s", b.skill.Name)
@@ -343,26 +349,26 @@ func TestSkillToolsInChat(t *testing.T) {
 	}
 
 	// save_skill: a card with no Always allow; Skip saves nothing, Save stores version 1, a second save makes version 2.
-	args := map[string]any{"name": "Meeting-Notes", "description": "Use when the person pastes a meeting transcript.", "instructions": "List decisions, then owners.", "files": map[string]any{"templates/notes.md": "# Notes"}}
+	args := map[string]any{"name": "Standup-Notes", "description": "Use when the person pastes a meeting transcript.", "instructions": "List decisions, then owners.", "files": map[string]any{"templates/notes.md": "# Notes"}}
 	card := answerCard(t, c, a, "no")
-	if out := st.run(context.Background(), ct, toolSaveSkill, args); out != actionDeclined || c.ownSkillByName(adminID, "meeting-notes") != nil {
+	if out := st.run(context.Background(), ct, toolSaveSkill, args); out != actionDeclined || c.ownSkillByName(adminID, "standup-notes") != nil {
 		t.Fatalf("skip %q", out)
 	}
-	if got := <-card; !strings.HasPrefix(got, "Save skill meeting-notes?") {
+	if got := <-card; !strings.HasPrefix(got, "Save skill standup-notes?") {
 		t.Fatalf("card %s", got)
 	}
 	card = answerCard(t, c, a, "yes")
-	if out := st.run(context.Background(), ct, toolSaveSkill, args); !strings.Contains(out, "Saved skill meeting-notes, version 1") {
+	if out := st.run(context.Background(), ct, toolSaveSkill, args); !strings.Contains(out, "Saved skill standup-notes, version 1") {
 		t.Fatalf("save %q", out)
 	}
 	<-card
-	x := c.ownSkillByName(adminID, "meeting-notes")
+	x := c.ownSkillByName(adminID, "standup-notes")
 	if x == nil || x.current().Files != 2 || !strings.HasPrefix(x.current().Source, "made in chat") {
 		t.Fatalf("saved %+v", x)
 	}
 	card = answerCard(t, c, a, "yes")
 	st.run(context.Background(), ct, toolSaveSkill, args)
-	if got := <-card; !strings.HasPrefix(got, "Update skill meeting-notes to version 2?") {
+	if got := <-card; !strings.HasPrefix(got, "Update skill standup-notes to version 2?") {
 		t.Fatalf("update card %s", got)
 	}
 	// A bad call goes back to the model, with no card.
@@ -374,7 +380,7 @@ func TestSkillToolsInChat(t *testing.T) {
 	card = answerCard(t, c, a, "yes")
 	st.run(context.Background(), ct, toolSaveSkill, args)
 	<-card
-	if x := c.ownSkillByName(adminID, "meeting-notes"); !strings.Contains(x.current().Source, "outside text") {
+	if x := c.ownSkillByName(adminID, "standup-notes"); !strings.Contains(x.current().Source, "outside text") {
 		t.Fatalf("tainted source %q", x.current().Source)
 	}
 	// Skills off for the cluster: no tools at all.
@@ -505,7 +511,7 @@ func TestDamagedSkillIndexIsKept(t *testing.T) {
 	os.MkdirAll(dir, 0o700)
 	os.WriteFile(filepath.Join(dir, "index.json"), []byte("{not json"), 0o600)
 	skillsDB.loaded = false
-	if len(c.skillsFor(adminID)) != 2 {
+	if len(c.skillsFor(adminID)) != len(builtinSkills()) {
 		t.Fatal("built-ins only")
 	}
 	m, _ := filepath.Glob(filepath.Join(dir, "index.json.damaged-*"))

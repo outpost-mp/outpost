@@ -357,6 +357,15 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 				if st.tainted() || projectCtxFrom(ctx).tainted() || outsideFrom(ctx).get() || chatOutside(ts.run.ch) {
 					ts.run.setOutside()
 				}
+				// skills_chat.go: the files of the skills loaded (or picked) for this answer, under skills/<name>/
+				if ts.cluster != nil && ts.cluster.skills != nil {
+					ts.run.setSkills(ts.cluster.skills.runFiles())
+				} else if in, outside := c.pickedSkillRunFiles(ts.run.ch); in != nil {
+					if outside {
+						ts.run.setOutside()
+					}
+					ts.run.setSkills(in)
+				}
 				res = clipTool(ts.run.run(ctx, call.Function.Arguments), capChars, "print less, or write the rest to a file in out/")
 				st.runs++
 			case ts.project != nil:
