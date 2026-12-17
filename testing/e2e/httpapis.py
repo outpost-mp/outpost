@@ -50,7 +50,7 @@ async def main():
             for a in await pg.evaluate("fetch('/api/http-apis').then(r=>r.json())"):
                 await pg.evaluate("id=>fetch('/api/http-apis/'+id,{method:'DELETE'})", a["id"])
             await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#set-q"); await pg.wait_for_timeout(500)
-            await pg.locator("#set-nav a[data-sec=keys]").click(); await pg.wait_for_selector("#ha-add")
+            await pg.locator("#set-nav a[data-sec=conn]").click(); await pg.click("#ha-card details.cn-add > summary"); await pg.wait_for_selector("#ha-add")
             seen.clear()
             await pg.select_option("#ha-kind", "proxmox")
             assert "user@pam!tokenid=secret" in await pg.locator("#ha-kind-hint").inner_text(), "the Proxmox hint shows"

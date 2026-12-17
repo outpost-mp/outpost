@@ -335,9 +335,9 @@ then use Chat.
 3. **Where models live**: on the nodes (the default) or also keep a copy on the controller (Settings → Models → Model copies on the controller), plus an optional Hugging Face token for gated models. The controller's free disk is shown.
 4. **First node**: the same one-paste join command as **Add node**, which turns into the node's name and hardware once it joins (a fresh code is ready for the next machine), and a box to run models on the controller itself.
 5. **Starter model**: one row per online node with the best picks from **Pick best** and a **Load** button; download and load progress shows in the row and keeps going if you move on.
-6. **Privacy and updates**: update checks (off, check, or check and install), blocking phoning home (off, on, per chat) and Local-only mode, with today's defaults, and the HTTPS certificate in use, with **Use my own certificate** to paste or choose a PEM certificate chain and key (the same upload as Settings → Security → HTTPS certificate: connected nodes are re-pinned first, and the browser may ask you to accept the new certificate).
+6. **Privacy and updates**: update checks (off, check, or check and install), blocking phoning home (off, on, per chat) and Local-only mode, with today's defaults, and the HTTPS certificate in use, with **Use my own certificate** to paste or choose a PEM certificate chain and key (the same upload as Settings → Security → Advanced → HTTPS certificate: connected nodes are re-pinned first, and the browser may ask you to accept the new certificate).
 
-A summary follows, with **Start a chat**. **Settings → Display and alerts → Run setup again** opens the wizard again at any time.
+A summary follows, with **Start a chat**. **Settings → Storage and backup → Run setup again** opens the wizard again at any time.
 
 Until a node has a model ready, the empty chat window (the page Outpost opens on) shows a short checklist in its centre: **Add a node** (opens the join command) or **Use this controller** (runs a node on the controller's own machine, see cluster.md), **Pick a model for <node>** (the same best-fit picker as on the Nodes page) and an optional cloud key (not needed, a node plans for free). Done steps are ticked. Each step you have not done has a ✕ to dismiss it (remembered in this browser). The card disappears once a node has a model ready or every step is dismissed.
 
@@ -413,10 +413,7 @@ right with the node's full card (every control: idle unload, benchmark, stored m
 sandbox, Pause, Restart, Logs, Rename, Remove, Run) and its recent jobs, while the list stays in view: click
 another row to switch, use the arrows in the panel header to step through the nodes, and close it with the
 cross, Esc, or a click on empty space. The panel floats over the page and the page underneath does not move; on a phone it fills the screen.
-An optional **Detailed list** view (a short list on the left, the full card and recent jobs on the right) is
-off by default; turn it on in **Settings → Display and alerts → Appearance** (kept in this browser only), and a
-**List / Detailed list** switch appears top right. (The card Grid view was removed; a browser that had it
-saved opens on the List.)
+(The card Grid view and the Detailed list view were removed; a browser that had one saved opens on the List.)
 **Many nodes.** From 8 nodes on, the page switches to a compact layout: a **filter bar** (search by name,
 host, OS, GPU, loaded model or label; quick filters All, Online, Offline, Needs attention, Has GPU, No model
 and Can update, each with a count; one chip per label; **Sort** by status, name or speed, remembered in this
@@ -515,7 +512,7 @@ node, with the reason and a one-click **Load**. How it is chosen:
    whole file, and only a match is stored. A peer that sends bad data is skipped for an hour. If no peer
    works, it falls back to Hugging Face or the controller as before. A model stored on the controller is freed
    there automatically once a node has been sent it and reports holding it (unless another node is still being sent
-   it; **Settings → Models → Model copies on the controller** keeps the copy as well); **Release to a node** (Models tab) copies a stored model to the online node with
+   it; **Settings → Models → Model copies on the controller → Advanced** keeps the copy as well, and it is always kept while Local-only mode is on, because it could not be downloaded again); **Release to a node** (Models tab) copies a stored model to the online node with
    the most free disk and then frees the controller's copy, so that node becomes the seed. `outpost install node` opens port 8444 in ufw, firewalld or (Windows, as
    administrator) Windows Firewall when one is active. Nodes started by hand may need that port opened.
 2. Turn on **Allow commands** on at least one node so tasks can run their tests.
@@ -536,7 +533,7 @@ node, with the reason and a one-click **Load**. How it is chosen:
    On a bare Linux install Chromium usually needs system libraries, and Install gets them itself: on a Debian or Ubuntu node it downloads the missing ones as .deb files (`apt-get download`, no root needed), unpacks them with `dpkg -x` into the tool's own folder (`toolchains/chromium/libs`) and starts Chromium through a small wrapper that points `LD_LIBRARY_PATH` there. Nothing is installed system-wide, and Remove deletes it all. If that cannot work (not Debian or Ubuntu, package lists out of date, no network to the mirror), the failure lists every missing library and one `apt-get install` command with all the packages (Ubuntu 24.04 `t64` names included), and on a node running as root an **Install libraries with apt** button runs it. Linux and Windows (64-bit Intel/AMD) only: on a Mac or an Arm
    machine install the tool by hand and Outpost detects it. **Untested:** the live Chrome for Testing and openscad.org downloads, Windows, and the
    apt step on a real machine; covered by unit tests with a stub download.
-   **Command sandbox (Linux nodes).** Commands run in a sandbox, set in Settings → *Command sandbox* and per
+   **Command sandbox (Linux nodes).** Commands run in a sandbox, set in Settings → Security → *Command sandbox* and per
    node on its card (*default*, *off*, *basic*, *strict*). *Basic* (the default): a command can only
    change files in its own job folder, a private temporary folder and its task's build cache; it can read
    system folders (`/usr`, `/lib`, `/bin`, `/opt`, a few files in `/etc`) and Outpost's toolchains but not

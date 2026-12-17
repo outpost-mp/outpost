@@ -675,7 +675,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 			if _, o := c.takeOffer("[[offer: web_search]]", scope); o != nil {
 				msg.Offer = o
 			} else {
-				msg.Error = "research needs web search (Settings → Tasks, \"Let chats search the web\")"
+				msg.Error = "research needs web search (Settings → Chat, \"Let chats search the web\")"
 			}
 		}
 	}

@@ -16,10 +16,13 @@ func TestFreeControllerCopy(t *testing.T) {
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "a.gguf"), []byte("x"), 0o600)
 
-	// Keeping copies, a node that lacks the model, and another node still being sent it all leave the copy alone.
+	// Keeping copies, Local-only mode, a node that lacks the model, and another node still being sent it all leave the copy alone.
 	c.settings.KeepModelCopies = true
 	c.freeControllerCopy("n", "m1")
 	c.settings.KeepModelCopies = false
+	c.settings.LocalOnly = true // Local-only mode keeps the copy too: it could not be downloaded again
+	c.freeControllerCopy("n", "m1")
+	c.settings.LocalOnly = false
 	c.freeControllerCopy("n", "nothere")
 	c.nodeOps["other"] = &nodeOpView{OpStatus: OpStatus{Op: "model.push", Target: "m1", State: "downloading"}}
 	c.freeControllerCopy("n", "m1")

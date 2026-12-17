@@ -367,7 +367,7 @@
     <section data-page="nodes" class="hidden">
       <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
       <div class="section-head page-head"><h2>Nodes</h2><span class="sub u2" id="node-count"></span><span class="spacer"></span>
-        <div class="nv-toggle" id="node-view-toggle" role="group" aria-label="Node view"><button data-act="node-view" data-node-view="list">List</button><button data-act="node-view" data-node-view="settings" title="Every node's settings in one table">Settings</button><button data-act="node-view" data-node-view="detail" hidden>Detailed list</button></div>
+        <div class="nv-toggle" id="node-view-toggle" role="group" aria-label="Node view"><button data-act="node-view" data-node-view="list">List</button><button data-act="node-view" data-node-view="settings" title="Every node's settings in one table">Settings</button></div>
         <button id="btn-best-all" title="Propose the best coding model for every online node at once, then load them after one confirm"><span aria-hidden="true">★</span> Pick best for all</button>
         <button id="btn-check" title="Run a short model call, a command and a connection test on every online node">Check cluster</button>
         <button id="btn-add" class="primary">Add node</button></div>
@@ -531,7 +531,9 @@
           <a href="#set-ui" data-sec="ui">Display</a>
           <a href="#set-sec" data-sec="sec">Security and tokens</a>
           <span class="set-nav-h" data-admin>Cluster (admins)</span>
+          <a href="#set-chat" data-sec="chat" data-admin>Chat</a>
           <a href="#set-tasks" data-sec="tasks" data-admin>Tasks</a>
+          <a href="#set-conn" data-sec="conn" data-admin>Connections</a>
           <a href="#set-keys" data-sec="keys" data-admin>API keys</a>
           <a href="#set-modelsec" data-sec="model" data-admin>Models</a>
           <a href="#set-nodes" data-sec="nodes" data-admin>Nodes</a>
@@ -586,7 +588,6 @@
         <div class="card">
           <label class="chip-input">theme <select id="set-theme" aria-label="Theme"><option value="">same as the system</option><option value="light">light</option><option value="dark">dark</option></select></label>
           <label class="check"><input type="checkbox" id="set-chatkey"> Chat: send with Ctrl+Enter (Enter adds a new line). Off by default, so Enter sends; on a phone Enter always adds a line</label>
-          <label class="check"><input type="checkbox" id="set-detailed"> Show the "Detailed list" view on the Nodes page (off by default; clicking a node in the List view already opens all its controls underneath)</label>
           <p class="hint">Kept in this browser only. On a phone, use the browser's <i>Add to Home screen</i> (Safari: Share → Add to Home Screen) to open Outpost like an app; with the controller's self-signed certificate, Chrome may only offer a bookmark-style shortcut.</p>
         </div>
         <div data-admin>
@@ -607,9 +608,6 @@
             <p class="hint">Applies to everyone who signs in to this controller, so two Outposts open in two tabs look different. Status colors never change.</p>
             <div class="modal-foot"><button id="brand-reset">Reset</button><button class="primary" id="brand-save">Save</button></div>
           </details>
-        </div>
-        <div class="card set-row">
-          <span><b>Setup steps</b> <span class="muted">· name, where models live, first node, starter model, privacy and updates</span></span><button class="small" id="wiz-again">Run setup again</button>
         </div>
         </div>
         <div data-admin>
@@ -645,6 +643,12 @@
           <p class="hint hidden" id="set-ownnet-nodes"></p>
           <p class="hint">A loaded chat model restarts with the new choice once no answer is running. Not covered: vLLM and model servers you attached yourself. To block every connection outside your network, use Local-only mode above.</p>
         </div>
+        <div class="section-head"><h2>Command sandbox</h2></div>
+        <div class="card">
+          <p class="hint">How nodes run the commands tasks send them (tests, builds, fixes). <b>Basic</b>: a command can only change files in its own job folder, sees a cleaned-up environment and has no special rights; the network stays open. <b>Strict</b>: basic, with the network off unless the step downloads packages, and a deny list for dangerous system calls. <b>Off</b>: commands run with the node's own rights, as before. Linux nodes only for now; Windows and macOS nodes run commands unsandboxed. A node can override this in its details on the Nodes page. If a build breaks and you suspect the sandbox, set it to Off to compare.</p>
+          <select id="set-sandbox"><option value="basic">Basic (recommended)</option><option value="strict">Strict</option><option value="off">Off</option></select>
+          <div class="modal-foot"><button class="primary" id="set-sandbox-save">Save</button></div>
+        </div>
         </div>
         <div class="section-head"><h2>Password</h2></div>
         <div class="card">
@@ -665,12 +669,6 @@
           <label>Signed-in browsers</label>
           <div id="sessions-list"></div>
           <div class="modal-foot"><button class="danger" id="sess-all">Sign out everywhere</button></div>
-          <div data-admin>
-            <label for="sec-proxies">Reverse proxies to trust, one address or range per line, for example <code>192.0.2.5</code></label>
-            <textarea id="sec-proxies" rows="2" spellcheck="false" placeholder="Leave empty unless Outpost sits behind a reverse proxy"></textarea>
-            <p class="hint">Behind a proxy every sign-in looks like it comes from the proxy, so one person's mistakes lock everyone out. Listed proxies are believed when they say who the visitor is (<code>X-Forwarded-For</code>); no other request can set it.</p>
-            <div class="modal-foot"><button id="sec-proxies-save">Save proxies</button></div>
-          </div>
         </div>
         <div class="section-head"><h2>API tokens</h2></div>
         <div class="card">
@@ -694,13 +692,9 @@
           <p class="hint">One API token, several ways in. Pick what your tool speaks. Requests use a free node (model <code>auto</code> is the strongest free one) and never interrupt tasks.</p>
           <div class="ct-tabs" role="tablist" id="ct-tabs"><button role="tab" data-ct="openai" class="on">OpenAI API</button><button role="tab" data-ct="anthropic">Anthropic API</button><button role="tab" data-ct="ollama">Ollama API</button><button role="tab" data-ct="mcp">MCP</button></div>
           <div id="ct-body"></div>
-          <div data-admin>
-          <label class="u5" for="ct-cors">Browser tools allowed to call these APIs (CORS), one origin per line, for example <code>http://localhost:3000</code></label>
-          <textarea id="ct-cors" rows="2" spellcheck="false" placeholder="Leave empty unless a tool runs in a browser tab"></textarea>
-          <div class="modal-foot"><button id="ct-cors-save">Save origins</button></div>
-          </div>
         </div>
-        <div data-admin>
+        <details class="set-adv" data-admin>
+          <summary>Advanced</summary>
         <div class="section-head"><h2>HTTPS certificate</h2></div>
         <div class="card">
           <p class="hint" id="tls-info"></p>
@@ -709,6 +703,43 @@
           <label for="tls-key">Private key (PEM)</label><textarea id="tls-key" rows="3" spellcheck="false"></textarea>
           <div class="modal-foot"><button class="primary" id="tls-save">Use this certificate</button></div>
         </div>
+        <div class="section-head"><h2>Reverse proxies</h2></div>
+        <div class="card">
+            <label for="sec-proxies">Reverse proxies to trust, one address or range per line, for example <code>192.0.2.5</code></label>
+            <textarea id="sec-proxies" rows="2" spellcheck="false" placeholder="Leave empty unless Outpost sits behind a reverse proxy"></textarea>
+            <p class="hint">Behind a proxy every sign-in looks like it comes from the proxy, so one person's mistakes lock everyone out. Listed proxies are believed when they say who the visitor is (<code>X-Forwarded-For</code>); no other request can set it.</p>
+            <div class="modal-foot"><button id="sec-proxies-save">Save proxies</button></div>
+        </div>
+        <div class="section-head"><h2>Browser tools (CORS)</h2></div>
+        <div class="card">
+          <label for="ct-cors">Browser tools allowed to call the APIs under Connect a tool, one origin per line, for example <code>http://localhost:3000</code></label>
+          <textarea id="ct-cors" rows="2" spellcheck="false" placeholder="Leave empty unless a tool runs in a browser tab"></textarea>
+          <div class="modal-foot"><button id="ct-cors-save">Save origins</button></div>
+        </div>
+        </details>
+        </section>
+        <section class="set-sec" data-admin id="set-chat">
+          <h2 class="set-sec-title">Chat</h2>
+        <p class="hint">What every chat on this cluster may use. Saved as you change it.</p>
+        <div class="section-head"><h2>What chats may use</h2></div>
+        <div class="card">
+          <label class="check"><input type="checkbox" id="set-clustertools"> Let chats use cluster tools</label>
+          <p class="hint">A chat can check nodes, models and your tasks. It always asks first, in a card, before it starts a task or loads or unloads a model, and load and unload are for admins only. Turn this off to keep the tool descriptions (about 700 prompt tokens) out of every request. Typed commands such as /status keep working.</p>
+          <label class="check"><input type="checkbox" id="set-chatskills"> <span>Let chats use skills (<a href="#/skills">manage skills</a>)</span></label>
+          <p class="hint">A chat reads a skill's instructions when it fits the question; saving a skill always asks first. The skill list and its three tools add a few hundred prompt tokens to each chat request on a node model, also when cluster tools are off. With this off, chats use no skills at all, not even one picked with ＋ or /. Background skills (below) have their own switches.</p>
+          <label class="check"><input type="checkbox" id="set-chatweb"> Let chats search the web</label>
+          <p class="hint">Free with the local model. About $0.01 per search with Claude, counted in Usage and the monthly cap. Off by default.</p>
+          <label for="set-chatsearchwith">Search with</label>
+          <select id="set-chatsearchwith"><option value="local">The local model itself (free)</option><option value="">Claude (needs its API key)</option><option value="openrouter">OpenRouter (needs its API key)</option></select>
+          <p class="hint">With web search on, chats can use the web, and project chats look up names they do not know with the free built-in search. <b>The local model itself</b> gets two tools, web_search and read_page, and the controller runs them while it answers (up to 4 rounds): searches go to your SearXNG server or Brave if you saved one under API keys, otherwise to DuckDuckGo. Pages are read as text, never from internal addresses. Models that cannot call tools reliably (or of about 3B parameters and smaller) search once and then answer. The other two options: each chat message first asks a cloud model to search the web and write a short sourced brief, which the local model then uses. Claude uses its own search tool (about $0.01 per search, up to 3) with the Claude model chosen under API keys. OpenRouter uses its web search plugin with the model chosen in the OpenRouter card (roughly $0.004 per result, billed by OpenRouter on top of the model cost). Without the matching key, or if the search fails, the chat is still answered and a note says why the web was not used.</p>
+          <label class="check"><input type="checkbox" id="set-webprivate"> Let admins' pasted links reach internal addresses (loopback, LAN)</label>
+          <p class="hint">Other accounts are always blocked.</p>
+          <div class="modal-foot"><button class="primary" id="set-chat-save">Save</button></div>
+        </div>
+        <div class="section-head"><h2>Background skills</h2><span class="sub" id="bgs-count"></span></div>
+        <div class="card">
+          <p class="hint">Instructions Outpost adds to a chat by itself when a message needs them, so a model knows how to handle files, Run code, tools and the cluster. They are not in the ＋ menu and cost no prompt tokens until one loads. Changes here apply to everyone. Each person adds to the house style with memory notes that start with <b>Style:</b> (Settings → Memory).</p>
+          <div id="bgs-list" class="mem-list"></div>
         </div>
         </section>
         <section class="set-sec" data-admin id="set-tasks">
@@ -719,30 +750,19 @@
           <label for="set-planner">Default planner (for everyone who has not set their own)</label><select id="set-planner"></select>
           <label>Order for Auto (local + API) <span class="hint">(tried top to bottom; clear the box to skip a provider)</span></label>
           <div id="set-autoorder" class="auto-order"></div>
-          <label class="check"><input type="checkbox" id="set-websearch"> Let the planner search the web (Claude or OpenRouter planner only; about $0.01 per search on Claude, about $0.004 per result on OpenRouter; counted against the task cap)</label>
-          <label class="check"><input type="checkbox" id="set-clustertools"> Let chats use cluster tools (check nodes, models and your tasks; ask before starting a task or loading or unloading a model)</label>
-          <p class="hint">Chats always ask first, in a card, before they change anything, and load and unload are for admins only. Turn this off to keep the tool descriptions (about 700 prompt tokens) out of every request. Typed commands such as /status keep working.</p>
-          <label class="check"><input type="checkbox" id="set-chatskills"> <span>Let chats use skills (a chat reads a skill's instructions when it fits the question; saving a skill always asks first; <a href="#/skills">manage skills</a>)</span></label>
-          <p class="hint">The skill list and its three tools add a few hundred prompt tokens to each chat request on a node model, also when cluster tools are off. With this off, chats use no skills at all, not even one picked with ＋ or /. Background skills (below) have their own switches.</p>
-          <label class="check"><input type="checkbox" id="set-chatweb"> Let chats search the web (free with the local model; about $0.01 per search with Claude, counted in Spending and the monthly cap)</label>
-          <label for="set-chatsearchwith">Search with</label>
-          <select id="set-chatsearchwith"><option value="local">The local model itself (built-in free search; SearXNG or Brave as options)</option><option value="">Claude (Claude API key and the model above)</option><option value="openrouter">OpenRouter (OpenRouter key and its model, any model, including Claude Opus)</option></select>
-          <p class="hint">With this on, chats can use the web, and project chats look up names they do not know with the free built-in search. <b>The local model itself</b> gets two tools, web_search and read_page, and the controller runs them while it answers (up to 4 rounds): searches go to DuckDuckGo, and to Brave if you saved a key below and DuckDuckGo is blocked. Pages are read as text, never from internal addresses. Models that cannot call tools reliably (or of about 3B parameters and smaller) search once and then answer. The other two options: each chat message first asks a cloud model to search the web and write a short sourced brief, which the local model then uses. Claude uses its own search tool (about $0.01 per search, up to 3). OpenRouter uses its web search plugin with the OpenRouter model chosen in the OpenRouter card (roughly $0.004 per result, billed by OpenRouter on top of the model cost). Needs the matching API key; without one, or if the search fails, the chat is still answered and a note says why the web was not used. Off by default.</p>
-          <label class="check"><input type="checkbox" id="set-webprivate"> Allow admins' pasted links to reach internal addresses (loopback, LAN). Other accounts are always blocked.</label>
+          <label class="check"><input type="checkbox" id="set-websearch"> Let the planner search the web</label>
+          <p class="hint">Claude or OpenRouter planner only. About $0.01 per search on Claude and about $0.004 per result on OpenRouter, counted against the task cap.</p>
           <div class="modal-foot"><button class="primary" id="set-save">Save defaults</button></div>
-        </div>
-        <div class="section-head"><h2>Background skills</h2><span class="sub" id="bgs-count"></span></div>
-        <div class="card">
-          <p class="hint">Instructions Outpost adds to a chat by itself when a message needs them, so a model knows how to handle files, Run code, tools and the cluster. They are not in the ＋ menu and cost no prompt tokens until one loads. Changes here apply to everyone. Each person adds to the house style with memory notes that start with <b>Style:</b> (Settings → Memory).</p>
-          <div id="bgs-list" class="mem-list"></div>
         </div>
         <div class="section-head"><h2>Running tasks</h2></div>
         <div class="card">
-          <label class="check"><input type="checkbox" id="set-autoresume"> Resume interrupted tasks on their own after a restart (local planner only; starts as soon as the task's node is back, waits up to 10 minutes)</label>
+          <label class="check"><input type="checkbox" id="set-autoresume"> Resume interrupted tasks after a restart</label>
+          <p class="hint">Local planner only. A task starts again as soon as its node is back, and waits up to 10 minutes for it.</p>
           <label for="set-bestofn">Best of N on local nodes</label>
           <select id="set-bestofn"><option value="hard">Hard subtasks (default)</option><option value="all">All subtasks</option><option value="off">Off</option></select>
           <p class="hint">When a subtask starts and two or more other nodes are idle with nothing waiting for them, up to two of them also write it. Copies that fail a quick syntax check are dropped and a judge node picks the best of the rest. Spare copies give up their node as soon as other work needs it. Local nodes only, so no Claude cost.</p>
-          <label class="check"><input type="checkbox" id="set-agent"> Agent mode: fixers and investigators read files, search, run commands and ask you questions, up to 30 tool calls and 20 minutes each. Off uses one request per fix.</label>
+          <label class="check"><input type="checkbox" id="set-agent"> Agent mode for fixes</label>
+          <p class="hint">Fixers and investigators read files, search, run commands and ask you questions, up to 30 tool calls and 20 minutes each. Off uses one request per fix.</p>
           <div class="modal-foot"><button class="primary" id="set-run-save">Save</button></div>
         </div>
         <div class="section-head"><h2>Project instructions (for everyone who has not set their own)</h2></div>
@@ -751,11 +771,66 @@
           <textarea id="set-instr" rows="6" maxlength="8000" placeholder="For example: Vendor all dependencies. No cgo. Keep the web UI vanilla JS."></textarea>
           <div class="modal-foot"><button class="primary" id="set-instr-save">Save instructions</button></div>
         </div>
-        <div class="section-head"><h2>Command sandbox</h2></div>
-        <div class="card">
-          <p class="hint">How nodes run the commands tasks send them (tests, builds, fixes). <b>Basic</b>: a command can only change files in its own job folder, sees a cleaned-up environment and has no special rights; the network stays open. <b>Strict</b>: basic, with the network off unless the step downloads packages, and a deny list for dangerous system calls. <b>Off</b>: commands run with the node's own rights, as before. Linux nodes only for now; Windows and macOS nodes run commands unsandboxed. A node can override this in its details on the Nodes page. If a build breaks and you suspect the sandbox, set it to Off to compare.</p>
-          <select id="set-sandbox"><option value="basic">Basic (recommended)</option><option value="strict">Strict</option><option value="off">Off</option></select>
-          <div class="modal-foot"><button class="primary" id="set-sandbox-save">Save</button></div>
+        </section>
+        <section class="set-sec" data-admin id="set-conn">
+          <h2 class="set-sec-title">Connections</h2>
+        <p class="hint">Outside services your chats can reach: MCP servers, machines over SSH and web APIs. Every call comes from the controller, never from a node, and only chats answered by a model on your nodes get them.</p>
+        <div class="section-head"><h2>Connectors</h2></div>
+        <div class="card" id="cn-card">
+          <p class="hint">Outside MCP servers your chats can use, for example a home automation hub or a notes app. Add the server's address (<code>https://…</code>) and, if it needs one, a header such as <code>Authorization: Bearer …</code>. Each tool asks the person first unless you set it to <b>Always</b>; a person turns a connector on per chat from the ＋ menu. Only chats answered by a model on your nodes get connector tools, so what a server returns never goes to a paid cloud model. The calls come from the controller, not from nodes.</p>
+          <div id="cn-list"></div>
+          <details class="cn-add"><summary>＋ Add a connector</summary>
+            <div class="row2">
+              <div><label for="cn-name">Name</label><input id="cn-name" placeholder="Home hub" autocomplete="off"></div>
+              <div><label for="cn-url">Address</label><input id="cn-url" placeholder="https://192.0.2.20:8123/mcp" autocomplete="off" spellcheck="false"></div>
+            </div>
+            <div class="row2">
+              <div><label for="cn-hname">Header name (optional)</label><input id="cn-hname" placeholder="Authorization" autocomplete="off" spellcheck="false"></div>
+              <div><label for="cn-hval">Header value (optional)</label><input id="cn-hval" type="password" placeholder="Bearer …" autocomplete="off"></div>
+            </div>
+            <div class="modal-foot"><button class="primary" id="cn-add">Add connector</button></div>
+          </details>
+        </div>
+        <div class="section-head"><h2>SSH servers</h2></div>
+        <div class="card" id="ss-card">
+          <p class="hint">Other machines an admin's chat may run commands on over SSH, for example a web server or a NAS. A chat runs a command only when you ask it to, and <b>every command shows a card you must approve first</b>; typing <code>/ssh web01 uptime</code> runs it at once. Only admins can use this, in their own chats answered by a model on your nodes. The connection comes from the controller; logins are stored encrypted there and are never sent to nodes or back to the browser. A command can do anything its user may do on that server, so sign in as a user with only the rights you need.</p>
+          <div id="ss-list"></div>
+          <details class="cn-add"><summary>＋ Add a server</summary>
+            <div class="row2">
+              <div><label for="ss-name">Name</label><input id="ss-name" placeholder="web01" autocomplete="off" spellcheck="false"></div>
+              <div><label for="ss-host">Address</label><input id="ss-host" placeholder="192.0.2.40 or server.example.local" autocomplete="off" spellcheck="false"></div>
+            </div>
+            <div class="row2">
+              <div><label for="ss-user">User</label><input id="ss-user" placeholder="admin" autocomplete="off" spellcheck="false"></div>
+              <div><label for="ss-port">Port</label><input id="ss-port" placeholder="22" inputmode="numeric" autocomplete="off"></div>
+            </div>
+            <div class="row2">
+              <div><label for="ss-auth">Sign in with</label><select id="ss-auth"><option value="key">A new key Outpost makes for this server (recommended)</option><option value="password">A password</option></select></div>
+              <div id="ss-pw-wrap" class="hidden"><label for="ss-pw">Password</label><input id="ss-pw" type="password" autocomplete="off"></div>
+            </div>
+            <div class="modal-foot"><button class="primary" id="ss-add">Add server</button></div>
+          </details>
+        </div>
+        <div class="section-head"><h2>HTTP APIs</h2></div>
+        <div class="card" id="ha-card">
+          <p class="hint">Web APIs an admin's chat may call with a saved token, such as Gitea, Forgejo, GitHub or Proxmox ("turn on Actions for repo X, start its build and tell me why it failed"). The controller adds the token to each request, so the model never sees it, and a request can only go to the address saved here. <b>Reading runs at once; anything that changes something (POST, PUT, PATCH, DELETE) shows a card you must approve first, every time.</b> Only admins can use this, in their own chats answered by a model on your nodes. Give each API a token with only the rights you need.</p>
+          <div id="ha-list"></div>
+          <details class="cn-add"><summary>＋ Add an API</summary>
+            <div class="row2">
+              <div><label for="ha-name">Name</label><input id="ha-name" placeholder="gitea" autocomplete="off" spellcheck="false"></div>
+              <div><label for="ha-kind">Kind</label><select id="ha-kind"><option value="gitea">Gitea or Forgejo</option><option value="github">GitHub</option><option value="proxmox">Proxmox VE</option><option value="other">Other (any header)</option></select></div>
+            </div>
+            <div class="row2">
+              <div><label for="ha-url">Address</label><input id="ha-url" placeholder="https://git.example.local" autocomplete="off" spellcheck="false"></div>
+              <div><label for="ha-token">Token</label><input id="ha-token" type="password" placeholder="the API token" autocomplete="off"></div>
+            </div>
+            <div class="row2 hidden" id="ha-hdr-wrap">
+              <div><label for="ha-hdr">Header that carries the token</label><input id="ha-hdr" placeholder="Authorization" autocomplete="off" spellcheck="false"></div>
+              <div></div>
+            </div>
+            <p class="hint" id="ha-kind-hint"></p>
+            <div class="modal-foot"><button class="primary" id="ha-add">Add API</button></div>
+          </details>
         </div>
         </section>
         <section class="set-sec" data-admin id="set-keys">
@@ -789,63 +864,6 @@
           <div class="btns u3"><input id="set-or-model" list="or-models" placeholder="For example: anthropic/claude-sonnet-5-5" autocomplete="off"><button id="set-or-model-save">Save model</button></div>
           <datalist id="or-models"></datalist>
         </div>
-        <div class="section-head"><h2>Connectors</h2></div>
-        <div class="card" id="cn-card">
-          <p class="hint">Outside MCP servers your chats can use, for example a home automation hub or a notes app. Add the server's address (<code>https://…</code>) and, if it needs one, a header such as <code>Authorization: Bearer …</code>. Each tool asks the person first unless you set it to <b>Always</b>; a person turns a connector on per chat from the ＋ menu. Only chats answered by a model on your nodes get connector tools, so what a server returns never goes to a paid cloud model. The calls come from the controller, not from nodes.</p>
-          <div id="cn-list"></div>
-          <div class="cn-add">
-            <div class="row2">
-              <div><label for="cn-name">Name</label><input id="cn-name" placeholder="Home hub" autocomplete="off"></div>
-              <div><label for="cn-url">Address</label><input id="cn-url" placeholder="https://192.0.2.20:8123/mcp" autocomplete="off" spellcheck="false"></div>
-            </div>
-            <div class="row2">
-              <div><label for="cn-hname">Header name (optional)</label><input id="cn-hname" placeholder="Authorization" autocomplete="off" spellcheck="false"></div>
-              <div><label for="cn-hval">Header value (optional)</label><input id="cn-hval" type="password" placeholder="Bearer …" autocomplete="off"></div>
-            </div>
-            <div class="modal-foot"><button class="primary" id="cn-add">Add connector</button></div>
-          </div>
-        </div>
-        <div class="section-head"><h2>SSH servers</h2></div>
-        <div class="card" id="ss-card">
-          <p class="hint">Other machines an admin's chat may run commands on over SSH, for example a web server or a NAS. A chat runs a command only when you ask it to, and <b>every command shows a card you must approve first</b>; typing <code>/ssh web01 uptime</code> runs it at once. Only admins can use this, in their own chats answered by a model on your nodes. The connection comes from the controller; logins are stored encrypted there and are never sent to nodes or back to the browser. A command can do anything its user may do on that server, so sign in as a user with only the rights you need.</p>
-          <div id="ss-list"></div>
-          <div class="cn-add">
-            <div class="row2">
-              <div><label for="ss-name">Name</label><input id="ss-name" placeholder="web01" autocomplete="off" spellcheck="false"></div>
-              <div><label for="ss-host">Address</label><input id="ss-host" placeholder="192.0.2.40 or server.example.local" autocomplete="off" spellcheck="false"></div>
-            </div>
-            <div class="row2">
-              <div><label for="ss-user">User</label><input id="ss-user" placeholder="admin" autocomplete="off" spellcheck="false"></div>
-              <div><label for="ss-port">Port</label><input id="ss-port" placeholder="22" inputmode="numeric" autocomplete="off"></div>
-            </div>
-            <div class="row2">
-              <div><label for="ss-auth">Sign in with</label><select id="ss-auth"><option value="key">A new key Outpost makes for this server (recommended)</option><option value="password">A password</option></select></div>
-              <div id="ss-pw-wrap" class="hidden"><label for="ss-pw">Password</label><input id="ss-pw" type="password" autocomplete="off"></div>
-            </div>
-            <div class="modal-foot"><button class="primary" id="ss-add">Add server</button></div>
-          </div>
-        </div>
-        <div class="section-head"><h2>HTTP APIs</h2></div>
-        <div class="card" id="ha-card">
-          <p class="hint">Web APIs an admin's chat may call with a saved token, such as Gitea, Forgejo, GitHub or Proxmox ("turn on Actions for repo X, start its build and tell me why it failed"). The controller adds the token to each request, so the model never sees it, and a request can only go to the address saved here. <b>Reading runs at once; anything that changes something (POST, PUT, PATCH, DELETE) shows a card you must approve first, every time.</b> Only admins can use this, in their own chats answered by a model on your nodes. Give each API a token with only the rights you need.</p>
-          <div id="ha-list"></div>
-          <div class="cn-add">
-            <div class="row2">
-              <div><label for="ha-name">Name</label><input id="ha-name" placeholder="gitea" autocomplete="off" spellcheck="false"></div>
-              <div><label for="ha-kind">Kind</label><select id="ha-kind"><option value="gitea">Gitea or Forgejo</option><option value="github">GitHub</option><option value="proxmox">Proxmox VE</option><option value="other">Other (any header)</option></select></div>
-            </div>
-            <div class="row2">
-              <div><label for="ha-url">Address</label><input id="ha-url" placeholder="https://git.example.local" autocomplete="off" spellcheck="false"></div>
-              <div><label for="ha-token">Token</label><input id="ha-token" type="password" placeholder="the API token" autocomplete="off"></div>
-            </div>
-            <div class="row2 hidden" id="ha-hdr-wrap">
-              <div><label for="ha-hdr">Header that carries the token</label><input id="ha-hdr" placeholder="Authorization" autocomplete="off" spellcheck="false"></div>
-              <div></div>
-            </div>
-            <p class="hint" id="ha-kind-hint"></p>
-            <div class="modal-foot"><button class="primary" id="ha-add">Add API</button></div>
-          </div>
-        </div>
         <div class="section-head"><h2>Hugging Face</h2></div>
         <div class="card">
           <p class="hint">Only needed for gated models (accept the model's license on huggingface.co first).</p>
@@ -871,8 +889,9 @@
         <div class="section-head"><h2>Model copies on the controller</h2></div>
         <div class="card">
           <p class="hint">A model you chose to store on the controller is sent to a node when it first needs it. By default the controller then frees its copy: the node keeps the model and other nodes copy it from there over the LAN. It stays in the library and can be downloaded again from Hugging Face.</p>
-          <label class="check"><input type="checkbox" id="set-keep-copies"> Keep the controller's copy as well</label>
-          <details class="u3"><summary>Advanced: where models are downloaded from</summary>
+          <details class="u3"><summary>Advanced: keep the controller's copy, download address</summary>
+            <label class="check"><input type="checkbox" id="set-keep-copies"> Keep the controller's copy as well</label>
+            <p class="hint">While Local-only mode is on, the controller's copy is always kept, because it could not be downloaded again.</p>
             <p class="hint">Empty means <code>huggingface.co</code>. Use another address if Hugging Face is slow or blocked where you are, or to download through a caching proxy. It must serve the same API and file paths as Hugging Face (a mirror does). Your Hugging Face token is only ever sent to huggingface.co. Downloads are still checked against their published SHA-256. The address comes from you, so use one you trust. Nodes on an older version cannot use it until they are updated.</p>
             <label for="set-model-source">Download models from</label>
             <input id="set-model-source" placeholder="https://huggingface.co" autocomplete="off" spellcheck="false">
@@ -916,15 +935,6 @@
         </section>
         <section class="set-sec" data-admin id="set-nodes">
           <h2 class="set-sec-title">Nodes</h2>
-        <div class="section-head"><h2>Node health colors</h2></div>
-        <div class="card">
-          <p class="hint">A node's health score adds up its disconnects (1 point each) and failed calls (2 points each) over the last 7 days. It turns <b>amber</b> at the first number and <b>red</b> at the second. Red nodes are given work last. The defaults are 5 and 15.</p>
-          <div class="row2">
-            <div><label for="set-health-amber">Amber from (points)</label><input id="set-health-amber" type="number" min="1" step="1" autocomplete="off"></div>
-            <div><label for="set-health-red">Red from (points)</label><input id="set-health-red" type="number" min="2" step="1" autocomplete="off"></div>
-          </div>
-          <div class="modal-foot"><button id="set-health-default">Use defaults</button><button class="primary" id="set-health-save">Save</button></div>
-        </div>
         <div class="section-head"><h2>Run models on this controller</h2></div>
         <div class="card">
           <label class="toggle"><input type="checkbox" id="set-localnode"> <span>Run a node on the controller's own machine</span></label>
@@ -941,6 +951,18 @@
           <label class="check"><input type="checkbox" id="set-autofree"> Free disk space automatically when a node runs out</label>
           <div class="modal-foot"><button class="primary" id="set-autofree-save">Save</button></div>
         </div>
+        <details class="set-adv">
+          <summary>Advanced</summary>
+        <div class="section-head"><h2>Node health colors</h2></div>
+        <div class="card">
+          <p class="hint">A node's health score adds up its disconnects (1 point each) and failed calls (2 points each) over the last 7 days. It turns <b>amber</b> at the first number and <b>red</b> at the second. Red nodes are given work last. The defaults are 5 and 15.</p>
+          <div class="row2">
+            <div><label for="set-health-amber">Amber from (points)</label><input id="set-health-amber" type="number" min="1" step="1" autocomplete="off"></div>
+            <div><label for="set-health-red">Red from (points)</label><input id="set-health-red" type="number" min="2" step="1" autocomplete="off"></div>
+          </div>
+          <div class="modal-foot"><button id="set-health-default">Use defaults</button><button class="primary" id="set-health-save">Save</button></div>
+        </div>
+        </details>
         </section>
         <section class="set-sec" data-admin id="set-pics">
           <h2 class="set-sec-title">Images</h2>
@@ -964,8 +986,10 @@
           <p class="hint">Outpost can look at a repository's releases on GitHub, GitLab, Gitea or Forgejo every 6 hours and download newer binaries for the controller and the platforms of your nodes. Each file is checked against the release's <code>SHA256SUMS</code> and must be an Outpost binary of that version before it is kept; it then appears in Details on the Nodes page like an uploaded one. <code>SHA256SUMS</code> catches damaged downloads, not a tampered repository, since the releases are unsigned. Only the version check and downloads go to that server; nothing about your cluster is sent. Rollback works as before.</p>
           <label for="set-ghrepo">Repository to trust for updates <span class="hint">(its web or clone address on any GitHub, GitLab, Gitea or Forgejo server, or owner/repo for github.com; empty uses the default)</span></label>
           <input id="set-ghrepo" placeholder="https://github.com/outpost-mp/outpost" autocomplete="off" spellcheck="false">
+          <details class="u3"><summary>Advanced: server type</summary>
           <label for="set-ghkind">Server type <span class="hint">(github.com, gitlab.com and codeberg.org are known by name; for your own server Outpost asks it, or pick it here)</span></label>
           <select id="set-ghkind"><option value="">Detect automatically</option><option value="github">GitHub or GitHub Enterprise</option><option value="gitlab">GitLab</option><option value="gitea">Gitea or Forgejo</option></select>
+          </details>
           <div id="set-ghrepo-http" class="note warn hidden"><b>This is a plain http:// address.</b> The token and the binaries travel unencrypted, and anyone on the network path could swap a binary and its <code>SHA256SUMS</code> together. Use it only for a server on a network you control; https:// is safer.</div>
           <div class="note warn"><b>Whoever controls this repository can supply the code that runs on your controller and every node.</b> Only enter a repository you own or fully trust.</div>
           <label for="set-ghtoken">Access token for a private repository <span class="hint">(optional) <span id="set-ghtoken-state"></span></span></label>
@@ -973,11 +997,11 @@
           <p class="hint">A read-only token for that one repository: on GitHub a fine-grained token with <em>Contents: Read-only</em>, on GitLab a personal or project token with the <em>read_api</em> scope, on Gitea or Forgejo a token with <em>read:repository</em>. It is stored encrypted on the controller, never sent to nodes, and only ever sent to that repository's server (<code>api.github.com</code> for github.com). Moving the repository to another server removes it. It is not shown again after saving. Leave it empty for a public repository.</p>
           <div id="set-ghtest-out" class="hint"></div>
           <label class="check"><input type="checkbox" id="set-ghupd"> Check for new releases and download them (on by default)</label>
-          <label for="set-ghhours">How often to check <span class="hint">(the Check now button on the Nodes page always works)</span></label>
-          <select id="set-ghhours"><option value="1">Every hour</option><option value="3">Every 3 hours</option><option value="6">Every 6 hours (default)</option><option value="12">Every 12 hours</option><option value="24">Daily</option><option value="168">Weekly</option></select>
           <label class="check"><input type="checkbox" id="set-ghauto"> Install them automatically: idle nodes update first, then the controller once no task is working. Off means you click Update everything on the Nodes page. After a rollback, the version you left is skipped.</label>
           <div class="modal-foot"><button class="primary" id="set-ghupd-save">Save</button></div>
         </div>
+        <details class="set-adv">
+          <summary>Advanced</summary>
         <div class="section-head"><h2>llama.cpp builds</h2></div>
         <div class="card">
           <p class="hint">llama.cpp, the program that runs the models, is not inside Outpost's binary, so it updates without an Outpost release. By default the controller installs llama.cpp's newest release on a node before each model load. A build that cannot start on a machine leaves that machine on the build it had, and a model that will not load on a build installed just for it sends the machine back to its previous build (the newer one is not tried there again for an hour).</p>
@@ -988,6 +1012,7 @@
           <div class="note warn"><b>Whatever this repository publishes runs on your nodes.</b> A repository must name its release files like llama.cpp's (<code>llama-&lt;tag&gt;-bin-ubuntu-x64.tar.gz</code> and so on). A node that cannot run a pinned build keeps the build it has.</div>
           <div class="modal-foot"><button class="primary" id="set-ll-save">Save</button></div>
         </div>
+        </details>
         </section>
         <section class="set-sec" data-admin id="set-maint">
           <h2 class="set-sec-title">Storage and backup</h2>
@@ -1031,6 +1056,10 @@
           <label class="check"><input type="checkbox" id="dg-tray" checked> Include tray logs</label>
           <label class="check"><input type="checkbox" id="dg-prompts"> Include task prompts (they may describe private code)</label>
           <div class="modal-foot"><button class="primary" id="dg-download">Download diagnostics</button></div>
+        </div>
+        <div class="section-head"><h2>Setup steps</h2></div>
+        <div class="card set-row">
+          <span><b>Setup steps</b> <span class="muted">· name, where models live, first node, starter model, privacy and updates</span></span><button class="small" id="wiz-again">Run setup again</button>
         </div>
         </section>
         </div>

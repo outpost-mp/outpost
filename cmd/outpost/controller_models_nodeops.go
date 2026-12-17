@@ -570,12 +570,12 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, nc *nodeC
 }
 
 // freeControllerCopy drops the controller's stored copy of a model once a node reports holding it, unless
-// Settings → Models says to keep copies. The node becomes the seed (other nodes copy from it over the LAN) and
+// Settings → Models says to keep copies or Local-only mode is on. The node becomes the seed (other nodes copy from it over the LAN) and
 // the model stays in the library as a download from Hugging Face. Only a model with a Hugging Face source is
 // ever stored on the controller, so nothing is lost that cannot be fetched again.
 func (c *Controller) freeControllerCopy(nodeID, name string) {
 	c.mu.Lock()
-	keep := c.settings.KeepModelCopies
+	keep := c.settings.KeepModelCopies || c.settings.LocalOnly // Local-only mode: a freed copy could not be downloaded again
 	m := c.models[name]
 	stored := m != nil && m.Storage != "direct" && m.Status == "ready" && m.Repo != "" && m.Share == "" // a network folder is the library: kept
 	for id, op := range c.nodeOps {                                                                     // another node is still being sent this model from the controller's files

@@ -733,7 +733,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .draft-row { display: flex; align-items: center; gap: 10px; margin: 6px 0 0; }
 .draft-row .hint { margin: 0; }
 .nv-grp { margin: 16px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .7px; color: var(--muted); font-weight: 600; }
-.nv-box, .nv-list { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.nv-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .nv-row { display: grid; grid-template-columns: 220px minmax(0, 1fr) 200px 92px 230px; gap: 16px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .nv-row { cursor: pointer; } .nv-row:hover { background: var(--tint); } .nv-row.open { border-bottom: 0; background: var(--tint); }
 .nv-box > :last-child { border-bottom: 0; }
@@ -743,11 +743,6 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .nv-acts { display: flex; justify-content: flex-end; gap: 6px; }
 .nv-chev { background: none; border: 0; box-shadow: none; font-size: 18px; line-height: 1; padding: 2px 10px; color: var(--muted); }
 .nv-row:hover .nv-chev, .nv-chev:focus-visible { color: var(--ink); }
-.nv-split { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; align-items: start; }
-.nv-list { position: sticky; top: 14px; }
-.nv-item { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; white-space: normal; }
-.nv-item:last-child { border-bottom: 0; } .nv-item.on { background: var(--tint); }
-.nv-item .nv-grow { display: flex; flex-direction: column; }
 .nv-right { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; width: 96px; flex: none; }
 /* Nodes details panel (nodes.js renderNodeDrawer): fixed on the right, below dialogs (.overlay z 20). */
 .nd { position: fixed; top: 0; right: 0; bottom: 0; width: min(540px, 100vw); z-index: 15; overflow-y: auto; overscroll-behavior: contain; background: var(--bg); border-left: 1px solid var(--line); box-shadow: -10px 0 30px rgba(0, 0, 0, .14); }
@@ -844,7 +839,6 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
   .nv-row:not(.dn) .nv-c1 .nv-sub { overflow-wrap: anywhere; }
   .nv-row:not(.dn) > .nv-min { padding-left: 28px; } .nv-row:not(.dn) > .nv-min > .nv-ell { white-space: normal; overflow-wrap: anywhere; }
   .nv-row:not(.dn) .nv-acts { justify-content: flex-start; flex-wrap: wrap; padding-left: 28px; }
-  .nv-split { grid-template-columns: 1fr; } .nv-list { position: static; }
   .nv-toggle button { padding: 5px 8px; }
   .nd { box-shadow: none; border-left: 0; } .nd-head { padding: 10px 12px; } .nd-body { padding: 12px; }
 }
@@ -2521,7 +2515,7 @@ body.wiz-on { overflow: hidden; }
 /* Settings → Models → Model folders on the network */
 #set-share-path { flex: 1; min-width: 220px; }
 #set-share-name { width: 180px; }
-/* Background skills card (Settings → Tasks) */
+/* Background skills card (Settings → Chat) */
 .bgs-off .mem-t > div:first-child { color: var(--muted); }
 .mem-acts .check { margin: 0; font-size: 12px; align-self: center; }
 .bgs-def pre { max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
@@ -2581,3 +2575,10 @@ body.wiz-on { overflow: hidden; }
   .chat-main.chat-fresh .chat-msgs > .chat-pick { margin-bottom: 0; }
   .chat-main.chat-fresh #chat-node { display: none; }
 }
+
+/* Settings: rarely needed cards sit in one "Advanced" fold at the end of a section; add forms fold under their list. */
+.set-adv { margin-top: 18px; }
+.set-adv > summary { cursor: pointer; color: var(--muted); font-weight: 600; padding: 6px 0; }
+.set-adv[open] > summary { color: var(--ink); }
+details.cn-add > summary { cursor: pointer; color: var(--accent); font-weight: 600; width: fit-content; }
+details.cn-add[open] > summary { margin-bottom: 4px; }

@@ -167,7 +167,7 @@ function palSource() {
     { t: 'Theme: dark', k: 'action', run: () => { $('set-theme').value = 'dark'; $('set-theme').dispatchEvent(new Event('change')); } },
     { t: 'Theme: same as the system', k: 'action', run: () => { $('set-theme').value = ''; $('set-theme').dispatchEvent(new Event('change')); } },
   ];
-  (state ? state.nodes : []).forEach((n) => items.push({ t: nodeName(n), k: 'node', sub: n.online ? (n.heartbeat && n.heartbeat.loaded_model) || 'online' : 'offline', run: () => { nodeSel = n.id; nodeView = showDetailed ? 'detail' : 'list'; nodeDrawer = nodeView === 'list' ? n.id : null; location.hash = '#/nodes'; renderNodes(); } }));
+  (state ? state.nodes : []).forEach((n) => items.push({ t: nodeName(n), k: 'node', sub: n.online ? (n.heartbeat && n.heartbeat.loaded_model) || 'online' : 'offline', run: () => { nodeView = 'list'; nodeDrawer = n.id; location.hash = '#/nodes'; renderNodes(); } }));
   (tasks || []).forEach((t) => items.push({ t: t.title || 'Task', k: 'task', sub: statusWord(t), run: go('#/tasks/' + t.id) }));
   (projects || []).forEach((p) => items.push({ t: p.name, k: 'project', run: go('#/projects/' + p.id) }));
   sideChats.forEach((c) => items.push({ t: c.title || 'Chat', k: 'chat', run: go(chatHref(c)) }));
@@ -354,7 +354,6 @@ document.addEventListener('click', async (e) => {
       case 'node-detail': openNodeDrawer(id); return; // List row or its Details button: the details panel
       case 'node-drawer-go': if (id) openNodeDrawer(id); return;
       case 'node-drawer-close': closeNodeDrawer(); return;
-      case 'node-select': nodeSel = id; renderNodes(); return;
       case 'node-view': setNodeView(el.dataset.nodeView); return;
       case 'cat-filter': catFilter = el.dataset.catFilter; renderModels(); return;
       case 'cat-all': catAll = true; renderModels(); return;

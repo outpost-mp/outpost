@@ -128,11 +128,11 @@ func (ct *clusterTools) apiRequestTool(ctx context.Context, a map[string]any) (s
 		}
 		switch {
 		case api != nil && api.NoChat:
-			return "The API " + api.Name + " is switched off for chats (Settings → API keys → HTTP APIs).", false
+			return "The API " + api.Name + " is switched off for chats (Settings → Connections → HTTP APIs).", false
 		case api != nil:
-			return "The certificate of " + api.Name + " has not been trusted yet. An admin does that under Settings → API keys → HTTP APIs.", false
+			return "The certificate of " + api.Name + " has not been trusted yet. An admin does that under Settings → Connections → HTTP APIs.", false
 		case len(names) == 0:
-			return "No web API is saved that chats may use. An admin adds one under Settings → API keys → HTTP APIs.", false
+			return "No web API is saved that chats may use. An admin adds one under Settings → Connections → HTTP APIs.", false
 		}
 		return "There is no saved API called \"" + clipText(name, 60) + "\". Saved APIs: " + strings.Join(names, ", ") + ". Use one of these names exactly.", false
 	}

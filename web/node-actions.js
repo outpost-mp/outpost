@@ -133,7 +133,7 @@ function nodeHistoryBox(n) {
       nkEv[n.id] = { ...(had || { list: [] }), at: Date.now(), busy: true };
       api(`/api/nodes/${encodeURIComponent(n.id)}/events`).then((r) => { nkEv[n.id] = { at: Date.now(), list: r.events || [] }; })
         .catch((e) => { nkEv[n.id] = { at: Date.now(), list: [], err: e.message }; })
-        .finally(() => { if (nodeDrawer === n.id || (nodeView === 'detail' && nodeSel === n.id)) renderNodes(); });
+        .finally(() => { if (nodeDrawer === n.id) renderNodes(); });
     }
   }
   const cur = nkEv[n.id];

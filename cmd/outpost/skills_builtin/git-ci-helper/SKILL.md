@@ -7,7 +7,7 @@ description: Use when asked to check, start or fix a CI build or workflow run, r
 
 Outpost reaches a Git server through **api_request** (a saved Gitea, Forgejo or GitHub API; the token is
 added for you) and a build machine through **ssh_run** (a saved SSH server). An admin saves both in
-**Settings → API keys**. If neither tool is in your tool list, say so and stop.
+**Settings → Connections**. If neither tool is in your tool list, say so and stop.
 
 ## Find before you act
 

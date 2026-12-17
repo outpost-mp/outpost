@@ -20,10 +20,10 @@ function benchLine(n, loaded, ready) {
   return `<div class="sub wrap u15" title="Benchmark when the model loaded, then a rolling average of real subtasks">${txt}${rerun}${serve ? ` <span class="muted">· ${serve}</span>` : ''}</div>`;
 }
 
-// Nodes page views: List (grouped rows, details panel on the right) and the optional Detailed list
-// (short list on the left, the selected node's full card on the right). The old Grid view is gone.
-const NODE_VIEWS = ['list', 'detail', 'settings']; // settings: the Settings table (nodesettings.js)
-let nodeView = 'list', nodeSel = null, nodeLabel = '';
+// Nodes page views: List (grouped rows, details panel on the right) and the Settings table
+// (every node's settings in one table). The old Grid and Detailed list views are gone.
+const NODE_VIEWS = ['list', 'settings']; // settings: the Settings table (nodesettings.js)
+let nodeView = 'list', nodeLabel = '';
 let nodeQuery = '', nodeChip = 'all', nodeSort = 'status';
 try { const v = localStorage.getItem('outpost.nodeSort'); if (['status', 'name', 'speed'].includes(v)) nodeSort = v; } catch (e) { /* storage blocked */ }
 // Clusters of NODE_FILTER_MIN nodes or more get the filter bar and the compact cards and rows.
@@ -45,15 +45,10 @@ function nodeUpdChip(n) {
   return { chip: `<span class="upd-chip${cls}" title="${u && u.state === 'failed' ? esc(u.error || '') : n.update_to ? 'Update to v' + esc(n.update_to) + ' available' : ''}">${esc(t)}</span>`, bar: pct == null ? '' : `<div class="upd-cardprog">${bar(pct, 'good')}</div>` };
 }
 let nodeDrawer = null; // node whose details panel is open over the List view
-// The Detailed list is optional (Settings → Display and alerts); kept in this browser only.
-let showDetailed = false;
-try { showDetailed = localStorage.getItem('outpost.detailedList') === '1'; } catch (e) { /* storage blocked */ }
-// A saved view that no longer exists (the removed Grid) is dropped, so everyone lands on the List.
+// A saved view that no longer exists (the removed Grid and Detailed list) is dropped, so everyone lands on the List.
 try { const v = localStorage.getItem('outpost.nodeView'); if (NODE_VIEWS.includes(v)) nodeView = v; else if (v) localStorage.removeItem('outpost.nodeView'); } catch (e) { /* storage blocked */ }
-if (nodeView === 'detail' && !showDetailed) nodeView = 'list';
 function setNodeView(v) {
   if (!NODE_VIEWS.includes(v)) return;
-  if (v === 'detail' && !showDetailed) v = 'list';
   nodeView = v;
   try { localStorage.setItem('outpost.nodeView', v); } catch (e) { /* storage blocked */ }
   renderNodes();
@@ -149,21 +144,7 @@ function nodeListView(nodes, dense) {
   return groups.filter((g) => g[1].length).map(([t, ns]) => `<div class="nv-grp">${t} · ${ns.length}${nkGroupBox(ns)}</div><div class="nv-box${dense ? ' dense' : ''}">${dense ? head : ''}${ns.map((n) => nodeRow(n, dense)).join('')}</div>`).join('');
 }
 
-function nodeDetailView(nodes) {
-  const rank = { bad: 0, warn: 1, info: 2, '': 3, off: 4 };
-  const sorted = [...nodes].sort((a, b) => rank[nodeFacts(a).worst] - rank[nodeFacts(b).worst]);
-  if (!nodeSel || !nodes.some((n) => n.id === nodeSel)) nodeSel = sorted[0].id;
-  const sel = nodeById(nodeSel);
-  const list = sorted.map((n) => {
-    const f = nodeFacts(n);
-    return `<button class="nv-item nv-s-${f.worst}${n.id === nodeSel ? ' on' : ''}" data-act="node-select" data-id="${n.id}">
-      <span class="dot ${f.dot}"></span><span class="nv-min nv-grow"><b>${esc(nodeName(n))}</b><span class="sub nv-sub nv-ell">${n.lending_to ? 'Lending to ' + esc(n.lending_to) : f.loaded ? esc(f.loaded) : !n.online ? (n.asleep_since ? asleepWord(n) : 'Offline') : 'No model'}</span></span>
-      <span class="nv-right">${nvTps(f)}<span>${nvChips(f)}</span></span></button>`;
-  }).join('');
-  return `<div class="nv-split"><div class="nv-list">${list}</div>
-    <div class="nv-pane">${nodeCard(sel)}${nodeJobs(sel)}</div></div>`;
-}
-// nodeJobs lists a node's latest jobs, under its full card (Detailed list and the details panel).
+// nodeJobs lists a node's latest jobs, under its full card in the details panel.
 function nodeJobs(n) {
   const jobs = (state.jobs || []).filter((j) => j.node_id === n.id || (!j.node_id && j.node_name === nodeName(n))).slice(0, 6);
   return `<div class="section-head"><h2>Recent jobs on ${esc(nodeName(n))}</h2></div>
@@ -227,9 +208,6 @@ function renderNodes() {
   const nodes = state.nodes;
   const online = nodes.filter((n) => n.online).length;
   setHTML('node-count', nodes.length ? `${online} of ${nodes.length} online` : '');
-  if (nodeView === 'detail' && !showDetailed) nodeView = 'list';
-  // List / Settings always; Detailed list only when it is turned on in Settings.
-  const dt = document.querySelector('#node-view-toggle [data-node-view="detail"]'); if (dt) dt.hidden = !showDetailed;
   document.querySelectorAll('[data-node-view]').forEach((b) => b.classList.toggle('on', b.dataset.nodeView === nodeView));
   if (!nodes.length) { setHTML('node-summary', ''); $('node-filter').classList.add('hidden'); setHTML('nodes', `<div class="empty u16">No nodes yet. Click <b>Add node</b> to get the install command.</div>`); return; }
   const labels = state.labels || [];
@@ -247,7 +225,7 @@ function renderNodes() {
   renderNodeFilter(nodes, rows, labels, dense);
   setHTML('node-summary', clusterSummary(nodes));
   const body = !shown.length ? `<div class="empty u16">No nodes match. <button class="small" data-act="node-clear">Clear filters</button></div>`
-    : nodeView === 'detail' ? nodeDetailView(shown) : nodeView === 'settings' ? nodeSettingsTable(shown) : nodeListView(shown, dense);
+    : nodeView === 'settings' ? nodeSettingsTable(shown) : nodeListView(shown, dense);
   setHTML('nodes', chips + toolRecBanners() + (filtering && shown.length ? `<div class="sub nf-count">Showing ${shown.length} of ${nodes.length} nodes · <a href="#" data-act="node-clear">Clear filters</a></div>` : '') + body);
   renderNodeDrawer(shown);
   renderNodeBulk(shown);
@@ -255,8 +233,7 @@ function renderNodes() {
   renderNodeSettings();
 }
 
-// List details panel: clicking a row opens its full node card (the same nodeCard the Detailed list
-// shows) in a panel on the right, so the list stays in view.
+// List details panel: clicking a row opens its full node card in a panel on the right, so the list stays in view.
 // Not modal: clicking another row switches the panel to that node.
 function openNodeDrawer(id) {
   const was = nodeDrawer;
@@ -517,7 +494,7 @@ function nodeCard(n, simple) {
   const stored = (h.models || []);
   const inUse = new Set([loaded, n.load_prefs && n.load_prefs.name].filter(Boolean));
   const needsVulkan = h.os === 'linux' && ((h.gpus || []).some((g) => g.vendor !== 'apple') || (h.integrated_gpus || []).length) && !h.vulkan_available;
-  // The settings lines below show in the full card (Detailed list) only; the details panel moves them to All settings.
+  // The settings lines below showed in the old full card only; the details panel (simple) moves them to All settings.
   const vllmSet = simple ? '' : `      <div class="sub u15" title="vLLM takes minutes to start again, so a vLLM model stays loaded unless you turn this on. The wait is the same as for llama.cpp models on this node.">Unloads when idle: ${n.engine_idle ? `${esc(n.idle_unload_effective || '1h')} · <a href="#" data-act="idle" data-id="${n.id}">change</a> · ` : 'off for vLLM · '}<a href="#" data-act="engine-idle" data-id="${n.id}" data-on="${n.engine_idle ? '' : '1'}">${n.engine_idle ? 'turn off' : 'turn on'}</a></div>
       ${keepFreeLine(n, h)}`;
   const llamaSet = simple ? '' : `      ${n.online ? `<div class="sub u15">Unloads when idle: ${esc(n.idle_unload_effective || '1h')}${n.idle_unload ? '' : ' (default)'} · <a href="#" data-act="idle" data-id="${n.id}">change</a></div>` : ''}

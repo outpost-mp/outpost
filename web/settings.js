@@ -97,7 +97,6 @@ async function loadSettings() {
   $('set-ghtoken').value = ''; $('set-ghtest-out').textContent = '';
   $('set-ghtoken-state').innerHTML = settings.github_token_set ? '<span class="st-done">· token set</span>' : '<span class="muted">· not set</span>';
   $('set-ghupd').checked = settings.github_updates !== false; $('set-ghauto').checked = !!settings.github_auto_install;
-  { const sel = $('set-ghhours'), h = String(settings.github_check_hours || 6); if (![...sel.options].some(o => o.value === h)) sel.add(new Option('Every ' + h + ' hours', h)); sel.value = h; }
   $('set-idle').value = settings.idle_unload || '';
   if (document.activeElement !== $('set-kvcache')) $('set-kvcache').value = settings.kv_cache || 'keep';
   if (document.activeElement !== $('set-health-amber')) $('set-health-amber').value = settings.health_amber || 5;
@@ -312,7 +311,7 @@ $('set-hf-save').onclick = () => { const v = $('set-hf').value.trim(); if (!v) r
 $('set-hf-clear').onclick = () => saveSettings({ hf_token: '' }, 'Token removed');
 $('set-instr-save').onclick = () => saveSettings({ instructions: $('set-instr').value }, 'Instructions saved');
 $('set-ghupd-save').onclick = async () => {
-  const body = { github_updates: $('set-ghupd').checked, github_auto_install: $('set-ghauto').checked, github_check_hours: +$('set-ghhours').value, github_repo: $('set-ghrepo').value.trim(), update_host_kind: $('set-ghkind').value };
+  const body = { github_updates: $('set-ghupd').checked, github_auto_install: $('set-ghauto').checked, github_repo: $('set-ghrepo').value.trim(), update_host_kind: $('set-ghkind').value };
   const norm = (u) => u.toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').replace(/(\.git)?\/*$/, '');
   const cur = settings.github_repo || settings.github_repo_default || '';
   if (body.github_repo && norm(body.github_repo) !== norm(cur) && !await askConfirm('Trust ' + body.github_repo + ' to supply updates for this controller and all nodes?' + (settings.github_token_set && !$('set-ghtoken').value.trim() ? ' If it is on another server, the saved access token is removed.' : ''))) return;
@@ -348,13 +347,6 @@ $('set-theme').addEventListener('change', () => {
 });
 try { $('set-chatkey').checked = chatCtrlSend(); } catch (e) {}
 $('set-chatkey').addEventListener('change', () => { chatSendKeySet($('set-chatkey').checked); toast($('set-chatkey').checked ? 'Chat: Ctrl+Enter sends' : 'Chat: Enter sends'); });
-try { $('set-detailed').checked = showDetailed; } catch (e) {}
-$('set-detailed').addEventListener('change', () => {
-  showDetailed = $('set-detailed').checked;
-  try { localStorage.setItem('outpost.detailedList', showDetailed ? '1' : '0'); } catch (e) {}
-  if (!showDetailed && nodeView === 'detail') setNodeView('list'); else if (state) renderNodes();
-  toast(showDetailed ? 'Detailed list view shown on the Nodes page' : 'Detailed list view hidden');
-});
 $('set-localnode').addEventListener('change', () => saveSettings({ local_node: $('set-localnode').checked }, $('set-localnode').checked ? 'Starting the node on this controller' : 'Built-in node stopped'));
 // Phoning home (ownnet.go): Off, On or Per chat.
 const OWNNET_HINT = {
@@ -500,7 +492,8 @@ $('brand-reset').onclick = async () => {
   if (settings) applyBrand({ name: settings.instance_name, accent: settings.instance_accent });
 };
 
-['set-save', 'set-run-save', 'set-autofree-save'].forEach(autosaveCard);
+$('set-chat-save').onclick = () => $('set-save').onclick(); // the Chat card's switches travel with the planner defaults
+['set-save', 'set-chat-save', 'set-run-save', 'set-autofree-save'].forEach(autosaveCard);
 
 // uaShort turns a browser's user-agent string into "Firefox on Windows"; the full string stays in the tooltip.
 function uaShort(ua) {
