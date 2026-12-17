@@ -123,8 +123,8 @@ function renderEnergy(e, d) {
   $('sp-energy').classList.toggle('hidden', !e);
   if (!e) return;
   const fmt = (k) => (k >= 10 ? k.toFixed(1) : k.toFixed(2)) + ' kWh';
-  const rows = e.nodes.map((n) => `<tr><td>${esc(n.name)}</td><td class="r">${fmt(n.kwh)}</td>${e.price_per_kwh ? `<td class="r">${(n.kwh * e.price_per_kwh).toFixed(2)}</td>` : ''}</tr>`).join('');
-  setHTML('sp-energy-body', `<p><b>${fmt(e.kwh)}</b>${e.price_per_kwh ? ` · about <b>${e.cost.toFixed(2)}</b> at ${e.price_per_kwh} per kWh` : ''} <span class="sub">${esc(monthLabel(d.month))}, measured on the nodes that report power</span></p>
+  const rows = e.nodes.map((n) => `<tr><td>${esc(n.name)}</td><td class="r">${fmt(n.kwh)}</td>${e.price_per_kwh ? `<td class="r">$${(n.kwh * e.price_per_kwh).toFixed(2)}</td>` : ''}</tr>`).join('');
+  setHTML('sp-energy-body', `<p><b>${fmt(e.kwh)}</b>${e.price_per_kwh ? ` · about <b>$${e.cost.toFixed(2)}</b> at $${e.price_per_kwh} per kWh` : ''} <span class="sub">${esc(monthLabel(d.month))}, measured on the nodes that report power</span></p>
     ${rows ? `<div class="table-wrap"><table><thead><tr><th>Node</th><th class="r">Energy</th>${e.price_per_kwh ? '<th class="r">Cost</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="sub">Nothing measured yet. Nodes report power every few seconds where they can.</p>'}
     <p class="hint">An estimate and a floor: it counts graphics cards that report power (NVIDIA, and AMD or Intel on Linux) and the CPU on Linux, not the board, disks, fans or the power supply's losses.${d.current && e.no_sensor && e.no_sensor.length ? ` Not measured now: ${esc(e.no_sensor.join(', '))} (no power sensor readable).` : ''}</p>`);
   const kin = $('sp-kwh');
