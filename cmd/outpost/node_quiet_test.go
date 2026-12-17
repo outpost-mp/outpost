@@ -87,6 +87,7 @@ var otherStarts = map[string]string{
 	"node_lnp_darwin.go":        "macOS helper for the Local Network prompt",
 	"node_sleep_linux.go":       "systemctl suspend and rtcwake",
 	"node_toolinstall.go":       "apt and dpkg, on an admin's click",
+	"node_pylibs.go":            "uv pip install of the Excel and Word packages for Run code (sandbox.QuietEnv)",
 	"node_engine_owner_unix.go": "", "node_engine_owner_windows.go": "",
 }
 

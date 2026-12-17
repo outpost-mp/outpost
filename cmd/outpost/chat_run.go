@@ -221,6 +221,9 @@ func (r *codeRunner) tool() (agentTool, bool) {
 		"Write files the user should get (charts as PNG or SVG, CSV, text) into the out/ folder; files written there are in out/ again for the next run in this answer. "+
 		"Go: a single main package file. Python: only the standard library and what the machine has installed; to start Python from inside a program use sys.executable (there may be no \"python\" command).",
 		strings.Join(langs, ", "), int(chatRunTimeout.Seconds()))
+	if r.stub == nil && len(r.c.pyLibsFirstOnly(r.langs()["python"])) > 0 {
+		desc += " In Python, openpyxl (Excel) and python-docx (Word, imported as docx) are installed: use them for .xlsx and .docx files instead of building the zip by hand."
+	}
 	if len(r.names) > 0 {
 		desc += " The user's attached files are at: " + strings.Join(r.names, ", ") + " (a name ending in .txt is the text Outpost read from the file of the same name; to change a file, write its new version to out/, by editing it or by building it again)."
 	}
@@ -301,6 +304,9 @@ func (r *codeRunner) exec(ctx context.Context, run *CodeRun, tool, file string) 
 			res.Files = append(res.Files, FileEntry{Path: "out/" + name, Bytes: int64(len(data)), InlineB64: base64.StdEncoding.EncodeToString(data)})
 		}
 		return r.report(run, out, &res, "")
+	}
+	if tool == "python" {
+		nodes = r.c.pyLibsFirst(nodes)
 	}
 	node := r.c.leastBusy(nodes)
 	run.Node = r.c.nodeLabel(node)

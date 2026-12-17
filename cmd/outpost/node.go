@@ -86,6 +86,7 @@ type Node struct {
 	problem     string          // why connecting fails, when the tray can help (node_lnp.go)
 	lnpAsked    time.Time       // last time the macOS Local Network prompt was requested
 	tools       toolCache
+	pyLibs      pyLibsState // the Excel and Word packages for Run code (node_pylibs.go)
 	peer        peerState
 	artifacts   map[string]string // "<job>/<path>" -> file on disk, served to the controller
 	freedNote   string            // last automatic disk cleanup, shown on the node card
@@ -1187,6 +1188,15 @@ func (n *Node) runJob(jd JobDispatch) {
 	defer releaseCache() // after finish: the task's cache stays until the task ends
 	mode := n.sandboxMode()
 
+	if pp := n.pyLibsEnv(spec.Argv, spec.Env); pp != "" { // the Excel and Word packages, for a job that starts Python
+		env := map[string]string{"PYTHONPATH": pp}
+		for k, v := range spec.Env {
+			if k != "PYTHONPATH" {
+				env[k] = v
+			}
+		}
+		spec.Env = env
+	}
 	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = append(n.execEnv(), n.cacheEnv(cacheDir, true)...)
