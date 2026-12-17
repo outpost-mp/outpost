@@ -15,9 +15,11 @@ name: Promote dev to main
 #     token may not push those; with the secret the push is made with it);
 #   - with the promote token, it does not change anything under .github/ unless a person started this run with
 #     allow_sensitive (older commits from before such a change still go through at night);
-#   - with the repository variable OUTPOST_REQUIRE_LAB set to "true", the lab posted lab/update = success on it.
-# It cannot run the lab update test (that lab is not reachable from GitHub). Without OUTPOST_REQUIRE_LAB it only
-# reports the lab/update status in the run summary (see testing/lab_status.py).
+#   - with the repository variable OUTPOST_REQUIRE_LAB set to "true", the lab posted lab/update = success or
+#     lab/features = success on it, and lab/features did not fail there (the update stage is run by hand; the read-only
+#     run follows every dev build, so it is the one a nightly promotion can count on).
+# It cannot run the lab itself (that lab is not reachable from GitHub). Without OUTPOST_REQUIRE_LAB it only
+# reports the lab statuses in the run summary (see testing/lab_status.py).
 # A promotion that changes only documentation moves main but publishes no release.
 on:
   schedule:
@@ -35,7 +37,7 @@ on:
         description: With allow_sensitive, the full dev commit whose .github/ diff you read; nothing newer is promoted, and the run fails if that commit is not ready
         default: ''
       skip_lab:
-        description: Promote even though the lab update test has not passed (only matters when OUTPOST_REQUIRE_LAB is true)
+        description: Promote even though the lab has not passed (only matters when OUTPOST_REQUIRE_LAB is true)
         type: boolean
         default: false
 
@@ -149,12 +151,17 @@ jobs:
             # The lab gate (documentation-only promotions publish no release and skip it; off until the repository variable
             # OUTPOST_REQUIRE_LAB is "true"): the lab posts the commit status lab/update = success on a dev commit after its update
             # stage passed with the controller on that dev build (testing/lab_status.py, run by .gitea/workflows/lab.yml).
-            LAB=$(gh api "repos/$GITHUB_REPOSITORY/commits/$C/status" --jq '[.statuses[]|select(.context=="lab/update")]|first|.state // "none"' 2>/dev/null || echo unknown)
-            if [ "$REQUIRE_LAB" = true ] && [ "$CODE" -gt 0 ] && [ "$LAB" != success ]; then
+            # The read-only run (lab/features) is posted for every dev build without a person; it counts as well, so the gate
+            # can be on without a hand-run update stage for every commit. The combined status keeps the newest of each context.
+            LABS=$(gh api "repos/$GITHUB_REPOSITORY/commits/$C/status" --jq '[.statuses[]|select(.context=="lab/update" or .context=="lab/features")|"\(.context)=\(.state)"]|join(" ")' 2>/dev/null || echo unknown)
+            LAB=${LABS:-none}
+            LAB_OK=false
+            case " $LABS " in *" lab/features=failure "*|*" lab/features=error "*) ;; *" lab/update=success "*|*" lab/features=success "*) LAB_OK=true ;; esac
+            if [ "$REQUIRE_LAB" = true ] && [ "$CODE" -gt 0 ] && [ "$LAB_OK" != true ]; then
               if [ "$SKIP_LAB" = true ]; then
-                echo "::warning::skip_lab is set: promoting without the lab update test (lab/update is '$LAB' on $C)."
+                echo "::warning::skip_lab is set: promoting without a passed lab run (lab statuses on $C: $LAB)."
               else
-                echo "$S: the lab has not passed its update test on it (lab/update is '$LAB')."
+                echo "$S: the lab has not passed on it (lab statuses: $LAB)."
                 continue
               fi
             fi
@@ -185,7 +192,7 @@ jobs:
           fi
           if [ "$REQUIRE_LAB" != true ] && [ "$CODE" -gt 0 ]; then
             # Report-only: show what the lab said about this commit without letting it decide anything.
-            note "Lab update test on $PICK: $LAB (report only; promotion is not gated by it. Set the repository variable OUTPOST_REQUIRE_LAB to true to require it.)"
+            note "Lab on $PICK: $LAB (report only; promotion is not gated by it. Set the repository variable OUTPOST_REQUIRE_LAB to true to require it.)"
           fi
           # Fast-forward only (checked above): git refuses anything else, so main never gets a commit dev lacks.
           git push origin "$PICK:refs/heads/main"

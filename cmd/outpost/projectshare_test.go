@@ -14,6 +14,7 @@ import (
 func shareFixture(t *testing.T) (*Controller, func(who, method, path, body string) (int, string)) {
 	t.Helper()
 	c := authTestController(t)
+	retireTasksAtCleanup(t, c)
 	pw := adminRecord{Algo: "pbkdf2-sha256", Iter: 1000, Salt: "s", Hash: "h"}
 	for _, id := range []string{"uB", "uC", "uD"} {
 		c.users = append(c.users, &User{ID: id, Name: "Name" + id, Role: roleUser, Created: c.users[0].Created, Pw: pw})
@@ -268,7 +269,8 @@ func TestMemberChatBlocksStartMemberTasks(t *testing.T) {
 		t.Fatalf("task not started: %+v", msg)
 	}
 	c.mu.Lock()
-	owner := c.tasks[msg.Tasks[0]].Owner
+	started := c.tasks[msg.Tasks[0]]
+	owner := started.Owner
 	c.mu.Unlock()
 	if !owns("uB", owner) {
 		t.Fatalf("the member's task belongs to %q, not the member", owner)

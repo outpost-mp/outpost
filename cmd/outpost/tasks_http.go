@@ -249,7 +249,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 		t.repo = proj.repoDir()
 		t.Seeded = len(listRepo(t.repo)) > 0
 	}
-	if err := os.MkdirAll(t.repoDir(), 0o755); err != nil {
+	if err := t.makeDirs(); err != nil {
 		return nil, 500, err
 	}
 	if err := c.applyAttachments(t, files); err != nil {
@@ -278,6 +278,16 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	c.mu.Unlock()
 	c.startTask(t, c.planTask)
 	return t, 200, nil
+}
+
+// makeDirs creates the task's own folder and its working files folder. For a project task the working files
+// are the project's, somewhere else, so the task's own folder (where task.json is saved) must be made by name:
+// without it every save failed until a later step happened to create the folder, and a restart lost the task.
+func (t *Task) makeDirs() error {
+	if err := os.MkdirAll(t.dir, 0o755); err != nil {
+		return err
+	}
+	return os.MkdirAll(t.repoDir(), 0o755)
 }
 
 // isCloudPlanner reports whether a planner is billed per call (and so has a cap).

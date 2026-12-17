@@ -367,7 +367,8 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open], details.holders[open]').forEach((d) => { d.open = false; }); });
 // Long help text: .clamp shows two lines and a "More" link appears when the text is cut.
 function clampHints() {
-  document.querySelectorAll('[data-page=models] > p.hint, .set-main p.hint').forEach((p) => p.classList.add('clamp'));
+  // Help text that holds a link stays whole: a link on a folded-away line cannot be clicked (seen in Firefox, whose wider text put one there).
+  document.querySelectorAll('[data-page=models] > p.hint, .set-main p.hint').forEach((p) => { if (!p.querySelector('a')) p.classList.add('clamp'); });
   document.querySelectorAll('.clamp:not([data-cl])').forEach((el) => {
     if (!el.offsetParent) return; // hidden page or section: measure when it shows
     el.dataset.cl = '1';
