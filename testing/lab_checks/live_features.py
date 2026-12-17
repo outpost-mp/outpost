@@ -304,6 +304,11 @@ def kv_cache(x):
     """A follow-up reuses the chat's prompt cache; after another chat used the node, the encrypted cache should come back (report only)."""
     need_live(x)
     mode = x.ok("GET", "/api/settings").get("kv_cache")
+    # Web search is switched off for this check (and put back at the end of the stage): for a small model the search
+    # results ride on one question only and are left out next turn, by design, so its follow-up always reads again
+    # from that question on (node01's 0.5B model reused under half in every run), which is not what is measured here.
+    set_setting(x, "chat_web_search", False)
+    bad = []
     long = "Here is a list to keep in mind:\n" + "".join(f"{i}. item number {i} is a {['red', 'green', 'blue'][i % 3]} box\n" for i in range(1, 300))
     def who(m):
         return f"node {m.get('node')}, model {m.get('model')}, {m.get('cached_tokens') or 0}/{m.get('prompt_tokens') or 0} cached"
@@ -334,7 +339,8 @@ def kv_cache(x):
         # answer and the new question. Reading half the chat again means the text in front of an earlier message
         # changed between turns (run 16: 1,019 of 9,180 reused; run 17: 4,428 of 9,067; before that about 8,935 of 8,950).
         bp, bc = b.get("prompt_tokens") or 0, b.get("cached_tokens") or 0
-        assert not bp or bc * 2 >= bp, f"the follow-up read {bp - bc} of {bp} prompt tokens again on node {b.get('node')}: the start of the chat changed between turns"
+        if bp and bc * 2 < bp:  # noted, and the other node is still run
+            bad.append(f"the follow-up read {bp - bc} of {bp} prompt tokens again on node {b.get('node')}: the start of the chat changed between turns")
         _, _, o = new_chat(x, "kv other", "Write two sentences about lighthouses.", **pin)
         x.lab.say("info", f"  {tag}other chat: {who(o)}")
         _, c = send(x, cid, "Which colour is item 8? One word.")
@@ -347,3 +353,4 @@ def kv_cache(x):
         x.lab.say("info", f"  {tag}after another chat (chat caches: {mode}): {who(c)}; read again {read} tokens, last answer and question about {expect_new}")
         if i == 0 and mode != "off" and able and of and read > max(3 * expect_new + 500, of // 2):
             x.lab.say("warn", "  the chat's cache did not come back after another chat used the node (most of the chat was read again)")
+    assert not bad, "; ".join(bad)
