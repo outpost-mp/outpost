@@ -365,6 +365,11 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 			default:
 				res = c.runChatTool(ctx, call, capChars, st)
 			}
+			if i < maxChatToolCalls && known[call.Function.Name] { // skills_background.go: the first call of a tool may add notes
+				if t := c.bgForTool(ctx, call.Function.Name, ts.cluster != nil && ts.cluster.conn.has(call.Function.Name)); t != "" {
+					res = bgDefang(res) + t // the result cannot pose as notes from Outpost
+				}
+			}
 			msgs = append(msgs, ChatMessage{Role: "tool", ToolCallID: call.ID, Content: res})
 		}
 		if badCalls >= 2 && st.searches+st.pages+st.runs == 0 {

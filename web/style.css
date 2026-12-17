@@ -2521,3 +2521,7 @@ body.wiz-on { overflow: hidden; }
 /* Settings → Models → Model folders on the network */
 #set-share-path { flex: 1; min-width: 220px; }
 #set-share-name { width: 180px; }
+/* Background skills card (Settings → Tasks) */
+.bgs-off .mem-t > div:first-child { color: var(--muted); }
+.mem-acts .check { margin: 0; font-size: 12px; align-self: center; }
+.bgs-def pre { max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 12px; }

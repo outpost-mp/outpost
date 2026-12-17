@@ -621,6 +621,17 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	}
 	ch.saveLocked()
 	skillID, owner := lastUserSkill(ch.Messages), ch.Owner
+	bg := &bgReq{uid: ownerID(ch.Owner), project: ch.ProjectID != ""} // skills_background.go: what the background skills look at
+	users := 0
+	for i := len(ch.Messages) - 1; i >= 0; i-- {
+		if m := ch.Messages[i]; m.Role == "user" {
+			if users == 0 {
+				bg.text, bg.docs = m.Text, len(m.Docs) > 0
+			}
+			users++
+		}
+	}
+	bg.first = users == 1
 	ch.mu.Unlock()
 	scope := offerScope{chat: ch}
 	cloud := false // the project's cloud planner answers (chat_project.go)
@@ -648,6 +659,8 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		ch.mu.Unlock()
 		taskLive.changed("chat_" + ch.ID)
 	})
+	bg.runOn = run != nil
+	ctx = context.WithValue(ctx, bgKey{}, bg)
 	outFlag := &outsideFlag{}
 	ctx = context.WithValue(ctx, outsideKey{}, outFlag) // set by whatever reads outside text in this answer
 	go func() {
@@ -941,7 +954,21 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			}
 		}
 	}
-	out, note, err = c.chatAnswer(ctx, chatID, infer, loaded, hist, pre, ctxTok, maxOut, run, ct, pj)
+	// skills_background.go: notes next to the newest message, sized to this model. They go in ask, the request;
+	// hist stays as the person wrote it, because the memory question reads it.
+	ask := hist
+	if bg := bgFrom(ctx); bg != nil {
+		bg.start(smallModel(loaded), ct != nil && !ct.noCluster, ct != nil && !ct.noCluster && (ct.sshOffered() || ct.apiOffered()))
+		bg.model, bg.ctxTok, bg.tps, bg.used = strings.TrimSuffix(filepath.Base(loaded), ".gguf"), ctxTok, c.nodeSpeed(node), chatChars(hist)
+		if last := len(hist) - 1; last > 0 && hist[last].Role == "user" {
+			if t := c.bgForMessage(bg, (ctxTok-maxOut)*3); t != "" {
+				ask = append([]ChatMessage(nil), hist...)
+				ask[last].Content = bgDefang(ask[last].Content) // an attached document cannot pose as notes
+				ask[last].addFront(t)                           // keeps the person's own part marked, for the chat cache
+			}
+		}
+	}
+	out, note, err = c.chatAnswer(ctx, chatID, infer, loaded, ask, pre, ctxTok, maxOut, run, ct, pj)
 	note = joinNotes(note, thinkNote)
 	note = joinNotes(note, contNote)
 	note = joinNotes(note, sumNote)
@@ -990,7 +1017,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			// (the shorter prompt below always fits), and the node must report what
 			// it reused (an attached server does not).
 			hb := c.hbOf(node)
-			if len(sent.Messages) > 0 && sentOut != nil && strings.TrimSpace(sentOut.Text) != "" && len(sentOut.ToolCalls) == 0 &&
+			if !bgFrom(ctx).added() && len(sent.Messages) > 0 && sentOut != nil && strings.TrimSpace(sentOut.Text) != "" && len(sentOut.ToolCalls) == 0 &&
 				(!withTools || (c.memRide.ok(node, sentOut.Model) && hb != nil && hb.Engine == "" &&
 					sentOut.PromptTokens+sentOut.OutputTokens+chatChars(spec.Messages)/3+spec.Params.MaxTokens+256 <= ctxTok)) {
 				from, said, same = sent.Messages, sentOut.Text, true

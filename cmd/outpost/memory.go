@@ -114,7 +114,12 @@ func (c *Controller) memoryPrompt(owner, project string) string {
 	if !c.memoryOn() {
 		return ""
 	}
-	facts := c.mem().forScope(owner, project)
+	var facts []string
+	for _, f := range c.mem().forScope(owner, project) {
+		if _, style := styleNote(f); !style { // Style: notes go in the house style block (skills_background.go)
+			facts = append(facts, f)
+		}
+	}
 	if len(facts) == 0 {
 		return ""
 	}
@@ -135,7 +140,7 @@ func (c *Controller) taskMemory(t *Task) string {
 	return c.memoryPrompt(t.Owner, project)
 }
 
-const memorySuggestSystem = `You help an assistant remember durable facts about its owner across conversations. Read the owner's messages below. If they state one lasting fact about themselves, their setup, their projects or how they want answers (for example "I use Go 1.26", "the home lab runs Gitea", "answer briefly"), reply with that fact as one short sentence in the third person ("Uses Go 1.26."). Do not suggest anything about this one question, temporary details, secrets, passwords, keys, or anything already in the list of known facts. If there is nothing worth remembering, reply with exactly NONE.`
+const memorySuggestSystem = `You help an assistant remember durable facts about its owner across conversations. Read the owner's messages below. If they state one lasting fact about themselves, their setup, their projects or how they want answers (for example "I use Go 1.26", "the home lab runs Gitea", "answer briefly"), reply with that fact as one short sentence in the third person ("Uses Go 1.26."). If the fact is about how they want answers written (length, format, units or tone), start it with "Style: " ("Style: Short answers, code first."). Do not suggest anything about this one question, temporary details, secrets, passwords, keys, or anything already in the list of known facts. If there is nothing worth remembering, reply with exactly NONE.`
 
 // memoryOnChat turns the memory question into a continuation of the chat just
 // answered (the same messages, the answer, then the question) instead of a
@@ -266,7 +271,11 @@ func (c *Controller) handleListMemory(w http.ResponseWriter, r *http.Request) {
 	for _, m := range list {
 		chars += len(m.Text) + 3
 	}
-	writeJSON(w, 200, map[string]any{"memories": list, "tokens": (chars + 3) / 4})
+	style, on := c.bgText(bgHouseStyle) // the cluster's house style, which this person's Style: notes add to (skills_background.go)
+	if !on {
+		style = ""
+	}
+	writeJSON(w, 200, map[string]any{"memories": list, "tokens": (chars + 3) / 4, "house_style": style})
 }
 
 type memoryReq struct {

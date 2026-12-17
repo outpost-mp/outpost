@@ -538,6 +538,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	c.mcpRoutes(mux)
 	c.memoryRoutes(mux) // memory.go
 	c.skillRoutes(mux)  // skills_http.go
+	c.bgRoutes(mux)     // skills_background.go
 	c.imageRoutes(mux)
 	c.cadRoutes(mux)
 	mux.HandleFunc("GET /api/tasks", c.auth(c.handleListTasks))
