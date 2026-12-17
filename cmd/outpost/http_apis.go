@@ -690,6 +690,9 @@ func apiPrepare(ar *apiRequest) (send []byte, shown string, err error) {
 	if ar.Accept != "" && (len(ar.Accept) > 200 || apiCheckText(ar.Accept) != nil || strings.ContainsAny(ar.Accept, "\r\n")) {
 		return nil, "", errors.New("the accept value is not a media type")
 	}
+	if s, ok := ar.Body.(string); ok && strings.TrimSpace(s) == "" {
+		ar.Body = nil // "" is what small models send for "no body"
+	}
 	if ar.Body == nil {
 		if len(ar.Base64) > 0 {
 			return nil, "", errors.New("encode_base64 names fields of a body, but there is no body")
@@ -755,7 +758,15 @@ type apiResult struct {
 	Truncated   bool   // the reply was longer than apiMaxReply
 }
 
+// apiNoReply is an error from the exchange itself: the connection failed, the time ran out or the reply could
+// not be read. The request may have reached the server all the same, so for a write nobody may say (or log)
+// that it was not sent.
+type apiNoReply struct{ err error }
+
+func (e *apiNoReply) Error() string { return e.err.Error() }
+
 // apiDo sends one checked request. An error means nothing usable came back; an HTTP error status is a result.
+// An *apiNoReply error means the request may have been sent; every other error means it was not.
 func (c *Controller) apiDo(ctx context.Context, a *HTTPAPI, ar *apiRequest) (*apiResult, error) {
 	send, _, err := apiPrepare(ar)
 	if err != nil {
@@ -832,12 +843,12 @@ func (c *Controller) apiDo(ctx context.Context, a *HTTPAPI, ar *apiRequest) (*ap
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		return nil, errors.New(apiScrub(err.Error(), scrub))
+		return nil, &apiNoReply{errors.New(apiScrub(err.Error(), scrub))}
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, apiMaxReply+1))
 	if err != nil && len(body) == 0 {
-		return nil, errors.New(apiScrub(err.Error(), scrub))
+		return nil, &apiNoReply{errors.New(apiScrub(err.Error(), scrub))}
 	}
 	res := &apiResult{Status: resp.StatusCode, StatusText: http.StatusText(resp.StatusCode), ContentType: clipText(apiScrub(resp.Header.Get("Content-Type"), scrub), 200), Bytes: len(body)}
 	if len(body) > apiMaxReply {

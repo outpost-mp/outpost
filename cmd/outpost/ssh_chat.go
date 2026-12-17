@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -113,7 +114,11 @@ func (ct *clusterTools) sshRunTool(ctx context.Context, server, command string, 
 		how = "typed"
 	}
 	if err != nil {
-		c.auditAs(ct.uid, ct.user.Name, "", "ssh.run", sshAuditText(s.Name, "not run: "+clipText(err.Error(), 80), command))
+		c.auditAs(ct.uid, ct.user.Name, "", "ssh.run", sshAuditText(s.Name, sshFailOutcome(err), command))
+		if errors.Is(err, errSSHStopped) {
+			ct.note("Stopped on " + s.Name + ": " + clipText(command, 80))
+			return "On " + s.Name + ": " + err.Error() + ". It may have changed something there before it was stopped.", false
+		}
 		ct.note("Could not run on " + s.Name + ": " + clipText(command, 80))
 		return "Could not run it on " + s.Name + ": " + err.Error(), false
 	}

@@ -544,3 +544,26 @@ func TestAPIScrubForms(t *testing.T) {
 		}
 	}
 }
+
+// An error from the exchange itself (here: the server is gone) is marked as "no reply", because a request cut
+// off by a time limit may have been carried out; an error from before it (an untrusted certificate) is not.
+func TestAPINoReplyIsNotNotSent(t *testing.T) {
+	c, srv, do := apiFixture(t)
+	id := apiAddTrusted(t, srv, do, "gitea")
+	a := c.apiByID(id)
+	srv.Close()
+	_, err := c.apiDo(context.Background(), a, &apiRequest{Method: "POST", Path: "/repos", Body: map[string]any{"name": "x"}, Timeout: 5 * time.Second})
+	var nr *apiNoReply
+	if err == nil || !errors.As(err, &nr) {
+		t.Fatalf("a failed exchange: %v, want an apiNoReply error", err)
+	}
+	a.Pending = "ab"
+	if _, err := c.apiDo(context.Background(), a, &apiRequest{Method: "POST", Path: "/repos", Body: map[string]any{"name": "x"}}); err == nil || errors.As(err, &nr) {
+		t.Fatalf("an untrusted certificate: %v, want a plain error (nothing was sent)", err)
+	}
+	// "" is what small models send for "no body": a read with it is not refused.
+	req := &apiRequest{Method: "GET", Path: "/user", Body: " "}
+	if send, shown, err := apiPrepare(req); err != nil || send != nil || shown != "" {
+		t.Fatalf("an empty text body on a GET: %q %q %v", send, shown, err)
+	}
+}

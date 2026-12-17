@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -175,9 +176,19 @@ func (ct *clusterTools) apiRequestTool(ctx context.Context, a map[string]any) (s
 		how = "you allowed it"
 	}
 	if err != nil {
-		c.auditAs(ct.uid, ct.user.Name, "", "api.request", apiAuditText(api.Name, req.Method, req.Path, "not sent: "+clipText(err.Error(), 80), shown))
+		// Only an error from before the exchange means nothing was sent. A failed exchange (a time limit, a
+		// dropped connection) may have reached the server, so neither the log nor the model is told otherwise.
+		outcome, text := "not sent: ", "Could not send it to "+api.Name+": "+err.Error()
+		var nr *apiNoReply
+		if errors.As(err, &nr) {
+			outcome, text = "no reply: ", "No reply from "+api.Name+": "+err.Error()
+			if !read {
+				text += ". The request may still have reached the API: read (GET) to check whether the change happened before you send it again."
+			}
+		}
+		c.auditAs(ct.uid, ct.user.Name, "", "api.request", apiAuditText(api.Name, req.Method, req.Path, outcome+clipText(err.Error(), 80), shown))
 		ct.note("Could not reach " + api.Name + ": " + req.Method + " " + clipText(req.Path, 80))
-		return "Could not send it to " + api.Name + ": " + err.Error(), false
+		return text, false
 	}
 	c.auditAs(ct.uid, ct.user.Name, "", "api.request", apiAuditText(api.Name, req.Method, req.Path, fmt.Sprintf("HTTP %d, chat, %s", res.Status, how), shown))
 	ct.note(fmt.Sprintf("%s %s %s (HTTP %d)", api.Name, req.Method, clipText(req.Path, 80), res.Status))
