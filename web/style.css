@@ -2563,7 +2563,8 @@ body.wiz-on { overflow: hidden; }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
 :where(.overlay) { animation: fade-in var(--t-fast) ease-out; }
 :where(.overlay) > .modal { animation: pop-in var(--t-pop) var(--ease-out); }
-:where(.ctx-menu) { animation: menu-in var(--t-fast) var(--ease-out); }
+/* not .group-sub: on a phone it is a sheet fixed to the bottom edge, and a lift would leave a gap under it */
+:where(.ctx-menu:not(.group-sub)) { animation: menu-in var(--t-fast) var(--ease-out); }
 :where(.acct-menu, .plus-menu, .sh-pop) { animation: menu-up var(--t-fast) var(--ease-out); }
 #toast { animation: toast-in var(--t-pop) var(--ease-out); }
 @media (prefers-reduced-motion: reduce) {
