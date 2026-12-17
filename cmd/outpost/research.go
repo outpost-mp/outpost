@@ -366,5 +366,5 @@ func researchNote(r *ResearchRun) string {
 			done++
 		}
 	}
-	return fmt.Sprintf("Research draft: %d of %d sub-questions answered on %d node(s), %d search(es), %d page(s) read. Check the sources before relying on it.", done, len(r.Lanes), len(nodes), searches, pages)
+	return fmt.Sprintf("Research draft: %d of %d sub-questions answered on %s, %s, %s read. Check the sources before relying on it.", done, len(r.Lanes), countOf(len(nodes), "node"), countOf(searches, "search"), countOf(pages, "page"))
 }

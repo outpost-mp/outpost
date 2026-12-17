@@ -492,7 +492,7 @@ func resultText(t *Task) string {
 	case "passed":
 		s = "Done, and the tests pass."
 	case "failing":
-		s = fmt.Sprintf("Done, but the tests still fail after %d fix round(s). The last test output is below.", t.FixRounds)
+		s = fmt.Sprintf("Done, but the tests still fail after %s. The last test output is below.", countOf(t.FixRounds, "fix round"))
 	case "skipped":
 		if t.Plan != nil && t.Plan.TestCommand != "" {
 			s = "Done. The tests were not run because no node could run commands (see the task log)."
@@ -504,9 +504,9 @@ func resultText(t *Task) string {
 	default:
 		s = "Done."
 	}
-	extra := []string{fmt.Sprintf("%d subtask(s)", n)}
+	extra := []string{countOf(n, "subtask")}
 	if t.FixRounds > 0 && t.TestStatus == "passed" {
-		extra = append(extra, fmt.Sprintf("%d fix round(s)", t.FixRounds))
+		extra = append(extra, countOf(t.FixRounds, "fix round"))
 	}
 	if t.CostUSD > 0 {
 		extra = append(extra, "Cloud model cost so far "+fmtUSD(t.CostUSD))

@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -379,6 +380,18 @@ func plural(n int) string {
 		return ""
 	}
 	return "s"
+}
+
+// countOf writes a count with its noun in the right number: "1 subtask", "3 subtasks", "2 searches".
+// Text a person reads uses this, never "subtask(s)".
+func countOf(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	if strings.HasSuffix(noun, "ch") || strings.HasSuffix(noun, "s") {
+		return strconv.Itoa(n) + " " + noun + "es"
+	}
+	return strconv.Itoa(n) + " " + noun + "s"
 }
 
 // ---------- downloads ----------

@@ -153,10 +153,12 @@ function palSource() {
   const go = (h) => () => { location.hash = h; };
   const sec = (href) => () => { location.hash = '#/settings'; setTimeout(() => { const a = document.querySelector(`#set-nav a[href="${href}"]`); if (a) a.click(); }, 150); };
   const items = [
-    { t: 'New task', k: 'page', run: () => openTaskForm({}) }, { t: 'New image', k: 'page', run: go('#/image') }, { t: 'New 3D model', k: 'page', run: go('#/cad') }, { t: 'Chat', k: 'page', run: go('#/chat') },
-    { t: 'New chat', k: 'action', run: () => $('chat-new').click() },
-    { t: 'Projects', k: 'page', run: go('#/projects') }, { t: 'Nodes', k: 'page', run: go('#/nodes') },
-    { t: 'Models', k: 'page', run: go('#/models') }, { t: 'Updates', k: 'page', run: go('#/updates') }, { t: 'Spending', k: 'page', run: go('#/spending') },
+    { t: 'New chat', k: 'action', run: () => { location.hash = '#/chat'; setTimeout(() => $('chat-new').click(), 0); } },
+    { t: 'New task', k: 'action', run: () => openTaskForm({}) }, { t: 'New image', k: 'page', run: go('#/image') }, { t: 'New 3D model', k: 'page', run: go('#/cad') },
+    { t: 'Chat', k: 'page', run: go('#/chat') }, { t: 'Projects', k: 'page', run: go('#/projects') }, { t: 'Artifacts', k: 'page', run: go('#/stash') },
+    { t: 'Skills', k: 'page', run: go('#/skills') }, { t: 'Scheduled', k: 'page', run: go('#/scheduled') }, { t: 'Nodes', k: 'page', run: go('#/nodes') },
+    { t: 'Models', k: 'page', run: go('#/models') }, { t: 'Spending', k: 'page', run: go('#/spending') },
+    ...(!$('nav-users').classList.contains('hidden') ? [{ t: 'Users', k: 'page', run: go('#/users') }] : []),
     { t: 'Settings', k: 'page', run: go('#/settings') },
     ...[...document.querySelectorAll('#set-nav a')].map((a) => ({ t: 'Settings: ' + a.textContent, k: 'page', run: sec(a.getAttribute('href')) })),
     { t: 'Check cluster', k: 'action', run: () => { location.hash = '#/nodes'; setTimeout(() => $('btn-check').click(), 150); } },
@@ -167,7 +169,8 @@ function palSource() {
   ];
   (state ? state.nodes : []).forEach((n) => items.push({ t: nodeName(n), k: 'node', sub: n.online ? (n.heartbeat && n.heartbeat.loaded_model) || 'online' : 'offline', run: () => { nodeSel = n.id; nodeView = showDetailed ? 'detail' : 'list'; nodeDrawer = nodeView === 'list' ? n.id : null; location.hash = '#/nodes'; renderNodes(); } }));
   (tasks || []).forEach((t) => items.push({ t: t.title || 'Task', k: 'task', sub: statusWord(t), run: go('#/tasks/' + t.id) }));
-  (projects || []).forEach((p) => items.push({ t: p.name, k: 'project', run: go('#/projects') }));
+  (projects || []).forEach((p) => items.push({ t: p.name, k: 'project', run: go('#/projects/' + p.id) }));
+  sideChats.forEach((c) => items.push({ t: c.title || 'Chat', k: 'chat', run: go(chatHref(c)) }));
   (state && state.templates || []).forEach((tp) => items.push({ t: 'Run saved task: ' + tp.name, k: 'action', run: () => templateAction('tpl-run', tp.id).catch((e) => toast(e.message)) }));
   return items;
 }
@@ -175,7 +178,7 @@ function palRender() {
   const q = $('pal-q').value.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
   const all = palSource();
   palItems = (words.length ? all.filter((i) => { const h = (i.t + ' ' + i.k + ' ' + (i.sub || '')).toLowerCase(); return words.every((w) => h.includes(w)); })
-    : all.filter((i) => i.k === 'page' && !i.t.startsWith('Settings:') || i.k === 'task').slice(0, 14)).slice(0, 40);
+    : all.filter((i) => i.k === 'page' && !i.t.startsWith('Settings:') || i.k === 'task' || i.k === 'chat').slice(0, 20)).slice(0, 40);
   if (q.length > 1) palItems.push({ t: `Search task and chat text for “${$('pal-q').value.trim()}”`, k: 'search', run: () => sideSearch($('pal-q').value.trim()) });
   palSel = Math.min(palSel, Math.max(0, palItems.length - 1));
   setHTML('pal-list', palItems.length ? palItems.map((i, n) => `<div class="pal-item${n === palSel ? ' on' : ''}" role="option" id="pal-${n}" aria-selected="${n === palSel}" data-pal="${n}"><span class="pal-k">${esc(i.k)}</span><span class="nv-grow nv-ell">${esc(i.t)}</span>${i.sub ? `<span class="sub">${esc(i.sub)}</span>` : ''}</div>`).join('') : '<div class="pal-empty muted">Nothing matches.</div>');

@@ -85,7 +85,7 @@ func (c *Controller) chatSearchBrief(ctx context.Context, chatID string, hist []
 	if viaOR {
 		note = fmt.Sprintf("Searched the web through OpenRouter (%s).", fmtUSD(resp.CostUSD))
 	} else {
-		note = fmt.Sprintf("Searched the web (%d search(es), %s).", resp.WebSearches, fmtUSD(resp.CostUSD))
+		note = fmt.Sprintf("Searched the web (%s, %s).", countOf(resp.WebSearches, "search"), fmtUSD(resp.CostUSD))
 	}
 	return "Web search results (from a research helper, with sources; cite the URLs when you use them):\n" + text, note
 }

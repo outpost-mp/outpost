@@ -87,6 +87,7 @@ All colors come from the `:root` variables in `style.css`: `--bg --panel --ink -
 - **Confirm** every delete, restore, rollback, restart and bulk action. Do not confirm saves or toggles.
 - **Unsaved edits** in a settings form or a draft are guarded by `guard.js` (leaving the page asks first).
 - **Keyboard:** every action has a keyboard path. Menus open with Shift+F10, F2 renames, Del deletes, Esc closes the top-most dialog or pane, Ctrl+K opens the command palette.
+- **Motion:** quiet and short. Controls ease between states in 120 ms, and dialogs, menus and toasts arrive in 120 to 160 ms; the rules are the zero-weight "Feel" block at the end of `style.css`, so a new control gets them without any CSS of its own. Do not animate anything that redraws on a server push (a list row, a menu inside one): it would flicker. Wrap any new animation in `prefers-reduced-motion`. A hovered or pressed button is tinted by that block; do not add a one-off hover color.
 - **Live updates:** state arrives by server push; do not add timers that redraw a whole page, and keep scroll position and open details when a list redraws.
 
 ## 5. Responsive

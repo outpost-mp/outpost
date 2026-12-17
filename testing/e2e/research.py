@@ -41,7 +41,7 @@ async def main():
         ans = await pg.inner_text(".chat-answer .chat-text")
         assert "Short answer" in ans and "[1] https://example.org/" in ans, ans
         sub = await pg.inner_text(".chat-answer .sub")
-        assert "Research draft: 3 of 3 sub-questions answered on 1 node(s), 3 search(es)" in sub, sub
+        assert "Research draft: 3 of 3 sub-questions answered on 1 node, 3 searches" in sub, sub
         await pg.click(".rs-rec summary")
         await pg.click(".rs-rec .rs-lane >> nth=0 >> summary")
         assert "example.org" in await pg.inner_text(".rs-rec .rs-find >> nth=0")
