@@ -13,7 +13,7 @@ the status token it says so and exits 0, so the lab run stays green and promotio
 The controller must be running a dev build (v<x.y.z>-dev.<n>, a prerelease of this repository); a stable
 or hand-uploaded version has no dev commit to mark and is skipped.
 """
-import hashlib, json, os, re, socket, ssl, sys, urllib.parse, urllib.request
+import hashlib, json, os, re, socket, ssl, sys, urllib.error, urllib.parse, urllib.request
 
 REPO = os.environ.get("OUTPOST_GITHUB_REPO", "outpost-mp/outpost")
 API = os.environ.get("OUTPOST_GITHUB_API", "https://api.github.com").rstrip("/")
@@ -58,7 +58,15 @@ def main():
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-[a-z0-9-]{1,12}\.[0-9]+", version):
         print(f"the lab controller runs {version!r}, not a dev build; no status posted")
         return 0
-    ref = http(f"{API}/repos/{REPO}/git/ref/tags/v{version}")
+    try:
+        ref = http(f"{API}/repos/{REPO}/git/ref/tags/v{version}")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        # Old dev tags are removed after a release. A cluster still on such a build has no commit to mark;
+        # that says nothing about the run, so it must not turn the run red.
+        print(f"the tag v{version} is no longer on GitHub (old dev builds are removed after a release); no status posted")
+        return 0
     obj = ref["object"]
     sha = obj["sha"]
     if obj["type"] == "tag":  # an annotated tag points at the commit through one more object
