@@ -26,6 +26,7 @@ var outboundReviewed = map[string]string{
 	"cmd/outpost/node_toolinstall.go": "apt-get download: refused in local-only mode",
 	"cmd/outpost/projects_git.go":     "git remote: host checked with netguard.CheckHost",
 	"cmd/outpost/ssh_servers.go":      "SSH to servers an admin saved: dialer wrapped with netguard.DialContext",
+	"cmd/outpost/http_apis.go":        "web APIs an admin saved: every dial goes through netguard.DialContext (apiDial)",
 	"cmd/outpost/weblookup.go":        "web look-ups: dialer wrapped with netguard.DialContext",
 	"cmd/outpost/wol.go":              "Wake-on-LAN broadcast on the local network",
 	"transfer/link.go":                "link test between cluster nodes, pinned peers on the local network",
