@@ -89,7 +89,12 @@ def recall_memory(x):
     r = x.ok("POST", "/api/memory", {"text": f"{x.name}: the owner's favourite tea is lapsang souchong"})
     mid = r.get("id") or (r.get("memory") or {}).get("id")
     x.later(lambda: x.call("DELETE", f"/api/memory/{mid}"), "delete memory")
-    _, _, a = new_chat(x, "memory", "What is my favourite tea? Answer in a few words.")
+    try:
+        _, _, a = new_chat(x, "memory", "What is my favourite tea? Answer in a few words.")
+    finally:
+        # Gone before the next check: a memory left until the end of the stage rode along in every later chat of
+        # the admin (and not of the plain account), so the two were not tested alike.
+        x.call("DELETE", f"/api/memory/{mid}")
     expect(a, "lapsang")
 
 
