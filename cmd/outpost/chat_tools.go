@@ -146,9 +146,9 @@ func (s *webStats) note() string {
 	if engine == "" {
 		engine = "the web"
 	}
-	n := fmt.Sprintf("Searched the web with %s (%d search(es)", engine, s.searches)
+	n := fmt.Sprintf("Searched the web with %s (%s", engine, countOf(s.searches, "search"))
 	if s.pages > 0 {
-		n += fmt.Sprintf(", %d page(s) read", s.pages)
+		n += ", " + countOf(s.pages, "page") + " read"
 	}
 	return n + ")." + s.problemSuffix()
 }

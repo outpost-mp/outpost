@@ -41,7 +41,7 @@ func TestResearchFindings(t *testing.T) {
 		t.Fatalf("sources:\n%s", src)
 	}
 	lanes[0].Node, lanes[2].Node, lanes[0].Status, lanes[2].Status, lanes[0].Searches = "a", "b", "done", "done", 3
-	if n := researchNote(&ResearchRun{Lanes: lanes}); !strings.Contains(n, "2 of 3 sub-questions answered on 2 node(s), 3 search(es)") {
+	if n := researchNote(&ResearchRun{Lanes: lanes}); !strings.Contains(n, "2 of 3 sub-questions answered on 2 nodes, 3 searches") {
 		t.Fatal(n)
 	}
 }

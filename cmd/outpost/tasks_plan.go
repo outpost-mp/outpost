@@ -168,7 +168,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			t.Status = "awaiting_answers"
 			t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "questions", Questions: qs, Text: strings.TrimSpace(ask.Note)})
 			t.mu.Unlock()
-			c.notifyTask(t, "question", fmt.Sprintf("The planner has %d question(s) for you.", len(qs)))
+			c.notifyTask(t, "question", fmt.Sprintf("The planner has %s for you.", countOf(len(qs), "question")))
 			t.logf("info", "The planner has %d question(s) before planning.", len(qs))
 			return
 		}
