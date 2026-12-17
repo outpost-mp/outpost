@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -32,6 +33,12 @@ func TestBuiltinSkillShortlist(t *testing.T) {
 		if !found {
 			t.Errorf("%q: %s not shortlisted", msg, want)
 		}
+	}
+	// A person's own skill is not pushed out by the built-ins when nothing matches better.
+	own := append([]*Skill{{Name: "release-notes", Description: "Use when writing release notes."}}, list...)
+	got := shortlistSkills(own, "change my skill so it lists breaking changes first")
+	if !slices.ContainsFunc(got, func(s *Skill) bool { return s.Name == "release-notes" }) {
+		t.Fatal("own skill dropped")
 	}
 }
 
