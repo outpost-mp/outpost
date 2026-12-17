@@ -121,7 +121,7 @@ func (st *skillTools) system() string {
 	case st.shortlisted():
 		// The list depends on the newest message, so it goes next to that message (front()), not here: a system
 		// message that changed every turn would make the node read the whole chat again (live lab run 16).
-		b.WriteString(" When the person's request matches a skill, call use_skill with its name before you answer, then follow it. The skills that match the newest message are listed just before it.")
+		b.WriteString(" When the person's request matches a skill, call use_skill with its name before you answer, then follow it. The skills that match the newest message are listed just after it.")
 	case len(st.listed) > 0:
 		b.WriteString(" When the person's request matches a skill below, call use_skill with its name before you answer, then follow it. Skills:")
 		b.WriteString(st.listText())
@@ -143,12 +143,12 @@ func (st *skillTools) listText() string {
 	return b.String()
 }
 
-// front is the shortlist, put before the newest message ("" when every skill is in the system message).
+// front is the shortlist, put after the newest message ("" when every skill is in the system message).
 func (st *skillTools) front() string {
 	if !st.shortlisted() {
 		return ""
 	}
-	return fmt.Sprintf("[Skills that match this message (%d of the person's %d):%s]\n\n", len(st.listed), len(st.list), st.listText())
+	return fmt.Sprintf("\n\n[Skills that match this message (%d of the person's %d):%s]", len(st.listed), len(st.list), st.listText())
 }
 
 func (st *skillTools) names() []string {

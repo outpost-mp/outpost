@@ -412,13 +412,13 @@ func bgClip(s string, max int) string {
 	return strings.TrimSpace(clipRunes(s, max-1)) + "…"
 }
 
-// bgHead and bgFoot frame the notes, which go before the person's message (the message stays last, as typed).
-const (
-	bgHead = "Notes from Outpost for this request (not written by the person; follow them where they apply):\n\n"
-	bgFoot = "\n\n---\nThe person's message:\n\n"
-)
+// bgHead frames the notes, which go after the person's message, in this request only. After, not
+// before: the next request sends the message without them, and a node's prompt cache matches up to where the
+// two differ, so only the notes and the answer are read again, not the message (live lab runs 16 and 17: notes
+// in front of a long first message made each follow-up read it again).
+const bgHead = "\n\n---\nNotes from Outpost for this request (not written by the person; follow them where they apply):\n\n"
 
-// bgForMessage is the text put before the person's newest message, or "". ctxChars is the model's context in
+// bgForMessage is the text put after the person's newest message, or "". ctxChars is the model's context in
 // characters; the notes take at most an eighth of it.
 func (c *Controller) bgForMessage(r *bgReq, ctxChars int) string {
 	if r == nil {
@@ -455,7 +455,7 @@ func (c *Controller) bgForMessage(r *bgReq, ctxChars int) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return bgHead + strings.Join(parts, "\n\n") + bgFoot
+	return bgHead + strings.Join(parts, "\n\n")
 }
 
 // bgForTool is the text added after the first result of a tool that loads a skill in this answer, or "".

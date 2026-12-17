@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -284,15 +285,59 @@ func TestBgDefangAndSmallFallback(t *testing.T) {
 	}
 }
 
-// Notes before the newest message do not cost the chat its cache on the next turn: the message's own part is
-// still marked as the person's (kvMarks hashes that part).
+// Notes after the newest message do not cost the chat its cache on the next turn: the message's own part is
+// still marked as the person's (kvMarks hashes that part), and the message itself is sent with the same bytes
+// first, so a node's prompt cache matches up to its end (live lab runs 16 and 17).
 func TestBgNotesKeepChatCache(t *testing.T) {
 	turn1 := []ChatMessage{{Role: "system", Content: "sys"}, {Role: "user", Content: "read this pdf file"}}
 	sent := append([]ChatMessage(nil), turn1...)
-	sent[1].addFront(bgHead + "How to handle files…" + bgFoot)
+	sent[1].addOwn(bgHead + "How to handle files…")
+	if !strings.HasPrefix(sent[1].Content, turn1[1].Content) {
+		t.Fatal("notes must come after the message")
+	}
 	sent = append(sent, ChatMessage{Role: "assistant", Content: "done"})
 	turn2 := append(append([]ChatMessage(nil), turn1...), ChatMessage{Role: "assistant", Content: "done"}, ChatMessage{Role: "user", Content: "thanks"})
 	if !kvContinues(kvMarks(sent), kvMarks(turn2)) {
 		t.Fatal("the next turn does not continue the cache of a turn that had notes")
+	}
+}
+
+// In a real chat, a follow-up request starts with the same bytes as the one before it up to the end of the
+// earlier message, although that message was sent with notes (live lab runs 16 and 17: the follow-up re-read it).
+func TestBgNotesKeepPromptPrefix(t *testing.T) {
+	c := chatController(t)
+	c.settings.ChatSkillsOff = false
+	var specs []InferenceSpec
+	var mu sync.Mutex
+	fakeInferNode(t, c, "n", &specs, &mu)
+	m := chatMux(c)
+	first := "Please read the attached pdf file and the spreadsheet, then make an xlsx workbook from them."
+	id := newChatID(t, chatDo(m, "POST", "/api/chats", `{"text":"`+first+`"}`))
+	ch := c.getChat(id)
+	waitChatIdle(t, ch, 2)
+	if rec := chatDo(m, "POST", "/api/chats/"+id+"/messages", `{"text":"thanks"}`); rec.Code != 200 {
+		t.Fatalf("send %d %s", rec.Code, rec.Body)
+	}
+	waitChatIdle(t, ch, 4)
+	mu.Lock()
+	defer mu.Unlock()
+	var t1, t2 []ChatMessage
+	for _, s := range specs {
+		last := s.Messages[len(s.Messages)-1]
+		switch {
+		case t1 == nil && last.Role == "user" && strings.HasPrefix(last.Content, first):
+			t1 = s.Messages
+		case t1 != nil && last.Role == "user" && strings.HasPrefix(last.Content, "thanks"):
+			t2 = s.Messages
+		}
+	}
+	if t1 == nil || t2 == nil {
+		t.Fatalf("turns not found among %d calls", len(specs))
+	}
+	if !strings.Contains(t1[len(t1)-1].Content, "Notes from Outpost") {
+		t.Fatalf("turn 1 had no notes, so this test checks nothing: %q", t1[len(t1)-1].Content)
+	}
+	if t1[0].Content != t2[0].Content || t2[1].Content != first || !strings.HasPrefix(t1[1].Content, first) {
+		t.Fatalf("the follow-up does not start like the first request:\n%q\n%q", t1[1].Content, t2[1].Content)
 	}
 }

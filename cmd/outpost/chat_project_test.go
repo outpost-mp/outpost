@@ -191,7 +191,7 @@ func TestProjectChatPrefixStable(t *testing.T) {
 	var firsts []InferenceSpec // the first call of each turn (the one with tools)
 	for _, text := range []string{"what is here?", "and now?"} {
 		for _, s := range specs {
-			if last := s.Messages[len(s.Messages)-1]; s.Tools != nil && last.Role == "user" && strings.HasSuffix(last.Content, text) {
+			if last := s.Messages[len(s.Messages)-1]; s.Tools != nil && last.Role == "user" && strings.Contains(last.Content, text) {
 				firsts = append(firsts, s)
 				break
 			}
@@ -225,10 +225,10 @@ func TestProjectChatPrefixStable(t *testing.T) {
 		t.Fatalf("project tools %v", names)
 	}
 	u0, u1 := firsts[0].Messages[1].Content, firsts[1].Messages[len(firsts[1].Messages)-1].Content
-	if !strings.Contains(u0, "roll.py") || strings.Contains(u0, "Add roll") || !strings.HasSuffix(u0, "what is here?") {
+	if !strings.Contains(u0, "roll.py") || strings.Contains(u0, "Add roll") || !strings.Contains(u0, "User question:\nwhat is here?") {
 		t.Errorf("turn 1 state:\n%s", u0)
 	}
-	if !strings.Contains(u1, "Add roll (task_a) [working]") || !strings.HasSuffix(u1, "and now?") {
+	if !strings.Contains(u1, "Add roll (task_a) [working]") || !strings.Contains(u1, "User question:\nand now?") {
 		t.Errorf("turn 2 state:\n%s", u1)
 	}
 	// The chat keeps what the owner typed, not the state.

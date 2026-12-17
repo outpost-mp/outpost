@@ -258,10 +258,10 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		msgs[0].Content += ts.cluster.system()
 		tools = append(tools, ts.cluster.tools()...)
 		// The system message must stay the same from turn to turn (the node's prompt cache); what depends on the
-		// newest message goes in front of it, in this request only.
+		// newest message goes after it, in this request only, so the next request still matches up to its end.
 		if f := ts.cluster.skills.front(); f != "" {
 			if last := len(msgs) - 1; last > 0 && msgs[last].Role == "user" {
-				msgs[last].addFront(f)
+				msgs[last].addOwn(f)
 			}
 		}
 	}
