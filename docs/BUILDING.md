@@ -50,11 +50,13 @@ The same key signs the compatible llama.cpp builds (`llama-compat.yml`, `SHA256S
 archives of each `llama-compat-<tag>` release). For a release made before that, run the workflow by hand on `main` with
 **sign_only** and the llama.cpp tag.
 
-**Promotion and the lab.** `promote.yml` does not require the lab update test unless the repository variable
+**Promotion and the lab.** `promote.yml` does not require the lab unless the repository variable
 `OUTPOST_REQUIRE_LAB` is `true`. To use it, put the secret `OUTPOST_GITHUB_STATUS_TOKEN` (a fine-grained GitHub token for this
-repository only, "Commit statuses: Read and write") on the lab's Gitea; a lab run that includes the `update` stage and passes then
-marks the dev build's commit `lab/update` (`testing/lab_status.py`). A newer dev commit needs a new lab run before the next
-promotion; the Promote workflow's `skip_lab` input overrides it.
+repository only, "Commit statuses: Read and write") on the lab's Gitea. The lab then marks a dev build's commit `lab/features`
+after its read-only run (every dev build, no person needed) and `lab/update` after a run that includes the `update` stage
+(`testing/lab_status.py`). With the variable on, a commit is promoted when either is `success` and `lab/features` did not fail
+on it; a commit the lab has not run on waits, and the nightly run promotes the newest commit that passed. The Promote
+workflow's `skip_lab` input overrides it.
 With the variable unset or `false`, each promotion only *reports* the lab's status for the dev commit in its run
 summary and is never blocked, so the lab test can be run before promotions for a while to see how it works. Only an update
 stage started by hand (Run workflow with the stage `update` and a spare node, controller on the dev build) posts the status;

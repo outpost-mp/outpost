@@ -55,8 +55,10 @@ async def main():
         await pg.goto(U + "/"); await pg.fill("#pw", pw); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#tile-nodes, #side-tasks"); await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#storage-card", state="attached")
         await pg.evaluate("document.querySelector('[data-sec=maint]').click()"); await pg.click("#st-chats-btn"); await pg.wait_for_selector(".st-chat-row")
-        await pg.click("[data-st-clear]")
-        await pg.locator("[data-st-clear]").wait_for(state="detached", timeout=10000)
+        # by this chat's own id: chats left by earlier scripts can have code files (and a Clear button) too
+        mine = f"[data-st-clear='{ids[0]}']"
+        await pg.click(mine)
+        await pg.locator(mine).wait_for(state="detached", timeout=10000)
         assert not os.path.exists(d + ids[0] + "-runs") and os.path.exists(d + ids[0] + "-images/a.png")
         await pg.screenshot(path=S + "cleared-dark-1440.png")
         n = await pg.locator(".st-chat-row").count()

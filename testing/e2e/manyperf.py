@@ -38,7 +38,9 @@ async def main():
         count = {"n": 1}
         async def route(r):
             resp = await r.fetch(); st = await resp.json()
-            await r.fulfill(response=resp, json=many(st, count["n"]))
+            st = many(st, count["n"])
+            if count["n"] <= 1 and st.get("nodes"): st["nodes"] = st["nodes"][:1]  # a node an earlier script added must not count
+            await r.fulfill(response=resp, json=st)
         await ctx.route("**/api/state/events*", lambda r: r.abort())
         await ctx.route("**/api/state", route)
         await ctx.route(re.compile(r".*/api/nodes/[^/]+x\d+/events$"), lambda r: r.fulfill(json={"events": []}))

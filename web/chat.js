@@ -512,6 +512,9 @@ function chatWorking(what, detail, pct) {
 $('chat-msgs').addEventListener('scroll', chatJumpSync, { passive: true });
 $('chat-jump').addEventListener('click', () => { const box = $('chat-msgs'); box.scrollTo({ top: box.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); });
 $('chat-msgs').addEventListener('toggle', (e) => { const d = e.target; if (d.dataset && d.dataset.tk) chatThinkOpen[d.dataset.tk] = d.open; }, true);
+// The toggle event comes a moment after the click. While an answer streams, the live block is redrawn many times a second,
+// and a redraw in that moment replaced the fold before its event arrived, so the fold fell shut again. Note the choice at the click too.
+$('chat-msgs').addEventListener('click', (e) => { const s = e.target.closest && e.target.closest('summary'), d = s && s.parentElement; if (d && d.tagName === 'DETAILS' && d.dataset.tk) chatThinkOpen[d.dataset.tk] = !d.open; }, true);
 setInterval(() => { if (chatVisible() && chatCur && chatCur.busy) chatRenderLive(); }, 1000);
 // A stream that went quiet without an error (a proxy dropped it) leaves the page stuck on an old answer: while the chat is busy, silence for 45 s opens a fresh stream and reloads the chat.
 setInterval(() => {
