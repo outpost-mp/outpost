@@ -9,11 +9,14 @@ package main
 // PYTHONPATH for Python jobs. Nothing goes into the binary and nothing is installed into the system's
 // Python. The toolchains folder is read-only inside the sandbox, so a job can import the packages and not
 // change them. The fetch is the node's own (as with a vLLM install or a model from Hugging Face), never
-// the job's: a job's network stays as closed as before. Local-only mode stops the fetch.
+// the job's: a job's network stays as closed as before. Local-only mode stops the fetch. All of it happens
+// only on a node whose sandbox keeps jobs out of that folder (Linux with Landlock); elsewhere jobs run as before.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -45,6 +48,9 @@ type pyLibsMark struct {
 
 // pyLibsAuto lets a node fetch the packages by itself (tests turn it off so no test reaches PyPI by accident).
 var pyLibsAuto = os.Getenv("OUTPOST_NO_PYLIBS") != "1"
+
+// pyLibsTestConfined stands in for the sandbox check in tests.
+var pyLibsTestConfined *bool
 
 type pyLibsState struct {
 	mu      sync.Mutex
@@ -98,7 +104,7 @@ func (n *Node) pyLibsSite(python string) string {
 // packages; nil when it has not.
 func (n *Node) pyLibsTool(tools []ToolInfo) *ToolInfo {
 	py, ok := pythonTool(tools)
-	if !ok {
+	if !ok || !n.pyLibsConfined() {
 		return nil
 	}
 	site := n.pyLibsSite(pyMinor(py.Version))
@@ -117,15 +123,50 @@ func isPythonArgv(argv []string) bool {
 	return b == "python" || b == "python3" || (strings.HasPrefix(b, "python3.") && len(b) > len("python3."))
 }
 
-// pyLibsEnv is the PYTHONPATH value for a Python job, "" when there is nothing to add. A job that brings
-// its own PYTHONPATH keeps it in front. A node that has no packages yet starts fetching them in the
-// background; this job runs without them and a later one gets them.
+// pyLibsConfined reports whether jobs on this node cannot write to the toolchains folder: the sandbox is on
+// and has its file layer (Landlock). Only then are the packages shared between jobs. PYTHONPATH comes before
+// the standard library, so where a job could write there (sandbox off, an old kernel, Windows, macOS) one
+// job could leave code that every later Python job runs.
+func (n *Node) pyLibsConfined() bool {
+	if pyLibsTestConfined != nil {
+		return *pyLibsTestConfined
+	}
+	mode := n.sandboxMode()
+	if mode == sandboxOff {
+		return false
+	}
+	for _, l := range sandboxLayers(mode) {
+		if strings.HasPrefix(l, "landlock") {
+			return true
+		}
+	}
+	return false
+}
+
+// samePath reports whether two paths name the same file once links are followed.
+func samePath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if p, err := exec.LookPath(a); err == nil {
+		a = p
+	}
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
+}
+
+// pyLibsEnv is the PYTHONPATH value for a job that starts this node's own Python, "" when there is nothing
+// to add. Another interpreter (a project's .venv/bin/python, a second Python version) is left alone: the
+// packages would hide its own, and the compiled ones fit one Python version. A job that brings its own
+// PYTHONPATH keeps it in front. A node that has no packages yet starts fetching them in the background;
+// this job runs without them and a later one gets them.
 func (n *Node) pyLibsEnv(argv []string, env map[string]string) string {
-	if !isPythonArgv(argv) {
+	if !isPythonArgv(argv) || !n.pyLibsConfined() {
 		return ""
 	}
 	py, ok := pythonTool(n.toolInventory(false))
-	if !ok {
+	if !ok || !samePath(argv[0], py.Path) {
 		return ""
 	}
 	site := n.pyLibsSite(pyMinor(py.Version))
@@ -165,11 +206,15 @@ func (n *Node) fetchPyLibs() {
 	err := n.fetchPyLibsNow()
 	st.mu.Lock()
 	st.running = false
-	if err != nil {
+	var skip pyLibsSkip
+	if err != nil && !errors.As(err, &skip) { // "no uv yet" and the like are tried again at the next chance
 		st.failed = time.Now()
 	}
 	st.mu.Unlock()
 	if err != nil {
+		if errors.As(err, &skip) {
+			return // not an event worth a log line each time
+		}
 		log.Printf("Excel and Word packages for Run code were not fetched: %v", err)
 		return
 	}
@@ -185,6 +230,9 @@ func (e pyLibsSkip) Error() string { return string(e) }
 func (n *Node) fetchPyLibsNow() error {
 	if netguard.On() {
 		return pyLibsSkip("Local-only mode is on, so nothing is fetched")
+	}
+	if !n.pyLibsConfined() {
+		return pyLibsSkip("this node's sandbox does not keep jobs out of Outpost's folders, so the packages are not shared here")
 	}
 	tools := n.toolInventory(false)
 	py, ok := pythonTool(tools)
@@ -219,7 +267,7 @@ func (n *Node) fetchPyLibsNow() error {
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return pyLibsSkip("uv pip install: " + err.Error() + ": " + shortText(strings.TrimSpace(string(out)), 400))
+		return fmt.Errorf("uv pip install: %v: %s", err, shortText(strings.TrimSpace(string(out)), 400))
 	}
 	// A leftover mark must never vouch for a half-replaced folder: it goes first and comes back last.
 	_ = os.Remove(filepath.Join(dir, "ok.json"))

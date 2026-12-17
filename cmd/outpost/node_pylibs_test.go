@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,8 +48,16 @@ echo "$@" > "` + filepath.Join(dir, "uv-args") + `"
 	if err := os.WriteFile(uv, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	py := filepath.Join(dir, "python3")
+	if err := os.WriteFile(py, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Symlink(py, filepath.Join(dir, "python"))
+	yes := true
+	pyLibsTestConfined = &yes
+	t.Cleanup(func() { pyLibsTestConfined = nil })
 	n := &Node{dataDir: filepath.Join(dir, "data")}
-	n.tools.list = []ToolInfo{{Name: "python", Cmd: "python3", Version: "3.12.3", Path: "/usr/bin/python3"}, {Name: "uv", Cmd: "uv", Path: uv}}
+	n.tools.list = []ToolInfo{{Name: "python", Cmd: "python3", Version: "3.12.3", Path: py}, {Name: "uv", Cmd: "uv", Path: uv}}
 	n.tools.at = time.Now()
 	return n
 }
@@ -81,7 +90,7 @@ func TestPyLibsFetchAndPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	args, _ := os.ReadFile(filepath.Join(filepath.Dir(n.tools.list[1].Path), "uv-args"))
-	for _, want := range append([]string{"--only-binary", "--python /usr/bin/python3", "--target"}, pyLibPins...) {
+	for _, want := range append([]string{"--only-binary", "--python " + n.tools.list[0].Path, "--target"}, pyLibPins...) {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("uv was not called with %q: %s", want, args)
 		}
@@ -100,15 +109,38 @@ func TestPyLibsFetchAndPath(t *testing.T) {
 	if tl := n.pyLibsTool(n.tools.list); tl == nil || tl.Name != pyLibsToolName || tl.Path != site {
 		t.Errorf("the tool list entry is wrong: %+v", tl)
 	}
-	// Only a job that starts Python gets the path; a job's own PYTHONPATH stays in front.
+	// Only a job that starts this node's own Python gets the path; a job's own PYTHONPATH stays in front.
+	py := n.tools.list[0].Path
 	if got := n.pyLibsEnv([]string{"sh", "main.sh"}, nil); got != "" {
 		t.Errorf("a shell job got PYTHONPATH %q", got)
 	}
-	if got := n.pyLibsEnv([]string{"/usr/bin/python3", "main.py"}, nil); got != site {
+	if got := n.pyLibsEnv([]string{py, "main.py"}, nil); got != site {
 		t.Errorf("PYTHONPATH = %q, want %q", got, site)
 	}
-	if got := n.pyLibsEnv([]string{"python3", "main.py"}, map[string]string{"PYTHONPATH": "/job/lib"}); got != "/job/lib"+string(os.PathListSeparator)+site {
+	if got := n.pyLibsEnv([]string{filepath.Join(filepath.Dir(py), "python"), "main.py"}, nil); got != site {
+		t.Errorf("a link to the same Python should get the path, got %q", got)
+	}
+	if got := n.pyLibsEnv([]string{py, "main.py"}, map[string]string{"PYTHONPATH": "/job/lib"}); got != "/job/lib"+string(os.PathListSeparator)+site {
 		t.Errorf("a job's own PYTHONPATH should stay in front: %q", got)
+	}
+	// Another interpreter (a project's own environment) is left alone.
+	other := filepath.Join(t.TempDir(), "python3")
+	_ = os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755)
+	if got := n.pyLibsEnv([]string{other, "main.py"}, nil); got != "" {
+		t.Errorf("another Python got PYTHONPATH %q", got)
+	}
+	// Where jobs could write to Outpost's folders, nothing is shared and nothing is fetched.
+	no := false
+	pyLibsTestConfined = &no
+	if got := n.pyLibsEnv([]string{py, "main.py"}, nil); got != "" {
+		t.Errorf("an unconfined node shared the packages: %q", got)
+	}
+	if n.pyLibsTool(n.tools.list) != nil {
+		t.Error("an unconfined node must not list the packages")
+	}
+	var skip pyLibsSkip
+	if err := n.fetchPyLibsNow(); !errors.As(err, &skip) {
+		t.Errorf("an unconfined node must not fetch: %v", err)
 	}
 }
 
@@ -117,6 +149,9 @@ func TestPyLibsReal(t *testing.T) {
 	if os.Getenv("OUTPOST_PYLIBS_REAL") != "1" {
 		t.Skip("set OUTPOST_PYLIBS_REAL=1 to fetch the real packages from PyPI")
 	}
+	yes := true
+	pyLibsTestConfined = &yes
+	t.Cleanup(func() { pyLibsTestConfined = nil })
 	n := &Node{dataDir: t.TempDir()}
 	tools := n.toolInventory(true)
 	py, ok := pythonTool(tools)

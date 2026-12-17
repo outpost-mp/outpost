@@ -33,8 +33,8 @@ func (c *Controller) pyLibsFirst(ids []string) []string {
 	have := c.pyLibsFirstOnly(ids)
 	for _, id := range ids {
 		tools, known := c.nodeTools(id)
-		if !known || hasTool(tools, pyLibsToolName) || hasTool(tools, "uv") {
-			continue
+		if !known || hasTool(tools, pyLibsToolName) || hasTool(tools, "uv") || len(c.confinedNodes([]string{id})) == 0 {
+			continue // only a node whose sandbox confines files shares the packages between jobs
 		}
 		pyLibsUV.mu.Lock()
 		last := pyLibsUV.tried[id]
