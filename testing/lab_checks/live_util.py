@@ -101,8 +101,10 @@ def has(text, *words):
 
 
 def _fold(s):
-    """Lower case without accents, so "Gruyère" matches "gruyere"."""
-    return "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
+    """Lower case without accents, so "Gruyère" matches "gruyere", and every kind of hyphen as "-"."""
+    s = "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if not unicodedata.combining(c))
+    # Models write "lantern\u201158" with a non-breaking or typographic hyphen; they all count as "-".
+    return re.sub("[\u2010\u2011\u2012\u2013\u2014\u2212]", "-", s)
 
 
 def expect(msg, *words, what="the answer"):
