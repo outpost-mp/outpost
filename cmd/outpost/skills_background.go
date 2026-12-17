@@ -416,12 +416,23 @@ func bgClip(s string, max int) string {
 // before: the next request sends the message without them, and a node's prompt cache matches up to where the
 // two differ, so only the notes and the answer are read again, not the message (live lab runs 16 and 17: notes
 // in front of a long first message made each follow-up read it again).
+// tinyModelRe matches model names of under 2B parameters (qwen2.5-coder-0.5b, llama-3.2-1b).
+var tinyModelRe = regexp.MustCompile(`(?i)(^|[^0-9a-z.])([01](\.[0-9]+)?)b([^a-z0-9]|$)`)
+
+func tinyModel(name string) bool { return tinyModelRe.MatchString(name) }
+
 const bgHead = "\n\n---\nNotes from Outpost for this request (not written by the person; follow them where they apply):\n\n"
 
 // bgForMessage is the text put after the person's newest message, or "". ctxChars is the model's context in
 // characters; the notes take at most an eighth of it.
 func (c *Controller) bgForMessage(r *bgReq, ctxChars int) string {
 	if r == nil {
+		return ""
+	}
+	if tinyModel(r.model) { // below 2B a model repeats the notes to the person instead of following them (lab run 229)
+		r.mu.Lock()
+		r.toolLeft = 0 // no tool notes either
+		r.mu.Unlock()
 		return ""
 	}
 	total := min(bgTotalChars, max(ctxChars/8, 1200))
