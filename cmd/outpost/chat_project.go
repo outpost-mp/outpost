@@ -320,13 +320,14 @@ func (pj *projectCtx) memScope() string {
 
 func (c *Controller) newProjectCtx(ch *Chat, p *Project) *projectCtx {
 	p.mu.Lock()
-	repo, gitURL, hasRules := p.repoDir(), p.GitURL, strings.TrimSpace(p.Instructions) != ""
+	repo, gitURL, rules := p.repoDir(), p.GitURL, strings.TrimSpace(p.Instructions)
 	p.mu.Unlock()
 	pj := &projectCtx{p: p, owner: ch.Owner, state: "The project's current tasks and files (for your reference):" + c.projectState(p, ch.Owner), reads: newProjectReads(repo), ws: &webStats{}, webOn: c.projectWebOn()}
-	if hasRules {
-		// The state block is the last thing the model reads, a long way after the system prompt; local models
-		// dropped the owner's rules without this line (live lab runs 9 and 10).
-		pj.state += "\nThe project instructions in your system prompt apply to this answer too.\n"
+	if rules != "" {
+		// The state block is the last thing the model reads, a long way after the system prompt, with the person's
+		// memory and the list of tasks and files in between. Local models dropped the owner's rules when they were
+		// only named here (live lab runs 9 to 14), so the rules themselves are repeated.
+		pj.state += "\nThe owner's project instructions, again, because they apply to this answer:\n" + clip(rules, 3000) + "\n"
 	}
 	pj.reads.fromGit = gitURL != ""
 	pj.reads.withArtifacts(p.artifactsDir())
