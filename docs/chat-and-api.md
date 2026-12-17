@@ -340,7 +340,7 @@ look the question up and write a short brief with source links; the local model 
 For these two, Claude (its own search tool, about $0.01 per search, up to 3 per
 message) or OpenRouter (its web search plugin on the OpenRouter model you chose, any model including Claude
 Opus, roughly $0.004 per result billed by OpenRouter). Either way there is a small model call too, and it is counted
-in Spending and the monthly cap. It needs that provider's API key. If there is no key,
+in Usage and the monthly cap. It needs that provider's API key. If there is no key,
 the cap would be passed or the search fails, the chat is still answered and the answer notes why the web
 was not used. When it did search, the answer notes how many searches and what it cost.
 
@@ -820,7 +820,7 @@ routine code writing runs on your nodes. Every Claude call is metered live on th
 
 - **Soft cap per task** (default $2, set when you approve the plan): before a call that would pass
   the cap, the task **pauses**. Raise the cap, or finish with a local planner. Nothing is thrown away.
-- **Monthly cap for all tasks**: when you save your first Claude or OpenRouter key, Outpost asks once for a monthly limit (prefilled $25; **No limit** keeps it off). Otherwise it is off by default. Set or change it on the **Spending** page (sidebar, under
+- **Monthly cap for all tasks**: when you save your first Claude or OpenRouter key, Outpost asks once for a monthly limit (prefilled $25; **No limit** keeps it off). Otherwise it is off by default. Set or change it on the **Usage** page (sidebar, under
   Updates). When this month's Claude and OpenRouter spend, across every task, would pass it, a task
   pauses before its next cloud call with *Paused at the monthly cap*. Raise the cap, finish that task
   with a local planner, or leave it: it continues on its own when the next calendar month starts
@@ -828,9 +828,9 @@ routine code writing runs on your nodes. Every Claude call is metered live on th
 - **Backstop:** use a separate API key for Outpost and set a monthly spend limit on it in the
   Claude Console.
 
-### Spending page
+### Usage page
 
-**Spending** in the sidebar (or *Spending* in Ctrl+K search) shows, per month: the total and how much
+**Usage** in the account menu (or *Usage* in Ctrl+K search; it was called Spending) leads with what your own nodes did this month: the **Local models (free)** and **Local answers** tiles, and the electricity estimate when a node reports power. The money parts (cloud tiles, the chart, the task table and the monthly cap) show only when a Claude or OpenRouter key is saved, a cap is set, or the month has cloud calls. They show, per month: the total and how much
 of the monthly cap it uses, how many tasks used a cloud planner, the average per task, the Claude and
 OpenRouter split, a bar chart per day, and the most expensive tasks (planner, calls, tokens in and out,
 cost; click a row to open the task). The figures come from a small ledger, `spend.json` on the
@@ -839,7 +839,7 @@ cost on the page, marked *deleted*, so the month's total stays right. The first 
 this page starts, it fills the ledger from the tasks on disk, counting each task's whole cost on the day
 it was created (earlier per-call times were never recorded), so days before the update are approximate.
 The ledger keeps 24 months, is part of backups, and is in the controller's time zone.
-The **Local models (free)** tile counts what your own nodes answered this month (answers, tokens in and out, how many prompt tokens were reused from cache, and the average tokens per second). It comes from a separate small file, `local-usage.json`, that keeps per-day totals for 24 months and is also part of backups. It starts empty when you update, so earlier answers are not counted.
+The **Local models (free)** and **Local answers** tiles count what your own nodes answered this month (tokens in and out, how many prompt tokens were reused from cache, answers, and the average tokens per second). It comes from a separate small file, `local-usage.json`, that keeps per-day totals for 24 months and is also part of backups. It starts empty when you update, so earlier answers are not counted.
 - The key is stored encrypted on the controller and never sent to nodes.
 
 **Electricity (estimate)** (admins only, at the bottom of the page). Each node reports the draw of the parts that have a power sensor in its heartbeat: NVIDIA cards (through `nvidia-smi`), AMD and Intel cards that expose it on Linux, and the CPU package through the kernel's RAPL counters on Linux (a node installed as a service is root and can read them). The controller adds up watts times time per node per day and shows the month's kWh and a per-node table. Enter the price of one kWh (in dollars) to see a cost next to it; empty shows kWh only. It is an estimate and a floor: it leaves out the board, memory, disks, fans and the power supply's losses, and nodes with no readable sensor (Macs, Windows without an NVIDIA card, a CPU whose counters are not readable) are named as not measured. There is no per-task figure. The numbers are kept per day for 400 days in `energy.json` and are not part of backups.

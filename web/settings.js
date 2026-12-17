@@ -294,7 +294,7 @@ async function askMonthlyCap() {
     const cap = Number.isFinite(n) && n > 0 ? n : 0;
     await post('/api/spending/cap', { cap_usd: cap });
     settings.monthly_cap_usd = cap; settings.monthly_cap_asked = true;
-    toast(n > 0 ? `Monthly cap set to $${n}` : 'No monthly cap. Set one any time under Spending.');
+    toast(n > 0 ? `Monthly cap set to $${n}` : 'No monthly cap. Set one any time under Usage.');
     refresh();
   } catch (e) { toast(e.message); }
 }

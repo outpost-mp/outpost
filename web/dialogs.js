@@ -157,7 +157,7 @@ function palSource() {
     { t: 'New task', k: 'action', run: () => openTaskForm({}) }, { t: 'New image', k: 'page', run: go('#/image') }, { t: 'New 3D model', k: 'page', run: go('#/cad') },
     { t: 'Chat', k: 'page', run: go('#/chat') }, { t: 'Projects', k: 'page', run: go('#/projects') }, { t: 'Artifacts', k: 'page', run: go('#/stash') },
     { t: 'Skills', k: 'page', run: go('#/skills') }, { t: 'Scheduled', k: 'page', run: go('#/scheduled') }, { t: 'Nodes', k: 'page', run: go('#/nodes') },
-    { t: 'Models', k: 'page', run: go('#/models') }, { t: 'Spending', k: 'page', run: go('#/spending') },
+    { t: 'Models', k: 'page', run: go('#/models') }, { t: 'Usage', k: 'page', run: go('#/spending') },
     ...(!$('nav-users').classList.contains('hidden') ? [{ t: 'Users', k: 'page', run: go('#/users') }] : []),
     { t: 'Settings', k: 'page', run: go('#/settings') },
     ...[...document.querySelectorAll('#set-nav a')].map((a) => ({ t: 'Settings: ' + a.textContent, k: 'page', run: sec(a.getAttribute('href')) })),

@@ -52,7 +52,7 @@ another user's password; with `--clear` it prints a one-time link instead (add y
   person answers with the project's planner under their own paid-models permission and their own memory. Removing a person (or
   disabling them) ends their access at once; their own conversations and tasks stay theirs. Deleting the project deletes
   everyone's conversations in it. Admins can still open any item by its address.
-- **Spending**: a user sees only the cloud cost of their own tasks; admins see the whole ledger.
+- **Usage**: a user sees only the cloud cost of their own tasks; admins see the whole ledger.
 - **Notifications**: the ntfy topic and the webhook are the admin's, so only admin-owned events go there. Other people's task events
   reach their own browser tabs.
 - **API and tokens**: a token acts as the person who made it; disabling that person removes it. The MCP server works with the whole

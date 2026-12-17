@@ -27,7 +27,7 @@ async def main():
         await pg.fill("#pw", pw); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(1000)
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
-        await pg.click(".mcard[data-model=research]")
+        await pg.click('#pj-mode [data-mode="research"]')
         assert await pg.input_value("#chat-node") == "research"
         await pg.screenshot(path=S + "pick-light.png")
         await pg.fill("#chat-text", "How much power does a Raspberry Pi 5 use?")

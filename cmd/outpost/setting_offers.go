@@ -100,9 +100,9 @@ var settingOffers = []offerDef{
 		hint: func(c *Controller) string {
 			switch webSearchWithOnApply(c) {
 			case "":
-				return "Chats and project conversations may search the web. Searches use Claude (about $0.01 each, counted in Spending)."
+				return "Chats and project conversations may search the web. Searches use Claude (about $0.01 each, counted in Usage)."
 			case "openrouter":
-				return "Chats and project conversations may search the web. Searches use OpenRouter (a few cents at most, counted in Spending)."
+				return "Chats and project conversations may search the web. Searches use OpenRouter (a few cents at most, counted in Usage)."
 			}
 			return "Chats and project conversations may search the web with the built-in free search."
 		},

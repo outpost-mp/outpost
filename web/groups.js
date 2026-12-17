@@ -173,7 +173,8 @@ function sfProjectOptions() {
 function sfBadge() {
   const n = ['sf-status', 'sf-project', 'sf-age', 'sf-show'].filter((id) => $(id).value).length;
   const b = $('sf-toggle');
-  b.textContent = n ? `Filter · ${n}` : 'Filter';
+  $('sf-n').textContent = n || '';
+  b.setAttribute('aria-label', n ? `Filter by status, project or age (${n} set)` : 'Filter by status, project or age');
   b.classList.toggle('on', n > 0);
 }
 async function sfFetch() {
@@ -222,6 +223,11 @@ function sfClear() {
     $('sf-toggle').setAttribute('aria-expanded', String(show));
     if (show) $('sf-status').focus();
   });
+  // The panel is a popover of the search box: Esc or a click elsewhere in the page closes it (the choices stay, shown by the count).
+  const sfClose = (focus) => { if ($('sf-panel').classList.contains('hidden')) return false; $('sf-panel').classList.add('hidden'); $('sf-toggle').setAttribute('aria-expanded', 'false'); if (focus) $('sf-toggle').focus(); return true; };
+  $('side-filter').addEventListener('keydown', (e) => { if (e.key === 'Escape' && sfClose(true)) { e.preventDefault(); e.stopPropagation(); } });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#side-filter, .overlay')) sfClose(false); });
+  $('sf-add').addEventListener('click', () => startNewGroup());
   ['sf-status', 'sf-project', 'sf-age'].forEach((id) => $(id).addEventListener('change', () => { sfBadge(); renderSideTasks(true); }));
   $('sf-show').addEventListener('change', () => { sfBadge(); if ($('sf-show').value === 'archived') refreshGroups(true); renderSideTasks(true); });
   $('sf-archive-older').addEventListener('click', archiveOlder);
@@ -233,7 +239,7 @@ function sfClear() {
 function renderGroupBar() {
   const add = addingGroup
     ? `<div class="gadd"><input id="group-new" maxlength="40" placeholder="Group name, Enter to save" aria-label="Name for the new group"></div>`
-    : `<div class="gadd"><button class="add-group" data-group-add>＋ New group</button></div>`;
+    : ''; // the ＋ beside the search box starts a new group
   const el = $('side-groupbar');
   const fresh = el._h !== add;
   setHTML(el, add);

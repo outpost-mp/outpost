@@ -496,7 +496,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 				est = estimateCost(model, req.Size(), req.MaxTokens/2)
 			}
 			if limit, spent := c.monthlyCap(); limit > 0 && spent+est > limit {
-				return nil, fmt.Errorf("this answer (about %s more) would pass the monthly spending cap; raise it on the Spending page or give the project a node planner", fmtUSD(est))
+				return nil, fmt.Errorf("this answer (about %s more) would pass the monthly spending cap; raise it on the Usage page or give the project a node planner", fmtUSD(est))
 			}
 			if maxUSD > 0 && cost+est > maxUSD {
 				return nil, fmt.Errorf("this answer would cost about %s, more than the default task cap (%s)", fmtUSD(cost+est), fmtUSD(maxUSD))

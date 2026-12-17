@@ -34,8 +34,8 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
 ## Working with tasks
 
 The web UI is laid out like a chat app. The sidebar lists your tasks and chats in groups; a task in a project shows the
-project name on its second line. Pinned tasks sit above the groups. When two neighbouring rows share a title (re-runs of a saved task, say), each shows a short time on its right ("2:14 PM", "Mon", "Dec 3") so you can tell them apart. Inside each group, tasks that are working, waiting or failed come first; finished tasks and idle chats follow newest first under **Today**, **Yesterday**, **Previous 7 days**, **Previous 30 days** and **Older** (no headings when they are all from one day). The top of the sidebar is one boxed **＋ New** button. It opens a small menu: **New chat**, **New project**, **New image** and **New 3D model**. A task is a mode of a chat now: see *Tasks from a chat* below. Under it are plain rows for **Chat**, **Projects** (with your pinned projects under it) and **Scheduled**.
-**Nodes** and **Models** have their own rows under **Cluster**, just below Scheduled (Nodes shows an offline count and an update badge). The bottom of the sidebar is one account row: your initial, your Outpost name and how many nodes are online ("12 of 14 nodes online", with an amber dot when any is offline; the Nodes badge reads "2 off"). Click it (or press Esc to close) for the menu: cluster status, **Spending**, **Settings**, **Users** (admins only), the version, **Search**, the license and source links, and **Sign out**.
+project name on its second line. Pinned tasks sit above the groups. When two neighbouring rows share a title (re-runs of a saved task, say), each shows a short time on its right ("2:14 PM", "Mon", "Dec 3") so you can tell them apart. Inside each group, tasks that are working, waiting or failed come first; finished tasks and idle chats follow newest first under **Today**, **Yesterday**, **Previous 7 days**, **Previous 30 days** and **Older** (no headings when they are all from one day). The top of the sidebar is one boxed **＋ New** button. It opens a small menu: **New chat** and **New project**. Images and 3D models start from the **＋** menu in a chat (**Make an image**, **Make a 3D model**) or from Ctrl+K. A task is a mode of a chat now: see *Tasks from a chat* below. Under it are plain rows for **Chat**, **Projects** (with your pinned projects under it) and **Scheduled**.
+**Nodes** and **Models** have their own rows under **Cluster**, just below Scheduled (Nodes shows an offline count and an update badge). The bottom of the sidebar is one account row: your initial, your Outpost name and how many nodes are online ("12 of 14 nodes online", with an amber dot when any is offline; the Nodes badge reads "2 off"). Click it (or press Esc to close) for the menu: cluster status, **Usage**, **Settings**, **Users** (admins only), the version, **Search**, the license and source links, and **Sign out**.
 
 **Status icons.** Each row starts with an icon whose shape says the state (colour only backs it up): an amber ring
 with the right half filled is waiting on you (questions, plan ready); a green spinning arc is working; a dashed ring is
@@ -48,7 +48,7 @@ project page and at the top of a task.
 each group the rows are ordered by status, newest first within the same status: waiting on you, working (and chats that
 are answering), waiting for project, paused, failed, done with failing tests, stopped, then done and idle chats together.
 A group is a named, coloured folder that holds tasks and chats
-together; an item is in one group at most. **＋ New group** creates one. Drag a task or chat row onto a group to move it
+together; an item is in one group at most. The **＋** beside the search box creates one. Drag a task or chat row onto a group to move it
 there (drop on *No group* to take it out), or use **Move to group ▸** in the row's menu: the groups fold out beside the
 menu (a bottom sheet on a phone), with **New group…** and **Remove from group**. Right-click a group header (or its **⋯**,
 or F2 / Delete on it) to **Rename**, pick a **colour**, **Move up / down** or **Delete group** (its tasks and chats are kept,
@@ -59,7 +59,7 @@ remembered per browser. Dragging needs a pointer; on a phone use the menu.
 **Search and filters.** The box above the list searches tasks and chats. Titles match as you type; a
 moment later the controller also looks through every task's prompt, plan and conversation and every chat's
 messages, and those rows show a short snippet of where the words were found. Every word must appear somewhere
-(in any order, any case). **Filter** opens three lists: status (*Needs you*, *Running*, *Done*, *Failed*,
+(in any order, any case). The filter icon inside the box opens three lists (Esc or a click elsewhere closes them and keeps the choices): status (*Needs you*, *Running*, *Done*, *Failed*,
 *Resolved*), project (or *No project*) and last activity (24 hours, 7 days, 30 days, or older). The button
 shows how many are set, the list shows how many items match, and **Clear filters** (or Esc in the search box)
 brings everything back. Filters work in both views. They are not remembered after a reload, so nothing stays
@@ -572,7 +572,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   reads files costs a few times more. The switch beside ＋ chooses what **Send** does: **Ask** (Enter; Shift+Enter adds a line, or Ctrl+Enter by the Chat send-key setting) talks it over with the model picked in the box beside it, by default **Project planner** (the project's planner, which may be Claude or OpenRouter) or any loaded model; **Task** skips the conversation and starts your message
   as a task at once (the button says **Start task**; **Change options** is under the box); **Research** searches the web across nodes and saves the report to the project's Artifacts. Tasks
   started elsewhere (a schedule, the API) are in the Threads pane.
-  With Claude or OpenRouter each answer is one or more small paid calls, on the Spending page as
+  With Claude or OpenRouter each answer is one or more small paid calls, on the Usage page as
   "*project* · project chat"; an answer that would pass the monthly cap or cost more than the
   default task cap is refused with a note. A node planner waits for a free slot on its node.
   **Stop** cancels an answer in progress; **⚙ → Clear project chat** empties the first conversation, or deletes the one on screen when it is another (tasks are kept).

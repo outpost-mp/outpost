@@ -41,7 +41,7 @@ function chatChrome() {
   const proj = !!chatProject;
   $('chat-main').classList.toggle('in-project', proj);
   $('pj-mode').classList.remove('hidden');
-  $('pj-mode').classList.toggle('plain', !proj); // a plain chat has Ask and Task; Research is chosen in the model box
+  $('pj-mode').classList.toggle('plain', !proj); // a plain chat has the same Ask | Task | Research switch as a project
   $('chat-note').classList.add('hidden'); // the wait rule shows in the answer while a chat waits for a node
   setHTML('chat-new', proj ? '＋ <span class="hide-ph">New thread</span>' : '＋ <span class="hide-ph">New chat</span>');
   chatPlaceholder();
@@ -137,8 +137,9 @@ function chatPickRender() {
   if (chatCur) return;
   const sel = $('chat-node').value || 'auto', ch = chatChoices(), groups = chatModelGroups(), ready = groups.length;
   const card = (c, extra) => `<button type="button" class="mcard ${c.id === sel ? 'sel' : ''}" data-model="${esc(c.id)}" aria-pressed="${c.id === sel}"><span class="tdot ${c.tone === 'on' ? 'work' : 'needs'}"></span><span class="mt">${esc(c.t)}</span><span class="mr">${c.id === sel ? '✓ selected' : esc(c.note)}</span><span class="ms">${esc(c.s)}${extra || ''}</span></button>`;
-  const lead = ch.slice(0, chatLeadCount()).map((c) => card(c));
-  // Specific models and nodes live behind one link under Auto and Research, so the grid stays two cards wide.
+  // Research is a mode of the message box (Ask | Task | Research), as in a project, so it is not a card here.
+  const lead = ch.slice(0, chatLeadCount()).filter((c) => c.id !== 'research').map((c) => card(c));
+  // Specific models and nodes live behind one link under Auto, so the page stays short.
   const opt = (id, label, note, on) => `<button type="button" class="mpick-n ${on ? 'sel' : ''}" data-model="${esc(id)}" aria-pressed="${on}">${esc(label)}${note ? `<span class="mpn-note"> · ${esc(note)}</span>` : ''}</button>`;
   const rows = groups.map((g) => {
     if (g.nodes.length === 1) { const n = g.nodes[0]; return `<div class="mpick-row"><span class="mpick-m">${esc(g.name)}</span><div class="mpick-chips">${opt(n.id, n.s, n.note !== 'local' ? n.note : '', n.id === sel)}</div></div>`; }
@@ -170,6 +171,7 @@ async function chatLoad(id) {
   // A project conversation that last used research goes back to the planner: Research is chosen per message there.
   const want = chatProject && chatCur.node === 'research' ? 'planner' : chatCur.node;
   $('chat-node').value = [...$('chat-node').options].some((o) => o.value === want) ? want : (chatProject ? 'planner' : 'auto');
+  pjModeFromNode(); // a plain chat that last used research opens with the Research switch on
   $('chat-title').textContent = chatCur.title || (chatProject ? 'Project chat' : 'Chat');
   chatRender();
   chatStream(id);
@@ -670,7 +672,7 @@ async function chatSend() {
   if (chatCur && chatCur.busy) { chatQueueTake(text, images, docs); return; } // an answer is still running: hold this one and send it when the answer ends
   $('chat-send').disabled = true;
   // Research in a project is chosen per message with the Ask | Task | Research switch.
-  const node = chatProject && pjMode === 'research' ? 'research' : $('chat-node').value;
+  const node = pjMode === 'research' ? 'research' : $('chat-node').value;
   try {
     if (!chatCur) {
       const body = { text, node, images, docs };
@@ -723,10 +725,10 @@ const chatNew = () => {
   if (location.hash === '#/chat') chatOpen(null); else location.hash = '#/chat';
 };
 $('chat-new').onclick = chatNew;
-$('chat-node').addEventListener('change', () => { if (chatProject) pjModeFromNode(); chatPickRender(); if (typeof chatImg !== 'undefined') chatImg.refresh(); });
+$('chat-node').addEventListener('change', () => { pjModeFromNode(); chatPickRender(); if (typeof chatImg !== 'undefined') chatImg.refresh(); });
 $('chat-msgs').addEventListener('click', (e) => { const cl = e.target.closest('[data-chat-load]'); if (cl) { const n = state.nodes.filter((x) => x.online); const cur = n.find((x) => x.id === $('chat-node').value) || n[0]; if (cur) chatLoadModel(cur.id); return; }
   const sp = e.target.closest('[data-specific]'); if (sp) { chatSpecific = !chatSpecific; chatPickRender(); return; }
-  const b = e.target.closest('[data-model]'); if (b) { $('chat-node').value = b.dataset.model; if (chatProject) pjModeFromNode(); chatPickOpen = false; chatPickRender(); $('chat-text').focus(); return; }
+  const b = e.target.closest('[data-model]'); if (b) { $('chat-node').value = b.dataset.model; pjModeFromNode(); chatPickOpen = false; chatPickRender(); $('chat-text').focus(); return; }
   if (e.target.closest('#chat-pick-more')) { chatPickOpen = !chatPickOpen; chatPickRender(); return; }
   chatAct(e.target); });
 $('chat-msgs').addEventListener('change', (e) => {

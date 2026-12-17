@@ -122,7 +122,7 @@ async def main():
             await pg.goto(U + "/#/spending"); await pg.wait_for_selector("#sp-tiles .tile"); await pg.wait_for_timeout(800)
             t = await pg.inner_text("#sp-tiles")
             assert "Local models (free)" in t, t
-            assert "answer" in t, "the chat and compare answers should be counted: " + t
+            assert "Local answers" in t and "answer" in t, "the chat and compare answers should be counted: " + t
             await pg.screenshot(path=S + "spending-dark-1440.png")
             assert not errs, errs
             await b.close()

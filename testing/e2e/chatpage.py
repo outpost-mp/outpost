@@ -24,7 +24,7 @@ async def main():
             pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not console_noise(m.text) and "401" not in m.text else None)
             await login(pg)
             await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard"); await pg.wait_for_timeout(800)
-            assert await pg.locator(".mcard").count() >= 2, "expected Auto plus Research"
+            assert await pg.locator(".mcard").count() >= 1, "expected the Auto card"
             await pg.click("[data-specific]")  # specific models and nodes are behind one link under Auto and Research
             await pg.wait_for_selector(".mpick-n")
             assert await pg.locator(".mcard.sel").count() == 1

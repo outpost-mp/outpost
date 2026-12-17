@@ -330,7 +330,7 @@ function route() {
   if (typeof pjPlaceChat === 'function') pjPlaceChat();
   document.querySelectorAll('.side-nav a, .side-projects').forEach((a) => a.classList.toggle('active', a.dataset.tab === (page === 'project' ? 'projects' : page)));
   document.querySelector('.page-plain').classList.toggle('hidden', !['scheduled', 'projects', 'stash', 'skills', 'nodes', 'models', 'spending', 'settings', 'users'].includes(page));
-  document.title = pageTitle(page === 'task' ? '' : ({ new: 'New task', image: 'New image', cad: 'New 3D model' }[page] || page[0].toUpperCase() + page.slice(1)));
+  document.title = pageTitle(page === 'task' ? '' : ({ new: 'New task', image: 'New image', cad: 'New 3D model', spending: 'Usage' }[page] || page[0].toUpperCase() + page.slice(1)));
   refreshIcons();
   clampHints();
   document.body.classList.toggle('on-task', page === 'task' || page === 'project' || (page === 'chat' && !!paneTask));
@@ -844,8 +844,6 @@ function longPress(root, sel, cb) {
       case 'chat': location.hash = '#/chat'; break;
       case 'task': openTaskForm({}); break;
       case 'project': npGit(false); openModal('modal-newproj'); break;
-      case 'image': location.hash = '#/image'; break;
-      case 'cad': location.hash = '#/cad'; break;
     }
   });
   menuKeys(m, close);

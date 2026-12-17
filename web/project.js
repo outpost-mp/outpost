@@ -211,10 +211,10 @@ function pjModeSet(mode, quiet) {
   if (mode === 'task') renderTaskOpts();
   if (!quiet) { if (!chatCur) chatPickRender(); $('chat-text').focus(); }
 }
-// In a project the Research tab is the way to pick research, so the model box lists it only while it is on.
+// The Research switch is the way to pick research, so the model box lists it only while it is on.
 function pjResearchOpt() {
   const o = [...$('chat-node').options].find((x) => x.value === 'research');
-  if (o) o.hidden = !!chatProject && pjMode !== 'research';
+  if (o) o.hidden = pjMode !== 'research';
 }
 // Picking Research in the model box is the same as the Research switch.
 function pjModeFromNode() {
@@ -841,7 +841,7 @@ function openPjSettings(id = pageArg, focus) {
       <label class="toggle"><input type="checkbox" data-pf="cg_pr" data-id="${esc(p.id)}"> also open a GitHub pull request (needs an HTTPS token)</label>
       <p><button type="button" class="small primary" data-act="project-git-connect" data-id="${esc(p.id)}">Connect repository</button></p>
     </div>` : ''}
-    <h4 class="pj-h4">Project chat</h4><p class="hint">The project chat is answered by the planner chosen above (or, if left on default, the default planner in Settings → Tasks). With Claude or OpenRouter each answer is a small paid call, shown on the Spending page as "${esc(p.name)} · project chat".</p>
+    <h4 class="pj-h4">Project chat</h4><p class="hint">The project chat is answered by the planner chosen above (or, if left on default, the default planner in Settings → Tasks). With Claude or OpenRouter each answer is a small paid call, shown on the Usage page as "${esc(p.name)} · project chat".</p>
     <button class="small" data-act="proj-chat-clear" data-id="${esc(p.id)}">Clear project chat…</button>
     <div class="modal-foot">${pjIsOwner(p) ? `<button class="danger" data-act="project-delete" data-id="${esc(p.id)}">Delete project…</button>` : ''}<span class="spacer"></span><button data-close>Cancel</button><button class="primary" data-act="project-save" data-id="${esc(p.id)}">Save</button></div>`);
   // The dialog body is built here, after the page-load binding of [data-close], so bind Cancel now.

@@ -109,7 +109,7 @@
     </nav>
     <div class="side-groupbar" id="side-groupbar"></div>
     <div class="side-filter" id="side-filter">
-      <div class="sf-row"><input id="sf-q" type="search" placeholder="Search tasks and chats" aria-label="Search the text of tasks and chats" autocomplete="off"><button class="sf-btn" id="sf-toggle" aria-expanded="false" aria-controls="sf-panel" title="Filter by status, project or age">Filter</button></div>
+      <div class="sf-row"><span class="sf-box"><input id="sf-q" type="search" placeholder="Search tasks and chats" aria-label="Search the text of tasks and chats" autocomplete="off"><button class="sf-btn" id="sf-toggle" aria-expanded="false" aria-controls="sf-panel" title="Filter by status, project or age" aria-label="Filter by status, project or age"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4-2v-3.5z"/></svg><span class="sf-n" id="sf-n"></span></button></span><button class="sf-add" id="sf-add" data-group-add title="New group" aria-label="New group">＋</button></div>
       <div class="sf-panel hidden" id="sf-panel">
         <select id="sf-status" aria-label="Status"><option value="">Any status</option><option value="needs">Needs you</option><option value="running">Running</option><option value="done">Done</option><option value="failed">Failed</option><option value="resolved">Resolved</option></select>
         <select id="sf-project" aria-label="Project"><option value="">Any project</option></select>
@@ -126,7 +126,7 @@
       <div class="acct-menu hidden" id="acct-menu" role="menu" aria-label="Account and cluster">
       <div class="cluster" id="side-cluster"></div>
       <nav class="side-nav" aria-label="Cluster">
-        <a href="#/spending" data-tab="spending">Spending</a>
+        <a href="#/spending" data-tab="spending">Usage</a>
         <a href="#/settings" data-tab="settings">Settings</a>
         <a href="#/users" data-tab="users" id="nav-users" class="hidden">Users</a>
       </nav>
@@ -316,7 +316,7 @@
                   <button type="button" class="tb chat-mic hidden" id="chat-mic" aria-pressed="false" title="Dictate: speak, and the text lands here to edit before you send" aria-label="Dictate"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-mic"/></svg></button><span class="mic-time hidden" id="chat-mic-t" aria-live="polite"></span>
                   <button type="button" class="hidden" id="chat-attach" tabindex="-1" aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></button><input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff,.tif,.tiff,.bmp,audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.webm,.pdf,.pot,.pps,.ppt,.xlt,.xls,.dot,.doc,.ods,.ppsx,.potx,.pptm,.xltm,.xltx,.numbers,.pages,.key,.xlsb,.xlsm,.dotm,.dotx,.docm,.docx,.xlsx,.pptx,.odt,.odp,.rtf,.epub,.zip,.tar,.tgz,.tbz2,.gz,.csv,.tsv,.msg,.mbox,.json,.jsonl,.yaml,.yml,.toml,.xml,.log,.md,.txt,.html,.css,.sql,.sh,.py,.js,.ts,.go,.rs,.java,.c,.cpp,.h,.markdown,.ndjson,.ini,.cfg,.conf,.env,.properties,.htm,.svg,.bash,.zsh,.ps1,.bat,.mjs,.cjs,.tsx,.jsx,.cc,.hpp,.kt,.swift,.rb,.php,.cs,.lua,.pl,.r,.scala,.dart,.vue,.svelte,.tex,.rst,.diff,.patch,.gradle,.tf,.proto,.graphql,.scad,.ics,.ical,.vcf,.srt,.vtt,.eml,.ipynb,.geojson,.gpx,.kml,.plist,.org,.adoc,.asciidoc,.mdx,.hcl,.tfvars,.nix,.cmake,.groovy,.zig,.jl,.ex,.exs,.erl,.hs,.ml,.clj,.fs,.vb,.sol,.asm,.xaml,.csproj,text/*" multiple hidden>
                   <span class="chat-chips" id="chat-chips"></span>
-                  <span class="pj-mode hidden" id="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="ask" aria-pressed="true" title="Send to the chat">Ask</button><button type="button" data-mode="task" aria-pressed="false" title="Run this message as a task on the cluster: planned, built on nodes and tested">Task</button><button type="button" data-mode="research" aria-pressed="false" title="Research across nodes; the report is saved to the project's Artifacts">Research</button></span>
+                  <span class="pj-mode hidden" id="pj-mode" role="group" aria-label="What Send does"><button type="button" data-mode="ask" aria-pressed="true" title="Send to the chat">Ask</button><button type="button" data-mode="task" aria-pressed="false" title="Run this message as a task on the cluster: planned, built on nodes and tested">Task</button><button type="button" data-mode="research" aria-pressed="false" title="Research across nodes: splits the question, searches the web on several nodes and writes a report with sources (saved to the project's Artifacts in a project)">Research</button></span>
                   <select id="chat-node" class="chat-pill" aria-label="Which node answers"></select>
                   <button type="button" class="hidden" id="chat-run" aria-pressed="false" tabindex="-1" aria-hidden="true">▶ Run code</button>
                   <button type="button" class="hidden" id="chat-net" aria-pressed="false" tabindex="-1" aria-hidden="true">Internet for code</button>
@@ -476,7 +476,7 @@
 
     <!-- SPENDING -->
     <section data-page="spending" class="hidden">
-      <div class="section-head page-head"><h2>Spending</h2><span class="sub u2">Claude and OpenRouter, from every cloud planner call</span><span class="spacer"></span>
+      <div class="section-head page-head"><h2>Usage</h2><span class="sub u2">What your nodes answered, and what the cloud cost</span><span class="spacer"></span>
         <label class="chip-input">month <select id="sp-month" aria-label="Month"></select></label></div>
       <div class="note warn hidden" id="sp-paused" role="status"></div>
       <div class="tiles" id="sp-tiles"></div>
@@ -1618,9 +1618,6 @@
 <div id="new-menu" class="ctx-menu hidden" role="menu" aria-label="New">
   <button role="menuitem" tabindex="-1" data-new="chat"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-chat"/></svg></span> New chat</button>
   <button role="menuitem" tabindex="-1" data-new="project"><span aria-hidden="true">▤</span> New project</button>
-  <hr>
-  <button role="menuitem" tabindex="-1" data-new="image"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-image"/></svg></span> New image</button>
-  <button role="menuitem" tabindex="-1" data-new="cad"><span aria-hidden="true">◇</span> New 3D model</button>
 </div>
 <div id="task-ctx" class="ctx-menu hidden" role="menu"></div>
 <div id="proj-ctx" class="ctx-menu hidden" role="menu"></div>

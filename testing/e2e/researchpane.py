@@ -23,7 +23,7 @@ async def main():
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(1000)
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
-        await pg.click(".mcard[data-model=research]")
+        await pg.click('#pj-mode [data-mode="research"]')
         await pg.fill("#chat-text", "How much power does a Raspberry Pi 5 use?")
         await pg.click("#chat-send")
         await pg.wait_for_selector("#chat-pane-rs .rs-lane", timeout=60000)
