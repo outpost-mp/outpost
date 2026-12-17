@@ -88,6 +88,8 @@ def thread_routing(x):
     x.need_real_model()
     pid = x.ok("POST", "/api/projects", {"name": f"{x.name} routing"})["id"]
     x.later(lambda: _clean_project(x, pid), "delete project " + pid)
+    # Something to review: in an empty project the model fairly answers that there are no files.
+    x.ok("POST", f"/api/projects/{pid}/file", {"path": "parser.py", "content": "def parse(text):\n    \"\"\"Split 'key=value' lines into a dict; raises ValueError on a line without '='.\"\"\"\n    out = {}\n    for line in text.splitlines():\n        if not line.strip():\n            continue\n        key, sep, value = line.partition('=')\n        if not sep:\n            raise ValueError('bad line: ' + line)\n        out[key.strip()] = value.strip()\n    return out\n"})
 
     def idle(cid, n):
         return x.wait("the project chat's answer", lambda: (lambda c: c if not c.get("busy") and len(c.get("messages") or []) >= n else None)(x.ok("GET", f"/api/chats/{cid}")), 300)
