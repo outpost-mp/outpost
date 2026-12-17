@@ -39,13 +39,10 @@ jobs:
           sudo apt-get update && sudo apt-get install -y openscad
           python3 -m pip install --user playwright
           python3 -m playwright install --with-deps ${{ matrix.browser }}
-      - name: Controller under 10, 25 and 50 simulated nodes
-        if: matrix.browser == 'chromium'
-        run: go test -tags perf ./cmd/outpost -run TestControllerUnderManyNodes -v -timeout 5m
       - name: Browser scripts
         env:
           OUTPOST_E2E_BROWSER: ${{ matrix.browser }}   # testing/e2e/pwlaunch.py
-          E2E_FULL: "1"   # also flow.py (the whole task flow, test-and-fix and review) and soak.py; about 5 more minutes
+          E2E_FULL: "1"   # also every other browser script, flow.py, soak.py and, in the Chromium runs, the controller under 10 to 200 simulated nodes
         run: sh testing/run_all.sh e2e
       - name: Logs
         if: always()
