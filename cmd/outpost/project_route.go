@@ -59,6 +59,9 @@ func (c *Controller) ownerAsk(chatID string) (text, auto string) {
 			continue
 		}
 		if i == len(ch.Messages)-1 && m.Auto != "" {
+			if m.Status != nil && !m.Status.hasTaskResult() {
+				return "", "Thread answered: " + m.Auto // a status post about threads only: routed like a thread's report
+			}
 			return "", m.Auto
 		}
 		if m.Auto == "" && m.From == "" {

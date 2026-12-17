@@ -152,7 +152,10 @@ func TestThreadAnswersReportedOnce(t *testing.T) {
 		main.mu.Unlock()
 		t.Fatalf("%d messages, want one combined report", n)
 	}
-	if rep.Role != "user" || rep.Auto != "2 threads answered" || !strings.Contains(rep.Text, "First look") || !strings.Contains(rep.Text, "Second look") || !strings.Contains(rep.Text, "From Outpost") {
+	if rep.Status == nil || len(rep.Status.Items) != 2 || rep.Status.Summary != "Nothing needs you right now." {
+		t.Fatalf("status %+v", rep.Status)
+	}
+	if rep.Role != "user" || rep.Auto != "2 threads" || !strings.Contains(rep.Text, "First look") || !strings.Contains(rep.Text, "Second look") || !strings.Contains(rep.Text, "From Outpost") {
 		t.Fatalf("report %+v", rep)
 	}
 	// The owner types into a thread: no report.
