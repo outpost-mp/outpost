@@ -150,6 +150,9 @@ func (c *Controller) toolsPrompt() string {
 		}
 		var names []string
 		for _, t := range tools {
+			if t.Name == pyLibsToolName { // only Run code's Python gets these; a task's commands do not
+				continue
+			}
 			names = append(names, toolLabel(t))
 		}
 		list := strings.Join(names, ", ")

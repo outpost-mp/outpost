@@ -198,6 +198,11 @@ func (n *Node) toolInventory(force bool) []ToolInfo {
 		return n.tools.list
 	}
 	n.tools.list = detectTools(n.managedToolDirs(), n.toolchainDir())
+	if t := n.pyLibsTool(n.tools.list); t != nil {
+		n.tools.list = append(n.tools.list, *t)
+	} else if hasTool(n.tools.list, "python") && hasTool(n.tools.list, "uv") && n.pyLibsConfined() {
+		go n.fetchPyLibsIfExec() // a node that runs commands and has uv gets the packages before the first job asks
+	}
 	n.tools.at = time.Now()
 	return n.tools.list
 }
