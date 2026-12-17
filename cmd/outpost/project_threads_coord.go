@@ -203,7 +203,10 @@ func routedFromProjectChat(msgs []ChatMsg) bool {
 	return false
 }
 
-// threadReports collects the answers of threads that finish close together, per project chat.
+// threadReports collects, per project chat, the answers of threads it briefed and the tasks it started
+// that finish close together. They are held while other threads and tasks of that project chat are
+// still working (up to statusHoldMax), then posted as one Outpost message with a status list
+// (project_status_post.go).
 var threadReports = struct {
 	sync.Mutex
 	m map[string]*threadBatch
@@ -211,12 +214,14 @@ var threadReports = struct {
 
 type threadBatch struct {
 	c     *Controller
+	first time.Time // when the first item arrived
 	items []threadReport
 }
 
 type threadReport struct {
 	id, title, text, errText string
-	outside                  bool // the thread's answer used outside text
+	outside                  bool  // the thread's answer used outside text
+	task                     *Task // set for a task the project chat started; text is its digest
 }
 
 // threadAnswered notes that a thread answered something the project chat sent it. The project chat
@@ -226,10 +231,15 @@ func (c *Controller) threadAnswered(th *Chat, msg ChatMsg) {
 	r := threadReport{id: th.ID, title: th.Title, text: msg.Text, errText: msg.Error, outside: msg.Outside}
 	parent := th.ParentID
 	th.mu.Unlock()
+	c.addReport(parent, r)
+}
+
+// addReport puts one finished thread or task into its project chat's batch, starting the batch's timer.
+func (c *Controller) addReport(parent string, r threadReport) {
 	threadReports.Lock()
 	b := threadReports.m[parent]
 	if b == nil {
-		b = &threadBatch{c: c}
+		b = &threadBatch{c: c, first: time.Now()}
 		threadReports.m[parent] = b
 		time.AfterFunc(threadReportWindow, func() { c.flushThreadReports(parent) })
 	}
@@ -245,42 +255,104 @@ func (c *Controller) threadAnswered(th *Chat, msg ChatMsg) {
 	threadReports.Unlock()
 }
 
+// flushThreadReports posts the batch, or holds it for another window while other threads or tasks of
+// the project chat are still working, nothing in it needs the owner and it has waited less than
+// statusHoldMax.
 func (c *Controller) flushThreadReports(parent string) {
 	threadReports.Lock()
 	b := threadReports.m[parent]
-	delete(threadReports.m, parent)
+	var items []threadReport
+	var first time.Time
+	if b != nil {
+		items, first = append([]threadReport(nil), b.items...), b.first
+	}
 	threadReports.Unlock()
-	if b == nil || len(b.items) == 0 {
+	if len(items) == 0 {
+		threadReports.Lock()
+		if threadReports.m[parent] == b {
+			delete(threadReports.m, parent)
+		}
+		threadReports.Unlock()
 		return
 	}
-	label, text := threadReportText(b.items)
+	post := c.statusPostFor(parent, items) // reads threads and tasks: no threadReports lock held
+	hold := post != nil && post.Working > 0 && post.Needs == 0 && time.Since(first) < statusHoldMax
+	threadReports.Lock()
+	if threadReports.m[parent] != b {
+		threadReports.Unlock()
+		return
+	}
+	if hold {
+		threadReports.Unlock()
+		time.AfterFunc(threadReportWindow, func() { c.flushThreadReports(parent) })
+		return
+	}
+	items = b.items // with anything that arrived while the status was read
+	delete(threadReports.m, parent)
+	threadReports.Unlock()
+	post = c.statusPostFor(parent, items)
+	label, text := threadReportText(items)
 	outside := false
-	for _, it := range b.items {
+	for _, it := range items {
 		outside = outside || it.outside
 	}
-	c.continueProject(parent, label, text, outside)
+	if post != nil {
+		label = post.label()
+		text += post.modelNote()
+	}
+	c.continueProjectStatus(parent, label, text, outside, post)
 }
 
 // threadReportText is what the project chat is told, and the label the owner sees for it.
 func threadReportText(items []threadReport) (label, text string) {
 	var sb strings.Builder
-	if len(items) == 1 {
+	if len(items) == 1 && items[0].task != nil {
+		return items[0].title, items[0].text // a lone task reads as it did before batching
+	}
+	tasks := 0
+	for _, it := range items {
+		if it.task != nil {
+			tasks++
+		}
+	}
+	threads := len(items) - tasks
+	switch {
+	case len(items) == 1:
 		label = "Thread answered: " + items[0].title
 		sb.WriteString("[From Outpost, not the owner] A thread answered.\n")
-	} else {
+	case tasks == 0:
 		label = fmt.Sprintf("%d threads answered", len(items))
 		fmt.Fprintf(&sb, "[From Outpost, not the owner] %d threads answered.\n", len(items))
+	default:
+		label = fmt.Sprintf("%s finished", countNoun(len(items), "thread or task", "threads and tasks"))
+		fmt.Fprintf(&sb, "[From Outpost, not the owner] %s and %s finished.\n", countNoun(threads, "thread", "threads"), countNoun(tasks, "task", "tasks"))
 	}
 	per := 6000 / len(items)
 	for _, it := range items {
-		if it.errText != "" {
+		switch {
+		case it.task != nil:
+			body := strings.TrimSuffix(strings.TrimSpace(it.text), continueAsk)
+			body = strings.TrimPrefix(strings.TrimSpace(body), "[From Outpost, not the owner] ")
+			fmt.Fprintf(&sb, "\n%s\n", clip(body, per))
+		case it.errText != "":
 			fmt.Fprintf(&sb, "\nThread %q (%s) could not answer: %s\n", it.title, it.id, clip(it.errText, 400))
-			continue
+		default:
+			fmt.Fprintf(&sb, "\nThread %q (%s) answered:\n%s\n", it.title, it.id, clip(strings.TrimSpace(it.text), per))
 		}
-		fmt.Fprintf(&sb, "\nThread %q (%s) answered:\n%s\n", it.title, it.id, clip(strings.TrimSpace(it.text), per))
 	}
-	sb.WriteString("\nTell the owner briefly what came out of it (they can open each thread for the full answer). Send a thread a follow-up with [to thread] only if one is clearly needed; ask the owner only if a real decision is left. Do not start tasks or promise file changes that the owner has not asked for; report what the thread found.")
+	if tasks > 0 {
+		sb.WriteString("\n" + continueAsk + " Report what the threads found; do not start tasks for them that the owner has not asked for.")
+	} else {
+		sb.WriteString("\nTell the owner briefly what came out of it (they can open each thread for the full answer). Send a thread a follow-up with [to thread] only if one is clearly needed; ask the owner only if a real decision is left. Do not start tasks or promise file changes that the owner has not asked for; report what the thread found.")
+	}
 	return label, sb.String()
+}
+
+func countNoun(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // threadOutsideNote is added to a transcript whose messages carry the outside mark (projectReads.run reads it).

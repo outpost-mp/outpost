@@ -85,6 +85,9 @@ type ChatMsg struct {
 	Cost     float64 `json:"cost_usd,omitempty"`
 	// Auto marks a message Outpost wrote on the owner's behalf (a task or research finished, projects_continue.go): the label shown instead of the text.
 	Auto string `json:"auto,omitempty"`
+	// Status is the grouped list on an Outpost message about threads and tasks the project chat
+	// started (needs you, done, still working; project_status_post.go).
+	Status *StatusPost `json:"status,omitempty"`
 	// From marks a user message the project chat sent into a thread on the owner's behalf ("project chat"; project_threads_coord.go).
 	From string `json:"from,omitempty"`
 	// Threads are the project threads this answer started (project_threads.go).

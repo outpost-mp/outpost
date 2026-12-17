@@ -288,6 +288,27 @@ function pjThreadCards(ids) {
   }).join('');
   return `<div class="pj-cards-under">${html}</div>`;
 }
+// The grouped status list Outpost posts when threads and tasks the project chat started have settled
+// (project_status_post.go): a summary line, then Needs you, Failed, Done and Still working, one line each
+// with a link to the thread or task and chips for its pull requests. It is a snapshot of when it was posted.
+const PJ_ST_GROUPS = [['needs', 'Needs you', 'needs'], ['failed', 'Failed', 'failed'], ['done', 'Done', 'done'], ['working', 'Still working', 'work']];
+function pjPRChip(u) {
+  const n = /\/(pull|merge_requests)\/(\d+)/.exec(u);
+  const label = n ? `${n[1] === 'pull' ? 'PR' : 'MR'} ${n[2]}` : 'Pull request';
+  return `<a class="pj-pr" href="${esc(u)}" target="_blank" rel="noopener" title="${esc(u)}"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg>${esc(label)}</a>`;
+}
+function pjStatusPost(m) {
+  const st = m.status || {}, pid = chatProject || pageArg;
+  const href = (it) => it.kind === 'task' ? '#/tasks/' + esc(it.id) : (pjWide() ? `#/projects/${esc(pid)}/pane/${esc(it.id)}` : `#/projects/${esc(pid)}/chats/${esc(it.id)}`);
+  const groups = PJ_ST_GROUPS.map(([key, name, icon]) => {
+    const items = (st.items || []).filter((it) => it.state === key);
+    if (!items.length) return '';
+    const rows = items.map((it) => `<li>${statusIcon(icon, name)}<span><a class="pj-st-t" href="${href(it)}">${esc(it.title || (it.kind === 'task' ? 'Task' : 'Thread'))}</a>${it.line || (it.prs || []).length ? ': ' : ''}${esc(it.line || '')}${(it.prs || []).map(pjPRChip).join('')}</span></li>`).join('');
+    return `<div class="pj-st-g"><div class="pj-st-h">${name}</div><ul>${rows}</ul></div>`;
+  }).join('');
+  const ago = m.at && typeof pjAgo === 'function' ? ` · ${esc(pjAgo(m.at))}` : '';
+  return `<div class="pj-status"><div class="pj-st-top"><span class="pj-curve" aria-hidden="true"></span>${esc(m.auto)}<span class="muted">${ago}</span></div><div class="pj-st-sum">${esc(st.summary || '')}</div>${groups}</div>`;
+}
 // A change in those cards redraws the conversation; nothing else does on a state push.
 function pjEventsFor() { return pjData && pjDataFor === chatProject && pjData.events ? pjData.events : []; }
 function pjEventSig() { const e = pjEventsFor(); return e.length ? e.length + '@' + e[e.length - 1].at : ''; }

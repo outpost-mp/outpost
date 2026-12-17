@@ -35,6 +35,11 @@ func autoSteps(msgs []ChatMsg) int {
 // continueProject adds an Outpost message (label is shown, text goes to the model) to the
 // project's conversation and answers it. It waits while the conversation is busy.
 func (c *Controller) continueProject(chatID, label, text string, outside bool) {
+	c.continueProjectStatus(chatID, label, text, outside, nil)
+}
+
+// continueProjectStatus is continueProject with a status list shown on the message (project_status_post.go).
+func (c *Controller) continueProjectStatus(chatID, label, text string, outside bool, status *StatusPost) {
 	ch := c.getChat(chatID)
 	if ch == nil || ch.ProjectID == "" || c.getProject(ch.ProjectID) == nil {
 		return
@@ -46,7 +51,7 @@ func (c *Controller) continueProject(chatID, label, text string, outside bool) {
 				ch.mu.Unlock()
 				return
 			}
-			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Auto: label, Outside: outside, At: time.Now()})
+			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Auto: label, Outside: outside, Status: status, At: time.Now()})
 			c.beginAnswerLocked(ch, nil, 0)
 			return
 		}
@@ -67,7 +72,17 @@ func (c *Controller) taskFinishedToChat(t *Task) {
 	if status != "done" {
 		label = "Task " + status + ": " + title
 	}
-	c.continueProject(chat, label, taskDigest(t, id, title, status), c.taskOutside(t))
+	digest, outside := taskDigest(t, id, title, status), c.taskOutside(t)
+	if ch := c.getChat(chat); ch != nil {
+		ch.mu.Lock()
+		project := ch.ParentID == ""
+		ch.mu.Unlock()
+		if project { // the project chat itself: held and posted with the other work it started
+			c.addReport(chat, threadReport{id: id, title: label, text: digest, outside: outside, task: t})
+			return
+		}
+	}
+	c.continueProject(chat, label, digest, outside)
 }
 
 // taskDigest is what the lead is told about a finished task: how it ended, what an investigation
