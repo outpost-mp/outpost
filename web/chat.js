@@ -442,7 +442,7 @@ function chatPromptCard(p) {
   if (key !== chatPromptKey) { chatPromptKey = key; chatPromptAt = Date.now(); }
   const size = bytes(p.bytes), where = `<b>${esc(p.node_name)}</b>`;
   if (p.state === 'action') { // a chat tool wants to change the cluster (cluster_tools.go): yes, no or always
-    const yes = { start_task: 'Start task', load_model: 'Load it', unload_model: 'Unload it', save_skill: 'Save skill', make_image: 'Make it', make_3d_model: 'Make it', ssh_run: 'Run it' }[p.kind] || 'Do it';
+    const yes = { start_task: 'Start task', load_model: 'Load it', unload_model: 'Unload it', save_skill: 'Save skill', make_image: 'Make it', make_3d_model: 'Make it', ssh_run: 'Run it', api_request: 'Send it' }[p.kind] || 'Do it';
     return `<div class="chat-prompt"><b>${esc(p.title)}</b>${p.what ? `<div class="act-what">${esc(p.what)}</div>` : ''}${p.quote ? `<div class="act-what act-quote">${esc(p.quote)}</div>` : ''}${p.note ? `<div class="act-note">${esc(p.note)}</div>` : ''}
       <div class="status">Waiting <span id="chat-prompt-left">${p.seconds}</span> s for your OK, then skipping</div>
       <div class="btns"><button class="btn p" data-prompt="yes">${yes}</button><button class="btn" data-prompt="no">Skip</button>${p.no_always ? '' : '<button class="btn" data-prompt="always" title="Do this and stop asking for this kind of action. You can undo it under Settings → Defaults.">Always allow</button>'}</div></div>`;

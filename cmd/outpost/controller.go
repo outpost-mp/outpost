@@ -140,6 +140,7 @@ type Controller struct {
 	nodeGone    [2]time.Duration // tests only: grace and check interval for watchNodeGone (zero: the defaults)
 	conn        connStore        // outside MCP servers for chat (connectors.go)
 	sshs        sshStore         // saved SSH servers (ssh_servers.go)
+	apis        apiStore         // saved web APIs for chat (http_apis.go)
 	v1State     v1StateStore     // stateful /v1/chat/completions (openai_state.go)
 	mu          sync.Mutex
 	modelShares shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu

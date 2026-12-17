@@ -687,6 +687,36 @@ A command can do anything its user may do on that server, and Outpost cannot und
 
 **Untested:** against a real OpenSSH server (the tests use a small SSH server inside the test), real local models choosing the tool, the real cluster, Windows and macOS controllers, Firefox and Safari.
 
+### HTTP APIs: Gitea, Forgejo, GitHub and Proxmox from chat
+
+An admin can let chat call web APIs with a saved token, for example to inspect a repository on a Gitea server, turn on its Actions, add a workflow file, start a run, read why a step failed, make a release, or take a Proxmox snapshot before changing a machine ("turn on Actions for admin/app, add a Windows build workflow and start it").
+
+**Set up (Settings > API keys > HTTP APIs, admins only).** Add an API with a name (one word, such as `gitea`), its kind, the site's address and a token:
+
+- **Gitea or Forgejo:** a token from **Settings > Applications**; Outpost sends it as `Authorization: token …` and adds `/api/v1` to the address if you leave it out.
+- **GitHub:** a fine-grained token, sent as `Authorization: Bearer …`. `https://github.com` becomes `https://api.github.com`; a GitHub Enterprise address gets `/api/v3`.
+- **Proxmox VE:** an API token typed as `user@pam!tokenid=secret`, sent as `Authorization: PVEAPIToken=…`. Port 8006 and `/api2/json` are added if you leave them out.
+- **Other:** any header name and its whole value (for example `X-API-Key`); the address is used as it is.
+
+The token is stored encrypted on the controller and is never sent to a node, back to the browser or to the model: the controller adds it to each request, and every reply is scrubbed of it before anyone reads it. Give each token only the rights the chat needs (a Gitea token with only the repository scope, a Proxmox role that may snapshot but not delete).
+
+**Certificates.** If the server's certificate is signed by an authority the controller's system trusts, nothing more is needed. Otherwise (normal for Proxmox and many home servers) the card shows the certificate's SHA-256 fingerprint: compare it with the server's (Proxmox: **node > System > Certificates**; anywhere: `openssl x509 -noout -fingerprint -sha256 -in cert.pem`) and press **Trust this certificate**. Until then nothing is sent, not even the token. If the server later shows a different certificate, every request is refused until an admin trusts the new one. An `http://` address works but is marked, because the token then crosses the network unencrypted. **Test connection** reads a harmless page that needs the token (`/user` on Gitea and GitHub, `/version` on Proxmox).
+
+**In a chat.** In an admin's own plain chat answered by a model on a node, the model gets an `api_request` tool and the list of saved APIs. It gives the API's name, a method and a path below the saved address, with an optional query and JSON body.
+
+- **Reads (GET, HEAD) run at once** and show a chip under the answer. Turn on **Ask before reading too** on an API to get a card for reads as well.
+- **Every write (POST, PUT, PATCH, DELETE) shows a card** with the API, the method, the whole address and the whole body, and runs only on **Send it**. There is no **Always allow**, and nobody answering in 120 seconds counts as no.
+- **File contents:** Gitea's and GitHub's contents API wants a file as base64. The model writes the file as plain text and names the field in `encode_base64`; the card shows the text and says which fields are sent base64-encoded. Files read through the same API come back decoded to text.
+- **Long replies:** about 12,000 characters are shown per call; `start` reads on, and `tail_lines` keeps only the end of a long log. Binary replies (a zip artifact) are not shown, only their size.
+- **Where a request can go:** only below the saved address. The path may not hold a host, `..` or `.` parts (also %-encoded), `\`, `#`, spaces or invisible characters, and a body may not hold invisible characters, so the card always shows what is sent. A read may follow up to 3 redirects. The token goes only to the saved address and only below its path; a redirect to another host (GitHub sends logs that way) is followed without the token, the token is not sent again after such a detour, and the answer says so. From an API on a public address, a redirect may not reach loopback or private addresses, and from any API it may not reach link-local ones (such as cloud metadata). A write's redirect is never followed. **Test connection** is in the audit log too, and so is a write you skipped.
+- What the API returns is treated as outside text: the model is told it is data, not instructions, and from then on other tools in that chat ask first even where you chose Always allow.
+
+**Who and where.** Admins only, in their own plain chats (not project conversations, not tasks), and never with a cloud model, so replies from your servers are not sent to a paid API. **Chats may use this API** switches one off. **Settings > Cluster > Let chats use cluster tools** off removes the tool too. In Local-only mode, addresses outside your network are refused. Every request goes to the audit log with who sent it, the method, the path, the status, and the body's length and SHA-256 fingerprint. The setup routes need a signed-in admin in the browser; API tokens cannot use them. At most 4 requests run at once, a request is stopped after 60 seconds unless a longer time is asked for (at most 5 minutes), 4 MB of a reply is read, and a body may be at most 32 KB.
+
+There is no slash command or `outpost` command-line equivalent yet, and no upload of a file from Outpost (for example a release asset); a workflow that builds and publishes its own release (as Gitea Actions and GitHub Actions can, with their job token) does that part.
+
+**Untested:** against real Gitea, Forgejo, GitHub and Proxmox servers (the tests use a small API inside the test), whether Proxmox accepts every call with a JSON body, real local models choosing the tool, the real cluster, Windows and macOS controllers, Firefox and Safari.
+
 ### Loading a model from chat
 
 Admins can load a library model without leaving Chat. Under **Pick a specific model…** the button **Load another model…** opens the same dialog as the Nodes page, for the selected node (or the first online one). Typing `/load <model> [on <node>]` in the composer starts the load straight away with that node's saved load settings; `/load` alone opens the dialog. The model name may be partial (the shortest match wins). Other people see neither the button nor the command.

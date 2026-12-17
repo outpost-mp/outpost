@@ -817,6 +817,27 @@
             <div class="modal-foot"><button class="primary" id="ss-add">Add server</button></div>
           </div>
         </div>
+        <div class="section-head"><h2>HTTP APIs</h2></div>
+        <div class="card" id="ha-card">
+          <p class="hint">Web APIs an admin's chat may call with a saved token, such as Gitea, Forgejo, GitHub or Proxmox ("turn on Actions for repo X, start its build and tell me why it failed"). The controller adds the token to each request, so the model never sees it, and a request can only go to the address saved here. <b>Reading runs at once; anything that changes something (POST, PUT, PATCH, DELETE) shows a card you must approve first, every time.</b> Only admins can use this, in their own chats answered by a model on your nodes. Give each API a token with only the rights you need.</p>
+          <div id="ha-list"></div>
+          <div class="cn-add">
+            <div class="row2">
+              <div><label for="ha-name">Name</label><input id="ha-name" placeholder="gitea" autocomplete="off" spellcheck="false"></div>
+              <div><label for="ha-kind">Kind</label><select id="ha-kind"><option value="gitea">Gitea or Forgejo</option><option value="github">GitHub</option><option value="proxmox">Proxmox VE</option><option value="other">Other (any header)</option></select></div>
+            </div>
+            <div class="row2">
+              <div><label for="ha-url">Address</label><input id="ha-url" placeholder="https://git.example.local" autocomplete="off" spellcheck="false"></div>
+              <div><label for="ha-token">Token</label><input id="ha-token" type="password" placeholder="the API token" autocomplete="off"></div>
+            </div>
+            <div class="row2 hidden" id="ha-hdr-wrap">
+              <div><label for="ha-hdr">Header that carries the token</label><input id="ha-hdr" placeholder="Authorization" autocomplete="off" spellcheck="false"></div>
+              <div></div>
+            </div>
+            <p class="hint" id="ha-kind-hint"></p>
+            <div class="modal-foot"><button class="primary" id="ha-add">Add API</button></div>
+          </div>
+        </div>
         <div class="section-head"><h2>Hugging Face</h2></div>
         <div class="card">
           <p class="hint">Only needed for gated models (accept the model's license on huggingface.co first).</p>
@@ -1627,6 +1648,7 @@
 <script src="chatpolish.js"></script>
 <script src="connectors.js"></script>
 <script src="sshservers.js"></script>
+<script src="httpapis.js"></script>
 <script src="skills.js"></script>
 <script src="boot.js"></script>
 </body>
