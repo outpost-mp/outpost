@@ -764,6 +764,7 @@ type apiResult struct {
 type apiNoReply struct{ err error }
 
 func (e *apiNoReply) Error() string { return e.err.Error() }
+func (e *apiNoReply) Unwrap() error { return e.err }
 
 // apiDo sends one checked request. An error means nothing usable came back; an HTTP error status is a result.
 // An *apiNoReply error means the request may have been sent; every other error means it was not.
@@ -843,12 +844,16 @@ func (c *Controller) apiDo(ctx context.Context, a *HTTPAPI, ar *apiRequest) (*ap
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			return nil, errors.New(apiScrub(err.Error(), scrub)) // never connected: nothing was sent
+		}
 		return nil, &apiNoReply{errors.New(apiScrub(err.Error(), scrub))}
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, apiMaxReply+1))
 	if err != nil && len(body) == 0 {
-		return nil, &apiNoReply{errors.New(apiScrub(err.Error(), scrub))}
+		return nil, &apiNoReply{fmt.Errorf("the API answered HTTP %d, but its reply could not be read: %s", resp.StatusCode, apiScrub(err.Error(), scrub))}
 	}
 	res := &apiResult{Status: resp.StatusCode, StatusText: http.StatusText(resp.StatusCode), ContentType: clipText(apiScrub(resp.Header.Get("Content-Type"), scrub), 200), Bytes: len(body)}
 	if len(body) > apiMaxReply {

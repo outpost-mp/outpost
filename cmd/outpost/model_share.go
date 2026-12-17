@@ -354,10 +354,10 @@ func (c *Controller) scanShare(sh ModelShare) {
 	s.mu.Lock()
 	st := s.status[sh.ID]
 	if st != nil && st.Path == sh.Path {
-		st.busy, st.Checked, st.Error, st.Truncated, st.scanned = false, time.Now(), "", truncated, began
+		st.busy, st.Checked, st.Error, st.Truncated = false, time.Now(), "", truncated
 		switch {
 		case err == nil:
-			st.State, st.finds, st.sizes, st.Free, st.Models = "ok", finds, sizes, free, len(finds)
+			st.State, st.finds, st.sizes, st.Free, st.Models, st.scanned = "ok", finds, sizes, free, len(finds), began
 		case errors.Is(err, fs.ErrNotExist):
 			st.State, st.finds, st.sizes, st.Models, st.Error = "missing", nil, nil, 0, "the folder does not exist; is the share mounted?"
 		default:

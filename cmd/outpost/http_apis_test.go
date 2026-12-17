@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -551,19 +552,40 @@ func TestAPINoReplyIsNotNotSent(t *testing.T) {
 	c, srv, do := apiFixture(t)
 	id := apiAddTrusted(t, srv, do, "gitea")
 	a := c.apiByID(id)
-	srv.Close()
-	_, err := c.apiDo(context.Background(), a, &apiRequest{Method: "POST", Path: "/repos", Body: map[string]any{"name": "x"}, Timeout: 5 * time.Second})
+	// A server that takes the request and never answers: the time limit ends the exchange.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+		}
+	}()
+	slow := *a
+	slow.BaseURL, slow.CertPin = "http://"+ln.Addr().String(), ""
 	var nr *apiNoReply
-	if err == nil || !errors.As(err, &nr) {
-		t.Fatalf("a failed exchange: %v, want an apiNoReply error", err)
+	if _, err := c.apiDo(context.Background(), &slow, &apiRequest{Method: "POST", Path: "/repos", Body: map[string]any{"name": "x"}, Timeout: 300 * time.Millisecond}); err == nil || !errors.As(err, &nr) {
+		t.Fatalf("a request that got no reply: %v, want an apiNoReply error", err)
+	}
+	// Nothing listens: it never connected, so it was not sent.
+	srv.Close()
+	if _, err := c.apiDo(context.Background(), a, &apiRequest{Method: "POST", Path: "/repos", Body: map[string]any{"name": "x"}, Timeout: 5 * time.Second}); err == nil || errors.As(err, &nr) {
+		t.Fatalf("a refused connection: %v, want a plain error (nothing was sent)", err)
 	}
 	a.Pending = "ab"
 	if _, err := c.apiDo(context.Background(), a, &apiRequest{Method: "POST", Path: "/repos", Body: map[string]any{"name": "x"}}); err == nil || errors.As(err, &nr) {
 		t.Fatalf("an untrusted certificate: %v, want a plain error (nothing was sent)", err)
 	}
 	// "" is what small models send for "no body": a read with it is not refused.
-	req := &apiRequest{Method: "GET", Path: "/user", Body: " "}
-	if send, shown, err := apiPrepare(req); err != nil || send != nil || shown != "" {
-		t.Fatalf("an empty text body on a GET: %q %q %v", send, shown, err)
+	for _, body := range []string{"", " "} {
+		if send, shown, err := apiPrepare(&apiRequest{Method: "GET", Path: "/user", Body: body}); err != nil || send != nil || shown != "" {
+			t.Fatalf("an empty text body %q on a GET: %q %q %v", body, send, shown, err)
+		}
 	}
 }
