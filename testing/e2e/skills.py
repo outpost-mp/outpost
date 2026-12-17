@@ -1,4 +1,4 @@
-"""Skills page: the two built-in skills, Files tab preview and code, a new skill written by hand (versions, restore,
+"""Skills page: the built-in skills, Files tab preview and code, a new skill written by hand (versions, restore,
 rename, turn off), Duplicate of a built-in, the chat's ＋ menu and / list, picking a skill for one message, Delete.
 Screenshots in light, dark and phone width go to $SKILLS_OUT when set. Run against the rig (sh testing/e2e/run.sh up)."""
 import asyncio, os, sys

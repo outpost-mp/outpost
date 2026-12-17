@@ -63,7 +63,7 @@ function skListHTML() {
     <details class="menu sk-new"><summary class="primary small">New skill ▾</summary><div class="menu-list">
       <button type="button" data-sk-new="write">Write it</button><button type="button" data-sk-new="chat">Make it in chat</button><button type="button" data-sk-new="upload">Upload a .zip or SKILL.md</button></div></details>
     <input type="file" id="sk-file" accept=".zip,.md,.skill" class="hidden">
-    ${group('Built in', list.filter((s) => s.builtin))}${group('Yours', list.filter((s) => s.mine))}${group('Shared', list.filter((s) => !s.builtin && !s.mine))}
+    ${group('Yours', list.filter((s) => s.mine))}${group('Shared', list.filter((s) => !s.builtin && !s.mine))}${group('Built in', list.filter((s) => s.builtin))}
     ${list.length ? '' : '<p class="muted">No skill matches.</p>'}
     <p class="hint">${own} of ${lim.skills || 50} skills of your own.${skState.on === false ? ' Skills in chat are off in Settings → Chat.' : ''}</p>`;
 }

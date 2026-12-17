@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -240,7 +241,7 @@ func (st *skillTools) use(ct *clusterTools, name string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Skill %s (version %d). Follow these instructions for this request.\n\n%s", s.Name, v.N, strings.TrimSpace(body))
 	if fl := skillFileList(files); len(fl) > 1 {
-		fmt.Fprintf(&b, "\n\nFiles in this skill (read one with read_skill_file): %s", strings.Join(fl[1:], ", "))
+		fmt.Fprintf(&b, "\n\nFiles in this skill (read one with read_skill_file): %s. In run_code they are also in the folder skills/%s/.", strings.Join(fl[1:], ", "), s.Name)
 	}
 	st.markOutside(ct, s)
 	st.unlock(s)
@@ -249,6 +250,80 @@ func (st *skillTools) use(ct *clusterTools, name string) string {
 	}
 	ct.note("Used skill " + s.Name)
 	return b.String()
+}
+
+// runFiles are the extra files (not SKILL.md) of the skills loaded in this answer, as run_code inputs under
+// skills/<name>/<path>. Paths were cleaned when the skill was saved (cleanSkillPath) and are cleaned again here.
+// outside reports whether a version read now came from outside (the version may be newer than the one loaded).
+func (st *skillTools) runFiles() (in []FileEntry, outside bool) {
+	if st == nil {
+		return nil, false
+	}
+	st.mu.Lock()
+	names := slices.Clone(st.loaded)
+	st.mu.Unlock()
+	total := 0
+	for _, name := range names {
+		if s := st.find(name); s != nil {
+			f, o := st.c.skillRunFiles(st.uid, s, &total)
+			in, outside = append(in, f...), outside || o
+		}
+	}
+	return in, outside
+}
+
+// maxSkillRunBytes caps what the skills of one answer add to each run (every run sends them again).
+const maxSkillRunBytes = 2 << 20
+
+// winReserved are file names Windows cannot create, whatever the extension.
+var winReserved = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)`)
+
+// skillRunFiles is one skill's extra files as run_code inputs under skills/<name>/, and whether the version read
+// came from outside. total counts the bytes of this answer's skill inputs so far; files past maxSkillRunBytes are left out.
+func (c *Controller) skillRunFiles(uid string, s *Skill, total *int) ([]FileEntry, bool) {
+	files, v, err := c.skillFiles(uid, s.ID, 0)
+	if err != nil {
+		return nil, s.current().Outside
+	}
+	var out []FileEntry
+	for _, p := range skillFileList(files) {
+		cp, err := cleanSkillPath(p)
+		if err != nil || cp == skillMDName || *total+len(files[p]) > maxSkillRunBytes {
+			continue
+		}
+		bad := false
+		for _, seg := range strings.Split(cp, "/") { // a Windows node could not write these, and the run would fail
+			bad = bad || winReserved.MatchString(seg) || strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ")
+		}
+		if bad {
+			continue
+		}
+		*total += len(files[p])
+		out = append(out, inlineEntry("skills/"+s.Name+"/"+cp, []byte(files[p])))
+	}
+	return out, v.Outside || s.current().Outside
+}
+
+// pickedSkillRunFiles gives run_code the files of the skill picked for the chat's newest message when the answer
+// has no skill tools (a cloud model, or a project chat): its text is in the system message and may name them.
+// A picked skill from outside makes the run count as outside text.
+func (c *Controller) pickedSkillRunFiles(ch *Chat) (in []FileEntry, outside bool) {
+	if ch == nil || !c.skillsOn() {
+		return nil, false
+	}
+	ch.mu.Lock()
+	id, owner := lastUserSkill(ch.Messages), ch.Owner
+	ch.mu.Unlock()
+	if id == "" {
+		return nil, false
+	}
+	uid := ownerID(owner)
+	s := c.skillFor(uid, id)
+	if s == nil {
+		return nil, false
+	}
+	total := 0
+	return c.skillRunFiles(uid, s, &total)
 }
 
 // markOutside makes the answer count as having read outside text when the skill's current version came from outside
