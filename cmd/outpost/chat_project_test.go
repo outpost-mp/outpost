@@ -80,6 +80,7 @@ func TestPlainChatRequestUnchanged(t *testing.T) {
 	// The system message, written out: base text, instructions, then whatever the offer paragraph says.
 	wantSys := chatBase() +
 		"\n\nFollow these instructions from the user for this chat:\nBe brief." +
+		c.houseStylePrompt(ch.Owner, "") + // skills_background.go: the same every turn
 		c.offerPrompt(offerScope{chat: ch})
 	for i, s := range specs {
 		if s.Messages[0].Role != "system" || s.Messages[0].Content != wantSys {
@@ -137,7 +138,7 @@ func TestPlainChatToolsUnchanged(t *testing.T) {
 	if strings.Join(names, ",") != "web_search,read_page" {
 		t.Fatalf("tools %v", names)
 	}
-	wantSys := chatBase() + c.offerPrompt(offerScope{chat: c.getChat(id)}) + chatToolSystem
+	wantSys := chatBase() + c.houseStylePrompt(c.getChat(id).Owner, "") + c.offerPrompt(offerScope{chat: c.getChat(id)}) + chatToolSystem
 	if first.Messages[0].Content != wantSys {
 		t.Fatalf("system:\n%q\nwant\n%q", first.Messages[0].Content, wantSys)
 	}

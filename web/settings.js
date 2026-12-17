@@ -123,6 +123,7 @@ async function loadSettings() {
   loadSecurity();
   loadStorage();
   loadScorecard();
+  loadBgSkills();
   Guard.settingsReset();
 }
 // Order of providers for the Auto (local + API) planner: ticked ones are tried top to bottom.
@@ -683,4 +684,48 @@ $('st-shares-link').onclick = (e) => {
   e.preventDefault();
   const a = document.querySelector('#set-nav a[data-sec="model"]'); if (a) a.click();
   setTimeout(() => $('set-shares-head').scrollIntoView({ block: 'start' }), 100);
+};
+
+// Background skills (skills_background.go): admins view, edit, reset or turn off each one for everyone.
+let bgSkills = [], bgEditing = null;
+async function loadBgSkills() {
+  try { bgSkills = (await api('/api/background-skills')).skills || []; } catch (e) { return; }
+  const on = bgSkills.filter((s) => s.on).length;
+  $('bgs-count').textContent = `${on} of ${bgSkills.length} on`;
+  setHTML('bgs-list', bgSkills.map((s) => `<div class="mem-row${s.on ? '' : ' bgs-off'}"><div class="mem-t"><div><b>${esc(s.title)}</b> ${s.edited ? pill('edited', 'Edited') : ''}${s.on ? '' : pill('off', 'Off')}</div>
+    <div class="muted">Loads: ${esc(s.when)}${s.by ? ' · changed by ' + esc(s.by) + ' ' + ago(s.updated) : ''}</div></div>
+    <div class="mem-acts"><label class="check"><input type="checkbox" data-bgs-on="${esc(s.name)}" ${s.on ? 'checked' : ''} aria-label="Use ${esc(s.title)}"> On</label>
+    <button class="small" data-bgs-edit="${esc(s.name)}">Edit…</button><button class="small" data-bgs-reset="${esc(s.name)}" ${s.edited ? '' : 'disabled title="Already the default text"'}>Reset…</button></div></div>`).join(''));
+}
+async function bgSave(name, body, msg) {
+  try { await post('/api/background-skills/' + encodeURIComponent(name), body); toast(msg); loadBgSkills(); return true; }
+  catch (e) { toast('Save failed: ' + e.message); loadBgSkills(); return false; }
+}
+function bgChars() { const n = $('bgs-text').value.length; $('bgs-chars').textContent = `${n.toLocaleString()} of 8,000 characters · about ${Math.round(n / 4).toLocaleString()} tokens when it loads`; }
+$('bgs-text').addEventListener('input', bgChars);
+$('bgs-list').addEventListener('change', (e) => {
+  const t = e.target.closest('[data-bgs-on]'); if (!t) return;
+  const s = bgSkills.find((x) => x.name === t.dataset.bgsOn);
+  bgSave(t.dataset.bgsOn, { on: t.checked }, `${s ? s.title : 'Skill'} turned ${t.checked ? 'on' : 'off'}`);
+});
+$('bgs-list').addEventListener('click', async (e) => {
+  const ed = e.target.closest('[data-bgs-edit]'), rs = e.target.closest('[data-bgs-reset]');
+  if (ed) {
+    const s = bgSkills.find((x) => x.name === ed.dataset.bgsEdit); if (!s) return;
+    bgEditing = s.name;
+    $('bgs-title').textContent = s.title;
+    $('bgs-when').textContent = 'Loads: ' + s.when + '. Write it as instructions to the model; plain text or Markdown.';
+    $('bgs-text').value = s.text; $('bgs-default').textContent = s.default; bgChars();
+    openModal('modal-bgs'); $('bgs-text').focus();
+  }
+  if (rs) {
+    const s = bgSkills.find((x) => x.name === rs.dataset.bgsReset); if (!s) return;
+    if (await askConfirm(`Reset ${s.title} to the default text? The edited text is lost; the on/off switch stays.`)) bgSave(s.name, { reset: true }, `${s.title} reset`);
+  }
+});
+$('bgs-save').onclick = async () => {
+  const text = $('bgs-text').value.trim();
+  if (!text) { toast('The text is empty: use Reset for the default, or turn the skill off'); return; }
+  const s = bgSkills.find((x) => x.name === bgEditing);
+  if (await bgSave(bgEditing, { text }, `${s ? s.title : 'Skill'} saved`)) closeModal('modal-bgs');
 };

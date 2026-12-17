@@ -26,6 +26,7 @@ async function loadMemory() {
   }
   api('/api/me').then((x) => { $('pref-recall').checked = !!(x.prefs && x.prefs.chat_recall); }).catch(() => {});
   if (document.activeElement !== $('mem-new-scope')) setHTML('mem-new-scope', memScopeOptions($('mem-new-scope').value));
+  $('mem-style').textContent = memData.house_style || 'Turned off by an admin: only your own Style: notes apply.';
   renderMemory();
 }
 
@@ -36,7 +37,8 @@ function renderMemory() {
       return `<div class="mem-row editing"><div class="mem-edit"><input id="mem-edit-text" maxlength="300" value="${esc(m.text)}" aria-label="Fact"><select id="mem-edit-scope" aria-label="Where it applies">${memScopeOptions(m.project || '')}</select></div>
         <div class="mem-acts"><button class="small primary" data-mem-save="${esc(m.id)}">Save</button><button class="small" data-mem-cancel>Cancel</button></div></div>`;
     }
-    return `<div class="mem-row"><div class="mem-t"><div>${esc(m.text)}</div><div class="muted">${esc(memScopeName(m.project))}${m.source ? ' · ' + esc(m.source) : ''} · ${ago(m.created)}</div></div>
+    const isStyle = /^style:/i.test(m.text.trim());
+    return `<div class="mem-row"><div class="mem-t"><div>${isStyle ? pill('style', 'House style') + ' ' : ''}${esc(m.text)}</div><div class="muted">${esc(memScopeName(m.project))}${m.source ? ' · ' + esc(m.source) : ''} · ${ago(m.created)}</div></div>
       <div class="mem-acts"><button class="small" data-mem-edit="${esc(m.id)}">Edit</button><button class="small danger" data-mem-forget="${esc(m.id)}">Forget</button></div></div>`;
   }).join('') : '<p class="hint mem-empty">Nothing remembered yet.</p>');
   $('mem-count').textContent = list.length ? `${list.length} ${list.length === 1 ? 'memory' : 'memories'} · about ${memData.tokens} tokens per message` : '';

@@ -46,7 +46,7 @@ func (c *Controller) chatSystemPromptIn(instructions, memScope, owner string) st
 	if instructions = strings.TrimSpace(instructions); instructions != "" {
 		p += "\n\nFollow these instructions from the user for this chat:\n" + instructions
 	}
-	return p + c.memoryPrompt(owner, memScope)
+	return p + c.houseStylePrompt(owner, memScope) + c.memoryPrompt(owner, memScope)
 }
 
 // msgIndex finds a message by id in the current version of the chat.

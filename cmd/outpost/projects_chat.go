@@ -824,7 +824,7 @@ func sortTasksByCreated(list []*Task) {
 // projectChatSystemFor describes the job and the project's current state: the system prompt for one
 // person's conversation, with their memory and their own tasks.
 func (c *Controller) projectChatSystemFor(p *Project, uid string) string {
-	s := projectGuidance(p, true)
+	s := projectGuidance(p, true) + c.houseStylePrompt(uid, p.ID)
 	if m := c.memoryPrompt(uid, p.ID); m != "" {
 		s += m + "\n"
 	}

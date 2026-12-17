@@ -25,3 +25,9 @@ var ThirdPartyNotices string
 //
 //go:embed preview
 var PreviewFS embed.FS
+
+// UserGuideFS is the user guide (docs/USER-GUIDE.md and its topic pages). Chats read the sections that match a
+// question about Outpost itself (the about-outpost background skill), so answers come from the guide, not a guess.
+//
+//go:embed docs/USER-GUIDE.md docs/install.md docs/using-tasks.md docs/cluster.md docs/chat-and-api.md docs/operations.md docs/known-limits.md docs/users.md docs/security.md docs/integrations.md docs/images-generation.md docs/3d-models.md
+var UserGuideFS embed.FS

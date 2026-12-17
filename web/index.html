@@ -575,6 +575,8 @@
             <button id="mem-add">＋ Add</button>
           </div>
           <p class="hint" id="mem-count"></p>
+          <p class="hint">Your house style: a note that starts with <b>Style:</b>, for example <i>Style: Short answers, code first.</i>, changes how every answer is written for you, on top of the cluster's house style.</p>
+          <details class="bgs-def" id="mem-style-wrap"><summary>The cluster's house style</summary><pre class="out" id="mem-style"></pre></details>
         </div>
         </section>
         <section class="set-sec" id="set-ui">
@@ -720,13 +722,18 @@
           <label class="check"><input type="checkbox" id="set-clustertools"> Let chats use cluster tools (check nodes, models and your tasks; ask before starting a task or loading or unloading a model)</label>
           <p class="hint">Chats always ask first, in a card, before they change anything, and load and unload are for admins only. Turn this off to keep the tool descriptions (about 700 prompt tokens) out of every request. Typed commands such as /status keep working.</p>
           <label class="check"><input type="checkbox" id="set-chatskills"> <span>Let chats use skills (a chat reads a skill's instructions when it fits the question; saving a skill always asks first; <a href="#/skills">manage skills</a>)</span></label>
-          <p class="hint">The skill list and its three tools add a few hundred prompt tokens to each chat request on a node model, also when cluster tools are off. With this off, chats use no skills at all, not even one picked with ＋ or /.</p>
+          <p class="hint">The skill list and its three tools add a few hundred prompt tokens to each chat request on a node model, also when cluster tools are off. With this off, chats use no skills at all, not even one picked with ＋ or /. Background skills (below) have their own switches.</p>
           <label class="check"><input type="checkbox" id="set-chatweb"> Let chats search the web (free with the local model; about $0.01 per search with Claude, counted in Spending and the monthly cap)</label>
           <label for="set-chatsearchwith">Search with</label>
           <select id="set-chatsearchwith"><option value="local">The local model itself (built-in free search; SearXNG or Brave as options)</option><option value="">Claude (Claude API key and the model above)</option><option value="openrouter">OpenRouter (OpenRouter key and its model, any model, including Claude Opus)</option></select>
           <p class="hint">With this on, chats can use the web, and project chats look up names they do not know with the free built-in search. <b>The local model itself</b> gets two tools, web_search and read_page, and the controller runs them while it answers (up to 4 rounds): searches go to DuckDuckGo, and to Brave if you saved a key below and DuckDuckGo is blocked. Pages are read as text, never from internal addresses. Models that cannot call tools reliably (or of about 3B parameters and smaller) search once and then answer. The other two options: each chat message first asks a cloud model to search the web and write a short sourced brief, which the local model then uses. Claude uses its own search tool (about $0.01 per search, up to 3). OpenRouter uses its web search plugin with the OpenRouter model chosen in the OpenRouter card (roughly $0.004 per result, billed by OpenRouter on top of the model cost). Needs the matching API key; without one, or if the search fails, the chat is still answered and a note says why the web was not used. Off by default.</p>
           <label class="check"><input type="checkbox" id="set-webprivate"> Allow admins' pasted links to reach internal addresses (loopback, LAN). Other accounts are always blocked.</label>
           <div class="modal-foot"><button class="primary" id="set-save">Save defaults</button></div>
+        </div>
+        <div class="section-head"><h2>Background skills</h2><span class="sub" id="bgs-count"></span></div>
+        <div class="card">
+          <p class="hint">Instructions Outpost adds to a chat by itself when a message needs them, so a model knows how to handle files, Run code, tools and the cluster. They are not in the ＋ menu and cost no prompt tokens until one loads. Changes here apply to everyone. Each person adds to the house style with memory notes that start with <b>Style:</b> (Settings → Memory).</p>
+          <div id="bgs-list" class="mem-list"></div>
         </div>
         <div class="section-head"><h2>Running tasks</h2></div>
         <div class="card">
@@ -1087,6 +1094,16 @@
     <textarea id="chat-instr-text" rows="5" maxlength="4000" aria-label="Instructions"></textarea>
     <label class="toggle u4"><input type="checkbox" id="chat-instr-default"> Also use these for new chats</label>
     <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="chat-instr-save">Save</button></div>
+  </div>
+</div>
+<div id="modal-bgs" class="overlay hidden">
+  <div class="modal wide">
+    <h3 id="bgs-title">Background skill</h3>
+    <p class="hint" id="bgs-when"></p>
+    <textarea id="bgs-text" class="mono" rows="14" maxlength="8000" spellcheck="false" aria-label="Instructions"></textarea>
+    <p class="hint" id="bgs-chars"></p>
+    <details class="bgs-def"><summary>Default text</summary><pre class="out" id="bgs-default"></pre></details>
+    <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="bgs-save">Save skill</button></div>
   </div>
 </div>
 <div id="modal-chat-export" class="overlay hidden">
