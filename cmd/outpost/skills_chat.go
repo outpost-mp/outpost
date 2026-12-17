@@ -73,7 +73,7 @@ func (c *Controller) newSkillTools(uid, query string) *skillTools {
 }
 
 // shortlistSkills keeps every skill when there are few, else the ones whose name and description share the most
-// words with the message (built-in skills break ties, as they are the most general).
+// words with the message (the person's own and shared skills break ties, as they are what the person made or chose).
 func shortlistSkills(list []*Skill, query string) []*Skill {
 	if len(list) <= skillListMax {
 		return list
@@ -102,7 +102,7 @@ func shortlistSkills(list []*Skill, query string) []*Skill {
 		if sc[i].n != sc[j].n {
 			return sc[i].n > sc[j].n
 		}
-		return sc[i].s.Builtin && !sc[j].s.Builtin
+		return !sc[i].s.Builtin && sc[j].s.Builtin // the person's own and shared skills first: with 17 built-ins they would drop out
 	})
 	out := make([]*Skill, 0, skillListShort)
 	for _, x := range sc[:skillListShort] {
@@ -117,17 +117,38 @@ func (st *skillTools) system() string {
 	}
 	var b strings.Builder
 	b.WriteString("\n\nSkills are instructions written for particular jobs.")
-	if len(st.listed) > 0 {
+	switch {
+	case st.shortlisted():
+		// The list depends on the newest message, so it goes next to that message (front()), not here: a system
+		// message that changed every turn would make the node read the whole chat again (live lab run 16).
+		b.WriteString(" When the person's request matches a skill, call use_skill with its name before you answer, then follow it. The skills that match the newest message are listed just before it.")
+	case len(st.listed) > 0:
 		b.WriteString(" When the person's request matches a skill below, call use_skill with its name before you answer, then follow it. Skills:")
-		for _, s := range st.listed {
-			fmt.Fprintf(&b, "\n- %s: %s", s.Name, clip(s.Description, skillDescInPrompt))
-		}
-		if len(st.listed) < len(st.list) {
-			fmt.Fprintf(&b, "\n(%d of the person's %d skills are listed: the ones that match the message.)", len(st.listed), len(st.list))
-		}
+		b.WriteString(st.listText())
 	}
 	b.WriteString("\nIf the person asks you to make a skill, to keep a way of doing something as a skill, or to change one of their own skills, call save_skill with the whole skill; they see it and decide whether to save it.")
 	return b.String()
+}
+
+// shortlisted reports whether only the skills that match the newest message are offered.
+func (st *skillTools) shortlisted() bool {
+	return st != nil && len(st.listed) > 0 && len(st.listed) < len(st.list)
+}
+
+func (st *skillTools) listText() string {
+	var b strings.Builder
+	for _, s := range st.listed {
+		fmt.Fprintf(&b, "\n- %s: %s", s.Name, clip(s.Description, skillDescInPrompt))
+	}
+	return b.String()
+}
+
+// front is the shortlist, put before the newest message ("" when every skill is in the system message).
+func (st *skillTools) front() string {
+	if !st.shortlisted() {
+		return ""
+	}
+	return fmt.Sprintf("[Skills that match this message (%d of the person's %d):%s]\n\n", len(st.listed), len(st.list), st.listText())
 }
 
 func (st *skillTools) names() []string {

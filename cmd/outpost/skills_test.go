@@ -328,8 +328,12 @@ func TestSkillToolsInChat(t *testing.T) {
 	if st.has(toolMakeImage) {
 		t.Fatal("make_image before a skill allows it")
 	}
-	if !strings.Contains(st.system(), "image-generation") || !strings.Contains(st.system(), "3d-modeling") {
-		t.Fatalf("system %s", st.system())
+	// More than 12 skills: the system message stays the same for every message, and the shortlist goes next to it.
+	if f := st.front(); !strings.Contains(f, "image-generation") || strings.Contains(st.system(), "image-generation") {
+		t.Fatalf("front %s / system %s", f, st.system())
+	}
+	if other := c.newSkillTools(adminID, "translate this letter"); other.system() != st.system() || other.front() == st.front() {
+		t.Fatal("the system message must not depend on the message")
 	}
 	ct := c.newClusterTools(a.ID, true, "")
 	ct.skills = st

@@ -257,6 +257,13 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	if ts.cluster != nil {
 		msgs[0].Content += ts.cluster.system()
 		tools = append(tools, ts.cluster.tools()...)
+		// The system message must stay the same from turn to turn (the node's prompt cache); what depends on the
+		// newest message goes in front of it, in this request only.
+		if f := ts.cluster.skills.front(); f != "" {
+			if last := len(msgs) - 1; last > 0 && msgs[last].Role == "user" {
+				msgs[last].addFront(f)
+			}
+		}
 	}
 	if ts.run != nil {
 		msgs[0].Content += chatRunSystem
