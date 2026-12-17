@@ -107,3 +107,34 @@ func TestStatusPostTask(t *testing.T) {
 		t.Fatalf("item %+v text %q", it, rep.Text)
 	}
 }
+
+func TestStatusPostReviewFixes(t *testing.T) {
+	if got := lastQuestion("Checked. (Should I fix it?)"); got != "Should I fix it?" {
+		t.Errorf("lastQuestion = %q", got)
+	}
+	threads := &StatusPost{Items: []StatusItem{{Kind: "thread", State: "done"}, {Kind: "task", State: "working"}}}
+	if threads.hasTaskResult() {
+		t.Error("a working task is not a result")
+	}
+	if !(&StatusPost{Items: []StatusItem{{Kind: "task", State: "failed"}}}).hasTaskResult() {
+		t.Error("a failed task is a result")
+	}
+}
+
+// A status post about threads only keeps the guard: task blocks written in answer to it are not started.
+func TestStatusPostThreadsOnlyDropsTasks(t *testing.T) {
+	c, _, main, _, _ := projectWithThreads(t)
+	main.mu.Lock()
+	main.Messages = append(main.Messages, ChatMsg{ID: "m_s", Role: "user", Auto: "2 threads", Status: &StatusPost{Items: []StatusItem{{Kind: "thread", State: "done"}, {Kind: "thread", State: "done"}}}})
+	main.mu.Unlock()
+	asks, _, note := c.routeBlocks(main.ID, []string{"refactor everything"}, nil)
+	if len(asks) != 0 || note == "" {
+		t.Fatalf("tasks started after a threads-only report: %v %q", asks, note)
+	}
+	main.mu.Lock()
+	main.Messages[len(main.Messages)-1].Status.Items[1] = StatusItem{Kind: "task", State: "done"}
+	main.mu.Unlock()
+	if asks, _, _ := c.routeBlocks(main.ID, []string{"next step"}, nil); len(asks) != 1 {
+		t.Fatalf("a task report may carry on: %v", asks)
+	}
+}

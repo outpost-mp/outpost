@@ -8,6 +8,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"strings"
 	"time"
 )
@@ -49,6 +50,9 @@ func (c *Controller) continueProjectStatus(chatID, label, text string, outside b
 		if ch.Busy == "" {
 			if autoSteps(ch.Messages) >= maxAutoSteps {
 				ch.mu.Unlock()
+				if status != nil {
+					log.Printf("project chat %s: status post %q not posted: %d Outpost messages in a row already", chatID, label, maxAutoSteps)
+				}
 				return
 			}
 			ch.Messages = append(ch.Messages, ChatMsg{ID: newID("m"), Role: "user", Text: text, Auto: label, Outside: outside, Status: status, At: time.Now()})
@@ -57,6 +61,9 @@ func (c *Controller) continueProjectStatus(chatID, label, text string, outside b
 		}
 		ch.mu.Unlock()
 		time.Sleep(3 * time.Second)
+	}
+	if status != nil {
+		log.Printf("project chat %s: status post %q not posted: the chat stayed busy", chatID, label)
 	}
 }
 

@@ -27,7 +27,9 @@ type StatusPost struct {
 	Summary string       `json:"summary"`
 	Items   []StatusItem `json:"items"`
 	Needs   int          `json:"-"`
+	Failed  int          `json:"-"`
 	Working int          `json:"-"`
+	Label   string       `json:"-"` // what it covers, counted before the list is cut
 }
 
 // StatusItem is one thread or task on the list.
@@ -67,13 +69,24 @@ func statusLine(text string) string {
 	return clip(out, statusLineLen)
 }
 
+// hasTaskResult reports whether the post carries a finished task (not only threads, or tasks still working).
+func (p *StatusPost) hasTaskResult() bool {
+	for _, si := range p.Items {
+		if si.Kind == "task" && si.State != "working" {
+			return true
+		}
+	}
+	return false
+}
+
 // lastQuestion is the last sentence of an answer that ends with a question, for a thread waiting on the owner.
 func lastQuestion(text string) string {
 	t := strings.TrimSpace(mdMarkRe.ReplaceAllString(mdLinkRe.ReplaceAllString(text, "$1"), ""))
+	t = strings.TrimRight(t, " )\"'\n") // as threadStateLocked reads it: "(fix it?)" is a question
 	if i := strings.LastIndexAny(strings.TrimRight(t, "? \n"), ".!?\n"); i >= 0 {
 		t = t[i+1:]
 	}
-	return clip(strings.TrimSpace(t), statusLineLen)
+	return clip(strings.TrimLeft(strings.TrimSpace(t), "(\"' "), statusLineLen)
 }
 
 func addPRs(dst []string, links ...string) []string {
@@ -171,10 +184,13 @@ func (c *Controller) statusPostFor(parent string, items []threadReport) *StatusP
 		switch si.State {
 		case "needs":
 			post.Needs++
+		case "failed":
+			post.Failed++
 		case "working":
 			post.Working++
 		}
 	}
+	post.Label = post.label()
 	if len(post.Items) > statusMaxItems {
 		post.Items = post.Items[:statusMaxItems]
 	}

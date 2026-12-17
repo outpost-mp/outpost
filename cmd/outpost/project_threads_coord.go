@@ -276,7 +276,7 @@ func (c *Controller) flushThreadReports(parent string) {
 		return
 	}
 	post := c.statusPostFor(parent, items) // reads threads and tasks: no threadReports lock held
-	hold := post != nil && post.Working > 0 && post.Needs == 0 && time.Since(first) < statusHoldMax
+	hold := post != nil && post.Working > 0 && post.Needs == 0 && post.Failed == 0 && time.Since(first) < statusHoldMax
 	threadReports.Lock()
 	if threadReports.m[parent] != b {
 		threadReports.Unlock()
@@ -297,7 +297,7 @@ func (c *Controller) flushThreadReports(parent string) {
 		outside = outside || it.outside
 	}
 	if post != nil {
-		label = post.label()
+		label = post.Label
 		text += post.modelNote()
 	}
 	c.continueProjectStatus(parent, label, text, outside, post)

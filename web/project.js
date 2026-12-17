@@ -293,6 +293,7 @@ function pjThreadCards(ids) {
 // with a link to the thread or task and chips for its pull requests. It is a snapshot of when it was posted.
 const PJ_ST_GROUPS = [['needs', 'Needs you', 'needs'], ['failed', 'Failed', 'failed'], ['done', 'Done', 'done'], ['working', 'Still working', 'work']];
 function pjPRChip(u) {
+  if (!/^https:\/\//.test(u || '')) return '';
   const n = /\/(pull|merge_requests)\/(\d+)/.exec(u);
   const label = n ? `${n[1] === 'pull' ? 'PR' : 'MR'} ${n[2]}` : 'Pull request';
   return `<a class="pj-pr" href="${esc(u)}" target="_blank" rel="noopener" title="${esc(u)}"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg>${esc(label)}</a>`;
