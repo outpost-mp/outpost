@@ -358,14 +358,18 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 					ts.run.setOutside()
 				}
 				// skills_chat.go: the files of the skills loaded (or picked) for this answer, under skills/<name>/
+				// A skill from outside marks the run, even one whose only file is SKILL.md: its text can steer the program.
+				var in []FileEntry
+				var outside bool
 				if ts.cluster != nil && ts.cluster.skills != nil {
-					ts.run.setSkills(ts.cluster.skills.runFiles())
-				} else if in, outside := c.pickedSkillRunFiles(ts.run.ch); in != nil {
-					if outside {
-						ts.run.setOutside()
-					}
-					ts.run.setSkills(in)
+					in, outside = ts.cluster.skills.runFiles()
+				} else {
+					in, outside = c.pickedSkillRunFiles(ts.run.ch)
 				}
+				if outside {
+					ts.run.setOutside()
+				}
+				ts.run.setSkills(in)
 				res = clipTool(ts.run.run(ctx, call.Function.Arguments), capChars, "print less, or write the rest to a file in out/")
 				st.runs++
 			case ts.project != nil:

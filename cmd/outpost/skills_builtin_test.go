@@ -40,7 +40,7 @@ func TestSkillFilesReachRunCode(t *testing.T) {
 	c, a, _ := clusterFixture(t)
 	c.settings.ChatSkillsOff = false
 	st := c.newSkillTools(adminID, "make a word document")
-	if st.runFiles() != nil {
+	if in, _ := st.runFiles(); in != nil {
 		t.Fatal("files before any skill is loaded")
 	}
 	ct := c.newClusterTools(a.ID, true, "")
@@ -49,8 +49,8 @@ func TestSkillFilesReachRunCode(t *testing.T) {
 	if !strings.Contains(out, "skills/office-documents/") || !strings.Contains(out, "office.py") {
 		t.Fatalf("use_skill %q", out)
 	}
-	in := st.runFiles()
-	if len(in) != 1 || in[0].Path != "skills/office-documents/office.py" || in[0].Bytes < 1000 {
+	in, outside := st.runFiles()
+	if outside || len(in) != 1 || in[0].Path != "skills/office-documents/office.py" || in[0].Bytes < 1000 {
 		t.Fatalf("run files %+v", in)
 	}
 	r := &codeRunner{c: c}
@@ -60,7 +60,7 @@ func TestSkillFilesReachRunCode(t *testing.T) {
 		t.Fatalf("inputs %v", got)
 	}
 	var nilST *skillTools
-	if nilST.runFiles() != nil {
+	if in, _ := nilST.runFiles(); in != nil {
 		t.Fatal("skills off")
 	}
 }
@@ -114,6 +114,15 @@ func TestPickedSkillFilesReachRunCode(t *testing.T) {
 	ch.Messages = append(ch.Messages, ChatMsg{Role: "user", Text: "now a letter"})
 	if in, _ := c.pickedSkillRunFiles(ch); in != nil {
 		t.Fatal("a pick is for one message")
+	}
+	// An uploaded skill with only SKILL.md still marks the run as outside text.
+	code, out, body := skillCall(t, c, nil, "POST", "/api/skills/upload", []byte(skillMD("from-web", "Use when asked about the web.", "")))
+	if code != 201 {
+		t.Fatalf("upload %d %s", code, body)
+	}
+	ch.Messages = append(ch.Messages, ChatMsg{Role: "user", Text: "go", Skill: out["skills"].([]any)[0].(map[string]any)["id"].(string)})
+	if in, outside := c.pickedSkillRunFiles(ch); in != nil || !outside {
+		t.Fatalf("outside SKILL.md-only skill: %v %v", in, outside)
 	}
 	c.settings.ChatSkillsOff = true
 	ch.Messages = ch.Messages[:1]

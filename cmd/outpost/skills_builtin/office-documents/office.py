@@ -99,15 +99,22 @@ _XLFN = {"XLOOKUP": "_xlfn.XLOOKUP", "XMATCH": "_xlfn.XMATCH", "IFS": "_xlfn.IFS
          "MAXIFS": "_xlfn.MAXIFS", "MINIFS": "_xlfn.MINIFS", "TEXTJOIN": "_xlfn.TEXTJOIN", "CONCAT": "_xlfn.CONCAT",
          "LET": "_xlfn.LET", "UNIQUE": "_xlfn.UNIQUE", "SORT": "_xlfn._xlws.SORT", "FILTER": "_xlfn._xlws.FILTER",
          "SEQUENCE": "_xlfn.SEQUENCE", "SORTBY": "_xlfn.SORTBY"}
-_FORMULA = re.compile(r"^=[A-Za-z(+\-0-9$'\"]")
+_FORMULA = re.compile(r"^=[A-Za-z_(+\-0-9$'\"]")
 
 def _formula(f):
-    return re.sub(r"\b([A-Z][A-Z0-9.]*)\(", lambda m: _XLFN.get(m.group(1), m.group(1)) + "(", f)
+    # Function names outside "quoted text" get the prefix; one already written with it is left alone.
+    parts = re.split(r'("(?:[^"]|"")*")', f)
+    for i in range(0, len(parts), 2):
+        parts[i] = re.sub(r"(?<![.\w])([A-Za-z][A-Za-z0-9.]*)\(",
+                          lambda m: _XLFN.get(m.group(1).upper(), m.group(1)) + "(", parts[i])
+    return "".join(parts)
 
 def _sheet_names(names):
     out = []
     for n in names:
-        n = re.sub(r"[\[\]:*?/\\]", "-", str(n)).strip("'")[:31] or "Sheet"
+        n = re.sub(r"[\[\]:*?/\\]", "-", str(n)).strip().strip("'")[:31].strip().strip("'") or "Sheet"
+        if n.lower() == "history":  # reserved by Excel
+            n = "History-1"
         base, i = n, 2
         while n.lower() in (o.lower() for o in out):
             n = (base[:28] + "-%d" % i)

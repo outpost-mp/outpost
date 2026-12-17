@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -253,37 +254,54 @@ func (st *skillTools) use(ct *clusterTools, name string) string {
 
 // runFiles are the extra files (not SKILL.md) of the skills loaded in this answer, as run_code inputs under
 // skills/<name>/<path>. Paths were cleaned when the skill was saved (cleanSkillPath) and are cleaned again here.
-func (st *skillTools) runFiles() []FileEntry {
+// outside reports whether a version read now came from outside (the version may be newer than the one loaded).
+func (st *skillTools) runFiles() (in []FileEntry, outside bool) {
 	if st == nil {
-		return nil
+		return nil, false
 	}
 	st.mu.Lock()
 	names := slices.Clone(st.loaded)
 	st.mu.Unlock()
-	var out []FileEntry
+	total := 0
 	for _, name := range names {
 		if s := st.find(name); s != nil {
-			out = append(out, st.c.skillRunFiles(st.uid, s)...)
+			f, o := st.c.skillRunFiles(st.uid, s, &total)
+			in, outside = append(in, f...), outside || o
 		}
 	}
-	return out
+	return in, outside
 }
 
-// skillRunFiles is one skill's extra files as run_code inputs under skills/<name>/.
-func (c *Controller) skillRunFiles(uid string, s *Skill) []FileEntry {
-	files, _, err := c.skillFiles(uid, s.ID, 0)
+// maxSkillRunBytes caps what the skills of one answer add to each run (every run sends them again).
+const maxSkillRunBytes = 2 << 20
+
+// winReserved are file names Windows cannot create, whatever the extension.
+var winReserved = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)`)
+
+// skillRunFiles is one skill's extra files as run_code inputs under skills/<name>/, and whether the version read
+// came from outside. total counts the bytes of this answer's skill inputs so far; files past maxSkillRunBytes are left out.
+func (c *Controller) skillRunFiles(uid string, s *Skill, total *int) ([]FileEntry, bool) {
+	files, v, err := c.skillFiles(uid, s.ID, 0)
 	if err != nil {
-		return nil
+		return nil, s.current().Outside
 	}
 	var out []FileEntry
 	for _, p := range skillFileList(files) {
 		cp, err := cleanSkillPath(p)
-		if err != nil || cp == skillMDName {
+		if err != nil || cp == skillMDName || *total+len(files[p]) > maxSkillRunBytes {
 			continue
 		}
+		bad := false
+		for _, seg := range strings.Split(cp, "/") { // a Windows node could not write these, and the run would fail
+			bad = bad || winReserved.MatchString(seg) || strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ")
+		}
+		if bad {
+			continue
+		}
+		*total += len(files[p])
 		out = append(out, inlineEntry("skills/"+s.Name+"/"+cp, []byte(files[p])))
 	}
-	return out
+	return out, v.Outside || s.current().Outside
 }
 
 // pickedSkillRunFiles gives run_code the files of the skill picked for the chat's newest message when the answer
@@ -304,7 +322,8 @@ func (c *Controller) pickedSkillRunFiles(ch *Chat) (in []FileEntry, outside bool
 	if s == nil {
 		return nil, false
 	}
-	return c.skillRunFiles(uid, s), s.current().Outside
+	total := 0
+	return c.skillRunFiles(uid, s, &total)
 }
 
 // markOutside makes the answer count as having read outside text when the skill's current version came from outside
