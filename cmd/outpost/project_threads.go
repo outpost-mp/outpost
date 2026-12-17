@@ -23,6 +23,9 @@ var (
 	threadBlockRe = newActionBlock("start thread", true)
 	threadTitleRe = regexp.MustCompile(`(?im)^\s*title\s*:\s*(.+?)\s*$`)
 	threadBriefRe = regexp.MustCompile(`(?is)^\s*brief\s*:\s*`)
+	// threadSynonymRe matches tags a model writes instead of [start thread], such as [review thread].
+	// "to thread" is not in the list: that is a different block.
+	threadSynonymRe = regexp.MustCompile(`(?i)(\[|<)\s*(/?)\s*(?:review|task|research|new|open|create|begin)[ _\-]*thread\s*(\]|>)`)
 )
 
 // projectThreadGuidance is added to the project chat's system prompt.
@@ -46,6 +49,7 @@ type threadBlock struct{ title, brief string }
 // splitThreadBlocks takes the [start thread] blocks out of an answer. A block with no "Title:" line
 // is named after its first words.
 func splitThreadBlocks(text string) (string, []threadBlock) {
+	text = threadSynonymRe.ReplaceAllString(text, "${1}${2}start thread${3}")
 	var out []threadBlock
 	for _, m := range threadBlockRe.FindAllStringSubmatch(text, -1) {
 		body := strings.TrimSpace(m[1])

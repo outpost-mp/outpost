@@ -113,6 +113,8 @@ func TestPromptEvalActionBlocks(t *testing.T) {
 		{"mentioned in prose", "I write [start task] blocks when you ask for work.", nil, 0, 0},
 		{"thread", "[start thread]\nTitle: Review\nBrief: look at the README\n[/start thread]", nil, 1, 0},
 		{"thread unclosed", "[start_thread]\nTitle: Review\nBrief: look at the README", nil, 1, 0},
+		{"review thread synonym", "[review thread]\nTitle: Review\nBrief: look at the parser\n[/review thread]", nil, 1, 0},
+		{"task thread synonym", "[task thread]\nTitle: Review\nBrief: look at the parser\n[/task thread]", nil, 1, 0},
 		{"to thread", "[to_thread]\nThread: Review\nMessage: also check docs\n[/to_thread]", nil, 0, 1},
 		{"to thread needs close", "[to thread]\nThread: Review\nMessage: also check docs", nil, 0, 0},
 		{"prose line starting with the tag", "[start task] blocks are how I start work.", nil, 0, 0},

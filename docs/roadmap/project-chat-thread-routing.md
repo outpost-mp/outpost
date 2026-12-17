@@ -13,3 +13,5 @@ A real-model probe on the lab (controller 1.4.15, qwen3-coder-30b, two rounds, p
 - **Eval.** `TestPromptEvalProjectRouting`, `...ReviewIntent`, `...ProjectGuidance` and `...EmptyAnswerGuard` in `cmd/outpost/prompt_eval_test.go`. Lab check `project.thread-routing` (write tier, needs a model) makes a throwaway project, sends a review request and a follow-up, and cleans up even when tasks run: it cancels the project's active tasks, waits, then deletes (the server's 409 while a task runs is unchanged).
 
 Not built: moving a model's new thread to `[to thread]` when the owner names an existing thread (the probe's follow-up cases already passed); a per-model native-tools choice. **Untested:** every change against a real local model (the gaming node reruns the lab check); keyword lists beyond English; Windows and macOS.
+
+- 2026-12-17: `splitThreadBlocks` also accepts `[review thread]`, `[task thread]` and a few similar tags (qwen3-coder-30b wrote them); `[to thread]` is untouched. Known limit: a follow-up written as `[task thread]` opens a second thread. The lab check now puts a parser file in the project first.
