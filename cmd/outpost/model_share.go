@@ -349,6 +349,7 @@ func (c *Controller) scanShare(sh ModelShare) {
 	var free uint64
 	if err == nil {
 		free = diskFree(sh.Path)
+		adoptShareRootMark(sh)
 	}
 	s := &c.modelShares
 	s.mu.Lock()
@@ -623,6 +624,75 @@ func shareTurn(id string) chan struct{} {
 // folder with it is ever deleted (removeShareDownload), and the scan does not offer its files as finds.
 const shareDownloadMark = ".outpost-download"
 
+// shareRootMark is the file Outpost puts in the root of the network folder marked "Download here". A download
+// starts only while it is there. Without it, a share that is not mounted at that moment (a mount made by hand,
+// with no automount) is just an empty folder on the controller's own disk: the download would fill that disk,
+// and the files would be hidden under the share once it mounts.
+const shareRootMark = ".outpost-download-folder"
+
+const shareRootMarkText = "Outpost downloads models into this folder (Settings → Models → Model folders on the network).\nA download starts only while this file is here, so it cannot land on the controller's own disk when the share is not mounted. Leave it in place.\n"
+
+// shareWithin runs f, giving up after limit: a share that has stopped answering blocks every call into it.
+func shareWithin(limit time.Duration, f func() error) error {
+	res := make(chan error, 1)
+	go func() { res <- f() }()
+	select {
+	case err := <-res:
+		return err
+	case <-time.After(limit):
+		return errors.New("the folder is not responding")
+	}
+}
+
+// shareMarkRoot writes the mark into a folder's root.
+func shareMarkRoot(root string) error {
+	return os.WriteFile(filepath.Join(root, shareRootMark), []byte(shareRootMarkText), 0o644)
+}
+
+// shareRootMarked says whether the folder's root holds the mark.
+func shareRootMarked(root string) bool {
+	st, err := os.Lstat(filepath.Join(root, shareRootMark))
+	return err == nil && st.Mode().IsRegular()
+}
+
+// shareHasOurDownloads says whether a folder's root holds a model folder Outpost downloaded there.
+func shareHasOurDownloads(root string) bool {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	for i, e := range entries {
+		if i >= 2000 {
+			break
+		}
+		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+			if _, err := os.Lstat(filepath.Join(root, e.Name(), shareDownloadMark)); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// adoptShareRootMark gives the mark to a "Download here" folder from before the mark existed: one that
+// already holds a model Outpost downloaded there is the share itself, not an empty mount point. Called by the
+// scan, in its own goroutine, after the folder answered.
+func adoptShareRootMark(sh ModelShare) {
+	if !sh.Downloads || shareRootMarked(sh.Path) || !shareHasOurDownloads(sh.Path) {
+		return
+	}
+	if err := shareMarkRoot(sh.Path); err != nil {
+		log.Printf("network folder %s: could not write %s: %v", sh.Name, shareRootMark, err)
+		return
+	}
+	log.Printf("network folder %s: marked as the download folder (%s)", sh.Name, shareRootMark)
+}
+
+// errShareNotMounted is why a download into a network folder did not start.
+func errShareNotMounted(name, root string) error {
+	return fmt.Errorf("the network folder %s (%s) does not hold Outpost's mark file %s, so it does not look mounted and nothing was downloaded: a download there now would land on the controller's own disk. Check that the share is mounted on the controller, then click Retry. If it is mounted, untick and tick Download here for it under Settings → Models to write the mark again", name, root, shareRootMark)
+}
+
 // knownModelPlacesLocked is the library's model names plus every network folder file its models use
 // (sharePlace), so the same files are not offered again under another name. The key is the file, not its
 // folder: a folder often holds many models, and adding one must not hide the others. c.mu must be held.
@@ -839,7 +909,11 @@ func (c *Controller) handleShareUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Downloads != nil && *req.Downloads {
-		if err := shareWritable(root); err != nil {
+		err := shareWritable(root)
+		if err == nil {
+			err = shareWithin(10*time.Second, func() error { return shareMarkRoot(root) }) // downloads start only while it is there
+		}
+		if err != nil {
 			writeJSON(w, 409, map[string]string{"error": "the controller cannot write to " + root + ": " + err.Error() + ". " + shareWriteHint(root)})
 			return
 		}

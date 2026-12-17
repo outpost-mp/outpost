@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -519,5 +520,53 @@ func TestShareScanFromBeforeReadyNotHeldAgainstModel(t *testing.T) {
 	c.mu.Unlock()
 	if st != "failed" {
 		t.Fatalf("a later scan without the file left it %s", st)
+	}
+}
+
+// A download into the "Download here" folder starts only while the folder holds Outpost's mark: a share that is
+// not mounted is an empty folder on the controller's own disk, and the download must not land there.
+func TestShareDownloadRefusedWhenNotMounted(t *testing.T) {
+	c, root, _ := shareController(t)
+	req := httptest.NewRequest("POST", "/api/model-shares/s1", strings.NewReader(`{"downloads":true}`))
+	req.SetPathValue("id", "s1")
+	rr := httptest.NewRecorder()
+	c.handleShareUpdate(rr, req)
+	if rr.Code != 200 || !shareRootMarked(root) {
+		t.Fatalf("Download here did not write the mark: %d %s", rr.Code, rr.Body)
+	}
+	// The mark is not offered as a model and does not hide the folder's models.
+	c.scanAllShares()
+	if n := len(c.foundModels()); n != 1 {
+		t.Fatalf("found %d models with the mark in place, want 1", n)
+	}
+	// "Not mounted": the same path without the share's contents.
+	os.Remove(filepath.Join(root, shareRootMark))
+	m := &ModelRec{Name: "fresh", Storage: "controller", Status: "downloading", Repo: "o/r", HFFiles: []string{"fresh.gguf"}}
+	c.mu.Lock()
+	c.placeDownloadLocked(m)
+	c.models[m.Name] = m
+	gen := m.gen
+	c.mu.Unlock()
+	c.downloadModel(context.Background(), m, gen)
+	c.mu.Lock()
+	st, msg := m.Status, m.Error
+	c.mu.Unlock()
+	if st != "failed" || !strings.Contains(msg, "does not look mounted") {
+		t.Fatalf("download without the mark: %s %q", st, msg)
+	}
+	if _, err := os.Stat(filepath.Join(root, "fresh")); err == nil {
+		t.Fatal("a folder was made for the download although the mark is missing")
+	}
+	// A "Download here" folder from before the mark existed gets it at the next scan, once it holds an
+	// earlier download of Outpost's; one that holds none does not.
+	c.scanAllShares()
+	if shareRootMarked(root) {
+		t.Fatal("a folder with no earlier download was marked by the scan")
+	}
+	os.MkdirAll(filepath.Join(root, "older"), 0o755)
+	os.WriteFile(filepath.Join(root, "older", shareDownloadMark), nil, 0o644)
+	c.scanAllShares()
+	if !shareRootMarked(root) {
+		t.Fatal("a download folder that already holds a download was not marked by the scan")
 	}
 }

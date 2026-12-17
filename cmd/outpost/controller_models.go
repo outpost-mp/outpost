@@ -544,6 +544,13 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 		return
 	}
 	if toShare {
+		c.mu.Lock()
+		share := m.Share
+		c.mu.Unlock()
+		if root := c.shareRoot(share); !shareRootMarked(root) {
+			fail(errShareNotMounted(c.shareName(share), root)) // not mounted: this would be the controller's own disk
+			return
+		}
 		// Outpost deletes only folders it made (the mark); a folder of that name that someone else made is left alone.
 		if _, err := os.Stat(dir); err == nil {
 			if _, err := os.Lstat(filepath.Join(dir, shareDownloadMark)); err != nil {
