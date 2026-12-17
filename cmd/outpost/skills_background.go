@@ -39,7 +39,8 @@ import (
 
 const (
 	bgHouseStyle       = "house-style"
-	maxBgText          = 8000 // characters an admin may save for one background skill
+	maxBgText          = 6000 // characters an admin may save for one background skill (bgTotalChars: no more is ever used)
+	maxHouseStyle      = 1500 // house style is in every system message, so it is kept short
 	bgTotalChars       = 6000 // most characters added next to one message, before the context cap
 	bgSmallChars       = 1800 // a small model gets one skill, cut to this
 	bgLiveChars        = 1500 // the live part (cluster list) of one skill
@@ -230,6 +231,7 @@ type bgReq struct {
 	tps         float64
 	used        int // characters of the request (system message, history, files)
 	mu          sync.Mutex
+	toolLeft    int // characters tool notes may still add in this answer (set by bgForMessage)
 	loaded      map[string]bool
 }
 
@@ -237,7 +239,31 @@ type bgReq struct {
 func (r *bgReq) start(small, clusterOn, serverTools bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.small, r.clusterOn, r.serverTools, r.loaded = small, clusterOn, serverTools, nil
+	r.small, r.clusterOn, r.serverTools, r.loaded, r.toolLeft = small, clusterOn, serverTools, nil, 0
+}
+
+// added reports whether any notes went into this answer (the memory question then reads the chat as typed).
+func (r *bgReq) added() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.loaded) > 0
+}
+
+// bgMarks are the strings that frame Outpost's notes. Text from outside (a page, a document, a tool result) that
+// holds one is changed, so it cannot pass itself off as notes from Outpost.
+var bgMarks = []string{"Notes from Outpost", "The person's message:"}
+
+// bgDefang changes any framing string in outside text.
+func bgDefang(s string) string {
+	for _, m := range bgMarks {
+		if strings.Contains(s, m) {
+			s = strings.ReplaceAll(s, m, "(quoted) "+strings.ToLower(m[:1])+m[1:])
+		}
+	}
+	return s
 }
 
 // fill reports how much of the model's context the request takes, 0 to 1 (0 when unknown).
@@ -398,24 +424,24 @@ func (c *Controller) bgForMessage(r *bgReq, ctxChars int) string {
 	if r == nil {
 		return ""
 	}
-	names := bgMatch(r)
-	if len(names) == 0 {
-		return ""
-	}
 	total := min(bgTotalChars, max(ctxChars/8, 1200))
 	if r.small {
-		names, total = names[:1], min(total, bgSmallChars)
+		total = min(total, bgSmallChars)
 	}
 	if room := ctxChars*7/10 - r.used; room < total { // the chat itself comes first: notes only fill room that is left
 		total = room
 	}
-	if total < 600 {
+	r.mu.Lock()
+	r.toolLeft = max(total, 0) // tool notes share the budget with message notes
+	r.mu.Unlock()
+	names := bgMatch(r)
+	if total < 600 || len(names) == 0 {
 		return ""
 	}
 	var parts []string
 	left := total
 	for _, n := range names {
-		if left < 300 {
+		if left < 300 || (r.small && len(parts) > 0) { // a small model gets one skill: the best one that is on
 			break
 		}
 		if b := c.bgBlock(r, n, left); b != "" {
@@ -423,6 +449,9 @@ func (c *Controller) bgForMessage(r *bgReq, ctxChars int) string {
 			left -= utf8.RuneCountInString(b) + 2
 		}
 	}
+	r.mu.Lock()
+	r.toolLeft = max(left, 0)
+	r.mu.Unlock()
 	if len(parts) == 0 {
 		return ""
 	}
@@ -435,16 +464,21 @@ func (c *Controller) bgForTool(ctx context.Context, tool string, connector bool)
 	if r == nil {
 		return ""
 	}
+	r.mu.Lock()
+	left := r.toolLeft
+	r.mu.Unlock()
 	var parts []string
-	left := bgTotalChars
 	for _, s := range bgSkills {
-		if (slices.Contains(s.tools, tool) || (connector && s.Name == "tools")) && left >= 300 {
+		if (slices.Contains(s.tools, tool) || (connector && s.Name == "tools")) && left >= 300 && !(r.small && len(parts) > 0) {
 			if b := c.bgBlock(r, s.Name, left); b != "" {
 				parts = append(parts, b)
 				left -= utf8.RuneCountInString(b)
 			}
 		}
 	}
+	r.mu.Lock()
+	r.toolLeft = max(left, 0)
+	r.mu.Unlock()
 	if len(parts) == 0 {
 		return ""
 	}
@@ -648,7 +682,7 @@ func (c *Controller) houseStylePrompt(owner, project string) string {
 	text, on := c.bgText(bgHouseStyle)
 	var b strings.Builder
 	if on && text != "" {
-		b.WriteString("\n\n" + text)
+		b.WriteString("\n\n" + bgClip(text, maxHouseStyle))
 	}
 	if c.memoryOn() {
 		var own []string
@@ -660,7 +694,7 @@ func (c *Controller) houseStylePrompt(owner, project string) string {
 			}
 		}
 		if len(own) > 0 {
-			b.WriteString("\n\nThis person's own style (it wins over anything above):\n- " + strings.Join(own, "\n- "))
+			b.WriteString("\n\nThis person's own style (it wins over the house style above):\n- " + strings.Join(own, "\n- "))
 		}
 	}
 	return b.String()
@@ -668,7 +702,16 @@ func (c *Controller) houseStylePrompt(owner, project string) string {
 
 // ---- routes (admins only: the paths are not in userAny) ----
 
+// bgMax is the most characters an admin may save for a skill.
+func bgMax(name string) int {
+	if name == bgHouseStyle {
+		return maxHouseStyle
+	}
+	return maxBgText
+}
+
 type bgView struct {
+	Max     int       `json:"max"`
 	Name    string    `json:"name"`
 	Title   string    `json:"title"`
 	When    string    `json:"when"`
@@ -685,7 +728,7 @@ func (c *Controller) bgViews() []bgView {
 	for _, s := range bgSkills {
 		e := c.bgStore().get(s.Name)
 		text, on := c.bgText(s.Name)
-		v := bgView{Name: s.Name, Title: s.Title, When: s.When, On: on, Edited: e.Text != "", Text: text, Default: bgDefault(s.Name)}
+		v := bgView{Max: bgMax(s.Name), Name: s.Name, Title: s.Title, When: s.When, On: on, Edited: e.Text != "", Text: text, Default: bgDefault(s.Name)}
 		if e.Text != "" || e.Off {
 			v.By, v.Updated = e.By, e.Updated
 		}
@@ -722,8 +765,8 @@ func (c *Controller) handleBgEdit(w http.ResponseWriter, r *http.Request) {
 		case t == "":
 			writeJSON(w, 400, map[string]string{"error": "the text is empty; use Reset for the default text, or turn the skill off"})
 			return
-		case utf8.RuneCountInString(t) > maxBgText:
-			writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("the text is longer than %d characters", maxBgText)})
+		case utf8.RuneCountInString(t) > bgMax(name):
+			writeJSON(w, 400, map[string]string{"error": fmt.Sprintf("the text is longer than %d characters", bgMax(name))})
 			return
 		case !utf8.ValidString(t) || strings.ContainsRune(t, 0):
 			writeJSON(w, 400, map[string]string{"error": "the text must be plain text"})

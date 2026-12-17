@@ -963,7 +963,8 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		if last := len(hist) - 1; last > 0 && hist[last].Role == "user" {
 			if t := c.bgForMessage(bg, (ctxTok-maxOut)*3); t != "" {
 				ask = append([]ChatMessage(nil), hist...)
-				ask[last].Content = t + ask[last].Content
+				ask[last].Content = bgDefang(ask[last].Content) // an attached document cannot pose as notes
+				ask[last].addFront(t)                           // keeps the person's own part marked, for the chat cache
 			}
 		}
 	}
@@ -1016,7 +1017,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			// (the shorter prompt below always fits), and the node must report what
 			// it reused (an attached server does not).
 			hb := c.hbOf(node)
-			if len(sent.Messages) > 0 && sentOut != nil && strings.TrimSpace(sentOut.Text) != "" && len(sentOut.ToolCalls) == 0 &&
+			if !bgFrom(ctx).added() && len(sent.Messages) > 0 && sentOut != nil && strings.TrimSpace(sentOut.Text) != "" && len(sentOut.ToolCalls) == 0 &&
 				(!withTools || (c.memRide.ok(node, sentOut.Model) && hb != nil && hb.Engine == "" &&
 					sentOut.PromptTokens+sentOut.OutputTokens+chatChars(spec.Messages)/3+spec.Params.MaxTokens+256 <= ctxTok)) {
 				from, said, same = sent.Messages, sentOut.Text, true

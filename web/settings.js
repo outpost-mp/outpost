@@ -701,7 +701,7 @@ async function bgSave(name, body, msg) {
   try { await post('/api/background-skills/' + encodeURIComponent(name), body); toast(msg); loadBgSkills(); return true; }
   catch (e) { toast('Save failed: ' + e.message); loadBgSkills(); return false; }
 }
-function bgChars() { const n = $('bgs-text').value.length; $('bgs-chars').textContent = `${n.toLocaleString()} of 8,000 characters · about ${Math.round(n / 4).toLocaleString()} tokens when it loads`; }
+function bgChars() { const n = $('bgs-text').value.length, s = bgSkills.find((x) => x.name === bgEditing), mx = (s && s.max) || 6000; $('bgs-chars').textContent = `${n.toLocaleString()} of ${mx.toLocaleString()} characters · about ${Math.round(n / 4).toLocaleString()} tokens when it loads`; }
 $('bgs-text').addEventListener('input', bgChars);
 $('bgs-list').addEventListener('change', (e) => {
   const t = e.target.closest('[data-bgs-on]'); if (!t) return;
@@ -715,7 +715,7 @@ $('bgs-list').addEventListener('click', async (e) => {
     bgEditing = s.name;
     $('bgs-title').textContent = s.title;
     $('bgs-when').textContent = 'Loads: ' + s.when + '. Write it as instructions to the model; plain text or Markdown.';
-    $('bgs-text').value = s.text; $('bgs-default').textContent = s.default; bgChars();
+    $('bgs-text').maxLength = s.max || 6000; $('bgs-text').value = s.text; $('bgs-default').textContent = s.default; bgChars();
     openModal('modal-bgs'); $('bgs-text').focus();
   }
   if (rs) {
