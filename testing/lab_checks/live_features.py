@@ -330,6 +330,11 @@ def kv_cache(x):
         x.lab.say("info", f"  {tag}follow-up: {who(b)}")
         if i == 0:
             assert (b.get("cached_tokens") or 0) > 0 or not b.get("prompt_tokens"), "the follow-up reused nothing from the prompt cache"
+        # Nothing else used the node between the two messages, so the follow-up should read again only the first
+        # answer and the new question. Reading half the chat again means the text in front of an earlier message
+        # changed between turns (run 16: 1,019 of 9,180 reused; run 17: 4,428 of 9,067; before that about 8,935 of 8,950).
+        bp, bc = b.get("prompt_tokens") or 0, b.get("cached_tokens") or 0
+        assert not bp or bc * 2 >= bp, f"the follow-up read {bp - bc} of {bp} prompt tokens again on node {b.get('node')}: the start of the chat changed between turns"
         _, _, o = new_chat(x, "kv other", "Write two sentences about lighthouses.", **pin)
         x.lab.say("info", f"  {tag}other chat: {who(o)}")
         _, c = send(x, cid, "Which colour is item 8? One word.")
