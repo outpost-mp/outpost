@@ -1149,6 +1149,13 @@ html.embed #app { grid-template-columns: minmax(0, 1fr); }
 .pj-tmeta.needs { color: var(--needs); font-weight: 550; } .pj-tmeta.bad { color: var(--bad); }
 .pj-empty { text-align: center; color: var(--muted); margin-top: 10vh; }
 .pj-empty h3 { color: var(--ink); margin: 0 0 6px; font-size: 18px; }
+.pj-greet { color: var(--ink); margin: 0 0 12px; font-size: 14px; }
+.pj-starters { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 0 0 12px; }
+.pj-starter { border: 1px solid var(--line); background: none; color: var(--ink); border-radius: 999px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; }
+.pj-starter:hover { background: var(--side-hover); }
+.pj-empty .hint { font-size: 12px; margin: 0; }
+.pj-th-empty p { margin: 6px 0 0; }
+.pj-th-icons { display: flex; gap: 10px; justify-content: center; }
 .pj-showres { align-self: center; font-size: 12.5px; }
 
 .pj-panel { display: none; border-left: 1px solid var(--line); background: var(--bg); min-width: 0; min-height: 0; flex-direction: column; position: relative; }

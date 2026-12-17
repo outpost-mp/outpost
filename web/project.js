@@ -178,12 +178,24 @@ function pjPlannerName(p) {
   return v === 'auto' || v === 'auto_api' ? 'Auto' : '';
 }
 function pjPlannerLabel() { const n = pjPlannerName(projectById(chatProject)); return 'Project planner' + (n ? ` (${n})` : ''); }
-// The empty conversation: what the project page used to say, above the cards that pick who answers.
+// The empty conversation: a quiet greeting and up to three starters. A starter fills the message box (it never sends), so it can be edited first.
+const PJ_STARTERS = [
+  { mode: 'ask', label: 'Summarise this project', text: 'Look at this project\'s files and tell me what it does, what state it is in, and what to work on next.' },
+  { mode: 'task', label: 'Fix bugs or add tests', text: 'Find likely bugs in this project and fix them, and add tests for what you change.' },
+  { mode: 'research', label: 'Research an approach', text: 'Research the best way to ' },
+];
 function pjEmptyHead() {
   const p = chatProject && projectById(chatProject);
   if (!p) return '';
-  return `<div class="pj-empty"><h3>What should ${esc(p.name)} do next?</h3><p class="hint"><b>Ask</b> talks it over with the planner, which can start tasks for you. <b>Task</b> skips the talk and runs your message as a task. <b>Research</b> searches the web on several nodes and saves the report to the project's Artifacts. Every task starts from the project's current files; one runs at a time.</p></div>`;
+  const chips = PJ_STARTERS.map((s, i) => `<button type="button" class="pj-starter" data-starter="${i}">${esc(s.label)}</button>`).join('');
+  return `<div class="pj-empty"><p class="pj-greet">What should ${esc(p.name)} do next?</p><div class="pj-starters">${chips}</div><p class="hint">Ask talks it over, Task runs your message as a task, Research searches the web. Every task starts from the project's current files.</p></div>`;
 }
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.pj-starter'); if (!b) return;
+  const s = PJ_STARTERS[+b.dataset.starter]; if (!s) return;
+  pjModeSet(s.mode, true);
+  const t = $('chat-text'); t.value = s.text; t.dispatchEvent(new Event('input', { bubbles: true })); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+});
 
 // Ask | Task | Research: what Send does. Research uses the chat engine's research mode for that message; the model
 // box is set to it and put back when the switch goes back to Ask or Task.
@@ -436,7 +448,7 @@ function pjConvSection(p) {
   const more = list.length > shown.length ? `<button class="link-btn pj-showres" data-act="proj-convs-all">Show all ${list.length}</button>` : pjConvAll && list.length > PJ_CONV_ROWS + 1 ? '<button class="link-btn pj-showres" data-act="proj-convs-all">Show fewer</button>' : '';
   const add = '<span class="spacer"></span><button class="link-btn" data-act="proj-conv-new" title="Start a thread beside the project chat">＋ New thread</button>';
   const head = `<div class="pj-sec-h"><button class="pj-toggle" data-act="proj-fold" data-key="convs" aria-expanded="${!folded}"><b>Threads</b><span class="pj-n">· ${list.length}</span><span class="pj-chev" aria-hidden="true">${folded ? '›' : '⌄'}</span></button>${add}</div>`;
-  return `<section class="pj-sec convs">${head}${folded ? '' : (list.length ? shown.map(pjConvRow).join('') + more : '<p class="pj-none">No threads yet. Ask something in the project chat: work that needs its own conversation opens here as a thread.</p>')}</section>`;
+  return `<section class="pj-sec convs">${head}${folded ? '' : (list.length ? shown.map(pjConvRow).join('') + more : `<div class="pj-none pj-th-empty"><div class="pj-th-icons" aria-hidden="true">${statusIcon('chat')}${statusIcon('work')}${statusIcon('needs')}${statusIcon('done')}</div><p>Longer jobs the project chat starts show up here as threads, with their progress and anything waiting on you.</p></div>`)}</section>`;
 }
 const ART_ICON = { shot: '▭', build: '⚙', result: '▣', pr: '⇄', resource: '▤', upload: '▤', folder: '▱' };
 const ART_KIND = { shot: 'Screenshot', build: 'Build', result: 'Result', pr: 'GitHub', resource: 'Searchable', upload: 'Uploaded', folder: 'Uploaded folder' };
