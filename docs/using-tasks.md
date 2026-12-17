@@ -617,7 +617,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   a task card in the conversation, opens the whole task inside the pane: its thread, plan, answers and
   composer, as on its own page. **‹ Threads** goes back to the list, **↗** opens it as a full page, ✕
   closes the pane. The address is `#/projects/<project>/tasks/<task>`, so Back and links work. The pane
-  keeps a separate, wider width while it shows a task (640 px by default, 380 to 1,200 px; drag the edge).
+  keeps a separate, wider width while it shows a task (60% of the page by default, 380 to 1,200 px; drag the edge, and double-click it to go back to 60%).
 - **Research in the pane (plain chats).** On a window 900 px or wider, choosing **Research** in a plain chat and sending opens the same right pane (`#/chat/<chat>/research`): the sub-question lanes run live there, then the report with its sources. The chat keeps one line (**Research: N sub-questions · Done · Open**) that reopens the pane; **Esc** or ✕ closes it. On a narrower window research stays inline in the chat, and project conversations keep their own Research switch and Threads pane.
 - **Open a conversation in the pane.** On a wide window, clicking a conversation under **Conversations**
   in the Threads pane opens it inside the pane, with its messages and composer; the main view shows a
