@@ -917,7 +917,7 @@ $('jobs-bg').addEventListener('change', () => { jobsLimit = JOBS_STEP; renderJob
 // on wrap, so the narrow-screen layouts in style.css (overlay, sheet) ignore it.
 function sideResizer(opts) {
   const { wrap, panel, cssVar, keepMain = 420, label } = opts;
-  let { key, def, min, max } = opts;
+  let { key, def, min, max, frac } = opts; // frac: with nothing saved, the panel takes this share of the wrap (a task or thread gets most of the room); def is the fallback while the wrap is hidden
   const h = document.createElement('div');
   h.className = 'side-resize';
   h.tabIndex = 0;
@@ -926,7 +926,9 @@ function sideResizer(opts) {
   h.setAttribute('aria-label', label || 'Resize the panel');
   h.title = 'Drag to resize · double-click to reset';
   panel.prepend(h);
-  const load = () => { let v = def; try { const n = parseInt(localStorage.getItem(key), 10); if (n > 0) v = n; } catch (e) { /* storage optional */ } return v; };
+  const dflt = () => { const w = wrap.getBoundingClientRect().width; return frac && w ? Math.round(w * frac) : def; };
+  let auto = true; // nothing saved: the width follows dflt() as the window changes
+  const load = () => { let v = 0; try { const n = parseInt(localStorage.getItem(key), 10); if (n > 0) v = n; } catch (e) { /* storage optional */ } auto = !v; return v || dflt(); };
   const hi = () => Math.max(min, Math.min(max, wrap.getBoundingClientRect().width - keepMain));
   const clamp = (w) => Math.round(Math.max(min, Math.min(hi(), w)));
   let width = load();
@@ -936,7 +938,7 @@ function sideResizer(opts) {
     wrap.style.setProperty(cssVar, shown + 'px');
     h.setAttribute('aria-valuemin', String(min)); h.setAttribute('aria-valuemax', String(Math.round(hi())));
     h.setAttribute('aria-valuenow', String(shown));
-    if (save) { try { if (w === def) localStorage.removeItem(key); else localStorage.setItem(key, String(w)); } catch (e) { /* only for this visit */ } }
+    if (save) { auto = w === dflt(); try { if (auto) localStorage.removeItem(key); else localStorage.setItem(key, String(w)); } catch (e) { /* only for this visit */ } }
   };
   apply(width, false);
   h.addEventListener('pointerdown', (e) => {
@@ -953,7 +955,7 @@ function sideResizer(opts) {
     };
     h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
   });
-  h.addEventListener('dblclick', () => apply(def, true));
+  h.addEventListener('dblclick', () => apply(dflt(), true));
   h.addEventListener('keydown', (e) => {
     const step = e.shiftKey ? 64 : 16, cur = clamp(width);
     let w = null;
@@ -961,13 +963,13 @@ function sideResizer(opts) {
     else if (e.key === 'ArrowRight') w = cur - step;
     else if (e.key === 'Home') w = min;
     else if (e.key === 'End') w = hi();
-    else if (e.key === 'Enter') w = def;
+    else if (e.key === 'Enter') w = dflt();
     if (w === null) return;
     e.preventDefault();
-    apply(e.key === 'Enter' ? def : clamp(w), true);
+    apply(e.key === 'Enter' ? dflt() : clamp(w), true);
   });
-  window.addEventListener('resize', () => apply(width, false));
+  window.addEventListener('resize', () => apply(auto ? dflt() : width, false));
   // use switches to another remembered width (the Threads pane is wider while it shows a task).
-  const use = (o) => { if (o.key === key) return; ({ key, def, min, max } = { key, def, min, max, ...o }); apply(load(), false); };
-  return { reset: () => apply(def, true), refresh: () => apply(width, false), use };
+  const use = (o) => { if (o.key === key) return; ({ key, def, min, max, frac } = { key, def, min, max, frac: 0, ...o }); apply(load(), false); };
+  return { reset: () => apply(dflt(), true), refresh: () => apply(auto ? dflt() : width, false), use };
 }

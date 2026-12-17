@@ -589,7 +589,7 @@ function setPjPanel(open) {
   if (open && !pjWide()) $('pj-panel-close').focus();
 }
 const PJ_W_LIST = { key: 'outpost.pjPanelW', def: 380, min: 280, max: 760 };
-const PJ_W_TASK = { key: 'outpost.pjTaskW', def: 640, min: 380, max: 1200 }; // a task in the pane has its own, wider width
+const PJ_W_TASK = { key: 'outpost.pjTaskW', def: 640, frac: 0.6, min: 380, max: 1200 }; // a task or thread in the pane gets most of the room: 60% until the person drags it
 const pjResizer = sideResizer({ wrap: $('pj-wrap'), panel: $('pj-panel'), cssVar: '--pj-panel-w', ...PJ_W_LIST, label: 'Resize the project pane' });
 
 // ---------- the pane's tabs and a task inside it ----------

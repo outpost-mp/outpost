@@ -13,6 +13,9 @@ let sideDragging = false, addingGroup = false, pendingMove = null, renamingGroup
 const GROUP_COLORS = ['blue', 'green', 'purple', 'amber', 'red', 'teal'];
 const groupById = (id) => groups.find((g) => g.id === id);
 // A chat is looked up among the sidebar's (plain) chats, a project's conversations in its Threads pane, and the one on screen.
+// A plain chat that holds nothing but the task it started is shown once, as that task (its row opens the chat with the
+// task beside it). A search or filter lists it again, so its text can still be found.
+const soloTaskChat = (c) => !c.project_id && !c.busy && c.messages <= 2 && (tasks || []).some((t) => t.chat_id === c.id);
 const chatById = (id) => sideChats.find((c) => c.id === id) || sideArchived.find((c) => c.id === id) || (typeof pjConvs !== 'undefined' && pjConvs.find((c) => c.id === id)) || (typeof chatCur !== 'undefined' && chatCur && chatCur.id === id ? chatCur : null);
 
 // refreshGroups fetches the group list and the chat list for the sidebar (at most every 2.5 s unless forced).
@@ -79,7 +82,7 @@ function renderSideTasks(force) {
   sfProjectOptions();
   const filtering = sfActive();
   const items = tasks.map((t) => ({ t, g: gid(t), time: new Date(t.created).getTime() }))
-    .concat(sideChats.map((c) => ({ c, g: gid(c), time: new Date(c.updated).getTime() })))
+    .concat(sideChats.filter((c) => filtering || !soloTaskChat(c)).map((c) => ({ c, g: gid(c), time: new Date(c.updated).getTime() })))
     .filter(sfKeep);
   const byNewest = (a, b) => b.time - a.time;
   const snip = (it) => sfSnippet(it.t ? 'task' : 'chat', it.t ? it.t.id : it.c.id);

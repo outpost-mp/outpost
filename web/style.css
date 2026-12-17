@@ -1100,7 +1100,7 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 
 .page-project { height: 100vh; height: 100dvh; min-height: 0; }
 .pj-wrap { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; }
-.pj-wrap.panel-open { grid-template-columns: minmax(0, 1fr) min(var(--pj-panel-w, 380px), 55vw); }
+.pj-wrap.panel-open { grid-template-columns: minmax(0, 1fr) min(var(--pj-panel-w, 380px), 62vw); }
 .pj-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
 .pj-title { display: flex; align-items: center; gap: 6px; min-width: 0; position: relative; }
 .pj-title h2 { font-size: 15.5px; }
@@ -1132,7 +1132,7 @@ html.embed #app { grid-template-columns: minmax(0, 1fr); }
 .chat-msgs > .pj-empty ~ .chat-ready { margin: 14px auto auto; text-align: center; }
 .pj-mode { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); }
 .pj-mode button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12.5px; padding: 2px 10px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
-.chat-wrap.panel-open { display: grid; grid-template-columns: minmax(0, 1fr) min(var(--pj-panel-w, 640px), 55vw); }
+.chat-wrap.panel-open { display: grid; grid-template-columns: minmax(0, 1fr) min(var(--pj-panel-w, 640px), 62vw); }
 .chat-pane .page-task.in-pane { display: flex; flex-direction: column; }
 .pj-mode.plain [data-mode="research"] { display: none; }
 .pj-mode button:hover { color: var(--ink); }

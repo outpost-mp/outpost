@@ -54,7 +54,8 @@ async def main():
             assert not await pg.locator("#pj-threads").is_visible() and not await pg.locator("#pj-tabs").is_visible()
             assert await pg.locator("#pj-pane-back").is_visible() and await pg.locator("#pj-pane-full").get_attribute("href") == "#/tasks/" + tid + "/full"
             w = await pg.evaluate("document.querySelector('#pj-panel').getBoundingClientRect().width")
-            assert abs(w - 640) < 2, w
+            wrap = await pg.evaluate("document.querySelector('#pj-wrap').getBoundingClientRect().width")
+            assert abs(w - wrap * 0.6) < 2, (w, wrap)  # a task in the pane takes 60% until the person drags it
             await pg.wait_for_selector("#pj-panel [data-act=task-approve]")
             assert await pg.input_value("#chat-text") == "a draft that must survive"
             await pg.wait_for_timeout(500)
