@@ -346,7 +346,7 @@ document.addEventListener('click', async (e) => {
       case 'chat-switch': toggleChatSwitch(id); break;
       case 'restart': {
         const n = nodeById(id);
-        const jobs = n.running_jobs ? ` ${n.running_jobs} running job(s) will be cancelled.` : '';
+        const jobs = n.running_jobs ? ` ${n.running_jobs} running job${n.running_jobs === 1 ? '' : 's'} will be cancelled.` : '';
         if (!await askConfirm(`Restart Outpost on ${nodeName(n)}?${jobs} Its model is loaded again afterwards.`)) return;
         await post(`/api/nodes/${id}/restart`); toast('Restarting'); break;
       }

@@ -67,7 +67,7 @@ async function nkAction(kind, value) {
   const names = ns.length > 4 ? `${ns.length} nodes` : ns.map(nodeName).join(', ');
   const busy = ns.reduce((a, n) => a + (n.running_jobs || 0), 0);
   if (kind === 'restart') {
-    if (!await askConfirm(`Restart Outpost on ${names}?${busy ? ` ${busy} running job(s) will be cancelled.` : ''} Models are loaded again afterwards.`)) return;
+    if (!await askConfirm(`Restart Outpost on ${names}?${busy ? ` ${busy} running job${busy === 1 ? '' : 's'} will be cancelled.` : ''} Models are loaded again afterwards.`)) return;
     return nkRun('Restart', ns, (n) => post(`/api/nodes/${n.id}/restart`));
   }
   if (kind === 'unload') {
@@ -76,7 +76,7 @@ async function nkAction(kind, value) {
   }
   if (kind === 'pause') {
     const [mode, mins] = value.split(':');
-    if (mode === 'now' && busy && !await askConfirm(`Pause ${names} now? ${busy} running job(s) stop and go to other nodes.`)) return;
+    if (mode === 'now' && busy && !await askConfirm(`Pause ${names} now? ${busy} running job${busy === 1 ? '' : 's'} will stop and go to other nodes.`)) return;
     return nkRun('Pause', ns, (n) => post(`/api/nodes/${n.id}/pause`, { mode, minutes: parseInt(mins || '0', 10) }));
   }
   if (kind === 'resume') return nkRun('Resume', ns, (n) => post(`/api/nodes/${n.id}/pause`, { mode: 'resume', minutes: 0 }));

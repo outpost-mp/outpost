@@ -267,7 +267,7 @@ Desktop nodes get a tent icon in the system tray (notification area): **green** 
 - **Work mode**, one of three (the ticked one is the current state):
   - **Accept new work:** the controller can send tasks and jobs here.
   - **Finish current work, then pause:** no new work; jobs already running here finish first. The
-    status line says *finishing N job(s)* until they are done, then the node is paused.
+    status line says *finishing 2 jobs* until they are done, then the node is paused.
   - **Pause now (cancels running work):** stops running jobs at once. A subtask that was being
     written goes back in the queue for another node, and a test run starts again on another exec
     node (up to twice). Other steps running there (review, fix, agent or build runs) fail as they

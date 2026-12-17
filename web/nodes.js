@@ -694,7 +694,7 @@ function pausePicker(n) {
 async function pauseNode(id, v) {
   const [mode, mins] = v.split(':');
   const n = nodeById(id);
-  if (mode === 'now' && n.running_jobs && !await askConfirm(`Pause ${nodeName(n)} now? Its ${n.running_jobs} running job(s) stop and go to other nodes.`)) { renderNodes(); return; }
+  if (mode === 'now' && n.running_jobs && !await askConfirm(`Pause ${nodeName(n)} now? Its ${n.running_jobs} running job${n.running_jobs === 1 ? '' : 's'} will stop and go to other nodes.`)) { renderNodes(); return; }
   try { await post(`/api/nodes/${id}/pause`, { mode, minutes: parseInt(mins || '0', 10) }); toast(mode === 'resume' ? 'Resumed' : 'Paused'); refresh(); }
   catch (e) { toast(e.message); renderNodes(); }
 }

@@ -223,7 +223,7 @@ for this try only.
 
 **Editing a file by hand.** On a task that has stopped, open a file in the Project files view and press
 **Edit**, change it, and **Save**. Your edits become their own step in the thread ("You edited 2
-file(s) by hand"), so **Changes**, **.patch** and **Undo** work on them like on any request, and the
+files by hand"), so **Changes**, **.patch** and **Undo** work on them like on any request, and the
 next follow-up plans on your edited files. Only text files up to 1 MB can be edited this way.
 
 **Deleting and renaming files.** A plan can now delete files and rename (move) them, listed on the plan

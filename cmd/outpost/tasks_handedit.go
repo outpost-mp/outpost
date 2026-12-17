@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"unicode/utf8"
 )
 
@@ -66,7 +65,7 @@ func (c *Controller) handleSaveTaskFile(w http.ResponseWriter, r *http.Request) 
 	for i := range t.Messages {
 		if m := &t.Messages[i]; m.ID == msgID {
 			m.Files = appendUnique(m.Files, rel)
-			m.Text = "You edited " + strconv.Itoa(len(m.Files)) + " file(s) by hand."
+			m.Text = "You edited " + countOf(len(m.Files), "file") + " by hand."
 		}
 	}
 	t.Touched = appendUnique(t.Touched, rel)

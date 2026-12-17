@@ -259,11 +259,11 @@ func (t *trayApp) render(st *controlStatus) {
 	case !st.Online:
 		state, word = trayOffline, "connecting to controller…"
 	case st.Paused && st.RunningJobs > 0:
-		state, word = trayPaused, fmt.Sprintf("finishing %d job(s), then paused", st.RunningJobs)
+		state, word = trayPaused, fmt.Sprintf("finishing %s, then paused", countOf(st.RunningJobs, "job"))
 	case st.Paused:
 		state, word = trayPaused, "paused (no new work)"
 	case st.RunningJobs > 0:
-		word = fmt.Sprintf("online · %d job(s) running", st.RunningJobs)
+		word = fmt.Sprintf("online · %s running", countOf(st.RunningJobs, "job"))
 	}
 	traySetIcon(trayIconBytes(state))
 	traySetTooltip("Outpost node: " + word)

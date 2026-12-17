@@ -371,7 +371,7 @@ func (req *chatReq) checked(c *Controller) ([]llmImage, error) {
 		return nil, err
 	}
 	if len(req.Docs) > 0 && req.Text == "" && len(req.Images) == 0 {
-		req.Text = "Read the attached document and summarise it."
+		req.Text = "Read the attached document and summarize it."
 	}
 	if len(req.Images) == 0 {
 		return nil, nil

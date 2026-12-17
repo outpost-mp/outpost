@@ -21,3 +21,6 @@ Built so far:
 - Keep, merge or drop: **Research is a mode** of the message box in a plain chat too (Ask | Task | Research, as in a project), not a card or a model-list entry.
 - Item 9, sidebar: the filter is an icon inside the search box (its count shows how many are set; Esc or a click elsewhere closes the lists) and New group is the ＋ beside it, so the sidebar loses one row.
 - Not built from the keep, merge or drop table: merging Compare, "Try on…" and "Try a model on my chats" (the review marked it "merge later").
+- Item 5, project header: in a project the chat's own top row (title, Instructions, New thread) sits in the project's bar (`chatChrome` moves `.chat-top`), so the page has one header row on a desktop and two on a phone (was two and three). The 360 px chat rail was not built: the thread pane already takes 60%.
+- Item 8, Nodes: the "Everything runs vX" bar is a quiet line without a frame, so only notices that need a click are boxed.
+- Item 10, wording: `countOf` in about 20 more messages ("2 files put back", "1 job still running"), the same in the Pause and Restart questions, American spelling in the starters and built-in skills. Left: "exec enabled" versus "exec on", page subtitles, empty states, the 21 type sizes.

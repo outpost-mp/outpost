@@ -180,7 +180,7 @@ function pjPlannerName(p) {
 function pjPlannerLabel() { const n = pjPlannerName(projectById(chatProject)); return 'Project planner' + (n ? ` (${n})` : ''); }
 // The empty conversation: a quiet greeting and up to three starters. A starter fills the message box (it never sends), so it can be edited first.
 const PJ_STARTERS = [
-  { mode: 'ask', label: 'Summarise this project', text: 'Look at this project\'s files and tell me what it does, what state it is in, and what to work on next.' },
+  { mode: 'ask', label: 'Summarize this project', text: 'Look at this project\'s files and tell me what it does, what state it is in, and what to work on next.' },
   { mode: 'task', label: 'Fix bugs or add tests', text: 'Find likely bugs in this project and fix them, and add tests for what you change.' },
   { mode: 'research', label: 'Research an approach', text: 'Research the best way to ' },
 ];

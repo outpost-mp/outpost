@@ -43,6 +43,11 @@ function chatChrome() {
   $('pj-mode').classList.remove('hidden');
   $('pj-mode').classList.toggle('plain', !proj); // a plain chat has the same Ask | Task | Research switch as a project
   $('chat-note').classList.add('hidden'); // the wait rule shows in the answer while a chat waits for a node
+  // In a project the chat's own top row (title, Instructions, New thread) joins the project's header, so the page has
+  // one header row; a plain chat, and a thread in the pane (its own page), keep it above the messages.
+  const top = document.querySelector('.chat-top'), bar = document.querySelector('.pj-bar');
+  if (proj && !EMBED && bar) { if (top.parentNode !== bar) bar.insertBefore(top, bar.querySelector('.task-bar-tools')); }
+  else if (top.parentNode !== $('chat-main')) $('chat-main').prepend(top);
   setHTML('chat-new', proj ? '＋ <span class="hide-ph">New thread</span>' : '＋ <span class="hide-ph">New chat</span>');
   chatPlaceholder();
 }

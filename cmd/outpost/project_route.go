@@ -84,7 +84,7 @@ func (c *Controller) routeBlocks(chatID string, asks []string, threads []threadB
 	text, auto := c.ownerAsk(chatID)
 	if auto != "" {
 		if strings.HasPrefix(auto, "Thread answered") || strings.HasSuffix(auto, "threads answered") {
-			return nil, threads, fmt.Sprintf("Did not start %d task(s): you had not asked for them.", len(asks))
+			return nil, threads, fmt.Sprintf("Did not start %s: you had not asked for that.", countOf(len(asks), "task"))
 		}
 		return asks, threads, ""
 	}

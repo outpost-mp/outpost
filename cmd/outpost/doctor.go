@@ -77,7 +77,7 @@ func runDoctor(args []string) error {
 		}
 	}
 	if bad > 0 {
-		return fmt.Errorf("%d problem(s) found", bad)
+		return fmt.Errorf("%s found", countOf(bad, "problem"))
 	}
 	return nil
 }
