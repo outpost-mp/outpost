@@ -133,6 +133,7 @@ function setupCardHTML() {
   return `<div class="setup chat-setup"><b>Get ready for your first task</b><ul class="steps">${steps.join('')}</ul></div>`;
 }
 function chatPickRender() {
+  $('chat-main').classList.toggle('chat-fresh', !chatCur && !chatProject); // a new plain chat: the message box sits mid-page under the model choice (style.css, .chat-fresh)
   if (chatCur) return;
   const sel = $('chat-node').value || 'auto', ch = chatChoices(), groups = chatModelGroups(), ready = groups.length;
   const card = (c, extra) => `<button type="button" class="mcard ${c.id === sel ? 'sel' : ''}" data-model="${esc(c.id)}" aria-pressed="${c.id === sel}"><span class="tdot ${c.tone === 'on' ? 'work' : 'needs'}"></span><span class="mt">${esc(c.t)}</span><span class="mr">${c.id === sel ? '✓ selected' : esc(c.note)}</span><span class="ms">${esc(c.s)}${extra || ''}</span></button>`;
@@ -419,6 +420,7 @@ function chatJumpSync() {
 }
 function chatRender() {
   if (!chatCur) return;
+  $('chat-main').classList.remove('chat-fresh');
   const box = $('chat-msgs'), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   const instr = chatCur.instructions ? `<div class="note chat-instr">Instructions for this chat: <i>${esc(chatCur.instructions)}</i> <button class="link-btn" data-instr>Edit</button></div>` : '';
   pvReset();

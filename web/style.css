@@ -2571,3 +2571,13 @@ body.wiz-on { overflow: hidden; }
   :where(.overlay, .ctx-menu, .acct-menu, .plus-menu, .sh-pop), :where(.overlay) > .modal, #toast { animation: none; }
   :where(button, a, input, textarea, select, summary, [role="button"], [role="option"], .side-row, .side-task, .nv-row, .mcard, .pal-item, .opt span) { transition: none; }
 }
+
+/* ---------- A new plain chat: one block mid-page (the model choice, then the message box) ----------
+   The cards above the box are the model choice, so the box's own model list is hidden until the chat has a message. */
+@media (min-width: 900px) {
+  .chat-main.chat-fresh > .chat-msgs { flex: 0 1 auto; margin-top: auto; padding-bottom: 14px; }
+  .chat-main.chat-fresh > .chat-dock { margin-bottom: auto; padding-bottom: 12vh; }
+  .chat-main.chat-fresh .chat-msgs > .chat-hello { margin-top: 0; }
+  .chat-main.chat-fresh .chat-msgs > .chat-pick { margin-bottom: 0; }
+  .chat-main.chat-fresh #chat-node { display: none; }
+}
