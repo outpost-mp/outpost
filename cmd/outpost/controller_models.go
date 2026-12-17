@@ -278,6 +278,7 @@ type ModelRec struct {
 	running       chan struct{}     // closed when the latest run's goroutine has exited
 	uploading     bool              // a chunk is being written (model_upload.go)
 	lastChunk     time.Time         // when the last upload chunk arrived (restart_hold.go)
+	readyAt       time.Time         // when this run of the controller made it ready; a network folder scan that began earlier is not held against it (model_share.go)
 	hashers       map[int]*upHasher // running SHA-256 of each upload file, fed while it is written
 	Hashing       bool              `json:"hashing,omitempty"` // an uploaded file is being checked (model_upload.go); not kept across restarts
 }
@@ -658,7 +659,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 		c.mu.Unlock()
 		return
 	}
-	m.Files, m.Status, m.Error, m.BytesDone, m.BytesTotal = files, "ready", "", total, total
+	m.Files, m.Status, m.Error, m.BytesDone, m.BytesTotal, m.readyAt = files, "ready", "", total, total, time.Now()
 	c.saveModelLocked(m)
 	c.mu.Unlock()
 	log.Printf("model %s downloaded (%s)", m.Name, humanBytes(total))

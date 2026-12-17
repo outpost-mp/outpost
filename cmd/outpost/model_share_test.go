@@ -465,3 +465,59 @@ func TestShareMissingThenMounted(t *testing.T) {
 		t.Fatal("the folder appeared but was not noticed")
 	}
 }
+
+// A folder often holds many models: adding one must not hide the others from "Found", and a model put
+// there later must still be found (it used to be hidden because the folder already had a library model).
+func TestShareAddOneKeepsOthersInFolder(t *testing.T) {
+	c, root, _ := shareController(t)
+	os.WriteFile(filepath.Join(root, "qwen", "Other-7B-Q4_K_M.gguf"), ggufBytes(700, 'o'), 0o644)
+	os.WriteFile(filepath.Join(root, "qwen", "mmproj-F16.gguf"), ggufBytes(20, 'p'), 0o644)
+	c.scanAllShares()
+	if n := len(c.foundModels()); n != 2 {
+		t.Fatalf("found %d models, want 2", n)
+	}
+	added := adoptShareModel(t, c)
+	found := c.foundModels()
+	if len(found) != 1 || found[0].Name == added.Name || found[0].Dir != "qwen" {
+		t.Fatalf("after adding %s: found %+v, want the other model of the folder", added.Name, found)
+	}
+	os.WriteFile(filepath.Join(root, "qwen", "Late-3B-Q8_0.gguf"), ggufBytes(300, 'l'), 0o644)
+	c.scanAllShares()
+	if n := len(c.foundModels()); n != 2 {
+		t.Fatalf("a model put in the folder later: found %d, want 2", n)
+	}
+}
+
+// A scan that began before a model's files were finished (a download into the folder ending while the
+// scan reads it) has not seen them, and must not fail the model; the next scan checks it as usual.
+func TestShareScanFromBeforeReadyNotHeldAgainstModel(t *testing.T) {
+	c, _, _ := shareController(t)
+	m := adoptShareModel(t, c)
+	s := &c.modelShares
+	setScan := func(at time.Time) {
+		s.mu.Lock()
+		s.status["s1"].sizes, s.status["s1"].scanned = map[string]int64{}, at
+		s.mu.Unlock()
+		c.applyShareState()
+	}
+	c.mu.Lock()
+	ready := m.readyAt
+	c.mu.Unlock()
+	if ready.IsZero() {
+		t.Fatal("readyAt not set when the model turned ready")
+	}
+	setScan(ready.Add(-time.Second))
+	c.mu.Lock()
+	st := m.Status
+	c.mu.Unlock()
+	if st != "ready" {
+		t.Fatalf("a scan from before the model was ready changed it to %s", st)
+	}
+	setScan(ready.Add(time.Second))
+	c.mu.Lock()
+	st = m.Status
+	c.mu.Unlock()
+	if st != "failed" {
+		t.Fatalf("a later scan without the file left it %s", st)
+	}
+}

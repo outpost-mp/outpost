@@ -78,6 +78,7 @@ type shareStatus struct {
 	sizes     map[string]int64
 	busy      bool
 	started   time.Time // when the running scan began
+	scanned   time.Time // when the scan that filled finds and sizes began
 }
 
 // shareState is the controller's view of its network folders. The zero value is ready to use.
@@ -343,6 +344,7 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, trun
 
 // scanShare reads one folder and stores the result. It may block for as long as the share does.
 func (c *Controller) scanShare(sh ModelShare) {
+	began := time.Now()
 	finds, sizes, truncated, err := scanShareTree(sh.Path)
 	var free uint64
 	if err == nil {
@@ -355,7 +357,7 @@ func (c *Controller) scanShare(sh ModelShare) {
 		st.busy, st.Checked, st.Error, st.Truncated = false, time.Now(), "", truncated
 		switch {
 		case err == nil:
-			st.State, st.finds, st.sizes, st.Free, st.Models = "ok", finds, sizes, free, len(finds)
+			st.State, st.finds, st.sizes, st.Free, st.Models, st.scanned = "ok", finds, sizes, free, len(finds), began
 		case errors.Is(err, fs.ErrNotExist):
 			st.State, st.finds, st.sizes, st.Models, st.Error = "missing", nil, nil, 0, "the folder does not exist; is the share mounted?"
 		default:
@@ -471,15 +473,16 @@ func (c *Controller) missingShareAppeared() bool {
 func (c *Controller) applyShareState() {
 	s := &c.modelShares
 	type view struct {
-		ok    bool
-		sizes map[string]int64
-		cut   bool
+		ok      bool
+		sizes   map[string]int64
+		cut     bool
+		scanned time.Time
 	}
 	views := map[string]view{}
 	s.mu.Lock()
 	for id := range s.roots {
 		if st := s.status[id]; st != nil {
-			views[id] = view{ok: st.State == "ok", sizes: st.sizes, cut: st.Truncated}
+			views[id] = view{ok: st.State == "ok", sizes: st.sizes, cut: st.Truncated, scanned: st.scanned}
 		}
 	}
 	s.mu.Unlock()
@@ -495,8 +498,8 @@ func (c *Controller) applyShareState() {
 			offline[m.Share]++
 			continue
 		}
-		if m.Status != "ready" || v.cut {
-			continue
+		if m.Status != "ready" || v.cut || m.readyAt.After(v.scanned) {
+			continue // readyAt: its files were finished after this scan began reading, so the scan may not have seen them
 		}
 		for _, f := range m.Files {
 			if got, ok := v.sizes[path.Join(m.ShareDir, f.Path)]; !ok || got != f.Bytes {
@@ -515,8 +518,25 @@ func (c *Controller) applyShareState() {
 	c.autoAddShares()
 }
 
+// sharePlace is the key of one model file in a network folder, for knownModelPlacesLocked.
+func sharePlace(share, dir, file string) string { return share + "\x00" + path.Join(dir, file) }
+
+// shareFindKnown says whether the library already holds a find: a model of its name, or one made of its files.
+// A folder's vision projector goes with every model in it, so it does not count.
+func shareFindKnown(known map[string]bool, share string, f shareFind) bool {
+	if known[f.Name] {
+		return true
+	}
+	for _, mf := range f.Files {
+		if !isMMProj(mf.Path) && known[sharePlace(share, f.Dir, mf.Path)] {
+			return true
+		}
+	}
+	return false
+}
+
 // shareFoundModels lists the models in network folders that are not in the library.
-// known holds the library's names and, as "share\x00dir", the network folder places its models use.
+// known holds the library's names and the network folder files its models use (knownModelPlacesLocked).
 func (c *Controller) shareFoundModels(known map[string]bool) []foundModel {
 	s := &c.modelShares
 	s.mu.Lock()
@@ -528,7 +548,7 @@ func (c *Controller) shareFoundModels(known map[string]bool) []foundModel {
 			continue
 		}
 		for _, f := range st.finds {
-			if known[f.Name] || known[id+"\x00"+f.Dir] {
+			if shareFindKnown(known, id, f) {
 				continue
 			}
 			out = append(out, foundModel{Where: "share", Share: id, ShareName: sh.Name, Dir: f.Dir, Name: f.Name, Bytes: f.Bytes, Files: f.Files})
@@ -603,14 +623,17 @@ func shareTurn(id string) chan struct{} {
 // folder with it is ever deleted (removeShareDownload), and the scan does not offer its files as finds.
 const shareDownloadMark = ".outpost-download"
 
-// knownModelPlacesLocked is the library's model names plus the network folder place of each model kept in
-// one ("share\x00dir"), so a find in the same place is not offered again. c.mu must be held.
+// knownModelPlacesLocked is the library's model names plus every network folder file its models use
+// (sharePlace), so the same files are not offered again under another name. The key is the file, not its
+// folder: a folder often holds many models, and adding one must not hide the others. c.mu must be held.
 func (c *Controller) knownModelPlacesLocked() map[string]bool {
 	known := map[string]bool{}
 	for n, m := range c.models {
 		known[n] = true
 		if m.Share != "" {
-			known[m.Share+"\x00"+m.ShareDir] = true
+			for _, f := range m.Files {
+				known[sharePlace(m.Share, m.ShareDir, f.Path)] = true
+			}
 		}
 	}
 	return known
@@ -694,7 +717,7 @@ func (c *Controller) checkShareModel(m *ModelRec) {
 	if c.models[m.Name] != m {
 		return
 	}
-	m.Files, m.BytesTotal, m.BytesDone, m.Status, m.Error, m.Hashing = files, total, total, "ready", "", false
+	m.Files, m.BytesTotal, m.BytesDone, m.Status, m.Error, m.Hashing, m.readyAt = files, total, total, "ready", "", false, time.Now()
 	c.saveModelLocked(m)
 	go c.fillModelShape(m)
 }

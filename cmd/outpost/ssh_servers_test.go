@@ -349,6 +349,16 @@ func TestSSHPasswordTimeoutAndValidation(t *testing.T) {
 	if err != nil || !res.TimedOut || res.ExitCode != -1 || time.Since(start) > 3*time.Second {
 		t.Fatalf("timeout: %+v %v after %v", res, err, time.Since(start))
 	}
+	// A command cut off because the request ended had started: the error and the audit line say so.
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(1500*time.Millisecond, cancel) // well after sign-in, so the command has started
+	_, err = c.sshRun(ctx, c.sshByID(id), "sleep", 30*time.Second)
+	if !errors.Is(err, errSSHStopped) || !strings.HasPrefix(sshFailOutcome(err), "started, then stopped") {
+		t.Fatalf("a started command stopped by its request: %v (%s)", err, sshFailOutcome(err))
+	}
+	if got := sshFailOutcome(errors.New("no route to host")); got != "not run: no route to host" {
+		t.Fatalf("outcome of a run that never started: %q", got)
+	}
 	for _, body := range []string{
 		`{"name":"two words","host":"192.0.2.1","user":"admin"}`,
 		`{"name":"a","host":"-oProxyCommand=x","user":"admin"}`,

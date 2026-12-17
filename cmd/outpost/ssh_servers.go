@@ -433,8 +433,20 @@ func sshClampTimeout(d time.Duration) time.Duration {
 	return min(d, sshMaxTimeout)
 }
 
-// sshRun runs one command on a server and waits for it. An error means it could not be run at all; a command that
-// ran and failed is a result with its exit code.
+// errSSHStopped: the command had started when the request that asked for it ended (the chat was stopped, the
+// caller went away), and it was killed.
+var errSSHStopped = errors.New("the command was started, then stopped because the request ended before it finished")
+
+// sshFailOutcome is the audit outcome of a run that returned an error.
+func sshFailOutcome(err error) string {
+	if errors.Is(err, errSSHStopped) {
+		return "started, then stopped: the request ended"
+	}
+	return "not run: " + clipText(err.Error(), 80)
+}
+
+// sshRun runs one command on a server and waits for it. An error means it could not be run at all (or, for
+// errSSHStopped, not to its end); a command that ran and failed is a result with its exit code.
 func (c *Controller) sshRun(ctx context.Context, s *SSHServer, command string, timeout time.Duration) (*sshResult, error) {
 	if err := sshCheckCommand(command); err != nil {
 		return nil, err
@@ -513,6 +525,9 @@ func (c *Controller) sshRun(ctx context.Context, s *SSHServer, command string, t
 		}
 		client.Close()
 		if !res.TimedOut {
+			if se != nil {
+				return nil, errSSHStopped // it ran for a while: nobody may say (or log) that it did not run
+			}
 			return nil, ctx.Err()
 		}
 		res.ExitCode = -1
@@ -832,7 +847,7 @@ func (c *Controller) handleRunSSH(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := c.sshRun(r.Context(), s, req.Command, time.Duration(req.TimeoutS)*time.Second)
 	if err != nil {
-		c.audit(r, "ssh.run", sshAuditText(s.Name, "not run: "+clipText(err.Error(), 80), req.Command))
+		c.audit(r, "ssh.run", sshAuditText(s.Name, sshFailOutcome(err), req.Command))
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
