@@ -341,3 +341,25 @@ func TestBgNotesKeepPromptPrefix(t *testing.T) {
 		t.Fatalf("the follow-up does not start like the first request:\n%q\n%q", t1[1].Content, t2[1].Content)
 	}
 }
+
+// Models under 2B get no background notes: one repeated a note to the person (lab run 229).
+func TestBgSkipsTinyModels(t *testing.T) {
+	c := chatController(t)
+	for name, tiny := range map[string]bool{"qwen2.5-coder-0.5b-instruct-q8_0": true, "Llama-3.2-1B-Instruct": true, "qwen2.5-1.5b": true,
+		"qwen2.5-3b": false, "Qwen3-Coder-30B-A3B": false, "gemma-2b": false} {
+		if tinyModel(name) != tiny {
+			t.Errorf("%s: tiny %v", name, !tiny)
+		}
+	}
+	r := &bgReq{uid: adminID, text: "write a short poem", first: true}
+	r.start(true, false, false)
+	r.model, r.ctxTok = "qwen2.5-coder-0.5b-instruct-q8_0", 32768
+	if got := c.bgForMessage(r, 32768*3); got != "" || r.toolLeft != 0 {
+		t.Fatalf("tiny model got notes: %q", got)
+	}
+	r.start(true, false, false)
+	r.model = "qwen2.5-3b-instruct"
+	if c.bgForMessage(r, 32768*3) == "" {
+		t.Fatal("a 3B model should still get its one note")
+	}
+}
