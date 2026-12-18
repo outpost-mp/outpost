@@ -214,11 +214,12 @@ async function loadBranches() {
   try {
     const r = await api('/api/github-updates/branches');
     if (r.error) throw new Error(r.error);
-    const keep = sel.value;
     sel.length = 1;
     for (const b of r.branches || []) sel.add(new Option(`${b.branch} (v${b.version})`, b.branch));
-    ensureChannelOption(r.selected || keep);
-    sel.value = keep;
+    // Show the choice being saved, else the saved one. Never the box's own value from before the list was rebuilt:
+    // a redraw while the confirm question was open may have put it back to the old channel.
+    const saved = (state && state.github_updates) ? state.github_updates.branch : r.selected;
+    ensureChannelOption(ghPendingBranch !== null ? ghPendingBranch : (saved || ''));
   } catch (e) { toast('Could not list branches: ' + e.message, 6000); }
   ghBranchesLoading = false;
 }
@@ -226,14 +227,18 @@ $('gh-channel').addEventListener('focus', loadBranches);
 $('gh-channel').addEventListener('mousedown', loadBranches);
 $('gh-channel').onchange = async () => {
   const b = $('gh-channel').value;
-  if (b && !await askConfirm(`Follow branch "${b}"? Its builds are untested code. Nothing installs until you click Update, and Roll back stays available.`)) { ensureChannelOption((state.github_updates || {}).branch || ''); return; }
+  const saved = () => (state.github_updates || {}).branch || '';
+  // From the pick until the save is answered the box keeps the pick: page redraws while the confirm question is open
+  // would otherwise put the old channel back, and the box then showed the old channel although the new one was saved.
   ghPendingBranch = b;
+  if (b && !await askConfirm(`Follow branch "${b}"? Its builds are untested code. Nothing installs until you click Update, and Roll back stays available.`)) { ghPendingBranch = null; ensureChannelOption(saved()); return; }
   try {
     await post('/api/github-updates/channel', { branch: b });
     if (state.github_updates) state.github_updates.branch = b;
     toast(b ? 'Following ' + b : 'Back on Stable');
-  } catch (e) { toast(e.message, 6000); ghPendingBranch = null; ensureChannelOption((state.github_updates || {}).branch || ''); }
+  } catch (e) { toast(e.message, 6000); }
   ghPendingBranch = null;
+  ensureChannelOption(saved()); // also while the box has the focus, when renderGitHub leaves it alone
   refresh();
 };
 async function ghAction(path, msg) {
