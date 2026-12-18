@@ -1839,13 +1839,17 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 .think > summary::before { content: '▸'; font-size: 11px; transition: transform .15s; }
 .think[open] > summary::before { transform: rotate(90deg); }
 .think > summary:hover { background: var(--tint); }
-.wfold > summary .gly { animation: spin 1s linear infinite; transform-origin: 50% 50%; } /* an indeterminate spinner, not a progress ring */
-@media (prefers-reduced-motion: reduce) { .wfold > summary .gly { animation: none; } }
 .wfold-body { margin: 4px 0 0 7px; padding: 4px 0 4px 12px; border-left: 2px solid var(--line); color: var(--ink); font-size: 14px; max-height: 360px; overflow: auto; }
 .think-body { margin: 4px 0 0 7px; padding: 4px 0 4px 12px; border-left: 2px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; max-height: 260px; overflow: auto; }
-div.working { display: flex; align-items: center; gap: 10px; margin: 6px 0 4px; font-size: 13px; color: var(--muted); }
-div.working .bar { flex: 0 1 260px; min-width: 80px; }
-div.working .w-what { color: var(--work); font-weight: 600; }
+.working { display: flex; align-items: center; gap: 10px; margin: 6px 0 4px; font-size: 13px; color: var(--muted); }
+.working .bar { flex: 0 1 260px; min-width: 80px; }
+.live-one > summary { cursor: pointer; list-style: none; }
+.live-one > summary::-webkit-details-marker { display: none; }
+.live-one > summary:hover .w-what { text-decoration: underline; }
+.live-body { margin: 2px 0 6px; }
+.live-body .think-body { max-height: 220px; overflow: auto; }
+.run-card.run-quiet { border: 0; padding: 0; background: none; }
+.working .w-what { color: var(--work); font-weight: 600; }
 .bar > i.sweep { width: 35%; animation: sweep 1.4s ease-in-out infinite; }
 @keyframes sweep { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
 @media (prefers-reduced-motion: reduce) { .bar > i.sweep { animation: none; width: 100%; opacity: .6; } }
@@ -2585,9 +2589,36 @@ details.cn-add > summary { cursor: pointer; color: var(--accent); font-weight: 6
 details.cn-add[open] > summary { margin-bottom: 4px; }
 
 /* A project page has one header row: the chat's title and its two buttons sit in the project's bar (chatChrome). */
-.pj-bar > .chat-top { flex: 1 1 220px; min-width: 0; min-height: 0; padding: 0; border: 0; gap: 6px; }
+.pj-bar > .chat-top { flex: 1 1 60px; min-width: 0; min-height: 0; padding: 0; border: 0; gap: 6px; }
 .pj-bar > .chat-top .chat-ttl { font-size: 13.5px; font-weight: 500; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-bar > .chat-top .chat-ttl::before { content: "›"; margin-right: 8px; opacity: .6; }
-.pj-bar:has(> .chat-top) .task-bar-main { flex: 0 1 auto; }
-.pj-bar:has(> .chat-top) .task-bar-tools { margin-left: 0; }
-@media (max-width: 1300px) { .pj-bar > .chat-top .hide-ph { display: none; } .pj-bar > .chat-top { flex-basis: 120px; } }
+.pj-bar > .chat-top #chat-instr-btn, .pj-bar > .chat-top #chat-cmp-btn, .pj-bar > .chat-top #chat-export-btn { display: none; } /* in the thread's ⋯ menu and the project's menu */
+.pj-bar > .chat-top.is-main .chat-ttl, .pj-bar > .chat-top.is-main #chat-more { display: none; }
+.pj-bar:has(> .chat-top) { flex-wrap: nowrap; }
+.pj-bar:has(> .chat-top) .task-bar-main { flex: 0 1 auto; min-width: 0; max-width: 70%; }
+.pj-bar > .chat-top { flex-shrink: 1000; } /* the name keeps its room; the row of buttons gives way first */
+.pj-bar:has(> .chat-top) .task-bar-tools { margin-left: 0; flex: none; width: auto; }
+.pj-name-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 0; background: none; padding: 3px 8px; margin-left: -8px; border-radius: 7px; font: inherit; color: inherit; cursor: pointer; }
+.pj-name-btn:hover, .pj-name-btn[aria-expanded="true"] { background: var(--side-hover); }
+.pj-name-btn #pj-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-caret { color: var(--muted); font-size: 12px; }
+.pj-title h2 { margin: 0; min-width: 0; display: flex; }
+/* New project: what to work on and context; starter buttons that stay above the project chat's message box */
+.np-goal-h { margin: -4px 0 4px; }
+.np-ctx { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px 10px; margin: 6px 0 4px; }
+.np-ctx-h { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.np-drop { border: 1px dashed var(--line); border-radius: 8px; padding: 12px; text-align: center; color: var(--muted); font-size: 13px; }
+.np-drop.drop-on { border-color: var(--accent); background: var(--tint); }
+.np-drop.has { padding: 6px; font-size: 12px; }
+.np-files { font-size: 12.5px; margin-top: 6px; overflow-wrap: anywhere; }
+.np-files:empty { display: none; }
+.pj-starts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.pj-starts .pj-starter { padding: 4px 10px; font-size: 12px; color: var(--muted); }
+.pj-starts .pj-starter:hover { color: var(--ink); }
+#chat-pane-rs .rs-box, #pj-rs .rs-box { margin: 8px 0 12px; }
+#chat-pane-rs .chat-text, #pj-rs .chat-text { margin-top: 10px; }
+.pj-rs { padding: 10px 16px; overflow: auto; }
+#modal-newproj .modal { width: min(560px, calc(100vw - 24px)); }
+#modal-newproj #np-git-show { text-align: left; }
+.chat-main.chat-fresh .chat-top #chat-new { visibility: hidden; } /* a new chat is already open: no second New chat button */
+@media (max-width: 700px) { .pj-starts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .pj-starts .pj-starter { flex: none; } }

@@ -3,7 +3,7 @@
 # chat's chip opens it). Light and dark desktop, phone. Run after `sh testing/e2e/run.sh up`.
 import asyncio, os
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import launch, console_noise, answer_details
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/recall/"
 os.makedirs(S, exist_ok=True)
@@ -54,6 +54,7 @@ async def main():
             await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
             await pg.fill("#chat-text", "Make a skill from how we set up the lab runner last week")
             await pg.click("#chat-send"); await idle(pg)
+            await pg.wait_for_selector(".chat-answer[data-mid] .chat-text", timeout=30000); await answer_details(pg)
             await pg.wait_for_selector(".pj-read", timeout=30000)
             reads = await pg.locator(".pj-read").all_inner_texts()
             assert any("Searched your chats" in r for r in reads), reads
@@ -86,6 +87,7 @@ async def main():
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-text")
         await pg.fill("#chat-text", "Remind me how we set up the lab runner")
         await pg.click("#chat-send"); await idle(pg)
+        await pg.wait_for_selector(".chat-answer[data-mid] .chat-text", timeout=30000); await answer_details(pg)
         await pg.wait_for_selector(".pj-read", timeout=30000)
         await pg.screenshot(path=S + "chat-phone.png")
         # off: a model that says it cannot see past chats gets the card, and the card turns lookups on for this person

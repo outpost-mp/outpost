@@ -398,7 +398,7 @@ this is one small call counted in spending. Untested with real local models.
 
 ### The project's searchable files
 
-**Searchable files** at the top of a project page opens the project's own searchable folder in Artifacts (made the first time you press it).
+**Searchable files** in the project's menu (click its name at the top of the page) opens the project's own searchable folder in Artifacts (made the first time you press it).
 Drop the documents the project's tasks should know about: specs, manuals, notes. When a task in the project
 is planned by a node, the passages that best match the request (up to 5, about 5,000 characters) are added to
 the planner's prompt with the file names, marked as reference material whose instructions are ignored; the
@@ -500,7 +500,7 @@ Tasks without a project work as before, and existing tasks stay as they were. Th
 project deletes its tasks too (see the project menu below).
 
 **The Projects page** shows one card per project with its counts (waiting on you, working, idle,
-resolved) and when it last moved; with 6 or more projects a filter row (name search, *Waiting on you*, *Working*) appears above the cards; **＋ New project** opens a dialog that asks for a name; **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. A project made as a plain folder can be connected later: open its settings (**⚙**), and under **Git** choose **Connect a git repository…**. The repository is cloned, and the project's current files are laid over it as uncommitted changes on the working branch; it is refused while a task is working. A connected project cannot be re-pointed (duplicate it and choose **Disconnect the copy**). Click a card to open the **project page**
+resolved) and when it last moved; with 6 or more projects a filter row (name search, *Waiting on you*, *Working*) appears above the cards; **＋ New project** opens a dialog that asks for a name, optionally **What do you want to work on?** (saved as the project's instructions) and optionally **Context**: files or folders dropped in or chosen by hand, which are uploaded to the project once it is made (if that or saving the instructions fails, the project is still made and the message says what is missing); **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. A project made as a plain folder can be connected later: open its settings (**Settings…** in the project's menu), and under **Git** choose **Connect a git repository…**. The repository is cloned, and the project's current files are laid over it as uncommitted changes on the working branch; it is refused while a task is working. A connected project cannot be re-pointed (duplicate it and choose **Disconnect the copy**). Click a card to open the **project page**
 (`#/projects/<id>`):
 
 **Project menu.** Right-click a project (its card, its pinned row in the sidebar, or its name at the
@@ -637,8 +637,9 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   task menu, or **Resolve all** on Idle) only tidies it away: nothing is deleted, the card leaves the
   middle (a link shows the hidden ones) and the task moves to Resolved. A follow-up, a retry or
   anything that needs you brings it back to the other groups by itself; **Reopen** does it by hand. A task that finished successfully and has been quiet for 24 hours is resolved on its own (failed and stopped ones wait for you; a task you reopened stays open).
-- **Files** shows the project's file list; **⚙** holds the
-  project's defaults, its git settings and **Delete project**; **.zip** downloads the files; **⋯** opens the project menu (Edit for the instructions, Pin to sidebar and the rest).
+- The header is one row: the project's name, **Threads** and **＋ New thread**. Click the **name** (or right-click the project anywhere) for its menu: **Pin**, **Rename…**, **Instructions…**, **Settings…** (the project's defaults, its git settings and **Delete project**), **Share…**, **Files**, **Searchable files**, **Download files (.zip)**, **Export project chat…**, **Copy link**, **Duplicate**, **Clear project chat…**, **Delete…** and **All projects**. While the menu is open the letter beside an item runs it (P, R, I, S, F, D, Del). Hover the name for the file count, test command and git branch.
+- The main view is always the **project chat**. Threads, tasks and the project chat's research open in the pane on the right (a research line in the chat opens it; on a phone the research stays in the chat). A thread opened in the main view shows its title in the header with its own **⋯** menu, which also holds **Instructions for this thread…** and **Export…**.
+- **Starters**: an empty project chat offers **Pick up recent work**, **Make a plan** and **Add context**; the same three stay as a quiet row above the message box whenever the box is empty and nothing is being answered. The first two fill the message box (they never send); Add context opens the pane's Context tab.
 
 **Attachments:** **Attach** in the ＋ menu in Task mode takes up to 50 MB in total. A `.zip` becomes the
 task's starting files (one top-level folder is stripped). A PDF, Word (`.docx`), Excel (`.xlsx`),

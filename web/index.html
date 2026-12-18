@@ -252,16 +252,11 @@
           <div class="task-bar pj-bar">
             <div class="task-bar-main">
               <button class="icon-btn task-menu" id="pj-menu" aria-label="Show tasks and menu">☰</button>
-              <span class="pj-title"><span aria-hidden="true">▤</span> <h2 id="pj-name"></h2><select id="pj-switch" class="pj-switch" aria-label="Switch project"></select></span>
+              <span class="pj-title"><h2><button type="button" class="pj-name-btn" id="pj-name-btn" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">▤</span> <span id="pj-name"></span><span class="pj-caret" aria-hidden="true">⌄</span></button></h2></span>
               <span class="pj-sub" id="pj-sub"></span>
             </div>
             <div class="task-bar-tools">
               <button class="small pj-tb" id="pj-threads-btn" aria-controls="pj-panel" aria-expanded="false" title="Show the project's tasks and artifacts">Threads <span class="badge pj-badge hidden" id="pj-threads-n"></span></button>
-              <button class="small pj-tb" id="pj-files-btn" title="The project's files">Files</button>
-              <button class="small pj-tb" id="pj-stash-btn" title="Files this project's tasks can search (Artifacts)">Searchable files</button>
-              <button class="small pj-tb" id="pj-set-btn" title="Project settings" aria-label="Project settings">⚙</button>
-              <a id="pj-download" title="Download the project's files"><button class="small">.zip</button></a>
-              <button class="small pj-tb pj-more-btn" id="pj-ctx-btn" aria-haspopup="menu" aria-expanded="false" title="Edit, pin and more" aria-label="Project actions">⋯</button>
             </div>
           </div>
           <div class="pj-conv" id="pj-conv"></div>
@@ -278,6 +273,7 @@
           <div class="pj-find" id="pj-find"><input type="search" id="pj-find-in" placeholder="Search threads" aria-label="Search this project's threads and chats" autocomplete="off" spellcheck="false"></div>
           <div class="pj-panel-b" id="pj-threads" role="tabpanel" aria-labelledby="pj-tab-threads"></div>
           <div class="pj-panel-b hidden" id="pj-context" role="tabpanel" aria-labelledby="pj-tab-context"></div>
+          <div class="pj-panel-b pj-rs hidden" id="pj-rs" aria-label="Research"></div>
           <iframe class="pj-frame hidden" allow="microphone" id="pj-frame" title="Thread" data-chat=""></iframe>
           <input type="file" id="pj-ctx-file" multiple hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.epub,.zip,.csv,.txt,.md,.json,.html,.xml,.yaml,.yml,text/*">
         </aside>
@@ -302,6 +298,7 @@
           <div class="chat-dock">
             <div class="chat-col">
               <div class="chat-compose">
+                <div class="pj-starts hidden" id="pj-starts"></div>
                 <div id="chat-skill"></div>
                 <div class="chat-suggest hidden" id="chat-suggest"></div>
                 <div id="chat-cmd"></div>
@@ -1363,6 +1360,14 @@
     <h3>New project</h3>
     <div class="settings-form" id="np-form">
         <label for="np-name">Name</label><input id="np-name" placeholder="my-api">
+        <label for="np-goal">What do you want to work on? <span class="hint">(optional)</span></label><textarea id="np-goal" rows="3" placeholder="For example: a small REST API in Go with tests. Keep it to the standard library."></textarea>
+        <p class="hint np-goal-h">Saved as the project's instructions, which every chat and task in it follows. You can change them later.</p>
+        <div class="np-ctx" id="np-ctx">
+          <div class="np-ctx-h"><span>Context <span class="hint">(optional)</span></span><button type="button" class="icon-btn" id="np-add" title="Choose files" aria-label="Choose files to add">＋</button></div>
+          <div class="np-drop" id="np-drop">Drop in files or folders, or <button type="button" class="link-btn" id="np-add2">add them by hand</button></div>
+          <div class="np-files" id="np-files"></div>
+          <input type="file" id="np-file" multiple hidden>
+        </div>
         <button type="button" class="link-btn" id="np-git-show" aria-expanded="false" aria-controls="np-git">Start from a git repository instead… <span class="hint">(adds URL, branch, token, tests, push)</span></button>
         <div id="np-git" class="hidden">
         <label for="np-url">Git URL <span class="hint">(optional; https://… or ssh://… or git@host:path)</span></label><input id="np-url" placeholder="https://github.com/me/repo.git" autocomplete="off">

@@ -286,7 +286,7 @@ let paneTask = null;
 let paneChat = null;
 // paneChatSide is a thread shown in the Threads pane (#/projects/<id>/pane/<chat>, wide screens only; 'new' is a new one): it is shown in a frame (project.js pjFrame) and the main view keeps the project chat.
 let paneChatSide = null;
-// paneRes is the research shown in a plain chat's right pane (#/chat/<chat>/research or .../research/<message>; 'latest' when no message is named), wide screens only.
+// paneRes is the research shown in the right pane: a plain chat's (#/chat/<chat>/research or .../research/<message>; 'latest' when no message is named) or the project chat's (#/projects/<id>/research[/<message>]), wide screens only.
 let paneRes = null;
 // A plain chat shows its task in a pane beside it too (#/chat/<chat>/tasks/<task>).
 const onTask = () => page === 'task' || ((page === 'project' || page === 'chat') && !!paneTask);
@@ -318,7 +318,9 @@ function route() {
   if (cm && !matchMedia('(min-width: 900px)').matches) { location.replace('#/tasks/' + cm[1] + '/full'); return; }
   const rm = page === 'chat' && location.hash.match(/^#\/chat\/[\w-]+\/research(?:\/([\w-]+))?/);
   if (rm && !matchMedia('(min-width: 900px)').matches) { location.replace('#/chat/' + pageArg); return; } // too narrow for a pane: the research stays in the chat
-  paneRes = rm ? rm[1] || 'latest' : null;
+  const prm = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/research(?:\/([\w-]+))?/); // research of the project chat, in the project's pane
+  if (prm && !matchMedia('(min-width: 900px)').matches) { location.replace('#/projects/' + pageArg); return; }
+  paneRes = rm ? rm[1] || 'latest' : prm ? prm[1] || 'latest' : null;
   paneTask = pm ? pm[1] : cm ? cm[1] : null;
   const pc = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/chats\/([\w-]+)/);
   const ps = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/pane\/([\w-]+)/);

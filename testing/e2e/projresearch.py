@@ -41,20 +41,24 @@ async def main():
             await pg.fill("#chat-text", "build a replacement to hermes ai")
             await pg.keyboard.press("Enter")
             # The lookup chip, then the live lanes with a Stop button.
-            await pg.wait_for_selector(".pj-read >> text=Searched the web for", timeout=60000)
-            await pg.wait_for_selector(".pj-answer .rs-lane.rs-working", timeout=60000)
-            assert "How does the Hermes AI agent framework work" in await pg.inner_text(".pj-rs-q")
-            assert await pg.locator(".pj-answer .rs-h [data-act=proj-chat-stop]").count() == 1
-            await pg.wait_for_selector(".pj-answer .rs-lane.rs-done", timeout=60000)
+            # The project chat keeps one line for the research; a click opens it in the pane, where the lanes are live.
+            await pg.wait_for_selector(".rs-line", timeout=60000)
+            await pg.click(".rs-line >> nth=0")
+            await pg.wait_for_selector("#pj-rs .rs-lane.rs-working", timeout=60000)
+            assert "/research" in pg.url
+            assert "How does the Hermes AI agent framework work" in await pg.inner_text("#pj-rs .pj-rs-q")
+            assert await pg.locator("#chat-stop:not(.hidden)").count() == 1
+            await pg.wait_for_selector("#pj-rs .rs-lane.rs-done", timeout=60000)
             await pg.screenshot(path=S + "lanes-light.png")
             await pg.wait_for_selector(".pj-rs-saved", timeout=180000)
             await pg.wait_for_timeout(600)
             saved = await pg.inner_text(".pj-rs-saved")
             assert "Research - How does the Hermes AI agent framework work" in saved, saved
             # #307: once the research is saved the lead carries on and may start another run, so take the report, not the last answer
-            text = await pg.inner_text(".pj-answer:has-text('Short answer') >> nth=0")
+            await pg.click("#chat-msgs .rs-line >> nth=0")
+            await pg.wait_for_selector("#pj-rs:has-text('Short answer')")
+            text = await pg.inner_text("#pj-rs")
             assert "Short answer" in text and "example.org" in text, text
-            await pg.click(".pj-answer .rs-rec summary")
             await pg.screenshot(path=S + "report-light.png", full_page=False)
             st = api("/api/projects/" + p["id"] + "/stash", {})
             res = api("/api/stash/" + st["id"])
@@ -69,8 +73,11 @@ async def main():
                 p2 = await c2.new_page()
                 p2.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
                 await p2.goto(U + "/#/projects/" + p["id"]); await p2.wait_for_selector(".pj-rs-saved")
-                await p2.click(".pj-answer .rs-rec summary"); await p2.wait_for_timeout(500)
-                await p2.locator(".pj-rs-q").first.scroll_into_view_if_needed()
+                if vp["width"] < 900:  # too narrow for a pane: the research stays in the conversation
+                    await p2.click(".pj-answer .rs-rec summary"); await p2.wait_for_timeout(500)
+                    await p2.locator(".pj-rs-q").first.scroll_into_view_if_needed()
+                else:
+                    await p2.click("#chat-msgs .rs-line >> nth=0"); await p2.wait_for_selector("#pj-rs:has-text('Short answer')")
                 await p2.screenshot(path=S + name)
                 await c2.close()
             assert not errs, errs

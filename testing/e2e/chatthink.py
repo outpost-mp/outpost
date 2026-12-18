@@ -4,7 +4,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/chatthink/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import launch, answer_details, gone, console_noise
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 
@@ -27,29 +27,32 @@ async def main():
             tag = f"{scheme}-{width}"
             await ask(pg, "think test: what is the answer?")
             await pg.wait_for_selector(".working", timeout=30000)
-            await pg.wait_for_selector("#chat-live .think", timeout=30000)
-            assert await pg.locator("#chat-live .think[open]").count() == 0, "thinking starts folded"
+            await pg.wait_for_selector("#chat-live .live-one > summary:has-text('Thinking')", timeout=30000)
+            assert await pg.locator("#chat-live .working").count() == 1, "one status line while it works"
+            assert await pg.locator("#chat-live .live-one[open]").count() == 0, "the line starts closed"
             assert "Thinking" in await pg.locator("#chat-live .working").inner_text()
             await pg.screenshot(path=S + f"thinking-{tag}.png")
-            await pg.click("#chat-live .think > summary")  # open it while it is still thinking
+            await pg.click("#chat-live .live-one > summary")  # open it while it is still thinking
             await pg.wait_for_timeout(1300)
-            assert await pg.locator("#chat-live .think[open]").count() == 1, "an opened fold stays open as text arrives"
+            assert await pg.locator("#chat-live .live-one[open]").count() == 1, "an opened line stays open as text arrives"
             await pg.screenshot(path=S + f"thinking-open-{tag}.png")
             await pg.wait_for_selector(".chat-answer .chat-text:has-text('The answer is 42')", timeout=60000)
-            await pg.wait_for_function("!document.querySelector('#chat-live .working')", timeout=30000)
-            assert await pg.locator(".chat-msgs .think").count() == 1
-            # the live view says just "Thought" until the saved answer replaces it
+            await gone(pg, "#chat-live .working")
+            # after the answer nothing extra shows: no thinking fold and no model line until Details is asked for
+            assert await pg.locator(".chat-msgs .think").count() == 0
+            assert await pg.locator(".chat-answer .ans-meta").count() == 0
+            await answer_details(pg)
             await pg.wait_for_selector(".chat-msgs .think > summary:has-text('Thought for')", timeout=15000)
-            assert await pg.locator(".chat-answer .think[open]").count() == 1, "the fold opened while thinking stays open on the saved answer"
-            await pg.reload(); await pg.wait_for_selector(".chat-answer .think")
-            assert await pg.locator(".chat-answer .think[open]").count() == 0, "saved thinking is folded again"
+            assert await pg.locator(".chat-answer .think[open]").count() == 0, "the thinking is folded"
+            assert "tok/s" in await pg.locator(".chat-answer .ans-meta").inner_text()
             await pg.click(".chat-answer .think > summary")
             assert "step by step" in await pg.locator(".chat-answer .think-body").first.inner_text()
             await pg.screenshot(path=S + f"done-open-{tag}.png")
             if scheme == "light" and width == 1200:
                 await ask(pg, "length test please")
                 await pg.wait_for_selector(".chat-answer:has-text('carries on to the end')", timeout=60000)
-                await pg.wait_for_function("!document.querySelector('#chat-live .working')", timeout=30000)
+                await gone(pg, "#chat-live .working")
+                await answer_details(pg)
                 await pg.wait_for_selector(".chat-msgs:has-text('Carried on automatically')", timeout=15000)  # the saved answer carries the note
                 body = await pg.locator(".chat-msgs").inner_text()
                 assert "cut off at the length limit" not in body, body

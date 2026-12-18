@@ -33,7 +33,7 @@ async def main():
         # the owner shares it from the project menu
         await pg.goto(U + f"/#/projects/{pid}")
         await pg.wait_for_selector("#pj-name")
-        await pg.click("#pj-ctx-btn")
+        await pg.click("#pj-name-btn")
         await pg.locator("[data-pctx=share]").click()
         await pg.wait_for_selector("#modal-pj-share:not(.hidden)")
         await pg.select_option("#pj-share-who", label=name)
@@ -50,7 +50,9 @@ async def main():
         await sp.goto(U + f"/#/projects/{pid}"); await sp.wait_for_selector("#pj-name")
         await sp.wait_for_selector(".share-pill")
         assert "can use" in await sp.inner_text(".share-pill")
-        assert await sp.locator("#pj-set-btn").is_hidden()
+        await sp.click("#pj-name-btn"); await sp.wait_for_selector("#proj-ctx:not(.hidden)")
+        assert await sp.locator("#proj-ctx [data-pctx=settings-all], #proj-ctx [data-pctx=rename], #proj-ctx [data-pctx=share]").count() == 0
+        await sp.keyboard.press("Escape")
         await sp.screenshot(path=E + f"projectshare/{SCHEME}-member.png")
         r = await sp.evaluate(POST, [f"/api/projects/{pid}", {"instructions": "x"}]); assert r["code"] == 403, r
         r = await sp.evaluate(POST, [f"/api/projects/{pid}", {"name": "mine now"}]); assert r["code"] == 403, r

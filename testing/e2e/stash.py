@@ -4,7 +4,7 @@ E_ = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E_ + "shots/stash/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import launch, console_noise, answer_details
 U = "https://127.0.0.1:18460"
 pw = open(E_ + "pw.txt").read().strip()
 op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -96,7 +96,8 @@ async def main():
         await pg.wait_for_selector(".sh-src button", timeout=60000)
         ans = await pg.locator(".chat-answer").last.inner_text()
         assert "Sources" in ans and "Refund policy.md" in ans, ans
-        assert "Searched artifacts" in ans
+        await answer_details(pg)
+        assert "Searched artifacts" in await pg.locator(".chat-answer").last.inner_text()
         await pg.locator(".sh-fold summary").first.click()
         chat_url = pg.url
         await pg.screenshot(path=S + "chat-answer-dark.png")
@@ -139,8 +140,8 @@ async def main():
             await c2.close()
         # a project's own stash: the Stash button on the project page, hidden from the main list, removed with the project
         pr = call("/api/projects", {"name": "Dice app"})
-        await pg.goto(U + "/#/projects/" + pr["id"]); await pg.wait_for_selector("#pj-stash-btn")
-        await pg.click("#pj-stash-btn"); await pg.wait_for_selector("#sh-drop")
+        await pg.goto(U + "/#/projects/" + pr["id"]); await pg.wait_for_selector("#pj-name-btn")
+        await pg.click("#pj-name-btn"); await pg.click("#proj-ctx [data-pctx=stash]"); await pg.wait_for_selector("#sh-drop")
         await pg.set_input_files("#sh-file", [{"name": "spec.md", "mimeType": "text/markdown", "buffer": REFUND.encode()}])
         await pg.wait_for_selector("text=spec.md"); await wait_ready(pg)
         assert await pg.locator("#sh-back").inner_text() == "‹ Project"
