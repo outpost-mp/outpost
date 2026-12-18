@@ -49,6 +49,10 @@ async def main():
             assert "How does the Hermes AI agent framework work" in await pg.inner_text("#pj-rs .pj-rs-q")
             assert await pg.locator("#chat-stop:not(.hidden)").count() == 1
             await pg.wait_for_selector("#pj-rs .rs-lane.rs-done", timeout=60000)
+            # The research label carries the curve and a segment bar, with no count beside it.
+            assert await pg.locator("#chat-msgs .pj-lab .pj-curve").count() >= 1
+            assert await pg.locator("#chat-msgs .pj-lab .pj-segs i").count() >= 1
+            assert await pg.locator("#chat-msgs .pj-lab .pj-cnt").count() == 0
             await pg.screenshot(path=S + "lanes-light.png")
             await pg.wait_for_selector(".pj-rs-saved", timeout=180000)
             await pg.wait_for_timeout(600)

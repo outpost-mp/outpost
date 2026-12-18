@@ -566,6 +566,13 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   small note to the conversation ("Task finished", "Research finished") and the planner answers again with
   what came out of it: it carries on with your original request, starting the next task if the step is clear
   and asking you only if a real decision is left. At most 5 of these in a row without a message from you.
+  **Labels.** A small label with a curved line says what a message belongs to. Under an answer that started
+  something it reads "Started thread · title" or "Started research · question", with a green bar beside it:
+  one segment per task or step, solid when that one is done, breathing while it is being worked on, part
+  filled while another node checks it, grey when it has not started. Above an answer that reports back it
+  reads "Task · title" or "Research · question". The label opens the thread, task or research in the side pane.
+  In a task's own card a segment also fills part way once its subtask is written and being checked, and a
+  subtask's live output says "finished" only when the subtask is done.
   A task that only investigated (wrote no files) no longer says "no automated tests". **Untested:** real
   models deciding well what comes next.
   With a paid planner every tool round is a separate call, so an answer that

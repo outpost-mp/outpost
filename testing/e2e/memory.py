@@ -49,7 +49,7 @@ async def main():
             await pg.emulate_media(color_scheme=scheme)
             await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(800)
             await pg.click("#set-nav a[href='#set-mem']"); await pg.wait_for_timeout(700)
-            rows = await pg.locator(".mem-row").all_inner_texts()
+            rows = await pg.locator("#mem-list .mem-row").all_inner_texts()
             assert len(rows) == 2 and "no frameworks" in rows[1] and "added by hand" in rows[0], rows
             await pg.locator("#set-mem").screenshot(path=S + "settings-%s.png" % scheme)
         # Edit and forget.

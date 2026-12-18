@@ -304,9 +304,14 @@ function researchLive(r) {
 // The project chat does the same in the project's pane; a thread in the pane (a frame) keeps its research in the conversation.
 const chatRsPane = () => !EMBED && (!chatProject || (page === 'project' && !(chatCur && chatCur.parent_id))) && matchMedia('(min-width: 900px)').matches;
 const chatRsHref = (mid) => (chatProject ? `#/projects/${chatProject}/research` : `#/chat/${chatCur.id}/research`) + (mid ? '/' + mid : '');
-function chatRsLine(stage, href, n) {
-  return `<div class="chat-answer"><a class="rs-line" href="${href}"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-search"/></svg> Research${n ? `: ${n} sub-question${n === 1 ? '' : 's'}` : ''} · ${esc(RS_STAGE[stage] || stage)} <span class="muted">Open</span></a></div>`;
+function chatRsLine(stage, href, n, q, working) {
+  // The same label as a started thread: a curve, the state, what it is, and one dot per sub-question still being worked on.
+  const live = ['planning', 'lanes', 'writing'].includes(stage), bad = stage === 'failed' || stage === 'stopped';
+  const what = q ? `${live ? 'Started research' : 'Research'} · ${esc(q)}` : `${live ? 'Started research' : 'Research'}${n ? ` · ${n} sub-question${n === 1 ? '' : 's'}` : ''}`;
+  return `<div class="chat-answer"><div class="pj-lab dn"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(live ? 'work' : bad ? 'failed' : 'done', RS_STAGE[stage] || stage)}<a class="rs-line" href="${href}" title="Open the research in the side pane">${what}</a>${live ? pjBar(working) : `<span class="muted">${bad ? esc(RS_STAGE[stage] || stage) : ''}</span>`}</div></div>`;
 }
+const rsWorking = (r) => { const l = ((r && r.lanes) || []).map((x) => x.status); return l.length ? l : ['work']; }; // one dot per sub-question; one breathing dot while the question is still being split
+function chatAskedBefore(end) { const u = (chatCur.messages || []).slice(0, end).reverse().find((x) => x.role === 'user' && !x.auto); const t = u ? u.text.trim() : ''; return t.length > 90 ? t.slice(0, 90) + '…' : t; }
 function chatPaneRender() {
   if ((page !== 'chat' && page !== 'project') || paneRes === null || !chatCur) return;
   const msgs = chatCur.messages || [];
@@ -379,7 +384,7 @@ function chatReplySet(id) {
 }
 function chatBubble(m, i, last) {
   const busy = !!(chatCur && chatCur.busy);
-  if (m.role === 'user' && m.auto) return m.status ? pjStatusPost(m) : `<div class="pj-auto">${esc(m.auto)}</div>${pjTaskCards(m.tasks)}`;
+  if (m.role === 'user' && m.auto) return m.status ? pjStatusPost(m) : `${pjAbout(m, i)}${pjTaskCards(m.tasks)}`;
   if (m.role === 'user') {
     if (chatEditing === m.id) {
       return `<div class="bubble-row"><div class="bubble-edit"><textarea id="chat-edit-text" rows="3" aria-label="Edit message">${esc(m.text)}</textarea>
@@ -402,7 +407,7 @@ function chatBubble(m, i, last) {
   if (m.cmd) return chatCmdCard(m);
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
   const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version">↻ Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer">⧉ Copy</button><button data-reply="${esc(m.id)}" title="Quote this answer in your next message">↩ Reply</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here">⑂ Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
-  if (m.research && chatRsPane()) return chatRsLine(m.research.stage, chatRsHref(m.id), (m.research.lanes || []).length) + (chatProject ? `<div class="chat-answer pj-answer">${pjResearchSaved(m)}</div>`.replace('<div class="chat-answer pj-answer"></div>', '') : '') + pjTaskCards(m.tasks);
+  if (m.research && chatRsPane()) return chatRsLine(m.research.stage, chatRsHref(m.id), (m.research.lanes || []).length, m.question || chatAskedBefore(i), rsWorking(m.research)) + (chatProject ? `<div class="chat-answer pj-answer">${pjResearchSaved(m)}</div>`.replace('<div class="chat-answer pj-answer"></div>', '') : '') + pjTaskCards(m.tasks);
   const pj = chatProject; // project conversations add what the planner read, the research question and where it was saved, and the tasks it started
   if (m.error) return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}${pj ? pjPlannerFix(m) : ''}</div>${m.note ? `<div class="sub">${esc(m.note)}</div>` : ''}${acts}</div>${pjTaskCards(m.tasks)}`;
   // After the answer nothing extra shows: the thinking, what was read or run, and the model line are Details (right-click the answer).
@@ -561,7 +566,7 @@ function chatRenderLive() {
   const el = $('chat-live');
   if (!el || !chatCur) return;
   const calls = Object.values(chatLive);
-  if (chatCur.research && chatRsPane()) { liveHTML(chatRsLine(chatCur.research.stage, chatRsHref(''), (chatCur.research.lanes || []).length)); chatPaneRender(); return; }
+  if (chatCur.research && chatRsPane()) { liveHTML(chatRsLine(chatCur.research.stage, chatRsHref(''), (chatCur.research.lanes || []).length, chatAskedBefore(chatCur.messages.length), rsWorking(chatCur.research))); chatPaneRender(); return; }
   const rs = chatCur.research ? researchLive(chatCur.research) : '';
   const reads = pjReads(chatCur.reading);
   if (rs && (chatCur.research.stage !== 'writing' || !calls.length)) { liveHTML(rs); return; }

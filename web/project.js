@@ -277,8 +277,8 @@ function pjTaskLine(t, f) {
   const tone = taskTone(t);
   const href = pjTaskHref(t);
   const act = t.needs_you ? `<a class="pj-open" href="${href}"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>` : '';
-  return `<div class="pj-tline ${t.resolved ? 'resolved' : ''}">${statusIcon(taskIconKey(t))}<span class="pj-curve" aria-hidden="true"></span><a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
-    <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t))}</span>${WORKING.includes(t.status) && f ? pjStrip(f.subtasks, 'strip pj-mini') : ''}${act}</div>${pjSteps(t, f)}`;
+  return `<div class="pj-tline pj-lab dn ${t.resolved ? 'resolved' : ''}"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(taskIconKey(t))}<a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
+    <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t, !(WORKING.includes(t.status) && f && (f.subtasks || []).length)))}</span>${WORKING.includes(t.status) ? pjBar(f && (f.subtasks || []).length ? f.subtasks : ['work']) : ''}${act}</div>${pjSteps(t, f)}`;
 }
 function pjTaskCards(ids) {
   if (!(ids || []).length) return '';
@@ -286,6 +286,36 @@ function pjTaskCards(ids) {
   const feed = {}; ((pjData && pjDataFor === chatProject && pjData.feed) || []).forEach((f) => { feed[f.id] = f; });
   const html = ids.filter((id) => byId[id]).map((id) => pjTaskLine(byId[id], feed[id])).join('');
   return html ? `<div class="pj-cards-under">${html}</div>` : '';
+}
+// One dot per piece of the work (a thread's tasks, a task's steps, a research's sub-questions), in order: a finished one is
+// solid, the one being worked on now breathes, one not started is hollow. Shown while something is still open; at most eight.
+function pjBar(states) {
+  const st = (states || []).map((s) => (['done', 'succeeded', 'skipped'].includes(s) ? 'done' : ['written', 'reviewing'].includes(s) ? 'chk' : ['work', 'working', 'running', 'fixing', 'testing'].includes(s) ? 'work' : ['failed', 'stopped'].includes(s) ? 'bad' : 'todo'));
+  if (!st.length || st.every((s) => s === 'done' || s === 'bad')) return '';
+  const done = st.filter((s) => s === 'done').length, tip = `${done} of ${st.length} done`;
+  // More than eight would not fit beside a title: one bar that fills by share instead.
+  const segs = st.length > 8 ? `<i class="d-share sh${Math.round(10 * done / st.length)}"></i>` : st.map((s) => `<i class="d-${s}"></i>`).join('');
+  return `<span class="pj-segs" role="img" aria-label="${tip}" title="${tip}">${segs}</span>`;
+}
+// The label above an answer that is about something that came back (a task or research Outpost reported on): a curve, the
+// state, what it was. It links to the task or the research where the message says which one.
+function pjAbout(m, i) {
+  const pid = chatProject || pageArg;
+  let icon = 'done', text = esc(m.auto), href = '';
+  const tk = /^Task (\w+): (.*)$/.exec(m.auto || '');
+  if (tk) {
+    const id = (/^\[From Outpost, not the owner\] Task ".*" \(([\w-]+)\)/.exec(m.text || '') || [])[1];
+    icon = tk[1] === 'finished' ? 'done' : tk[1] === 'stopped' ? 'stopped' : 'failed';
+    text = `Task${tk[1] === 'finished' ? '' : ' ' + esc(tk[1])} · ${esc(tk[2])}`;
+    if (id && (tasks || []).some((t) => t.id === id)) href = '#/tasks/' + esc(id);
+  } else if (m.auto === 'Research finished') {
+    const msgs = (chatCur && chatCur.messages) || [];
+    let r = null; for (let k = i - 1; k >= 0; k--) if (msgs[k].research) { r = msgs[k]; break; }
+    const q = r && r.question;
+    text = 'Research' + (q ? ' · ' + esc(q) : '');
+    if (r && typeof chatRsPane === 'function' && chatRsPane()) href = chatRsHref(r.id);
+  }
+  return `<div class="pj-auto pj-lab up"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(icon)}${href ? `<a href="${href}">${text}</a>` : `<span>${text}</span>`}</div>`;
 }
 // One line per thread an answer started: title and whether it is still answering; it opens the thread in the pane.
 function pjThreadCards(ids) {
@@ -295,7 +325,9 @@ function pjThreadCards(ids) {
     const c = pjConvs.find((x) => x.id === id);
     const href = pjWide() ? `#/projects/${pid}/pane/${id}` : `#/projects/${pid}/chats/${id}`;
     const busy = !!(c && c.busy);
-    return `<div class="pj-tline pj-thline" data-thread="${esc(id)}"><span class="pj-curve" aria-hidden="true"></span><a class="pj-ttitle" href="${href}">${esc(c ? c.title : 'Thread')}</a>${statusIcon(busy ? 'work' : 'done', busy ? 'Working' : 'Done')}</div>`;
+    const mine = (tasks || []).filter((t) => t.chat_id === id).sort((a, b) => new Date(a.created) - new Date(b.created));
+    const working = mine.filter((t) => WORKING.includes(t.status)).length;
+    return `<div class="pj-tline pj-thline pj-lab dn" data-thread="${esc(id)}"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(busy || working ? 'work' : 'done', busy || working ? 'Working' : 'Done')}<a class="pj-ttitle" href="${href}">Started thread · ${esc(c ? c.title : 'Thread')}</a>${pjBar(mine.map((t) => (WORKING.includes(t.status) ? 'work' : RESTING.includes(t.status) ? 'done' : 'todo')))}</div>`;
   }).join('');
   return `<div class="pj-cards-under">${html}</div>`;
 }
@@ -358,9 +390,9 @@ function pjPlannerFix(m) {
 function pjStrip(subs, cls = 'strip') {
   return subs && subs.length ? `<span class="${cls}" aria-hidden="true">${subs.map((s) => `<i class="seg s-${esc(s)}"></i>`).join('')}</span>` : '';
 }
-function pjTaskMeta(t) {
+function pjTaskMeta(t, cnt = true) {
   const bits = [statusWord(t)];
-  if (t.total && ACTIVE.includes(t.status)) bits.push(`${t.done} of ${t.total} subtasks`);
+  if (cnt && t.total && ACTIVE.includes(t.status)) bits.push(`${t.done} of ${t.total} subtasks`);
   if (t.round > 1) bits.push('request ' + t.round);
   return bits.join(' · ');
 }

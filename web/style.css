@@ -393,6 +393,8 @@ fieldset.q[disabled] .opt span { opacity: .6; cursor: default; }
 .strip { display: flex; gap: 3px; margin: 10px 0 8px; }
 .seg { flex: 1; height: 8px; border-radius: 2px; background: var(--bar); }
 .seg.s-running, .seg.s-written, .seg.s-reviewing { background: color-mix(in srgb, var(--work) 45%, var(--bar)); animation: pulse 1.6s ease-in-out infinite; }
+.seg.s-written, .seg.s-reviewing { background: linear-gradient(90deg, var(--work) 0 60%, color-mix(in srgb, var(--work) 45%, var(--bar)) 60%); }
+.seg.s-reviewing { background: linear-gradient(90deg, var(--work) 0 80%, color-mix(in srgb, var(--work) 45%, var(--bar)) 80%); }
 .seg.s-done { background: var(--work); }
 .seg.s-failed { background: var(--bad); }
 @keyframes pulse { 50% { opacity: .55; } }
@@ -2112,8 +2114,8 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .pj-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top left; display: block; }
 .pj-ev a { margin-left: 4px; }
 .pj-auto.pj-ev { border-top: 0; padding-top: 0; }
-.rs-line { display: block; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); text-decoration: none; font-size: 13.5px; width: fit-content; max-width: 100%; }
-.rs-line:hover { background: var(--side-hover); }
+.rs-line { color: inherit; text-decoration: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-line:hover { color: var(--ink); }
 #chat-pane-rs .rs-box { margin: 8px 0 12px; }
 #chat-pane-rs .chat-text { margin-top: 10px; }
 
@@ -2629,3 +2631,28 @@ details.cn-add[open] > summary { margin-bottom: 4px; }
 #modal-newproj #np-git-show { text-align: left; }
 .chat-main.chat-fresh .chat-top #chat-new { visibility: hidden; } /* a new chat is already open: no second New chat button */
 @media (max-width: 700px) { .pj-starts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .pj-starts .pj-starter { flex: none; } }
+/* Labels on project chat messages: a small curve, the state and one line saying what the message started (curve turns down, under it) or is about (curve turns up, above it) */
+.pj-lab { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; color: var(--muted); }
+.pj-lab a { color: inherit; text-decoration: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-lab a:hover { color: var(--ink); }
+.pj-lab .sico { flex: none; margin: 0; }
+.pj-lab.up { align-self: stretch; text-align: left; border-top: 0; padding: 0; margin: 12px 0 -4px; }
+.pj-lab.up .pj-curve { margin: 6px 0 0 3px; border-bottom: 0; border-bottom-left-radius: 0; border-top: 1.5px solid var(--muted); border-top-left-radius: 7px; }
+.pj-lab.dn { margin: 2px 0; padding: 3px 0; }
+.pj-segs { display: inline-flex; gap: 2px; flex: none; margin-left: 2px; }
+.pj-segs i { width: 18px; height: 5px; border-radius: 2px; background: var(--bar); }
+.pj-segs i.d-done { background: var(--work); }
+.pj-segs i.d-bad { background: var(--bad); }
+.pj-segs i.d-work { background: color-mix(in srgb, var(--work) 45%, var(--bar)); animation: pulse 1.6s ease-in-out infinite; }
+.pj-segs i.d-chk { background: linear-gradient(90deg, var(--work) 0 70%, color-mix(in srgb, var(--work) 45%, var(--bar)) 70%); animation: pulse 1.6s ease-in-out infinite; }
+.pj-segs i.d-share { --p: 0%; width: 96px; background: linear-gradient(90deg, var(--work) 0 var(--p), color-mix(in srgb, var(--work) 45%, var(--bar)) var(--p)); animation: pulse 1.6s ease-in-out infinite; }
+.pj-segs i.sh1 { --p: 10%; } .pj-segs i.sh2 { --p: 20%; } .pj-segs i.sh3 { --p: 30%; } .pj-segs i.sh4 { --p: 40%; } .pj-segs i.sh5 { --p: 50%; } .pj-segs i.sh6 { --p: 60%; } .pj-segs i.sh7 { --p: 70%; } .pj-segs i.sh8 { --p: 80%; } .pj-segs i.sh9 { --p: 90%; } .pj-segs i.sh10 { --p: 100%; }
+@media (prefers-reduced-motion: reduce) { .pj-segs i { animation: none; } }
+.pj-st-top .pj-curve { margin: 6px 0 0; border-bottom: 0; border-bottom-left-radius: 0; border-top: 1.5px solid var(--muted); border-top-left-radius: 7px; }
+.pj-tline.pj-lab .pj-curve { margin: -6px 0 0 3px; }
+.pj-tline.pj-lab { color: inherit; }
+/* Narrow columns (a pane open beside the chat): the header's New thread and the message box's key hint give way before anything is cut off */
+.pj-bar { container: pjbar / inline-size; }
+@container pjbar (max-width: 600px) { .pj-bar > .chat-top .hide-ph { display: none; } }
+.chat-compose { container: compose / inline-size; }
+@container compose (max-width: 620px) { #chat-key { display: none; } .chat-bar { flex-wrap: wrap; row-gap: 6px; } .chat-bar > #chat-send { margin-left: auto; } }
