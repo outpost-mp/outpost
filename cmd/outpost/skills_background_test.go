@@ -327,7 +327,7 @@ func TestBgNotesKeepPromptPrefix(t *testing.T) {
 		switch {
 		case t1 == nil && last.Role == "user" && strings.HasPrefix(last.Content, first):
 			t1 = s.Messages
-		case t1 != nil && last.Role == "user" && strings.HasPrefix(last.Content, "thanks"):
+		case t1 != nil && t2 == nil && last.Role == "user" && strings.HasPrefix(last.Content, "thanks"): // its first request
 			t2 = s.Messages
 		}
 	}
