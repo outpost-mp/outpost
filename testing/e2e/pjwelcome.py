@@ -31,12 +31,16 @@ async def main():
             await pg.wait_for_selector("#pj-threads .pj-th-empty, #pj-panel .pj-th-empty", state="attached")
             await pg.screenshot(path=OUT + name + ".png")
             if name == "desktop-light":
+                assert await pg.locator(".pj-starter").all_inner_texts() == ["↺ Pick up recent work", "☰ Make a plan", "＋ Add context"]
                 await pg.click(".pj-starter >> nth=1")
-                assert "fix them" in await pg.input_value("#chat-text")
-                assert await pg.locator("#pj-mode [data-mode=task][aria-pressed=true]").count() == 1
-                await pg.click(".pj-starter >> nth=0")
-                assert "what it does" in await pg.input_value("#chat-text")
+                assert "step-by-step plan" in await pg.input_value("#chat-text")
                 assert await pg.locator("#pj-mode [data-mode=ask][aria-pressed=true]").count() == 1
+                await pg.click(".pj-starter >> nth=0")
+                assert "where things stand" in await pg.input_value("#chat-text")
+                await pg.fill("#chat-text", "")
+                await pg.click(".pj-starter >> nth=2")  # Add context opens the pane's Context tab
+                await pg.wait_for_selector("#pj-tab-context[aria-selected=true]")
+                assert await pg.locator("#pj-context").is_visible()
             await ctx.close()
         await b.close()
         assert not errors, errors

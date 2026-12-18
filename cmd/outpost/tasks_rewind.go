@@ -75,7 +75,7 @@ func (c *Controller) handleRewind(w http.ResponseWriter, r *http.Request) {
 	n := strconv.Itoa(req.Round)
 	t.mu.Lock()
 	t.Touched, t.ResultBytes, t.Artifacts = nil, 0, nil
-	note := "Rewound to after request " + n + ": " + strconv.Itoa(restored) + " file(s) put back. The thread is kept."
+	note := "Rewound to after request " + n + ": " + countOf(restored, "file") + " put back. The thread is kept."
 	if !req.FilesOnly {
 		for i := range t.Messages {
 			if t.Messages[i].Round > req.Round {
@@ -83,7 +83,7 @@ func (c *Controller) handleRewind(w http.ResponseWriter, r *http.Request) {
 				t.Messages[i].Pending = false
 			}
 		}
-		note = "Rewound to after request " + n + ": " + strconv.Itoa(restored) + " file(s) put back. Later requests stay above, dimmed."
+		note = "Rewound to after request " + n + ": " + countOf(restored, "file") + " put back. Later requests stay above, dimmed."
 	}
 	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: note})
 	t.mu.Unlock()

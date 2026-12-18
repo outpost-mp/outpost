@@ -211,5 +211,5 @@ const Guard = (() => {
     if (pending()) { e.preventDefault(); e.returnValue = ''; }
   });
 
-  return { stamp, onHashChange, settingsSaved, settingsReset };
+  return { stamp, onHashChange, settingsSaved, settingsReset, pending };
 })();

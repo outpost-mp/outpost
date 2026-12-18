@@ -286,7 +286,7 @@ let paneTask = null;
 let paneChat = null;
 // paneChatSide is a thread shown in the Threads pane (#/projects/<id>/pane/<chat>, wide screens only; 'new' is a new one): it is shown in a frame (project.js pjFrame) and the main view keeps the project chat.
 let paneChatSide = null;
-// paneRes is the research shown in a plain chat's right pane (#/chat/<chat>/research or .../research/<message>; 'latest' when no message is named), wide screens only.
+// paneRes is the research shown in the right pane: a plain chat's (#/chat/<chat>/research or .../research/<message>; 'latest' when no message is named) or the project chat's (#/projects/<id>/research[/<message>]), wide screens only.
 let paneRes = null;
 // A plain chat shows its task in a pane beside it too (#/chat/<chat>/tasks/<task>).
 const onTask = () => page === 'task' || ((page === 'project' || page === 'chat') && !!paneTask);
@@ -318,7 +318,9 @@ function route() {
   if (cm && !matchMedia('(min-width: 900px)').matches) { location.replace('#/tasks/' + cm[1] + '/full'); return; }
   const rm = page === 'chat' && location.hash.match(/^#\/chat\/[\w-]+\/research(?:\/([\w-]+))?/);
   if (rm && !matchMedia('(min-width: 900px)').matches) { location.replace('#/chat/' + pageArg); return; } // too narrow for a pane: the research stays in the chat
-  paneRes = rm ? rm[1] || 'latest' : null;
+  const prm = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/research(?:\/([\w-]+))?/); // research of the project chat, in the project's pane
+  if (prm && !matchMedia('(min-width: 900px)').matches) { location.replace('#/projects/' + pageArg); return; }
+  paneRes = rm ? rm[1] || 'latest' : prm ? prm[1] || 'latest' : null;
   paneTask = pm ? pm[1] : cm ? cm[1] : null;
   const pc = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/chats\/([\w-]+)/);
   const ps = page === 'project' && location.hash.match(/^#\/projects\/[\w-]+\/pane\/([\w-]+)/);
@@ -330,7 +332,7 @@ function route() {
   if (typeof pjPlaceChat === 'function') pjPlaceChat();
   document.querySelectorAll('.side-nav a, .side-projects').forEach((a) => a.classList.toggle('active', a.dataset.tab === (page === 'project' ? 'projects' : page)));
   document.querySelector('.page-plain').classList.toggle('hidden', !['scheduled', 'projects', 'stash', 'skills', 'nodes', 'models', 'spending', 'settings', 'users'].includes(page));
-  document.title = pageTitle(page === 'task' ? '' : ({ new: 'New task', image: 'New image', cad: 'New 3D model' }[page] || page[0].toUpperCase() + page.slice(1)));
+  document.title = pageTitle(page === 'task' ? '' : ({ new: 'New task', image: 'New image', cad: 'New 3D model', spending: 'Usage' }[page] || page[0].toUpperCase() + page.slice(1)));
   refreshIcons();
   clampHints();
   document.body.classList.toggle('on-task', page === 'task' || page === 'project' || (page === 'chat' && !!paneTask));
@@ -443,7 +445,22 @@ function announceTaskChanges() {
   }
   lastStatuses = now;
 }
+// A page left open across an update keeps running the old interface: only the tab that pressed
+// Update reloads itself. Every page remembers the version it loaded with and reloads once the
+// controller reports another, as soon as nothing is being typed, unsaved or open in a dialog.
+let bootVersion = '';
+function versionWatch() {
+  if (!state || !state.version) return;
+  if (!bootVersion) { bootVersion = state.version; return; }
+  if (state.version === bootVersion) return;
+  const el = document.activeElement;
+  const typing = el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && el.type !== 'checkbox' && el.value;
+  if (typing || Guard.pending() || document.querySelector('.overlay:not(.hidden)')) return;
+  bootVersion = state.version;
+  location.reload();
+}
 function renderAll() {
+  versionWatch();
   announceTaskChanges();
   $('hdr-meta').textContent = `v${state.version}`;
   renderRecovered(); renderDiskWarning();
@@ -844,8 +861,6 @@ function longPress(root, sel, cb) {
       case 'chat': location.hash = '#/chat'; break;
       case 'task': openTaskForm({}); break;
       case 'project': npGit(false); openModal('modal-newproj'); break;
-      case 'image': location.hash = '#/image'; break;
-      case 'cad': location.hash = '#/cad'; break;
     }
   });
   menuKeys(m, close);
@@ -917,7 +932,7 @@ $('jobs-bg').addEventListener('change', () => { jobsLimit = JOBS_STEP; renderJob
 // on wrap, so the narrow-screen layouts in style.css (overlay, sheet) ignore it.
 function sideResizer(opts) {
   const { wrap, panel, cssVar, keepMain = 420, label } = opts;
-  let { key, def, min, max } = opts;
+  let { key, def, min, max, frac } = opts; // frac: with nothing saved, the panel takes this share of the wrap (a task or thread gets most of the room); def is the fallback while the wrap is hidden
   const h = document.createElement('div');
   h.className = 'side-resize';
   h.tabIndex = 0;
@@ -926,7 +941,9 @@ function sideResizer(opts) {
   h.setAttribute('aria-label', label || 'Resize the panel');
   h.title = 'Drag to resize · double-click to reset';
   panel.prepend(h);
-  const load = () => { let v = def; try { const n = parseInt(localStorage.getItem(key), 10); if (n > 0) v = n; } catch (e) { /* storage optional */ } return v; };
+  const dflt = () => { const w = wrap.getBoundingClientRect().width; return frac && w ? Math.round(w * frac) : def; };
+  let auto = true; // nothing saved: the width follows dflt() as the window changes
+  const load = () => { let v = 0; try { const n = parseInt(localStorage.getItem(key), 10); if (n > 0) v = n; } catch (e) { /* storage optional */ } auto = !v; return v || dflt(); };
   const hi = () => Math.max(min, Math.min(max, wrap.getBoundingClientRect().width - keepMain));
   const clamp = (w) => Math.round(Math.max(min, Math.min(hi(), w)));
   let width = load();
@@ -936,7 +953,7 @@ function sideResizer(opts) {
     wrap.style.setProperty(cssVar, shown + 'px');
     h.setAttribute('aria-valuemin', String(min)); h.setAttribute('aria-valuemax', String(Math.round(hi())));
     h.setAttribute('aria-valuenow', String(shown));
-    if (save) { try { if (w === def) localStorage.removeItem(key); else localStorage.setItem(key, String(w)); } catch (e) { /* only for this visit */ } }
+    if (save) { auto = w === dflt(); try { if (auto) localStorage.removeItem(key); else localStorage.setItem(key, String(w)); } catch (e) { /* only for this visit */ } }
   };
   apply(width, false);
   h.addEventListener('pointerdown', (e) => {
@@ -953,7 +970,7 @@ function sideResizer(opts) {
     };
     h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
   });
-  h.addEventListener('dblclick', () => apply(def, true));
+  h.addEventListener('dblclick', () => apply(dflt(), true));
   h.addEventListener('keydown', (e) => {
     const step = e.shiftKey ? 64 : 16, cur = clamp(width);
     let w = null;
@@ -961,13 +978,13 @@ function sideResizer(opts) {
     else if (e.key === 'ArrowRight') w = cur - step;
     else if (e.key === 'Home') w = min;
     else if (e.key === 'End') w = hi();
-    else if (e.key === 'Enter') w = def;
+    else if (e.key === 'Enter') w = dflt();
     if (w === null) return;
     e.preventDefault();
-    apply(e.key === 'Enter' ? def : clamp(w), true);
+    apply(e.key === 'Enter' ? dflt() : clamp(w), true);
   });
-  window.addEventListener('resize', () => apply(width, false));
+  window.addEventListener('resize', () => apply(auto ? dflt() : width, false));
   // use switches to another remembered width (the Threads pane is wider while it shows a task).
-  const use = (o) => { if (o.key === key) return; ({ key, def, min, max } = { key, def, min, max, ...o }); apply(load(), false); };
-  return { reset: () => apply(def, true), refresh: () => apply(width, false), use };
+  const use = (o) => { if (o.key === key) return; ({ key, def, min, max, frac } = { key, def, min, max, frac: 0, ...o }); apply(load(), false); };
+  return { reset: () => apply(dflt(), true), refresh: () => apply(auto ? dflt() : width, false), use };
 }

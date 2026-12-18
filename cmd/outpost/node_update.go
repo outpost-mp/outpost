@@ -45,7 +45,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 	}
 	if len(n.jobs) > 0 {
 		n.mu.Unlock()
-		fail("%d job(s) are running; try again when the node is idle", len(n.jobs))
+		fail("%s still running; try again when the node is idle", countOf(len(n.jobs), "job"))
 		return
 	}
 	n.updating = true

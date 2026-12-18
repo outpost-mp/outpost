@@ -3,7 +3,7 @@ name: write-and-summarize
 description: Use when asked to write or rewrite an email, a letter, a message, a summary, a brief, release notes or any other text, or to summarise a long document or chat.
 ---
 
-# Write and summarise
+# Write and summarize
 
 For a meeting or a recording, use the meeting-notes skill.
 

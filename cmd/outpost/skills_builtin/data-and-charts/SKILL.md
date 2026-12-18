@@ -1,6 +1,6 @@
 ---
 name: data-and-charts
-description: Use when asked to analyse, clean, summarise or chart data from a CSV, spreadsheet, table or numbers in the chat, for example totals by month, a trend, a comparison or a chart image.
+description: Use when asked to analyze, clean, summarize or chart data from a CSV, spreadsheet, table or numbers in the chat, for example totals by month, a trend, a comparison or a chart image.
 ---
 
 # Data and charts

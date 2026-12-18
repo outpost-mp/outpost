@@ -87,7 +87,7 @@ func (c *Controller) modelVerifyLoop() {
 				c.noteRecovered("Model check: " + p + ". Use Retry on the Models page to download it again.")
 			}
 			if len(problems) > 0 {
-				go c.deliverNotification("model_failed", "Stored model damaged", fmt.Sprintf("%d problem(s) in the controller's model store; see the banner in the web UI.", len(problems)), "")
+				go c.deliverNotification("model_failed", "Stored model damaged", fmt.Sprintf("%s in the controller's model store; see the banner in the web UI.", countOf(len(problems), "problem")), "")
 			}
 			log.Printf("model store check: %d problem(s)", len(problems))
 		}

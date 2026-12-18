@@ -5,7 +5,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/runcode/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import launch, console_noise, answer_details
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 
@@ -31,7 +31,11 @@ async def main():
         assert await pg.get_attribute("#chat-run", "aria-pressed") == "true"
         await pg.fill("#chat-text", "Sum these numbers and chart them: 3 1 4 1 5 9 2 6")
         await pg.click("#chat-send")
-        await pg.wait_for_selector(".run-card >> nth=1", timeout=120000); await idle(pg)
+        await pg.wait_for_selector(".run-files img", timeout=120000); await idle(pg)
+        # the files a run returned show with the answer; the code and its output are a detail
+        assert await pg.locator(".run-card summary").count() == 0
+        await answer_details(pg)
+        await pg.wait_for_selector(".run-card >> nth=1")
         heads = await pg.locator(".run-card summary").all_inner_texts()
         assert "Ran Python on" in heads[0] and "exit 1" in heads[0] and "exit 0" in heads[1] and "2 files" in heads[1], heads
         ans = await pg.inner_text(".chat-answer .chat-text")
@@ -52,7 +56,7 @@ async def main():
         # Turning it off sticks after a reload.
         await pg.set_viewport_size({"width": 1280, "height": 900})
         await pg.click("#chat-plus"); await pg.click("[data-sk-menu=run]"); await pg.wait_for_timeout(500)
-        await pg.reload(); await pg.wait_for_selector(".run-card")
+        await pg.reload(); await pg.wait_for_selector(".run-files")
         assert await pg.get_attribute("#chat-run", "aria-pressed") == "false"
         await b.close()
         assert not errs, errs

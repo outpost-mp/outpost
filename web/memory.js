@@ -77,7 +77,7 @@ function memSuggestCard(m, where) {
   const key = where.chat ? `chat:${where.chat}` : `project:${where.project}`;
   const label = where.project ? 'Remember for this project' : 'Remember';
   return `<div class="mem-sug" data-mem-where="${esc(key)}" data-mem-msg="${esc(m.id)}"><div class="mem-sug-t"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-bulb"/></svg> ${label}: <b>“<span class="mem-sug-text">${esc(m.suggest)}</span>”</b></div>
-    <div class="mem-sug-acts">${memRuleButtons(m, where)}<button class="small" data-mem-editfirst>Edit first</button><button class="small" data-mem-dismiss>Not this</button></div></div>`;
+    <div class="mem-sug-acts">${memRuleButtons(m, where)}<button class="small" data-mem-dismiss>Not this</button></div></div>`;
 }
 
 async function memAnswer(card, text, target) {

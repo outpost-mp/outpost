@@ -69,7 +69,7 @@ func (c *Controller) handleRerunPlan(w http.ResponseWriter, r *http.Request) {
 		t.TestStatus, t.TestOutput, t.FixRounds = "", "", 0
 		t.BuildStatus, t.BuildOutput = "", ""
 		t.Status = "running"
-		note := "Retrying the plan: " + strconv.Itoa(reset) + " failed subtask(s) run again; finished ones are kept."
+		note := "Retrying the plan: " + countOf(reset, "failed subtask") + " run again; finished ones are kept."
 		if reset == 0 {
 			note = "Retrying the plan: no subtask failed, so the tests and fixes run again."
 		}
@@ -116,7 +116,7 @@ func (c *Controller) rerunWhole(t *Task, capUSD float64, edited bool) (restored,
 	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "plan", Plan: &p, Edited: edited})
 	note := "You approved the plan again; it runs from the start as request " + strconv.Itoa(old+1) + ". The earlier run stays above."
 	if restored > 0 {
-		note = "You approved the plan again; " + strconv.Itoa(restored) + " file(s) were put back as they were before request " + strconv.Itoa(old) + ", and it runs from the start as request " + strconv.Itoa(old+1) + ". The earlier run stays above."
+		note = "You approved the plan again; " + countOf(restored, "file") + " put back to the state before request " + strconv.Itoa(old) + ", and it runs from the start as request " + strconv.Itoa(old+1) + ". The earlier run stays above."
 	}
 	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: note})
 	t.mu.Unlock()

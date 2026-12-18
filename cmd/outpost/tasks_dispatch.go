@@ -87,7 +87,7 @@ func (c *Controller) executeTask(ctx context.Context, t *Task) {
 		t.mu.Unlock()
 		if pending == 0 && running == 0 {
 			if failed > 0 {
-				c.failTask(t, fmt.Errorf("%d subtask(s) could not be completed", failed))
+				c.failTask(t, fmt.Errorf("%s could not be completed", countOf(failed, "subtask")))
 				return
 			}
 			break

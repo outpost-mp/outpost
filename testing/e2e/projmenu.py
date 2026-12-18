@@ -40,10 +40,10 @@ async def main():
         menu = pg.locator("#proj-ctx")
         await menu.wait_for(state="visible")
         items = await menu.locator("button").all_inner_texts()
-        assert items[0] == "Open in new tab" and "Pin to sidebar" in items and any(i.startswith("Delete") for i in items), items
-        assert await pg.evaluate("document.activeElement.dataset.pctx") == "open-tab"
+        assert items[0].startswith("Pin") and any(i.startswith("Rename") for i in items) and any(i.startswith("Delete") for i in items), items
+        assert await pg.evaluate("document.activeElement.dataset.pctx") == "pin"
         await pg.keyboard.press("ArrowDown")
-        assert await pg.evaluate("document.activeElement.dataset.pctx") == "settings"
+        assert await pg.evaluate("document.activeElement.dataset.pctx") == "rename"
         await pg.screenshot(path=E + f"projmenu/{SCHEME}-card-menu.png", clip={"x": 0, "y": 0, "width": 900, "height": 520})
         await pg.keyboard.press("Escape")
         await menu.wait_for(state="hidden")
@@ -68,7 +68,6 @@ async def main():
         await pg.wait_for_timeout(2500)  # a poll must keep it
         assert await pin.is_visible()
 
-        assert not any(i.startswith("Rename") for i in items), items
         # F2 on the focused card opens the same Settings dialog; the sidebar follows
         await card.locator(".pj-card-link").focus()
         await pg.keyboard.press("F2")
@@ -83,7 +82,7 @@ async def main():
         await pin.hover()
         await pin.locator("[data-proj-menu]").click()
         await menu.wait_for(state="visible")
-        assert "Unpin from sidebar" in await menu.locator("button").all_inner_texts()
+        assert any(i.startswith("Unpin") for i in await menu.locator("button").all_inner_texts())
         await pg.screenshot(path=E + f"projmenu/{SCHEME}-sidebar-menu.png", clip={"x": 0, "y": 0, "width": 620, "height": 520})
         await menu.locator("[data-pctx=copy-link]").click()
         await pg.wait_for_timeout(300)
@@ -93,12 +92,22 @@ async def main():
         await pin.locator(".side-pin-link").click()
         await pg.wait_for_selector("section[data-page=project]:not(.hidden)")
         assert "active" in (await pin.get_attribute("class"))
-        await pg.click("#pj-ctx-btn")
+        # With room in the header the whole project name shows (it was cut to a few letters with the row empty).
+        assert await pg.evaluate("() => { const e = document.getElementById('pj-name'); return e.scrollWidth <= e.clientWidth; }"), "project name cut short"
+        await pg.click("#pj-name-btn")
         await menu.wait_for(state="visible")
+        here = await menu.locator("button").all_inner_texts()
+        assert any(i.startswith("Files") for i in here) and "All projects" in here, here
         await pg.screenshot(path=E + f"projmenu/{SCHEME}-page-menu.png")
         await pg.keyboard.press("Escape")
         await menu.wait_for(state="hidden")
-        assert await pg.evaluate("document.activeElement.id") == "pj-ctx-btn"
+        assert await pg.evaluate("document.activeElement.id") == "pj-name-btn"
+        # the letter beside an item runs it while the menu is open
+        await pg.click("#pj-name-btn"); await menu.wait_for(state="visible")
+        await pg.keyboard.press("r")
+        await pg.wait_for_selector("#modal-pj-settings:not(.hidden)")
+        assert await pg.evaluate("document.activeElement.id") == "pj-edit-name"
+        await pg.keyboard.press("Escape")
         await pg.locator("#pj-name").click(button="right")
         await menu.wait_for(state="visible")
         await menu.locator("[data-pctx=settings]").click()
@@ -106,7 +115,7 @@ async def main():
         await pg.keyboard.press("Escape")
 
         # Files no longer holds the instructions box
-        await pg.click("#pj-files-btn")
+        await pg.click("#pj-name-btn"); await menu.locator("[data-pctx=files]").click()
         await pg.wait_for_selector("#modal-pj-files:not(.hidden)")
         assert await pg.locator("#modal-pj-files textarea").count() == 0
         await pg.keyboard.press("Escape")

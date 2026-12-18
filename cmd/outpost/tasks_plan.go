@@ -136,7 +136,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 		if indexed && !fetched && json.Unmarshal(raw, &need) == nil && len(need.NeedFiles) > 0 {
 			fetched = true
 			user = c.plannerPrompt(t, budget, need.NeedFiles)
-			t.logf("info", "The planner asked for %d file(s) from the project index.", len(need.NeedFiles))
+			t.logf("info", "The planner asked for %s from the project index.", countOf(len(need.NeedFiles), "file"))
 			attempt-- // the file exchange is not a failed attempt
 			continue
 		}
@@ -169,7 +169,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 			t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "questions", Questions: qs, Text: strings.TrimSpace(ask.Note)})
 			t.mu.Unlock()
 			c.notifyTask(t, "question", fmt.Sprintf("The planner has %s for you.", countOf(len(qs), "question")))
-			t.logf("info", "The planner has %d question(s) before planning.", len(qs))
+			t.logf("info", "The planner has %s before planning.", countOf(len(qs), "question"))
 			return
 		}
 		p := &Plan{}

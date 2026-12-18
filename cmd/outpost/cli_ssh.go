@@ -34,7 +34,7 @@ func cliSSH(args []string, out, errOut io.Writer) int {
 			return 0
 		}
 		if len(list) == 0 {
-			fmt.Fprintln(out, "No SSH servers saved. An admin adds them in the web UI: Settings → API keys → SSH servers.")
+			fmt.Fprintln(out, "No SSH servers saved. An admin adds them in the web UI: Settings → Connections → SSH servers.")
 			return 0
 		}
 		for _, s := range list {

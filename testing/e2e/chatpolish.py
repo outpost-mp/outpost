@@ -1,4 +1,4 @@
-# Chat polish: export (Markdown, text), personas, Compare two nodes, and the local usage tile on Spending.
+# Chat polish: export (Markdown, text), the chat instructions dialog, Compare two nodes, and the local usage tiles on the Usage page.
 # The rig has one node, so this script joins a second real node (the same binary, its own data dir) for Compare.
 import asyncio, json, os, subprocess, time, urllib.request, ssl
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -82,23 +82,14 @@ async def main():
                 await pg.evaluate("window.dispatchEvent(new Event('afterprint'))")
                 assert await pg.evaluate("!document.body.classList.contains('printing')")
 
-                # personas
+                # instructions: the dialog is the text box and a line on what else applies; personas are gone
                 await pg.click("#chat-instr-btn")
+                assert await pg.locator("#chat-persona, #chat-instr-default").count() == 0
+                assert "Settings → Defaults" in await pg.inner_text("#modal-chat-instr")
                 await pg.fill("#chat-instr-text", "Answer like a pirate.")
-                await pg.click("#chat-persona-save")
-                await pg.fill("#chat-persona-name", f"Pirate {tag}")
-                await pg.click("#chat-persona-ok"); await pg.wait_for_timeout(700)
-                assert await pg.locator("#chat-persona option", has_text=f"Pirate {tag}").count() == 1
-                await pg.fill("#chat-instr-text", "")
-                await pg.select_option("#chat-persona", label=f"Pirate {tag}")
-                assert await pg.input_value("#chat-instr-text") == "Answer like a pirate."
-                await pg.screenshot(path=S + f"personas-{tag}.png")
-                pg.once("dialog", lambda d: d.accept())
-                await pg.click("#chat-persona-del")
-                for sel in ["#confirm-ok", ".confirm-ok", "text=Delete >> nth=-1"]:
-                    if await pg.locator(sel).first.is_visible(): await pg.locator(sel).first.click(); break
-                await pg.wait_for_timeout(700)
-                await pg.keyboard.press("Escape")
+                await pg.screenshot(path=S + f"instructions-{tag}.png")
+                await pg.click("#chat-instr-save"); await pg.wait_for_timeout(700)
+                assert "Answer like a pirate." in await pg.inner_text(".chat-instr")
                 await pg.evaluate("document.querySelectorAll('.overlay').forEach(o => o.classList.add('hidden'))")
 
                 # compare
@@ -122,7 +113,7 @@ async def main():
             await pg.goto(U + "/#/spending"); await pg.wait_for_selector("#sp-tiles .tile"); await pg.wait_for_timeout(800)
             t = await pg.inner_text("#sp-tiles")
             assert "Local models (free)" in t, t
-            assert "answer" in t, "the chat and compare answers should be counted: " + t
+            assert "Local answers" in t and "answer" in t, "the chat and compare answers should be counted: " + t
             await pg.screenshot(path=S + "spending-dark-1440.png")
             assert not errs, errs
             await b.close()

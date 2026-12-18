@@ -1,6 +1,6 @@
 'use strict';
 // HTTP APIs: web APIs an admin's chat may call with a saved token (server side: http_apis.go, http_apis_chat.go).
-// Settings → API keys → HTTP APIs, admins only. A token is never sent back to the browser.
+// Settings → Connections → HTTP APIs, admins only. A token is never sent back to the browser.
 
 let haList = [];
 const haKinds = { gitea: 'Gitea or Forgejo', github: 'GitHub', proxmox: 'Proxmox VE', other: 'other' };

@@ -27,8 +27,8 @@
   secs.forEach((sec) => {
     const title = sec.querySelector('.set-sec-title').textContent.trim();
     let head = null;
-    // admin-only wrappers (<div data-admin>) inside a section hold cards too: look through them
-    const kids = (p) => [...p.children].flatMap((c) => (c.matches('div[data-admin]') ? kids(c) : [c]));
+    // admin-only wrappers (<div data-admin>) and the Advanced fold inside a section hold cards too: look through them
+    const kids = (p) => [...p.children].flatMap((c) => (c.matches('div[data-admin], details.set-adv') ? kids(c) : [c]));
     kids(sec).forEach((el) => {
       if (el.classList.contains('section-head')) { head = el; return; }
       if (!el.classList.contains('card')) return;
@@ -64,6 +64,7 @@
     const s = q.value.trim().toLowerCase(), words = s.split(/\s+/).filter(Boolean), on = !!words.length;
     ranges = []; if (canHL) CSS.highlights.delete('set-q');
     main.querySelectorAll('.clamp.ss-open').forEach((h) => h.classList.remove('open', 'ss-open'));
+    main.querySelectorAll('details.ss-opened').forEach((d) => { d.open = false; d.classList.remove('ss-opened'); });
     main.querySelectorAll('.more-link.ss-hide').forEach((m) => m.classList.remove('ss-hide'));
     $('set-q-x').classList.toggle('hidden', !on);
     q.parentNode.querySelector('.ss-kbd').classList.toggle('hidden', on);
@@ -105,6 +106,12 @@
       if (!$('connect-card').classList.contains('ss-hide') && !tabs.some((b) => b.classList.contains('on') && words.some((x) => b.textContent.toLowerCase().includes(x)))) {
         const t = tabs.find((b) => words.some((x) => b.textContent.toLowerCase().includes(x))); if (t) t.click();
       }
+      // A match inside a closed fold (Advanced, an add form) opens it for the search; clearing the box closes it again.
+      units.forEach((u) => {
+        if (!u.ok) return;
+        const adv = u.card.closest('details.set-adv');
+        [adv, ...u.card.querySelectorAll('details')].forEach((d) => { if (d && !d.open && (d === adv || words.some((x) => d.textContent.toLowerCase().includes(x)))) { d.open = true; d.classList.add('ss-opened'); } });
+      });
       units.forEach((u) => { if (u.ok) { mark(u.card, words); if (u.head) mark(u.head, words); } });
       if (canHL && ranges.length) CSS.highlights.set('set-q', new Highlight(...ranges));
     }

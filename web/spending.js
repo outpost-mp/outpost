@@ -1,6 +1,7 @@
 'use strict';
-// Spending page: what Claude and OpenRouter cost per day and per task, from the
-// controller's ledger (spend.go), and the monthly cap for all cloud planner calls.
+// Usage page (route #/spending): what your own nodes answered this month and the electricity they used, then what
+// Claude and OpenRouter cost per day and per task, from the controller's ledger (spend.go), with the monthly cap.
+// The money parts show only when a cloud key is saved, a cap is set or the month has cloud spend.
 
 let spendMonth = '';
 let spendData = null;
@@ -43,11 +44,15 @@ function renderSpending() {
     : 'no monthly cap';
   const bar = capOn && d.current ? `<progress class="sp-bar${pct >= 100 ? ' over' : pct >= 80 ? ' near' : ''}" max="100" value="${pct}" aria-label="${pct}% of the monthly cap"></progress>` : '';
   const avg = d.tasks ? d.total / d.tasks : 0;
-  setHTML('sp-tiles', `
-    <div class="tile"><span class="tile-k">${d.current ? 'This month' : esc(monthLabel(d.month))}</span><span class="tile-v">${usd(d.total)}</span><span class="sub">${capLine}</span>${bar}</div>
-    <div class="tile"><span class="tile-k">Tasks that used the cloud</span><span class="tile-v">${d.tasks}</span><span class="sub">${d.calls} call${d.calls === 1 ? '' : 's'}</span></div>
-    <div class="tile"><span class="tile-k">Average per cloud task</span><span class="tile-v">${usd(avg)}</span></div>
-    <div class="tile"><span class="tile-k">Claude · OpenRouter</span><span class="tile-v">${usd(d.claude)}</span><span class="sub">OpenRouter ${usd(d.openrouter)}</span></div>${localTile(d.local)}`);
+  // Local first: most clusters never call the cloud. Money tiles, the chart, the task table and the cap show only
+  // when a cloud key is saved, a cap is set or this month has cloud calls.
+  const cloud = !!(state && (state.has_claude_key || state.has_openrouter_key)) || d.total > 0 || d.calls > 0 || capOn;
+  const en = d.energy, kwh = en ? (en.kwh >= 10 ? en.kwh.toFixed(1) : en.kwh.toFixed(2)) + ' kWh' : '';
+  setHTML('sp-tiles', `${localTile(d.local)}${en ? `<div class="tile"><span class="tile-k">Electricity (estimate)</span><span class="tile-v">${kwh}</span><span class="sub">${en.price_per_kwh ? 'about $' + en.cost.toFixed(2) : 'set a price below to see the cost'}</span></div>` : ''}${cloud ? `
+    <div class="tile"><span class="tile-k">Cloud ${d.current ? 'this month' : 'in ' + esc(monthLabel(d.month))}</span><span class="tile-v">${usd(d.total)}</span><span class="sub">${capLine}</span>${bar}</div>
+    <div class="tile"><span class="tile-k">Tasks that used the cloud</span><span class="tile-v">${d.tasks}</span><span class="sub">${d.calls} call${d.calls === 1 ? '' : 's'} · ${usd(avg)} a task</span></div>
+    <div class="tile"><span class="tile-k">Claude · OpenRouter</span><span class="tile-v">${usd(d.claude)}</span><span class="sub">OpenRouter ${usd(d.openrouter)}</span></div>` : ''}`);
+  $('sp-cap-card').classList.toggle('hidden', !cloud);
 
   const paused = $('sp-paused');
   paused.classList.toggle('hidden', !d.paused || !d.current);
@@ -85,7 +90,7 @@ function renderSpending() {
   // Nothing spent: one line instead of an empty chart and an empty table.
   const none = !max && !d.top.length;
   ['sp-chart-card', 'sp-top-h', 'sp-top'].forEach((id) => $(id).classList.toggle('hidden', none));
-  $('sp-none').classList.toggle('hidden', !none);
+  $('sp-none').classList.toggle('hidden', !none || !cloud);
 
   renderEnergy(d.energy, d);
   const capIn = $('sp-cap');
@@ -113,9 +118,10 @@ $('sp-cap').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('sp-ca
 
 // localTile shows what your own nodes answered this month: free, but worth seeing next to the cloud numbers.
 function localTile(l) {
-  if (!l || !l.calls) return `<div class="tile"><span class="tile-k">Local models (free)</span><span class="tile-v">0</span><span class="sub">No answers from your nodes this month yet</span></div>`;
   const k = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
-  return `<div class="tile"><span class="tile-k">Local models (free)</span><span class="tile-v">${k(l.out + l.in)}</span><span class="sub">tokens in ${k(l.in)} (${k(l.cached)} cached), out ${k(l.out)} · ${l.calls} answer${l.calls === 1 ? '' : 's'}${l.avg_tps ? ' · ' + l.avg_tps.toFixed(1) + ' tok/s' : ''}</span></div>`;
+  if (!l || !l.calls) return `<div class="tile"><span class="tile-k">Local models (free)</span><span class="tile-v">0</span><span class="sub">No answers from your nodes this month yet</span></div>`;
+  return `<div class="tile"><span class="tile-k">Local models (free)</span><span class="tile-v">${k(l.out + l.in)}</span><span class="sub">tokens in ${k(l.in)} (${k(l.cached)} cached), out ${k(l.out)}</span></div>
+    <div class="tile"><span class="tile-k">Local answers</span><span class="tile-v">${k(l.calls)}</span><span class="sub">${l.calls} answer${l.calls === 1 ? '' : 's'}${l.avg_tps ? ' · ' + l.avg_tps.toFixed(1) + ' tok/s on average' : ''}</span></div>`;
 }
 
 // Electricity estimate (energy.go): only the parts of each node that report power, so it is a floor, not the wall figure.

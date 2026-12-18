@@ -1,5 +1,5 @@
 # Setup wizard (web/wizard.js): the rig's controller is past first-run (run.sh marks the wizard done), so it must not
-# open by itself; Settings → Display and alerts → Run setup again opens it. Walks every step: name and color are
+# open by itself; Settings → Storage and backup → Run setup again opens it. Walks every step: name and color are
 # saved and previewed, the models step, the first node (join command, the rig's node shown online), the starter model
 # rows, privacy and updates (only changed values are sent), and the summary; Finish later closes it without saving.
 # Light, dark and phone. Shots in $OUTPOST_E2E_DIR/shots/wizard/.
@@ -29,7 +29,7 @@ async def main():
             s = await (await api("/api/settings")).json()
             check(s.get("setup_wizard_due") is False, "setup_wizard_due should be false: %r" % s.get("setup_wizard_due"))
             await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(1000)
-            await pg.evaluate("document.querySelector('#set-nav a[data-sec=ui]').click()")
+            await pg.evaluate("document.querySelector('#set-nav a[data-sec=maint]').click()")
             await pg.click("#wiz-again")
             await pg.wait_for_selector("#wizard .wz-card h1")
             # 2 · Name: preview the color, then save
@@ -82,7 +82,7 @@ async def main():
             check("#/chat" in pg.url, "Start a chat goes to Chat")
             # Finish later from the first step closes it and leaves settings alone
             await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(800)
-            await pg.evaluate("document.querySelector('#set-nav a[data-sec=ui]').click()")
+            await pg.evaluate("document.querySelector('#set-nav a[data-sec=maint]').click()")
             await pg.click("#wiz-again")
             await pg.wait_for_selector("#wizard .wz-card h1")
             await pg.click("[data-wz=later]")

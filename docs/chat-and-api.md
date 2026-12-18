@@ -43,12 +43,14 @@ part instead, reading the linked page and looking up the measurements of the dev
 **Make it** on when the install is done. The Images (`#/image`) and 3D
 (`#/cad`) pages still exist and are in Ctrl+K search. Letting the chat load or switch models on nodes is not built.
 
+**One status line, then only the answer.** While an answer is made the chat shows one line that says what is happening now (*Reading your message*, *Thinking · 12 s*, *Writing*, *Running code*, or the newest step such as *Used skill code-review*); click it to watch the thinking or the words so far, what was read, and the node and speed. When the answer is there the line is gone and nothing extra shows: files a code run returned and source chips stay with the answer, and everything else is behind **Details**. Right-click the answer (long-press on a phone) and choose **Details** to see the thinking, what it read, searched or ran (with the code and output), notes such as *Used skill …*, and the line with the model, node, tok/s, reused prompt tokens and *chosen for*; **Hide details** puts them away. With text selected the browser's own menu opens instead.
+
 **Faster follow-ups (prompt cache).** A node keeps the processed start of the last prompt and skips it when the next
 message starts with the same text. To make that happen more often, a follow-up in an Auto chat goes back to the node
 (with the same model loaded) that answered last. If that node is busy and the chat is long (about 1,000 prompt
 tokens or more) it waits a few seconds, otherwise any free node answers. Long chats are also trimmed in steps of
-four turns instead of one message per turn, so the start of the prompt stays the same for several messages. Under
-each answer, *N of M prompt tokens reused* shows how much the node did not have to read again (*N prompt tokens, none reused* when nothing was reused or the
+four turns instead of one message per turn, so the start of the prompt stays the same for several messages. In
+an answer's **Details** (below), *N of M prompt tokens reused* shows how much the node did not have to read again (*N prompt tokens, none reused* when nothing was reused or the
 node's llama.cpp build does not report it, and the node's log says which; the count comes from the progress report, the usage block or the timings block, whichever the build sends). The non-streaming `/v1/chat/completions` answer carries the same number as `usage.prompt_tokens_details.cached_tokens`. The "remember this?" check that runs after early answers continues the same chat prompt, so it does not push the chat out of the node's cache. With a thinking model (Qwen3 and similar) the reply the model just wrote is not reused on the next message: its chat template drops the earlier thinking when the history is sent back, so only the prompt up to that reply is reused. Plain models reuse the whole earlier turn. **Answer length.** One chat answer may use about a quarter of the model's context (4,096 to 16,384 tokens, never more than half the context), and never more than the node can write in about 10 minutes at its measured speed, so a slow node ends an answer itself before the 15-minute chat timeout. A thinking model may spend about 55% of that on thinking; if it has not started answering by then, it is stopped and asked again to answer directly, with a note under the answer. If an answer hits the limit, Outpost carries it on by itself, up to three times (it asks the model to continue and joins the pieces; the previous thinking is passed back along with the answer so far, though whether the model's chat template keeps it depends on the model). It stops early when the context has no room left, when a round adds nothing, or when the chat has used half its 15-minute timeout; a note under the answer says how many times it carried on. If it is still cut off after that, the **Continue** button under it asks the model to carry on. If a thinking model uses the whole length limit on thinking, the answer says so instead of showing an empty cut-off. **Thinking is folded.** A thinking model's thinking is kept with its answer and shown behind a closed line above it ("Thinking… 18 s" while it thinks, "Thought for 21 s" afterwards); click the line to read it. Thinking is never sent back to the model as part of later messages. **The answer is folded while it is written.** The text a model is writing stays behind a closed line ("Writing the answer… 120 words · 14 s") and appears in the page when it is complete; click the line to watch it arrive. While a model works, a green bar under the answer says what it is doing: reading your message (the bar fills as the prompt is read), thinking, writing (with its speed), waiting for a free node, or running code. The cache is only a speed-up and is kept in the node's memory
 only on its own: a model switch, idle unload or restart starts it again, unless chat caches (next section) saved it.
 
@@ -111,7 +113,7 @@ to a quarter of that, once, and the message after that reads the chat again from
 **Auto picks a model for each message.** Auto works out what a message needs: **vision** when a picture is
 attached, **coding** when it looks like code work (code blocks, file names such as `main.go`, words like
 bug, compile, refactor), otherwise **general**. This is a few simple rules, with no extra model call, and
-the answer ends with a *chosen for coding ▾* menu: change it and the message is answered again for that need.
+the answer's **Details** end with a *chosen for coding ▾* menu: change it and the message is answered again for that need.
 If a loaded model suits the need (a model that is both coding and vision suits both), chat uses it and nothing
 changes. Otherwise, on nodes with *Let chat switch models here* on (Nodes page, on by default), chat looks for
 a node that is idle and whose model chat did not change in the last 10 minutes, and picks the cheapest way to
@@ -238,8 +240,7 @@ goes). Only the version on screen is sent to the model. **Copy** copies a messag
 
 **Instructions** (top bar) are standing rules for one chat, for example "Answer in Go. Short answers,
 code first.", added to the system prompt of every message in it (up to 4,000 characters) and shown as a
-strip at the top. Tick **Also use these for new chats** to make them the default; new chats then start
-with them (the setting is `chat_instructions`, kept with the other settings and in backups).
+strip at the top. They are for that chat only. **Your instructions** (Settings → Defaults) are added to every chat and project chat of yours, old and new, and a project's instructions to the chats in it; the chat's own come on top. Your instructions are read when each answer starts, so changing them reaches earlier chats too. Without accounts the box holds the cluster's `chat_instructions` setting, kept with the other settings and in backups.
 
 **Search chats**: the sidebar's "Search tasks and chats" box filters chats by title as you type and finds chats whose
 messages contain every word.
@@ -340,7 +341,7 @@ look the question up and write a short brief with source links; the local model 
 For these two, Claude (its own search tool, about $0.01 per search, up to 3 per
 message) or OpenRouter (its web search plugin on the OpenRouter model you chose, any model including Claude
 Opus, roughly $0.004 per result billed by OpenRouter). Either way there is a small model call too, and it is counted
-in Spending and the monthly cap. It needs that provider's API key. If there is no key,
+in Usage and the monthly cap. It needs that provider's API key. If there is no key,
 the cap would be passed or the search fails, the chat is still answered and the answer notes why the web
 was not used. When it did search, the answer notes how many searches and what it cost.
 
@@ -355,11 +356,11 @@ Offered today:
 
 | Card | Changes | Where to change it back |
 | --- | --- | --- |
-| Turn on web search | *Let chats search the web*, for every chat and project. With no Claude key saved, *Search with* becomes the free built-in search | Settings → Tasks → Planner |
+| Turn on web search | *Let chats search the web*, for every chat and project. With no Claude key saved, *Search with* becomes the free built-in search | Settings → Chat |
 | Turn on Run code | This chat only. Offered only when some node allows commands | The Run code switch above the message box |
 | Turn on memory | *Use memory*, everywhere | Settings → Memory |
-| Turn on cluster tools | *Let chats use cluster tools*, everywhere | Settings → Tasks → Planner |
-| Turn on skills | *Let chats use skills*, everywhere | Settings → Tasks → Planner |
+| Turn on cluster tools | *Let chats use cluster tools*, everywhere | Settings → Chat |
+| Turn on skills | *Let chats use skills*, everywhere | Settings → Chat |
 | Turn on past-chat lookups | *Let chats look up my past chats and memory*, for you only. Also caught when a model says it cannot see previous chats or chat history | Settings → Memory |
 
 The place named on each card is a link that opens that part of Settings. Cards for features that are chat tools
@@ -381,9 +382,9 @@ what to change. Picking another model already has its own prompt (*Let chat swit
 models*). The cards are web UI only; API answers never carry them. **Untested:** how often real local
 models add the mark (tested with a stub model).
 
-**Export, personas and Compare.**
+**Export and Compare.**
 - **Export** (header of an open chat): *Markdown* (`.md`, with headings and code blocks), *Plain text* (`.txt`), or *Print or save as PDF*, which opens your browser's print dialog with a clean copy of the chat (choose "Save as PDF" as the printer). Images and documents are listed by name, not embedded. Nothing is sent anywhere; the file is made in your browser.
-- **Personas**: in **Instructions**, pick a saved persona to fill the box, or write instructions and press **Save as persona…** to keep them under a name (saving under an existing name replaces its text). **Delete** removes a persona; chats that already use its text keep it. Personas are stored in the controller's settings and can be read and written with the `chat_personas` setting.
+- **Personas were removed** (2026-12): a persona was a saved instruction under a second name. Your instructions in Settings → Defaults replace them; personas saved earlier stay readable there under *Saved personas (no longer used)*, and stay in the `chat_personas` setting and the config file.
 - **Compare** (header, shown when two online nodes have a model loaded): send one prompt to two nodes and read the answers side by side with tokens per second, token count and time, and a *faster* mark. Each node answers when it is free. Nothing is saved to a chat; use **Copy** to keep one answer. **Stop** cancels both.
 - **Try a model on my chats** (Models page, **Model library**): load the model you want to judge on a node, press **Try a model on my chats…**, pick the node and how many chats (3, 5 or 10). Outpost replays the last question of your recent plain chats on it, one after the other when the node is free, and lists each with a **Before** and a **Now** answer side by side and the speeds, plus an average speed line. Only the question is sent, not the rest of the chat; chats of projects, with attachments, connectors, stashes or code runs are left out. The results stay in memory for an hour, are visible to you only, and are never saved to your chats. There is no automatic score: you decide which answers are better.
 
@@ -668,7 +669,7 @@ A skill is a folder of instructions, laid out the way Claude's skills are: a `SK
 - **In a chat:** the model is shown the name and description of each skill you have on (when you have more than 12, which the built-ins alone make, the 8 that best match your message, your own and shared ones first on a tie; that short list goes after your message rather than in the system message, so the node can reuse its prompt cache on the next turn) and loads a skill's instructions with `use_skill` when it fits, shown as a chip under the answer ("Used skill …"). `read_skill_file` reads another file of a loaded skill. A skill's `allowed-tools` may name only `make_image` and `make_3d_model`; those tools are offered only after a skill that allows them was loaded, and they ask in a card before they start a picture or a 3D model (they need a ready image model, or a node with OpenSCAD). Other entries in `allowed-tools` are ignored with a warning. Scripts in a skill are never run by the skill itself.
 - **Pick one by hand:** **＋ > Skills** or typing `/` and the skill's name puts its instructions into that one message, with any model, even one that cannot call tools. The message shows which skill was used.
 - **Ask for a skill:** "make me a skill that …" lets the model write one with `save_skill`. A card shows the name, description and SKILL.md before anything is saved, with **Save skill** and **Skip** and no Always allow; saving the same name again asks to update it to the next version. When the answer read outside text (the web, a link, a connector), the card says so and the version is marked as from outside. Uploaded skills are marked the same way. A chat that loads or picks a marked skill counts as having read outside text, so every action card shows whatever Always allow says; saving the skill from the editor (after reading it) clears the mark.
-- **Off switch:** **Settings → Tasks → Planner → Let chats use skills**, next to the cluster-tools switch (on by default), removes the skill tools from every chat; the Skills page still works. Skill tools add a few hundred prompt tokens to each request on a node model, also with cluster tools off. Limits: 50 skills each, SKILL.md up to 32 KB, 20 more files up to 100 KB each, 256 KB per version.
+- **Off switch:** **Settings → Chat → Let chats use skills**, next to the cluster-tools switch (on by default), removes the skill tools from every chat; the Skills page still works. Skill tools add a few hundred prompt tokens to each request on a node model, also with cluster tools off. Limits: 50 skills each, SKILL.md up to 32 KB, 20 more files up to 100 KB each, 256 KB per version.
 - Skill tools ride with the cluster tools, so they are offered to local node models only (cloud planners and models of about 3B and smaller get none); a hand-picked skill works with any model.
 
 **Untested:** real local models choosing and writing skills (the tests script the model), how well real models follow each built-in skill, real image and OpenSCAD runs started from a skill, `office.py` files opened in real Microsoft Office (they are checked by Outpost's own Office check and by LibreOffice), uploading zips made by other apps, Firefox, Safari and phones.
@@ -694,7 +695,7 @@ Background skills are short instructions that Outpost adds to a chat **by itself
 
 - **Where the text goes.** A message trigger puts the text just after your newest message, in that request only and never in the system message. The next request sends your message as you typed it, so a node's prompt cache still matches up to the end of it and only the notes and the answer are read again. A tool trigger adds it after that tool's first result in the answer. Each skill loads at most once per answer. Message and tool notes share one budget per answer: an eighth of the model's context (6,000 characters at most), and only room the chat itself leaves; a model of about 2B or 3B parameters gets only the best-matching skill that is on, cut to 1,800 characters, and a model under 2B gets none (the smallest ones repeated the notes to the person instead of following them). Tools come first: when a request with tools would not fit the model's context, the skill shortlist and then these notes are left out of it, so a model loaded with a small context (4,096 tokens) still gets Run code, past-chat lookups and the cluster tools. Text from outside (a page, a tool result, an attached document) that copies the notes' heading is changed so it cannot pose as notes from Outpost. After an answer that had notes, the memory suggestion reads the chat as you typed it.
 - **House style** is short and applies to every answer, chats, project chats and threads alike, so it is part of the system message. **Each person adds their own** with memory notes that start with `Style:` (Settings → Memory), for example `Style: Short answers, code first.`; those notes go after the cluster's house style and win where they differ, and they stay out of the memory facts list. A memory suggestion about how you want answers written starts with `Style:` by itself. Settings → Memory shows the cluster's current house style.
-- **Admins** change them for everyone in **Settings → Tasks → Background skills**: a switch per skill, **Edit…** (up to 6,000 characters, 1,500 for the house style, with the default text shown below the editor) and **Reset…** (back to the default text; the switch stays). Edits are kept in `skills/background.json` in the controller's data folder, so backups carry them, and each change is written to the audit log.
+- **Admins** change them for everyone in **Settings → Chat → Background skills**: a switch per skill, **Edit…** (up to 6,000 characters, 1,500 for the house style, with the default text shown below the editor) and **Reset…** (back to the default text; the switch stays). Edits are kept in `skills/background.json` in the controller's data folder, so backups carry them, and each change is written to the audit log.
 - Message and tool triggers work in chats and project threads answered by a node; a cloud planner and the project chat itself get the house style only. **Let chats use skills** does not switch background skills off; each has its own switch.
 
 **Untested:** real local models following the notes, how often the word triggers fire on real messages (the word lists are a first guess), and the guide excerpts chosen for real questions.
@@ -795,7 +796,7 @@ outpost updates                                 # controller and node versions, 
 source <(outpost completion bash)               # tab completion for bash or zsh; PowerShell: outpost completion powershell | Out-String | Invoke-Expression
 ```
 
-`ssh` asks the controller to run one command on a server saved under Settings → API keys → SSH servers (see [SSH servers](#ssh-servers-running-commands-on-other-machines)); the login stays on the controller, so the machine you type on needs no key. It prints the output when the command ends (not while it runs) and exits with the command's exit code; 125 means it ended without one and 4 that `--timeout` (default 60 seconds, at most 10 minutes) stopped it. Arguments are quoted as for `exec`. There is no card on the command line: typing the command is the OK.
+`ssh` asks the controller to run one command on a server saved under Settings → Connections → SSH servers (see [SSH servers](#ssh-servers-running-commands-on-other-machines)); the login stays on the controller, so the machine you type on needs no key. It prints the output when the command ends (not while it runs) and exits with the command's exit code; 125 means it ended without one and 4 that `--timeout` (default 60 seconds, at most 10 minutes) stopped it. Arguments are quoted as for `exec`. There is no card on the command line: typing the command is the OK.
 
 `--json` prints the raw reply. The controller's certificate is self-signed, so the client pins it: pass `--fingerprint SHA256` (or `OUTPOST_FINGERPRINT`; the value is on Settings → Security), or use `--trust` once to remember what the controller shows (kept in `known_controllers` in your user config folder). Without either, the error shows the fingerprint so you can check it. A certificate your system already trusts needs neither. Flags may come before or after the other arguments.
 
@@ -820,7 +821,7 @@ routine code writing runs on your nodes. Every Claude call is metered live on th
 
 - **Soft cap per task** (default $2, set when you approve the plan): before a call that would pass
   the cap, the task **pauses**. Raise the cap, or finish with a local planner. Nothing is thrown away.
-- **Monthly cap for all tasks**: when you save your first Claude or OpenRouter key, Outpost asks once for a monthly limit (prefilled $25; **No limit** keeps it off). Otherwise it is off by default. Set or change it on the **Spending** page (sidebar, under
+- **Monthly cap for all tasks**: when you save your first Claude or OpenRouter key, Outpost asks once for a monthly limit (prefilled $25; **No limit** keeps it off). Otherwise it is off by default. Set or change it on the **Usage** page (sidebar, under
   Updates). When this month's Claude and OpenRouter spend, across every task, would pass it, a task
   pauses before its next cloud call with *Paused at the monthly cap*. Raise the cap, finish that task
   with a local planner, or leave it: it continues on its own when the next calendar month starts
@@ -828,9 +829,9 @@ routine code writing runs on your nodes. Every Claude call is metered live on th
 - **Backstop:** use a separate API key for Outpost and set a monthly spend limit on it in the
   Claude Console.
 
-### Spending page
+### Usage page
 
-**Spending** in the sidebar (or *Spending* in Ctrl+K search) shows, per month: the total and how much
+**Usage** in the account menu (or *Usage* in Ctrl+K search; it was called Spending) leads with what your own nodes did this month: the **Local models (free)** and **Local answers** tiles, and the electricity estimate when a node reports power. The money parts (cloud tiles, the chart, the task table and the monthly cap) show only when a Claude or OpenRouter key is saved, a cap is set, or the month has cloud calls. They show, per month: the total and how much
 of the monthly cap it uses, how many tasks used a cloud planner, the average per task, the Claude and
 OpenRouter split, a bar chart per day, and the most expensive tasks (planner, calls, tokens in and out,
 cost; click a row to open the task). The figures come from a small ledger, `spend.json` on the
@@ -839,7 +840,7 @@ cost on the page, marked *deleted*, so the month's total stays right. The first 
 this page starts, it fills the ledger from the tasks on disk, counting each task's whole cost on the day
 it was created (earlier per-call times were never recorded), so days before the update are approximate.
 The ledger keeps 24 months, is part of backups, and is in the controller's time zone.
-The **Local models (free)** tile counts what your own nodes answered this month (answers, tokens in and out, how many prompt tokens were reused from cache, and the average tokens per second). It comes from a separate small file, `local-usage.json`, that keeps per-day totals for 24 months and is also part of backups. It starts empty when you update, so earlier answers are not counted.
+The **Local models (free)** and **Local answers** tiles count what your own nodes answered this month (tokens in and out, how many prompt tokens were reused from cache, answers, and the average tokens per second). It comes from a separate small file, `local-usage.json`, that keeps per-day totals for 24 months and is also part of backups. It starts empty when you update, so earlier answers are not counted.
 - The key is stored encrypted on the controller and never sent to nodes.
 
 **Electricity (estimate)** (admins only, at the bottom of the page). Each node reports the draw of the parts that have a power sensor in its heartbeat: NVIDIA cards (through `nvidia-smi`), AMD and Intel cards that expose it on Linux, and the CPU package through the kernel's RAPL counters on Linux (a node installed as a service is root and can read them). The controller adds up watts times time per node per day and shows the month's kWh and a per-node table. Enter the price of one kWh (in dollars) to see a cost next to it; empty shows kWh only. It is an estimate and a floor: it leaves out the board, memory, disks, fans and the power supply's losses, and nodes with no readable sensor (Macs, Windows without an NVIDIA card, a CPU whose counters are not readable) are named as not measured. There is no per-task figure. The numbers are kept per day for 400 days in `energy.json` and are not part of backups.

@@ -40,7 +40,7 @@ async def main():
             await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard"); await pg.evaluate("refresh()"); await pg.wait_for_timeout(800)
             if name == "phone" and await pg.locator("#chat-pick-more").count():
                 await pg.click("#chat-pick-more"); await pg.wait_for_timeout(200)
-            assert await pg.locator(".mcard").count() == 2, "only Auto and Research are cards"
+            assert await pg.locator(".mcard").count() == 1, "only Auto is a card; Research is a mode of the message box"
             assert await pg.locator(".mpick-n").count() == 0, "the model list starts closed"
             await pg.screenshot(path=S + f"picker-{name}.png")
             await pg.locator("[data-specific]").first.click(); await pg.wait_for_timeout(200)

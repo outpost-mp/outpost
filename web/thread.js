@@ -94,9 +94,12 @@ function liveFor(match) {
   for (const [slot, c] of Object.entries(liveLast)) if (match(c) && !out.some(([, r]) => r.sub === slot)) out.push(['last:' + slot, c]);
   return out;
 }
-function livePane(c, id) {
+// st is the subtask's own status when the pane sits under a subtask: a call that ended is only
+// "finished" once the subtask is done. Before that the output may still be checked or written again.
+function livePane(c, id, st) {
+  const ended = !st || st === 'done' ? 'finished' : st === 'written' || st === 'reviewing' ? 'written, being checked' : st === 'failed' ? 'ended' : 'output ended, not accepted yet';
   const open = liveExpanded.has(c.sub || '~');
-  return `<details class="live" data-sub="${esc(c.sub || '~')}" ${open ? 'open' : ''}><summary>live output${c.node ? ` · ${esc(c.node)}${/ review /.test(c.label || '') ? ' checking' : ''}` : ''} <span class="live-rate">${c.done ? 'finished' : esc(liveRate(c))}</span></summary><pre class="live-text" data-live="${esc(id)}">${esc(c.text)}</pre></details>`;
+  return `<details class="live" data-sub="${esc(c.sub || '~')}" ${open ? 'open' : ''}><summary>live output${c.node ? ` · ${esc(c.node)}${/ review /.test(c.label || '') ? ' checking' : ''}` : ''} <span class="live-rate">${c.done ? ended : esc(liveRate(c))}</span></summary><pre class="live-text" data-live="${esc(id)}">${esc(c.text)}</pre></details>`;
 }
 document.addEventListener('toggle', (e) => {
   const d = e.target;
@@ -485,7 +488,7 @@ function progressCard(t) {
     else if (x.status === 'done') who = `${x.by_planner ? 'written by the planner' : esc(x.node_name || '')}${x.reviewer ? ` · checked by ${esc(x.reviewer)}${x.review_fixed ? ', who fixed it' : ''}` : ''}${x.best_of ? ` · best of several: ${esc(x.best_of)}` : ''}`;
     else if (x.status === 'failed') who = esc(x.error || 'failed');
     else who = s.depends_on && s.depends_on.length ? `waits for ${s.depends_on.map(esc).join(', ')}` : 'waiting for a free node';
-    const lives = liveFor((c) => c.sub === s.id).map(([id, c]) => livePane(c, id)).join('');
+    const lives = liveFor((c) => c.sub === s.id).map(([id, c]) => livePane(c, id, x.status)).join('');
     const idle = ['done', 'failed', 'cancelled'].includes(t.status) && s.kind !== 'investigate' && (x.status === 'done' || x.status === 'failed');
     const redo = idle ? `<button class="small p-redo" data-act="task-redo" data-sub="${esc(s.id)}" title="Write this subtask again on a node you pick, then re-run the tests">Redo…</button>` : '';
     const cmp = x.best_of_n > 1 && x.status === 'done' ? `<button class="small p-cmp" data-act="task-bestof" data-sub="${esc(s.id)}" title="See the versions side by side with the judge's reason, and use a different one">Compare ${x.best_of_n}</button>` : '';
@@ -664,7 +667,7 @@ function statusCard(t) {
     case 'paused_cap':
       if (t.cap_kind === 'monthly') {
         return { key: 'tail-mcap', cls: 'card-row', html: `<div class="card-msg warn"><div class="card-head">Paused at the monthly cap</div>
-        <p>This month's cloud spend for all tasks has reached the monthly cap. Raise it on the <a href="#/spending">Spending page</a> to keep going with the cloud model, finish with a local planner, or leave it: it continues on its own when the next month starts.</p>
+        <p>This month's cloud spend for all tasks has reached the monthly cap. Raise it on the <a href="#/spending">Usage page</a> to keep going with the cloud model, finish with a local planner, or leave it: it continues on its own when the next month starts.</p>
         ${locals ? `<div class="card-actions"><select id="ta-local" class="chip-select">${locals}</select><button data-act="task-local">Finish with this local planner</button></div>` : ''}</div>` };
       }
       return { key: 'tail-cap', cls: 'card-row', html: `<div class="card-msg warn"><div class="card-head">Paused at the spending cap</div>

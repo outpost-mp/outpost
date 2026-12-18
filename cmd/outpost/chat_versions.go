@@ -43,7 +43,14 @@ func (c *Controller) chatSystemPrompt(instructions, owner string) string {
 // chatSystemPromptIn is chatSystemPrompt with the memory facts of one project as well as the general ones.
 func (c *Controller) chatSystemPromptIn(instructions, memScope, owner string) string {
 	p := chatBase()
-	if instructions = strings.TrimSpace(instructions); instructions != "" {
+	instructions = strings.TrimSpace(instructions)
+	// The person's own instructions (Settings → Defaults, else the cluster's) apply to every chat of theirs, read
+	// when the prompt is built, so a change reaches old chats too. A chat made before this, which holds a copy of
+	// them as its own instructions, gets them once.
+	if own, _, _ := c.prefsFor(owner); strings.TrimSpace(own) != "" && strings.TrimSpace(own) != instructions {
+		p += "\n\nFollow these standing instructions from the user in every chat:\n" + strings.TrimSpace(own)
+	}
+	if instructions != "" {
 		p += "\n\nFollow these instructions from the user for this chat:\n" + instructions
 	}
 	return p + c.houseStylePrompt(owner, memScope) + c.memoryPrompt(owner, memScope)
@@ -265,8 +272,8 @@ func copyChatImage(from, to string) {
 	}
 }
 
-// handleChatInstructions sets this chat's instructions; "default": true also
-// makes them the default for new chats.
+// handleChatInstructions sets this chat's instructions. "default": true also makes them the person's own
+// instructions for every chat (the web UI no longer sends it; Settings → Defaults holds that box).
 func (c *Controller) handleChatInstructions(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Instructions string `json:"instructions"`

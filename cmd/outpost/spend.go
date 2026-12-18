@@ -160,7 +160,7 @@ func (c *Controller) spendLedger() *spendLedger {
 				c.seedSpend(l)
 			case err != nil:
 				l.Months = nil
-				c.noteRecovered("spend.json could not be read (" + err.Error() + "); the Spending page starts again from the tasks on disk")
+				c.noteRecovered("spend.json could not be read (" + err.Error() + "); the Usage page starts again from the tasks on disk")
 				c.seedSpend(l)
 			}
 		}

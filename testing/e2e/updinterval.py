@@ -1,6 +1,6 @@
-# Update-check interval (Settings > Updates, "How often to check"): choosing Daily saves 24 hours, survives a reload,
-# and the Nodes page's update details say "Checks every 24 hours"; a value saved outside the list (2 hours) still
-# shows as its own option; out-of-range values are refused; 0 goes back to the 6-hour default. Leaves the default set.
+# Update-check interval: Settings has no box for it any more (the 6-hour default suits everyone; the API and the
+# config file still take a value). A value set through the API shows on the Nodes page ("Checks every 24 hours") and
+# survives saving the Updates card; out-of-range values are refused; 0 goes back to the 6-hour default. Leaves the default set.
 # Run after `sh testing/e2e/run.sh up`. The Go side is TestUpdateCheckInterval (cmd/outpost/update_source_test.go).
 import asyncio, os
 from playwright.async_api import async_playwright
@@ -14,7 +14,7 @@ GET = "async (p) => (await fetch(p, {credentials: 'same-origin'})).json()"
 
 async def open_updates(pg):
     await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#set-q"); await pg.wait_for_timeout(600)
-    await pg.locator("#set-nav a[data-sec=upd]").click(); await pg.wait_for_selector("#set-ghhours", state="visible")
+    await pg.locator("#set-nav a[data-sec=upd]").click(); await pg.wait_for_selector("#set-ghupd", state="visible")
     await pg.wait_for_timeout(300)
 
 async def main():
@@ -29,30 +29,27 @@ async def main():
         try:
             assert await pg.evaluate(POST, ["/api/settings", {"github_check_hours": 0}]) == 200
             await open_updates(pg)
-            assert await pg.input_value("#set-ghhours") == "6", "default shows as 6 hours"
+            assert await pg.locator("#set-ghhours").count() == 0, "no interval box in Settings"
 
-            # Daily through the form
-            await pg.focus("#set-ghhours"); await pg.select_option("#set-ghhours", "24")  # focus first, as a person would: the save bar notes the old value on focus
-            await pg.click(".sb-bar [data-sb=save]"); await pg.wait_for_timeout(800)
-            s = await pg.evaluate(GET, "/api/settings")
-            assert s.get("github_check_hours") == 24, s.get("github_check_hours")
-            st = await pg.evaluate(GET, "/api/state")
-            assert (st.get("github_updates") or {}).get("check_hours") == 24, st.get("github_updates")
+            # set through the API; saving the Updates card from the page must not put it back to the default
+            assert await pg.evaluate(POST, ["/api/settings", {"github_check_hours": 24}]) == 200
             await pg.reload(); await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(800)
             await open_updates(pg)
-            assert await pg.input_value("#set-ghhours") == "24", "Daily is kept after a reload"
+            await pg.focus("#set-ghauto"); await pg.check("#set-ghauto")  # focus first, as a person would: the save bar notes the old value on focus
+            await pg.click(".sb-bar [data-sb=save]"); await pg.wait_for_timeout(800)
+            s = await pg.evaluate(GET, "/api/settings")
+            assert s.get("github_check_hours") == 24 and s.get("github_auto_install") is True, s
+            await pg.focus("#set-ghauto"); await pg.uncheck("#set-ghauto")
+            await pg.click(".sb-bar [data-sb=save]"); await pg.wait_for_timeout(800)
+            st = await pg.evaluate(GET, "/api/state")
+            assert (st.get("github_updates") or {}).get("check_hours") == 24, st.get("github_updates")
 
             # the Nodes page says it
             await pg.goto(U + "/#/nodes"); await pg.wait_for_selector("#btn-best-all"); await pg.wait_for_timeout(1500)
             info = await pg.evaluate("document.getElementById('gh-info').textContent")
             assert "every 24 hours" in info, info
 
-            # a value that is not in the list still shows, as its own option
             assert await pg.evaluate(POST, ["/api/settings", {"github_check_hours": 2}]) == 200
-            await open_updates(pg)
-            assert await pg.input_value("#set-ghhours") == "2"
-            assert "Every 2 hours" in await pg.evaluate("document.querySelector('#set-ghhours').selectedOptions[0].textContent")
-
             # out of range is refused and changes nothing
             for bad in (-3, 100000):
                 assert await pg.evaluate(POST, ["/api/settings", {"github_check_hours": bad}]) == 400, bad
