@@ -445,7 +445,22 @@ function announceTaskChanges() {
   }
   lastStatuses = now;
 }
+// A page left open across an update keeps running the old interface: only the tab that pressed
+// Update reloads itself. Every page remembers the version it loaded with and reloads once the
+// controller reports another, as soon as nothing is being typed, unsaved or open in a dialog.
+let bootVersion = '';
+function versionWatch() {
+  if (!state || !state.version) return;
+  if (!bootVersion) { bootVersion = state.version; return; }
+  if (state.version === bootVersion) return;
+  const el = document.activeElement;
+  const typing = el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && el.type !== 'checkbox' && el.value;
+  if (typing || Guard.pending() || document.querySelector('.overlay:not(.hidden)')) return;
+  bootVersion = state.version;
+  location.reload();
+}
 function renderAll() {
+  versionWatch();
   announceTaskChanges();
   $('hdr-meta').textContent = `v${state.version}`;
   renderRecovered(); renderDiskWarning();

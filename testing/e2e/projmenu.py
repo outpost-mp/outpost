@@ -92,6 +92,8 @@ async def main():
         await pin.locator(".side-pin-link").click()
         await pg.wait_for_selector("section[data-page=project]:not(.hidden)")
         assert "active" in (await pin.get_attribute("class"))
+        # With room in the header the whole project name shows (it was cut to a few letters with the row empty).
+        assert await pg.evaluate("() => { const e = document.getElementById('pj-name'); return e.scrollWidth <= e.clientWidth; }"), "project name cut short"
         await pg.click("#pj-name-btn")
         await menu.wait_for(state="visible")
         here = await menu.locator("button").all_inner_texts()

@@ -2607,9 +2607,11 @@ details.cn-add[open] > summary { margin-bottom: 4px; }
   .pj-bar:has(> .chat-top) .task-bar-main { flex: 1 1 0; max-width: none; }
 }
 .pj-bar:has(> .chat-top) .task-bar-tools { margin-left: 0; flex: none; width: auto; }
-.pj-name-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 0; background: none; padding: 3px 8px; margin-left: -8px; border-radius: 7px; font: inherit; color: inherit; cursor: pointer; }
+/* No percentage max-width and no negative margin here: both make the header work out too small a width for the name (Firefox cut it to a few letters with the row empty). */
+.pj-name-btn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; border: 0; background: none; padding: 3px 8px; border-radius: 7px; font: inherit; color: inherit; cursor: pointer; }
 .pj-name-btn:hover, .pj-name-btn[aria-expanded="true"] { background: var(--side-hover); }
-.pj-name-btn #pj-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-name-btn #pj-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.pj-name-btn > span:not(#pj-name) { flex: none; }
 .pj-caret { color: var(--muted); font-size: 12px; }
 .pj-title h2 { margin: 0; min-width: 0; display: flex; }
 /* New project: what to work on and context; starter buttons that stay above the project chat's message box */
