@@ -221,6 +221,21 @@ func (c *Controller) chatWithTools(ctx context.Context, infer inferFn, hist []Ch
 	return c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, chatToolset{web: true})
 }
 
+// dropExtras takes the extras Outpost put at the end of message ui for this request off again, the last one
+// added first, while msgs is over budget: a request over its budget is sent without tools, so on a model with a
+// small context (4,096 tokens) the skill shortlist and the background notes used to cost the chat its Run code,
+// recall and cluster tools. Tools are worth more than either.
+func dropExtras(msgs []ChatMessage, ui, budget int, extras ...string) {
+	if ui <= 0 || ui >= len(msgs) {
+		return
+	}
+	for i := len(extras) - 1; i >= 0 && chatChars(msgs) > budget; i-- {
+		if e := extras[i]; e != "" && strings.HasSuffix(msgs[ui].Content, e) {
+			msgs[ui].Content = strings.TrimSuffix(msgs[ui].Content, e)
+		}
+	}
+}
+
 func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []ChatMessage, ctxTok, maxOut int, ts chatToolset) (*InferenceOutput, *webStats, error) {
 	st := &webStats{}
 	for _, m := range hist {
@@ -254,15 +269,20 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		tools = append(tools, ts.project.tools()...)
 		rounds = maxProjectToolRounds
 	}
+	// The newest message (ui) may carry extras for this request at its end: the background notes (bgReq.notes),
+	// then the skill shortlist. They give way to the tools when the request is over its budget (dropExtras).
+	ui, shortlist, notes := len(msgs)-1, "", bgFrom(ctx).sentNotes()
+	if ui <= 0 || msgs[ui].Role != "user" {
+		ui = -1
+	}
 	if ts.cluster != nil {
 		msgs[0].Content += ts.cluster.system()
 		tools = append(tools, ts.cluster.tools()...)
 		// The system message must stay the same from turn to turn (the node's prompt cache); what depends on the
 		// newest message goes after it, in this request only, so the next request still matches up to its end.
-		if f := ts.cluster.skills.front(); f != "" {
-			if last := len(msgs) - 1; last > 0 && msgs[last].Role == "user" {
-				msgs[last].addOwn(f)
-			}
+		if f := ts.cluster.skills.front(); f != "" && ui > 0 {
+			msgs[ui].addOwn(f)
+			shortlist = f
 		}
 	}
 	if ts.run != nil {
@@ -295,6 +315,7 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	for round := 0; ; round++ {
 		// Cut older tool results until the request fits; when it still does not, answer now.
 		shrinkToolResults(msgs, budget)
+		dropExtras(msgs, ui, budget, notes, shortlist)
 		final := round >= rounds || chatChars(msgs) > budget
 		if ts.cluster != nil {
 			defs = append(defs, toolDefs(ts.cluster.conn.takeExpanded())...) // all_tools was called last round
