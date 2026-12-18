@@ -2596,7 +2596,14 @@ details.cn-add[open] > summary { margin-bottom: 4px; }
 .pj-bar > .chat-top.is-main .chat-ttl, .pj-bar > .chat-top.is-main #chat-more { display: none; }
 .pj-bar:has(> .chat-top) { flex-wrap: nowrap; }
 .pj-bar:has(> .chat-top) .task-bar-main { flex: 0 1 auto; min-width: 0; max-width: 70%; }
-.pj-bar > .chat-top { flex-shrink: 1000; } /* the name keeps its room; the row of buttons gives way first */
+.pj-bar > .chat-top .tb { flex: none; }
+.pj-bar > .chat-top .chat-ttl { flex: 0 1 auto; }
+.pj-bar > .chat-top .spacer { flex: 1 1 0; min-width: 0; }
+@media (max-width: 900px) { /* no room for a thread's title beside the name: its buttons keep their place and the name shortens */
+  .pj-bar > .chat-top { flex: 0 0 auto; margin-left: auto; }
+  .pj-bar > .chat-top .chat-ttl, .pj-bar > .chat-top .spacer { display: none; }
+  .pj-bar:has(> .chat-top) .task-bar-main { flex: 1 1 0; max-width: none; }
+}
 .pj-bar:has(> .chat-top) .task-bar-tools { margin-left: 0; flex: none; width: auto; }
 .pj-name-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 0; background: none; padding: 3px 8px; margin-left: -8px; border-radius: 7px; font: inherit; color: inherit; cursor: pointer; }
 .pj-name-btn:hover, .pj-name-btn[aria-expanded="true"] { background: var(--side-hover); }
