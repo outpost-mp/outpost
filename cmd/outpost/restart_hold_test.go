@@ -37,7 +37,8 @@ func holdState(c *Controller) restartHold {
 func waitHold(t *testing.T, c *Controller, state string) restartHold {
 	t.Helper()
 	for i := 0; i < 400; i++ {
-		if h := holdState(c); h.State == state {
+		// A hold is published as "waiting" a moment before its first list is filled in, so wait for the list too.
+		if h := holdState(c); h.State == state && (state != "waiting" || len(h.Waiting) > 0) {
 			return h
 		}
 		time.Sleep(5 * time.Millisecond)
