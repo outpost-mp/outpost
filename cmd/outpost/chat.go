@@ -968,6 +968,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 				ask = append([]ChatMessage(nil), hist...)
 				ask[last].Content = bgDefang(ask[last].Content) // an attached document cannot pose as notes
 				ask[last].addOwn(t)                             // after the message; keeps the person's own part marked, for the chat cache
+				bg.setNotes(t)
 			}
 		}
 	}

@@ -231,7 +231,8 @@ type bgReq struct {
 	tps         float64
 	used        int // characters of the request (system message, history, files)
 	mu          sync.Mutex
-	toolLeft    int // characters tool notes may still add in this answer (set by bgForMessage)
+	toolLeft    int    // characters tool notes may still add in this answer (set by bgForMessage)
+	notes       string // the notes put after the newest message for this try (chat.go), so a tool request can take them out again (fitExtras)
 	loaded      map[string]bool
 }
 
@@ -239,7 +240,24 @@ type bgReq struct {
 func (r *bgReq) start(small, clusterOn, serverTools bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.small, r.clusterOn, r.serverTools, r.loaded, r.toolLeft = small, clusterOn, serverTools, nil, 0
+	r.small, r.clusterOn, r.serverTools, r.loaded, r.toolLeft, r.notes = small, clusterOn, serverTools, nil, 0, ""
+}
+
+// setNotes records the notes put after the newest message for this try.
+func (r *bgReq) setNotes(t string) {
+	r.mu.Lock()
+	r.notes = t
+	r.mu.Unlock()
+}
+
+// sentNotes is the notes put after the newest message for this try, or "".
+func (r *bgReq) sentNotes() string {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.notes
 }
 
 // added reports whether any notes went into this answer (the memory question then reads the chat as typed).

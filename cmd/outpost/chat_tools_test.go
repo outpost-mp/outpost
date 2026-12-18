@@ -213,3 +213,41 @@ func TestChatToolLoopStaysInBudget(t *testing.T) {
 		t.Errorf("%d tool results for 5 calls", tools)
 	}
 }
+
+// The skill shortlist and the background notes give way to the tools on a small context: with them in, the
+// request went over its budget and was sent without tools (runcode.py and recall.py on the 4,096-token rig).
+func TestDropExtrasLeavesRoomForTools(t *testing.T) {
+	notes := bgHead + strings.Repeat("n", 1500)
+	shortlist := "\n\n[Skills that match this message (1 of the person's 1):\n- a: b]"
+	msgs := func() []ChatMessage {
+		m := []ChatMessage{{Role: "system", Content: strings.Repeat("s", 4400)}, {Role: "user", Content: "Sum these numbers"}}
+		m[1].addOwn(notes)
+		m[1].addOwn(shortlist)
+		return m
+	}
+	m := msgs()
+	full := chatChars(m)
+	dropExtras(m, 1, full, notes, shortlist)
+	if !strings.HasSuffix(m[1].Content, notes+shortlist) {
+		t.Fatal("within budget, yet extras dropped")
+	}
+	m = msgs()
+	dropExtras(m, 1, full-1, notes, shortlist)
+	if !strings.HasSuffix(m[1].Content, notes) {
+		t.Fatalf("the shortlist should go first and the notes stay: %q", m[1].Content[len(m[1].Content)-40:])
+	}
+	m = msgs()
+	dropExtras(m, 1, 4500, notes, shortlist)
+	if m[1].Content != "Sum these numbers" {
+		t.Fatalf("notes should give way too: %q", m[1].Content)
+	}
+	if own, _ := m[1].ownPart(); own != "Sum these numbers" {
+		t.Fatalf("own part %q", own)
+	}
+	m = msgs()
+	m = append(m, ChatMessage{Role: "tool", Content: strings.Repeat("r", 3000)})
+	dropExtras(m, 1, 4500, notes, shortlist) // a later round: the extras are still on the user message, not the last one
+	if m[1].Content != "Sum these numbers" {
+		t.Fatal("a later round should take them off the person's message")
+	}
+}
