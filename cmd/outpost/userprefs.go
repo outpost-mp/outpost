@@ -77,7 +77,7 @@ func (c *Controller) setRunCodeDefault(uid string, on bool) {
 	}
 }
 
-// setChatInstrDefault makes text the person's default for new chats. Without an account record (the old
+// setChatInstrDefault makes text the person's own instructions for every chat. Without an account record (the old
 // single-password setup) it is the cluster's default, as it always was.
 func (c *Controller) setChatInstrDefault(uid, text string) {
 	c.mu.Lock()
@@ -147,6 +147,11 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	u := c.userByIDLocked(me.ID)
 	if u == nil {
 		c.mu.Unlock()
+		if req.ChatInstructions != nil && req.TaskInstructions == nil && req.DefaultPlanner == nil && req.AlwaysAllow == nil {
+			c.setChatInstrDefault(me.ID, clipChatInstructions(*req.ChatInstructions)) // no accounts: the cluster's, as the chat dialog's old checkbox did
+			writeJSON(w, 200, c.prefsView(me.ID))
+			return
+		}
 		writeJSON(w, 409, map[string]string{"error": "there are no accounts yet; use Settings → Cluster for the defaults"})
 		return
 	}

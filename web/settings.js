@@ -52,9 +52,17 @@ async function loadPrefs() {
     const b = e.target.closest('[data-ask-again]'); if (!b) return;
     try { await post('/api/me/prefs', { always_allow: al.filter((k) => k !== b.dataset.askAgain) }); loadPrefs(); } catch (err) { toast(err.message); }
   };
-  $('pref-save').disabled = !p.has_account;
-  $('pref-save').title = p.has_account ? '' : 'There are no accounts yet; the defaults are under Cluster';
+  // Without accounts (the single-password setup) only the instructions box applies, and it is the cluster's.
+  prefNoAccount = !p.has_account;
+  if (prefNoAccount) $('pref-chat').value = p.cluster_chat_instructions || '';
+  ['pref-planner', 'pref-task'].forEach((id) => { $(id).disabled = prefNoAccount; });
+  // Personas were replaced by the box above; saved ones stay readable here so nothing is lost.
+  let ps = [];
+  try { ps = (await api('/api/settings')).chat_personas || []; } catch (e) { /* not an admin: nothing to show */ }
+  $('pref-personas').classList.toggle('hidden', !ps.length);
+  setHTML('pref-personas-list', ps.map((x) => `<div class="mem-row"><div><b>${esc(x.name)}</b><pre class="out">${esc(x.text)}</pre></div></div>`).join(''));
 }
+let prefNoAccount = false;
 $('pref-run').onchange = async () => {
   const on = $('pref-run').checked;
   try { await post('/api/me/prefs', { run_code: on }); if (me && me.prefs) me.prefs.run_code = on; toast(on ? 'New chats start with Run code on' : 'New chats start with Run code off'); }
@@ -62,7 +70,7 @@ $('pref-run').onchange = async () => {
 };
 $('pref-save').onclick = async () => {
   try {
-    await post('/api/me/prefs', { default_planner: $('pref-planner').value, chat_instructions: $('pref-chat').value, task_instructions: $('pref-task').value });
+    await post('/api/me/prefs', prefNoAccount ? { chat_instructions: $('pref-chat').value } : { default_planner: $('pref-planner').value, chat_instructions: $('pref-chat').value, task_instructions: $('pref-task').value });
     toast('Defaults saved'); loadPrefs();
   } catch (err) { toast(err.message); }
 };

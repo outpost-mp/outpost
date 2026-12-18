@@ -100,14 +100,22 @@ func TestChatVersions(t *testing.T) {
 	if nb == nil || len(nb.Messages) != 1 || nb.Messages[0].Text != "uno" || len(nb.Messages[0].Alts) != 0 || nb.Instructions != "Answer in Go." {
 		t.Fatalf("branch %+v", nb)
 	}
-	// Instructions change, and become the default for new chats.
+	// Instructions change, and with "default" become the person's instructions for every chat.
 	do("/api/chats/"+id+"/instructions", `{"instructions":"Be brief.","default":true}`)
 	if c.getChat(id).Instructions != "Be brief." || c.settings.ChatInstructions != "Be brief." {
 		t.Fatal("instructions not saved")
 	}
 	json.Unmarshal(do("/api/chats", `{"text":"x"}`).Body.Bytes(), &created)
-	if c.getChat(created.ID).Instructions != "Be brief." {
-		t.Fatal("default instructions not used")
+	// A new chat holds no copy of them: they are added when the prompt is built, once, also for the old chat that
+	// holds the same text as its own instructions.
+	if nc := c.getChat(created.ID); nc.Instructions != "" || !strings.Contains(c.chatSystemPrompt(nc.Instructions, nc.Owner), "in every chat:\nBe brief.") {
+		t.Fatalf("the person's instructions should reach a new chat through the prompt: %q", c.chatSystemPrompt(nc.Instructions, nc.Owner))
+	}
+	if p := c.chatSystemPrompt("Be brief.", ""); strings.Count(p, "Be brief.") != 1 {
+		t.Fatalf("instructions repeated: %q", p)
+	}
+	if p := c.chatSystemPrompt("Answer in Go.", ""); !strings.Contains(p, "in every chat:\nBe brief.") || !strings.Contains(p, "for this chat:\nAnswer in Go.") {
+		t.Fatalf("both sets expected: %q", p)
 	}
 	id = created.ID
 	wait()

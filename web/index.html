@@ -550,8 +550,10 @@
             <p class="hint">Your own starting points. Leave a box empty to use the cluster's setting, shown in gray. Saved tasks and schedules you made use your defaults.</p>
             <label for="pref-planner">Default planner</label>
             <select id="pref-planner"></select>
-            <label for="pref-chat" class="pref-lbl">Instructions for new chats</label>
+            <label for="pref-chat" class="pref-lbl">Your instructions</label>
             <textarea id="pref-chat" rows="3" maxlength="4000"></textarea>
+            <p class="hint">Added to every chat and project chat of yours, old and new, for example "Short answers, code first." A project's instructions and a chat's own (✎ Instructions in the chat) are added on top.</p>
+            <details class="u3 hidden" id="pref-personas"><summary>Saved personas (no longer used)</summary><p class="hint">Personas were named instructions to start a chat from. The box above replaces them; copy what you still want from here.</p><div id="pref-personas-list" class="mem-list"></div></details>
             <label for="pref-task" class="pref-lbl">Instructions for every task</label>
             <textarea id="pref-task" rows="3" maxlength="8000"></textarea>
             <p class="hint">A task's instructions are put at the top of every planner, worker, reviewer and fix prompt of tasks you create from now on.</p>
@@ -1114,15 +1116,9 @@
 <div id="modal-chat-instr" class="overlay hidden">
   <div class="modal">
     <h3>Instructions for this chat</h3>
-    <p class="hint">Added to every message in this chat, for example "Answer in Go. Short answers, code first." Leave empty for none.</p>
-    <div class="persona-row">
-      <select id="chat-persona" aria-label="Start from a persona"></select>
-      <button type="button" class="small" id="chat-persona-save" title="Keep the text below under a name, to start other chats from">Save as persona…</button>
-      <button type="button" class="small danger hidden" id="chat-persona-del">Delete</button>
-    </div>
-    <div class="persona-new hidden" id="chat-persona-new"><input id="chat-persona-name" maxlength="40" placeholder="Persona name, for example Code reviewer" aria-label="Persona name" autocomplete="off"><button type="button" class="small primary" id="chat-persona-ok">Save</button><button type="button" class="small" id="chat-persona-cancel">Cancel</button></div>
+    <p class="hint">For this chat only, for example "Answer in Go. Short answers, code first." Leave empty for none.</p>
     <textarea id="chat-instr-text" rows="5" maxlength="4000" aria-label="Instructions"></textarea>
-    <label class="toggle u4"><input type="checkbox" id="chat-instr-default"> Also use these for new chats</label>
+    <p class="hint u4">Your own instructions (<a href="#/settings" id="chat-instr-mine">Settings → Defaults</a>) apply to every chat as well, and in a project so do the project's instructions.</p>
     <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="chat-instr-save">Save</button></div>
   </div>
 </div>

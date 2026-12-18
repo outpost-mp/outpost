@@ -844,23 +844,18 @@ async function chatDo(what, body) {
   try { await post(`/api/chats/${chatCur.id}/${what}`, body); await chatLoad(chatCur.id); chatListChanged(); return true; } catch (e) { toast(e.message); chatRender(); return false; }
 }
 async function chatInstrOpen() {
-  let val = chatCur ? chatCur.instructions || '' : chatPendingInstr;
-  if (val === null) { try { val = (await api('/api/settings')).chat_instructions || ''; } catch (e) { val = ''; } }
-  $('chat-instr-text').value = val;
-  $('chat-instr-default').checked = false;
+  $('chat-instr-text').value = (chatCur ? chatCur.instructions : chatPendingInstr) || '';
   openModal('modal-chat-instr');
   setTimeout(() => $('chat-instr-text').focus(), 0);
 }
 $('chat-instr-btn').onclick = chatInstrOpen;
+// The line under the box links to the person's own instructions (Settings → Defaults), which apply to every chat.
+$('chat-instr-mine').onclick = () => { closeModal('modal-chat-instr'); const a = document.querySelector('#set-nav a[data-sec=defaults]'); if (a) a.click(); };
 $('chat-instr-save').onclick = async () => {
-  const text = $('chat-instr-text').value.trim(), def = $('chat-instr-default').checked;
+  const text = $('chat-instr-text').value.trim();
   try {
-    if (chatCur) { await post(`/api/chats/${chatCur.id}/instructions`, { instructions: text, default: def }); await chatLoad(chatCur.id); }
-    else {
-      chatPendingInstr = text;
-      if (def) await post('/api/settings', { chat_instructions: text });
-      chatButtons();
-    }
+    if (chatCur) { await post(`/api/chats/${chatCur.id}/instructions`, { instructions: text }); await chatLoad(chatCur.id); }
+    else { chatPendingInstr = text; chatButtons(); }
     closeModal('modal-chat-instr');
     toast(text ? 'Instructions saved' : 'Instructions removed');
   } catch (e) { toast(e.message); }

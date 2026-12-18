@@ -238,8 +238,7 @@ goes). Only the version on screen is sent to the model. **Copy** copies a messag
 
 **Instructions** (top bar) are standing rules for one chat, for example "Answer in Go. Short answers,
 code first.", added to the system prompt of every message in it (up to 4,000 characters) and shown as a
-strip at the top. Tick **Also use these for new chats** to make them the default; new chats then start
-with them (the setting is `chat_instructions`, kept with the other settings and in backups).
+strip at the top. They are for that chat only. **Your instructions** (Settings → Defaults) are added to every chat and project chat of yours, old and new, and a project's instructions to the chats in it; the chat's own come on top. Your instructions are read when each answer starts, so changing them reaches earlier chats too. Without accounts the box holds the cluster's `chat_instructions` setting, kept with the other settings and in backups.
 
 **Search chats**: the sidebar's "Search tasks and chats" box filters chats by title as you type and finds chats whose
 messages contain every word.
@@ -381,9 +380,9 @@ what to change. Picking another model already has its own prompt (*Let chat swit
 models*). The cards are web UI only; API answers never carry them. **Untested:** how often real local
 models add the mark (tested with a stub model).
 
-**Export, personas and Compare.**
+**Export and Compare.**
 - **Export** (header of an open chat): *Markdown* (`.md`, with headings and code blocks), *Plain text* (`.txt`), or *Print or save as PDF*, which opens your browser's print dialog with a clean copy of the chat (choose "Save as PDF" as the printer). Images and documents are listed by name, not embedded. Nothing is sent anywhere; the file is made in your browser.
-- **Personas**: in **Instructions**, pick a saved persona to fill the box, or write instructions and press **Save as persona…** to keep them under a name (saving under an existing name replaces its text). **Delete** removes a persona; chats that already use its text keep it. Personas are stored in the controller's settings and can be read and written with the `chat_personas` setting.
+- **Personas were removed** (2026-12): a persona was a saved instruction under a second name. Your instructions in Settings → Defaults replace them; personas saved earlier stay readable there under *Saved personas (no longer used)*, and stay in the `chat_personas` setting and the config file.
 - **Compare** (header, shown when two online nodes have a model loaded): send one prompt to two nodes and read the answers side by side with tokens per second, token count and time, and a *faster* mark. Each node answers when it is free. Nothing is saved to a chat; use **Copy** to keep one answer. **Stop** cancels both.
 - **Try a model on my chats** (Models page, **Model library**): load the model you want to judge on a node, press **Try a model on my chats…**, pick the node and how many chats (3, 5 or 10). Outpost replays the last question of your recent plain chats on it, one after the other when the node is free, and lists each with a **Before** and a **Now** answer side by side and the speeds, plus an average speed line. Only the question is sent, not the rest of the chat; chats of projects, with attachments, connectors, stashes or code runs are left out. The results stay in memory for an hour, are visible to you only, and are never saved to your chats. There is no automatic score: you decide which answers are better.
 
