@@ -2655,4 +2655,4 @@ details.cn-add[open] > summary { margin-bottom: 4px; }
 .pj-bar { container: pjbar / inline-size; }
 @container pjbar (max-width: 600px) { .pj-bar > .chat-top .hide-ph { display: none; } }
 .chat-compose { container: compose / inline-size; }
-@container compose (max-width: 620px) { #chat-key { display: none; } .chat-bar { flex-wrap: wrap; row-gap: 6px; } .chat-bar > #chat-send { margin-left: auto; } }
+@container compose (max-width: 620px) { #chat-key { display: none; } .chat-bar { flex-wrap: wrap; row-gap: 6px; } .chat-bar > .chat-pill { flex: 1 1 120px; } .chat-bar > .grow { display: none; } }
