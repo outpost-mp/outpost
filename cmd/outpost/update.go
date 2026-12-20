@@ -48,7 +48,13 @@ func exeSuffix(goos string) string {
 // "-premium-feel.241") are ordered by their build number alone: one workflow numbers every branch
 // build, so the higher number is the later build. Ordering them by branch name left a cluster that
 // had followed "premium-feel" unable to go back to "dev" (the owner's cluster, 2026-12-20).
-func compareVersions(a, b string) int {
+func compareVersions(a, b string) int { return compareVersionsMode(a, b, true) }
+
+// compareVersionsByName is the order builds before 2026-12-20 used: branch builds of the same number
+// by branch name. A rollback target may be such a build and will judge the copies beside it this way.
+func compareVersionsByName(a, b string) int { return compareVersionsMode(a, b, false) }
+
+func compareVersionsMode(a, b string, byBuild bool) int {
 	ca, sa, _ := strings.Cut(strings.TrimPrefix(a, "v"), "-")
 	cb, sb, _ := strings.Cut(strings.TrimPrefix(b, "v"), "-")
 	if c := compareDotted(ca, cb); c != 0 {
@@ -62,7 +68,7 @@ func compareVersions(a, b string) int {
 	case sb == "":
 		return -1
 	}
-	if na, ia, oka := branchBuild(sa); oka {
+	if na, ia, oka := branchBuild(sa); oka && byBuild {
 		if nb, ib, okb := branchBuild(sb); okb && na != nb && ia != ib {
 			if ia < ib {
 				return -1
@@ -400,7 +406,10 @@ func prepareRollback(agentDir, version string) (agentCopy, error) {
 		return agentCopy{}, err
 	}
 	for _, c := range copies {
-		if compareVersions(c.version, version) > 0 {
+		// Held: every copy the target would see as newer than itself. The target may be a build that
+		// still orders branch builds by name; a copy it ranks above its pin would make it drop the pin,
+		// delete held/ and start that copy instead.
+		if compareVersions(c.version, version) > 0 || compareVersionsByName(c.version, version) > 0 {
 			if err := os.Rename(c.path, filepath.Join(heldDir(agentDir), filepath.Base(c.path))); err != nil {
 				return agentCopy{}, err
 			}
