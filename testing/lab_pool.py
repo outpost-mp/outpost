@@ -200,11 +200,9 @@ def _helper_restart(lab, main, helper, model, timeout):
         lab.fail(f"restarting {helper['name']} returned {code}: {(res or {}).get('error', res)}")
         return
 
-    def gone(st):
-        h = _find(st, helper["name"])
-        return not (h or {}).get("online") or not ((h or {}).get("heartbeat") or {}).get("rpc_endpoint") or None
-    if not _wait(lab, f"{helper['name']} stopped lending (restart in the middle of the pool)", gone, 180):
-        return
+    # No wait for "the helper stopped lending" here: a restart is over in a few seconds (4 s on the lab on
+    # 2026-12-20), which a 5 second poll misses, and the step then waited 180 s for something that had already
+    # happened. The check below needs a new load on main after the restart, which proves the pool was rebuilt.
     started = time.time()
 
     def back(st):
