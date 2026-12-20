@@ -44,8 +44,17 @@ func exeSuffix(goos string) string {
 // compareVersions compares dotted numeric versions ("0.2.10" > "0.2.9"). A suffix after a hyphen
 // ("0.12.18-dev.57", a branch build) makes a pre-release: it sorts below the same number without
 // a suffix and above any lower number. Two suffixes compare dot part by dot part, numbers
-// numerically, so -dev.9 < -dev.10.
-func compareVersions(a, b string) int {
+// numerically, so -dev.9 < -dev.10. Builds of two different branches ("-dev.244" and
+// "-premium-feel.241") are ordered by their build number alone: one workflow numbers every branch
+// build, so the higher number is the later build. Ordering them by branch name left a cluster that
+// had followed "premium-feel" unable to go back to "dev" (the owner's cluster, 2026-12-20).
+func compareVersions(a, b string) int { return compareVersionsMode(a, b, true) }
+
+// compareVersionsByName is the order builds before 2026-12-20 used: branch builds of the same number
+// by branch name. A rollback target may be such a build and will judge the copies beside it this way.
+func compareVersionsByName(a, b string) int { return compareVersionsMode(a, b, false) }
+
+func compareVersionsMode(a, b string, byBuild bool) int {
 	ca, sa, _ := strings.Cut(strings.TrimPrefix(a, "v"), "-")
 	cb, sb, _ := strings.Cut(strings.TrimPrefix(b, "v"), "-")
 	if c := compareDotted(ca, cb); c != 0 {
@@ -59,7 +68,25 @@ func compareVersions(a, b string) int {
 	case sb == "":
 		return -1
 	}
+	if na, ia, oka := branchBuild(sa); oka && byBuild {
+		if nb, ib, okb := branchBuild(sb); okb && na != nb && ia != ib {
+			if ia < ib {
+				return -1
+			}
+			return 1
+		}
+	}
 	return compareDotted(sa, sb)
+}
+
+// branchBuild splits a branch build's suffix ("premium-feel.241") into the branch and the build number.
+func branchBuild(suffix string) (branch string, build int, ok bool) {
+	i := strings.LastIndex(suffix, ".")
+	if i <= 0 {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(suffix[i+1:])
+	return suffix[:i], n, err == nil && n >= 0
 }
 
 func compareDotted(a, b string) int {
@@ -379,7 +406,10 @@ func prepareRollback(agentDir, version string) (agentCopy, error) {
 		return agentCopy{}, err
 	}
 	for _, c := range copies {
-		if compareVersions(c.version, version) > 0 {
+		// Held: every copy the target would see as newer than itself. The target may be a build that
+		// still orders branch builds by name; a copy it ranks above its pin would make it drop the pin,
+		// delete held/ and start that copy instead.
+		if compareVersions(c.version, version) > 0 || compareVersionsByName(c.version, version) > 0 {
 			if err := os.Rename(c.path, filepath.Join(heldDir(agentDir), filepath.Base(c.path))); err != nil {
 				return agentCopy{}, err
 			}

@@ -104,3 +104,25 @@ func TestMissingLibMessage(t *testing.T) {
 		t.Fatalf("got %q", m)
 	}
 }
+
+// A rollback target built before branch builds were ordered by build number ranks another branch's
+// copy by name. A copy it would see as newer than its pin is held too, or it would drop the pin,
+// delete held/ and start that copy.
+func TestRollbackHoldsCopiesTheOldOrderRanksHigher(t *testing.T) {
+	target, other := "0.0.9-dev.244", "0.0.9-premium-feel.241"
+	if compareVersions(other, target) >= 0 || compareVersionsByName(other, target) <= 0 {
+		t.Fatal("the two orders should disagree about these builds")
+	}
+	dir := fakeCopies(t, target, other, Version)
+	if _, err := prepareRollback(dir, target); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{other, Version} {
+		if _, err := os.Stat(filepath.Join(heldDir(dir), agentBinaryName(v))); err != nil {
+			t.Errorf("%s not held: %v", v, err)
+		}
+	}
+	if c, ok := selectTarget(dir); !ok || c.version != target {
+		t.Fatalf("after rollback got %v %v", c, ok)
+	}
+}
