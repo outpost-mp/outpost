@@ -311,6 +311,13 @@ func TestCompareVersionsPrerelease(t *testing.T) {
 		{"0.12.18-dev.10", "0.12.18-dev.10", 0},
 		{"0.12.10", "0.12.9", 1},
 		{"0.12.19-dev.1", "0.12.18", 1},
+		// Two branches: the build number decides, not the branch name.
+		{"1.5.8-dev.244", "1.5.8-premium-feel.241", 1},
+		{"1.5.8-premium-feel.241", "1.5.8-dev.244", -1},
+		{"1.5.8-premium-feel.236", "1.5.8-dev.227", 1},
+		{"1.5.9-dev.1", "1.5.8-premium-feel.241", 1},
+		{"1.5.8", "1.5.8-premium-feel.241", 1},
+		{"1.5.8-dev.244", "1.5.8-zeta.244", -1}, // same number (cannot happen with one workflow): by name, so the order stays total
 	} {
 		if got := compareVersions(c.a, c.b); got != c.want {
 			t.Errorf("compareVersions(%q,%q)=%d want %d", c.a, c.b, got, c.want)

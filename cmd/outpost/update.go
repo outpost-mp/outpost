@@ -44,7 +44,10 @@ func exeSuffix(goos string) string {
 // compareVersions compares dotted numeric versions ("0.2.10" > "0.2.9"). A suffix after a hyphen
 // ("0.12.18-dev.57", a branch build) makes a pre-release: it sorts below the same number without
 // a suffix and above any lower number. Two suffixes compare dot part by dot part, numbers
-// numerically, so -dev.9 < -dev.10.
+// numerically, so -dev.9 < -dev.10. Builds of two different branches ("-dev.244" and
+// "-premium-feel.241") are ordered by their build number alone: one workflow numbers every branch
+// build, so the higher number is the later build. Ordering them by branch name left a cluster that
+// had followed "premium-feel" unable to go back to "dev" (the owner's cluster, 2026-12-20).
 func compareVersions(a, b string) int {
 	ca, sa, _ := strings.Cut(strings.TrimPrefix(a, "v"), "-")
 	cb, sb, _ := strings.Cut(strings.TrimPrefix(b, "v"), "-")
@@ -59,7 +62,25 @@ func compareVersions(a, b string) int {
 	case sb == "":
 		return -1
 	}
+	if na, ia, oka := branchBuild(sa); oka {
+		if nb, ib, okb := branchBuild(sb); okb && na != nb && ia != ib {
+			if ia < ib {
+				return -1
+			}
+			return 1
+		}
+	}
 	return compareDotted(sa, sb)
+}
+
+// branchBuild splits a branch build's suffix ("premium-feel.241") into the branch and the build number.
+func branchBuild(suffix string) (branch string, build int, ok bool) {
+	i := strings.LastIndex(suffix, ".")
+	if i <= 0 {
+		return "", 0, false
+	}
+	n, err := strconv.Atoi(suffix[i+1:])
+	return suffix[:i], n, err == nil && n >= 0
 }
 
 func compareDotted(a, b string) int {

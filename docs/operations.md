@@ -55,7 +55,7 @@ SHA-256 check, preflight, one-node-first rollout, trial and rollback as any upda
 while a branch is selected, so nothing installs until you click Update. Branch builds are made by the
 `Build branch` workflow as GitHub *prereleases* (never "latest"), for `dev` on every push and for any other
 branch when you run the workflow by hand; the newest three per branch are kept. A branch build counts as
-older than the same number without a suffix, so the next merge to `main` offers you Stable again; switching
+older than the same number without a suffix, so the next merge to `main` offers you Stable again. Between two branches with the same version number the later build is the newer one (`-dev.244` is newer than `-premium-feel.241`), whatever the branches are called, so you can move from one branch to another; a branch whose newest build is older than what is running offers nothing until its next build. Switching
 back to Stable replaces a stored branch build with the latest release, and **Roll back** returns to the
 previous version if the stable release is not newer than what is running. Not yet tested against the live
 GitHub API or on the cluster.
