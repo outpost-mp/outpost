@@ -831,7 +831,7 @@ $('pj-wrap').addEventListener('click', (e) => {
 $('pj-panel-close').onclick = () => { setPjPanel(false); $('pj-threads-btn').focus(); };
 $('pj-menu').onclick = openSide;
 document.addEventListener('keydown', (e) => { // Esc in the pane goes back from an open task or conversation to the list
-  if (e.key === 'Escape' && !e.defaultPrevented && page === 'project' && (paneTask || paneChatSide) && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/projects/' + pageArg;
+  if (e.key === 'Escape' && !e.defaultPrevented && page === 'project' && (paneTask || paneChatSide || paneRes !== null) && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/projects/' + pageArg;
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && page === 'project' && pjPanelOpen && !pjWide() && !document.querySelector('.overlay:not(.hidden)')) setPjPanel(false);

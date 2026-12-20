@@ -455,7 +455,10 @@ function versionWatch() {
   if (state.version === bootVersion) return;
   const el = document.activeElement;
   const typing = el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && el.type !== 'checkbox' && el.value;
-  if (typing || Guard.pending() || document.querySelector('.overlay:not(.hidden)')) return;
+  // A message that was written but not sent, here or in a thread open in the pane (its own frame), would be lost.
+  const unsent = (doc) => { try { return [...doc.querySelectorAll('#chat-text, #chat-edit-text, #tm-text, #nt-text, .mem-sug-input')].some((t) => t.value && t.value.trim()) || !!doc.querySelector('#chat-imgs > *, #tm-imgs > *'); } catch (_) { return true; } };
+  const frames = [...document.querySelectorAll('iframe')].some((f) => { try { return f.contentDocument && unsent(f.contentDocument); } catch (_) { return false; } });
+  if (typing || unsent(document) || frames || Guard.pending() || document.querySelector('.overlay:not(.hidden)')) return;
   bootVersion = state.version;
   location.reload();
 }

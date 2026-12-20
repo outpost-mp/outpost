@@ -110,6 +110,10 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	me := c.me(r)
+	if req.ChatInstructions != nil {
+		old, _, _ := c.prefsFor(me.ID)
+		defer c.dropCopiedChatInstr(me.ID, old) // runs after the locks below are released
+	}
 	if req.ChatRecall != nil { // works without accounts too (the cluster's setting then)
 		c.setChatRecall(me.ID, *req.ChatRecall)
 		if req.RunCode == nil && req.ChatInstructions == nil && req.TaskInstructions == nil && req.DefaultPlanner == nil && req.AlwaysAllow == nil {
@@ -214,4 +218,25 @@ func (c *Controller) prefsView(uid string) map[string]any {
 		out["has_account"] = true
 	}
 	return out
+}
+
+// dropCopiedChatInstr clears the per-chat instructions of the person's chats that are only a copy of
+// their own instructions as they were (old). Chats made before the person's instructions applied to
+// every chat hold such a copy; once the person changes theirs, the copy would be sent as well, as
+// "for this chat", and could say the opposite.
+func (c *Controller) dropCopiedChatInstr(uid, old string) {
+	old = strings.TrimSpace(old)
+	if old == "" {
+		return
+	}
+	c.chatMu.Lock()
+	defer c.chatMu.Unlock()
+	for _, ch := range c.chats {
+		ch.mu.Lock()
+		if owns(uid, ch.Owner) && strings.TrimSpace(ch.Instructions) == old {
+			ch.Instructions = ""
+			ch.saveLocked()
+		}
+		ch.mu.Unlock()
+	}
 }

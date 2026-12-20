@@ -14,7 +14,7 @@ async def main():
         await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(800)
         assert await pg.evaluate("() => bootVersion === state.version && !!bootVersion")
         # Typing holds the reload back, so nothing is lost mid-sentence.
-        await pg.fill("#chat-text", "half a thought"); await pg.focus("#chat-text")
+        await pg.fill("#chat-text", "half a thought"); await pg.evaluate("() => document.activeElement.blur()")  # unsent text holds it even when the box is not focused
         await pg.evaluate("() => { window.__old = 1; bootVersion = '0.0.1'; renderAll(); }")
         await pg.wait_for_timeout(600)
         assert await pg.evaluate("() => window.__old === 1"), "reloaded while typing"

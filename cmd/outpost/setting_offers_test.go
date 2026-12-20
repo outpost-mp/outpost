@@ -315,3 +315,44 @@ func TestOfferSmallModelAndLinkOnly(t *testing.T) {
 		t.Fatalf("a link-only card was applied: %d", rec.Code)
 	}
 }
+
+// An offer's link names a Settings section and an element in it ("set-chat#set-chatweb"). Settings shows
+// one section at a time, so the element must sit inside that section or the link lands on a page without it.
+func TestOfferLinksPointIntoTheirSection(t *testing.T) {
+	b, err := webFS.ReadFile("web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(b)
+	for _, o := range settingOffers {
+		sec, el, ok := strings.Cut(o.link, "#")
+		if !ok || sec == "" {
+			continue // a page link such as "#/skills"
+		}
+		at := strings.Index(html, `id="`+sec+`"`)
+		if at < 0 {
+			t.Errorf("%s: no section %q in index.html", o.key, sec)
+			continue
+		}
+		rest := html[at:]
+		if end := strings.Index(rest[1:], `<section class="set-sec"`); end >= 0 {
+			rest = rest[:end+1]
+		}
+		if !strings.Contains(rest, `id="`+el+`"`) {
+			t.Errorf("%s: %q is not inside section %q", o.key, el, sec)
+		}
+	}
+}
+
+// Chats made before a person's instructions applied to every chat hold a copy of them. When the person
+// changes theirs, the copies are cleared so the old text is not sent as well; a chat's own text stays.
+func TestChangedInstructionsDropOldCopies(t *testing.T) {
+	c := testController(t)
+	copyCh := &Chat{ID: "c_copy", Instructions: "Answer in German."}
+	ownCh := &Chat{ID: "c_own", Instructions: "Use short sentences."}
+	c.chats = map[string]*Chat{copyCh.ID: copyCh, ownCh.ID: ownCh}
+	c.dropCopiedChatInstr("", "Answer in German.")
+	if copyCh.Instructions != "" || ownCh.Instructions != "Use short sentences." {
+		t.Fatalf("copy %q, own %q", copyCh.Instructions, ownCh.Instructions)
+	}
+}
