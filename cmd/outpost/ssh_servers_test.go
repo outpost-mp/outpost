@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -222,7 +223,8 @@ func TestSSHAddTrustRun(t *testing.T) {
 	if err != nil || strings.Contains(string(file), "PRIVATE KEY") || !strings.Contains(string(file), "key_enc") {
 		t.Fatalf("saved file: %v %s", err, file)
 	}
-	if st, _ := os.Stat(c.sshPath()); st.Mode().Perm() != 0o600 {
+	// Windows has no Unix permission bits (files report 0666); the key is encrypted in the file anyway.
+	if st, _ := os.Stat(c.sshPath()); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", st.Mode())
 	}
 
