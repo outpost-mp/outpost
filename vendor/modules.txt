@@ -3,7 +3,7 @@
 fyne.io/systray
 fyne.io/systray/internal/generated/menu
 fyne.io/systray/internal/generated/notifier
-# github.com/coder/websocket v1.8.16
+# github.com/coder/websocket v1.8.17
 ## explicit; go 1.26
 github.com/coder/websocket
 github.com/coder/websocket/internal/bpool
@@ -18,7 +18,7 @@ github.com/godbus/dbus/v5/prop
 # github.com/ledongthuc/pdf v0.0.0-20261209143936-5d80f2d4399e
 ## explicit; go 1.24.1
 github.com/ledongthuc/pdf
-# golang.org/x/crypto v0.61.0
+# golang.org/x/crypto v0.62.0
 ## explicit; go 1.26.0
 golang.org/x/crypto/blowfish
 golang.org/x/crypto/chacha20
