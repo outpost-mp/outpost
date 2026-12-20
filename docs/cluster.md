@@ -215,8 +215,6 @@ Each node's window has an address, `#/nodes/<node id>/settings`, so it can be bo
 `idle`, `keepfree`, `yield`, `speed`, `hours`, `sleep`, `sandbox`, `usage`, `vllm`, `attach`, `labels`), or
 `?focus=<section>` (`model`, `power`, `commands`, `storage`, `engine`, `identity`).
 
-The *Detailed list* view (turned on in Settings) still shows every node's full card with all settings inline.
-
 **Settings table.** The *Settings* switch at the top of the Nodes page (List | Settings) shows one row per node
 and one column per common setting: model control, unload when idle, memory kept free, yield the GPU, allow
 commands, sandbox, sleep when idle, working hours, storage limit, target speed, vLLM and an attached server.

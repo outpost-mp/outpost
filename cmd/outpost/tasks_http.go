@@ -17,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -858,7 +857,7 @@ func (c *Controller) restartTask(t *Task, status, from, note string) {
 	if status == "failed" && from == "running" {
 		// Try again: failed subtasks run again instead of staying failed.
 		if n := t.resetFailedSubtasksLocked(); n > 0 {
-			note = "Trying again: " + strconv.Itoa(n) + " failed subtask(s) run again; finished ones are kept."
+			note = "Trying again: " + countOf(n, "failed subtask") + " run again; finished ones are kept."
 		}
 	}
 	t.mu.Unlock()

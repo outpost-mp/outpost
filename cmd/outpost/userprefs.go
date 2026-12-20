@@ -77,7 +77,7 @@ func (c *Controller) setRunCodeDefault(uid string, on bool) {
 	}
 }
 
-// setChatInstrDefault makes text the person's default for new chats. Without an account record (the old
+// setChatInstrDefault makes text the person's own instructions for every chat. Without an account record (the old
 // single-password setup) it is the cluster's default, as it always was.
 func (c *Controller) setChatInstrDefault(uid, text string) {
 	c.mu.Lock()
@@ -110,6 +110,10 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	me := c.me(r)
+	if req.ChatInstructions != nil {
+		old, _, _ := c.prefsFor(me.ID)
+		defer c.dropCopiedChatInstr(me.ID, old) // runs after the locks below are released
+	}
 	if req.ChatRecall != nil { // works without accounts too (the cluster's setting then)
 		c.setChatRecall(me.ID, *req.ChatRecall)
 		if req.RunCode == nil && req.ChatInstructions == nil && req.TaskInstructions == nil && req.DefaultPlanner == nil && req.AlwaysAllow == nil {
@@ -147,6 +151,11 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	u := c.userByIDLocked(me.ID)
 	if u == nil {
 		c.mu.Unlock()
+		if req.ChatInstructions != nil && req.TaskInstructions == nil && req.DefaultPlanner == nil && req.AlwaysAllow == nil {
+			c.setChatInstrDefault(me.ID, clipChatInstructions(*req.ChatInstructions)) // no accounts: the cluster's, as the chat dialog's old checkbox did
+			writeJSON(w, 200, c.prefsView(me.ID))
+			return
+		}
 		writeJSON(w, 409, map[string]string{"error": "there are no accounts yet; use Settings → Cluster for the defaults"})
 		return
 	}
@@ -209,4 +218,25 @@ func (c *Controller) prefsView(uid string) map[string]any {
 		out["has_account"] = true
 	}
 	return out
+}
+
+// dropCopiedChatInstr clears the per-chat instructions of the person's chats that are only a copy of
+// their own instructions as they were (old). Chats made before the person's instructions applied to
+// every chat hold such a copy; once the person changes theirs, the copy would be sent as well, as
+// "for this chat", and could say the opposite.
+func (c *Controller) dropCopiedChatInstr(uid, old string) {
+	old = strings.TrimSpace(old)
+	if old == "" {
+		return
+	}
+	c.chatMu.Lock()
+	defer c.chatMu.Unlock()
+	for _, ch := range c.chats {
+		ch.mu.Lock()
+		if owns(uid, ch.Owner) && strings.TrimSpace(ch.Instructions) == old {
+			ch.Instructions = ""
+			ch.saveLocked()
+		}
+		ch.mu.Unlock()
+	}
 }

@@ -320,9 +320,9 @@ function shSources(m) {
 }
 
 // Project page: the project's own stash, made the first time.
-$('pj-stash-btn').onclick = async () => {
+async function openPjStash() {
   try { const r = await post(`/api/projects/${encodeURIComponent(pageArg)}/stash`); location.hash = '#/stash/' + r.id; } catch (e) { toast(e.message, 5000); }
-};
+}
 
 // The whole window takes files while Artifacts is showing: an open folder gets them; with no folder yet
 // they start one called Documents; with folders but none open, nothing is guessed (a toast says to open one).

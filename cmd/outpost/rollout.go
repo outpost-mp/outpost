@@ -290,7 +290,7 @@ func (c *Controller) runRollout(infos []canaryInfo, versions []string, rest []st
 		}
 	}
 	if len(problems) > 0 {
-		msg := strings.Join(problems, " ") + fmt.Sprintf(" The other %d node(s) were not updated.", len(rest))
+		msg := strings.Join(problems, " ") + fmt.Sprintf(" Not updated: the other %s.", countOf(len(rest), "node"))
 		c.endRollout("failed", msg)
 		go c.deliverNotification("update_failed", "Update stopped", msg, "")
 		return

@@ -157,7 +157,7 @@ function palSource() {
     { t: 'New task', k: 'action', run: () => openTaskForm({}) }, { t: 'New image', k: 'page', run: go('#/image') }, { t: 'New 3D model', k: 'page', run: go('#/cad') },
     { t: 'Chat', k: 'page', run: go('#/chat') }, { t: 'Projects', k: 'page', run: go('#/projects') }, { t: 'Artifacts', k: 'page', run: go('#/stash') },
     { t: 'Skills', k: 'page', run: go('#/skills') }, { t: 'Scheduled', k: 'page', run: go('#/scheduled') }, { t: 'Nodes', k: 'page', run: go('#/nodes') },
-    { t: 'Models', k: 'page', run: go('#/models') }, { t: 'Spending', k: 'page', run: go('#/spending') },
+    { t: 'Models', k: 'page', run: go('#/models') }, { t: 'Usage', k: 'page', run: go('#/spending') },
     ...(!$('nav-users').classList.contains('hidden') ? [{ t: 'Users', k: 'page', run: go('#/users') }] : []),
     { t: 'Settings', k: 'page', run: go('#/settings') },
     ...[...document.querySelectorAll('#set-nav a')].map((a) => ({ t: 'Settings: ' + a.textContent, k: 'page', run: sec(a.getAttribute('href')) })),
@@ -167,7 +167,7 @@ function palSource() {
     { t: 'Theme: dark', k: 'action', run: () => { $('set-theme').value = 'dark'; $('set-theme').dispatchEvent(new Event('change')); } },
     { t: 'Theme: same as the system', k: 'action', run: () => { $('set-theme').value = ''; $('set-theme').dispatchEvent(new Event('change')); } },
   ];
-  (state ? state.nodes : []).forEach((n) => items.push({ t: nodeName(n), k: 'node', sub: n.online ? (n.heartbeat && n.heartbeat.loaded_model) || 'online' : 'offline', run: () => { nodeSel = n.id; nodeView = showDetailed ? 'detail' : 'list'; nodeDrawer = nodeView === 'list' ? n.id : null; location.hash = '#/nodes'; renderNodes(); } }));
+  (state ? state.nodes : []).forEach((n) => items.push({ t: nodeName(n), k: 'node', sub: n.online ? (n.heartbeat && n.heartbeat.loaded_model) || 'online' : 'offline', run: () => { nodeView = 'list'; nodeDrawer = n.id; location.hash = '#/nodes'; renderNodes(); } }));
   (tasks || []).forEach((t) => items.push({ t: t.title || 'Task', k: 'task', sub: statusWord(t), run: go('#/tasks/' + t.id) }));
   (projects || []).forEach((p) => items.push({ t: p.name, k: 'project', run: go('#/projects/' + p.id) }));
   sideChats.forEach((c) => items.push({ t: c.title || 'Chat', k: 'chat', run: go(chatHref(c)) }));
@@ -346,7 +346,7 @@ document.addEventListener('click', async (e) => {
       case 'chat-switch': toggleChatSwitch(id); break;
       case 'restart': {
         const n = nodeById(id);
-        const jobs = n.running_jobs ? ` ${n.running_jobs} running job(s) will be cancelled.` : '';
+        const jobs = n.running_jobs ? ` ${n.running_jobs} running job${n.running_jobs === 1 ? '' : 's'} will be cancelled.` : '';
         if (!await askConfirm(`Restart Outpost on ${nodeName(n)}?${jobs} Its model is loaded again afterwards.`)) return;
         await post(`/api/nodes/${id}/restart`); toast('Restarting'); break;
       }
@@ -354,7 +354,6 @@ document.addEventListener('click', async (e) => {
       case 'node-detail': openNodeDrawer(id); return; // List row or its Details button: the details panel
       case 'node-drawer-go': if (id) openNodeDrawer(id); return;
       case 'node-drawer-close': closeNodeDrawer(); return;
-      case 'node-select': nodeSel = id; renderNodes(); return;
       case 'node-view': setNodeView(el.dataset.nodeView); return;
       case 'cat-filter': catFilter = el.dataset.catFilter; renderModels(); return;
       case 'cat-all': catAll = true; renderModels(); return;

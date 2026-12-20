@@ -384,7 +384,7 @@ func (c *Controller) apiDial(ctx context.Context, network, addr string) (net.Con
 	return netguard.DialContext((&net.Dialer{Timeout: apiDialTimeout}).DialContext)(ctx, network, addr)
 }
 
-var errAPICert = errors.New("the server's certificate is not the one you trusted; nothing was sent to it. Check the server, then trust the new certificate under Settings → API keys → HTTP APIs")
+var errAPICert = errors.New("the server's certificate is not the one you trusted; nothing was sent to it. Check the server, then trust the new certificate under Settings → Connections → HTTP APIs")
 
 // apiTLS: with a pin, exactly that certificate (no name check: the pin is stronger); without, the system's authorities.
 func apiTLS(a *HTTPAPI, host string) *tls.Config {
@@ -777,7 +777,7 @@ func (c *Controller) apiDo(ctx context.Context, a *HTTPAPI, ar *apiRequest) (*ap
 		if a.CertPin != "" {
 			return nil, errAPICert
 		}
-		return nil, errors.New("the server's certificate has not been trusted yet (Settings → API keys → HTTP APIs)")
+		return nil, errors.New("the server's certificate has not been trusted yet (Settings → Connections → HTTP APIs)")
 	}
 	u, err := apiURL(a.BaseURL, ar.Path)
 	if err != nil {

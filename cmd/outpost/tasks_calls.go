@@ -126,8 +126,8 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	var nextMonth <-chan time.Time
 	if kind == "monthly" {
 		limit, spent := c.monthlyCap()
-		c.notifyTask(t, "cap", fmt.Sprintf("Paused at the monthly cap: %s of %s spent this month. Raise it on the Spending page or switch to a local planner.", fmtUSD(spent), fmtUSD(limit)))
-		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s monthly cap (spent %s this month). Raise it on the Spending page, switch to a local planner, or wait for next month.", fmtUSD(est), fmtUSD(limit), fmtUSD(spent))
+		c.notifyTask(t, "cap", fmt.Sprintf("Paused at the monthly cap: %s of %s spent this month. Raise it on the Usage page or switch to a local planner.", fmtUSD(spent), fmtUSD(limit)))
+		t.logf("warn", "Paused: the next cloud model call (about %s) would pass the %s monthly cap (spent %s this month). Raise it on the Usage page, switch to a local planner, or wait for next month.", fmtUSD(est), fmtUSD(limit), fmtUSD(spent))
 		tm := time.NewTimer(untilNextMonth(time.Now()) + time.Second)
 		defer tm.Stop()
 		nextMonth = tm.C

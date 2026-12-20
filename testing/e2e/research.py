@@ -7,7 +7,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/research/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import launch, console_noise, answer_details
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 
@@ -27,7 +27,7 @@ async def main():
         await pg.fill("#pw", pw); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(1000)
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
-        await pg.click(".mcard[data-model=research]")
+        await pg.click('#pj-mode [data-mode="research"]')
         assert await pg.input_value("#chat-node") == "research"
         await pg.screenshot(path=S + "pick-light.png")
         await pg.fill("#chat-text", "How much power does a Raspberry Pi 5 use?")
@@ -40,7 +40,8 @@ async def main():
         await idle(pg)
         ans = await pg.inner_text(".chat-answer .chat-text")
         assert "Short answer" in ans and "[1] https://example.org/" in ans, ans
-        sub = await pg.inner_text(".chat-answer .sub")
+        await answer_details(pg)
+        sub = await pg.inner_text(".chat-answer .ans-meta")
         assert "Research draft: 3 of 3 sub-questions answered on 1 node, 3 searches" in sub, sub
         await pg.click(".rs-rec summary")
         await pg.click(".rs-rec .rs-lane >> nth=0 >> summary")

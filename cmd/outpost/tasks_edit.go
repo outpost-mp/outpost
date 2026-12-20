@@ -111,7 +111,7 @@ func (c *Controller) handleEditMessage(w http.ResponseWriter, r *http.Request) {
 		t.Asked = false
 		note := "Edited request " + strconv.Itoa(old.Round) + "; the earlier answer is kept above, dimmed."
 		if restored > 0 {
-			note = "Edited request " + strconv.Itoa(old.Round) + ": " + strconv.Itoa(restored) + " file(s) put back as they were before it. The earlier answer is kept above, dimmed."
+			note = "Edited request " + strconv.Itoa(old.Round) + ": " + countOf(restored, "file") + " put back to the state before it. The earlier answer is kept above, dimmed."
 		}
 		t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: note})
 	} else {

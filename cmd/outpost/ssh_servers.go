@@ -298,13 +298,13 @@ func (c *Controller) sshScan(ctx context.Context, s *SSHServer, algos []string) 
 }
 
 // errSSHHostKey: the server showed a key other than the pinned one.
-var errSSHHostKey = errors.New("the server's host key is not the one you trusted; nothing was sent to it. Check the server, then trust the new key under Settings → API keys → SSH servers")
+var errSSHHostKey = errors.New("the server's host key is not the one you trusted; nothing was sent to it. Check the server, then trust the new key under Settings → Connections → SSH servers")
 
 // sshConnect opens an authenticated connection to a server whose host key is trusted.
 func (c *Controller) sshConnect(ctx context.Context, s *SSHServer) (*ssh.Client, error) {
 	pinned, err := sshParseKeyLine(s.HostKey)
 	if err != nil {
-		return nil, errors.New("the server's host key has not been trusted yet (Settings → API keys → SSH servers)")
+		return nil, errors.New("the server's host key has not been trusted yet (Settings → Connections → SSH servers)")
 	}
 	var auth ssh.AuthMethod
 	switch s.Auth {

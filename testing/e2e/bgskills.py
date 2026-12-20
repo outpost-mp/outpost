@@ -30,7 +30,7 @@ async def main():
             for m in (await api(pg, "GET", "/api/memory"))["memories"]:
                 await pg.evaluate("id=>fetch('/api/memory/'+id,{method:'DELETE'})", m["id"])
             await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#set-q"); await pg.wait_for_timeout(500)
-            await pg.locator("#set-nav a[data-sec=tasks]").click()
+            await pg.locator("#set-nav a[data-sec=chat]").click()
             await pg.wait_for_selector("#bgs-list .mem-row")
             rows = pg.locator("#bgs-list .mem-row")
             assert await rows.count() == 12, await rows.count()
@@ -60,7 +60,7 @@ async def main():
             await pg.locator("#mem-style-wrap").scroll_into_view_if_needed()
             await pg.screenshot(path=S + tag + "-memory.png")
             # reset brings the default back
-            await pg.locator("#set-nav a[data-sec=tasks]").click(); await pg.wait_for_selector("[data-bgs-reset=house-style]:not([disabled])")
+            await pg.locator("#set-nav a[data-sec=chat]").click(); await pg.wait_for_selector("[data-bgs-reset=house-style]:not([disabled])")
             await pg.click("[data-bgs-reset=house-style]")
             await pg.locator("#ask-yes, .ask-yes, [data-ask=yes]").first.click()
             await pg.wait_for_timeout(600)

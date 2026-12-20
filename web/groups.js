@@ -13,6 +13,9 @@ let sideDragging = false, addingGroup = false, pendingMove = null, renamingGroup
 const GROUP_COLORS = ['blue', 'green', 'purple', 'amber', 'red', 'teal'];
 const groupById = (id) => groups.find((g) => g.id === id);
 // A chat is looked up among the sidebar's (plain) chats, a project's conversations in its Threads pane, and the one on screen.
+// A plain chat that holds nothing but the task it started is shown once, as that task (its row opens the chat with the
+// task beside it). A search or filter lists it again, so its text can still be found.
+const soloTaskChat = (c) => !c.project_id && !c.busy && c.messages <= 2 && (tasks || []).some((t) => t.chat_id === c.id);
 const chatById = (id) => sideChats.find((c) => c.id === id) || sideArchived.find((c) => c.id === id) || (typeof pjConvs !== 'undefined' && pjConvs.find((c) => c.id === id)) || (typeof chatCur !== 'undefined' && chatCur && chatCur.id === id ? chatCur : null);
 
 // refreshGroups fetches the group list and the chat list for the sidebar (at most every 2.5 s unless forced).
@@ -79,7 +82,7 @@ function renderSideTasks(force) {
   sfProjectOptions();
   const filtering = sfActive();
   const items = tasks.map((t) => ({ t, g: gid(t), time: new Date(t.created).getTime() }))
-    .concat(sideChats.map((c) => ({ c, g: gid(c), time: new Date(c.updated).getTime() })))
+    .concat(sideChats.filter((c) => filtering || !soloTaskChat(c)).map((c) => ({ c, g: gid(c), time: new Date(c.updated).getTime() })))
     .filter(sfKeep);
   const byNewest = (a, b) => b.time - a.time;
   const snip = (it) => sfSnippet(it.t ? 'task' : 'chat', it.t ? it.t.id : it.c.id);
@@ -170,7 +173,8 @@ function sfProjectOptions() {
 function sfBadge() {
   const n = ['sf-status', 'sf-project', 'sf-age', 'sf-show'].filter((id) => $(id).value).length;
   const b = $('sf-toggle');
-  b.textContent = n ? `Filter · ${n}` : 'Filter';
+  $('sf-n').textContent = n || '';
+  b.setAttribute('aria-label', n ? `Filter by status, project or age (${n} set)` : 'Filter by status, project or age');
   b.classList.toggle('on', n > 0);
 }
 async function sfFetch() {
@@ -219,6 +223,11 @@ function sfClear() {
     $('sf-toggle').setAttribute('aria-expanded', String(show));
     if (show) $('sf-status').focus();
   });
+  // The panel is a popover of the search box: Esc or a click elsewhere in the page closes it (the choices stay, shown by the count).
+  const sfClose = (focus) => { if ($('sf-panel').classList.contains('hidden')) return false; $('sf-panel').classList.add('hidden'); $('sf-toggle').setAttribute('aria-expanded', 'false'); if (focus) $('sf-toggle').focus(); return true; };
+  $('side-filter').addEventListener('keydown', (e) => { if (e.key === 'Escape' && sfClose(true)) { e.preventDefault(); e.stopPropagation(); } });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#side-filter, .overlay')) sfClose(false); });
+  $('sf-add').addEventListener('click', () => startNewGroup());
   ['sf-status', 'sf-project', 'sf-age'].forEach((id) => $(id).addEventListener('change', () => { sfBadge(); renderSideTasks(true); }));
   $('sf-show').addEventListener('change', () => { sfBadge(); if ($('sf-show').value === 'archived') refreshGroups(true); renderSideTasks(true); });
   $('sf-archive-older').addEventListener('click', archiveOlder);
@@ -230,7 +239,7 @@ function sfClear() {
 function renderGroupBar() {
   const add = addingGroup
     ? `<div class="gadd"><input id="group-new" maxlength="40" placeholder="Group name, Enter to save" aria-label="Name for the new group"></div>`
-    : `<div class="gadd"><button class="add-group" data-group-add>＋ New group</button></div>`;
+    : ''; // the ＋ beside the search box starts a new group
   const el = $('side-groupbar');
   const fresh = el._h !== add;
   setHTML(el, add);
@@ -298,6 +307,7 @@ function openChatMenu(id, x, y, from) {
     inProject ? '' : item('group', 'Move to group<span class="hint-r">▸</span>', 'aria-haspopup="menu"'),
     item('project', (inProject ? 'Move to another project…' : 'Move to project…') + '<span class="hint-r">▸</span>', 'aria-haspopup="menu"'),
     inProject ? item('unproject', 'Remove from project') : '',
+    inProject && page === 'project' && typeof chatCur !== 'undefined' && chatCur && chatCur.id === id ? item('instr', 'Instructions for this thread…') + item('export', 'Export…') : '',
     typeof chatCur !== 'undefined' && chatCur && chatCur.id === id && chatCur.messages.some((x) => x.role === 'assistant' && x.text) ? item('totask', 'Make this a task…') : '',
     inProject ? '' : item(c.archived ? 'unarchive' : 'archive', c.archived ? 'Unarchive' : 'Archive'),
     item('copy-link', 'Copy link'), '<hr>', item('delete', 'Delete…<span class="kbd">Del</span>', 'class="danger"')].join('');
@@ -469,6 +479,8 @@ async function runGroupCtx(act, kind, id) {
       else if (act === 'copy-link') { await copyText(location.origin + location.pathname + (c ? chatHref(c) : '#/chat/' + id)); toast('Link copied'); }
       else if (act === 'rename') await renameChat(id);
       else if (act === 'totask') chatToTask();
+      else if (act === 'instr') chatInstrOpen();
+      else if (act === 'export') openModal('modal-chat-export');
       else if (act === 'unproject') await moveChatToProject(id, '');
       else if (act === 'archive' || act === 'unarchive') {
         sideSeq++;

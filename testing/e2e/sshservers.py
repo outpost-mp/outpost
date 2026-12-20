@@ -32,7 +32,7 @@ async def main():
                 for s in await pg.evaluate("fetch('/api/ssh-servers').then(r=>r.json())"):
                     await pg.evaluate("id=>fetch('/api/ssh-servers/'+id,{method:'DELETE'})", s["id"])
                 await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#set-q"); await pg.wait_for_timeout(500)
-                await pg.locator("#set-nav a[data-sec=keys]").click(); await pg.wait_for_selector("#ss-add")
+                await pg.locator("#set-nav a[data-sec=conn]").click(); await pg.click("#ss-card details.cn-add > summary"); await pg.wait_for_selector("#ss-add")
                 await pg.fill("#ss-name", "nas"); await pg.fill("#ss-host", "127.0.0.1"); await pg.fill("#ss-user", "admin"); await pg.fill("#ss-port", port)
                 await pg.click("#ss-add"); await pg.wait_for_selector("[data-ss-act=trust]")
                 row = pg.locator("[data-ss-row]")

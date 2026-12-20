@@ -113,7 +113,7 @@ function projectRoute() {
   }
   if (paneChat) pjConvSel = paneChat;
   pjRouteFor = pageArg;
-  if (paneTask || paneChatSide) pjPanelOpen = true;
+  if (paneTask || paneChatSide || paneRes !== null) pjPanelOpen = true;
   pjPlaceChat();
   renderProjectPage();
   pjFetch(true);
@@ -179,20 +179,31 @@ function pjPlannerName(p) {
 }
 function pjPlannerLabel() { const n = pjPlannerName(projectById(chatProject)); return 'Project planner' + (n ? ` (${n})` : ''); }
 // The empty conversation: a quiet greeting and up to three starters. A starter fills the message box (it never sends), so it can be edited first.
+// The same three stay above the message box of the project chat while it is empty (pjStartersRow), so they are always one click away.
 const PJ_STARTERS = [
-  { mode: 'ask', label: 'Summarise this project', text: 'Look at this project\'s files and tell me what it does, what state it is in, and what to work on next.' },
-  { mode: 'task', label: 'Fix bugs or add tests', text: 'Find likely bugs in this project and fix them, and add tests for what you change.' },
-  { mode: 'research', label: 'Research an approach', text: 'Research the best way to ' },
+  { mode: 'ask', icon: '↺', label: 'Pick up recent work', text: 'Look at this project\'s recent threads, tasks and files and tell me where things stand and what to pick up next.' },
+  { mode: 'ask', icon: '☰', label: 'Make a plan', text: 'Make a step-by-step plan for what to do next in this project. Ask me first about anything that is unclear.' },
+  { act: 'context', icon: '＋', label: 'Add context' },
 ];
 function pjEmptyHead() {
   const p = chatProject && projectById(chatProject);
   if (!p) return '';
-  const chips = PJ_STARTERS.map((s, i) => `<button type="button" class="pj-starter" data-starter="${i}">${esc(s.label)}</button>`).join('');
-  return `<div class="pj-empty"><p class="pj-greet">What should ${esc(p.name)} do next?</p><div class="pj-starters">${chips}</div><p class="hint">Ask talks it over, Task runs your message as a task, Research searches the web. Every task starts from the project's current files.</p></div>`;
+  const chips = PJ_STARTERS.map((s, i) => `<button type="button" class="pj-starter" data-starter="${i}"><span aria-hidden="true">${s.icon}</span> ${esc(s.label)}</button>`).join('');
+  const who = me && me.name && me.name !== 'admin' ? `Hi ${esc(me.name)}, here` : 'Here';
+  return `<div class="pj-empty"><p class="pj-greet">${who} are a few ways to begin on ${esc(p.name)}.</p><div class="pj-starters">${chips}</div></div>`;
+}
+// The quiet row above the message box of the project chat once it has messages: shown while the box is empty and nothing is being answered.
+function pjStartersRow() {
+  const el = $('pj-starts'); if (!el) return;
+  const top = document.querySelector('.chat-top');
+  const show = !!chatProject && !EMBED && page === 'project' && top && top.classList.contains('is-main') && chatCur && (chatCur.messages || []).length > 0 && !chatCur.busy && !$('chat-text').value.trim();
+  el.classList.toggle('hidden', !show);
+  if (show) setHTML(el, PJ_STARTERS.map((s, i) => `<button type="button" class="pj-starter" data-starter="${i}"><span aria-hidden="true">${s.icon}</span> ${esc(s.label)}</button>`).join(''));
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('.pj-starter'); if (!b) return;
   const s = PJ_STARTERS[+b.dataset.starter]; if (!s) return;
+  if (s.act === 'context') { pjSetTab('context'); if (!pjPanelOpen || paneTask || paneChatSide || paneRes !== null) { if (paneTask || paneChatSide || paneRes !== null) location.hash = '#/projects/' + pageArg; setPjPanel(true); } return; }
   pjModeSet(s.mode, true);
   const t = $('chat-text'); t.value = s.text; t.dispatchEvent(new Event('input', { bubbles: true })); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
 });
@@ -211,10 +222,10 @@ function pjModeSet(mode, quiet) {
   if (mode === 'task') renderTaskOpts();
   if (!quiet) { if (!chatCur) chatPickRender(); $('chat-text').focus(); }
 }
-// In a project the Research tab is the way to pick research, so the model box lists it only while it is on.
+// The Research switch is the way to pick research, so the model box lists it only while it is on.
 function pjResearchOpt() {
   const o = [...$('chat-node').options].find((x) => x.value === 'research');
-  if (o) o.hidden = !!chatProject && pjMode !== 'research';
+  if (o) o.hidden = pjMode !== 'research';
 }
 // Picking Research in the model box is the same as the Research switch.
 function pjModeFromNode() {
@@ -266,8 +277,8 @@ function pjTaskLine(t, f) {
   const tone = taskTone(t);
   const href = pjTaskHref(t);
   const act = t.needs_you ? `<a class="pj-open" href="${href}"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>` : '';
-  return `<div class="pj-tline ${t.resolved ? 'resolved' : ''}">${statusIcon(taskIconKey(t))}<span class="pj-curve" aria-hidden="true"></span><a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
-    <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t))}</span>${WORKING.includes(t.status) && f ? pjStrip(f.subtasks, 'strip pj-mini') : ''}${act}</div>${pjSteps(t, f)}`;
+  return `<div class="pj-tline pj-lab dn ${t.resolved ? 'resolved' : ''}"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(taskIconKey(t))}<a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
+    <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t, !(WORKING.includes(t.status) && f && (f.subtasks || []).length)))}</span>${WORKING.includes(t.status) ? pjBar(f && (f.subtasks || []).length ? f.subtasks : ['work']) : ''}${act}</div>${pjSteps(t, f)}`;
 }
 function pjTaskCards(ids) {
   if (!(ids || []).length) return '';
@@ -275,6 +286,36 @@ function pjTaskCards(ids) {
   const feed = {}; ((pjData && pjDataFor === chatProject && pjData.feed) || []).forEach((f) => { feed[f.id] = f; });
   const html = ids.filter((id) => byId[id]).map((id) => pjTaskLine(byId[id], feed[id])).join('');
   return html ? `<div class="pj-cards-under">${html}</div>` : '';
+}
+// One dot per piece of the work (a thread's tasks, a task's steps, a research's sub-questions), in order: a finished one is
+// solid, the one being worked on now breathes, one not started is hollow. Shown while something is still open; at most eight.
+function pjBar(states) {
+  const st = (states || []).map((s) => (['done', 'succeeded', 'skipped'].includes(s) ? 'done' : ['written', 'reviewing'].includes(s) ? 'chk' : ['work', 'working', 'running', 'fixing', 'testing'].includes(s) ? 'work' : ['failed', 'stopped'].includes(s) ? 'bad' : 'todo'));
+  if (!st.length || st.every((s) => s === 'done' || s === 'bad')) return '';
+  const done = st.filter((s) => s === 'done').length, tip = `${done} of ${st.length} done`;
+  // More than eight would not fit beside a title: one bar that fills by share instead.
+  const segs = st.length > 8 ? `<i class="d-share sh${Math.round(10 * done / st.length)}"></i>` : st.map((s) => `<i class="d-${s}"></i>`).join('');
+  return `<span class="pj-segs" role="img" aria-label="${tip}" title="${tip}">${segs}</span>`;
+}
+// The label above an answer that is about something that came back (a task or research Outpost reported on): a curve, the
+// state, what it was. It links to the task or the research where the message says which one.
+function pjAbout(m, i) {
+  const pid = chatProject || pageArg;
+  let icon = 'done', text = esc(m.auto), href = '';
+  const tk = /^Task (\w+): (.*)$/.exec(m.auto || '');
+  if (tk) {
+    const id = (/^\[From Outpost, not the owner\] Task ".*" \(([\w-]+)\)/.exec(m.text || '') || [])[1];
+    icon = tk[1] === 'finished' ? 'done' : tk[1] === 'stopped' ? 'stopped' : 'failed';
+    text = `Task${tk[1] === 'finished' ? '' : ' ' + esc(tk[1])} · ${esc(tk[2])}`;
+    if (id && (tasks || []).some((t) => t.id === id)) href = '#/tasks/' + esc(id);
+  } else if (m.auto === 'Research finished') {
+    const msgs = (chatCur && chatCur.messages) || [];
+    let r = null; for (let k = i - 1; k >= 0; k--) if (msgs[k].research) { r = msgs[k]; break; }
+    const q = r && r.question;
+    text = 'Research' + (q ? ' · ' + esc(q) : '');
+    if (r && typeof chatRsPane === 'function' && chatRsPane()) href = chatRsHref(r.id);
+  }
+  return `<div class="pj-auto pj-lab up"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(icon)}${href ? `<a href="${href}">${text}</a>` : `<span>${text}</span>`}</div>`;
 }
 // One line per thread an answer started: title and whether it is still answering; it opens the thread in the pane.
 function pjThreadCards(ids) {
@@ -284,7 +325,9 @@ function pjThreadCards(ids) {
     const c = pjConvs.find((x) => x.id === id);
     const href = pjWide() ? `#/projects/${pid}/pane/${id}` : `#/projects/${pid}/chats/${id}`;
     const busy = !!(c && c.busy);
-    return `<div class="pj-tline pj-thline" data-thread="${esc(id)}"><span class="pj-curve" aria-hidden="true"></span><a class="pj-ttitle" href="${href}">${esc(c ? c.title : 'Thread')}</a>${statusIcon(busy ? 'work' : 'done', busy ? 'Working' : 'Done')}</div>`;
+    const mine = (tasks || []).filter((t) => t.chat_id === id).sort((a, b) => new Date(a.created) - new Date(b.created));
+    const working = mine.filter((t) => WORKING.includes(t.status)).length;
+    return `<div class="pj-tline pj-thline pj-lab dn" data-thread="${esc(id)}"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(busy || working ? 'work' : 'done', busy || working ? 'Working' : 'Done')}<a class="pj-ttitle" href="${href}">Started thread · ${esc(c ? c.title : 'Thread')}</a>${pjBar(mine.map((t) => (WORKING.includes(t.status) ? 'work' : RESTING.includes(t.status) ? 'done' : 'todo')))}</div>`;
   }).join('');
   return `<div class="pj-cards-under">${html}</div>`;
 }
@@ -347,9 +390,9 @@ function pjPlannerFix(m) {
 function pjStrip(subs, cls = 'strip') {
   return subs && subs.length ? `<span class="${cls}" aria-hidden="true">${subs.map((s) => `<i class="seg s-${esc(s)}"></i>`).join('')}</span>` : '';
 }
-function pjTaskMeta(t) {
+function pjTaskMeta(t, cnt = true) {
   const bits = [statusWord(t)];
-  if (t.total && ACTIVE.includes(t.status)) bits.push(`${t.done} of ${t.total} subtasks`);
+  if (cnt && t.total && ACTIVE.includes(t.status)) bits.push(`${t.done} of ${t.total} subtasks`);
   if (t.round > 1) bits.push('request ' + t.round);
   return bits.join(' · ');
 }
@@ -562,16 +605,16 @@ function renderProjectPage() {
   }
   document.title = pageTitle(p.name);
   $('pj-name').textContent = p.name;
-  setHTML('pj-switch', (projects || []).map((q) => `<option value="${esc(q.id)}" ${q.id === p.id ? 'selected' : ''}>${esc(q.name)}</option>`).join('') + '<option value="">All projects…</option>');
-  $('pj-set-btn').classList.toggle('hidden', !pjCanEdit(p)); $('pj-stash-btn').classList.toggle('hidden', !pjIsOwner(p));
-  setHTML('pj-sub', `${p.files} file${p.files === 1 ? '' : 's'}${pjIsOwner(p) ? (p.shared_with ? ` · <span class="pill share-pill">Shared with ${p.shared_with}</span>` : '') : ` · <span class="pill share-pill">Shared by ${esc(p.shared_by || 'the owner')} · can ${p.role}</span>`}${p.test_command ? ` · tests <code>${esc(p.test_command)}</code>` : ''}${p.git_url ? ` · git → <code>${esc(p.git_branch)}</code>${p.last_push ? ' · pushed ' + ago(p.last_push) : ''}` : ''}`);
+  // The header stays one slim row: the name opens the project's menu, and the file count, test command and git branch are its tooltip.
+  $('pj-name-btn').title = `${p.files} file${p.files === 1 ? '' : 's'}${p.test_command ? ` · tests ${p.test_command}` : ''}${p.git_url ? ` · git → ${p.git_branch}${p.last_push ? ' · pushed ' + ago(p.last_push) : ''}` : ''}`;
+  setHTML('pj-sub', pjIsOwner(p) ? (p.shared_with ? `<span class="pill share-pill">Shared with ${p.shared_with}</span>` : '') : `<span class="pill share-pill">Shared by ${esc(p.shared_by || 'the owner')} · can ${p.role}</span>`);
   const c = projectCounts(p.id);
   $('pj-threads-n').textContent = c.waiting || '';
   $('pj-threads-n').classList.toggle('hidden', !c.waiting);
   $('pj-threads-btn').setAttribute('aria-expanded', String(pjPanelOpen));
   $('pj-threads-btn').classList.toggle('on', pjPanelOpen);
-  $('pj-download').href = `/api/projects/${encodeURIComponent(p.id)}/download`;
   $('pj-conv').classList.remove('gone'); setHTML('pj-gone', '');
+  if (typeof chatTopSync === 'function') chatTopSync();
   const sig = pjCardsSigFor();
   if (sig !== pjCardsSig) { pjCardsSig = sig; if (chatCur && chatShows(chatCur.id)) chatRender(); } // the task cards under the messages follow the tasks
   if (!paneTask && pjTabNow() === 'threads') { setHTML('pj-threads', renderPjPanel(p)); pjArtsArrows(); }
@@ -582,6 +625,7 @@ function renderProjectPage() {
 
 function setPjPanel(open) {
   if (!open && paneTask) { pjPanelOpen = false; location.hash = '#/projects/' + pageArg; return; } // closing the pane closes the task in it
+  if (!open && paneRes !== null && page === 'project') { pjPanelOpen = false; location.hash = '#/projects/' + pageArg; return; }
   if (!open && paneChatSide) { pjPanelOpen = false; location.hash = '#/projects/' + pageArg; return; } // closing the pane closes the thread in it; the project chat stays
   pjPanelOpen = open;
   if (pjWide()) { try { localStorage.setItem('pj-panel', open ? '1' : '0'); } catch (e) {} }
@@ -589,7 +633,7 @@ function setPjPanel(open) {
   if (open && !pjWide()) $('pj-panel-close').focus();
 }
 const PJ_W_LIST = { key: 'outpost.pjPanelW', def: 380, min: 280, max: 760 };
-const PJ_W_TASK = { key: 'outpost.pjTaskW', def: 640, min: 380, max: 1200 }; // a task in the pane has its own, wider width
+const PJ_W_TASK = { key: 'outpost.pjTaskW', def: 640, frac: 0.6, min: 380, max: 1200 }; // a task or thread in the pane gets most of the room: 60% until the person drags it
 const pjResizer = sideResizer({ wrap: $('pj-wrap'), panel: $('pj-panel'), cssVar: '--pj-panel-w', ...PJ_W_LIST, label: 'Resize the project pane' });
 
 // ---------- the pane's tabs and a task inside it ----------
@@ -625,7 +669,9 @@ function pjPlaceTask() {
   if (page !== 'project') pjRouteFor = '';
 }
 function pjPaneChrome() {
-  const inTask = !!paneTask, inChat = !!paneChatSide, inSub = inTask || inChat; // a task or a conversation open in the pane
+  const inTask = !!paneTask, inChat = !!paneChatSide, inRes = page === 'project' && paneRes !== null && !inTask && !inChat, inSub = inTask || inChat || inRes; // a task, a conversation or the project chat's research open in the pane
+  $('pj-rs').classList.toggle('hidden', !inRes);
+  if (inRes && typeof chatPaneRender === 'function') chatPaneRender();
   $('pj-wrap').classList.toggle('pane-task', inSub);
   $('pj-wrap').classList.toggle('pane-chat', inChat);
   pjFrame(inChat ? paneChatSide : '');
@@ -640,7 +686,7 @@ function pjPaneChrome() {
   $('pj-threads').classList.toggle('hidden', inSub || pjTabNow() !== 'threads');
   $('pj-context').classList.toggle('hidden', inSub || pjTabNow() !== 'context');
   ['threads', 'context'].forEach((k) => { const b = $('pj-tab-' + k); b.setAttribute('aria-selected', String(pjTabNow() === k)); b.tabIndex = pjTabNow() === k ? 0 : -1; b.classList.toggle('on', pjTabNow() === k); });
-  $('pj-panel').setAttribute('aria-label', inChat ? 'Thread' : inTask ? 'Task' : pjTabNow() === 'context' ? 'Context' : 'Threads');
+  $('pj-panel').setAttribute('aria-label', inRes ? 'Research' : inChat ? 'Thread' : inTask ? 'Task' : pjTabNow() === 'context' ? 'Context' : 'Threads');
   pjResizer.use(inSub ? PJ_W_TASK : PJ_W_LIST);
   pjResizer.refresh();
 }
@@ -784,9 +830,8 @@ $('pj-wrap').addEventListener('click', (e) => {
 });
 $('pj-panel-close').onclick = () => { setPjPanel(false); $('pj-threads-btn').focus(); };
 $('pj-menu').onclick = openSide;
-$('pj-switch').onchange = (e) => { location.hash = e.target.value ? '#/projects/' + e.target.value : '#/projects'; };
 document.addEventListener('keydown', (e) => { // Esc in the pane goes back from an open task or conversation to the list
-  if (e.key === 'Escape' && !e.defaultPrevented && page === 'project' && (paneTask || paneChatSide) && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/projects/' + pageArg;
+  if (e.key === 'Escape' && !e.defaultPrevented && page === 'project' && (paneTask || paneChatSide || paneRes !== null) && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/projects/' + pageArg;
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && page === 'project' && pjPanelOpen && !pjWide() && !document.querySelector('.overlay:not(.hidden)')) setPjPanel(false);
@@ -802,7 +847,6 @@ function renderPjFiles(p) {
     ${files.length ? `<ul class="pj-files">${files.map((f) => `<li><a href="#" class="mono" data-act="proj-file" data-path="${esc(f.path)}">${esc(f.path)}</a><span class="muted">${bytes(f.bytes)}</span></li>`).join('')}</ul>${total > files.length ? `<p class="hint">Showing the first ${files.length}. The .zip has them all.</p>` : ''}` : '<p class="hint">No files yet. The first task writes them.</p>'}`);
 }
 function openPjFiles() { const p = projectById(pageArg); if (!p) return; $('pj-files-zip').href = `/api/projects/${encodeURIComponent(p.id)}/download`; renderPjFiles(p); openModal('modal-pj-files'); }
-$('pj-files-btn').onclick = openPjFiles;
 
 function openPjSettings(id = pageArg, focus) {
   const p = projectById(id); if (!p) return;
@@ -841,7 +885,7 @@ function openPjSettings(id = pageArg, focus) {
       <label class="toggle"><input type="checkbox" data-pf="cg_pr" data-id="${esc(p.id)}"> also open a GitHub pull request (needs an HTTPS token)</label>
       <p><button type="button" class="small primary" data-act="project-git-connect" data-id="${esc(p.id)}">Connect repository</button></p>
     </div>` : ''}
-    <h4 class="pj-h4">Project chat</h4><p class="hint">The project chat is answered by the planner chosen above (or, if left on default, the default planner in Settings → Tasks). With Claude or OpenRouter each answer is a small paid call, shown on the Spending page as "${esc(p.name)} · project chat".</p>
+    <h4 class="pj-h4">Project chat</h4><p class="hint">The project chat is answered by the planner chosen above (or, if left on default, the default planner in Settings → Tasks). With Claude or OpenRouter each answer is a small paid call, shown on the Usage page as "${esc(p.name)} · project chat".</p>
     <button class="small" data-act="proj-chat-clear" data-id="${esc(p.id)}">Clear project chat…</button>
     <div class="modal-foot">${pjIsOwner(p) ? `<button class="danger" data-act="project-delete" data-id="${esc(p.id)}">Delete project…</button>` : ''}<span class="spacer"></span><button data-close>Cancel</button><button class="primary" data-act="project-save" data-id="${esc(p.id)}">Save</button></div>`);
   // The dialog body is built here, after the page-load binding of [data-close], so bind Cancel now.
@@ -861,7 +905,6 @@ function openPjSettings(id = pageArg, focus) {
   openModal('modal-pj-settings');
   if (focus) { const el = $(focus === 'name' ? 'pj-edit-name' : 'pj-edit-instr'); el.focus(); if (focus === 'name') el.select(); }
 }
-$('pj-set-btn').onclick = () => openPjSettings();
 
 function openPjArts() {
   const arts = (pjData && pjData.artifacts) || [];
@@ -971,7 +1014,7 @@ async function projectAction(act, el) {
 async function projPageAction(act, el) {
   const id = el.dataset.id;
   switch (act) {
-    case 'proj-new': npGit(false); openModal('modal-newproj'); return;
+    case 'proj-new': npGit(false); npFiles = []; npFilesDraw(); openModal('modal-newproj'); $('np-name').focus(); return;
     case 'proj-planner-pick': openPjSettings(id); return;
     case 'proj-planner-settings':
       location.hash = '#/settings';
@@ -993,7 +1036,7 @@ async function projPageAction(act, el) {
     case 'proj-res-back': pjView = ''; renderProjectPage(); return;
     case 'proj-fold': pjFold(el.dataset.key); renderProjectPage(); return;
     case 'proj-arts-scroll': { const r = $('pj-arts-row'); if (r) r.scrollBy({ left: +el.dataset.dir * Math.max(160, r.clientWidth - 80), behavior: 'smooth' }); return; }
-    case 'proj-stash': $('pj-stash-btn').click(); return;
+    case 'proj-stash': openPjStash(); return;
     case 'proj-ctx-fold': { const k = el.dataset.key; if (pjCtxFolded.has(k)) pjCtxFolded.delete(k); else pjCtxFolded.add(k); try { localStorage.setItem('outpost.pjCtxFolded', JSON.stringify([...pjCtxFolded])); } catch (e) { /* only for this visit */ } renderProjectPage(); return; }
     case 'proj-ctx-dir': { const d = el.dataset.path; if (pjCtx.openDirs.has(d)) pjCtx.openDirs.delete(d); else pjCtx.openDirs.add(d); renderProjectPage(); return; }
     case 'proj-ctx-instr': pjCloseAddMenu(); openPjEdit(pageArg); setTimeout(() => $('pj-edit-instr') && $('pj-edit-instr').focus(), 0); return;
@@ -1029,7 +1072,7 @@ async function projPageAction(act, el) {
     }
     case 'proj-file': await openPjFile(el.dataset.path, el.dataset.line); return;
     case 'proj-chat-stop': if (chatCur) { await post(`/api/chats/${encodeURIComponent(chatCur.id)}/stop`); chatLoad(chatCur.id); } return;
-    case 'proj-open-stash': $('pj-stash-btn').click(); return;
+    case 'proj-open-stash': openPjStash(); return;
     case 'proj-chat-clear': closeModal('modal-pj-settings'); await pjClearConv(id); return;
     case 'proj-edit': closeModal('modal-pj-files'); openPjEdit(id); return;
   }
@@ -1038,15 +1081,33 @@ async function projPageAction(act, el) {
 // The git fields stay out of sight until asked for: most projects start as an empty folder.
 function npGit(on) { $('np-git').classList.toggle('hidden', !on); $('np-git-show').classList.toggle('hidden', on); $('np-git-show').setAttribute('aria-expanded', String(on)); if (on) $('np-url').focus(); }
 $('np-git-show').onclick = () => npGit(true);
+// Context for a new project: files and folders that are uploaded to it once it exists (its Artifacts, as a drop on the project's pane does).
+let npFiles = [];
+function npFilesDraw() {
+  const size = npFiles.reduce((n, f) => n + f.size, 0);
+  setHTML('np-files', npFiles.length ? `<span>${npFiles.length} file${npFiles.length === 1 ? '' : 's'} · ${bytes(size)}</span> <span class="muted np-names">${esc(npFiles.slice(0, 4).map((f) => f.webkitRelativePath || f.name).join(', '))}${npFiles.length > 4 ? ' and ' + (npFiles.length - 4) + ' more' : ''}</span> <button type="button" class="link-btn" id="np-clear">Remove</button>` : '');
+  $('np-drop').classList.toggle('has', npFiles.length > 0);
+}
+function npFilesAdd(list) { const have = new Set(npFiles.map((f) => (f.webkitRelativePath || f.name) + ':' + f.size)); [...list].forEach((f) => { const k = (f.webkitRelativePath || f.name) + ':' + f.size; if (!have.has(k)) { have.add(k); npFiles.push(f); } }); npFilesDraw(); }
+$('np-add').onclick = $('np-add2').onclick = () => $('np-file').click();
+$('np-file').onchange = (e) => { npFilesAdd(e.target.files); e.target.value = ''; };
+$('np-files').onclick = (e) => { if (e.target.id === 'np-clear') { npFiles = []; npFilesDraw(); } };
+$('np-ctx').addEventListener('dragover', (e) => { if (![...e.dataTransfer.types || []].includes('Files')) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; $('np-drop').classList.add('drop-on'); });
+$('np-ctx').addEventListener('dragleave', () => $('np-drop').classList.remove('drop-on'));
+$('np-ctx').addEventListener('drop', async (e) => { e.preventDefault(); e.stopPropagation(); $('np-drop').classList.remove('drop-on'); try { npFilesAdd(await dropFiles(e.dataTransfer)); } catch (x) { toast(x.message, 5000); } });
 $('np-go').onclick = async () => {
   const err = $('np-err'); err.classList.add('hidden');
   $('np-go').disabled = true; $('np-go').textContent = $('np-url').value.trim() ? 'Cloning…' : 'Creating…';
   try {
     const r = await post('/api/projects', { name: $('np-name').value, git_url: $('np-url').value.trim(), git_branch: $('np-branch').value.trim(), git_token: $('np-token').value, git_ssh_key: $('np-key').value,
       test_command: $('np-test').value, git_push: $('np-push').checked, git_pr: $('np-pr').checked });
-    ['np-name', 'np-url', 'np-branch', 'np-token', 'np-key', 'np-test'].forEach((i) => { $(i).value = ''; });
-    $('np-push').checked = $('np-pr').checked = false;
-    closeModal('modal-newproj'); toast('Project created');
+    // The project exists from here on: what could not be added to it is said, and the project still opens.
+    const goal = $('np-goal').value.trim(), files = npFiles; let left = '';
+    if (r && r.id && goal) { try { await post('/api/projects/' + encodeURIComponent(r.id), { instructions: goal }); } catch (e) { left = 'its instructions were not saved (' + e.message + ')'; } }
+    if (r && r.id && files.length) { $('np-go').textContent = 'Adding files…'; try { await pjArtUpload(r.id, files); } catch (e) { left = (left ? left + ' and ' : '') + 'the files were not added (' + e.message + ')'; } }
+    ['np-name', 'np-goal', 'np-url', 'np-branch', 'np-token', 'np-key', 'np-test'].forEach((i) => { $(i).value = ''; });
+    $('np-push').checked = $('np-pr').checked = false; npFiles = []; npFilesDraw();
+    closeModal('modal-newproj'); toast(left ? 'Project created, but ' + left : 'Project created', left ? 7000 : undefined);
     await refresh();
     if (r && r.id) location.hash = '#/projects/' + r.id;
   } catch (e) { err.textContent = e.message; err.classList.remove('hidden'); }
@@ -1083,19 +1144,28 @@ function openProjMenu(id, x, y, from) {
   const item = (act, text, extra = '') => `<button role="menuitem" tabindex="-1" data-pctx="${act}" ${extra}>${text}</button>`;
   const m = $('proj-ctx');
   const own = pjIsOwner(p), edit = pjCanEdit(p);
+  // One menu everywhere (the name in the project's header, a right-click on its card or pin). A letter beside an item runs it while the menu is open.
+  const here = page === 'project' && pageArg === id; // Files and the like open on the project's own page
+  const k = (key) => `<span class="kbd">${key}</span>`;
   m.innerHTML = [
-    item('open-tab', 'Open in new tab'),
-    edit ? item('settings', 'Settings…<span class="kbd">F2</span>') : '',
-    own ? item('pin', p.pinned ? 'Unpin from sidebar' : 'Pin to sidebar') : '',
+    own ? item('pin', (p.pinned ? 'Unpin' : 'Pin') + k('P'), 'data-key="p"') : '',
+    edit ? item('rename', 'Rename…' + k('R'), 'data-key="r"') : '',
+    edit ? item('settings', 'Instructions…' + k('I'), 'data-key="i"') : '',
+    edit ? item('settings-all', 'Settings…' + k('S'), 'data-key="s"') : '',
     own ? item('share', 'Share…') : '',
     '<hr>',
-    item('new-task', 'New task in this project'),
-    own ? item('duplicate', 'Duplicate') : '',
-    item('copy-link', 'Copy link'),
+    here ? item('files', 'Files' + k('F'), 'data-key="f"') : '',
+    here && typeof chatCur !== 'undefined' && chatCur && chatShows(chatCur.id) && (chatCur.messages || []).length ? item('export', 'Export project chat…') : '',
+    here && own ? item('stash', 'Searchable files') : '',
     item('download', 'Download files (.zip)'),
+    here ? '' : item('open-tab', 'Open in new tab'),
+    here ? '' : item('new-task', 'New task in this project'),
+    item('copy-link', 'Copy link'),
+    own ? item('duplicate', 'Duplicate' + k('D'), 'data-key="d"') : '',
     '<hr>',
     item('clear-chat', 'Clear project chat…'),
-    own ? item('delete', 'Delete…<span class="kbd">Del</span>', 'class="danger"') : '',
+    own ? item('delete', 'Delete…' + k('Del'), 'class="danger" data-key="delete"') : '',
+    here ? '<hr>' + item('all', 'All projects') : '',
   ].join('');
   m.setAttribute('aria-label', `Actions for ${p.name}`);
   m.classList.remove('hidden');
@@ -1119,7 +1189,7 @@ function closeProjMenu(restoreFocus = true) {
 function projMenuMarks() {
   document.querySelectorAll('[data-proj]').forEach((el) => el.classList.toggle('menu-open', el.dataset.proj === ctxProjId));
   document.querySelectorAll('[data-proj-menu]').forEach((b) => b.setAttribute('aria-expanded', String(b.dataset.projMenu === ctxProjId)));
-  $('pj-ctx-btn').setAttribute('aria-expanded', String(!!ctxProjId && ctxProjId === pageArg && page === 'project'));
+  $('pj-name-btn').setAttribute('aria-expanded', String(!!ctxProjId && ctxProjId === pageArg && page === 'project'));
 }
 const projLink = (id) => location.origin + location.pathname + '#/projects/' + id;
 
@@ -1131,7 +1201,7 @@ async function deleteProject(id) {
 
 async function runProjMenu(act, id) {
   const p = projectById(id);
-  closeProjMenu(!['settings', 'duplicate', 'share'].includes(act));
+  closeProjMenu(!['settings', 'settings-all', 'rename', 'files', 'duplicate', 'share'].includes(act));
   if (!p) return;
   try {
     switch (act) {
@@ -1147,6 +1217,12 @@ async function runProjMenu(act, id) {
       case 'copy-link': await copyText(projLink(id)); toast('Link copied'); break;
       case 'download': location.href = `/api/projects/${encodeURIComponent(id)}/download`; break;
       case 'settings': openPjSettings(id, 'instr'); break;
+      case 'rename': openPjSettings(id, 'name'); break;
+      case 'settings-all': openPjSettings(id); break;
+      case 'files': openPjFiles(); break;
+      case 'stash': openPjStash(); break;
+      case 'all': location.hash = '#/projects'; break;
+      case 'export': openModal('modal-chat-export'); break;
       case 'clear-chat': await pjClearConv(id); break;
       case 'delete': await deleteProject(id); break;
     }
@@ -1201,20 +1277,26 @@ function openPjDup(p) {
     });
   });
   document.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-proj-menu], #pj-ctx-btn');
+    const b = e.target.closest('[data-proj-menu], #pj-name-btn');
     if (!b) return;
     e.preventDefault(); e.stopPropagation();
     const id = b.dataset.projMenu || pageArg;
     if (ctxProjId === id) { closeProjMenu(); return; }
     const r = b.getBoundingClientRect();
-    openProjMenu(id, b.id === 'pj-ctx-btn' ? r.right - 220 : r.left, r.bottom + 4, b);
+    openProjMenu(id, r.left, r.bottom + 4, b);
   }, true);
   m.addEventListener('click', (e) => {
     const b = e.target.closest('[data-pctx]');
     if (b) runProjMenu(b.dataset.pctx, ctxProjId);
   });
   menuKeys(m, closeProjMenu);
-  document.addEventListener('pointerdown', (e) => { if (ctxProjId && !m.contains(e.target) && !e.target.closest('[data-proj-menu], #pj-ctx-btn')) closeProjMenu(false); });
+  m.addEventListener('keydown', (e) => { // the letter shown beside an item
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const key = e.key === 'Backspace' ? 'delete' : e.key.toLowerCase();
+    const b = [...m.querySelectorAll('[data-key]')].find((x) => x.dataset.key === key);
+    if (b) { e.preventDefault(); b.click(); }
+  });
+  document.addEventListener('pointerdown', (e) => { if (ctxProjId && !m.contains(e.target) && !e.target.closest('[data-proj-menu], #pj-name-btn')) closeProjMenu(false); });
   $('side-scroll').addEventListener('scroll', () => closeProjMenu(false));
   window.addEventListener('resize', () => closeProjMenu(false));
   window.addEventListener('hashchange', () => closeProjMenu(false));

@@ -371,7 +371,7 @@ func (req *chatReq) checked(c *Controller) ([]llmImage, error) {
 		return nil, err
 	}
 	if len(req.Docs) > 0 && req.Text == "" && len(req.Images) == 0 {
-		req.Text = "Read the attached document and summarise it."
+		req.Text = "Read the attached document and summarize it."
 	}
 	if len(req.Images) == 0 {
 		return nil, nil
@@ -434,10 +434,8 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		ch.RunCode = c.runCodeDefault(ch.Owner)
 	}
 	ch.NetOpen = req.NetOpen && c.ownNetMode() == ownNetChat
-	if req.Instructions != nil {
+	if req.Instructions != nil { // the person's own instructions are not copied in: chatSystemPromptIn adds them to every chat
 		ch.Instructions = clipChatInstructions(*req.Instructions)
-	} else {
-		ch.Instructions, _, _ = c.prefsFor(ch.Owner)
 	}
 	c.chatMu.Lock()
 	if err := c.chatRoomLocked(ch.Owner, ch.ParentID != ""); err != nil {

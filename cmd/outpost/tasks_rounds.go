@@ -219,7 +219,7 @@ func (c *Controller) handleUndoRound(w http.ResponseWriter, r *http.Request) {
 	}
 	t.mu.Lock()
 	t.Touched = nil
-	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Undid request " + strconv.Itoa(n) + ": " + strconv.Itoa(restored) + " file(s) put back as they were before it."})
+	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: "Undid request " + strconv.Itoa(n) + ": " + countOf(restored, "file") + " put back to the state before it."})
 	t.ResultBytes = 0
 	t.mu.Unlock()
 	t.logf("info", "Undid request %d (%d files).", n, restored)

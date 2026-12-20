@@ -1,5 +1,5 @@
 'use strict';
-// Chat polish: export a chat (Markdown, text, print to PDF), personas (named instructions to start a chat from),
+// Chat polish: export a chat (Markdown, text, print to PDF), 
 // and Compare (one prompt to two nodes, answers side by side). Loaded after chat.js and chatskills.js.
 // No inline styles or scripts (the CSP forbids them); the print view is a hidden #chat-print block that CSS shows only when printing.
 
@@ -68,58 +68,6 @@ $('chat-export-btn').onclick = () => openModal('modal-chat-export');
 $('exp-md').onclick = () => { chatDownload(chatSlug() + '.md', chatExportMarkdown(), 'text/markdown'); closeModal('modal-chat-export'); toast('Saved ' + chatSlug() + '.md'); };
 $('exp-txt').onclick = () => { chatDownload(chatSlug() + '.txt', chatExportText(), 'text/plain'); closeModal('modal-chat-export'); toast('Saved ' + chatSlug() + '.txt'); };
 $('exp-pdf').onclick = () => { closeModal('modal-chat-export'); chatPrint(); };
-
-// ---------- personas ----------
-let personas = [];
-async function loadPersonas() {
-  try { personas = (await api('/api/settings')).chat_personas || []; } catch (e) { personas = []; }
-  drawPersonas();
-}
-function drawPersonas(sel) {
-  const el = $('chat-persona');
-  setHTML('chat-persona', `<option value="">${personas.length ? 'Start from a persona…' : 'No personas saved yet'}</option>` +
-    personas.map((p) => `<option value="${esc(p.id)}" ${sel === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join(''));
-  el.disabled = !personas.length;
-  $('chat-persona-del').classList.toggle('hidden', !sel);
-}
-async function savePersonas(list, sel, msg) {
-  try {
-    const r = await post('/api/settings', { chat_personas: list });
-    personas = r && r.chat_personas ? r.chat_personas : (await api('/api/settings')).chat_personas || [];
-    drawPersonas(sel && personas.find((p) => p.id === sel) ? sel : '');
-    toast(msg);
-  } catch (e) { toast(e.message); }
-}
-$('chat-instr-btn').addEventListener('click', () => { $('chat-persona-new').classList.add('hidden'); loadPersonas(); });
-$('chat-persona').onchange = () => {
-  const p = personas.find((x) => x.id === $('chat-persona').value);
-  $('chat-persona-del').classList.toggle('hidden', !p);
-  if (p) $('chat-instr-text').value = p.text;
-};
-$('chat-persona-save').onclick = () => {
-  if (!$('chat-instr-text').value.trim()) { toast('Write the instructions first, then save them as a persona'); $('chat-instr-text').focus(); return; }
-  const cur = personas.find((x) => x.id === $('chat-persona').value);
-  $('chat-persona-name').value = cur ? cur.name : '';
-  $('chat-persona-new').classList.remove('hidden');
-  $('chat-persona-name').focus();
-};
-$('chat-persona-cancel').onclick = () => $('chat-persona-new').classList.add('hidden');
-$('chat-persona-ok').onclick = async () => {
-  const name = $('chat-persona-name').value.trim(), text = $('chat-instr-text').value.trim();
-  if (!name) { $('chat-persona-name').focus(); return; }
-  const same = personas.find((p) => p.name.toLowerCase() === name.toLowerCase());
-  const list = same ? personas.map((p) => (p === same ? { ...p, text } : p)) : personas.concat([{ id: '', name, text }]);
-  $('chat-persona-new').classList.add('hidden');
-  await savePersonas(list, same && same.id, same ? `Updated “${name}”` : `Saved “${name}”`);
-  const now = personas.find((p) => p.name.toLowerCase() === name.toLowerCase());
-  if (now) drawPersonas(now.id);
-};
-$('chat-persona-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('chat-persona-ok').click(); } });
-$('chat-persona-del').onclick = async () => {
-  const p = personas.find((x) => x.id === $('chat-persona').value);
-  if (!p || !await askConfirm(`Delete the persona “${p.name}”? Chats that already use its text keep it.`)) return;
-  await savePersonas(personas.filter((x) => x !== p), '', 'Persona deleted');
-};
 
 // ---------- compare ----------
 let cmpId = null, cmpTimer = null;

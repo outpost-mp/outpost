@@ -1,6 +1,6 @@
 'use strict';
 // First-run setup wizard (setup_wizard.go). Shown once to an admin after the first password is chosen on a fresh
-// controller, and again on request from Settings → Display and alerts. Six short steps; the password (step 1) is
+// controller, and again on request from Settings → Storage and backup. Six short steps; the password (step 1) is
 // the existing first-run screen, every later step can be skipped, and Finish later closes it from any step. It
 // has no settings of its own: each step writes one that already exists (POST /api/settings), so everything here
 // can be changed later in Settings. Plain script, loads after dialogs.js (it shares the Add node join code).
@@ -187,7 +187,7 @@ function wizSummary() {
       ${line(4, ready.length > 0, ready.length ? `A model is ready on ${esc(ready.slice(0, 3).map(nodeName).join(', '))}` : 'No model ready yet')}
       ${line(5, w.done.has(5), `Updates: ${{ off: 'off', check: 'checked', install: 'checked and installed' }[w.upd]}; phoning home blocked ${{ off: 'never', on: 'always', chat: 'per chat' }[w.own]}${w.localOnly ? '; local-only mode on' : ''}`)}
     </ul>
-    <p class="hint u4">Run setup again any time from Settings → Display and alerts. Add people from the Users page.</p>
+    <p class="hint u4">Run setup again any time from Settings → Storage and backup. Add people from the Users page.</p>
     <div class="wz-foot"><button type="button" data-wz="users">Invite people</button><span class="spacer"></span><button type="button" class="primary" data-wz="chat">Start a chat</button></div>`;
 }
 function wizRender() {
@@ -268,7 +268,7 @@ $('wizard').addEventListener('click', async (e) => {
   }
   if (act === 'certfile') { wiz.pemFor = t.dataset.for; $('wz-pem-file').value = ''; $('wz-pem-file').click(); return; }
   if (act === 'cert') {
-    // The same upload as Settings → Security → HTTPS certificate (POST /api/tls); it takes effect at once.
+    // The same upload as Settings → Security → Advanced → HTTPS certificate (POST /api/tls); it takes effect at once.
     const cert = $('wz-cert-pem').value.trim(), key = $('wz-key-pem').value.trim();
     if (!cert || !key) { toast('Paste or choose both the certificate and its private key'); return; }
     t.disabled = true;

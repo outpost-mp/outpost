@@ -1,6 +1,6 @@
 'use strict';
 // Connectors: outside MCP servers a chat can use (server side: connectors.go).
-// Settings → API keys → Connectors is for admins; the chat's ＋ menu lets anyone switch on the ones they may use.
+// Settings → Connections → Connectors is for admins; the chat's ＋ menu lets anyone switch on the ones they may use.
 
 let cnPending = [];       // connectors chosen before the chat exists
 let cnMine = null;        // [{id, name, tools, error}] this person may use; null = not loaded yet

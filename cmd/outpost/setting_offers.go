@@ -88,8 +88,8 @@ var settingOffers = []offerDef{
 		about:  "searching the web for current events, prices, versions, or names you do not know",
 		why:    "Web search is off, so this could not be looked up.",
 		label:  "Turn on web search",
-		where:  "Settings → Tasks → Planner → Let chats search the web",
-		link:   "set-tasks#set-chatweb",
+		where:  "Settings → Chat → Let chats search the web",
+		link:   "set-chat#set-chatweb",
 		admin:  true,
 		chatOK: true, projOK: true,
 		off: func(c *Controller, _ offerScope) bool {
@@ -100,9 +100,9 @@ var settingOffers = []offerDef{
 		hint: func(c *Controller) string {
 			switch webSearchWithOnApply(c) {
 			case "":
-				return "Chats and project conversations may search the web. Searches use Claude (about $0.01 each, counted in Spending)."
+				return "Chats and project conversations may search the web. Searches use Claude (about $0.01 each, counted in Usage)."
 			case "openrouter":
-				return "Chats and project conversations may search the web. Searches use OpenRouter (a few cents at most, counted in Spending)."
+				return "Chats and project conversations may search the web. Searches use OpenRouter (a few cents at most, counted in Usage)."
 			}
 			return "Chats and project conversations may search the web with the built-in free search."
 		},
@@ -174,8 +174,8 @@ var settingOffers = []offerDef{
 		about:  "checking the cluster (nodes, loaded models, tasks, speed estimates) and, for admins, loading or unloading a model, with tools",
 		why:    "Cluster tools are off, so the nodes, models and tasks could not be checked.",
 		label:  "Turn on cluster tools",
-		where:  "Settings → Tasks → Planner → Let chats use cluster tools",
-		link:   "set-tasks#set-clustertools",
+		where:  "Settings → Chat → Let chats use cluster tools",
+		link:   "set-chat#set-clustertools",
 		admin:  true,
 		chatOK: true, projOK: true,
 		off: func(c *Controller, _ offerScope) bool { return !c.clusterToolsOn() },
@@ -195,8 +195,8 @@ var settingOffers = []offerDef{
 		about:  "using, making and saving skills (instructions for particular jobs, such as making pictures or 3D models)",
 		why:    "Skills are off, so no skill could be used or saved.",
 		label:  "Turn on skills",
-		where:  "Settings → Tasks → Planner → Let chats use skills",
-		link:   "set-tasks#set-chatskills",
+		where:  "Settings → Chat → Let chats use skills",
+		link:   "set-chat#set-chatskills",
 		admin:  true,
 		chatOK: true, projOK: true,
 		off: func(c *Controller, _ offerScope) bool { return !c.skillsOn() },
@@ -246,8 +246,8 @@ var settingOffers = []offerDef{
 		about:    "reaching an outside service (a notes app, a home automation hub, another MCP server) through a connector; none is set up yet",
 		why:      "No connector is set up, so no outside service could be reached.",
 		label:    "Open Connectors in Settings",
-		where:    "Settings → API keys → Connectors",
-		link:     "set-keys#cn-card",
+		where:    "Settings → Connections → Connectors",
+		link:     "set-conn#cn-card",
 		linkOnly: true,
 		admin:    true,
 		chatOK:   true, projOK: true,

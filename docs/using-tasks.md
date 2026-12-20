@@ -34,8 +34,8 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
 ## Working with tasks
 
 The web UI is laid out like a chat app. The sidebar lists your tasks and chats in groups; a task in a project shows the
-project name on its second line. Pinned tasks sit above the groups. When two neighbouring rows share a title (re-runs of a saved task, say), each shows a short time on its right ("2:14 PM", "Mon", "Dec 3") so you can tell them apart. Inside each group, tasks that are working, waiting or failed come first; finished tasks and idle chats follow newest first under **Today**, **Yesterday**, **Previous 7 days**, **Previous 30 days** and **Older** (no headings when they are all from one day). The top of the sidebar is one boxed **＋ New** button. It opens a small menu: **New chat**, **New project**, **New image** and **New 3D model**. A task is a mode of a chat now: see *Tasks from a chat* below. Under it are plain rows for **Chat**, **Projects** (with your pinned projects under it) and **Scheduled**.
-**Nodes** and **Models** have their own rows under **Cluster**, just below Scheduled (Nodes shows an offline count and an update badge). The bottom of the sidebar is one account row: your initial, your Outpost name and how many nodes are online ("12 of 14 nodes online", with an amber dot when any is offline; the Nodes badge reads "2 off"). Click it (or press Esc to close) for the menu: cluster status, **Spending**, **Settings**, **Users** (admins only), the version, **Search**, the license and source links, and **Sign out**.
+project name on its second line. Pinned tasks sit above the groups. When two neighbouring rows share a title (re-runs of a saved task, say), each shows a short time on its right ("2:14 PM", "Mon", "Dec 3") so you can tell them apart. Inside each group, tasks that are working, waiting or failed come first; finished tasks and idle chats follow newest first under **Today**, **Yesterday**, **Previous 7 days**, **Previous 30 days** and **Older** (no headings when they are all from one day). The top of the sidebar is one boxed **＋ New** button. It opens a small menu: **New chat** and **New project**. Images and 3D models start from the **＋** menu in a chat (**Make an image**, **Make a 3D model**) or from Ctrl+K. A task is a mode of a chat now: see *Tasks from a chat* below. Under it are plain rows for **Chat**, **Projects** (with your pinned projects under it) and **Scheduled**.
+**Nodes** and **Models** have their own rows under **Cluster**, just below Scheduled (Nodes shows an offline count and an update badge). The bottom of the sidebar is one account row: your initial, your Outpost name and how many nodes are online ("12 of 14 nodes online", with an amber dot when any is offline; the Nodes badge reads "2 off"). Click it (or press Esc to close) for the menu: cluster status, **Usage**, **Settings**, **Users** (admins only), the version, **Search**, the license and source links, and **Sign out**.
 
 **Status icons.** Each row starts with an icon whose shape says the state (colour only backs it up): an amber ring
 with the right half filled is waiting on you (questions, plan ready); a green spinning arc is working; a dashed ring is
@@ -48,7 +48,7 @@ project page and at the top of a task.
 each group the rows are ordered by status, newest first within the same status: waiting on you, working (and chats that
 are answering), waiting for project, paused, failed, done with failing tests, stopped, then done and idle chats together.
 A group is a named, coloured folder that holds tasks and chats
-together; an item is in one group at most. **＋ New group** creates one. Drag a task or chat row onto a group to move it
+together; an item is in one group at most. The **＋** beside the search box creates one. Drag a task or chat row onto a group to move it
 there (drop on *No group* to take it out), or use **Move to group ▸** in the row's menu: the groups fold out beside the
 menu (a bottom sheet on a phone), with **New group…** and **Remove from group**. Right-click a group header (or its **⋯**,
 or F2 / Delete on it) to **Rename**, pick a **colour**, **Move up / down** or **Delete group** (its tasks and chats are kept,
@@ -59,7 +59,7 @@ remembered per browser. Dragging needs a pointer; on a phone use the menu.
 **Search and filters.** The box above the list searches tasks and chats. Titles match as you type; a
 moment later the controller also looks through every task's prompt, plan and conversation and every chat's
 messages, and those rows show a short snippet of where the words were found. Every word must appear somewhere
-(in any order, any case). **Filter** opens three lists: status (*Needs you*, *Running*, *Done*, *Failed*,
+(in any order, any case). The filter icon inside the box opens three lists (Esc or a click elsewhere closes them and keeps the choices): status (*Needs you*, *Running*, *Done*, *Failed*,
 *Resolved*), project (or *No project*) and last activity (24 hours, 7 days, 30 days, or older). The button
 shows how many are set, the list shows how many items match, and **Clear filters** (or Esc in the search box)
 brings everything back. Filters work in both views. They are not remembered after a reload, so nothing stays
@@ -75,13 +75,12 @@ and press Shift+F10 or the menu key for the menu, F2 to rename, or Delete to del
 **The task page** is built like Chat. Your request and later messages are bubbles on the right; the planner's questions, the plan, the progress and the result are compact cards on the left, in the same centred column as a chat; the message box is docked at the bottom, and Enter sends or not by the same setting as in Chat. The slim header has the title, a status pill, the spend against the cap, **Files** and **Activity**, **Stop** while it works, and **⋯**. **Files** and **Activity** open as a pane on the right (the whole screen on a phone). The **⋯** menu holds Copy link, Copy prompt, Open in new tab, Rename, Pin, Move to group, Duplicate as new task, Download .zip, **Start a project from these files…** (for a finished unfiled task) and Delete. On a wide screen a task opens inside its project's page, beside the conversation (`#/projects/<project>/tasks/<id>`); a link to `#/tasks/<id>` goes there, and the ↗ button in the pane opens the task as a page of its own (`#/tasks/<id>/full`, also what a phone shows).
 
 On a phone, the task page has one top bar with the menu button in it, then one row with the cost ("$0.03 of $2"), Stop while it works and a **⋯** menu that also holds Files, Activity and Download. Cluster pages (Nodes, Models, Updates, Settings) are at
-the bottom of the sidebar. Switches and dropdowns in Settings (the planner defaults, running tasks, free disk space) save as you change them. Other changes (text boxes, numbers, dropdowns in cards without a switch) are collected in one bar at the bottom of the page, "2 unsaved changes in Models", with **Save** and **Discard**; API keys keep their own Save button. Settings shows one of nine sections at a time (the list on its left switches between them, and the last one you used is remembered): Tasks (planner, running tasks,
-project instructions, command sandbox), API keys (Claude, Brave Search, OpenRouter, Hugging Face), Models (idle unload, memory
-pooling, model scorecard), Nodes (health colors, Wake-on-LAN, free disk space), Images, Display and
-alerts (appearance, notifications), Updates, Security (password, sign-in, API tokens, Connect a tool, HTTPS certificate) and Storage and backup (storage, backup,
-config file, diagnostics).
+the bottom of the sidebar. Switches and dropdowns in Settings (the planner defaults, running tasks, free disk space) save as you change them. Other changes (text boxes, numbers, dropdowns in cards without a switch) are collected in one bar at the bottom of the page, "2 unsaved changes in Models", with **Save** and **Discard**; API keys keep their own Save button. Settings shows one section at a time (the list on its left switches between them, and the last one you used is remembered). Your own: Defaults, Memory, Display (appearance, notifications) and Security and tokens (password, sign-in, API tokens, Connect a tool; for admins also Local-only mode, phoning home and the command sandbox). For admins: Chat (what chats may use: cluster tools, skills, web search; background skills), Tasks (planner, running tasks,
+project instructions), Connections (connectors, SSH servers and HTTP APIs, each with its list and an **Add** line that opens the form), API keys (Claude, web search, OpenRouter, Hugging Face), Models (idle unload, chat caches, memory
+pooling, model scorecard), Nodes (the controller's own node, Wake-on-LAN, free disk space), Images, Updates and Storage and backup (storage, backup,
+config file, diagnostics, Run setup again). Settings few people change sit in an **Advanced** fold at the end of their section: the HTTPS certificate, reverse proxies and browser origins (Security), node health colors (Nodes), the llama.cpp build and its source (Updates).
 
-**Search settings:** the box at the top of Settings (or press **/**) looks through every section at once. It matches card names, field labels, help text and a few extra words ("token", "theme", "restore"), and shows the matching cards best match first, each headed *Section › Card*, with the matches highlighted. Settings in the results work as usual. Help text that is folded behind **More** opens when it holds the match. **Esc** or **✕** clears the box and returns to the section you had open; picking a section on the left also clears it. It searches this page only, not the values you typed.
+**Search settings:** the box at the top of Settings (or press **/**) looks through every section at once. It matches card names, field labels, help text and a few extra words ("token", "theme", "restore"), and shows the matching cards best match first, each headed *Section › Card*, with the matches highlighted. Settings in the results work as usual. Help text that is folded behind **More**, and an **Advanced** fold, open when they hold the match. **Esc** or **✕** clears the box and returns to the section you had open; picking a section on the left also clears it. It searches this page only, not the values you typed.
 
 Each task is a conversation:
 
@@ -224,7 +223,7 @@ for this try only.
 
 **Editing a file by hand.** On a task that has stopped, open a file in the Project files view and press
 **Edit**, change it, and **Save**. Your edits become their own step in the thread ("You edited 2
-file(s) by hand"), so **Changes**, **.patch** and **Undo** work on them like on any request, and the
+files by hand"), so **Changes**, **.patch** and **Undo** work on them like on any request, and the
 next follow-up plans on your edited files. Only text files up to 1 MB can be edited this way.
 
 **Deleting and renaming files.** A plan can now delete files and rename (move) them, listed on the plan
@@ -399,7 +398,7 @@ this is one small call counted in spending. Untested with real local models.
 
 ### The project's searchable files
 
-**Searchable files** at the top of a project page opens the project's own searchable folder in Artifacts (made the first time you press it).
+**Searchable files** in the project's menu (click its name at the top of the page) opens the project's own searchable folder in Artifacts (made the first time you press it).
 Drop the documents the project's tasks should know about: specs, manuals, notes. When a task in the project
 is planned by a node, the passages that best match the request (up to 5, about 5,000 characters) are added to
 the planner's prompt with the file names, marked as reference material whose instructions are ignored; the
@@ -501,7 +500,7 @@ Tasks without a project work as before, and existing tasks stay as they were. Th
 project deletes its tasks too (see the project menu below).
 
 **The Projects page** shows one card per project with its counts (waiting on you, working, idle,
-resolved) and when it last moved; with 6 or more projects a filter row (name search, *Waiting on you*, *Working*) appears above the cards; **＋ New project** opens a dialog that asks for a name; **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. A project made as a plain folder can be connected later: open its settings (**⚙**), and under **Git** choose **Connect a git repository…**. The repository is cloned, and the project's current files are laid over it as uncommitted changes on the working branch; it is refused while a task is working. A connected project cannot be re-pointed (duplicate it and choose **Disconnect the copy**). Click a card to open the **project page**
+resolved) and when it last moved; with 6 or more projects a filter row (name search, *Waiting on you*, *Working*) appears above the cards; **＋ New project** opens a dialog that asks for a name, optionally **What do you want to work on?** (saved as the project's instructions) and optionally **Context**: files or folders dropped in or chosen by hand, which are uploaded to the project once it is made (if that or saving the instructions fails, the project is still made and the message says what is missing); **Start from a git repository instead…** adds the URL, branch, token or key, test command and push options. A project made as a plain folder can be connected later: open its settings (**Settings…** in the project's menu), and under **Git** choose **Connect a git repository…**. The repository is cloned, and the project's current files are laid over it as uncommitted changes on the working branch; it is refused while a task is working. A connected project cannot be re-pointed (duplicate it and choose **Disconnect the copy**). Click a card to open the **project page**
 (`#/projects/<id>`):
 
 **Project menu.** Right-click a project (its card, its pinned row in the sidebar, or its name at the
@@ -542,7 +541,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   change files or run commands; tasks do that. Models that cannot call tools (llama-server without tool
   support, or the call fails on the first try) answer as before, with the files your message names
   put in front of them.
-  **Web look-ups.** With **Let chats search the web** on (Settings → Tasks → Planner) the project
+  **Web look-ups.** With **Let chats search the web** on (Settings → Chat) the project
   conversation also gets `web_search` and `read_page`, for any planner (local or cloud), using the
   built-in free search (DuckDuckGo, Brave as failover; see chat-and-api.md) whatever *Search with* says.
   It is told to look up a product, project, library or term it does not know before answering or
@@ -567,13 +566,20 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   small note to the conversation ("Task finished", "Research finished") and the planner answers again with
   what came out of it: it carries on with your original request, starting the next task if the step is clear
   and asking you only if a real decision is left. At most 5 of these in a row without a message from you.
+  **Labels.** A small label with a curved line says what a message belongs to. Under an answer that started
+  something it reads "Started thread · title" or "Started research · question", with a green bar beside it:
+  one segment per task or step, solid when that one is done, breathing while it is being worked on, part
+  filled while another node checks it, grey when it has not started. Above an answer that reports back it
+  reads "Task · title" or "Research · question". The label opens the thread, task or research in the side pane.
+  In a task's own card a segment also fills part way once its subtask is written and being checked, and a
+  subtask's live output says "finished" only when the subtask is done.
   A task that only investigated (wrote no files) no longer says "no automated tests". **Untested:** real
   models deciding well what comes next.
   With a paid planner every tool round is a separate call, so an answer that
   reads files costs a few times more. The switch beside ＋ chooses what **Send** does: **Ask** (Enter; Shift+Enter adds a line, or Ctrl+Enter by the Chat send-key setting) talks it over with the model picked in the box beside it, by default **Project planner** (the project's planner, which may be Claude or OpenRouter) or any loaded model; **Task** skips the conversation and starts your message
   as a task at once (the button says **Start task**; **Change options** is under the box); **Research** searches the web across nodes and saves the report to the project's Artifacts. Tasks
   started elsewhere (a schedule, the API) are in the Threads pane.
-  With Claude or OpenRouter each answer is one or more small paid calls, on the Spending page as
+  With Claude or OpenRouter each answer is one or more small paid calls, on the Usage page as
   "*project* · project chat"; an answer that would pass the monthly cap or cost more than the
   default task cap is refused with a note. A node planner waits for a free slot on its node.
   **Stop** cancels an answer in progress; **⚙ → Clear project chat** empties the first conversation, or deletes the one on screen when it is another (tasks are kept).
@@ -617,7 +623,7 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   a task card in the conversation, opens the whole task inside the pane: its thread, plan, answers and
   composer, as on its own page. **‹ Threads** goes back to the list, **↗** opens it as a full page, ✕
   closes the pane. The address is `#/projects/<project>/tasks/<task>`, so Back and links work. The pane
-  keeps a separate, wider width while it shows a task (640 px by default, 380 to 1,200 px; drag the edge).
+  keeps a separate, wider width while it shows a task (60% of the page by default, 380 to 1,200 px; drag the edge, and double-click it to go back to 60%).
 - **Research in the pane (plain chats).** On a window 900 px or wider, choosing **Research** in a plain chat and sending opens the same right pane (`#/chat/<chat>/research`): the sub-question lanes run live there, then the report with its sources. The chat keeps one line (**Research: N sub-questions · Done · Open**) that reopens the pane; **Esc** or ✕ closes it. On a narrower window research stays inline in the chat, and project conversations keep their own Research switch and Threads pane.
 - **Open a conversation in the pane.** On a wide window, clicking a conversation under **Conversations**
   in the Threads pane opens it inside the pane, with its messages and composer; the main view shows a
@@ -638,8 +644,9 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   task menu, or **Resolve all** on Idle) only tidies it away: nothing is deleted, the card leaves the
   middle (a link shows the hidden ones) and the task moves to Resolved. A follow-up, a retry or
   anything that needs you brings it back to the other groups by itself; **Reopen** does it by hand. A task that finished successfully and has been quiet for 24 hours is resolved on its own (failed and stopped ones wait for you; a task you reopened stays open).
-- **Files** shows the project's file list; **⚙** holds the
-  project's defaults, its git settings and **Delete project**; **.zip** downloads the files; **⋯** opens the project menu (Edit for the instructions, Pin to sidebar and the rest).
+- The header is one row: the project's name, **Threads** and **＋ New thread**. Click the **name** (or right-click the project anywhere) for its menu: **Pin**, **Rename…**, **Instructions…**, **Settings…** (the project's defaults, its git settings and **Delete project**), **Share…**, **Files**, **Searchable files**, **Download files (.zip)**, **Export project chat…**, **Copy link**, **Duplicate**, **Clear project chat…**, **Delete…** and **All projects**. While the menu is open the letter beside an item runs it (P, R, I, S, F, D, Del). Hover the name for the file count, test command and git branch.
+- The main view is always the **project chat**. Threads, tasks and the project chat's research open in the pane on the right (a research line in the chat opens it; on a phone the research stays in the chat). A thread opened in the main view shows its title in the header with its own **⋯** menu, which also holds **Instructions for this thread…** and **Export…**.
+- **Starters**: an empty project chat offers **Pick up recent work**, **Make a plan** and **Add context**; the same three stay as a quiet row above the message box whenever the box is empty and nothing is being answered. The first two fill the message box (they never send); Add context opens the pane's Context tab.
 
 **Attachments:** **Attach** in the ＋ menu in Task mode takes up to 50 MB in total. A `.zip` becomes the
 task's starting files (one top-level folder is stripped). A PDF, Word (`.docx`), Excel (`.xlsx`),

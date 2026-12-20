@@ -1,6 +1,6 @@
 'use strict';
 // SSH servers: other machines an admin's chat may run commands on (server side: ssh_servers.go, ssh_chat.go).
-// Settings → API keys → SSH servers, admins only. A login is never sent to the browser: only the public half
+// Settings → Connections → SSH servers, admins only. A login is never sent to the browser: only the public half
 // of the key Outpost made, to paste into the server.
 
 let ssList = [];

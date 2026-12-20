@@ -41,7 +41,7 @@ async def main():
             for c in await pg.evaluate("fetch('/api/connectors').then(r=>r.json())"):
                 await pg.evaluate("id=>fetch('/api/connectors/'+id,{method:'DELETE'})", c["id"])
             await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#set-q"); await pg.wait_for_timeout(500)
-            await pg.locator("#set-nav a[data-sec=keys]").click(); await pg.wait_for_selector("#cn-add")
+            await pg.locator("#set-nav a[data-sec=conn]").click(); await pg.click("#cn-card details.cn-add > summary"); await pg.wait_for_selector("#cn-add")
             await pg.fill("#cn-name", "Home hub"); await pg.fill("#cn-url", stub); await pg.fill("#cn-hval", "Bearer x")
             await pg.click("#cn-add"); await pg.wait_for_selector(".cn-row")
             await pg.locator(".cn-row summary").click(); await pg.wait_for_timeout(300)

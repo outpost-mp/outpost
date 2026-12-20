@@ -12,7 +12,7 @@ package main
 //   - house style is short and applies to every answer, so it is part of the system message, with the person's own
 //     "Style:" memory notes after it (they win where they differ).
 //
-// An admin can view, edit, reset or turn off each one for everyone (Settings → Tasks → Background skills); edits
+// An admin can view, edit, reset or turn off each one for everyone (Settings → Chat → Background skills); edits
 // are kept in <data>/skills/background.json. bgStore.mu is a leaf lock.
 
 import (

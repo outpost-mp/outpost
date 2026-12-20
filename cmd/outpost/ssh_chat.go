@@ -80,11 +80,11 @@ func (ct *clusterTools) sshRunTool(ctx context.Context, server, command string, 
 	if s == nil || s.NoChat || s.HostKey == "" {
 		switch {
 		case s != nil && s.NoChat:
-			return "The server " + s.Name + " is switched off for chats (Settings → API keys → SSH servers).", false
+			return "The server " + s.Name + " is switched off for chats (Settings → Connections → SSH servers).", false
 		case s != nil:
-			return "The host key of " + s.Name + " has not been trusted yet. An admin does that under Settings → API keys → SSH servers.", false
+			return "The host key of " + s.Name + " has not been trusted yet. An admin does that under Settings → Connections → SSH servers.", false
 		case len(usable) == 0:
-			return "No SSH server is saved that chats may use. An admin adds one under Settings → API keys → SSH servers.", false
+			return "No SSH server is saved that chats may use. An admin adds one under Settings → Connections → SSH servers.", false
 		}
 		return "There is no saved server called \"" + clipText(server, 60) + "\". Saved servers: " + strings.Join(usable, ", ") + ". Use one of these names exactly.", false
 	}

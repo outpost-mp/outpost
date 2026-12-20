@@ -208,7 +208,7 @@ func (c *Controller) runResearch(ctx context.Context, st *researchState, hist []
 	run := st.snapshot()
 	findings, sources := researchFindings(run.Lanes)
 	if strings.TrimSpace(findings) == "" {
-		return fail(errors.New("no lane found anything to report; check that web search works (Settings → Web search) and try again"), "failed")
+		return fail(errors.New("no lane found anything to report; check that web search works (Settings → Chat) and try again"), "failed")
 	}
 
 	// 3. The report, streamed like a chat answer.

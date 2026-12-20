@@ -86,3 +86,21 @@ async def grant_clipboard(ctx, **kw):
         await ctx.grant_permissions(names, **kw)
     except Exception:
         pass
+
+
+async def answer_details(pg, nth=-1):
+    """Open Details on a saved answer: right-click its text and pick Details. After an answer nothing extra
+    shows; the thinking, what was read or run and the model line are behind this item."""
+    a = pg.locator(".chat-msgs > .chat-answer[data-mid], #chat-msgs .chat-answer[data-mid]").nth(nth)
+    await a.locator(".chat-text").first.click(button="right", position={"x": 4, "y": 4})
+    await pg.click("#chat-ctx [data-ctx-det]")
+    await pg.wait_for_selector(".chat-answer.det")
+
+
+async def gone(pg, sel, timeout=30000):
+    """Wait until nothing matches sel (the page's CSP refuses wait_for_function with a string)."""
+    for _ in range(timeout // 100):
+        if await pg.locator(sel).count() == 0:
+            return
+        await pg.wait_for_timeout(100)
+    raise AssertionError("still there: " + sel)

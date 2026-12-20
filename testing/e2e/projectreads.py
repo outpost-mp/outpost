@@ -5,7 +5,7 @@ E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/projectreads/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import launch, console_noise, answer_details
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 ctxs = ssl.create_default_context(); ctxs.check_hostname = False; ctxs.verify_mode = ssl.CERT_NONE
@@ -45,6 +45,8 @@ async def main():
                 await pg.fill("#chat-text", "Where is the counting done, and does it ignore case?")
                 await pg.click("#chat-send")
             await pg.wait_for_selector(".pj-answer-text", timeout=60000); await pg.wait_for_timeout(800)
+            assert await pg.locator(".pj-read").count() == 0, "what it read is a detail"
+            await answer_details(pg)
             chips = await pg.locator(".pj-read").all_inner_texts()
             assert chips == ["Listed the project", 'Searched "count_words"', "Read wordcount/core.py 1-5"], chips
             assert await pg.locator(".pj-ref").count() == 2, "core.py:1 and cli.py are links"

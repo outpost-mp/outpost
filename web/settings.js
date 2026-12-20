@@ -52,9 +52,17 @@ async function loadPrefs() {
     const b = e.target.closest('[data-ask-again]'); if (!b) return;
     try { await post('/api/me/prefs', { always_allow: al.filter((k) => k !== b.dataset.askAgain) }); loadPrefs(); } catch (err) { toast(err.message); }
   };
-  $('pref-save').disabled = !p.has_account;
-  $('pref-save').title = p.has_account ? '' : 'There are no accounts yet; the defaults are under Cluster';
+  // Without accounts (the single-password setup) only the instructions box applies, and it is the cluster's.
+  prefNoAccount = !p.has_account;
+  if (prefNoAccount) $('pref-chat').value = p.cluster_chat_instructions || '';
+  ['pref-planner', 'pref-task'].forEach((id) => { $(id).disabled = prefNoAccount; });
+  // Personas were replaced by the box above; saved ones stay readable here so nothing is lost.
+  let ps = [];
+  try { ps = (await api('/api/settings')).chat_personas || []; } catch (e) { /* not an admin: nothing to show */ }
+  $('pref-personas').classList.toggle('hidden', !ps.length);
+  setHTML('pref-personas-list', ps.map((x) => `<div class="mem-row"><div><b>${esc(x.name)}</b><pre class="out">${esc(x.text)}</pre></div></div>`).join(''));
 }
+let prefNoAccount = false;
 $('pref-run').onchange = async () => {
   const on = $('pref-run').checked;
   try { await post('/api/me/prefs', { run_code: on }); if (me && me.prefs) me.prefs.run_code = on; toast(on ? 'New chats start with Run code on' : 'New chats start with Run code off'); }
@@ -62,7 +70,7 @@ $('pref-run').onchange = async () => {
 };
 $('pref-save').onclick = async () => {
   try {
-    await post('/api/me/prefs', { default_planner: $('pref-planner').value, chat_instructions: $('pref-chat').value, task_instructions: $('pref-task').value });
+    await post('/api/me/prefs', prefNoAccount ? { chat_instructions: $('pref-chat').value } : { default_planner: $('pref-planner').value, chat_instructions: $('pref-chat').value, task_instructions: $('pref-task').value });
     toast('Defaults saved'); loadPrefs();
   } catch (err) { toast(err.message); }
 };
@@ -97,7 +105,6 @@ async function loadSettings() {
   $('set-ghtoken').value = ''; $('set-ghtest-out').textContent = '';
   $('set-ghtoken-state').innerHTML = settings.github_token_set ? '<span class="st-done">· token set</span>' : '<span class="muted">· not set</span>';
   $('set-ghupd').checked = settings.github_updates !== false; $('set-ghauto').checked = !!settings.github_auto_install;
-  { const sel = $('set-ghhours'), h = String(settings.github_check_hours || 6); if (![...sel.options].some(o => o.value === h)) sel.add(new Option('Every ' + h + ' hours', h)); sel.value = h; }
   $('set-idle').value = settings.idle_unload || '';
   if (document.activeElement !== $('set-kvcache')) $('set-kvcache').value = settings.kv_cache || 'keep';
   if (document.activeElement !== $('set-health-amber')) $('set-health-amber').value = settings.health_amber || 5;
@@ -295,7 +302,7 @@ async function askMonthlyCap() {
     const cap = Number.isFinite(n) && n > 0 ? n : 0;
     await post('/api/spending/cap', { cap_usd: cap });
     settings.monthly_cap_usd = cap; settings.monthly_cap_asked = true;
-    toast(n > 0 ? `Monthly cap set to $${n}` : 'No monthly cap. Set one any time under Spending.');
+    toast(n > 0 ? `Monthly cap set to $${n}` : 'No monthly cap. Set one any time under Usage.');
     refresh();
   } catch (e) { toast(e.message); }
 }
@@ -312,7 +319,7 @@ $('set-hf-save').onclick = () => { const v = $('set-hf').value.trim(); if (!v) r
 $('set-hf-clear').onclick = () => saveSettings({ hf_token: '' }, 'Token removed');
 $('set-instr-save').onclick = () => saveSettings({ instructions: $('set-instr').value }, 'Instructions saved');
 $('set-ghupd-save').onclick = async () => {
-  const body = { github_updates: $('set-ghupd').checked, github_auto_install: $('set-ghauto').checked, github_check_hours: +$('set-ghhours').value, github_repo: $('set-ghrepo').value.trim(), update_host_kind: $('set-ghkind').value };
+  const body = { github_updates: $('set-ghupd').checked, github_auto_install: $('set-ghauto').checked, github_repo: $('set-ghrepo').value.trim(), update_host_kind: $('set-ghkind').value };
   const norm = (u) => u.toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').replace(/(\.git)?\/*$/, '');
   const cur = settings.github_repo || settings.github_repo_default || '';
   if (body.github_repo && norm(body.github_repo) !== norm(cur) && !await askConfirm('Trust ' + body.github_repo + ' to supply updates for this controller and all nodes?' + (settings.github_token_set && !$('set-ghtoken').value.trim() ? ' If it is on another server, the saved access token is removed.' : ''))) return;
@@ -348,13 +355,6 @@ $('set-theme').addEventListener('change', () => {
 });
 try { $('set-chatkey').checked = chatCtrlSend(); } catch (e) {}
 $('set-chatkey').addEventListener('change', () => { chatSendKeySet($('set-chatkey').checked); toast($('set-chatkey').checked ? 'Chat: Ctrl+Enter sends' : 'Chat: Enter sends'); });
-try { $('set-detailed').checked = showDetailed; } catch (e) {}
-$('set-detailed').addEventListener('change', () => {
-  showDetailed = $('set-detailed').checked;
-  try { localStorage.setItem('outpost.detailedList', showDetailed ? '1' : '0'); } catch (e) {}
-  if (!showDetailed && nodeView === 'detail') setNodeView('list'); else if (state) renderNodes();
-  toast(showDetailed ? 'Detailed list view shown on the Nodes page' : 'Detailed list view hidden');
-});
 $('set-localnode').addEventListener('change', () => saveSettings({ local_node: $('set-localnode').checked }, $('set-localnode').checked ? 'Starting the node on this controller' : 'Built-in node stopped'));
 // Phoning home (ownnet.go): Off, On or Per chat.
 const OWNNET_HINT = {
@@ -500,7 +500,8 @@ $('brand-reset').onclick = async () => {
   if (settings) applyBrand({ name: settings.instance_name, accent: settings.instance_accent });
 };
 
-['set-save', 'set-run-save', 'set-autofree-save'].forEach(autosaveCard);
+$('set-chat-save').onclick = () => $('set-save').onclick(); // the Chat card's switches travel with the planner defaults
+['set-save', 'set-chat-save', 'set-run-save', 'set-autofree-save'].forEach(autosaveCard);
 
 // uaShort turns a browser's user-agent string into "Firefox on Windows"; the full string stays in the tooltip.
 function uaShort(ua) {

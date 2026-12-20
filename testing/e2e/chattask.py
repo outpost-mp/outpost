@@ -22,7 +22,7 @@ async def main():
             # New menu: chat and project only; tasks start from the chat's Task mode.
             await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#pj-mode"); await pg.wait_for_timeout(500)
             assert await pg.locator('#new-menu [data-new="task"]').count() == 0, "no New task entry"
-            assert await pg.locator('#pj-mode [data-mode="research"]').is_hidden(), "plain chat has no Research switch"
+            assert await pg.locator('#pj-mode [data-mode="research"]').is_visible(), "plain chat has the Research switch too"
             await pg.click('#pj-mode [data-mode="task"]')
             assert (await pg.inner_text("#chat-send")) == "Start task"
             await pg.fill("#chat-text", "Write hello.py that prints hello world.")

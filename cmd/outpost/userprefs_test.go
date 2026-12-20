@@ -94,11 +94,17 @@ func TestPrefsPaidPlannerRefused(t *testing.T) {
 
 func TestPrefsNoAccountsSaysSo(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir()}
-	r := httptest.NewRequest("POST", "/api/me/prefs", strings.NewReader(`{"chat_instructions":"x"}`))
+	r := httptest.NewRequest("POST", "/api/me/prefs", strings.NewReader(`{"task_instructions":"x"}`))
 	w := httptest.NewRecorder()
 	c.handlePrefs(w, r)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("%d", w.Code)
+	}
+	// Chat instructions alone are saved as the cluster's, so the Settings box works before any account exists.
+	w = httptest.NewRecorder()
+	c.handlePrefs(w, httptest.NewRequest("POST", "/api/me/prefs", strings.NewReader(`{"chat_instructions":" Be brief. "}`)))
+	if w.Code != 200 || c.settings.ChatInstructions != "Be brief." {
+		t.Fatalf("%d %q", w.Code, c.settings.ChatInstructions)
 	}
 }
 
