@@ -2693,3 +2693,5 @@ details.cn-add > summary::-webkit-details-marker { display: none; }
 /* Skills: the chosen skill stays in view while the list scrolls */
 @media (min-width: 861px) { .sk-detail { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; } }
 #advisor-card:not(:empty) { margin-top: 12px; }
+/* Keep exact prompts (chat.js chatCallsTag): the marker under an answer whose calls an admin keeps */
+.calls-kept .link-btn { color: var(--accent); margin-left: 4px; }
