@@ -226,9 +226,8 @@ func (c *Controller) resolveModel(ctx context.Context, m *ModelRec) {
 			if folderCtx > 0 {
 				m.Ctx, m.MaxCtx = folderCtx, folderMax
 			}
-		} else {
-			go c.fillModelShape(m)
 		}
+		go c.fillModelShape(m) // skips the header of a folder model, then checks its files
 	}
 	c.saveModelLocked(m)
 }

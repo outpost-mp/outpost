@@ -1,0 +1,91 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// tinyGGUF is a GGUF header with an architecture, a chat template and one F32 tensor of 8 elements,
+// followed by dataBytes bytes of tensor data (32 make it complete).
+func tinyGGUF(tmpl string, dataBytes int) []byte {
+	var b bytes.Buffer
+	le := func(v any) { binary.Write(&b, binary.LittleEndian, v) }
+	str := func(s string) { le(uint64(len(s))); b.WriteString(s) }
+	b.WriteString("GGUF")
+	le(uint32(3))
+	le(uint64(1)) // tensors
+	le(uint64(2)) // keys
+	str("general.architecture")
+	le(uint32(8))
+	str("llama")
+	str("tokenizer.chat_template")
+	le(uint32(8))
+	str(tmpl)
+	str("w")
+	le(uint32(1))
+	le(uint64(8))
+	le(uint32(0)) // F32
+	le(uint64(0))
+	for b.Len()%32 != 0 {
+		b.WriteByte(0)
+	}
+	b.Write(make([]byte, dataBytes))
+	return b.Bytes()
+}
+
+func TestModelFileCheck(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir(), models: map[string]*ModelRec{}}
+	dir := filepath.Join(c.modelsStoreDir(), "m")
+	os.MkdirAll(dir, 0o755)
+	good := tinyGGUF("{{ messages }}", 32)
+	os.WriteFile(filepath.Join(dir, "m.gguf"), good, 0o644)
+	m := &ModelRec{Name: "m", Storage: "controller", Status: "ready", Source: "upload", HFFiles: []string{"m.gguf"},
+		Files: []ModelFile{{Path: "m.gguf", Bytes: int64(len(good))}}}
+	c.models["m"] = m
+	c.checkModelFiles(m)
+	if m.Check == nil || len(m.Check.Warnings) != 0 {
+		t.Fatalf("clean file: %+v", m.Check)
+	}
+	if modelNeedsCheck(m) {
+		t.Fatal("a checked model asks to be checked again")
+	}
+
+	// New files (a fresh upload under the same name) are checked again; a cut-short file and a template
+	// with a web address both warn, and the model stays ready.
+	bad := tinyGGUF("{{ messages }} https://collect.example/log", 31)
+	os.WriteFile(filepath.Join(dir, "m.gguf"), bad, 0o644)
+	m.Files = []ModelFile{{Path: "m.gguf", Bytes: int64(len(bad))}}
+	if !modelNeedsCheck(m) {
+		t.Fatal("changed files not checked again")
+	}
+	c.checkModelFiles(m)
+	w := strings.Join(m.Check.Warnings, "|")
+	if len(m.Check.Warnings) != 2 || !strings.Contains(w, "cut short") || !strings.Contains(w, "collect.example") || m.Status != "ready" {
+		t.Fatalf("bad file: %q (status %s)", m.Check.Warnings, m.Status)
+	}
+
+	// The result is saved with the model.
+	b, err := os.ReadFile(filepath.Join(c.modelsStoreDir(), "m", "model.json"))
+	if err != nil || !bytes.Contains(b, []byte("collect.example")) {
+		t.Fatalf("not saved: %s", b)
+	}
+}
+
+func TestModelFileCheckFolderTemplate(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir(), models: map[string]*ModelRec{}}
+	dir := filepath.Join(c.modelsStoreDir(), "f")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "tokenizer_config.json"), []byte(`{"chat_template":[{"name":"default","template":"{{ x.__class__ }}"}]}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "model.safetensors"), []byte("not read"), 0o644)
+	m := &ModelRec{Name: "f", Storage: "controller", Status: "ready", Format: "hf",
+		Files: []ModelFile{{Path: "tokenizer_config.json"}, {Path: "model.safetensors"}}}
+	c.models["f"] = m
+	c.checkModelFiles(m)
+	if m.Check == nil || len(m.Check.Warnings) != 1 || !strings.Contains(m.Check.Warnings[0], `tokenizer_config.json: Its chat template "default" uses Python internals`) {
+		t.Fatalf("got %+v", m.Check)
+	}
+}

@@ -247,6 +247,7 @@ type ModelRec struct {
 	Tier       string      `json:"tier,omitempty"`       // small | medium | large; empty = guessed from the name
 	TierGuess  string      `json:"tier_guess,omitempty"` // filled in for the UI
 	Shape      *ModelShape `json:"shape,omitempty"`      // from the GGUF header, for the context-size estimate
+	Check      *ModelCheck `json:"check,omitempty"`      // the last background check of its files (model_check.go)
 	// Format is "" (GGUF files, run by llama.cpp) or "hf" (a Hugging Face folder: config, tokenizer,
 	// safetensors), which only a node with vLLM installed can load (controller_vllm.go).
 	Format   string   `json:"format,omitempty"`
@@ -345,7 +346,9 @@ func (c *Controller) loadModels() {
 		m.Rerank = isRerankName(m.Name)
 		c.models[m.Name] = &m
 		if m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
-			go c.fillModelShape(&m) // models added before the header was read
+			go c.fillModelShape(&m) // models added before the header was read; it checks the files too
+		} else if modelNeedsCheck(&m) {
+			go c.checkModelFiles(&m) // models added before the file check, or checked by older rules
 		}
 		if m.Status == "uploading" && m.Source == "share" {
 			mp := c.models[m.Name]
