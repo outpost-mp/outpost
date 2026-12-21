@@ -200,3 +200,39 @@ func TestChatWaitsForRestartingNode(t *testing.T) {
 		t.Fatal("no answer after the node came back")
 	}
 }
+
+// Review findings: a model refusal in the stream is not a node problem; a
+// restart that never came frees the node after a while; a node that just
+// connected again is waited for while its model loads back.
+func TestChaosReviewFollowUps(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	body := "data: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}\n\ndata: {\"error\":{\"code\":500,\"message\":\"context full\"}}\n\n"
+	_, e := readChatStream(ctx, ctx, cancel, strings.NewReader(body), chatStreamOpts{model: "m", start: time.Now()}, func(bool, string) {}, nil, nil)
+	if e == nil || isNodeProblem(e) || !strings.Contains(e.Message, "context full") {
+		t.Fatalf("stream error: %+v", e)
+	}
+
+	c := chatController(t)
+	c.restarts, c.updates = map[string]time.Time{}, map[string]*UpdateStatus{}
+	now := time.Now()
+	c.conns["n"] = &nodeConn{since: now.Add(-time.Hour)}
+	c.restarts["n"] = now.Add(-restartNeverCame - time.Second)
+	if ids := c.workerNodes(); len(ids) != 1 {
+		t.Fatalf("a node whose restart never came is still left out: %v", ids)
+	}
+
+	delete(c.restarts, "n")
+	c.lastHB["n"] = &Heartbeat{} // connected again, model not loaded back yet
+	c.conns["n"] = &nodeConn{since: now}
+	if !c.nodeMayBecomeReady("auto", nil) {
+		t.Fatal("a node loading its model back after a reconnect is not waited for")
+	}
+	c.conns["n"] = &nodeConn{since: now.Add(-modelBackWait - time.Second)}
+	if c.nodeMayBecomeReady("auto", nil) {
+		t.Fatal("a node with no model is waited for long after it connected")
+	}
+	if got := droppedOutError("lost: vm restarted", "no node has a model ready", false); got != "vm restarted, and then: no node has a model ready" {
+		t.Fatal(got)
+	}
+}

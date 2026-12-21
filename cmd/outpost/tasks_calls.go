@@ -199,13 +199,23 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 // restarting into an update or rollback, and has not connected again since.
 // Both end at the next hello (handleNodeWS); the window only matters for a
 // node that never comes back, which must not be left out for good.
+// restartNeverCame: a node still on the connection it had when asked to
+// restart this long after is taken to have not restarted.
+const restartNeverCame = 2 * time.Minute
+
 func (c *Controller) restartingLocked(id string, now time.Time) bool {
 	asked := func(t time.Time) bool {
 		if now.Sub(t) >= plannedRestartWindow {
 			return false
 		}
 		nc := c.conns[id]
-		return nc == nil || !nc.since.After(t) // back on a newer connection: done (an update that failed and went back included)
+		if nc == nil {
+			return true // away: restarting
+		}
+		// Back on a newer connection: done (an update that failed and went back
+		// included). Still on the old one after a while: the restart never
+		// happened (the node ignored it mid-update), so it may work again.
+		return !nc.since.After(t) && now.Sub(t) < restartNeverCame
 	}
 	if t, ok := c.restarts[id]; ok && asked(t) {
 		return true

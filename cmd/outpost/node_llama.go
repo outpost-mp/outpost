@@ -1212,6 +1212,10 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 				} `json:"prompt_tokens_details"`
 			} `json:"usage"`
 			Progress *promptProgress `json:"prompt_progress"`
+			// An error the server sends in the stream (llama-server does, then stops).
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
 			// llama-server's timings block (final chunk): cache_n is the prompt
 			// tokens reused, prompt_n the ones it had to read.
 			Timings *struct {
@@ -1221,6 +1225,11 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		}
 		if json.Unmarshal([]byte(data), &chunk) != nil {
 			continue
+		}
+		if chunk.Error != nil {
+			// The model's own refusal (context full, bad request): not a node
+			// problem, so it is not retried elsewhere, and its text is kept.
+			return nil, errf("inference_failed", false, "model server: %s", firstNonEmpty(chunk.Error.Message, "error in the answer stream"))
 		}
 		if chunk.Progress != nil {
 			if chunk.Progress.Total > 0 {
@@ -1298,7 +1307,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	if e := o.hung(); e != nil {
 		return nil, e
 	}
-	if err := sc.Err(); err != nil && ctx.Err() == nil {
+	if err := sc.Err(); errors.Is(err, bufio.ErrTooLong) {
+		return nil, errf("inference_failed", false, "stream: a line longer than 16 MB")
+	} else if err != nil && ctx.Err() == nil {
 		// The model server went away mid-answer (crashed, or was killed for
 		// memory). A node problem, so a chat or task tries another node.
 		return nil, errf("inference_unavailable", true, "%s (%v)", errModelStopped, err)
