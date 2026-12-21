@@ -246,6 +246,7 @@ func (c *Controller) exportRound(t *Task, p *Project) {
 		t.addMsg(TaskMessage{Role: "event", Kind: "event", Text: fmt.Sprintf(f, a...)})
 	}
 	repo := p.repoDir()
+	c.unlinkEditedLinks(ctx, p, repo)
 	if _, err := c.git(ctx, p, repo, "add", "-A"); err != nil {
 		note("warn", "Git export: %v", err)
 		return
@@ -399,6 +400,7 @@ func flattenRepoLinks(repo string) int {
 			return nil
 		}
 		switch {
+		case p == repo: // the folder itself is never replaced
 		case d.Type().IsRegular():
 		case d.Type()&fs.ModeSymlink != 0:
 			target, err := os.Readlink(p)
@@ -417,4 +419,43 @@ func flattenRepoLinks(repo string) int {
 		return nil
 	})
 	return n
+}
+
+// unlinkEditedLinks runs before a round is staged. With core.symlinks off git keeps treating the plain
+// file at a link's path as that link, so a file a task rewrote there would be committed as a link whose
+// target is the whole new text. Every tracked link whose file no longer matches is dropped from the
+// index (the file stays), and the "add -A" that follows stages it as an ordinary file.
+func (c *Controller) unlinkEditedLinks(ctx context.Context, p *Project, repo string) {
+	out, err := c.git(ctx, p, repo, "ls-files", "-s", "-z")
+	if err != nil {
+		return
+	}
+	var links []string
+	for _, e := range strings.Split(out, "\x00") {
+		// "<mode> <hash> <stage>\t<path>"
+		meta, path, ok := strings.Cut(e, "\t")
+		if ok && strings.HasPrefix(strings.TrimLeft(meta, "\n"), "120000 ") && path != "" {
+			links = append(links, path)
+		}
+	}
+	for len(links) > 0 {
+		n := min(len(links), 200)
+		batch := links[:n]
+		links = links[n:]
+		changed, err := c.git(ctx, p, repo, append([]string{"diff", "--name-only", "-z", "--"}, batch...)...)
+		if err != nil {
+			continue
+		}
+		var edited []string
+		for _, f := range strings.Split(changed, "\x00") {
+			if f = strings.TrimLeft(f, "\n"); f != "" {
+				if st, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(f))); err == nil && st.Mode().IsRegular() {
+					edited = append(edited, f)
+				}
+			}
+		}
+		if len(edited) > 0 {
+			_, _ = c.git(ctx, p, repo, append([]string{"rm", "--cached", "--quiet", "--"}, edited...)...)
+		}
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -498,6 +499,23 @@ func TestGitCloneKeepsNoLinks(t *testing.T) {
 	}
 	if out := gitT(t, p.repoDir(), "-c", "core.symlinks=false", "status", "--porcelain", "--", "notes.txt"); out != "" {
 		t.Fatalf("git sees the flattened link as changed: %q", out)
+	}
+
+	// A link a task rewrites is pushed as an ordinary file, not as a link whose target is the new text;
+	// a link nobody touched stays a link.
+	p.GitPush = true
+	c.projects[p.ID] = p
+	task := &Task{ID: "task_l", ProjectID: p.ID, Prompt: "Rewrite the notes", Round: 1, dir: t.TempDir(), repo: p.repoDir()}
+	if err := writeRepoFile(task.repoDir(), "notes.txt", "new text\nof two lines\n"); err != nil {
+		t.Fatal(err)
+	}
+	c.exportRound(task, p)
+	tree := gitT(t, bare, "ls-tree", "work")
+	if !strings.Contains(tree, "100644 blob") || !regexp.MustCompile(`100644 blob \S+\tnotes\.txt`).MatchString(tree) {
+		t.Fatalf("the rewritten link was not pushed as a plain file:\n%s", tree)
+	}
+	if !regexp.MustCompile(`120000 blob \S+\tsub`).MatchString(tree) {
+		t.Fatalf("the untouched link did not stay a link:\n%s", tree)
 	}
 
 	// A repository from before the change: real links are flattened, and listRepo never lists one.
