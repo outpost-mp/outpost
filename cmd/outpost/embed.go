@@ -111,6 +111,9 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 		if feature != "" && !hasFeature(n.Hello.Features, feature) {
 			continue
 		}
+		if feature == "job.decide" && !decideNodeOK(n.Hello, m.Name) { // decide.go: llama.cpp build and RAM
+			continue
+		}
 		has := false
 		for _, mi := range n.Hello.Models {
 			if mi.Name == m.Name {
@@ -123,8 +126,11 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 	if len(cands) == 0 {
 		if feature != "" {
 			what := "turn speech into text"
-			if feature == "job.rerank" {
+			switch feature {
+			case "job.rerank":
 				what = "rerank search results"
+			case "job.decide":
+				what = "run the decision model (it needs llama.cpp b13209 or newer and enough memory)"
 			}
 			return "", errors.New("no online node can " + what + ": it needs llama.cpp and this version of Outpost")
 		}

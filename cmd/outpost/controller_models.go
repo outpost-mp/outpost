@@ -45,6 +45,9 @@ type CatalogEntry struct {
 	Speech bool `json:"speech,omitempty"`
 	// Rerank marks a reranker model (rerank.go): it re-orders search results and is never a chat, vision or task model.
 	Rerank bool `json:"rerank,omitempty"`
+	// Decision marks a decision model (decide.go): it picks from a short list of answers (where a project chat message
+	// belongs) and never writes text, so it is never a chat, vision or task model.
+	Decision bool `json:"decision,omitempty"`
 	// ResidentBytes is how much of the files must stay in memory when that is less than Bytes: a model
 	// with a big lookup table that llama.cpp reads from disk on demand (DeepSeek V4.1 Flash's Engram).
 	// The fit estimates use it in place of Bytes; 0 means all of it.
@@ -202,6 +205,12 @@ var modelCatalog = []CatalogEntry{
 	{ID: "qwen3-reranker-0.6b-q8", Rerank: true, Label: "Qwen3-Reranker 0.6B (Q8_0)", Repo: "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF",
 		Files: []string{"qwen3-reranker-0.6b-q8_0.gguf"}, Bytes: 640000000, For: "better search results in documents, Artifacts and research",
 		Notes: "Re-orders the best search results by how well they answer the question, before the chat model reads them. Small, runs on any node's CPU. Used by itself once it is in the library and a node has it; not a chat model.", Ctx: 4096, MinRAMGB: 2},
+	// Decision model (project chat routing, decide.go): scores a short list of answers instead of writing text, on a
+	// node's CPU. Served by llama-server's /v1/systemone, which needs llama.cpp b13209 or newer. File name and size
+	// checked against the Hugging Face listing on 2026-12-21.
+	{ID: "nemotron-3.5-decision-8b-q4", Decision: true, Label: "Nemotron 3.5 Decision 8B (Q4_K_M)", Repo: "ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF",
+		Files: []string{"NVIDIA-Nemotron-3.5-Decision-8B-Q4_K_M.gguf"}, Bytes: 5765711136, For: "routing project chat messages to the right thread",
+		Notes: "Checks where each message in a project chat belongs (an existing thread, a new thread, a new task or a plain answer) while the chat model writes, and corrects the chat model when it is sure. Runs on a node's CPU; needs llama.cpp b13209 or newer. Used by itself once it is in the library; not a chat model.", Ctx: 4096, MinRAMGB: 10},
 	// Embedding models: small, run on the CPU of any node with llama.cpp, used by /v1/embeddings and knowledge bases.
 	// File names and sizes are from the Hugging Face listings but not checked from the build box (it cannot reach Hugging Face).
 	{ID: "nomic-embed-text-v1.5-q8", Embedding: true, Label: "Nomic Embed Text v1.5 (Q8_0)", Repo: "nomic-ai/nomic-embed-text-v1.5-GGUF",
@@ -253,9 +262,17 @@ func isRerankName(name string) bool {
 	return strings.Contains(strings.ToLower(name), "rerank")
 }
 
-// isAuxName is true for models that are neither chat nor task models: embedding, speech and reranker models.
+// isDecisionName says whether a library model is a decision model: the catalog says so, or its name does.
+func isDecisionName(name string) bool {
+	if ce := catalogEntry(name); ce != nil {
+		return ce.Decision
+	}
+	return strings.Contains(strings.ToLower(name), "decision")
+}
+
+// isAuxName is true for models that are neither chat nor task models: embedding, speech, reranker and decision models.
 func isAuxName(name string) bool {
-	return isEmbeddingName(name) || isSpeechName(name) || isRerankName(name)
+	return isEmbeddingName(name) || isSpeechName(name) || isRerankName(name) || isDecisionName(name)
 }
 
 type ModelRec struct {
@@ -273,6 +290,7 @@ type ModelRec struct {
 	Vision     bool        `json:"vision"`              // has a vision projector (mmproj) file, so it can read images
 	Speech     bool        `json:"speech,omitempty"`    // a speech-to-text model (speech.go): kept out of chat and task model choices
 	Rerank     bool        `json:"rerank,omitempty"`    // a reranker (rerank.go): kept out of chat and task model choices
+	Decision   bool        `json:"decision,omitempty"`  // a decision model (decide.go): kept out of chat and task model choices
 	Embedding  bool        `json:"embedding,omitempty"` // an embedding model (embed.go): kept out of chat and task model choices
 	Added      time.Time   `json:"added"`
 	Tier       string      `json:"tier,omitempty"`       // small | medium | large; empty = guessed from the name
@@ -375,6 +393,7 @@ func (c *Controller) loadModels() {
 		m.Embedding = isEmbeddingName(m.Name)
 		m.Speech = isSpeechName(m.Name)
 		m.Rerank = isRerankName(m.Name)
+		m.Decision = isDecisionName(m.Name)
 		c.models[m.Name] = &m
 		// Started once the loop is done (defer): they read c.models, which this loop writes without c.mu.
 		if mp := c.models[m.Name]; m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
@@ -397,6 +416,7 @@ func (c *Controller) saveModelLocked(m *ModelRec) {
 	m.Embedding = isEmbeddingName(m.Name)
 	m.Speech = isSpeechName(m.Name)
 	m.Rerank = isRerankName(m.Name)
+	m.Decision = isDecisionName(m.Name)
 	dir := filepath.Join(c.modelsStoreDir(), m.Name)
 	_ = os.MkdirAll(dir, 0o755)
 	b, _ := json.MarshalIndent(m, "", "  ")

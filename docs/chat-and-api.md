@@ -405,6 +405,15 @@ request waits up to 2 minutes for a free slot, then returns 503. Choose **Chat o
 token for a tool: such a token works on `/v1/` and nothing else. The controller's certificate is
 self-signed, so the tool must trust it (or use your own certificate, see [Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
 
+### Keep exact prompts (admins, off by default)
+
+For working out why a model answered the way it did, an admin can turn on **Settings → Chat → Keep exact prompts** and choose to keep the last 10, 25 or 50 model calls made for chat answers (chats and project chats; tasks, the API, 3D models, chat titles and summaries are never kept, because nothing there would tell their reader). Each kept call holds exactly what was sent to the node (instructions, the whole conversation as the model saw it, tools and parameters) and the reply, including any thinking. Turning it on asks first.
+
+- **Where:** in the controller's memory only. Nothing is written to disk, a backup or a node, and a restart clears it. Pictures are kept as a short note, not their data, and a chat's cache key is never kept. A call longer than 512 KB is shortened.
+- **How long:** 24 hours, or until the ring is full. Turning the setting off removes everything kept at once. A settings file import never turns it on, and changing it is written to the audit log.
+- **Who can read it:** admins signed in in a browser, from the list under the setting or from **View** on an answer (`GET /api/calls` lists them without their text, `GET /api/calls/{id}` returns one; API tokens are refused). Each opened call is written to the audit log.
+- **Who can tell:** every chat answer whose calls were kept shows **Exact prompt kept** under it for a day, to whoever reads the chat, including people who are not admins.
+
 ### Dictation and audio files
 
 A **microphone button** appears in the chat box (next to ＋) once a speech model is in the library and a node with
@@ -502,6 +511,8 @@ search*, the API) asks for up to three times as many candidates, has a node scor
 on its CPU, and keeps the best ones. There is no setting. The first search after adding the model copies it to a
 node in the background and uses the normal order; later searches wait at most 25 seconds for scores. If no node
 can run it, or it is slow, the search answers in its usual order, so a reranker can only help.
+
+**Routing model (optional).** A decision model (*Nemotron 3.5 Decision 8B*, marked *Routing* on the Models page) checks which thread a project chat message belongs to; it is never a chat model. See using-tasks.md, *Routing model*.
 
 Untested: real embedding models and the real reranker (the catalog file names are inferred, and the Hugging Face
 repository could not be reached from the build machine; the relevance cut-off of cosine 0.45 is a guess for Nomic and Qwen3 and may

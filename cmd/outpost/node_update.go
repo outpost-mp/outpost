@@ -181,7 +181,7 @@ func (n *Node) stopServers(forgetLending bool) {
 		n.llama.stop()
 	}
 	n.vllm.stop()
-	for _, e := range []*embedMgr{n.embed, n.speech, n.rerank} {
+	for _, e := range []*embedMgr{n.embed, n.speech, n.rerank, n.decide} {
 		if e != nil {
 			e.stop()
 		}

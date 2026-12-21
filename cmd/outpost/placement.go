@@ -597,7 +597,7 @@ func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		for _, f := range rc.Fallbacks {
-			if isEmbeddingName(f) || isRerankName(f) || isSpeechName(f) {
+			if isAuxName(f) {
 				writeJSON(w, 400, map[string]string{"error": f + " is not a chat model, so it can't be a fallback"})
 				return
 			}

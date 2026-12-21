@@ -47,7 +47,7 @@ function renderPlacement() {
   const p = placement; p.events = p.events || []; p.manual_nodes = p.manual_nodes || [];
   const ready = ((models && models.models) || []).filter((m) => m.status === 'ready');
   const libs = ready.map((m) => m.name);
-  const chatLibs = ready.filter((m) => !(m.embedding || m.rerank || m.speech)); // fallback choices: chat models only
+  const chatLibs = ready.filter((m) => !(m.embedding || m.rerank || m.speech || m.decision)); // fallback choices: chat models only
   const modeText = { auto: 'Automatic', ask: 'Ask first', loaded: 'Loaded only' }[p.mode];
   const rows = p.roles.map((r) => {
     const where = r.nodes.map((n) => esc(n.name || n.model) + (n.fallback ? ` <span class="muted">(fallback ${esc(n.model)})</span>` : '')).join(', ') || '<span class="muted">nowhere yet</span>';

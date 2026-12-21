@@ -236,6 +236,18 @@ func TestPlannedRestartResumesDownloads(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	// Let the resumed run finish before the test's temporary folder is removed: it still writes model.json,
+	// which made TempDir's clean-up fail on macOS ("directory not empty", lab-macos run 262).
+	c.mu.Lock()
+	run := c.models["planned"].running
+	c.mu.Unlock()
+	if run != nil {
+		select {
+		case <-run:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the resumed download did not finish")
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// The resumed run fails at once here (its network folder is gone), which shows it ran.

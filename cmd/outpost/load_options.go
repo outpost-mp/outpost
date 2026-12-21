@@ -100,7 +100,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 		}
 	}
 	for _, e := range cat {
-		if e.Embedding || e.Speech || e.Rerank {
+		if e.Embedding || e.Speech || e.Rerank || e.Decision {
 			continue
 		}
 		if m := c.models[e.ID]; m != nil && m.Status != "failed" {
