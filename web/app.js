@@ -357,9 +357,27 @@ Guard.stamp();
 window.addEventListener('hashchange', Guard.onHashChange);
 
 // Sidebar on small screens
-function openSide() { $('side').classList.add('open'); $('scrim').classList.remove('hidden'); }
-function closeSide() { $('side').classList.remove('open'); $('scrim').classList.add('hidden'); }
-$('side-open').onclick = openSide; $('task-menu').onclick = openSide; $('side-close').onclick = closeSide; $('scrim').onclick = closeSide;
+// The open drawer has its own history entry (same address, side: 1 in history.state, next to the guard's oi), so a
+// phone's Back button or swipe closes the drawer instead of leaving the page. Closing it any other way takes that
+// entry back off; picking a page in it leaves the entry behind the new page, and Back skips it on the way back.
+function sideIsOpen() { return $('side').classList.contains('open'); }
+function openSide() {
+  $('side').classList.add('open'); $('scrim').classList.remove('hidden');
+  if (!(history.state && history.state.side)) history.pushState(Object.assign({}, history.state, { side: 1 }), '');
+}
+function closeSide(fromBack) {
+  const was = sideIsOpen();
+  $('side').classList.remove('open'); $('scrim').classList.add('hidden');
+  if (was && fromBack !== true && history.state && history.state.side) history.back();
+}
+window.addEventListener('popstate', (e) => {
+  const st = e.state || {};
+  if (sideIsOpen() && !st.side) { closeSide(true); return; } // Back with the drawer open
+  // Back from a page that was picked in the drawer lands on the drawer's entry: step over it once the guard has run.
+  if (st.side && !sideIsOpen()) setTimeout(() => { if (history.state && history.state.side && !sideIsOpen() && $('modal-leave').classList.contains('hidden')) history.back(); }, 50);
+});
+if (history.state && history.state.side) { const st = Object.assign({}, history.state); delete st.side; history.replaceState(st, ''); } // a reload with the drawer open
+$('side-open').onclick = openSide; $('task-menu').onclick = openSide; $('side-close').onclick = () => closeSide(); $('scrim').onclick = () => closeSide();
 // Esc closes the phone drawer too, unless a menu or dialog is open on top of it (that one closes first).
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented || !$('side').classList.contains('open')) return;
@@ -865,7 +883,7 @@ function longPress(root, sel, cb) {
     const b = e.target.closest('[data-new]');
     if (!b) return;
     close(false);
-    closeSide();
+    closeSide(b.dataset.new === 'chat' && location.hash !== '#/chat'); // a page change follows: leave the drawer's history entry for Back to step over
     switch (b.dataset.new) {
       case 'chat': location.hash = '#/chat'; break;
       case 'task': openTaskForm({}); break;

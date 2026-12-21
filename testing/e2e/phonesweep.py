@@ -1,6 +1,6 @@
 # Phone sweep: every main page at 390 and 430 px wide, light and dark, checked for sideways overflow (the page
-# scrolls sideways, or a visible control sits past the screen's edge), page errors, the drawer (opens, Esc and the
-# scrim close it, picking an item closes it), a chat that streams an answer, and dialogs that fit the screen.
+# scrolls sideways, or a visible control sits past the screen's edge), page errors, the drawer (opens, Esc, Back and
+# the scrim close it, picking an item closes it and Back then returns in one press), a chat that streams an answer, and dialogs that fit the screen.
 # Run after `sh testing/e2e/run.sh up`. SHOTS=<dir> also saves a screenshot of each page (at 2x).
 # OUTPOST_E2E_BROWSER=webkit runs it in WebKit (iPhone Safari's engine).
 import asyncio, os, sys
@@ -129,6 +129,28 @@ async def main():
                 await pg.click("#pj-threads-btn"); await check("project threads", None)
                 await pg.goto(U + "/#/projects/" + ids["proj"]); await pg.wait_for_timeout(900)
                 await pg.click("#pj-name-btn"); await check("project menu", None)
+                # Back (a phone's back button or swipe) closes the drawer instead of leaving the page; a page picked in
+                # the drawer goes back to the page before in one press; closing the drawer by hand leaves no extra entry.
+                async def at(want, what):
+                    await pg.wait_for_timeout(500)
+                    h = await pg.evaluate("location.hash")
+                    if h != want or await pg.locator("#side.open").count():
+                        problems.append(f"{tag} {what}: at {h}, drawer {'open' if await pg.locator('#side.open').count() else 'closed'}, wanted {want}")
+                await pg.goto(U + "/#/models"); await pg.wait_for_timeout(600)
+                await pg.goto(U + "/#/nodes"); await pg.wait_for_timeout(800)
+                await pg.click("#side-open"); await pg.wait_for_timeout(300); await pg.go_back()
+                await at("#/nodes", "Back with the drawer open")
+                await pg.click("#side-open"); await pg.wait_for_timeout(300)
+                await pg.locator("#side-tasks .side-chat a").first.click(); await pg.wait_for_timeout(800)
+                await pg.go_back(); await at("#/nodes", "Back after picking a chat in the drawer")
+                await pg.click("#side-open"); await pg.wait_for_timeout(300)
+                await pg.click("#scrim", position={"x": width - 10, "y": 400}); await pg.wait_for_timeout(400)
+                await pg.go_back(); await at("#/models", "Back after closing the drawer by hand")
+                await pg.go_forward(); await pg.wait_for_timeout(500)
+                await pg.click("#side-open"); await pg.wait_for_timeout(300)
+                await pg.click("#new-btn"); await pg.wait_for_timeout(300); await pg.click("[data-new=chat]")
+                await at("#/chat", "New chat from the drawer")
+                await pg.go_back(); await at("#/nodes", "Back after New chat from the drawer")
                 if errs:
                     problems.append(f"{tag} page errors: {errs[:3]}")
                 await ctx.close()
