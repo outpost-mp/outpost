@@ -74,7 +74,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(32 << 20)
-	nc := &nodeConn{conn: conn, addr: r.RemoteAddr}
+	nc := &nodeConn{conn: conn, addr: r.RemoteAddr, since: time.Now()}
 	ctx := r.Context()
 
 	// First message must be node.hello.
@@ -110,6 +110,10 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	n.Hello = &hello
 	delete(c.restarts, n.ID)
+	// A chat that lost this node mid-answer cooled it down for a minute so the
+	// retry went elsewhere. A fresh connection is a new start: without this, a
+	// one-node cluster made every chat wait out that minute after a node restart.
+	delete(c.cooldown, n.ID)
 	if len(n.Pool) > 0 && n.LoadPrefs != nil && hello.LoadedModel == "" {
 		c.poolStale[n.ID] = time.Now() // a pooled main node came back: re-form now
 	}
@@ -141,7 +145,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, j := range c.jobs {
 		if j.NodeID == n.ID && (j.Status == "dispatched" || j.Status == "running") && !running[j.ID] {
-			c.finishJobLocked(j, "lost", errf("lost", true, "node reconnected without this job"))
+			c.finishJobLocked(j, "lost", errf("lost", true, "%s restarted and no longer had this job", displayName(n)))
 		}
 	}
 	// Jobs the node still runs but the controller no longer tracks (it

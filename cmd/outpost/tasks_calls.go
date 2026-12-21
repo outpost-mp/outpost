@@ -195,6 +195,25 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 
 // ---------- node selection ----------
 
+// restartingLocked reports whether the node was asked to restart, or is
+// restarting into an update or rollback, and has not connected again since.
+// Both end at the next hello (handleNodeWS); the window only matters for a
+// node that never comes back, which must not be left out for good.
+func (c *Controller) restartingLocked(id string, now time.Time) bool {
+	asked := func(t time.Time) bool {
+		if now.Sub(t) >= plannedRestartWindow {
+			return false
+		}
+		nc := c.conns[id]
+		return nc == nil || !nc.since.After(t) // back on a newer connection: done (an update that failed and went back included)
+	}
+	if t, ok := c.restarts[id]; ok && asked(t) {
+		return true
+	}
+	u := c.updates[id]
+	return u != nil && u.State == "restarting" && asked(u.Updated)
+}
+
 // workerNodes lists nodes that can run inference now (online, model ready).
 func (c *Controller) workerNodes() []string {
 	c.mu.Lock()
@@ -211,6 +230,9 @@ func (c *Controller) workerNodes() []string {
 		}
 		if until, ok := c.cooldown[id]; ok && time.Now().Before(until) {
 			continue
+		}
+		if c.restartingLocked(id, now) {
+			continue // it would only answer "node is restarting"; a chat waits for it instead (nodeMayBecomeReady)
 		}
 		if c.nodeMakingPicture(id) {
 			continue // a picture or clip is rendering there (gen_priority.go)

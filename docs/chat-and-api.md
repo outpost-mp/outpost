@@ -106,6 +106,12 @@ chats and on nodes without a GPU, where reading a long chat again can take minut
 **If a node drops out while answering,** the chat carries on: once the node has been offline for about 8 seconds,
 the controller drops the partial text, picks another node and answers again from the chat history it holds
 (up to two other nodes), with a note under the answer. This is slower because the new node reads the whole prompt.
+The same happens when the node's model server stops in the middle of an answer (it crashed or ran out of memory):
+the half-written answer is never kept as if it were whole. When no other node can take over, the answer says what
+happened to the node and to send the message again once it is back. A node that restarted is used again as soon as it
+reconnects with its model; one that stayed connected but could not answer is left out for 15 seconds. When the node
+was restarted on purpose (**Restart** on the Nodes page, or an update), the answer waits for it to come back with its model
+and is answered there, with a note, and a message sent while a node restarts waits for it instead of failing.
 A message or attached document that is too long for the model's context is cut to fit, and stays cut the same
 way on later messages, so the cache holds. Only when the whole chat no longer fits are older long messages cut
 to a quarter of that, once, and the message after that reads the chat again from there.

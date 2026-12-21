@@ -68,6 +68,7 @@ type Node struct {
 	connMu      sync.Mutex
 	stats       *statSampler
 	updating    bool
+	restarting  bool // updating was set for a plain restart, not an update (only changes what jobs are told)
 	args        []string
 	llama       *llamaMgr
 	sd          *sdMgr     // stable-diffusion.cpp server for image generation (node_sd.go)
@@ -741,6 +742,14 @@ func (n *Node) runningIDs() []string {
 
 func (n *Node) runningCount() int { return len(n.runningIDs()) }
 
+// updatingErrLocked is what a job hears while the node installs an update or restarts.
+func (n *Node) updatingErrLocked() *ErrInfo {
+	if n.restarting {
+		return errf("busy", true, "node is restarting")
+	}
+	return errf("busy", true, "node is installing an update")
+}
+
 func (n *Node) cancelAll() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -1083,10 +1092,10 @@ func (n *Node) runJob(jd JobDispatch) {
 	if jd.Kind == "inference" {
 		private = false // inference uses no workspace
 		n.mu.Lock()
-		updating := n.updating
+		updating, busyErr := n.updating, n.updatingErrLocked()
 		n.mu.Unlock()
 		if updating {
-			fail(errf("busy", true, "node is installing an update"))
+			fail(busyErr)
 			return
 		}
 		n.runInference(ctx, jd, &res)
@@ -1099,10 +1108,10 @@ func (n *Node) runJob(jd JobDispatch) {
 	}
 	if jd.Kind == "generate" {
 		n.mu.Lock()
-		updating := n.updating
+		updating, busyErr := n.updating, n.updatingErrLocked()
 		n.mu.Unlock()
 		if updating {
-			fail(errf("busy", true, "node is installing an update"))
+			fail(busyErr)
 			return
 		}
 		dir := n.wsDir(wsID)
@@ -1136,10 +1145,10 @@ func (n *Node) runJob(jd JobDispatch) {
 		return
 	}
 	n.mu.Lock()
-	execOn, updating := n.execEnabled, n.updating
+	execOn, updating, busyErr := n.execEnabled, n.updating, n.updatingErrLocked()
 	n.mu.Unlock()
 	if updating {
-		fail(errf("busy", true, "node is installing an update"))
+		fail(busyErr)
 		return
 	}
 	if !execOn {
