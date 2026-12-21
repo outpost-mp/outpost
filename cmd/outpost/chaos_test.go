@@ -213,6 +213,13 @@ func TestChaosReviewFollowUps(t *testing.T) {
 		t.Fatalf("stream error: %+v", e)
 	}
 
+	// llama-server stopped mid-answer (an unload on the real cluster) says so in the stream.
+	body = "data: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}\n\ndata: {\"error\":{\"code\":503,\"message\":\"server is shutting down\"}}\n\n"
+	_, e = readChatStream(ctx, ctx, cancel, strings.NewReader(body), chatStreamOpts{model: "m", start: time.Now()}, func(bool, string) {}, nil, nil)
+	if e == nil || !isNodeProblem(e) || !strings.Contains(e.Message, errModelStopped) {
+		t.Fatalf("shutting down: %+v", e)
+	}
+
 	c := chatController(t)
 	c.restarts, c.updates = map[string]time.Time{}, map[string]*UpdateStatus{}
 	now := time.Now()
