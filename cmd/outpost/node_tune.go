@@ -75,7 +75,12 @@ type tuneHW struct {
 	MoeLayers int  // layers whose experts the load keeps in RAM now (0 = none); only for a mixture-of-experts model
 	MoeTotal  int  // the model's block count when it is a mixture of experts, else 0
 	GPUs      int  // discrete GPUs in this machine: a tensor split is tried from two
+	F8        bool // the llama.cpp build has the 8-bit floating point cache (f8_e4m3)
 }
+
+// cacheF8 is llama.cpp's 8-bit floating point cache type (new in llama.cpp 1.0). Its --help lists it among the
+// cache types, which is how a node tells whether its build has it.
+const cacheF8 = "f8_e4m3"
 
 // tuneCand is one thing to time: the settings that differ from the defaults.
 type tuneCand struct {
@@ -95,6 +100,9 @@ func tuneCandidates(hw tuneHW) []tuneCand {
 		{Label: "Batch 256", UBatch: 256},
 		{Label: "Batch 1024", UBatch: 1024},
 		{Label: "8-bit cache", FlashAttn: "on", CacheType: "q8_0"},
+	}
+	if hw.F8 {
+		c = append(c, tuneCand{Label: "8-bit float cache", FlashAttn: "on", CacheType: cacheF8})
 	}
 	if hw.GPU && hw.GPUs >= 2 {
 		c = append(c, tuneCand{Label: "Split each layer across the GPUs", FlashAttn: "on", SplitMode: "tensor"})
@@ -438,7 +446,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 		}
 	}
 	moeBase := ""
-	tw := tuneHW{GPU: ngl != "0", GPUs: len(discreteGPUs(gpus))}
+	tw := tuneHW{GPU: ngl != "0", GPUs: len(discreteGPUs(gpus)), F8: n.hasServerFlag(rt.ServerPath, cacheF8)}
 	if shape != nil && shape.ExpertBytes > 0 && vram > 0 && ngl != "0" {
 		moeBase = autoMoE(shape, weights, base, vram)
 		if moeBase != "" && moeBase != "all" {

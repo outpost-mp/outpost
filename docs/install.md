@@ -480,7 +480,8 @@ node, with the reason and a one-click **Load**. How it is chosen:
    (or RAM on a CPU node, or VRAM plus RAM when the weights alone do not fit the GPU), with 10% spare because the
    estimate is not exact.
    **Context cache** shrinks the context memory: 8-bit uses about half (answers are nearly identical), 4-bit about a
-   quarter (a small loss in quality), so a longer context fits; the estimate follows the choice. It needs flash
+   quarter (a small loss in quality), so a longer context fits; *8-bit float* (`f8_e4m3`) is the same size as 8-bit
+   and needs a newer llama.cpp (a node whose build lacks it uses 8-bit instead and logs why); the estimate follows the choice. It needs flash
    attention, which llama.cpp turns on by itself where it can (**Advanced → Flash attention** forces it on or off).
    **Experts in system RAM** appears for mixture-of-experts models (the controller reads the expert sizes from the
    model file): *All experts* passes `--cpu-moe` to llama.cpp, *First layers only* passes `--n-cpu-moe N`. The

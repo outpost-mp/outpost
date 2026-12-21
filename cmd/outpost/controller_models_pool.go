@@ -320,58 +320,85 @@ func (c *Controller) startHelpers(ctx context.Context, main string, helpers []st
 	if old != "" {
 		return nil, nil, fmt.Errorf("update %s to pool memory", old)
 	}
-	mainIP := hostOf(mainConn.addr)
+	// Each helper gets its build and starts lending on its own, side by side: one after another, a pool waited
+	// for every helper's install and start in turn. All are waited for before anything is returned, so a failed
+	// load's clean-up (releaseAfterFailedLoad) never races a helper that is still starting.
+	type helperUp struct {
+		endpoint string
+		peer     *RPCPeer
+		err      error
+	}
+	ups := make([]helperUp, len(helpers))
+	var wg sync.WaitGroup
+	for i, h := range helpers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ups[i].endpoint, ups[i].peer, ups[i].err = c.startHelper(ctx, h, mainHello, build)
+		}()
+	}
+	wg.Wait()
 	var endpoints []string
 	var peers []RPCPeer
-	for _, h := range helpers {
-		if err := c.installRuntimeOn(ctx, h, build); err != nil {
-			return nil, nil, err
+	for _, u := range ups { // the first helper's error in pool order, as when they started one by one
+		if u.err != nil {
+			return nil, nil, u.err
 		}
-		c.mu.Lock()
-		hc := c.conns[h]
-		threads := 0
-		var helperHello *Hello
-		if n := c.nodes[h]; n != nil && n.Hello != nil {
-			threads = n.Hello.CPU.Threads
-			helperHello = n.Hello
+		if u.peer != nil {
+			peers = append(peers, *u.peer)
 		}
-		c.mu.Unlock()
-		if hc == nil {
-			return nil, nil, fmt.Errorf("%s is offline", c.nodeLabel(h))
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, nil, err // cancelled by an unload: send nothing more
-		}
-		c.setNodeOp(h, OpStatus{Op: "rpc", Target: "serve", State: "starting"})
-		rs := RPCStart{Host: hostOf(hc.addr), Allow: []string{mainIP}, Threads: threads}
-		if poolTLSOK(mainHello, helperHello) {
-			rs = RPCStart{Host: hostOf(hc.addr), Threads: threads, TLS: true, Token: randHex(24)}
-			peers = append(peers, RPCPeer{Addr: net.JoinHostPort(hostOf(hc.addr), strconv.Itoa(helperHello.Peer.Port)),
-				Fingerprint: helperHello.Peer.Fingerprint, Token: rs.Token})
-		} else {
-			return nil, nil, fmt.Errorf("update %s to pool memory", c.nodeLabel(h))
-		}
-		if err := hc.send("rpc.start", rs); err != nil {
-			return nil, nil, err
-		}
-		// Only "ready" counts: "done" is what a helper reports after rpc.stop, which may still be the newest status.
-		if err := c.waitNodeOpState(ctx, h, "rpc", "serve", 2*time.Minute, "ready"); err != nil {
-			return nil, nil, fmt.Errorf("%s could not lend its memory: %w", c.nodeLabel(h), err)
-		}
-		c.mu.Lock()
-		ep := ""
-		if hb := c.lastHB[h]; hb != nil {
-			ep = hb.RPCEndpoint
-		}
-		c.mu.Unlock()
-		if ep == "" {
-			return nil, nil, fmt.Errorf("%s started lending but reported no address", c.nodeLabel(h))
-		}
-		if !rs.TLS { // a TLS helper is reached through RPCPeers, not by this address
-			endpoints = append(endpoints, ep)
+		if u.endpoint != "" {
+			endpoints = append(endpoints, u.endpoint)
 		}
 	}
 	return endpoints, peers, nil
+}
+
+// startHelper installs the pool's build on one helper and has it start lending its memory over TLS. Pools are TLS
+// only, so the plain address it returns is always empty: the main node reaches the helper through its peer entry.
+func (c *Controller) startHelper(ctx context.Context, h string, mainHello *Hello, build string) (string, *RPCPeer, error) {
+	if err := c.installRuntimeOn(ctx, h, build); err != nil {
+		return "", nil, err
+	}
+	c.mu.Lock()
+	hc := c.conns[h]
+	threads := 0
+	var helperHello *Hello
+	if n := c.nodes[h]; n != nil && n.Hello != nil {
+		threads = n.Hello.CPU.Threads
+		helperHello = n.Hello
+	}
+	c.mu.Unlock()
+	if hc == nil {
+		return "", nil, fmt.Errorf("%s is offline", c.nodeLabel(h))
+	}
+	if err := ctx.Err(); err != nil {
+		return "", nil, err // cancelled by an unload: send nothing more
+	}
+	c.setNodeOp(h, OpStatus{Op: "rpc", Target: "serve", State: "starting"})
+	if !poolTLSOK(mainHello, helperHello) {
+		return "", nil, fmt.Errorf("update %s to pool memory", c.nodeLabel(h))
+	}
+	rs := RPCStart{Host: hostOf(hc.addr), Threads: threads, TLS: true, Token: randHex(24)}
+	peer := &RPCPeer{Addr: net.JoinHostPort(hostOf(hc.addr), strconv.Itoa(helperHello.Peer.Port)),
+		Fingerprint: helperHello.Peer.Fingerprint, Token: rs.Token}
+	if err := hc.send("rpc.start", rs); err != nil {
+		return "", nil, err
+	}
+	// Only "ready" counts: "done" is what a helper reports after rpc.stop, which may still be the newest status.
+	if err := c.waitNodeOpState(ctx, h, "rpc", "serve", 2*time.Minute, "ready"); err != nil {
+		return "", nil, fmt.Errorf("%s could not lend its memory: %w", c.nodeLabel(h), err)
+	}
+	c.mu.Lock()
+	ep := ""
+	if hb := c.lastHB[h]; hb != nil {
+		ep = hb.RPCEndpoint
+	}
+	c.mu.Unlock()
+	if ep == "" {
+		return "", nil, fmt.Errorf("%s started lending but reported no address", c.nodeLabel(h))
+	}
+	return "", peer, nil // a TLS helper is reached through its peer entry, not by this address
 }
 
 // checkPool validates a requested pool for main.

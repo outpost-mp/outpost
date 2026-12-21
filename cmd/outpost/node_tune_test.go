@@ -229,3 +229,30 @@ func TestSavedAutoload(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 }
+
+// The 8-bit floating point cache is timed only where the node's llama.cpp build has it, and the Load dialog's
+// choice of it passes the controller's check.
+func TestF8Cache(t *testing.T) {
+	has := func(cs []tuneCand) bool {
+		for _, c := range cs {
+			if c.CacheType == cacheF8 {
+				return c.FlashAttn == "on"
+			}
+		}
+		return false
+	}
+	if has(tuneCandidates(tuneHW{GPU: true})) {
+		t.Error("f8 cache offered on a build without it")
+	}
+	if !has(tuneCandidates(tuneHW{GPU: true, F8: true})) {
+		t.Error("f8 cache not offered (with flash attention on) on a build that has it")
+	}
+	c := &Controller{}
+	ct, fa, par := cacheF8, "", 0
+	if err := c.checkServing(&ct, &fa, "", "m", &par); err != nil || ct != cacheF8 {
+		t.Errorf("f8 cache refused: %v %q", err, ct)
+	}
+	if kvCacheFactor(cacheF8) != 0.5 {
+		t.Errorf("f8 cache factor %v", kvCacheFactor(cacheF8))
+	}
+}

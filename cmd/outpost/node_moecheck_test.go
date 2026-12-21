@@ -144,3 +144,54 @@ func TestExpertLayerBytes(t *testing.T) {
 		t.Errorf("even split: %d", e.ExpertBytesFirst(2))
 	}
 }
+
+// --moe-cache-fit (llama.cpp sizes the expert cache itself) goes with all experts in RAM, and only where the build
+// has it; a verdict from before the build had it is timed again, one that already offered it is not.
+func TestMoeCacheFit(t *testing.T) {
+	const gib = 1 << 30
+	join := func(ml ModelLoad) string { return strings.Join(servingArgs(ml), " ") }
+	if got := join(ModelLoad{CPUMoe: "all", MoECacheFit: true}); got != "--cpu-moe --moe-cache-fit" {
+		t.Errorf("cache fit: %q", got)
+	}
+	if got := join(ModelLoad{CPUMoe: "all", MoECacheMiB: 1024, MoECacheFit: true}); got != "--cpu-moe --moe-cache-mib 1024" {
+		t.Errorf("a given size wins over fitting: %q", got)
+	}
+	if got := join(ModelLoad{CPUMoe: "20", MoECacheFit: true}); got != "--n-cpu-moe 20" {
+		t.Errorf("fitting only goes with all experts in RAM: %q", got)
+	}
+	shape := &gguf.Shape{Layers: 40, ExpertBytes: 60 * gib, FullBytesPerToken: 1 << 10}
+	ml := ModelLoad{CPUMoe: "12"}
+	applyMoeVerdict(&ml, &moeVerdict{Winner: moeCacheFit}, shape, 70*gib, 24*gib, false)
+	if ml.CPUMoe != "12" || ml.MoECacheFit {
+		t.Errorf("cache fit applied without the flag: %+v", ml)
+	}
+	applyMoeVerdict(&ml, &moeVerdict{Winner: moeCacheFit}, shape, 70*gib, 24*gib, true)
+	if ml.CPUMoe != "all" || !ml.MoECacheFit || ml.MoECacheMiB != 0 {
+		t.Errorf("cache fit: %+v", ml)
+	}
+	old := &moeVerdict{Winner: moeSplit}
+	if old.tried(moeCacheFit) {
+		t.Error("a verdict from before the flag has not tried it")
+	}
+	if !(&moeVerdict{Winner: moeSplit, Tried: []string{moeFit, moeCacheFit}}).tried(moeCacheFit) || !(&moeVerdict{Winner: moeCacheFit}).tried(moeCacheFit) {
+		t.Error("a verdict that offered it has tried it")
+	}
+
+	n := &Node{dataDir: t.TempDir()}
+	rt := &runtimeRecord{ServerPath: "/x/llama-server"}
+	n.moeHelp = map[string]bool{rt.ServerPath + "\x00" + moeCacheFlag: false, rt.ServerPath + "\x00" + moeCacheFitFlag: true}
+	var kinds []string
+	for _, c := range n.moeCandidates(rt, ModelLoad{CPUMoe: "12", Ctx: 4096}, shape, 70*gib, 24*gib) {
+		kinds = append(kinds, c.Kind)
+		if c.Kind == moeCacheFit && (c.ML.CPUMoe != "all" || !c.ML.MoECacheFit) {
+			t.Errorf("cache fit candidate: %+v", c.ML)
+		}
+	}
+	if strings.Join(kinds, ",") != "fit,cachefit" {
+		t.Errorf("candidates %v", kinds)
+	}
+	n.moeHelp[rt.ServerPath+"\x00"+moeCacheFitFlag] = false
+	if c := n.moeCandidates(rt, ModelLoad{CPUMoe: "12"}, shape, 70*gib, 24*gib); len(c) != 1 {
+		t.Errorf("no flag, no cache fit candidate: %v", c)
+	}
+}

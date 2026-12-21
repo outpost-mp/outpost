@@ -338,12 +338,14 @@ func (c *Controller) tryReserve(id string) bool {
 
 func (c *Controller) reserveNode(ctx context.Context, id string) error {
 	for {
+		woke := c.nodeWake.wait()
 		if c.tryReserve(id) {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
 			return errCancelled
+		case <-woke:
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
@@ -357,6 +359,7 @@ func (c *Controller) releaseNode(id string) {
 		c.reserved[id]--
 	}
 	c.mu.Unlock()
+	c.nodeWake.fire() // a waiting call may take the slot now, not at its next tick
 }
 
 func (c *Controller) nodeLabel(id string) string {
