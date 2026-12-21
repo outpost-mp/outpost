@@ -351,9 +351,9 @@ CPU node, unified memory on an Apple Silicon Mac):
 - **8 to 12 GB:** *Qwen3.5 9B* (the default small worker; it fits an 8 GB card), *Gemma 4 12B*, *Qwen2.5-Coder 7B*.
 - **12 to 16 GB:** *gpt-oss 20B* (fast, a good local planner), *Qwen3.5 9B Q8_0*, *Devstral Small 2 24B*, *Qwen2.5-Coder 14B*.
 - **16 GB GPU with RAM offload, or 24 to 32 GB:** *Qwen3-Coder 30B-A3B*, *Qwen3.6 35B-A3B*, *Gemma 4 26B-A4B*,
-  *Qwen3.6 27B*, *Qwen3.8 27B*, *Gemma 4 31B*.
+  *Qwen3.6 27B*, *Qwen3.8 27B*, *Gemma 4 31B*, *Qwen4 35B-A3B* (2-bit, 32 GB), *Nemotron Cascade-3 30B-A3B*, *Inkling 2 Mini*.
 - **64 GB and more** (large-RAM CPU servers): *Qwen3-Coder-Next 80B-A3B*, *gpt-oss 120B* (80 GB),
-  *Qwen3.5 122B-A10B* (96 GB).
+  *Qwen3.5 122B-A10B* (96 GB), *Qwen4 35B-A3B* (4-bit), *NemoChonk Nano 95B-A7B*, *GLM 5.3 Flash* (128 GB and up; GLM 5.3 itself needs about 256 GB).
 
 Mixture-of-experts models (names with A3B, A4B or A10B, and gpt-oss) read only a few billion weights per token,
 so they run much faster on a CPU than their size suggests. Models marked **Vision** read images: their vision
