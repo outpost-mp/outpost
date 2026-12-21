@@ -253,6 +253,7 @@ button.new-task[aria-expanded="true"] { border-color: var(--muted); }
 #login .legal { padding: 14px 0 0; text-align: center; }
 .link-btn { border: 0; background: none; padding: 0; color: var(--muted); font-size: 12px; }
 .link-btn:hover { color: var(--ink); text-decoration: underline; }
+#np-git-show { white-space: normal; text-align: left; } /* wraps on a phone instead of running past the dialog */
 .icon-btn { border: 0; background: none; font-size: 18px; line-height: 1; padding: 6px 8px; border-radius: 8px; color: var(--ink); text-decoration: none; }
 .icon-btn:hover { background: var(--side-hover); }
 .topbar { display: none; }
@@ -967,6 +968,7 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 .bubble-col { display: flex; flex-direction: column; align-items: flex-end; max-width: 82%; min-width: 0; }
 .bubble-col .bubble { max-width: 100%; }
 .chat-answer .chat-acts { opacity: .85; }
+@media (max-width: 480px) { .chat-acts { gap: 0; } .chat-acts button, .chat-acts select { padding: 3px 4px; } } /* a phone fits an answer's actions on one line */
 .chat-pick-h { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); padding: 0 4px 8px; margin: auto auto 0; }
 .chat-pick-h .grow { flex: 1; }
 .chat-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 auto auto; }
@@ -2657,4 +2659,9 @@ details.cn-add[open] > summary { margin-bottom: 4px; }
 .pj-bar { container: pjbar / inline-size; }
 @container pjbar (max-width: 600px) { .pj-bar > .chat-top .hide-ph { display: none; } }
 .chat-compose { container: compose / inline-size; }
-@container compose (max-width: 620px) { #chat-key { display: none; } .chat-bar { flex-wrap: wrap; row-gap: 6px; } .chat-bar > .chat-pill { flex: 1 1 120px; } .chat-bar > .grow { display: none; } }
+@container compose (max-width: 620px) { #chat-key { display: none; } .chat-bar { flex-wrap: wrap; row-gap: 6px; } .chat-bar > .chat-pill { flex: 1 1 120px; } .chat-bar > .grow { display: none; }
+  /* the model box and Send always start the second line: without it, a phone with no Dictate button fit the model box
+     on the first line and left Send alone below (and WebKit let the page scroll sideways) */
+  .chat-bar::before { content: ''; order: 1; flex-basis: 100%; height: 0; margin-top: -6px; }
+  .chat-bar > #chat-node, .chat-bar > #chat-run, .chat-bar > #chat-net, .chat-bar > #chat-stop, .chat-bar > #chat-send { order: 2; }
+}

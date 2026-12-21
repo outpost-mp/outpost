@@ -360,6 +360,12 @@ window.addEventListener('hashchange', Guard.onHashChange);
 function openSide() { $('side').classList.add('open'); $('scrim').classList.remove('hidden'); }
 function closeSide() { $('side').classList.remove('open'); $('scrim').classList.add('hidden'); }
 $('side-open').onclick = openSide; $('task-menu').onclick = openSide; $('side-close').onclick = closeSide; $('scrim').onclick = closeSide;
+// Esc closes the phone drawer too, unless a menu or dialog is open on top of it (that one closes first).
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || !$('side').classList.contains('open')) return;
+  if (document.querySelector('.overlay:not(.hidden), details.menu[open], [role=menu]:not(.hidden), .ctx-menu:not(.hidden)')) return;
+  closeSide(); $('side-open').focus();
+});
 
 // Damaged state files found when the controller started (recovered.go).
 // ⋯ menus and "N nodes" lists (<details class="menu"> / <details class="holders">) close on a click anywhere else, on a menu item, or Esc.
