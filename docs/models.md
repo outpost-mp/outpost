@@ -207,5 +207,5 @@ whole file, and only a match is stored. A peer that sends bad data is skipped fo
 works, it falls back to Hugging Face or the controller as before. A model stored on the controller is freed
 there automatically once a node has been sent it and reports holding it (unless another node is still being sent
 it; **Settings → Models → Model copies on the controller → Advanced** keeps the copy as well, and it is always kept while Local-only mode is on, because it could not be downloaded again); **Release to a node** (Models tab) copies a stored model to the online node with
-the most free disk and then frees the controller's copy, so that node becomes the seed. `outpost install node` opens port 8444 in ufw, firewalld or (Windows, as
+the most free disk and then frees the controller's copy, so that node becomes the seed. Release and **Free controller space** are held (greyed out, with the reason beside the status) while any node is copying that model or a release of it runs; a release that reaches its node waits for other nodes' copies to finish (up to 6 hours) before it deletes the controller's copy. `outpost install node` opens port 8444 in ufw, firewalld or (Windows, as
 administrator) Windows Firewall when one is active. Nodes started by hand may need that port opened.

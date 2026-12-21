@@ -156,7 +156,7 @@
    "type": "function",
    "function": {
     "name": "load_model",
-    "description": "Loads a library model on a node after the person says yes, replacing what it has loaded. Use when: asked to load, switch or put a model on a node; call it at once with the names as written. Not for: listing models (use list_models).",
+    "description": "Loads a model on a node after the person says yes, replacing what it has loaded; a catalog model is downloaded first. Use when: asked to load, switch or put a model on a node; call it at once with the names as written. Not for: listing models (use list_models).",
     "parameters": {
      "properties": {
       "model": {
