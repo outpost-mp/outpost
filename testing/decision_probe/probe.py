@@ -13,7 +13,8 @@ Writes results-<label>.json next to this file and prints a summary. Read-only: i
 import json, os, re, ssl, statistics, sys, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CASES = json.load(open(os.path.join(HERE, "cases.json")))
+CASEFILE = os.environ.get("PROBE_CASES", "cases.json")
+CASES = json.load(open(os.path.join(HERE, CASEFILE)))
 
 def questions():
     th = CASES["threads"]
@@ -55,16 +56,19 @@ def post(url, body, token=None, timeout=120):
         out = json.load(r)
     return out, time.time() - t0
 
-def ask_systemone(base, kind, msg, q):
+def ask_systemone(base, kind, msg, q, context=""):
     instr, crit, prefix = q
-    body = {"state": prefix + msg,
+    state = (("Latest news in the project: " + context + "\n") if context else "") + prefix + msg
+    body = {"state": state,
             "questions": {"q": {"type": "choice", "instructions": instr, "criteria": crit}}}
     out, dt = post(base.rstrip("/") + "/v1/systemone", body)
     a = out["answers"]["q"]
     return a["choice"], a.get("confidence"), a.get("probabilities"), dt, out.get("usage", {})
 
-def ask_chat(base, model, token, kind, msg, q):
+def ask_chat(base, model, token, kind, msg, q, context=""):
     instr, crit, prefix = q
+    if context:
+        prefix = "Latest news in the project: " + context + "\n" + prefix
     opts = "\n".join(f"- {k}: {v}" for k, v in crit.items())
     prompt = (f"{instr}\n\n{prefix}{msg}\n\nOptions:\n{opts}\n\n"
               "Reply with only the option name, nothing else.")
@@ -89,16 +93,16 @@ def main():
     qs = questions()
     rows, summary = [], {}
     for kind, q in qs.items():
-        if only and kind not in only:
+        if kind not in CASES or (only and kind not in only):
             continue
         ok = n = 0
         times, wrong = [], []
         for c in CASES[kind]:
             try:
                 if mode == "systemone":
-                    pick, conf, probs, dt, usage = ask_systemone(base, kind, c["msg"], q)
+                    pick, conf, probs, dt, usage = ask_systemone(base, kind, c["msg"], q, c.get("context", ""))
                 else:
-                    pick, conf, probs, dt, usage = ask_chat(base, model, token, kind, c["msg"], q)
+                    pick, conf, probs, dt, usage = ask_chat(base, model, token, kind, c["msg"], q, c.get("context", ""))
             except Exception as e:  # report and go on: one failed call should not end the run
                 pick, conf, probs, dt, usage = "ERROR: " + str(e)[:200], None, None, 0, {}
             n += 1
