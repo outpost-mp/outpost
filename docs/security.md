@@ -37,15 +37,16 @@ a few people you invited.
 
 ## Found while writing this page (not fixed here)
 
-- **`authAPI` does not look up whether the token's owner is still active.** Disabling a person deletes their tokens, so this is
-  not reachable today; a future "suspend without deleting tokens" feature must add the check.
+- (Fixed 2026-12-21.) The model APIs (`authAPI`, the image API) now refuse a session or token whose account is gone or
+  disabled; before, they relied on disabling a person also deleting their tokens and sessions.
 - **Any signed-in person can make the controller fetch a link** (`POST /api/chats/doc-url`, web look-ups). Private and loopback
   addresses are refused unless an admin turns on *Allow links to internal addresses*, and then only for admins' own links
   (a plain user's links are always refused); redirects are re-checked.
 - **Admins see only their own items** by design; there is no everyone's-tasks view. The Users page is the only cross-person view.
 - **One shared model queue.** A person can fill the cluster with work; there are no per-person quotas or priorities (dropped by
   the owner).
-- **Sign-in lockout is per address** (10 failures in 15 minutes). Behind a reverse proxy list the proxy under *Reverse proxies to
+- **Sign-in lockout** is per person at an address (10 failures in 15 minutes) and per address (30). Wrong guesses at the
+  current password on the change-password page count the same way. Behind a reverse proxy list the proxy under *Reverse proxies to
   trust*, or everyone shares one bucket.
 
 ## Other controls (summary)

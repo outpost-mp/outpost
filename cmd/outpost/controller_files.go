@@ -186,6 +186,9 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 	var blobs bool
 	var total int64
 	for _, f := range files {
+		if f.Bytes < 0 { // sizes come from the node; a negative one would hide the others from the limit
+			return nil, fmt.Errorf("%s: bad size", f.Path)
+		}
 		blobs = blobs || f.Blob
 		total += f.Bytes
 	}

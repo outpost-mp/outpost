@@ -19,6 +19,7 @@ short overview.
 | [Integration recipes](integrations.md) | Open WebUI, LiteLLM, n8n and Home Assistant with the cluster |
 | [Users and permissions](users.md) | Admins and users, adding someone with a one-time link, disabling, the activity list, resetting a password |
 | [Security notes](security.md) | Who can reach what, what the multi-user gate rests on, known gaps |
+| [Threat model](threat-model.md) | What is protected, from whom, what holds each boundary, accepted risks |
 | [Known limits](known-limits.md) | What is not done yet and what is untested |
 
 **More documentation:** [SECURITY.md](../SECURITY.md) (threat model, protections, known limits, reporting) ·
