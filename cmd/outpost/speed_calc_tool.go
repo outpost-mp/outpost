@@ -50,7 +50,7 @@ func (c *Controller) modelSpeedInfo(name string) (label string, file int64, shap
 	}
 	var hits []CatalogEntry
 	for _, e := range catalogNow() {
-		if e.Embedding || e.Speech || e.Rerank {
+		if e.Embedding || e.Speech || e.Rerank || e.Decision {
 			continue
 		}
 		if strings.ToLower(e.ID) == want || strings.ToLower(e.Label) == want {

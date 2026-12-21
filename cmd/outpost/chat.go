@@ -671,6 +671,13 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	ctx = context.WithValue(ctx, bgKey{}, bg)
 	outFlag := &outsideFlag{}
 	ctx = context.WithValue(ctx, outsideKey{}, outFlag) // set by whatever reads outside text in this answer
+	if proj != nil && pref != chatResearch && len(alts) == 0 {
+		// decide.go: runs beside the answer; projectBlocks takes the pick. Not for Regenerate: the message
+		// was already routed once, and a second pass would send it to the thread again.
+		c.startRouteDecision(proj, ch)
+	} else {
+		routeRuns.Delete(ch.ID)
+	}
 	go func() {
 		defer cancel()
 		started := func() {

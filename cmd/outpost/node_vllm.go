@@ -1013,7 +1013,7 @@ func (v *vllmMgr) wake(model string) *ErrInfo {
 // stopSideServers stops the picture server and the embedding, speech and reranking servers; each
 // starts again when it is next needed.
 func (n *Node) stopSideServers() {
-	for _, e := range []*embedMgr{n.embed, n.speech, n.rerank} {
+	for _, e := range []*embedMgr{n.embed, n.speech, n.rerank, n.decide} {
 		if e != nil {
 			e.stop()
 		}

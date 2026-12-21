@@ -25,6 +25,7 @@ type cliModel struct {
 	Vision     bool   `json:"vision"`
 	Speech     bool   `json:"speech"`
 	Rerank     bool   `json:"rerank"`
+	Decision   bool   `json:"decision"`
 	Embedding  bool   `json:"embedding"`
 	Format     string `json:"format"`
 }
@@ -76,6 +77,8 @@ func modelKind(m *cliModel) string {
 		return "embedding"
 	case m.Rerank:
 		return "reranker"
+	case m.Decision:
+		return "decision"
 	case m.Speech:
 		return "speech"
 	case m.Vision:
