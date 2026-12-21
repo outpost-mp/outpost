@@ -503,6 +503,8 @@ on its CPU, and keeps the best ones. There is no setting. The first search after
 node in the background and uses the normal order; later searches wait at most 25 seconds for scores. If no node
 can run it, or it is slow, the search answers in its usual order, so a reranker can only help.
 
+**Routing model (optional).** A decision model (*Nemotron 3.5 Decision 8B*, marked *Routing* on the Models page) checks which thread a project chat message belongs to; it is never a chat model. See using-tasks.md, *Routing model*.
+
 Untested: real embedding models and the real reranker (the catalog file names are inferred, and the Hugging Face
 repository could not be reached from the build machine; the relevance cut-off of cosine 0.45 is a guess for Nomic and Qwen3 and may
 need tuning), large PDFs and large folders, scanned PDFs (no text means no passages; the file shows

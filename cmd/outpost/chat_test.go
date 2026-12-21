@@ -49,6 +49,13 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 			}
 			var jd JobDispatch
 			json.Unmarshal(env.Body, &jd)
+			if f := fakeDecide.Load(); jd.Kind == "decide" && f != nil { // decide_test.go
+				res := (*f)(jd)
+				res.JobID = jd.JobID
+				rb, _ := json.Marshal(res)
+				c.handleNodeMessage(id, &Envelope{Type: "job.result", Body: rb})
+				continue
+			}
 			var spec InferenceSpec
 			json.Unmarshal(jd.Spec, &spec)
 			mu.Lock()

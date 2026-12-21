@@ -664,6 +664,11 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	ctx = context.WithValue(ctx, bgKey{}, bg)
 	outFlag := &outsideFlag{}
 	ctx = context.WithValue(ctx, outsideKey{}, outFlag) // set by whatever reads outside text in this answer
+	if proj != nil && pref != chatResearch {
+		c.startRouteDecision(proj, ch) // decide.go: runs beside the answer; projectBlocks takes the pick
+	} else {
+		routeRuns.Delete(ch.ID)
+	}
 	go func() {
 		defer cancel()
 		started := func() {

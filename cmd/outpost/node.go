@@ -76,6 +76,7 @@ type Node struct {
 	ext         *extEngine // a model server the machine's owner attached (node_engine.go); nil in bare test nodes
 	vllm        *vllmMgr   // optional vLLM engine (node_vllm.go)
 	rerank      *embedMgr  // reranking server, on demand (node_rerank.go)
+	decide      *embedMgr  // decision server, on demand (node_decide.go)
 	rpc         *rpcMgr
 	sleep       nodeSleep       // sleep when idle (node_sleep.go); its own lock
 	paused      bool            // no new work (tray icon or web UI); kept in <data>/paused
@@ -144,6 +145,7 @@ func runNode(args []string) error {
 	n.embed = newEmbedMgr(n)
 	n.speech = newSpeechMgr(n)
 	n.rerank = newRerankMgr(n)
+	n.decide = newDecideMgr(n)
 	n.rpc = newRPCMgr(n)
 	for _, d := range []string{*data, n.workRoot, filepath.Join(*data, "models"), n.agentDir()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -1071,6 +1073,12 @@ func (n *Node) runJob(jd JobDispatch) {
 	if jd.Kind == "rerank" {
 		private = false // reranking uses no workspace
 		n.runRerank(ctx, jd, &res)
+		finish()
+		return
+	}
+	if jd.Kind == "decide" {
+		private = false // deciding uses no workspace
+		n.runDecide(ctx, jd, &res)
 		finish()
 		return
 	}
