@@ -59,10 +59,12 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 		if ok {
 			// Fail closed: a session or token whose account is gone or disabled
 			// (identify returns nil) is refused too, not treated as the admin.
-			if u := c.identify(r); u == nil || !u.isAdmin() {
+			u := c.identify(r)
+			if u == nil || !u.isAdmin() {
 				writeJSON(w, 403, map[string]string{"error": "the MCP server works with the whole cluster's tasks, so only admins can use it"})
 				return
 			}
+			c.withUser(r, u) // the tools act as this person (handleMCP)
 		}
 		if !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="outpost"`)
@@ -93,6 +95,13 @@ type rpcErr struct {
 }
 
 func (c *Controller) handleMCP(w http.ResponseWriter, r *http.Request) {
+	// The tools act as the caller: chats and tasks they start are theirs, and the chat tools reach only
+	// their own chats. authMCP has already refused anyone who is not an admin.
+	ctx := r.Context()
+	if u, _ := ctx.Value(userKey{}).(*User); u == nil { // fail closed: authMCP always sets it
+		writeJSON(w, 403, map[string]string{"error": "no account for this token"})
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
 	if err != nil {
 		writeJSON(w, 400, rpcResp{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcErr{-32700, "could not read the request"}})
@@ -107,7 +116,7 @@ func (c *Controller) handleMCP(w http.ResponseWriter, r *http.Request) {
 		}
 		var out []rpcResp
 		for _, q := range reqs {
-			if res := c.mcpOne(r.Context(), q); res != nil {
+			if res := c.mcpOne(ctx, q); res != nil {
 				out = append(out, *res)
 			}
 		}
@@ -123,7 +132,7 @@ func (c *Controller) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, rpcResp{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcErr{-32700, "parse error"}})
 		return
 	}
-	res := c.mcpOne(r.Context(), q)
+	res := c.mcpOne(ctx, q)
 	if res == nil { // a notification: accepted, no body
 		w.WriteHeader(202)
 		return
@@ -151,7 +160,7 @@ func (c *Controller) mcpOne(ctx context.Context, q rpcReq) *rpcResp {
 		}
 		res.Result = map[string]any{"protocolVersion": ver, "capabilities": map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":   map[string]string{"name": "outpost", "title": "Outpost cluster", "version": Version},
-			"instructions": "Outpost runs coding tasks on the user's own machines with local models: start_task, then poll task_status until it is done, answer questions with answer_task, and fetch results with get_files. ask_local_model asks one question of a local model."}
+			"instructions": mcpInstructions}
 	case "ping":
 		res.Result = map[string]any{}
 	case "tools/list":
@@ -165,6 +174,11 @@ func (c *Controller) mcpOne(ctx context.Context, q rpcReq) *rpcResp {
 			res.Error = &rpcErr{-32602, "bad params"}
 			return res
 		}
+		if p.Name == "list_models" { // the only tool with structured output too (outpost launch reads it)
+			text, data := c.mcpListModels()
+			res.Result = map[string]any{"content": []map[string]string{{"type": "text", "text": text}}, "structuredContent": data, "isError": false}
+			return res
+		}
 		text, isErr := c.mcpTool(ctx, p.Name, p.Arguments)
 		res.Result = map[string]any{"content": []map[string]string{{"type": "text", "text": text}}, "isError": isErr}
 	case "resources/list":
@@ -176,6 +190,12 @@ func (c *Controller) mcpOne(ctx context.Context, q rpcReq) *rpcResp {
 	}
 	return res
 }
+
+const mcpInstructions = "Outpost runs work on the user's own machines with local models, for free. To hand work to the cluster: " +
+	"list_models shows the loaded models; start_chat runs one prompt (a review, a draft, tests, a summary) on a chosen model and returns at once, " +
+	"so several can run side by side on different nodes; fetch each answer with chat_reply and follow up with send_chat. " +
+	"For a whole coding job, start_task: a planner splits it into subtasks that nodes write in parallel, then tests and fixes them; poll task_status, " +
+	"answer questions with answer_task, and fetch results with get_files. ask_local_model asks one short question and waits for the answer."
 
 func mcpSchema(props map[string]any, required ...string) map[string]any {
 	s := map[string]any{"type": "object", "properties": props}
@@ -194,18 +214,25 @@ func mcpTools() []map[string]any {
 		{"name": "list_tasks", "description": "The most recent tasks with their status.", "inputSchema": mcpSchema(map[string]any{"limit": map[string]any{"type": "integer", "description": "How many (default 10, at most 50)"}}), "annotations": ro},
 		{"name": "start_task", "description": "Start a coding task on the cluster. A planner splits it into subtasks that nodes write in parallel, then tests and fixes them. Returns the task id; poll task_status. The planner may ask questions first (answer with answer_task), and the plan may need approval.",
 			"inputSchema": mcpSchema(map[string]any{"prompt": mcpStr("What to build or change, in full"), "project": mcpStr("Optional project id or name to work in"),
-				"planner": mcpStr("Optional: 'auto' (a local model, the default), 'node:<id>', or 'claude'/'openrouter' if Outpost allows paid planners for MCP")}, "prompt")},
+				"planner": mcpStr("Optional: 'auto' (a local model, the default), 'node:<id>', or 'claude'/'openrouter' if Outpost allows paid planners for MCP"),
+				"model":   mcpStr("Optional loaded model name (or part of one) from list_models: the planner runs on the node that has it. Not with planner.")}, "prompt")},
 		{"name": "task_status", "description": "Status of a task: questions waiting for answers, the plan, subtask progress, test results and the result note.", "inputSchema": mcpSchema(map[string]any{"task_id": mcpStr("Task id")}, "task_id"), "annotations": ro},
 		{"name": "answer_task", "description": "Answer the planner's questions, or send a follow-up or change request to a task. answers maps question ids to the chosen option or free text.",
 			"inputSchema": mcpSchema(map[string]any{"task_id": mcpStr("Task id"), "text": mcpStr("A note, or the follow-up request"), "answers": map[string]any{"type": "object", "description": "Question id → answer", "additionalProperties": map[string]any{"type": "string"}}}, "task_id")},
 		{"name": "approve_plan", "description": "Approve a task's plan so the nodes start writing. Only works if Outpost's settings allow MCP to approve; otherwise the owner approves in the web UI.", "inputSchema": mcpSchema(map[string]any{"task_id": mcpStr("Task id")}, "task_id")},
 		{"name": "get_files", "description": "Without path: the list of the task's files. With path: that file's text (up to 200 KB).", "inputSchema": mcpSchema(map[string]any{"task_id": mcpStr("Task id"), "path": mcpStr("Optional file path from the list")}, "task_id"), "annotations": ro},
+		{"name": "list_models", "description": "The models loaded on the cluster now: name, node, context size and whether the node is busy.", "inputSchema": mcpSchema(map[string]any{}), "annotations": ro},
+		{"name": "start_chat", "description": "Hand one piece of work to a local model on the cluster (free): a review, a draft, tests, a summary, a second opinion. Starts an Outpost chat and returns its id at once, so several can run side by side; fetch the answer with chat_reply. The chat also shows in the user's Outpost web UI.",
+			"inputSchema": mcpSchema(map[string]any{"prompt": mcpStr("The whole request, with any code or text the model needs (it cannot see your files)"), "model": mcpStr("Optional loaded model name (or part of one) from list_models; default: Outpost picks")}, "prompt")},
+		{"name": "chat_reply", "description": "The latest answer in a chat started with start_chat, or that it is still being written.", "inputSchema": mcpSchema(map[string]any{"chat_id": mcpStr("Chat id"), "wait_seconds": map[string]any{"type": "integer", "description": "Wait up to this many seconds (at most 50) for the answer to finish"}}, "chat_id"), "annotations": ro},
+		{"name": "send_chat", "description": "Send a follow-up message to a chat started with start_chat; fetch the answer with chat_reply.", "inputSchema": mcpSchema(map[string]any{"chat_id": mcpStr("Chat id"), "text": mcpStr("The follow-up"), "model": mcpStr("Optional: answer with this loaded model instead")}, "chat_id", "text")},
 		{"name": "ask_local_model", "description": "Ask one question of a local model on the cluster (free). Good for second opinions, summaries or bulk text work.", "inputSchema": mcpSchema(map[string]any{"prompt": mcpStr("The question"), "model": mcpStr("Optional model name from cluster_status; default the strongest free node")}, "prompt")},
 	}
 }
 
 // mcpLocal calls one of the controller's own handlers in process (no sign-in check).
-func (c *Controller) mcpLocal(method, path string, body any) (int, []byte) {
+// ctx carries the caller (mcpUser); its cancellation is dropped, since a handler may start work that outlives the call.
+func (c *Controller) mcpLocal(ctx context.Context, method, path string, body any) (int, []byte) {
 	var rd *bytes.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -213,7 +240,7 @@ func (c *Controller) mcpLocal(method, path string, body any) (int, []byte) {
 	} else {
 		rd = bytes.NewReader(nil)
 	}
-	req := httptest.NewRequest(method, path, rd)
+	req := httptest.NewRequest(method, path, rd).WithContext(context.WithoutCancel(ctx))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	c.mcpMux().ServeHTTP(rec, req)
@@ -229,6 +256,7 @@ func (c *Controller) mcpMux() *http.ServeMux {
 		m.HandleFunc("POST /api/tasks/{id}/messages", c.handleTaskMessage)
 		m.HandleFunc("POST /api/tasks/{id}/answers", c.handleTaskAnswers)
 		m.HandleFunc("GET /api/tasks/{id}/file", c.handleTaskFile)
+		c.mcpChatRoutes(m)
 		c.mcpMuxV = m
 	})
 	return c.mcpMuxV
@@ -282,6 +310,18 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		if !allowPaid && (planner == "claude" || planner == "openrouter" || planner == "auto_api") {
 			return "Outpost only lets MCP start tasks with a local planner (Settings → API tokens → MCP allows paid planners is off). Use planner 'auto'.", true
 		}
+		if m := argStr(a, "model"); m != "" {
+			if argStr(a, "planner") != "" {
+				return "give model or planner, not both", true
+			}
+			node, err := c.nodeForModel(m)
+			if err != nil {
+				return err.Error(), true
+			}
+			if node != "" {
+				planner = "node:" + node
+			}
+		}
 		req := map[string]any{"prompt": prompt, "planner": planner}
 		if p := argStr(a, "project"); p != "" {
 			id := c.projectIDByName(p)
@@ -290,7 +330,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 			}
 			req["project"] = id
 		}
-		code, b := c.mcpLocal("POST", "/api/tasks", req)
+		code, b := c.mcpLocal(ctx, "POST", "/api/tasks", req)
 		if code != 200 {
 			return "could not start the task: " + errText(b), true
 		}
@@ -318,7 +358,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 					}
 				}
 			}
-			code, b := c.mcpLocal("POST", "/api/tasks/"+url.PathEscape(id)+"/answers", map[string]any{"answers": ans, "note": text})
+			code, b := c.mcpLocal(ctx, "POST", "/api/tasks/"+url.PathEscape(id)+"/answers", map[string]any{"answers": ans, "note": text})
 			if code != 200 {
 				return "answers refused: " + errText(b), true
 			}
@@ -327,7 +367,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		if text == "" {
 			return "the task is not waiting for answers; send text to give it a follow-up request", true
 		}
-		code, b := c.mcpLocal("POST", "/api/tasks/"+url.PathEscape(id)+"/messages", map[string]any{"text": text})
+		code, b := c.mcpLocal(ctx, "POST", "/api/tasks/"+url.PathEscape(id)+"/messages", map[string]any{"text": text})
 		if code != 200 {
 			return "message refused: " + errText(b), true
 		}
@@ -345,7 +385,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 				return "This plan is held for the owner's click (" + held + "). Approve it in the web UI: " + c.mcpLink("/tasks/"+id), true
 			}
 		}
-		code, b := c.mcpLocal("POST", "/api/tasks/"+url.PathEscape(id)+"/approve", map[string]any{})
+		code, b := c.mcpLocal(ctx, "POST", "/api/tasks/"+url.PathEscape(id)+"/approve", map[string]any{})
 		if code != 200 {
 			return "could not approve: " + errText(b), true
 		}
@@ -368,7 +408,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 			fmt.Fprintf(&sb, "\nZip of everything: %s", c.mcpLink("/tasks/"+id))
 			return sb.String(), false
 		}
-		code, b := c.mcpLocal("GET", "/api/tasks/"+url.PathEscape(id)+"/file?path="+url.QueryEscape(path), nil)
+		code, b := c.mcpLocal(ctx, "GET", "/api/tasks/"+url.PathEscape(id)+"/file?path="+url.QueryEscape(path), nil)
 		if code != 200 {
 			return "could not read " + path + ": " + errText(b), true
 		}
@@ -380,6 +420,12 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 			text = text[:200<<10] + "\n…(cut at 200 KB)"
 		}
 		return text, false
+	case "start_chat":
+		return c.mcpStartChat(ctx, a)
+	case "chat_reply":
+		return c.mcpChatReply(ctx, a)
+	case "send_chat":
+		return c.mcpSendChat(ctx, a)
 	case "ask_local_model":
 		prompt := argStr(a, "prompt")
 		if prompt == "" {

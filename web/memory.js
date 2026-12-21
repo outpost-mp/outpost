@@ -23,6 +23,7 @@ async function loadMemory() {
     $('set-mem-on').checked = settings.memory_on !== false;
     $('set-mem-suggest').checked = settings.memory_suggest !== false;
     $('set-mem-suggest').disabled = settings.memory_on === false;
+    if (typeof markDefaults === 'function') markDefaults();
   }
   api('/api/me').then((x) => { $('pref-recall').checked = !!(x.prefs && x.prefs.chat_recall); }).catch(() => {});
   if (document.activeElement !== $('mem-new-scope')) setHTML('mem-new-scope', memScopeOptions($('mem-new-scope').value));

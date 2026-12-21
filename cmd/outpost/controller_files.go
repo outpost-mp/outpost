@@ -186,10 +186,15 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 	var blobs bool
 	var total int64
 	for _, f := range files {
+		if f.Bytes < 0 { // sizes come from the node; a negative one would hide the others from the limit
+			return nil, fmt.Errorf("%s: bad size", f.Path)
+		}
 		blobs = blobs || f.Blob
-		total += f.Bytes
+		if total += f.Bytes; total > maxJobFiles || total < 0 { // checked as it grows, so huge sizes cannot wrap it
+			break
+		}
 	}
-	if total > maxJobFiles {
+	if total > maxJobFiles || total < 0 {
 		return nil, fmt.Errorf("the files total %s, over the %s limit", humanBytes(total), humanBytes(maxJobFiles))
 	}
 	if blobs {

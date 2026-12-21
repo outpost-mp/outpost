@@ -1,0 +1,42 @@
+name: Upgrade drill
+
+# Nightly: testing/e2e/upgrade_drill.py installs older published releases (1.0.0, 1.0.19, 1.3.18, 1.5.0 and the
+# newest) as a controller and a node on the runner, fills them with settings, accounts, an API token, saved keys,
+# chats and saved servers, updates both to a build of dev, rolls them back and updates again, and checks after each
+# step that everything came through. A red night means an update or a rollback from an older release loses or breaks
+# something; the workflow "Notify on failure" opens an issue.
+on:
+  schedule:
+    - cron: "11 5 * * *"
+  workflow_dispatch:
+    inputs:
+      versions:
+        description: Releases to start from (space separated; "latest" is the newest release)
+        default: "1.0.0 1.0.19 1.3.18 1.5.0 latest"
+
+permissions:
+  contents: read
+
+jobs:
+  drill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: dev
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Drill
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # only to read the public releases without the anonymous rate limit
+          VERSIONS: ${{ github.event.inputs.versions || '1.0.0 1.0.19 1.3.18 1.5.0 latest' }}
+        run: python3 testing/e2e/upgrade_drill.py $VERSIONS
+      - name: Logs
+        if: failure()
+        run: |
+          for f in testing/e2e/run-drill/*/ctl.log testing/e2e/run-drill/*/node.log; do
+            [ -f "$f" ] && { echo "== $f"; grep -v "catalog model" "$f" | tail -n 120; }
+          done || true

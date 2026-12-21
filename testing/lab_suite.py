@@ -14,6 +14,8 @@ Tiers (OUTPOST_LAB_TIERS, comma-separated, default "read"):
            throwaway items like write; settings it changes are put back (placement goes to Loaded for the run so chats load no
            model; needs OUTPOST_LAB_PASSWORD). Hand-started only; 1 to 2 hours.
            Run only these with OUTPOST_LAB_ROWS=lab-live-feature-runs.
+  prompts  scores the built-in prompts on every loaded chat model against testing/prompts/baseline.json (testing/prompt_eval.py);
+           read-only, 30 to 60 minutes per model. Hand-started only: OUTPOST_LAB_TIERS=prompts OUTPOST_LAB_ROWS=prompt-quality-checks.
 Other variables: OUTPOST_LAB_ROWS (comma-separated legacy row numbers or item slugs to run, default all), OUTPOST_LAB_REPORT (write a
 markdown report to this path), OUTPOST_LAB_LOAD_NODE / OUTPOST_LAB_LOAD_MODEL (cluster tier), OUTPOST_LAB_DOC_URL (row 62).
 """
@@ -109,8 +111,8 @@ def run(lab, state):
     if bad:
         lab.fail(f"unknown OUTPOST_LAB_TIERS: {', '.join(sorted(bad))} (known: {', '.join(TIERS)})")
         return
-    if tiers & {"write", "cluster", "live"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-        lab.fail("tiers write, cluster and live change the cluster and never run on a schedule")
+    if tiers & {"write", "cluster", "live", "prompts"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+        lab.fail("tiers write, cluster, live and prompts change the cluster or hold its models for long, and never run on a schedule")
         return
     only = {r.strip() for r in os.environ.get("OUTPOST_LAB_ROWS", "").split(",") if r.strip()}
     rows = json.load(open(MANIFEST))["rows"]

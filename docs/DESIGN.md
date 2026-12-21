@@ -56,12 +56,12 @@ All of these exist in `web/style.css`. Reuse them. Do not add a one-off style fo
 | Hint text under a field | `.hint` or `.sub` (muted, 12 px) |
 | Empty state, whole page | a dashed card with one bold line and one muted line saying what to do next |
 | Empty state, inside a list | muted text: "No tasks yet." |
-| Primary action in a list | blue only on the one row Outpost recommends (Discover models); plain buttons on the rest |
+| Primary action in a list | blue only on the one row Outpost recommends (Add a model, Suggested); plain buttons on the rest |
 | Many items | a table or list with sticky filters, not a grid of cards (Nodes, Models, Updates are lists) |
 
 **A long list needs a plan.** Anything that can have more than 10 rows must have a filter or search once it passes about 8, a group or sort order, and a "Show more" instead of unlimited height. Check it with `testing/e2e/manynodes.py` (25 simulated nodes).
 
-**Icons.** Monochrome only. Icons are SVG symbols in the sprite at the top of `web/index.html` (`i-clip`, `i-doc`, `i-pin`, `i-link`, `i-search`, `i-bulb`, `i-image`, `i-users`, `i-think`, `i-chat`, and the status icons); they take the text color, so they work in both themes. In a template write `<svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg>`. Plain text glyphs (＋ ✎ ⧉ ↩ ↻ ★ ▶) are fine too. **Color emoji are not used** in the UI. The one exception is the reaction picker on a message (👍 ❤️ 🎉 👎 😕), because the emoji is the content. A button with only an icon has both a `title` and an `aria-label`. Write the plus sign as ＋.
+**Icons.** Monochrome only. Icons are SVG symbols in the sprite at the top of `web/index.html` (`i-clip`, `i-doc`, `i-pin`, `i-link`, `i-search`, `i-bulb`, `i-image`, `i-users`, `i-think`, `i-chat`, `i-edit`, `i-copy`, `i-reply`, `i-redo`, `i-download`, `i-branch`, and the status icons); they take the text color, so they work in both themes. In a template write `<svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg>`. The buttons under a chat message and in a chat's heading use these drawn icons, so they look the same on every system; plain text glyphs (＋ ★ ▶ ⋯) are fine elsewhere. **Color emoji are not used** in the UI. The one exception is the reaction picker on a message (👍 ❤️ 🎉 👎 😕), because the emoji is the content. A button with only an icon has both a `title` and an `aria-label`. Write the plus sign as ＋.
 
 ## 3. Tokens
 

@@ -91,10 +91,10 @@ func (c *Controller) handleConfigExport(w http.ResponseWriter, r *http.Request) 
 // are never taken from a file (secrets are not in it at all, the rest are this controller's own state).
 var importedSettingFields = map[string]string{
 	"anthropic_key_enc": "keep", "hf_token_enc": "keep", "openrouter_key_enc": "keep", "brave_key_enc": "keep", "github_token_enc": "keep", "backup_pass_enc": "keep",
-	"monthly_cap_asked": "keep", "model_copies_asked": "keep", "pooling_notice": "keep", "github_hold_version": "keep", "backup_enabled": "keep", "backup_dir": "keep", "run_code_default": "keep", "chat_recall": "keep",
+	"monthly_cap_asked": "keep", "model_copies_asked": "keep", "pooling_notice": "keep", "github_hold_version": "keep", "backup_enabled": "keep", "backup_dir": "keep", "run_code_default": "keep", "chat_recall": "keep", "keep_calls": "keep",
 	"claude_model": "check", "default_cap_usd": "check", "power_price_kwh": "check", "monthly_cap_usd": "check", "local_only": "check", "own_net": "check", "local_node": "check",
 	"wake_for_work": "check", "default_planner": "check", "schedules_paused": "check", "auto_order": "check", "openrouter_model": "check",
-	"chat_cluster_tools_off": "check", "chat_skills_off": "check", "skills_off": "keep", "chat_web_search": "check", "chat_search_with": "check", "web_search": "check", "web_allow_private": "check",
+	"chat_cluster_tools_off": "check", "chat_skills_off": "check", "skills_off": "keep", "chat_web_search": "check", "chat_search_with": "check", "web_search": "check", "web_allow_private": "check", "connector_oauth": "keep",
 	"auto_resume_off": "check", "best_of_n": "check", "agent_off": "check", "instructions": "check", "mcp_allow_paid": "check", "mcp_allow_approve": "check",
 	"memory_off": "check", "keep_model_copies": "check", "setup_wizard": "keep", "model_source": "check", "model_shares": "keep", "memory_suggest_off": "check", "trusted_proxies": "check", "api_cors_origins": "check", "instance_name": "check", "instance_accent": "check",
 	"chat_instructions": "check", "chat_personas": "check", "pooling_enabled": "check", "auto_free_off": "check", "github_updates_off": "check",
@@ -118,6 +118,7 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 	next.MonthlyCapAsked, next.ModelCopiesAsked, next.PoolingNotice = prev.MonthlyCapAsked, prev.ModelCopiesAsked, prev.PoolingNotice
 	next.GitHubHoldVersion, next.BackupEnabled, next.BackupDir = prev.GitHubHoldVersion, prev.BackupEnabled, prev.BackupDir
 	next.RunCodeDefault = prev.RunCodeDefault // a person's own switch, never taken from a file
+	next.KeepCalls = prev.KeepCalls           // keeping people's prompts is turned on here by hand, never by a file (callcapture.go)
 	next.InstanceName, next.InstanceAccent = cleanInstanceName(next.InstanceName), cleanInstanceAccent(next.InstanceAccent)
 	if _, ok := claudePrices[next.ClaudeModel]; !ok {
 		next.ClaudeModel = prev.ClaudeModel
@@ -315,6 +316,7 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 	}
 	fx := c.cleanImportedSettingsLocked(&next, c.settings)
 	c.settings = next
+	c.nt.dropActs()                // an import may change where notifications go: links already sent stop working
 	netguard.SetOn(next.LocalOnly) // an imported file can carry the switch; handleConfigImport pushes it to the nodes
 	c.healthLog().setThresholds(healthAmberOf(next), healthRedOf(next))
 	if fx.checkSource {

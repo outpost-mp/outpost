@@ -252,3 +252,52 @@ func TestGGUFShapeNextN(t *testing.T) {
 		}
 	}
 }
+
+func TestSamplingFromMeta(t *testing.T) {
+	f := func(x float64) ggufValue { return ggufValue{num: int64(x), f: x, isF: true, isN: true} }
+	got := samplingFromMeta(map[string]ggufValue{
+		"general.sampling.temp": f(1.0), "general.sampling.top_p": f(0.95),
+		"general.sampling.top_k": {num: 20, isN: true},
+	})
+	if got == nil || *got.Temp != 1.0 || *got.TopP != 0.95 || *got.TopK != 20 {
+		t.Fatalf("got %+v", got)
+	}
+	// out of range, not a number, or absent: ignored
+	bad := samplingFromMeta(map[string]ggufValue{"general.sampling.temp": f(9), "general.sampling.top_p": f(-1), "general.sampling.top_k": {num: 9999, isN: true}})
+	if bad != nil || samplingFromMeta(map[string]ggufValue{}) != nil {
+		t.Fatalf("want nil, got %+v", bad)
+	}
+}
+
+func (g *ggufBuilder) f32(k string, v float32) {
+	g.key(k, ggufF32)
+	binary.Write(&g.kv, binary.LittleEndian, v)
+}
+
+// The keys and types are the ones found in real files (Unsloth's Qwen4-35B-A3B and Gemma 4 12B, 2026-12-21):
+// general.sampling.top_k as a 32-bit integer, top_p and temp as 32-bit floats.
+func TestGGUFSamplerFromHeader(t *testing.T) {
+	g := &ggufBuilder{}
+	g.str("general.architecture", "qwen2")
+	g.f32("general.sampling.top_p", 0.95)
+	g.f32("general.sampling.temp", 1.0)
+	g.u32("general.sampling.top_k", 20)
+	g.u32("qwen2.block_count", 4)
+	g.u32("qwen2.embedding_length", 512)
+	g.u32("qwen2.attention.head_count", 8)
+	g.u32("qwen2.attention.head_count_kv", 2)
+	s, err := ReadShape(bytes.NewReader(g.bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.SamplerRead || s.Sampler == nil || *s.Sampler.Temp != 1.0 || *s.Sampler.TopK != 20 || *s.Sampler.TopP < 0.9499 || *s.Sampler.TopP > 0.9501 {
+		t.Fatalf("%+v", s.Sampler)
+	}
+	if s.NeedsHeaderRefresh() && s.ActiveFrac > 0 {
+		t.Fatal("a freshly read shape should not need a refresh")
+	}
+	old := &Shape{ActiveFrac: 1} // saved before the sampler was read
+	if !old.NeedsHeaderRefresh() {
+		t.Fatal("a shape saved before the sampler keys were read must be read again")
+	}
+}

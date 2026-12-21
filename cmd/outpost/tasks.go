@@ -12,7 +12,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -167,8 +169,11 @@ type Task struct {
 	NodeLabel string `json:"node_label,omitempty"`
 	// Unattended: a schedule started it, so the planner asks nothing and the
 	// plan is approved on its own (templates.go). Template is the saved task.
-	Unattended bool   `json:"unattended,omitempty"`
-	Template   string `json:"template,omitempty"`
+	Unattended bool `json:"unattended,omitempty"`
+	// LinkAnswered: the planner's questions were answered through a notification link (notify_actions.go), which
+	// needs no sign-in, so the plan that follows never starts on its own.
+	LinkAnswered bool   `json:"link_answered,omitempty"`
+	Template     string `json:"template,omitempty"`
 	// Chain lists the saved tasks that already ran in this chain, this task's own last (chains.go).
 	Chain []string `json:"chain,omitempty"`
 	// Declined: the agent wanted to run a command that was not approved, so the work may be incomplete;
@@ -230,7 +235,16 @@ func (t *Task) saveLocked() {
 		log.Printf("task %s: save failed, keeping the last saved copy: %v", t.ID, err)
 		return
 	}
-	if err := writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o600); err != nil {
+	err = writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o600)
+	if errors.Is(err, fs.ErrNotExist) && t.dir != "" {
+		// The task's own folder is missing (a project task made before #665 never got one; the lab logged
+		// ".task.json.tmp-N: no such file" for such tasks). A deleted task never gets here (t.deleted, under t.mu,
+		// which the delete takes before it removes the folder), so making the folder again is safe.
+		if mkErr := os.MkdirAll(t.dir, 0o755); mkErr == nil {
+			err = writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o600)
+		}
+	}
+	if err != nil {
 		log.Printf("task %s: save failed: %v", t.ID, err)
 	}
 }

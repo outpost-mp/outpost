@@ -33,17 +33,20 @@ type ChatMsg struct {
 	Outside bool `json:"outside,omitempty"`
 	// ReplyTo is the id of an earlier message of this chat that the user quoted (the Reply menu item).
 	// The model gets that message's text as a "> quote" ahead of this one; edit and regenerate keep it.
-	ReplyTo string  `json:"reply_to,omitempty"`
-	Node    string  `json:"node,omitempty"`  // who answered
-	Model   string  `json:"model,omitempty"` // the model that answered
-	TPS     float64 `json:"tok_s,omitempty"`
-	Prompt  int     `json:"prompt_tokens,omitempty"` // tokens in the prompt of the last model call
-	Cached  int     `json:"cached_tokens,omitempty"` // of those, how many the node reused from its cache
-	Cut     bool    `json:"cut,omitempty"`           // the answer stopped at the length limit (the UI offers Continue)
-	Think   string  `json:"think,omitempty"`         // a thinking model's thinking, shown folded; never sent back to the model
-	ThinkS  int     `json:"think_s,omitempty"`       // about how many seconds it thought
-	Error   string  `json:"error,omitempty"`
-	Note    string  `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
+	ReplyTo string `json:"reply_to,omitempty"`
+	Node    string `json:"node,omitempty"` // who answered
+	// Calls: ids of this answer's model calls that call captures kept (callcapture.go). Only the ids are saved
+	// with the chat; the text stays in the controller's memory for a day, and Details says the calls were kept.
+	Calls  []string `json:"calls,omitempty"`
+	Model  string   `json:"model,omitempty"` // the model that answered
+	TPS    float64  `json:"tok_s,omitempty"`
+	Prompt int      `json:"prompt_tokens,omitempty"` // tokens in the prompt of the last model call
+	Cached int      `json:"cached_tokens,omitempty"` // of those, how many the node reused from its cache
+	Cut    bool     `json:"cut,omitempty"`           // the answer stopped at the length limit (the UI offers Continue)
+	Think  string   `json:"think,omitempty"`         // a thinking model's thinking, shown folded; never sent back to the model
+	ThinkS int      `json:"think_s,omitempty"`       // about how many seconds it thought
+	Error  string   `json:"error,omitempty"`
+	Note   string   `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
 	// Sources and Searched: the stash passages the answer was given and what was searched (stash_chat.go).
 	Sources  []StashSource `json:"sources,omitempty"`
 	Searched string        `json:"searched,omitempty"`
@@ -140,6 +143,9 @@ type Chat struct {
 	ParentID string `json:"parent_id,omitempty"`
 	// Reading is the file and web chips of the answer being written in a project conversation; not kept.
 	Reading []string `json:"reading,omitempty"`
+	// Agent: a coding tool started this chat over MCP (mcp_handoff.go). Its prompts are written by an agent, not
+	// typed by the owner, so its answers get no tools at all: no cluster actions, Always allow, SSH or APIs.
+	Agent bool `json:"agent,omitempty"`
 
 	aff          chatAff // the node and model that answered last (chat_cache.go); memory only
 	needOverride string  // the next answer is for this need (the "chosen for" menu)
@@ -434,6 +440,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		ch.RunCode = c.runCodeDefault(ch.Owner)
 	}
 	ch.NetOpen = req.NetOpen && c.ownNetMode() == ownNetChat
+	ch.Agent = agentChatFrom(r.Context())
 	if req.Instructions != nil { // the person's own instructions are not copied in: chatSystemPromptIn adds them to every chat
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	}
@@ -664,6 +671,13 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	ctx = context.WithValue(ctx, bgKey{}, bg)
 	outFlag := &outsideFlag{}
 	ctx = context.WithValue(ctx, outsideKey{}, outFlag) // set by whatever reads outside text in this answer
+	if proj != nil && pref != chatResearch && len(alts) == 0 {
+		// decide.go: runs beside the answer; projectBlocks takes the pick. Not for Regenerate: the message
+		// was already routed once, and a second pass would send it to the thread again.
+		c.startRouteDecision(proj, ch)
+	} else {
+		routeRuns.Delete(ch.ID)
+	}
 	go func() {
 		defer cancel()
 		started := func() {
@@ -675,14 +689,15 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		var msg ChatMsg
 		var found *stashFound
 		var pj *projectCtx
+		capCtx, kept := withCaptureIDs(ctx) // the calls an admin's call captures keep for this answer (callcapture.go)
 		switch {
 		case cloud:
 			started()
-			msg = c.answerProjectCloud(ctx, ch, proj)
+			msg = c.answerProjectCloud(capCtx, ch, proj)
 		case pref == chatResearch:
-			msg = c.answerResearch(ctx, ch, hist, started)
+			msg = c.answerResearch(capCtx, ch, hist, started)
 		default:
-			sctx, f := c.withStash(ctx, c.projectStashIDs(stashIDs, proj), hist)
+			sctx, f := c.withStash(capCtx, c.projectStashIDs(stashIDs, proj), hist)
 			found = f
 			if proj != nil {
 				pj = c.newProjectCtx(ch, proj)
@@ -691,6 +706,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			msg = c.answerChatRun(sctx, ch.ID, pref, hist, askMem, run, started)
 		}
 		found.apply(&msg)
+		msg.Calls = kept.list()
 		// The mark is saved on the answer in every chat (not only projects), so the next turns still ask first (AT-2).
 		// Only this answer's own reads and the message it answers count, never older marks: otherwise one mark would
 		// copy itself onto every later answer and never lapse.
@@ -1018,7 +1034,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	pj := projectCtxFrom(ctx) // nil in a plain chat, which builds its request exactly as before projects had chats
 	// The cluster tools (cluster_tools.go): what the owner may check or ask for. Small models get none.
 	var ct *clusterTools
-	if loadedModel := loaded; !smallModel(loadedModel) {
+	if loadedModel := loaded; !smallModel(loadedModel) && !c.chatIsAgent(chatID) {
 		clusterOn := c.clusterToolsOn()
 		if ct = c.newClusterTools(chatID, pj == nil, node); ct != nil {
 			ct.flag = outsideFrom(ctx) // what this answer reads through the tools marks it (not the history's mark)
@@ -1238,6 +1254,7 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 	}
 	deadline := time.Now().Add(wait)
 	for {
+		woke := c.nodeWake.wait() // before the look, so a heartbeat or a released slot in between still wakes us
 		ready := c.workerNodes()
 		var cands []string
 		for _, id := range ready {
@@ -1275,6 +1292,7 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
+		case <-woke:
 		case <-time.After(500 * time.Millisecond):
 		}
 	}

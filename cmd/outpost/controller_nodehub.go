@@ -234,6 +234,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 		if json.Unmarshal(env.Body, &hb) == nil {
 			hb.recv = time.Now()
 			c.lastHB[nodeID] = &hb
+			c.nodeWake.fire() // the node may have become ready or free: chats waiting for one look again now
 			c.recordHistLocked(nodeID, &hb, time.Now())
 			if !env.TS.IsZero() {
 				if c.clockSkew == nil {
@@ -314,6 +315,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 		if json.Unmarshal(env.Body, &h) == nil {
 			if n := c.nodes[nodeID]; n != nil {
 				h.NodeID = nodeID
+				h.Hostname = cleanHostname(h.Hostname) // as at connect: the name is shown and logged
 				n.Hello = &h
 				c.saveNodesSoonLocked()
 			}

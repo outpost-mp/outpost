@@ -207,7 +207,7 @@ func TestLoadAndUnloadNeverTouchTheAnsweringNode(t *testing.T) {
 		t.Fatalf("busy node: %q %v", out, ok)
 	}
 	c.reserved["n"] = 0
-	if out, ok := ct.exec(ctx, actLoadModel, map[string]any{"model": "no-such", "node": "gpu-box"}); ok || !strings.Contains(out, "never downloads") {
+	if out, ok := ct.exec(ctx, actLoadModel, map[string]any{"model": "no-such", "node": "gpu-box"}); ok || !strings.Contains(out, "library or the catalog") {
 		t.Fatalf("a model that is not in the library must not be fetched: %q %v", out, ok)
 	}
 }

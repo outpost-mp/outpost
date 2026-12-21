@@ -131,6 +131,9 @@ async function loadSettings() {
   loadStorage();
   loadScorecard();
   loadBgSkills();
+  if (document.activeElement !== $('set-calls')) $('set-calls').value = String(settings.keep_calls || 0);
+  loadCalls();
+  markDefaults();
   Guard.settingsReset();
 }
 // Order of providers for the Auto (local + API) planner: ticked ones are tried top to bottom.
@@ -175,6 +178,7 @@ function loadNotifySettings() {
   const hours = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === hour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('');
   setHTML('nf-events', (settings.notify_event_list || []).map(({ id, label }) => `<label class="check"><input type="checkbox" data-nf="${id}" ${settings.notify_events[id] ? 'checked' : ''}> ${esc(label)}${id === 'digest' ? ` at <select class="small" id="nf-digest-hour" aria-label="Summary time">${hours}</select> <span class="muted">(controller's clock)</span>` : ''}</label>`).join(''));
   $('nf-browser').checked = !!settings.notify_browser;
+  $('nf-actions').checked = !!settings.notify_actions;
   $('nf-ntfy').value = settings.notify_ntfy_url || ''; $('nf-webhook').value = settings.notify_webhook_url || ''; $('nf-public').value = settings.notify_public_url || '';
   $('nf-heartbeat').value = settings.notify_heartbeat_url || '';
   const hb = settings.notify_heartbeat || {};
@@ -184,7 +188,7 @@ function loadNotifySettings() {
 }
 function notifyBody() {
   const events = {}; document.querySelectorAll('[data-nf]').forEach((b) => { events[b.dataset.nf] = b.checked; });
-  const n = { browser: $('nf-browser').checked, ntfy_url: $('nf-ntfy').value, webhook_url: $('nf-webhook').value, public_url: $('nf-public').value, heartbeat_url: $('nf-heartbeat').value, events };
+  const n = { browser: $('nf-browser').checked, actions: $('nf-actions').checked, ntfy_url: $('nf-ntfy').value, webhook_url: $('nf-webhook').value, public_url: $('nf-public').value, heartbeat_url: $('nf-heartbeat').value, events };
   if ($('nf-digest-hour')) n.digest_hour = parseInt($('nf-digest-hour').value, 10);
   if ($('nf-ntfy-token').value.trim()) n.ntfy_token = $('nf-ntfy-token').value.trim();
   return n;
@@ -296,7 +300,7 @@ async function saveSettings(body, msg) {
 // Asked once, when the first cloud key is saved: money should have a limit before the first task, not after the bill.
 async function askMonthlyCap() {
   if (!settings || settings.monthly_cap_usd > 0 || settings.monthly_cap_asked) return;
-  const v = await askText('Set a monthly cap for cloud models?', '25', { ok: 'Set cap', no: 'No cap', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time under Spending.' });
+  const v = await askText('Set a monthly cap for cloud models?', '25', { ok: 'Set cap', no: 'No cap', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time under Usage.' });
   const n = v === null ? 0 : Number(String(v).replace(/^\$/, ''));
   try {
     const cap = Number.isFinite(n) && n > 0 ? n : 0;
@@ -593,9 +597,81 @@ const SaveBar = (() => {
     for (const [el, v] of keep) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; }
     draw();
   }
-  return { mark, draw, reload, saving: () => saving, reset: () => { orig.clear(); draw(); } };
+  // touch remembers a field's value before code (not a person) changes it, so the bar can offer to save or discard it.
+  const touch = (el) => { if (cardOf(el) && !el.onchange && !orig.has(el)) orig.set(el, val(el)); };
+  return { mark, draw, reload, touch, saving: () => saving, reset: () => { orig.clear(); draw(); } };
 })();
 SaveBar.mark();
+
+// ---------- settings changed from their default ----------
+// A quiet "Changed" with a Reset button beside each cluster setting that differs from what a fresh install has
+// (the defaults come from the controller: settingsDefaults in controller_settings.go), and a dot on the sidebar
+// link of each section holding one. Reset puts the default in the field and lets the field save the way it
+// always does: a switch that saves itself saves at once, a field in a card with a Save button joins the save bar.
+const SET_DEFAULT_FIELDS = {
+  default_planner: 'set-planner', claude_model: 'set-model', default_cap_usd: 'set-cap',
+  web_search: 'set-websearch', chat_web_search: 'set-chatweb', chat_cluster_tools: 'set-clustertools', chat_skills: 'set-chatskills',
+  chat_search_with: 'set-chatsearchwith', web_allow_private: 'set-webprivate',
+  auto_resume: 'set-autoresume', best_of_n: 'set-bestofn', agent_mode: 'set-agent',
+  local_only: 'set-localonly', own_net: 'set-ownnet', wake_for_work: 'set-wake', local_node: 'set-localnode',
+  auto_free: 'set-autofree', pooling_enabled: 'set-pooling', keep_model_copies: 'set-keep-copies', model_source: 'set-model-source',
+  github_updates: 'set-ghupd', github_auto_install: 'set-ghauto',
+  sandbox: 'set-sandbox', health_amber: 'set-health-amber', health_red: 'set-health-red',
+  llama_build: 'set-llbuild', llama_repo: 'set-llrepo', kv_cache: 'set-kvcache', idle_unload: 'set-idle',
+  memory_on: 'set-mem-on', memory_suggest: 'set-mem-suggest', keep_calls: 'set-calls',
+};
+const setSeg = (el) => el.matches('.nset-seg'); // a group of buttons (Phoning home), not a form field
+function setFieldValue(el) {
+  if (setSeg(el)) { const b = el.querySelector('button.on'); return b ? b.dataset.v : ''; }
+  return el.type === 'checkbox' ? el.checked : el.value.trim();
+}
+function setDefaultText(el, d) {
+  if (el.type === 'checkbox') return d ? 'on' : 'off';
+  if (setSeg(el)) { const b = el.querySelector(`button[data-v="${CSS.escape(String(d))}"]`); return b ? b.textContent.trim() : String(d); }
+  if (el.tagName === 'SELECT') { const o = [...el.options].find((x) => x.value === String(d)); return o ? o.textContent.trim() : String(d); }
+  return d === '' ? (el.placeholder ? 'empty, meaning ' + el.placeholder : 'empty') : String(d);
+}
+// Where the marker goes: the field's own label, or right after the field when it has none.
+function setMarkSpot(el) {
+  if (el.type === 'checkbox') return el.closest('label');
+  return document.querySelector(`label[for="${el.id}"]`);
+}
+function markDefaults() {
+  const defs = settings && !settings.limited && settings.defaults;
+  document.querySelectorAll('.set-chg').forEach((m) => m.remove());
+  document.querySelectorAll('#set-nav a.chg').forEach((a) => a.classList.remove('chg'));
+  if (!defs) return;
+  for (const [key, id] of Object.entries(SET_DEFAULT_FIELDS)) {
+    const el = $(id);
+    if (!el || !(key in defs) || el.disabled) continue;
+    const d = defs[key], v = setFieldValue(el);
+    if (typeof d === 'boolean' ? v === d : String(v) === String(d)) continue;
+    const m = document.createElement('span');
+    m.className = 'set-chg'; m.dataset.chgKey = key;
+    m.innerHTML = `<span class="set-chg-dot" aria-hidden="true"></span><span aria-hidden="true" title="${esc('Default: ' + setDefaultText(el, d))}">Changed</span> <button type="button" class="link-btn" data-set-reset="${key}" aria-label="${esc('Reset to the default: ' + setDefaultText(el, d))}">Reset</button>`;
+    const spot = setMarkSpot(el);
+    if (spot) spot.appendChild(m); else el.after(m);
+    const sec = el.closest('section.set-sec');
+    if (sec) { const a = document.querySelector(`#set-nav a[href="#${sec.id}"]`); if (a) a.classList.add('chg'); }
+  }
+}
+function resetToDefault(key) {
+  const el = $(SET_DEFAULT_FIELDS[key]), d = settings && settings.defaults && settings.defaults[key];
+  if (!el || d === undefined) return;
+  if (setSeg(el)) { const b = el.querySelector(`button[data-v="${CSS.escape(String(d))}"]`); if (b) b.click(); return; }
+  SaveBar.touch(el);
+  if (el.type === 'checkbox') el.checked = d; else el.value = String(d);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  markDefaults();
+}
+document.addEventListener('click', (e) => {
+  const m = e.target.closest && e.target.closest('.set-chg'); if (!m) return;
+  e.preventDefault(); e.stopPropagation(); // the marker sits inside a label: a click on it must not toggle (and save) its box
+  const b = e.target.closest('[data-set-reset]');
+  if (b) resetToDefault(b.dataset.setReset);
+}, true);
+['input', 'change'].forEach((t) => document.addEventListener(t, (e) => { if (typeof page !== 'undefined' && page === 'settings' && e.target.closest && e.target.closest('section.set-sec')) markDefaults(); }));
 
 // Model folders on the network (model_share.go): folders the controller's OS has mounted, read for models.
 let shareWatch = 0;
@@ -730,3 +806,42 @@ $('bgs-save').onclick = async () => {
   const s = bgSkills.find((x) => x.name === bgEditing);
   if (await bgSave(bgEditing, { text }, `${s ? s.title : 'Skill'} saved`)) closeModal('modal-bgs');
 };
+
+// ---------- Settings → Chat → Keep exact prompts (callcapture.go) ----------
+// Off by default. Turning it on asks first, because it keeps other people's chat text where admins can read it.
+$('set-calls-save').onclick = async () => {
+  const n = parseInt($('set-calls').value, 10) || 0;
+  if (n && !(settings.keep_calls > 0) && !await askConfirm(`Keep the exact text of the last ${n} model calls? Admins can read them, including other people's chats, for 24 hours. Every such answer shows Exact prompt kept.`)) return;
+  saveSettings({ keep_calls: n }, n ? `Keeping the last ${n} calls` : 'Exact prompts no longer kept; kept ones removed');
+};
+async function loadCalls() {
+  const box = $('set-calls-list');
+  if (!settings || !(settings.keep_calls > 0)) { box.innerHTML = ''; $('set-calls-count').textContent = ''; return; }
+  let r; try { r = await api('/api/calls'); } catch (e) { return; }
+  $('set-calls-count').textContent = `${r.calls.length} kept`;
+  setHTML('set-calls-list', r.calls.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>For</th><th>Node</th><th>Model</th><th></th></tr></thead><tbody>${r.calls.slice(0, 50).map((x) =>
+    `<tr><td>${ago(x.at)}</td><td>${esc(x.label)}${x.error ? ' ' + pill('failed', 'failed') : ''}</td><td>${esc(x.node)}</td><td>${esc(x.model || '—')}</td><td><button type="button" class="small" data-calls="${esc(x.id)}">View</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No calls kept yet. The next model call is kept.</p>');
+}
+// The viewer: the messages as the model got them (system, user, assistant, tool), the tools offered, the parameters, then the reply.
+async function openCalls(ids) {
+  ids = ids.filter(Boolean);
+  setHTML('call-body', '<p class="muted">Loading…</p>'); $('call-sub').textContent = '';
+  $('call-title').textContent = ids.length > 1 ? `Exact prompts (${ids.length} calls)` : 'Exact prompt';
+  openModal('modal-call');
+  const got = await Promise.all(ids.map((id) => api('/api/calls/' + encodeURIComponent(id)).catch((e) => ({ id, missing: e.message }))));
+  const block = (title, text) => `<details class="u6"${text.length < 4000 ? ' open' : ''}><summary><b>${esc(title)}</b> <span class="muted">· ${text.length.toLocaleString()} characters</span></summary><pre class="out">${esc(text)}</pre></details>`;
+  const one = (c, i) => {
+    if (c.missing) return `<p class="muted">${ids.length > 1 ? `Call ${i + 1}: ` : ''}${esc(c.missing)}</p>`;
+    const req = typeof c.request === 'string' ? { cut: c.request } : c.request || {};
+    const head = `<div class="section-head"><h2>${ids.length > 1 ? `Call ${i + 1} · ` : ''}${esc(c.label)}</h2><span class="sub">${esc(c.node)}${c.model ? ' · ' + esc(c.model) : ''} · ${new Date(c.at).toLocaleString()}${c.cut ? ' · shortened (very long)' : ''}</span></div>`;
+    const msgs = (req.messages || []).map((m, j) => block(`${j + 1}. ${m.role}${m.tool_call_id ? ' (tool result)' : ''}`, typeof m.content === 'string' ? m.content + (m.tool_calls ? '\n' + JSON.stringify(m.tool_calls, null, 2) : '') : JSON.stringify(m.content, null, 2))).join('');
+    const rest = { ...req }; delete rest.messages;
+    const rep = c.reply || {};
+    return head + msgs + (req.cut ? block('Request (shortened)', req.cut) : '') + block('Tools and parameters', JSON.stringify(rest, null, 2))
+      + (rep.reasoning ? block('Reply: thinking', rep.reasoning) : '') + block('Reply', (rep.text || '') + ((rep.tool_calls || []).length ? '\n' + JSON.stringify(rep.tool_calls, null, 2) : ''))
+      + (c.error ? `<div class="error-msg">${esc(c.error)}</div>` : '');
+  };
+  $('call-sub').textContent = 'Kept in the controller\'s memory for 24 hours after the call. Only admins can open this.';
+  setHTML('call-body', got.map(one).join(''));
+}
+document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-calls]'); if (b) { e.preventDefault(); openCalls(b.dataset.calls.split(',')); } });

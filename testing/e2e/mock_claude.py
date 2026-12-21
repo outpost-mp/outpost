@@ -137,6 +137,10 @@ class H(BaseHTTPRequestHandler):
                 text = f"This project has {n} task(s) so far. Ask me to change something and I will start a task for it."
             else:
                 text = f"Sure. I'll start one task for that.\n\n[start task]\n{last}\n[/start task]"
+        elif "write the standing instructions for a coding project" in system:
+            # "Draft from the files" in a project's settings: echo the file names seen, so a test can tell the files were read
+            names = re.findall(r"^--- (.+?) ---$", user, re.M)
+            text = "- A demo project.\n- Key files read: " + ", ".join(names) + "\n- Run the tests with `go test ./...`."
         elif "tests fail" in system:
             # Fix: make core.py correct.
             text = "<<<FILE wordcount/core.py>>>\ndef count_words(text):\n    counts = {}\n    for w in text.lower().split():\n        counts[w] = counts.get(w, 0) + 1\n    return counts\n<<<END>>>\n"

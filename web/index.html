@@ -32,6 +32,11 @@
 <symbol id="i-doc" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h5.5L12.5 5v9H4zM9.5 2v3h3M6 8.5h4.5M6 11h4.5"/></symbol>
 <symbol id="i-pin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.2" r="3"/><path d="M8 8.2V14"/></symbol>
 <symbol id="i-branch" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.6-2.4 3-5.4 4.3"/></symbol>
+<symbol id="i-edit" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.6 2.9 13.1 5.4 5.6 12.9 2.6 13.4 3.1 10.4zM9.2 4.3l2.5 2.5"/></symbol>
+<symbol id="i-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
+<symbol id="i-reply" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4 2.5 8l4 4M2.5 8h7a4 4 0 0 1 4 4v.5"/></symbol>
+<symbol id="i-redo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/></symbol>
+<symbol id="i-download" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.8 7.6 8 10.8l3.2-3.2M3 13.5h10"/></symbol>
 <symbol id="i-link" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.7.7M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.7-.7"/></symbol>
 <symbol id="i-search" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 14 14"/></symbol>
 <symbol id="i-bulb" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2a4 4 0 0 0-2.2 7.3c.4.3.7.8.7 1.3v.4h3v-.4c0-.5.3-1 .7-1.3A4 4 0 0 0 8 2zM6.5 13.2h3"/></symbol>
@@ -287,9 +292,9 @@
           <div class="chat-top">
             <h2 class="chat-ttl" id="chat-title">New chat</h2>
             <span class="spacer"></span>
-            <button class="tb hidden" id="chat-instr-btn" title="Standing instructions for this chat, such as language or answer style">✎ <span class="hide-ph">Instructions</span></button>
+            <button class="tb hidden" id="chat-instr-btn" title="Standing instructions for this chat, such as language or answer style"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-edit"/></svg> <span class="hide-ph">Instructions</span></button>
             <button class="tb hidden" id="chat-cmp-btn" title="Ask two nodes the same question and read the answers side by side">⇄ <span class="hide-ph">Compare</span></button>
-            <button class="tb hidden" id="chat-export-btn" title="Save this chat as Markdown or text, or print it as a PDF">⤓ <span class="hide-ph">Export</span></button>
+            <button class="tb hidden" id="chat-export-btn" title="Save this chat as Markdown or text, or print it as a PDF"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-download"/></svg> <span class="hide-ph">Export</span></button>
             <button class="tb hidden" id="chat-more" aria-haspopup="menu" aria-expanded="false" title="Rename, move to a project, delete" aria-label="Chat actions">⋯</button>
             <button class="tb" id="chat-new">＋ <span class="hide-ph">New chat</span></button>
           </div>
@@ -404,28 +409,30 @@
     <!-- MODELS -->
     <section data-page="models" class="hidden">
       <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
-      <div class="section-head page-head"><h2>Models</h2><span class="sub u2">what your nodes run, and where it comes from</span></div>
+      <div class="section-head page-head"><h2>Models</h2><span class="sub u2">What your nodes run, and where it comes from</span><span class="spacer"></span><button class="primary" id="model-add-btn" title="Pick a suggested model, name one on Hugging Face, paste a link or upload a file">＋ Add model</button></div>
       <div id="placement-card"></div>
       <div class="section-head"><h2>Model library</h2><span class="sub u2" id="models-disk"></span><span class="spacer"></span><button class="small hidden" id="store-all" data-act="model-store-all">Store all on controller</button><button class="small" id="try-open" title="Replay your recent chat questions on a model that is loaded now and read its answers beside the old ones">Try a model on my chats…</button></div>
       <p class="hint">Each model is either <b>downloaded by each node</b> straight from Hugging Face when you load it (uses no controller space; nodes need internet), or <b>stored on the controller</b> once and copied to nodes over your network.</p>
       <div id="models-list"></div>
       <div id="found-models"></div>
       <div id="advisor-card"></div>
-      <div class="section-head"><h2>Discover models</h2></div>
+      <div class="section-head" id="model-add"><h2>Add a model</h2><span class="spacer"></span>
+        <div class="nv-toggle" id="model-add-tabs" role="tablist" aria-label="Where the model comes from"><button role="tab" id="madd-t-cat" aria-controls="madd-cat" data-madd="cat">Suggested</button><button role="tab" id="madd-t-hf" aria-controls="madd-hf" data-madd="hf">Hugging Face</button><button role="tab" id="madd-t-url" aria-controls="madd-url" data-madd="url">Web address</button><button role="tab" id="madd-t-up" aria-controls="madd-up" data-madd="up">Upload</button></div></div>
+      <div class="madd" id="madd-cat" role="tabpanel" aria-labelledby="madd-t-cat">
       <p class="hint">Suggested coding models for your nodes come first. Sizes and fits are estimates (weights plus a rough KV cache at the suggested context size); hover the fit text to see each node, or pick a node in "Add and load on…".</p>
       <div class="cat-tools"><input id="cat-search" placeholder="Search the catalog…" autocomplete="off" aria-label="Search the catalog">
         <button class="chip" data-act="cat-filter" data-cat-filter="all">All</button><button class="chip" data-act="cat-filter" data-cat-filter="fits">Fits my nodes</button><button class="chip" data-act="cat-filter" data-cat-filter="vram">Fits in VRAM</button><button class="chip" data-act="cat-filter" data-cat-filter="vision">Vision</button></div>
       <div id="catalog"></div>
-      <div class="section-head"><h2>Any model from Hugging Face</h2></div>
-      <div class="card">
+      </div>
+      <div class="card madd hidden" id="madd-hf" role="tabpanel" aria-labelledby="madd-t-hf">
+        <p class="hint">Any GGUF model on Hugging Face: type the repository, list its files and pick the size you want.</p>
         <div class="btns u3">
           <input id="hf-repo" aria-label="Hugging Face repository" placeholder="owner/repo, for example unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF" autocomplete="off">
           <button id="hf-list">List files</button>
         </div>
         <div class="u4" id="hf-files"></div>
       </div>
-      <div class="section-head"><h2>Add from a web address</h2></div>
-      <div class="card">
+      <div class="card madd hidden" id="madd-url" role="tabpanel" aria-labelledby="madd-t-url">
         <p class="hint">Paste a direct link to a <code>.gguf</code> file from any website. The controller checks the link first and shows the file name and size, then downloads it to the controller; nodes copy it from there. For a split model, give the link to part 1 (<code>…-00001-of-0000N.gguf</code>) and the other parts are found. The Hugging Face token is never sent.</p>
         <div class="btns u3">
           <input id="url-link" aria-label="Link to a GGUF file" placeholder="https://example.com/models/model-Q4_K_M.gguf" autocomplete="off" spellcheck="false">
@@ -434,8 +441,7 @@
         <label class="check"><input type="checkbox" id="url-local"> Allow addresses on my local network (off: links to this machine or your LAN are refused)</label>
         <div class="u4" id="url-result"></div>
       </div>
-      <div class="section-head"><h2>Upload a model</h2></div>
-      <div class="card">
+      <div class="card madd hidden" id="madd-up" role="tabpanel" aria-labelledby="madd-t-up">
         <p class="hint">Send a <code>.gguf</code> file from this computer to the controller. A large file goes in pieces, so a dropped connection or a reload does not start it over: choose the same file again and it continues. For a split model choose all its parts at once; add a vision projector (<code>mmproj</code>) file too if the model has one.</p>
         <div class="btns u3">
           <input id="up-files" type="file" accept=".gguf" multiple aria-label="GGUF files to upload">
@@ -501,7 +507,7 @@
     <!-- PROJECTS -->
     <section data-page="scheduled" class="hidden">
       <div class="sc-top">
-        <h1>Scheduled <span class="sub">saved tasks</span></h1>
+        <h1>Scheduled <span class="sub">Saved tasks that start on their own</span></h1>
         <span class="spacer"></span>
         <button class="sc-switch" id="sc-pause-all" role="switch" aria-checked="false" title="Stops every schedule without changing them; Run now still works"><span class="knob" aria-hidden="true"></span> Pause all</button>
         <button class="primary" id="sc-new" title="Switch a chat to Task mode, write the request, then press Save for later">＋ New saved task</button>
@@ -549,7 +555,7 @@
             <select id="pref-planner"></select>
             <label for="pref-chat" class="pref-lbl">Your instructions</label>
             <textarea id="pref-chat" rows="3" maxlength="4000"></textarea>
-            <p class="hint">Added to every chat and project chat of yours, old and new, for example "Short answers, code first." A project's instructions and a chat's own (✎ Instructions in the chat) are added on top.</p>
+            <p class="hint">Added to every chat and project chat of yours, old and new, for example "Short answers, code first." A project's instructions and a chat's own (Instructions in the chat) are added on top.</p>
             <details class="u3 hidden" id="pref-personas"><summary>Saved personas (no longer used)</summary><p class="hint">Personas were named instructions to start a chat from. The box above replaces them; copy what you still want from here.</p><div id="pref-personas-list" class="mem-list"></div></details>
             <label for="pref-task" class="pref-lbl">Instructions for every task</label>
             <textarea id="pref-task" rows="3" maxlength="8000"></textarea>
@@ -618,6 +624,7 @@
           <label class="check u4"><input type="checkbox" id="nf-browser"> Browser notifications while an Outpost tab is open <span class="muted" id="nf-browser-state"></span></label>
           <label for="nf-ntfy">ntfy topic URL <span class="muted">· for example https://ntfy.sh/my-topic, or your own ntfy server</span></label><input id="nf-ntfy" placeholder="https://ntfy.sh/my-topic" autocomplete="off">
           <label for="nf-ntfy-token">ntfy access token <span class="muted" id="nf-ntfy-token-state"></span></label><input id="nf-ntfy-token" type="password" autocomplete="off" placeholder="only for protected topics; blank keeps the saved one">
+          <label class="check"><input type="checkbox" id="nf-actions"> Approve and answer from the notification <span class="muted">· adds an Approve or Answer button to ntfy messages. It opens a page that works once, for 2 hours, without signing in. Anyone who can read your ntfy topic could use it, so protect the topic. Needs an https ntfy address and <i>Address used in links</i> filled in. Plans held for a click are never included.</span></label>
           <label for="nf-webhook">Webhook URL <span class="muted">· JSON POST: Home Assistant, Discord, anything that accepts one</span></label><input id="nf-webhook" placeholder="https://…" autocomplete="off">
           <label for="nf-heartbeat">Heartbeat address <span class="muted">· optional. Outpost requests it every 5 minutes, so a free outside monitor (Healthchecks and similar) can tell you if this controller stops. <span id="nf-heartbeat-state"></span></span></label><input id="nf-heartbeat" placeholder="https://…" autocomplete="off">
           <label for="nf-public">Address used in links <span class="muted">· blank = the address you are using now</span></label><input id="nf-public" placeholder="https://192.0.2.10:8443" autocomplete="off">
@@ -735,6 +742,14 @@
           <p class="hint">Other accounts are always blocked.</p>
           <div class="modal-foot"><button class="primary" id="set-chat-save">Save</button></div>
         </div>
+        <div class="section-head"><h2>Keep exact prompts</h2><span class="sub" id="set-calls-count"></span></div>
+        <div class="card">
+          <p class="hint">For finding out why a model answered the way it did. Keeps the full text of the model calls behind recent chat answers (what was sent, including instructions and tools, and the reply) in the controller's memory, where admins can read it. Tasks and the API are never kept. Never on a node or on disk, gone after 24 hours or a restart, and turning this off removes everything kept. It includes other people's chats: every answer whose prompt was kept shows <b>Exact prompt kept</b> to whoever reads it.</p>
+          <label for="set-calls">Keep</label>
+          <select id="set-calls"><option value="0">Off (recommended)</option><option value="10">The last 10 calls</option><option value="25">The last 25 calls</option><option value="50">The last 50 calls</option></select>
+          <div id="set-calls-list" class="u6"></div>
+          <div class="modal-foot"><button class="primary" id="set-calls-save">Save</button></div>
+        </div>
         <div class="section-head"><h2>Background skills</h2><span class="sub" id="bgs-count"></span></div>
         <div class="card">
           <p class="hint">Instructions Outpost adds to a chat by itself when a message needs them, so a model knows how to handle files, Run code, tools and the cluster. They are not in the ＋ menu and cost no prompt tokens until one loads. Changes here apply to everyone. Each person adds to the house style with memory notes that start with <b>Style:</b> (Settings → Memory).</p>
@@ -777,6 +792,8 @@
         <div class="section-head"><h2>Connectors</h2></div>
         <div class="card" id="cn-card">
           <p class="hint">Outside MCP servers your chats can use, for example a home automation hub or a notes app. Add the server's address (<code>https://…</code>) and, if it needs one, a header such as <code>Authorization: Bearer …</code>. Each tool asks the person first unless you set it to <b>Always</b>; a person turns a connector on per chat from the ＋ menu. Only chats answered by a model on your nodes get connector tools, so what a server returns never goes to a paid cloud model. The calls come from the controller, not from nodes.</p>
+          <label class="toggle"><input type="checkbox" id="cn-oauth-on"> <span>Allow OAuth sign-in for connectors</span></label>
+          <p class="hint">Off unless you switch it on. For servers that take no header and want you to sign in on their own page: each <code>https://</code> connector then shows <b>Sign in with OAuth</b>. The sign-in is stored encrypted on the controller, like a header, and your browser must be able to return to this address afterwards.</p>
           <div id="cn-list"></div>
           <details class="cn-add"><summary>＋ Add a connector</summary>
             <div class="row2">
@@ -1217,7 +1234,7 @@
     <p id="load-tps-hint" class="hint u6 llama-only"></p>
     <div class="row2 llama-only">
       <div><label for="load-ngl">GPU layers</label><select id="load-ngl"><option value="">Automatic (fit to VRAM)</option><option value="all">All on GPU</option><option value="0">CPU only</option></select></div>
-      <div><label for="load-cache">Context cache</label><select id="load-cache"><option value="">16-bit (default)</option><option value="q8_0">8-bit (half the memory)</option><option value="q4_0">4-bit (a quarter, slight quality loss)</option></select></div>
+      <div><label for="load-cache">Context cache</label><select id="load-cache"><option value="">16-bit (default)</option><option value="q8_0">8-bit (half the memory)</option><option value="f8_e4m3">8-bit float (half the memory, newer llama.cpp)</option><option value="q4_0">4-bit (a quarter, slight quality loss)</option></select></div>
     </div>
     <div class="row2 llama-only">
       <div><label for="load-slots">Calls at once</label><select id="load-slots"><option value="0">1 (default)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></div>
@@ -1575,6 +1592,15 @@
     <div class="files" id="job-files"></div>
     <div class="cleaned hidden" id="job-cleaned"></div>
     <div class="modal-foot"><button class="danger hidden" id="job-cancel">Cancel job</button><button data-close>Close</button></div>
+  </div>
+</div>
+
+<div id="modal-call" class="overlay hidden">
+  <div class="modal wide">
+    <h3 id="call-title">Exact prompt</h3>
+    <p class="hint" id="call-sub"></p>
+    <div id="call-body"></div>
+    <div class="modal-foot"><button data-close>Close</button></div>
   </div>
 </div>
 

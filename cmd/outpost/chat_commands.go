@@ -3,10 +3,14 @@ package main
 // Slash commands in chat (cluster_tools.go): the person types /status, /tasks, /unload node05 and the cluster
 // tools run at once, with no model involved. The typed command is the person's OK, so there is no ask card.
 // The command and its result stay in the conversation as a user message and an answer marked Cmd, so the
-// model sees them as context on the next turn. /load is handled in the browser (web/chat.js).
+// model sees them as context on the next turn. /load runs here too (the browser opens the Load dialog when no model
+// is named, and sends a plain "load X on node" line as /load); a load that downloads, removes files or replaces the
+// loaded model still shows a card, so /load runs in the background while the card waits.
 
 import (
+	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -17,7 +21,7 @@ type chatCommand struct {
 	Args  string `json:"args,omitempty"` // hint, such as "<task> [path]"
 	Desc  string `json:"desc"`
 	Admin bool   `json:"admin,omitempty"`
-	Tool  string `json:"-"` // the cluster tool it calls; "" for /load, which the browser runs
+	Tool  string `json:"-"` // the cluster tool it calls
 }
 
 var chatCommands = []chatCommand{
@@ -27,7 +31,7 @@ var chatCommands = []chatCommand{
 	{"task", "<id>", "One task: questions, plan, progress", false, "task_status"},
 	{"files", "<task> [path]", "A task's files, or one file", false, "task_files"},
 	{"start", "<request>", "Start a task with the local planner", false, actStartTask},
-	{"load", "<model> [on <node>]", "Load a library model on a node", true, ""},
+	{"load", "<model> on <node>", "Load a model on a node", true, actLoadModel},
 	{"unload", "<node>", "Unload a node's model", true, actUnload},
 	{"ssh", "<server> <command>", "Run a command on a saved SSH server", true, toolSSHRun},
 }
@@ -99,6 +103,12 @@ func (c *Controller) runCommand(r *http.Request, ch *Chat, text string) string {
 			return missing("what to build or change")
 		}
 		args["prompt"] = rest
+	case "load":
+		i := strings.LastIndex(strings.ToLower(rest), " on ")
+		if i <= 0 || strings.TrimSpace(rest[i+4:]) == "" {
+			return missing("a model, then on and a node name")
+		}
+		args["model"], args["node"] = strings.TrimSpace(rest[:i]), strings.TrimSpace(rest[i+4:])
 	case "unload":
 		if rest == "" {
 			return missing("a node name from /status")
@@ -136,29 +146,64 @@ func (c *Controller) handleChatCommand(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "a command starts with /"})
 		return
 	}
-	ch.mu.Lock()
-	busy := ch.Busy != ""
-	ch.mu.Unlock()
-	if busy {
+	if !c.appendCommand(r, ch, req.Text) {
 		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
 		return
 	}
-	c.appendCommand(r, ch, req.Text)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
-// appendCommand runs the command and adds it and its result to the chat.
-func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) {
+// appendCommand runs the command and adds it and its result to the chat. /load may wait up to two minutes for
+// its card, so it runs in the background with the chat marked busy (Stop cancels it, other messages queue).
+// It returns false, doing nothing, when the chat is busy: the check and the mark are one step.
+func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool {
 	text = strings.TrimSpace(text)
-	res := c.runCommand(r, ch, text)
-	now := time.Now()
+	word := strings.Fields(text)[0]
+	add := func(msgs ...ChatMsg) {
+		ch.mu.Lock()
+		ch.Messages = append(ch.Messages, msgs...)
+		ch.Updated = time.Now()
+		ch.saveLocked()
+		ch.mu.Unlock()
+		taskLive.changed("chat_" + ch.ID)
+	}
+	user := ChatMsg{ID: newID("m"), Role: "user", Text: text, At: time.Now()}
 	ch.mu.Lock()
-	ch.Messages = append(ch.Messages,
-		ChatMsg{ID: newID("m"), Role: "user", Text: text, At: now},
+	if ch.Busy != "" {
+		ch.mu.Unlock()
+		return false
+	}
+	if !strings.EqualFold(word, "/load") {
+		ch.mu.Unlock()
+		res := c.runCommand(r, ch, text)
 		// What /ssh printed came from another machine: it stays in the history, so the mark stays with it.
-		ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: strings.Fields(text)[0], At: now, Outside: strings.EqualFold(strings.Fields(text)[0], "/ssh")})
-	ch.Updated = now
-	ch.saveLocked()
+		add(user, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now(), Outside: strings.EqualFold(word, "/ssh")})
+		return true
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ch.Busy, ch.cancel = "answering", cancel
 	ch.mu.Unlock()
-	taskLive.changed("chat_" + ch.ID)
+	add(user)
+	br := r.Clone(ctx) // the request ends before the card is answered
+	go func() {
+		defer cancel()
+		res := "The command failed; see the controller log."
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("/load panicked: %v", p)
+			}
+			ch.mu.Lock()
+			ch.Busy, ch.cancel = "", nil
+			ch.mu.Unlock()
+			add(ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now()})
+		}()
+		res = c.runCommand(br, ch, text)
+		switch {
+		case ctx.Err() != nil && !strings.HasPrefix(res, "Started"):
+			res = "Stopped before anything was loaded."
+		case res == actionDeclined:
+			res = "Not loaded: you skipped it, or nobody answered within two minutes."
+		}
+	}()
+	return true
 }

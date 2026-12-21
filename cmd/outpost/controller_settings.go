@@ -46,6 +46,7 @@ type Settings struct {
 	ChatSearchWith      string         `json:"chat_search_with,omitempty"`       // "" (Claude), "openrouter" or "local" (the model calls built-in search tools): who runs the chat search
 	WebSearch           bool           `json:"web_search,omitempty"`             // Claude or OpenRouter planner may search the web (paid per search)
 	WebAllowPrivate     bool           `json:"web_allow_private,omitempty"`      // pasted links may reach internal addresses
+	ConnectorOAuth      bool           `json:"connector_oauth,omitempty"`        // admins may sign connectors in with OAuth (connectors_oauth.go); off unless switched on
 	BackupEnabled       bool           `json:"backup_enabled,omitempty"`
 	BackupDir           string         `json:"backup_dir,omitempty"`
 	BackupPassEnc       string         `json:"backup_pass_enc,omitempty"`
@@ -88,6 +89,7 @@ type Settings struct {
 	HealthAmber         int            `json:"health_amber,omitempty"`        // node health: points for amber (0 = default 5)
 	HealthRed           int            `json:"health_red,omitempty"`          // node health: points for red (0 = default 15)
 	KVCache             string         `json:"kv_cache,omitempty"`            // chat caches on nodes: keep (until the chat is deleted) | session | off; empty = keep (controller_kvcache.go)
+	KeepCalls           int            `json:"keep_calls,omitempty"`          // callcapture.go: keep the exact text of this many recent model calls in memory for a day; 0 = off (the default)
 	IdleUnload          string         `json:"idle_unload,omitempty"`         // default idle unload wait for nodes, as typed ("1hr", "30m", "0" = never); empty = 1 hour
 	CleanupDays         int            `json:"cleanup_days,omitempty"`        // remove old round copies, screenshots and result zips of tasks finished this many days ago (0 = never)
 	CleanupBuilds       bool           `json:"cleanup_builds,omitempty"`      // also remove their build outputs
@@ -124,6 +126,9 @@ func (c *Controller) loadSettings() {
 	}
 	if c.settings.DefaultCapUSD <= 0 {
 		c.settings.DefaultCapUSD = 2
+	}
+	if !captureChoices[c.settings.KeepCalls] {
+		c.settings.KeepCalls = 0
 	}
 	c.setShares(c.settings.ModelShares)
 }
@@ -250,21 +255,41 @@ func (c *Controller) settingsView() map[string]any {
 		"claude_models": models, "login_failures": fails, "locked_ips": locked,
 		"local_only": c.settings.LocalOnly, "own_net": normOwnNet(c.settings.OwnNet), "wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
 		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
-		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_skills": !c.settings.ChatSkillsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate,
+		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_skills": !c.settings.ChatSkillsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate, "connector_oauth": c.settings.ConnectorOAuth,
 		"auto_free": !c.settings.AutoFreeOff, "pooling_enabled": c.poolingOnLocked(), "pooling_notice": c.settings.PoolingNotice,
 		"github_repo": c.updShownLocked().URL(), "update_host": c.updShownLocked().label(), "github_repo_default": defaultSource().URL(), "update_host_kind": c.settings.UpdateHostKind, "github_token_set": c.settings.GitHubTokenEnc != "",
 		"github_updates": !c.settings.GitHubUpdatesOff, "github_auto_install": c.settings.GitHubAutoInstall, "github_check_hours": int(c.ghIntervalLocked() / time.Hour),
 		"sandbox":      effectiveSandbox(c.settings.Sandbox, ""),
 		"health_amber": healthAmberOf(c.settings), "health_red": healthRedOf(c.settings),
 		"llama_build": c.settings.LlamaBuild, "llama_repo": c.settings.LlamaRepo, "llama_repo_default": llamaDefaultRepo,
-		"kv_cache":    normKVMode(c.settings.KVCache),
-		"idle_unload": c.settings.IdleUnload, "idle_unload_effective": formatIdleDuration(idleUnloadFor(c.settings.IdleUnload, "")),
+		"kv_cache":   normKVMode(c.settings.KVCache),
+		"keep_calls": c.settings.KeepCalls, "idle_unload": c.settings.IdleUnload, "idle_unload_effective": formatIdleDuration(idleUnloadFor(c.settings.IdleUnload, "")),
 		"instructions": c.settings.Instructions, "chat_instructions": c.settings.ChatInstructions, "chat_personas": personasOrEmpty(c.settings.ChatPersonas), "api_cors_origins": c.settings.APICORSOrigins, "instance_name": c.settings.InstanceName, "instance_accent": c.settings.InstanceAccent, "trusted_proxies": c.settings.TrustedProxies, "mcp_allow_paid": c.settings.MCPAllowPaid, "mcp_allow_approve": c.settings.MCPAllowApprove, "memory_on": !c.settings.MemoryOff, "memory_suggest": !c.settings.MemorySuggestOff, "keep_model_copies": c.settings.KeepModelCopies, "model_source": c.settings.ModelSource, "backup_enabled": c.settings.BackupEnabled, "last_backup": c.lastBackup, "backup_dir": c.settings.BackupDir, "has_backup_pass": c.settings.BackupPassEnc != "",
 	}
 	for k, x := range c.notifyView() {
 		v[k] = x
 	}
+	v["defaults"] = settingsDefaults()
 	return v
+}
+
+// settingsDefaults is what a fresh install shows for the settings the Settings page marks when they
+// differ (a quiet "Changed" with a Reset next to the field, web/settings.js). Keys and value types are those
+// of settingsView, and TestSettingsDefaultsMatchAFreshView keeps them in step.
+func settingsDefaults() map[string]any {
+	d := defaultSettings()
+	return map[string]any{
+		"default_planner": d.DefaultPlanner, "claude_model": d.ClaudeModel, "default_cap_usd": d.DefaultCapUSD,
+		"web_search": d.WebSearch, "chat_web_search": d.ChatWebSearch, "chat_cluster_tools": !d.ChatClusterToolsOff, "chat_skills": !d.ChatSkillsOff,
+		"chat_search_with": d.ChatSearchWith, "web_allow_private": d.WebAllowPrivate,
+		"auto_resume": !d.AutoResumeOff, "best_of_n": normBestOf(d.BestOfN), "agent_mode": !d.AgentOff,
+		"local_only": d.LocalOnly, "own_net": normOwnNet(d.OwnNet), "wake_for_work": d.WakeForWork, "local_node": d.LocalNode,
+		"auto_free": !d.AutoFreeOff, "pooling_enabled": d.PoolingEnabled != nil && *d.PoolingEnabled, "keep_model_copies": d.KeepModelCopies, "model_source": d.ModelSource,
+		"github_updates": !d.GitHubUpdatesOff, "github_auto_install": d.GitHubAutoInstall,
+		"sandbox": effectiveSandbox(d.Sandbox, ""), "health_amber": healthAmberOf(d), "health_red": healthRedOf(d),
+		"llama_build": d.LlamaBuild, "llama_repo": d.LlamaRepo, "kv_cache": normKVMode(d.KVCache), "idle_unload": d.IdleUnload,
+		"memory_on": !d.MemoryOff, "memory_suggest": !d.MemorySuggestOff, "keep_calls": d.KeepCalls,
+	}
 }
 
 func (c *Controller) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -295,6 +320,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		OpenRouterModel *string   `json:"openrouter_model"`
 		Notify          *struct {
 			Browser    *bool           `json:"browser"`
+			Actions    *bool           `json:"actions"`
 			NtfyURL    *string         `json:"ntfy_url"`
 			NtfyToken  *string         `json:"ntfy_token"`
 			WebhookURL *string         `json:"webhook_url"`
@@ -326,6 +352,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		ChatSearchWith   *string        `json:"chat_search_with"`
 		AgentMode        *bool          `json:"agent_mode"`
 		WebAllowPrivate  *bool          `json:"web_allow_private"`
+		ConnectorOAuth   *bool          `json:"connector_oauth"`
 		PoolingEnabled   *bool          `json:"pooling_enabled"`
 		AutoFree         *bool          `json:"auto_free"`
 		GitHubUpdates    *bool          `json:"github_updates"`
@@ -338,6 +365,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		GitHubToken      *string        `json:"github_token"`     // "" removes
 		KVCache          *string        `json:"kv_cache"`         // keep | session | off
 		IdleUnload       *string        `json:"idle_unload"`      // "" = default (1 hour)
+		KeepCalls        *int           `json:"keep_calls"`       // 0 (off), 10, 25 or 50
 		Sandbox          *string        `json:"sandbox"`          // off | basic | strict
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
@@ -356,6 +384,10 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.LlamaRepo != nil && *req.LlamaRepo != "" && !llamaRepoRe.MatchString(strings.TrimSpace(*req.LlamaRepo)) {
 		writeJSON(w, 400, map[string]string{"error": "the llama.cpp repository is a GitHub owner/name such as ggml-org/llama.cpp"})
+		return
+	}
+	if req.KeepCalls != nil && !captureChoices[*req.KeepCalls] {
+		writeJSON(w, 400, map[string]string{"error": "keep the last 10, 25 or 50 calls, or 0 for off"})
 		return
 	}
 	if req.IdleUnload != nil && strings.TrimSpace(*req.IdleUnload) != "" {
@@ -467,8 +499,12 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	c.mu.Lock()
 	if nr := req.Notify; nr != nil {
 		ns := &c.settings.Notify
+		was := *ns
 		if nr.Browser != nil {
 			ns.Browser = *nr.Browser
+		}
+		if nr.Actions != nil {
+			ns.Actions = *nr.Actions
 		}
 		for _, f := range []struct {
 			in  *string
@@ -497,6 +533,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 				}
 				ns.Events[e.ID] = on
 			}
+		}
+		if (was.Actions && !ns.Actions) || was.NtfyURL != ns.NtfyURL || was.NtfyTokenEnc != ns.NtfyTokenEnc || was.PublicURL != ns.PublicURL {
+			c.nt.dropActs() // links already sent stop working (notify_actions.go); c.mu then actMu is the allowed order
 		}
 	}
 	if akEnc != nil {
@@ -621,6 +660,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	if req.WebAllowPrivate != nil {
 		c.settings.WebAllowPrivate = *req.WebAllowPrivate
 	}
+	if req.ConnectorOAuth != nil {
+		c.settings.ConnectorOAuth = *req.ConnectorOAuth
+	}
 	if req.GitHubRepo != nil || req.UpdateHostKind != nil {
 		old := c.updSourceLocked()
 		oldKind := c.settings.UpdateHostKind
@@ -685,6 +727,14 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		// Every chat starts again with a new key, and the nodes delete what they hold:
 		// a cache made under one rule is not kept under another.
 		go c.kvForgetAll()
+	}
+	if req.KeepCalls != nil && *req.KeepCalls != c.settings.KeepCalls {
+		was := c.settings.KeepCalls
+		c.settings.KeepCalls = *req.KeepCalls
+		if *req.KeepCalls == 0 {
+			defer c.clearCaptures() // after the settings lock is let go
+		}
+		defer c.audit(r, "settings.keep_calls", fmt.Sprintf("%d -> %d", was, *req.KeepCalls))
 	}
 	if req.IdleUnload != nil {
 		c.settings.IdleUnload = strings.TrimSpace(*req.IdleUnload)

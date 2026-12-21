@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +34,9 @@ const (
 	moeSplit = "split" // Outpost's --n-cpu-moe
 	moeFit   = "fit"   // no MoE arguments: llama.cpp places the experts itself
 	moeCache = "cache" // --cpu-moe plus --moe-cache-mib
+	// moeCacheFit: --cpu-moe plus --moe-cache-fit (llama.cpp b13435 and later), which sizes the expert cache, and
+	// the threads, batch and load mode it is not given, from the memory free at load.
+	moeCacheFit = "cachefit"
 
 	moeMinGain       = 1.05 // the other placement must be 5% faster on average
 	moeWorstAllowed  = 0.95 // and neither test prompt may get slower than this
@@ -40,6 +44,7 @@ const (
 	moeCacheShare    = 0.10 // the expert cache, as a share of the expert bytes
 	moeCacheMinMiB   = 256
 	moeCacheFlag     = "--moe-cache-mib"
+	moeCacheFitFlag  = "--moe-cache-fit"
 )
 
 type moeCand struct {
@@ -57,6 +62,14 @@ type moeVerdict struct {
 	At      time.Time `json:"at"`
 	// Confirmed: the split was timed a second time, after the winner, before it was given up.
 	Confirmed bool `json:"confirmed,omitempty"`
+	// Tried lists the placements that were timed or offered. A verdict that never saw --moe-cache-fit is timed
+	// again once the node's build has it (verdicts made before this field existed did not).
+	Tried []string `json:"tried,omitempty"`
+}
+
+// tried says whether a placement was part of the check that made this verdict.
+func (v *moeVerdict) tried(kind string) bool {
+	return v.Winner == kind || slices.Contains(v.Tried, kind)
 }
 
 func (n *Node) moeFile() string { return filepath.Join(n.llamaDir(), "moecheck.json") }
@@ -240,6 +253,12 @@ func (n *Node) moeCandidates(rt *runtimeRecord, split ModelLoad, shape *gguf.Sha
 			out = append(out, moeCand{moeCache, c})
 		}
 	}
+	if n.hasServerFlag(rt.ServerPath, moeCacheFitFlag) {
+		// llama.cpp sizes the cache itself; it does nothing with a tensor override, which moeWanted already rules out.
+		c := split
+		c.CPUMoe, c.MoECacheMiB, c.MoECacheFit = "all", 0, true
+		out = append(out, moeCand{moeCacheFit, c})
+	}
 	return out
 }
 
@@ -363,6 +382,9 @@ func (l *llamaMgr) moeTrial(rt *runtimeRecord, split ModelLoad, modelPath, op st
 		winner, wv = moePick(baseTPS, results)
 	}
 	v := moeVerdict{Model: split.Name, Winner: winner, TPS: mean(wv), BaseTPS: mean(baseTPS), Build: rt.Build, At: time.Now(), Confirmed: confirmed}
+	for _, c := range cands {
+		v.Tried = append(v.Tried, c.Kind) // offered, even when it did not start: not offered again for this build variant
+	}
 	if len(results) == 0 {
 		v.Note = "no other placement started"
 	}
@@ -389,7 +411,7 @@ func (l *llamaMgr) moeTrial(rt *runtimeRecord, split ModelLoad, modelPath, op st
 }
 
 // applyMoeVerdict puts a saved winner into a load whose split Outpost chose itself. cacheFlag says
-// whether the llama.cpp build installed now has the expert cache: a verdict is kept per variant, not per
+// whether the llama.cpp build installed now has the winner's flag (--moe-cache-mib, or --moe-cache-fit): a verdict is kept per variant, not per
 // build, and the node may since have moved to a build without it (the settled build, a rollback). Then
 // the split Outpost chose stays.
 func applyMoeVerdict(ml *ModelLoad, v *moeVerdict, shape *gguf.Shape, weights int64, usable float64, cacheFlag bool) {
@@ -402,6 +424,10 @@ func applyMoeVerdict(ml *ModelLoad, v *moeVerdict, shape *gguf.Shape, weights in
 		}
 		if m := moeCacheSize(shape, weights, *ml, usable); m > 0 {
 			ml.CPUMoe, ml.MoECacheMiB = "all", m
+		}
+	case moeCacheFit:
+		if cacheFlag {
+			ml.CPUMoe, ml.MoECacheMiB, ml.MoECacheFit = "all", 0, true
 		}
 	}
 }

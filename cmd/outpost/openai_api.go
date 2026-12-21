@@ -25,6 +25,7 @@ func (c *Controller) openAIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/models", c.apiCORS(c.authAPI(c.handleV1Models)))
 	mux.HandleFunc("GET /v1/models/{id...}", c.apiCORS(c.authAPI(c.handleV1Model)))
 	mux.HandleFunc("POST /v1/chat/completions", c.apiCORS(c.authAPI(c.handleV1Chat)))
+	mux.HandleFunc("POST /v1/responses", c.apiCORS(c.authAPI(c.handleV1Responses))) // openai_responses.go
 	mux.HandleFunc("POST /v1/embeddings", c.apiCORS(c.authAPI(c.handleV1Embeddings)))
 	mux.HandleFunc("OPTIONS /v1/", c.apiCORS(func(w http.ResponseWriter, r *http.Request) {}))
 	c.openAIImageRoutes(mux)
@@ -44,11 +45,11 @@ func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 		c.mu.Lock()
 		if ck, err := r.Cookie("outpost_session"); err == nil {
 			if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
-				ok = true
+				ok = c.sessionUserLocked(ck.Value) != nil // not for an account that is gone or disabled
 			}
 		}
 		if !ok {
-			if i := c.bearerAPIToken(r); i >= 0 && c.apiTokens[i].Scope != "mcp" && c.apiTokens[i].Scope != "run" {
+			if i := c.bearerAPIToken(r); i >= 0 && c.apiTokens[i].Scope != "mcp" && c.apiTokens[i].Scope != "run" && c.tokenUserLocked(&c.apiTokens[i]) != nil {
 				ok = true
 				if time.Since(c.apiTokens[i].LastUsed) > time.Minute {
 					c.apiTokens[i].LastUsed = time.Now()
@@ -87,8 +88,19 @@ func (c *Controller) v1ModelIDs() []string {
 func (c *Controller) handleV1Models(w http.ResponseWriter, r *http.Request) {
 	var data []map[string]any
 	now := time.Now().Unix()
+	// context_length is the largest context a node serves the model with ("auto": any model), so tools such as
+	// `outpost launch` can warn when it is too small for them. Other clients ignore the extra field.
+	ctx := map[string]int{}
+	for _, m := range c.loadedModels() {
+		ctx[m.Model] = max(ctx[m.Model], m.Ctx)
+		ctx["auto"] = max(ctx["auto"], m.Ctx)
+	}
 	for _, id := range c.v1ModelIDs() {
-		data = append(data, map[string]any{"id": id, "object": "model", "created": now, "owned_by": "outpost"})
+		e := map[string]any{"id": id, "object": "model", "created": now, "owned_by": "outpost"}
+		if n := ctx[id]; n > 0 {
+			e["context_length"] = n
+		}
+		data = append(data, e)
 	}
 	for _, id := range c.readyEmbeddingModels() {
 		data = append(data, map[string]any{"id": id, "object": "model", "created": now, "owned_by": "outpost", "capabilities": []string{"embedding"}})

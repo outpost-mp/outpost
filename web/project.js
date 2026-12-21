@@ -54,7 +54,7 @@ function renderProjects() {
       c.idle ? `<span class="pill">${c.idle} idle</span>` : '', c.resolved ? `<span class="pill">${c.resolved} resolved</span>` : ''].join('');
     return `<div class="pj-card-wrap ${ctxProjId === p.id ? 'menu-open' : ''}" data-proj="${esc(p.id)}"><a class="pj-card pj-card-link" href="#/projects/${esc(p.id)}" aria-keyshortcuts="Shift+F10 F2 Delete"><span class="pj-card-name">${p.pinned ? '<span class="pin-mark" aria-label="Pinned"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-pin"/></svg></span>' : ''}▤ ${esc(p.name)}</span>
       <span class="pj-card-sub">${p.files} file${p.files === 1 ? '' : 's'} · ${p.git_url ? 'git → ' + esc(p.git_branch) : 'plain folder'} · ${p.tasks} task${p.tasks === 1 ? '' : 's'}${last ? ' · active ' + ago(last) : ''}${pjIsOwner(p) ? (p.shared_with ? ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared with ' + p.shared_with : '') : ' · <svg class="gly" aria-hidden="true" focusable="false"><use href="#i-users"/></svg> shared by ' + esc(p.shared_by || 'the owner')}</span>
-      <span class="pj-card-pills">${pills || '<span class="muted">No tasks yet</span>'}</span></a>
+      <span class="pj-card-pills">${pills}</span></a>
       <button class="side-task-more pj-card-more" data-proj-menu="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${ctxProjId === p.id}" aria-label="Actions for ${esc(p.name)}" title="Actions">⋯</button></div>`;
   }).join('');
   setHTML('projects-list', `<div class="pj-cards">${cards}${(projects || []).length ? '' : `<button class="pj-card pj-card-new" data-act="proj-new">＋ New project<span class="pj-card-sub">An empty folder, or a clone of a git repository</span></button>`}</div>`); // the header button covers it once there are cards
@@ -803,6 +803,7 @@ function pjFrame(id) {
 // The frame says where it goes: a new thread got its id, or a link in it leads somewhere else.
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin || !e.data || !e.data.outpost || e.source !== $('pj-frame').contentWindow) return;
+  if (e.data.esc) { if (page === 'project' && paneChatSide && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/projects/' + pageArg; return; }
   if (e.data.thread && page === 'project' && paneChatSide === 'new') {
     $('pj-frame').dataset.chat = pageArg + '/' + e.data.thread; // already showing it: no reload
     location.replace(`#/projects/${pageArg}/pane/${e.data.thread}`);

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -436,6 +437,11 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		fail("this node is being tuned; try again in a few minutes")
 		return true
 	}
+	if ml.CacheType == cacheF8 && !l.n.hasServerFlag(rt.ServerPath, cacheF8) {
+		// Chosen in the Load dialog or by Tune on another build: this llama.cpp does not know the type and would not start.
+		log.Printf("load %s: this llama.cpp build has no %s cache; using the 8-bit q8_0 cache instead", ml.Name, cacheF8)
+		ml.CacheType = "q8_0"
+	}
 	if err := l.n.verifyModel(ml.Name); err != nil {
 		fail("model %s failed its integrity check: %v", ml.Name, err)
 		return true
@@ -517,6 +523,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	plain.SpecType = "" // the node alone decides this; a value from the controller is not trusted
 	ml.SpecType = ""
 	plain.MoECacheMiB, ml.MoECacheMiB = 0, 0 // likewise: only the node's own check sets the expert cache
+	plain.MoECacheFit, ml.MoECacheFit = false, false
 	if autoDraft {
 		plain.Draft, plain.DraftPath = "", ""
 	}
@@ -548,13 +555,23 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	moeK := ""
 	if moeWanted(ml, moe.Shape, weights, l.n.hello().RAMBytes, moe.Auto) {
 		moeK = moeKey(rt, detectHardware().checkGPUs(), ml.Name)
-		if v := l.n.savedMoeVerdict(moeK); v != nil {
-			applyMoeVerdict(&ml, v, moe.Shape, weights, moe.Usable, v.Winner == moeCache && l.n.hasServerFlag(rt.ServerPath, moeCacheFlag))
-		} else if !trySpec { // one check per load: drafting is timed on the next one
+		fitFlag := l.n.hasServerFlag(rt.ServerPath, moeCacheFitFlag)
+		v := l.n.savedMoeVerdict(moeK)
+		recheck := v != nil && fitFlag && !v.tried(moeCacheFit) // made before this build could size the expert cache itself
+		apply := func() {
+			applyMoeVerdict(&ml, v, moe.Shape, weights, moe.Usable, (v.Winner == moeCache && l.n.hasServerFlag(rt.ServerPath, moeCacheFlag)) || (v.Winner == moeCacheFit && fitFlag))
+		}
+		switch {
+		case v != nil && !recheck:
+			apply()
+		case !trySpec: // no verdict yet, or a re-check; one check per load, so drafting is timed on the next one
 			moeCands = l.n.moeCandidates(rt, ml, moe.Shape, weights, moe.Usable)
 		}
+		if recheck && len(moeCands) == 0 {
+			apply() // no check on this load: keep what the last one measured until the re-check runs
+		}
 	}
-	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB
+	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
 	if err != nil && errors.Is(err, errSuperseded) {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
@@ -655,6 +672,8 @@ func servingArgs(ml ModelLoad) []string {
 			a = append(a, "--cpu-moe")
 			if ml.MoECacheMiB > 0 {
 				a = append(a, "--moe-cache-mib", strconv.Itoa(ml.MoECacheMiB))
+			} else if ml.MoECacheFit {
+				a = append(a, moeCacheFitFlag)
 			}
 		case ml.CPUMoe != "" && ml.CPUMoe != moeOff:
 			a = append(a, "--n-cpu-moe", ml.CPUMoe)
@@ -1145,6 +1164,10 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 // errModelStopped says why an answer stopped halfway when the model server went away.
 const errModelStopped = "the model server stopped in the middle of the answer"
 
+// minPromptForSpeed is the fewest newly read prompt tokens whose reading speed is kept: a turn that reuses
+// the cache and reads a dozen new tokens gives a speed that says nothing about the node.
+const minPromptForSpeed = 64
+
 // chatStreamOpts is what readChatStream needs to know about the request it reads the answer of.
 type chatStreamOpts struct {
 	model       string
@@ -1169,9 +1192,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	cacheSource := "not reported"
 	var text strings.Builder
 	var calls []WireToolCall
-	var firstTok time.Time
-	reasonN, thinkCut := 0, false // thinking chunks seen (about one token each); budget spent
-	var think strings.Builder     // the thinking text, kept with the answer (capped)
+	var firstTok, firstAny time.Time // first answer text; first token of any kind (the wait the person sees)
+	reasonN, thinkCut := 0, false    // thinking chunks seen (about one token each); budget spent
+	var think strings.Builder        // the thinking text, kept with the answer (capped)
 	var thinkStart, thinkEnd time.Time
 	done := false // the server said [DONE]
 	sc := bufio.NewScanner(body)
@@ -1219,8 +1242,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 			// llama-server's timings block (final chunk): cache_n is the prompt
 			// tokens reused, prompt_n the ones it had to read.
 			Timings *struct {
-				CacheN  int `json:"cache_n"`
-				PromptN int `json:"prompt_n"`
+				CacheN    int     `json:"cache_n"`
+				PromptN   int     `json:"prompt_n"`
+				PromptTPS float64 `json:"prompt_per_second"`
 			} `json:"timings"`
 		}
 		if json.Unmarshal([]byte(data), &chunk) != nil {
@@ -1242,6 +1266,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		for _, c := range chunk.Choices {
 			if c.Delta.Reasoning == nil {
 				c.Delta.Reasoning = c.Delta.Reasoning2
+			}
+			if firstAny.IsZero() && ((c.Delta.Reasoning != nil && *c.Delta.Reasoning != "") || (c.Delta.Content != nil && *c.Delta.Content != "") || len(c.Delta.ToolCalls) > 0) {
+				firstAny = time.Now()
 			}
 			if c.Delta.Reasoning != nil && *c.Delta.Reasoning != "" {
 				emit(true, *c.Delta.Reasoning)
@@ -1285,6 +1312,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		if thinkCut {
 			cancelReq() // stop generating; the caller asks again without thinking
 			break
+		}
+		if t := chunk.Timings; t != nil && t.PromptN >= minPromptForSpeed && t.PromptTPS > 0 {
+			out.PromptTPS = math.Round(t.PromptTPS*10) / 10
 		}
 		if t := chunk.Timings; t != nil && t.CacheN > 0 {
 			out.CachedTokens, cacheSource = t.CacheN, "timings"
@@ -1334,6 +1364,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		if w.Function.Name != "" {
 			out.ToolCalls = append(out.ToolCalls, w)
 		}
+	}
+	if !firstAny.IsZero() && !o.start.IsZero() {
+		out.FirstTokenMS = max(1, int(firstAny.Sub(o.start).Milliseconds()))
 	}
 	if !firstTok.IsZero() && out.OutputTokens > 1 {
 		if d := time.Since(firstTok).Seconds(); d > 0 {

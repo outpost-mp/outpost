@@ -37,6 +37,41 @@ type Shape struct {
 	// first N blocks' experts can be counted exactly when a model's blocks differ (dense first
 	// layers, a different last layer). nil when unknown; not sent over the wire.
 	ExpertLayerBytes []int64 `json:"-"`
+	// Sampler is what the file's maker stored as the model's sampler settings
+	// (general.sampling.temp, .top_p, .top_k); nil when the file carries none.
+	Sampler *Sampling `json:"sampler,omitempty"`
+	// SamplerRead is true once the header was read by code that knows the sampler keys, so a
+	// shape saved before then is read again (see NeedsHeaderRefresh).
+	SamplerRead bool `json:"sampler_read,omitempty"`
+}
+
+// Sampling is the sampler settings stored in a GGUF file's metadata. A nil field is not stored.
+type Sampling struct {
+	Temp *float64 `json:"temp,omitempty"`
+	TopP *float64 `json:"top_p,omitempty"`
+	TopK *int     `json:"top_k,omitempty"`
+}
+
+// samplingFromMeta reads general.sampling.{temp,top_p,top_k}. A value outside what llama-server
+// accepts (temperature 0 to 2, top-p 0 to 1, top-k 0 to 500, or not a number) is ignored.
+func samplingFromMeta(meta map[string]ggufValue) *Sampling {
+	flt := func(key string, lo, hi float64) *float64 {
+		v, ok := meta[key]
+		if !ok || !v.isF || math.IsNaN(v.f) || v.f < lo || v.f > hi {
+			return nil
+		}
+		x := v.f
+		return &x
+	}
+	out := &Sampling{Temp: flt("general.sampling.temp", 0, 2), TopP: flt("general.sampling.top_p", 0, 1)}
+	if v, ok := meta["general.sampling.top_k"]; ok && v.isN && !v.isF && v.num >= 0 && v.num <= 500 {
+		k := int(v.num)
+		out.TopK = &k
+	}
+	if out.Temp == nil && out.TopP == nil && out.TopK == nil {
+		return nil
+	}
+	return out
 }
 
 // ExpertBytesFirst is the expert bytes of the first n blocks, from the per-block sizes when
@@ -81,7 +116,7 @@ func (s *Shape) ExpertBytesOf(mode string) int64 {
 // NeedsHeaderRefresh is true when a saved shape predates the fields added since
 // (active share, expert size), so the header should be read again.
 func (s *Shape) NeedsHeaderRefresh() bool {
-	if s == nil || s.ActiveFrac <= 0 {
+	if s == nil || s.ActiveFrac <= 0 || !s.SamplerRead {
 		return true
 	}
 	return s.ActiveFrac < 1 && s.ExpertBytes == 0
@@ -167,17 +202,22 @@ type ggufValue struct {
 	nums []int64
 	str  string
 	isN  bool
+	f    float64 // the value of a float key, which num holds only truncated
+	isF  bool
 }
 
 type ggufReader struct {
-	r   *bufio.Reader
-	err error
+	r     *bufio.Reader
+	err   error
+	lastF float64 // the float scalar read last (F32 and F64), unrounded
+	pos   int64   // bytes consumed so far, for finding where the tensor data starts
 }
 
 func (g *ggufReader) u32() uint32 {
 	var b [4]byte
 	if g.err == nil {
 		_, g.err = io.ReadFull(g.r, b[:])
+		g.pos += 4
 	}
 	return binary.LittleEndian.Uint32(b[:])
 }
@@ -186,6 +226,7 @@ func (g *ggufReader) u64() uint64 {
 	var b [8]byte
 	if g.err == nil {
 		_, g.err = io.ReadFull(g.r, b[:])
+		g.pos += 8
 	}
 	return binary.LittleEndian.Uint64(b[:])
 }
@@ -193,6 +234,7 @@ func (g *ggufReader) u64() uint64 {
 func (g *ggufReader) skip(n uint64) {
 	if g.err == nil {
 		_, g.err = g.r.Discard(int(n))
+		g.pos += int64(n)
 	}
 }
 
@@ -212,6 +254,7 @@ func (g *ggufReader) str(keep bool) string {
 	b := make([]byte, n)
 	if g.err == nil {
 		_, g.err = io.ReadFull(g.r, b)
+		g.pos += int64(n)
 	}
 	return string(b)
 }
@@ -230,6 +273,7 @@ func (g *ggufReader) scalar(t uint32, keepStr bool) (int64, string) {
 	}
 	if g.err == nil {
 		_, g.err = io.ReadFull(g.r, b[:size])
+		g.pos += int64(size)
 	}
 	switch t {
 	case ggufI8:
@@ -243,9 +287,11 @@ func (g *ggufReader) scalar(t uint32, keepStr bool) (int64, string) {
 	case ggufU32:
 		return int64(binary.LittleEndian.Uint32(b[:])), ""
 	case ggufF32:
-		return int64(math.Float32frombits(binary.LittleEndian.Uint32(b[:]))), ""
+		g.lastF = float64(math.Float32frombits(binary.LittleEndian.Uint32(b[:])))
+		return int64(g.lastF), ""
 	case ggufF64:
-		return int64(math.Float64frombits(binary.LittleEndian.Uint64(b[:]))), ""
+		g.lastF = math.Float64frombits(binary.LittleEndian.Uint64(b[:]))
+		return int64(g.lastF), ""
 	case ggufU64, ggufI64:
 		return int64(binary.LittleEndian.Uint64(b[:])), ""
 	}
@@ -254,8 +300,9 @@ func (g *ggufReader) scalar(t uint32, keepStr bool) (int64, string) {
 
 // ggufTensor is one entry of the tensor table.
 type ggufTensor struct {
-	name  string
-	bytes int64
+	name   string
+	bytes  int64
+	offset int64 // from the start of the tensor data
 }
 
 // ggufBlock is (elements per block, bytes per block) for each ggml tensor type.
@@ -270,20 +317,36 @@ var ggufBlock = map[uint32][2]int64{
 // table that follows it (names and sizes only). The tensor table is nil when a
 // tensor has a type this code does not know.
 func readGGUFHeader(r io.Reader, wantTensors bool) (map[string]ggufValue, []ggufTensor, error) {
+	h, err := readHeader(r, wantTensors)
+	if err != nil {
+		return nil, nil, err
+	}
+	return h.meta, h.tensors, nil
+}
+
+// header is everything readHeader learns. end is the byte just past the tensor table (0 when the table was
+// not read to its end); the tensor data starts at end rounded up to the file's alignment.
+type header struct {
+	meta    map[string]ggufValue
+	tensors []ggufTensor
+	end     int64
+}
+
+func readHeader(r io.Reader, wantTensors bool) (*header, error) {
 	g := &ggufReader{r: bufio.NewReaderSize(r, 1<<16)}
 	if g.u32() != 0x46554747 { // "GGUF"
 		if g.err != nil {
-			return nil, nil, g.err
+			return nil, g.err
 		}
-		return nil, nil, errors.New("not a GGUF file")
+		return nil, errors.New("not a GGUF file")
 	}
 	if v := g.u32(); v < 2 && g.err == nil {
-		return nil, nil, fmt.Errorf("gguf version %d is not supported", v)
+		return nil, fmt.Errorf("gguf version %d is not supported", v)
 	}
 	ntensors := g.u64()
 	n := g.u64()
 	if n > 1<<16 {
-		return nil, nil, fmt.Errorf("gguf: %d metadata keys", n)
+		return nil, fmt.Errorf("gguf: %d metadata keys", n)
 	}
 	out := map[string]ggufValue{}
 	for i := uint64(0); i < n && g.err == nil; i++ {
@@ -306,13 +369,17 @@ func readGGUFHeader(r io.Reader, wantTensors bool) (map[string]ggufValue, []gguf
 			continue
 		}
 		x, s := g.scalar(t, true)
-		out[key] = ggufValue{num: x, str: s, isN: t != ggufString}
+		v := ggufValue{num: x, str: s, isN: t != ggufString}
+		if t == ggufF32 || t == ggufF64 {
+			v.f, v.isF = g.lastF, true
+		}
+		out[key] = v
 	}
 	if g.err != nil {
-		return nil, nil, fmt.Errorf("gguf header: %w", g.err)
+		return nil, fmt.Errorf("gguf header: %w", g.err)
 	}
 	if !wantTensors || ntensors > 1<<20 {
-		return out, nil, nil
+		return &header{meta: out}, nil
 	}
 	var tensors []ggufTensor
 	known := true
@@ -320,25 +387,25 @@ func readGGUFHeader(r io.Reader, wantTensors bool) (map[string]ggufValue, []gguf
 		name := g.str(true)
 		nd := g.u32()
 		if nd > 8 {
-			return out, nil, nil
+			return &header{meta: out}, nil
 		}
 		elems := int64(1)
 		for d := uint32(0); d < nd; d++ {
 			elems *= int64(g.u64())
 		}
 		typ := g.u32()
-		g.u64() // data offset
+		off := int64(g.u64())
 		blk, ok := ggufBlock[typ]
 		if !ok {
 			known = false
 			continue
 		}
-		tensors = append(tensors, ggufTensor{name: name, bytes: elems / blk[0] * blk[1]})
+		tensors = append(tensors, ggufTensor{name: name, bytes: elems / blk[0] * blk[1], offset: off})
 	}
 	if g.err != nil || !known {
-		return out, nil, nil // the metadata alone is still useful
+		return &header{meta: out}, nil // the metadata alone is still useful
 	}
-	return out, tensors, nil
+	return &header{meta: out, tensors: tensors, end: g.pos}, nil
 }
 
 // activeFracFromTensors is the share of the weights that one token reads. Expert
@@ -455,6 +522,7 @@ func ReadShape(r io.Reader) (*Shape, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.Sampler, s.SamplerRead = samplingFromMeta(meta), true
 	if tensors != nil {
 		s.ActiveFrac = activeFracFromTensors(meta, tensors)
 		s.ExpertBytes = expertBytesFromTensors(tensors)

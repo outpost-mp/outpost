@@ -9,7 +9,7 @@ You describe a task in the web UI; a planner (Claude API, or a local model on a 
 subtasks, asks questions if unclear, shows a plan to approve; nodes write the files in parallel; the
 controller reviews, runs tests on an exec-enabled node, fixes failures, and offers a zip.
 
-Read `README.md` (short overview) and `docs/USER-GUIDE.md` (index of the topic pages `docs/install.md`, `using-tasks.md`, `cluster.md`, `chat-and-api.md`, `operations.md`, `known-limits.md`: full user-facing behaviour) and `docs/ROADMAP.md` (roadmap and feature list: rows 1 to 73, what was built, proposed and dropped) for what was built (rows 1 to 23, all
+Read `README.md` (short overview) and `docs/USER-GUIDE.md` (index of the topic pages `docs/getting-started.md` (step-by-step first cluster), `troubleshooting.md`, `install.md`, `models.md`, `using-tasks.md`, `cluster.md`, `chat-and-api.md`, `operations.md`, `known-limits.md`: full user-facing behaviour) and `docs/ROADMAP.md` (roadmap and feature list: rows 1 to 73, what was built, proposed and dropped) for what was built (rows 1 to 23, all
 shipped by 0.8.0) and the notes on what is untested.
 `docs/ARCHITECTURE.md` explains the data folders, node connection, task lifecycle and update flow.
 

@@ -40,7 +40,7 @@ Run in the foreground:
   outpost node --join TOKEN [--data DIR] [--name NAME]   (first run)
   outpost node [--data DIR]                              (later runs)
 
-  outpost status | task | saved | nodes | models | projects | ask | exec | spending | updates | completion   (command line client for a controller; "outpost task" alone shows help)
+  outpost status | task | saved | nodes | models | projects | ask | exec | spending | updates | completion | launch   (command line client for a controller; "outpost task" alone shows help)
   outpost version
   outpost tray [--data DIR]              (status icon: pause work, join another controller, quit)
   outpost repin --fingerprint SHA256 [--data DIR]
@@ -106,7 +106,7 @@ func main() {
 	case "share":
 		cliSwitchToNewest(os.Args[1:])
 		err = runShareCmd(os.Args[2:], os.Stdout)
-	case "status", "task", "nodes", "models", "saved", "ask", "exec", "ssh", "spending", "updates", "completion", "projects":
+	case "status", "task", "nodes", "models", "saved", "ask", "exec", "ssh", "spending", "updates", "completion", "projects", "launch":
 		os.Exit(runCLI(os.Args[1:], os.Stdout, os.Stderr))
 	case "version", "--version", "-v":
 		fmt.Println(versionString())

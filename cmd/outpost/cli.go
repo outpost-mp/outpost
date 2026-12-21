@@ -102,10 +102,14 @@ func saveKnown(base, fp string) error {
 // newCLIClient builds the client. A fingerprint pins the certificate; with none, the system's roots decide (a
 // certificate the owner installed), and when that fails the error shows the fingerprint to pin.
 func newCLIClient(cc cliCommon, out, errOut io.Writer) (*cliClient, int) {
-	token := strings.TrimSpace(os.Getenv("OUTPOST_TOKEN"))
+	return newCLIClientToken(cc, strings.TrimSpace(os.Getenv("OUTPOST_TOKEN")), "OUTPOST_TOKEN", out, errOut)
+}
+
+// newCLIClientToken is newCLIClient with a token the caller read (from) an environment variable it names.
+func newCLIClientToken(cc cliCommon, token, from string, out, errOut io.Writer) (*cliClient, int) {
 	base := strings.TrimRight(cc.controller, "/")
 	if base == "" || token == "" {
-		fmt.Fprintln(errOut, "error: set --controller (or OUTPOST_CONTROLLER) and the API token in OUTPOST_TOKEN (Settings → Security and tokens)")
+		fmt.Fprintf(errOut, "error: set --controller (or OUTPOST_CONTROLLER) and the API token in %s (Settings → Security and tokens)\n", from)
 		return nil, cliConnError
 	}
 	if !strings.Contains(base, "://") {
@@ -279,6 +283,8 @@ func runCLI(args []string, out, errOut io.Writer) int {
 		return cliCompletion(args[1:], out, errOut)
 	case "projects":
 		return cliProjects(args[1:], out, errOut)
+	case "launch":
+		return cliLaunch(args[1:], out, errOut)
 	}
 	return cliUsage(errOut)
 }
@@ -313,6 +319,9 @@ func cliUsage(w io.Writer) int {
   outpost spending [--month 2026-11]
   outpost updates                 (versions of the controller and each node; changes nothing)
   outpost completion bash|zsh|powershell
+  outpost launch claude|codex|opencode [--local] [--model M] [--dry-run] [-- TOOL ARGS...]
+                                  (the tool with the cluster attached: its MCP tools, or with --local a cluster model;
+                                   token from OUTPOST_MCP_TOKEN, or OUTPOST_CHAT_TOKEN with --local, else OUTPOST_TOKEN)
 
 common flags: --controller URL (OUTPOST_CONTROLLER), --fingerprint SHA256 (OUTPOST_FINGERPRINT), --trust
 the API token is read from OUTPOST_TOKEN only; loading models and node actions need an admin's Full access token

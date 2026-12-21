@@ -3,8 +3,8 @@ package main
 // A small MCP client (Streamable HTTP) for connectors: outside MCP servers that Outpost's chat can use
 // (connectors.go). It speaks JSON-RPC 2.0 over POST, accepts a JSON or an event-stream reply, keeps the
 // Mcp-Session-Id the server hands out, and re-initializes once when the server forgets the session.
-// No stdio servers (they would run programs on the controller) and no OAuth: a static header is the
-// only credential.
+// No stdio servers (they would run programs on the controller). The credential is a static header or, when
+// an admin signed the connector in, an OAuth access token (connectors_oauth.go).
 
 import (
 	"bufio"
@@ -37,6 +37,9 @@ type mcpClient struct {
 	headerName string
 	headerVal  string
 	hc         *http.Client
+	// bearer, when set, gives the OAuth access token for a request. stale is a token the server just refused:
+	// the answer is then a renewed token or an error.
+	bearer func(ctx context.Context, stale string) (string, error)
 
 	mu      sync.Mutex
 	session string
@@ -62,8 +65,38 @@ type mcpToolInfo struct {
 	ReadOnly    bool           `json:"read_only,omitempty"` // the server's own hint; never trusted for policy
 }
 
-// post sends one JSON-RPC message. A notification (wantID false) expects no body.
+// mcpTokenRefused is a 401 for a request that carried an OAuth token.
+type mcpTokenRefused struct{ token string }
+
+func (e *mcpTokenRefused) Error() string { return "the server refused the sign-in (HTTP 401)" }
+
+// post sends one JSON-RPC message. A notification (wantID false) expects no body. When the server refuses the
+// OAuth token it is renewed and the message sent once more.
 func (m *mcpClient) post(ctx context.Context, method string, params any, wantID bool) (json.RawMessage, error) {
+	res, err := m.postOnce(ctx, method, params, wantID, "")
+	var ref *mcpTokenRefused
+	if errors.As(err, &ref) {
+		tok, terr := m.bearer(ctx, ref.token)
+		if terr != nil {
+			return nil, terr
+		}
+		if tok == "" || tok == ref.token {
+			return nil, errOAuthSignIn
+		}
+		if res, err = m.postOnce(ctx, method, params, wantID, tok); errors.As(err, &ref) {
+			return nil, errOAuthSignIn
+		}
+	}
+	return res, err
+}
+
+func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wantID bool, token string) (json.RawMessage, error) {
+	if m.bearer != nil && token == "" {
+		var err error
+		if token, err = m.bearer(ctx, ""); err != nil {
+			return nil, err
+		}
+	}
 	m.mu.Lock()
 	m.nextID++
 	id := m.nextID
@@ -94,6 +127,9 @@ func (m *mcpClient) post(ctx context.Context, method string, params any, wantID 
 	if m.headerName != "" && m.headerVal != "" {
 		req.Header.Set(m.headerName, m.headerVal)
 	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token) // after the static header: the sign-in wins over a saved Authorization
+	}
 	resp, err := m.hc.Do(req)
 	if err != nil {
 		return nil, err
@@ -109,6 +145,12 @@ func (m *mcpClient) post(ctx context.Context, method string, params any, wantID 
 	}
 	if resp.StatusCode/100 == 3 {
 		return nil, errors.New("the server redirected the request; use its final address")
+	}
+	if resp.StatusCode == 401 && token != "" {
+		return nil, &mcpTokenRefused{token: token}
+	}
+	if resp.StatusCode == 403 && token != "" {
+		return nil, errors.New("the server refused the request (HTTP 403): the sign-in may lack a permission this needs; sign in again")
 	}
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return nil, fmt.Errorf("the server refused the request (HTTP %d): check the header", resp.StatusCode)

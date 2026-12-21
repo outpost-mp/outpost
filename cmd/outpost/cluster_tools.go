@@ -13,7 +13,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -172,7 +174,7 @@ var clusterToolDefs = map[string]agentTool{
 		Params: objSchema([]string{"task_id"}, map[string]any{"task_id": str("task id"), "path": str("optional file path from the list")})},
 	actStartTask: {Name: actStartTask, Description: "Starts a coding task on the cluster after the person says yes; a planner splits it for the nodes. Use when: the person asks to build or change code. Not for: questions, or checking a task (use task_status). Write the whole request, understandable on its own.",
 		Params: objSchema([]string{"prompt"}, map[string]any{"prompt": str("what to build or change, in full, e.g. a Python CLI that converts CSV to JSON, with tests")})},
-	actLoadModel: {Name: actLoadModel, Description: "Loads a library model on a node after the person says yes, replacing what it has loaded. Use when: asked to load, switch or put a model on a node; call it at once with the names as written. Not for: listing models (use list_models).",
+	actLoadModel: {Name: actLoadModel, Description: "Loads a model on a node after the person says yes, replacing what it has loaded; a catalog model is downloaded first. Use when: asked to load, switch or put a model on a node; call it at once with the names as written. Not for: listing models (use list_models).",
 		Params: objSchema([]string{"model", "node"}, map[string]any{"model": str("model name as the person wrote it, e.g. qwen3-coder-30b or 7B"), "node": str("node name as the person wrote it, e.g. node01")})},
 	actUnload: {Name: actUnload, Description: "Unloads the model a node has loaded after the person says yes; the file stays on disk. Use when: asked to unload or free up a node's memory; call it at once. Not for: switching models (use load_model).",
 		Params: objSchema([]string{"node"}, map[string]any{"node": str("node name as the person wrote it, e.g. node01")})},
@@ -357,21 +359,28 @@ func (ct *clusterTools) confirm(ctx context.Context, kind, title, what, quote, n
 
 // confirmAlways is confirm where the caller says whether "Always allow" must be ignored (outside text is in the answer).
 func (ct *clusterTools) confirmAlways(ignoreAlways bool, ctx context.Context, kind, title, what, quote, note string) bool {
-	if ct.asked || (!ignoreAlways && ct.c.alwaysAllowed(ct.uid, kind)) {
+	return ct.ask(ctx, ignoreAlways, false, &ChatPrompt{State: "action", Kind: kind, Title: title, What: what, Quote: quote, Note: note})
+}
+
+// ask shows an action card and waits. A typed command (ct.asked) skips it unless force is set.
+func (ct *clusterTools) ask(ctx context.Context, ignoreAlways, force bool, p *ChatPrompt) bool {
+	if (ct.asked && !force) || (!ignoreAlways && ct.c.alwaysAllowed(ct.uid, p.Kind)) {
 		return true
 	}
-	p := &ChatPrompt{State: "action", ID: newID("act"), Kind: kind, Title: title, What: what, Quote: quote, Note: note,
-		Seconds: int(clusterAskTimeout / time.Second), Deadline: time.Now().Add(clusterAskTimeout).UnixMilli()}
+	p.ID = newID("act")
+	p.Seconds, p.Deadline = int(clusterAskTimeout/time.Second), time.Now().Add(clusterAskTimeout).UnixMilli()
 	ans := ct.c.askChat(ctx, ct.chatID, p, clusterAskTimeout)
 	ct.c.setChatPrompt(ct.chatID, nil)
 	switch ans {
 	case "yes":
 		return true
 	case "always":
-		ct.c.setAlwaysAllow(ct.uid, kind, true)
+		if !p.NoAlways { // a card without the button is a plain yes, however the answer was sent
+			ct.c.setAlwaysAllow(ct.uid, p.Kind, true)
+		}
 		return true
 	}
-	ct.note("Skipped: " + strings.ToLower(strings.TrimSuffix(title, "?")) + " (you said no)")
+	ct.note("Skipped: " + strings.ToLower(strings.TrimSuffix(p.Title, "?")) + " (you said no)")
 	return false
 }
 
@@ -462,7 +471,7 @@ func (c *Controller) findReadyModel(name string) (*ModelRec, string) {
 	c.mu.Lock()
 	var ready []*ModelRec
 	for _, m := range c.models {
-		if m.Status == "ready" && !m.Embedding && !m.Speech && !m.Rerank {
+		if m.Status == "ready" && !m.Embedding && !m.Speech && !m.Rerank && !m.Decision {
 			ready = append(ready, m)
 		}
 	}
@@ -501,7 +510,7 @@ func (c *Controller) listReadyModels() string {
 	c.mu.Lock()
 	var ready []*ModelRec
 	for _, m := range c.models {
-		if m.Status == "ready" && !m.Embedding && !m.Speech && !m.Rerank {
+		if m.Status == "ready" && !m.Embedding && !m.Speech && !m.Rerank && !m.Decision {
 			ready = append(ready, m)
 		}
 	}
@@ -575,12 +584,111 @@ func (ct *clusterTools) loadedOn(id string) string {
 	return ""
 }
 
+// loadPick is the model a load names: a ready library model, or a catalog entry that is added to the library on the way.
+type loadPick struct {
+	name, label string
+	bytes       int64
+	catalog     bool // not in the library yet: added (nodes download it from Hugging Face) before the load
+	direct      bool // nodes download it from Hugging Face
+	engine      bool // a vLLM folder model: loaded as before, with no planning
+}
+
+// findLoadModel finds what "load X" names: the library first, then the built-in catalog.
+func (c *Controller) findLoadModel(name string) (*loadPick, string) {
+	m, why := c.findReadyModel(name)
+	if m != nil {
+		return &loadPick{name: m.Name, label: modelName(m), bytes: m.BytesTotal, direct: m.Storage == "direct", engine: m.Format != ""}, ""
+	}
+	if strings.HasPrefix(why, "More than one") || strings.TrimSpace(name) == "" {
+		return nil, why
+	}
+	want := strings.ToLower(strings.TrimSpace(name))
+	var hits []CatalogEntry
+	c.mu.Lock()
+	for _, e := range catalogNow() {
+		if e.Embedding || e.Speech || e.Rerank {
+			continue
+		}
+		if lm := c.models[e.ID]; lm != nil && lm.Status != "failed" {
+			continue // in the library but not ready yet (downloading): findReadyModel already said no
+		}
+		if strings.ToLower(e.ID) == want || strings.ToLower(e.Label) == want {
+			hits = []CatalogEntry{e}
+			break
+		}
+		if !e.Hidden && strings.Contains(strings.ToLower(e.ID+" "+e.Label), want) {
+			hits = append(hits, e)
+		}
+	}
+	c.mu.Unlock()
+	switch {
+	case len(hits) == 1:
+		e := hits[0]
+		return &loadPick{name: e.ID, label: firstNonEmpty(e.Label, e.ID), bytes: e.Bytes, catalog: true, direct: true}, ""
+	case len(hits) > 1:
+		sort.Slice(hits, func(i, j int) bool { return len(hits[i].ID) < len(hits[j].ID) })
+		var hn []string
+		for _, h := range hits[:min(len(hits), 6)] {
+			hn = append(hn, firstNonEmpty(h.Label, h.ID))
+		}
+		return nil, "No library model matches \"" + name + "\", and more than one catalog model does: " + strings.Join(hn, ", ") + ". Use the full name."
+	}
+	return nil, "No model in the library or the catalog matches \"" + name + "\". Ready models: use list_models (or /models)."
+}
+
+// planNamedLoad works out what loading one named model on one node takes: a download, removals to make room
+// (by the same rules as Auto in chat: chat_switch.go), and the model it replaces. c.mu must not be held.
+func (c *Controller) planNamedLoad(id string, pk *loadPick) (*chatLoadPlan, string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n, hb := c.nodes[id], c.lastHB[id]
+	if n == nil || n.Hello == nil || hb == nil {
+		return nil, "that node has not reported in yet; try again in a moment"
+	}
+	if pk.engine {
+		on := false
+		for _, sm := range n.Hello.Models {
+			on = on || sm.Name == pk.name
+		}
+		return &chatLoadPlan{Node: id, NodeName: c.nodeLabelLocked(id), Model: pk.name, Label: pk.label, Bytes: pk.bytes, Download: !on, Prev: hb.LoadedModel}, ""
+	}
+	p, why := c.planOnNodeFilter(id, n, hb, needGeneral, pk.name, true)
+	if p == nil {
+		if strings.Contains(why, "llama.cpp") {
+			return nil, why
+		}
+		return nil, "it does not fit that node's memory, or there is no room on its disk even after removing models that may go (never one used in the last day, in use, or the last of its kind)"
+	}
+	return p, ""
+}
+
+// loadNote is the card's explanation of what a load does besides loading.
+func loadNote(p *chatLoadPlan, pk *loadPick) string {
+	var parts []string
+	gb := func(b int64) string { return fmt.Sprintf("%.1f GB", float64(b)/1e9) }
+	switch {
+	case p.Download && pk.catalog:
+		parts = append(parts, "It is added to the library, and "+p.NodeName+" downloads "+gb(p.Bytes)+" from Hugging Face first.")
+	case p.Download && pk.direct:
+		parts = append(parts, p.NodeName+" downloads "+gb(p.Bytes)+" from Hugging Face first.")
+	case p.Download:
+		parts = append(parts, p.NodeName+" copies "+gb(p.Bytes)+" from the library first.")
+	}
+	if p.Prev != "" {
+		parts = append(parts, "It replaces what is loaded there now ("+p.Prev+"); that file stays on the node.")
+	}
+	if len(p.Removals) > 0 {
+		parts = append(parts, "To make room, these are removed from "+p.NodeName+"'s disk:")
+	}
+	return strings.Join(parts, " ")
+}
+
 func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (string, bool) {
 	if !ct.admin {
 		return "Only an admin can load models.", false
 	}
-	m, why := ct.c.findReadyModel(model)
-	if m == nil {
+	pk, why := ct.c.findLoadModel(model)
+	if pk == nil {
 		return why, false
 	}
 	id, why := ct.c.findOnlineNode(node)
@@ -590,22 +698,91 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 	if why := ct.nodeBlocked(id); why != "" {
 		return why, false
 	}
-	label, nodeName := modelName(m), ct.c.nodeLabel(id)
-	if cur := ct.loadedOn(id); cur == m.Name {
-		return label + " is already loaded on " + nodeName + ".", true
+	nodeName := ct.c.nodeLabel(id)
+	if cur := ct.loadedOn(id); cur == pk.name {
+		return pk.label + " is already loaded on " + nodeName + ".", true
 	}
-	what := fmt.Sprintf("Load %s on %s", label, nodeName)
-	if m.BytesTotal > 0 {
-		what += fmt.Sprintf(" (%.1f GB)", float64(m.BytesTotal)/1e9)
+	plan, why := ct.c.planNamedLoad(id, pk)
+	if plan == nil {
+		return "Cannot load " + pk.label + " on " + nodeName + ": " + why + ".", false
 	}
-	note := "The library copies it to the node first if the node does not have it."
-	if cur := ct.loadedOn(id); cur != "" {
-		note = "It replaces what is loaded there now (" + cur + "). The file stays on the node. " + note
+	what := fmt.Sprintf("Load %s on %s", pk.label, nodeName)
+	if pk.bytes > 0 {
+		what += fmt.Sprintf(" (%.1f GB)", float64(pk.bytes)/1e9)
 	}
-	if !ct.confirm(ctx, actLoadModel, "Load a model on "+nodeName+"?", what, "", note) {
-		return actionDeclined, false
+	// A typed /load is the person's OK, except when it downloads, removes files or replaces the loaded model: those
+	// get a card. Always allow can cover a replace, never a download or a removal.
+	weighty := plan.Download || len(plan.Removals) > 0 || plan.Prev != ""
+	if !ct.asked || weighty {
+		card := &ChatPrompt{State: "action", Kind: actLoadModel, Title: "Load a model on " + nodeName + "?", What: what, Note: loadNote(plan, pk), Removals: plan.Removals, NoAlways: len(plan.Removals) > 0}
+		// Always allow covers a plain load only: never a download, a catalog add or a removal.
+		ignoreAlways := ct.isTainted() || ct.conn != nil || len(plan.Removals) > 0 || plan.Download || pk.catalog
+		if !ct.ask(ctx, ignoreAlways, ct.asked, card) {
+			return actionDeclined, false
+		}
 	}
-	body := map[string]any{"name": m.Name}
+	if !plan.Download && len(plan.Removals) == 0 && !pk.catalog {
+		code, b := ct.c.localCall(ct.user, "POST", "/api/nodes/"+id+"/load", ct.loadBody(id, pk.name))
+		if code != 200 {
+			return "could not load: " + errText(b), false
+		}
+		ct.note("Started loading " + pk.label + " on " + nodeName + " (you allowed it)")
+		return fmt.Sprintf("Started loading %s on %s. It takes a minute or two; cluster_status shows when it is ready.", pk.label, nodeName), true
+	}
+	// Adding to the library and removing files take a while: they run on their own, and a failure shows on the node's card.
+	u, body := ct.user, ct.loadBody(id, pk.name)
+	go func() {
+		bctx, cancel := context.WithTimeout(context.Background(), chatLoadTimeout)
+		defer cancel()
+		fail := func(err error) {
+			log.Printf("load %s on %s from chat failed: %v", pk.name, id, err)
+			ct.c.setNodeOp(id, OpStatus{Op: "model.load", Target: pk.name, State: "failed", Error: err.Error()})
+		}
+		if pk.catalog {
+			if err := ct.c.ensureInLibrary(bctx, pk.name); err != nil {
+				fail(err)
+				return
+			}
+		}
+		// The card may have waited two minutes: check again that the node is free and the same models may go.
+		if len(plan.Removals) > 0 {
+			if why := ct.nodeBlocked(id); why != "" {
+				fail(errors.New(why))
+				return
+			}
+			again, why := ct.c.planNamedLoad(id, pk)
+			if again == nil || !sameRemovals(again.Removals, plan.Removals) {
+				fail(errors.New("the node changed while waiting for your OK, so nothing was removed; try again" + map[bool]string{true: ": " + why, false: ""}[why != ""]))
+				return
+			}
+		}
+		if err := ct.c.removeForRoom(bctx, plan); err != nil {
+			fail(err)
+			return
+		}
+		if code, b := ct.c.localCall(u, "POST", "/api/nodes/"+id+"/load", body); code != 200 {
+			fail(errors.New(errText(b)))
+		}
+	}()
+	ct.note("Started loading " + pk.label + " on " + nodeName + " (you allowed it)")
+	return fmt.Sprintf("Started loading %s on %s. Fetching %.1f GB first can take a while; cluster_status (or /status) shows when it is ready, and the Nodes page shows any failure.", pk.label, nodeName, float64(plan.Bytes)/1e9), true
+}
+
+func sameRemovals(a, b []evictCand) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name {
+			return false
+		}
+	}
+	return true
+}
+
+// loadBody is the Load button's request for a node, with that node's saved load settings.
+func (ct *clusterTools) loadBody(id, name string) map[string]any {
+	body := map[string]any{"name": name}
 	ct.c.mu.Lock()
 	if n := ct.c.nodes[id]; n != nil && n.LoadPrefs != nil {
 		p := n.LoadPrefs
@@ -615,12 +792,7 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 	}
 	ct.c.mu.Unlock()
 	body["pool"] = []string{}
-	code, b := ct.c.localCall(ct.user, "POST", "/api/nodes/"+id+"/load", body)
-	if code != 200 {
-		return "could not load: " + errText(b), false
-	}
-	ct.note("Started loading " + label + " on " + nodeName + " (you allowed it)")
-	return fmt.Sprintf("Started loading %s on %s. It takes a minute or two (longer if it must be copied first); cluster_status shows when it is ready.", label, nodeName), true
+	return body
 }
 
 func (ct *clusterTools) unloadModel(ctx context.Context, node string) (string, bool) {

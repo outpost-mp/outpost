@@ -144,6 +144,8 @@ type Controller struct {
 	apis        apiStore         // saved web APIs for chat (http_apis.go)
 	v1State     v1StateStore     // stateful /v1/chat/completions (openai_state.go)
 	mu          sync.Mutex
+	opWake      wakeup                                                                                           // fired when a node reports an operation's state (waitNodeOpState)
+	nodeWake    wakeup                                                                                           // fired when a node may have become free or ready: a heartbeat, a released slot, a connection (acquireNodeWhere)
 	modelShares shareState                                                                                       // network model folders (model_share.go); its own lock, taken after c.mu
 	inferStub   func(ctx context.Context, nodeID string, spec InferenceSpec) (*InferenceOutput, error)           // tests: stands in for node inference
 	loadStub    func(ctx context.Context, plan *chatLoadPlan) error                                              // tests: stands in for loading a model on a node (runChatLoad)
@@ -174,6 +176,7 @@ type Controller struct {
 	conns       map[string]*nodeConn
 	lastHB      map[string]*Heartbeat
 	energy      *energyLedger        // see energy.go (guarded by mu)
+	captures    captureStore         // call captures (callcapture.go): memory only, admins only, off unless turned on
 	hist        map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
 	lastSeen    map[string]time.Time
 	tokens      map[string]time.Time
@@ -220,6 +223,8 @@ type Controller struct {
 	restartHook func(*Release) error     // tests: replaces the controller install and restart
 	restartHold *restartHold             // an update restart waiting for transfers to finish (restart_hold.go)
 	serving     atomic.Int64             // files being streamed to nodes right now (restart_hold.go)
+	modelServes map[string]int           // model name -> files of it being streamed to nodes right now (c.mu; model_release_guard.go)
+	releasing   map[string]string        // model name -> node it is being released to (c.mu; model_release_guard.go)
 	relUploads  atomic.Int64             // release uploads being received right now
 	clockSkew   map[string]time.Duration // node clock minus controller clock, from heartbeats
 	projects    map[string]*Project      // see projects.go
@@ -379,6 +384,7 @@ func runController(args []string) error {
 	go c.shareScanLoop()
 	go c.stallLoop()
 	go c.histSaveLoop()
+	go c.captureLoop()
 	if c.localNodeOn() {
 		c.startLocalNode()
 	}
@@ -436,6 +442,8 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/storage/chats/clear-runs", c.authSession(c.handleStorageClearRuns))
 	mux.HandleFunc("GET /api/nodes/{id}/logs", c.auth(c.handleNodeLogs))
 	mux.HandleFunc("GET /api/node-history", c.auth(c.handleNodeHistory))
+	mux.HandleFunc("GET /api/calls", c.authSession(c.handleCaptures)) // a signed-in admin in a browser; no API token reads other people's prompts
+	mux.HandleFunc("GET /api/calls/{id}", c.authSession(c.handleCapture))
 	mux.HandleFunc("GET /api/nodes/{id}/events", c.auth(c.handleNodeEvents)) // node_events.go
 	mux.HandleFunc("POST /api/nodes/update", c.auth(c.handleUpdateSelected)) // controller_update.go
 	mux.HandleFunc("GET /api/cluster/check", c.auth(c.handleGetClusterCheck))
