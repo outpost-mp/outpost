@@ -231,6 +231,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			hb.recv = time.Now()
 			c.lastHB[nodeID] = &hb
 			c.nodeWake.fire() // the node may have become ready or free: chats waiting for one look again now
+			c.noteModelUseLocked(nodeID, &hb)
 			c.recordHistLocked(nodeID, &hb, time.Now())
 			if !env.TS.IsZero() {
 				if c.clockSkew == nil {

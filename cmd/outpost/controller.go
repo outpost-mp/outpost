@@ -262,6 +262,10 @@ type Controller struct {
 	nodesDue   bool           // a node list save is booked (saveNodesSoonLocked)
 	hb         heartbeatState // the outgoing heartbeat (heartbeat.go)
 	safeMode   bool           // crash-loop start: auto-resume and schedules off (safemode.go)
+
+	// When each model was last loaded (model_use.go); use c.useStore().
+	modelUse     *modelUseStore
+	modelUseOnce sync.Once
 }
 
 func runController(args []string) error {
@@ -364,6 +368,7 @@ func runController(args []string) error {
 	go c.backupLoop()
 	go c.heartbeatLoop()
 	go c.storageLoop()
+	go c.modelUseLoop()
 	go c.kvLoop()
 	go c.recallIndexLoop()
 	go c.digestLoop()
@@ -512,6 +517,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/models/{name}/tier", c.auth(c.handleSetModelTier))
 	mux.HandleFunc("POST /api/models/{name}/sampling", c.auth(c.handleSetModelSampling))
 	mux.HandleFunc("POST /api/models/{name}/unstore", c.auth(c.handleUnstoreModel))
+	mux.HandleFunc("GET /api/model-cleanup", c.auth(c.handleModelCleanupPreview))
 	mux.HandleFunc("POST /api/models/{name}/release", c.auth(c.handleReleaseModel))
 	mux.HandleFunc("GET /api/hf/files", c.auth(c.handleHFFiles))
 	mux.HandleFunc("POST /api/runtime/check", c.auth(c.handleCheckRuntime))

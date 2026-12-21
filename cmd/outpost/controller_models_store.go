@@ -56,6 +56,10 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	// them under the lock, and reading them after it was a data race.
 	modelsJSON, _ := json.Marshal(models)
 	rtsJSON, _ := json.Marshal(rts)
+	names := make([]string, len(models))
+	for i, m := range models {
+		names[i] = m.Name
+	}
 	dlShare := "" // the network folder that Store on controller downloads into (placeDownloadLocked), if one is marked
 	for _, sh := range c.settings.ModelShares {
 		if sh.Downloads {
@@ -71,7 +75,8 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	writeJSONGzip(w, r, 200, map[string]any{"transfers": transfers, "releasing": releasing, "catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
 		"fits": fits, "catalog_fits": catFits, "suggested": suggestCoding(cat, catFits, 4), "advice": advice, "recommended": recommended,
-		"disk_free": diskFree(c.modelsStoreDir()), "found": c.foundModels(), "share_names": c.shareNames(), "download_share": dlShare})
+		"disk_free": diskFree(c.modelsStoreDir()), "found": c.foundModels(), "share_names": c.shareNames(), "download_share": dlShare,
+		"last_used": c.useStore().lastUsedMap(names), "use_since": c.useStore().since()})
 }
 
 // startModelWorkLocked resolves a direct model's files on Hugging Face, or
