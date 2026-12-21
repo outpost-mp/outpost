@@ -176,6 +176,7 @@ function loadNotifySettings() {
   const hours = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === hour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('');
   setHTML('nf-events', (settings.notify_event_list || []).map(({ id, label }) => `<label class="check"><input type="checkbox" data-nf="${id}" ${settings.notify_events[id] ? 'checked' : ''}> ${esc(label)}${id === 'digest' ? ` at <select class="small" id="nf-digest-hour" aria-label="Summary time">${hours}</select> <span class="muted">(controller's clock)</span>` : ''}</label>`).join(''));
   $('nf-browser').checked = !!settings.notify_browser;
+  $('nf-actions').checked = !!settings.notify_actions;
   $('nf-ntfy').value = settings.notify_ntfy_url || ''; $('nf-webhook').value = settings.notify_webhook_url || ''; $('nf-public').value = settings.notify_public_url || '';
   $('nf-heartbeat').value = settings.notify_heartbeat_url || '';
   const hb = settings.notify_heartbeat || {};
@@ -185,7 +186,7 @@ function loadNotifySettings() {
 }
 function notifyBody() {
   const events = {}; document.querySelectorAll('[data-nf]').forEach((b) => { events[b.dataset.nf] = b.checked; });
-  const n = { browser: $('nf-browser').checked, ntfy_url: $('nf-ntfy').value, webhook_url: $('nf-webhook').value, public_url: $('nf-public').value, heartbeat_url: $('nf-heartbeat').value, events };
+  const n = { browser: $('nf-browser').checked, actions: $('nf-actions').checked, ntfy_url: $('nf-ntfy').value, webhook_url: $('nf-webhook').value, public_url: $('nf-public').value, heartbeat_url: $('nf-heartbeat').value, events };
   if ($('nf-digest-hour')) n.digest_hour = parseInt($('nf-digest-hour').value, 10);
   if ($('nf-ntfy-token').value.trim()) n.ntfy_token = $('nf-ntfy-token').value.trim();
   return n;

@@ -19,3 +19,17 @@ a { color: var(--accent); }
 .msg .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg ol { margin: 6px 0 0; padding-left: 22px; }
 .code { background: var(--code-bg); color: var(--code-ink); font: 12.5px/1.45 var(--mono); padding: 12px 14px; border-radius: 10px; overflow-x: auto; white-space: pre; }
+/* The approve or answer page opened from a notification (notify_actions.go). */
+.act { max-width: 560px; }
+.act-msg { font-size: 16px; margin: 16px 0; }
+.act-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 10px; }
+.act-steps { margin: 0 0 12px; padding: 10px 14px 10px 34px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.act-steps li { padding: 2px 0; overflow-wrap: anywhere; }
+.act form { margin: 16px 0 10px; }
+.act .btn { font: inherit; color: var(--ink); cursor: pointer; padding: 10px 16px; margin: 0 6px 6px 0; }
+.act .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.act-q { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin: 0 0 10px; padding: 8px 14px 10px; }
+.act-q legend { font-weight: 600; padding: 0 4px; overflow-wrap: anywhere; }
+.act-q label { display: block; padding: 6px 0; overflow-wrap: anywhere; }
+.act-note { display: block; margin: 12px 0 4px; color: var(--muted); font-size: 12px; }
+.act textarea { box-sizing: border-box; width: 100%; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }

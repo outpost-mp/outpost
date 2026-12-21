@@ -169,8 +169,11 @@ type Task struct {
 	NodeLabel string `json:"node_label,omitempty"`
 	// Unattended: a schedule started it, so the planner asks nothing and the
 	// plan is approved on its own (templates.go). Template is the saved task.
-	Unattended bool   `json:"unattended,omitempty"`
-	Template   string `json:"template,omitempty"`
+	Unattended bool `json:"unattended,omitempty"`
+	// LinkAnswered: the planner's questions were answered through a notification link (notify_actions.go), which
+	// needs no sign-in, so the plan that follows never starts on its own.
+	LinkAnswered bool   `json:"link_answered,omitempty"`
+	Template     string `json:"template,omitempty"`
 	// Chain lists the saved tasks that already ran in this chain, this task's own last (chains.go).
 	Chain []string `json:"chain,omitempty"`
 	// Declined: the agent wanted to run a command that was not approved, so the work may be incomplete;

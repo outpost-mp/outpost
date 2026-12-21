@@ -315,6 +315,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		OpenRouterModel *string   `json:"openrouter_model"`
 		Notify          *struct {
 			Browser    *bool           `json:"browser"`
+			Actions    *bool           `json:"actions"`
 			NtfyURL    *string         `json:"ntfy_url"`
 			NtfyToken  *string         `json:"ntfy_token"`
 			WebhookURL *string         `json:"webhook_url"`
@@ -487,8 +488,12 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	c.mu.Lock()
 	if nr := req.Notify; nr != nil {
 		ns := &c.settings.Notify
+		was := *ns
 		if nr.Browser != nil {
 			ns.Browser = *nr.Browser
+		}
+		if nr.Actions != nil {
+			ns.Actions = *nr.Actions
 		}
 		for _, f := range []struct {
 			in  *string
@@ -517,6 +522,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 				}
 				ns.Events[e.ID] = on
 			}
+		}
+		if (was.Actions && !ns.Actions) || was.NtfyURL != ns.NtfyURL || was.NtfyTokenEnc != ns.NtfyTokenEnc || was.PublicURL != ns.PublicURL {
+			c.nt.dropActs() // links already sent stop working (notify_actions.go); c.mu then actMu is the allowed order
 		}
 	}
 	if akEnc != nil {
