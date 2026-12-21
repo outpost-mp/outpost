@@ -555,11 +555,19 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	if moeWanted(ml, moe.Shape, weights, l.n.hello().RAMBytes, moe.Auto) {
 		moeK = moeKey(rt, detectHardware().checkGPUs(), ml.Name)
 		fitFlag := l.n.hasServerFlag(rt.ServerPath, moeCacheFitFlag)
-		if v := l.n.savedMoeVerdict(moeK); v != nil && !(fitFlag && !v.tried(moeCacheFit)) {
+		v := l.n.savedMoeVerdict(moeK)
+		recheck := v != nil && fitFlag && !v.tried(moeCacheFit) // made before this build could size the expert cache itself
+		apply := func() {
 			applyMoeVerdict(&ml, v, moe.Shape, weights, moe.Usable, (v.Winner == moeCache && l.n.hasServerFlag(rt.ServerPath, moeCacheFlag)) || (v.Winner == moeCacheFit && fitFlag))
-		} else if !trySpec {
-			// No verdict yet, or one from before this build could size the expert cache itself: time the placements (again). // one check per load: drafting is timed on the next one
+		}
+		switch {
+		case v != nil && !recheck:
+			apply()
+		case !trySpec: // no verdict yet, or a re-check; one check per load, so drafting is timed on the next one
 			moeCands = l.n.moeCandidates(rt, ml, moe.Shape, weights, moe.Usable)
+		}
+		if recheck && len(moeCands) == 0 {
+			apply() // no check on this load: keep what the last one measured until the re-check runs
 		}
 	}
 	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit

@@ -199,8 +199,15 @@ func better(a, b TuneRow) bool {
 func combine(base TuneRow, rows []TuneRow) (tuneCand, bool) {
 	var out tuneCand
 	var labels []string
-	for _, r := range rows {
-		if r.Failed != "" || r.TG < base.TG*tuneMinGain {
+	// Of the cache types that won (8-bit, 8-bit float), only the fastest goes into the combination.
+	bestCache := -1
+	for i, r := range rows {
+		if r.Failed == "" && r.TG >= base.TG*tuneMinGain && r.CacheType != "" && r.SplitMode == "" && (bestCache < 0 || r.TG > rows[bestCache].TG) {
+			bestCache = i
+		}
+	}
+	for i, r := range rows {
+		if r.Failed != "" || r.TG < base.TG*tuneMinGain || (r.CacheType != "" && r.SplitMode == "" && i != bestCache) {
 			continue
 		}
 		set := false

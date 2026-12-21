@@ -256,3 +256,13 @@ func TestF8Cache(t *testing.T) {
 		t.Errorf("f8 cache factor %v", kvCacheFactor(cacheF8))
 	}
 }
+
+// When both 8-bit caches beat the defaults, the faster one goes into the combination.
+func TestCombinePicksFasterCache(t *testing.T) {
+	base := TuneRow{TG: 10}
+	rows := []TuneRow{{Label: "8-bit cache", TG: 11, CacheType: "q8_0"}, {Label: "8-bit float cache", TG: 12, CacheType: cacheF8}}
+	got, ok := combine(base, rows)
+	if !ok || got.CacheType != cacheF8 || got.Label != "8-bit float cache" {
+		t.Fatalf("combined %+v", got)
+	}
+}

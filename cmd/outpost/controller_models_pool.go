@@ -329,21 +329,35 @@ func (c *Controller) startHelpers(ctx context.Context, main string, helpers []st
 		err      error
 	}
 	ups := make([]helperUp, len(helpers))
+	hctx, cancel := context.WithCancel(ctx) // one helper failing stops the others: the load cannot go ahead
+	defer cancel()
 	var wg sync.WaitGroup
 	for i, h := range helpers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ups[i].endpoint, ups[i].peer, ups[i].err = c.startHelper(ctx, h, mainHello, build)
+			ups[i].endpoint, ups[i].peer, ups[i].err = c.startHelper(hctx, h, mainHello, build)
+			if ups[i].err != nil {
+				cancel()
+			}
 		}()
 	}
 	wg.Wait()
 	var endpoints []string
 	var peers []RPCPeer
-	for _, u := range ups { // the first helper's error in pool order, as when they started one by one
-		if u.err != nil {
-			return nil, nil, u.err
+	var firstErr error
+	for _, u := range ups { // the first real error in pool order; a helper stopped only because another failed is not one
+		if u.err != nil && (firstErr == nil || (errors.Is(firstErr, context.Canceled) && !errors.Is(u.err, context.Canceled))) {
+			firstErr = u.err
 		}
+	}
+	if firstErr != nil {
+		if errors.Is(firstErr, context.Canceled) && ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		return nil, nil, firstErr
+	}
+	for _, u := range ups {
 		if u.peer != nil {
 			peers = append(peers, *u.peer)
 		}
