@@ -1423,7 +1423,7 @@ async function bestLoad(id, target) {
   const sync = () => { const o = bestOpts[+document.querySelector('input[name=best-pick]:checked').value]; $('best-go').disabled = !!(loaded && o.name === loaded); $('best-go').textContent = loaded && o.name === loaded ? 'Already loaded' : loaded ? 'Switch to this model' : 'Load this model'; };
   document.querySelectorAll('input[name=best-pick]').forEach((x) => { x.onchange = sync; });
   sync();
-  $('best-go').onclick = async () => { const o = bestOpts[+document.querySelector('input[name=best-pick]:checked').value]; closeModal('modal-best'); await loadOnNode(bestNode, o.name, !o.in_library); };
+  $('best-go').onclick = async () => { const o = bestOpts[+document.querySelector('input[name=best-pick]:checked').value]; closeModal('modal-best'); await loadOnNode(bestNode, o.name, !o.in_library).catch(() => {}); }; // loadOnNode already showed the error
   $('best-all').onclick = () => { closeModal('modal-best'); openLoad(bestNode); };
 }
 

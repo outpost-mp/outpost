@@ -195,6 +195,7 @@ $('hf-files').addEventListener('click', async (e) => {
   } catch (err) { toast(err.message); }
 });
 $('hf-list').onclick = async () => {
+  if (!$('hf-repo').value.trim()) { setHTML('hf-files', '<span class="error-msg">Type a Hugging Face repo first, like owner/name.</span>'); $('hf-repo').focus(); return; }
   setHTML('hf-files', '<span class="muted">Loading…</span>');
   try {
     const r = await api('/api/hf/files?repo=' + encodeURIComponent($('hf-repo').value.trim()));

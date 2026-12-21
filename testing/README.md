@@ -265,6 +265,8 @@ pool (fixed since; the new check has run only against a simulated controller); t
 
 `testing/lab_status.py` runs as the last step of the Gitea lab workflow after a run whose stages included `update` passed: with the secret `OUTPOST_GITHUB_STATUS_TOKEN` it posts the commit status `lab/update` on the dev build's commit, which `promote.yml` requires when the repository variable `OUTPOST_REQUIRE_LAB` is `true` (docs/BUILDING.md). Without the secret it does nothing.
 
+`testing/lab_uipass.py` is a read-only click-through of a real controller's web UI, run by hand from a machine that can reach it (`OUTPOST_URL` and a full-access `OUTPOST_TOKEN`, Python Playwright with Chromium). It opens every page in dark, light and phone width, then clicks every visible button, link, menu item and tab in dark, plus each item of a menu or dialog a click opened. Every request that is not GET or HEAD gets a 503 inside the browser and never reaches the controller, so it changes nothing. It reports script errors, failed reads, sideways overflow and clicks with no visible effect in `report.txt` and `report.json`, with a screenshot per page and mode. Routes that take a browser session only (tokens, sessions, TLS, connectors) answer 404 in the page and are listed apart.
+
 ## Not covered by any script (test by hand)
 - Screenshots on the real nodes: Chromium on each platform (snap Chromium on Ubuntu, Chrome on Windows
   and macOS), the 390 px phone width in new headless mode, and `preview_command` apps.
