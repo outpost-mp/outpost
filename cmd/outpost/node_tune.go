@@ -453,7 +453,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 		}
 	}
 	moeBase := ""
-	tw := tuneHW{GPU: ngl != "0", GPUs: len(discreteGPUs(gpus)), F8: n.hasServerFlag(rt.ServerPath, cacheF8)}
+	tw := tuneHW{GPU: ngl != "0", GPUs: len(discreteGPUs(gpus)), F8: n.f8CacheOK(rt)}
 	if shape != nil && shape.ExpertBytes > 0 && vram > 0 && ngl != "0" {
 		moeBase = autoMoE(shape, weights, base, vram)
 		if moeBase != "" && moeBase != "all" {

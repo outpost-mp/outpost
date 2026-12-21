@@ -437,9 +437,10 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		fail("this node is being tuned; try again in a few minutes")
 		return true
 	}
-	if ml.CacheType == cacheF8 && !l.n.hasServerFlag(rt.ServerPath, cacheF8) {
-		// Chosen in the Load dialog or by Tune on another build: this llama.cpp does not know the type and would not start.
-		log.Printf("load %s: this llama.cpp build has no %s cache; using the 8-bit q8_0 cache instead", ml.Name, cacheF8)
+	if ml.CacheType == cacheF8 && !l.n.f8CacheOK(rt) {
+		// Chosen in the Load dialog or by Tune on another build: this llama.cpp does not know the type, or (Vulkan)
+		// knows it but aborts at load.
+		log.Printf("load %s: this llama.cpp build (%s) cannot run the %s cache; using the 8-bit q8_0 cache instead", ml.Name, rt.Variant, cacheF8)
 		ml.CacheType = "q8_0"
 	}
 	if err := l.n.verifyModel(ml.Name); err != nil {
@@ -524,6 +525,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	ml.SpecType = ""
 	plain.MoECacheMiB, ml.MoECacheMiB = 0, 0 // likewise: only the node's own check sets the expert cache
 	plain.MoECacheFit, ml.MoECacheFit = false, false
+	plain.LoadNone, ml.LoadNone = false, false // and whether the weights are read into RAM (node_loadmode.go)
 	if autoDraft {
 		plain.Draft, plain.DraftPath = "", ""
 	}
@@ -571,7 +573,11 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 			apply() // no check on this load: keep what the last one measured until the re-check runs
 		}
 	}
-	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit
+	if moe.Shape != nil && loadNoneWanted(ml, moe.Shape, kvMemAvailable()) && l.n.hasServerFlag(rt.ServerPath, loadModeFlag) {
+		ml.LoadNone = true
+		log.Printf("load %s: experts kept in RAM: reading the weights into RAM (-lm none) instead of mapping the file, which reads long prompts faster", ml.Name)
+	}
+	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit || ml.LoadNone != plain.LoadNone
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
 	if err != nil && errors.Is(err, errSuperseded) {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
@@ -681,6 +687,9 @@ func servingArgs(ml ModelLoad) []string {
 	}
 	if ml.SplitMode == "tensor" {
 		a = append(a, "-sm", "tensor")
+	}
+	if ml.LoadNone {
+		a = append(a, "-lm", "none")
 	}
 	if ml.SpecType != "" && ml.DraftPath == "" {
 		a = append(a, "--spec-type", ml.SpecType)
