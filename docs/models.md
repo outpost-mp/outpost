@@ -67,8 +67,8 @@ the other buttons into **⋯**. Long help paragraphs show two lines with a **Mor
 
 **What would unlock more** (a closed card above Add a model) lists the next few built-in models that are bigger than anything your nodes already run well, and says what is missing: about N GB more RAM in a named node would let a model run (slowly, from memory), or about N GB of GPU memory would run it fully on a GPU. It is advice only, worked out from model sizes and node memory with the same estimates as the fit badges; it does not measure or promise speed. Apple Silicon nodes get no GPU hint because their memory is shared. It is hidden when there is nothing bigger to suggest.
 
-**Add a model** is one section with four tabs, **Suggested**, **Hugging Face**, **Web address** and **Upload**; only the chosen one is drawn, and **＋ Add model** in the page heading jumps to it. **Suggested** lists the built-in models as compact rows, the ones suggested for your nodes first (the best ten show until **Show all N models**; a search or a filter always shows every match),
-with a search box and filters (**Fits my nodes**, **Fits in VRAM**, **Vision**). Each row says how many
+**Add a model** is one section with four tabs, **Suggested**, **Hugging Face**, **Web address** and **Upload**; only the chosen one is drawn, and **＋ Add model** in the page heading jumps to it. **Suggested** lists the built-in models as compact rows, the ones suggested for your nodes first (the list opens on **Fits my nodes**: only models that fit at least one online node, and with no node online it shows everything; **All** shows the whole catalog, of which the best ten show until **Show all N models**; a search or a filter always shows every match),
+with a search box and filters (**All**, **Fits my nodes**, **Fits in VRAM**, **Vision**). Each row says how many
 online nodes it fits (hover for each node); the per-node detail is in the **Add and load on…** picker,
 and the **▾** next to it has **Add · nodes download** and **Store on controller**. **Store on controller** is also a
 button of its own beside it, and beside **Load on…** for a model in the library that nodes download. On a ready model,
