@@ -538,5 +538,18 @@ func (c *Controller) answerWithWeb(ctx context.Context, infer inferFn, model str
 	if note != "" && st.searches > 0 {
 		note = strings.Replace(note, "Searched the web with", "Searched the web once with", 1)
 	}
+	// A very small model sometimes ends at once when search results sit after the question, which
+	// saved an empty answer (lab run 264: a 0.5B model wrote 7 tokens and no text, 4 times out of 4 by
+	// hand). Ask again without the results; the same question alone gets an answer.
+	if err == nil && st.searches > 0 && len(h2) > 0 && emptyAnswer(out) && ctx.Err() == nil {
+		if again, err2 := infer(ctx, InferenceSpec{Messages: fitHistory(hist, (ctxTok-maxOut)*3), Params: InferenceParams{MaxTokens: maxOut}}); err2 == nil && !emptyAnswer(again) {
+			return again, "The model gave no answer with the web search results, so it answered without them.", nil
+		}
+	}
 	return out, note, err
+}
+
+// emptyAnswer is true for a model reply with no text, no thinking and no tool calls.
+func emptyAnswer(out *InferenceOutput) bool {
+	return out == nil || strings.TrimSpace(out.Text) == "" && strings.TrimSpace(out.Reasoning) == "" && len(out.ToolCalls) == 0
 }

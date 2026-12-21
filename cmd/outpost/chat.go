@@ -1009,6 +1009,11 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	if run != nil {
 		msg.Runs = run.done()
 	}
+	if strings.TrimSpace(msg.Text) == "" && strings.TrimSpace(msg.Think) == "" && len(msg.Runs) == 0 && len(msg.Reads) == 0 {
+		// Nothing to show: say so rather than save a blank answer the person cannot tell from a hang.
+		msg.Error = "the model gave an empty answer; try again, or use another model"
+		return msg, ""
+	}
 	if askMem {
 		var owner []string
 		for _, m := range hist {
