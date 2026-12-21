@@ -43,6 +43,21 @@ type respTool struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	Parameters  map[string]any `json:"parameters"`
+	Tools       []respTool     `json:"tools"` // type "namespace": a group of function tools (Codex sends MCP tools this way)
+}
+
+// respNames maps the flat tool names the model sees back to what the client sent: custom tools take one
+// free-text input, and namespaced tools are called as namespace + name.
+type respNames struct {
+	custom map[string]bool
+	ns     map[string][2]string // flat name -> namespace, name
+}
+
+func respFlat(ns, name string) string {
+	if strings.HasSuffix(ns, "_") || strings.HasSuffix(ns, ".") {
+		return ns + name
+	}
+	return ns + "__" + name
 }
 
 // respItem is one input item: a message (with or without "type"), a function or custom tool call the model made,
@@ -56,6 +71,7 @@ type respItem struct {
 	Arguments string          `json:"arguments"`
 	Input     string          `json:"input"`
 	Output    json.RawMessage `json:"output"`
+	Namespace string          `json:"namespace"`
 }
 
 // respText reads content that is a string or a list of parts; images come back as data URIs.
@@ -81,8 +97,9 @@ func respText(raw json.RawMessage) (string, []string, error) {
 		case "input_text", "output_text", "text", "summary_text":
 			texts = append(texts, p.Text)
 		case "input_image":
-			if !strings.HasPrefix(p.ImageURL, "data:image/") {
-				return "", nil, errors.New("images must be sent as data: URIs")
+			if !strings.HasPrefix(p.ImageURL, "data:image/") { // file ids and web addresses cannot be fetched here
+				texts = append(texts, "[image omitted: only data: URIs are read]")
+				continue
 			}
 			imgs = append(imgs, p.ImageURL)
 		}
@@ -90,11 +107,13 @@ func respText(raw json.RawMessage) (string, []string, error) {
 	return strings.Join(texts, "\n"), imgs, nil
 }
 
-// spec translates the request into an inference job. custom is the set of tool names that are "custom" tools.
-func (req *respRequest) spec() (InferenceSpec, map[string]bool, error) {
+// spec translates the request into an inference job, with the names needed to translate the answer back.
+func (req *respRequest) spec() (InferenceSpec, respNames, error) {
 	spec := InferenceSpec{Params: InferenceParams{Temperature: req.Temperature, TopP: req.TopP, MaxTokens: req.MaxOutputTokens}}
-	custom := map[string]bool{}
-	for _, t := range req.Tools {
+	names := respNames{custom: map[string]bool{}, ns: map[string][2]string{}}
+	custom := names.custom
+	var add func(t respTool, ns string) error
+	add = func(t respTool, ns string) error {
 		var d ToolDef
 		d.Type, d.Function.Name, d.Function.Description = "function", t.Name, t.Description
 		switch t.Type {
@@ -104,16 +123,39 @@ func (req *respRequest) spec() (InferenceSpec, map[string]bool, error) {
 				d.Function.Parameters = map[string]any{"type": "object", "properties": map[string]any{}}
 			}
 		case "custom": // free-text input: one string argument here, given back as custom_tool_call.input
+			if ns != "" {
+				return nil
+			}
 			custom[t.Name] = true
 			d.Function.Parameters = map[string]any{"type": "object", "required": []string{"input"},
 				"properties": map[string]any{"input": map[string]any{"type": "string", "description": "The tool's input"}}}
+		case "namespace":
+			if ns != "" || t.Name == "" {
+				return nil
+			}
+			for _, in := range t.Tools {
+				if err := add(in, t.Name); err != nil {
+					return err
+				}
+			}
+			return nil
 		default: // hosted tools (web_search, file_search, local_shell, ...) have no local equivalent
-			continue
+			return nil
 		}
 		if t.Name == "" {
-			return spec, nil, errors.New("tools: a function tool needs a name")
+			return errors.New("tools: a function tool needs a name")
+		}
+		if ns != "" {
+			d.Function.Name = respFlat(ns, t.Name)
+			names.ns[d.Function.Name] = [2]string{ns, t.Name}
 		}
 		spec.Tools = append(spec.Tools, d)
+		return nil
+	}
+	for _, t := range req.Tools {
+		if err := add(t, ""); err != nil {
+			return spec, names, err
+		}
 	}
 	if len(spec.Tools) > 0 && len(req.ToolChoice) > 0 && string(req.ToolChoice) != "null" {
 		var s string
@@ -154,16 +196,16 @@ func (req *respRequest) spec() (InferenceSpec, map[string]bool, error) {
 		spec.Messages = append(spec.Messages, ChatMessage{Role: "system", Content: req.Instructions})
 	}
 	if len(req.Input) == 0 || string(req.Input) == "null" {
-		return spec, custom, errors.New("input is required")
+		return spec, names, errors.New("input is required")
 	}
 	var s string
 	if json.Unmarshal(req.Input, &s) == nil {
 		spec.Messages = append(spec.Messages, ChatMessage{Role: "user", Content: s})
-		return spec, custom, nil
+		return spec, names, nil
 	}
 	var items []respItem
 	if err := json.Unmarshal(req.Input, &items); err != nil {
-		return spec, custom, errors.New("input must be a string or a list of items")
+		return spec, names, errors.New("input must be a string or a list of items")
 	}
 	// The model's tool calls in a row belong to one assistant turn.
 	var pending *ChatMessage
@@ -186,7 +228,7 @@ func (req *respRequest) spec() (InferenceSpec, map[string]bool, error) {
 		case "", "message":
 			text, imgs, err := respText(it.Content)
 			if err != nil {
-				return spec, custom, fmt.Errorf("input.%d: %v", i, err)
+				return spec, names, fmt.Errorf("input.%d: %v", i, err)
 			}
 			role := it.Role
 			switch role {
@@ -194,9 +236,9 @@ func (req *respRequest) spec() (InferenceSpec, map[string]bool, error) {
 				role = "system"
 			case "user", "assistant":
 			default:
-				return spec, custom, fmt.Errorf("input.%d: unknown role %q", i, it.Role)
+				return spec, names, fmt.Errorf("input.%d: unknown role %q", i, it.Role)
 			}
-			if role == "assistant" && pending != nil && len(imgs) == 0 && pending.Content == "" {
+			if role == "assistant" && pending != nil && len(imgs) == 0 && pending.Content == "" && len(pending.ToolCalls) == 0 {
 				pending.Content = text // text and the calls that follow it are one turn
 				continue
 			}
@@ -207,7 +249,11 @@ func (req *respRequest) spec() (InferenceSpec, map[string]bool, error) {
 			}
 			spec.Messages = append(spec.Messages, ChatMessage{Role: role, Content: text, Images: imgs})
 		case "function_call":
-			call(it.CallID, it.Name, it.Arguments)
+			name := it.Name
+			if it.Namespace != "" {
+				name = respFlat(it.Namespace, it.Name)
+			}
+			call(it.CallID, name, it.Arguments)
 		case "custom_tool_call":
 			b, _ := json.Marshal(map[string]string{"input": it.Input})
 			call(it.CallID, it.Name, string(b))
@@ -215,27 +261,70 @@ func (req *respRequest) spec() (InferenceSpec, map[string]bool, error) {
 			flush()
 			out, _, err := respText(it.Output)
 			if err != nil {
-				return spec, custom, fmt.Errorf("input.%d: output: %v", i, err)
+				return spec, names, fmt.Errorf("input.%d: output: %v", i, err)
 			}
 			spec.Messages = append(spec.Messages, ChatMessage{Role: "tool", ToolCallID: it.CallID, Content: out})
-		case "reasoning", "item_reference":
-			// reasoning is never sent back to the model here; references would need stored items
 		default:
-			return spec, custom, fmt.Errorf("input.%d: item type %q is not supported", i, it.Type)
+			// reasoning is never sent back to the model here; item references would need stored items; and
+			// newer item types (hosted tool calls, compaction markers) have nothing a local model could use.
+			// Skipped rather than refused, so one such item does not fail every later turn of a session.
 		}
 	}
 	flush()
-	return spec, custom, nil
+	spec.Messages = respTidy(spec.Messages)
+	return spec, names, nil
+}
+
+// respTidy suits strict chat templates: every system message (instructions, developer items, wherever they
+// are) is folded into one at the top, and user messages in a row become one.
+func respTidy(in []ChatMessage) []ChatMessage {
+	var sys []string
+	var out []ChatMessage
+	for _, m := range in {
+		switch {
+		case m.Role == "system":
+			if strings.TrimSpace(m.Content) != "" {
+				sys = append(sys, m.Content)
+			}
+		case m.Role == "user" && len(out) > 0 && out[len(out)-1].Role == "user":
+			last := &out[len(out)-1]
+			last.Content = strings.TrimSpace(last.Content + "\n\n" + m.Content)
+			last.Images = append(last.Images, m.Images...)
+		default:
+			out = append(out, m)
+		}
+	}
+	if len(sys) > 0 {
+		out = append([]ChatMessage{{Role: "system", Content: strings.Join(sys, "\n\n")}}, out...)
+	}
+	return out
+}
+
+// respFinish gives every tool call an id (saved with the answer, so a later function_call_output finds it)
+// and drops the calls of an answer cut at the length limit, whose arguments are unfinished.
+func respFinish(out *InferenceOutput) {
+	if out.FinishReason == "length" {
+		out.ToolCalls = nil
+	}
+	for i := range out.ToolCalls {
+		if out.ToolCalls[i].ID == "" {
+			out.ToolCalls[i].ID = "call_" + randHex(12)
+		}
+	}
 }
 
 // respOutput is the answer as Responses API output items.
-func respOutput(out *InferenceOutput, custom map[string]bool) []map[string]any {
+func respOutput(out *InferenceOutput, names respNames) []map[string]any {
 	var items []map[string]any
 	if out.Text != "" {
-		items = append(items, respMessageItem("msg_"+randHex(12), out.Text, "completed"))
+		status := "completed"
+		if out.FinishReason == "length" {
+			status = "incomplete"
+		}
+		items = append(items, respMessageItem("msg_"+randHex(12), out.Text, status))
 	}
 	for _, tc := range out.ToolCalls {
-		items = append(items, respCallItem(tc, custom, "completed"))
+		items = append(items, respCallItem(tc, names, "completed"))
 	}
 	if items == nil {
 		items = []map[string]any{}
@@ -245,22 +334,29 @@ func respOutput(out *InferenceOutput, custom map[string]bool) []map[string]any {
 
 func respMessageItem(id, text, status string) map[string]any {
 	content := []any{}
-	if status == "completed" || text != "" {
+	if status != "in_progress" || text != "" {
 		content = []any{map[string]any{"type": "output_text", "text": text, "annotations": []any{}}}
 	}
 	return map[string]any{"type": "message", "id": id, "status": status, "role": "assistant", "content": content}
 }
 
-func respCallItem(tc WireToolCall, custom map[string]bool, status string) map[string]any {
+func respCallItem(tc WireToolCall, names respNames, status string) map[string]any {
 	callID := firstNonEmpty(tc.ID, "call_"+randHex(12))
-	if custom[tc.Function.Name] {
+	if names.custom[tc.Function.Name] {
 		var a struct {
-			Input string `json:"input"`
+			Input *string `json:"input"`
 		}
-		json.Unmarshal([]byte(tc.Function.Arguments), &a)
-		return map[string]any{"type": "custom_tool_call", "id": "ctc_" + randHex(12), "call_id": callID, "name": tc.Function.Name, "input": a.Input, "status": status}
+		input := tc.Function.Arguments // not {"input": ...}: the model wrote the input itself
+		if json.Unmarshal([]byte(tc.Function.Arguments), &a) == nil && a.Input != nil {
+			input = *a.Input
+		}
+		return map[string]any{"type": "custom_tool_call", "id": "ctc_" + randHex(12), "call_id": callID, "name": tc.Function.Name, "input": input, "status": status}
 	}
-	return map[string]any{"type": "function_call", "id": "fc_" + randHex(12), "call_id": callID, "name": tc.Function.Name, "arguments": firstNonEmpty(tc.Function.Arguments, "{}"), "status": status}
+	item := map[string]any{"type": "function_call", "id": "fc_" + randHex(12), "call_id": callID, "name": tc.Function.Name, "arguments": firstNonEmpty(tc.Function.Arguments, "{}"), "status": status}
+	if n, ok := names.ns[tc.Function.Name]; ok {
+		item["namespace"], item["name"] = n[0], n[1]
+	}
+	return item
 }
 
 func respUsage(out *InferenceOutput) map[string]any {
@@ -274,7 +370,7 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 		oaiError(w, 400, "invalid_request_error", "bad JSON: "+err.Error())
 		return
 	}
-	spec, custom, err := req.spec()
+	spec, names, err := req.spec()
 	if err != nil {
 		oaiError(w, 400, "invalid_request_error", err.Error())
 		return
@@ -298,19 +394,41 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 			c.v1State.save(id, owner, append(append([]ChatMessage(nil), history...), v1AssistantMessage(out)))
 		}
 	}
+	// A library model that is not loaded is placed first, as on chat completions (hands-off placement only).
+	if want := c.apiModelAlias(strings.TrimSpace(req.Model)); want != "" && want != "auto" && want != "outpost" {
+		if c.ensureModelReady(r.Context(), want) != nil && r.Context().Err() != nil {
+			return
+		}
+	}
 	run, code, err := c.apiAcquire(r.Context(), req.Model)
 	if err != nil {
 		if r.Context().Err() == nil {
-			oaiError(w, max(code, 503), "server_error", err.Error())
+			typ := "server_error"
+			if code == 404 {
+				typ = "invalid_request_error" // a model name that is not loaded: not worth a retry
+			}
+			oaiError(w, code, typ, err.Error())
 		}
 		return
 	}
 	defer run.release()
+	// Agent tools such as Codex send no max_output_tokens and treat an answer cut at the limit as a failed
+	// turn, so the default here is half the context rather than the 4096 the other APIs use.
+	if spec.Params.MaxTokens <= 0 {
+		spec.Params.MaxTokens = max(run.ctxTok/2, 1024)
+	}
+	rawTools, rawChoice := json.RawMessage(`[]`), json.RawMessage(`"auto"`)
+	if len(req.Tools) > 0 {
+		rawTools, _ = json.Marshal(req.Tools)
+	}
+	if len(req.ToolChoice) > 0 && string(req.ToolChoice) != "null" {
+		rawChoice = req.ToolChoice
+	}
 	created := time.Now().Unix()
 	resp := func(status string, output []map[string]any, out *InferenceOutput) map[string]any {
 		m := map[string]any{"id": id, "object": "response", "created_at": created, "status": status, "model": run.model, "output": output,
 			"previous_response_id": nilIfEmpty(req.PreviousResponseID), "instructions": nilIfEmpty(req.Instructions), "error": nil,
-			"incomplete_details": nil, "parallel_tool_calls": true, "tool_choice": "auto", "tools": req.Tools, "store": req.Store == nil || *req.Store}
+			"incomplete_details": nil, "parallel_tool_calls": true, "tool_choice": rawChoice, "tools": rawTools, "store": req.Store == nil || *req.Store}
 		if out != nil {
 			m["usage"] = respUsage(out)
 			if out.FinishReason == "length" {
@@ -337,8 +455,9 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		respFinish(out)
 		keep(out)
-		writeJSON(w, 200, resp("completed", respOutput(out, custom), out))
+		writeJSON(w, 200, resp("completed", respOutput(out, names), out))
 		return
 	}
 	fl, ok := w.(http.Flusher)
@@ -359,23 +478,53 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 	event("response.created", map[string]any{"response": resp("in_progress", []map[string]any{}, nil)})
 	event("response.in_progress", map[string]any{"response": resp("in_progress", []map[string]any{}, nil)})
 	var output []map[string]any
-	msgID, textOpen := "msg_"+randHex(12), false
+	// Thinking goes out as a reasoning summary: the client shows progress, and its idle timer (Codex: 5 minutes
+	// without an event) does not run out while a slow node thinks. The text is never sent back to the model.
+	rsID, rsOpen, rsIdx := "rs_"+randHex(12), false, 0
+	var think strings.Builder
+	closeReasoning := func() {
+		if !rsOpen {
+			return
+		}
+		rsOpen = false
+		t := think.String()
+		event("response.reasoning_summary_text.done", map[string]any{"item_id": rsID, "output_index": rsIdx, "summary_index": 0, "text": t})
+		event("response.reasoning_summary_part.done", map[string]any{"item_id": rsID, "output_index": rsIdx, "summary_index": 0, "part": map[string]any{"type": "summary_text", "text": t}})
+		item := map[string]any{"type": "reasoning", "id": rsID, "summary": []any{map[string]any{"type": "summary_text", "text": t}}}
+		event("response.output_item.done", map[string]any{"output_index": rsIdx, "item": item})
+		output = append(output, item)
+	}
+	msgID, textOpen, msgIdx := "msg_"+randHex(12), false, 0
 	var text strings.Builder
 	openText := func() {
-		event("response.output_item.added", map[string]any{"output_index": 0, "item": respMessageItem(msgID, "", "in_progress")})
-		event("response.content_part.added", map[string]any{"item_id": msgID, "output_index": 0, "content_index": 0,
+		closeReasoning()
+		msgIdx = len(output)
+		event("response.output_item.added", map[string]any{"output_index": msgIdx, "item": respMessageItem(msgID, "", "in_progress")})
+		event("response.content_part.added", map[string]any{"item_id": msgID, "output_index": msgIdx, "content_index": 0,
 			"part": map[string]any{"type": "output_text", "text": "", "annotations": []any{}}})
 		textOpen = true
 	}
 	out, err := c.apiInfer(r.Context(), run, spec, "API: responses", func(t string, reason bool) {
 		if reason {
+			if textOpen {
+				return
+			}
+			if !rsOpen && think.Len() == 0 {
+				rsOpen, rsIdx = true, len(output)
+				event("response.output_item.added", map[string]any{"output_index": rsIdx, "item": map[string]any{"type": "reasoning", "id": rsID, "summary": []any{}}})
+				event("response.reasoning_summary_part.added", map[string]any{"item_id": rsID, "output_index": rsIdx, "summary_index": 0, "part": map[string]any{"type": "summary_text", "text": ""}})
+			}
+			if rsOpen {
+				think.WriteString(t)
+				event("response.reasoning_summary_text.delta", map[string]any{"item_id": rsID, "output_index": rsIdx, "summary_index": 0, "delta": t})
+			}
 			return
 		}
 		if !textOpen {
 			openText()
 		}
 		text.WriteString(t)
-		event("response.output_text.delta", map[string]any{"item_id": msgID, "output_index": 0, "content_index": 0, "delta": t})
+		event("response.output_text.delta", map[string]any{"item_id": msgID, "output_index": msgIdx, "content_index": 0, "delta": t})
 	})
 	if err != nil {
 		if r.Context().Err() == nil {
@@ -385,23 +534,29 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	closeReasoning()
+	respFinish(out)
 	if !textOpen && out.Text != "" { // a node that answers in one piece
 		openText()
 		text.WriteString(out.Text)
-		event("response.output_text.delta", map[string]any{"item_id": msgID, "output_index": 0, "content_index": 0, "delta": out.Text})
+		event("response.output_text.delta", map[string]any{"item_id": msgID, "output_index": msgIdx, "content_index": 0, "delta": out.Text})
 	}
 	if textOpen {
 		full := text.String()
-		event("response.output_text.done", map[string]any{"item_id": msgID, "output_index": 0, "content_index": 0, "text": full})
-		event("response.content_part.done", map[string]any{"item_id": msgID, "output_index": 0, "content_index": 0,
+		event("response.output_text.done", map[string]any{"item_id": msgID, "output_index": msgIdx, "content_index": 0, "text": full})
+		event("response.content_part.done", map[string]any{"item_id": msgID, "output_index": msgIdx, "content_index": 0,
 			"part": map[string]any{"type": "output_text", "text": full, "annotations": []any{}}})
-		item := respMessageItem(msgID, full, "completed")
-		event("response.output_item.done", map[string]any{"output_index": 0, "item": item})
+		status := "completed"
+		if out.FinishReason == "length" {
+			status = "incomplete"
+		}
+		item := respMessageItem(msgID, full, status)
+		event("response.output_item.done", map[string]any{"output_index": msgIdx, "item": item})
 		output = append(output, item)
 	}
 	for _, tc := range out.ToolCalls {
 		i := len(output)
-		item := respCallItem(tc, custom, "completed")
+		item := respCallItem(tc, names, "completed")
 		started := map[string]any{}
 		for k, v := range item {
 			started[k] = v
@@ -411,7 +566,7 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 			started["arguments"] = ""
 			event("response.output_item.added", map[string]any{"output_index": i, "item": started})
 			event("response.function_call_arguments.delta", map[string]any{"item_id": item["id"], "output_index": i, "delta": item["arguments"]})
-			event("response.function_call_arguments.done", map[string]any{"item_id": item["id"], "output_index": i, "arguments": item["arguments"]})
+			event("response.function_call_arguments.done", map[string]any{"item_id": item["id"], "output_index": i, "name": item["name"], "arguments": item["arguments"]})
 		} else {
 			started["input"] = ""
 			event("response.output_item.added", map[string]any{"output_index": i, "item": started})

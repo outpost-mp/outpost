@@ -103,6 +103,8 @@ func buildLaunchPlan(tool, base string, local bool, model string, extra []string
 				"-c", "model_providers.outpost.base_url=" + tomlStr(base+"/v1"),
 				"-c", "model_providers.outpost.env_key=" + tomlStr(launchTokenVar),
 				"-c", "model_providers.outpost.wire_api=" + tomlStr("responses"),
+				// A slow node can be silent for minutes while it reads a long prompt; Codex's default is 5 minutes.
+				"-c", "model_providers.outpost.stream_idle_timeout_ms=1800000",
 				"-c", "model=" + tomlStr(model),
 			}
 			break
@@ -193,8 +195,12 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	// Check the token and the cluster before starting the tool, so a mistake shows here and not as a
 	// confusing error inside it.
 	if *local {
-		if code := c.launchCheckLocal(tool, *model, errOut); code != 0 {
+		ctx, code := c.launchCheckLocal(tool, *model, errOut)
+		if code != 0 {
 			return code
+		}
+		if tool == "codex" && ctx > 0 { // so Codex compacts before the local model's context is full
+			plan.Args = append([]string{"-c", fmt.Sprintf("model_context_window=%d", ctx)}, plan.Args...)
 		}
 	} else if code := c.launchCheckMCP(errOut); code != 0 {
 		return code
@@ -337,7 +343,8 @@ func (c *cliClient) launchCheckMCP(errOut io.Writer) int {
 }
 
 // launchCheckLocal checks the token against /v1/models and warns about a missing model or a small context.
-func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) int {
+// It returns the model's context size, 0 when unknown.
+func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) (int, int) {
 	var r struct {
 		Data []struct {
 			ID  string `json:"id"`
@@ -347,7 +354,7 @@ func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) int {
 	if _, err := c.getJSON("/v1/models", &r); err != nil {
 		fmt.Fprintln(errOut, "error:", err)
 		fmt.Fprintln(errOut, "--local needs a token with \"Chat only\" or Full access (Settings → API tokens), in OUTPOST_CHAT_TOKEN")
-		return cliConnError
+		return 0, cliConnError
 	}
 	if model == "" {
 		model = "auto"
@@ -369,7 +376,7 @@ func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) int {
 	case ctx > 0 && ctx < launchMinCtx:
 		fmt.Fprintf(errOut, "warning: the model is loaded with a %d token context; %s's own prompt and tools take about 20K tokens, so use %d or more: outpost models load MODEL --ctx 65536\n", ctx, tool, launchMinCtx)
 	}
-	return 0
+	return ctx, 0
 }
 
 // launchCert writes the controller's pinned certificate (and any it handed over to) to the config folder and

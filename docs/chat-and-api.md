@@ -537,9 +537,15 @@ such as OpenAI's Codex CLI. The same tokens as `/v1` (Chat only or Full access) 
 parts), `function` and `custom` tools, `tool_choice`, `max_output_tokens`, `temperature`, `top_p`,
 `text.format` (JSON object or JSON schema), `previous_response_id` and `store` (kept in controller memory for 24
 hours, as on chat completions) and streaming (the API's `response.*` events) are translated to the same
-inference call. Thinking text is left out, `reasoning.effort` `none` or `minimal` asks a thinking model not to
-think, and hosted tools (web search, file search, computer use, code interpreter, shell) are ignored. There is no
-`GET` or `DELETE` of a stored response.
+inference call. Tools grouped as a `namespace` (Codex sends MCP tools this way) are offered to the model one by
+one and come back with their `namespace`. All instructions and developer messages are joined into one system
+message, and user messages in a row into one, because some models' chat templates refuse anything else. Thinking is
+streamed as a reasoning summary (it keeps the client's idle timer from running out on a slow node) and is never sent
+back to the model; `reasoning.effort` `none` or `minimal` asks a thinking model not to think. With no
+`max_output_tokens` an answer may use half the model's context, since agent tools treat an answer cut at the limit
+as a failed turn. Hosted tools (web search, file search, computer use, code interpreter, shell) and input items with
+nothing a local model can use (hosted tool calls, compaction markers) are skipped, images given by web address or
+file id are replaced by a short note, and there is no `GET` or `DELETE` of a stored response.
 
 **Ollama API** at `https://<controller>:8443/ollama`: `/api/chat` and `/api/generate` (streamed as
 newline-delimited JSON unless `"stream": false`, with `options` for temperature, top_p, seed, num_predict
@@ -867,7 +873,8 @@ can then do anything that token can. The tool gets the token in the environment 
 which its settings name, so it never appears on a command line. When the controller's certificate is pinned
 (`--fingerprint`, `--trust`), launch saves it in `outpost/certs/` in your user config folder and points
 `NODE_EXTRA_CA_CERTS` (Claude Code, opencode) or `CODEX_CA_CERTIFICATE` (Codex, with the system's own roots added)
-at it, unless you set those yourself. Nothing is changed in the tools' own settings files; the settings last for
+at it, unless you set those yourself. For Codex with `--local`, launch also passes the model's context size
+(`model_context_window`, so Codex compacts in time) and a 30 minute stream idle limit. Nothing is changed in the tools' own settings files; the settings last for
 that run only. `launch` exits with the tool's own exit code.
 
 **Untested:** real Claude Code, Codex and opencode. The settings follow each tool's documentation (Claude Code's

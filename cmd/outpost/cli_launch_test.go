@@ -130,6 +130,10 @@ func TestLaunchLocal(t *testing.T) {
 			t.Fatalf("missing %q in\n%s", want, out)
 		}
 	}
+	if code, out, _ := runWith(t, "launch", "codex", "--local", "--model", "qwen", "--controller", srv.URL, "--fingerprint", fpOf(srv), "--dry-run"); code != 0 ||
+		!strings.Contains(out, "model_context_window=8192") || !strings.Contains(out, `wire_api="responses"`) || !strings.Contains(out, "CODEX_CA_CERTIFICATE") {
+		t.Fatalf("codex local: %d %s", code, out)
+	}
 	if code, _, errOut := runWith(t, "launch", "claude", "--local", "--model", "llama", "--controller", srv.URL, "--fingerprint", fpOf(srv), "--dry-run"); code != 0 || !strings.Contains(errOut, "not loaded") {
 		t.Fatalf("unknown model: %d %s", code, errOut)
 	}
