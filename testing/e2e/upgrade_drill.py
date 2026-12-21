@@ -1,0 +1,426 @@
+# Upgrade and rollback drill across real releases, through the API (no browser).
+#
+# For each old release: download its published linux-amd64 binary, start it as a controller and a node on
+# 127.0.0.1 (ports 18470/18471, so it runs beside the stub rig), fill it with an admin password, settings, a
+# second user, an API token, a saved Claude key, chats, a project, a group and memory; then upload the binary
+# built from this tree (stamped as the next minor version), update the controller and the node to it, roll both
+# back, and update again. After every step it checks that what was there before is still there: the same
+# settings, accounts, tokens, chats and their messages, projects, groups, memory, node id and TLS fingerprint,
+# that sessions, the API token and both passwords still sign in, and that the Claude key still decrypts (the
+# stub Claude refuses any other key). Data written by the new version must also survive the rollback.
+#
+#   python3 testing/e2e/upgrade_drill.py                       # 1.0.0, 1.0.19, 1.3.18, 1.5.0 and the newest release
+#   python3 testing/e2e/upgrade_drill.py 1.5.0 latest          # just these
+#   OUTPOST_DRILL_NEW=/path/outpost python3 testing/e2e/upgrade_drill.py   # test a given build instead of this tree
+#
+# Releases come from GitHub (api.github.com, GITHUB_TOKEN used when set) and are cached in testing/e2e/run-drill/cache.
+# State is in testing/e2e/run-drill/<version>/ and is kept after a failure; each run starts it fresh.
+# Needs Linux amd64, Go and Python 3. About 1.5 minutes per release. Runs nightly in .github/workflows/upgrade-drill.yml.
+import http.cookiejar, json, os, re, shutil, signal, ssl, subprocess, sys, tempfile, time, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(HERE + "/../..")
+RUN = os.environ.get("OUTPOST_DRILL_DIR", HERE + "/run-drill")
+REPO = os.environ.get("OUTPOST_DRILL_REPO", "outpost-mp/outpost")
+CPORT, CLAUDE_PORT = 18470, 18702
+U = f"https://127.0.0.1:{CPORT}"
+PW, PW2 = "drill-admin-password", "drill-user-password"
+DEFAULT_FROM = ["1.0.0", "1.0.19", "1.3.18", "1.5.0", "latest"]
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+
+class Fail(Exception):
+    pass
+
+def check(cond, msg):
+    if not cond:
+        raise Fail(msg)
+
+# ---- HTTP ----
+
+class Api:
+    def __init__(self, token=None):
+        self.token = token
+        self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), urllib.request.HTTPSHandler(context=ctx))
+    def raw(self, method, path, body=None, data=None, headers=None, timeout=60):
+        h = {"Content-Type": "application/json", **(headers or {})}
+        if self.token:
+            h["Authorization"] = "Bearer " + self.token
+        req = urllib.request.Request(U + path, data if data is not None else (json.dumps(body).encode() if body is not None else None), method=method, headers=h)
+        try:
+            with self.op.open(req, timeout=timeout) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+    def call(self, method, path, body=None, **kw):
+        st, b = self.raw(method, path, body, **kw)
+        if st >= 300:
+            raise Fail(f"{method} {path}: {st} {b.decode(errors='replace')[:300]}")
+        return json.loads(b) if b else {}
+    def has(self, method, path):
+        # A route the old version does not have falls through to the UI's catch-all or answers 404/405.
+        st, b = self.raw(method, path, {} if method == "POST" else None)
+        return st not in (404, 405) and not b.lstrip().startswith(b"<")
+
+def until(what, fn, secs=120):
+    end, last = time.time() + secs, None
+    while time.time() < end:
+        try:
+            v = fn()
+            if v:
+                return v
+        except Exception as e:
+            last = e
+        time.sleep(1)
+    raise Fail(f"timed out waiting for {what}" + (f" (last error: {last})" if last else ""))
+
+# ---- binaries ----
+
+def gh_get(path, accept="application/vnd.github+json"):
+    h = {"Accept": accept, "User-Agent": "outpost-upgrade-drill"}
+    if os.environ.get("GITHUB_TOKEN"):
+        h["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    with urllib.request.urlopen(urllib.request.Request("https://api.github.com/" + path, headers=h), timeout=300) as r:
+        return r.read()
+
+def resolve(v):
+    if v != "latest":
+        return v.lstrip("v")
+    return json.loads(gh_get(f"repos/{REPO}/releases/latest"))["tag_name"].lstrip("v")
+
+def release_binary(v):
+    dst = f"{RUN}/cache/outpost-{v}-linux-amd64"
+    if os.path.exists(dst):
+        return dst
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    rel = json.loads(gh_get(f"repos/{REPO}/releases/tags/v{v}"))
+    asset = next((a for a in rel["assets"] if a["name"] == "outpost-linux-amd64"), None)
+    check(asset, f"release v{v} has no outpost-linux-amd64")
+    sums = next((a for a in rel["assets"] if a["name"] == "SHA256SUMS"), None)
+    b = gh_get(f"repos/{REPO}/releases/assets/{asset['id']}", "application/octet-stream")
+    if sums:
+        import hashlib
+        want = [l.split()[0] for l in gh_get(f"repos/{REPO}/releases/assets/{sums['id']}", "application/octet-stream").decode().splitlines() if l.strip().endswith("outpost-linux-amd64")]
+        check(want and hashlib.sha256(b).hexdigest() == want[0], f"v{v} outpost-linux-amd64 does not match SHA256SUMS")
+    open(dst + ".part", "wb").write(b); os.chmod(dst + ".part", 0o755); os.rename(dst + ".part", dst)
+    return dst
+
+def next_minor(vs):
+    hi = max((tuple(int(x) for x in v.split("-")[0].split(".")) for v in vs))
+    return f"{hi[0]}.{hi[1] + 1}.0"
+
+def build_new(version):
+    """Build this tree as a release would be (no e2e tag), with const Version stamped through a build overlay."""
+    out = f"{RUN}/cache/outpost-new-{version}"
+    proto = ROOT + "/cmd/outpost/proto.go"
+    src = open(proto).read()
+    stamped, n = re.subn(r'(?m)^const Version = ".*"$', f'const Version = "{version}"', src)
+    check(n == 1, "const Version not found in proto.go")
+    tmp = tempfile.mkdtemp()
+    open(tmp + "/proto.go", "w").write(stamped)
+    json.dump({"Replace": {proto: tmp + "/proto.go"}}, open(tmp + "/overlay.json", "w"))
+    env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64")
+    subprocess.run(["go", "build", "-trimpath", "-overlay", tmp + "/overlay.json", "-o", out, "./cmd/outpost"], cwd=ROOT, env=env, check=True)
+    shutil.rmtree(tmp)
+    return out
+
+def stub_runtime(D):
+    """The stub llama.cpp archive, packed from fake_llama_server.py as run.sh does, so the two never drift apart."""
+    import hashlib, tarfile
+    rt = f"{D}/ctl/runtime/linux-x64-cpu"; arc = "llama-b99999-bin-ubuntu-x64.tar.gz"
+    os.makedirs(rt + "/../../pack/llama-fake", exist_ok=True)
+    srv = os.path.abspath(rt + "/../../pack/llama-fake/llama-server")
+    shutil.copy(HERE + "/fake_llama_server.py", srv); os.chmod(srv, 0o755)
+    with tarfile.open(f"{rt}/{arc}", "w:gz") as t:
+        t.add(srv, "llama-fake/llama-server")
+    m = json.load(open(f"{HERE}/fixtures/ctl-seed/runtime/linux-x64-cpu/runtime.json"))
+    b = open(f"{rt}/{arc}", "rb").read()
+    m["sha256"], m["bytes"] = hashlib.sha256(b).hexdigest(), len(b)
+    json.dump(m, open(rt + "/runtime.json", "w"))
+
+# ---- processes ----
+
+procs = []
+
+def spawn(args, log, cwd):
+    env = dict(os.environ, OUTPOST_ANTHROPIC_URL=f"http://127.0.0.1:{CLAUDE_PORT}", OUTPOST_GITHUB_API="http://127.0.0.1:1",
+               OUTPOST_NO_PYLIBS="1", OUTPOST_PEER_PORT="18471")
+    p = subprocess.Popen(args, stdout=open(log, "a"), stderr=subprocess.STDOUT, cwd=cwd, env=env, start_new_session=True)
+    procs.append(p)
+    return p
+
+def stop_all():
+    for p in procs:
+        try: os.killpg(p.pid, signal.SIGTERM)
+        except Exception: pass
+    for p in procs:
+        try: p.wait(10)
+        except Exception:
+            try: os.killpg(p.pid, signal.SIGKILL)
+            except Exception: pass
+    procs.clear()
+    # updates and rollbacks restart into new processes in the same session group, which killpg reaches; a
+    # relaunch that left its group is found by its data folder
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit(): continue
+        try: cmd = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+        except Exception: continue
+        if any(RUN.encode() in a for a in cmd) and (b"controller" in cmd or b"node" in cmd):
+            try: os.kill(int(pid), signal.SIGKILL)
+            except Exception: pass
+
+# ---- one drill ----
+
+def idle(a, what):
+    # a chat answer is followed by small jobs (title, summary); a node with a running job refuses an update
+    until("no running jobs before " + what, lambda: not [j for j in a.call("GET", "/api/state").get("jobs", []) if j.get("status") in ("running", "dispatched", "queued")], 120)
+
+def version_of(a):
+    return a.call("GET", "/api/state").get("version")
+
+def login(a, name=None, pw=PW):
+    body = {"password": pw}
+    if name:
+        body["name"] = name
+    return a.call("POST", "/api/login", body)
+
+def ids(items, key="id"):
+    return sorted(str(i[key]) for i in items)
+
+def msgs(a, cid):
+    return [(m.get("role"), m.get("text") or m.get("content")) for m in a.call("GET", f"/api/chats/{cid}").get("messages", [])]
+
+def chat(a, text):
+    c = a.call("POST", "/api/chats", {"text": text})
+    cid = c["id"]
+    def answered():
+        ms = a.call("GET", f"/api/chats/{cid}").get("messages", [])
+        done = len(ms) >= 2 and (ms[-1].get("text") or ms[-1].get("content"))
+        return ms if done else None
+    ms = until(f"an answer in chat '{text}'", answered, 120)
+    last = ms[-1].get("text") or ms[-1].get("content") or ""
+    return cid, last
+
+# What the settings page shows for what the drill set; the rest of the view is status (counts, lockouts, prices).
+VIEW_SETTINGS = ("has_anthropic_key", "anthropic_key_hint", "default_cap_usd", "default_planner", "github_updates")
+
+def snapshot(a, st):
+    s = {}
+    # settings.json as stored: every key an older version wrote must keep its value (encrypted keys included)
+    s["settings"] = json.load(open(st["dir"] + "/ctl/settings.json"))
+    view = a.call("GET", "/api/settings")
+    s["settings"].update({"view." + k: view.get(k) for k in VIEW_SETTINGS if k in view})
+    s["chats"] = {c: msgs(a, c) for c in ids(a.call("GET", "/api/chats?project=all"))}
+    s["projects"] = [p for p in ids(a.call("GET", "/api/projects")) if p != "inbox"]  # the Inbox is not stored; 1.0.0 has none
+    s["groups"] = ids(a.call("GET", "/api/groups"))
+    s["memory"] = ids(a.call("GET", "/api/memory")["memories"])
+    s["apitokens"] = ids(a.call("GET", "/api/apitokens") if isinstance(a.call("GET", "/api/apitokens"), list) else a.call("GET", "/api/apitokens").get("tokens", []))
+    if st.get("users"):
+        us = a.call("GET", "/api/users")
+        us = us if isinstance(us, list) else us.get("users", [])
+        s["users"] = sorted((u["name"], u["role"]) for u in us)
+    s["stored_secrets"] = stored_secrets(st["dir"] + "/ctl")
+    for path in ("/api/ssh-servers", "/api/http-apis"):
+        if st.get(path):
+            r = a.call("GET", path)
+            items = r if isinstance(r, list) else next((v for v in r.values() if isinstance(v, list)), [])
+            s[path] = sorted(json.dumps({k: v for k, v in i.items() if k in ("id", "name", "host", "user", "auth", "public_key", "kind", "url", "base_url", "header_name")}, sort_keys=True) for i in items)
+    tls = a.call("GET", "/api/tls")
+    s["fingerprint"] = tls.get("fingerprint") or tls.get("sha256")
+    nodes = a.call("GET", "/api/state")["nodes"]
+    s["nodes"] = sorted((n["id"], n.get("name", "")) for n in nodes)
+    return s
+
+SECRET_KEY = re.compile(r"(enc|hash|key|salt|secret|fingerprint)$", re.I)
+
+def stored_secrets(ctl):
+    """Every encrypted secret, password hash and key kept in the controller's top-level state files, by file and
+    path (list items by their id): an update or rollback must not drop or re-encrypt any of them."""
+    out = {}
+    def walk(f, path, v):
+        if isinstance(v, dict):
+            for k, w in v.items():
+                if isinstance(w, str) and w and SECRET_KEY.search(k):
+                    out[f"{f}:{path}{k}"] = w
+                else:
+                    walk(f, f"{path}{k}.", w)
+        elif isinstance(v, list):
+            for i, w in enumerate(v):
+                walk(f, f"{path}{w.get('id', i) if isinstance(w, dict) else i}.", w)
+    for f in sorted(os.listdir(ctl)):
+        if f.endswith(".json") and not f.endswith(".bak"):
+            try: walk(f, "", json.load(open(f"{ctl}/{f}")))
+            except Exception: pass
+    import hashlib
+    for f in ("secret.key", "tls.crt", "tls.key"):
+        out[f] = hashlib.sha256(open(f"{ctl}/{f}", "rb").read()).hexdigest()
+    return out
+
+def compare(before, after, step, allow_settings=()):
+    probs = []
+    for k, v in before.items():
+        w = after.get(k)
+        if k == "settings":
+            for sk, sv in v.items():
+                if sk in allow_settings: continue
+                if sk not in w:
+                    probs.append(f"setting {sk} gone (was {sv!r})")
+                elif w[sk] != sv:
+                    probs.append(f"setting {sk} changed {sv!r} -> {w[sk]!r}")
+        elif k == "chats":
+            for cid, ms in v.items():
+                if cid not in w:
+                    probs.append(f"chat {cid} gone")
+                elif w[cid][:len(ms)] != ms:
+                    probs.append(f"chat {cid} messages differ")
+        elif k == "stored_secrets":
+            for sk, sv in v.items():
+                if w.get(sk) != sv:
+                    probs.append(f"stored secret {sk} " + ("gone" if sk not in w else "changed"))
+        elif isinstance(v, list):
+            missing = set(map(str, v)) - set(map(str, w or []))
+            if missing:
+                probs.append(f"{k}: missing {sorted(missing)}")
+        elif v != w:
+            probs.append(f"{k} changed {v!r} -> {w!r}")
+    check(not probs, f"{step}: " + "; ".join(probs))
+
+def drill(old, new_bin, new_ver, results):
+    D = f"{RUN}/{old}"
+    shutil.rmtree(D, ignore_errors=True)
+    os.makedirs(D + "/ctl"); os.makedirs(D + "/node")
+    shutil.copy(release_binary(old), D + "/outpost")
+    shutil.copytree(f"{HERE}/fixtures/ctl-seed/models/tiny-test", f"{D}/ctl/models/tiny-test")
+    stub_runtime(D)
+    steps = []
+    def step(name):
+        steps.append(name); print(f"  [{old}] {name}", flush=True)
+
+    step("start " + old)
+    spawn([D + "/outpost", "controller", "--listen", f"127.0.0.1:{CPORT}", "--advertise", U, "--data", D + "/ctl"], D + "/ctl.log", D)
+    a = Api()
+    until("the controller", lambda: a.raw("GET", "/api/setup")[0] == 200, 60)
+    a.call("POST", "/api/setup", {"password": PW})
+    login(a)
+    check(version_of(a) == old, f"controller says {version_of(a)}, want {old}")
+    a.call("POST", "/api/settings", {"anthropic_key": "sk-test-key", "default_planner": "claude", "default_cap_usd": 3.5,
+                                     "github_updates": False, "setup_wizard_done": True})
+    tok = a.call("POST", "/api/tokens", {})["token"]
+    spawn([D + "/outpost", "node", "--join", tok, "--data", D + "/node"], D + "/node.log", D)
+    until("the node online", lambda: [n for n in a.call("GET", "/api/state")["nodes"] if n.get("online")], 90)
+    nid = a.call("GET", "/api/state")["nodes"][0]["id"]
+    a.call("POST", f"/api/nodes/{nid}/settings", {"exec_enabled": True})
+    # the fake model in the stub llama.cpp archive answers chats (testing/e2e/fixtures/ctl-seed)
+    a.call("POST", f"/api/nodes/{nid}/load", {"name": "tiny-test", "ctx": 4096})
+    until("the fake model loaded", lambda: "model tiny-test loaded" in open(D + "/node.log").read(), 90)
+
+    step("fill in data")
+    st = {"users": a.has("GET", "/api/users"), "dir": D}
+    cid, ans = chat(a, "drill: hello from " + old)
+    a.call("POST", "/api/projects", {"name": "Drill project " + old})
+    a.call("POST", "/api/groups", {"name": "Drill group " + old})
+    a.call("POST", "/api/memory", {"text": "drill memory from " + old})
+    apitok = a.call("POST", "/api/apitokens", {"name": "drill token"})
+    apitok = apitok.get("token") or apitok.get("secret")
+    check(apitok, "no API token returned")
+    if st["users"]:
+        inv = a.call("POST", "/api/users", {"name": "drilluser", "role": "user"})["invite"]
+        Api().call("POST", "/api/invite/" + inv.rsplit("/", 1)[-1], {"password": PW2})
+    for path, body in (("/api/ssh-servers", {"name": "drill-key", "host": "192.0.2.10", "user": "admin", "auth": "key"}),
+                       ("/api/ssh-servers", {"name": "drill-pw", "host": "192.0.2.11", "user": "admin", "auth": "password", "password": "drill-ssh-secret"}),
+                       ("/api/http-apis", {"name": "drillgitea", "kind": "gitea", "url": "https://gitea.example.local", "token": "drill-api-token-0123456789"})):
+        if st.setdefault(path, a.has("GET", path)):
+            a.call("POST", path, body)
+    before = snapshot(a, st)
+    print(f"  [{old}] checking {len(before['settings'])} settings, {len(before['stored_secrets'])} stored secrets, "
+          f"{len(before['chats'])} chats, {len(before.get('users', []))} users, {len(before['apitokens'])} API tokens, "
+          f"{len(before.get('/api/ssh-servers', [])) + len(before.get('/api/http-apis', []))} saved servers and APIs", flush=True)
+    check(before["chats"] and before["projects"] and before["groups"] and before["memory"] and before["apitokens"], "seed data missing: " + json.dumps(before)[:400])
+
+    def verify(label, want_ver, a, extra=None):
+        until(f"controller on {want_ver}", lambda: version_of(a) == want_ver, 180)
+        # the browser session from before the restart must still work (sessions.json)
+        check(a.raw("GET", "/api/settings")[0] == 200, f"{label}: the session from before the restart was signed out")
+        compare(before, snapshot(a, st), label)
+        if extra:
+            compare(extra, snapshot(a, st), label + " (data written by the newer version)")
+        check(Api(apitok).raw("GET", "/api/state")[0] == 200, f"{label}: the API token no longer works")
+        fresh = Api(); login(fresh)
+        if st["users"]:
+            login(Api(), "drilluser", PW2)
+        st2, b = Api().raw("POST", "/api/login", {"password": "wrong-password"})
+        check(st2 in (401, 403), f"{label}: a wrong password was not refused ({st2})")
+        until(f"the node back online ({label})", lambda: [n for n in a.call("GET", "/api/state")["nodes"] if n["id"] == nid and n.get("online")], 120)
+        c2, ans2 = chat(a, f"drill: after {label}")
+        check(ans2, f"{label}: empty answer")
+
+    step("upload " + new_ver)
+    rel = a.call("POST", "/api/releases", data=open(new_bin, "rb").read(), headers={"X-Filename": "outpost-linux-amd64", "Content-Type": "application/octet-stream"}, timeout=300)
+    check(rel.get("version") == new_ver, f"upload says {rel}")
+
+    step(f"update controller {old} -> {new_ver}")
+    idle(a, "the controller update"); a.call("POST", "/api/controller/update")
+    verify("controller update", new_ver, a)
+
+    step(f"update node {old} -> {new_ver}")
+    idle(a, "the node update"); a.call("POST", f"/api/nodes/{nid}/update")
+    until("node on " + new_ver, lambda: [n for n in a.call("GET", "/api/state")["nodes"] if n.get("online") and n["hello"]["agent_version"] == new_ver], 180)
+    verify("node update", new_ver, a)
+
+    step("write data on " + new_ver)
+    chat(a, "drill: written by " + new_ver)
+    a.call("POST", "/api/memory", {"text": "drill memory from " + new_ver})
+    newer = snapshot(a, st)
+
+    step(f"roll node back to {old}")
+    idle(a, "the node rollback"); a.call("POST", f"/api/nodes/{nid}/rollback")
+    until("node back on " + old, lambda: [n for n in a.call("GET", "/api/state")["nodes"] if n.get("online") and n["hello"]["agent_version"] == old], 180)
+
+    step(f"roll controller back to {old}")
+    idle(a, "the controller rollback"); a.call("POST", "/api/controller/rollback")
+    time.sleep(2)
+    verify("controller rollback", old, a, newer)
+
+    step(f"update again to {new_ver}")
+    idle(a, "the second update"); a.call("POST", "/api/controller/update")
+    verify("second update", new_ver, a, newer)
+    idle(a, "the second node update"); a.call("POST", f"/api/nodes/{nid}/update")
+    until("node on " + new_ver + " again", lambda: [n for n in a.call("GET", "/api/state")["nodes"] if n.get("online") and n["hello"]["agent_version"] == new_ver], 180)
+    step("ok")
+
+def main():
+    if sys.platform != "linux" or os.uname().machine not in ("x86_64", "amd64"):
+        print("skip: the drill runs the published linux-amd64 binaries"); return 0
+    olds = [resolve(v) for v in (sys.argv[1:] or DEFAULT_FROM)]
+    olds = list(dict.fromkeys(olds))
+    # above every release, as the next minor would be, so the update path is the one a real release takes
+    new_ver = os.environ.get("OUTPOST_DRILL_NEW_VERSION") or next_minor(olds + [resolve("latest")])
+    if os.environ.get("OUTPOST_DRILL_NEW"):
+        new_bin = os.environ["OUTPOST_DRILL_NEW"]
+        new_ver = subprocess.run([new_bin, "version"], capture_output=True, text=True).stdout.split()[1]
+    else:
+        print("building this tree as", new_ver, flush=True)
+        new_bin = build_new(new_ver)
+    claude = subprocess.Popen([sys.executable, HERE + "/mock_claude.py", str(CLAUDE_PORT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    results = {}
+    try:
+        for old in olds:
+            print(f"drill {old} -> {new_ver}", flush=True)
+            try:
+                drill(old, new_bin, new_ver, results)
+                results[old] = "ok"
+            except Exception as e:
+                results[old] = f"FAIL: {e}"
+                for f in ("ctl.log", "node.log"):
+                    try: print(f"  --- last lines of {old}/{f}\n" + "".join(open(f"{RUN}/{old}/{f}").readlines()[-15:]))
+                    except Exception: pass
+            finally:
+                stop_all()
+    finally:
+        claude.terminate()
+    print("\nupgrade drill to", new_ver)
+    for k, v in results.items():
+        print(f"  {k:>10}: {v}")
+    return 0 if all(v == "ok" for v in results.values()) else 1
+
+if __name__ == "__main__":
+    sys.exit(main())
