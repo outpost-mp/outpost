@@ -223,7 +223,7 @@ and an `act_runner`/`gitea-runner` with the label `lab-runner` takes the job. It
 `.github/workflows/`). Gitea lists the mirror's `.github/workflows/` files too, but they need `ubuntu-24.04` runners,
 which the lab runner does not have, so they only queue (cancel them or disable those workflows in Gitea; never give
 the lab runner that label, or it would try the release build). No cluster address or token is in the repository: they are Gitea secrets
-(`OUTPOST_LAB_URL`, `OUTPOST_LAB_TOKEN`, `OUTPOST_LAB_FINGERPRINT`). Host jobs run as the runner's
+(`OUTPOST_LAB_URL`, `OUTPOST_LAB_TOKEN`, `OUTPOST_LAB_FINGERPRINT`); a hand-started run can pick **cluster: lab2** to test a second, separate cluster with its own `OUTPOST_LAB2_*` secrets instead (see `testing/LAB.md`, step 3). Host jobs run as the runner's
 user without isolation, so only point the runner at a mirror you control.
 **To set this up on your own network from scratch** (mirror, runner machine, secrets, firewall troubleshooting, any OS mix), follow [`testing/LAB.md`](LAB.md). The runner is created by `scripts/lab-runner-setup.sh`, which is **untested on a real machine** (syntax-checked only).
 **Stage `inspect`** (`OUTPOST_LAB_STAGES=smoke,inspect`, also the workflow default) adds read-only checks from
