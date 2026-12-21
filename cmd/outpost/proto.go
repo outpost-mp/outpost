@@ -573,6 +573,9 @@ type ModelLoad struct {
 	// sizes the expert cache (and the threads, batch and load mode it was not given) from the memory free at load,
 	// once a speed check showed it is faster here. Never taken from the controller.
 	MoECacheFit bool `json:"moe_cache_fit,omitempty"`
+	// LoadNone is set by the node only (node_loadmode.go): -lm none, the weights read into RAM instead of a memory map,
+	// for a GPU run that keeps experts in RAM when they fit the free RAM. Never taken from the controller.
+	LoadNone bool `json:"load_none,omitempty"`
 	// FitTargetMiB is set by the node only (node_keepfree.go): llama-server --fit-target, the memory it leaves free on each GPU.
 	FitTargetMiB int `json:"fit_target_mib,omitempty"`
 	// SplitMode is how a node with two or more GPUs divides the model between them: "" (llama.cpp's

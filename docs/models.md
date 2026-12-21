@@ -173,7 +173,7 @@ estimate is not exact.
 
 **Context cache** shrinks the context memory: 8-bit uses about half (answers are nearly identical), 4-bit about a
 quarter (a small loss in quality), so a longer context fits; *8-bit float* (`f8_e4m3`) is the same size as 8-bit
-and needs a newer llama.cpp (a node whose build lacks it uses 8-bit instead and logs why); the estimate follows the choice. It needs flash
+and needs a newer llama.cpp that is not a Vulkan build (llama-server aborts with it on Vulkan; a node that cannot run it uses 8-bit instead and logs why); the estimate follows the choice. It needs flash
 attention, which llama.cpp turns on by itself where it can (**Advanced → Flash attention** forces it on or off).
 
 **Experts in system RAM** appears for mixture-of-experts models (the controller reads the expert sizes from the
