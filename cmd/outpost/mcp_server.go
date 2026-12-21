@@ -59,10 +59,12 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 		if ok {
 			// Fail closed: a session or token whose account is gone or disabled
 			// (identify returns nil) is refused too, not treated as the admin.
-			if u := c.identify(r); u == nil || !u.isAdmin() {
+			u := c.identify(r)
+			if u == nil || !u.isAdmin() {
 				writeJSON(w, 403, map[string]string{"error": "the MCP server works with the whole cluster's tasks, so only admins can use it"})
 				return
 			}
+			c.withUser(r, u) // the tools act as this person (handleMCP)
 		}
 		if !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="outpost"`)
@@ -96,8 +98,9 @@ func (c *Controller) handleMCP(w http.ResponseWriter, r *http.Request) {
 	// The tools act as the caller: chats and tasks they start are theirs, and the chat tools reach only
 	// their own chats. authMCP has already refused anyone who is not an admin.
 	ctx := r.Context()
-	if u := c.identify(r); u != nil {
-		ctx = context.WithValue(ctx, userKey{}, u)
+	if u, _ := ctx.Value(userKey{}).(*User); u == nil { // fail closed: authMCP always sets it
+		writeJSON(w, 403, map[string]string{"error": "no account for this token"})
+		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
 	if err != nil {
@@ -220,7 +223,7 @@ func mcpTools() []map[string]any {
 		{"name": "get_files", "description": "Without path: the list of the task's files. With path: that file's text (up to 200 KB).", "inputSchema": mcpSchema(map[string]any{"task_id": mcpStr("Task id"), "path": mcpStr("Optional file path from the list")}, "task_id"), "annotations": ro},
 		{"name": "list_models", "description": "The models loaded on the cluster now: name, node, context size and whether the node is busy.", "inputSchema": mcpSchema(map[string]any{}), "annotations": ro},
 		{"name": "start_chat", "description": "Hand one piece of work to a local model on the cluster (free): a review, a draft, tests, a summary, a second opinion. Starts an Outpost chat and returns its id at once, so several can run side by side; fetch the answer with chat_reply. The chat also shows in the user's Outpost web UI.",
-			"inputSchema": mcpSchema(map[string]any{"prompt": mcpStr("The whole request, with any code or text the model needs (it cannot see your files)"), "model": mcpStr("Optional loaded model name (or part of one) from list_models; default: Outpost picks"), "project": mcpStr("Optional Outpost project id or name: the chat can read that project's files")}, "prompt")},
+			"inputSchema": mcpSchema(map[string]any{"prompt": mcpStr("The whole request, with any code or text the model needs (it cannot see your files)"), "model": mcpStr("Optional loaded model name (or part of one) from list_models; default: Outpost picks")}, "prompt")},
 		{"name": "chat_reply", "description": "The latest answer in a chat started with start_chat, or that it is still being written.", "inputSchema": mcpSchema(map[string]any{"chat_id": mcpStr("Chat id"), "wait_seconds": map[string]any{"type": "integer", "description": "Wait up to this many seconds (at most 50) for the answer to finish"}}, "chat_id"), "annotations": ro},
 		{"name": "send_chat", "description": "Send a follow-up message to a chat started with start_chat; fetch the answer with chat_reply.", "inputSchema": mcpSchema(map[string]any{"chat_id": mcpStr("Chat id"), "text": mcpStr("The follow-up"), "model": mcpStr("Optional: answer with this loaded model instead")}, "chat_id", "text")},
 		{"name": "ask_local_model", "description": "Ask one question of a local model on the cluster (free). Good for second opinions, summaries or bulk text work.", "inputSchema": mcpSchema(map[string]any{"prompt": mcpStr("The question"), "model": mcpStr("Optional model name from cluster_status; default the strongest free node")}, "prompt")},

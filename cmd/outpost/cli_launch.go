@@ -25,6 +25,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,6 +35,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 )
 
 // launchMinCtx is the smallest context that leaves room for a coding tool's system prompt and tool list
@@ -160,7 +162,7 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	cc.register(fs)
 	local := fs.Bool("local", false, "run the tool on a cluster model instead of its own (Claude Code through the Anthropic-style API)")
 	model := fs.String("model", "auto", "with --local: the loaded model to use (outpost models), or auto")
-	dry := fs.Bool("dry-run", false, "print the command and settings, and start nothing")
+	dry := fs.Bool("dry-run", false, "check the token and cluster and print the command and settings, but start nothing")
 	if fs.Parse(rest) != nil {
 		return 2
 	}
@@ -241,7 +243,8 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 // launchEnv is the tool's environment: this one, minus plan.Unset, plus plan.Env, with the token in
 // OUTPOST_LAUNCH_TOKEN and wherever plan.Env names ${OUTPOST_LAUNCH_TOKEN} as a whole value.
 func launchEnv(base []string, p launchPlan, token string) []string {
-	drop := map[string]bool{launchTokenVar: true}
+	// The other Outpost tokens stay out of the tool's reach: it gets only the one launch chose.
+	drop := map[string]bool{launchTokenVar: true, "OUTPOST_TOKEN": true, "OUTPOST_MCP_TOKEN": true, "OUTPOST_CHAT_TOKEN": true}
 	for _, k := range p.Unset {
 		drop[k] = true
 	}
@@ -377,22 +380,26 @@ func (c *cliClient) launchCert() (string, error) {
 		return "", nil
 	}
 	u, err := url.Parse(c.base)
-	if err != nil {
+	if err != nil || u.Scheme != "https" {
 		return "", err
 	}
 	host := u.Host
 	if u.Port() == "" {
 		host += ":443"
 	}
-	conn, err := tls.Dial("tcp", host, tr.TLSClientConfig.Clone()) // the pin check runs here
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp", host, tr.TLSClientConfig.Clone()) // the pin check runs here
 	if err != nil {
 		return "", err
 	}
 	defer conn.Close()
-	var buf bytes.Buffer
-	for _, crt := range conn.ConnectionState().PeerCertificates {
-		pem.Encode(&buf, &pem.Block{Type: "CERTIFICATE", Bytes: crt.Raw})
+	// Only the certificate the controller serves now: the tool trusts this file for everything, so an older
+	// certificate sent along after a swap must not become one of its roots.
+	certs := conn.ConnectionState().PeerCertificates
+	if len(certs) == 0 {
+		return "", errors.New("the controller sent no certificate")
 	}
+	var buf bytes.Buffer
+	pem.Encode(&buf, &pem.Block{Type: "CERTIFICATE", Bytes: certs[0].Raw})
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err

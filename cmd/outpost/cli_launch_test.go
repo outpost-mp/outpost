@@ -160,13 +160,13 @@ func TestLaunchPlans(t *testing.T) {
 	}
 	// The token goes in OUTPOST_LAUNCH_TOKEN (and ANTHROPIC_AUTH_TOKEN for --local), and replaces values it overrides.
 	p, _ = buildLaunchPlan("claude", "https://x", true, "", nil)
-	env := strings.Join(launchEnv([]string{"PATH=/bin", "ANTHROPIC_API_KEY=sk", "ANTHROPIC_MODEL=old", "OUTPOST_LAUNCH_TOKEN=stale"}, p, "secret"), "\n")
+	env := strings.Join(launchEnv([]string{"PATH=/bin", "ANTHROPIC_API_KEY=sk", "ANTHROPIC_MODEL=old", "OUTPOST_LAUNCH_TOKEN=stale", "OUTPOST_TOKEN=wide", "OUTPOST_MCP_TOKEN=m", "OUTPOST_CHAT_TOKEN=c"}, p, "secret"), "\n")
 	for _, want := range []string{"PATH=/bin", "ANTHROPIC_AUTH_TOKEN=secret", "ANTHROPIC_MODEL=auto", "OUTPOST_LAUNCH_TOKEN=secret"} {
 		if !strings.Contains(env, want) {
 			t.Fatalf("missing %q in %s", want, env)
 		}
 	}
-	if strings.Contains(env, "ANTHROPIC_API_KEY") || strings.Contains(env, "=old") || strings.Contains(env, "stale") {
+	if strings.Contains(env, "ANTHROPIC_API_KEY") || strings.Contains(env, "=old") || strings.Contains(env, "stale") || strings.Contains(env, "OUTPOST_TOKEN") || strings.Contains(env, "_MCP_TOKEN") || strings.Contains(env, "_CHAT_TOKEN") {
 		t.Fatalf("leftovers in %s", env)
 	}
 }

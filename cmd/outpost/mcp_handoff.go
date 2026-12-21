@@ -17,12 +17,28 @@ import (
 	"time"
 )
 
+type agentChatKey struct{}
+
+// agentChatFrom reports whether a new chat is being started by an MCP tool (start_chat), so it is marked Agent.
+func agentChatFrom(ctx context.Context) bool { v, _ := ctx.Value(agentChatKey{}).(bool); return v }
+
+func (c *Controller) chatIsAgent(id string) bool {
+	ch := c.getChat(id)
+	if ch == nil {
+		return false
+	}
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	return ch.Agent
+}
+
 // mcpUser is the person an MCP call is from (authMCP admits admins only); the admin when the context has none.
+// handleMCP refuses a call with no user, so the fallback here is never the admin: it owns nothing.
 func mcpUser(ctx context.Context) *User {
 	if u, ok := ctx.Value(userKey{}).(*User); ok && u != nil {
 		return u
 	}
-	return &User{ID: adminID, Name: "admin", Role: roleAdmin}
+	return &User{ID: "nobody"}
 }
 
 // mcpModel is one loaded model as list_models reports it.
@@ -88,6 +104,20 @@ func (c *Controller) nodeForModel(name string) (string, error) {
 		return id, nil
 	}
 	low := strings.ToLower(name)
+	matches := map[string]bool{}
+	for _, m := range models {
+		if strings.Contains(strings.ToLower(m.Model), low) {
+			matches[m.Model] = true
+		}
+	}
+	if len(matches) > 1 {
+		var names []string
+		for n := range matches {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		return "", fmt.Errorf("%q matches more than one loaded model (%s); give more of the name", name, strings.Join(names, ", "))
+	}
 	if id := pick(func(m mcpModel) bool { return strings.Contains(strings.ToLower(m.Model), low) }); id != "" {
 		return id, nil
 	}
@@ -135,16 +165,11 @@ func (c *Controller) mcpStartChat(ctx context.Context, a map[string]any) (string
 	if err != nil {
 		return err.Error(), true
 	}
+	// A plain chat only: a project conversation would act on [start task] and thread blocks in the answer,
+	// which would get round the MCP settings for paid planners and approval.
 	off := false
 	req := map[string]any{"text": prompt, "node": firstNonEmpty(node, "auto"), "run_code": &off}
-	if p := argStr(a, "project"); p != "" {
-		id := c.projectIDByName(p)
-		if id == "" {
-			return "no project called " + p, true
-		}
-		req["project_id"] = id
-	}
-	code, b := c.mcpLocal(ctx, "POST", "/api/chats", req)
+	code, b := c.mcpLocal(context.WithValue(ctx, agentChatKey{}, true), "POST", "/api/chats", req)
 	if code != 200 {
 		return "could not start the chat: " + errText(b), true
 	}

@@ -12,7 +12,8 @@ import (
 // The hand-off tools: list_models, start_chat on a chosen model, chat_reply, send_chat, and the
 // caller-only rule for chats.
 func TestMCPHandoffTools(t *testing.T) {
-	c, _, _, _ := compatMux(t)
+	c, _, specs, specMu := compatMux(t)
+	c.settings.ChatClusterToolsOff = false // on, as by default: an agent's chat must still get none
 	c.tasks = map[string]*Task{}
 	c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("mcp"), Scope: "mcp"}}
 	m := http.NewServeMux()
@@ -54,15 +55,22 @@ func TestMCPHandoffTools(t *testing.T) {
 		t.Fatalf("no chat %q", id)
 	}
 	ch.mu.Lock()
-	node, owner, run := ch.Node, ch.Owner, ch.RunCode
+	node, owner, run, agent := ch.Node, ch.Owner, ch.RunCode, ch.Agent
 	ch.mu.Unlock()
-	if node != "n" || !owns(adminID, owner) || run {
-		t.Fatalf("chat node %q owner %q run code %v", node, owner, run)
+	if node != "n" || !owns(adminID, owner) || run || !agent {
+		t.Fatalf("chat node %q owner %q run code %v agent %v", node, owner, run, agent)
 	}
 	reply, isErr := tool("chat_reply", `{"chat_id":"`+id+`","wait_seconds":5}`)
 	if isErr || !strings.Contains(reply, "echo:") {
 		t.Fatalf("chat_reply %q", reply)
 	}
+	specMu.Lock()
+	for _, sp := range *specs {
+		if len(sp.Tools) > 0 {
+			t.Errorf("an agent's chat was offered %d tools", len(sp.Tools))
+		}
+	}
+	specMu.Unlock()
 	if txt, isErr := tool("send_chat", `{"chat_id":"`+id+`","text":"and the tests?"}`); isErr {
 		t.Fatalf("send_chat %q", txt)
 	}
@@ -90,6 +98,18 @@ func TestMCPHandoffTools(t *testing.T) {
 	other.mu.Unlock()
 	if n != 2 {
 		t.Fatalf("someone else's chat changed: %d messages", n)
+	}
+
+	// A part of a name that fits two models is refused with both.
+	c.mu.Lock()
+	c.lastHB["n"].LoadedModel = "qwen-7b"
+	c.mu.Unlock()
+	fakeInferNode(t, c, "n2", specs, specMu)
+	c.mu.Lock()
+	c.lastHB["n2"] = &Heartbeat{LoadedModel: "llama-7b", InferenceRdy: true}
+	c.mu.Unlock()
+	if txt, isErr := tool("start_chat", `{"prompt":"x","model":"7b"}`); !isErr || !strings.Contains(txt, "llama-7b, qwen-7b") {
+		t.Fatalf("ambiguous model %q", txt)
 	}
 
 	// start_task with a model plans on that model's node; model and planner together are refused.

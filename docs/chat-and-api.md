@@ -567,13 +567,13 @@ MCP** shows both). The tools:
 | `list_tasks`, `cluster_status` | Recent tasks; nodes, their models and whether they are busy |
 | `ask_local_model` | One question to a local model (free); waits for the answer |
 | `list_models` | The loaded models: name, node, context size, busy or free (also as structured data) |
-| `start_chat` | Hands one request to a local model (optional `model`, a name or part of one from `list_models`) and returns the chat id at once, so several can run side by side. It is an ordinary Outpost chat, saved and shown in your chat list, with Run code off |
+| `start_chat` | Hands one request to a local model (optional `model`, a name or part of one from `list_models`) and returns the chat id at once, so several can run side by side. It is an ordinary plain Outpost chat, saved and shown in your chat list, but its answers get no tools (no Run code, cluster actions, SSH or APIs), because an agent wrote the request |
 | `chat_reply` | The chat's latest answer, or that it is still being written; `wait_seconds` (at most 50) waits for it first |
 | `send_chat` | A follow-up message to that chat (optional `model` to switch) |
 
 `start_task` also takes `model`: the planner then runs on the node that has that model loaded. The tools act as
 the person the token belongs to: the tasks and chats they start are that person's, and `chat_reply` and
-`send_chat` reach only that person's own chats.
+`send_chat` reach only that person's own chats. A model name that matches more than one loaded model is refused with the matches.
 
 Two safety settings under **Connect a tool → MCP**, both off by default: **Let MCP start tasks with Claude
 or OpenRouter planners** (off: only local planners, `auto` or `node:<id>`, so a tool can never spend money)
