@@ -18,6 +18,17 @@ async def until(pg, expr, timeout=15000):
         await pg.wait_for_timeout(100)
     raise AssertionError("timed out: " + expr)
 
+async def frame_loaded(pg, th):
+    for _ in range(150):
+        h = await pg.query_selector("#pj-frame")
+        f = h and await h.content_frame()
+        try:
+            if f and await f.evaluate(f"() => {{ try {{ return chatCur && chatCur.id === '{th}'; }} catch (e) {{ return false; }} }}"): return
+        except Exception:
+            pass  # the frame is navigating
+        await pg.wait_for_timeout(100)
+    raise AssertionError("the thread did not load in the frame")
+
 async def login(pg):
     await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
     await pg.wait_for_selector("#chat-text")
@@ -44,12 +55,8 @@ async def main():
         await until(pg, f"location.hash === '#/projects/{pid}/pane/{th}'")
         fr = pg.frame_locator("#pj-frame")
         await fr.locator("#chat-text").wait_for()
-        for _ in range(150):
-            f = await (await pg.query_selector("#pj-frame")).content_frame()
-            if f and await f.evaluate(f"() => {{ try {{ return chatCur && chatCur.id === '{th}'; }} catch (e) {{ return false; }} }}"): break
-            await pg.wait_for_timeout(100)
-        else: raise AssertionError("the thread did not load in the frame")
-        assert await fr.locator(".pj-fwd").is_visible()
+        await frame_loaded(pg, th)
+        await fr.locator(".pj-fwd").wait_for(state="visible", timeout=10000)
         assert not await fr.locator(".side").is_visible() and not await fr.locator(".pj-bar").is_visible()
         await until(pg, f"chatCur && chatCur.id === '{main_id}'")  # the project chat stays in the middle
         assert await pg.locator("#pj-conv > #chat-main #chat-text").is_visible()
@@ -61,9 +68,11 @@ async def main():
         await until(pg, f"location.hash === '#/projects/{pid}'")
         await pg.wait_for_selector("#pj-threads", state="visible")
         await pg.wait_for_selector("#pj-frame", state="hidden")
-        # Esc goes back too
+        # Esc goes back too. Wait for the thread to load in the frame first: once loaded it puts the focus in its own
+        # message box, and an Esc that lands there stays in the frame (nightly CI, slower than a laptop, hit that).
         await pg.click(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
         await until(pg, f"location.hash === '#/projects/{pid}/pane/{th}'")
+        await frame_loaded(pg, th); await pg.wait_for_timeout(300)
         await pg.locator("#pj-panel-close").focus(); await pg.keyboard.press("Escape")
         await until(pg, f"location.hash === '#/projects/{pid}'")
         # ✕ closes the pane and the thread; the project chat stays

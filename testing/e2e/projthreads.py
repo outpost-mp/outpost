@@ -61,7 +61,7 @@ async def main():
             await in_frame(pg, f"chatCur && chatCur.id === '{th}' && chatCur.messages.length >= 2 && !chatCur.busy")
             fr = pg.frame_locator("#pj-frame")
             assert "missing an install section" in await fr.locator("#chat-msgs").inner_text()
-            assert await fr.locator(".pj-fwd").is_visible()
+            await fr.locator(".pj-fwd").wait_for(state="visible", timeout=10000)  # the frame may still be drawing
             await until(pg, f"chatCur && chatCur.id === '{main_id}'")  # still the project chat in the middle
             await pg.wait_for_timeout(600)
             await pg.screenshot(path=OUT + f"thread-open-{scheme}.png")
