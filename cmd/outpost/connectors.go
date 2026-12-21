@@ -49,12 +49,13 @@ type Connector struct {
 }
 
 type connStore struct {
-	mu      sync.Mutex
-	loaded  bool
-	items   []*Connector
-	clients map[string]*mcpClient    // by id; dropped when the address, header or sign-in changes
-	pending map[string]*oauthPending // OAuth sign-ins under way, by state (connectors_oauth.go)
-	oauthMu map[string]*sync.Mutex   // by connector id: one token renewal at a time
+	mu       sync.Mutex
+	loaded   bool
+	items    []*Connector
+	clients  map[string]*mcpClient    // by id; dropped when the address, header or sign-in changes
+	pending  map[string]*oauthPending // OAuth sign-ins under way, by state (connectors_oauth.go)
+	oauthMu  map[string]*sync.Mutex   // by connector id: one token renewal at a time
+	oauthGen map[string]int           // by connector id: raised when a sign-in is changed by hand
 }
 
 func (c *Controller) connectorsPath() string { return filepath.Join(c.dataDir, "connectors.json") }
@@ -104,7 +105,7 @@ func (c *Controller) connClient(x *Connector) (*mcpClient, error) {
 		return nil, err
 	}
 	if signedIn {
-		m.bearer = c.connBearer(x.ID)
+		m.bearer = c.connBearer(x.ID, x.URL)
 	}
 	c.conn.clients[x.ID] = m
 	return m, nil
@@ -451,12 +452,13 @@ func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	changed := cp.URL != x.URL || cp.HeaderName != x.HeaderName || cp.HeaderEnc != x.HeaderEnc || cp.OAuth.AccessEnc != x.OAuth.AccessEnc
-	if cp.OAuth.AccessEnc != x.OAuth.AccessEnc || cp.OAuth.ClientID != x.OAuth.ClientID || cp.URL != x.URL {
+	if cp.OAuth != x.OAuth || cp.URL != x.URL {
 		for k, q := range c.conn.pending { // a sign-in under way was for the connector as it was
 			if q.connID == id {
 				delete(c.conn.pending, k)
 			}
 		}
+		c.oauthBumpLocked(id)
 	}
 	*x = cp
 	err := c.connSaveLocked()
@@ -493,6 +495,7 @@ func (c *Controller) handleDeleteConnector(w http.ResponseWriter, r *http.Reques
 			c.conn.items = append(c.conn.items[:i], c.conn.items[i+1:]...)
 			delete(c.conn.clients, id)
 			delete(c.conn.oauthMu, id)
+			delete(c.conn.oauthGen, id)
 			for k, q := range c.conn.pending {
 				if q.connID == id {
 					delete(c.conn.pending, k)

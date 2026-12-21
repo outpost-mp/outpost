@@ -33,6 +33,8 @@ type stubOAuth struct {
 	badResource bool
 	farMetadata bool
 	refuseGrant bool
+	farAuthPage bool
+	tokenAuth   []string // Authorization headers seen on the token endpoint
 	sawAuth     []string // Authorization headers seen on the MCP endpoint
 	tokenForms  []url.Values
 }
@@ -88,6 +90,9 @@ func newStubOAuth(t *testing.T) *stubOAuth {
 		if s.badIssuer {
 			m["issuer"] = "https://someone-else.example"
 		}
+		if s.farAuthPage {
+			m["authorization_endpoint"] = "https://login.trusted.example/authorize"
+		}
 		json.NewEncoder(w).Encode(m)
 	})
 	mux.HandleFunc("POST /as/register", func(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +115,7 @@ func newStubOAuth(t *testing.T) *stubOAuth {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.tokenForms = append(s.tokenForms, r.PostForm)
+		s.tokenAuth = append(s.tokenAuth, r.Header.Get("Authorization"))
 		refuse := func(code string) {
 			w.WriteHeader(400)
 			json.NewEncoder(w).Encode(map[string]string{"error": code})
@@ -239,14 +245,17 @@ func TestConnOAuthSignIn(t *testing.T) {
 	if c.connByID(id).OAuth.AccessEnc != "" {
 		t.Fatal("signed in by a refused return")
 	}
-	// A second start reuses the registration, and the real return signs in.
+	if c.connByID(id).OAuth.ClientID != "" {
+		t.Fatal("a registration was kept although the sign-in did not finish")
+	}
+	// The real return signs in and keeps the registration.
 	u, ck = oauthStart(t, mux, s, id)
 	rec := oauthReturn(mux, "code=good-code&state="+u.Query().Get("state"), ck)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `http-equiv="refresh"`) || strings.Contains(rec.Body.String(), "at-1") {
 		t.Fatalf("return: %d %s", rec.Code, rec.Body)
 	}
-	if s.registered != 1 {
-		t.Fatalf("registered %d times", s.registered)
+	if s.registered != 2 || c.connByID(id).OAuth.ClientID != "client-1" || c.connByID(id).OAuth.Reach != int(reachLoopback) {
+		t.Fatalf("registered %d times, kept %+v", s.registered, c.connByID(id).OAuth)
 	}
 	f := s.tokenForms[len(s.tokenForms)-1]
 	if f.Get("client_id") != "client-1" || f.Get("resource") != s.srv.URL+"/mcp" || f.Get("code_verifier") == "" {
@@ -274,6 +283,20 @@ func TestConnOAuthSignIn(t *testing.T) {
 	if x := c.connByID(id); rec.Code != 200 || x.OAuth.AccessEnc != "" || x.OAuth.RefreshEnc != "" || x.OAuth.ClientID != "client-1" || x.Error == "" {
 		t.Fatalf("after sign-out: %d %+v", rec.Code, x)
 	}
+	// The next sign-in from the same address reuses it. Starting again on a signed-in connector changes nothing
+	// until the return, and a sign-out while the browser is away drops the sign-in on its way back.
+	oauthSignIn(t, mux, s, id)
+	before := c.connByID(id).OAuth
+	u, ck = oauthStart(t, mux, s, id)
+	if s.registered != 2 || c.connByID(id).OAuth != before {
+		t.Fatalf("a start changed the connector: registered %d", s.registered)
+	}
+	c.conn.mu.Lock()
+	c.oauthBumpLocked(id) // what Sign out and an edit do; the pending entry itself is kept here on purpose
+	c.conn.mu.Unlock()
+	if rec := oauthReturn(mux, "code=good-code&state="+u.Query().Get("state"), ck); rec.Code != 400 || c.connByID(id).OAuth != before {
+		t.Fatalf("a return after a hand change was stored: %d", rec.Code)
+	}
 }
 
 func TestConnOAuthOffMeansOff(t *testing.T) {
@@ -286,10 +309,16 @@ func TestConnOAuthOffMeansOff(t *testing.T) {
 	if rec := oauthReturn(mux, "code=x&state=y", nil); rec.Code != 400 {
 		t.Fatalf("return while off: %d", rec.Code)
 	}
+	// A sign-in under way when the switch goes off does not finish.
+	setOn := func(v bool) { c.mu.Lock(); c.settings.ConnectorOAuth = v; c.mu.Unlock() }
+	setOn(true)
+	u, ck := oauthStart(t, mux, s, id)
+	setOn(false)
+	if rec := oauthReturn(mux, "code=good-code&state="+u.Query().Get("state"), ck); rec.Code != 400 || c.connByID(id).OAuth.AccessEnc != "" {
+		t.Fatalf("a valid return while off: %d", rec.Code)
+	}
 	// Signed in, then switched off: the token is no longer sent.
-	c.mu.Lock()
-	c.settings.ConnectorOAuth = true
-	c.mu.Unlock()
+	setOn(true)
 	oauthSignIn(t, mux, s, id)
 	c.mu.Lock()
 	c.settings.ConnectorOAuth = false
@@ -376,6 +405,7 @@ func TestConnOAuthDiscoveryRefusals(t *testing.T) {
 		"for a different":  func(on bool) { s.badResource = on; s.farMetadata = false },
 		"Outpost does not": func(on bool) { s.farMetadata = on },
 		"by hand":          func(on bool) { s.noRegister = on },
+		"another address":  func(on bool) { s.farAuthPage = on },
 	} {
 		set(true)
 		if code, body := start(); code != 400 || !strings.Contains(body, name) {
@@ -409,6 +439,24 @@ func TestConnOAuthTypedClient(t *testing.T) {
 	}
 	if rec := oauthReturn(mux, "code=good-code&state="+u.Query().Get("state"), ck); rec.Code != 200 {
 		t.Fatalf("return: %d %s", rec.Code, rec.Body)
+	}
+	// The secret went in the Authorization header of the token request, not in its form.
+	if user, pass, ok := (&http.Request{Header: http.Header{"Authorization": {s.tokenAuth[len(s.tokenAuth)-1]}}}).BasicAuth(); !ok || user != "typed-app" || pass != "s3cret" || s.tokenForms[len(s.tokenForms)-1].Get("client_secret") != "" {
+		t.Fatalf("client authentication: %q", s.tokenAuth)
+	}
+	// The client is now tied to that sign-in service: when the server names another one, its secret is not sent there.
+	c.conn.mu.Lock()
+	c.conn.items[0].OAuth.RegIssuer = "https://the-first-service.example"
+	c.conn.mu.Unlock()
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/connectors/"+id+"/oauth/start", strings.NewReader("{}")))
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "different sign-in service") {
+		t.Fatalf("typed client at another service: %d %s", rec.Code, rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/connectors/"+id, strings.NewReader(`{"oauth_client_id":"typed-app"}`)))
+	if x := c.connByID(id); rec.Code != 200 || x.OAuth.RegIssuer != "" || x.OAuth.AccessEnc != "" || x.OAuth.ClientSecretEnc == "" {
+		t.Fatalf("saving the client again: %d %+v", rec.Code, x.OAuth)
 	}
 	// Changing the client signs out; so does moving the connector.
 	oauthPost := func(body string) *Connector {
@@ -463,6 +511,20 @@ func TestConnOAuthRenews(t *testing.T) {
 	if x := c.connByID(id); s.access != "at-3" || x.Error != "" {
 		t.Fatalf("after a 401: %s %q", s.access, x.Error)
 	}
+	// A token is for one address: a client built for the old address gets none, even after a new sign-in.
+	if _, err := c.connBearer(id, s.srv.URL+"/old")(context.Background(), "refused-token"); err == nil {
+		t.Fatal("a client for another address was handed the token")
+	}
+	// A caller that was cancelled does not cancel the renewal with it (the refresh token would be spent and lost).
+	s.mu.Lock()
+	s.access = "revoked-once-more"
+	s.mu.Unlock()
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	cur, _ := c.decrypt(c.connByID(id).OAuth.AccessEnc)
+	if tok, err := c.connBearer(id, s.srv.URL+"/mcp")(gone, cur); err != nil || tok != "at-4" {
+		t.Fatalf("renewal with a cancelled caller: %q %v", tok, err)
+	}
 	// Many calls at once renew once.
 	s.mu.Lock()
 	s.access = "revoked-again"
@@ -476,6 +538,10 @@ func TestConnOAuthRenews(t *testing.T) {
 	wg.Wait()
 	if s.issued != before+1 || c.connByID(id).Error != "" {
 		t.Fatalf("renewed %d times: %q", s.issued-before, c.connByID(id).Error)
+	}
+	// A passing fault at the sign-in service (not "the grant ended") keeps the sign-in.
+	if (&oauthRefused{code: "temporarily_unavailable", status: 400}).ended() || !(&oauthRefused{code: "invalid_grant", status: 400}).ended() {
+		t.Fatal("which refusals end a sign-in")
 	}
 	// The refresh token stops working: signed out, and the connector says so.
 	s.mu.Lock()
@@ -505,10 +571,29 @@ func TestOAuthAddressRules(t *testing.T) {
 			t.Errorf("%s at reach %d: %v", tc.ip, tc.reach, got)
 		}
 	}
-	for raw, reach := range map[string]oauthReach{"https://127.0.0.1/mcp": reachLoopback, "https://10.1.2.3:8443/mcp": reachPrivate, "https://203.0.113.7/mcp": reachPublic, "https://169.254.169.254/": reachPublic, "::bad": reachPublic} {
-		if got := oauthReachOf(context.Background(), raw); got != reach {
-			t.Errorf("reach of %s: %d", raw, got)
+	// Reach is known at once only for an address written as an IP, or localhost.
+	for raw, reach := range map[string]oauthReach{"https://127.0.0.1/mcp": reachLoopback, "http://localhost:8080/mcp": reachLoopback, "https://10.1.2.3:8443/mcp": reachPrivate, "https://203.0.113.7/mcp": reachPublic, "https://169.254.169.254/": reachPublic, "::bad": reachPublic} {
+		if n := newOAuthNet(raw); !n.frozen || n.reach != reach {
+			t.Errorf("reach of %s: %d", raw, n.reach)
 		}
+	}
+	// For a name it comes from what the first request really dials, the least inside of it, and a lookup that
+	// says "this machine" beforehand counts for nothing: until then only https passes, and afterwards the
+	// reach is fixed.
+	n := newOAuthNet("https://mcp.example.com/mcp")
+	if n.frozen || n.urlReach() != reachPublic {
+		t.Fatal("a named connector starts with a known reach")
+	}
+	if !n.allow(ip("10.0.0.5")) || !n.allow(ip("203.0.113.7")) || n.allow(ip("169.254.169.254")) {
+		t.Fatal("first request: the connector's own addresses")
+	}
+	if n.freeze() != reachPublic || n.allow(ip("10.0.0.5")) || n.allow(ip("127.0.0.1")) || !n.allow(ip("203.0.113.9")) {
+		t.Fatal("a name that answered with a public address reached inside afterwards")
+	}
+	n = newOAuthNet("https://hub.example.local/mcp")
+	n.allow(ip("192.168.1.20"))
+	if n.freeze() != reachPrivate || !n.allow(ip("192.168.1.30")) || n.allow(ip("127.0.0.1")) {
+		t.Fatal("a connector on the local network")
 	}
 	for _, tc := range []struct {
 		raw   string
@@ -527,13 +612,13 @@ func TestOAuthAddressRules(t *testing.T) {
 	// The dialer itself refuses: a client for a connector on the internet cannot reach this machine.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("reached") }))
 	defer srv.Close()
-	if _, err := oauthClient(reachPublic).Get(srv.URL); !errors.Is(err, errOAuthAddr) {
+	if _, err := fixedOAuthNet(reachPublic).client().Get(srv.URL); !errors.Is(err, errOAuthAddr) {
 		t.Fatalf("public reach dialled loopback: %v", err)
 	}
 	// And follows no redirect.
 	red := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, srv.URL, 302) }))
 	defer red.Close()
-	if resp, err := oauthClient(reachLoopback).Get(red.URL); err != nil || resp.StatusCode != 302 {
+	if resp, err := fixedOAuthNet(reachLoopback).client().Get(red.URL); err != nil || resp.StatusCode != 302 {
 		t.Fatalf("redirect followed: %v", err)
 	}
 }
@@ -560,11 +645,29 @@ func TestBearerChallengeAndResource(t *testing.T) {
 
 func mustURL(s string) *url.URL { u, _ := url.Parse(s); return u }
 
-// The return address has no session wrapper on purpose; every other OAuth route is for admins.
+// The return address has no session wrapper on purpose; every other OAuth route is for signed-in admins.
 func TestConnOAuthRoutesScope(t *testing.T) {
 	for _, p := range []string{"POST /api/connectors/{id}/oauth/start", "POST /api/connectors/{id}/oauth/signout", "GET " + oauthCallbackPath} {
 		if scopeRule(p).kind != scopeAdmin {
 			t.Errorf("%s is open to plain users", p)
 		}
+	}
+	c, _, _ := clusterFixture(t)
+	c.mu.Lock()
+	c.settings.ConnectorOAuth = true
+	c.mu.Unlock()
+	mux := http.NewServeMux()
+	c.connectorRoutes(mux) // the routes as the controller serves them
+	for _, p := range []string{"/api/connectors/x/oauth/start", "/api/connectors/x/oauth/signout"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("POST", p, strings.NewReader("{}")))
+		if rec.Code != 401 {
+			t.Errorf("%s without a session: %d", p, rec.Code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", oauthCallbackPath+"?code=x&state=y", nil))
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "not valid any more") {
+		t.Errorf("the return address without a state: %d", rec.Code)
 	}
 }

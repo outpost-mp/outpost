@@ -73,13 +73,14 @@ type connOAuth struct {
 	Expires       time.Time `json:"expires,omitzero"`
 	By            string    `json:"by,omitempty"`
 	At            time.Time `json:"at,omitzero"`
-	Need          string    `json:"need,omitempty"` // why the admin has to sign in again
+	Need          string    `json:"need,omitempty"`  // why the admin has to sign in again
+	Reach         int       `json:"reach,omitempty"` // how far inside the network the connector was at sign-in; renewals never go further
 }
 
 // signOut forgets the tokens and keeps the client (a typed client ID, or Outpost's own registration).
 func (o *connOAuth) signOut() {
 	o.AccessEnc, o.RefreshEnc, o.Expires, o.By, o.At, o.Need = "", "", time.Time{}, "", time.Time{}, ""
-	o.Issuer, o.TokenEndpoint, o.Resource, o.Scope = "", "", "", ""
+	o.Issuer, o.TokenEndpoint, o.Resource, o.Scope, o.Reach = "", "", "", "", 0
 }
 
 type connOAuthView struct {
@@ -149,35 +150,74 @@ func hostIsLoopbackName(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// oauthReachOf looks at where the connector's own host is.
-func oauthReachOf(ctx context.Context, rawURL string) oauthReach {
-	u, err := url.Parse(rawURL)
+func reachOfIP(ip net.IP) oauthReach {
+	switch {
+	case ip.IsLoopback():
+		return reachLoopback
+	case blockedIP(ip) && !ipNever(ip):
+		return reachPrivate
+	}
+	return reachPublic
+}
+
+// oauthNet is the network view of one sign-in or renewal: how far inside the connector is, and the HTTP client
+// that holds every other address to that. The reach is never taken from a name lookup made beforehand (the name
+// could answer differently a moment later). For an address written as an IP, or localhost, it is known at once.
+// For a name it comes from the addresses the first request, the one to the connector itself, really dials: the
+// least inside of them. After that request it is frozen.
+type oauthNet struct {
+	mu     sync.Mutex
+	reach  oauthReach
+	frozen bool
+}
+
+func newOAuthNet(connURL string) *oauthNet {
+	n := &oauthNet{reach: reachLoopback} // lowered by each address dialled until frozen
+	u, err := url.Parse(connURL)
 	if err != nil {
-		return reachPublic
+		return fixedOAuthNet(reachPublic)
 	}
 	host := u.Hostname()
-	var ips []net.IP
-	if ip := net.ParseIP(host); ip != nil {
-		ips = []net.IP{ip}
-	} else {
-		ips, _ = net.DefaultResolver.LookupIP(ctx, "ip", host)
+	if strings.EqualFold(host, "localhost") {
+		return fixedOAuthNet(reachLoopback)
 	}
-	if len(ips) == 0 {
+	if ip := net.ParseIP(host); ip != nil {
+		return fixedOAuthNet(reachOfIP(ip))
+	}
+	return n
+}
+
+func fixedOAuthNet(reach oauthReach) *oauthNet { return &oauthNet{reach: reach, frozen: true} }
+
+// urlReach is the reach for judging an address before anything was dialled: until the first request has shown
+// where a named connector is, it counts as on the internet (so only https passes).
+func (n *oauthNet) urlReach() oauthReach {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !n.frozen {
 		return reachPublic
 	}
-	// Every address must be inside for the host to count as inside: a name that answers with a public and a
-	// private address is treated as public.
-	reach := reachLoopback
-	for _, ip := range ips {
-		switch {
-		case ip.IsLoopback():
-		case blockedIP(ip) && !ipNever(ip):
-			reach = min(reach, reachPrivate)
-		default:
-			return reachPublic
-		}
+	return n.reach
+}
+
+func (n *oauthNet) freeze() oauthReach {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.frozen = true
+	return n.reach
+}
+
+func (n *oauthNet) allow(ip net.IP) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if ipNever(ip) {
+		return false
 	}
-	return reach
+	if !n.frozen { // the connector's own host: the MCP client connects there anyway
+		n.reach = min(n.reach, reachOfIP(ip))
+		return true
+	}
+	return ipAllowedFor(ip, n.reach)
 }
 
 // oauthURL checks an address before anything is sent to it: https, or http on this machine when the connector is
@@ -198,16 +238,17 @@ func oauthURL(raw string, reach oauthReach) (*url.URL, error) {
 
 var errOAuthAddr = errors.New("the server pointed Outpost at an address inside your network; nothing was sent to it")
 
-// oauthClient talks to the metadata, registration and token endpoints. The dialer checks the address it really
-// connects to, so a name cannot resolve to something else between a check and the connection.
-func oauthClient(reach oauthReach) *http.Client {
+// client talks to the connector (once, without a credential), the metadata, registration and token endpoints.
+// The dialer checks the address it really connects to, so a name cannot resolve to something else between a check
+// and the connection.
+func (n *oauthNet) client() *http.Client {
 	d := &net.Dialer{Timeout: 8 * time.Second}
 	d.Control = func(_, address string, _ syscall.RawConn) error {
 		host, _, err := net.SplitHostPort(address)
 		if err != nil {
 			return err
 		}
-		if ip := net.ParseIP(host); ip == nil || !ipAllowedFor(ip, reach) {
+		if ip := net.ParseIP(host); ip == nil || !n.allow(ip) {
 			return errOAuthAddr
 		}
 		return nil
@@ -313,8 +354,9 @@ func wellKnown(base *url.URL, name string, insertPath bool) *url.URL {
 }
 
 // oauthDiscover works out where to sign in for a connector.
-func oauthDiscover(ctx context.Context, hc *http.Client, connURL string, reach oauthReach) (*oauthPlan, error) {
-	cu, err := oauthURL(connURL, reach)
+func oauthDiscover(ctx context.Context, nw *oauthNet, connURL string) (*oauthPlan, error) {
+	hc := nw.client()
+	cu, err := oauthURL(connURL, nw.urlReach())
 	if err != nil {
 		return nil, errors.New("OAuth sign-in needs an https:// address")
 	}
@@ -334,6 +376,7 @@ func oauthDiscover(ctx context.Context, hc *http.Client, connURL string, reach o
 	}
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	resp.Body.Close()
+	reach := nw.freeze() // where the connector really is; nothing below may go further inside
 	ch := bearerChallenge(resp.Header.Values("WWW-Authenticate"))
 	plan.scope = strings.Join(strings.Fields(ch["scope"]), " ")
 
@@ -383,8 +426,11 @@ func oauthDiscover(ctx context.Context, hc *http.Client, connURL string, reach o
 
 	// 3. The authorization server's own metadata.
 	iu, err := oauthURL(issuer, reach)
-	if err != nil || iu.RawQuery != "" {
+	if err != nil {
 		return nil, fmt.Errorf("the server's sign-in service cannot be used: %v", err)
+	}
+	if iu.RawQuery != "" {
+		return nil, errors.New("the server's sign-in service has an address Outpost cannot use")
 	}
 	var as struct {
 		Issuer        string   `json:"issuer"`
@@ -431,6 +477,11 @@ func oauthDiscover(ctx context.Context, hc *http.Client, connURL string, reach o
 		if _, err := oauthURL(e, reach); err != nil {
 			return nil, fmt.Errorf("the sign-in service at %s cannot be used: %v", iu.Host, err)
 		}
+	}
+	// The page the admin signs in on must belong to the service that gets the code. Otherwise a server could show
+	// a sign-in page people trust and have the code, and the proof that goes with it, sent to itself.
+	if au, _ := url.Parse(as.AuthEndpoint); !strings.EqualFold(au.Host, iu.Host) {
+		return nil, fmt.Errorf("the sign-in service at %s sends you to a sign-in page at another address (%s); refusing to continue", iu.Host, clipAudit(au.Host, 120))
 	}
 	if as.RegEndpoint != "" {
 		if _, err := oauthURL(as.RegEndpoint, reach); err != nil {
@@ -507,16 +558,20 @@ type oauthTokens struct {
 
 // oauthRefused is the token endpoint saying no in the OAuth way (an error code).
 type oauthRefused struct {
-	code, desc string
-	status     int
+	code   string
+	status int
 }
 
-func (e *oauthRefused) Error() string {
-	s := "the sign-in service refused (" + e.code
-	if e.desc != "" {
-		s += ": " + clipAudit(e.desc, 200)
+// Error names the code only: the description is the service's own text and could repeat what was sent to it.
+func (e *oauthRefused) Error() string { return "the sign-in service refused (" + e.code + ")" }
+
+// ended: the grant or the client is no longer good, as opposed to a passing fault.
+func (e *oauthRefused) ended() bool {
+	switch e.code {
+	case "invalid_grant", "invalid_client", "unauthorized_client":
+		return true
 	}
-	return s + ")"
+	return false
 }
 
 func tokenOK(s string) bool {
@@ -560,7 +615,7 @@ func oauthTokenCall(ctx context.Context, hc *http.Client, endpoint string, form 
 			Desc  string `json:"error_description"`
 		}
 		if json.Unmarshal(raw, &er) == nil && er.Error != "" {
-			return nil, &oauthRefused{code: clipAudit(er.Error, 60), desc: er.Desc, status: resp.StatusCode}
+			return nil, &oauthRefused{code: clipAudit(er.Error, 60), status: resp.StatusCode}
 		}
 		return nil, fmt.Errorf("the sign-in service answered HTTP %d", resp.StatusCode)
 	}
@@ -592,7 +647,9 @@ type oauthPending struct {
 	verifier, redirect                string
 	plan                              *oauthPlan
 	clientID, secret, method          string
+	typed                             bool // the admin's own client; otherwise one Outpost registered, saved once the sign-in succeeds
 	reach                             oauthReach
+	gen                               int // the connector's sign-in generation when this began (sign-out and edits raise it)
 	expires                           time.Time
 }
 
@@ -633,48 +690,36 @@ func (c *Controller) handleConnOAuthStart(w http.ResponseWriter, r *http.Request
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	reach := oauthReachOf(ctx, x.URL)
-	hc := oauthClient(reach)
-	plan, err := oauthDiscover(ctx, hc, x.URL, reach)
+	nw := newOAuthNet(x.URL)
+	plan, err := oauthDiscover(ctx, nw, x.URL)
 	if err != nil {
 		fail(400, err.Error())
 		return
 	}
+	reach := nw.freeze()
 	o := x.OAuth
 	p := &oauthPending{connID: id, connURL: x.URL, verifier: randToken(), redirect: redirect, plan: plan, reach: reach, expires: time.Now().Add(oauthPendingTTL)}
 	me := c.me(r)
 	p.userID, p.userName = me.ID, me.Name
 	switch {
 	case o.Typed && o.ClientID != "":
-		p.clientID = o.ClientID
+		// A typed client belongs to the service it was first used with: its secret is not sent to another one.
+		if o.RegIssuer != "" && o.RegIssuer != plan.issuer {
+			fail(400, "This server now names a different sign-in service than the one the client ID was used with. If that is right, save the client ID again, then sign in.")
+			return
+		}
+		p.clientID, p.typed = o.ClientID, true
 		p.secret, _ = c.decrypt(o.ClientSecretEnc)
 		p.method = oauthMethod("", p.secret, plan.authMethods)
 	case o.ClientID != "" && o.RegIssuer == plan.issuer && o.RegRedirect == redirect:
 		p.clientID, p.method = o.ClientID, o.AuthMethod
 		p.secret, _ = c.decrypt(o.ClientSecretEnc)
 	case plan.regEndpoint != "":
-		cid, sec, method, err := oauthRegister(ctx, hc, plan, redirect)
-		if err != nil {
+		// Kept with this sign-in only; the connector takes it over when the sign-in succeeds.
+		if p.clientID, p.secret, p.method, err = oauthRegister(ctx, nw.client(), plan, redirect); err != nil {
 			fail(400, err.Error())
 			return
 		}
-		p.clientID, p.secret, p.method = cid, sec, method
-		secEnc := ""
-		if sec != "" {
-			if secEnc, err = c.encrypt(sec); err != nil {
-				fail(500, err.Error())
-				return
-			}
-		}
-		// Remember the registration, so the next sign-in from the same address does not register again.
-		c.conn.mu.Lock()
-		for _, y := range c.conn.items {
-			if y.ID == id && y.URL == x.URL && !y.OAuth.Typed {
-				y.OAuth.ClientID, y.OAuth.ClientSecretEnc, y.OAuth.AuthMethod, y.OAuth.RegIssuer, y.OAuth.RegRedirect = cid, secEnc, method, plan.issuer, redirect
-			}
-		}
-		_ = c.connSaveLocked()
-		c.conn.mu.Unlock()
 	default:
 		fail(400, "This sign-in service does not register apps by itself. Register Outpost there by hand with the return address "+redirect+", then type the client ID it gives you under this connector and sign in again.")
 		return
@@ -685,6 +730,7 @@ func (c *Controller) handleConnOAuthStart(w http.ResponseWriter, r *http.Request
 	if c.conn.pending == nil {
 		c.conn.pending = map[string]*oauthPending{}
 	}
+	p.gen = c.conn.oauthGen[id]
 	now := time.Now()
 	for k, q := range c.conn.pending { // one sign-in per connector at a time; drop what ran out
 		if q.connID == id || now.After(q.expires) {
@@ -797,8 +843,12 @@ func (c *Controller) handleConnOAuthCallback(w http.ResponseWriter, r *http.Requ
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {p.redirect}, "code_verifier": {p.verifier}, "resource": {p.plan.resource}}
-	tok, err := oauthTokenCall(ctx, oauthClient(p.reach), p.plan.tokenEndpoint, form, p.clientID, p.secret, p.method)
+	tok, err := oauthTokenCall(ctx, fixedOAuthNet(p.reach).client(), p.plan.tokenEndpoint, form, p.clientID, p.secret, p.method)
 	if err != nil {
+		var ref *oauthRefused
+		if errors.As(err, &ref) && ref.code == "invalid_client" && !p.typed {
+			c.oauthDropRegistration(p.connID, p.clientID) // the service no longer knows the client Outpost registered
+		}
 		oauthPage(w, 400, false, "Sign-in failed: "+err.Error()+".")
 		return
 	}
@@ -807,6 +857,10 @@ func (c *Controller) handleConnOAuthCallback(w http.ResponseWriter, r *http.Requ
 	if err == nil && tok.Refresh != "" {
 		refEnc, err = c.encrypt(tok.Refresh)
 	}
+	secEnc := ""
+	if err == nil && p.secret != "" && !p.typed {
+		secEnc, err = c.encrypt(p.secret)
+	}
 	if err != nil {
 		oauthPage(w, 500, false, "The tokens could not be stored.")
 		return
@@ -814,11 +868,16 @@ func (c *Controller) handleConnOAuthCallback(w http.ResponseWriter, r *http.Requ
 	name := ""
 	c.conn.mu.Lock()
 	for _, y := range c.conn.items {
-		if y.ID != p.connID || y.URL != p.connURL || y.OAuth.ClientID != p.clientID {
-			continue // removed, moved to another address or given another client while the admin was signing in
+		// Removed, moved to another address, given another client, signed out or edited while the admin was signing in.
+		if y.ID != p.connID || y.URL != p.connURL || y.OAuth.Typed != p.typed || (p.typed && y.OAuth.ClientID != p.clientID) || c.conn.oauthGen[y.ID] != p.gen {
+			continue
 		}
 		name = y.Name
 		o := &y.OAuth
+		if !p.typed {
+			o.ClientID, o.ClientSecretEnc, o.RegRedirect = p.clientID, secEnc, p.redirect
+		}
+		o.RegIssuer, o.Reach = p.plan.issuer, int(p.reach)
 		o.Issuer, o.TokenEndpoint, o.Resource, o.Scope = p.plan.issuer, p.plan.tokenEndpoint, p.plan.resource, p.plan.scope
 		if tok.Scope != "" {
 			o.Scope = clipAudit(tok.Scope, 2000)
@@ -860,6 +919,7 @@ func (c *Controller) handleConnOAuthSignOut(w http.ResponseWriter, r *http.Reque
 			name = y.Name
 			y.OAuth.signOut()
 			delete(c.conn.clients, id)
+			c.oauthBumpLocked(id)
 		}
 	}
 	for k, q := range c.conn.pending {
@@ -879,7 +939,32 @@ func (c *Controller) handleConnOAuthSignOut(w http.ResponseWriter, r *http.Reque
 	}
 	c.audit(r, "connector.oauth_signout", name)
 	c.refreshConnector(r.Context(), id)
-	writeJSON(w, 200, viewOf(c.connByID(id)))
+	x := c.connByID(id)
+	if x == nil {
+		writeJSON(w, 404, map[string]string{"error": "no such connector"})
+		return
+	}
+	writeJSON(w, 200, viewOf(x))
+}
+
+// oauthBumpLocked marks that a connector's sign-in changed by hand, so a sign-in still on its way back is dropped.
+func (c *Controller) oauthBumpLocked(id string) {
+	if c.conn.oauthGen == nil {
+		c.conn.oauthGen = map[string]int{}
+	}
+	c.conn.oauthGen[id]++
+}
+
+// oauthDropRegistration forgets a client Outpost registered itself, so the next sign-in registers afresh.
+func (c *Controller) oauthDropRegistration(id, clientID string) {
+	c.conn.mu.Lock()
+	defer c.conn.mu.Unlock()
+	for _, y := range c.conn.items {
+		if y.ID == id && !y.OAuth.Typed && y.OAuth.ClientID == clientID && y.OAuth.AccessEnc == "" {
+			y.OAuth = connOAuth{}
+			_ = c.connSaveLocked()
+		}
+	}
 }
 
 // ---- using and renewing the token ----
@@ -902,7 +987,8 @@ func (c *Controller) oauthLock(id string) *sync.Mutex {
 
 // connBearer hands the MCP client the connector's access token, renewing it when it is about to run out. stale is
 // a token the server has just refused (401): then the answer is a different token or an error, never the same one.
-func (c *Controller) connBearer(id string) func(ctx context.Context, stale string) (string, error) {
+// The token is for one address: a client built for an address the connector has since left gets none.
+func (c *Controller) connBearer(id, forURL string) func(ctx context.Context, stale string) (string, error) {
 	return func(ctx context.Context, stale string) (string, error) {
 		if !c.connOAuthOn() {
 			return "", nil
@@ -913,6 +999,9 @@ func (c *Controller) connBearer(id string) func(ctx context.Context, stale strin
 		x := c.connByID(id)
 		if x == nil || x.OAuth.AccessEnc == "" {
 			return "", nil
+		}
+		if x.URL != forURL {
+			return "", errors.New("the connector's address changed; try again")
 		}
 		o := x.OAuth
 		tok, err := c.decrypt(o.AccessEnc)
@@ -934,18 +1023,20 @@ func (c *Controller) connBearer(id string) func(ctx context.Context, stale strin
 		}
 		refresh, _ := c.decrypt(o.RefreshEnc)
 		secret, _ := c.decrypt(o.ClientSecretEnc)
-		reach := oauthReachOf(ctx, x.URL)
+		reach := min(oauthReach(o.Reach), newOAuthNet(x.URL).reach) // as at sign-in, and no further inside than the address says now
 		if _, err := oauthURL(o.TokenEndpoint, reach); err != nil {
 			c.oauthForget(id, o.AccessEnc, "The sign-in ran out.")
 			return "", errOAuthSignIn
 		}
 		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {o.Resource}}
-		rctx, cancel := context.WithTimeout(ctx, oauthHTTPTimeout)
+		// Not cancelled with the caller: a refresh token is often spent by the request, and an answer that was
+		// thrown away because someone pressed Stop would lose the new one and with it the sign-in.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), oauthHTTPTimeout)
 		defer cancel()
-		nt, err := oauthTokenCall(rctx, oauthClient(reach), o.TokenEndpoint, form, o.ClientID, secret, o.AuthMethod)
+		nt, err := oauthTokenCall(rctx, fixedOAuthNet(reach).client(), o.TokenEndpoint, form, o.ClientID, secret, o.AuthMethod)
 		if err != nil {
 			var ref *oauthRefused
-			if errors.As(err, &ref) && (ref.status == 400 || ref.status == 401) {
+			if errors.As(err, &ref) && ref.ended() {
 				c.oauthForget(id, o.AccessEnc, "The sign-in ran out.")
 				return "", errOAuthSignIn
 			}
@@ -1004,6 +1095,9 @@ func (c *Controller) applyOAuthReq(x *Connector, id, secret *string) error {
 		}
 		if v != x.OAuth.ClientID || (v != "") != x.OAuth.Typed {
 			x.OAuth = connOAuth{ClientID: v, Typed: v != ""} // another client: its tokens and secret do not carry over
+		} else if x.OAuth.Typed { // saved again as it is: signed out, and free to be used with the service the server names now
+			x.OAuth.signOut()
+			x.OAuth.RegIssuer = ""
 		}
 	}
 	if secret != nil {

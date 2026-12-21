@@ -712,6 +712,7 @@ An admin adds outside MCP servers under **Settings > API keys > Connectors** (na
 - With **Everyone** on, people use the connector with the admin's sign-in, the same as with a header. There is no sign-in per person.
 - While the switch is off nothing of this runs: there is no Sign in button, the return address refuses every request, and a saved sign-in is kept but not sent. Local-only mode blocks sign-in services outside your network.
 - Outpost requires PKCE (S256) and `https://` for every address the server names (plain `http://` only when the connector itself runs on the controller), follows no redirects, and does not let a connector on the internet point it at addresses inside your network.
+- The sign-in page must be at the sign-in service's own address, the one that later receives the code. A server that names a sign-in page somewhere else is refused, so that it cannot show you a page you trust and collect the result itself. A client ID you typed is used only with the sign-in service it was first used with; if the server later names another one, save the client ID again to allow it.
 - Not supported: asking for more access in the middle of a chat (sign in again instead), client ID metadata documents, and sign-in services with a certificate your controller does not trust. Tested against stub servers only, not against real hosted servers.
 
 ### SSH servers: running commands on other machines
