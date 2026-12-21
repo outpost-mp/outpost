@@ -287,7 +287,7 @@ func settingsDefaults() map[string]any {
 		"github_updates": !d.GitHubUpdatesOff, "github_auto_install": d.GitHubAutoInstall,
 		"sandbox": effectiveSandbox(d.Sandbox, ""), "health_amber": healthAmberOf(d), "health_red": healthRedOf(d),
 		"llama_build": d.LlamaBuild, "llama_repo": d.LlamaRepo, "kv_cache": normKVMode(d.KVCache), "idle_unload": d.IdleUnload,
-		"memory_on": !d.MemoryOff, "memory_suggest": !d.MemorySuggestOff,
+		"memory_on": !d.MemoryOff, "memory_suggest": !d.MemorySuggestOff, "keep_calls": d.KeepCalls,
 	}
 }
 

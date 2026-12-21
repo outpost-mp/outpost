@@ -618,7 +618,7 @@ const SET_DEFAULT_FIELDS = {
   github_updates: 'set-ghupd', github_auto_install: 'set-ghauto',
   sandbox: 'set-sandbox', health_amber: 'set-health-amber', health_red: 'set-health-red',
   llama_build: 'set-llbuild', llama_repo: 'set-llrepo', kv_cache: 'set-kvcache', idle_unload: 'set-idle',
-  memory_on: 'set-mem-on', memory_suggest: 'set-mem-suggest',
+  memory_on: 'set-mem-on', memory_suggest: 'set-mem-suggest', keep_calls: 'set-calls',
 };
 const setSeg = (el) => el.matches('.nset-seg'); // a group of buttons (Phoning home), not a form field
 function setFieldValue(el) {
