@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -52,10 +53,11 @@ const (
 	routeQuestion   = "The owner wrote this message in a project chat that has several threads of work. Where does the message belong: in one of the existing threads, or somewhere new?"
 )
 
-var routeFixedOptions = map[string]string{
-	routeNewTask:    "New work that changes or adds files and fits none of the threads above",
-	routeNewThread:  "New review, investigation, research, comparison or design that fits none of the threads above (no file changes)",
-	routeAnswerHere: "A short question, a status question or small talk to answer directly, with no new work",
+// routeFixedOptions follow the threads, in this order, as in the probe.
+var routeFixedOptions = []DecideOption{
+	{Key: routeNewTask, Text: "New work that changes or adds files and fits none of the threads above"},
+	{Key: routeNewThread, Text: "New review, investigation, research, comparison or design that fits none of the threads above (no file changes)"},
+	{Key: routeAnswerHere, Text: "A short question, a status question or small talk to answer directly, with no new work"},
 }
 
 var decideCoolUntil atomic.Int64 // unix nanoseconds
@@ -69,6 +71,26 @@ var (
 )
 
 var errDecideNotReady = errors.New("the decision model is not on a node yet")
+
+// decideMinBuild is the first llama.cpp build whose server runs Nemotron 3.5 Decision (2026-12-12).
+const decideMinBuild = 13209
+
+// decideNodeOK says whether a node can run the decision model: a llama.cpp build new enough for it and
+// the RAM the catalog asks for (a CPU server beside whatever else the node runs).
+func decideNodeOK(h *Hello, model string) bool {
+	if h == nil || h.Runtime == nil {
+		return false
+	}
+	b, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(h.Runtime.Build), "b"))
+	if err != nil || b < decideMinBuild {
+		return false
+	}
+	need := uint64(10)
+	if ce := catalogEntry(model); ce != nil && ce.MinRAMGB > 0 {
+		need = uint64(ce.MinRAMGB)
+	}
+	return h.RAMBytes >= need<<30
+}
 
 // decideModelLocked is the decision model to use: the first ready catalog one, else any ready model whose
 // name says so. c.mu must be held.
@@ -103,7 +125,7 @@ func (c *Controller) decideAvailable() bool {
 
 // Decide asks the decision model one multiple-choice question on a node that already has it. When no node
 // has it yet, the model is copied to one in the background and errDecideNotReady returns at once.
-func (c *Controller) Decide(ctx context.Context, state, instructions string, options map[string]string) (*DecideOutput, error) {
+func (c *Controller) Decide(ctx context.Context, state, instructions string, options []DecideOption) (*DecideOutput, error) {
 	c.mu.Lock()
 	m := c.decideModelLocked()
 	c.mu.Unlock()
@@ -112,7 +134,7 @@ func (c *Controller) Decide(ctx context.Context, state, instructions string, opt
 	}
 	spec := DecideSpec{Model: m.Name, State: state, Instructions: instructions, Options: options}
 	if bad := checkDecideSpec(spec); bad != "" {
-		return nil, errors.New(bad)
+		return nil, errf("bad_request", false, "%s", bad)
 	}
 	id, err := c.auxNode(m, "job.decide")
 	if err != nil {
@@ -165,12 +187,13 @@ func (c *Controller) Decide(ctx context.Context, state, instructions string, opt
 		if err := json.Unmarshal(res.Output, &out); err != nil {
 			return nil, err
 		}
-		if _, ok := options[out.Choice]; !ok {
+		if !spec.keys()[out.Choice] {
 			return nil, errors.New("the decision model chose an answer that was not offered")
 		}
 		return &out, nil
 	case <-ctx.Done():
-		c.cancelJob(job.JobID)
+		// Stop waiting, but let the job finish on the node (it has its own limit): a cold server then
+		// finishes loading and the next message finds it ready.
 		return nil, ctx.Err()
 	}
 }
@@ -187,6 +210,7 @@ type routePick struct {
 type routeRun struct {
 	started time.Time
 	done    chan struct{}
+	owner   string     // the owner's message it is about; set before done closes
 	pick    *routePick // set before done closes; nil when there is no pick
 }
 
@@ -195,10 +219,10 @@ var routeRuns sync.Map // chat id -> *routeRun
 // routeQuestionFor builds the question for the owner's newest message in project chat ch: the state the
 // model reads and the options, with keys thread_1... mapped back to thread ids. ok is false when there is
 // nothing to decide (no owner message, or the newest message is Outpost's own).
-func (c *Controller) routeQuestionFor(p *Project, ch *Chat) (state string, options map[string]string, keys map[string]*Chat, ok bool) {
+func (c *Controller) routeQuestionFor(p *Project, ch *Chat) (state, owner string, options []DecideOption, keys map[string]*Chat, ok bool) {
 	text, auto := c.ownerAsk(ch.ID)
 	if auto != "" || strings.TrimSpace(text) == "" {
-		return "", nil, nil, false
+		return "", "", nil, nil, false
 	}
 	ch.mu.Lock()
 	uid, news := ch.Owner, ""
@@ -240,24 +264,21 @@ func (c *Controller) routeQuestionFor(p *Project, ch *Chat) (state string, optio
 	if len(rows) > maxThreadListed {
 		rows = rows[:maxThreadListed]
 	}
-	options = make(map[string]string, len(rows)+len(routeFixedOptions))
 	keys = map[string]*Chat{}
 	for i, r := range rows {
 		k := fmt.Sprintf("thread_%d", i+1)
-		d := r.title + " [" + r.state + "]"
+		d := clip(r.title, 120) + " [" + r.state + "]"
 		if r.last != "" {
 			d += ": " + clip(oneLine(r.last), routeThreadChars)
 		}
-		options[k], keys[k] = d, r.ch
+		options, keys[k] = append(options, DecideOption{Key: k, Text: d}), r.ch
 	}
-	for k, v := range routeFixedOptions {
-		options[k] = v
-	}
+	options = append(options, routeFixedOptions...)
 	if news != "" {
 		state = "Latest news in the project: " + clip(oneLine(news), routeNewsChars) + "\n"
 	}
 	state += "Owner's message in the project chat: " + clipRunes(strings.TrimSpace(text), routeStateChars)
-	return state, options, keys, true
+	return state, text, options, keys, true
 }
 
 // startRouteDecision asks the decision model, in the background, where the owner's newest message in the
@@ -272,15 +293,22 @@ func (c *Controller) startRouteDecision(p *Project, ch *Chat) {
 		if p == nil || ch.parentID() != "" || !c.decideAvailable() {
 			return
 		}
-		state, options, keys, ok := c.routeQuestionFor(p, ch)
+		state, owner, options, keys, ok := c.routeQuestionFor(p, ch)
 		if !ok {
 			return
 		}
+		run.owner = owner
 		ctx, cancel := context.WithDeadline(context.Background(), run.started.Add(routeDecideWait))
 		defer cancel()
 		out, err := c.Decide(ctx, state, routeQuestion, options)
 		if err != nil {
-			if !errors.Is(err, errDecideNotReady) {
+			var ei *ErrInfo
+			switch {
+			case errors.Is(err, errDecideNotReady):
+			case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ei) && ei.Code == "bad_request"):
+				// too slow this time (a cold start, another chat deciding) or this message was too long: no pick
+				log.Printf("routing model: no pick for chat %s: %v", ch.ID, err)
+			default:
 				log.Printf("routing model: no pick for chat %s: %v", ch.ID, err)
 				decideCoolDown()
 			}
@@ -298,7 +326,8 @@ func (c *Controller) startRouteDecision(p *Project, ch *Chat) {
 }
 
 // takeRouteDecision waits for the pick for chat id until routeDecideWait after it started, and forgets it.
-func (c *Controller) takeRouteDecision(id string) *routePick {
+// owner is the owner's message being answered: a pick about another message is never returned.
+func (c *Controller) takeRouteDecision(id, owner string) *routePick {
 	v, ok := routeRuns.LoadAndDelete(id)
 	if !ok {
 		return nil
@@ -307,16 +336,42 @@ func (c *Controller) takeRouteDecision(id string) *routePick {
 	if time.Since(run.started) > routeRunMaxAge {
 		return nil
 	}
-	wait := time.Until(run.started.Add(routeDecideWait))
-	if wait < 0 {
-		wait = 0
+	got := func() *routePick {
+		if run.pick == nil || run.owner != owner {
+			return nil
+		}
+		return run.pick
 	}
 	select {
-	case <-run.done:
-		return run.pick
-	case <-time.After(wait):
+	case <-run.done: // a pick that is already there is always taken, however late the answer is
+		return got()
+	default:
+	}
+	wait := time.Until(run.started.Add(routeDecideWait))
+	if wait <= 0 {
 		return nil
 	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-run.done:
+		return got()
+	case <-t.C:
+		return nil
+	}
+}
+
+// routeThreadOK says whether thread id is still one of the project's threads for the person of chat chatID.
+func (c *Controller) routeThreadOK(p *Project, chatID, id string) bool {
+	ch := c.getChat(chatID)
+	if ch == nil {
+		return false
+	}
+	ch.mu.Lock()
+	uid := ch.Owner
+	ch.mu.Unlock()
+	th, err := c.findThread(p, uid, id)
+	return err == nil && th.ID == id
 }
 
 // applyRoutePick corrects the chat model's blocks with a sure pick (see the top of this file). owner is the
@@ -328,14 +383,15 @@ func applyRoutePick(pk *routePick, owner string, asks []string, threads []thread
 	sure := fmt.Sprintf("%.0f%%", 100*pk.conf)
 	switch pk.choice {
 	case "thread":
-		if len(sends) > 0 {
-			return asks, threads, sends, "" // the chat model already sent something to a thread: its choice stands
+		if len(sends) > 0 || len(asks)+len(threads) > 1 {
+			// the chat model already sent something to a thread, or started several things: its choice stands
+			return asks, threads, sends, ""
 		}
 		msg := strings.TrimSpace(owner)
 		switch {
-		case len(asks) == 1 && len(threads) == 0:
+		case len(asks) == 1:
 			msg = strings.TrimSpace(asks[0])
-		case len(asks) == 0 && len(threads) == 1:
+		case len(threads) == 1:
 			msg = strings.TrimSpace(threads[0].brief)
 		}
 		if msg == "" {
@@ -344,12 +400,10 @@ func applyRoutePick(pk *routePick, owner string, asks []string, threads []thread
 		send := toThreadBlock{ref: pk.threadID, message: clip(msg, maxChatMsgChars)}
 		what := ""
 		switch {
-		case len(asks) > 0 && len(threads) > 0:
-			what = "instead of starting " + countOf(len(asks), "task") + " and " + countOf(len(threads), "thread")
 		case len(asks) > 0:
-			what = "instead of starting " + countOf(len(asks), "task")
+			what = "instead of starting a task"
 		case len(threads) > 0:
-			what = "instead of starting " + countOf(len(threads), "new thread")
+			what = "instead of starting a new thread"
 		}
 		note := fmt.Sprintf("Sent your message to the thread %q %s: the routing model is %s sure it belongs there.", pk.title, what, sure)
 		if what == "" {

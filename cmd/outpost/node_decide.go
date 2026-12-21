@@ -30,12 +30,27 @@ const (
 )
 
 // DecideSpec is the spec of a job with kind "decide": one multiple-choice question about State.
-// Options maps each answer to its description.
+// Options are the answers in the order the model reads them (the order can change its probabilities).
 type DecideSpec struct {
-	Model        string            `json:"model"`
-	State        string            `json:"state"`
-	Instructions string            `json:"instructions"`
-	Options      map[string]string `json:"options"`
+	Model        string         `json:"model"`
+	State        string         `json:"state"`
+	Instructions string         `json:"instructions"`
+	Options      []DecideOption `json:"options"`
+}
+
+// DecideOption is one answer: its key and an optional description.
+type DecideOption struct {
+	Key  string `json:"key"`
+	Text string `json:"text,omitempty"`
+}
+
+// keys is the set of option keys.
+func (s DecideSpec) keys() map[string]bool {
+	k := make(map[string]bool, len(s.Options))
+	for _, o := range s.Options {
+		k[o.Key] = true
+	}
+	return k
 }
 
 // DecideOutput is the result of a "decide" job.
@@ -65,11 +80,16 @@ func checkDecideSpec(s DecideSpec) string {
 		return "decide spec needs between 2 and 32 options"
 	}
 	n := len(s.State) + len(s.Instructions)
-	for k, v := range s.Options {
-		if strings.TrimSpace(k) == "" {
+	seen := map[string]bool{}
+	for _, o := range s.Options {
+		if strings.TrimSpace(o.Key) == "" {
 			return "decide spec has an empty option name"
 		}
-		n += len(k) + len(v)
+		if seen[o.Key] {
+			return "decide spec names an option twice"
+		}
+		seen[o.Key] = true
+		n += len(o.Key) + len(o.Text)
 	}
 	if n > decideMaxChars {
 		return "decide spec is too long"
@@ -79,7 +99,7 @@ func checkDecideSpec(s DecideSpec) string {
 
 // parseDecide reads llama-server's /v1/systemone answer to the question "q". The choice must be one of the
 // options and every probability must be for an option.
-func parseDecide(raw []byte, options map[string]string) (*DecideOutput, error) {
+func parseDecide(raw []byte, options map[string]bool) (*DecideOutput, error) {
 	var r struct {
 		Answers map[string]struct {
 			Choice        string             `json:"choice"`
@@ -120,16 +140,25 @@ func (e *embedMgr) decideOne(ctx context.Context, spec DecideSpec) (*DecideOutpu
 	if ei != nil {
 		return nil, ei
 	}
-	crit := make(map[string]any, len(spec.Options))
-	for k, v := range spec.Options {
-		if v == "" {
-			crit[k] = nil
-		} else {
-			crit[k] = v
+	// criteria is written by hand to keep the options in order (a Go map would be sorted by key).
+	var crit bytes.Buffer
+	crit.WriteByte('{')
+	for i, o := range spec.Options {
+		if i > 0 {
+			crit.WriteByte(',')
 		}
+		k, _ := json.Marshal(o.Key)
+		v := []byte("null")
+		if o.Text != "" {
+			v, _ = json.Marshal(o.Text)
+		}
+		crit.Write(k)
+		crit.WriteByte(':')
+		crit.Write(v)
 	}
+	crit.WriteByte('}')
 	body, _ := json.Marshal(map[string]any{"model": spec.Model, "state": spec.State,
-		"questions": map[string]any{"q": map[string]any{"type": "choice", "instructions": spec.Instructions, "criteria": crit}}})
+		"questions": map[string]any{"q": map[string]any{"type": "choice", "instructions": spec.Instructions, "criteria": json.RawMessage(crit.Bytes())}}})
 	cctx, cancel := context.WithTimeout(ctx, decideCallMax)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(cctx, "POST", "http://127.0.0.1:"+strconv.Itoa(port)+"/v1/systemone", bytes.NewReader(body))
@@ -162,7 +191,7 @@ func (e *embedMgr) decideOne(ctx context.Context, spec DecideSpec) (*DecideOutpu
 		}
 		return nil, errf("bad_request", false, "the decision model refused the question: %s", clip(msg, 300))
 	}
-	out, perr := parseDecide(raw, spec.Options)
+	out, perr := parseDecide(raw, spec.keys())
 	if perr != nil {
 		return nil, errf("internal", true, "%v", perr)
 	}

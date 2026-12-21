@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,7 +20,7 @@ import (
 var fakeDecide atomic.Pointer[func(JobDispatch) JobResult]
 
 func TestParseDecide(t *testing.T) {
-	opts := map[string]string{"a": "first", "b": ""}
+	opts := map[string]bool{"a": true, "b": true}
 	got, err := parseDecide([]byte(`{"answers":{"q":{"type":"choice","choice":"b","probabilities":{"a":0.1,"b":0.9},"confidence":0.8}}}`), opts)
 	if err != nil || got.Choice != "b" || got.Confidence != 0.8 || got.Probabilities["b"] != 0.9 {
 		t.Fatalf("got %+v, %v", got, err)
@@ -55,21 +56,22 @@ func TestDecideServerArgs(t *testing.T) {
 }
 
 func TestCheckDecideSpec(t *testing.T) {
-	ok := DecideSpec{Model: "m", State: "s", Instructions: "q", Options: map[string]string{"a": "", "b": "x"}}
+	ok := DecideSpec{Model: "m", State: "s", Instructions: "q", Options: []DecideOption{{Key: "a"}, {Key: "b", Text: "x"}}}
 	if bad := checkDecideSpec(ok); bad != "" {
 		t.Fatal(bad)
 	}
-	many := map[string]string{}
+	var many []DecideOption
 	for i := 0; i < 40; i++ {
-		many[strings.Repeat("o", i+1)] = ""
+		many = append(many, DecideOption{Key: strings.Repeat("o", i+1)})
 	}
 	for _, s := range []DecideSpec{
 		{State: "s", Instructions: "q", Options: ok.Options},
 		{Model: "m", Instructions: "q", Options: ok.Options},
 		{Model: "m", State: "s", Options: ok.Options},
-		{Model: "m", State: "s", Instructions: "q", Options: map[string]string{"a": ""}},
+		{Model: "m", State: "s", Instructions: "q", Options: []DecideOption{{Key: "a"}}},
+		{Model: "m", State: "s", Instructions: "q", Options: []DecideOption{{Key: "a"}, {Key: "a"}}},
 		{Model: "m", State: "s", Instructions: "q", Options: many},
-		{Model: "m", State: "s", Instructions: "q", Options: map[string]string{"a": "", " ": ""}},
+		{Model: "m", State: "s", Instructions: "q", Options: []DecideOption{{Key: "a"}, {Key: " "}}},
 		{Model: "m", State: strings.Repeat("x", decideMaxChars), Instructions: "q", Options: ok.Options},
 	} {
 		if checkDecideSpec(s) == "" {
@@ -103,13 +105,18 @@ func TestApplyRoutePick(t *testing.T) {
 	}
 	// A task the chat model started for a message that continues a thread goes to the thread instead.
 	a, ts, s, note = applyRoutePick(th, owner, []string{"Make the race job faster"}, nil, nil)
-	if len(a) != 0 || len(ts) != 0 || len(s) != 1 || s[0].ref != "chat_t" || s[0].message != "Make the race job faster" || !strings.Contains(note, "instead of starting 1 task") {
+	if len(a) != 0 || len(ts) != 0 || len(s) != 1 || s[0].ref != "chat_t" || s[0].message != "Make the race job faster" || !strings.Contains(note, "instead of starting a task") {
 		t.Fatalf("task -> thread: %v %v %+v %q", a, ts, s, note)
 	}
 	// A new thread likewise, with its brief.
 	a, ts, s, note = applyRoutePick(th, owner, nil, []threadBlock{{title: "CI", brief: "Look at the race job"}}, nil)
 	if len(s) != 1 || s[0].message != "Look at the race job" || len(ts) != 0 || !strings.Contains(note, "new thread") {
 		t.Fatalf("thread -> thread: %v %v %+v %q", a, ts, s, note)
+	}
+	// Several things started: the chat model's choice stands.
+	a, ts, s, note = applyRoutePick(th, owner, []string{"t1", "t2"}, nil, nil)
+	if len(a) != 2 || len(s) != 0 || note != "" {
+		t.Fatalf("several blocks replaced: %v %+v %q", a, s, note)
 	}
 	// Nothing started: the owner's message is passed on.
 	_, _, s, note = applyRoutePick(th, owner, nil, nil, nil)
@@ -149,11 +156,11 @@ func TestProjectChatRoutingModel(t *testing.T) {
 	defer func() { threadReportWindow = old }()
 	decideCoolUntil.Store(0)
 	defer decideCoolUntil.Store(0)
-	c, _, main, ths, _ := projectWithThreads(t, "Review the README", "Speed test")
+	c, p, main, ths, _ := projectWithThreads(t, "Review the README", "Speed test")
 	const dm = "nemotron-3.5-decision-8b-q4"
 	c.mu.Lock()
 	c.models[dm] = &ModelRec{Name: dm, Status: "ready"}
-	c.nodes["n"].Hello = &Hello{Runtime: &RuntimeInfo{}, Features: []string{"job.decide"}, Models: []ModelInfo{{Name: dm}}}
+	c.nodes["n"].Hello = &Hello{Runtime: &RuntimeInfo{Build: "b13560"}, RAMBytes: 32 << 30, Features: []string{"job.decide"}, Models: []ModelInfo{{Name: dm}}}
 	c.mu.Unlock()
 	conf := atomic.Value{}
 	conf.Store(0.93)
@@ -169,10 +176,13 @@ func TestProjectChatRoutingModel(t *testing.T) {
 			return JobResult{Status: "failed", Error: errf("internal", true, "boom")}
 		}
 		pick := ""
-		for k, v := range spec.Options {
-			if strings.HasPrefix(v, "Speed test") {
-				pick = k
+		for _, o := range spec.Options {
+			if strings.HasPrefix(o.Text, "Speed test") {
+				pick = o.Key
 			}
+		}
+		if n := len(spec.Options); n != 5 || spec.Options[n-3].Key != routeNewTask || spec.Options[n-1].Key != routeAnswerHere {
+			return JobResult{Status: "failed", Error: errf("bad_request", false, "threads first, then the fixed answers")}
 		}
 		out, _ := json.Marshal(DecideOutput{Model: dm, Choice: pick, Confidence: conf.Load().(float64)})
 		return JobResult{Status: "succeeded", Output: out}
@@ -209,6 +219,9 @@ func TestProjectChatRoutingModel(t *testing.T) {
 	if got.From != threadFrom || got.Text != "the race job is the slow one, about 14 min" {
 		t.Fatalf("thread got %+v", got)
 	}
+	if !c.routeThreadOK(p, main.ID, speed.ID) || c.routeThreadOK(p, main.ID, "chat_gone") {
+		t.Fatal("routeThreadOK")
+	}
 	// Unsure: nothing is passed on.
 	conf.Store(0.5)
 	before = count(speed)
@@ -233,13 +246,15 @@ func TestProjectChatRoutingModel(t *testing.T) {
 // build without decision support gives a clear error.
 func TestDecideOneRequest(t *testing.T) {
 	var body map[string]any
+	var rawBody []byte
 	status := 200
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/systemone" || r.Header.Get("Authorization") != "Bearer k" {
 			w.WriteHeader(404)
 			return
 		}
-		json.NewDecoder(r.Body).Decode(&body)
+		rawBody, _ = io.ReadAll(r.Body)
+		json.Unmarshal(rawBody, &body)
 		w.WriteHeader(status)
 		if status != 200 {
 			w.Write([]byte(`{"error":{"message":"model is not a decision model"}}`))
@@ -251,7 +266,7 @@ func TestDecideOneRequest(t *testing.T) {
 	u, _ := url.Parse(srv.URL)
 	port, _ := strconv.Atoi(u.Port())
 	e := &embedMgr{decide: true, cmd: &exec.Cmd{}, exited: make(chan struct{}), port: port, model: "m", key: "k"}
-	spec := DecideSpec{Model: "m", State: "msg", Instructions: "where?", Options: map[string]string{"a": "", "b": "thread b"}}
+	spec := DecideSpec{Model: "m", State: "msg", Instructions: "where?", Options: []DecideOption{{Key: "z"}, {Key: "b", Text: "thread b"}, {Key: "a"}}}
 	out, ei := e.decideOne(context.Background(), spec)
 	if ei != nil || out.Choice != "b" || out.Confidence != 0.9 || out.Model != "m" {
 		t.Fatalf("%+v %v", out, ei)
@@ -261,8 +276,62 @@ func TestDecideOneRequest(t *testing.T) {
 	if body["state"] != "msg" || q["type"] != "choice" || q["instructions"] != "where?" || crit["a"] != nil || crit["b"] != "thread b" {
 		t.Fatalf("request %v", body)
 	}
+	if !strings.Contains(string(rawBody), `"criteria":{"z":null,"b":"thread b","a":null}`) {
+		t.Fatalf("options must keep their order: %s", rawBody)
+	}
 	status = 501
 	if _, ei = e.decideOne(context.Background(), spec); ei == nil || !strings.Contains(ei.Message, "b13209") {
 		t.Fatalf("501: %v", ei)
+	}
+}
+
+func TestTakeRouteDecision(t *testing.T) {
+	c := &Controller{}
+	pk := &routePick{choice: routeNewThread, conf: 0.9}
+	done := make(chan struct{})
+	close(done)
+	// A pick that is ready is taken even when the answer came long after the wait.
+	routeRuns.Store("c1", &routeRun{started: time.Now().Add(-time.Minute), done: done, owner: "hi", pick: pk})
+	if got := c.takeRouteDecision("c1", "hi"); got != pk {
+		t.Fatal("ready pick dropped")
+	}
+	if c.takeRouteDecision("c1", "hi") != nil {
+		t.Fatal("a pick is taken once")
+	}
+	// A pick about another message is never used.
+	routeRuns.Store("c2", &routeRun{started: time.Now(), done: done, owner: "old", pick: pk})
+	if c.takeRouteDecision("c2", "new") != nil {
+		t.Fatal("stale pick applied")
+	}
+	// Not ready and the wait is over: no pick, no waiting.
+	routeRuns.Store("c3", &routeRun{started: time.Now().Add(-time.Minute), done: make(chan struct{})})
+	t0 := time.Now()
+	if c.takeRouteDecision("c3", "x") != nil || time.Since(t0) > time.Second {
+		t.Fatal("waited past the deadline")
+	}
+	// Too old.
+	routeRuns.Store("c4", &routeRun{started: time.Now().Add(-time.Hour), done: done, owner: "hi", pick: pk})
+	if c.takeRouteDecision("c4", "hi") != nil {
+		t.Fatal("old pick applied")
+	}
+}
+
+func TestDecideNodeOK(t *testing.T) {
+	const dm = "nemotron-3.5-decision-8b-q4"
+	big := uint64(32) << 30
+	for _, tc := range []struct {
+		h    *Hello
+		want bool
+	}{
+		{nil, false},
+		{&Hello{RAMBytes: big}, false},
+		{&Hello{RAMBytes: big, Runtime: &RuntimeInfo{Build: "b13208"}}, false},
+		{&Hello{RAMBytes: big, Runtime: &RuntimeInfo{Build: "custom"}}, false},
+		{&Hello{RAMBytes: big, Runtime: &RuntimeInfo{Build: "b13209"}}, true},
+		{&Hello{RAMBytes: 4 << 30, Runtime: &RuntimeInfo{Build: "b13600"}}, false},
+	} {
+		if got := decideNodeOK(tc.h, dm); got != tc.want {
+			t.Errorf("%+v: got %v", tc.h, got)
+		}
 	}
 }
