@@ -669,7 +669,7 @@ function histBox(n) {
   const lead = histRange === '1h' ? `Last ${span < 59 ? span + ' min' : 'hour'} · 30-second averages` : histRange === '24h' ? 'Last 24 hours · 5-minute averages' : 'Last 7 days · 5-minute averages';
   const rows = Object.keys(HIST_SERIES).filter((k) => histHas(pts, k)).map((k) => {
     const vs = pts.map((p) => p[k]).filter((v) => v >= 0);
-    return `<div class="hist-row"><span class="k">${HIST_SERIES[k].label}</span>${spark(pts, k, 30)}<span class="v">${histFmt(k, histLast(pts, k))}<span class="sub"> · ${histFmt(k, Math.min(...vs))}–${histFmt(k, Math.max(...vs))}</span></span></div>`;
+    return `<div class="hist-row"><span class="k">${HIST_SERIES[k].label}</span>${spark(pts, k, 30)}<span class="v">${histFmt(k, histLast(pts, k))}${histFmt(k, Math.min(...vs)) === histFmt(k, Math.max(...vs)) ? '' : `<span class="sub"> · ${histFmt(k, Math.min(...vs))}–${histFmt(k, Math.max(...vs))}</span>`}</span></div>`;
   }).join('');
   return `<div class="hist-box" data-hist-node="${esc(n.id)}"><div class="sub">${sw} ${lead} · latest, then the range</div>${rows}</div>`;
 }
