@@ -296,7 +296,7 @@ async function saveSettings(body, msg) {
 // Asked once, when the first cloud key is saved: money should have a limit before the first task, not after the bill.
 async function askMonthlyCap() {
   if (!settings || settings.monthly_cap_usd > 0 || settings.monthly_cap_asked) return;
-  const v = await askText('Set a monthly cap for cloud models?', '25', { ok: 'Set cap', no: 'No cap', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time under Spending.' });
+  const v = await askText('Set a monthly cap for cloud models?', '25', { ok: 'Set cap', no: 'No cap', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time under Usage.' });
   const n = v === null ? 0 : Number(String(v).replace(/^\$/, ''));
   try {
     const cap = Number.isFinite(n) && n > 0 ? n : 0;

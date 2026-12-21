@@ -156,7 +156,7 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, c.prefsView(me.ID))
 			return
 		}
-		writeJSON(w, 409, map[string]string{"error": "there are no accounts yet; use Settings → Cluster for the defaults"})
+		writeJSON(w, 409, map[string]string{"error": "there are no accounts yet; the cluster-wide planner and task instructions are under Settings → Tasks"})
 		return
 	}
 	set := func(dst **string, src *string, clip func(string) string) {
