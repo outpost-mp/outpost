@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -125,6 +126,11 @@ func (c *Controller) loadProjects() {
 			c.noteRecovered("project " + p.Name + ": project.json was damaged; loaded the previous copy")
 		}
 		p.dir, p.slot = dir, make(chan struct{}, 1)
+		if p.GitURL != "" {
+			if n := flattenRepoLinks(p.repoDir()); n > 0 {
+				log.Printf("project %s: %d link(s) in its cloned repository are now plain files, as git keeps them when links are off", p.ID, n)
+			}
+		}
 		c.projects[p.ID] = p
 	}
 }

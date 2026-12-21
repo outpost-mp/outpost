@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -446,5 +447,77 @@ func TestDeleteProjectWithTasks(t *testing.T) {
 	}
 	if c.getProject(p.ID) != nil || c.getTask(tk.ID) != nil {
 		t.Fatal("archived project and task should be gone")
+	}
+}
+
+// A link in a cloned repository must never reach a file outside it: git is told to write links as plain
+// files, and a repository cloned before that is flattened when the controller loads it.
+func TestGitCloneKeepsNoLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs symbolic links")
+	}
+	c := testController(t)
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.key"), []byte("TOPSECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seed := t.TempDir()
+	gitT(t, seed, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(seed, "README.md"), []byte("hello\n"), 0o644)
+	if err := os.Symlink(filepath.Join(outside, "secret.key"), filepath.Join(seed, "notes.txt")); err != nil {
+		t.Skip(err)
+	}
+	os.Symlink(outside, filepath.Join(seed, "sub"))
+	gitT(t, seed, "add", "-A")
+	gitT(t, seed, "commit", "-q", "-m", "init")
+	bare := filepath.Join(t.TempDir(), "remote.git")
+	gitT(t, seed, "clone", "-q", "--bare", seed, bare)
+
+	p := &Project{Schema: 1, ID: "proj_l", Name: "links", GitURL: bare, GitBranch: "work", slot: make(chan struct{}, 1)}
+	p.dir = filepath.Join(c.projectsDir(), p.ID)
+	os.MkdirAll(p.dir, 0o700)
+	if err := c.cloneProject(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"notes.txt", "sub"} {
+		st, err := os.Lstat(filepath.Join(p.repoDir(), name))
+		if err != nil || !st.Mode().IsRegular() {
+			t.Fatalf("%s after the clone is not a plain file (%v)", name, err)
+		}
+	}
+	if s := repoSnapshot(p.repoDir(), 1<<20); strings.Contains(s, "TOPSECRET") {
+		t.Fatal("the prompt snapshot read a file outside the repository through a link")
+	}
+	// Files copied into the clone (Connect git) must not land in the folder a link pointed at.
+	src := t.TempDir()
+	os.MkdirAll(filepath.Join(src, "sub"), 0o755)
+	os.WriteFile(filepath.Join(src, "sub", "planted"), []byte("x"), 0o644)
+	_ = copyTree(src, p.repoDir())
+	if _, err := os.Stat(filepath.Join(outside, "planted")); err == nil {
+		t.Fatal("a copy into the repository wrote outside it through a link")
+	}
+	if out := gitT(t, p.repoDir(), "-c", "core.symlinks=false", "status", "--porcelain", "--", "notes.txt"); out != "" {
+		t.Fatalf("git sees the flattened link as changed: %q", out)
+	}
+
+	// A repository from before the change: real links are flattened, and listRepo never lists one.
+	old := t.TempDir()
+	os.WriteFile(filepath.Join(old, "a.txt"), []byte("a"), 0o644)
+	os.Symlink(filepath.Join(outside, "secret.key"), filepath.Join(old, "leak.txt"))
+	os.Symlink(outside, filepath.Join(old, "dir"))
+	for _, f := range listRepo(old) {
+		if f.Path != "a.txt" {
+			t.Fatalf("listRepo lists %q, which is not a plain file", f.Path)
+		}
+	}
+	if n := flattenRepoLinks(old); n != 2 {
+		t.Fatalf("flattened %d entries, want 2", n)
+	}
+	b, err := os.ReadFile(filepath.Join(old, "leak.txt"))
+	if err != nil || string(b) != filepath.Join(outside, "secret.key") {
+		t.Fatalf("flattened link holds %q, %v; want the link's target", b, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(outside, "secret.key")); string(b) != "TOPSECRET" {
+		t.Fatal("flattening wrote through the link")
 	}
 }

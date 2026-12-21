@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -142,7 +143,10 @@ func gitEnv(base []string, dir, user, token, keyFile string) []string {
 	// Per-call config. Hooks and the fsmonitor setting can name programs, and
 	// a repo's files are written by models and by people the project is shared
 	// with, so neither may run on the controller.
-	cfg := [][2]string{{"core.hooksPath", os.DevNull}, {"core.fsmonitor", "false"}, {"credential.helper", ""}}
+	// core.symlinks=false: git writes a link in the repository as a small plain file holding the link's
+	// target, as it does on file systems without links. A link in a cloned repository could point at any
+	// file or folder of the controller, and everything that reads or copies the repository would follow it.
+	cfg := [][2]string{{"core.hooksPath", os.DevNull}, {"core.fsmonitor", "false"}, {"credential.helper", ""}, {"core.symlinks", "false"}}
 	if token != "" {
 		if user == "" {
 			user = "x-access-token"
@@ -190,6 +194,7 @@ func (c *Controller) cloneProject(ctx context.Context, p *Project) error {
 	if _, err := c.git(ctx, p, p.dir, "clone", "--quiet", "--", p.GitURL, p.repoDir()); err != nil {
 		return err
 	}
+	defer flattenRepoLinks(p.repoDir()) // git made none (core.symlinks is off); this is the second lock on the same door
 	base, err := c.git(ctx, p, p.repoDir(), "symbolic-ref", "--short", "HEAD")
 	if err != nil {
 		return err
@@ -374,4 +379,42 @@ func gitRemoteHost(u string) string {
 		return m[1]
 	}
 	return ""
+}
+
+// flattenRepoLinks replaces every link in a project's repository (outside .git) with a plain file that
+// holds the link's target, which is how git itself stores a link when core.symlinks is off, so git sees
+// no change. Anything else that is not a file or a folder (a pipe, a device) is removed. It returns how
+// many entries it changed. Repositories cloned before core.symlinks was switched off may hold real
+// links; loadProjects runs this once over each of them.
+func flattenRepoLinks(repo string) int {
+	n := 0
+	_ = filepath.WalkDir(repo, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		switch {
+		case d.Type().IsRegular():
+		case d.Type()&fs.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				target = ""
+			}
+			// The new file is renamed over the link, so the link itself is replaced and never followed.
+			if writeFileAtomic(p, []byte(target), 0o644) != nil {
+				_ = os.Remove(p)
+			}
+			n++
+		default:
+			_ = os.Remove(p)
+			n++
+		}
+		return nil
+	})
+	return n
 }
