@@ -1,0 +1,170 @@
+# Troubleshooting
+
+What to do when installing, joining a node, loading a model or a first chat does not work. Find the step or the
+message you see; each entry says the likely cause and the fix. For the normal path, see
+[Getting started](getting-started.md).
+
+Part of the [Outpost user guide](USER-GUIDE.md).
+
+## Where to look first
+
+| What | Where |
+| --- | --- |
+| Controller log | `journalctl -u outpost-controller -f` on the controller |
+| Node log, Linux | `journalctl -u outpost-node -f` on the node, or **Logs** in the node's details on the Nodes page |
+| Node log, Windows | `C:\ProgramData\outpost\node\node.log`, or **Logs** in the node's details |
+| Node log, macOS | `/Library/Application Support/outpost/node/node.log`, or **Logs** in the node's details |
+| Node run by the controller itself | `local-node/node.log` in the controller's data folder (`/var/lib/outpost/controller`) |
+| Check one machine | `outpost doctor --controller https://192.0.2.10:8443` on that machine: data folder, disk, whether the controller answers, its certificate, the clock, port 8444, CPU, RAM, GPU and Vulkan. On a Linux node that has joined, run it without `sudo` (or pass `--data ~/.outpost/node`) so it reads the node's own folder |
+| Check every node | **Check cluster** on the Nodes page: a short model call, a command (if allowed), the file-sharing port, disk, clock, version and llama.cpp build of every online node, with a fix for each problem |
+| Version | `outpost version` on any machine; the sidebar shows the controller's |
+
+## Installing the controller
+
+**`sha256sum: WARNING: 1 computed checksum did NOT match`, or `curl: (22) ... 404`.** The download was cut short, or
+the release was replaced while you downloaded it. Run the line again. A mismatch that stays is worth a bug report:
+do not install that file.
+
+**`install currently supports Linux with systemd`** or **`systemctl not found`.** The controller installs as a
+service only on Linux with systemd. On macOS, Windows or Linux without systemd, run it in the foreground with
+`outpost controller` (add `--data DIR` to choose its folder) and start it however that system starts programs.
+
+**`install needs root`.** Run the command with `sudo`.
+
+**`This machine cannot confine the service`.** Some containers cannot set up the service's file-system
+confinement (an unprivileged Proxmox LXC container without "nesting"). The controller is installed anyway,
+without confinement. To have it confined, turn on nesting for the container and run the install line again.
+
+**The `Web UI:` address is wrong** (another network card, a VPN address, `<this-machine's-IP>`). Run the install
+again with `--advertise https://HOST:8443`, using an address or DNS name every node can reach. Do this before adding
+nodes: a node remembers the address it joined with.
+
+## The web UI
+
+**The page does not open at all.** In order:
+1. Use `https://`, not `http://`, and the port the install printed (8443 unless you passed `--listen`).
+2. On the controller, `systemctl status outpost-controller` should say `active (running)`. If not, read the end of
+   `journalctl -u outpost-controller`.
+3. If the controller has a firewall, open the port: `sudo ufw allow 8443/tcp`, or
+   `sudo firewall-cmd --permanent --add-port=8443/tcp && sudo firewall-cmd --reload`. The installer does not open it.
+4. From the browser's machine, `curl -k https://192.0.2.10:8443/` should print HTML. If it times out, something
+   between the two machines (a router, a VLAN rule, a cloud security group) blocks the port.
+
+**"Your connection is not private" or "Potential Security Risk Ahead".** Expected: the controller makes its own
+certificate. Continue past the warning (Advanced, then proceed or accept). To stop the warning, install a
+certificate your browsers trust under Settings → Security and tokens, or in the last setup step.
+
+**"This address is not allowed to do first-run setup".** Only private and local network addresses may choose the
+first password, so a controller on a public server is not taken over by whoever finds it first. Open the web UI
+from your local network, or run the install line again with `--setup-allow-from 203.0.113.7` (your address; a
+range such as `203.0.113.0/24` works, or `any`). This applies only until a password exists.
+
+**Someone else set the password, or you forgot it.** On the controller run `sudo outpost reset-password`. Type a
+new password, or leave it blank to choose one in the web UI again (open it right away). It restarts the service and
+signs everyone out. `--user NAME` resets one person's password when there are several accounts.
+
+**"Too many failed sign-ins" when signing in.** After 10 wrong passwords for one name from one address in 15 minutes, that name is
+blocked at that address for 15 minutes. Wait, or use `sudo outpost reset-password`.
+
+## Adding a node
+
+**The copy button does nothing, or a browser add-on says it blocked a "ClickFix" attack.** Some add-ons block copying
+commands that look like web-to-shell attacks. Open **Other ways** in the Add node dialog: **Download** the program
+for the node and run the short `install node --join` command shown there instead.
+
+**The `curl ... | sh` line prints nothing and nothing is installed.** The script was not served. Run the `curl` part
+on its own without `| sh` to see why:
+- `curl: (22) The requested URL returned error: 401`: the code was already used or is older than an hour. Codes work
+  once. Open **Add node** again (or click **New code**) and paste the new command.
+- `curl: (22) ... 403`: the node's address is not a private or local network address. Run the controller install
+  again with `--setup-allow-from` naming the node's address or range, or copy the program to the node yourself (see
+  [Getting started](getting-started.md#5-add-a-node)).
+- `curl: (7) Failed to connect` or `curl: (28) ... timed out`: the node cannot reach the controller. Check the
+  address in the command (it is the controller's advertised address, see above) and port 8443 on the controller's
+  firewall. `outpost doctor --controller https://192.0.2.10:8443`, run on the node with a copied program, says which
+  part fails.
+- `curl: (90) SSL: public key does not match pinned public key`: the controller's certificate changed after the
+  command was made. Open **Add node** again for a fresh command.
+
+**"The controller has no release for linux-arm64"** (or another system). The controller could not download that
+program from GitHub. Upload the five programs from the [releases page](https://github.com/outpost-mp/outpost/releases)
+under **Nodes → update bar → Details**, or copy the program to the node yourself.
+
+**Windows: "Open PowerShell as Administrator and paste the command again".** Right-click Start, choose
+**Terminal (Admin)** (or Windows PowerShell (Admin)), and paste again. The code was not used, so it still works.
+
+**Windows: Defender or SmartScreen blocks the program.** Outpost's programs are not code-signed. The installer adds
+a Defender exclusion for `C:\ProgramData\outpost`; for a program you downloaded yourself, right-click it,
+**Properties**, tick **Unblock**. See [BUILDING.md](BUILDING.md) to check a download's signed checksum first.
+
+**macOS: "cannot be opened because the developer cannot be verified".** A program downloaded in a browser carries
+a quarantine flag. Clear it with `xattr -d com.apple.quarantine ./outpost-darwin-arm64` and run the command again.
+The `curl ... | sh` command does not need this.
+
+**The node joined but shows as offline, or "never connected".**
+1. Read the node's log (table above). `connected to https://...` means it reached the controller; anything else
+   names the problem.
+2. `no route to host` on a Mac: macOS blocks programs from the local network until allowed. The installed system
+   service is exempt; a node started by hand needs **System Settings → Privacy & Security → Local Network** turned on
+   for `outpost`.
+3. `controller certificate fingerprint mismatch`: the controller's certificate was replaced. If you did that, run
+   the `outpost repin --fingerprint ...` command the log shows on the node. If the controller was reinstalled with a
+   fresh data folder, it is a new controller: join the node again with a new code from **Add node**
+   (`install node --join` again).
+4. Run `outpost doctor` on the node: it checks the connection, certificate and clock.
+
+**Check cluster says the file-sharing port failed.** The controller cannot reach the node on TCP 8444, so files over
+1 MB from that node and model copies between nodes fail. Open 8444 on the node's firewall. A Windows node on a
+different subnet from the controller needs a wider rule; Check cluster shows the exact PowerShell command, and
+[install.md](install.md) explains it. If Windows calls the network **Public**, set it to **Private**.
+
+## Models do not load
+
+**The node row says "GPU found, but no Vulkan driver"** and models run slowly on the CPU. On the node, install the
+driver and load the model again: `sudo apt install libvulkan1 mesa-vulkan-drivers` for AMD and Intel, the NVIDIA
+driver from your distribution for NVIDIA cards (other distributions: the package that provides Vulkan drivers, such
+as `vulkan-radeon`). `outpost doctor` shows whether the Vulkan loader is found.
+
+**Models do not download.** By default each node downloads its models from `huggingface.co`, so nodes need
+internet access to it.
+- **No internet on the nodes:** choose **Store on controller** for the model on the Models page. The controller
+  downloads it once and copies it to the nodes over your network.
+- **A gated model** (the download fails with 401 or 403 from Hugging Face): accept the model's terms on Hugging
+  Face and add your Hugging Face token under Settings → API keys → Hugging Face (or in the setup wizard's Models step).
+- **A mirror or proxy:** Settings → Models → *Advanced: where models are downloaded from*.
+- **No internet anywhere:** download the `.gguf` file elsewhere and use **Upload a model** on the Models page, or
+  a model folder on a NAS ([install.md](install.md#model-folders-on-the-network)).
+
+**`not enough disk space: need ... have ...`.** The node frees old models it can download again before it gives up;
+this message means even that was not enough. Free space on the node, pick a smaller model, or raise the node's
+storage limit if one is set (the node's details, **Storage**).
+
+**The load fails with `glibc too old`, or on a Jetson or Ubuntu 22.04 Arm machine.** Nothing to do: the controller
+switches that node to Outpost's compatible llama.cpp build (CPU only) by itself. GPU use on such a node needs Ubuntu
+24.04 or newer. Intel Macs without AVX2 get a compatible build the same way.
+
+**The model loads but is very slow.** It does not fit in GPU memory, or the node has no GPU. Use **Pick best** on
+the node, which only suggests models expected to reach your target speed (8 tokens a second by default), or see
+[Models](models.md) for context size and the other ways to make a model fit.
+
+**The load fails with a llama.cpp message about an unknown model architecture.** That model family needs a newer
+llama.cpp than the node has. **Update llama.cpp** in the update bar's **Details** on the Nodes page moves nodes to the
+newest build.
+
+## Chat and tasks
+
+**"No node is online with a model loaded".** Load a model on a node ([Getting started](getting-started.md#6-load-a-model))
+and wait until the node shows it as ready.
+
+**A task never runs its tests.** No online node allows commands. On the Nodes page click a node and turn on
+**Allow commands**. If the tests need a tool such as Go, **Install Go** on that node's tools line.
+
+**A test fails with a "permission denied" or "not found" for a tool in your home folder.** Linux commands run in a
+sandbox that hides your home folder. Install the tool under `/usr/local` or `/opt`, or see the sandbox section in
+[install.md](install.md#letting-nodes-run-commands).
+
+## Still stuck
+
+Open an issue on [GitHub](https://github.com/outpost-mp/outpost/issues) with `outpost version` from the controller
+and the node, what you did, what you saw, and the end of the logs listed above. Remove addresses, names and tokens
+you do not want public first. For a security problem, follow [SECURITY.md](../SECURITY.md) instead.

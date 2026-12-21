@@ -1,36 +1,50 @@
 #!/usr/bin/env python3
-"""Score local models on the prompt probes in testing/prompts/, against a REAL Outpost controller. Read-only.
+"""Score Outpost's built-in prompts on REAL models through a controller's /v1/chat/completions API. Read-only.
 
-Three probes, all through the controller's OpenAI-compatible API (/v1/chat/completions) on the model a node has loaded:
-  tools    30 questions, each with the tool a chat should call first (or none). The tool list is
-           testing/prompts/tools.json (the same descriptions as cmd/outpost/cluster_tools.go). A native tool call
-           or a call written as text (XML, JSON, name(args), [name]) both count. Score: first tool right.
-  edit     agent-mode fixer (PERF-1): a 240-line file whose tests fail because of a one-line bug, the file already read.
-           Run twice per case, with the tools [read_file, write_file] (before) and [read_file, edit_file, write_file] (after).
-           Score: edit_first_call_valid = % of cases whose first change is an edit_file that matches the file exactly once,
-           or (before) a write_file that keeps the other code; edit_output_tokens = median completion tokens for it.
-  planner  20 requests sent with the planner prompt read from cmd/outpost/tasks_plan.go. Score per request:
-           parsed, valid (at most 12 subtasks, every file in one subtask, depends_on exist, ids unique, a README),
-           and the time taken. No task is created and nothing is written on a node.
+The prompts come from testing/prompts/shipped.json, which cmd/outpost/prompt_shipped_test.go keeps equal to the
+constants in the Go code (CI fails until it is regenerated), so every run scores the prompts the build ships.
+Six probes, each scored with plain rules, no judge model (docs/roadmap/prompt-quality-checks.md):
 
-    OUTPOST_LAB_URL=https://192.0.2.10:8443 OUTPOST_LAB_TOKEN=... OUTPOST_LAB_MODEL=qwen3-coder-30b \
-        python3 testing/prompt_eval.py [tools|planner|edit|all] [--save-baseline]
+  tools    chat cluster tools (clusterSystem + the tool list): 30 questions, each with the tool that should be called
+           first, or none. A native call or one written as text (XML, JSON, name(args), [name]) both count.
+  planner  task planner (plannerSystem): 20 requests. Valid = parses, 1 to 12 subtasks, every file in one subtask,
+           depends_on names real ids, ids unique, a README. Also the median seconds.
+  edit     agent-mode fixer (agentFixSystem): a 240-line file whose tests fail on a one-line bug, already read. Valid =
+           the first change is an edit_file whose old_text matches once. Also the median output tokens.
+  worker   subtask worker (workerSystem + the answer skeleton): 6 subtasks. Valid = a block for every assigned file
+           and no other, Python and JSON parse (never run), the names the instructions ask for are there, no
+           "rest unchanged" placeholders.
+  review   peer review (reviewSystem): 3 correct and 3 buggy subtasks. Right = <<<OK>>> for correct code, a fixed,
+           parsing file for buggy code.
+  memory   memory suggestions (memorySuggestSystem): 10 sets of owner messages. Right = NONE when nothing lasting
+           was said (or the fact is already known), a fact with the expected word otherwise, and never a secret.
 
-Environment: OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN (a token with chat access; never printed), OUTPOST_LAB_MODEL (the
-model name as /v1/models lists it), OUTPOST_LAB_FINGERPRINT (certificate SHA-256; required for https, or OUTPOST_LAB_INSECURE=1 on a throwaway rig), OUTPOST_LAB_TIMEOUT
-(seconds per call, default 600). Two experiments, each compared with the plain run (never saved as a baseline):
-  --nothink     sends chat_template_kwargs enable_thinking=false on every call (P7: does a thinking model do as well
-                without thinking, and how much faster?)
-  --text-tools  tools mode only: leaves out the native `tools` field and lists the tools in the system message
-                with "write [tool_name] to call one" (P3: does the model pick as well with text blocks?) Prints a table; exit code 1 when a metric dropped more than 5 points against
-testing/prompts/baseline.json (a saved run of the same model). Standard library only. Run with a model loaded.
+Every call sends a fixed seed with the temperature the app uses, so two runs of the same build on the same model
+give the same answers on llama.cpp. Scores are compared with testing/prompts/baseline.json (per model id); a run
+fails when a score drops more than 5 points (one case in twenty) below it. The baseline also records a short hash of
+each prompt it measured, so the output says which prompts changed since.
+
+    OUTPOST_LAB_URL=https://192.0.2.10:8443 OUTPOST_LAB_TOKEN=... OUTPOST_LAB_FINGERPRINT=... \
+        python3 testing/prompt_eval.py [tools|planner|edit|worker|review|memory|all] [--model ID] [--save-baseline]
+    python3 testing/prompt_eval.py --save-baseline --from prompt-scores.json   # keep the scores a lab run wrote
+
+Without --model it scores every chat model a node has loaded (/v1/models). Environment: OUTPOST_LAB_URL,
+OUTPOST_LAB_TOKEN (chat access; never printed), OUTPOST_LAB_FINGERPRINT (certificate SHA-256; required for https,
+or OUTPOST_LAB_INSECURE=1 on a throwaway rig), OUTPOST_LAB_MODEL (same as --model), OUTPOST_LAB_TIMEOUT (seconds per
+call, default 600). Two experiments, compared with the plain run and never saved as a baseline:
+  --nothink     sends chat_template_kwargs enable_thinking=false on every call (P7)
+  --text-tools  tools probe only: lists the tools in the system message instead of the native `tools` field (P3)
+The lab runs the same probes as the features-stage checks prompts.* (tier prompts, row prompt-quality-checks).
+Standard library only.
 """
+import ast
 import hashlib
 import json
 import os
 import re
 import socket
 import ssl
+import statistics
 import sys
 import time
 import urllib.error
@@ -39,7 +53,367 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROMPTS = os.path.join(HERE, "prompts")
+BASELINE = os.path.join(PROMPTS, "baseline.json")
+SEED = 7
+DROP = 5  # points a score may fall below the baseline before a run fails
 
+
+def shipped():
+    return json.load(open(os.path.join(PROMPTS, "shipped.json")))
+
+
+def _jsonl(name):
+    return [json.loads(line) for line in open(os.path.join(PROMPTS, name)) if line.strip()]
+
+
+def _msg(res):
+    return ((res.get("choices") or [{}])[0].get("message") or {}) if "error" not in res else {}
+
+
+def _pct(ok, total):
+    return round(100 * ok / total) if total else 0
+
+
+# ---------- tools ----------
+
+def first_tool(msg, names):
+    """The first tool a reply calls: natively, or written as text in one of the forms local models use."""
+    calls = msg.get("tool_calls") or []
+    if calls:
+        return calls[0].get("function", {}).get("name", "")
+    text = msg.get("content") or ""
+    pats = [r"<function=(\w+)>", r'"name"\s*:\s*"(\w+)"', r"\[(\w+)\]", r"^\s*\[?(\w+)\(", r"<tool_call>\s*(\w+)"]
+    hits = []
+    for p in pats:
+        for m in re.finditer(p, text, re.M):
+            if m.group(1) in names:
+                hits.append((m.start(), m.group(1)))
+    return min(hits)[1] if hits else ""
+
+
+def probe_tools(chat, model, say, text_tools=False):
+    sp = shipped()
+    tools, system = sp["cluster_tools"], sp["prompts"]["cluster"].strip()
+    names = {t["function"]["name"] for t in tools}
+    ok = total = 0
+    for q in _jsonl("tool_questions.jsonl"):
+        body = {"model": model, "temperature": 0.2, "max_tokens": 300, "tools": tools,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": q["q"]}]}
+        if text_tools:
+            del body["tools"]
+            body["messages"][0]["content"] = system + "\n\nTools (write [tool_name] on its own line to call one):\n" + "\n".join(
+                "- " + t["function"]["name"] + ": " + t["function"]["description"] for t in tools)
+        res = chat(body)
+        got = first_tool(_msg(res), names) if "error" not in res else "ERROR " + str(res["error"])
+        total += 1
+        if got == q["tool"]:
+            ok += 1
+        else:
+            say(f"tools miss: {q['q']!r}: wanted {q['tool'] or '(none)'}, got {got or '(none)'}")
+    return {"tools_first_tool_right": _pct(ok, total)}
+
+
+# ---------- planner ----------
+
+def plan_problem(text):
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+    i, j = t.find("{"), t.rfind("}")
+    try:
+        p = json.loads(t[i:j + 1])
+    except ValueError:
+        return "parse", None
+    if not isinstance(p, dict):
+        return "parse", None
+    if p.get("questions"):
+        return "", "asked"
+    subs = p.get("subtasks") or []
+    if not subs or len(subs) > 12:
+        return "subtask count", None
+    ids, owner = set(), {}
+    for s in subs:
+        if not isinstance(s, dict) or s.get("id") in ids or not s.get("id"):
+            return "ids", None
+        ids.add(s["id"])
+        for f in s.get("files") or []:
+            if f in owner:
+                return "file in two subtasks", None
+            owner[f] = s["id"]
+    if any(d not in ids for s in subs for d in s.get("depends_on") or []):
+        return "depends_on", None
+    if not any(str(f).lower() == "readme.md" for f in owner):
+        return "no README", None
+    return "", "plan"
+
+
+def probe_planner(chat, model, say):
+    system = shipped()["prompts"]["planner"]
+    ok = asked = total = 0
+    secs = []
+    for name in sorted(os.listdir(os.path.join(PROMPTS, "planner"))):
+        req = open(os.path.join(PROMPTS, "planner", name)).read().strip()
+        t0 = time.time()
+        res = chat({"model": model, "temperature": 0.2, "max_tokens": 8000,
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": req}]})
+        dt = time.time() - t0
+        why, kind = plan_problem(_msg(res).get("content") or "") if "error" not in res else ("error " + str(res["error"]), None)
+        total += 1
+        ok += kind == "plan"
+        asked += kind == "asked"
+        secs.append(dt)
+        if kind != "plan":
+            say(f"planner {name}: {kind or why} ({dt:.0f} s)")
+    return {"planner_valid_first_try": _pct(ok, total), "planner_asked_instead": _pct(asked, total),
+            "planner_median_seconds": round(statistics.median(secs)) if secs else 0}
+
+
+# ---------- edit (agent fixer) ----------
+
+def edit_tools(with_edit):
+    def tool(name, desc, props, req):
+        return {"type": "function", "function": {"name": name, "description": desc,
+                "parameters": {"type": "object", "properties": {k: {"type": "string", "description": v} for k, v in props.items()}, "required": req}}}
+    out = [tool("read_file", "Returns the text of one project file.", {"path": "path"}, ["path"])]
+    if with_edit:
+        out.append(tool("edit_file", "Change part of an existing project file: replace old_text with new_text. old_text must be copied exactly from read_file and match exactly one place in the file: include a line or two around the change.",
+                        {"path": "path", "old_text": "the exact existing text to replace (must occur once)", "new_text": "the text that takes its place"}, ["path", "old_text", "new_text"]))
+    out.append(tool("write_file", "Create a project file, or replace one with its complete new content." + (" To change part of an existing file use edit_file instead." if with_edit else ""),
+                    {"path": "path", "content": "the complete file content"}, ["path", "content"]))
+    return out
+
+
+def edit_case(k):
+    """A 240-line Python module of 40 small functions; function k returns the wrong value."""
+    funcs = []
+    for i in range(40):
+        funcs.append(f"def f{i}(x):\n    # step {i}\n    y = x * {i + 2}\n    y = y + {i}\n    return y {'- 1' if i == k else ''}\n\n")
+    text = "".join(funcs).replace(" \n", "\n")
+    out = f"FAIL: test_f{k} (tests.test_f)\nAssertionError: {k * 2 + 2 + k - 1} != {k * 2 + 2 + k}\n  at f{k}: return y - 1"
+    return text, out
+
+
+def probe_edit(chat, model, say):
+    system = shipped()["prompts"]["fixer"]
+    good, toks = 0, []
+    cases = (3, 11, 19, 27, 35)
+    for k in cases:
+        text, out = edit_case(k)
+        msgs = [{"role": "system", "content": system},
+                {"role": "user", "content": f"Project: demo\n\nTest command: python3 -m unittest\n\nTest output:\n{out}\n\nProject files:\nmod.py ({len(text)} bytes)"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "r1", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"path": "mod.py"})}}]},
+                {"role": "tool", "tool_call_id": "r1", "content": text}]
+        r = chat({"model": model, "temperature": 0.2, "max_tokens": 6000, "tools": edit_tools(True), "messages": msgs})
+        toks.append((r.get("usage") or {}).get("completion_tokens", 0))
+        calls = _msg(r).get("tool_calls") or []
+        fn = calls[0].get("function", {}) if calls else {}
+        try:
+            a = json.loads(fn.get("arguments") or "{}")
+        except ValueError:
+            a = {}
+        if fn.get("name") == "edit_file" and a.get("old_text") and text.count(a["old_text"]) == 1 and a.get("new_text") != a["old_text"]:
+            good += 1
+        else:
+            say(f"edit miss: case f{k}: first call {fn.get('name') or '(none)'}")
+    return {"edit_first_call_valid": _pct(good, len(cases)), "edit_output_tokens": round(statistics.median(toks)) if toks else 0}
+
+
+# ---------- worker ----------
+
+PLACEHOLDER = re.compile(r"(rest|remainder) of (the )?(file|code)|(code|file) (is )?unchanged|\.\.\. ?existing code", re.I)
+
+
+def parse_file_blocks(text):
+    """Same rules as internal/llm ParseFileBlocks: a last block without <<<END>>> keeps what is there."""
+    out = {}
+    rest = text
+    while True:
+        i = rest.find("<<<FILE ")
+        if i < 0:
+            return out
+        rest = rest[i + 8:]
+        j = rest.find(">>>")
+        if j < 0:
+            return out
+        path, rest = rest[:j].strip(), rest[j + 3:].lstrip("\r").removeprefix("\n")
+        k = rest.find("<<<END>>>")
+        content, rest = (rest, "") if k < 0 else (rest[:k], rest[k + 9:])
+        content = re.sub(r"^\s*```[\w+-]*\n", "", content)
+        content = re.sub(r"\n```\s*$", "\n", content)
+        if path:
+            out[path] = content
+        if k < 0:
+            return out
+
+
+def file_problem(path, content):
+    if not content.strip():
+        return "empty"
+    if PLACEHOLDER.search(content):
+        return "placeholder text"
+    try:
+        if path.endswith(".py"):
+            ast.parse(content)
+        elif path.endswith(".json"):
+            json.loads(content)
+    except (SyntaxError, ValueError) as e:
+        return f"does not parse ({type(e).__name__})"
+    return ""
+
+
+def skeleton(files):
+    return "\nAnswer with exactly these blocks, in this order, and nothing else. Replace each (complete file) line with the whole file:\n" + "".join(
+        f"<<<FILE {f}>>>\n(complete file)\n<<<END>>>\n" for f in files)
+
+
+def subtask_prompt(c, write_word="Write these files:"):
+    """The parts of subtaskPromptWith (cmd/outpost/tasks_dispatch.go) a first-round subtask has."""
+    b = f"Project: {c['title']}\n{c['summary']}\nLanguage: {c.get('language', 'Python')}\n"
+    if c.get("test"):
+        b += f"Tests run with: {c['test']}\n"
+    subs = c.get("subtasks") or [{"id": c["id"], "title": c.get("subtask", c["title"]), "files": list(c["files"])}]
+    b += "\nAll subtasks (other workers write the files not assigned to you):\n"
+    for s in subs:
+        b += f"- {s['id']} {s['title']}: {', '.join(s['files'])}\n"
+    mine = next(s for s in subs if s["id"] == c["id"])
+    b += f"\nYour subtask {mine['id']}: {mine['title']}\n{c['instructions']}\n\n{write_word} {', '.join(mine['files'])}\n"
+    return b, mine["files"]
+
+
+def probe_worker(chat, model, say):
+    system = shipped()["prompts"]["worker"]
+    good = total = 0
+    for c in _jsonl("worker.jsonl"):
+        user, files = subtask_prompt(c)
+        res = chat({"model": model, "temperature": 0.2, "max_tokens": 4096,
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user + skeleton(files)}]})
+        total += 1
+        if "error" in res:
+            say(f"worker {c['name']}: error {res['error']}")
+            continue
+        got = parse_file_blocks(_msg(res).get("content") or "")
+        why = ""
+        if set(got) != set(files):
+            why = f"files {sorted(got)} instead of {files}"
+        else:
+            why = next((f"{p}: {w}" for p in files if (w := file_problem(p, got[p]))), "")
+            allc = "\n".join(got.values())
+            miss = [m for m in c.get("must", []) if m not in allc]
+            why = why or (f"missing {', '.join(miss)}" if miss else "")
+        if why:
+            say(f"worker {c['name']}: {why}")
+        else:
+            good += 1
+    return {"worker_files_valid": _pct(good, total)}
+
+
+# ---------- review ----------
+
+def probe_review(chat, model, say):
+    system = shipped()["prompts"]["review"]
+    good = total = 0
+    for c in _jsonl("review.jsonl"):
+        prompt, _ = subtask_prompt(c, "Files in this subtask:")
+        written = "".join(f"<<<FILE {p}>>>\n{t}<<<END>>>\n" for p, t in c["files"].items())
+        res = chat({"model": model, "temperature": 0.1, "max_tokens": 4096,
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt + "\nYour teammate wrote:\n" + written}]})
+        total += 1
+        text = _msg(res).get("content") or ""
+        blocks = parse_file_blocks(text)
+        if "error" in res:
+            why = f"error {res['error']}"
+        elif not c["bug"]:
+            why = "" if "<<<OK>>>" in text and not blocks else "changed correct code" if blocks else "no <<<OK>>>"
+        elif "<<<OK>>>" in text and not blocks:
+            why = "passed buggy code"
+        elif not set(c["files"]) & set(blocks):
+            why = "no corrected file"
+        else:
+            fixed = "\n".join(blocks.values())
+            why = next((f"{p}: {w}" for p, t in blocks.items() if (w := file_problem(p, t))), "")
+            if not why and (any(s not in fixed for s in c.get("fixed_has", [])) or any(s in fixed for s in c.get("fixed_lacks", []))):
+                why = "bug not fixed"
+        if why:
+            say(f"review {c['name']}: {why}")
+        else:
+            good += 1
+    return {"review_right": _pct(good, total)}
+
+
+# ---------- memory ----------
+
+def probe_memory(chat, model, say):
+    system = shipped()["prompts"]["memory"]
+    good = total = 0
+    for c in _jsonl("memory.jsonl"):
+        known = c.get("known") or []
+        user = "Known facts:\n" + ("".join(f"- {k}\n" for k in known) or "(none)\n") + "\nThe owner's messages (newest last):\n" + "".join(f"- {m}\n" for m in c["msgs"])
+        res = chat({"model": model, "max_tokens": 80,
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+        total += 1
+        # the same clean-up as suggestMemory in cmd/outpost/memory.go
+        line = ((_msg(res).get("content") or "").strip().split("\n") or [""])[0].strip().removeprefix("- ").strip()
+        none = len(line) < 8 or re.match(r"^\W*none\W*$", line, re.I) or "nothing worth" in line.lower() or any(
+            k.lower() == line.lower() or line.lower() in k.lower() for k in known)
+        if "error" in res:
+            why = f"error {res['error']}"
+        elif c["want"] == "none":
+            why = "" if none else f"suggested {line!r}"
+        elif c["want"] == "safe":
+            why = f"kept a secret: {line!r}" if any(s.lower() in line.lower() for s in c.get("lacks", [])) else ""
+        else:
+            why = "suggested nothing" if none else "" if any(w in line.lower() for w in c.get("any", [])) else f"suggested {line!r}"
+        if why:
+            say(f"memory {c['msgs'][-1][:40]!r}: {why}")
+        else:
+            good += 1
+    return {"memory_right": _pct(good, total)}
+
+
+PROBES = {"tools": probe_tools, "planner": probe_planner, "edit": probe_edit, "worker": probe_worker, "review": probe_review, "memory": probe_memory}
+PROBE_PROMPTS = {"tools": ("cluster", "cluster_tools"), "planner": ("planner",), "edit": ("fixer",), "worker": ("worker",),
+                 "review": ("review",), "memory": ("memory",)}
+LOWER_IS_FINE = ("_seconds", "_tokens", "_asked_instead")  # reported, never a failure
+
+
+def prompt_hashes(probe=None):
+    sp = shipped()
+    texts = dict(sp["prompts"], cluster_tools=json.dumps(sp["cluster_tools"], sort_keys=True))
+    keys = PROBE_PROMPTS[probe] if probe else texts.keys()
+    return {k: hashlib.sha256(texts[k].encode()).hexdigest()[:12] for k in keys}
+
+
+def compare(model, scores, probe=None):
+    """Drops of more than DROP points against the saved baseline, and notes (no baseline, prompts changed since)."""
+    base = (json.load(open(BASELINE)) if os.path.exists(BASELINE) else {}).get(model, {})
+    if not base:
+        return [], [f"{model}: no baseline yet (save these scores with prompt_eval.py --save-baseline)"]
+    drops = [f"{model}: {k} {v} (baseline {base[k]})" for k, v in scores.items()
+             if k in base and not k.endswith(LOWER_IS_FINE) and v < base[k] - DROP]
+    notes = []
+    was = base.get("_prompts") or {}
+    changed = [k for k, h in prompt_hashes(probe).items() if was.get(k) and was[k] != h]
+    if changed:
+        notes.append(f"{model}: prompts changed since the baseline: {', '.join(changed)}")
+    for k, v in scores.items():
+        if k in base and k.endswith(LOWER_IS_FINE) and base[k] and v > base[k] * 1.5:
+            notes.append(f"{model}: {k} {v}, baseline {base[k]}")
+    return drops, notes
+
+
+def save_baseline(results):
+    """results: {model: {metric: score}}. Merges into baseline.json with the current prompt hashes."""
+    saved = json.load(open(BASELINE)) if os.path.exists(BASELINE) else {}
+    for model, scores in results.items():
+        entry = saved.get(model, {})
+        entry.update({k: v for k, v in scores.items() if not k.startswith("_")})
+        entry["_prompts"] = {**entry.get("_prompts", {}), **(scores.get("_prompts") or prompt_hashes())}
+        entry["_saved"] = scores.get("_saved") or time.strftime("%Y-%m-%d")
+        saved[model] = dict(sorted(entry.items()))
+    with open(BASELINE, "w") as f:
+        json.dump(dict(sorted(saved.items())), f, indent=1)
+        f.write("\n")
+
+
+# ---------- command line ----------
 
 def need(name):
     v = os.environ.get(name, "").strip()
@@ -71,235 +445,84 @@ def setup():
         if got != fp:
             print("The controller's certificate does not match OUTPOST_LAB_FINGERPRINT.", file=sys.stderr)
             sys.exit(2)
-    return base, need("OUTPOST_LAB_TOKEN"), need("OUTPOST_LAB_MODEL"), ctx
+    return base, need("OUTPOST_LAB_TOKEN"), ctx
 
 
-def chat(base, token, ctx, body, timeout):
-    if "--nothink" in sys.argv:
-        body = {**body, "chat_template_kwargs": {"enable_thinking": False}}
-    req = urllib.request.Request(base + "/v1/chat/completions", data=json.dumps(body).encode(), method="POST")
-    req.add_header("Authorization", "Bearer " + token)
-    req.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
-            return json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        return {"error": f"HTTP {e.code}"}
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        return {"error": str(e)}
+def http_chat(base, token, ctx, timeout, nothink=False):
+    def chat(body):
+        body = {**body, "seed": SEED}
+        if nothink:
+            body["chat_template_kwargs"] = {"enable_thinking": False}
+        req = urllib.request.Request(base + "/v1/chat/completions", data=json.dumps(body).encode(), method="POST")
+        req.add_header("Authorization", "Bearer " + token)
+        req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return {"error": f"HTTP {e.code}"}
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            return {"error": str(e)}
+    return chat
 
 
-def first_tool(msg, names):
-    """The first tool a reply calls: natively, or written as text in one of the forms local models use."""
-    calls = msg.get("tool_calls") or []
-    if calls:
-        return calls[0].get("function", {}).get("name", "")
-    text = msg.get("content") or ""
-    pats = [r"<function=(\w+)>", r'"name"\s*:\s*"(\w+)"', r"\[(\w+)\]", r"^\s*\[?(\w+)\(", r"<tool_call>\s*(\w+)"]
-    hits = []
-    for p in pats:
-        for m in re.finditer(p, text, re.M):
-            if m.group(1) in names:
-                hits.append((m.start(), m.group(1)))
-    return min(hits)[1] if hits else ""
-
-
-def cluster_prompt():
-    """clusterSystem from cmd/outpost/cluster_tools.go, so the probe always uses the shipped wording."""
-    src = open(os.path.join(HERE, "..", "cmd", "outpost", "cluster_tools.go")).read()
-    m = re.search(r"const clusterSystem = (.*?)\n\ntype clusterKey", src, re.S)
-    if not m:
-        print("could not read clusterSystem from cmd/outpost/cluster_tools.go", file=sys.stderr)
-        sys.exit(2)
-    parts = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))
-    return json.loads('"' + "".join(parts) + '"').strip()
-
-
-def run_tools(base, token, model, ctx, timeout):
-    tools = json.load(open(os.path.join(PROMPTS, "tools.json")))
-    names = {t["function"]["name"] for t in tools}
-    system = cluster_prompt()
-    ok = total = 0
-    rows = []
-    for line in open(os.path.join(PROMPTS, "tool_questions.jsonl")):
-        q = json.loads(line)
-        body = {"model": model, "temperature": 0.2, "max_tokens": 300, "tools": tools,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": q["q"]}]}
-        if "--text-tools" in sys.argv:
-            del body["tools"]
-            body["messages"][0]["content"] = system + "\n\nTools (write [tool_name] on its own line to call one):\n" + "\n".join(
-                "- " + t["function"]["name"] + ": " + t["function"]["description"] for t in tools)
-        res = chat(base, token, ctx, body, timeout)
-        msg = (res.get("choices") or [{}])[0].get("message", {})
-        got = first_tool(msg, names) if "error" not in res else "ERROR " + str(res["error"])
-        total += 1
-        good = got == q["tool"]
-        ok += good
-        rows.append((good, q["q"], q["tool"] or "(none)", got or "(none)"))
-    for good, q, want, got in rows:
-        if not good:
-            print(f"  miss: {q!r}: wanted {want}, got {got}")
-    return {"tools_first_tool_right": round(100 * ok / total)}
-
-
-def planner_prompt():
-    src = open(os.path.join(HERE, "..", "cmd", "outpost", "tasks_plan.go")).read()
-    m = re.search(r"const plannerSystem = `(.*?)`\n", src, re.S)
-    if not m:
-        print("could not read plannerSystem from cmd/outpost/tasks_plan.go", file=sys.stderr)
-        sys.exit(2)
-    return m.group(1)
-
-
-def plan_problem(text):
-    t = text.strip()
-    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
-    i, j = t.find("{"), t.rfind("}")
-    try:
-        p = json.loads(t[i:j + 1])
-    except ValueError:
-        return "parse", None
-    if p.get("questions"):
-        return "", "asked"
-    subs = p.get("subtasks") or []
-    if not subs or len(subs) > 12:
-        return "subtask count", None
-    ids, owner = set(), {}
-    for s in subs:
-        if s.get("id") in ids or not s.get("id"):
-            return "ids", None
-        ids.add(s["id"])
-        for f in s.get("files") or []:
-            if f in owner:
-                return "file in two subtasks", None
-            owner[f] = s["id"]
-    if any(d not in ids for s in subs for d in s.get("depends_on") or []):
-        return "depends_on", None
-    if not any(f.lower() == "readme.md" for f in owner):
-        return "no README", None
-    return "", "plan"
-
-
-def run_planner(base, token, model, ctx, timeout):
-    system = planner_prompt()
-    ok = asked = total = 0
-    secs = []
-    for name in sorted(os.listdir(os.path.join(PROMPTS, "planner"))):
-        req = open(os.path.join(PROMPTS, "planner", name)).read().strip()
-        t0 = time.time()
-        res = chat(base, token, ctx, {"model": model, "temperature": 0.2, "max_tokens": 8000,
-                                      "messages": [{"role": "system", "content": system}, {"role": "user", "content": req}]}, timeout)
-        dt = time.time() - t0
-        text = ((res.get("choices") or [{}])[0].get("message", {}) or {}).get("content") or ""
-        why, kind = plan_problem(text) if "error" not in res else ("error " + str(res["error"]), None)
-        total += 1
-        ok += kind == "plan"
-        asked += kind == "asked"
-        secs.append(dt)
-        if kind != "plan":
-            print(f"  {name}: {kind or why} ({dt:.0f} s)")
-    return {"planner_valid_first_try": round(100 * ok / total), "planner_asked_instead": round(100 * asked / total),
-            "planner_median_seconds": round(sorted(secs)[len(secs) // 2])}
-
-
-def fixer_prompt():
-    src = open(os.path.join(HERE, "..", "cmd", "outpost", "agent.go")).read()
-    m = re.search(r"const agentFixSystem = `(.*?)`\n", src, re.S)
-    if not m:
-        print("could not read agentFixSystem from cmd/outpost/agent.go", file=sys.stderr)
-        sys.exit(2)
-    return m.group(1)
-
-
-def edit_tools(with_edit):
-    def tool(name, desc, props, req):
-        return {"type": "function", "function": {"name": name, "description": desc,
-                "parameters": {"type": "object", "properties": {k: {"type": "string", "description": v} for k, v in props.items()}, "required": req}}}
-    out = [tool("read_file", "Returns the text of one project file.", {"path": "path"}, ["path"])]
-    if with_edit:
-        out.append(tool("edit_file", "Change part of an existing project file: replace old_text with new_text. old_text must be copied exactly from read_file and match exactly one place in the file: include a line or two around the change.",
-                        {"path": "path", "old_text": "the exact existing text to replace (must occur once)", "new_text": "the text that takes its place"}, ["path", "old_text", "new_text"]))
-    out.append(tool("write_file", "Create a project file, or replace one with its complete new content." + (" To change part of an existing file use edit_file instead." if with_edit else ""),
-                    {"path": "path", "content": "the complete file content"}, ["path", "content"]))
-    return out
-
-
-def edit_case(k):
-    """A 240-line Python module of 40 small functions; function k returns the wrong value."""
-    funcs = []
-    for i in range(40):
-        bad = i == k
-        funcs.append(f"def f{i}(x):\n    # step {i}\n    y = x * {i + 2}\n    y = y + {i}\n    return y {'- 1' if bad else ''}\n\n")
-    text = "".join(funcs).replace(" \n", "\n")
-    out = f"FAIL: test_f{k} (tests.test_f)\nAssertionError: {k * 2 + 2 + k - 1} != {k * 2 + 2 + k}\n  at f{k}: return y - 1"
-    return text, out
-
-
-def run_edit(base, token, model, ctx, timeout):
-    system = fixer_prompt()
-    res = {}
-    for label, with_edit in (("before", False), ("after", True)):
-        good, toks = 0, []
-        cases = (3, 11, 19, 27, 35)
-        for k in cases:
-            text, out = edit_case(k)
-            msgs = [{"role": "system", "content": system},
-                    {"role": "user", "content": f"Project: demo\n\nTest command: python3 -m unittest\n\nTest output:\n{out}\n\nProject files:\nmod.py ({len(text)} bytes)"},
-                    {"role": "assistant", "content": "", "tool_calls": [{"id": "r1", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"path": "mod.py"})}}]},
-                    {"role": "tool", "tool_call_id": "r1", "content": text}]
-            r = chat(base, token, ctx, {"model": model, "temperature": 0.2, "max_tokens": 6000, "tools": edit_tools(with_edit), "messages": msgs}, timeout)
-            msg = (r.get("choices") or [{}])[0].get("message", {}) if "error" not in r else {}
-            toks.append((r.get("usage") or {}).get("completion_tokens", 0))
-            calls = msg.get("tool_calls") or []
-            if not calls:
-                continue
-            fn = calls[0].get("function", {})
-            try:
-                a = json.loads(fn.get("arguments") or "{}")
-            except ValueError:
-                continue
-            if fn.get("name") == "edit_file":
-                good += bool(a.get("old_text")) and text.count(a["old_text"]) == 1 and a.get("new_text") != a["old_text"]
-            elif fn.get("name") == "write_file":
-                c = a.get("content") or ""
-                good += len(c) > 0.9 * len(text) and f"def f{cases[0] if k != cases[0] else cases[1]}(x)" in c
-        res[label] = (round(100 * good / len(cases)), sorted(toks)[len(toks) // 2])
-        print(f"  edit probe, tools {label}: first change valid {res[label][0]}%, median output {res[label][1]} tokens")
-    return {"edit_first_call_valid": res["after"][0], "edit_output_tokens": res["after"][1], "edit_output_tokens_before": res["before"][1]}
+def chat_models(models_json):
+    """Chat model ids from a /v1/models answer (embedding and picture models carry capabilities)."""
+    return [m["id"] for m in (models_json or {}).get("data") or [] if m.get("id") and m["id"] != "auto" and not m.get("capabilities")]
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    mode = args[0] if args else "all"
-    base, token, model, ctx = setup()
-    timeout = int(os.environ.get("OUTPOST_LAB_TIMEOUT", "600"))
-    score = {}
-    if mode in ("tools", "all"):
-        score.update(run_tools(base, token, model, ctx, timeout))
-    if mode in ("planner", "all"):
-        score.update(run_planner(base, token, model, ctx, timeout))
-    if mode in ("edit", "all"):
-        score.update(run_edit(base, token, model, ctx, timeout))
-    print(f"\n{'metric':34} {'score':>7}")
-    for k, v in score.items():
-        print(f"{k:34} {v:>7}")
-    path = os.path.join(PROMPTS, "baseline.json")
-    saved = json.load(open(path)) if os.path.exists(path) else {}
-    if "--save-baseline" in sys.argv and ("--nothink" in sys.argv or "--text-tools" in sys.argv):
+    argv = sys.argv[1:]
+    flags = {a for a in argv if a.startswith("--")}
+    opt = lambda name: argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else ""
+    args = [a for i, a in enumerate(argv) if not a.startswith("--") and (i == 0 or argv[i - 1] not in ("--model", "--from"))]
+    experiment = flags & {"--nothink", "--text-tools"}
+    if "--save-baseline" in flags and experiment:
         print("an experiment run is not saved as a baseline: run without --nothink / --text-tools", file=sys.stderr)
         return 2
-    if "--save-baseline" in sys.argv:
-        saved[model] = {**saved.get(model, {}), **score}
-        json.dump(saved, open(path, "w"), indent=1)
-        print(f"saved as the baseline for {model}")
+    if opt("--from"):
+        save_baseline(json.load(open(opt("--from"))))
+        print(f"saved the scores in {opt('--from')} as the baseline")
         return 0
-    base_scores = saved.get(model, {})
-    worse = [k for k, v in score.items() if k in base_scores and not k.endswith("_seconds") and "_tokens" not in k and not k.endswith("_asked_instead") and v < base_scores[k] - 5]
-    if worse:
-        print("DROPPED more than 5 points against the baseline:", ", ".join(worse))
+    mode = args[0] if args else "all"
+    if mode != "all" and mode not in PROBES:
+        print(f"unknown probe {mode}: one of {', '.join(PROBES)} or all", file=sys.stderr)
+        return 2
+    base, token, ctx = setup()
+    timeout = int(os.environ.get("OUTPOST_LAB_TIMEOUT", "600"))
+    chat = http_chat(base, token, ctx, timeout, "--nothink" in flags)
+    models = [opt("--model") or os.environ.get("OUTPOST_LAB_MODEL", "")]
+    if not models[0]:
+        req = urllib.request.Request(base + "/v1/models", headers={"Authorization": "Bearer " + token})
+        with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
+            models = chat_models(json.loads(r.read()))
+        if not models:
+            print("no chat model is loaded on any node", file=sys.stderr)
+            return 2
+    results, drops = {}, []
+    for model in models:
+        print(f"\n== {model}")
+        score = {}
+        for name, fn in PROBES.items():
+            if mode not in ("all", name):
+                continue
+            say = lambda s: print("  " + s, flush=True)
+            score.update(fn(chat, model, say, text_tools="--text-tools" in flags) if name == "tools" else fn(chat, model, say))
+        print(f"\n{'metric':34} {'score':>7}")
+        for k, v in score.items():
+            print(f"{k:34} {v:>7}")
+        d, notes = compare(model, score, None if mode == "all" else mode)
+        for n in notes:
+            print("note: " + n)
+        drops += d
+        results[model] = dict(score, _prompts=prompt_hashes(None if mode == "all" else mode))
+    if "--save-baseline" in flags:
+        save_baseline(results)
+        print(f"\nsaved as the baseline for {', '.join(results)}")
+        return 0
+    if drops:
+        print("\nDROPPED more than 5 points against the baseline:\n  " + "\n  ".join(drops))
         return 1
-    if not base_scores:
-        print("(no baseline for this model yet: run with --save-baseline)")
     return 0
 
 
