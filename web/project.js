@@ -803,6 +803,7 @@ function pjFrame(id) {
 // The frame says where it goes: a new thread got its id, or a link in it leads somewhere else.
 window.addEventListener('message', (e) => {
   if (e.origin !== location.origin || !e.data || !e.data.outpost || e.source !== $('pj-frame').contentWindow) return;
+  if (e.data.esc) { if (page === 'project' && paneChatSide && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/projects/' + pageArg; return; }
   if (e.data.thread && page === 'project' && paneChatSide === 'new') {
     $('pj-frame').dataset.chat = pageArg + '/' + e.data.thread; // already showing it: no reload
     location.replace(`#/projects/${pageArg}/pane/${e.data.thread}`);
