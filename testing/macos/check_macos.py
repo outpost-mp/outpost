@@ -6,6 +6,9 @@ account (scripts/lab-runner-setup-macos.sh), so it reads only what any account c
 
   this Mac   the node's LaunchDaemon is installed and running, the installed binary's version, Apple GPU and Metal,
              system sleep is off, and the runner account is not an admin and cannot read other people's Documents
+  boot       when the node's service started compared with the Mac's last boot: right after boot means the LaunchDaemon
+             came back by itself after a restart (with OUTPOST_MAC_REBOOT_CHECK=1, set by the afterreboot stage, a node
+             that did not start at boot is a failure)
   controller (when OUTPOST_LAB_URL and OUTPOST_LAB_TOKEN are set) this Mac's node is online with the same version,
              reports darwin and this CPU, its Metal build did not fail, it lists a GPU, and its node log has no
              Local Network block
@@ -21,6 +24,7 @@ import re
 import socket
 import subprocess
 import sys
+import time
 
 LABEL = "io.outpost.node"
 PLIST = f"/Library/LaunchDaemons/{LABEL}.plist"
@@ -123,6 +127,41 @@ def check_local():
     return version
 
 
+def check_boot():
+    """Did the node's service start by itself at the last boot? The launcher process keeps running across agent
+    updates, so the oldest 'outpost node' process is the one launchd started."""
+    strict = os.environ.get("OUTPOST_MAC_REBOOT_CHECK") == "1"
+    code, out = run("sysctl", "-n", "kern.boottime")
+    m = re.search(r"sec\s*=\s*(\d+)", out)
+    if not m:
+        msg = "could not read the boot time (sysctl kern.boottime)"
+        fail(msg) if strict else say("warn", msg)
+        return
+    boot = int(m.group(1))
+    code, out = run("ps", "-axo", "lstart=,args=")
+    starts = []
+    for line in out.splitlines():
+        if not re.search(r"/outpost[^/ ]*\s+node\b", line):
+            continue
+        try:
+            starts.append(time.mktime(time.strptime(" ".join(line.split()[:5]), "%a %b %d %H:%M:%S %Y")))
+        except ValueError:
+            pass
+    if not starts:
+        return  # check_local already failed on the missing process
+    first = min(starts)
+    after = int(first - boot)
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(boot))
+    if after <= 300:
+        say("ok", f"node service started {max(after, 0)} s after the last boot ({when}): it came back by itself")
+    elif strict:
+        fail(f"node service started {after} s after the last boot ({when}), not at boot; it did not come back by itself "
+             "after the restart (or was restarted by hand since)")
+    else:
+        say("info", f"node service started {after // 60} min after the last boot ({when}), so this run says nothing "
+                    "about reboot survival (restart the Mac and run the afterreboot stage for that)")
+
+
 def node_matches(n, want):
     h = n.get("hello") or {}
     if want:
@@ -188,6 +227,8 @@ def check_controller(local_version):
 
 def main():
     version = check_local()
+    if platform.system() == "Darwin":
+        check_boot()
     check_controller(version)
     print()
     if failures:
