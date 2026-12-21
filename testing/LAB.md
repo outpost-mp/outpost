@@ -100,8 +100,20 @@ On **Windows Server** the results differ from a desktop Windows a user runs: Def
 SmartScreen, no tamper protection by default, different cloud protection), there is no Microsoft Store or consumer
 Defender UI, and a desktop session is rarer, so a Server runner says little about SmartScreen prompts or what a home PC's
 Defender does to a fresh update. Windows 10 or 11 is the closer match when one is available.
-Never give this runner `ubuntu-24.04` or `windows-latest` as a label. Tray, reboot survival and a clean-PC install stay
-by hand (`testing/windows/check-windows.ps1` with prompts, `-Reboot`). **Untested: no Windows runner has run it yet.**
+   Also by hand only, each after a snapshot of the VM:
+   - `install` (`testing/lab_install.py`): a clean install. It uninstalls this node, moves `C:\ProgramData\outpost` aside to
+     `C:\ProgramData\outpost.lab-keep` and removes the Defender exclusion, runs the controller's own one-paste Windows
+     command as a new user would, checks the fresh node (joins on the release version, service, firewall rule, Defender
+     exclusion, the node check), then always puts the original folder and node back and deletes the fresh node from the
+     controller. If it says **RESTORE** failed: delete the fresh `C:\ProgramData\outpost`, rename `outpost.lab-keep` back,
+     run `C:\ProgramData\outpost\outpost.exe install node` as administrator, remove the extra node on the Nodes page; or roll
+     back the snapshot. A left-over `outpost.lab-keep` stops the next run before it changes anything.
+   - `reboot`: notes this node and restarts Windows 60 s after the job ends (it runs after every other stage). When Windows
+     is back, run the workflow again with `afterreboot`: Windows restarted, the service came back before anyone signed in,
+     and the same node is online on the same version with its model files, settings and loaded model. Two runs, because the
+     runner goes down with the restart.
+Never give this runner `ubuntu-24.04` or `windows-latest` as a label. The tray and a per-user (`--no-service`) node stay
+by hand (`testing/windows/check-windows.ps1` with prompts).
 
 ## macOS lab runner
 A third runner on a **Mac that is also an Outpost node** runs `.gitea/workflows/lab-macos.yml` (the **Lab (macOS)**
@@ -130,6 +142,13 @@ own account keeps (tokens, keys) or change the system. It still runs code from y
    `go test ./...` on macOS, as a standard account), and by hand only `update` (update, roll back and update this node, then the
    node check again; restarts the node three times; the controller needs two releases). `update_node` is this Mac's node name in
    Outpost; leave it empty when it is the Mac's hostname.
+   Reboot survival: run `prereboot` (notes this node), restart the Mac yourself (the runner is a standard account and cannot),
+   then run `afterreboot`: the Mac restarted, the node's LaunchDaemon started at boot without anyone signing in, and the same
+   node is online on the same version with its model files, settings and loaded model. The nightly `node` check also says
+   whether the node started at the last boot, so any restart (a macOS update, a power cut) is checked the next night.
+   A clean install needs root, which this runner never gets: do it by hand (`sudo outpost uninstall node`, move
+   `/Library/Application Support/outpost` aside, paste the macOS command from **Add node**, then put the folder back and run
+   `sudo outpost install node`).
 To remove it: `sudo launchctl bootout system/local.gitea-runner`, delete `/Library/LaunchDaemons/local.gitea-runner.plist` and
 `/usr/local/bin/gitea-runner`, delete the account in **System Settings → Users & Groups** (or `sudo sysadminctl -deleteUser gitea-runner`), and delete the runner in Gitea.
 Never give this runner `ubuntu-24.04` or `macos-latest` as a label. **Untested: no Mac runner has run it yet.**
