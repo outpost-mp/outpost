@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -518,6 +519,19 @@ func TestDisabledAccountCredentials(t *testing.T) {
 		h(w, r)
 		if w.Code != 401 || called {
 			t.Fatalf("a disabled account reached the model API: %d", w.Code)
+		}
+		r = httptest.NewRequest("POST", "/v1/images/generations", nil)
+		set(r)
+		w = httptest.NewRecorder()
+		c.authImages(func(http.ResponseWriter, *http.Request) { called = true })(w, r)
+		if w.Code != 401 || called {
+			t.Fatalf("a disabled account reached the image API: %d", w.Code)
+		}
+	}
+	// A node cannot hide files from the size limit with a negative size, or wrap the total.
+	for _, files := range [][]FileEntry{{{Path: "a", Bytes: -1}}, {{Path: "a", Bytes: 1 << 62}, {Path: "b", Bytes: 1 << 62}, {Path: "c", Bytes: 1 << 62}}} {
+		if _, err := c.fetchJobFiles(context.Background(), "nd", "job", files, t.TempDir(), nil); err == nil {
+			t.Fatalf("sizes %+v were accepted", files)
 		}
 	}
 }
