@@ -8,11 +8,13 @@ Usage (Python Playwright with Chromium; the Gitea lab workflow runs it as stage 
   OUTPOST_URL=https://controller.example.local:8443 OUTPOST_TOKEN=<API token, full access> \
     python3 testing/lab_uipass.py [outdir]
 
-OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN and OUTPOST_LAB_FINGERPRINT (the lab workflow's names) work too; with a
-fingerprint set, the pass refuses to start unless the controller's certificate matches it.
-The token rides as a Bearer header on requests to the controller only, so no password is needed. Routes
-that take a browser session only (API tokens, sessions, TLS, backups) answer 401 with a token; those are
-listed apart, not as failures.
+OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN and OUTPOST_LAB_FINGERPRINT (the lab workflow's names) work too. The URL must
+be https and OUTPOST_LAB_FINGERPRINT (the certificate's SHA-256, Settings shows it) is required unless
+OUTPOST_LAB_INSECURE=1: the pass checks it first, then pins the certificate's public key in Chromium too, so
+every browser connection is checked, not only the first.
+The token rides as a Bearer header on requests to the controller's own origin only, so no password is needed.
+Routes that take a browser session only (API tokens, sessions, TLS, connectors, chat streams) answer 401 to a
+token; the page gets 404 instead (so it does not sign out) and they are listed apart, not as failures.
 
 Writes <outdir>/report.json and report.txt plus a screenshot per page and mode (dark, light, phone).
 Env: UIPASS_PAGES (comma list to limit pages), UIPASS_MAX_CLICKS (per page, default 200), UIPASS_DEPTH
@@ -28,6 +30,23 @@ FINGERPRINT = os.environ.get("OUTPOST_LAB_FINGERPRINT", "").replace(":", "").str
 OUT = (sys.argv[1] if len(sys.argv) > 1 else "uipass-out").rstrip("/") + "/"
 os.makedirs(OUT, exist_ok=True)
 ORIGIN = "{0.scheme}://{0.netloc}".format(urlparse(URL))
+_O = urlparse(URL)
+_OKEY = (_O.scheme, (_O.hostname or "").lower(), _O.port or (443 if _O.scheme == "https" else 80))
+
+
+def same_origin(u):
+    """Exact scheme, host and port match: a prefix test would also pass https://host.evil.example."""
+    try:
+        x = urlparse(u)
+        return (x.scheme, (x.hostname or "").lower(), x.port or (443 if x.scheme == "https" else 80)) == _OKEY
+    except ValueError:
+        return False
+
+
+def short(u):
+    """A URL for the report: path only, share links cut, no query."""
+    x = urlparse(u)
+    return re.sub(r"/share/[^/]+", "/share/…", x.path)[:120]
 MAX_CLICKS = int(os.environ.get("UIPASS_MAX_CLICKS", "200"))
 DEPTH = int(os.environ.get("UIPASS_DEPTH", "1"))
 MODES = [("dark", "dark", 1440, 900), ("light", "light", 1440, 900), ("phone", "dark", 390, 844)]
@@ -78,8 +97,10 @@ class Pass:
         self.reqs, self.errs, self.blocked, self.bad, self.session_only = [], [], [], [], []
         self.native_dialogs, self.popups, self.downloads = [], [], []
         ctx.route("**/*", self.route)
+        if hasattr(ctx, "route_web_socket"):  # the UI opens none today; a future one must not slip past the block
+            ctx.route_web_socket(re.compile(".*"), lambda ws: ws.close())
         self.pg = ctx.new_page()
-        ctx.on("page", lambda p: (self.popups.append(p.url or "(new tab)"), p.close()) if p != self.pg else None)
+        ctx.on("page", lambda p: (self.popups.append(short(p.url) if p.url else "(new tab)"), p.close()) if p != self.pg else None)
         pg = self.pg
         pg.on("pageerror", lambda e: self.errs.append("pageerror: " + str(e)[:300]))
         pg.on("console", lambda m: self.errs.append("console: " + m.text[:300]) if m.type == "error" and not NOISE.search(m.text) else None)
@@ -96,12 +117,12 @@ class Pass:
     def route(self, route):
         req = route.request
         u = req.url
-        if not u.startswith(ORIGIN):
+        if not same_origin(u):
             if u.startswith("data:") or u.startswith("blob:"):
                 return route.continue_()
-            self.blocked.append("OFFSITE " + req.method + " " + u[:120])
+            self.blocked.append("OFFSITE " + req.method + " " + (urlparse(u).hostname or "?"))
             return route.abort()
-        self.reqs.append(req.method + " " + u[len(ORIGIN):][:120])
+        self.reqs.append(req.method + " " + short(u))
         if req.method not in ("GET", "HEAD"):
             self.blocked.append(req.method + " " + urlparse(u).path)
             return route.fulfill(status=503, content_type="application/json", body='{"error":"read-only pass: not sent"}')
@@ -112,18 +133,23 @@ class Pass:
                 return route.abort()
             if not path.startswith("/api/") or path.endswith("/events"):
                 return route.continue_(headers=h)
-            resp = route.fetch(headers=h)
-            if resp.status == 401:  # a route that takes a browser session only: 404 instead, so the page does not sign out
+            status, rh, body = fetch_pinned(req.method, u, h)
+            if status == 401:  # a route that takes a browser session only: 404 instead, so the page does not sign out
                 self.session_only.append(path)
                 return route.fulfill(status=404, content_type="application/json", body='{"error":"session-only route (read-only pass uses a token)"}')
-            route.fulfill(response=resp)
+            route.fulfill(status=status, headers=rh, body=body)
         except Exception:
-            pass
+            try:  # never leave a request hanging (a fetch timeout, a closed page)
+                route.abort()
+            except Exception:
+                pass
 
     def response(self, r):
-        if not r.url.startswith(ORIGIN) or r.request.method not in ("GET", "HEAD"):
+        if not same_origin(r.url) or r.request.method not in ("GET", "HEAD"):
             return
-        path = r.url[len(ORIGIN):][:140]
+        path = short(r.url)
+        if r.status == 401:  # a session-only stream (EventSource) the route above let through
+            self.session_only.append(urlparse(r.url).path); return
         if r.status >= 400 and not (r.status == 404 and urlparse(r.url).path in self.session_only):
             self.bad.append(f"{r.status} GET {path}")
 
@@ -135,7 +161,7 @@ class Pass:
 
     def goto(self, hashpath):
         target = URL + "/#/" + hashpath
-        if getattr(self, "ls", None) is not None and self.pg.url.startswith(ORIGIN):
+        if getattr(self, "ls", None) is not None and same_origin(self.pg.url):
             # put local and session storage back as they were at the start, so a view toggle or a
             # draft from an earlier click does not change what later clicks find
             self.pg.evaluate("(s) => { localStorage.clear(); sessionStorage.clear(); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }", self.ls)
@@ -222,7 +248,7 @@ def crawl_page(p, page, report):
     rows = []
     t0 = time.time()
     for c in base[:MAX_CLICKS]:
-        if SKIP_TEXT.match(c["text"]) or (c["href"].startswith("http") and not c["href"].startswith(ORIGIN)):
+        if SKIP_TEXT.match(c["text"]) or (c["href"].startswith("http") and not same_origin(c["href"])):
             rows.append({"page": page, "el": c, "result": "skipped (sign out or off-site link)"}); continue
         res = p.click(c["sig"])
         mut = effect(p)
@@ -237,7 +263,7 @@ def crawl_page(p, page, report):
             new = [x for x in p.candidates() if x["sig"] not in base_sigs and x["sig"] not in done_children][:25]
             done_children.update(x["sig"] for x in new)
             for n in new:
-                if SKIP_TEXT.match(n["text"]) or (n["href"].startswith("http") and not n["href"].startswith(ORIGIN)):
+                if SKIP_TEXT.match(n["text"]) or (n["href"].startswith("http") and not same_origin(n["href"])):
                     continue
                 p.goto(page); p.drain()
                 if p.click(c["sig"]) == "gone":
@@ -254,26 +280,82 @@ def crawl_page(p, page, report):
     report["rows"] += rows
 
 
+def _der(b, i):
+    """One DER element at i: (tag, start of content, end of content)."""
+    tag, n = b[i], b[i + 1]; i += 2
+    if n & 0x80:
+        k = n & 0x7F; n = int.from_bytes(b[i:i + k], "big"); i += k
+    return tag, i, i + n
+
+
+def spki_sha256_b64(cert):
+    """Base64 SHA-256 of the certificate's SubjectPublicKeyInfo, as Chromium's SPKI list wants it."""
+    import base64
+    _, c0, _ = _der(cert, 0)            # Certificate
+    _, t, tend = _der(cert, c0)         # tbsCertificate
+    fields = []
+    while t < tend:
+        tag, a, e = _der(cert, t); fields.append((tag, t, e)); t = e
+    if fields[0][0] == 0xA0:            # [0] version
+        fields = fields[1:]
+    _, start, end = fields[5]           # serial, signature, issuer, validity, subject, subjectPublicKeyInfo
+    return base64.b64encode(hashlib.sha256(cert[start:end]).digest()).decode()
+
+
+PIN = {"insecure": False}
+_TLS = ssl.create_default_context(); _TLS.check_hostname = False; _TLS.verify_mode = ssl.CERT_NONE  # self-signed: pinned below
+
+
+def fetch_pinned(method, url, headers):
+    """GET or HEAD the controller from Python, checking its certificate on this very connection. Playwright's own
+    route.fetch would neither honour Chromium's key pin nor accept the self-signed certificate."""
+    import http.client
+    x = urlparse(url)
+    conn = http.client.HTTPSConnection(x.hostname, x.port or 443, context=_TLS, timeout=60)
+    try:
+        conn.connect()
+        if not PIN["insecure"] and hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest() != FINGERPRINT:
+            raise RuntimeError("certificate changed; not sending the token")
+        h = {k: v for k, v in headers.items() if k.lower() not in ("host", "accept-encoding", "connection")}
+        h["Accept-Encoding"] = "identity"
+        conn.request(method, (x.path or "/") + ("?" + x.query if x.query else ""), headers=h)
+        r = conn.getresponse()
+        body = r.read()
+        rh = {k: v for k, v in r.getheaders() if k.lower() not in ("transfer-encoding", "content-encoding", "content-length", "connection")}
+        return r.status, rh, body
+    finally:
+        conn.close()
+
+
 def pin():
-    """Refuse to send the token to a controller whose certificate is not the expected one."""
-    if not FINGERPRINT:
-        return
+    """Refuse to send the token to a controller whose certificate is not the expected one; return Chromium args
+    that pin its public key, so every browser connection is checked too."""
     u = urlparse(URL)
+    if u.scheme != "https":
+        sys.exit("OUTPOST_URL must be https")
     ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
     with socket.create_connection((u.hostname, u.port or 443), timeout=15) as raw:
         with ctx.wrap_socket(raw, server_hostname=u.hostname) as tls:
-            got = hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()
+            der = tls.getpeercert(binary_form=True)
+    got = hashlib.sha256(der).hexdigest()
+    if not FINGERPRINT:
+        if os.environ.get("OUTPOST_LAB_INSECURE") == "1":
+            PIN["insecure"] = True
+            return [], True
+        sys.exit(f"OUTPOST_LAB_FINGERPRINT is not set; set it to {got} if that is your controller's certificate, "
+                 "or OUTPOST_LAB_INSECURE=1 for a throwaway rig")
     if got != FINGERPRINT:
         sys.exit("the controller's certificate does not match OUTPOST_LAB_FINGERPRINT; not sending the token")
+    return ["--ignore-certificate-errors-spki-list=" + spki_sha256_b64(der)], False
 
 
 def main():
-    pin()
+    args, insecure = pin()
     report = {"url_host": "(controller)", "started": time.strftime("%Y-%m-%d %H:%M:%S"), "pages": {}, "rows": [], "loads": []}
     with sync_playwright() as pw:
-        b = pw.chromium.launch()
+        b = pw.chromium.launch(args=args)
         for name, scheme, w, h in MODES:
-            ctx = b.new_context(ignore_https_errors=True, viewport={"width": w, "height": h}, color_scheme=scheme, accept_downloads=True)
+            ctx = b.new_context(ignore_https_errors=insecure, viewport={"width": w, "height": h}, color_scheme=scheme, accept_downloads=True)
             p = Pass(ctx, name)
             p.goto("chat")
             p.ls = p.pg.evaluate("Object.fromEntries(Object.entries(localStorage))")
