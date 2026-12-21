@@ -17,6 +17,17 @@ async def open_updates(pg):
     await pg.locator("#set-nav a[data-sec=upd]").click(); await pg.wait_for_selector("#set-ghupd", state="visible")
     await pg.wait_for_timeout(300)
 
+async def save_and_settle(pg):
+    # The bar's Save ends by reloading the form from the server (loadSettings), which sets every field to its saved
+    # value. A change typed before that finishes is overwritten and the bar hides (seen once in Firefox, the
+    # nightly run's second save), so wait for the reload to be over before touching the next field.
+    await pg.click(".sb-bar [data-sb=save]")
+    await pg.wait_for_selector(".sb-bar", state="hidden")
+    for _ in range(100):
+        if not await pg.evaluate("() => SaveBar.saving()"): break
+        await pg.wait_for_timeout(100)
+    await pg.wait_for_load_state("networkidle"); await pg.wait_for_timeout(500)
+
 async def main():
     async with async_playwright() as p:
         b = await launch(p, executable_path=os.environ.get("OUTPOST_CHROMIUM") or os.environ.get("PW_CHROMIUM") or None)
@@ -36,11 +47,11 @@ async def main():
             await pg.reload(); await pg.wait_for_selector("#side-tasks"); await pg.wait_for_timeout(800)
             await open_updates(pg)
             await pg.focus("#set-ghauto"); await pg.check("#set-ghauto")  # focus first, as a person would: the save bar notes the old value on focus
-            await pg.click(".sb-bar [data-sb=save]"); await pg.wait_for_timeout(800)
+            await save_and_settle(pg)
             s = await pg.evaluate(GET, "/api/settings")
             assert s.get("github_check_hours") == 24 and s.get("github_auto_install") is True, s
             await pg.focus("#set-ghauto"); await pg.uncheck("#set-ghauto")
-            await pg.click(".sb-bar [data-sb=save]"); await pg.wait_for_timeout(800)
+            await save_and_settle(pg)
             st = await pg.evaluate(GET, "/api/state")
             assert (st.get("github_updates") or {}).get("check_hours") == 24, st.get("github_updates")
 

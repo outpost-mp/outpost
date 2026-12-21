@@ -45,3 +45,24 @@ func TestDeleteRunningTaskDoesNotSaveAfterRemoval(t *testing.T) {
 		t.Fatal("delete returned before the task's goroutine ended")
 	}
 }
+
+// A task whose own folder is missing (a project task made before the folder was created at creation)
+// makes the folder again on its next save instead of failing every save until a restart loses it.
+func TestSaveRecreatesMissingTaskFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tasks", "task_nofolder")
+	tk := &Task{ID: "task_nofolder", Status: "running", dir: dir}
+	tk.mu.Lock()
+	tk.saveLocked()
+	tk.mu.Unlock()
+	if _, err := os.Stat(filepath.Join(dir, "task.json")); err != nil {
+		t.Fatalf("task.json not written into a missing folder: %v", err)
+	}
+	// A deleted task still writes nothing.
+	gone := &Task{ID: "task_gone", dir: filepath.Join(t.TempDir(), "tasks", "task_gone"), deleted: true}
+	gone.mu.Lock()
+	gone.saveLocked()
+	gone.mu.Unlock()
+	if _, err := os.Stat(gone.dir); !os.IsNotExist(err) {
+		t.Fatalf("a deleted task's folder was made again: %v", err)
+	}
+}
