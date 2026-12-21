@@ -40,6 +40,7 @@ func (c *Controller) setNodeOp(nodeID string, st OpStatus) {
 // recordNodeOpLocked stores a node's operation state and notifies when a model
 // download or load first fails.
 func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
+	defer c.opWake.fire()
 	prev := c.nodeOps[nodeID]
 	if st.Op == "model.load" && st.State == "failed" && st.Error == opReplaced {
 		// The node says a newer request replaced this load. It ends this load's waiter (through opFinal) but is
@@ -142,6 +143,7 @@ var errDownloadPaused = errors.New("the download was paused")
 func (c *Controller) waitNodeOpState(ctx context.Context, nodeID, op, target string, timeout time.Duration, okStates ...string) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
+		woke := c.opWake.wait() // before the look below, so a report that lands in between still wakes us
 		c.mu.Lock()
 		st := c.opResultLocked(nodeID, op, target)
 		online := c.conns[nodeID] != nil
@@ -165,7 +167,8 @@ func (c *Controller) waitNodeOpState(ctx context.Context, nodeID, op, target str
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(time.Second):
+		case <-woke: // the node reported something: look again at once
+		case <-time.After(time.Second): // backstop, and how going offline is noticed
 		}
 	}
 	return fmt.Errorf("timed out waiting for %s", op)

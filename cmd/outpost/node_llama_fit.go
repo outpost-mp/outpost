@@ -23,6 +23,8 @@ func kvCacheFactor(cacheType string) float64 {
 	switch cacheType {
 	case "q8_0":
 		return 0.53
+	case cacheF8:
+		return 0.5
 	case "q4_0", "q4_1":
 		return 0.3
 	}

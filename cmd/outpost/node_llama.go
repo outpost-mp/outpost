@@ -437,6 +437,11 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		fail("this node is being tuned; try again in a few minutes")
 		return true
 	}
+	if ml.CacheType == cacheF8 && !l.n.hasServerFlag(rt.ServerPath, cacheF8) {
+		// Chosen in the Load dialog or by Tune on another build: this llama.cpp does not know the type and would not start.
+		log.Printf("load %s: this llama.cpp build has no %s cache; using the 8-bit q8_0 cache instead", ml.Name, cacheF8)
+		ml.CacheType = "q8_0"
+	}
 	if err := l.n.verifyModel(ml.Name); err != nil {
 		fail("model %s failed its integrity check: %v", ml.Name, err)
 		return true
@@ -518,6 +523,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	plain.SpecType = "" // the node alone decides this; a value from the controller is not trusted
 	ml.SpecType = ""
 	plain.MoECacheMiB, ml.MoECacheMiB = 0, 0 // likewise: only the node's own check sets the expert cache
+	plain.MoECacheFit, ml.MoECacheFit = false, false
 	if autoDraft {
 		plain.Draft, plain.DraftPath = "", ""
 	}
@@ -549,13 +555,23 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	moeK := ""
 	if moeWanted(ml, moe.Shape, weights, l.n.hello().RAMBytes, moe.Auto) {
 		moeK = moeKey(rt, detectHardware().checkGPUs(), ml.Name)
-		if v := l.n.savedMoeVerdict(moeK); v != nil {
-			applyMoeVerdict(&ml, v, moe.Shape, weights, moe.Usable, v.Winner == moeCache && l.n.hasServerFlag(rt.ServerPath, moeCacheFlag))
-		} else if !trySpec { // one check per load: drafting is timed on the next one
+		fitFlag := l.n.hasServerFlag(rt.ServerPath, moeCacheFitFlag)
+		v := l.n.savedMoeVerdict(moeK)
+		recheck := v != nil && fitFlag && !v.tried(moeCacheFit) // made before this build could size the expert cache itself
+		apply := func() {
+			applyMoeVerdict(&ml, v, moe.Shape, weights, moe.Usable, (v.Winner == moeCache && l.n.hasServerFlag(rt.ServerPath, moeCacheFlag)) || (v.Winner == moeCacheFit && fitFlag))
+		}
+		switch {
+		case v != nil && !recheck:
+			apply()
+		case !trySpec: // no verdict yet, or a re-check; one check per load, so drafting is timed on the next one
 			moeCands = l.n.moeCandidates(rt, ml, moe.Shape, weights, moe.Usable)
 		}
+		if recheck && len(moeCands) == 0 {
+			apply() // no check on this load: keep what the last one measured until the re-check runs
+		}
 	}
-	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB
+	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
 	if err != nil && errors.Is(err, errSuperseded) {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
@@ -656,6 +672,8 @@ func servingArgs(ml ModelLoad) []string {
 			a = append(a, "--cpu-moe")
 			if ml.MoECacheMiB > 0 {
 				a = append(a, "--moe-cache-mib", strconv.Itoa(ml.MoECacheMiB))
+			} else if ml.MoECacheFit {
+				a = append(a, moeCacheFitFlag)
 			}
 		case ml.CPUMoe != "" && ml.CPUMoe != moeOff:
 			a = append(a, "--n-cpu-moe", ml.CPUMoe)

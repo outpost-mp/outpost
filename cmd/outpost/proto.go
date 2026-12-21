@@ -554,7 +554,8 @@ type ModelLoad struct {
 	// a pool token, via a loopback forwarder (node_rpc_forward.go). RPC lists the plain ones only.
 	RPCPeers []RPCPeer `json:"rpc_peers,omitempty"`
 	MMProj   string    `json:"mmproj,omitempty"` // set by the node: vision projector file of the model, passed as --mmproj
-	// CacheType quantises the KV cache: "" (16-bit), "q8_0" or "q4_0".
+	// CacheType quantises the KV cache: "" (16-bit), "q8_0", "f8_e4m3" (8-bit floating point, llama.cpp 1.0 and
+	// later; a node whose build lacks it uses q8_0) or "q4_0".
 	CacheType string `json:"cache_type,omitempty"`
 	// FlashAttn is "" (llama.cpp decides), "on" or "off".
 	FlashAttn string `json:"flash_attn,omitempty"`
@@ -568,6 +569,10 @@ type ModelLoad struct {
 	// MoECacheMiB is set by the node only (node_moecheck.go): the GPU cache for experts kept in RAM
 	// (--moe-cache-mib), once a speed check showed it is faster. Never taken from the controller.
 	MoECacheMiB int `json:"moe_cache_mib,omitempty"`
+	// MoECacheFit is set by the node only (node_moecheck.go): --cpu-moe with llama.cpp's --moe-cache-fit, which
+	// sizes the expert cache (and the threads, batch and load mode it was not given) from the memory free at load,
+	// once a speed check showed it is faster here. Never taken from the controller.
+	MoECacheFit bool `json:"moe_cache_fit,omitempty"`
 	// FitTargetMiB is set by the node only (node_keepfree.go): llama-server --fit-target, the memory it leaves free on each GPU.
 	FitTargetMiB int `json:"fit_target_mib,omitempty"`
 	// SplitMode is how a node with two or more GPUs divides the model between them: "" (llama.cpp's

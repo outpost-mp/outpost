@@ -1,7 +1,7 @@
 package main
 
 // Model serving options in the Load dialog (ideas 19, 25, 26):
-//   - a quantised KV cache (q8_0 or q4_0) and the flash attention switch, which
+//   - a quantised KV cache (q8_0, f8_e4m3 or q4_0) and the flash attention switch, which
 //     shrink the context memory so a longer context fits;
 //   - a small draft model for speculative decoding (llama-server -md);
 //   - 2 to 4 parallel slots, so a big node runs several calls at once. Each
@@ -20,9 +20,9 @@ func (c *Controller) checkServing(cacheType, flash *string, draft, main string, 
 	switch *cacheType {
 	case "", "f16":
 		*cacheType = ""
-	case "q8_0", "q4_0":
+	case "q8_0", "q4_0", cacheF8:
 	default:
-		return fmt.Errorf("unknown cache type %q (use q8_0 or q4_0)", *cacheType)
+		return fmt.Errorf("unknown cache type %q (use q8_0, f8_e4m3 or q4_0)", *cacheType)
 	}
 	switch *flash {
 	case "", "auto":

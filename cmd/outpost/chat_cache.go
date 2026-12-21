@@ -69,6 +69,7 @@ func (c *Controller) tryAffinity(ctx context.Context, chatID, pref string, want 
 	}
 	deadline := time.Now().Add(wait)
 	for {
+		woke := c.nodeWake.wait() // the chat's node finishing its call wakes this at once (releaseNode)
 		if !c.affinityReady(aff) {
 			return "", false
 		}
@@ -81,6 +82,7 @@ func (c *Controller) tryAffinity(ctx context.Context, chatID, pref string, want 
 		select {
 		case <-ctx.Done():
 			return "", false
+		case <-woke:
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

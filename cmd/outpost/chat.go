@@ -1149,6 +1149,7 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 	}
 	deadline := time.Now().Add(wait)
 	for {
+		woke := c.nodeWake.wait() // before the look, so a heartbeat or a released slot in between still wakes us
 		ready := c.workerNodes()
 		var cands []string
 		for _, id := range ready {
@@ -1186,6 +1187,7 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
+		case <-woke:
 		case <-time.After(500 * time.Millisecond):
 		}
 	}

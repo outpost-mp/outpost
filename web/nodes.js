@@ -16,7 +16,7 @@ function benchLine(n, loaded, ready) {
   else if (f) txt = `<span class="muted" title="${esc(f.error)}">Benchmark failed (${esc(f.error.length > 60 ? f.error.slice(0, 60) + '…' : f.error)}); retries in a few minutes with a shorter test. Real subtasks fill in the speed meanwhile.</span>`;
   else txt = '<span class="muted">Not benchmarked yet</span>';
   const p = n.load_prefs && n.load_prefs.name === loaded ? n.load_prefs : {};
-  const serve = [p.cache_type ? (p.cache_type === 'q8_0' ? '8-bit' : '4-bit') + ' cache' : '', p.parallel > 1 ? p.parallel + ' calls at once' : '', p.draft ? 'draft ' + esc(p.draft) : ''].filter(Boolean).join(' · ');
+  const serve = [p.cache_type ? ({ q8_0: '8-bit', f8_e4m3: '8-bit float' }[p.cache_type] || '4-bit') + ' cache' : '', p.parallel > 1 ? p.parallel + ' calls at once' : '', p.draft ? 'draft ' + esc(p.draft) : ''].filter(Boolean).join(' · ');
   return `<div class="sub wrap u15" title="Benchmark when the model loaded, then a rolling average of real subtasks">${txt}${rerun}${serve ? ` <span class="muted">· ${serve}</span>` : ''}</div>`;
 }
 
@@ -902,7 +902,7 @@ function moeCheckLines(h) {
   const list = h.moe_checks || [];
   if (!list.length) return '';
   const tip = 'Timed once per model: Outpost\'s split of the experts between GPU and RAM against llama.cpp\'s own placement (and an expert cache where the build has one). Re-check clears it.';
-  const how = { split: 'its split of experts between GPU and RAM', fit: 'llama.cpp\'s own placement', cache: 'an expert cache on the GPU' };
+  const how = { split: 'its split of experts between GPU and RAM', fit: 'llama.cpp\'s own placement', cache: 'an expert cache on the GPU', cachefit: 'an expert cache llama.cpp sizes itself' };
   const rows = list.slice(0, 3).map((c) => {
     const gain = c.base_tps > 0 && c.winner !== 'split' ? ` (+${Math.round((c.tps / c.base_tps - 1) * 100)}%)` : '';
     return `<div class="sub u15" title="${esc(tip)}">${esc(c.model)}: ${how[c.winner] || esc(c.winner)}${gain}</div>`;
@@ -1079,7 +1079,7 @@ function loadMem(n) {
 // KV cache estimate. With the model's GGUF header (m.shape, read by the controller) it uses the real layer and
 // head counts; otherwise the rule of thumb from estimateModelBytes in model_fit.go.
 // The cache type and parallel slots scale it: each slot keeps its own full context.
-const KV_FACTOR = { '': 1, q8_0: 34 / 64, q4_0: 18 / 64 };
+const KV_FACTOR = { '': 1, q8_0: 34 / 64, f8_e4m3: 32 / 64, q4_0: 18 / 64 };
 function kvEstimate(m, ctx) {
   const s = m.shape;
   const f = (KV_FACTOR[$('load-cache').value] || 1) * Math.max(1, parseInt($('load-slots').value, 10) || 1);
@@ -1163,7 +1163,7 @@ function updateCtxHint() {
   else if (!vram && need > ram * 0.75) { txt += ' Close to the RAM limit: lower the context size.'; cls = 'hint warn-text'; }
   const train = m.shape && m.shape.train_ctx;
   if (train && ctx > train) { txt += ` The model was trained for ${train.toLocaleString()} tokens; more may give poor answers.`; cls = 'hint warn-text'; }
-  const cacheName = { '': '16-bit', q8_0: '8-bit', q4_0: '4-bit' }[$('load-cache').value] || '16-bit';
+  const cacheName = { '': '16-bit', q8_0: '8-bit', f8_e4m3: '8-bit float', q4_0: '4-bit' }[$('load-cache').value] || '16-bit';
   const slots = parseInt($('load-slots').value, 10) || 1;
   txt += exact ? ` Worked out from the model file (${cacheName} cache${slots > 1 ? `, ${slots} calls at once, each with the full context` : ''}).` : ' Rough estimate: the model file has not been read yet.';
   el.className = cls; el.textContent = txt;
