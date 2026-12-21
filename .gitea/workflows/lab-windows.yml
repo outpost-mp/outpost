@@ -13,6 +13,16 @@ name: Lab (Windows)
 #   update  updates this machine's node to the controller's other release, rolls back and updates again
 #           (testing/lab_update.py), then runs the node check again (Defender, locks, firewall after an
 #           update). Restarts the node three times: snapshot the VM first. Never runs on the schedule.
+#   install clean install (testing/lab_install.py): uninstalls this node, moves C:\ProgramData\outpost aside, runs the
+#           controller's own one-paste Windows command as a new user would, checks the fresh node and runs the node
+#           check on it, then always puts the original node back and deletes the fresh one from the controller.
+#           Snapshot the VM first. Never runs on the schedule.
+#   reboot  notes this node (testing/lab_reboot.py save) and restarts Windows 60 s after the job ends. It runs last,
+#           after every other stage. Snapshot first. Never runs on the schedule.
+#   afterreboot  run after a reboot run, once Windows is back: Windows restarted after the note, the service came
+#           back by itself before anyone signed in, and the same node is online on the same version with its
+#           model files, settings and loaded model (testing/lab_reboot.py check). Read-only; runs first.
+#           A reboot and its check are two runs because the runner itself goes down with the restart.
 #
 # Secrets: the same mirror secrets as lab.yml (OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN, OUTPOST_LAB_FINGERPRINT).
 # See testing/LAB.md, "Windows lab runner".
@@ -20,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       stages:
-        description: "Stages: node, gotest (read-only, default); update restarts this machine's node three times (snapshot first)"
+        description: "Stages: node, gotest (read-only, default); update, install, reboot change this machine (snapshot first); afterreboot after a reboot run"
         default: "node,gotest"
       update_node:
         description: "For the update stage: node name to update (default: this machine's computer name)"
@@ -41,8 +51,25 @@ jobs:
       # Keep Go's caches in the runner folder, not in SYSTEM's profile.
       GOPATH: C:\ProgramData\gitea-runner\go
       GOCACHE: C:\ProgramData\gitea-runner\go-build
+      # The note a reboot run leaves for the afterreboot run (outside the checkout, which the next run replaces).
+      OUTPOST_REBOOT_DIR: C:\ProgramData\gitea-runner\lab-reboot
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: After a reboot run - same node back by itself
+        if: ${{ !cancelled() && contains(env.OUTPOST_WIN_STAGES, 'afterreboot') }}
+        env:
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
+          OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
+          OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
+          OUTPOST_LAB_UPDATE_NODE: ${{ github.event.inputs.update_node }}
+        run: |
+          py -3 testing\lab_reboot.py check "$env:OUTPOST_REBOOT_DIR\note.json"
+          $lab = $LASTEXITCODE
+          powershell -NoProfile -ExecutionPolicy Bypass -File testing\windows\check-windows.ps1 -NoPrompts -AfterReboot -ReportDir "$env:OUTPOST_REBOOT_DIR"
+          $win = $LASTEXITCODE
+          Write-Host "controller check exit $lab, Windows check exit $win"
+          if ($lab -ne 0 -or $win -ne 0) { exit 1 }
 
       - name: Node check (service, locks, firewall, Defender, node.log)
         if: ${{ !cancelled() && contains(env.OUTPOST_WIN_STAGES, 'node') }}
@@ -90,3 +117,28 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File testing\windows\check-windows.ps1 -NoPrompts -Controller "$env:OUTPOST_LAB_URL" -ReportDir $dir
           exit $LASTEXITCODE
 
+
+      - name: Clean install with the one-paste command, then put the original node back
+        if: ${{ !cancelled() && contains(env.OUTPOST_WIN_STAGES, 'install') && github.event_name != 'schedule' }}
+        env:
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
+          OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
+          OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
+          OUTPOST_LAB_UPDATE_NODE: ${{ github.event.inputs.update_node }}
+        run: |
+          py -3 testing\lab_install.py
+          exit $LASTEXITCODE
+
+      - name: Reboot - note this node and restart Windows in 60 s (run afterreboot once it is back)
+        if: ${{ !cancelled() && contains(env.OUTPOST_WIN_STAGES, 'reboot') && !contains(env.OUTPOST_WIN_STAGES, 'afterreboot') && github.event_name != 'schedule' }}
+        env:
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
+          OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
+          OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
+          OUTPOST_LAB_UPDATE_NODE: ${{ github.event.inputs.update_node }}
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:OUTPOST_REBOOT_DIR | Out-Null
+          py -3 testing\lab_reboot.py save "$env:OUTPOST_REBOOT_DIR\note.json"
+          if ($LASTEXITCODE -ne 0) { Write-Host 'not restarting: the node could not be noted'; exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File testing\windows\check-windows.ps1 -NoPrompts -Reboot -ReportDir "$env:OUTPOST_REBOOT_DIR"
+          exit $LASTEXITCODE

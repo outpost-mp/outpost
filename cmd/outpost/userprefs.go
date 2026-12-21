@@ -1,7 +1,7 @@
 package main
 
 // Per-person defaults: the default planner, instructions for new chats and instructions for every task. Each is the
-// person's own value when they set one, else the cluster's (Settings → Cluster), so a one-person cluster behaves as
+// person's own value when they set one, else the cluster's (Settings → Tasks for the planner and task instructions), so a one-person cluster behaves as
 // before. Stored on the user record in users.json, so backups and rollbacks carry them.
 
 import (
@@ -156,7 +156,7 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, c.prefsView(me.ID))
 			return
 		}
-		writeJSON(w, 409, map[string]string{"error": "there are no accounts yet; use Settings → Cluster for the defaults"})
+		writeJSON(w, 409, map[string]string{"error": "there are no accounts yet; the cluster-wide planner and task instructions are under Settings → Tasks"})
 		return
 	}
 	set := func(dst **string, src *string, clip func(string) string) {

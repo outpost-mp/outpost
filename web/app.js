@@ -274,6 +274,11 @@ const EMBED_PARENT = EMBED ? new URLSearchParams(location.search).get('parent') 
 document.documentElement.classList.toggle('embed', EMBED);
 let embedHash = location.hash;
 const embedTell = (msg) => { try { window.parent.postMessage(Object.assign({ outpost: true }, msg), location.origin); } catch (e) { /* the frame was closed */ } };
+// Esc typed inside a pane frame never reaches the page around it (the message box takes the focus when the thread
+// loads), so tell the parent; it goes back to the Threads list, as for an Esc typed outside the frame.
+if (EMBED) document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) embedTell({ esc: true });
+});
 if (EMBED) document.addEventListener('click', (e) => { // a link out of the thread opens in the page around it
   const a = e.target.closest && e.target.closest('a[href^="#/"]');
   if (!a || a.target === '_blank' || e.metaKey || e.ctrlKey || e.shiftKey || /^#\/projects\/[\w-]+\/chats\/[\w-]+/.test(a.getAttribute('href'))) return;
