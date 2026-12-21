@@ -413,8 +413,17 @@ function chatBubble(m, i, last) {
   // After the answer nothing extra shows: the thinking, what was read or run, and the model line are Details (right-click the answer).
   const det = !!chatDet[m.id];
   const top = det ? `${pjReads(m.reads)}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}` : '';
-  const foot = (det && meta) || m.react ? `<div class="sub ans-meta">${det ? meta : ''}${m.react ? ` ${chatReactChip(m)}` : ''}</div>` : '';
+  const kept = chatCallsTag(m);
+  const foot = (det && meta) || m.react || kept ? `<div class="sub ans-meta">${det ? meta : ''}${kept}${m.react ? ` ${chatReactChip(m)}` : ''}</div>` : '';
   return `<div class="chat-answer${pj ? ' pj-answer' : ''}${det ? ' det' : ''}" data-mid="${esc(m.id)}">${chatRuns(m, det)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${top}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${foot}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads) : ''}`;
+}
+// Call captures (callcapture.go): an admin chose to keep the exact text of recent model calls. Every answer whose calls
+// were kept says so, to whoever reads it, for as long as the text can still be kept (a day). Admins can open it.
+function chatCallsTag(m) {
+  if (!(m.calls || []).length || !m.at || Date.now() - new Date(m.at) > 864e5) return '';
+  const admin = typeof me !== 'undefined' && me && me.role === 'admin';
+  const title = 'An admin turned on Keep exact prompts: the full text sent to the model and its reply stay on the controller for 24 hours (never on a node), where admins can read them.';
+  return ` <span class="chip calls-kept" title="${esc(title)}">Exact prompt kept${admin ? ` <button type="button" class="link-btn" data-calls="${esc(m.calls.join(','))}">View</button>` : ''}</span>`;
 }
 // A day line above the first message of each day: Today, Yesterday, the weekday this week, else the date.
 function chatDayLabel(at) {

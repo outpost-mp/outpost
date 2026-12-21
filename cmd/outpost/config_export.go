@@ -118,6 +118,7 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 	next.MonthlyCapAsked, next.ModelCopiesAsked, next.PoolingNotice = prev.MonthlyCapAsked, prev.ModelCopiesAsked, prev.PoolingNotice
 	next.GitHubHoldVersion, next.BackupEnabled, next.BackupDir = prev.GitHubHoldVersion, prev.BackupEnabled, prev.BackupDir
 	next.RunCodeDefault = prev.RunCodeDefault // a person's own switch, never taken from a file
+	next.KeepCalls = prev.KeepCalls           // keeping people's prompts is turned on here by hand, never by a file (callcapture.go)
 	next.InstanceName, next.InstanceAccent = cleanInstanceName(next.InstanceName), cleanInstanceAccent(next.InstanceAccent)
 	if _, ok := claudePrices[next.ClaudeModel]; !ok {
 		next.ClaudeModel = prev.ClaudeModel

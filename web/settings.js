@@ -131,6 +131,8 @@ async function loadSettings() {
   loadStorage();
   loadScorecard();
   loadBgSkills();
+  if (document.activeElement !== $('set-calls')) $('set-calls').value = String(settings.keep_calls || 0);
+  loadCalls();
   Guard.settingsReset();
 }
 // Order of providers for the Auto (local + API) planner: ticked ones are tried top to bottom.
@@ -730,3 +732,42 @@ $('bgs-save').onclick = async () => {
   const s = bgSkills.find((x) => x.name === bgEditing);
   if (await bgSave(bgEditing, { text }, `${s ? s.title : 'Skill'} saved`)) closeModal('modal-bgs');
 };
+
+// ---------- Settings → Chat → Keep exact prompts (callcapture.go) ----------
+// Off by default. Turning it on asks first, because it keeps other people's chat text where admins can read it.
+$('set-calls-save').onclick = async () => {
+  const n = parseInt($('set-calls').value, 10) || 0;
+  if (n && !(settings.keep_calls > 0) && !await askConfirm(`Keep the exact text of the last ${n} model calls? Admins can read them, including other people's chats, for 24 hours. Every such answer shows Exact prompt kept.`)) return;
+  saveSettings({ keep_calls: n }, n ? `Keeping the last ${n} calls` : 'Exact prompts no longer kept; kept ones removed');
+};
+async function loadCalls() {
+  const box = $('set-calls-list');
+  if (!settings || !(settings.keep_calls > 0)) { box.innerHTML = ''; $('set-calls-count').textContent = ''; return; }
+  let r; try { r = await api('/api/calls'); } catch (e) { return; }
+  $('set-calls-count').textContent = `${r.calls.length} kept`;
+  setHTML('set-calls-list', r.calls.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>For</th><th>Node</th><th>Model</th><th></th></tr></thead><tbody>${r.calls.slice(0, 50).map((x) =>
+    `<tr><td>${ago(x.at)}</td><td>${esc(x.label)}${x.error ? ' ' + pill('failed', 'failed') : ''}</td><td>${esc(x.node)}</td><td>${esc(x.model || '—')}</td><td><button type="button" class="small" data-calls="${esc(x.id)}">View</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No calls kept yet. The next model call is kept.</p>');
+}
+// The viewer: the messages as the model got them (system, user, assistant, tool), the tools offered, the parameters, then the reply.
+async function openCalls(ids) {
+  ids = ids.filter(Boolean);
+  setHTML('call-body', '<p class="muted">Loading…</p>'); $('call-sub').textContent = '';
+  $('call-title').textContent = ids.length > 1 ? `Exact prompts (${ids.length} calls)` : 'Exact prompt';
+  openModal('modal-call');
+  const got = await Promise.all(ids.map((id) => api('/api/calls/' + encodeURIComponent(id)).catch((e) => ({ id, missing: e.message }))));
+  const block = (title, text) => `<details class="u6"${text.length < 4000 ? ' open' : ''}><summary><b>${esc(title)}</b> <span class="muted">· ${text.length.toLocaleString()} characters</span></summary><pre class="out">${esc(text)}</pre></details>`;
+  const one = (c, i) => {
+    if (c.missing) return `<p class="muted">${ids.length > 1 ? `Call ${i + 1}: ` : ''}${esc(c.missing)}</p>`;
+    const req = typeof c.request === 'string' ? { cut: c.request } : c.request || {};
+    const head = `<div class="section-head"><h2>${ids.length > 1 ? `Call ${i + 1} · ` : ''}${esc(c.label)}</h2><span class="sub">${esc(c.node)}${c.model ? ' · ' + esc(c.model) : ''} · ${new Date(c.at).toLocaleString()}${c.cut ? ' · shortened (very long)' : ''}</span></div>`;
+    const msgs = (req.messages || []).map((m, j) => block(`${j + 1}. ${m.role}${m.tool_call_id ? ' (tool result)' : ''}`, typeof m.content === 'string' ? m.content + (m.tool_calls ? '\n' + JSON.stringify(m.tool_calls, null, 2) : '') : JSON.stringify(m.content, null, 2))).join('');
+    const rest = { ...req }; delete rest.messages;
+    const rep = c.reply || {};
+    return head + msgs + (req.cut ? block('Request (shortened)', req.cut) : '') + block('Tools and parameters', JSON.stringify(rest, null, 2))
+      + (rep.reasoning ? block('Reply: thinking', rep.reasoning) : '') + block('Reply', (rep.text || '') + ((rep.tool_calls || []).length ? '\n' + JSON.stringify(rep.tool_calls, null, 2) : ''))
+      + (c.error ? `<div class="error-msg">${esc(c.error)}</div>` : '');
+  };
+  $('call-sub').textContent = 'Kept in the controller\'s memory for 24 hours after the call. Only admins can open this.';
+  setHTML('call-body', got.map(one).join(''));
+}
+document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-calls]'); if (b) { e.preventDefault(); openCalls(b.dataset.calls.split(',')); } });

@@ -735,6 +735,14 @@
           <p class="hint">Other accounts are always blocked.</p>
           <div class="modal-foot"><button class="primary" id="set-chat-save">Save</button></div>
         </div>
+        <div class="section-head"><h2>Keep exact prompts</h2><span class="sub" id="set-calls-count"></span></div>
+        <div class="card">
+          <p class="hint">For finding out why a model answered the way it did. Keeps the full text of recent model calls (what was sent, including instructions and tools, and the reply) in the controller's memory, where admins can read it. Never on a node or on disk, gone after 24 hours or a restart, and turning this off removes everything kept. It includes other people's chats: every answer whose prompt was kept shows <b>Exact prompt kept</b> to whoever reads it.</p>
+          <label for="set-calls">Keep</label>
+          <select id="set-calls"><option value="0">Off (recommended)</option><option value="10">The last 10 calls</option><option value="25">The last 25 calls</option><option value="50">The last 50 calls</option></select>
+          <div id="set-calls-list" class="u6"></div>
+          <div class="modal-foot"><button class="primary" id="set-calls-save">Save</button></div>
+        </div>
         <div class="section-head"><h2>Background skills</h2><span class="sub" id="bgs-count"></span></div>
         <div class="card">
           <p class="hint">Instructions Outpost adds to a chat by itself when a message needs them, so a model knows how to handle files, Run code, tools and the cluster. They are not in the ＋ menu and cost no prompt tokens until one loads. Changes here apply to everyone. Each person adds to the house style with memory notes that start with <b>Style:</b> (Settings → Memory).</p>
@@ -1575,6 +1583,15 @@
     <div class="files" id="job-files"></div>
     <div class="cleaned hidden" id="job-cleaned"></div>
     <div class="modal-foot"><button class="danger hidden" id="job-cancel">Cancel job</button><button data-close>Close</button></div>
+  </div>
+</div>
+
+<div id="modal-call" class="overlay hidden">
+  <div class="modal wide">
+    <h3 id="call-title">Exact prompt</h3>
+    <p class="hint" id="call-sub"></p>
+    <div id="call-body"></div>
+    <div class="modal-foot"><button data-close>Close</button></div>
   </div>
 </div>
 
