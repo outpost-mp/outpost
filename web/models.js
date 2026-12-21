@@ -69,6 +69,23 @@ function fitBadges(fits, max = 6) {
   }
   return `<div class="fit-badges u23">${fits.map((f) => `<span class="pill ${FIT_CLS[f.fit]}" title="${esc(f.name)}: ${FIT_TEXT[f.fit]}; needs about ${bytes(f.need_bytes)}${f.online ? '' : ' (node offline)'}">${esc(f.name)} · ${FIT_TEXT[f.fit]}</span>`).join('')}</div>`;
 }
+// lastUsedCell is when a node last had the model loaded (model_use.go): "now" while one has, grey once it is a week old.
+function lastUsedCell(m) {
+  const on = state.nodes.filter((n) => n.online && n.heartbeat && n.heartbeat.loaded_model === m.name).length;
+  if (on) return `<span title="Loaded now">now${on > 1 ? ` · on ${on} nodes` : ''}</span>`;
+  const t = (models.last_used || {})[m.name];
+  const since = models.use_since ? new Date(models.use_since).toLocaleDateString([], { day: 'numeric', month: 'short' }) : '';
+  if (!t) return `<span class="muted" title="No node has loaded it since Outpost began keeping track${since ? ' on ' + esc(since) : ''}">never</span>`;
+  const old = Date.now() - new Date(t) > 7 * 864e5;
+  return `<span class="${old ? 'muted' : ''}" title="Last loaded on a node ${esc(new Date(t).toLocaleString())}">${ago(t)}</span>`;
+}
+// checkBadge shows what the background check of a model's files found (model_check.go). It only warns:
+// the model works as before. A details fold so the list opens on a phone too, where there is no hover.
+function checkBadge(m) {
+  const w = (m.check && m.check.warnings) || [];
+  if (!w.length) return '';
+  return ` <details class="holders chk" data-keep="chk:${esc(m.name)}"><summary class="pill st-warn" title="A check of its files found something odd. The model still works; open to read.">${w.length > 1 ? w.length + ' file warnings' : 'File warning'}</summary><div class="holders-list">${w.map(esc).join('<br>')}<br><span class="muted">Checked ${esc(new Date(m.check.at).toLocaleString())}. The model can still be used.</span></div></details>`;
+}
 // Library row buttons: Load stays visible; the rest fold into a ⋯ menu once there are more than two.
 // key names the ⋯ menu so it stays open when the table is redrawn (setHTML keeps details with data-keep open).
 function rowActs(acts, key) {
@@ -87,7 +104,7 @@ function renderModels() {
   $('store-all').classList.toggle('hidden', !toStore.length);
   $('store-all').title = toStore.length ? `Download the ${toStore.length} model${toStore.length > 1 ? 's' : ''} that nodes now fetch from Hugging Face ${dl ? 'into ' + dl : 'to the controller'} once, so nodes copy them over your network` : '';
   setHTML('models-list', !list.length ? `<div class="empty">No models yet. Pick one below.</div>` :
-    `<div class="table-wrap"><table data-resize="models"><thead><tr><th>Model</th><th>Size</th><th>Tier</th><th>Stored</th><th>Status</th><th>On nodes</th><th></th></tr></thead><tbody>${list.map((m) => {
+    `<div class="table-wrap"><table data-resize="models"><thead><tr><th>Model</th><th>Size</th><th>Tier</th><th>Stored</th><th>Status</th><th>Last used</th><th>On nodes</th><th></th></tr></thead><tbody>${list.map((m) => {
       const pct = m.bytes_total ? 100 * m.bytes_done / m.bytes_total : 0;
       const status = m.status === 'downloading' ? `<div class="prog"><span>downloading to ${m.share ? 'network folder' : 'controller'} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}</div>`
         : m.status === 'paused' ? `<div class="prog"><span>${pill('paused', 'paused')} at ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}${m.error ? `<span class="muted">${esc(m.error)}</span>` : ''}</div>`
@@ -104,15 +121,17 @@ function renderModels() {
       if (m.status === 'failed' && m.source === 'share') acts.push(`<button class="small primary" data-act="model-retry" data-name="${nm}" title="Read the files in the network folder again and check them">Check again</button>`);
       else if (m.status === 'failed' && m.source !== 'upload') acts.push(`<button class="small" data-act="model-retry" data-name="${nm}">Retry</button>`);
       if (isDirect(m) && m.status === 'ready' && !hf) acts.push(`<button class="small" data-act="model-store" data-name="${nm}" title="Download it to the controller too, so nodes copy it over your network instead of from the internet">Store on controller</button>`);
-      if (!isDirect(m) && !m.source && !m.share && m.status === 'ready') acts.push(`<button class="small" data-act="model-release" data-name="${nm}" title="Copy it to the node with the most free disk, then free ${bytes(m.bytes_total)} on the controller. Other nodes copy it from that node.">Release to a node</button>`);
-      if (!isDirect(m) && !m.source && !m.share && m.status !== 'failed') acts.push(`<button class="small" data-act="model-unstore" data-name="${nm}" title="Free ${bytes(m.bytes_total)} on the controller; nodes download it from Hugging Face instead">Free controller space</button>`);
+      // The controller's copy stays while a node copies it or a release of it runs (model_release_guard.go): the buttons say why.
+      const held = (models.transfers || {})[m.name], relTo = (models.releasing || {})[m.name], heldDis = held ? ` disabled title="${esc(held.charAt(0).toUpperCase() + held.slice(1))}"` : '';
+      if (!isDirect(m) && !m.source && !m.share && m.status === 'ready') acts.push(`<button class="small" data-act="model-release" data-name="${nm}"${heldDis || ` title="Copy it to the node with the most free disk, then free ${bytes(m.bytes_total)} on the controller. Other nodes copy it from that node."`}>Release to a node</button>`);
+      if (!isDirect(m) && !m.source && !m.share && m.status !== 'failed') acts.push(`<button class="small" data-act="model-unstore" data-name="${nm}"${heldDis || ` title="Free ${bytes(m.bytes_total)} on the controller; nodes download it from Hugging Face instead"`}>Free controller space</button>`);
       const vf = ((models.fits || {})[m.name] || []).filter((f) => f.fit === 'vram' && f.can_load);
-      if (m.status === 'ready' && vf.length && !(m.embedding || m.rerank) && !hf) acts.unshift(`<button class="small primary" data-act="model-load-fit" data-name="${nm}" title="Loads it on: ${esc(vf.map((f) => f.name).join(', '))}. Replaces any model those nodes have loaded.">Load on ${vf.length} node${vf.length > 1 ? 's' : ''} it fits</button>`);
-      if (m.status === 'ready' && !(m.embedding || m.rerank) && !hf) acts.unshift(`<button class="small" data-act="pick-model" data-name="${nm}">Load on…</button>`);
-      if ((!(m.embedding || m.rerank) || m.sampling) && !hf) acts.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
+      if (m.status === 'ready' && vf.length && !(m.embedding || m.rerank || m.decision) && !hf) acts.unshift(`<button class="small primary" data-act="model-load-fit" data-name="${nm}" title="Loads it on: ${esc(vf.map((f) => f.name).join(', '))}. Replaces any model those nodes have loaded.">Load on ${vf.length} node${vf.length > 1 ? 's' : ''} it fits</button>`);
+      if (m.status === 'ready' && !(m.embedding || m.rerank || m.decision) && !hf) acts.unshift(`<button class="small" data-act="pick-model" data-name="${nm}">Load on…</button>`);
+      if ((!(m.embedding || m.rerank || m.decision) || m.sampling) && !hf) acts.push(`<button class="small" data-act="model-sampling" data-name="${nm}" title="Temperature, top-p, top-k and min-p used when a request sends none">Sampler settings…</button>`);
       acts.push(`<button class="small" data-act="model-pin" data-name="${nm}" data-pinned="${m.pinned ? '' : '1'}" title="${m.pinned ? 'Unpin: a node may remove it to make room when its disk is full' : 'Pin: never removed from a node to make room'}">${m.pinned ? 'Unpin' : 'Pin'}</button>`);
       acts.push(`<button class="small danger" data-act="model-delete" data-name="${nm}">${['downloading', 'paused', 'uploading'].includes(m.status) ? 'Cancel' : 'Remove'}</button>`);
-      return `<tr><td><b>${esc(m.label || m.name)}</b>${m.vision ? ' <span class="pill st-ready" title="Reads images: loaded with its vision projector">Vision</span>' : ''}${hf ? ' <span class="pill st-pending" title="A Hugging Face folder model. vLLM runs it, on nodes where vLLM is installed. Load it from such a node\'s Change… dialog on the Nodes page.">vLLM</span>' : ''}${m.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases">Embedding</span>' : ''}${m.rerank ? ' <span class="pill st-pending" title="Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${m.pinned ? ' <span class="pill st-pending" title="Pinned: never removed from a node to make room. Unpin it from the ⋯ menu.">Pinned</span>' : ''}${m.source === 'url' || m.source === 'upload' ? ` <span class="pill st-pending" title="${m.source === 'url' ? 'Downloaded from a web address' : 'Uploaded from your computer'}">${m.source === 'url' ? 'From URL' : 'Uploaded'}</span>` : ''}${m.share ? ' <span class="pill st-pending" title="Its files are in a network folder (Settings → Models)">Network folder</span>' : ''}${m.offline ? ' <span class="pill st-failed" title="The network folder is not responding">Folder offline</span>' : ''}${m.sampling ? ' <span class="pill st-pending" title="Custom sampler settings are set for this model">Custom sampling</span>' : ''}${recFor(m.name)}<div class="sub u22">${esc(m.repo)}</div>${m.status === 'ready' ? fitBadges((models.fits || {})[m.name], 3) : ''}</td><td>${m.bytes_total ? bytes(m.bytes_total) : '—'}</td><td>${m.embedding ? '<span class="muted">—</span>' : `<select class="small" data-tier="${nm}" aria-label="Model strength" title="Used to route hard subtasks to the strongest model">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td><td class="mstore">${storageLabel(m)}</td><td class="mstat">${status}</td>
+      return `<tr><td><b>${esc(m.label || m.name)}</b>${m.vision ? ' <span class="pill st-ready" title="Reads images: loaded with its vision projector">Vision</span>' : ''}${hf ? ' <span class="pill st-pending" title="A Hugging Face folder model. vLLM runs it, on nodes where vLLM is installed. Load it from such a node\'s Change… dialog on the Nodes page.">vLLM</span>' : ''}${m.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model. Used by /v1/embeddings and knowledge bases">Embedding</span>' : ''}${m.rerank ? ' <span class="pill st-pending" title="Re-orders search results by how well they answer the question; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${m.decision ? ' <span class="pill st-pending" title="Checks which thread a project chat message belongs to; not a chat model. Used automatically once a node has it">Routing</span>' : ''}${m.pinned ? ' <span class="pill st-pending" title="Pinned: never removed from a node to make room. Unpin it from the ⋯ menu.">Pinned</span>' : ''}${m.source === 'url' || m.source === 'upload' ? ` <span class="pill st-pending" title="${m.source === 'url' ? 'Downloaded from a web address' : 'Uploaded from your computer'}">${m.source === 'url' ? 'From URL' : 'Uploaded'}</span>` : ''}${m.share ? ' <span class="pill st-pending" title="Its files are in a network folder (Settings → Models)">Network folder</span>' : ''}${m.offline ? ' <span class="pill st-failed" title="The network folder is not responding">Folder offline</span>' : ''}${checkBadge(m)}${m.sampling ? ' <span class="pill st-pending" title="Custom sampler settings are set for this model">Custom sampling</span>' : ''}${recFor(m.name)}<div class="sub u22">${esc(m.repo)}</div>${m.status === 'ready' ? fitBadges((models.fits || {})[m.name], 3) : ''}</td><td>${m.bytes_total ? bytes(m.bytes_total) : '—'}</td><td>${m.embedding ? '<span class="muted">—</span>' : `<select class="small" data-tier="${nm}" aria-label="Model strength" title="Used to route hard subtasks to the strongest model">${[['', 'auto (' + (m.tier_guess || 'medium') + ')'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, l]) => `<option value="${v}" ${(m.tier || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}</td><td class="mstore">${storageLabel(m)}</td><td class="mstat">${status}${relTo ? ` <span class="muted">· releasing to ${esc(relTo)}; the controller's copy is freed when it arrives</span>` : held ? ` <span class="muted">· ${esc(held.split(';')[0])}</span>` : ''}</td><td class="mlu">${lastUsedCell(m)}</td>
         <td>${!h.length ? '<span class="muted">none</span>' : h.length === 1 ? `<span class="holder1" title="${esc(h[0])}">${esc(h[0])}</span>` : `<details class="holders" data-keep="holders:${nm}"><summary>${h.length} nodes</summary><div class="holders-list">${h.map(esc).join('<br>')}</div></details>`}</td><td class="r"><div class="btns u24 macts">${rowActs(acts, 'menu:' + nm)}</div></td></tr>`;
     }).join('')}</tbody></table></div>`);
   const found = models.found || [];
@@ -134,38 +153,40 @@ function renderModels() {
     // not suggested: what fits an online node first
     return (catFits(b.id).some((f) => f.fit !== 'no') ? 1 : 0) - (catFits(a.id).some((f) => f.fit !== 'no') ? 1 : 0);
   });
+  // The default view is what fits the online nodes; with none online there is nothing to size against, so it shows everything.
+  const cf = catFilter === 'fits' && !onlineN ? 'all' : catFilter;
   const q = catQuery.trim().toLowerCase();
   const shown = order.filter((c) => {
     const fits = catFits(c.id);
-    if (catFilter === 'fits' && !fits.some((f) => f.fit !== 'no')) return false;
-    if (catFilter === 'vram' && !fits.some((f) => f.fit === 'vram')) return false;
-    if (catFilter === 'vision' && !c.mmproj) return false;
+    if (cf === 'fits' && !fits.some((f) => f.fit !== 'no')) return false;
+    if (cf === 'vram' && !fits.some((f) => f.fit === 'vram')) return false;
+    if (cf === 'vision' && !c.mmproj) return false;
     return !q || `${c.label} ${c.for} ${c.notes}`.toLowerCase().includes(q);
   });
-  document.querySelectorAll('[data-cat-filter]').forEach((b) => b.classList.toggle('on', b.dataset.catFilter === catFilter));
+  document.querySelectorAll('[data-cat-filter]').forEach((b) => b.classList.toggle('on', b.dataset.catFilter === cf));
   const catRow = (c) => {
     const m = have[c.id];
     const fits = catFits(c.id), ok = fits.filter((f) => f.fit !== 'no'), vr = fits.filter((f) => f.fit === 'vram');
     const fitTxt = !onlineN ? 'no nodes online' : `fits ${ok.length} of ${onlineN} online${vr.length ? ` · ${vr.length} in VRAM` : ''}`;
     const noFit = onlineN > 0 && !ok.length, pc = !noFit && recFor(c.id) ? ' primary' : ''; // blue only on the pick for this cluster: 40 blue buttons mean no call to action
     const fitTitle = fits.map((f) => `${f.name}: ${FIT_TEXT[f.fit]}`).join('\n');
-    const embAct = (c.embedding || c.rerank) ? (m ? '<button class="small" disabled title="Nodes download it the first time it is used">In library</button>' : `<button class="small${pc}" data-act="catalog-add" data-id="${esc(c.id)}" data-storage="direct" title="Adds it to the library. A node downloads it the first time it is needed; it is never loaded as a chat model.">Add to library</button>`) : '';
-    const act = (c.embedding || c.rerank) ? embAct : m ? (m.status === 'downloading' ? `<button class="small" disabled>Downloading ${m.bytes_total ? Math.floor(100 * m.bytes_done / m.bytes_total) : 0}%</button>`
+    const embAct = (c.embedding || c.rerank || c.decision) ? (m ? '<button class="small" disabled title="Nodes download it the first time it is used">In library</button>' : `<button class="small${pc}" data-act="catalog-add" data-id="${esc(c.id)}" data-storage="direct" title="Adds it to the library. A node downloads it the first time it is needed; it is never loaded as a chat model.">Add to library</button>`) : '';
+    const act = (c.embedding || c.rerank || c.decision) ? embAct : m ? (m.status === 'downloading' ? `<button class="small" disabled>Downloading ${m.bytes_total ? Math.floor(100 * m.bytes_done / m.bytes_total) : 0}%</button>`
         : m.status === 'paused' ? `<button class="small primary" data-act="model-resume" data-name="${esc(c.id)}">Resume ${m.bytes_total ? Math.floor(100 * m.bytes_done / m.bytes_total) : 0}%</button>`
         : m.status === 'failed' ? `<button class="small" data-act="model-retry" data-name="${esc(c.id)}">Retry</button>`
         : `<div class="btns">${isDirect(m) && m.status === 'ready' ? `<button class="small cat-store" data-act="model-store" data-name="${esc(c.id)}" title="Download it to the controller once (${bytes(c.bytes)}), so nodes copy it over your network instead of from Hugging Face">Store on controller</button>` : ''}<button class="small" data-act="pick-model" data-name="${esc(c.id)}" title="In the library (${isDirect(m) ? 'nodes download' : 'on the controller'})">Load on…</button></div>`)
       : `<div class="btns"><button class="small cat-store" data-act="catalog-add" data-id="${esc(c.id)}" data-storage="controller" title="Add it to the library and download it to the controller once (${bytes(c.bytes)}), so nodes copy it over your network">Store on controller</button><div class="split-btn"><button class="small${pc}" data-act="pick-model" data-name="${esc(c.id)}" data-catalog="1" title="${noFit ? 'Fits none of the online nodes now. ' : ''}Adds it to the library (nodes download it) and loads it on the node you pick">Add and load on…</button><details class="split-more"><summary class="small${pc}" aria-label="More ways to add">▾</summary><div class="split-menu">
           <button data-act="catalog-add" data-id="${esc(c.id)}" data-storage="direct"><b>Add · nodes download</b><span class="sub">Each node fetches it from Hugging Face when you load it. Uses no controller space.</span></button>
           <button data-act="catalog-add" data-id="${esc(c.id)}" data-storage="controller"><b>Store on controller</b><span class="sub">Download once (${bytes(c.bytes)}), then copy to nodes over your network.</span></button></div></details></div></div>`;
-    return `<div class="cat-row"><div class="nv-min"><b>${esc(c.label)}</b>${c.needs_build ? ` <span class="pill st-failed" title="A stock llama.cpp may not load this model. It needs: ${esc(c.needs_build)}">Special build</span>` : ''}${c.mmproj ? ' <span class="pill st-ready" title="Reads images">Vision</span>' : ''}${c.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model">Embedding</span>' : ''}${c.rerank ? ' <span class="pill st-pending" title="Re-orders search results; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${recFor(c.id)}${m ? ' <span class="pill st-pending">In library</span>' : ''}
+    return `<div class="cat-row"><div class="nv-min"><b>${esc(c.label)}</b>${c.needs_build ? ` <span class="pill st-failed" title="A stock llama.cpp may not load this model. It needs: ${esc(c.needs_build)}">Special build</span>` : ''}${c.mmproj ? ' <span class="pill st-ready" title="Reads images">Vision</span>' : ''}${c.embedding ? ' <span class="pill st-pending" title="Turns text into vectors for search; not a chat model">Embedding</span>' : ''}${c.rerank ? ' <span class="pill st-pending" title="Re-orders search results; not a chat model. Used automatically once a node has it">Reranker</span>' : ''}${c.decision ? ' <span class="pill st-pending" title="Checks which thread a project chat message belongs to; not a chat model. Used automatically once a node has it">Routing</span>' : ''}${recFor(c.id)}${m ? ' <span class="pill st-pending">In library</span>' : ''}
       <div class="sub nv-wrap clamp1" title="${esc(c.for)} · ${esc(c.notes)}">${esc(c.for)} · ${esc(c.notes)}</div></div>
       <span class="sub" title="needs about ${c.min_ram_gb} GB RAM+VRAM">${bytes(c.bytes)}</span><span class="sub" title="${esc(fitTitle)}">${fitTxt}</span><div class="cat-act">${act}</div></div>`;
   };
   // A long catalog (40 models) made this page over 4,000 px tall: the best ten show, the rest are one click away.
   // A search or a filter always shows everything it matches.
-  const cut = !catAll && !q && catFilter === 'all' && shown.length > CAT_FIRST ? shown.length - CAT_FIRST : 0;
+  const cut = !catAll && !q && cf === 'all' && shown.length > CAT_FIRST ? shown.length - CAT_FIRST : 0;
   const more = cut ? `<div class="cat-more"><button class="small" data-act="cat-all">Show all ${shown.length} models</button><span class="sub">${cut} more, sorted by what fits your nodes</span></div>` : '';
-  setHTML('catalog', shown.length ? `<div class="cat-rows">${(cut ? shown.slice(0, CAT_FIRST) : shown).map(catRow).join('')}</div>${more}` : `<div class="empty">${onlineN || catFilter === 'all' || catFilter === 'vision' ? 'No models match.' : 'No nodes are online, so nothing can be sized.'}</div>`);
+  setHTML('catalog', shown.length ? `<div class="cat-rows">${(cut ? shown.slice(0, CAT_FIRST) : shown).map(catRow).join('')}</div>${more}` : `<div class="empty">${cf === 'fits' ? 'Nothing in the catalog fits your online nodes. Pick <b>All</b> to see every model.' : onlineN || cf === 'all' || cf === 'vision' ? 'No models match.' : 'No nodes are online, so nothing can be sized.'}</div>`);
   // Hardware advisor: bigger models the cluster cannot run well yet and what would change that (advisor.go).
   const adv = models.advice || [];
   setHTML('advisor-card', !adv.length ? '' : `<details class="card advisor"><summary><b>What would unlock more</b> <span class="sub">${adv.length} bigger model${adv.length > 1 ? 's' : ''} your nodes cannot run well yet</span></summary>
@@ -176,8 +197,30 @@ function renderModels() {
     `<div class="table-wrap"><table><thead><tr><th>Build</th><th>For</th><th>Size</th><th>Downloaded</th></tr></thead><tbody>${rts.map((r) => `<tr><td>${esc(r.build)}</td><td>${esc(r.variant)}</td><td>${bytes(r.bytes)}</td><td>${ago(r.downloaded)}</td></tr>`).join('')}</tbody></table></div>`);
 }
 let hfRepo = '', hfGroups = [];
-let catFilter = 'all', catQuery = '', catAll = false;
+let catFilter = 'fits', catQuery = '', catAll = false;
 const CAT_FIRST = 10;
+// Add a model: one section with four ways in. Only the chosen one is drawn, so the library stays near the top
+// of the page; ＋ Add model in the page heading jumps here.
+let modelAddTab = 'cat';
+function showModelAddTab(t) {
+  modelAddTab = t;
+  document.querySelectorAll('#model-add-tabs [data-madd]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.madd === t); b.setAttribute('aria-selected', b.dataset.madd === t ? 'true' : 'false');
+    $('madd-' + b.dataset.madd).classList.toggle('hidden', b.dataset.madd !== t);
+  });
+}
+$('model-add-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-madd]'); if (!b) return;
+  showModelAddTab(b.dataset.madd);
+  const first = { cat: 'cat-search', hf: 'hf-repo', url: 'url-link' }[b.dataset.madd];
+  if (first) $(first).focus({ preventScroll: true });
+});
+$('model-add-btn').onclick = () => {
+  $('model-add').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  const first = { cat: 'cat-search', hf: 'hf-repo', url: 'url-link' }[modelAddTab];
+  if (first) $(first).focus({ preventScroll: true });
+};
+showModelAddTab(modelAddTab);
 $('cat-search').addEventListener('input', (e) => { catQuery = e.target.value; renderModels(); });
 // A repo with no GGUF files but a model folder (config, tokenizer, safetensors weights): vLLM can
 // serve it. Offered only once a node has vLLM, because nothing else can run it.

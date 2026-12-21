@@ -29,7 +29,11 @@ func (c *Controller) identify(r *http.Request) *User {
 	defer c.mu.Unlock()
 	if ck, err := r.Cookie("outpost_session"); err == nil {
 		if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
-			return c.sessionUserLocked(ck.Value)
+			// As authWith does: a session whose account is gone or disabled counts for nothing, and the
+			// token (if any) is what the handler will go by. The gate must judge the same caller.
+			if u := c.sessionUserLocked(ck.Value); u != nil {
+				return u
+			}
 		}
 	}
 	if i := c.bearerAPIToken(r); i >= 0 {

@@ -74,7 +74,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(32 << 20)
-	nc := &nodeConn{conn: conn, addr: r.RemoteAddr}
+	nc := &nodeConn{conn: conn, addr: r.RemoteAddr, since: time.Now()}
 	ctx := r.Context()
 
 	// First message must be node.hello.
@@ -110,6 +110,10 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	n.Hello = &hello
 	delete(c.restarts, n.ID)
+	// A chat that lost this node mid-answer cooled it down for a minute so the
+	// retry went elsewhere. A fresh connection is a new start: without this, a
+	// one-node cluster made every chat wait out that minute after a node restart.
+	delete(c.cooldown, n.ID)
 	if len(n.Pool) > 0 && n.LoadPrefs != nil && hello.LoadedModel == "" {
 		c.poolStale[n.ID] = time.Now() // a pooled main node came back: re-form now
 	}
@@ -141,7 +145,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, j := range c.jobs {
 		if j.NodeID == n.ID && (j.Status == "dispatched" || j.Status == "running") && !running[j.ID] {
-			c.finishJobLocked(j, "lost", errf("lost", true, "node reconnected without this job"))
+			c.finishJobLocked(j, "lost", errf("lost", true, "%s restarted and no longer had this job", displayName(n)))
 		}
 	}
 	// Jobs the node still runs but the controller no longer tracks (it
@@ -230,6 +234,8 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 		if json.Unmarshal(env.Body, &hb) == nil {
 			hb.recv = time.Now()
 			c.lastHB[nodeID] = &hb
+			c.nodeWake.fire() // the node may have become ready or free: chats waiting for one look again now
+			c.noteModelUseLocked(nodeID, &hb)
 			c.recordHistLocked(nodeID, &hb, time.Now())
 			if !env.TS.IsZero() {
 				if c.clockSkew == nil {
@@ -310,6 +316,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 		if json.Unmarshal(env.Body, &h) == nil {
 			if n := c.nodes[nodeID]; n != nil {
 				h.NodeID = nodeID
+				h.Hostname = cleanHostname(h.Hostname) // as at connect: the name is shown and logged
 				n.Hello = &h
 				c.saveNodesSoonLocked()
 			}

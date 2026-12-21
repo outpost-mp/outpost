@@ -58,7 +58,7 @@ func adviceFor(catalog []CatalogEntry, nodes []advisorNode, limit int) []Advice 
 	}
 	var fastBytes int64 // biggest model that already runs well: on a GPU, or in RAM when no node has a GPU
 	for _, e := range catalog {
-		if e.Hidden || e.Embedding || e.NeedsBuild != "" {
+		if e.Hidden || e.Embedding || e.Decision || e.NeedsBuild != "" {
 			continue
 		}
 		need := estimateModelBytes(memBytes(e.ID, e.Bytes), e.Ctx)

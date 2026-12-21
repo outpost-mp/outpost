@@ -2,7 +2,8 @@ package main
 
 // Per-model sampler settings. An admin can set temperature, top-p, top-k and min-p for a model in its
 // details; a request that does not send a value gets the model's. What a request sends always wins,
-// and what is left empty falls to the node's built-in family defaults (node_sampling.go).
+// then what the model's own GGUF file stores (general.sampling.*, read with the header), and what is
+// still empty falls to the node's built-in family defaults (node_sampling.go).
 
 import (
 	"encoding/json"
@@ -66,15 +67,35 @@ func (c *Controller) applyModelSampling(nodeID string, spec *InferenceSpec) {
 			name = hb.LoadedModel
 		}
 	}
-	var s *Sampler
-	if m := c.models[name]; m != nil && !m.Sampling.empty() {
-		cp := *m.Sampling
-		s = &cp
+	var s, g *Sampler
+	if m := c.models[name]; m != nil {
+		if !m.Sampling.empty() {
+			cp := *m.Sampling
+			s = &cp
+		}
+		g = ggufSampler(m.Shape)
 	}
 	c.mu.Unlock()
 	if s != nil {
 		s.fill(&spec.Params)
 	}
+	// Then what the model's own file says, ahead of the built-in family defaults. A call that asks a
+	// thinking model not to think keeps the family's non-thinking values: a file only stores one set.
+	if g != nil && !spec.Params.NoThink {
+		g.fill(&spec.Params)
+	}
+}
+
+// ggufSampler is the sampler settings stored in the model's GGUF header, or nil.
+func ggufSampler(sh *ModelShape) *Sampler {
+	if sh == nil || sh.Sampler == nil {
+		return nil
+	}
+	g := &Sampler{Temperature: sh.Sampler.Temp, TopP: sh.Sampler.TopP, TopK: sh.Sampler.TopK}
+	if g.empty() || g.valid() != "" {
+		return nil
+	}
+	return g
 }
 
 // handleSetModelSampling saves (or, with every field empty, clears) a model's sampler settings.

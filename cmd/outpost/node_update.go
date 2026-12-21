@@ -136,7 +136,7 @@ func (n *Node) restartSelfFor(who string) {
 		n.mu.Unlock()
 		return
 	}
-	n.updating = true
+	n.updating, n.restarting = true, true
 	running := len(n.jobs)
 	n.mu.Unlock()
 	log.Printf("restart requested from %s (%d running job(s) will be cancelled)", who, running)
@@ -181,7 +181,7 @@ func (n *Node) stopServers(forgetLending bool) {
 		n.llama.stop()
 	}
 	n.vllm.stop()
-	for _, e := range []*embedMgr{n.embed, n.speech, n.rerank} {
+	for _, e := range []*embedMgr{n.embed, n.speech, n.rerank, n.decide} {
 		if e != nil {
 			e.stop()
 		}

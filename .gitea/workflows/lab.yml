@@ -20,17 +20,24 @@ name: Lab
 #                            controller runs as lab/update = success, which promote.yml requires when the GitHub repository
 #                            variable OUTPOST_REQUIRE_LAB is "true". Every run also marks that commit lab/features = success or
 #                            failure (report only). Without the token nothing is posted.
+#   OUTPOST_LAB2_URL, OUTPOST_LAB2_TOKEN, OUTPOST_LAB2_FINGERPRINT, OUTPOST_LAB2_PASSWORD (optional)
+#                            the same four for a second, separate test cluster. A run started with cluster "lab2" uses only
+#                            these, stops if the first three are missing, and never posts GitHub statuses. Scheduled and push
+#                            runs always use the main cluster.
 # See testing/README.md, "Lab checks".
 on:
   push:
     branches: [dev]
   workflow_dispatch:
     inputs:
+      cluster:
+        description: "Cluster to test: main (OUTPOST_LAB_* secrets) or lab2 (OUTPOST_LAB2_* secrets, the separate test cluster for disruptive runs)"
+        default: "main"
       stages:
         description: "Stages: smoke, inspect, features (read-only by default); uipass clicks every button of the web UI with all writes blocked in the browser (read-only, about 1 hour); update restarts one node three times; pool tests memory pooling on two nodes; share downloads a model into the network model folder and loads it on load_node"
         default: "smoke,inspect,features"
       tiers:
-        description: "For the features stage: read and account (default, safe; account signs in as the disabled test user lab-test-user and needs the OUTPOST_LAB_PASSWORD secret), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first), live (real chats, file edits, 3D models, skills and tasks on the loaded models; 1 to 2 hours; snapshot first)"
+        description: "For the features stage: read and account (default, safe; account signs in as the disabled test user lab-test-user and needs the OUTPOST_LAB_PASSWORD secret), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first), live (real chats, file edits, 3D models, skills and tasks on the loaded models; 1 to 2 hours; snapshot first), prompts (scores the built-in prompts on every loaded model, read-only, 30 to 60 minutes per model; use rows prompt-quality-checks)"
         default: "read,account"
       rows:
         description: "For the features stage: only these roadmap rows or item slugs, comma-separated (e.g. lab-live-feature-runs); empty = all"
@@ -62,6 +69,23 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the cluster choice
+        env:
+          OUTPOST_LAB_CLUSTER: ${{ github.event.inputs.cluster || 'main' }}
+          LAB2_URL: ${{ secrets.OUTPOST_LAB2_URL }}
+          LAB2_TOKEN: ${{ secrets.OUTPOST_LAB2_TOKEN }}
+          LAB2_FINGERPRINT: ${{ secrets.OUTPOST_LAB2_FINGERPRINT }}
+        # A typo must never fall back to the main cluster, and a lab2 run must never run without its own secrets.
+        run: |
+          case "$OUTPOST_LAB_CLUSTER" in
+            main) echo "Cluster: main" ;;
+            lab2)
+              if [ -z "$LAB2_URL" ] || [ -z "$LAB2_TOKEN" ] || [ -z "$LAB2_FINGERPRINT" ]; then
+                echo "cluster lab2 needs the OUTPOST_LAB2_URL, OUTPOST_LAB2_TOKEN and OUTPOST_LAB2_FINGERPRINT secrets"; exit 1
+              fi
+              echo "Cluster: lab2" ;;
+            *) echo "cluster must be main or lab2, got: $OUTPOST_LAB_CLUSTER"; exit 1 ;;
+          esac
       - name: Playwright for the uipass stage (kept in the runner's cache between runs)
         if: contains(github.event.inputs.stages, 'uipass')
         run: |
@@ -73,14 +97,15 @@ jobs:
           echo "PLAYWRIGHT_BROWSERS_PATH=$d/browsers" >> "$GITHUB_ENV"
       - name: Smoke checks against the real cluster
         env:
-          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
-          OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
-          OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
+          # Each value is chosen so a lab2 run can never receive a main-cluster secret, even when its own is empty.
+          OUTPOST_LAB_URL: ${{ github.event.inputs.cluster == 'lab2' && secrets.OUTPOST_LAB2_URL || github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_URL || '' }}
+          OUTPOST_LAB_TOKEN: ${{ github.event.inputs.cluster == 'lab2' && secrets.OUTPOST_LAB2_TOKEN || github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_TOKEN || '' }}
+          OUTPOST_LAB_FINGERPRINT: ${{ github.event.inputs.cluster == 'lab2' && secrets.OUTPOST_LAB2_FINGERPRINT || github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_FINGERPRINT || '' }}
           # Scheduled runs have no inputs, so they fall back to the read-only default.
           OUTPOST_LAB_STAGES: ${{ github.event.inputs.stages || 'smoke,inspect,features' }}
           OUTPOST_LAB_TIERS: ${{ github.event.inputs.tiers || 'read,account' }}
           OUTPOST_LAB_ROWS: ${{ github.event.inputs.rows }}
-          OUTPOST_LAB_PASSWORD: ${{ secrets.OUTPOST_LAB_PASSWORD }}
+          OUTPOST_LAB_PASSWORD: ${{ github.event.inputs.cluster == 'lab2' && secrets.OUTPOST_LAB2_PASSWORD || github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_PASSWORD || '' }}
           OUTPOST_LAB_LOAD_NODE: ${{ github.event.inputs.load_node }}
           OUTPOST_LAB_LOAD_MODEL: ${{ github.event.inputs.load_model }}
           OUTPOST_LAB_REPORT: feature-report.md
@@ -92,8 +117,11 @@ jobs:
       - name: Feature report
         if: always()
         run: cat feature-report.md 2>/dev/null || true
+      - name: Prompt scores (tier prompts; keep with prompt_eval.py --save-baseline --from)
+        if: always() && contains(github.event.inputs.tiers, 'prompts')
+        run: cat prompt-scores.json 2>/dev/null || true
       - name: Mark the dev commit as lab-tested (update stage only)
-        if: success() && contains(github.event.inputs.stages, 'update')
+        if: success() && contains(github.event.inputs.stages, 'update') && github.event.inputs.cluster != 'lab2'
         env:
           OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
           OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
@@ -101,7 +129,7 @@ jobs:
           OUTPOST_GITHUB_STATUS_TOKEN: ${{ secrets.OUTPOST_GITHUB_STATUS_TOKEN }}
         run: python3 testing/lab_status.py
       - name: Report the run on the dev commit (lab/features)
-        if: always() && github.event.inputs.tiers == ''
+        if: always() && github.event.inputs.tiers == '' && github.event.inputs.cluster != 'lab2'
         env:
           OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
           OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}

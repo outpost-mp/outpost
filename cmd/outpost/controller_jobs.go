@@ -63,6 +63,13 @@ func (c *Controller) runInferenceJobLive(ctx context.Context, nodeID string, spe
 	spec.Stream = true
 	c.applyModelSampling(nodeID, &spec)
 	b, _ := json.Marshal(spec)
+	out, err := c.runInferenceSpec(ctx, nodeID, b, label, timeout, live)
+	c.recordCapture(ctx, nodeID, label, spec, out, err) // call captures (callcapture.go): nothing unless an admin turned them on
+	return out, err
+}
+
+// runInferenceSpec dispatches an inference job whose spec is already encoded and waits for its answer.
+func (c *Controller) runInferenceSpec(ctx context.Context, nodeID string, b []byte, label string, timeout time.Duration, live *liveHandle) (*InferenceOutput, error) {
 	job := &JobDispatch{Kind: "inference", TimeoutS: int(timeout.Seconds()), Spec: b}
 	if live != nil {
 		job.JobID = newID("job")
@@ -85,6 +92,7 @@ func (c *Controller) runInferenceJobLive(ctx context.Context, nodeID string, spe
 			return nil, err
 		}
 		c.recordLocal(&out)
+		c.recordCallSpeed(nodeID, &out, time.Time{})
 		return &out, nil
 	case <-ctx.Done():
 		c.cancelJob(job.JobID)

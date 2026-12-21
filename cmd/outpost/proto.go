@@ -554,7 +554,8 @@ type ModelLoad struct {
 	// a pool token, via a loopback forwarder (node_rpc_forward.go). RPC lists the plain ones only.
 	RPCPeers []RPCPeer `json:"rpc_peers,omitempty"`
 	MMProj   string    `json:"mmproj,omitempty"` // set by the node: vision projector file of the model, passed as --mmproj
-	// CacheType quantises the KV cache: "" (16-bit), "q8_0" or "q4_0".
+	// CacheType quantises the KV cache: "" (16-bit), "q8_0", "f8_e4m3" (8-bit floating point, llama.cpp 1.0 and
+	// later; a node whose build lacks it uses q8_0) or "q4_0".
 	CacheType string `json:"cache_type,omitempty"`
 	// FlashAttn is "" (llama.cpp decides), "on" or "off".
 	FlashAttn string `json:"flash_attn,omitempty"`
@@ -568,6 +569,13 @@ type ModelLoad struct {
 	// MoECacheMiB is set by the node only (node_moecheck.go): the GPU cache for experts kept in RAM
 	// (--moe-cache-mib), once a speed check showed it is faster. Never taken from the controller.
 	MoECacheMiB int `json:"moe_cache_mib,omitempty"`
+	// MoECacheFit is set by the node only (node_moecheck.go): --cpu-moe with llama.cpp's --moe-cache-fit, which
+	// sizes the expert cache (and the threads, batch and load mode it was not given) from the memory free at load,
+	// once a speed check showed it is faster here. Never taken from the controller.
+	MoECacheFit bool `json:"moe_cache_fit,omitempty"`
+	// LoadNone is set by the node only (node_loadmode.go): -lm none, the weights read into RAM instead of a memory map,
+	// for a GPU run that keeps experts in RAM when they fit the free RAM. Never taken from the controller.
+	LoadNone bool `json:"load_none,omitempty"`
 	// FitTargetMiB is set by the node only (node_keepfree.go): llama-server --fit-target, the memory it leaves free on each GPU.
 	FitTargetMiB int `json:"fit_target_mib,omitempty"`
 	// SplitMode is how a node with two or more GPUs divides the model between them: "" (llama.cpp's
@@ -751,8 +759,10 @@ type InferenceOutput struct {
 	TokensPerSec float64        `json:"tokens_per_s"`
 	Model        string         `json:"model"`
 	ToolCalls    []WireToolCall `json:"tool_calls,omitempty"`
-	Reasoning    string         `json:"reasoning,omitempty"` // a thinking model's thinking text (never sent back to a model)
-	ThinkSecs    int            `json:"think_s,omitempty"`   // about how long it thought
+	Reasoning    string         `json:"reasoning,omitempty"`      // a thinking model's thinking text (never sent back to a model)
+	ThinkSecs    int            `json:"think_s,omitempty"`        // about how long it thought
+	FirstTokenMS int            `json:"first_token_ms,omitempty"` // from sending the request to the first streamed token (thinking, text or a tool call); 0 = not measured
+	PromptTPS    float64        `json:"prompt_tps,omitempty"`     // prompt reading speed llama-server reported, when it read enough new tokens to mean something
 }
 
 // NodePause is "node.pause": the web UI's Pause menu on a node card.
@@ -763,4 +773,4 @@ type NodePause struct {
 
 // nodeFeatures lists the controller-to-node messages added after 0.8.0, so the
 // controller can tell an older node apart instead of waiting for no answer.
-var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "engine.attach"}, kvFeatures()...)
+var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "job.decide", "engine.attach"}, kvFeatures()...)

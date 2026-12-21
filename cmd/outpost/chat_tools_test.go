@@ -251,3 +251,33 @@ func TestDropExtrasLeavesRoomForTools(t *testing.T) {
 		t.Fatal("a later round should take them off the person's message")
 	}
 }
+
+func TestSmallModelEmptyWithResultsAsksAgainWithout(t *testing.T) {
+	useSearchStubs(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, ddgPage) }))
+	c := &Controller{}
+	var seen []InferenceSpec
+	infer := scriptedInfer([]*InferenceOutput{{Text: "  "}, {Text: "a poem"}}, nil, &seen)
+	out, note, err := c.answerWithWeb(context.Background(), infer, "qwen2.5-coder-0.5b-q4km", hist("Write a short poem about a lighthouse."), 8192, 2048)
+	if err != nil || out.Text != "a poem" || len(seen) != 2 {
+		t.Fatalf("%v %+v, %d requests", err, out, len(seen))
+	}
+	if strings.Contains(seen[1].Messages[len(seen[1].Messages)-1].Content, "Web search results") {
+		t.Error("the second request still carries the search results")
+	}
+	if !strings.Contains(note, "without them") {
+		t.Errorf("note %q", note)
+	}
+}
+
+func TestEmptyAnswer(t *testing.T) {
+	for _, o := range []*InferenceOutput{nil, {}, {Text: " \n"}} {
+		if !emptyAnswer(o) {
+			t.Errorf("%+v should be empty", o)
+		}
+	}
+	for _, o := range []*InferenceOutput{{Text: "x"}, {Reasoning: "hm"}, {ToolCalls: []WireToolCall{{}}}} {
+		if emptyAnswer(o) {
+			t.Errorf("%+v is not empty", o)
+		}
+	}
+}

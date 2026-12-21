@@ -30,7 +30,16 @@ async def main():
             await pg.fill("#pw", pw); await pg.click("button[type=submit]")
             await pg.wait_for_selector("#tile-nodes, #side-tasks"); await pg.wait_for_timeout(1200)
             await pg.goto(U + "/#/models"); await pg.wait_for_selector("#up-files", state="attached")
+            # Add a model is one section with four tabs: ＋ Add model in the heading jumps to it, and only the chosen way is drawn
+            await pg.click("#model-add-btn"); await pg.wait_for_timeout(700)
+            assert await pg.locator("#model-add").is_visible() and await pg.locator("#cat-search").is_visible(), "Add model shows the suggested models"
+            assert await pg.evaluate("document.activeElement.id") == "cat-search", "the cursor is in the catalog search"
+            assert not await pg.locator("#hf-repo").is_visible() and not await pg.locator("#up-files").is_visible(), "the other ways are folded away"
+            await pg.click("#madd-t-hf")
+            assert await pg.locator("#hf-repo").is_visible() and not await pg.locator("#cat-search").is_visible(), "the Hugging Face tab"
+            assert await pg.get_attribute("#madd-t-hf", "aria-selected") == "true"
             # Upload
+            await pg.click("#madd-t-up")
             await pg.set_input_files("#up-files", tmp + "/uploaded-test.gguf")
             await pg.click("#up-start")
             await pg.wait_for_selector("#up-status >> text=Uploaded uploaded-test", timeout=60000)
@@ -43,6 +52,8 @@ async def main():
             await pg.set_input_files("#up-files", tmp + "/bad.gguf"); await pg.click("#up-start")
             await pg.wait_for_selector("#up-status >> text=not a GGUF", timeout=20000)
             # From a web address
+            await pg.click("#madd-t-url")
+            assert not await pg.locator("#up-status").is_visible(), "one way at a time"
             await pg.fill("#url-link", "http://127.0.0.1:18791/from-url-test.gguf"); await pg.click("#url-check")
             await pg.wait_for_selector("#url-result .error-msg")
             assert "local network" in await pg.inner_text("#url-result"), "loopback refused until allowed"

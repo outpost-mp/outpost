@@ -45,6 +45,9 @@ type CatalogEntry struct {
 	Speech bool `json:"speech,omitempty"`
 	// Rerank marks a reranker model (rerank.go): it re-orders search results and is never a chat, vision or task model.
 	Rerank bool `json:"rerank,omitempty"`
+	// Decision marks a decision model (decide.go): it picks from a short list of answers (where a project chat message
+	// belongs) and never writes text, so it is never a chat, vision or task model.
+	Decision bool `json:"decision,omitempty"`
 	// ResidentBytes is how much of the files must stay in memory when that is less than Bytes: a model
 	// with a big lookup table that llama.cpp reads from disk on demand (DeepSeek V4.1 Flash's Engram).
 	// The fit estimates use it in place of Bytes; 0 means all of it.
@@ -161,6 +164,37 @@ var modelCatalog = []CatalogEntry{
 		Files: []string{"UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00001-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00002-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00003-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00004-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00005-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00006-of-00007.gguf", "UD-IQ3_XXS/DeepSeek-V4.1-Flash-1017-UD-IQ3_XXS-00007-of-00007.gguf"},
 		Bytes: 394700000000, ResidentBytes: 233500000000, NeedsBuild: "llama.cpp PR #30817 (DeepSeek V4.1)", For: "a machine with 256 GB+ RAM (a 256 GB Mac Studio, for example) and a fast SSD",
 		Notes: "552B mixture of experts, MIT, 1M context. Better quality (about 95% agreement with the original). 395 GB download; about 234 GB stays in memory, the rest is read from disk. Needs a llama.cpp build with DeepSeek V4.1 support (Unsloth's guide uses PR #30817) and, in Load, the extra arguments --load-mode mmap --lazy-mode on.", Ctx: 16384, MinRAMGB: 244},
+	// December 2026 additions. Repositories, file names and sizes checked against the Hugging Face API on 2026-12-21; sizes are the files added up (plus the vision projector).
+	{ID: "qwen4-35b-a3b-iq2m", Coding: true, Label: "Qwen4 35B-A3B (UD-IQ2_M)", Repo: "unsloth/Qwen4-35B-A3B-GGUF",
+		Files: []string{"UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00001-of-00002.gguf", "UD-IQ2_M/Qwen4-35B-A3B-UD-IQ2_M-00002-of-00002.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 27512277536, For: "a 32 GB machine, or a 24 GB GPU with RAM offload",
+		Notes: "Qwen's December 2026 mixture of experts (35B total, ~3B active per token), Apache 2.0, 1M context. The small 2-bit build: fast on CPU, some quality loss. Two files, downloaded together. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 32},
+	{ID: "qwen4-35b-a3b-q4km", Coding: true, Label: "Qwen4 35B-A3B (UD-Q4_K_M)", Repo: "unsloth/Qwen4-35B-A3B-GGUF",
+		Files: []string{"UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 36083870240, For: "a 48 GB machine, or a 24 GB GPU with 32 GB+ RAM",
+		Notes: "Qwen's December 2026 mixture of experts (35B total, ~3B active per token), Apache 2.0, 1M context. The balanced pick, and a fast coder on CPU or a partly offloaded GPU. Two files, downloaded together. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 40},
+	{ID: "nemotron-cascade-3-30b-a3b-q4km", Coding: true, Label: "Nemotron Cascade-3 30B-A3B (Q4_K_M)", Repo: "mradermacher/Nemotron-Labs-Cascade-3-30B-A3B-GGUF",
+		Files: []string{"Nemotron-Labs-Cascade-3-30B-A3B.Q4_K_M.gguf"}, Bytes: 24515138016, For: "a 32 GB machine, or a 24 GB GPU",
+		Notes: "NVIDIA's December 2026 reasoning model tuned for agentic coding and tool use (30B total, ~3B active), OpenMDW 1.1 licence. NVIDIA publishes no GGUF, so this is mradermacher's community quantization of the original weights. Text only. Needs a llama.cpp build with Nemotron-H support.", Ctx: 32768, MinRAMGB: 32},
+	{ID: "nemochonk-nano-95b-a7b-iq3xxs", Label: "NemoChonk Nano 95B-A7B Preview (UD-IQ3_XXS)", Repo: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+		Files: []string{"NemoChonk-Nano-95B-A7B-Preview-UD-IQ3_XXS.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 44739665920, For: "a machine with 64 GB RAM",
+		Notes: "Mistral's NemoChonk Nano preview (95B total, ~7B active per token) under the Mistral 5 ecosystem open-weight licence (read it before commercial use). Preview release. The 3-bit build. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 56},
+	{ID: "nemochonk-nano-95b-a7b-q4kxl", Label: "NemoChonk Nano 95B-A7B Preview (UD-Q4_K_XL)", Repo: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+		Files: []string{"UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00001-of-00002.gguf", "UD-Q4_K_XL/NemoChonk-Nano-95B-A7B-Preview-UD-Q4_K_XL-00002-of-00002.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 56722361248, For: "a machine with 80 GB RAM",
+		Notes: "Mistral's NemoChonk Nano preview (95B total, ~7B active per token) under the Mistral 5 ecosystem open-weight licence (read it before commercial use). Preview release. The 4-bit build; two files, downloaded together. Reads images (Vision). Needs a current llama.cpp build.", Ctx: 32768, MinRAMGB: 70},
+	{ID: "inkling-2-mini-q4km", Label: "Inkling 2 Mini (UD-Q4_K_M)", Repo: "unsloth/Inkling-2-Mini-GGUF",
+		Files: []string{"Inkling-2-Mini-UD-Q4_K_M.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 17249892768, For: "a 24 GB GPU, or a 24 GB+ CPU node or Mac",
+		Notes: "Thinking Machines' Inkling 2 Mini, Apache 2.0, a mixture of experts. Reads images (Vision). New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 22},
+	{ID: "inkling-2-mini-q8kxl", Label: "Inkling 2 Mini (UD-Q8_K_XL)", Repo: "unsloth/Inkling-2-Mini-GGUF",
+		Files: []string{"Inkling-2-Mini-UD-Q8_K_XL.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 23506801056, For: "a 32 GB machine",
+		Notes: "Inkling 2 Mini near full quality, Apache 2.0. Reads images (Vision). New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 30},
+	{ID: "glm-5.3-flash-iq1s", Coding: true, Label: "GLM 5.3 Flash (UD-IQ1_S, 1-bit)", Repo: "unsloth/GLM-5.3-Flash-GGUF",
+		Files: []string{"UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00001-of-00003.gguf", "UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00002-of-00003.gguf", "UD-IQ1_S/GLM-5.3-Flash-UD-IQ1_S-00003-of-00003.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 94215292384, For: "a machine with 128 GB RAM",
+		Notes: "Z.ai's GLM 5.3 Flash (320B total, ~18B active per token), MIT, 1M context. The smallest build: quality is reduced. Three files, downloaded together. Reads images (Vision). New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 100},
+	{ID: "glm-5.3-flash-iq4xs", Coding: true, Label: "GLM 5.3 Flash (UD-IQ4_XS)", Repo: "unsloth/GLM-5.3-Flash-GGUF",
+		Files: []string{"UD-IQ4_XS/GLM-5.3-Flash-UD-IQ4_XS-00001-of-00005.gguf", "UD-IQ4_XS/GLM-5.3-Flash-UD-IQ4_XS-00002-of-00005.gguf", "UD-IQ4_XS/GLM-5.3-Flash-UD-IQ4_XS-00003-of-00005.gguf", "UD-IQ4_XS/GLM-5.3-Flash-UD-IQ4_XS-00004-of-00005.gguf", "UD-IQ4_XS/GLM-5.3-Flash-UD-IQ4_XS-00005-of-00005.gguf"}, MMProj: "mmproj-F16.gguf", Bytes: 157950158496, For: "a machine with 192 GB RAM",
+		Notes: "Z.ai's GLM 5.3 Flash (320B total, ~18B active per token), MIT, 1M context. A good quality 4-bit build. Five files, downloaded together. Reads images (Vision). New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 168},
+	{ID: "glm-5.3-iq1s", Coding: true, Label: "GLM 5.3 (UD-IQ1_S, 1-bit)", Repo: "unsloth/GLM-5.3-GGUF",
+		Files: []string{"UD-IQ1_S/GLM-5.3-UD-IQ1_S-00001-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00002-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00003-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00004-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00005-of-00006.gguf", "UD-IQ1_S/GLM-5.3-UD-IQ1_S-00006-of-00006.gguf"}, Bytes: 216715365893, For: "a machine with 256 GB RAM",
+		Notes: "Z.ai's flagship GLM 5.3 under the GLM-5.3 licence (read it before commercial use). The smallest build: quality is reduced. Six files, downloaded together. Text only. New architecture: needs a current llama.cpp build.", Ctx: 16384, MinRAMGB: 216},
 	// Speech to text (dictation and audio files, speech.go): a small model with an audio projector, run on a node's CPU
 	// beside the chat model. File names are from the Hugging Face listing (ggml-org/Qwen3-ASR-0.6B-GGUF); sizes are the two files added up.
 	{ID: "qwen3-asr-0.6b-q8", Speech: true, Label: "Qwen3-ASR 0.6B (Q8_0)", Repo: "ggml-org/Qwen3-ASR-0.6B-GGUF",
@@ -171,6 +205,12 @@ var modelCatalog = []CatalogEntry{
 	{ID: "qwen3-reranker-0.6b-q8", Rerank: true, Label: "Qwen3-Reranker 0.6B (Q8_0)", Repo: "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF",
 		Files: []string{"qwen3-reranker-0.6b-q8_0.gguf"}, Bytes: 640000000, For: "better search results in documents, Artifacts and research",
 		Notes: "Re-orders the best search results by how well they answer the question, before the chat model reads them. Small, runs on any node's CPU. Used by itself once it is in the library and a node has it; not a chat model.", Ctx: 4096, MinRAMGB: 2},
+	// Decision model (project chat routing, decide.go): scores a short list of answers instead of writing text, on a
+	// node's CPU. Served by llama-server's /v1/systemone, which needs llama.cpp b13209 or newer. File name and size
+	// checked against the Hugging Face listing on 2026-12-21.
+	{ID: "nemotron-3.5-decision-8b-q4", Decision: true, Label: "Nemotron 3.5 Decision 8B (Q4_K_M)", Repo: "ggml-org/NVIDIA-Nemotron-3.5-Decision-8B-GGUF",
+		Files: []string{"NVIDIA-Nemotron-3.5-Decision-8B-Q4_K_M.gguf"}, Bytes: 5765711136, For: "routing project chat messages to the right thread",
+		Notes: "Checks where each message in a project chat belongs (an existing thread, a new thread, a new task or a plain answer) while the chat model writes, and corrects the chat model when it is sure. Runs on a node's CPU; needs llama.cpp b13209 or newer. Used by itself once it is in the library; not a chat model.", Ctx: 4096, MinRAMGB: 10},
 	// Embedding models: small, run on the CPU of any node with llama.cpp, used by /v1/embeddings and knowledge bases.
 	// File names and sizes are from the Hugging Face listings but not checked from the build box (it cannot reach Hugging Face).
 	{ID: "nomic-embed-text-v1.5-q8", Embedding: true, Label: "Nomic Embed Text v1.5 (Q8_0)", Repo: "nomic-ai/nomic-embed-text-v1.5-GGUF",
@@ -222,9 +262,17 @@ func isRerankName(name string) bool {
 	return strings.Contains(strings.ToLower(name), "rerank")
 }
 
-// isAuxName is true for models that are neither chat nor task models: embedding, speech and reranker models.
+// isDecisionName says whether a library model is a decision model: the catalog says so, or its name does.
+func isDecisionName(name string) bool {
+	if ce := catalogEntry(name); ce != nil {
+		return ce.Decision
+	}
+	return strings.Contains(strings.ToLower(name), "decision")
+}
+
+// isAuxName is true for models that are neither chat nor task models: embedding, speech, reranker and decision models.
 func isAuxName(name string) bool {
-	return isEmbeddingName(name) || isSpeechName(name) || isRerankName(name)
+	return isEmbeddingName(name) || isSpeechName(name) || isRerankName(name) || isDecisionName(name)
 }
 
 type ModelRec struct {
@@ -242,11 +290,13 @@ type ModelRec struct {
 	Vision     bool        `json:"vision"`              // has a vision projector (mmproj) file, so it can read images
 	Speech     bool        `json:"speech,omitempty"`    // a speech-to-text model (speech.go): kept out of chat and task model choices
 	Rerank     bool        `json:"rerank,omitempty"`    // a reranker (rerank.go): kept out of chat and task model choices
+	Decision   bool        `json:"decision,omitempty"`  // a decision model (decide.go): kept out of chat and task model choices
 	Embedding  bool        `json:"embedding,omitempty"` // an embedding model (embed.go): kept out of chat and task model choices
 	Added      time.Time   `json:"added"`
 	Tier       string      `json:"tier,omitempty"`       // small | medium | large; empty = guessed from the name
 	TierGuess  string      `json:"tier_guess,omitempty"` // filled in for the UI
 	Shape      *ModelShape `json:"shape,omitempty"`      // from the GGUF header, for the context-size estimate
+	Check      *ModelCheck `json:"check,omitempty"`      // the last background check of its files (model_check.go)
 	// Format is "" (GGUF files, run by llama.cpp) or "hf" (a Hugging Face folder: config, tokenizer,
 	// safetensors), which only a node with vLLM installed can load (controller_vllm.go).
 	Format   string   `json:"format,omitempty"`
@@ -343,9 +393,13 @@ func (c *Controller) loadModels() {
 		m.Embedding = isEmbeddingName(m.Name)
 		m.Speech = isSpeechName(m.Name)
 		m.Rerank = isRerankName(m.Name)
+		m.Decision = isDecisionName(m.Name)
 		c.models[m.Name] = &m
-		if m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
-			go c.fillModelShape(&m) // models added before the header was read
+		// Started once the loop is done (defer): they read c.models, which this loop writes without c.mu.
+		if mp := c.models[m.Name]; m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
+			defer func() { go c.fillModelShape(mp) }() // models added before the header was read; it checks the files too
+		} else if modelCheckBackground && modelNeedsCheck(mp) {
+			defer func() { go c.checkModelFiles(mp) }() // models added before the file check, or checked by older rules
 		}
 		if m.Status == "uploading" && m.Source == "share" {
 			mp := c.models[m.Name]
@@ -362,6 +416,7 @@ func (c *Controller) saveModelLocked(m *ModelRec) {
 	m.Embedding = isEmbeddingName(m.Name)
 	m.Speech = isSpeechName(m.Name)
 	m.Rerank = isRerankName(m.Name)
+	m.Decision = isDecisionName(m.Name)
 	dir := filepath.Join(c.modelsStoreDir(), m.Name)
 	_ = os.MkdirAll(dir, 0o755)
 	b, _ := json.MarshalIndent(m, "", "  ")
@@ -913,7 +968,7 @@ func (c *Controller) handleRetryModel(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.Source == "upload" || m.Source == "disk" || m.Source == "node" {
 		c.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "this model cannot be retried here: remove it and add it again (for an upload, choose the files again under Upload a model)"})
+		writeJSON(w, 409, map[string]string{"error": "this model cannot be retried here: remove it and add it again (for an upload, choose the files again under Add a model, Upload)"})
 		return
 	}
 	c.startModelWorkLocked(m)
@@ -938,6 +993,10 @@ func (c *Controller) handleServeModelFile(w http.ResponseWriter, r *http.Request
 		f, dir, offline, share = m.Files[idx], c.modelFileDir(m), m.Offline, m.Share
 	} else {
 		ok = false
+	}
+	if ok && dir != "" {
+		c.serveStartLocked(name) // counted under the same lock as the look-up, so an unstore cannot slip in between
+		defer c.serveEnd(name)
 	}
 	c.mu.Unlock()
 	if !ok || dir == "" {

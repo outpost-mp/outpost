@@ -33,17 +33,20 @@ type ChatMsg struct {
 	Outside bool `json:"outside,omitempty"`
 	// ReplyTo is the id of an earlier message of this chat that the user quoted (the Reply menu item).
 	// The model gets that message's text as a "> quote" ahead of this one; edit and regenerate keep it.
-	ReplyTo string  `json:"reply_to,omitempty"`
-	Node    string  `json:"node,omitempty"`  // who answered
-	Model   string  `json:"model,omitempty"` // the model that answered
-	TPS     float64 `json:"tok_s,omitempty"`
-	Prompt  int     `json:"prompt_tokens,omitempty"` // tokens in the prompt of the last model call
-	Cached  int     `json:"cached_tokens,omitempty"` // of those, how many the node reused from its cache
-	Cut     bool    `json:"cut,omitempty"`           // the answer stopped at the length limit (the UI offers Continue)
-	Think   string  `json:"think,omitempty"`         // a thinking model's thinking, shown folded; never sent back to the model
-	ThinkS  int     `json:"think_s,omitempty"`       // about how many seconds it thought
-	Error   string  `json:"error,omitempty"`
-	Note    string  `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
+	ReplyTo string `json:"reply_to,omitempty"`
+	Node    string `json:"node,omitempty"` // who answered
+	// Calls: ids of this answer's model calls that call captures kept (callcapture.go). Only the ids are saved
+	// with the chat; the text stays in the controller's memory for a day, and Details says the calls were kept.
+	Calls  []string `json:"calls,omitempty"`
+	Model  string   `json:"model,omitempty"` // the model that answered
+	TPS    float64  `json:"tok_s,omitempty"`
+	Prompt int      `json:"prompt_tokens,omitempty"` // tokens in the prompt of the last model call
+	Cached int      `json:"cached_tokens,omitempty"` // of those, how many the node reused from its cache
+	Cut    bool     `json:"cut,omitempty"`           // the answer stopped at the length limit (the UI offers Continue)
+	Think  string   `json:"think,omitempty"`         // a thinking model's thinking, shown folded; never sent back to the model
+	ThinkS int      `json:"think_s,omitempty"`       // about how many seconds it thought
+	Error  string   `json:"error,omitempty"`
+	Note   string   `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
 	// Sources and Searched: the stash passages the answer was given and what was searched (stash_chat.go).
 	Sources  []StashSource `json:"sources,omitempty"`
 	Searched string        `json:"searched,omitempty"`
@@ -140,6 +143,9 @@ type Chat struct {
 	ParentID string `json:"parent_id,omitempty"`
 	// Reading is the file and web chips of the answer being written in a project conversation; not kept.
 	Reading []string `json:"reading,omitempty"`
+	// Agent: a coding tool started this chat over MCP (mcp_handoff.go). Its prompts are written by an agent, not
+	// typed by the owner, so its answers get no tools at all: no cluster actions, Always allow, SSH or APIs.
+	Agent bool `json:"agent,omitempty"`
 
 	aff          chatAff // the node and model that answered last (chat_cache.go); memory only
 	needOverride string  // the next answer is for this need (the "chosen for" menu)
@@ -434,6 +440,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		ch.RunCode = c.runCodeDefault(ch.Owner)
 	}
 	ch.NetOpen = req.NetOpen && c.ownNetMode() == ownNetChat
+	ch.Agent = agentChatFrom(r.Context())
 	if req.Instructions != nil { // the person's own instructions are not copied in: chatSystemPromptIn adds them to every chat
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	}
@@ -664,6 +671,13 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 	ctx = context.WithValue(ctx, bgKey{}, bg)
 	outFlag := &outsideFlag{}
 	ctx = context.WithValue(ctx, outsideKey{}, outFlag) // set by whatever reads outside text in this answer
+	if proj != nil && pref != chatResearch && len(alts) == 0 {
+		// decide.go: runs beside the answer; projectBlocks takes the pick. Not for Regenerate: the message
+		// was already routed once, and a second pass would send it to the thread again.
+		c.startRouteDecision(proj, ch)
+	} else {
+		routeRuns.Delete(ch.ID)
+	}
 	go func() {
 		defer cancel()
 		started := func() {
@@ -675,14 +689,15 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		var msg ChatMsg
 		var found *stashFound
 		var pj *projectCtx
+		capCtx, kept := withCaptureIDs(ctx) // the calls an admin's call captures keep for this answer (callcapture.go)
 		switch {
 		case cloud:
 			started()
-			msg = c.answerProjectCloud(ctx, ch, proj)
+			msg = c.answerProjectCloud(capCtx, ch, proj)
 		case pref == chatResearch:
-			msg = c.answerResearch(ctx, ch, hist, started)
+			msg = c.answerResearch(capCtx, ch, hist, started)
 		default:
-			sctx, f := c.withStash(ctx, c.projectStashIDs(stashIDs, proj), hist)
+			sctx, f := c.withStash(capCtx, c.projectStashIDs(stashIDs, proj), hist)
 			found = f
 			if proj != nil {
 				pj = c.newProjectCtx(ch, proj)
@@ -691,6 +706,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			msg = c.answerChatRun(sctx, ch.ID, pref, hist, askMem, run, started)
 		}
 		found.apply(&msg)
+		msg.Calls = kept.list()
 		// The mark is saved on the answer in every chat (not only projects), so the next turns still ask first (AT-2).
 		// Only this answer's own reads and the message it answers count, never older marks: otherwise one mark would
 		// copy itself onto every later answer and never lapse.
@@ -855,10 +871,27 @@ func (c *Controller) answerChatRun(ctx context.Context, chatID, pref string, his
 // answerChatNode answers on a ready node (answerChatRun after any model switch).
 func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hist []ChatMessage, askMem bool, run *codeRunner, started func()) ChatMsg {
 	skip := map[string]bool{}
-	var notes []string
+	var dropped []string // labels of the nodes that dropped out, in order
+	restarted := map[string]bool{}
+	firstErr := "" // why the first node could not finish, when one dropped out
 	for attempt := 0; ; attempt++ {
 		msg, lost := c.answerChatOnce(ctx, chatID, pref, hist, askMem, run, started, skip)
 		if lost == "" || attempt >= chatNodeRetries || ctx.Err() != nil {
+			if msg.Error != "" && firstErr != "" && msg.Error != "stopped" {
+				// No other node could answer either: say what happened to the
+				// first one, not only why the next try failed, and claim no answer
+				// "on another node" that never came.
+				msg.Error = droppedOutError(firstErr, msg.Error, len(skip) > 0)
+				return msg
+			}
+			var notes []string
+			for _, name := range dropped {
+				if restarted[name] && name == msg.Node {
+					notes = append(notes, fmt.Sprintf("%s restarted, so this was answered again once it was back.", name))
+				} else {
+					notes = append(notes, fmt.Sprintf("%s dropped out, so this was answered again on another node.", name))
+				}
+			}
 			msg.Note = joinNotes(strings.Join(notes, " "), msg.Note)
 			return msg
 		}
@@ -866,13 +899,75 @@ func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hi
 		// controller holds the whole conversation, so another node rebuilds the
 		// prompt from it (only slower, without the first node's cache).
 		name := c.nodeLabel(lost)
+		if firstErr == "" {
+			firstErr = msg.Error
+		}
+		dropped = append(dropped, name)
+		c.mu.Lock()
+		planned := c.restartingLocked(lost, time.Now())
+		c.mu.Unlock()
+		if planned {
+			// Restarting on purpose (the Nodes page's Restart, or an update): it
+			// comes back in a moment with its model, so it may answer again; the
+			// wait for a node covers the gap (nodeMayBecomeReady).
+			restarted[name] = true
+			continue
+		}
 		skip[lost] = true
-		c.coolDown(lost, time.Minute)
-		notes = append(notes, fmt.Sprintf("%s dropped out, so this was answered again on another node.", name))
 		if pref != "" && pref != "auto" && !strings.HasPrefix(pref, chatModelPref) {
 			pref = "auto" // a pinned node that is gone cannot answer; any node can
 		}
 	}
+}
+
+// nodeConnOf is the node's current connection (nil when it is offline).
+func (c *Controller) nodeConnOf(node string) *nodeConn {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conns[node]
+}
+
+// coolDownLost keeps other chats off a node that could not finish an answer
+// for 15 seconds (as task calls do), but only while it is still on the
+// connection the answer began on: then the node is up and its model is the
+// trouble, and while llama-server restarts the node is not ready anyway. A
+// node that went away is skipped while offline, and once it connects again it
+// starts fresh. The old one minute on every drop made a one-node cluster wait
+// out the minute after each node restart (systemd brings one back in seconds).
+func (c *Controller) coolDownLost(node string, conn *nodeConn) {
+	if conn != nil && c.nodeConnOf(node) == conn {
+		c.coolDown(node, 15*time.Second)
+		return
+	}
+	c.recordHealth(node, "problem")
+}
+
+// errNoOtherNode is what a retry says when the node that dropped out was the only one that could answer.
+var errNoOtherNode = errors.New("no other node is ready to take over")
+
+// droppedOutError is the error of an answer whose node dropped out and whose
+// retry failed too: first is why the first node stopped, retry why the next try failed.
+// otherTried says whether the retry went to another node (false after a
+// planned restart, when it waited for the same one).
+func droppedOutError(first, retry string, otherTried bool) string {
+	first = strings.TrimRight(withoutErrCode(first), ". ")
+	retry = withoutErrCode(retry)
+	switch {
+	case retry == errNoOtherNode.Error():
+		return first + ", and " + retry + ". Send it again once it is back."
+	case otherTried:
+		return first + ". Another node tried too: " + retry
+	}
+	return first + ", and then: " + retry
+}
+
+// withoutErrCode drops the "lost: " style code an *ErrInfo puts in front of its message.
+func withoutErrCode(s string) string {
+	code, msg, ok := strings.Cut(s, ": ")
+	if !ok || code == "" || strings.Trim(code, "abcdefghijklmnopqrstuvwxyz_") != "" {
+		return s
+	}
+	return msg
 }
 
 // answerChatOnce is one try on one node. lost is that node's id when it could
@@ -884,15 +979,18 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			want = c.nodeVision // an image in the call needs a node that can read it
 		}
 	}
+	noneErr := errNoVisionChat
 	if len(skip) > 0 {
 		inner := want
 		want = func(id string) bool { return !skip[id] && (inner == nil || inner(id)) }
+		noneErr = errNoOtherNode // the vision line would be wrong for a chat with no image
 	}
-	node, err := c.acquireChatNode(ctx, chatID, pref, want, errNoVisionChat, chatWait)
+	node, err := c.acquireChatNode(ctx, chatID, pref, want, noneErr, chatWait)
 	if err != nil {
 		return ChatMsg{Role: "assistant", Error: err.Error()}, ""
 	}
 	defer c.releaseNode(node)
+	conn := c.nodeConnOf(node)
 	started()
 	ctxTok := c.nodeCtx(node)
 	maxOut := chatOutCap(ctxTok, c.nodeSpeed(node))
@@ -936,7 +1034,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	pj := projectCtxFrom(ctx) // nil in a plain chat, which builds its request exactly as before projects had chats
 	// The cluster tools (cluster_tools.go): what the owner may check or ask for. Small models get none.
 	var ct *clusterTools
-	if loadedModel := loaded; !smallModel(loadedModel) {
+	if loadedModel := loaded; !smallModel(loadedModel) && !c.chatIsAgent(chatID) {
 		clusterOn := c.clusterToolsOn()
 		if ct = c.newClusterTools(chatID, pj == nil, node); ct != nil {
 			ct.flag = outsideFrom(ctx) // what this answer reads through the tools marks it (not the history's mark)
@@ -980,6 +1078,12 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	case err != nil:
 		if isNodeProblem(err) {
 			lost = node
+			c.mu.Lock()
+			planned := c.restartingLocked(node, time.Now())
+			c.mu.Unlock()
+			if !planned { // a planned restart is no fault of the node's (plannedRestartLocked)
+				c.coolDownLost(node, conn)
+			}
 		}
 		return ChatMsg{Role: "assistant", Node: name, Error: err.Error(), Note: note, Runs: run.done(), Reads: readsOf(pj, ct)}, lost
 	}
@@ -992,6 +1096,11 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	c.noteChatNode(chatID, node, out.Model, out.PromptTokens)
 	if run != nil {
 		msg.Runs = run.done()
+	}
+	if strings.TrimSpace(msg.Text) == "" && strings.TrimSpace(msg.Think) == "" && len(msg.Runs) == 0 && len(msg.Reads) == 0 {
+		// Nothing to show: say so rather than save a blank answer the person cannot tell from a hang.
+		msg.Error = "the model gave an empty answer; try again, or use another model"
+		return msg, ""
 	}
 	if askMem {
 		var owner []string
@@ -1086,6 +1195,10 @@ func (c *Controller) acquireModelNode(ctx context.Context, pref, model string, w
 	return c.acquireNodeWhere(ctx, pref, want, fmt.Errorf("no ready node has %s loaded", model), wait)
 }
 
+// modelBackWait is how long after a node connects a chat waits for the model
+// it had to be loaded back, before treating it as a node with no model.
+const modelBackWait = 2 * time.Minute
+
 // errNoNodeOnline is what a chat says at once when no node is connected with a
 // model loaded (nodes that are only busy are waited for instead).
 var errNoNodeOnline = errors.New("no node has a model ready: none is online with a model loaded. Open the Nodes page to connect a node and load a model (the setup checklist on the Chat page lists the steps)")
@@ -1097,9 +1210,22 @@ var errNoNodeOnline = errors.New("no node has a model ready: none is online with
 func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) bool {
 	c.mu.Lock()
 	var ids []string
-	for id := range c.conns {
+	now := time.Now()
+	for id, n := range c.nodes {
 		hb := c.lastHB[id]
-		if hb == nil || hb.Paused || hb.LoadedModel == "" {
+		// A node that is restarting (asked from the Nodes page, or into an
+		// update) is away for a moment and loads its model again: wait for it
+		// too, so a one-node cluster does not answer "no node is online". Its
+		// last heartbeat before it went shows no model (it stopped llama-server
+		// first), so its saved load settings say whether one comes back.
+		restarting := n.LoadPrefs != nil && n.LoadPrefs.Name != "" && c.restartingLocked(id, now)
+		if nc := c.conns[id]; nc != nil && n.LoadPrefs != nil && n.LoadPrefs.Name != "" && now.Sub(nc.since) < modelBackWait {
+			restarting = true // just connected again: its model is still being loaded back (autoload, or a pool re-formed)
+		}
+		if hb == nil || hb.Paused || (hb.LoadedModel == "" && !restarting) {
+			continue
+		}
+		if _, online := c.conns[id]; !online && !restarting {
 			continue
 		}
 		if pref != "" && pref != "auto" && id != pref {
@@ -1133,6 +1259,7 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 	}
 	deadline := time.Now().Add(wait)
 	for {
+		woke := c.nodeWake.wait() // before the look, so a heartbeat or a released slot in between still wakes us
 		ready := c.workerNodes()
 		var cands []string
 		for _, id := range ready {
@@ -1170,6 +1297,7 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
+		case <-woke:
 		case <-time.After(500 * time.Millisecond):
 		}
 	}

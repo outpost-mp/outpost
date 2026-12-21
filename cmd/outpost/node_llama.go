@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -436,6 +437,12 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		fail("this node is being tuned; try again in a few minutes")
 		return true
 	}
+	if ml.CacheType == cacheF8 && !l.n.f8CacheOK(rt) {
+		// Chosen in the Load dialog or by Tune on another build: this llama.cpp does not know the type, or (Vulkan)
+		// knows it but aborts at load.
+		log.Printf("load %s: this llama.cpp build (%s) cannot run the %s cache; using the 8-bit q8_0 cache instead", ml.Name, rt.Variant, cacheF8)
+		ml.CacheType = "q8_0"
+	}
 	if err := l.n.verifyModel(ml.Name); err != nil {
 		fail("model %s failed its integrity check: %v", ml.Name, err)
 		return true
@@ -517,6 +524,8 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	plain.SpecType = "" // the node alone decides this; a value from the controller is not trusted
 	ml.SpecType = ""
 	plain.MoECacheMiB, ml.MoECacheMiB = 0, 0 // likewise: only the node's own check sets the expert cache
+	plain.MoECacheFit, ml.MoECacheFit = false, false
+	plain.LoadNone, ml.LoadNone = false, false // and whether the weights are read into RAM (node_loadmode.go)
 	if autoDraft {
 		plain.Draft, plain.DraftPath = "", ""
 	}
@@ -548,17 +557,43 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	moeK := ""
 	if moeWanted(ml, moe.Shape, weights, l.n.hello().RAMBytes, moe.Auto) {
 		moeK = moeKey(rt, detectHardware().checkGPUs(), ml.Name)
-		if v := l.n.savedMoeVerdict(moeK); v != nil {
-			applyMoeVerdict(&ml, v, moe.Shape, weights, moe.Usable, v.Winner == moeCache && l.n.hasServerFlag(rt.ServerPath, moeCacheFlag))
-		} else if !trySpec { // one check per load: drafting is timed on the next one
+		fitFlag := l.n.hasServerFlag(rt.ServerPath, moeCacheFitFlag)
+		v := l.n.savedMoeVerdict(moeK)
+		recheck := v != nil && fitFlag && !v.tried(moeCacheFit) // made before this build could size the expert cache itself
+		apply := func() {
+			applyMoeVerdict(&ml, v, moe.Shape, weights, moe.Usable, (v.Winner == moeCache && l.n.hasServerFlag(rt.ServerPath, moeCacheFlag)) || (v.Winner == moeCacheFit && fitFlag))
+		}
+		switch {
+		case v != nil && !recheck:
+			apply()
+		case !trySpec: // no verdict yet, or a re-check; one check per load, so drafting is timed on the next one
 			moeCands = l.n.moeCandidates(rt, ml, moe.Shape, weights, moe.Usable)
 		}
+		if recheck && len(moeCands) == 0 {
+			apply() // no check on this load: keep what the last one measured until the re-check runs
+		}
 	}
-	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB
+	if moe.Shape != nil && loadNoneWanted(ml, moe.Shape, kvMemAvailable()) && l.n.hasServerFlag(rt.ServerPath, loadModeFlag) {
+		ml.LoadNone = true
+		log.Printf("load %s: experts kept in RAM: reading the weights into RAM (-lm none) instead of mapping the file, which reads long prompts faster", ml.Name)
+	}
+	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit || ml.LoadNone != plain.LoadNone
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
 	if err != nil && errors.Is(err, errSuperseded) {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
 		return false
+	}
+	if err != nil && ml.LoadNone {
+		// First only the load mode: the rest (Outpost's split of the experts, the 8-bit cache) worked before it was added.
+		log.Printf("load %s: did not start with -lm none (%v); trying again with the file mapped", ml.Name, err)
+		if epoch, ok = l.stopOwn(epoch); !ok {
+			return false
+		}
+		ml.LoadNone = false
+		err = l.startAndWait(rt, ml, modelPath, op, epoch)
+		if errors.Is(err, errSuperseded) {
+			return false
+		}
 	}
 	if err != nil && (autoDraft || autoKV || autoSpec || beforeSplit != nil) {
 		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, err)
@@ -655,6 +690,8 @@ func servingArgs(ml ModelLoad) []string {
 			a = append(a, "--cpu-moe")
 			if ml.MoECacheMiB > 0 {
 				a = append(a, "--moe-cache-mib", strconv.Itoa(ml.MoECacheMiB))
+			} else if ml.MoECacheFit {
+				a = append(a, moeCacheFitFlag)
 			}
 		case ml.CPUMoe != "" && ml.CPUMoe != moeOff:
 			a = append(a, "--n-cpu-moe", ml.CPUMoe)
@@ -662,6 +699,9 @@ func servingArgs(ml ModelLoad) []string {
 	}
 	if ml.SplitMode == "tensor" {
 		a = append(a, "-sm", "tensor")
+	}
+	if ml.LoadNone {
+		a = append(a, "-lm", "none")
 	}
 	if ml.SpecType != "" && ml.DraftPath == "" {
 		a = append(a, "--spec-type", ml.SpecType)
@@ -1142,6 +1182,13 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 		}}, emit, prog, tool)
 }
 
+// errModelStopped says why an answer stopped halfway when the model server went away.
+const errModelStopped = "the model server stopped in the middle of the answer"
+
+// minPromptForSpeed is the fewest newly read prompt tokens whose reading speed is kept: a turn that reuses
+// the cache and reads a dozen new tokens gives a speed that says nothing about the node.
+const minPromptForSpeed = 64
+
 // chatStreamOpts is what readChatStream needs to know about the request it reads the answer of.
 type chatStreamOpts struct {
 	model       string
@@ -1166,10 +1213,11 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	cacheSource := "not reported"
 	var text strings.Builder
 	var calls []WireToolCall
-	var firstTok time.Time
-	reasonN, thinkCut := 0, false // thinking chunks seen (about one token each); budget spent
-	var think strings.Builder     // the thinking text, kept with the answer (capped)
+	var firstTok, firstAny time.Time // first answer text; first token of any kind (the wait the person sees)
+	reasonN, thinkCut := 0, false    // thinking chunks seen (about one token each); budget spent
+	var think strings.Builder        // the thinking text, kept with the answer (capped)
 	var thinkStart, thinkEnd time.Time
+	done := false // the server said [DONE]
 	sc := bufio.NewScanner(body)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	for sc.Scan() {
@@ -1180,6 +1228,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		}
 		data := strings.TrimPrefix(line, "data: ")
 		if data == "[DONE]" {
+			done = true
 			break
 		}
 		var chunk struct {
@@ -1207,15 +1256,25 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 				} `json:"prompt_tokens_details"`
 			} `json:"usage"`
 			Progress *promptProgress `json:"prompt_progress"`
+			// An error the server sends in the stream (llama-server does, then stops).
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
 			// llama-server's timings block (final chunk): cache_n is the prompt
 			// tokens reused, prompt_n the ones it had to read.
 			Timings *struct {
-				CacheN  int `json:"cache_n"`
-				PromptN int `json:"prompt_n"`
+				CacheN    int     `json:"cache_n"`
+				PromptN   int     `json:"prompt_n"`
+				PromptTPS float64 `json:"prompt_per_second"`
 			} `json:"timings"`
 		}
 		if json.Unmarshal([]byte(data), &chunk) != nil {
 			continue
+		}
+		if chunk.Error != nil {
+			// The model's own refusal (context full, bad request): not a node
+			// problem, so it is not retried elsewhere, and its text is kept.
+			return nil, errf("inference_failed", false, "model server: %s", firstNonEmpty(chunk.Error.Message, "error in the answer stream"))
 		}
 		if chunk.Progress != nil {
 			if chunk.Progress.Total > 0 {
@@ -1228,6 +1287,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		for _, c := range chunk.Choices {
 			if c.Delta.Reasoning == nil {
 				c.Delta.Reasoning = c.Delta.Reasoning2
+			}
+			if firstAny.IsZero() && ((c.Delta.Reasoning != nil && *c.Delta.Reasoning != "") || (c.Delta.Content != nil && *c.Delta.Content != "") || len(c.Delta.ToolCalls) > 0) {
+				firstAny = time.Now()
 			}
 			if c.Delta.Reasoning != nil && *c.Delta.Reasoning != "" {
 				emit(true, *c.Delta.Reasoning)
@@ -1272,6 +1334,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 			cancelReq() // stop generating; the caller asks again without thinking
 			break
 		}
+		if t := chunk.Timings; t != nil && t.PromptN >= minPromptForSpeed && t.PromptTPS > 0 {
+			out.PromptTPS = math.Round(t.PromptTPS*10) / 10
+		}
 		if t := chunk.Timings; t != nil && t.CacheN > 0 {
 			out.CachedTokens, cacheSource = t.CacheN, "timings"
 			if out.PromptTokens == 0 {
@@ -1293,11 +1358,21 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	if e := o.hung(); e != nil {
 		return nil, e
 	}
-	if err := sc.Err(); err != nil && ctx.Err() == nil {
-		return nil, errf("inference_failed", true, "stream: %v", err)
+	if err := sc.Err(); errors.Is(err, bufio.ErrTooLong) {
+		return nil, errf("inference_failed", false, "stream: a line longer than 16 MB")
+	} else if err != nil && ctx.Err() == nil {
+		// The model server went away mid-answer (crashed, or was killed for
+		// memory). A node problem, so a chat or task tries another node.
+		return nil, errf("inference_unavailable", true, "%s (%v)", errModelStopped, err)
 	}
 	if outer.Err() != nil || ctx.Err() != nil {
 		return nil, nil
+	}
+	if !done && out.FinishReason == "" {
+		// The stream just ended: no [DONE] and no finish reason. A server
+		// that closes the connection when it dies looks like this, and keeping
+		// the text would save half an answer as if it were whole.
+		return nil, errf("inference_unavailable", true, "%s", errModelStopped)
 	}
 	out.Text = text.String()
 	out.Reasoning = think.String()
@@ -1310,6 +1385,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		if w.Function.Name != "" {
 			out.ToolCalls = append(out.ToolCalls, w)
 		}
+	}
+	if !firstAny.IsZero() && !o.start.IsZero() {
+		out.FirstTokenMS = max(1, int(firstAny.Sub(o.start).Milliseconds()))
 	}
 	if !firstTok.IsZero() && out.OutputTokens > 1 {
 		if d := time.Since(firstTok).Seconds(); d > 0 {
@@ -1364,6 +1442,10 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		res.Status = "timed_out"
+	case errors.Is(ctx.Err(), context.Canceled) && n.restartingNow():
+		// Cut off by this node's own restart, not stopped by the person: a node
+		// problem, so the chat tries another node instead of saying "cancelled".
+		res.Status, res.Error = "failed", errf("lost", true, "the node restarted in the middle of the answer")
 	case errors.Is(ctx.Err(), context.Canceled):
 		res.Status = "cancelled"
 	case e != nil:
@@ -1372,6 +1454,13 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 		res.Status = "succeeded"
 		res.Output, _ = json.Marshal(out)
 	}
+}
+
+// restartingNow reports whether this node is restarting (restartSelf).
+func (n *Node) restartingNow() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.restarting
 }
 
 // discreteGPUs are the GPUs a llama.cpp build can use for a split: not integrated, not Apple, with a backend.
