@@ -14,7 +14,7 @@ tok = call("/api/apitokens", {"name": "lab suite e2e", "scope": ""})["token"]
 # script runs against the throwaway rig, so it must not inherit that.
 env = {k: v for k, v in os.environ.items() if k != "GITHUB_EVENT_NAME"}
 env = dict(env, OUTPOST_LAB_URL=U, OUTPOST_LAB_TOKEN=tok, OUTPOST_LAB_PASSWORD=pw, OUTPOST_LAB_STAGES="features", OUTPOST_LAB_INSECURE="1",
-           OUTPOST_LAB_FAKE_MODEL="1", OUTPOST_LAB_TIERS="read,account,write,cluster,live", OUTPOST_LAB_REPORT=E + "lab-report.md")
+           OUTPOST_LAB_FAKE_MODEL="1", OUTPOST_LAB_TIERS="read,account,write,cluster,live,prompts", OUTPOST_LAB_REPORT=E + "lab-report.md")
 here = os.path.dirname(os.path.abspath(__file__))
 r = subprocess.run([sys.executable, os.path.join(here, "..", "lab_smoke.py")], env=env)
 assert r.returncode == 0, "the features stage failed on the rig"
