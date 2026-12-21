@@ -345,10 +345,11 @@ func (c *Controller) loadModels() {
 		m.Speech = isSpeechName(m.Name)
 		m.Rerank = isRerankName(m.Name)
 		c.models[m.Name] = &m
-		if m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
-			go c.fillModelShape(&m) // models added before the header was read; it checks the files too
-		} else if modelCheckBackground && modelNeedsCheck(&m) {
-			go c.checkModelFiles(&m) // models added before the file check, or checked by older rules
+		// Started once the loop is done (defer): they read c.models, which this loop writes without c.mu.
+		if mp := c.models[m.Name]; m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
+			defer func() { go c.fillModelShape(mp) }() // models added before the header was read; it checks the files too
+		} else if modelCheckBackground && modelNeedsCheck(mp) {
+			defer func() { go c.checkModelFiles(mp) }() // models added before the file check, or checked by older rules
 		}
 		if m.Status == "uploading" && m.Source == "share" {
 			mp := c.models[m.Name]
