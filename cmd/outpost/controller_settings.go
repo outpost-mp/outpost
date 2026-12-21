@@ -46,6 +46,7 @@ type Settings struct {
 	ChatSearchWith      string         `json:"chat_search_with,omitempty"`       // "" (Claude), "openrouter" or "local" (the model calls built-in search tools): who runs the chat search
 	WebSearch           bool           `json:"web_search,omitempty"`             // Claude or OpenRouter planner may search the web (paid per search)
 	WebAllowPrivate     bool           `json:"web_allow_private,omitempty"`      // pasted links may reach internal addresses
+	ConnectorOAuth      bool           `json:"connector_oauth,omitempty"`        // admins may sign connectors in with OAuth (connectors_oauth.go); off unless switched on
 	BackupEnabled       bool           `json:"backup_enabled,omitempty"`
 	BackupDir           string         `json:"backup_dir,omitempty"`
 	BackupPassEnc       string         `json:"backup_pass_enc,omitempty"`
@@ -250,7 +251,7 @@ func (c *Controller) settingsView() map[string]any {
 		"claude_models": models, "login_failures": fails, "locked_ips": locked,
 		"local_only": c.settings.LocalOnly, "own_net": normOwnNet(c.settings.OwnNet), "wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
 		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
-		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_skills": !c.settings.ChatSkillsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate,
+		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_skills": !c.settings.ChatSkillsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate, "connector_oauth": c.settings.ConnectorOAuth,
 		"auto_free": !c.settings.AutoFreeOff, "pooling_enabled": c.poolingOnLocked(), "pooling_notice": c.settings.PoolingNotice,
 		"github_repo": c.updShownLocked().URL(), "update_host": c.updShownLocked().label(), "github_repo_default": defaultSource().URL(), "update_host_kind": c.settings.UpdateHostKind, "github_token_set": c.settings.GitHubTokenEnc != "",
 		"github_updates": !c.settings.GitHubUpdatesOff, "github_auto_install": c.settings.GitHubAutoInstall, "github_check_hours": int(c.ghIntervalLocked() / time.Hour),
@@ -264,7 +265,27 @@ func (c *Controller) settingsView() map[string]any {
 	for k, x := range c.notifyView() {
 		v[k] = x
 	}
+	v["defaults"] = settingsDefaults()
 	return v
+}
+
+// settingsDefaults is what a fresh install shows for the settings the Settings page marks when they
+// differ (a quiet "Changed" with a Reset next to the field, web/settings.js). Keys and value types are those
+// of settingsView, and TestSettingsDefaultsMatchAFreshView keeps them in step.
+func settingsDefaults() map[string]any {
+	d := defaultSettings()
+	return map[string]any{
+		"default_planner": d.DefaultPlanner, "claude_model": d.ClaudeModel, "default_cap_usd": d.DefaultCapUSD,
+		"web_search": d.WebSearch, "chat_web_search": d.ChatWebSearch, "chat_cluster_tools": !d.ChatClusterToolsOff, "chat_skills": !d.ChatSkillsOff,
+		"chat_search_with": d.ChatSearchWith, "web_allow_private": d.WebAllowPrivate,
+		"auto_resume": !d.AutoResumeOff, "best_of_n": normBestOf(d.BestOfN), "agent_mode": !d.AgentOff,
+		"local_only": d.LocalOnly, "own_net": normOwnNet(d.OwnNet), "wake_for_work": d.WakeForWork, "local_node": d.LocalNode,
+		"auto_free": !d.AutoFreeOff, "pooling_enabled": d.PoolingEnabled != nil && *d.PoolingEnabled, "keep_model_copies": d.KeepModelCopies, "model_source": d.ModelSource,
+		"github_updates": !d.GitHubUpdatesOff, "github_auto_install": d.GitHubAutoInstall,
+		"sandbox": effectiveSandbox(d.Sandbox, ""), "health_amber": healthAmberOf(d), "health_red": healthRedOf(d),
+		"llama_build": d.LlamaBuild, "llama_repo": d.LlamaRepo, "kv_cache": normKVMode(d.KVCache), "idle_unload": d.IdleUnload,
+		"memory_on": !d.MemoryOff, "memory_suggest": !d.MemorySuggestOff,
+	}
 }
 
 func (c *Controller) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -295,6 +316,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		OpenRouterModel *string   `json:"openrouter_model"`
 		Notify          *struct {
 			Browser    *bool           `json:"browser"`
+			Actions    *bool           `json:"actions"`
 			NtfyURL    *string         `json:"ntfy_url"`
 			NtfyToken  *string         `json:"ntfy_token"`
 			WebhookURL *string         `json:"webhook_url"`
@@ -326,6 +348,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		ChatSearchWith   *string        `json:"chat_search_with"`
 		AgentMode        *bool          `json:"agent_mode"`
 		WebAllowPrivate  *bool          `json:"web_allow_private"`
+		ConnectorOAuth   *bool          `json:"connector_oauth"`
 		PoolingEnabled   *bool          `json:"pooling_enabled"`
 		AutoFree         *bool          `json:"auto_free"`
 		GitHubUpdates    *bool          `json:"github_updates"`
@@ -467,8 +490,12 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	c.mu.Lock()
 	if nr := req.Notify; nr != nil {
 		ns := &c.settings.Notify
+		was := *ns
 		if nr.Browser != nil {
 			ns.Browser = *nr.Browser
+		}
+		if nr.Actions != nil {
+			ns.Actions = *nr.Actions
 		}
 		for _, f := range []struct {
 			in  *string
@@ -497,6 +524,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 				}
 				ns.Events[e.ID] = on
 			}
+		}
+		if (was.Actions && !ns.Actions) || was.NtfyURL != ns.NtfyURL || was.NtfyTokenEnc != ns.NtfyTokenEnc || was.PublicURL != ns.PublicURL {
+			c.nt.dropActs() // links already sent stop working (notify_actions.go); c.mu then actMu is the allowed order
 		}
 	}
 	if akEnc != nil {
@@ -620,6 +650,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.WebAllowPrivate != nil {
 		c.settings.WebAllowPrivate = *req.WebAllowPrivate
+	}
+	if req.ConnectorOAuth != nil {
+		c.settings.ConnectorOAuth = *req.ConnectorOAuth
 	}
 	if req.GitHubRepo != nil || req.UpdateHostKind != nil {
 		old := c.updSourceLocked()

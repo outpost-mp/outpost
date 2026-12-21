@@ -131,6 +131,7 @@ async function loadSettings() {
   loadStorage();
   loadScorecard();
   loadBgSkills();
+  markDefaults();
   Guard.settingsReset();
 }
 // Order of providers for the Auto (local + API) planner: ticked ones are tried top to bottom.
@@ -175,6 +176,7 @@ function loadNotifySettings() {
   const hours = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === hour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('');
   setHTML('nf-events', (settings.notify_event_list || []).map(({ id, label }) => `<label class="check"><input type="checkbox" data-nf="${id}" ${settings.notify_events[id] ? 'checked' : ''}> ${esc(label)}${id === 'digest' ? ` at <select class="small" id="nf-digest-hour" aria-label="Summary time">${hours}</select> <span class="muted">(controller's clock)</span>` : ''}</label>`).join(''));
   $('nf-browser').checked = !!settings.notify_browser;
+  $('nf-actions').checked = !!settings.notify_actions;
   $('nf-ntfy').value = settings.notify_ntfy_url || ''; $('nf-webhook').value = settings.notify_webhook_url || ''; $('nf-public').value = settings.notify_public_url || '';
   $('nf-heartbeat').value = settings.notify_heartbeat_url || '';
   const hb = settings.notify_heartbeat || {};
@@ -184,7 +186,7 @@ function loadNotifySettings() {
 }
 function notifyBody() {
   const events = {}; document.querySelectorAll('[data-nf]').forEach((b) => { events[b.dataset.nf] = b.checked; });
-  const n = { browser: $('nf-browser').checked, ntfy_url: $('nf-ntfy').value, webhook_url: $('nf-webhook').value, public_url: $('nf-public').value, heartbeat_url: $('nf-heartbeat').value, events };
+  const n = { browser: $('nf-browser').checked, actions: $('nf-actions').checked, ntfy_url: $('nf-ntfy').value, webhook_url: $('nf-webhook').value, public_url: $('nf-public').value, heartbeat_url: $('nf-heartbeat').value, events };
   if ($('nf-digest-hour')) n.digest_hour = parseInt($('nf-digest-hour').value, 10);
   if ($('nf-ntfy-token').value.trim()) n.ntfy_token = $('nf-ntfy-token').value.trim();
   return n;
@@ -296,7 +298,7 @@ async function saveSettings(body, msg) {
 // Asked once, when the first cloud key is saved: money should have a limit before the first task, not after the bill.
 async function askMonthlyCap() {
   if (!settings || settings.monthly_cap_usd > 0 || settings.monthly_cap_asked) return;
-  const v = await askText('Set a monthly cap for cloud models?', '25', { ok: 'Set cap', no: 'No cap', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time under Spending.' });
+  const v = await askText('Set a monthly cap for cloud models?', '25', { ok: 'Set cap', no: 'No cap', body: 'Dollars per month across every task, Claude and OpenRouter together. Tasks pause before a call that would pass it. You can change it any time under Usage.' });
   const n = v === null ? 0 : Number(String(v).replace(/^\$/, ''));
   try {
     const cap = Number.isFinite(n) && n > 0 ? n : 0;
@@ -593,9 +595,81 @@ const SaveBar = (() => {
     for (const [el, v] of keep) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; }
     draw();
   }
-  return { mark, draw, reload, saving: () => saving, reset: () => { orig.clear(); draw(); } };
+  // touch remembers a field's value before code (not a person) changes it, so the bar can offer to save or discard it.
+  const touch = (el) => { if (cardOf(el) && !el.onchange && !orig.has(el)) orig.set(el, val(el)); };
+  return { mark, draw, reload, touch, saving: () => saving, reset: () => { orig.clear(); draw(); } };
 })();
 SaveBar.mark();
+
+// ---------- settings changed from their default ----------
+// A quiet "Changed" with a Reset button beside each cluster setting that differs from what a fresh install has
+// (the defaults come from the controller: settingsDefaults in controller_settings.go), and a dot on the sidebar
+// link of each section holding one. Reset puts the default in the field and lets the field save the way it
+// always does: a switch that saves itself saves at once, a field in a card with a Save button joins the save bar.
+const SET_DEFAULT_FIELDS = {
+  default_planner: 'set-planner', claude_model: 'set-model', default_cap_usd: 'set-cap',
+  web_search: 'set-websearch', chat_web_search: 'set-chatweb', chat_cluster_tools: 'set-clustertools', chat_skills: 'set-chatskills',
+  chat_search_with: 'set-chatsearchwith', web_allow_private: 'set-webprivate',
+  auto_resume: 'set-autoresume', best_of_n: 'set-bestofn', agent_mode: 'set-agent',
+  local_only: 'set-localonly', own_net: 'set-ownnet', wake_for_work: 'set-wake', local_node: 'set-localnode',
+  auto_free: 'set-autofree', pooling_enabled: 'set-pooling', keep_model_copies: 'set-keep-copies', model_source: 'set-model-source',
+  github_updates: 'set-ghupd', github_auto_install: 'set-ghauto',
+  sandbox: 'set-sandbox', health_amber: 'set-health-amber', health_red: 'set-health-red',
+  llama_build: 'set-llbuild', llama_repo: 'set-llrepo', kv_cache: 'set-kvcache', idle_unload: 'set-idle',
+  memory_on: 'set-mem-on', memory_suggest: 'set-mem-suggest',
+};
+const setSeg = (el) => el.matches('.nset-seg'); // a group of buttons (Phoning home), not a form field
+function setFieldValue(el) {
+  if (setSeg(el)) { const b = el.querySelector('button.on'); return b ? b.dataset.v : ''; }
+  return el.type === 'checkbox' ? el.checked : el.value.trim();
+}
+function setDefaultText(el, d) {
+  if (el.type === 'checkbox') return d ? 'on' : 'off';
+  if (setSeg(el)) { const b = el.querySelector(`button[data-v="${CSS.escape(String(d))}"]`); return b ? b.textContent.trim() : String(d); }
+  if (el.tagName === 'SELECT') { const o = [...el.options].find((x) => x.value === String(d)); return o ? o.textContent.trim() : String(d); }
+  return d === '' ? (el.placeholder ? 'empty, meaning ' + el.placeholder : 'empty') : String(d);
+}
+// Where the marker goes: the field's own label, or right after the field when it has none.
+function setMarkSpot(el) {
+  if (el.type === 'checkbox') return el.closest('label');
+  return document.querySelector(`label[for="${el.id}"]`);
+}
+function markDefaults() {
+  const defs = settings && !settings.limited && settings.defaults;
+  document.querySelectorAll('.set-chg').forEach((m) => m.remove());
+  document.querySelectorAll('#set-nav a.chg').forEach((a) => a.classList.remove('chg'));
+  if (!defs) return;
+  for (const [key, id] of Object.entries(SET_DEFAULT_FIELDS)) {
+    const el = $(id);
+    if (!el || !(key in defs) || el.disabled) continue;
+    const d = defs[key], v = setFieldValue(el);
+    if (typeof d === 'boolean' ? v === d : String(v) === String(d)) continue;
+    const m = document.createElement('span');
+    m.className = 'set-chg'; m.dataset.chgKey = key;
+    m.innerHTML = `<span class="set-chg-dot" aria-hidden="true"></span><span aria-hidden="true" title="${esc('Default: ' + setDefaultText(el, d))}">Changed</span> <button type="button" class="link-btn" data-set-reset="${key}" aria-label="${esc('Reset to the default: ' + setDefaultText(el, d))}">Reset</button>`;
+    const spot = setMarkSpot(el);
+    if (spot) spot.appendChild(m); else el.after(m);
+    const sec = el.closest('section.set-sec');
+    if (sec) { const a = document.querySelector(`#set-nav a[href="#${sec.id}"]`); if (a) a.classList.add('chg'); }
+  }
+}
+function resetToDefault(key) {
+  const el = $(SET_DEFAULT_FIELDS[key]), d = settings && settings.defaults && settings.defaults[key];
+  if (!el || d === undefined) return;
+  if (setSeg(el)) { const b = el.querySelector(`button[data-v="${CSS.escape(String(d))}"]`); if (b) b.click(); return; }
+  SaveBar.touch(el);
+  if (el.type === 'checkbox') el.checked = d; else el.value = String(d);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  markDefaults();
+}
+document.addEventListener('click', (e) => {
+  const m = e.target.closest && e.target.closest('.set-chg'); if (!m) return;
+  e.preventDefault(); e.stopPropagation(); // the marker sits inside a label: a click on it must not toggle (and save) its box
+  const b = e.target.closest('[data-set-reset]');
+  if (b) resetToDefault(b.dataset.setReset);
+}, true);
+['input', 'change'].forEach((t) => document.addEventListener(t, (e) => { if (typeof page !== 'undefined' && page === 'settings' && e.target.closest && e.target.closest('section.set-sec')) markDefaults(); }));
 
 // Model folders on the network (model_share.go): folders the controller's OS has mounted, read for models.
 let shareWatch = 0;

@@ -244,6 +244,10 @@ controller that finds a **higher** format than it reads refuses to start (it wou
 shape) and the message names the `state-before-<version>` copy to put back, or says to install the newer version
 again. A restore refuses a backup made with a higher format before it changes anything. The number rises only when
 an older version would misread what a newer one wrote, which has not happened yet (it is 1).
+A nightly drill (`testing/e2e/upgrade_drill.py`, workflow *Upgrade drill*) updates the published releases 1.0.0,
+1.0.19, 1.3.18, 1.5.0 and the newest one to a build of `dev`, rolls them back and updates again, and checks that
+settings, accounts, API tokens, saved keys and secrets, chats, saved servers, the node and the TLS certificate come
+through each step, including data written by the newer version before the rollback.
 *Nightly backup* writes a copy to a folder on the controller (for example an NFS mount) about every
 24 hours and keeps the last 7. Its passphrase is stored encrypted with `secret.key`. Each copy is read back
 right after it is written (decrypted and unpacked in memory, nothing restored), and the Backup card says
@@ -264,6 +268,23 @@ last one, tasks waiting for you and offline nodes; on a quiet day it sends nothi
 - **Browser:** desktop notifications while an Outpost tab is open (the browser asks permission when you save).
 - **ntfy:** paste the topic URL (`https://ntfy.sh/my-topic` or your own server). Add an access token only for
   protected topics. Tapping the push opens the task.
+  - **Approve and answer from the notification** (off until ticked): the ntfy message for a plan that is ready gets an
+    **Approve** button, and the one for the planner's questions gets an **Answer** button, next to **Open**. The button
+    opens a small page on the controller that needs no sign-in. It shows the plan's steps and the commands the nodes
+    will run (or the questions with their options) and one button to confirm; opening the page changes nothing. The
+    link works once, for 2 hours, only for the plan or questions it was made for (a re-plan, an answer or approval
+    in the web UI, a new message in the task, a cancel or a newer notification ends it), and a controller restart ends every link. A plan that
+    is **held for a click** never gets a button; approve those in the web UI. Approving this way keeps the task's
+    spending cap and model choices as they are. The answer page offers only the planner's own options (to write
+    your own answer, open the task), and a plan that follows answers given this way always waits for approval,
+    even where it would otherwise start on its own. Buttons are added only when *Address used in links* is filled
+    in and starts with `https://`, the ntfy address is `https://` (or on the controller itself), and the task is
+    the admin's own; they never go to the webhook. Switching the option off, or changing the ntfy address, its
+    token or the link address, ends every link already sent. Each use is written to the audit log
+    (`task.approve`, `task.answer`, "from a notification link"). **Know before you tick it:** the link passes
+    through the ntfy server, and anyone who can read your topic can use it while it is live. Use a topic nobody
+    can guess, better a protected topic or your own ntfy server. Your phone must be able to reach the controller at
+    the link address (home Wi-Fi or a VPN). **Untested:** with the real ntfy apps on Android and iOS.
 - **Webhook:** a JSON `POST` with `event`, `title`, `message`, `task_id`, `url` and `time`, plus `content`
   and `text` (the same sentence) so Discord and Slack style endpoints accept it. Home Assistant can read it with a webhook trigger.
 - **Heartbeat address (optional):** the controller requests this address every 5 minutes (a plain `GET`, nothing

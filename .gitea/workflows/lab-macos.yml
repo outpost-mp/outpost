@@ -15,6 +15,14 @@ name: Lab (macOS)
 #   update  updates this Mac's node to the controller's other release, rolls back and updates again
 #           (testing/lab_update.py), then runs the node check again. Restarts the node three times. Never runs
 #           on the schedule.
+#   prereboot    notes this Mac's node (testing/lab_reboot.py save). The runner is a standard account and cannot
+#           restart the Mac, so a person restarts it afterwards (Apple menu > Restart, or sudo shutdown -r now).
+#   afterreboot  run once the Mac is back: it restarted after the note, the node's LaunchDaemon started at boot by
+#           itself, and the same node is online on the same version with its model files, settings and loaded
+#           model (testing/lab_reboot.py check, check_macos.py with OUTPOST_MAC_REBOOT_CHECK=1). Read-only.
+#   The nightly node check also says whether the node started at the last boot, so any restart of the Mac
+#   (a macOS update, a power cut) is checked the next night without asking.
+#   A clean install needs root, which this runner never has: it stays a hand test (testing/LAB.md).
 #
 # Secrets: the same mirror secrets as lab.yml (OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN, OUTPOST_LAB_FINGERPRINT).
 # See testing/LAB.md, "macOS lab runner".
@@ -22,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       stages:
-        description: "Stages: node, gotest (read-only, default); update restarts this Mac's node three times"
+        description: "Stages: node, gotest (read-only, default); update restarts this Mac's node three times; prereboot, then restart the Mac by hand, then afterreboot"
         default: "node,gotest"
       update_node:
         description: "For update (and node): this Mac's node name in Outpost (default: the node with this Mac's hostname)"
@@ -43,6 +51,23 @@ jobs:
       OUTPOST_MAC_NODE: ${{ github.event.inputs.update_node }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: After a restart - same node back by itself
+        if: ${{ !cancelled() && contains(env.OUTPOST_MAC_STAGES, 'afterreboot') }}
+        env:
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
+          OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
+          OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
+          OUTPOST_LAB_UPDATE_NODE: ${{ github.event.inputs.update_node }}
+          OUTPOST_MAC_REBOOT_CHECK: "1"
+        run: |
+          set +e
+          /usr/bin/python3 testing/lab_reboot.py check "$HOME/lab-reboot/note.json"
+          lab=$?
+          /usr/bin/python3 testing/macos/check_macos.py
+          mac=$?
+          echo "controller check exit $lab, macOS check exit $mac"
+          [ "$lab" = 0 ] && [ "$mac" = 0 ]
 
       - name: Node check (LaunchDaemon, version, Metal, sleep, runner account, controller view)
         if: ${{ !cancelled() && contains(env.OUTPOST_MAC_STAGES, 'node') }}
@@ -84,3 +109,14 @@ jobs:
           OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
           OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
         run: /usr/bin/python3 testing/macos/check_macos.py
+
+      - name: Before a restart - note this node (then restart the Mac by hand and run afterreboot)
+        if: ${{ !cancelled() && contains(env.OUTPOST_MAC_STAGES, 'prereboot') && github.event_name != 'schedule' }}
+        env:
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB_URL }}
+          OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB_TOKEN }}
+          OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB_FINGERPRINT }}
+          OUTPOST_LAB_UPDATE_NODE: ${{ github.event.inputs.update_node }}
+        run: |
+          mkdir -p "$HOME/lab-reboot"
+          /usr/bin/python3 testing/lab_reboot.py save "$HOME/lab-reboot/note.json"

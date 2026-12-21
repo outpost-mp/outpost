@@ -399,14 +399,14 @@ function chatBubble(m, i, last) {
       return `<span class="doc-chip${d.warning ? ' warn' : ''}"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-doc"/></svg></span> <span class="doc-n">${esc(d.name)}</span> <span class="muted">${esc(what)}</span>${d.file ? ` <a href="${dsrc(d.file)}" target="_blank" rel="noopener" data-view data-view-name="${esc(d.name.replace(/\.[^.]+$/, ''))}.txt" title="Read the text taken from ${esc(d.name)}">Text</a>` : ''}${d.warning ? `<span class="doc-w">${esc(d.warning)}</span>` : ''}</span>`;
     }).join('')}</div>` : '';
     const started = (m.tasks || []).length; // a message that started a task (project conversations) is not answered, so it is not edited
-    const acts = `<div class="chat-acts">${chatVer(m, busy)}${started ? '' : `<button data-edit="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Change this message and answer again">✎ Edit</button>`}<button data-copy-msg="${i}" title="Copy the text">⧉ Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one">↩ Reply</button>`}${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
+    const acts = `<div class="chat-acts">${chatVer(m, busy)}${started ? '' : `<button data-edit="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Change this message and answer again"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-edit"/></svg> Edit</button>`}<button data-copy-msg="${i}" title="Copy the text"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button>${started ? '' : `<button data-reply="${esc(m.id)}" title="Quote this message in your next one"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>`}${started ? `<span class="pj-when">started as a task</span>` : ''}</div>`;
     const fwd = chatProject && chatCur.parent_id && (i === 0 || m.from) ? `<div class="pj-fwd">${EMBED ? 'Forwarded from project chat' : `<a href="#/projects/${esc(chatProject)}/chats/${esc(chatCur.parent_id)}">Forwarded from project chat</a>`} ⤴</div>` : '';
     const ago = chatProject && m.at && typeof pjAgo === 'function' ? `<div class="pj-ago">${esc(pjAgo(m.at))}</div>` : '';
     return `<div class="bubble-row"><div class="bubble-col${chatProject ? ' pj-ucol' : ''}"><div class="bubble" data-mid="${esc(m.id)}">${chatQuoteHTML(m)}${esc(m.text)}${pics}${docs}</div>${m.skill_name ? `<div class="bubble-skill" title="This message was sent with a skill">Skill: <a href="#/skills/${esc(m.skill)}">${esc(m.skill_name)}</a></div>` : ''}${acts}${fwd}${ago}</div></div>${pjTaskCards(m.tasks)}`;
   }
   if (m.cmd) return chatCmdCard(m);
   const meta = [m.model && `${esc(m.model)}`, m.node && `on ${esc(m.node)}`, m.tok_s && `${m.tok_s} tok/s`, chatCacheTag(m), m.note && esc(m.note), chatNeedTag(m)].filter(Boolean).join(' · ');
-  const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version">↻ Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer">⧉ Copy</button><button data-reply="${esc(m.id)}" title="Quote this answer in your next message">↩ Reply</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here">⑂ Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
+  const acts = `<div class="chat-acts">${chatVer(m, busy)}<button data-regen="${esc(m.id)}" ${busy ? 'disabled' : ''} title="Answer again; this answer stays as an earlier version"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-redo"/></svg> Regenerate</button>${chatTryOn(m, busy)}${m.cut && i === chatCur.messages.length - 1 ? `<button data-continue ${busy ? 'disabled' : ''} title="The answer stopped at the length limit: ask the model to carry on">▶ Continue</button>` : ''}${m.text ? `<button data-copy-msg="${i}" title="Copy the answer"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg> Copy</button><button data-reply="${esc(m.id)}" title="Quote this answer in your next message"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-reply"/></svg> Reply</button>` : ''}${m.research && m.text ? `<button data-rs-open="${esc(m.id)}" title="Open the report in the side panel to download it or save it to a project">¶ Open report</button>` : ''}<button data-branch="${esc(m.id)}" title="Start a new chat with the conversation up to here"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-branch"/></svg> Branch</button>${m.text && typeof skillAnswerAct === 'function' ? skillAnswerAct(chatCur.messages, i) : ''}</div>${chatReactNoteBox(m)}`;
   if (m.research && chatRsPane()) return chatRsLine(m.research.stage, chatRsHref(m.id), (m.research.lanes || []).length, m.question || chatAskedBefore(i), rsWorking(m.research)) + (chatProject ? `<div class="chat-answer pj-answer">${pjResearchSaved(m)}</div>`.replace('<div class="chat-answer pj-answer"></div>', '') : '') + pjTaskCards(m.tasks);
   const pj = chatProject; // project conversations add what the planner read, the research question and where it was saved, and the tasks it started
   if (m.error) return `<div class="chat-answer${pj ? ' pj-answer' : ''}">${chatRuns(m)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}<div class="error-msg">${m.error === 'stopped' ? 'Stopped.' : esc(m.error)}${pj ? pjPlannerFix(m) : ''}</div>${m.note ? `<div class="sub">${esc(m.note)}</div>` : ''}${acts}</div>${pjTaskCards(m.tasks)}`;
@@ -474,7 +474,7 @@ function chatPromptCard(p) {
   const size = bytes(p.bytes), where = `<b>${esc(p.node_name)}</b>`;
   if (p.state === 'action') { // a chat tool wants to change the cluster (cluster_tools.go): yes, no or always
     const yes = { start_task: 'Start task', load_model: 'Load it', unload_model: 'Unload it', save_skill: 'Save skill', make_image: 'Make it', make_3d_model: 'Make it', ssh_run: 'Run it', api_request: 'Send it' }[p.kind] || 'Do it';
-    return `<div class="chat-prompt"><b>${esc(p.title)}</b>${p.what ? `<div class="act-what">${esc(p.what)}</div>` : ''}${p.quote ? `<div class="act-what act-quote">${esc(p.quote)}</div>` : ''}${p.note ? `<div class="act-note">${esc(p.note)}</div>` : ''}
+    return `<div class="chat-prompt"><b>${esc(p.title)}</b>${p.what ? `<div class="act-what">${esc(p.what)}</div>` : ''}${p.quote ? `<div class="act-what act-quote">${esc(p.quote)}</div>` : ''}${p.note ? `<div class="act-note">${esc(p.note)}</div>` : ''}${(p.removals || []).length ? `<div class="list">${p.removals.map((r) => `<div><span>${esc(r.label || r.name)} <span class="pill">${esc(r.kind)}</span></span><span class="gone">remove ${bytes(r.bytes)}${r.restorable ? ' · can be copied back' : ''}</span></div>`).join('')}</div>` : ''}
       <div class="status">Waiting <span id="chat-prompt-left">${p.seconds}</span> s for your OK, then skipping</div>
       <div class="btns"><button class="btn p" data-prompt="yes">${yes}</button><button class="btn" data-prompt="no">Skip</button>${p.no_always ? '' : '<button class="btn" data-prompt="always" title="Do this and stop asking for this kind of action. You can undo it under Settings → Defaults.">Always allow</button>'}</div></div>`;
   }
@@ -617,24 +617,22 @@ async function chatSlashLoad(text) {
   const online = state.nodes.filter((n) => n.online);
   if (!online.length) { toast('No node is online to load a model on.'); return true; }
   const m = text.match(/^\/load(?:\s+(.*?))?(?:\s+on\s+(\S.*))?$/i);
-  const want = ((m && m[1]) || '').trim().toLowerCase(), nodeWant = ((m && m[2]) || '').trim().toLowerCase();
-  let node = nodeWant ? online.find((n) => nodeName(n).toLowerCase() === nodeWant || n.id === nodeWant) : (online.find((n) => n.id === $('chat-node').value) || online[0]);
-  if (!node) { toast(`No online node called "${nodeWant}".`); return true; }
-  if (!models) await api('/api/models').then((x) => { models = x; }).catch(() => {});
-  const ready = (models && models.models || []).filter((x) => x.status === 'ready');
-  const hit = want && (ready.find((x) => x.name.toLowerCase() === want || (x.label || '').toLowerCase() === want)
-    || ready.filter((x) => (x.name + ' ' + (x.label || '')).toLowerCase().includes(want)).sort((a, b) => a.name.length - b.name.length)[0]);
-  if (!want) { openLoad(node.id); return true; }
-  if (!hit) { toast(`No model in the library matches "${want}". Opening the load dialog.`, 5000); openLoad(node.id); return true; }
-  const pref = Object.assign({}, node.load_prefs || {}, { name: hit.name });
-  try {
-    await post(`/api/nodes/${node.id}/load`, { name: hit.name, ctx: pref.ctx || 0, gpu_layers: pref.gpu_layers || '', threads: pref.threads || 0, extra_args: (pref.extra_args || []).join(' '),
-      cpu_moe: pref.cpu_moe || '', cache_type: pref.cache_type || '', flash_attn: pref.flash_attn || '', draft: pref.draft || '', parallel: pref.parallel || 0, pool: [] });
-    toast(`Loading ${hit.label || hit.name} on ${nodeName(node)}. It can take a minute or two to warm up; you can keep chatting with other models meanwhile.`, 7000);
-    $('chat-text').value = ''; $('chat-text').style.height = '';
-    refresh();
-  } catch (e) { toast(e.message); }
+  const want = ((m && m[1]) || '').trim(), nodeWant = ((m && m[2]) || '').trim();
+  const node = nodeWant ? null : (online.find((n) => n.id === $('chat-node').value) || online[0]);
+  if (!want) { openLoad((node || online.find((n) => nodeName(n).toLowerCase() === nodeWant.toLowerCase()) || online[0]).id); return true; }
+  // The server finds the model (library first, then the catalog), plans the load and asks on a card when it
+  // downloads, removes files or replaces the loaded model (chat_commands.go, cluster_tools.go).
+  await chatServerCommand('load', want + ' on ' + (nodeWant || nodeName(node)));
   return true;
+}
+// A plain "load X on node02" line, when node02 is an online node, is taken as /load (admins only). Anything else
+// stays an ordinary message, so "load the data on monday" is not caught unless a node is called monday.
+function chatTypedLoad(text) {
+  if (!me || me.role !== 'admin' || !state) return null;
+  const m = /^\s*load\s+(.+?)\s+on\s+(\S+?)[.!]?\s*$/i.exec(text);
+  if (!m) return null;
+  const node = state.nodes.find((n) => n.online && (nodeName(n).toLowerCase() === m[2].toLowerCase() || n.id === m[2]));
+  return node ? `/load ${m[1].trim()} on ${nodeName(node)}` : null;
 }
 // Queue a message while an answer streams (kept in this tab's sessionStorage per chat, so a reload or switching chats
 // does not lose it; a closed tab does): Send turns into Queue, one message waits, and it goes out as soon as the chat is idle again (the answer ends, or Stop is pressed).
@@ -691,10 +689,10 @@ async function chatQueueFlush() {
 $('chat-text').addEventListener('input', () => { if (chatCur && chatCur.busy) chatQueueButtons(true); });
 document.addEventListener('click', (e) => { if (e.target.closest('[data-queue-clear]')) { if (chatQueued) chatQueueForget(chatQueued.id); chatQueued = null; chatButtons(); } });
 async function chatSend() {
-  const text = $('chat-text').value.trim(), images = chatImg.payload(), docs = chatImg.docs();
+  let text = $('chat-text').value.trim(); const images = chatImg.payload(), docs = chatImg.docs();
   if (!text && !images.length && !docs.length) return;
   if (chatImg.busy()) { toast('Wait for the transcript to finish, or remove it.', 4000); return; }
-  if (/^\/load(\s|$)/i.test(text) && !images.length && !docs.length) { await chatSlashLoad(text); return; }
+  if (!images.length && !docs.length) text = chatTypedLoad(text) || text; // "load X on node02" runs as /load
   if (!images.length && !docs.length && typeof chatCommandRun === 'function' && chatCommandRun(text)) return; // a slash command (chatcmds.js)
   if (pjMode === 'task') { await pjStartTask(text); return; } // Task: start it as a task (in the project, or unfiled for a plain chat)
   if (chatNothingReady()) { toast('No node is online with a model loaded. Add a node on the Nodes page first.', 5000); return; } // nothing could answer; don't queue

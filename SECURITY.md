@@ -16,7 +16,8 @@ other than your own LAN.
   other people (roles *admin* and *user*, invite links): a plain user sees only their own chats, tasks,
   projects and Artifacts, and their commands run only on nodes that confine files. This is separation
   between people you trust to a degree, not a hostile multi-tenant service. How it is built and what it
-  rests on: [docs/security.md](docs/security.md) and [docs/users.md](docs/users.md).
+  rests on: [docs/security.md](docs/security.md) and [docs/users.md](docs/users.md). The full threat model,
+  with every boundary and the risks that are accepted, is [docs/threat-model.md](docs/threat-model.md).
 - **The controller is trusted.** It holds the settings, the encrypted Claude/OpenRouter keys, node keys,
   task history and releases. Whoever controls the controller machine controls the cluster.
 - **Nodes are disposable, low-privilege machines.** A node should run as an ordinary user (not root or
