@@ -638,7 +638,7 @@ have changed in your version; the server side is the same `/mcp` and `/v1` endpo
 
 ### Quoted replies and step lists
 
-**↩ Reply** under any message quotes it in your next one: a bar above the box shows what you are replying to (✕ cancels it), the sent message shows the quote, and the model is given the quoted text as a `> quote` line ahead of your message. Editing the message or answering again keeps the quote. In a project conversation, each task card the planner started also lists the plan's steps by title with waiting, working, done and failed icons (open while the task works, "3 of 5 steps done" when folded). You only see the steps of your own tasks.
+**Reply** under any message quotes it in your next one: a bar above the box shows what you are replying to (✕ cancels it), the sent message shows the quote, and the model is given the quoted text as a `> quote` line ahead of your message. Editing the message or answering again keeps the quote. In a project conversation, each task card the planner started also lists the plan's steps by title with waiting, working, done and failed icons (open while the task works, "3 of 5 steps done" when folded). You only see the steps of your own tasks.
 
 ### Cluster tools in chat
 
