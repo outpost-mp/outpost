@@ -645,7 +645,7 @@ function markDefaults() {
     if (typeof d === 'boolean' ? v === d : String(v) === String(d)) continue;
     const m = document.createElement('span');
     m.className = 'set-chg'; m.dataset.chgKey = key;
-    m.innerHTML = `<span class="set-chg-dot" aria-hidden="true"></span><span title="${esc('Default: ' + setDefaultText(el, d))}">Changed</span> <button type="button" class="link-btn" data-set-reset="${key}" aria-label="${esc('Reset to the default: ' + setDefaultText(el, d))}">Reset</button>`;
+    m.innerHTML = `<span class="set-chg-dot" aria-hidden="true"></span><span aria-hidden="true" title="${esc('Default: ' + setDefaultText(el, d))}">Changed</span> <button type="button" class="link-btn" data-set-reset="${key}" aria-label="${esc('Reset to the default: ' + setDefaultText(el, d))}">Reset</button>`;
     const spot = setMarkSpot(el);
     if (spot) spot.appendChild(m); else el.after(m);
     const sec = el.closest('section.set-sec');
@@ -663,9 +663,10 @@ function resetToDefault(key) {
   markDefaults();
 }
 document.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-set-reset]'); if (!b) return;
-  e.preventDefault(); e.stopPropagation(); // the marker sits inside a label: do not let the click toggle its box
-  resetToDefault(b.dataset.setReset);
+  const m = e.target.closest && e.target.closest('.set-chg'); if (!m) return;
+  e.preventDefault(); e.stopPropagation(); // the marker sits inside a label: a click on it must not toggle (and save) its box
+  const b = e.target.closest('[data-set-reset]');
+  if (b) resetToDefault(b.dataset.setReset);
 }, true);
 ['input', 'change'].forEach((t) => document.addEventListener(t, (e) => { if (typeof page !== 'undefined' && page === 'settings' && e.target.closest && e.target.closest('section.set-sec')) markDefaults(); }));
 

@@ -117,7 +117,8 @@ func callSample(out *InferenceOutput) (histPoint, bool) {
 }
 
 // recordCallSpeed adds the first-token wait and prompt speed of a finished call on a node.
-// Nodes older than these fields report neither, and nothing is added.
+// Nodes older than these fields report neither, and nothing is added. A zero now means the time
+// read under the lock, as heartbeats do, so points stay in order.
 func (c *Controller) recordCallSpeed(id string, out *InferenceOutput, now time.Time) {
 	s, ok := callSample(out)
 	if !ok || id == "" {
@@ -125,6 +126,9 @@ func (c *Controller) recordCallSpeed(id string, out *InferenceOutput, now time.T
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if now.IsZero() {
+		now = time.Now()
+	}
 	if _, known := c.nodes[id]; !known {
 		return
 	}

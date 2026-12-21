@@ -95,6 +95,10 @@ async def main():
             await pg.goto(U + "/#/nodes"); await pg.wait_for_selector("#nodes .nv-row")
             await pg.click("#nodes .nv-row"); await pg.wait_for_selector("#node-drawer:not(.hidden)")
             await pg.wait_for_timeout(1200)
+            try:  # a fresh rig needs a minute of heartbeats before the charts start
+                await pg.wait_for_function("() => [...document.querySelectorAll('#node-drawer .hist-row .k')].some((k) => k.textContent === 'Prompt')", timeout=120000)
+            except Exception:
+                pass
             rows = await pg.locator("#node-drawer .hist-row .k").all_inner_texts()
             check("First token" in rows and "Prompt" in rows, "1h rows: %s" % rows)
             await pg.screenshot(path=S + "nodes-1h-" + scheme + ".png")

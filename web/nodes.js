@@ -617,6 +617,7 @@ function spark(pts, key, h) {
   let line = '', fill = '', run = [];
   const flush = () => {
     if (!run.length) return;
+    if (run.length === 1) { const [x, y] = run[0]; run = [[Math.max(0, x - 1.5).toFixed(1), y], [Math.min(W, +x + 1.5).toFixed(1), y]]; } // a lone point (a call between idle stretches) still shows
     line += run.map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${y}`).join('');
     fill += `M${run[0][0]} ${h}` + run.map(([x, y]) => `L${x} ${y}`).join('') + `L${run[run.length - 1][0]} ${h}Z`;
     run = [];
