@@ -310,6 +310,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 		if json.Unmarshal(env.Body, &h) == nil {
 			if n := c.nodes[nodeID]; n != nil {
 				h.NodeID = nodeID
+				h.Hostname = cleanHostname(h.Hostname) // as at connect: the name is shown and logged
 				n.Hello = &h
 				c.saveNodesSoonLocked()
 			}

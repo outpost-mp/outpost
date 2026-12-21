@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -447,5 +448,90 @@ func TestSetupRateLimitAndReset(t *testing.T) {
 	c2.loadAdmin(false)
 	if !c2.needsSetup() {
 		t.Fatal("reset should return to first-run state")
+	}
+}
+
+func changePw(c *Controller, ip, cur, next string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", "/api/password", strings.NewReader(`{"current":"`+cur+`","new":"`+next+`"}`))
+	r.RemoteAddr = ip + ":1234"
+	w := httptest.NewRecorder()
+	c.handleChangePassword(w, r)
+	return w
+}
+
+// Guesses at the current password on the change-password route are counted like failed sign-ins:
+// after lockoutFails the route (and sign-in for that person from that address) answers 429, other
+// addresses are unaffected, and a right password clears the count.
+func TestChangePasswordLockout(t *testing.T) {
+	c := authTestController(t)
+	for i := 0; i < 3; i++ {
+		if w := changePw(c, "10.0.0.9", "nope", "another good one"); w.Code != 403 {
+			t.Fatalf("attempt %d: %d", i, w.Code)
+		}
+	}
+	if w := changePw(c, "10.0.0.9", "correct horse", "another good one"); w.Code != 200 {
+		t.Fatalf("right password after three wrong: %d %s", w.Code, w.Body)
+	}
+	// The person's own count is cleared; the address keeps its three (as after a good sign-in).
+	if _, kept := c.loginFails["10.0.0.9\x00"+adminID]; kept || len(c.loginFails["10.0.0.9"]) != 3 {
+		t.Fatalf("after a good change: %v", c.loginFails)
+	}
+	c.loginFails = map[string][]time.Time{}
+	for i := 0; i < lockoutFails; i++ {
+		if w := changePw(c, "10.0.0.9", "nope", "x"); w.Code != 403 {
+			t.Fatalf("attempt %d: %d", i, w.Code)
+		}
+	}
+	if w := changePw(c, "10.0.0.9", "another good one", "yet another one"); w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("expected lockout, got %d", w.Code)
+	}
+	if w := login(c, "10.0.0.9", "another good one"); w.Code != 429 {
+		t.Fatalf("sign-in from the locked address: %d", w.Code)
+	}
+	if w := login(c, "10.0.0.10", "another good one"); w.Code != 200 {
+		t.Fatalf("other address: %d", w.Code)
+	}
+}
+
+// A session whose account was disabled counts for nothing: the gate goes by the token the handler
+// will use, and the model APIs refuse a session or token of a disabled account.
+func TestDisabledAccountCredentials(t *testing.T) {
+	c := authTestController(t)
+	c.users = append(c.users, &User{ID: "u1", Name: "sam", Role: roleUser}, &User{ID: "u2", Name: "kim", Role: roleUser, Disabled: true})
+	c.sessions["s-kim"] = time.Now().Add(time.Hour)
+	c.sessMeta["s-kim"] = sessionMeta{User: "u2"}
+	c.apiTokens = []apiToken{{ID: "t1", Hash: hashAPIToken("opt_sam"), Owner: "u1"}, {ID: "t2", Hash: hashAPIToken("opt_kim"), Owner: "u2", Scope: "chat"}}
+	r := httptest.NewRequest("GET", "/api/tasks", nil)
+	r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "s-kim"})
+	r.Header.Set("Authorization", "Bearer opt_sam")
+	if u := c.identify(r); u == nil || u.ID != "u1" {
+		t.Fatalf("identify = %+v, want the token's owner (the one the handler goes by)", u)
+	}
+	called := false
+	h := c.authAPI(func(http.ResponseWriter, *http.Request) { called = true })
+	for _, set := range []func(*http.Request){
+		func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "s-kim"}) },
+		func(r *http.Request) { r.Header.Set("Authorization", "Bearer opt_kim") },
+	} {
+		r := httptest.NewRequest("GET", "/v1/models", nil)
+		set(r)
+		w := httptest.NewRecorder()
+		h(w, r)
+		if w.Code != 401 || called {
+			t.Fatalf("a disabled account reached the model API: %d", w.Code)
+		}
+		r = httptest.NewRequest("POST", "/v1/images/generations", nil)
+		set(r)
+		w = httptest.NewRecorder()
+		c.authImages(func(http.ResponseWriter, *http.Request) { called = true })(w, r)
+		if w.Code != 401 || called {
+			t.Fatalf("a disabled account reached the image API: %d", w.Code)
+		}
+	}
+	// A node cannot hide files from the size limit with a negative size, or wrap the total.
+	for _, files := range [][]FileEntry{{{Path: "a", Bytes: -1}}, {{Path: "a", Bytes: 1 << 62}, {Path: "b", Bytes: 1 << 62}, {Path: "c", Bytes: 1 << 62}}} {
+		if _, err := c.fetchJobFiles(context.Background(), "nd", "job", files, t.TempDir(), nil); err == nil {
+			t.Fatalf("sizes %+v were accepted", files)
+		}
 	}
 }
