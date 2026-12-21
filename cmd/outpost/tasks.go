@@ -12,7 +12,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -233,7 +235,16 @@ func (t *Task) saveLocked() {
 		log.Printf("task %s: save failed, keeping the last saved copy: %v", t.ID, err)
 		return
 	}
-	if err := writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o600); err != nil {
+	err = writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o600)
+	if errors.Is(err, fs.ErrNotExist) && t.dir != "" {
+		// The task's own folder is missing (a project task made before #665 never got one; the lab logged
+		// ".task.json.tmp-N: no such file" for such tasks). A deleted task never gets here (t.deleted, under t.mu,
+		// which the delete takes before it removes the folder), so making the folder again is safe.
+		if mkErr := os.MkdirAll(t.dir, 0o755); mkErr == nil {
+			err = writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o600)
+		}
+	}
+	if err != nil {
 		log.Printf("task %s: save failed: %v", t.ID, err)
 	}
 }

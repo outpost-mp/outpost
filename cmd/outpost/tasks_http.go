@@ -398,7 +398,7 @@ func listRepo(dir string) []repoFile {
 		if err == nil && d.IsDir() && d.Name() == ".git" {
 			return filepath.SkipDir
 		}
-		if err == nil && !d.IsDir() {
+		if err == nil && d.Type().IsRegular() { // never a link: it could point outside the folder, and readers would follow it
 			rel, _ := filepath.Rel(dir, p)
 			info, _ := d.Info()
 			var size int64
