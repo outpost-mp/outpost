@@ -616,36 +616,63 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "the download cap must be 0 or more GB"})
 		return
 	}
-	blocked := c.heldPlanBlocked(r) // read before t.mu: it takes c.mu
+	code, msg := c.approvePlan(t, approveOpts{CapUSD: req.CapUSD, AutoModels: req.AutoModels, KeepModels: req.KeepModels, ModelCapGB: req.ModelCapGB,
+		HeldBlocked: c.heldPlanBlocked(r)}) // heldPlanBlocked is read before t.mu: it takes c.mu
+	if code != 200 {
+		writeJSON(w, code, map[string]string{"error": msg})
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// approveOpts is one approval of a waiting plan.
+type approveOpts struct {
+	CapUSD      float64 // 0 keeps the task's cap
+	AutoModels  bool
+	KeepModels  bool
+	ModelCapGB  float64
+	HeldBlocked bool   // the caller may not approve a plan that is held for a click (Task.HoldReason)
+	OnlyPlan    string // when set, approve only if the waiting plan still has this fingerprint (notify_actions.go)
+	Via         string // "" = the web UI or API; otherwise where the approval came from, for the conversation
+}
+
+// approvePlan starts a plan that is waiting for approval. It returns 200, or the HTTP status and the reason it refused.
+func (c *Controller) approvePlan(t *Task, o approveOpts) (int, string) {
 	t.mu.Lock()
 	if t.Status != "awaiting_approval" {
 		t.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "this task is not waiting for approval"})
-		return
+		return 409, "this task is not waiting for approval"
 	}
-	if t.HoldReason != "" && blocked {
+	if t.HoldReason != "" && o.HeldBlocked {
 		// The hold asks for a person: a script with an ordinary token must not click it away.
 		t.mu.Unlock()
-		writeJSON(w, 403, map[string]string{"error": heldPlanRefusal})
-		return
+		return 403, heldPlanRefusal
 	}
-	if req.CapUSD > 0 {
-		t.CapUSD = req.CapUSD
+	if o.OnlyPlan != "" && planFingerprintLocked(t) != o.OnlyPlan {
+		t.mu.Unlock()
+		return 409, "the plan changed since this link was made"
+	}
+	if o.CapUSD > 0 {
+		t.CapUSD = o.CapUSD
 	}
 	now := time.Now()
 	t.Approved = &now
 	t.Status = "running"
-	t.AutoModels, t.KeepModels, t.ModelCapGB = req.AutoModels, req.KeepModels, req.ModelCapGB
+	t.AutoModels, t.KeepModels, t.ModelCapGB = o.AutoModels, o.KeepModels, o.ModelCapGB
 	t.ModelSwaps = nil // a new round picks again
-	ev := "You approved the plan."
-	if isCloudPlanner(t.Planner) {
-		ev = fmt.Sprintf("You approved the plan with a %s cap.", fmtUSD(t.CapUSD))
+	ev := "You approved the plan"
+	if o.Via != "" {
+		ev += " " + o.Via
 	}
-	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: ev})
+	if isCloudPlanner(t.Planner) {
+		ev += fmt.Sprintf(" with a %s cap", fmtUSD(t.CapUSD))
+	}
+	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: ev + "."})
+	capUSD := t.CapUSD
 	t.mu.Unlock()
-	t.logf("info", "Plan approved with a %s cap.", fmtUSD(t.CapUSD))
+	t.logf("info", "Plan approved with a %s cap.", fmtUSD(capUSD))
 	c.startTask(t, c.execTask)
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	return 200, ""
 }
 
 func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {

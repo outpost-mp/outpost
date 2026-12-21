@@ -264,6 +264,19 @@ last one, tasks waiting for you and offline nodes; on a quiet day it sends nothi
 - **Browser:** desktop notifications while an Outpost tab is open (the browser asks permission when you save).
 - **ntfy:** paste the topic URL (`https://ntfy.sh/my-topic` or your own server). Add an access token only for
   protected topics. Tapping the push opens the task.
+  - **Approve and answer from the notification** (off until ticked): the ntfy message for a plan that is ready gets an
+    **Approve** button, and the one for the planner's questions gets an **Answer** button, next to **Open**. The button
+    opens a small page on the controller that needs no sign-in. It shows the plan's steps and the commands the nodes
+    will run (or the questions with their options) and one button to confirm; opening the page changes nothing. The
+    link works once, for 2 hours, only for the plan or questions it was made for (a re-plan, an answer or approval
+    in the web UI, a cancel or a newer notification ends it), and a controller restart ends every link. A plan that
+    is **held for a click** never gets a button; approve those in the web UI. Approving this way keeps the task's
+    spending cap and does not pick models for the nodes. Buttons are added only when the link address starts with
+    `https://`, only for the admin's own tasks, and never to the webhook. Each use is written to the audit log
+    (`task.approve`, `task.answer`, "from a notification link"). **Know before you tick it:** the link passes
+    through the ntfy server, and anyone who can read your topic can use it while it is live. Use a topic nobody
+    can guess, better a protected topic or your own ntfy server. Your phone must be able to reach the controller at
+    the link address (home Wi-Fi or a VPN). **Untested:** with the real ntfy apps on Android and iOS.
 - **Webhook:** a JSON `POST` with `event`, `title`, `message`, `task_id`, `url` and `time`, plus `content`
   and `text` (the same sentence) so Discord and Slack style endpoints accept it. Home Assistant can read it with a webhook trigger.
 - **Heartbeat address (optional):** the controller requests this address every 5 minutes (a plain `GET`, nothing

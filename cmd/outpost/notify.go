@@ -29,6 +29,10 @@ type NotifySettings struct {
 	PublicURL    string          `json:"public_url,omitempty"`    // base of the links; empty = the address the browser used
 	HeartbeatURL string          `json:"heartbeat_url,omitempty"` // requested every 5 minutes so an outside monitor notices a dead controller (heartbeat.go)
 	Events       map[string]bool `json:"events,omitempty"`
+	// Actions adds an Approve or Answer button to the ntfy message for a waiting plan or question: a single-use
+	// link that works without a sign-in (notify_actions.go). Off until ticked, because the link passes through
+	// the ntfy server.
+	Actions bool `json:"actions,omitempty"`
 }
 
 var notifyEvents = []struct {
@@ -86,6 +90,9 @@ type Notification struct {
 	Owner   string    `json:"-"` // whose task it is; cluster events (empty) go to admins only
 	URL     string    `json:"url"`
 	Time    time.Time `json:"time"`
+	// actLabel and actURL are the ntfy button of a waiting plan or question (notify_actions.go). They are
+	// unexported on purpose: the link is a secret, so it never reaches the browser list or the webhook.
+	actLabel, actURL string
 }
 
 type notifier struct {
@@ -95,6 +102,10 @@ type notifier struct {
 	host     string // address the browser last used, for links
 	offlined map[string]bool
 	client   *http.Client
+
+	actMu    sync.Mutex // acts and actFails (notify_actions.go); never held while taking c.mu, n.mu or a task lock
+	acts     map[string]*actLink
+	actFails map[string][]time.Time
 }
 
 func (n *notifier) httpClient() *http.Client {
@@ -156,6 +167,11 @@ func (c *Controller) deliverNotification(event, title, message, taskID string) {
 	c.nt.mu.Unlock()
 	if !owns(adminID, owner) {
 		return // the ntfy topic and webhook are the admin's: another person's tasks only reach their own browser
+	}
+	if ns.Actions && taskID != "" && strings.TrimSpace(ns.NtfyURL) != "" && strings.HasPrefix(base, "https://") {
+		if label, path := c.mintAct(taskID, event); path != "" {
+			n.actLabel, n.actURL = label, base+path // on this copy only: the list the browser reads never has it
+		}
 	}
 	if err := c.sendChannels(ns, token, n); err != nil {
 		log.Printf("notification %q: %v", event, err)
@@ -221,6 +237,14 @@ func (c *Controller) sendNtfy(topicURL, token string, n Notification) error {
 	body := map[string]any{"topic": topic, "title": n.Title, "message": n.Message, "tags": []string{"outpost"}}
 	if n.URL != "" {
 		body["click"] = n.URL
+	}
+	if n.actURL != "" {
+		// "view" opens the confirm page in the phone's browser. ntfy's background "http" action is not used:
+		// it fails against a self-signed certificate and would act without showing what is approved.
+		body["actions"] = []map[string]any{
+			{"action": "view", "label": n.actLabel, "url": n.actURL, "clear": true},
+			{"action": "view", "label": "Open", "url": n.URL},
+		}
 	}
 	if n.Event == "failed" || n.Event == "node_offline" {
 		body["priority"] = 4
@@ -331,7 +355,7 @@ func (c *Controller) notifyView() map[string]any {
 	}
 	return map[string]any{
 		"notify_browser": ns.Browser, "notify_ntfy_url": ns.NtfyURL, "notify_has_ntfy_token": ns.NtfyTokenEnc != "",
-		"notify_webhook_url": ns.WebhookURL, "notify_public_url": ns.PublicURL, "notify_events": events,
+		"notify_webhook_url": ns.WebhookURL, "notify_public_url": ns.PublicURL, "notify_events": events, "notify_actions": ns.Actions,
 		"notify_event_list": notifyEvents, "notify_digest_hour": ns.digestHour(),
 		"notify_heartbeat_url": ns.HeartbeatURL, "notify_heartbeat": c.heartbeatView(),
 	}

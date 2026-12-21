@@ -295,6 +295,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		OpenRouterModel *string   `json:"openrouter_model"`
 		Notify          *struct {
 			Browser    *bool           `json:"browser"`
+			Actions    *bool           `json:"actions"`
 			NtfyURL    *string         `json:"ntfy_url"`
 			NtfyToken  *string         `json:"ntfy_token"`
 			WebhookURL *string         `json:"webhook_url"`
@@ -469,6 +470,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		ns := &c.settings.Notify
 		if nr.Browser != nil {
 			ns.Browser = *nr.Browser
+		}
+		if nr.Actions != nil {
+			ns.Actions = *nr.Actions
 		}
 		for _, f := range []struct {
 			in  *string
