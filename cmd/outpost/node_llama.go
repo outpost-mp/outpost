@@ -1183,10 +1183,12 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 }
 
 // serverGoingAway reports whether an error the model server sent in its stream
-// means it is stopping or not serving (llama-server says "server is shutting down").
+// means it is being stopped (llama-server says "server is shutting down").
 func serverGoingAway(msg string) bool {
-	m := strings.ToLower(msg)
-	return strings.Contains(m, "shutting down") || strings.Contains(m, "unavailable") || strings.Contains(m, "loading model")
+	// Only this exact case: a refusal that merely says "unavailable" (an attached
+	// engine's "tool choice unavailable") would be retried on every node, and a
+	// task would requeue on it forever.
+	return strings.Contains(strings.ToLower(msg), "shutting down")
 }
 
 // errModelStopped says why an answer stopped halfway when the model server went away.

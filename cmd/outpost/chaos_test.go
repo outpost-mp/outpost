@@ -219,6 +219,11 @@ func TestChaosReviewFollowUps(t *testing.T) {
 	if e == nil || !isNodeProblem(e) || !strings.Contains(e.Message, errModelStopped) {
 		t.Fatalf("shutting down: %+v", e)
 	}
+	body = "data: {\"error\":{\"code\":400,\"message\":\"tool choice unavailable for this model\"}}\n\n"
+	_, e = readChatStream(ctx, ctx, cancel, strings.NewReader(body), chatStreamOpts{model: "m", start: time.Now()}, func(bool, string) {}, nil, nil)
+	if e == nil || isNodeProblem(e) {
+		t.Fatalf("a refusal saying unavailable became a node problem: %+v", e)
+	}
 
 	c := chatController(t)
 	c.restarts, c.updates = map[string]time.Time{}, map[string]*UpdateStatus{}
