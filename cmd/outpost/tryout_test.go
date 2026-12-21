@@ -54,7 +54,8 @@ func TestTryoutReplaysOnlyOwnPlainChats(t *testing.T) {
 	var id struct{ ID string }
 	json.Unmarshal(rec.Body.Bytes(), &id)
 	var tr Tryout
-	for i := 0; i < 300; i++ {
+	// Up to 30 s: 3 s was too short for a busy CI runner (Build branch, 2026-12-21: the candidate was still working).
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); {
 		tr = Tryout{}
 		json.Unmarshal(do("GET", "/api/tryouts/"+id.ID, "").Body.Bytes(), &tr)
 		if tr.Done {

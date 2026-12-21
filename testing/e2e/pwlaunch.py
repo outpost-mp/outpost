@@ -45,9 +45,10 @@ async def launch(p, **kw):
                 keep_scheme(pg, k["color_scheme"])
             return pg
         b.new_context, b.new_page = new_context, new_page
-    if BROWSER == "webkit":
+    if BROWSER in ("webkit", "firefox"):
         # WebKit applies the page's CSP to Playwright itself: a string given to wait_for_function is refused
-        # (no 'unsafe-eval') and so is the <style> a screenshot adds. Chromium and Firefox still check the CSP.
+        # (no 'unsafe-eval') and so is the <style> a screenshot adds. Firefox does it now and then too (nightly
+        # 2026-12-21, chatpolish.py: "call to eval() blocked by CSP"). Chromium still checks the CSP.
         for name in ("new_context", "new_page"):
             orig = getattr(b, name)
             async def wrapped(*a, _orig=orig, **k):

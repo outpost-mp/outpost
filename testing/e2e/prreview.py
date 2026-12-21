@@ -36,7 +36,12 @@ async def main():
             await pg.route(f"**/api/projects/{pid}/pr-review/post", post)
             await pg.goto(U + "/#/projects"); await pg.wait_for_selector(f".pj-card-wrap[data-proj='{pid}']")
             await pg.locator(f".pj-card-wrap[data-proj='{pid}']").click(button="right")
-            await pg.locator("[data-pctx=settings]").click()
+            # The state stream also sends the project list (without the faked git_url) and can land between the
+            # list fetch and the click, which left the dialog without its pull request box on some nightly runs.
+            # So the fields are set and the menu item clicked in one step in the page.
+            await pg.locator("[data-pctx=settings]").wait_for()
+            await pg.evaluate("""(pid) => { const p = projectById(pid); p.git_url = 'https://github.com/example/demo.git'; p.git_branch = 'outpost';
+              document.querySelector('[data-pctx=settings]').click(); }""", pid)
             await pg.wait_for_selector("#modal-pj-settings:not(.hidden)")
             box = pg.locator("#modal-pj-settings [data-pf=pr_url]")
             await box.scroll_into_view_if_needed()

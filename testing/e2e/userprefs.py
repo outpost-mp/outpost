@@ -36,10 +36,11 @@ async def main():
         # the cluster's own values did not change
         st = await pg.evaluate("() => fetch('/api/settings').then(r => r.json())")
         assert st["chat_instructions"] == "Cluster chat rule." and st["instructions"] == "Cluster task rule."
-        # a new chat starts with the person's instructions
+        # a new chat does not copy the person's instructions: they are read when each prompt is built
+        # (chatSystemPromptIn), so a later change reaches old chats too; the Go side checks the prompt (chat_versions_test.go)
         ch = await pg.evaluate(POST, ["/api/chats", {"text": "hello"}])
         chat = await pg.evaluate("(id) => fetch('/api/chats/' + id).then(r => r.json())", ch["id"])
-        assert chat.get("instructions") == "Answer in British English.", chat.get("instructions")
+        assert not chat.get("instructions"), chat.get("instructions")
         # empty goes back to the cluster's
         await pg.evaluate(POST, ["/api/me/prefs", {"chat_instructions": "", "task_instructions": "", "default_planner": ""}])
         me = await pg.evaluate("() => fetch('/api/me').then(r => r.json())")
