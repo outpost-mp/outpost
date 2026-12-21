@@ -80,7 +80,9 @@ func (c *Controller) readShapeFromHF(ctx context.Context, repo, hf string) (*Mod
 // fillModelShape reads and saves a ready model's shape if it is not known yet, then checks its files in
 // the background (model_check.go). Every path that makes a model ready calls it.
 func (c *Controller) fillModelShape(m *ModelRec) {
-	defer c.checkModelFiles(m)
+	if modelCheckBackground {
+		defer c.checkModelFiles(m)
+	}
 	c.mu.Lock()
 	skip := (m.Shape != nil && !m.Shape.NeedsHeaderRefresh()) || m.Status != "ready" || !strings.HasSuffix(strings.ToLower(mainModelFile(m.HFFiles)), ".gguf")
 	c.mu.Unlock()

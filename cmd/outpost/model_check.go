@@ -36,6 +36,10 @@ type ModelCheck struct {
 	Warnings []string  `json:"warnings,omitempty"`
 }
 
+// modelCheckBackground starts checks by themselves (after a model becomes ready, at start). Tests turn it
+// off: a check saves the model record, which would race their temporary folders' removal.
+var modelCheckBackground = true
+
 // modelCheckSem keeps checks from reading many large files at once (after a restart with many models).
 var modelCheckSem = make(chan struct{}, 2)
 

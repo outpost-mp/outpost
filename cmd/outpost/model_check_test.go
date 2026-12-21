@@ -9,6 +9,8 @@ import (
 	"testing"
 )
 
+func init() { modelCheckBackground = false } // see its comment; the tests below call the check directly
+
 // tinyGGUF is a GGUF header with an architecture, a chat template and one F32 tensor of 8 elements,
 // followed by dataBytes bytes of tensor data (32 make it complete).
 func tinyGGUF(tmpl string, dataBytes int) []byte {

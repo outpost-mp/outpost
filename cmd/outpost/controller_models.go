@@ -347,7 +347,7 @@ func (c *Controller) loadModels() {
 		c.models[m.Name] = &m
 		if m.Status == "ready" && m.Shape.NeedsHeaderRefresh() {
 			go c.fillModelShape(&m) // models added before the header was read; it checks the files too
-		} else if modelNeedsCheck(&m) {
+		} else if modelCheckBackground && modelNeedsCheck(&m) {
 			go c.checkModelFiles(&m) // models added before the file check, or checked by older rules
 		}
 		if m.Status == "uploading" && m.Source == "share" {
