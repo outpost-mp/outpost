@@ -269,10 +269,14 @@ last one, tasks waiting for you and offline nodes; on a quiet day it sends nothi
     opens a small page on the controller that needs no sign-in. It shows the plan's steps and the commands the nodes
     will run (or the questions with their options) and one button to confirm; opening the page changes nothing. The
     link works once, for 2 hours, only for the plan or questions it was made for (a re-plan, an answer or approval
-    in the web UI, a cancel or a newer notification ends it), and a controller restart ends every link. A plan that
+    in the web UI, a new message in the task, a cancel or a newer notification ends it), and a controller restart ends every link. A plan that
     is **held for a click** never gets a button; approve those in the web UI. Approving this way keeps the task's
-    spending cap and does not pick models for the nodes. Buttons are added only when the link address starts with
-    `https://`, only for the admin's own tasks, and never to the webhook. Each use is written to the audit log
+    spending cap and model choices as they are. The answer page offers only the planner's own options (to write
+    your own answer, open the task), and a plan that follows answers given this way always waits for approval,
+    even where it would otherwise start on its own. Buttons are added only when *Address used in links* is filled
+    in and starts with `https://`, the ntfy address is `https://` (or on the controller itself), and the task is
+    the admin's own; they never go to the webhook. Switching the option off, or changing the ntfy address, its
+    token or the link address, ends every link already sent. Each use is written to the audit log
     (`task.approve`, `task.answer`, "from a notification link"). **Know before you tick it:** the link passes
     through the ntfy server, and anyone who can read your topic can use it while it is live. Use a topic nobody
     can guess, better a protected topic or your own ntfy server. Your phone must be able to reach the controller at

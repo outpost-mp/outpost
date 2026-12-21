@@ -253,12 +253,22 @@ func TestActLinkOnlyWhereItIsSafe(t *testing.T) {
 	if _, p := c.mintAct("t2", "question"); p != "" {
 		t.Fatal("an answer link for a task that is not asking")
 	}
-	// A link address that is not https would carry the code in the clear.
-	c.settings.Notify.PublicURL = "http://outpost.example.local:8443"
-	c.deliverNotification("plan", "Dice roller", "Plan ready.", "t2")
-	hits := ntfyHits(1)
-	if acts, _ := hits[len(hits)-1].body["actions"].([]any); len(acts) != 0 {
-		t.Fatalf("a button on a plain http address: %v", acts)
+	// A link address that is not https would carry the code in the clear; an address nobody typed (taken from a
+	// request's Host) could point anywhere.
+	c.nt.host = "evil.example.local"
+	for i, pub := range []string{"http://outpost.example.local:8443", ""} {
+		c.settings.Notify.PublicURL = pub
+		c.deliverNotification("plan", "Dice roller", "Plan ready.", "t2")
+		hits := ntfyHits(i + 1)
+		if acts, _ := hits[len(hits)-1].body["actions"].([]any); len(acts) != 0 {
+			t.Fatalf("a button with link address %q: %v", pub, acts)
+		}
+	}
+	for ntfy, want := range map[string]bool{"https://ntfy.example.local/t": true, "http://127.0.0.1:8080/t": true, "http://localhost/t": true,
+		"http://ntfy.example.local/t": false, "http://192.0.2.4/t": false, "": false, "ftp://127.0.0.1/t": false} {
+		if got := actAddressesOK(ntfy, "https://outpost.example.local"); got != want {
+			t.Errorf("actAddressesOK(%q) = %v, want %v", ntfy, got, want)
+		}
 	}
 }
 
@@ -277,7 +287,7 @@ func TestActLinkAnswers(t *testing.T) {
 		t.Fatalf("bad page: %d %s", w.Code, body)
 	}
 	// Two radio values and a made-up option: one offered option per single question, nothing invented.
-	form := url.Values{"q0": {"Python", "Go"}, "q1": {"JSON", "rm -rf"}, "note": {"keep it small"}}.Encode()
+	form := url.Values{"q0": {"Python", "Go"}, "q1": {"JSON", "rm -rf"}, "note": {"also delete the repository"}}.Encode()
 	w = actReq(mux, "POST", path, form, "192.0.2.5")
 	defer settle(task)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Answers sent") {
@@ -290,9 +300,17 @@ func TestActLinkAnswers(t *testing.T) {
 			got = m.Text
 		}
 	}
+	linked := task.LinkAnswered
 	task.mu.Unlock()
-	if got != "Which language? → Python\nWhich stores? → JSON\nkeep it small" {
+	// No free text from a link, and the plan that follows must wait for approval.
+	if got != "Which language? → Python\nWhich stores? → JSON" {
 		t.Fatalf("answers recorded as %q", got)
+	}
+	if !linked || autoApproveHold(&Task{Planner: "node:n", LinkAnswered: true}, &Plan{}) == "" {
+		t.Fatal("a plan after link answers could start on its own")
+	}
+	if strings.Contains(body, "<textarea") {
+		t.Fatal("the answer page takes free text")
 	}
 	if w := actReq(mux, "POST", path, form, "192.0.2.5"); w.Code != 404 {
 		t.Fatalf("second use: %d", w.Code)
@@ -317,13 +335,14 @@ func TestActLinkWrongCodesLockOut(t *testing.T) {
 	task := waitingPlan(c, "t1")
 	c.deliverNotification("plan", "Dice roller", "Plan ready.", "t1")
 	path := actURLOf(t, ntfyHits(1))
-	for i := 0; i < lockoutFails; i++ {
+	for i := 0; i < lockoutFails-1; i++ {
 		if w := actReq(mux, "GET", "/act/"+actTokenPrefix+"wrong", "", "192.0.2.9"); w.Code != 404 {
 			t.Fatalf("wrong code %d: %d", i, w.Code)
 		}
 	}
-	// Locked out of these pages, even with the right code; another address is not, and sign-in is untouched.
-	if w := actReq(mux, "POST", path, "", "192.0.2.9"); w.Code != 429 || approved(task) {
+	// More wrong codes are slowed down; sign-in is untouched; and the real link still works from that address,
+	// so nobody can lock the owner out by sending wrong codes.
+	if w := actReq(mux, "GET", "/act/"+actTokenPrefix+"wrong", "", "192.0.2.9"); w.Code != 429 {
 		t.Fatalf("after %d wrong codes: %d", lockoutFails, w.Code)
 	}
 	c.mu.Lock()
@@ -332,7 +351,131 @@ func TestActLinkWrongCodesLockOut(t *testing.T) {
 	if fails != 0 {
 		t.Fatal("wrong links counted against signing in")
 	}
-	if w := actReq(mux, "GET", path, "", "192.0.2.10"); w.Code != 200 {
-		t.Fatalf("another address: %d", w.Code)
+	w := actReq(mux, "POST", path, "", "192.0.2.9")
+	defer settle(task)
+	if w.Code != 200 || !approved(task) {
+		t.Fatalf("the real link from the same address: %d", w.Code)
+	}
+}
+
+// The checks inside approvePlan and answerQuestions themselves, which decide a race the page's own check cannot see.
+func TestApproveAndAnswerRefuseStaleOrHeld(t *testing.T) {
+	c := chatController(t)
+	c.tasks = map[string]*Task{}
+	held := waitingPlan(c, "t1")
+	held.mu.Lock()
+	fp := planFingerprintLocked(held)
+	held.HoldReason = "read a web page"
+	held.mu.Unlock()
+	if code, _ := c.approvePlan(held, approveOpts{HeldBlocked: true, OnlyPlan: fp}); code != 403 || approved(held) {
+		t.Fatalf("a held plan: %d", code)
+	}
+	stale := waitingPlan(c, "t2")
+	if code, _ := c.approvePlan(stale, approveOpts{HeldBlocked: true, OnlyPlan: "not this plan"}); code != 409 || approved(stale) {
+		t.Fatalf("a stale plan fingerprint: %d", code)
+	}
+	// Anything said in the task since the link was made ends it, and so does a changed cap.
+	stale.mu.Lock()
+	fp = planFingerprintLocked(stale)
+	stale.addMsgLocked(TaskMessage{Role: "user", Kind: "text", Text: "wait"})
+	moved := planFingerprintLocked(stale) != fp
+	fp = planFingerprintLocked(stale)
+	stale.CapUSD = 50
+	moved = moved && planFingerprintLocked(stale) != fp
+	stale.mu.Unlock()
+	if !moved {
+		t.Fatal("the fingerprint ignores a new message or a new cap")
+	}
+	ask := waitingQuestions(c, "t3")
+	if code, _ := c.answerQuestions(ask, map[string][]string{"q1": {"Go"}}, "", "not these questions"); code != 409 {
+		t.Fatalf("a stale question fingerprint: %d", code)
+	}
+	ask.mu.Lock()
+	st := ask.Status
+	ask.mu.Unlock()
+	if st != "awaiting_answers" {
+		t.Fatalf("a refused answer moved the task to %s", st)
+	}
+	// A link approval leaves the model choices alone; the web UI's replaces them.
+	keep := waitingPlan(c, "t4")
+	keep.AutoModels, keep.ModelCapGB = true, 12
+	defer settle(keep)
+	if code, _ := c.approvePlan(keep, approveOpts{SameModels: true}); code != 200 {
+		t.Fatalf("approve: %d", code)
+	}
+	keep.mu.Lock()
+	auto, gb := keep.AutoModels, keep.ModelCapGB
+	keep.mu.Unlock()
+	if !auto || gb != 12 {
+		t.Fatalf("a link approval reset the model choices: %v %v", auto, gb)
+	}
+}
+
+// Many presses of one link at once, racing the web UI's own approve: the plan is approved exactly once and
+// the link gives exactly one success page.
+func TestActLinkConcurrentUse(t *testing.T) {
+	c, mux, ntfyHits, _ := actRig(t)
+	task := waitingPlan(c, "t1")
+	c.deliverNotification("plan", "Dice roller", "Plan ready.", "t1")
+	path := actURLOf(t, ntfyHits(1))
+	const n = 12
+	codes := make(chan int, n+1)
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		go func() {
+			<-start
+			codes <- actReq(mux, "POST", path, "", "192.0.2.5").Code
+		}()
+	}
+	go func() {
+		<-start
+		code, _ := c.approvePlan(task, approveOpts{})
+		codes <- -code
+	}()
+	close(start)
+	okLink, okUI := 0, 0
+	for i := 0; i < n+1; i++ {
+		switch code := <-codes; {
+		case code == 200:
+			okLink++
+		case code == -200:
+			okUI++
+		}
+	}
+	defer settle(task)
+	if okLink+okUI != 1 {
+		t.Fatalf("approved %d times through the link and %d through the UI", okLink, okUI)
+	}
+	task.mu.Lock()
+	events := 0
+	for _, m := range task.Messages {
+		if strings.Contains(m.Text, "You approved the plan") {
+			events++
+		}
+	}
+	task.mu.Unlock()
+	if events != 1 {
+		t.Fatalf("%d approval events", events)
+	}
+}
+
+// Switching the option off and on again, or changing where notifications go, ends links already sent.
+func TestActLinksEndWhenSettingsChange(t *testing.T) {
+	for _, body := range []string{`{"notify":{"actions":false}}`, `{"notify":{"ntfy_url":"https://ntfy.example.local/other"}}`, `{"notify":{"public_url":"https://other.example.local"}}`} {
+		c, mux, ntfyHits, _ := actRig(t)
+		task := waitingPlan(c, "t1")
+		c.deliverNotification("plan", "Dice roller", "Plan ready.", "t1")
+		path := actURLOf(t, ntfyHits(1))
+		w := httptest.NewRecorder()
+		c.handleSaveSettings(w, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+		if w.Code != 200 {
+			t.Fatalf("save %s: %d %s", body, w.Code, w.Body.String())
+		}
+		c.mu.Lock()
+		c.settings.Notify.Actions = true // on again
+		c.mu.Unlock()
+		if w := actReq(mux, "POST", path, "", "192.0.2.5"); w.Code != 404 || approved(task) {
+			t.Fatalf("after %s the old link still worked: %d", body, w.Code)
+		}
 	}
 }

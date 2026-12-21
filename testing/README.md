@@ -46,7 +46,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `steer.py` | Sends a note while the planner is working (a request containing "slow plan" makes the stub take 20 s): the planner finishes its answer, then revises it with the note; a queued note can be removed or sent now (interrupts the call). |
 | `edit.py` | Editing messages: before approval, then after a finished round (files undone, new round). Set `OUTPOST_CHROMIUM` to a Chromium binary if Playwright's own is missing. |
 | `rerun.py` | Edit the plan (before approval, via the pencil on the plan card) and re-run an approved plan. |
-| `notifyact.py` | Approve a plan from the ntfy notification button: the option in Settings, the single-use page without a sign-in at phone width, and the used link. |
+| `notifyact.py` | Answer the planner and approve the plan from the ntfy notification buttons: the option in Settings, the single-use pages without a sign-in at phone width, and the used link. |
 | `taskmenu.py dark\|light` | Sidebar task menu: right-click, the ⋯ button, Shift+F10, F2 rename, pin, copy link and prompt, duplicate, delete, and the phone drawer. Screenshots go to `run/menu/`. |
 | `mobile.py` | The same pages at phone width. |
 | `usability1.py` | Usability batch 1: Adjust… on the plan card, Ask/Enter on the project composer, name-only New project dialog, Add node OS tabs; shots in `run/shots/usability1/`. |

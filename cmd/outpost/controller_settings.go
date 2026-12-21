@@ -468,6 +468,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	c.mu.Lock()
 	if nr := req.Notify; nr != nil {
 		ns := &c.settings.Notify
+		was := *ns
 		if nr.Browser != nil {
 			ns.Browser = *nr.Browser
 		}
@@ -501,6 +502,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 				}
 				ns.Events[e.ID] = on
 			}
+		}
+		if (was.Actions && !ns.Actions) || was.NtfyURL != ns.NtfyURL || was.NtfyTokenEnc != ns.NtfyTokenEnc || was.PublicURL != ns.PublicURL {
+			c.nt.dropActs() // links already sent stop working (notify_actions.go); c.mu then actMu is the allowed order
 		}
 	}
 	if akEnc != nil {

@@ -168,9 +168,9 @@ func (c *Controller) deliverNotification(event, title, message, taskID string) {
 	if !owns(adminID, owner) {
 		return // the ntfy topic and webhook are the admin's: another person's tasks only reach their own browser
 	}
-	if ns.Actions && taskID != "" && strings.TrimSpace(ns.NtfyURL) != "" && strings.HasPrefix(base, "https://") {
+	if pub := strings.TrimRight(strings.TrimSpace(ns.PublicURL), "/"); ns.Actions && taskID != "" && actAddressesOK(ns.NtfyURL, pub) {
 		if label, path := c.mintAct(taskID, event); path != "" {
-			n.actLabel, n.actURL = label, base+path // on this copy only: the list the browser reads never has it
+			n.actLabel, n.actURL = label, pub+path // on this copy only: the list the browser reads never has it
 		}
 	}
 	if err := c.sendChannels(ns, token, n); err != nil {

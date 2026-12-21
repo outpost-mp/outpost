@@ -12,12 +12,16 @@ package main
 //     that was waiting when it was made: after a re-plan, an answer, an approval or a cancel it is dead.
 //   - A plan that is held for a click (Task.HoldReason) never gets a link, and the hold is checked again when a link is used.
 //   - Links are made only for the admin's own tasks (the ntfy topic is the admin's), only for ntfy (never the webhook or
-//     the browser list), and only when the link address is https.
+//     the browser list), only when "Address used in links" is filled in and https (never an address taken from a
+//     request), and only when the ntfy address is https or on this machine, so the code never travels in the clear.
 //   - Opening the page (GET) changes nothing, so a link preview cannot approve. Only the form's POST acts.
-//   - Unknown, used, expired and outdated links all answer the same page. Ten wrong codes from one address in
-//     15 minutes lock that address out of these pages (not out of signing in).
-//   - Switching the setting off stops every link at once.
-//   - actMu is never held while taking c.mu or a task's lock.
+//   - Answers are only the options the planner offered: the page takes no free text, so whoever holds a link cannot
+//     write instructions for the planner. A plan that follows answers from a link never starts on its own
+//     (Task.LinkAnswered), and approving by link leaves the task's cap and model choices as they are.
+//   - Unknown, used, expired and outdated links all answer the same page. A live link always works; ten wrong
+//     codes from one address in 15 minutes slow that address down (429), without touching sign-in.
+//   - Switching the setting off, or changing the ntfy address, its token or the link address, ends every link.
+//   - actMu is never held while taking c.mu or a task's lock (c.mu then actMu is fine).
 
 import (
 	"crypto/rand"
@@ -27,7 +31,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -37,7 +43,6 @@ const (
 	actLife        = 2 * time.Hour
 	actTokenPrefix = "ota_"
 	maxActLinks    = 200
-	maxActNote     = 2000
 	maxActBody     = 64 << 10
 )
 
@@ -54,13 +59,41 @@ func actHash(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// planFingerprintLocked identifies the plan that is waiting; t.mu must be held.
+// actAddressesOK reports whether a link may be sent: the link address is the one typed in Settings and is https,
+// and the ntfy address is https, or plain http on this machine.
+func actAddressesOK(ntfyURL, public string) bool {
+	if !strings.HasPrefix(public, "https://") {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(ntfyURL))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()))
+}
+
+// dropActs ends every link.
+func (n *notifier) dropActs() {
+	n.actMu.Lock()
+	n.acts = nil
+	n.actMu.Unlock()
+}
+
+// planFingerprintLocked identifies this wait for approval: the task, the round, the plan, the cap shown on the
+// page and how long the conversation is (anything said since ends the link); t.mu must be held.
 func planFingerprintLocked(t *Task) string {
 	if t.Plan == nil {
 		return ""
 	}
-	b, _ := json.Marshal(t.Plan)
-	sum := sha256.Sum256(append([]byte(fmt.Sprintf("plan\x00%s\x00%d\x00", t.ID, t.Round)), b...))
+	b, err := json.Marshal(t.Plan)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(append([]byte(fmt.Sprintf("plan\x00%s\x00%d\x00%d\x00%v\x00", t.ID, t.Round, len(t.Messages), t.CapUSD)), b...))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -68,8 +101,11 @@ func planFingerprintLocked(t *Task) string {
 func waitingQuestionsLocked(t *Task) ([]Question, string) {
 	for i := len(t.Messages) - 1; i >= 0; i-- {
 		if m := t.Messages[i]; m.Kind == "questions" {
-			b, _ := json.Marshal(m.Questions)
-			sum := sha256.Sum256(append([]byte(fmt.Sprintf("ask\x00%s\x00%s\x00%d\x00", t.ID, m.ID, i)), b...))
+			b, err := json.Marshal(m.Questions)
+			if err != nil {
+				return nil, ""
+			}
+			sum := sha256.Sum256(append([]byte(fmt.Sprintf("ask\x00%s\x00%s\x00%d\x00%d\x00", t.ID, m.ID, i, len(t.Messages))), b...))
 			return m.Questions, hex.EncodeToString(sum[:])
 		}
 	}
@@ -133,6 +169,15 @@ func (c *Controller) mintAct(taskID, event string) (label, path string) {
 	}
 	nt.acts[actHash(token)] = &actLink{taskID: taskID, kind: kind, bind: bind, exp: now.Add(actLife)}
 	nt.actMu.Unlock()
+	// Two notifications for one task can overlap: if the task moved on while this link was made, it is the
+	// stale one and must not have replaced a newer link's place for nothing. Checked without actMu held.
+	t.mu.Lock()
+	still := actBindLocked(t, kind) == bind
+	t.mu.Unlock()
+	if !still {
+		c.actDrop(token)
+		return "", ""
+	}
 	if kind == "approve" {
 		return "Approve", "/act/" + token
 	}
@@ -205,6 +250,8 @@ type actQuestion struct {
 	Options  []actOption
 }
 
+type actStep struct{ Title, Files string }
+
 type actOption struct {
 	Text    string
 	Checked bool
@@ -218,9 +265,10 @@ type actPageData struct {
 	Done      string // what happened, after the button was pressed
 	Gone      string // why the link does nothing
 	Summary   string
-	Steps     []string
+	Steps     []actStep
 	Commands  []string
 	Cap       string
+	Removes   string
 	Note      string
 	Questions []actQuestion
 }
@@ -237,10 +285,12 @@ var actPageTmpl = template.Must(template.New("act").Parse(`<!doctype html>
 <p><a class="btn" href="{{.TaskLink}}">Open the task</a></p>
 {{else if .Approve}}<section><h2>Plan waiting for approval</h2>
 {{if .Summary}}<p class="act-text">{{.Summary}}</p>{{end}}
-{{if .Steps}}<ol class="act-steps">{{range .Steps}}<li>{{.}}</li>{{end}}</ol>{{end}}
+{{if .Steps}}<ol class="act-steps">{{range .Steps}}<li>{{.Title}}{{if .Files}}<br><span class="size mono">{{.Files}}</span>{{end}}</li>{{end}}</ol>{{end}}
 {{if .Note}}<p class="act-text">{{.Note}}</p>{{end}}
-{{if .Commands}}<h2>Commands the nodes will run</h2><ul class="files">{{range .Commands}}<li class="mono">{{.}}</li>{{end}}</ul>{{end}}
+{{if .Removes}}<p class="act-text">Deletes or renames: <span class="mono">{{.Removes}}</span></p>{{end}}
+{{if .Commands}}<h2>Setup, test and build commands</h2><ul class="files">{{range .Commands}}<li class="mono">{{.}}</li>{{end}}</ul>{{end}}
 {{if .Cap}}<p class="note">Spending cap for this task: {{.Cap}}</p>{{end}}
+<p class="note">This is a short view: step titles and files, not the full instructions. Steps may run other commands on the nodes. Open the task to read everything.</p>
 <form method="post" action="/act/{{.Token}}"><button class="btn primary" type="submit">Approve plan</button>
 <a class="btn" href="{{.TaskLink}}">Open the task</a></form>
 <p class="note">This link works once. To change the plan first, open the task.</p></section>
@@ -250,11 +300,9 @@ var actPageTmpl = template.Must(template.New("act").Parse(`<!doctype html>
 {{range .Questions}}{{$q := .}}<fieldset class="act-q"><legend>{{.Question}}</legend>
 {{range .Options}}<label><input type="{{if $q.Multi}}checkbox{{else}}radio{{end}}" name="{{$q.Field}}" value="{{.Text}}"{{if .Checked}} checked{{end}}> {{.Text}}</label>
 {{end}}</fieldset>
-{{end}}<label class="act-note" for="act-note">Anything else (optional)</label>
-<textarea id="act-note" name="note" rows="3" maxlength="2000"></textarea>
-<p><button class="btn primary" type="submit">Send answers</button>
+{{end}}<p><button class="btn primary" type="submit">Send answers</button>
 <a class="btn" href="{{.TaskLink}}">Open the task</a></p></form>
-<p class="note">This link works once. A question left blank lets the planner decide.</p></section>
+<p class="note">This link works once. A question left blank lets the planner decide. To write your own answer, open the task. The plan that follows will wait for your approval.</p></section>
 {{end}}
 </main></body></html>`))
 
@@ -278,15 +326,13 @@ func (c *Controller) actOpen(w http.ResponseWriter, r *http.Request, take bool) 
 		actGone(w)
 		return nil, nil
 	}
-	ip := clientIP(r)
-	if c.actBlocked(ip, false) {
-		actRender(w, http.StatusTooManyRequests, actPageData{Gone: "Too many wrong links from this address. Try again in 15 minutes, or open Outpost."})
-		return nil, nil
-	}
 	token := r.PathValue("token")
-	l := c.actFind(token, take)
+	l := c.actFind(token, take) // looked up first: a live link works whatever else its address has sent
 	if l == nil {
-		c.actBlocked(ip, true)
+		if c.actBlocked(clientIP(r), true) {
+			actRender(w, http.StatusTooManyRequests, actPageData{Gone: "Too many wrong links from this address. Try again in 15 minutes, or open Outpost."})
+			return nil, nil
+		}
 		actGone(w)
 		return nil, nil
 	}
@@ -322,15 +368,20 @@ func (c *Controller) handleActPage(w http.ResponseWriter, r *http.Request) {
 		if p := t.Plan; p != nil {
 			d.Summary, d.Note = strings.TrimSpace(p.Summary), strings.TrimSpace(p.Note)
 			for _, s := range p.Subtasks {
-				d.Steps = append(d.Steps, firstLine(s.Title, 200))
+				d.Steps = append(d.Steps, actStep{Title: firstLine(s.Title, 200), Files: firstLine(strings.Join(s.Files, ", "), 400)})
 			}
+			gone := append([]string(nil), p.Delete...)
+			for _, rn := range p.Rename {
+				gone = append(gone, rn.From)
+			}
+			d.Removes = firstLine(strings.Join(gone, ", "), 600)
 			for _, cmd := range []string{p.SetupCommand, p.TestCommand, p.BuildCommand, p.PreviewCommand} {
 				if cmd = strings.TrimSpace(cmd); cmd != "" {
 					d.Commands = append(d.Commands, cmd)
 				}
 			}
 		}
-		if isCloudPlanner(t.Planner) {
+		if isCloudPlanner(t.Planner) && t.CapUSD > 0 {
 			d.Cap = fmtUSD(t.CapUSD)
 		}
 	case "answer":
@@ -370,7 +421,7 @@ func (c *Controller) handleActPage(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleActDo(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxActBody)
 	if err := r.ParseForm(); err != nil {
-		actRender(w, http.StatusBadRequest, actPageData{Gone: "That form was too large. Open Outpost to answer there."})
+		actRender(w, http.StatusBadRequest, actPageData{Gone: "That form could not be read. Open Outpost to answer there."})
 		return
 	}
 	l, t := c.actOpen(w, r, true) // the link is gone from here on, whatever happens next
@@ -388,7 +439,7 @@ func (c *Controller) handleActDo(w http.ResponseWriter, r *http.Request) {
 	switch l.kind {
 	case "approve":
 		// HeldBlocked: a link never approves a plan that is held for a click. Models and the cap stay as they are.
-		code, _ = c.approvePlan(t, approveOpts{HeldBlocked: true, OnlyPlan: l.bind, Via: "from a notification"})
+		code, _ = c.approvePlan(t, approveOpts{HeldBlocked: true, SameModels: true, OnlyPlan: l.bind, Via: "from a notification"})
 		done, action = "Plan approved. The nodes are starting on it.", "task.approve"
 		logLine = "Plan approved from a notification link."
 	case "answer":
@@ -405,11 +456,8 @@ func (c *Controller) handleActDo(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		note := strings.TrimSpace(r.PostForm.Get("note"))
-		if len(note) > maxActNote {
-			note = strings.ToValidUTF8(note[:maxActNote], "")
-		}
-		code, _ = c.answerQuestions(t, answers, note, l.bind)
+		// No free text from a link: only the options the planner offered.
+		code, _ = c.answerQuestions(t, answers, "", l.bind)
 		done, action = "Answers sent. The planner is working on the plan.", "task.answer"
 		logLine = "Questions answered from a notification link."
 	}

@@ -460,6 +460,9 @@ func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note,
 		t.mu.Unlock()
 		return 400, "answer at least one question"
 	}
+	if onlyAsk != "" {
+		t.LinkAnswered = true // the plan that follows waits for approval (autoApproveHold)
+	}
 	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n")})
 	t.Status = "planning" // replan sets it again; set here so a second answer is refused
 	t.mu.Unlock()

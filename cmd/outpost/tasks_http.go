@@ -631,6 +631,7 @@ type approveOpts struct {
 	AutoModels  bool
 	KeepModels  bool
 	ModelCapGB  float64
+	SameModels  bool   // leave AutoModels, KeepModels and ModelCapGB as the task has them
 	HeldBlocked bool   // the caller may not approve a plan that is held for a click (Task.HoldReason)
 	OnlyPlan    string // when set, approve only if the waiting plan still has this fingerprint (notify_actions.go)
 	Via         string // "" = the web UI or API; otherwise where the approval came from, for the conversation
@@ -658,7 +659,9 @@ func (c *Controller) approvePlan(t *Task, o approveOpts) (int, string) {
 	now := time.Now()
 	t.Approved = &now
 	t.Status = "running"
-	t.AutoModels, t.KeepModels, t.ModelCapGB = o.AutoModels, o.KeepModels, o.ModelCapGB
+	if !o.SameModels {
+		t.AutoModels, t.KeepModels, t.ModelCapGB = o.AutoModels, o.KeepModels, o.ModelCapGB
+	}
 	t.ModelSwaps = nil // a new round picks again
 	ev := "You approved the plan"
 	if o.Via != "" {
