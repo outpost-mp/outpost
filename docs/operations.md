@@ -244,6 +244,10 @@ controller that finds a **higher** format than it reads refuses to start (it wou
 shape) and the message names the `state-before-<version>` copy to put back, or says to install the newer version
 again. A restore refuses a backup made with a higher format before it changes anything. The number rises only when
 an older version would misread what a newer one wrote, which has not happened yet (it is 1).
+A nightly drill (`testing/e2e/upgrade_drill.py`, workflow *Upgrade drill*) updates the published releases 1.0.0,
+1.0.19, 1.3.18, 1.5.0 and the newest one to a build of `dev`, rolls them back and updates again, and checks that
+settings, accounts, API tokens, saved keys and secrets, chats, saved servers, the node and the TLS certificate come
+through each step, including data written by the newer version before the rollback.
 *Nightly backup* writes a copy to a folder on the controller (for example an NFS mount) about every
 24 hours and keeps the last 7. Its passphrase is stored encrypted with `secret.key`. Each copy is read back
 right after it is written (decrypted and unpacked in memory, nothing restored), and the Backup card says
