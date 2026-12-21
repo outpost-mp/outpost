@@ -63,8 +63,13 @@ func (c *Controller) handleListModels(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	transfers := c.heldCopiesLocked()
+	releasing := map[string]string{}
+	for k, v := range c.releasing {
+		releasing[k] = v
+	}
 	c.mu.Unlock()
-	writeJSONGzip(w, r, 200, map[string]any{"catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
+	writeJSONGzip(w, r, 200, map[string]any{"transfers": transfers, "releasing": releasing, "catalog": cat, "models": json.RawMessage(modelsJSON), "runtimes": json.RawMessage(rtsJSON),
 		"fits": fits, "catalog_fits": catFits, "suggested": suggestCoding(cat, catFits, 4), "advice": advice, "recommended": recommended,
 		"disk_free": diskFree(c.modelsStoreDir()), "found": c.foundModels(), "share_names": c.shareNames(), "download_share": dlShare})
 }
@@ -262,6 +267,13 @@ func (c *Controller) handleStoreModel(w http.ResponseWriter, r *http.Request) {
 // handleUnstoreModel deletes a model's files from the controller but keeps it
 // in the library; nodes that need it then download it from Hugging Face.
 func (c *Controller) handleUnstoreModel(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	why := c.transferBusyLocked(r.PathValue("name"), false)
+	c.mu.Unlock()
+	if why != "" {
+		writeJSON(w, 409, map[string]string{"error": "The controller's copy stays for now: " + why + "."})
+		return
+	}
 	if err := c.unstoreModel(r.PathValue("name")); err != nil {
 		writeJSON(w, 409, map[string]string{"error": err.Error()})
 		return
@@ -374,6 +386,18 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 409, map[string]string{"error": "that node is busy or offline"})
 		return
 	}
+	// Checked and marked under one lock, so two clicks cannot start two releases.
+	if why := c.transferBusyLocked(name, false); why != "" {
+		c.mu.Unlock()
+		writeJSON(w, 409, map[string]string{"error": "The controller's copy stays for now: " + why + "."})
+		return
+	}
+	if c.releasing == nil {
+		c.releasing = map[string]string{}
+	}
+	if push {
+		c.releasing[name] = nodeName
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	p := newPipeline(cancel)
 	if push {
@@ -391,6 +415,11 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	go func() {
+		defer func() {
+			c.mu.Lock()
+			delete(c.releasing, name)
+			c.mu.Unlock()
+		}()
 		defer c.endPipeline(id, p)
 		c.setNodeOp(id, OpStatus{Op: "model.push", Target: name, State: "downloading", BytesTotal: totalBytes(files)})
 		fail := func(err error) {
@@ -407,6 +436,11 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 		}
 		if !c.nodeHasModel(id, name) {
 			fail(errors.New("the node did not report the model after copying"))
+			return
+		}
+		// Nodes that started copying it from the controller meanwhile finish first.
+		if why := c.waitTransfers(name, ctx.Done()); why != "" {
+			fail(errors.New("kept the controller's copy: " + why))
 			return
 		}
 		if err := c.unstoreModel(name); err != nil {

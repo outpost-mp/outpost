@@ -952,6 +952,8 @@ func (c *Controller) handleServeModelFile(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 404, ErrInfo{Code: "no_model", Message: "model file leads outside its network folder"})
 		return
 	}
+	c.serveStart(name)
+	defer c.serveEnd(name)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeFile(w, r, filepath.Join(dir, f.Path))
 }

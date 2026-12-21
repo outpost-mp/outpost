@@ -106,7 +106,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defau
 
 chatCommand('help', 'Show the commands, chat actions, keys and attachment tips', () => { if ($('chat-cmd').firstChild) chatHelpClose(); else chatHelpShow(); });
 chatCommand('new', 'Start a new chat', () => chatNew());
-chatCommand('load', 'Load a model on a node (opens the dialog when no name is given)', (arg) => chatSlashLoad('/load' + (arg ? ' ' + arg : '')), { args: '[model] [on <node>]', admin: true });
+chatCommand('load', 'Load a model on a node (asks first before a download or a removal)', (arg) => chatSlashLoad('/load' + (arg ? ' ' + arg : '')), { args: '[model] [on <node>]', admin: true });
 
 // Cluster commands (cluster_tools.go, chat_commands.go): the server runs them as you, with no model and no ask card.
 // The command and its result stay in the conversation, so the model sees them on the next turn.

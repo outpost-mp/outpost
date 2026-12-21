@@ -80,6 +80,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `taskmode.py` | Chat Task mode (the old New task page): `#/new` redirects into it, options, starters, Save for later keeps the options, and the started task carries them. Run on a fresh rig. |
 | `chatthink.py` | Chat thinking behind a fold (closed by default, stays open when opened, kept after reload), the green working bar, and an answer cut at the length limit carried on automatically. |
 | `chatpage.py` | Chat page layout: model cards on a new chat, the docked composer, chats listed in the left sidebar (no right-hand panel) and the phone drawer. |
+| `chatload.py` | Load from chat: a plain "load X on <node>" line runs as `/load`, a catalog model that downloads asks on a card, Skip loads nothing, an already loaded model needs no card (desktop light and dark, phone). |
 | `addnode.py` | Nodes → Add node → Windows: the command has none of the shapes ClickFix filters such as uBlock Origin flag, Copy puts exactly it on the clipboard, Other ways has Download links with the usual file names (light, dark, phone). |
 | `brand.py` | Settings → Name and color: name and accent preset apply to the sidebar, tab title and accent, survive a reload, Reset restores the defaults (light, dark, phone). |
 | `wizard.py` | Setup wizard: not opened on a controller past first run; Settings → Run setup again walks name and color (saved, previewed), models, first node (join command, node online), starter model rows, privacy and updates (only changes sent), summary and Finish later (light, dark, phone). |
