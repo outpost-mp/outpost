@@ -87,8 +87,19 @@ func (c *Controller) v1ModelIDs() []string {
 func (c *Controller) handleV1Models(w http.ResponseWriter, r *http.Request) {
 	var data []map[string]any
 	now := time.Now().Unix()
+	// context_length is the largest context a node serves the model with ("auto": any model), so tools such as
+	// `outpost launch` can warn when it is too small for them. Other clients ignore the extra field.
+	ctx := map[string]int{}
+	for _, m := range c.loadedModels() {
+		ctx[m.Model] = max(ctx[m.Model], m.Ctx)
+		ctx["auto"] = max(ctx["auto"], m.Ctx)
+	}
 	for _, id := range c.v1ModelIDs() {
-		data = append(data, map[string]any{"id": id, "object": "model", "created": now, "owned_by": "outpost"})
+		e := map[string]any{"id": id, "object": "model", "created": now, "owned_by": "outpost"}
+		if n := ctx[id]; n > 0 {
+			e["context_length"] = n
+		}
+		data = append(data, e)
 	}
 	for _, id := range c.readyEmbeddingModels() {
 		data = append(data, map[string]any{"id": id, "object": "model", "created": now, "owned_by": "outpost", "capabilities": []string{"embedding"}})

@@ -565,7 +565,15 @@ MCP** shows both). The tools:
 | `approve_plan` | Approves the plan, only if allowed (below) |
 | `get_files` | Lists the task's files, or returns one file's text (up to 200 KB) |
 | `list_tasks`, `cluster_status` | Recent tasks; nodes, their models and whether they are busy |
-| `ask_local_model` | One question to a local model (free) |
+| `ask_local_model` | One question to a local model (free); waits for the answer |
+| `list_models` | The loaded models: name, node, context size, busy or free (also as structured data) |
+| `start_chat` | Hands one request to a local model (optional `model`, a name or part of one from `list_models`) and returns the chat id at once, so several can run side by side. It is an ordinary Outpost chat, saved and shown in your chat list, with Run code off |
+| `chat_reply` | The chat's latest answer, or that it is still being written; `wait_seconds` (at most 50) waits for it first |
+| `send_chat` | A follow-up message to that chat (optional `model` to switch) |
+
+`start_task` also takes `model`: the planner then runs on the node that has that model loaded. The tools act as
+the person the token belongs to: the tasks and chats they start are that person's, and `chat_reply` and
+`send_chat` reach only that person's own chats.
 
 Two safety settings under **Connect a tool → MCP**, both off by default: **Let MCP start tasks with Claude
 or OpenRouter planners** (off: only local planners, `auto` or `node:<id>`, so a tool can never spend money)
@@ -618,8 +626,9 @@ models:
     apiKey: <chat-only token>
 ```
 
-**Claude Code.** The `claude mcp add` line above, or point Claude Code itself at the cluster with the
-Anthropic address (*The Anthropic and Ollama APIs*).
+**Claude Code, Codex and opencode.** `outpost launch claude` (or `codex`, `opencode`) starts the tool with the
+MCP server already attached, or with `--local` on a cluster model; see [Start a coding tool on the
+cluster](#start-a-coding-tool-on-the-cluster-outpost-launch). The `claude mcp add` line above does the same by hand.
 
 **JetBrains IDEs.** In the AI Assistant settings add an OpenAI-compatible model with the `/v1` address, the
 Chat only token and the model `auto`, and add `/mcp` with the Authorization header as an MCP server where
@@ -811,6 +820,45 @@ A NODE is a node's name, its ID, or the start of either (an ambiguous start list
 `saved run` starts a saved task as if you pressed Run. A *Run saved tasks* token cannot list saved tasks, so give it the ID (`tpl_...`, shown by `saved list` and on the saved task in the web UI), and the saved task must be **Headless**; `--wait` then follows the run through the saved task's status (done, failed, tests) with the exit codes above. With a Full access token `--wait` follows the task itself.
 
 `exec` runs the line through the node's own shell (sh, or PowerShell on Windows), exactly like **Run command** on the Nodes page, prints the output as it arrives (stderr to stderr) and exits with the command's exit code; 125 means it ended without one (timed out, cancelled or lost). Put the command after `--` so its own flags are not read as the CLI's. One argument is passed as the line you typed (`outpost exec box -- 'make test && make lint'`); several are quoted for the node's shell, so `outpost exec box -- grep "a b" notes.txt` keeps `a b` together (on an older Windows node that still runs commands through `cmd`, a `%NAME%` inside an argument is still filled in by `cmd`: quoting cannot stop that there). Ctrl+C cancels the command on the node; a second Ctrl+C stops waiting. `--timeout` (default 10 minutes, at most 24 hours) stops it on the node; Ctrl+C cancels it there too. The controller keeps a limited amount of output per job, so a very long output is cut with a note.
+
+### Start a coding tool on the cluster (outpost launch)
+
+```sh
+export OUTPOST_MCP_TOKEN=...      # an "MCP only" token (the default mode)
+export OUTPOST_CHAT_TOKEN=...     # a "Chat only" token (--local)
+outpost launch claude             # Claude Code as usual, with the cluster's tools attached
+outpost launch claude --local [--model qwen]   # Claude Code running on a cluster model
+outpost launch codex              # Codex with the cluster's tools
+outpost launch opencode [--local] # opencode, with the tools or on a cluster model
+outpost launch claude --dry-run   # print what would run, start nothing
+outpost launch claude -- --resume # the tool's own arguments go after --
+```
+
+By default the tool keeps its own models (Claude Code uses your Claude login) and gets Outpost's MCP server, so it
+can plan and hand work to your nodes: `start_chat` sends a request to a chosen local model and returns at once,
+several can run side by side, and `chat_reply` collects the answers; `start_task` runs a whole Outpost task.
+Claude Code is also told, in a short addition to its system prompt, what the tools are for. The chats show in
+your chat list in the web UI. The MCP server is for admins, so this needs an admin's **MCP only** (or Full
+access) token.
+
+`--local` runs the tool itself on a cluster model instead: Claude Code through the Anthropic API, opencode through
+the OpenAI API. It needs a **Chat only** (or Full access) token. Before starting, it warns when no model is loaded,
+when `--model` names one that is not loaded, or when the model's context is under 32K tokens (Claude Code's own
+prompt and tools take about 20K, so load the model with `--ctx 65536` or more). Codex reaches models only through
+OpenAI's Responses API, which Outpost does not serve yet, so `outpost launch codex --local` refuses.
+
+The token is read from the environment only, narrowest first: `OUTPOST_MCP_TOKEN` (or `OUTPOST_CHAT_TOKEN` with
+`--local`), then `OUTPOST_TOKEN`. If it falls back to a Full access `OUTPOST_TOKEN`, launch says so, because the tool
+can then do anything that token can. The tool gets the token in the environment variable `OUTPOST_LAUNCH_TOKEN`,
+which its settings name, so it never appears on a command line. When the controller's certificate is pinned
+(`--fingerprint`, `--trust`), launch saves it in `outpost/certs/` in your user config folder and points
+`NODE_EXTRA_CA_CERTS` (Claude Code, opencode) or `CODEX_CA_CERTIFICATE` (Codex, with the system's own roots added)
+at it, unless you set those yourself. Nothing is changed in the tools' own settings files; the settings last for
+that run only. `launch` exits with the tool's own exit code.
+
+**Untested:** real Claude Code, Codex and opencode. The settings follow each tool's documentation (Claude Code's
+`--mcp-config` with `${VAR}` in headers, Codex's `-c mcp_servers...` and `bearer_token_env_var`, opencode's
+`OPENCODE_CONFIG_CONTENT` with `{env:VAR}`), checked with `--dry-run` and Go tests only; Windows and macOS terminals.
 
 `ask` sends one message to `/v1/chat/completions` (the model `auto` unless `--model` names one from `GET /v1/models`) and prints the answer as it streams. Up to 1 MB of piped or redirected input is added below the prompt; with no prompt, the piped input is the prompt. In a script whose stdin is a pipe that stays open (a `while read` loop, some terminals on Windows), add `--no-stdin`. Nothing is saved on the controller: use the Chat page for a conversation. `--think` also prints a thinking model's reasoning to stderr. Exit codes: 0 answered, 1 the model or node failed, 3 token or connection, 4 `--timeout` (default 10 minutes).
 
