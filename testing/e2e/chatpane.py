@@ -75,6 +75,12 @@ async def main():
         await frame_loaded(pg, th); await pg.wait_for_timeout(300)
         await pg.locator("#pj-panel-close").focus(); await pg.keyboard.press("Escape")
         await until(pg, f"location.hash === '#/projects/{pid}'")
+        # Esc typed in the thread's own message box (where the focus lands) goes back too
+        await pg.click(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
+        await until(pg, f"location.hash === '#/projects/{pid}/pane/{th}'")
+        await frame_loaded(pg, th)
+        await fr.locator("#chat-text").focus(); await pg.keyboard.press("Escape")
+        await until(pg, f"location.hash === '#/projects/{pid}'")
         # ✕ closes the pane and the thread; the project chat stays
         await pg.click(f"#pj-threads .pj-conv-row[data-chat='{th}'] .pj-row-main")
         await until(pg, f"location.hash === '#/projects/{pid}/pane/{th}'")
