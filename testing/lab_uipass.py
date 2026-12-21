@@ -4,10 +4,12 @@ Every request to the controller that is not GET or HEAD is answered 503 in the b
 reaches the controller, so clicking Delete, Restart, Update or Save changes nothing. Pages, menus and
 dialogs still open, and the pass records what each click would have sent.
 
-Usage (Python Playwright with Chromium):
+Usage (Python Playwright with Chromium; the Gitea lab workflow runs it as stage "uipass"):
   OUTPOST_URL=https://controller.example.local:8443 OUTPOST_TOKEN=<API token, full access> \
     python3 testing/lab_uipass.py [outdir]
 
+OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN and OUTPOST_LAB_FINGERPRINT (the lab workflow's names) work too; with a
+fingerprint set, the pass refuses to start unless the controller's certificate matches it.
 The token rides as a Bearer header on requests to the controller only, so no password is needed. Routes
 that take a browser session only (API tokens, sessions, TLS, backups) answer 401 with a token; those are
 listed apart, not as failures.
@@ -16,12 +18,13 @@ Writes <outdir>/report.json and report.txt plus a screenshot per page and mode (
 Env: UIPASS_PAGES (comma list to limit pages), UIPASS_MAX_CLICKS (per page, default 200), UIPASS_DEPTH
 (1 = also click every item of each menu or dialog a click opened; default 1).
 """
-import json, os, re, sys, time
+import hashlib, json, os, re, socket, ssl, sys, time
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
-URL = os.environ["OUTPOST_URL"].rstrip("/")
-TOKEN = os.environ["OUTPOST_TOKEN"].strip()
+URL = (os.environ.get("OUTPOST_URL") or os.environ["OUTPOST_LAB_URL"]).rstrip("/")
+TOKEN = (os.environ.get("OUTPOST_TOKEN") or os.environ["OUTPOST_LAB_TOKEN"]).strip()
+FINGERPRINT = os.environ.get("OUTPOST_LAB_FINGERPRINT", "").replace(":", "").strip().lower()
 OUT = (sys.argv[1] if len(sys.argv) > 1 else "uipass-out").rstrip("/") + "/"
 os.makedirs(OUT, exist_ok=True)
 ORIGIN = "{0.scheme}://{0.netloc}".format(urlparse(URL))
@@ -251,7 +254,21 @@ def crawl_page(p, page, report):
     report["rows"] += rows
 
 
+def pin():
+    """Refuse to send the token to a controller whose certificate is not the expected one."""
+    if not FINGERPRINT:
+        return
+    u = urlparse(URL)
+    ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((u.hostname, u.port or 443), timeout=15) as raw:
+        with ctx.wrap_socket(raw, server_hostname=u.hostname) as tls:
+            got = hashlib.sha256(tls.getpeercert(binary_form=True)).hexdigest()
+    if got != FINGERPRINT:
+        sys.exit("the controller's certificate does not match OUTPOST_LAB_FINGERPRINT; not sending the token")
+
+
 def main():
+    pin()
     report = {"url_host": "(controller)", "started": time.strftime("%Y-%m-%d %H:%M:%S"), "pages": {}, "rows": [], "loads": []}
     with sync_playwright() as pw:
         b = pw.chromium.launch()
@@ -297,7 +314,8 @@ def main():
             lines.append("CLICK " + who + ": " + "; ".join(probs))
     lines.append(f"{len(report['rows'])} clicks over {len(report['pages'])} pages")
     open(OUT + "report.txt", "w").write("\n".join(lines) + "\n")
-    print("\n".join(lines[-60:]))
+    if not os.environ.get("UIPASS_QUIET"):
+        print("\n".join(lines[-60:]))
 
 
 if __name__ == "__main__":
