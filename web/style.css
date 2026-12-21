@@ -1712,6 +1712,9 @@ details.holders summary { display: inline-block; font-size: 12.5px; border: 1px 
 details.holders summary::after { content: " ▾"; color: var(--muted); }
 details.holders { position: relative; }
 .holders-list, .menu-list { position: absolute; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, .25); padding: 8px 12px; max-height: 260px; overflow-y: auto; font-size: 12.5px; white-space: nowrap; }
+details.holders.chk { display: inline-block; vertical-align: middle; }
+details.chk .holders-list { white-space: normal; width: min(420px, 80vw); line-height: 1.45; }
+details.chk summary.st-warn { border-color: var(--warn); color: var(--warn); }
 details.menu { position: relative; }
 details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; font-size: 14px; line-height: 1.2; background: var(--panel); }
 .menu-list { right: 0; display: flex; flex-direction: column; gap: 4px; padding: 6px; min-width: 190px; align-items: stretch; }
