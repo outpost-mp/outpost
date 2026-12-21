@@ -85,6 +85,7 @@ func (c *Controller) runInferenceJobLive(ctx context.Context, nodeID string, spe
 			return nil, err
 		}
 		c.recordLocal(&out)
+		c.recordCallSpeed(nodeID, &out, time.Now())
 		return &out, nil
 	case <-ctx.Done():
 		c.cancelJob(job.JobID)

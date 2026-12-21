@@ -131,6 +131,7 @@ async function loadSettings() {
   loadStorage();
   loadScorecard();
   loadBgSkills();
+  markDefaults();
   Guard.settingsReset();
 }
 // Order of providers for the Auto (local + API) planner: ticked ones are tried top to bottom.
@@ -593,9 +594,80 @@ const SaveBar = (() => {
     for (const [el, v] of keep) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; }
     draw();
   }
-  return { mark, draw, reload, saving: () => saving, reset: () => { orig.clear(); draw(); } };
+  // touch remembers a field's value before code (not a person) changes it, so the bar can offer to save or discard it.
+  const touch = (el) => { if (cardOf(el) && !el.onchange && !orig.has(el)) orig.set(el, val(el)); };
+  return { mark, draw, reload, touch, saving: () => saving, reset: () => { orig.clear(); draw(); } };
 })();
 SaveBar.mark();
+
+// ---------- settings changed from their default ----------
+// A quiet "Changed" with a Reset button beside each cluster setting that differs from what a fresh install has
+// (the defaults come from the controller: settingsDefaults in controller_settings.go), and a dot on the sidebar
+// link of each section holding one. Reset puts the default in the field and lets the field save the way it
+// always does: a switch that saves itself saves at once, a field in a card with a Save button joins the save bar.
+const SET_DEFAULT_FIELDS = {
+  default_planner: 'set-planner', claude_model: 'set-model', default_cap_usd: 'set-cap',
+  web_search: 'set-websearch', chat_web_search: 'set-chatweb', chat_cluster_tools: 'set-clustertools', chat_skills: 'set-chatskills',
+  chat_search_with: 'set-chatsearchwith', web_allow_private: 'set-webprivate',
+  auto_resume: 'set-autoresume', best_of_n: 'set-bestofn', agent_mode: 'set-agent',
+  local_only: 'set-localonly', own_net: 'set-ownnet', wake_for_work: 'set-wake', local_node: 'set-localnode',
+  auto_free: 'set-autofree', pooling_enabled: 'set-pooling', keep_model_copies: 'set-keep-copies', model_source: 'set-model-source',
+  github_updates: 'set-ghupd', github_auto_install: 'set-ghauto',
+  sandbox: 'set-sandbox', health_amber: 'set-health-amber', health_red: 'set-health-red',
+  llama_build: 'set-llbuild', llama_repo: 'set-llrepo', kv_cache: 'set-kvcache', idle_unload: 'set-idle',
+  memory_on: 'set-mem-on', memory_suggest: 'set-mem-suggest',
+};
+const setSeg = (el) => el.matches('.nset-seg'); // a group of buttons (Phoning home), not a form field
+function setFieldValue(el) {
+  if (setSeg(el)) { const b = el.querySelector('button.on'); return b ? b.dataset.v : ''; }
+  return el.type === 'checkbox' ? el.checked : el.value.trim();
+}
+function setDefaultText(el, d) {
+  if (el.type === 'checkbox') return d ? 'on' : 'off';
+  if (setSeg(el)) { const b = el.querySelector(`button[data-v="${CSS.escape(String(d))}"]`); return b ? b.textContent.trim() : String(d); }
+  if (el.tagName === 'SELECT') { const o = [...el.options].find((x) => x.value === String(d)); return o ? o.textContent.trim() : String(d); }
+  return d === '' ? (el.placeholder ? 'empty, meaning ' + el.placeholder : 'empty') : String(d);
+}
+// Where the marker goes: the field's own label, or right after the field when it has none.
+function setMarkSpot(el) {
+  if (el.type === 'checkbox') return el.closest('label');
+  return document.querySelector(`label[for="${el.id}"]`);
+}
+function markDefaults() {
+  const defs = settings && !settings.limited && settings.defaults;
+  document.querySelectorAll('.set-chg').forEach((m) => m.remove());
+  document.querySelectorAll('#set-nav a.chg').forEach((a) => a.classList.remove('chg'));
+  if (!defs) return;
+  for (const [key, id] of Object.entries(SET_DEFAULT_FIELDS)) {
+    const el = $(id);
+    if (!el || !(key in defs) || el.disabled) continue;
+    const d = defs[key], v = setFieldValue(el);
+    if (typeof d === 'boolean' ? v === d : String(v) === String(d)) continue;
+    const m = document.createElement('span');
+    m.className = 'set-chg'; m.dataset.chgKey = key;
+    m.innerHTML = `<span class="set-chg-dot" aria-hidden="true"></span><span title="${esc('Default: ' + setDefaultText(el, d))}">Changed</span> <button type="button" class="link-btn" data-set-reset="${key}" aria-label="${esc('Reset to the default: ' + setDefaultText(el, d))}">Reset</button>`;
+    const spot = setMarkSpot(el);
+    if (spot) spot.appendChild(m); else el.after(m);
+    const sec = el.closest('section.set-sec');
+    if (sec) { const a = document.querySelector(`#set-nav a[href="#${sec.id}"]`); if (a) a.classList.add('chg'); }
+  }
+}
+function resetToDefault(key) {
+  const el = $(SET_DEFAULT_FIELDS[key]), d = settings && settings.defaults && settings.defaults[key];
+  if (!el || d === undefined) return;
+  if (setSeg(el)) { const b = el.querySelector(`button[data-v="${CSS.escape(String(d))}"]`); if (b) b.click(); return; }
+  SaveBar.touch(el);
+  if (el.type === 'checkbox') el.checked = d; else el.value = String(d);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  markDefaults();
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-set-reset]'); if (!b) return;
+  e.preventDefault(); e.stopPropagation(); // the marker sits inside a label: do not let the click toggle its box
+  resetToDefault(b.dataset.setReset);
+}, true);
+['input', 'change'].forEach((t) => document.addEventListener(t, (e) => { if (typeof page !== 'undefined' && page === 'settings' && e.target.closest && e.target.closest('section.set-sec')) markDefaults(); }));
 
 // Model folders on the network (model_share.go): folders the controller's OS has mounted, read for models.
 let shareWatch = 0;
