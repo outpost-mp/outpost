@@ -2703,3 +2703,9 @@ details.cn-add > summary::-webkit-details-marker { display: none; }
 @media (min-width: 861px) { .pj-bar { padding: 6px 18px; min-height: 46px; flex-wrap: nowrap; } }
 .pj-card-pills:empty { display: none; }
 .chat-acts button .gly { opacity: .9; }
+/* Models page: cluster-wide clean-up dialog (model-cleanup.js) and the Last used column */
+.cl-place { margin: 12px 0 4px; }
+.cl-row { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+.cl-row .cl-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cl-row .cl-meta { text-align: right; }
+td.mlu { white-space: nowrap; }

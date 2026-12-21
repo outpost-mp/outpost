@@ -411,7 +411,7 @@
       <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
       <div class="section-head page-head"><h2>Models</h2><span class="sub u2">What your nodes run, and where it comes from</span><span class="spacer"></span><button class="primary" id="model-add-btn" title="Pick a suggested model, name one on Hugging Face, paste a link or upload a file">＋ Add model</button></div>
       <div id="placement-card"></div>
-      <div class="section-head"><h2>Model library</h2><span class="sub u2" id="models-disk"></span><span class="spacer"></span><button class="small hidden" id="store-all" data-act="model-store-all">Store all on controller</button><button class="small" id="try-open" title="Replay your recent chat questions on a model that is loaded now and read its answers beside the old ones">Try a model on my chats…</button></div>
+      <div class="section-head"><h2>Model library</h2><span class="sub u2" id="models-disk"></span><span class="spacer"></span><button class="small hidden" id="store-all" data-act="model-store-all">Store all on controller</button><button class="small" id="clean-all-open" title="Free disk space: delete copies of models no node has loaded for a while, after a preview">Clean up…</button><button class="small" id="try-open" title="Replay your recent chat questions on a model that is loaded now and read its answers beside the old ones">Try a model on my chats…</button></div>
       <p class="hint">Each model is either <b>downloaded by each node</b> straight from Hugging Face when you load it (uses no controller space; nodes need internet), or <b>stored on the controller</b> once and copied to nodes over your network.</p>
       <div id="models-list"></div>
       <div id="found-models"></div>
@@ -1315,6 +1315,17 @@
   </div>
 </div>
 
+<div id="modal-clean-all" class="overlay hidden">
+  <div class="modal">
+    <h3>Clean up unused models</h3>
+    <p class="hint">Deletes copies of models that no node has loaded for a while, to free disk space. Pinned models, models loaded now or set to load after a restart, and the only copy of a model are never listed. On the controller this frees the copy of a Hugging Face model: it stays in the library and nodes download it when they need it. A node that needs a model again copies it.</p>
+    <label>Not used for <select class="small" id="clean-all-days"><option value="7">7 days</option><option value="14">14 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
+    <div id="clean-all-list"></div>
+    <div class="error-msg hidden" id="clean-all-err"></div>
+    <div class="modal-foot"><button data-close>Cancel</button><button class="danger" id="clean-all-go" disabled>Delete</button></div>
+  </div>
+</div>
+
 <div id="modal-sampling" class="overlay hidden">
   <div class="modal">
     <h3>Sampler settings for <span id="smp-model"></span></h3>
@@ -1699,6 +1710,7 @@
 <script src="node-actions.js"></script>
 <script src="nodesettings.js"></script>
 <script src="models.js"></script>
+<script src="model-cleanup.js"></script>
 <script src="tryout.js"></script>
 <script src="placement.js"></script>
 <script src="updates.js"></script>
