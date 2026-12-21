@@ -46,6 +46,7 @@ type Settings struct {
 	ChatSearchWith      string         `json:"chat_search_with,omitempty"`       // "" (Claude), "openrouter" or "local" (the model calls built-in search tools): who runs the chat search
 	WebSearch           bool           `json:"web_search,omitempty"`             // Claude or OpenRouter planner may search the web (paid per search)
 	WebAllowPrivate     bool           `json:"web_allow_private,omitempty"`      // pasted links may reach internal addresses
+	ConnectorOAuth      bool           `json:"connector_oauth,omitempty"`        // admins may sign connectors in with OAuth (connectors_oauth.go); off unless switched on
 	BackupEnabled       bool           `json:"backup_enabled,omitempty"`
 	BackupDir           string         `json:"backup_dir,omitempty"`
 	BackupPassEnc       string         `json:"backup_pass_enc,omitempty"`
@@ -254,7 +255,7 @@ func (c *Controller) settingsView() map[string]any {
 		"claude_models": models, "login_failures": fails, "locked_ips": locked,
 		"local_only": c.settings.LocalOnly, "own_net": normOwnNet(c.settings.OwnNet), "wake_for_work": c.settings.WakeForWork, "local_node": c.settings.LocalNode,
 		"auto_resume": !c.settings.AutoResumeOff, "best_of_n": normBestOf(c.settings.BestOfN),
-		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_skills": !c.settings.ChatSkillsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate,
+		"agent_mode": !c.settings.AgentOff, "web_search": c.settings.WebSearch, "chat_web_search": c.settings.ChatWebSearch, "chat_cluster_tools": !c.settings.ChatClusterToolsOff, "chat_skills": !c.settings.ChatSkillsOff, "chat_search_with": c.settings.ChatSearchWith, "web_allow_private": c.settings.WebAllowPrivate, "connector_oauth": c.settings.ConnectorOAuth,
 		"auto_free": !c.settings.AutoFreeOff, "pooling_enabled": c.poolingOnLocked(), "pooling_notice": c.settings.PoolingNotice,
 		"github_repo": c.updShownLocked().URL(), "update_host": c.updShownLocked().label(), "github_repo_default": defaultSource().URL(), "update_host_kind": c.settings.UpdateHostKind, "github_token_set": c.settings.GitHubTokenEnc != "",
 		"github_updates": !c.settings.GitHubUpdatesOff, "github_auto_install": c.settings.GitHubAutoInstall, "github_check_hours": int(c.ghIntervalLocked() / time.Hour),
@@ -351,6 +352,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		ChatSearchWith   *string        `json:"chat_search_with"`
 		AgentMode        *bool          `json:"agent_mode"`
 		WebAllowPrivate  *bool          `json:"web_allow_private"`
+		ConnectorOAuth   *bool          `json:"connector_oauth"`
 		PoolingEnabled   *bool          `json:"pooling_enabled"`
 		AutoFree         *bool          `json:"auto_free"`
 		GitHubUpdates    *bool          `json:"github_updates"`
@@ -657,6 +659,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	if req.WebAllowPrivate != nil {
 		c.settings.WebAllowPrivate = *req.WebAllowPrivate
+	}
+	if req.ConnectorOAuth != nil {
+		c.settings.ConnectorOAuth = *req.ConnectorOAuth
 	}
 	if req.GitHubRepo != nil || req.UpdateHostKind != nil {
 		old := c.updSourceLocked()

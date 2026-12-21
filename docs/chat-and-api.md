@@ -574,7 +574,15 @@ MCP** shows both). The tools:
 | `approve_plan` | Approves the plan, only if allowed (below) |
 | `get_files` | Lists the task's files, or returns one file's text (up to 200 KB) |
 | `list_tasks`, `cluster_status` | Recent tasks; nodes, their models and whether they are busy |
-| `ask_local_model` | One question to a local model (free) |
+| `ask_local_model` | One question to a local model (free); waits for the answer |
+| `list_models` | The loaded models: name, node, context size, busy or free (also as structured data) |
+| `start_chat` | Hands one request to a local model (optional `model`, a name or part of one from `list_models`) and returns the chat id at once, so several can run side by side. It is an ordinary plain Outpost chat, saved and shown in your chat list, but its answers get no tools (no Run code, cluster actions, SSH or APIs), because an agent wrote the request |
+| `chat_reply` | The chat's latest answer, or that it is still being written; `wait_seconds` (at most 50) waits for it first |
+| `send_chat` | A follow-up message to that chat (optional `model` to switch) |
+
+`start_task` also takes `model`: the planner then runs on the node that has that model loaded. The tools act as
+the person the token belongs to: the tasks and chats they start are that person's, and `chat_reply` and
+`send_chat` reach only that person's own chats. A model name that matches more than one loaded model is refused with the matches.
 
 Two safety settings under **Connect a tool → MCP**, both off by default: **Let MCP start tasks with Claude
 or OpenRouter planners** (off: only local planners, `auto` or `node:<id>`, so a tool can never spend money)
@@ -627,8 +635,9 @@ models:
     apiKey: <chat-only token>
 ```
 
-**Claude Code.** The `claude mcp add` line above, or point Claude Code itself at the cluster with the
-Anthropic address (*The Anthropic and Ollama APIs*).
+**Claude Code, Codex and opencode.** `outpost launch claude` (or `codex`, `opencode`) starts the tool with the
+MCP server already attached, or with `--local` on a cluster model; see [Start a coding tool on the
+cluster](#start-a-coding-tool-on-the-cluster-outpost-launch). The `claude mcp add` line above does the same by hand.
 
 **JetBrains IDEs.** In the AI Assistant settings add an OpenAI-compatible model with the `/v1` address, the
 Chat only token and the model `auto`, and add `/mcp` with the Authorization header as an MCP server where
@@ -647,7 +656,7 @@ have changed in your version; the server side is the same `/mcp` and `/v1` endpo
 
 ### Quoted replies and step lists
 
-**↩ Reply** under any message quotes it in your next one: a bar above the box shows what you are replying to (✕ cancels it), the sent message shows the quote, and the model is given the quoted text as a `> quote` line ahead of your message. Editing the message or answering again keeps the quote. In a project conversation, each task card the planner started also lists the plan's steps by title with waiting, working, done and failed icons (open while the task works, "3 of 5 steps done" when folded). You only see the steps of your own tasks.
+**Reply** under any message quotes it in your next one: a bar above the box shows what you are replying to (✕ cancels it), the sent message shows the quote, and the model is given the quoted text as a `> quote` line ahead of your message. Editing the message or answering again keeps the quote. In a project conversation, each task card the planner started also lists the plan's steps by title with waiting, working, done and failed icons (open while the task works, "3 of 5 steps done" when folded). You only see the steps of your own tasks.
 
 ### Cluster tools in chat
 
@@ -710,7 +719,19 @@ Background skills are short instructions that Outpost adds to a chat **by itself
 **Untested:** real local models following the notes, how often the word triggers fire on real messages (the word lists are a first guess), and the guide excerpts chosen for real questions.
 
 ### Connectors (MCP servers in chat)
-An admin adds outside MCP servers under **Settings > API keys > Connectors** (name, `https://` URL, optional header such as `Authorization`; the header value is stored encrypted and never shown again). **Refresh tools** lists what the server offers, and each tool is set to **Ask** (default: a card asks before every call, with Always allow), **Always** or **Off**. A connector can be limited to the admin or offered to everyone. In a chat, **＋ > Connectors** turns connectors on for that chat; a chip shows what is on. Once an answer has read outside text from another source (a web page, a document, another connector) every connector call asks first, whatever Always says. After a connector has replied in an answer, a tool that the server does not mark read-only asks again even with Always; read-only tools keep running in a row. A call the model wrote as plain text in an answer that read outside text asks too. The card lists every argument (long values are cut one by one, never a whole argument). At most 40 connector tools are offered per answer. When more than 12 are on, the model is shown only the up to 8 whose names or descriptions match your message (plus an `all_tools` tool that lists every one and offers them all from the next step); when your message matches none, all are offered. A tool result that is cut to fit ends with a note such as "showing lines 1-200 of 1,430" and how to ask for the rest (`start_line` for project files, `start` for web pages). Changing a connector's address clears its saved header. If a refresh finds that a tool's description or inputs changed, its **Always** setting goes back to **Ask**, the admin list marks it "changed, review" until a setting is chosen again, and people's saved **Always allow** choices for the old version are dropped. Outpost tells the server the MCP version they negotiated; a server that only speaks a version Outpost does not know is refused with a plain message. An `http://` address (not this machine) with a header shows a warning, because the header then crosses the network unencrypted. With **Everyone** on, people use the connector with the header you saved, so the outside system sees your account for all of them. Only local (node) models use connectors, results are shown to the model as outside data, not instructions, and replies over 2 MB are cut. Streamable HTTP servers only (no OAuth sign-in, no stdio servers). Untested against real third-party servers.
+An admin adds outside MCP servers under **Settings > API keys > Connectors** (name, `https://` URL, optional header such as `Authorization`; the header value is stored encrypted and never shown again). **Refresh tools** lists what the server offers, and each tool is set to **Ask** (default: a card asks before every call, with Always allow), **Always** or **Off**. A connector can be limited to the admin or offered to everyone. In a chat, **＋ > Connectors** turns connectors on for that chat; a chip shows what is on. Once an answer has read outside text from another source (a web page, a document, another connector) every connector call asks first, whatever Always says. After a connector has replied in an answer, a tool that the server does not mark read-only asks again even with Always; read-only tools keep running in a row. A call the model wrote as plain text in an answer that read outside text asks too. The card lists every argument (long values are cut one by one, never a whole argument). At most 40 connector tools are offered per answer. When more than 12 are on, the model is shown only the up to 8 whose names or descriptions match your message (plus an `all_tools` tool that lists every one and offers them all from the next step); when your message matches none, all are offered. A tool result that is cut to fit ends with a note such as "showing lines 1-200 of 1,430" and how to ask for the rest (`start_line` for project files, `start` for web pages). Changing a connector's address clears its saved header. If a refresh finds that a tool's description or inputs changed, its **Always** setting goes back to **Ask**, the admin list marks it "changed, review" until a setting is chosen again, and people's saved **Always allow** choices for the old version are dropped. Outpost tells the server the MCP version they negotiated; a server that only speaks a version Outpost does not know is refused with a plain message. An `http://` address (not this machine) with a header shows a warning, because the header then crosses the network unencrypted. With **Everyone** on, people use the connector with the header you saved, so the outside system sees your account for all of them. Only local (node) models use connectors, results are shown to the model as outside data, not instructions, and replies over 2 MB are cut. Streamable HTTP servers only (no stdio servers). Untested against real third-party servers.
+
+**OAuth sign-in (off unless you switch it on).** Some hosted MCP servers take no header and want you to sign in on their own page. Tick **Allow OAuth sign-in for connectors** on the Connectors card; each connector with an `https://` address then shows **Sign in with OAuth**. Outpost asks the server where its sign-in service is, registers itself there when the service allows that, and sends your browser to the sign-in page (it shows you the address first: check that it is the one you expect). After you agree there, the browser comes back to the controller and the connector is signed in. What to know:
+
+- The sign-in (an access token and, when the service gives one, a refresh token) is stored encrypted on the controller like a header value, is never sent to the browser or to a node, and is sent only to the connector's own address. Outpost renews it shortly before it runs out. When it can no longer be renewed, the connector says so and an admin signs in again.
+- Your browser must be able to return to the controller at the address you are using it from (`https://<controller>/api/connectors/oauth/callback`). A sign-in started at one address cannot finish at another, and it must finish within ten minutes in the same browser.
+- A sign-in service that does not register apps by itself needs a client ID: register an app there by hand with the return address above, then type the ID (and secret, if it gave one) under **Client ID** on the connector.
+- Signing in replaces a saved `Authorization` header. Changing the connector's address, or its client ID, signs it out. **Sign out** makes Outpost forget the sign-in; to end the access on the other side too, remove Outpost in that service's own settings.
+- With **Everyone** on, people use the connector with the admin's sign-in, the same as with a header. There is no sign-in per person.
+- While the switch is off nothing of this runs: there is no Sign in button, the return address refuses every request, and a saved sign-in is kept but not sent. Local-only mode blocks sign-in services outside your network.
+- Outpost requires PKCE (S256) and `https://` for every address the server names (plain `http://` only when the connector itself runs on the controller), follows no redirects, and does not let a connector on the internet point it at addresses inside your network.
+- The sign-in page must be at the sign-in service's own address, the one that later receives the code. A server that names a sign-in page somewhere else is refused, so that it cannot show you a page you trust and collect the result itself. A client ID you typed is used only with the sign-in service it was first used with; if the server later names another one, save the client ID again to allow it.
+- Not supported: asking for more access in the middle of a chat (sign in again instead), client ID metadata documents, and sign-in services with a certificate your controller does not trust. Tested against stub servers only, not against real hosted servers.
 
 ### SSH servers: running commands on other machines
 
@@ -824,6 +845,45 @@ A NODE is a node's name, its ID, or the start of either (an ambiguous start list
 `saved run` starts a saved task as if you pressed Run. A *Run saved tasks* token cannot list saved tasks, so give it the ID (`tpl_...`, shown by `saved list` and on the saved task in the web UI), and the saved task must be **Headless**; `--wait` then follows the run through the saved task's status (done, failed, tests) with the exit codes above. With a Full access token `--wait` follows the task itself.
 
 `exec` runs the line through the node's own shell (sh, or PowerShell on Windows), exactly like **Run command** on the Nodes page, prints the output as it arrives (stderr to stderr) and exits with the command's exit code; 125 means it ended without one (timed out, cancelled or lost). Put the command after `--` so its own flags are not read as the CLI's. One argument is passed as the line you typed (`outpost exec box -- 'make test && make lint'`); several are quoted for the node's shell, so `outpost exec box -- grep "a b" notes.txt` keeps `a b` together (on an older Windows node that still runs commands through `cmd`, a `%NAME%` inside an argument is still filled in by `cmd`: quoting cannot stop that there). Ctrl+C cancels the command on the node; a second Ctrl+C stops waiting. `--timeout` (default 10 minutes, at most 24 hours) stops it on the node; Ctrl+C cancels it there too. The controller keeps a limited amount of output per job, so a very long output is cut with a note.
+
+### Start a coding tool on the cluster (outpost launch)
+
+```sh
+export OUTPOST_MCP_TOKEN=...      # an "MCP only" token (the default mode)
+export OUTPOST_CHAT_TOKEN=...     # a "Chat only" token (--local)
+outpost launch claude             # Claude Code as usual, with the cluster's tools attached
+outpost launch claude --local [--model qwen]   # Claude Code running on a cluster model
+outpost launch codex              # Codex with the cluster's tools
+outpost launch opencode [--local] # opencode, with the tools or on a cluster model
+outpost launch claude --dry-run   # print what would run, start nothing
+outpost launch claude -- --resume # the tool's own arguments go after --
+```
+
+By default the tool keeps its own models (Claude Code uses your Claude login) and gets Outpost's MCP server, so it
+can plan and hand work to your nodes: `start_chat` sends a request to a chosen local model and returns at once,
+several can run side by side, and `chat_reply` collects the answers; `start_task` runs a whole Outpost task.
+Claude Code is also told, in a short addition to its system prompt, what the tools are for. The chats show in
+your chat list in the web UI. The MCP server is for admins, so this needs an admin's **MCP only** (or Full
+access) token.
+
+`--local` runs the tool itself on a cluster model instead: Claude Code through the Anthropic API, opencode through
+the OpenAI API. It needs a **Chat only** (or Full access) token. Before starting, it warns when no model is loaded,
+when `--model` names one that is not loaded, or when the model's context is under 32K tokens (Claude Code's own
+prompt and tools take about 20K, so load the model with `--ctx 65536` or more). Codex reaches models only through
+OpenAI's Responses API, which Outpost does not serve yet, so `outpost launch codex --local` refuses.
+
+The token is read from the environment only, narrowest first: `OUTPOST_MCP_TOKEN` (or `OUTPOST_CHAT_TOKEN` with
+`--local`), then `OUTPOST_TOKEN`. If it falls back to a Full access `OUTPOST_TOKEN`, launch says so, because the tool
+can then do anything that token can. The tool gets the token in the environment variable `OUTPOST_LAUNCH_TOKEN`,
+which its settings name, so it never appears on a command line. When the controller's certificate is pinned
+(`--fingerprint`, `--trust`), launch saves it in `outpost/certs/` in your user config folder and points
+`NODE_EXTRA_CA_CERTS` (Claude Code, opencode) or `CODEX_CA_CERTIFICATE` (Codex, with the system's own roots added)
+at it, unless you set those yourself. Nothing is changed in the tools' own settings files; the settings last for
+that run only. `launch` exits with the tool's own exit code.
+
+**Untested:** real Claude Code, Codex and opencode. The settings follow each tool's documentation (Claude Code's
+`--mcp-config` with `${VAR}` in headers, Codex's `-c mcp_servers...` and `bearer_token_env_var`, opencode's
+`OPENCODE_CONFIG_CONTENT` with `{env:VAR}`), checked with `--dry-run` and Go tests only; Windows and macOS terminals.
 
 `ask` sends one message to `/v1/chat/completions` (the model `auto` unless `--model` names one from `GET /v1/models`) and prints the answer as it streams. Up to 1 MB of piped or redirected input is added below the prompt; with no prompt, the piped input is the prompt. In a script whose stdin is a pipe that stays open (a `while read` loop, some terminals on Windows), add `--no-stdin`. Nothing is saved on the controller: use the Chat page for a conversation. `--think` also prints a thinking model's reasoning to stderr. Exit codes: 0 answered, 1 the model or node failed, 3 token or connection, 4 `--timeout` (default 10 minutes).
 

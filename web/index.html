@@ -32,6 +32,11 @@
 <symbol id="i-doc" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h5.5L12.5 5v9H4zM9.5 2v3h3M6 8.5h4.5M6 11h4.5"/></symbol>
 <symbol id="i-pin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5.2" r="3"/><path d="M8 8.2V14"/></symbol>
 <symbol id="i-branch" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.6-2.4 3-5.4 4.3"/></symbol>
+<symbol id="i-edit" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.6 2.9 13.1 5.4 5.6 12.9 2.6 13.4 3.1 10.4zM9.2 4.3l2.5 2.5"/></symbol>
+<symbol id="i-copy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
+<symbol id="i-reply" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4 2.5 8l4 4M2.5 8h7a4 4 0 0 1 4 4v.5"/></symbol>
+<symbol id="i-redo" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3"/></symbol>
+<symbol id="i-download" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.8 7.6 8 10.8l3.2-3.2M3 13.5h10"/></symbol>
 <symbol id="i-link" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.7.7M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.7-.7"/></symbol>
 <symbol id="i-search" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 14 14"/></symbol>
 <symbol id="i-bulb" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2a4 4 0 0 0-2.2 7.3c.4.3.7.8.7 1.3v.4h3v-.4c0-.5.3-1 .7-1.3A4 4 0 0 0 8 2zM6.5 13.2h3"/></symbol>
@@ -287,9 +292,9 @@
           <div class="chat-top">
             <h2 class="chat-ttl" id="chat-title">New chat</h2>
             <span class="spacer"></span>
-            <button class="tb hidden" id="chat-instr-btn" title="Standing instructions for this chat, such as language or answer style">✎ <span class="hide-ph">Instructions</span></button>
+            <button class="tb hidden" id="chat-instr-btn" title="Standing instructions for this chat, such as language or answer style"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-edit"/></svg> <span class="hide-ph">Instructions</span></button>
             <button class="tb hidden" id="chat-cmp-btn" title="Ask two nodes the same question and read the answers side by side">⇄ <span class="hide-ph">Compare</span></button>
-            <button class="tb hidden" id="chat-export-btn" title="Save this chat as Markdown or text, or print it as a PDF">⤓ <span class="hide-ph">Export</span></button>
+            <button class="tb hidden" id="chat-export-btn" title="Save this chat as Markdown or text, or print it as a PDF"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-download"/></svg> <span class="hide-ph">Export</span></button>
             <button class="tb hidden" id="chat-more" aria-haspopup="menu" aria-expanded="false" title="Rename, move to a project, delete" aria-label="Chat actions">⋯</button>
             <button class="tb" id="chat-new">＋ <span class="hide-ph">New chat</span></button>
           </div>
@@ -550,7 +555,7 @@
             <select id="pref-planner"></select>
             <label for="pref-chat" class="pref-lbl">Your instructions</label>
             <textarea id="pref-chat" rows="3" maxlength="4000"></textarea>
-            <p class="hint">Added to every chat and project chat of yours, old and new, for example "Short answers, code first." A project's instructions and a chat's own (✎ Instructions in the chat) are added on top.</p>
+            <p class="hint">Added to every chat and project chat of yours, old and new, for example "Short answers, code first." A project's instructions and a chat's own (Instructions in the chat) are added on top.</p>
             <details class="u3 hidden" id="pref-personas"><summary>Saved personas (no longer used)</summary><p class="hint">Personas were named instructions to start a chat from. The box above replaces them; copy what you still want from here.</p><div id="pref-personas-list" class="mem-list"></div></details>
             <label for="pref-task" class="pref-lbl">Instructions for every task</label>
             <textarea id="pref-task" rows="3" maxlength="8000"></textarea>
@@ -787,6 +792,8 @@
         <div class="section-head"><h2>Connectors</h2></div>
         <div class="card" id="cn-card">
           <p class="hint">Outside MCP servers your chats can use, for example a home automation hub or a notes app. Add the server's address (<code>https://…</code>) and, if it needs one, a header such as <code>Authorization: Bearer …</code>. Each tool asks the person first unless you set it to <b>Always</b>; a person turns a connector on per chat from the ＋ menu. Only chats answered by a model on your nodes get connector tools, so what a server returns never goes to a paid cloud model. The calls come from the controller, not from nodes.</p>
+          <label class="toggle"><input type="checkbox" id="cn-oauth-on"> <span>Allow OAuth sign-in for connectors</span></label>
+          <p class="hint">Off unless you switch it on. For servers that take no header and want you to sign in on their own page: each <code>https://</code> connector then shows <b>Sign in with OAuth</b>. The sign-in is stored encrypted on the controller, like a header, and your browser must be able to return to this address afterwards.</p>
           <div id="cn-list"></div>
           <details class="cn-add"><summary>＋ Add a connector</summary>
             <div class="row2">

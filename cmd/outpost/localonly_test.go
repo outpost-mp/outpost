@@ -17,7 +17,9 @@ import (
 // A new match fails the test until someone decides whether local-only mode must cover it and adds it here.
 var outboundReviewed = map[string]string{
 	"cmd/outpost/cli.go":              "talks to the controller the user names (own network)",
+	"cmd/outpost/cli_launch.go":       "reads the certificate of the controller the user names (own network); the coding tool it starts runs on the user's own machine, outside Outpost",
 	"cmd/outpost/clustercheck.go":     "dials a node's peer port from the controller (own network)",
+	"cmd/outpost/connectors_oauth.go": "OAuth sign-in for connectors: its dialer is wrapped with netguard.DialContext, so local-only mode refuses outside sign-in services",
 	"cmd/outpost/doctor.go":           "checks the controller the user names (own network)",
 	"cmd/outpost/node.go":             "node to controller link, pinned to the controller; strict sandbox network off via localOnlyNet",
 	"cmd/outpost/node_engine.go":      "a model server the node's owner attached, this machine unless --allow-remote: dialer wrapped with netguard.DialContext",

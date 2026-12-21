@@ -543,7 +543,7 @@ function resultCard(t, m) {
   const latest = m.round === (t.round || 1);
   const files = (m.files || []).map((f) => `<a href="#" data-act="view-file" data-path="${esc(f)}">${esc(f)}</a>`).join('');
   const tone = /tests still fail/.test(m.text) ? 'warn' : 'good';
-  return `<div class="card-msg result ${tone}"><div class="card-head">${tone === 'good' ? 'Finished' : 'Finished with failing tests'}</div><p>${esc(m.text)}</p>${statsLine(m.stats)}
+  return `<div class="card-msg result ${tone}"><div class="card-head">${tone === 'good' ? 'Finished' : 'Finished with failing tests'}</div><p>${esc(m.text)}</p>${statsLine(m.stats, m.text)}
     ${files ? `<details class="changed-files"><summary class="hint">${(m.files || []).length} file${(m.files || []).length === 1 ? '' : 's'} ${m.round > 1 ? 'changed in this request' : 'written'}</summary><div class="changed">${files}</div></details>` : ''}
     ${latest ? artifactsBlock(t) : ''}
     ${latest && t.test_output && t.test_status !== 'passed' ? `<details class="testout"><summary>Last test output</summary><pre class="out">${esc(t.test_output)}</pre></details>` : ''}
@@ -644,16 +644,17 @@ $('bo-cols').addEventListener('click', async (e) => {
 });
 
 // The one-line summary under a Finished card (stats.go).
-function statsLine(s) {
+function statsLine(s, said) {
   if (!s) return '';
+  said = said || ''; // the sentence above the line: what it already says is not said twice
   const dur = (sec) => sec < 90 ? `${sec} s` : sec < 5400 ? `${Math.round(sec / 60)} min` : `${(sec / 3600).toFixed(1)} h`;
   const parts = [];
   if (s.seconds) parts.push(dur(s.seconds));
   if ((s.nodes || []).length) parts.push(`written by ${s.nodes.map(esc).join(', ')}`);
   if (s.retried) parts.push(`${s.retried} subtask${s.retried === 1 ? '' : 's'} retried`);
-  if (s.fix_rounds) parts.push(`${s.fix_rounds} fix round${s.fix_rounds === 1 ? '' : 's'}`);
+  if (s.fix_rounds && !/fix round/.test(said)) parts.push(`${s.fix_rounds} fix round${s.fix_rounds === 1 ? '' : 's'}`);
   if (s.files) parts.push(`${s.files} file${s.files === 1 ? '' : 's'}, <span class="st-done">+${s.lines_added || 0}</span> <span class="st-failed">−${s.lines_removed || 0}</span> lines`);
-  if (s.cost_usd) parts.push(`${usd(s.cost_usd)} cloud`);
+  if (s.cost_usd && !/cost so far/.test(said)) parts.push(`${usd(s.cost_usd)} cloud`);
   return parts.length ? `<p class="stats-line">${parts.join(' · ')}</p>` : '';
 }
 
