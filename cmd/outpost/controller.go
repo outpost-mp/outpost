@@ -90,9 +90,10 @@ func (n *NodeRec) taskModelsOn() bool { return boolOr(n.TaskModels, true) }
 func (n *NodeRec) yieldOn() bool      { return boolOr(n.YieldGPU, true) }
 
 type nodeConn struct {
-	conn *websocket.Conn
-	mu   sync.Mutex
-	addr string
+	conn  *websocket.Conn
+	mu    sync.Mutex
+	addr  string
+	since time.Time // when this connection said hello
 }
 
 func (nc *nodeConn) send(typ string, body any) error {

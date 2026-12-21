@@ -405,6 +405,9 @@ func (c *Controller) handleRestartNode(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("node %s: restart requested", id)
 	if err := nc.send("node.restart", struct{}{}); err != nil {
+		c.mu.Lock()
+		delete(c.restarts, id) // no restart is coming: chats must not wait for one (restartingLocked)
+		c.mu.Unlock()
 		writeJSON(w, 502, map[string]string{"error": err.Error()})
 		return
 	}

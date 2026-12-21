@@ -52,6 +52,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `usability1.py` | Usability batch 1: Adjust… on the plan card, Ask/Enter on the project composer, name-only New project dialog, Add node OS tabs; shots in `run/shots/usability1/`. |
 | `usability2.py` | First-run checklist on New task (Add a node / Pick a model buttons, card gone once a node has a model); shots in `run/shots/usability2/`. |
 | `backup_restore.py` | Backup and restore round trip through the API, no browser: creates a chat, project, group and memory entry, downloads a backup, restores it into an empty folder with `install controller --restore FILE --no-service`, starts a second controller on it (port 18461) and compares the ids, a chat's messages and the admin password; a wrong passphrase restores nothing. |
+| `chaos.py` | Failure drills through the API, no browser: kills the fake llama-server, kills the node (and starts it again 3 s later, as systemd would), freezes the node for 45 s (no heartbeats, like a dropped network) and stops then kills the controller, each in the middle of a chat answer. Checks the answer ends with a clear error instead of hanging or keeping half an answer, the cluster recovers by itself and the next chat is answered without a long wait; about 3 minutes. Nightly only (`E2E_FULL=1`). The real-cluster version is the lab `chaos` stage. |
 | `update_rollback.py` | Update and rollback through the API, no browser: uploads the rig's own binary with a higher version string, updates the node, rolls it back, then updates and rolls back the controller; about 1 minute. Runs last in the standard set. |
 | `upgrade_drill.py` | Upgrade and rollback drill across real releases, no browser and no rig (its own controller and node on ports 18470/18471, state in `run-drill/`): for each published release given (default 1.0.0, 1.0.19, 1.3.18, 1.5.0 and the newest), fills it with settings, a second user, an API token, a Claude key, chats, a project, group, memory and saved SSH servers and HTTP APIs where the release has them; updates controller and node to a build of this tree stamped as the next minor, rolls both back and updates again, and after each step compares settings.json, every stored hash, encrypted secret and key, the ids, chat messages, sign-ins, the token, the node and the TLS fingerprint. About 1.5 minutes per release; nightly in `.github/workflows/upgrade-drill.yml`. `OUTPOST_DRILL_NEW=PATH` tests a given binary. |
 | `usability3.py` | Update everything: one primary button, per-machine buttons behind "Choose individually…", one Check button, folded uploads, badge matches the page; shots in `run/shots/usability3/`. |
@@ -180,7 +181,7 @@ Every script runs in Firefox or WebKit too: set `OUTPOST_E2E_BROWSER=firefox` (o
 small helpers for what differs (`grant_clipboard`, `permissions`, `console_noise`); a script that needs a Chromium-only
 feature (a CDP session) checks `BROWSER` and skips that part. New scripts should launch with `launch(p, ...)` from it.
 The nightly E2E workflow runs the full set in Firefox on `dev` as well as in Chromium on `dev` and `main`. A run for
-another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`,
+another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`,
 `labsuite.py`, `manynodes.py`) and the perf step: the Chromium run of the same branch already covers them.
 
 ## Screenshots (visual.go)
@@ -270,6 +271,25 @@ Not covered: a main restart mid-pool, more than one helper, Windows or macOS hel
 when the pool ends (the runner never sees the real token).
 The inspect and update stages passed on the real cluster on 2026-11-22; the pool stage ran on the real cluster on 2026-12-05 with the old check, which passed main's existing unpooled model as the
 pool (fixed since; the new check has run only against a simulated controller); tray, phone, Windows install and real GPU loads are still by hand.
+
+**Stage `chaos`** (`testing/lab_chaos.py`) **breaks one node, and the controller when you let it**, each time in the middle of a long chat
+answer: set `OUTPOST_LAB_CHAOS_NODE` (or the workflow's `load_node`) to a node with a model loaded. Refused on a scheduled run; snapshot the
+controller and that node first. Drills (`OUTPOST_LAB_CHAOS_DRILLS`, default all): `restart` (the Nodes page's Restart) and `unload` (its
+model unloaded, then loaded again with its last load settings) need nothing more, so Run workflow with stages `chaos` runs them. The rest
+need a command you write for your own network, kept out of the repository, run in a shell on the machine running the stage:
+`netdrop` (`OUTPOST_LAB_CHAOS_NET_DOWN`, then after `OUTPOST_LAB_CHAOS_NET_SECS` seconds, default 60, `OUTPOST_LAB_CHAOS_NET_UP`, which
+always runs), `reset` (`OUTPOST_LAB_CHAOS_RESET_NODE`, a hard power cycle), `ctl-restart` and `ctl-kill`
+(`OUTPOST_LAB_CHAOS_CTL_RESTART`, `OUTPOST_LAB_CHAOS_CTL_KILL`); a drill without its command is skipped. For example, with a Proxmox VM
+`OUTPOST_LAB_CHAOS_NET_DOWN='pvesh set /nodes/pve/qemu/302/config --net0 virtio=...,bridge=vmbr0,link_down=1'` (or the same through the
+Proxmox API with a token from the environment), `OUTPOST_LAB_CHAOS_RESET_NODE='qm reset 302'`, and over ssh to the controller
+`sudo systemctl restart outpost-controller` or `sudo systemctl kill -s KILL outpost-controller`. Each drill checks that the answer ends
+within `OUTPOST_LAB_CHAOS_END` seconds (180) either answered again (another node, or the same one after a planned restart, with a note)
+or with a plain error that says what happened, that half an answer is never kept as a whole one, that the node is back and ready with its
+model within `OUTPOST_LAB_CHAOS_BACK` seconds (900) and answers a new chat. Afterwards no job may be left running, the node list may not
+grow (a duplicate) and no chat or project may be missing. The controller drills wait for transfers first, like the update stage.
+`OUTPOST_LAB_CHAOS_DELAY` (8 s) is how long the answer runs before the break and `OUTPOST_LAB_CHAOS_PROMPT` the question. The local rig
+version with the fake model server is `testing/e2e/chaos.py`; the same stage runs against the rig with shell commands that stop and
+start the rig's processes.
 
 `testing/lab_status.py` runs as the last step of the Gitea lab workflow after a run whose stages included `update` passed: with the secret `OUTPOST_GITHUB_STATUS_TOKEN` it posts the commit status `lab/update` on the dev build's commit, which `promote.yml` requires when the repository variable `OUTPOST_REQUIRE_LAB` is `true` (docs/BUILDING.md). Without the secret it does nothing.
 

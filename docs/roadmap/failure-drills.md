@@ -1,0 +1,23 @@
+---
+title: Failure drills (node, model server, network and controller lost mid-answer)
+status: Built (this PR); the rig drills pass; the lab stage has run only against the rig, not the real cluster yet
+size: M
+release: 1.5
+e2e: chaos.py
+stages: chaos
+---
+Reliability under failures, found by breaking the e2e rig on purpose and fixed in the same change.
+**Fixed:** when the only node dropped out mid-answer, the chat blamed a missing Vision model (no picture was sent) and said it
+"was answered again on another node"; now it says what happened to the node and that no other node could take over, without the
+"lost:" code in front. A node that went away was cooled down for a minute, so after a node restart a one-node cluster made the next
+chat wait out the minute; now only a node still on the same connection is left out, for 15 seconds, and a reconnect clears it. When
+the model server died mid-answer and closed its connection, the half-written answer was saved as a whole one; now a stream that ends
+without a finish reason is a node problem and another node answers. A node restarted from the Nodes page cut its answer off with
+"inference cancelled" and then told the next chat it was "installing an update"; now the answer waits for the node to come back and
+finishes there, chats are not sent to a node that is restarting, and a job that reaches it hears "node is restarting".
+**Tests:** `testing/e2e/chaos.py` (nightly) kills the fake llama-server, kills the node and starts it again, freezes the node for
+45 s and stops and kills the controller, each mid-answer. The lab stage `chaos` (`testing/lab_chaos.py`) runs the same on a real node:
+`restart` and `unload` through the API, and `netdrop`, `reset`, `ctl-restart`, `ctl-kill` through commands the owner sets for his own
+network (hypervisor, ssh). Go tests in `cmd/outpost/chaos_test.go`.
+**Untested:** the real cluster (all six lab drills), Windows and macOS nodes (a killed node's llama-server: the Windows service and
+launchd end it with the node, a node run in a terminal leaves it running), pooled models mid-drill, tasks mid-drill.

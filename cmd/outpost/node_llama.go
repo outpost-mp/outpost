@@ -1161,6 +1161,9 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 		}}, emit, prog, tool)
 }
 
+// errModelStopped says why an answer stopped halfway when the model server went away.
+const errModelStopped = "the model server stopped in the middle of the answer"
+
 // minPromptForSpeed is the fewest newly read prompt tokens whose reading speed is kept: a turn that reuses
 // the cache and reads a dozen new tokens gives a speed that says nothing about the node.
 const minPromptForSpeed = 64
@@ -1193,6 +1196,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	reasonN, thinkCut := 0, false    // thinking chunks seen (about one token each); budget spent
 	var think strings.Builder        // the thinking text, kept with the answer (capped)
 	var thinkStart, thinkEnd time.Time
+	done := false // the server said [DONE]
 	sc := bufio.NewScanner(body)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	for sc.Scan() {
@@ -1203,6 +1207,7 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		}
 		data := strings.TrimPrefix(line, "data: ")
 		if data == "[DONE]" {
+			done = true
 			break
 		}
 		var chunk struct {
@@ -1230,6 +1235,10 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 				} `json:"prompt_tokens_details"`
 			} `json:"usage"`
 			Progress *promptProgress `json:"prompt_progress"`
+			// An error the server sends in the stream (llama-server does, then stops).
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
 			// llama-server's timings block (final chunk): cache_n is the prompt
 			// tokens reused, prompt_n the ones it had to read.
 			Timings *struct {
@@ -1240,6 +1249,11 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		}
 		if json.Unmarshal([]byte(data), &chunk) != nil {
 			continue
+		}
+		if chunk.Error != nil {
+			// The model's own refusal (context full, bad request): not a node
+			// problem, so it is not retried elsewhere, and its text is kept.
+			return nil, errf("inference_failed", false, "model server: %s", firstNonEmpty(chunk.Error.Message, "error in the answer stream"))
 		}
 		if chunk.Progress != nil {
 			if chunk.Progress.Total > 0 {
@@ -1323,11 +1337,21 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	if e := o.hung(); e != nil {
 		return nil, e
 	}
-	if err := sc.Err(); err != nil && ctx.Err() == nil {
-		return nil, errf("inference_failed", true, "stream: %v", err)
+	if err := sc.Err(); errors.Is(err, bufio.ErrTooLong) {
+		return nil, errf("inference_failed", false, "stream: a line longer than 16 MB")
+	} else if err != nil && ctx.Err() == nil {
+		// The model server went away mid-answer (crashed, or was killed for
+		// memory). A node problem, so a chat or task tries another node.
+		return nil, errf("inference_unavailable", true, "%s (%v)", errModelStopped, err)
 	}
 	if outer.Err() != nil || ctx.Err() != nil {
 		return nil, nil
+	}
+	if !done && out.FinishReason == "" {
+		// The stream just ended: no [DONE] and no finish reason. A server
+		// that closes the connection when it dies looks like this, and keeping
+		// the text would save half an answer as if it were whole.
+		return nil, errf("inference_unavailable", true, "%s", errModelStopped)
 	}
 	out.Text = text.String()
 	out.Reasoning = think.String()
@@ -1397,6 +1421,10 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		res.Status = "timed_out"
+	case errors.Is(ctx.Err(), context.Canceled) && n.restartingNow():
+		// Cut off by this node's own restart, not stopped by the person: a node
+		// problem, so the chat tries another node instead of saying "cancelled".
+		res.Status, res.Error = "failed", errf("lost", true, "the node restarted in the middle of the answer")
 	case errors.Is(ctx.Err(), context.Canceled):
 		res.Status = "cancelled"
 	case e != nil:
@@ -1405,6 +1433,13 @@ func (n *Node) runInference(ctx context.Context, jd JobDispatch, res *JobResult)
 		res.Status = "succeeded"
 		res.Output, _ = json.Marshal(out)
 	}
+}
+
+// restartingNow reports whether this node is restarting (restartSelf).
+func (n *Node) restartingNow() bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.restarting
 }
 
 // discreteGPUs are the GPUs a llama.cpp build can use for a split: not integrated, not Apple, with a backend.

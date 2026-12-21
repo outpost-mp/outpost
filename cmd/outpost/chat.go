@@ -871,10 +871,27 @@ func (c *Controller) answerChatRun(ctx context.Context, chatID, pref string, his
 // answerChatNode answers on a ready node (answerChatRun after any model switch).
 func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hist []ChatMessage, askMem bool, run *codeRunner, started func()) ChatMsg {
 	skip := map[string]bool{}
-	var notes []string
+	var dropped []string // labels of the nodes that dropped out, in order
+	restarted := map[string]bool{}
+	firstErr := "" // why the first node could not finish, when one dropped out
 	for attempt := 0; ; attempt++ {
 		msg, lost := c.answerChatOnce(ctx, chatID, pref, hist, askMem, run, started, skip)
 		if lost == "" || attempt >= chatNodeRetries || ctx.Err() != nil {
+			if msg.Error != "" && firstErr != "" && msg.Error != "stopped" {
+				// No other node could answer either: say what happened to the
+				// first one, not only why the next try failed, and claim no answer
+				// "on another node" that never came.
+				msg.Error = droppedOutError(firstErr, msg.Error, len(skip) > 0)
+				return msg
+			}
+			var notes []string
+			for _, name := range dropped {
+				if restarted[name] && name == msg.Node {
+					notes = append(notes, fmt.Sprintf("%s restarted, so this was answered again once it was back.", name))
+				} else {
+					notes = append(notes, fmt.Sprintf("%s dropped out, so this was answered again on another node.", name))
+				}
+			}
 			msg.Note = joinNotes(strings.Join(notes, " "), msg.Note)
 			return msg
 		}
@@ -882,13 +899,75 @@ func (c *Controller) answerChatNode(ctx context.Context, chatID, pref string, hi
 		// controller holds the whole conversation, so another node rebuilds the
 		// prompt from it (only slower, without the first node's cache).
 		name := c.nodeLabel(lost)
+		if firstErr == "" {
+			firstErr = msg.Error
+		}
+		dropped = append(dropped, name)
+		c.mu.Lock()
+		planned := c.restartingLocked(lost, time.Now())
+		c.mu.Unlock()
+		if planned {
+			// Restarting on purpose (the Nodes page's Restart, or an update): it
+			// comes back in a moment with its model, so it may answer again; the
+			// wait for a node covers the gap (nodeMayBecomeReady).
+			restarted[name] = true
+			continue
+		}
 		skip[lost] = true
-		c.coolDown(lost, time.Minute)
-		notes = append(notes, fmt.Sprintf("%s dropped out, so this was answered again on another node.", name))
 		if pref != "" && pref != "auto" && !strings.HasPrefix(pref, chatModelPref) {
 			pref = "auto" // a pinned node that is gone cannot answer; any node can
 		}
 	}
+}
+
+// nodeConnOf is the node's current connection (nil when it is offline).
+func (c *Controller) nodeConnOf(node string) *nodeConn {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conns[node]
+}
+
+// coolDownLost keeps other chats off a node that could not finish an answer
+// for 15 seconds (as task calls do), but only while it is still on the
+// connection the answer began on: then the node is up and its model is the
+// trouble, and while llama-server restarts the node is not ready anyway. A
+// node that went away is skipped while offline, and once it connects again it
+// starts fresh. The old one minute on every drop made a one-node cluster wait
+// out the minute after each node restart (systemd brings one back in seconds).
+func (c *Controller) coolDownLost(node string, conn *nodeConn) {
+	if conn != nil && c.nodeConnOf(node) == conn {
+		c.coolDown(node, 15*time.Second)
+		return
+	}
+	c.recordHealth(node, "problem")
+}
+
+// errNoOtherNode is what a retry says when the node that dropped out was the only one that could answer.
+var errNoOtherNode = errors.New("no other node is ready to take over")
+
+// droppedOutError is the error of an answer whose node dropped out and whose
+// retry failed too: first is why the first node stopped, retry why the next try failed.
+// otherTried says whether the retry went to another node (false after a
+// planned restart, when it waited for the same one).
+func droppedOutError(first, retry string, otherTried bool) string {
+	first = strings.TrimRight(withoutErrCode(first), ". ")
+	retry = withoutErrCode(retry)
+	switch {
+	case retry == errNoOtherNode.Error():
+		return first + ", and " + retry + ". Send it again once it is back."
+	case otherTried:
+		return first + ". Another node tried too: " + retry
+	}
+	return first + ", and then: " + retry
+}
+
+// withoutErrCode drops the "lost: " style code an *ErrInfo puts in front of its message.
+func withoutErrCode(s string) string {
+	code, msg, ok := strings.Cut(s, ": ")
+	if !ok || code == "" || strings.Trim(code, "abcdefghijklmnopqrstuvwxyz_") != "" {
+		return s
+	}
+	return msg
 }
 
 // answerChatOnce is one try on one node. lost is that node's id when it could
@@ -900,15 +979,18 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 			want = c.nodeVision // an image in the call needs a node that can read it
 		}
 	}
+	noneErr := errNoVisionChat
 	if len(skip) > 0 {
 		inner := want
 		want = func(id string) bool { return !skip[id] && (inner == nil || inner(id)) }
+		noneErr = errNoOtherNode // the vision line would be wrong for a chat with no image
 	}
-	node, err := c.acquireChatNode(ctx, chatID, pref, want, errNoVisionChat, chatWait)
+	node, err := c.acquireChatNode(ctx, chatID, pref, want, noneErr, chatWait)
 	if err != nil {
 		return ChatMsg{Role: "assistant", Error: err.Error()}, ""
 	}
 	defer c.releaseNode(node)
+	conn := c.nodeConnOf(node)
 	started()
 	ctxTok := c.nodeCtx(node)
 	maxOut := chatOutCap(ctxTok, c.nodeSpeed(node))
@@ -996,6 +1078,12 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	case err != nil:
 		if isNodeProblem(err) {
 			lost = node
+			c.mu.Lock()
+			planned := c.restartingLocked(node, time.Now())
+			c.mu.Unlock()
+			if !planned { // a planned restart is no fault of the node's (plannedRestartLocked)
+				c.coolDownLost(node, conn)
+			}
 		}
 		return ChatMsg{Role: "assistant", Node: name, Error: err.Error(), Note: note, Runs: run.done(), Reads: readsOf(pj, ct)}, lost
 	}
@@ -1107,6 +1195,10 @@ func (c *Controller) acquireModelNode(ctx context.Context, pref, model string, w
 	return c.acquireNodeWhere(ctx, pref, want, fmt.Errorf("no ready node has %s loaded", model), wait)
 }
 
+// modelBackWait is how long after a node connects a chat waits for the model
+// it had to be loaded back, before treating it as a node with no model.
+const modelBackWait = 2 * time.Minute
+
 // errNoNodeOnline is what a chat says at once when no node is connected with a
 // model loaded (nodes that are only busy are waited for instead).
 var errNoNodeOnline = errors.New("no node has a model ready: none is online with a model loaded. Open the Nodes page to connect a node and load a model (the setup checklist on the Chat page lists the steps)")
@@ -1118,9 +1210,22 @@ var errNoNodeOnline = errors.New("no node has a model ready: none is online with
 func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) bool {
 	c.mu.Lock()
 	var ids []string
-	for id := range c.conns {
+	now := time.Now()
+	for id, n := range c.nodes {
 		hb := c.lastHB[id]
-		if hb == nil || hb.Paused || hb.LoadedModel == "" {
+		// A node that is restarting (asked from the Nodes page, or into an
+		// update) is away for a moment and loads its model again: wait for it
+		// too, so a one-node cluster does not answer "no node is online". Its
+		// last heartbeat before it went shows no model (it stopped llama-server
+		// first), so its saved load settings say whether one comes back.
+		restarting := n.LoadPrefs != nil && n.LoadPrefs.Name != "" && c.restartingLocked(id, now)
+		if nc := c.conns[id]; nc != nil && n.LoadPrefs != nil && n.LoadPrefs.Name != "" && now.Sub(nc.since) < modelBackWait {
+			restarting = true // just connected again: its model is still being loaded back (autoload, or a pool re-formed)
+		}
+		if hb == nil || hb.Paused || (hb.LoadedModel == "" && !restarting) {
+			continue
+		}
+		if _, online := c.conns[id]; !online && !restarting {
 			continue
 		}
 		if pref != "" && pref != "auto" && id != pref {
