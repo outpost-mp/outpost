@@ -777,6 +777,8 @@
         <div class="section-head"><h2>Connectors</h2></div>
         <div class="card" id="cn-card">
           <p class="hint">Outside MCP servers your chats can use, for example a home automation hub or a notes app. Add the server's address (<code>https://…</code>) and, if it needs one, a header such as <code>Authorization: Bearer …</code>. Each tool asks the person first unless you set it to <b>Always</b>; a person turns a connector on per chat from the ＋ menu. Only chats answered by a model on your nodes get connector tools, so what a server returns never goes to a paid cloud model. The calls come from the controller, not from nodes.</p>
+          <label class="toggle"><input type="checkbox" id="cn-oauth-on"> <span>Allow OAuth sign-in for connectors</span></label>
+          <p class="hint">Off unless you switch it on. For servers that take no header and want you to sign in on their own page: each <code>https://</code> connector then shows <b>Sign in with OAuth</b>. The sign-in is stored encrypted on the controller, like a header, and your browser must be able to return to this address afterwards.</p>
           <div id="cn-list"></div>
           <details class="cn-add"><summary>＋ Add a connector</summary>
             <div class="row2">

@@ -45,13 +45,16 @@ type Connector struct {
 	Refreshed  time.Time         `json:"refreshed,omitempty"`
 	Error      string            `json:"error,omitempty"`
 	Changed    []string          `json:"changed,omitempty"` // tools whose description or schema changed on a refresh: back to Ask until reviewed
+	OAuth      connOAuth         `json:"oauth,omitzero"`    // OAuth sign-in (connectors_oauth.go)
 }
 
 type connStore struct {
 	mu      sync.Mutex
 	loaded  bool
 	items   []*Connector
-	clients map[string]*mcpClient // by id; dropped when the address or header changes
+	clients map[string]*mcpClient    // by id; dropped when the address, header or sign-in changes
+	pending map[string]*oauthPending // OAuth sign-ins under way, by state (connectors_oauth.go)
+	oauthMu map[string]*sync.Mutex   // by connector id: one token renewal at a time
 }
 
 func (c *Controller) connectorsPath() string { return filepath.Join(c.dataDir, "connectors.json") }
@@ -87,17 +90,21 @@ func (c *Controller) connByID(id string) *Connector {
 // connClient is the client for a connector, kept so the session survives between calls.
 func (c *Controller) connClient(x *Connector) (*mcpClient, error) {
 	hv, _ := c.decrypt(x.HeaderEnc)
+	signedIn := x.OAuth.AccessEnc != "" && c.connOAuthOn()
 	c.conn.mu.Lock()
 	defer c.conn.mu.Unlock()
 	if c.conn.clients == nil {
 		c.conn.clients = map[string]*mcpClient{}
 	}
-	if m := c.conn.clients[x.ID]; m != nil && m.url == x.URL && m.headerName == x.HeaderName && m.headerVal == hv {
+	if m := c.conn.clients[x.ID]; m != nil && m.url == x.URL && m.headerName == x.HeaderName && m.headerVal == hv && (m.bearer != nil) == signedIn {
 		return m, nil
 	}
 	m, err := newMCPClient(x.URL, x.HeaderName, hv)
 	if err != nil {
 		return nil, err
+	}
+	if signedIn {
+		m.bearer = c.connBearer(x.ID)
 	}
 	c.conn.clients[x.ID] = m
 	return m, nil
@@ -124,6 +131,7 @@ type connectorView struct {
 	Error      string            `json:"error,omitempty"`
 	Changed    []string          `json:"changed,omitempty"`
 	Warning    string            `json:"warning,omitempty"`
+	OAuth      connOAuthView     `json:"oauth"`
 }
 
 func viewOf(x *Connector) connectorView {
@@ -137,7 +145,7 @@ func viewOf(x *Connector) connectorView {
 		tools[i] = t
 	}
 	return connectorView{ID: x.ID, Name: x.Name, URL: x.URL, HeaderName: x.HeaderName, HasHeader: x.HeaderEnc != "", Everyone: x.Everyone,
-		Policies: pol, Tools: tools, Refreshed: x.Refreshed, Error: x.Error, Changed: x.Changed, Warning: connWarning(x)}
+		Policies: pol, Tools: tools, Refreshed: x.Refreshed, Error: x.Error, Changed: x.Changed, Warning: connWarning(x), OAuth: oauthViewOf(x)}
 }
 
 // connWarning: a header sent over plain http to another machine travels unencrypted.
@@ -194,6 +202,11 @@ func (c *Controller) connectorRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/connectors/{id}", c.authAdmin(c.handleEditConnector))
 	mux.HandleFunc("POST /api/connectors/{id}/refresh", c.authAdmin(c.handleRefreshConnector))
 	mux.HandleFunc("DELETE /api/connectors/{id}", c.authAdmin(c.handleDeleteConnector))
+	mux.HandleFunc("POST /api/connectors/{id}/oauth/start", c.authAdmin(c.handleConnOAuthStart))
+	mux.HandleFunc("POST /api/connectors/{id}/oauth/signout", c.authAdmin(c.handleConnOAuthSignOut))
+	// No session on purpose: the browser returns here from another site, without the sign-in cookie. The handler
+	// checks the one-time state and its own cookie instead (connectors_oauth.go).
+	mux.HandleFunc("GET "+oauthCallbackPath, c.handleConnOAuthCallback)
 	mux.HandleFunc("GET /api/me/connectors", c.auth(c.handleMyConnectors))
 	mux.HandleFunc("POST /api/chats/{id}/connectors", c.auth(c.handleChatConnectors))
 }
@@ -216,6 +229,9 @@ type connReq struct {
 	HeaderValue *string           `json:"header_value"` // empty clears it
 	Everyone    *bool             `json:"everyone"`
 	Policies    map[string]string `json:"policies"`
+	// OAuth sign-in: a client ID (and secret) from a sign-in service that does not register apps by itself.
+	OAuthClientID     *string `json:"oauth_client_id"`
+	OAuthClientSecret *string `json:"oauth_client_secret"`
 }
 
 func (c *Controller) applyConnReq(x *Connector, req connReq) error {
@@ -226,6 +242,9 @@ func (c *Controller) applyConnReq(x *Connector, req connReq) error {
 		nu := strings.TrimSpace(*req.URL)
 		if x.URL != "" && !connSameOrigin(x.URL, nu) && req.HeaderValue == nil {
 			x.HeaderEnc = "" // never send the saved header to a different address
+		}
+		if x.URL != "" && nu != x.URL {
+			x.OAuth = connOAuth{} // a sign-in is for one address: tokens and the client go with the old one
 		}
 		x.URL = nu
 	}
@@ -240,6 +259,9 @@ func (c *Controller) applyConnReq(x *Connector, req connReq) error {
 		if strings.ContainsAny(v, "\r\n") {
 			return errors.New("the header value must be one line")
 		}
+		if v != "" && x.OAuth.AccessEnc != "" && strings.EqualFold(x.HeaderName, "Authorization") {
+			return errors.New("this connector is signed in with OAuth, which sends the Authorization header itself; sign out first")
+		}
 		if v == "" {
 			x.HeaderEnc = ""
 		} else {
@@ -252,6 +274,9 @@ func (c *Controller) applyConnReq(x *Connector, req connReq) error {
 	}
 	if req.Everyone != nil {
 		x.Everyone = *req.Everyone
+	}
+	if err := c.applyOAuthReq(x, req.OAuthClientID, req.OAuthClientSecret); err != nil {
+		return err
 	}
 	if req.Policies != nil {
 		if x.Policies == nil {
@@ -425,7 +450,14 @@ func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	changed := cp.URL != x.URL || cp.HeaderName != x.HeaderName || cp.HeaderEnc != x.HeaderEnc
+	changed := cp.URL != x.URL || cp.HeaderName != x.HeaderName || cp.HeaderEnc != x.HeaderEnc || cp.OAuth.AccessEnc != x.OAuth.AccessEnc
+	if cp.OAuth.AccessEnc != x.OAuth.AccessEnc || cp.OAuth.ClientID != x.OAuth.ClientID || cp.URL != x.URL {
+		for k, q := range c.conn.pending { // a sign-in under way was for the connector as it was
+			if q.connID == id {
+				delete(c.conn.pending, k)
+			}
+		}
+	}
 	*x = cp
 	err := c.connSaveLocked()
 	c.conn.mu.Unlock()
@@ -460,6 +492,12 @@ func (c *Controller) handleDeleteConnector(w http.ResponseWriter, r *http.Reques
 			name = x.Name
 			c.conn.items = append(c.conn.items[:i], c.conn.items[i+1:]...)
 			delete(c.conn.clients, id)
+			delete(c.conn.oauthMu, id)
+			for k, q := range c.conn.pending {
+				if q.connID == id {
+					delete(c.conn.pending, k)
+				}
+			}
 			break
 		}
 	}
