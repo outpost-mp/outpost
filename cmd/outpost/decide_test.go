@@ -114,7 +114,7 @@ func TestApplyRoutePick(t *testing.T) {
 		t.Fatalf("thread -> thread: %v %v %+v %q", a, ts, s, note)
 	}
 	// Several things started: the chat model's choice stands.
-	a, ts, s, note = applyRoutePick(th, owner, []string{"t1", "t2"}, nil, nil)
+	a, _, s, note = applyRoutePick(th, owner, []string{"t1", "t2"}, nil, nil)
 	if len(a) != 2 || len(s) != 0 || note != "" {
 		t.Fatalf("several blocks replaced: %v %+v %q", a, s, note)
 	}
