@@ -55,6 +55,13 @@ In the mirror: **Settings → Actions → Secrets** (no value goes into the repo
 Optional: `OUTPOST_LAB_REQUIRE` (comma-separated node names that must be online) and `OUTPOST_LAB_SKIP_CHAT=1`
 can be added to the workflow's `env:` if you want them; see the top of `testing/lab_smoke.py`.
 
+**A second test cluster (optional).** If you keep a separate, throwaway cluster for disruptive runs (update drills,
+chaos tests), add its own `OUTPOST_LAB2_URL`, `OUTPOST_LAB2_TOKEN`, `OUTPOST_LAB2_FINGERPRINT` and optionally
+`OUTPOST_LAB2_PASSWORD`, and pick **cluster: lab2** when you start the workflow. A lab2 run uses only those secrets
+(it stops if one of the first three is missing, and never borrows the main cluster's), and it posts no GitHub
+statuses. Scheduled and push runs always test the main cluster. Give its nodes their own join to its own controller,
+so they never join the main cluster.
+
 ## 4. Keep Gitea from running the GitHub-only workflows
 Gitea also lists the mirror's `.github/workflows/` files. They ask for runners labelled `ubuntu-24.04`, which yours
 does not have, so they just queue. **Never give your runner that label**, or it would try to run the release build.
