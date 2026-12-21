@@ -25,6 +25,7 @@ func (c *Controller) openAIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/models", c.apiCORS(c.authAPI(c.handleV1Models)))
 	mux.HandleFunc("GET /v1/models/{id...}", c.apiCORS(c.authAPI(c.handleV1Model)))
 	mux.HandleFunc("POST /v1/chat/completions", c.apiCORS(c.authAPI(c.handleV1Chat)))
+	mux.HandleFunc("POST /v1/responses", c.apiCORS(c.authAPI(c.handleV1Responses))) // openai_responses.go
 	mux.HandleFunc("POST /v1/embeddings", c.apiCORS(c.authAPI(c.handleV1Embeddings)))
 	mux.HandleFunc("OPTIONS /v1/", c.apiCORS(func(w http.ResponseWriter, r *http.Request) {}))
 	c.openAIImageRoutes(mux)
