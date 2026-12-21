@@ -1,11 +1,15 @@
 # Outpost user guide
 
-The full reference for running Outpost, split by topic. New here? Start with the
-[README](../README.md) for the short version.
+The full reference for running Outpost, split by topic. New here? Follow [Getting started](getting-started.md)
+from the top: it takes you from nothing to a working cluster, step by step. The [README](../README.md) has the
+short overview.
 
 | Page | What is in it |
 | --- | --- |
-| [Installing and first run](install.md) | Installing the controller and nodes, the tray icon, the first run |
+| [Getting started](getting-started.md) | Step by step from nothing to a first chat and task, with what you should see after each step |
+| [Troubleshooting](troubleshooting.md) | Where the logs are, and what to do when the install, a node, a model or a first chat does not work |
+| [Installing and first run](install.md) | Every install option for the controller and nodes, Windows and macOS details, the tray icon, the setup wizard, letting nodes run commands, model folders on the network |
+| [Models: picking, adding and loading](models.md) | Which model fits which machine, the Models page, Pick best, the Load dialog, how models reach nodes |
 | [Using tasks](using-tasks.md) | The web UI, working with tasks, agent mode, saved and scheduled tasks, projects, attachments and git |
 | [Nodes working together](cluster.md) | Peer review, benchmarks and routing, best of N, memory pooling, labels, working hours, Wake-on-LAN |
 | [Chat, the API and cloud planners](chat-and-api.md) | Chat, skills, the OpenAI-compatible API, Claude and OpenRouter, the spending cap, the Usage page and monthly cap |

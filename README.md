@@ -52,11 +52,14 @@ model and demo data, so the output text is canned, not real model output.
 
 ## Quick start
 
-1. **Install the controller** on one always-on machine ([commands below](#install)).
+1. **Install the controller** on one always-on Linux machine ([commands below](#install)).
 2. **Open its web UI** (`https://<controller>:8443`), accept the self-signed certificate warning and choose an admin password. A short setup wizard follows (name, where models live, first node, a starter model, privacy and updates); every step can be skipped and changed later in Settings.
 3. **Add each other machine as a node**: paste the single command the wizard shows, or later click **Add node** on the **Nodes** page.
-4. **Load a model** on a node (the wizard and the Models page suggest ones that fit each machine) and, if you want, add a Claude or OpenRouter key under Settings.
+4. **Load a model** on a node (the wizard and **Pick best** suggest ones that fit each machine) and chat with it.
 5. **Describe a task**, answer any questions, approve the plan, and download the result.
+
+The [Getting started guide](docs/getting-started.md) walks through each step with what you should see, and
+[Troubleshooting](docs/troubleshooting.md) covers what to do when a step does not work.
 
 ## Key features
 
@@ -114,8 +117,9 @@ On the **Nodes** page click **Add node**, then paste the command it gives you on
 - **macOS** installs a system service (LaunchDaemon) that starts at boot, plus a menu bar item; macOS blocks login items from the local network.
 
 Everything else (llama.cpp builds, models, the Go toolchain for test runs) is fetched by the
-controller and copied to nodes. More detail, options, the tray icon and troubleshooting are in the
-[user guide](docs/install.md#install-starts-at-boot).
+controller and copied to nodes. Step by step: [Getting started](docs/getting-started.md). Every option, the tray icon and Windows and macOS
+details: [Installing and first run](docs/install.md#install-starts-at-boot). Something not working:
+[Troubleshooting](docs/troubleshooting.md).
 
 ## How updates and dependencies work
 
@@ -146,7 +150,8 @@ Take an encrypted backup (Settings) before you put real work in it, and keep it 
 
 | Read this | For |
 | --- | --- |
-| [User guide](docs/USER-GUIDE.md) | Everything else, by topic: [install and first run](docs/install.md), [tasks](docs/using-tasks.md), [nodes working together](docs/cluster.md), [chat and API](docs/chat-and-api.md), [updates, security and operations](docs/operations.md), [known limits](docs/known-limits.md) |
+| [Getting started](docs/getting-started.md) | From nothing to a working cluster, step by step; [troubleshooting](docs/troubleshooting.md) when a step fails |
+| [User guide](docs/USER-GUIDE.md) | Everything else, by topic: [install and first run](docs/install.md), [models](docs/models.md), [tasks](docs/using-tasks.md), [nodes working together](docs/cluster.md), [chat and API](docs/chat-and-api.md), [updates, security and operations](docs/operations.md), [known limits](docs/known-limits.md) |
 | [SECURITY.md](SECURITY.md) | Threat model, protections, limits, reporting a problem |
 | [docs/BUILDING.md](docs/BUILDING.md) | Verifying downloads, building from source |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Data folders, node connection, task lifecycle, update flow |
