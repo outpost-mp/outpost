@@ -939,6 +939,10 @@ func (c *Controller) handleServeModelFile(w http.ResponseWriter, r *http.Request
 	} else {
 		ok = false
 	}
+	if ok && dir != "" {
+		c.serveStartLocked(name) // counted under the same lock as the look-up, so an unstore cannot slip in between
+		defer c.serveEnd(name)
+	}
 	c.mu.Unlock()
 	if !ok || dir == "" {
 		writeJSON(w, 404, ErrInfo{Code: "no_model", Message: "model not available"})
@@ -952,8 +956,6 @@ func (c *Controller) handleServeModelFile(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 404, ErrInfo{Code: "no_model", Message: "model file leads outside its network folder"})
 		return
 	}
-	c.serveStart(name)
-	defer c.serveEnd(name)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	http.ServeFile(w, r, filepath.Join(dir, f.Path))
 }

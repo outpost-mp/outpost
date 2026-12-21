@@ -375,7 +375,9 @@ func (ct *clusterTools) ask(ctx context.Context, ignoreAlways, force bool, p *Ch
 	case "yes":
 		return true
 	case "always":
-		ct.c.setAlwaysAllow(ct.uid, p.Kind, true)
+		if !p.NoAlways { // a card without the button is a plain yes, however the answer was sent
+			ct.c.setAlwaysAllow(ct.uid, p.Kind, true)
+		}
 		return true
 	}
 	ct.note("Skipped: " + strings.ToLower(strings.TrimSuffix(p.Title, "?")) + " (you said no)")
@@ -709,11 +711,12 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 		what += fmt.Sprintf(" (%.1f GB)", float64(pk.bytes)/1e9)
 	}
 	// A typed /load is the person's OK, except when it downloads, removes files or replaces the loaded model: those
-	// always get a card. Removing files never rides on Always allow.
+	// get a card. Always allow can cover a replace, never a download or a removal.
 	weighty := plan.Download || len(plan.Removals) > 0 || plan.Prev != ""
 	if !ct.asked || weighty {
 		card := &ChatPrompt{State: "action", Kind: actLoadModel, Title: "Load a model on " + nodeName + "?", What: what, Note: loadNote(plan, pk), Removals: plan.Removals, NoAlways: len(plan.Removals) > 0}
-		ignoreAlways := ct.isTainted() || ct.conn != nil || len(plan.Removals) > 0
+		// Always allow covers a plain load only: never a download, a catalog add or a removal.
+		ignoreAlways := ct.isTainted() || ct.conn != nil || len(plan.Removals) > 0 || plan.Download || pk.catalog
 		if !ct.ask(ctx, ignoreAlways, ct.asked, card) {
 			return actionDeclined, false
 		}
@@ -741,6 +744,18 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 				return
 			}
 		}
+		// The card may have waited two minutes: check again that the node is free and the same models may go.
+		if len(plan.Removals) > 0 {
+			if why := ct.nodeBlocked(id); why != "" {
+				fail(errors.New(why))
+				return
+			}
+			again, why := ct.c.planNamedLoad(id, pk)
+			if again == nil || !sameRemovals(again.Removals, plan.Removals) {
+				fail(errors.New("the node changed while waiting for your OK, so nothing was removed; try again" + map[bool]string{true: ": " + why, false: ""}[why != ""]))
+				return
+			}
+		}
 		if err := ct.c.removeForRoom(bctx, plan); err != nil {
 			fail(err)
 			return
@@ -751,6 +766,18 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 	}()
 	ct.note("Started loading " + pk.label + " on " + nodeName + " (you allowed it)")
 	return fmt.Sprintf("Started loading %s on %s. Fetching %.1f GB first can take a while; cluster_status (or /status) shows when it is ready, and the Nodes page shows any failure.", pk.label, nodeName, float64(plan.Bytes)/1e9), true
+}
+
+func sameRemovals(a, b []evictCand) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name {
+			return false
+		}
+	}
+	return true
 }
 
 // loadBody is the Load button's request for a node, with that node's saved load settings.

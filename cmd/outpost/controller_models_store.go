@@ -296,6 +296,10 @@ func (c *Controller) unstoreModel(name string) error {
 		c.mu.Unlock()
 		return errors.New("this model did not come from Hugging Face, so the controller's copy is the only source; remove the model to delete it")
 	}
+	if c.modelServes[name] > 0 { // checked again under the lock that flips Storage (model_release_guard.go)
+		c.mu.Unlock()
+		return errors.New("a node is copying it from the controller; try again when it finishes")
+	}
 	if m.cancel != nil {
 		m.cancel()
 	}
@@ -420,7 +424,14 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 			delete(c.releasing, name)
 			c.mu.Unlock()
 		}()
-		defer c.endPipeline(id, p)
+		ended := false
+		end := func() {
+			if !ended {
+				ended = true
+				c.endPipeline(id, p)
+			}
+		}
+		defer end()
 		c.setNodeOp(id, OpStatus{Op: "model.push", Target: name, State: "downloading", BytesTotal: totalBytes(files)})
 		fail := func(err error) {
 			log.Printf("release %s to node %s failed: %v (the controller keeps its copy)", name, id, err)
@@ -438,9 +449,11 @@ func (c *Controller) handleReleaseModel(w http.ResponseWriter, r *http.Request) 
 			fail(errors.New("the node did not report the model after copying"))
 			return
 		}
-		// Nodes that started copying it from the controller meanwhile finish first.
-		if why := c.waitTransfers(name, ctx.Done()); why != "" {
-			fail(errors.New("kept the controller's copy: " + why))
+		// The node has it: it is free for other work while nodes that started copying it from the controller
+		// meanwhile finish (the releasing mark stays until then).
+		end()
+		if why := c.waitTransfers(name, nil); why != "" {
+			log.Printf("release %s: kept the controller's copy: %s", name, why)
 			return
 		}
 		if err := c.unstoreModel(name); err != nil {

@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -145,20 +146,17 @@ func (c *Controller) handleChatCommand(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "a command starts with /"})
 		return
 	}
-	ch.mu.Lock()
-	busy := ch.Busy != ""
-	ch.mu.Unlock()
-	if busy {
+	if !c.appendCommand(r, ch, req.Text) {
 		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
 		return
 	}
-	c.appendCommand(r, ch, req.Text)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 // appendCommand runs the command and adds it and its result to the chat. /load may wait up to two minutes for
 // its card, so it runs in the background with the chat marked busy (Stop cancels it, other messages queue).
-func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) {
+// It returns false, doing nothing, when the chat is busy: the check and the mark are one step.
+func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) bool {
 	text = strings.TrimSpace(text)
 	word := strings.Fields(text)[0]
 	add := func(msgs ...ChatMsg) {
@@ -170,30 +168,42 @@ func (c *Controller) appendCommand(r *http.Request, ch *Chat, text string) {
 		taskLive.changed("chat_" + ch.ID)
 	}
 	user := ChatMsg{ID: newID("m"), Role: "user", Text: text, At: time.Now()}
-	if strings.EqualFold(word, "/load") {
-		ctx, cancel := context.WithCancel(context.Background())
-		ch.mu.Lock()
-		ch.Busy, ch.cancel = "answering", cancel
+	ch.mu.Lock()
+	if ch.Busy != "" {
 		ch.mu.Unlock()
-		add(user)
-		br := r.Clone(ctx) // the request ends before the card is answered
-		go func() {
-			defer cancel()
-			res := c.runCommand(br, ch, text)
-			switch {
-			case ctx.Err() != nil && !strings.HasPrefix(res, "Started"):
-				res = "Stopped before anything was loaded."
-			case res == actionDeclined:
-				res = "Not loaded: you skipped it, or nobody answered within two minutes."
+		return false
+	}
+	if !strings.EqualFold(word, "/load") {
+		ch.mu.Unlock()
+		res := c.runCommand(r, ch, text)
+		// What /ssh printed came from another machine: it stays in the history, so the mark stays with it.
+		add(user, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now(), Outside: strings.EqualFold(word, "/ssh")})
+		return true
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ch.Busy, ch.cancel = "answering", cancel
+	ch.mu.Unlock()
+	add(user)
+	br := r.Clone(ctx) // the request ends before the card is answered
+	go func() {
+		defer cancel()
+		res := "The command failed; see the controller log."
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("/load panicked: %v", p)
 			}
 			ch.mu.Lock()
 			ch.Busy, ch.cancel = "", nil
 			ch.mu.Unlock()
 			add(ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now()})
 		}()
-		return
-	}
-	res := c.runCommand(r, ch, text)
-	// What /ssh printed came from another machine: it stays in the history, so the mark stays with it.
-	add(user, ChatMsg{ID: newID("m"), Role: "assistant", Text: res, Cmd: word, At: time.Now(), Outside: strings.EqualFold(word, "/ssh")})
+		res = c.runCommand(br, ch, text)
+		switch {
+		case ctx.Err() != nil && !strings.HasPrefix(res, "Started"):
+			res = "Stopped before anything was loaded."
+		case res == actionDeclined:
+			res = "Not loaded: you skipped it, or nobody answered within two minutes."
+		}
+	}()
+	return true
 }

@@ -20,11 +20,15 @@ var releaseWaitMax = 6 * time.Hour
 
 func (c *Controller) serveStart(name string) {
 	c.mu.Lock()
+	c.serveStartLocked(name)
+	c.mu.Unlock()
+}
+
+func (c *Controller) serveStartLocked(name string) {
 	if c.modelServes == nil {
 		c.modelServes = map[string]int{}
 	}
 	c.modelServes[name]++
-	c.mu.Unlock()
 }
 
 func (c *Controller) serveEnd(name string) {
