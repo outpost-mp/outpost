@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"strings"
 	"path/filepath"
 	"testing"
 	"time"
@@ -25,6 +27,15 @@ func TestModelCleanupPreview(t *testing.T) {
 	u.note("n", "fresh", time.Now().Add(-2*24*time.Hour))
 	u.note("x", "old", time.Now().Add(-time.Hour)) // used elsewhere lately: its node copy on n is still old
 	u.Models["old"] = time.Now().Add(-40 * 24 * time.Hour)
+	for _, m := range c.nodes["n"].Hello.Models {
+		u.Seen["n|"+m.Name] = long // the node has held them all for a long time
+	}
+	// A draft model set to load beside "m" is kept, like "m" itself.
+	c.nodes["n"].LoadPrefs.Draft = "draft"
+	c.nodes["n"].Hello.Models = append(c.nodes["n"].Hello.Models, ModelInfo{Name: "draft", Bytes: 5}, ModelInfo{Name: "newcopy", Bytes: 6})
+	u.Seen["n|draft"] = long
+	add(&ModelRec{Name: "draft", Storage: "controller", Repo: "a/d", BytesTotal: 5})
+	add(&ModelRec{Name: "newcopy", Storage: "direct", Repo: "a/n"}) // in the library long ago, but this copy is new to n
 
 	places, others := c.modelCleanupPreview(time.Now().Add(-30*24*time.Hour), u)
 	if others != 0 || len(places) != 2 {
@@ -35,6 +46,11 @@ func TestModelCleanupPreview(t *testing.T) {
 	}
 	if p := places[1]; p.ID != "n" || len(p.Items) != 1 || p.Items[0].Name != "old" || p.Items[0].Bytes != 20 {
 		t.Fatalf("node: %+v", p)
+	}
+
+	// A never-loaded copy sends no "last" time at all (the dialog then says "not used since").
+	if b, _ := json.Marshal(cleanupItem{Name: "x"}); strings.Contains(string(b), `"last"`) {
+		t.Fatalf("zero time sent: %s", b)
 	}
 
 	// Right after an update nothing has a record: nothing counts as unused until the age has passed.

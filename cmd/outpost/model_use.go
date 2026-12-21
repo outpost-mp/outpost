@@ -31,6 +31,7 @@ type modelUseStore struct {
 	Since  time.Time            `json:"since"`
 	Models map[string]time.Time `json:"models"` // model name: last time any node had it loaded
 	Nodes  map[string]time.Time `json:"nodes"`  // node id + "|" + model name: last time that node had it loaded
+	Seen   map[string]time.Time `json:"seen"`   // node id + "|" + model name: when the controller first saw that node hold it
 	path   string
 	dirty  bool
 }
@@ -51,6 +52,9 @@ func loadModelUse(path string) *modelUseStore {
 	if u.Nodes == nil {
 		u.Nodes = map[string]time.Time{}
 	}
+	if u.Seen == nil {
+		u.Seen = map[string]time.Time{}
+	}
 	if u.Since.IsZero() {
 		u.Since, u.dirty = time.Now(), true
 	}
@@ -67,6 +71,15 @@ func (c *Controller) useStore() *modelUseStore {
 
 // note records that node has model loaded now. Called for every heartbeat; it writes to disk at most every
 // modelUseSaveEvery, from modelUseLoop.
+// noteModelUseLocked records a heartbeat's loaded model, and the draft model loaded beside it. c.mu held.
+func (c *Controller) noteModelUseLocked(node string, hb *Heartbeat) {
+	u := c.useStore()
+	u.note(node, hb.LoadedModel, hb.recv)
+	if n := c.nodes[node]; n != nil && n.LoadPrefs != nil && hb.LoadedModel != "" && n.LoadPrefs.Name == hb.LoadedModel {
+		u.note(node, n.LoadPrefs.Draft, hb.recv)
+	}
+}
+
 func (u *modelUseStore) note(node, model string, now time.Time) {
 	if model == "" {
 		return
@@ -105,10 +118,12 @@ func (u *modelUseStore) forget(keep func(model string) bool) {
 			u.dirty = true
 		}
 	}
-	for k := range u.Nodes {
-		if !keep(k[strings.Index(k, "|")+1:]) { // node ids have no "|"
-			delete(u.Nodes, k)
-			u.dirty = true
+	for _, m := range []map[string]time.Time{u.Nodes, u.Seen} {
+		for k := range m {
+			if !keep(k[strings.Index(k, "|")+1:]) { // node ids have no "|"
+				delete(m, k)
+				u.dirty = true
+			}
 		}
 	}
 }
@@ -124,6 +139,20 @@ func (u *modelUseStore) lastOn(node, model string) time.Time {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.Nodes[node+"|"+model]
+}
+
+// seenOn is when the controller first saw node hold model; a copy seen for the first time is recorded now,
+// so a copy that just arrived never counts as unused.
+func (u *modelUseStore) seenOn(node, model string, now time.Time) time.Time {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	k := node + "|" + model
+	t, ok := u.Seen[k]
+	if !ok {
+		t = now
+		u.Seen[k], u.dirty = t, true
+	}
+	return t
 }
 
 func (u *modelUseStore) since() time.Time {
@@ -156,10 +185,12 @@ func (c *Controller) modelUseLoop() {
 		for name := range c.models {
 			have[name] = true
 		}
-		for _, n := range c.nodes {
+		now := time.Now()
+		for id, n := range c.nodes {
 			if n.Hello != nil {
 				for _, m := range n.Hello.Models {
 					have[m.Name] = true
+					u.seenOn(id, m.Name, now)
 				}
 			}
 		}
@@ -174,7 +205,7 @@ type cleanupItem struct {
 	Name  string    `json:"name"`
 	Label string    `json:"label,omitempty"`
 	Bytes int64     `json:"bytes"`
-	Last  time.Time `json:"last,omitempty"` // zero: not loaded since Since (or since it was added)
+	Last  time.Time `json:"last,omitzero"` // zero: not loaded since Since (or since it was added)
 }
 
 // cleanupPlace is the controller (ID "") or a node, with the copies it could free.
@@ -211,16 +242,20 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 		if hb := c.lastHB[id]; hb != nil && hb.LoadedModel != "" {
 			loaded[hb.LoadedModel] = true
 		}
-		if n.LoadPrefs != nil && n.LoadPrefs.Name != "" {
+		if n.LoadPrefs != nil {
 			loaded[n.LoadPrefs.Name] = true
+			loaded[n.LoadPrefs.Draft] = true // a draft model is loaded beside it
 		}
 	}
-	old := func(last, added time.Time) (time.Time, bool) {
+	now := time.Now()
+	old := func(last time.Time, starts ...time.Time) (time.Time, bool) {
 		base := last
 		if base.IsZero() {
 			base = since
-			if added.After(base) {
-				base = added
+			for _, s := range starts {
+				if s.After(base) {
+					base = s
+				}
 			}
 		}
 		return last, base.Before(cutoff)
@@ -257,6 +292,7 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 		}
 		if n.LoadPrefs != nil {
 			keep[n.LoadPrefs.Name] = true
+			keep[n.LoadPrefs.Draft] = true
 		}
 		p := cleanupPlace{ID: id, Name: displayName(n), Online: true}
 		for _, sm := range n.Hello.Models {
@@ -266,7 +302,7 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 			if m == nil || m.Pinned || keep[sm.Name] || m.Status != "ready" || (m.Storage != "controller" && m.Repo == "") {
 				continue
 			}
-			if last, ok := old(u.lastOn(id, sm.Name), m.Added); ok {
+			if last, ok := old(u.lastOn(id, sm.Name), m.Added, u.seenOn(id, sm.Name, now)); ok {
 				p.Items = append(p.Items, cleanupItem{Name: sm.Name, Label: m.Label, Bytes: sm.Bytes, Last: last})
 				p.Bytes += sm.Bytes
 			}

@@ -2,7 +2,7 @@
 // Models page: Clean up… for the whole cluster (model_use.go). Lists, per place, copies of models not
 // loaded for the chosen number of days, and deletes the ticked ones through the existing routes: a node's
 // models/cleanup and a model's unstore (the controller's copy of a Hugging Face model).
-let cleanAllData = null;
+let cleanAllData = null, cleanAllSeq = 0;
 async function openCleanAll() {
   $('clean-all-err').classList.add('hidden');
   setHTML('clean-all-list', '<p class="muted">Looking…</p>');
@@ -10,9 +10,13 @@ async function openCleanAll() {
   await loadCleanAll();
 }
 async function loadCleanAll() {
-  const days = $('clean-all-days').value;
-  try { cleanAllData = await api(`/api/model-cleanup?days=${days}`); }
-  catch (e) { setHTML('clean-all-list', ''); $('clean-all-err').textContent = e.message; $('clean-all-err').classList.remove('hidden'); return; }
+  const days = $('clean-all-days').value, seq = ++cleanAllSeq;
+  let data;
+  try { data = await api(`/api/model-cleanup?days=${days}`); }
+  catch (e) {
+    if (seq !== cleanAllSeq) return; setHTML('clean-all-list', ''); $('clean-all-err').textContent = e.message; $('clean-all-err').classList.remove('hidden'); return; }
+  if (seq !== cleanAllSeq) return; // the age was changed again while this one loaded
+  cleanAllData = data;
   const since = new Date(cleanAllData.since), places = cleanAllData.places || [];
   const lastText = (it) => it.last ? `last used ${ago(it.last)}` : `not used since ${since.toLocaleDateString([], { day: 'numeric', month: 'short' })}`;
   const rows = places.map((p, pi) => `<div class="cl-place"><b>${esc(p.name)}</b> <span class="muted">· frees ${bytes(p.bytes)}</span></div>` + p.items.map((it, ii) =>
