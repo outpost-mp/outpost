@@ -2046,7 +2046,7 @@ body.is-user [data-admin] { display: none !important; }
 /* A plain user looks at the cluster but cannot change it: controls on the Nodes and Models pages and in node details are greyed
    and inert (the controller refuses the requests too). Looking things up (details, filters, search, job list) keeps working. */
 body.is-user :is([data-page="nodes"], [data-page="models"], #node-drawer, #modal-nset) :is(button, select, input, textarea, summary):not([data-act^="nset-"]):not(#nset-q):not([data-act="node-detail"]):not([data-act="node-chip"]):not([data-act="node-drawer-close"]):not([data-act="node-drawer-go"]):not([data-act="label-filter"]):not([data-act="node-select"]):not([data-act="open-job"]):not([data-act="cat-filter"]):not(#cat-search) { pointer-events: none; opacity: .45; }
-body.is-user #btn-add, body.is-user #btn-check, body.is-user #btn-best-all { display: none; }
+body.is-user #btn-add, body.is-user #btn-check, body.is-user #btn-best-all, body.is-user #model-add-btn { display: none; }
 .ro-banner { display: none; }
 body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 
@@ -2665,3 +2665,26 @@ details.cn-add[open] > summary { margin-bottom: 4px; }
   .chat-bar::before { content: ''; order: 1; flex-basis: 100%; height: 0; margin-top: -6px; }
   .chat-bar > #chat-node, .chat-bar > #chat-run, .chat-bar > #chat-net, .chat-bar > #chat-stop, .chat-bar > #chat-send { order: 2; }
 }
+
+/* ---- Second premium pass (2026-12-21) ---- */
+/* A chat beside an open pane is narrow: its heading buttons keep their icons and drop the words, so the title shows. */
+.chat-wrap.panel-open .chat-top .hide-ph { display: none; }
+.chat-wrap.panel-open .chat-top .tb { padding-left: 7px; padding-right: 7px; }
+/* A task in the chat's pane: open-as-page and close sit on the task's own heading row instead of a row of their own. */
+.chat-wrap.pane-task > .chat-pane > .pj-panel-h { position: absolute; top: 0; right: 0; z-index: 2; padding: 9px 8px 0 0; border: 0; background: none; }
+.chat-wrap.pane-task .page-task.in-pane .task-bar { padding-right: 76px; min-height: 47px; }
+/* A new chat: the opening line and the model card line up with the edges of the box below them. */
+.chat-msgs > .chat-hello, .chat-msgs > .chat-pick-h, .chat-msgs > .chat-pick, .chat-pick ~ .starters, #chat-msgs .starters { max-width: 760px; }
+.chat-msgs > .chat-hello, .chat-msgs > .chat-pick-h { padding-left: 2px; padding-right: 2px; }
+/* Models: Add a model, one section with four ways in */
+#model-add { scroll-margin-top: 12px; }
+.madd.card { margin-top: 0; }
+.madd > .hint:first-child { margin-top: 0; }
+/* a month picker in a page heading: the pill is the border */
+.page-head .chip-input select { width: auto; border: 0; background: transparent; padding: 1px 4px; font-size: 12.5px; }
+/* Settings, Connections: "＋ Add" is the marker; no second triangle */
+details.cn-add > summary { list-style: none; }
+details.cn-add > summary::-webkit-details-marker { display: none; }
+/* Skills: the chosen skill stays in view while the list scrolls */
+@media (min-width: 861px) { .sk-detail { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; } }
+#advisor-card:not(:empty) { margin-top: 12px; }

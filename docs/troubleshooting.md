@@ -132,7 +132,7 @@ internet access to it.
 - **A gated model** (the download fails with 401 or 403 from Hugging Face): accept the model's terms on Hugging
   Face and add your Hugging Face token under Settings → API keys → Hugging Face (or in the setup wizard's Models step).
 - **A mirror or proxy:** Settings → Models → *Advanced: where models are downloaded from*.
-- **No internet anywhere:** download the `.gguf` file elsewhere and use **Upload a model** on the Models page, or
+- **No internet anywhere:** download the `.gguf` file elsewhere and use **Add a model → Upload** on the Models page, or
   a model folder on a NAS ([install.md](install.md#model-folders-on-the-network)).
 
 **`not enough disk space: need ... have ...`.** The node frees old models it can download again before it gives up;

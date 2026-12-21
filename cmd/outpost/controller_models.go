@@ -913,7 +913,7 @@ func (c *Controller) handleRetryModel(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.Source == "upload" || m.Source == "disk" || m.Source == "node" {
 		c.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "this model cannot be retried here: remove it and add it again (for an upload, choose the files again under Upload a model)"})
+		writeJSON(w, 409, map[string]string{"error": "this model cannot be retried here: remove it and add it again (for an upload, choose the files again under Add a model, Upload)"})
 		return
 	}
 	c.startModelWorkLocked(m)

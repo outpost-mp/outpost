@@ -178,6 +178,28 @@ function renderModels() {
 let hfRepo = '', hfGroups = [];
 let catFilter = 'all', catQuery = '', catAll = false;
 const CAT_FIRST = 10;
+// Add a model: one section with four ways in. Only the chosen one is drawn, so the library stays near the top
+// of the page; ＋ Add model in the page heading jumps here.
+let modelAddTab = 'cat';
+function showModelAddTab(t) {
+  modelAddTab = t;
+  document.querySelectorAll('#model-add-tabs [data-madd]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.madd === t); b.setAttribute('aria-selected', b.dataset.madd === t ? 'true' : 'false');
+    $('madd-' + b.dataset.madd).classList.toggle('hidden', b.dataset.madd !== t);
+  });
+}
+$('model-add-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-madd]'); if (!b) return;
+  showModelAddTab(b.dataset.madd);
+  const first = { cat: 'cat-search', hf: 'hf-repo', url: 'url-link' }[b.dataset.madd];
+  if (first) $(first).focus({ preventScroll: true });
+});
+$('model-add-btn').onclick = () => {
+  $('model-add').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  const first = { cat: 'cat-search', hf: 'hf-repo', url: 'url-link' }[modelAddTab];
+  if (first) $(first).focus({ preventScroll: true });
+};
+showModelAddTab(modelAddTab);
 $('cat-search').addEventListener('input', (e) => { catQuery = e.target.value; renderModels(); });
 // A repo with no GGUF files but a model folder (config, tokenizer, safetensors weights): vLLM can
 // serve it. Offered only once a node has vLLM, because nothing else can run it.

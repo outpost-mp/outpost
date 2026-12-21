@@ -393,7 +393,7 @@ default and nothing changes on a cluster that never installs vLLM.
 - **Install vLLM…** downloads about 9 GB from PyPI into the node's Outpost folder (`engines/vllm/`), with `uv`
   (which the controller hands the node if it has none). Nothing else on the machine changes, and
   **Remove vLLM** deletes it. A controller in local-only mode does not install or update it.
-- **Models:** on the Models page, type a repo name under "Any model from Hugging Face" and choose
+- **Models:** on the Models page, type a repo name under **Add a model → Hugging Face** and choose
   **List files**. A repo with no GGUF files but a model folder (`config.json` and `.safetensors` weights) is
   offered as **Add for vLLM**. Only the config, tokenizer and safetensors files at the top of the repo are
   fetched: no pickle weights, no code. A model that needs code from its repo (`trust_remote_code`) is refused.
