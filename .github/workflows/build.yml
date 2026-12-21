@@ -58,7 +58,9 @@ jobs:
         run: go vet ./... && go test ./...
       - name: Race detector
         # A direct push to main skips ci.yml, so the release job runs the detector itself (the runner has gcc for cgo).
-        run: go test -race ./...
+        # The same command as ci.yml's race job: Go's default 10 minute limit is too short for cmd/outpost under
+        # the race detector (it timed out on 2026-12-18 and 2026-12-20, so those releases were not built).
+        run: sh testing/run_all.sh race
       - name: Build
         id: build
         run: |
