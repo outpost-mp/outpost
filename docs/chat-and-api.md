@@ -335,7 +335,8 @@ picks how chats get the web:
   Models that cannot call tools reliably get "search once, then answer": a server that refuses tools, tool
   calls that keep failing, or a model whose file name says 3B or smaller (for example `qwen2.5-3b`, `llama-3.2-1b`). The search
   is on the chat's latest message and the results go in front of it. If every search fails the chat is still
-  answered, with a note.
+  answered, with a note. When a very small model gives no answer with the results in front of it, the question is
+  asked once more without them, and the note says so.
 - **Claude** or **OpenRouter** (paid). With this on each chat message first asks a cloud model with web search to
 look the question up and write a short brief with source links; the local model then answers using it.
 For these two, Claude (its own search tool, about $0.01 per search, up to 3 per
