@@ -33,17 +33,20 @@ type ChatMsg struct {
 	Outside bool `json:"outside,omitempty"`
 	// ReplyTo is the id of an earlier message of this chat that the user quoted (the Reply menu item).
 	// The model gets that message's text as a "> quote" ahead of this one; edit and regenerate keep it.
-	ReplyTo string  `json:"reply_to,omitempty"`
-	Node    string  `json:"node,omitempty"`  // who answered
-	Model   string  `json:"model,omitempty"` // the model that answered
-	TPS     float64 `json:"tok_s,omitempty"`
-	Prompt  int     `json:"prompt_tokens,omitempty"` // tokens in the prompt of the last model call
-	Cached  int     `json:"cached_tokens,omitempty"` // of those, how many the node reused from its cache
-	Cut     bool    `json:"cut,omitempty"`           // the answer stopped at the length limit (the UI offers Continue)
-	Think   string  `json:"think,omitempty"`         // a thinking model's thinking, shown folded; never sent back to the model
-	ThinkS  int     `json:"think_s,omitempty"`       // about how many seconds it thought
-	Error   string  `json:"error,omitempty"`
-	Note    string  `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
+	ReplyTo string `json:"reply_to,omitempty"`
+	Node    string `json:"node,omitempty"` // who answered
+	// Calls: ids of this answer's model calls that call captures kept (callcapture.go). Only the ids are saved
+	// with the chat; the text stays in the controller's memory for a day, and Details says the calls were kept.
+	Calls  []string `json:"calls,omitempty"`
+	Model  string   `json:"model,omitempty"` // the model that answered
+	TPS    float64  `json:"tok_s,omitempty"`
+	Prompt int      `json:"prompt_tokens,omitempty"` // tokens in the prompt of the last model call
+	Cached int      `json:"cached_tokens,omitempty"` // of those, how many the node reused from its cache
+	Cut    bool     `json:"cut,omitempty"`           // the answer stopped at the length limit (the UI offers Continue)
+	Think  string   `json:"think,omitempty"`         // a thinking model's thinking, shown folded; never sent back to the model
+	ThinkS int      `json:"think_s,omitempty"`       // about how many seconds it thought
+	Error  string   `json:"error,omitempty"`
+	Note   string   `json:"note,omitempty"` // e.g. that the web was searched, or why it was not
 	// Sources and Searched: the stash passages the answer was given and what was searched (stash_chat.go).
 	Sources  []StashSource `json:"sources,omitempty"`
 	Searched string        `json:"searched,omitempty"`
@@ -679,14 +682,15 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 		var msg ChatMsg
 		var found *stashFound
 		var pj *projectCtx
+		capCtx, kept := withCaptureIDs(ctx) // the calls an admin's call captures keep for this answer (callcapture.go)
 		switch {
 		case cloud:
 			started()
-			msg = c.answerProjectCloud(ctx, ch, proj)
+			msg = c.answerProjectCloud(capCtx, ch, proj)
 		case pref == chatResearch:
-			msg = c.answerResearch(ctx, ch, hist, started)
+			msg = c.answerResearch(capCtx, ch, hist, started)
 		default:
-			sctx, f := c.withStash(ctx, c.projectStashIDs(stashIDs, proj), hist)
+			sctx, f := c.withStash(capCtx, c.projectStashIDs(stashIDs, proj), hist)
 			found = f
 			if proj != nil {
 				pj = c.newProjectCtx(ch, proj)
@@ -695,6 +699,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			msg = c.answerChatRun(sctx, ch.ID, pref, hist, askMem, run, started)
 		}
 		found.apply(&msg)
+		msg.Calls = kept.list()
 		// The mark is saved on the answer in every chat (not only projects), so the next turns still ask first (AT-2).
 		// Only this answer's own reads and the message it answers count, never older marks: otherwise one mark would
 		// copy itself onto every later answer and never lapse.

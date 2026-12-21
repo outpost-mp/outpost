@@ -173,6 +173,7 @@ type Controller struct {
 	conns       map[string]*nodeConn
 	lastHB      map[string]*Heartbeat
 	energy      *energyLedger        // see energy.go (guarded by mu)
+	captures    captureStore         // call captures (callcapture.go): memory only, admins only, off unless turned on
 	hist        map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
 	lastSeen    map[string]time.Time
 	tokens      map[string]time.Time
@@ -380,6 +381,7 @@ func runController(args []string) error {
 	go c.shareScanLoop()
 	go c.stallLoop()
 	go c.histSaveLoop()
+	go c.captureLoop()
 	if c.localNodeOn() {
 		c.startLocalNode()
 	}
@@ -437,6 +439,8 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/storage/chats/clear-runs", c.authSession(c.handleStorageClearRuns))
 	mux.HandleFunc("GET /api/nodes/{id}/logs", c.auth(c.handleNodeLogs))
 	mux.HandleFunc("GET /api/node-history", c.auth(c.handleNodeHistory))
+	mux.HandleFunc("GET /api/calls", c.authSession(c.handleCaptures)) // a signed-in admin in a browser; no API token reads other people's prompts
+	mux.HandleFunc("GET /api/calls/{id}", c.authSession(c.handleCapture))
 	mux.HandleFunc("GET /api/nodes/{id}/events", c.auth(c.handleNodeEvents)) // node_events.go
 	mux.HandleFunc("POST /api/nodes/update", c.auth(c.handleUpdateSelected)) // controller_update.go
 	mux.HandleFunc("GET /api/cluster/check", c.auth(c.handleGetClusterCheck))
