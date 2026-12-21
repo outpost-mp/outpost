@@ -11,6 +11,7 @@ package main
 // if llama-server will not start with it, the load is repeated without it.
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -39,7 +40,10 @@ func hasLoadModeArg(args []string) bool {
 // expert cache fitting (which picks the load mode itself), nothing about the load mode in the extra arguments, and
 // the experts kept in RAM fit avail (the RAM free now; 0 when unknown, which says no) with a fifth and 4 GB to spare.
 func loadNoneWanted(ml ModelLoad, shape *gguf.Shape, avail int64) bool {
-	if ml.CPUMoe == "" || ml.CPUMoe == moeOff || ml.MoECacheFit || ml.GPULayers == "0" || ml.pooled() || hasLoadModeArg(ml.ExtraArgs) || shape == nil || avail <= 0 {
+	// Only where the experts are all that stays in RAM by Outpost's own arguments: a layer count, the person's own
+	// MoE or tensor placement in the extra arguments, or anything else would put more there than is counted here.
+	if ml.CPUMoe == "" || ml.CPUMoe == moeOff || ml.MoECacheFit || (ml.GPULayers != "" && ml.GPULayers != "auto" && ml.GPULayers != "all") ||
+		ml.pooled() || hasLoadModeArg(ml.ExtraArgs) || hasMoeArg(ml.ExtraArgs) || hasOverrideTensorArg(ml.ExtraArgs) || shape == nil || avail <= 0 {
 		return false
 	}
 	var cpu int64
@@ -48,7 +52,17 @@ func loadNoneWanted(ml ModelLoad, shape *gguf.Shape, avail int64) bool {
 	} else if n, err := strconv.Atoi(ml.CPUMoe); err == nil && n > 0 {
 		cpu = shape.ExpertBytesFirst(n)
 	}
-	return cpu > 0 && avail >= cpu+cpu/5+loadNoneMargin
+	if cpu <= 0 {
+		return false
+	}
+	if slices.Contains(ml.ExtraArgs, "--no-kv-offload") { // the context cache stays in RAM too (applyKVFit)
+		ctx := ml.Ctx
+		if ctx <= 0 {
+			ctx = 8192
+		}
+		cpu += int64(float64(shape.KVBytes(ctx*max(ml.Parallel, 1))) * kvCacheFactor(ml.CacheType))
+	}
+	return avail >= cpu+cpu/5+loadNoneMargin
 }
 
 // f8CacheOK says whether this llama.cpp build can run the 8-bit floating point cache: its help lists the type, and

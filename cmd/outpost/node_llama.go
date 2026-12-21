@@ -583,6 +583,18 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
 		return false
 	}
+	if err != nil && ml.LoadNone {
+		// First only the load mode: the rest (Outpost's split of the experts, the 8-bit cache) worked before it was added.
+		log.Printf("load %s: did not start with -lm none (%v); trying again with the file mapped", ml.Name, err)
+		if epoch, ok = l.stopOwn(epoch); !ok {
+			return false
+		}
+		ml.LoadNone = false
+		err = l.startAndWait(rt, ml, modelPath, op, epoch)
+		if errors.Is(err, errSuperseded) {
+			return false
+		}
+	}
 	if err != nil && (autoDraft || autoKV || autoSpec || beforeSplit != nil) {
 		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, err)
 		if epoch, ok = l.stopOwn(epoch); !ok {

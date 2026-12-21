@@ -11,7 +11,7 @@ import (
 // never over the person's own load-mode arguments, a pool or llama.cpp's own expert cache fitting.
 func TestLoadNoneWanted(t *testing.T) {
 	const gib = int64(1) << 30
-	shape := &gguf.Shape{Layers: 48, ExpertBytes: 16 * gib}
+	shape := &gguf.Shape{Layers: 48, ExpertBytes: 16 * gib, FullBytesPerToken: 96 << 10}
 	for i := 0; i < 48; i++ {
 		shape.ExpertLayerBytes = append(shape.ExpertLayerBytes, shape.ExpertBytes/48)
 	}
@@ -34,6 +34,11 @@ func TestLoadNoneWanted(t *testing.T) {
 		{"pooled", ModelLoad{CPUMoe: "37", RPC: []string{"192.0.2.2:50052"}}, 100 * gib, false},
 		{"person chose mmap", ModelLoad{CPUMoe: "37", ExtraArgs: []string{"-lm", "mmap"}}, 100 * gib, false},
 		{"person chose no-mmap", ModelLoad{CPUMoe: "37", ExtraArgs: []string{"--no-mmap"}}, 100 * gib, false},
+		{"explicit GPU layers", ModelLoad{CPUMoe: "1", GPULayers: "5"}, 100 * gib, false},
+		{"auto GPU layers", ModelLoad{CPUMoe: "37", GPULayers: "auto"}, 100 * gib, true},
+		{"person placed experts", ModelLoad{CPUMoe: "37", ExtraArgs: []string{"--n-cpu-moe", "40"}}, 100 * gib, false},
+		{"tensor override", ModelLoad{CPUMoe: "37", ExtraArgs: []string{"-ot", "exps=CPU"}}, 100 * gib, false},
+		{"context cache in RAM counted", ModelLoad{CPUMoe: "37", Ctx: 262144, ExtraArgs: []string{"--no-kv-offload"}}, 20 * gib, false},
 	}
 	for _, c := range cases {
 		if got := loadNoneWanted(c.ml, shape, c.avail); got != c.want {
