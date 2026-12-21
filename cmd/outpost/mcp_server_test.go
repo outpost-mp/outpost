@@ -40,7 +40,7 @@ func TestMCPServer(t *testing.T) {
 		t.Fatalf("notification %d", rec.Code)
 	}
 	list := call(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
-	if n := len(list["result"].(map[string]any)["tools"].([]any)); n != 8 {
+	if n := len(list["result"].(map[string]any)["tools"].([]any)); n != 12 {
 		t.Fatalf("%d tools", n)
 	}
 	if r := call(`{"jsonrpc":"2.0","id":3,"method":"nope"}`); r["error"] == nil {

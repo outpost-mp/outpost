@@ -140,6 +140,9 @@ type Chat struct {
 	ParentID string `json:"parent_id,omitempty"`
 	// Reading is the file and web chips of the answer being written in a project conversation; not kept.
 	Reading []string `json:"reading,omitempty"`
+	// Agent: a coding tool started this chat over MCP (mcp_handoff.go). Its prompts are written by an agent, not
+	// typed by the owner, so its answers get no tools at all: no cluster actions, Always allow, SSH or APIs.
+	Agent bool `json:"agent,omitempty"`
 
 	aff          chatAff // the node and model that answered last (chat_cache.go); memory only
 	needOverride string  // the next answer is for this need (the "chosen for" menu)
@@ -434,6 +437,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 		ch.RunCode = c.runCodeDefault(ch.Owner)
 	}
 	ch.NetOpen = req.NetOpen && c.ownNetMode() == ownNetChat
+	ch.Agent = agentChatFrom(r.Context())
 	if req.Instructions != nil { // the person's own instructions are not copied in: chatSystemPromptIn adds them to every chat
 		ch.Instructions = clipChatInstructions(*req.Instructions)
 	}
@@ -943,7 +947,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	pj := projectCtxFrom(ctx) // nil in a plain chat, which builds its request exactly as before projects had chats
 	// The cluster tools (cluster_tools.go): what the owner may check or ask for. Small models get none.
 	var ct *clusterTools
-	if loadedModel := loaded; !smallModel(loadedModel) {
+	if loadedModel := loaded; !smallModel(loadedModel) && !c.chatIsAgent(chatID) {
 		clusterOn := c.clusterToolsOn()
 		if ct = c.newClusterTools(chatID, pj == nil, node); ct != nil {
 			ct.flag = outsideFrom(ctx) // what this answer reads through the tools marks it (not the history's mark)

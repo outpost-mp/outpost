@@ -219,6 +219,8 @@ type Controller struct {
 	restartHook func(*Release) error     // tests: replaces the controller install and restart
 	restartHold *restartHold             // an update restart waiting for transfers to finish (restart_hold.go)
 	serving     atomic.Int64             // files being streamed to nodes right now (restart_hold.go)
+	modelServes map[string]int           // model name -> files of it being streamed to nodes right now (c.mu; model_release_guard.go)
+	releasing   map[string]string        // model name -> node it is being released to (c.mu; model_release_guard.go)
 	relUploads  atomic.Int64             // release uploads being received right now
 	clockSkew   map[string]time.Duration // node clock minus controller clock, from heartbeats
 	projects    map[string]*Project      // see projects.go

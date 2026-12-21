@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -154,5 +157,102 @@ func TestNodeHistSaveAndLoad(t *testing.T) {
 	c3.loadHist()
 	if len(c3.hist) != 0 {
 		t.Fatalf("corrupt file loaded %v", c3.hist)
+	}
+}
+
+func TestReadChatStreamMeasuresFirstTokenAndPromptSpeed(t *testing.T) {
+	body := strings.Join([]string{
+		`data: {"choices":[{"delta":{"reasoning_content":"hm"}}]}`,
+		`data: {"choices":[{"delta":{"content":"Hi"}}]}`,
+		`data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":500,"completion_tokens":2},"timings":{"cache_n":0,"prompt_n":500,"prompt_per_second":812.345}}`,
+		`data: [DONE]`, ``}, "\n")
+	ctx := context.Background()
+	out, e := readChatStream(ctx, ctx, func() {}, strings.NewReader(body), chatStreamOpts{model: "m", start: time.Now().Add(-1500 * time.Millisecond)}, func(bool, string) {}, nil, nil)
+	if e != nil || out == nil {
+		t.Fatalf("err %v", e)
+	}
+	if out.FirstTokenMS < 1500 || out.FirstTokenMS > 5000 || out.PromptTPS != 812.3 {
+		t.Fatalf("first token %d ms, prompt %v tok/s", out.FirstTokenMS, out.PromptTPS)
+	}
+	// A turn that reads only a few new tokens (the rest came from the cache) gives no prompt speed.
+	short := strings.Replace(body, `"prompt_n":500`, `"prompt_n":12`, 1)
+	out, _ = readChatStream(ctx, ctx, func() {}, strings.NewReader(short), chatStreamOpts{model: "m", start: time.Now()}, func(bool, string) {}, nil, nil)
+	if out.PromptTPS != 0 {
+		t.Fatalf("12 new tokens gave a prompt speed of %v", out.PromptTPS)
+	}
+}
+
+func TestCallSpeedKeepsItsOwnAverage(t *testing.T) {
+	c := &Controller{nodes: map[string]*NodeRec{"a": {ID: "a"}}, lastHB: map[string]*Heartbeat{}}
+	now := time.Unix(1_800_000_000, 0).Truncate(histDayStep).Add(time.Hour)
+	c.mu.Lock()
+	for i := 0; i < 20; i++ { // many heartbeats first: they must not dilute the call averages
+		c.recordHistLocked("a", &Heartbeat{CPUPct: 50}, now.Add(time.Duration(i)*time.Second))
+	}
+	c.mu.Unlock()
+	c.recordCallSpeed("a", &InferenceOutput{FirstTokenMS: 1000, PromptTPS: 100}, now.Add(25*time.Second))
+	c.recordCallSpeed("a", &InferenceOutput{FirstTokenMS: 3000}, now.Add(26*time.Second))
+	c.recordCallSpeed("a", &InferenceOutput{}, now.Add(27*time.Second)) // an older node: nothing measured
+	c.recordCallSpeed("gone", &InferenceOutput{FirstTokenMS: 5}, now)   // not a node
+	h := c.hist["a"]
+	for _, ring := range [][]histPoint{h.pts, h.coarse, h.daily} {
+		p := ring[len(ring)-1]
+		if p.FT != 2 || p.PP != 100 || p.CPU != 50 {
+			t.Fatalf("point %+v", p)
+		}
+	}
+	if c.hist["gone"] != nil {
+		t.Fatal("recorded a call for an unknown node")
+	}
+}
+
+func TestNodeHistDailyRingKeeps90DaysAndSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"a": {ID: "a"}}, lastHB: map[string]*Heartbeat{}}
+	now := time.Now()
+	c.mu.Lock()
+	for d := 120; d >= 0; d-- {
+		c.recordHistLocked("a", &Heartbeat{CPUPct: 10}, now.Add(-time.Duration(d)*histDayStep))
+	}
+	c.recordHistLocked("a", &Heartbeat{CPUPct: 30}, now)
+	c.mu.Unlock()
+	if n := len(c.hist["a"].daily); n != histDayPoints {
+		t.Fatalf("daily ring has %d points", n)
+	}
+	c.saveHist()
+	c2 := &Controller{dataDir: dir, nodes: c.nodes}
+	c2.loadHist()
+	d := c2.hist["a"].daily
+	if len(d) == 0 || d[len(d)-1].CPU != 20 || d[len(d)-1].FT != -1 {
+		t.Fatalf("loaded daily %+v", d[len(d)-1])
+	}
+	// The day's point keeps averaging after the restart: its count was saved.
+	c2.mu.Lock()
+	c2.recordHistLocked("a", &Heartbeat{CPUPct: 50}, now)
+	c2.mu.Unlock()
+	if got := c2.hist["a"].daily[len(d)-1].CPU; got != 30 {
+		t.Fatalf("after restart the day averages to %v, want 30", got)
+	}
+	rr := httptest.NewRecorder()
+	c2.handleNodeHistory(rr, httptest.NewRequest("GET", "/api/node-history?range=90d", nil))
+	var v struct {
+		Step  int                    `json:"step"`
+		Range string                 `json:"range"`
+		Nodes map[string][]histPoint `json:"nodes"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &v); err != nil || v.Step != 86400 || v.Range != "90d" || len(v.Nodes["a"]) != len(d) {
+		t.Fatalf("90d: %v step %d range %s points %d", err, v.Step, v.Range, len(v.Nodes["a"]))
+	}
+}
+
+func TestNodeHistLoadsAFileFromBeforeTheSpeedFields(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Now().Add(-time.Hour).Truncate(histCoarseStep).Unix()
+	os.WriteFile(filepath.Join(dir, "nodehist.json"), []byte(fmt.Sprintf(`{"nodes":{"a":[{"t":%d,"cpu":5,"ram":1,"gpu":-1,"vram":-1,"temp":-1,"tps":-1}]}}`, t0)), 0o600)
+	c := &Controller{dataDir: dir, nodes: map[string]*NodeRec{"a": {ID: "a"}}}
+	c.loadHist()
+	p := c.hist["a"].coarse[0]
+	if p.CPU != 5 || p.FT != -1 || p.PP != -1 {
+		t.Fatalf("old point read as %+v", p)
 	}
 }

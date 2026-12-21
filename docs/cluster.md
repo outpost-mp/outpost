@@ -241,7 +241,9 @@ The node's details (click its row on the Nodes page, or its › button) show a *
 value: the chart, the latest value and the range. Points are 30-second averages of the heartbeats; speed is the
 measured benchmark speed of the loaded model, so it shows a gap while no model is loaded. All charts share one time axis, so a point lines up across rows. Hover a chart for a marker and a tooltip with the value and the local time of the nearest step (for example "55% · 10:49 PM").
 
-The last hour (30-second points) is kept in the controller's memory only. Alongside it the controller keeps **seven days of 5-minute averages** per node (about 40 KB a node), saved to `nodehist.json` in its data folder every ten minutes and when it stops, so a restart or update keeps them (the last few minutes before a hard crash are lost). Nodes keep nothing. `GET /api/node-history?range=1h|24h|7d` returns them; in the node details, the **1h / 24h / 7d** buttons above the charts switch between the last hour and the saved averages (the hover tooltip then shows the weekday and time).
+The last hour (30-second points) is kept in the controller's memory only. Alongside it the controller keeps **seven days of 5-minute averages** and **90 days of daily averages** per node (about 60 KB a node in all), saved to `nodehist.json` in its data folder every ten minutes and when it stops, so a restart or update keeps them (the last few minutes before a hard crash are lost). Daily points follow UTC days. Nodes keep nothing. `GET /api/node-history?range=1h|24h|7d|90d` returns them; in the node details, the **1h / 24h / 7d / 90d** buttons above the charts switch between the last hour and the saved averages (the hover tooltip then shows the weekday and time, or the date for 90 days).
+
+**First token and Prompt.** Two more rows come from real model calls on the node, not from heartbeats: *First token* is the wait in seconds from sending a request to the first token coming back (thinking, text or a tool call), and *Prompt* is how fast llama-server read the prompt, in tokens per second. Prompt speed is only counted when a call read at least 64 new prompt tokens, because a turn that reuses the chat cache reads a few tokens and its speed means nothing. The first-token wait includes reading the prompt, so long prompts raise it; compare like with like. Both rows show a gap while the node takes no calls, and a node older than this version reports neither. Use the 90-day view to see whether a node got slower after a llama.cpp or Outpost update.
 
 **GPU temperature** is read on Linux from the GPU's hwmon sensor (AMD and Intel drivers). It shows next to the
 GPU on the card and as a chart, and turns red at 85 °C. On Linux NVIDIA cards are read with `nvidia-smi` (installed with the driver). Windows and
@@ -393,7 +395,7 @@ default and nothing changes on a cluster that never installs vLLM.
 - **Install vLLM…** downloads about 9 GB from PyPI into the node's Outpost folder (`engines/vllm/`), with `uv`
   (which the controller hands the node if it has none). Nothing else on the machine changes, and
   **Remove vLLM** deletes it. A controller in local-only mode does not install or update it.
-- **Models:** on the Models page, type a repo name under "Any model from Hugging Face" and choose
+- **Models:** on the Models page, type a repo name under **Add a model → Hugging Face** and choose
   **List files**. A repo with no GGUF files but a model folder (`config.json` and `.safetensors` weights) is
   offered as **Add for vLLM**. Only the config, tokenizer and safetensors files at the top of the repo are
   fetched: no pickle weights, no code. A model that needs code from its repo (`trust_remote_code`) is refused.

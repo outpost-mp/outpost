@@ -5,9 +5,32 @@
 let cnPending = [];       // connectors chosen before the chat exists
 let cnMine = null;        // [{id, name, tools, error}] this person may use; null = not loaded yet
 let cnAdmin = [];
+let cnOAuthOn = false;    // Settings: admins may sign connectors in with OAuth (off unless switched on)
 
 // ---- Settings card (admins) ----
 const CN_POLICY = [['ask', 'Ask each time'], ['always', 'Always'], ['off', 'Off']];
+// OAuth sign-in is for https addresses (and plain http on the controller itself).
+const cnOAuthFits = (u) => /^https:\/\//i.test(u) || /^http:\/\/(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:\d+)?(\/|$)/i.test(u);
+function cnOAuthHTML(x) {
+  const o = x.oauth || {}, id = esc(x.id);
+  if (!cnOAuthOn) return o.signed_in ? '<p class="sub">Signed in with OAuth, but OAuth sign-in is switched off above, so the sign-in is not used.</p>' : '';
+  if (!cnOAuthFits(x.url)) return '';
+  const when = o.at ? new Date(o.at).toLocaleDateString() : '';
+  const state = o.signed_in
+    ? `<p class="sub wrap">Signed in with OAuth at <b>${esc(o.host || '')}</b>${o.by ? ` by ${esc(o.by)}` : ''}${when ? `, ${esc(when)}` : ''}. The sign-in is stored encrypted and is sent only to this connector.</p>
+      <div class="btns u3"><button type="button" data-cn-act="oauth-out" data-id="${id}" data-name="${esc(x.name)}">Sign out</button></div>`
+    : `${o.need ? `<p class="sub wrap cn-bad">${esc(o.need)} Sign in again.</p>` : ''}
+      <div class="btns u3"><button type="button" data-cn-act="oauth-in" data-id="${id}" data-name="${esc(x.name)}">Sign in with OAuth</button></div>`;
+  return `<div class="cn-oauth">${state}
+    <details class="cn-add"><summary>Client ID (only if the sign-in service asks for one)</summary>
+      <p class="sub wrap">Most sign-in services register Outpost by themselves. If this one does not, register an app there by hand with the return address <code>${esc(location.origin)}/api/connectors/oauth/callback</code>, then type the client ID it gives you. Saving a client ID signs the connector out.</p>
+      <div class="row2">
+        <div><label>Client ID<input data-cn-cid="${id}" value="${esc(o.client_id || '')}" autocomplete="off" spellcheck="false"></label></div>
+        <div><label>Client secret (optional)<input data-cn-csec="${id}" type="password" placeholder="${o.has_secret ? 'Saved; type a new one to replace it' : ''}" autocomplete="off"></label></div>
+      </div>
+      <div class="btns u3"><button type="button" data-cn-act="oauth-client" data-id="${id}">Save client ID</button></div>
+    </details></div>`;
+}
 function cnRender() {
   const host = $('cn-list');
   if (!host) return;
@@ -22,6 +45,7 @@ function cnRender() {
       <label class="check"><input type="checkbox" data-cn-everyone="${esc(x.id)}"${x.everyone ? ' checked' : ''}> Everyone may use this connector (default: admins only)</label>
       ${x.has_header ? `<p class="sub">Sends the header <code>${esc(x.header_name || '')}</code> (value hidden). Type a new one below to replace it.</p>` : ''}
       <div class="btns u3"><input data-cn-hval="${esc(x.id)}" type="password" placeholder="${x.has_header ? 'New header value' : 'Header value'}" autocomplete="off" aria-label="Header value"><button type="button" data-cn-act="header" data-id="${esc(x.id)}">Save header</button></div>
+      ${cnOAuthHTML(x)}
       <div class="cn-tools">${tools || '<p class="sub">The server listed no tools.</p>'}</div>
       <div class="btns u3"><button type="button" data-cn-act="refresh" data-id="${esc(x.id)}">Refresh tools</button><button type="button" class="danger" data-cn-act="remove" data-id="${esc(x.id)}" data-name="${esc(x.name)}">Remove</button></div>
     </details>`;
@@ -29,7 +53,12 @@ function cnRender() {
 }
 async function cnLoadAdmin() {
   if (!$('cn-list') || (typeof me !== 'undefined' && me && me.role && me.role !== 'admin')) return;
-  try { cnAdmin = await api('/api/connectors'); cnRender(); } catch (e) { /* not an admin, or none yet */ }
+  try {
+    const [list, st] = await Promise.all([api('/api/connectors'), api('/api/settings')]);
+    cnAdmin = list; cnOAuthOn = !!st.connector_oauth;
+    if ($('cn-oauth-on')) $('cn-oauth-on').checked = cnOAuthOn;
+    cnRender();
+  } catch (e) { /* not an admin, or none yet */ }
 }
 function cnKeep(id, view) { const i = cnAdmin.findIndex((x) => x.id === id); if (i >= 0) cnAdmin[i] = view; else cnAdmin.push(view); cnMine = null; cnRender(); }
 if ($('cn-add')) {
@@ -42,6 +71,15 @@ if ($('cn-add')) {
       toast(v.error ? 'Added, but the server did not answer: ' + v.error : `Added with ${v.tools.length} tools. Each one asks first.${v.warning ? ' ' + v.warning : ''}`, v.warning ? 8000 : 5000);
     } catch (e) { toast(e.message, 5000); }
   };
+  $('cn-oauth-on').addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    try {
+      const st = await post('/api/settings', { connector_oauth: on });
+      if (typeof settings !== 'undefined') settings = st;
+      cnOAuthOn = !!st.connector_oauth; cnRender();
+      toast(cnOAuthOn ? 'OAuth sign-in for connectors is on' : 'OAuth sign-in for connectors is off; saved sign-ins are not used', 4000);
+    } catch (err) { toast(err.message, 5000); e.target.checked = cnOAuthOn; }
+  });
   $('cn-card').addEventListener('change', async (e) => {
     const pol = e.target.closest('[data-cn-policy]'), ev = e.target.closest('[data-cn-everyone]');
     try {
@@ -59,6 +97,20 @@ if ($('cn-add')) {
         const x = cnAdmin.find((y) => y.id === id) || {};
         const v = await post('/api/connectors/' + encodeURIComponent(id), { header_name: x.header_name || 'Authorization', header_value: inp.value });
         cnKeep(id, v); toast(inp.value ? 'Header saved' : 'Header removed', 3000);
+      } else if (act === 'oauth-in') {
+        const r = await post(`/api/connectors/${encodeURIComponent(id)}/oauth/start`, {});
+        if (!(await askConfirm(`Sign in to "${b.dataset.name}" at ${r.host}? Your browser opens that page and comes back here afterwards. Check that the address is the one you expect before you type a password there; Outpost never sees it.`, { ok: 'Continue' }))) return;
+        location.href = r.url;
+      } else if (act === 'oauth-out') {
+        if (!(await askConfirm(`Sign "${b.dataset.name}" out? Outpost forgets its sign-in. To end the access on the other side too, remove Outpost in that service's own settings.`, { ok: 'Sign out' }))) return;
+        const v = await post(`/api/connectors/${encodeURIComponent(id)}/oauth/signout`, {});
+        cnKeep(id, v); toast('Signed out', 3000);
+      } else if (act === 'oauth-client') {
+        const cid = document.querySelector(`[data-cn-cid="${CSS.escape(id)}"]`).value, sec = document.querySelector(`[data-cn-csec="${CSS.escape(id)}"]`).value;
+        const body = { oauth_client_id: cid };
+        if (sec || !cid) body.oauth_client_secret = sec;
+        const v = await post('/api/connectors/' + encodeURIComponent(id), body);
+        cnKeep(id, v); toast(cid ? 'Client ID saved' : 'Client ID removed', 3000);
       } else if (act === 'remove') {
         if (!(await askConfirm(`Remove the connector "${b.dataset.name}"? Chats that used it stop seeing its tools.`, { ok: 'Remove', danger: true }))) return;
         await api('/api/connectors/' + encodeURIComponent(id), { method: 'DELETE' });

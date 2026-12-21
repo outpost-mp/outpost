@@ -3,7 +3,7 @@ package main
 // Priority between coding tasks and picture work on the same cluster.
 //   - A node that is rendering a picture or clip is not handed coding calls
 //     (the renderer and llama-server would fight over its memory).
-//   - Settings → Pictures can also hold back all new picture work while any
+//   - Settings → Images can also hold back all new picture work while any
 //     coding task is working, so a long video render cannot starve a task.
 // Pictures already rendering are never interrupted.
 

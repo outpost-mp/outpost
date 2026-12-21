@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// "load X on node" from chat: names from the catalog, the plan, and when a typed /load still asks.
+
+func TestFindLoadModelLibraryThenCatalog(t *testing.T) {
+	c := switchCtl(bigCPU(), "")
+	id := "qwen2.5-coder-7b-q4km"
+	if pk, why := c.findLoadModel(id); pk == nil || !pk.catalog || !pk.direct || pk.bytes == 0 {
+		t.Fatalf("catalog pick: %+v (%s)", pk, why)
+	}
+	if pk, why := c.findLoadModel("qwen"); pk != nil || !strings.Contains(why, "more than one catalog model") {
+		t.Fatalf("ambiguous: %+v %q", pk, why)
+	}
+	if pk, why := c.findLoadModel("no-such-model-xyz"); pk != nil || !strings.Contains(why, "library or the catalog") {
+		t.Fatalf("unknown: %+v %q", pk, why)
+	}
+	libModel(c, id, false)
+	if pk, why := c.findLoadModel(id); pk == nil || pk.catalog || pk.direct {
+		t.Fatalf("library pick: %+v (%s)", pk, why)
+	}
+	// The library wins: a short name that matches one library model loads it, not a catalog look-alike.
+	if pk, _ := c.findLoadModel("qwen"); pk == nil || pk.name != id {
+		t.Fatalf("library first: %+v", pk)
+	}
+}
+
+func TestPlanNamedLoadAndNote(t *testing.T) {
+	c := switchCtl(bigCPU(), "old-model")
+	c.nodes["n"].ChatSwitch = bp(false) // a named load does not need Auto switching allowed
+	pk, _ := c.findLoadModel("qwen2.5-coder-7b-q4km")
+	p, why := c.planNamedLoad("n", pk)
+	if p == nil || !p.Download || p.Prev != "old-model" || len(p.Removals) != 0 {
+		t.Fatalf("plan: %+v (%s)", p, why)
+	}
+	note := loadNote(p, pk)
+	if !strings.Contains(note, "added to the library") || !strings.Contains(note, "Hugging Face") || !strings.Contains(note, "replaces what is loaded there now (old-model)") {
+		t.Fatalf("note: %q", note)
+	}
+	// No room and nothing that may go: refused with a reason, never a plan that would fail.
+	c.nodes["n"].Hello.ModelsFreeBytes = 1 << 20
+	if p, why := c.planNamedLoad("n", pk); p != nil || !strings.Contains(why, "no room") {
+		t.Fatalf("full disk: %+v %q", p, why)
+	}
+}
+
+func TestTypedLoadAsksWhenItDownloadsOrReplaces(t *testing.T) {
+	c, a, _ := clusterFixture(t)
+	c.nodes["n"].Hello = bigCPU()
+	c.catShapes = fakeCatalogShapes()
+	req := httptest.NewRequest("POST", "/", nil)
+	// A catalog model while m is loaded: download and replace, so even the typed command asks. Skip = nothing done.
+	card := answerCard(t, c, a, "no")
+	out := c.runCommand(req, a, "/load qwen2.5-coder-7b-q4km on gpu-box")
+	got := <-card
+	if out != actionDeclined || !strings.Contains(got, "Load a model on gpu-box?") || !strings.Contains(got, "Qwen") {
+		t.Fatalf("out %q, card %q", out, got)
+	}
+	c.mu.Lock()
+	_, added := c.models["qwen2.5-coder-7b-q4km"]
+	c.mu.Unlock()
+	if added {
+		t.Fatal("a skipped load added the model to the library")
+	}
+	if out := c.runCommand(req, a, "/load qwen2.5-coder-7b-q4km"); !strings.HasPrefix(out, "Usage: /load") {
+		t.Fatalf("no node: %q", out)
+	}
+	// Already on the disk and nothing loaded: the typed command is the OK, no card.
+	c.lastHB["n"].LoadedModel = ""
+	c.models["m"].Ctx = 4096
+	c.nodes["n"].Hello.Models = []ModelInfo{{Name: "m", Bytes: 2e9}}
+	plan, why := c.planNamedLoad("n", &loadPick{name: "m", label: "Model M", bytes: 2e9})
+	if plan == nil || plan.Download || plan.Prev != "" {
+		t.Fatalf("on-disk plan: %+v (%s)", plan, why)
+	}
+	c.rtCache = &runtimeCache{}
+	ct := c.newClusterTools(a.ID, true, "")
+	ct.asked = true
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // a card would return at once as not approved
+	if out, _ := ct.loadModel(ctx, "Model M", "gpu-box"); !strings.HasPrefix(out, "Started loading Model M") {
+		t.Fatalf("a typed load of a model on disk asked: %q", out)
+	}
+}
+
+func TestLoadCommandRunsInTheBackground(t *testing.T) {
+	c, a, _ := clusterFixture(t)
+	req := httptest.NewRequest("POST", "/", nil)
+	c.appendCommand(req, a, "/load no-such-model-xyz on gpu-box")
+	for i := 0; i < 200; i++ {
+		a.mu.Lock()
+		n, busy := len(a.Messages), a.Busy
+		a.mu.Unlock()
+		if n == 2 && busy == "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.Messages) != 2 || a.Busy != "" || a.cancel != nil {
+		t.Fatalf("messages %d, busy %q", len(a.Messages), a.Busy)
+	}
+	if m := a.Messages[1]; m.Cmd != "/load" || !strings.Contains(m.Text, "library or the catalog") {
+		t.Fatalf("answer: %+v", m)
+	}
+}

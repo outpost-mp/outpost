@@ -35,13 +35,16 @@ func (c *Controller) authImages(h http.HandlerFunc) http.HandlerFunc {
 		c.mu.Lock()
 		if ck, err := r.Cookie("outpost_session"); err == nil {
 			if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
-				session = true
+				session = c.sessionUserLocked(ck.Value) != nil // not for an account that is gone or disabled
 			}
 		}
 		tok := -1
 		scope := ""
 		if !session {
-			if tok = c.bearerAPIToken(r); tok >= 0 {
+			if tok = c.bearerAPIToken(r); tok >= 0 && c.tokenUserLocked(&c.apiTokens[tok]) == nil {
+				tok = -1
+			}
+			if tok >= 0 {
 				scope = c.apiTokens[tok].Scope
 				if time.Since(c.apiTokens[tok].LastUsed) > time.Minute {
 					c.apiTokens[tok].LastUsed = time.Now()
@@ -60,7 +63,7 @@ func (c *Controller) authImages(h http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 			if !c.imageAPIOn() {
-				oaiError(w, 403, "invalid_request_error", "the image API is off; turn it on under Settings → Pictures")
+				oaiError(w, 403, "invalid_request_error", "the image API is off; turn it on under Settings → Images")
 				return
 			}
 		}

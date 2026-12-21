@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -1142,6 +1143,10 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 		}}, emit, prog, tool)
 }
 
+// minPromptForSpeed is the fewest newly read prompt tokens whose reading speed is kept: a turn that reuses
+// the cache and reads a dozen new tokens gives a speed that says nothing about the node.
+const minPromptForSpeed = 64
+
 // chatStreamOpts is what readChatStream needs to know about the request it reads the answer of.
 type chatStreamOpts struct {
 	model       string
@@ -1166,9 +1171,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 	cacheSource := "not reported"
 	var text strings.Builder
 	var calls []WireToolCall
-	var firstTok time.Time
-	reasonN, thinkCut := 0, false // thinking chunks seen (about one token each); budget spent
-	var think strings.Builder     // the thinking text, kept with the answer (capped)
+	var firstTok, firstAny time.Time // first answer text; first token of any kind (the wait the person sees)
+	reasonN, thinkCut := 0, false    // thinking chunks seen (about one token each); budget spent
+	var think strings.Builder        // the thinking text, kept with the answer (capped)
 	var thinkStart, thinkEnd time.Time
 	sc := bufio.NewScanner(body)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
@@ -1210,8 +1215,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 			// llama-server's timings block (final chunk): cache_n is the prompt
 			// tokens reused, prompt_n the ones it had to read.
 			Timings *struct {
-				CacheN  int `json:"cache_n"`
-				PromptN int `json:"prompt_n"`
+				CacheN    int     `json:"cache_n"`
+				PromptN   int     `json:"prompt_n"`
+				PromptTPS float64 `json:"prompt_per_second"`
 			} `json:"timings"`
 		}
 		if json.Unmarshal([]byte(data), &chunk) != nil {
@@ -1228,6 +1234,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		for _, c := range chunk.Choices {
 			if c.Delta.Reasoning == nil {
 				c.Delta.Reasoning = c.Delta.Reasoning2
+			}
+			if firstAny.IsZero() && ((c.Delta.Reasoning != nil && *c.Delta.Reasoning != "") || (c.Delta.Content != nil && *c.Delta.Content != "") || len(c.Delta.ToolCalls) > 0) {
+				firstAny = time.Now()
 			}
 			if c.Delta.Reasoning != nil && *c.Delta.Reasoning != "" {
 				emit(true, *c.Delta.Reasoning)
@@ -1272,6 +1281,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 			cancelReq() // stop generating; the caller asks again without thinking
 			break
 		}
+		if t := chunk.Timings; t != nil && t.PromptN >= minPromptForSpeed && t.PromptTPS > 0 {
+			out.PromptTPS = math.Round(t.PromptTPS*10) / 10
+		}
 		if t := chunk.Timings; t != nil && t.CacheN > 0 {
 			out.CachedTokens, cacheSource = t.CacheN, "timings"
 			if out.PromptTokens == 0 {
@@ -1310,6 +1322,9 @@ func readChatStream(outer, ctx context.Context, cancelReq context.CancelFunc, bo
 		if w.Function.Name != "" {
 			out.ToolCalls = append(out.ToolCalls, w)
 		}
+	}
+	if !firstAny.IsZero() && !o.start.IsZero() {
+		out.FirstTokenMS = max(1, int(firstAny.Sub(o.start).Milliseconds()))
 	}
 	if !firstTok.IsZero() && out.OutputTokens > 1 {
 		if d := time.Since(firstTok).Seconds(); d > 0 {

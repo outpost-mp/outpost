@@ -751,8 +751,10 @@ type InferenceOutput struct {
 	TokensPerSec float64        `json:"tokens_per_s"`
 	Model        string         `json:"model"`
 	ToolCalls    []WireToolCall `json:"tool_calls,omitempty"`
-	Reasoning    string         `json:"reasoning,omitempty"` // a thinking model's thinking text (never sent back to a model)
-	ThinkSecs    int            `json:"think_s,omitempty"`   // about how long it thought
+	Reasoning    string         `json:"reasoning,omitempty"`      // a thinking model's thinking text (never sent back to a model)
+	ThinkSecs    int            `json:"think_s,omitempty"`        // about how long it thought
+	FirstTokenMS int            `json:"first_token_ms,omitempty"` // from sending the request to the first streamed token (thinking, text or a tool call); 0 = not measured
+	PromptTPS    float64        `json:"prompt_tps,omitempty"`     // prompt reading speed llama-server reported, when it read enough new tokens to mean something
 }
 
 // NodePause is "node.pause": the web UI's Pause menu on a node card.

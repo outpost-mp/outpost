@@ -583,6 +583,9 @@ func (c *Controller) freeControllerCopy(nodeID, name string) {
 			stored = false
 		}
 	}
+	if _, rel := c.releasing[name]; rel || c.modelServes[name] > 0 { // a file still streaming, or a release that frees it itself (model_release_guard.go)
+		stored = false
+	}
 	c.mu.Unlock()
 	if keep || !stored || !c.nodeHasModel(nodeID, name) {
 		return

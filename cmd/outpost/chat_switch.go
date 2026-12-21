@@ -766,6 +766,22 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 		c.recordLoad(plan)
 		return nil
 	}
+	if err := c.removeForRoom(ctx, plan); err != nil {
+		return err
+	}
+	lctx, cancel := context.WithTimeout(ctx, chatLoadTimeout)
+	defer cancel()
+	if err := c.loadForTask(lctx, plan.Node, plan.Model); err != nil {
+		return err
+	}
+	c.chatSw.noteSwitch(plan.Node)
+	c.chatSw.touch(plan.Node, plan.Model)
+	c.recordLoad(plan)
+	return nil
+}
+
+// removeForRoom removes the models a plan names from its node's disk, one at a time.
+func (c *Controller) removeForRoom(ctx context.Context, plan *chatLoadPlan) error {
 	for _, r := range plan.Removals {
 		c.setNodeOp(plan.Node, OpStatus{Op: "model.remove", Target: r.Name, State: "removing"})
 		c.mu.Lock()
@@ -783,14 +799,6 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 		c.chatSw.noteRemoval(plan.Node)
 		c.recordPlace(PlaceEvent{Node: plan.Node, Action: "remove", Model: r.Name, Label: r.Label, Why: "room for " + plan.Label})
 	}
-	lctx, cancel := context.WithTimeout(ctx, chatLoadTimeout)
-	defer cancel()
-	if err := c.loadForTask(lctx, plan.Node, plan.Model); err != nil {
-		return err
-	}
-	c.chatSw.noteSwitch(plan.Node)
-	c.chatSw.touch(plan.Node, plan.Model)
-	c.recordLoad(plan)
 	return nil
 }
 

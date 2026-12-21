@@ -100,6 +100,8 @@ func (c *Controller) taskShareRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/tasks/{id}/shares", c.auth(c.handleListShares))
 	mux.HandleFunc("POST /api/tasks/{id}/shares", c.authSession(c.handleCreateShare)) // not with a script token
 	mux.HandleFunc("DELETE /api/tasks/{id}/shares/{sid}", c.authSession(c.handleRevokeShare))
+	mux.HandleFunc("GET /act/{token}", c.handleActPage) // notify_actions.go: the code in the path is the proof, like a share link
+	mux.HandleFunc("POST /act/{token}", c.handleActDo)
 	mux.HandleFunc("GET /share/{token}", c.handleSharePage)
 	mux.HandleFunc("GET /share/{token}/file", c.handleShareFile)
 	mux.HandleFunc("GET /share/{token}/download", c.handleShareDownload)
