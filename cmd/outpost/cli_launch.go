@@ -44,8 +44,8 @@ const launchMinCtx = 32768
 
 const launchTokenVar = "OUTPOST_LAUNCH_TOKEN"
 
-// codexLocalReady: Codex needs /v1/responses for --local.
-const codexLocalReady = false
+// codexLocalReady: Codex needs /v1/responses for --local (openai_responses.go).
+const codexLocalReady = true
 
 // launchNote is added to Claude Code's system prompt in the default mode, so it knows when to use the cluster.
 const launchNote = "The outpost MCP server runs work on the user's own machines with local models, for free. " +

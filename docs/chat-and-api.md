@@ -530,6 +530,17 @@ tools (Anthropic's web search, code execution and so on) are ignored, and
 need to trust the controller's certificate (`NODE_EXTRA_CA_CERTS`) unless you installed your own.
 Claude Code sends a long system prompt and many tools, so only large local models do well with it.
 
+**OpenAI Responses API** at `https://<controller>:8443/v1/responses`, for tools that speak only this newer API,
+such as OpenAI's Codex CLI. The same tokens as `/v1` (Chat only or Full access) and the same `model` names
+(`auto` or a loaded model). `instructions` and `input` (a string, or message, `function_call`,
+`function_call_output`, `custom_tool_call` and `custom_tool_call_output` items, with text and base64 image
+parts), `function` and `custom` tools, `tool_choice`, `max_output_tokens`, `temperature`, `top_p`,
+`text.format` (JSON object or JSON schema), `previous_response_id` and `store` (kept in controller memory for 24
+hours, as on chat completions) and streaming (the API's `response.*` events) are translated to the same
+inference call. Thinking text is left out, `reasoning.effort` `none` or `minimal` asks a thinking model not to
+think, and hosted tools (web search, file search, computer use, code interpreter, shell) are ignored. There is no
+`GET` or `DELETE` of a stored response.
+
 **Ollama API** at `https://<controller>:8443/ollama`: `/api/chat` and `/api/generate` (streamed as
 newline-delimited JSON unless `"stream": false`, with `options` for temperature, top_p, seed, num_predict
 and stop, `format` for JSON output, images and tools), `/api/tags` and `/api/ps` (the loaded models plus
@@ -541,7 +552,7 @@ and `delete` are refused, because models are managed on the Models page. The app
 (for example `http://localhost:3000`, one per line, at most 20). Listed origins get CORS headers on
 `/v1`, `/anthropic` and `/ollama`; nothing else on the controller changes.
 
-**Untested:** real Claude Code, real Ollama clients and real models with these APIs; tested only
+**Untested:** real Claude Code, real Codex, real Ollama clients and real models with these APIs; tested only
 against the fake node in the unit tests.
 
 ### Outpost as an MCP server (Claude Code, Claude Desktop)
@@ -846,10 +857,9 @@ your chat list in the web UI. The MCP server is for admins, so this needs an adm
 access) token.
 
 `--local` runs the tool itself on a cluster model instead: Claude Code through the Anthropic API, opencode through
-the OpenAI API. It needs a **Chat only** (or Full access) token. Before starting, it warns when no model is loaded,
+the OpenAI API, Codex through the Responses API. It needs a **Chat only** (or Full access) token. Before starting, it warns when no model is loaded,
 when `--model` names one that is not loaded, or when the model's context is under 32K tokens (Claude Code's own
-prompt and tools take about 20K, so load the model with `--ctx 65536` or more). Codex reaches models only through
-OpenAI's Responses API, which Outpost does not serve yet, so `outpost launch codex --local` refuses.
+prompt and tools take about 20K, so load the model with `--ctx 65536` or more).
 
 The token is read from the environment only, narrowest first: `OUTPOST_MCP_TOKEN` (or `OUTPOST_CHAT_TOKEN` with
 `--local`), then `OUTPOST_TOKEN`. If it falls back to a Full access `OUTPOST_TOKEN`, launch says so, because the tool
@@ -861,7 +871,7 @@ at it, unless you set those yourself. Nothing is changed in the tools' own setti
 that run only. `launch` exits with the tool's own exit code.
 
 **Untested:** real Claude Code, Codex and opencode. The settings follow each tool's documentation (Claude Code's
-`--mcp-config` with `${VAR}` in headers, Codex's `-c mcp_servers...` and `bearer_token_env_var`, opencode's
+`--mcp-config` with `${VAR}` in headers, Codex's `-c mcp_servers...`, `bearer_token_env_var` and `model_providers` with `wire_api = "responses"`, opencode's
 `OPENCODE_CONFIG_CONTENT` with `{env:VAR}`), checked with `--dry-run` and Go tests only; Windows and macOS terminals.
 
 `ask` sends one message to `/v1/chat/completions` (the model `auto` unless `--model` names one from `GET /v1/models`) and prints the answer as it streams. Up to 1 MB of piped or redirected input is added below the prompt; with no prompt, the piped input is the prompt. In a script whose stdin is a pipe that stays open (a `while read` loop, some terminals on Windows), add `--no-stdin`. Nothing is saved on the controller: use the Chat page for a conversation. `--think` also prints a thinking model's reasoning to stderr. Exit codes: 0 answered, 1 the model or node failed, 3 token or connection, 4 `--timeout` (default 10 minutes).
