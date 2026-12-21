@@ -38,6 +38,12 @@ def _node(lab, name):
     for n in st.get("nodes") or []:
         if (n.get("name") or "").lower() == name.lower():  # node names are matched without case
             return n, st
+    # The runner workflows default to the machine's hostname, which need not be the node's name in Outpost
+    # (a Mac named "Mac-mini" whose LocalHostName is "example-Mac-mini"): fall back to the hostname it reported.
+    short = name.split(".")[0].lower()
+    for n in st.get("nodes") or []:
+        if ((n.get("hello") or {}).get("hostname") or "").split(".")[0].lower() == short:
+            return n, st
     return None, st
 
 
