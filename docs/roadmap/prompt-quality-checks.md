@@ -1,0 +1,15 @@
+---
+title: Prompt quality checks on real models
+status: Built (this PR); the new probes have not yet run on a real model
+size: M
+release: 1.0
+checks: prompts.tools, prompts.planner, prompts.edit, prompts.worker, prompts.review, prompts.memory
+---
+A repeatable test set that scores the built-in prompts on the models the cluster has loaded, so a prompt change cannot quietly make answers worse (job spec J-9 of the 2026-12-05 review; follows `local-model-prompt-tuning` and `prompt-tuning-lab-round`).
+
+- **What is scored.** Six prompts, each by plain rules with no judge model (`testing/prompt_eval.py`): chat cluster tools (`clusterSystem` and the tool list: right first tool on 30 questions), the planner (`plannerSystem`: valid plan first try on 20 requests, and the median time), the agent fixer (`agentFixSystem`: a valid first `edit_file` on 5 bugs), and, new, the subtask worker (`workerSystem` with the answer skeleton: a block for every assigned file and no other, Python and JSON parse, the asked-for names present, no "rest unchanged"), peer review (`reviewSystem`: `<<<OK>>>` for 3 correct subtasks, a real fix for 3 buggy ones) and memory suggestions (`memorySuggestSystem`: NONE for passing remarks, known facts and secrets, a fact otherwise). Model-written code is parsed, never run. Calls use the app's temperatures and a fixed seed, so a rerun on the same build gives the same answers.
+- **Prompts can't change unnoticed.** `testing/prompts/shipped.json` holds the six prompts and the cluster tool list as the build ships them; `TestShippedPrompts` (`cmd/outpost/prompt_shipped_test.go`) fails in CI until it is regenerated (`OUTPOST_UPDATE_PROMPTS=1 go test ./cmd/outpost -run TestShippedPrompts`), so every prompt edit shows in the PR diff, and the eval always reads the shipped wording instead of copying it out of Go source. The old hand-copied `testing/prompts/tools.json` had already drifted (no `estimate_speed`, older descriptions) and is gone.
+- **Baselines.** `testing/prompts/baseline.json` keeps scores per model id with a short hash of each prompt measured and the date. A run fails when a score falls more than 5 points (one case in twenty) below the baseline; times and token counts are reported, never failed; the output names the prompts that changed since the baseline.
+- **Lab stage.** New features-stage tier `prompts` (read-only, hand-started, refused on a schedule): Gitea Lab workflow with stages `features`, tiers `prompts`, rows `prompt-quality-checks`. Each check runs one probe on every loaded chat model (`OUTPOST_LAB_PROMPT_MODELS` narrows it) and writes `prompt-scores.json`, which the workflow prints; `python3 testing/prompt_eval.py --save-baseline --from prompt-scores.json` keeps it. By hand: `python3 testing/prompt_eval.py [probe|all] [--model ID]`.
+
+**Untested:** the worker, review and memory probes and the lab tier against real models (no lab access from the build box); the first lab run should save baselines for each model. Whether llama.cpp gives identical answers for the same seed across a node restart is assumed, not checked.
