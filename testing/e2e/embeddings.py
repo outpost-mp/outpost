@@ -54,6 +54,7 @@ async def main():
             row = pg.locator("tr", has_text="Nomic Embed Text v1.5 (test stub)").first
             assert "Embedding" in await row.inner_text()
             assert "Load on" not in await row.inner_text(), "an embedding model has no Load button"
+            await pg.click("[data-cat-filter=all]")  # the catalog opens on "Fits my nodes"; this row needs the whole list
             if await pg.locator("[data-act=cat-all]").count(): await pg.click("[data-act=cat-all]")  # the catalog shows ten rows until Show all
             cat = pg.locator(".cat-row", has_text="Qwen3 Embedding").first
             await cat.scroll_into_view_if_needed()

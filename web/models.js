@@ -136,15 +136,17 @@ function renderModels() {
     // not suggested: what fits an online node first
     return (catFits(b.id).some((f) => f.fit !== 'no') ? 1 : 0) - (catFits(a.id).some((f) => f.fit !== 'no') ? 1 : 0);
   });
+  // The default view is what fits the online nodes; with none online there is nothing to size against, so it shows everything.
+  const cf = catFilter === 'fits' && !onlineN ? 'all' : catFilter;
   const q = catQuery.trim().toLowerCase();
   const shown = order.filter((c) => {
     const fits = catFits(c.id);
-    if (catFilter === 'fits' && !fits.some((f) => f.fit !== 'no')) return false;
-    if (catFilter === 'vram' && !fits.some((f) => f.fit === 'vram')) return false;
-    if (catFilter === 'vision' && !c.mmproj) return false;
+    if (cf === 'fits' && !fits.some((f) => f.fit !== 'no')) return false;
+    if (cf === 'vram' && !fits.some((f) => f.fit === 'vram')) return false;
+    if (cf === 'vision' && !c.mmproj) return false;
     return !q || `${c.label} ${c.for} ${c.notes}`.toLowerCase().includes(q);
   });
-  document.querySelectorAll('[data-cat-filter]').forEach((b) => b.classList.toggle('on', b.dataset.catFilter === catFilter));
+  document.querySelectorAll('[data-cat-filter]').forEach((b) => b.classList.toggle('on', b.dataset.catFilter === cf));
   const catRow = (c) => {
     const m = have[c.id];
     const fits = catFits(c.id), ok = fits.filter((f) => f.fit !== 'no'), vr = fits.filter((f) => f.fit === 'vram');
@@ -165,9 +167,9 @@ function renderModels() {
   };
   // A long catalog (40 models) made this page over 4,000 px tall: the best ten show, the rest are one click away.
   // A search or a filter always shows everything it matches.
-  const cut = !catAll && !q && catFilter === 'all' && shown.length > CAT_FIRST ? shown.length - CAT_FIRST : 0;
+  const cut = !catAll && !q && cf === 'all' && shown.length > CAT_FIRST ? shown.length - CAT_FIRST : 0;
   const more = cut ? `<div class="cat-more"><button class="small" data-act="cat-all">Show all ${shown.length} models</button><span class="sub">${cut} more, sorted by what fits your nodes</span></div>` : '';
-  setHTML('catalog', shown.length ? `<div class="cat-rows">${(cut ? shown.slice(0, CAT_FIRST) : shown).map(catRow).join('')}</div>${more}` : `<div class="empty">${onlineN || catFilter === 'all' || catFilter === 'vision' ? 'No models match.' : 'No nodes are online, so nothing can be sized.'}</div>`);
+  setHTML('catalog', shown.length ? `<div class="cat-rows">${(cut ? shown.slice(0, CAT_FIRST) : shown).map(catRow).join('')}</div>${more}` : `<div class="empty">${cf === 'fits' ? 'Nothing in the catalog fits your online nodes. Pick <b>All</b> to see every model.' : onlineN || cf === 'all' || cf === 'vision' ? 'No models match.' : 'No nodes are online, so nothing can be sized.'}</div>`);
   // Hardware advisor: bigger models the cluster cannot run well yet and what would change that (advisor.go).
   const adv = models.advice || [];
   setHTML('advisor-card', !adv.length ? '' : `<details class="card advisor"><summary><b>What would unlock more</b> <span class="sub">${adv.length} bigger model${adv.length > 1 ? 's' : ''} your nodes cannot run well yet</span></summary>
@@ -178,7 +180,7 @@ function renderModels() {
     `<div class="table-wrap"><table><thead><tr><th>Build</th><th>For</th><th>Size</th><th>Downloaded</th></tr></thead><tbody>${rts.map((r) => `<tr><td>${esc(r.build)}</td><td>${esc(r.variant)}</td><td>${bytes(r.bytes)}</td><td>${ago(r.downloaded)}</td></tr>`).join('')}</tbody></table></div>`);
 }
 let hfRepo = '', hfGroups = [];
-let catFilter = 'all', catQuery = '', catAll = false;
+let catFilter = 'fits', catQuery = '', catAll = false;
 const CAT_FIRST = 10;
 // Add a model: one section with four ways in. Only the chosen one is drawn, so the library stays near the top
 // of the page; ＋ Add model in the page heading jumps here.
