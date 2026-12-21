@@ -13,7 +13,7 @@ import (
 func TestCallCapturesAreOffByDefault(t *testing.T) {
 	c := stubController(t, "", "", "")
 	c.settings = defaultSettings()
-	c.recordCapture(context.Background(), "n", "Chat", InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "secret"}}}, &InferenceOutput{Text: "hi"}, nil)
+	c.recordCapture(chatCtx(), "n", "Chat", InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "secret"}}}, &InferenceOutput{Text: "hi"}, nil)
 	if len(c.captures.list) != 0 {
 		t.Fatal("a call was kept with the switch off")
 	}
@@ -53,7 +53,7 @@ func TestCallCapturesRingLifeAndOff(t *testing.T) {
 	c := stubController(t, "", "", "")
 	c.settings.KeepCalls = 10
 	for i := 0; i < 15; i++ {
-		c.recordCapture(context.Background(), "n", "Chat", InferenceSpec{}, nil, errors.New("boom"))
+		c.recordCapture(chatCtx(), "n", "Chat", InferenceSpec{}, nil, errors.New("boom"))
 	}
 	if len(c.captures.list) != 10 {
 		t.Fatalf("ring holds %d", len(c.captures.list))
@@ -89,7 +89,7 @@ func TestCallCapturesCutVeryLongText(t *testing.T) {
 	c := stubController(t, "", "", "")
 	c.settings.KeepCalls = 10
 	big := strings.Repeat("x", captureMaxBytes)
-	c.recordCapture(context.Background(), "n", "Chat", InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: big}}}, &InferenceOutput{Text: big}, nil)
+	c.recordCapture(chatCtx(), "n", "Chat", InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: big}}}, &InferenceOutput{Text: big}, nil)
 	cp := c.captures.list[0]
 	if !cp.Cut || len(cp.Request)+len(cp.Reply.Text) > captureMaxBytes+200 || !json.Valid(cp.Request) {
 		t.Fatalf("cut %v, %d bytes", cp.Cut, len(cp.Request)+len(cp.Reply.Text))
@@ -110,5 +110,26 @@ func TestImportNeverTurnsOnCallCaptures(t *testing.T) {
 	c.cleanImportedSettingsLocked(&next, Settings{})
 	if next.KeepCalls != 0 {
 		t.Fatal("an imported file turned captures on")
+	}
+}
+
+func chatCtx() context.Context { ctx, _ := withCaptureIDs(context.Background()); return ctx }
+
+func TestCallCapturesKeepOnlyChatAnswers(t *testing.T) {
+	c := stubController(t, "", "", "")
+	c.settings.KeepCalls = 10
+	c.recordCapture(context.Background(), "n", "Task step", InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: "task text"}}}, &InferenceOutput{Text: "x"}, nil)
+	if len(c.captures.list) != 0 {
+		t.Fatal("a call with no marker (not a chat answer) was kept")
+	}
+}
+
+func TestCallCapturesKeepRoomForTheReply(t *testing.T) {
+	c := stubController(t, "", "", "")
+	c.settings.KeepCalls = 10
+	big := strings.Repeat("x", 2*captureMaxBytes)
+	c.recordCapture(chatCtx(), "n", "Chat", InferenceSpec{Messages: []ChatMessage{{Role: "user", Content: big}}}, &InferenceOutput{Text: "the answer"}, nil)
+	if r := c.captures.list[0].Reply; r == nil || r.Text != "the answer" {
+		t.Fatalf("reply lost after a long request: %+v", r)
 	}
 }

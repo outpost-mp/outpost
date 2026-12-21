@@ -407,12 +407,12 @@ self-signed, so the tool must trust it (or use your own certificate, see [Sign-i
 
 ### Keep exact prompts (admins, off by default)
 
-For working out why a model answered the way it did, an admin can turn on **Settings → Chat → Keep exact prompts** and choose to keep the last 10, 25 or 50 model calls. Each kept call holds exactly what was sent to the node (instructions, the whole conversation as the model saw it, tools and parameters) and the reply, including any thinking. Turning it on asks first.
+For working out why a model answered the way it did, an admin can turn on **Settings → Chat → Keep exact prompts** and choose to keep the last 10, 25 or 50 model calls made for chat answers (chats and project chats; tasks, the API, 3D models, chat titles and summaries are never kept, because nothing there would tell their reader). Each kept call holds exactly what was sent to the node (instructions, the whole conversation as the model saw it, tools and parameters) and the reply, including any thinking. Turning it on asks first.
 
 - **Where:** in the controller's memory only. Nothing is written to disk, a backup or a node, and a restart clears it. Pictures are kept as a short note, not their data, and a chat's cache key is never kept. A call longer than 512 KB is shortened.
 - **How long:** 24 hours, or until the ring is full. Turning the setting off removes everything kept at once. A settings file import never turns it on, and changing it is written to the audit log.
-- **Who can read it:** admins only, from the list under the setting or from **View** on an answer (`GET /api/calls` lists them without their text, `GET /api/calls/{id}` returns one).
-- **Who can tell:** every chat answer whose calls were kept shows **Exact prompt kept** under it for a day, to whoever reads the chat, including people who are not admins. Every model call is kept while it is on (chats, project chats, tasks, benchmarks), but only chat answers carry the marker.
+- **Who can read it:** admins signed in in a browser, from the list under the setting or from **View** on an answer (`GET /api/calls` lists them without their text, `GET /api/calls/{id}` returns one; API tokens are refused). Each opened call is written to the audit log.
+- **Who can tell:** every chat answer whose calls were kept shows **Exact prompt kept** under it for a day, to whoever reads the chat, including people who are not admins.
 
 ### Dictation and audio files
 

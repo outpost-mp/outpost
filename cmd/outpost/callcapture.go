@@ -8,7 +8,10 @@ package main
 //   - Short life: a capture is dropped after captureLife, and the ring holds at most the number the admin chose.
 //   - Turning the switch off drops every capture at once.
 //   - Admins only can read them (the routes are not in userAny, so scopeGate keeps everyone else out).
-//   - Visible: every answer whose calls were kept says so in its Details, to whoever owns the chat.
+//   - Visible: only chat answers' calls are kept (the context carries a captureIDs collector), and every such
+//     answer shows "Exact prompt kept" to whoever reads the chat. Tasks, the /v1 API, 3D models, titles and
+//     summaries are never kept, because they carry no marker.
+//   - Reading one is written to the audit log.
 
 import (
 	"context"
@@ -76,8 +79,11 @@ func (x *captureIDs) list() []string {
 
 // recordCapture keeps one finished (or failed) call when captures are on.
 func (c *Controller) recordCapture(ctx context.Context, node, label string, spec InferenceSpec, out *InferenceOutput, callErr error) {
-	keep := c.captureKeep()
-	if keep <= 0 {
+	ids, ok := ctx.Value(captureCtxKey{}).(*captureIDs)
+	if !ok || ids == nil {
+		return // not a chat answer: nothing would tell its reader, so it is never kept
+	}
+	if c.captureKeep() <= 0 {
 		return
 	}
 	spec.KV = nil // the chat cache's name and key stay with the chat, never in a capture
@@ -97,9 +103,10 @@ func (c *Controller) recordCapture(ctx context.Context, node, label string, spec
 	specJSON, _ := json.Marshal(spec)
 	cp := &callCapture{ID: newID("cap"), At: time.Now(), Node: c.nodeLabel(node), Label: label}
 	cp.Request = json.RawMessage(specJSON)
-	if len(specJSON) > captureMaxBytes {
-		// Too long to keep whole: keep it as a quoted, shortened string so it is still valid JSON.
-		short, _ := json.Marshal(string(specJSON[:captureMaxBytes]))
+	if len(specJSON) > captureMaxBytes*3/4 {
+		// Too long to keep whole: keep it as a quoted, shortened string so it is still valid JSON, and leave
+		// a quarter of the room for the reply.
+		short, _ := json.Marshal(string(specJSON[:captureMaxBytes*3/4]))
 		cp.Request, cp.Cut = short, true
 	}
 	if out != nil {
@@ -115,16 +122,19 @@ func (c *Controller) recordCapture(ctx context.Context, node, label string, spec
 	if callErr != nil {
 		cp.Error = callErr.Error()
 	}
-	if ids, ok := ctx.Value(captureCtxKey{}).(*captureIDs); ok && ids != nil {
-		ids.mu.Lock()
-		ids.ids = append(ids.ids, cp.ID)
-		ids.mu.Unlock()
-	}
 	s := &c.captures
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	keep := c.captureKeep() // read again under the store's lock: the switch may have gone off during the call (lock order: captures.mu, then c.mu)
+	if keep <= 0 {
+		s.mu.Unlock()
+		return
+	}
 	s.list = append(s.list, cp)
 	s.pruneLocked(keep, time.Now())
+	s.mu.Unlock()
+	ids.mu.Lock()
+	ids.ids = append(ids.ids, cp.ID)
+	ids.mu.Unlock()
 }
 
 func clipCapture(s string, n int) string {
@@ -190,6 +200,9 @@ func (c *Controller) handleCapture(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	c.captures.mu.Unlock()
+	if found != nil {
+		c.audit(r, "calls.view", found.ID+" ("+found.Label+" on "+found.Node+")")
+	}
 	if found == nil {
 		writeJSON(w, 404, map[string]string{"error": "this call is no longer kept (captures last 24 hours, and turning them off drops them)"})
 		return
