@@ -1830,6 +1830,11 @@ details.menu > summary { border: 1px solid var(--line); border-radius: 8px; padd
 .ss-hide { display: none !important; }
 ::highlight(set-q) { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; }
 #set-nav a.ss-dim { opacity: .4; }
+/* A setting changed from its default (settings.js markDefaults): a quiet marker beside its label, a dot on its section's link */
+.set-chg { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); white-space: nowrap; vertical-align: middle; }
+.set-chg-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+.set-chg .link-btn { color: var(--accent); }
+#set-nav a.chg::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
 #set-nav.ss-nav a.active { background: none; color: var(--muted); font-weight: 400; }
 #set-nav .ss-c { float: right; font-size: 11px; background: var(--tint); border-radius: 9px; padding: 0 6px; color: var(--accent); font-weight: 600; }
 .ss-none { padding: 30px 4px; color: var(--muted); }

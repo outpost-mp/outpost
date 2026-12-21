@@ -575,7 +575,8 @@ ${paneTop}
 // The controller keeps 30 s averages of each node's CPU, RAM, GPU, VRAM, GPU
 // temperature and measured speed for an hour, in memory. The Nodes page fetches
 // them every 30 s and draws sparklines in the full card.
-// The details can also show 24 hours or 7 days (5-minute averages the controller saves to disk); the choice lasts until the page is reloaded.
+// The details can also show 24 hours or 7 days (5-minute averages the controller saves to disk) or 90 days (one point a
+// day, UTC days); the choice lasts until the page is reloaded.
 let nodeHist = {}, nodeHistAt = 0, nodeHistBusy = false, histRange = '1h', histStep = 30;
 function loadNodeHistory(force) {
   if (nodeHistBusy || (!force && Date.now() - nodeHistAt < (histRange === '1h' ? 30000 : 120000))) return;
@@ -589,7 +590,7 @@ function loadNodeHistory(force) {
 }
 function setHistRange(r) {
   if (r === histRange) return;
-  histRange = r; nodeHist = {}; histStep = r === '1h' ? 30 : 300;
+  histRange = r; nodeHist = {}; histStep = r === '1h' ? 30 : r === '90d' ? 86400 : 300;
   nodeHistBusy = false; loadNodeHistory(true);
   if (page === 'nodes') renderNodes();
 }
@@ -600,6 +601,9 @@ const HIST_SERIES = {
   vram: { label: 'VRAM', unit: '%', max: () => 100 },
   temp: { label: 'GPU temp', unit: ' °C', max: () => 100, min: 20, hot: 85 },
   tps: { label: 'Speed', unit: ' tok/s', max: (pts) => Math.max(1, ...pts.map((p) => p.tps)) * 1.15 },
+  // From real model calls (newer nodes only): the wait before the first token, and how fast the prompt was read.
+  ft: { label: 'First token', unit: ' s', max: (pts) => Math.max(1, ...pts.map((p) => p.ft)) * 1.15 },
+  pp: { label: 'Prompt', unit: ' tok/s', max: (pts) => Math.max(1, ...pts.map((p) => p.pp)) * 1.15 },
 };
 function histHas(pts, key) { return pts.some((p) => p[key] >= 0); }
 // spark draws one series as an SVG line with a light fill, gaps where it was not
@@ -613,6 +617,7 @@ function spark(pts, key, h) {
   let line = '', fill = '', run = [];
   const flush = () => {
     if (!run.length) return;
+    if (run.length === 1) { const [x, y] = run[0]; run = [[Math.max(0, x - 1.5).toFixed(1), y], [Math.min(W, +x + 1.5).toFixed(1), y]]; } // a lone point (a call between idle stretches) still shows
     line += run.map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${y}`).join('');
     fill += `M${run[0][0]} ${h}` + run.map(([x, y]) => `L${x} ${y}`).join('') + `L${run[run.length - 1][0]} ${h}Z`;
     run = [];
@@ -648,7 +653,7 @@ function spark(pts, key, h) {
     const x = r.left + (Math.max(0, Math.min(1, (best.t + half - start) / (end - start)))) * r.width;
     mark.style.left = x + 'px'; mark.style.top = r.top + 'px'; mark.style.height = r.height + 'px'; mark.hidden = false;
     const when = new Date(best.t * 1000 + half * 1000);
-    tip.textContent = `${histFmt(key, best[key])} · ${histRange === '1h' ? when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : when.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
+    tip.textContent = `${histFmt(key, best[key])} · ${histRange === '1h' ? when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : histRange === '90d' ? new Date(best.t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' }) : when.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
     tip.hidden = false;
     const tw = tip.offsetWidth;
     tip.style.left = Math.max(4, Math.min(innerWidth - tw - 4, x - tw / 2)) + 'px';
@@ -658,15 +663,15 @@ function spark(pts, key, h) {
   if (typeof window !== 'undefined') window.addEventListener('scroll', hide, true);
 })();
 function histLast(pts, key) { for (let i = pts.length - 1; i >= 0; i--) if (pts[i][key] >= 0) return pts[i][key]; return -1; }
-const histFmt = (key, v) => v < 0 ? '—' : key === 'tps' ? v.toFixed(1) + HIST_SERIES[key].unit : Math.round(v) + HIST_SERIES[key].unit;
+const histFmt = (key, v) => v < 0 ? '—' : key === 'tps' || key === 'ft' ? v.toFixed(1) + HIST_SERIES[key].unit : Math.round(v) + HIST_SERIES[key].unit;
 // Full node card: every series the node reports, with its range over the hour.
 function histBox(n) {
   const pts = nodeHist[n.id] || [];
   if (!n.online) return '';
-  const sw = `<span class="hist-range" role="group" aria-label="Chart range">${[['1h', '1h'], ['24h', '24h'], ['7d', '7d']].map(([v, l]) => `<button type="button" class="pill${v === histRange ? ' on' : ''}" data-hist-range="${v}" aria-pressed="${v === histRange}">${l}</button>`).join('')}</span>`;
-  if (pts.length < 2) return `<div class="hist-box" data-hist-node="${esc(n.id)}"><div class="sub">${sw} The charts start after a minute of heartbeats (the last hour is kept in memory; longer ranges build up over time).</div></div>`;
+  const sw = `<span class="hist-range" role="group" aria-label="Chart range">${[['1h', '1h'], ['24h', '24h'], ['7d', '7d'], ['90d', '90d']].map(([v, l]) => `<button type="button" class="pill${v === histRange ? ' on' : ''}" data-hist-range="${v}" aria-pressed="${v === histRange}">${l}</button>`).join('')}</span>`;
+  if (pts.length < (histRange === '90d' ? 1 : 2)) return `<div class="hist-box" data-hist-node="${esc(n.id)}"><div class="sub">${sw} The charts start after a minute of heartbeats (the last hour is kept in memory; longer ranges build up over time).</div></div>`;
   const span = Math.round((pts[pts.length - 1].t - pts[0].t) / 60);
-  const lead = histRange === '1h' ? `Last ${span < 59 ? span + ' min' : 'hour'} · 30-second averages` : histRange === '24h' ? 'Last 24 hours · 5-minute averages' : 'Last 7 days · 5-minute averages';
+  const lead = histRange === '1h' ? `Last ${span < 59 ? span + ' min' : 'hour'} · 30-second averages` : histRange === '24h' ? 'Last 24 hours · 5-minute averages' : histRange === '7d' ? 'Last 7 days · 5-minute averages' : `Last ${pts.length} days · daily averages`;
   const rows = Object.keys(HIST_SERIES).filter((k) => histHas(pts, k)).map((k) => {
     const vs = pts.map((p) => p[k]).filter((v) => v >= 0);
     return `<div class="hist-row"><span class="k">${HIST_SERIES[k].label}</span>${spark(pts, k, 30)}<span class="v">${histFmt(k, histLast(pts, k))}${histFmt(k, Math.min(...vs)) === histFmt(k, Math.max(...vs)) ? '' : `<span class="sub"> · ${histFmt(k, Math.min(...vs))}–${histFmt(k, Math.max(...vs))}</span>`}</span></div>`;
