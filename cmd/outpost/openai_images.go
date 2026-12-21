@@ -60,7 +60,7 @@ func (c *Controller) authImages(h http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 			if !c.imageAPIOn() {
-				oaiError(w, 403, "invalid_request_error", "the image API is off; turn it on under Settings → Pictures")
+				oaiError(w, 403, "invalid_request_error", "the image API is off; turn it on under Settings → Images")
 				return
 			}
 		}

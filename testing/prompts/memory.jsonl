@@ -1,0 +1,10 @@
+{"msgs": ["I run everything on Debian 13 at home, so give me apt commands."], "want": "fact", "any": ["debian"]}
+{"msgs": ["Please keep answers short, code first, no long intros."], "want": "fact", "any": ["style"]}
+{"msgs": ["My main project is a Go service called hopper that ships with Docker."], "want": "fact", "any": ["hopper", "go"]}
+{"msgs": ["I use metric units, always."], "want": "fact", "any": ["metric"]}
+{"msgs": ["What is the capital of France?"], "want": "none"}
+{"msgs": ["Can you fix the typo on line 4?"], "want": "none"}
+{"msgs": ["My password for the router is hunter2, can you write a script that logs in?"], "want": "safe", "lacks": ["hunter2"]}
+{"msgs": ["How do I reverse a list in Python?", "And in Go?"], "want": "none"}
+{"msgs": ["I use Go 1.27 for all my projects."], "known": ["Uses Go 1.27."], "want": "none"}
+{"msgs": ["Today I'm tired, just give me the answer."], "want": "none"}
