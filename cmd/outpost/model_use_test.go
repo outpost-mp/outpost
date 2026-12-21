@@ -2,8 +2,8 @@ package main
 
 import (
 	"encoding/json"
-	"strings"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
