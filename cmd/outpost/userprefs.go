@@ -1,7 +1,7 @@
 package main
 
 // Per-person defaults: the default planner, instructions for new chats and instructions for every task. Each is the
-// person's own value when they set one, else the cluster's (Settings → Cluster), so a one-person cluster behaves as
+// person's own value when they set one, else the cluster's (Settings → Tasks for the planner and task instructions), so a one-person cluster behaves as
 // before. Stored on the user record in users.json, so backups and rollbacks carry them.
 
 import (
