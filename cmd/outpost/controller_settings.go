@@ -265,7 +265,27 @@ func (c *Controller) settingsView() map[string]any {
 	for k, x := range c.notifyView() {
 		v[k] = x
 	}
+	v["defaults"] = settingsDefaults()
 	return v
+}
+
+// settingsDefaults is what a fresh install shows for the settings the Settings page marks when they
+// differ (a quiet "Changed" with a Reset next to the field, web/settings.js). Keys and value types are those
+// of settingsView, and TestSettingsDefaultsMatchAFreshView keeps them in step.
+func settingsDefaults() map[string]any {
+	d := defaultSettings()
+	return map[string]any{
+		"default_planner": d.DefaultPlanner, "claude_model": d.ClaudeModel, "default_cap_usd": d.DefaultCapUSD,
+		"web_search": d.WebSearch, "chat_web_search": d.ChatWebSearch, "chat_cluster_tools": !d.ChatClusterToolsOff, "chat_skills": !d.ChatSkillsOff,
+		"chat_search_with": d.ChatSearchWith, "web_allow_private": d.WebAllowPrivate,
+		"auto_resume": !d.AutoResumeOff, "best_of_n": normBestOf(d.BestOfN), "agent_mode": !d.AgentOff,
+		"local_only": d.LocalOnly, "own_net": normOwnNet(d.OwnNet), "wake_for_work": d.WakeForWork, "local_node": d.LocalNode,
+		"auto_free": !d.AutoFreeOff, "pooling_enabled": d.PoolingEnabled != nil && *d.PoolingEnabled, "keep_model_copies": d.KeepModelCopies, "model_source": d.ModelSource,
+		"github_updates": !d.GitHubUpdatesOff, "github_auto_install": d.GitHubAutoInstall,
+		"sandbox": effectiveSandbox(d.Sandbox, ""), "health_amber": healthAmberOf(d), "health_red": healthRedOf(d),
+		"llama_build": d.LlamaBuild, "llama_repo": d.LlamaRepo, "kv_cache": normKVMode(d.KVCache), "idle_unload": d.IdleUnload,
+		"memory_on": !d.MemoryOff, "memory_suggest": !d.MemorySuggestOff,
+	}
 }
 
 func (c *Controller) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -296,6 +316,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		OpenRouterModel *string   `json:"openrouter_model"`
 		Notify          *struct {
 			Browser    *bool           `json:"browser"`
+			Actions    *bool           `json:"actions"`
 			NtfyURL    *string         `json:"ntfy_url"`
 			NtfyToken  *string         `json:"ntfy_token"`
 			WebhookURL *string         `json:"webhook_url"`
@@ -469,8 +490,12 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 	c.mu.Lock()
 	if nr := req.Notify; nr != nil {
 		ns := &c.settings.Notify
+		was := *ns
 		if nr.Browser != nil {
 			ns.Browser = *nr.Browser
+		}
+		if nr.Actions != nil {
+			ns.Actions = *nr.Actions
 		}
 		for _, f := range []struct {
 			in  *string
@@ -499,6 +524,9 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 				}
 				ns.Events[e.ID] = on
 			}
+		}
+		if (was.Actions && !ns.Actions) || was.NtfyURL != ns.NtfyURL || was.NtfyTokenEnc != ns.NtfyTokenEnc || was.PublicURL != ns.PublicURL {
+			c.nt.dropActs() // links already sent stop working (notify_actions.go); c.mu then actMu is the allowed order
 		}
 	}
 	if akEnc != nil {

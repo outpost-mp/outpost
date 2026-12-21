@@ -44,11 +44,11 @@ func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 		c.mu.Lock()
 		if ck, err := r.Cookie("outpost_session"); err == nil {
 			if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
-				ok = true
+				ok = c.sessionUserLocked(ck.Value) != nil // not for an account that is gone or disabled
 			}
 		}
 		if !ok {
-			if i := c.bearerAPIToken(r); i >= 0 && c.apiTokens[i].Scope != "mcp" && c.apiTokens[i].Scope != "run" {
+			if i := c.bearerAPIToken(r); i >= 0 && c.apiTokens[i].Scope != "mcp" && c.apiTokens[i].Scope != "run" && c.tokenUserLocked(&c.apiTokens[i]) != nil {
 				ok = true
 				if time.Since(c.apiTokens[i].LastUsed) > time.Minute {
 					c.apiTokens[i].LastUsed = time.Now()

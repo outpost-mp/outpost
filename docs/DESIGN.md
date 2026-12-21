@@ -56,7 +56,7 @@ All of these exist in `web/style.css`. Reuse them. Do not add a one-off style fo
 | Hint text under a field | `.hint` or `.sub` (muted, 12 px) |
 | Empty state, whole page | a dashed card with one bold line and one muted line saying what to do next |
 | Empty state, inside a list | muted text: "No tasks yet." |
-| Primary action in a list | blue only on the one row Outpost recommends (Discover models); plain buttons on the rest |
+| Primary action in a list | blue only on the one row Outpost recommends (Add a model, Suggested); plain buttons on the rest |
 | Many items | a table or list with sticky filters, not a grid of cards (Nodes, Models, Updates are lists) |
 
 **A long list needs a plan.** Anything that can have more than 10 rows must have a filter or search once it passes about 8, a group or sort order, and a "Show more" instead of unlimited height. Check it with `testing/e2e/manynodes.py` (25 simulated nodes).

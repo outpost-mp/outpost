@@ -1,0 +1,211 @@
+# Models: picking, adding and loading
+
+Which model fits which machine, the Models page, and loading a model on a node. If this is your first
+cluster, [Getting started](getting-started.md) walks through loading a first model; this page is the reference.
+
+Part of the [Outpost user guide](USER-GUIDE.md).
+
+## Which model to pick
+
+The **Models** page sizes every built-in model against your nodes and lists the ones
+that fit first, so you rarely need this list. Roughly, by the memory a model can use (VRAM on a GPU, RAM on a
+CPU node, unified memory on an Apple Silicon Mac):
+
+- **2 GB:** *Qwen3.5 0.8B* (chat, reads images), *Qwen2.5-Coder 0.5B* (code), *Nomic Embed* or *Qwen3 Embedding 0.6B* (embeddings). Context is kept to 4096 so they fit.
+- **4 GB:** *Qwen3.5 2B* (chat and small scripts; the suggested pick), *Qwen2.5-Coder 3B* (code; no longer suggested but still loadable).
+- **6 to 8 GB:** *Qwen3.5 4B*, *Gemma 4 E2B*, *Gemma 4 E4B*.
+- **8 to 12 GB:** *Qwen3.5 9B* (the default small worker; it fits an 8 GB card), *Gemma 4 12B*, *Qwen2.5-Coder 7B*.
+- **12 to 16 GB:** *gpt-oss 20B* (fast, a good local planner), *Qwen3.5 9B Q8_0*, *Devstral Small 2 24B*, *Qwen2.5-Coder 14B*.
+- **16 GB GPU with RAM offload, or 24 to 32 GB:** *Qwen3-Coder 30B-A3B*, *Qwen3.6 35B-A3B*, *Gemma 4 26B-A4B*,
+  *Qwen3.6 27B*, *Qwen3.8 27B*, *Gemma 4 31B*.
+- **64 GB and more** (large-RAM CPU servers): *Qwen3-Coder-Next 80B-A3B*, *gpt-oss 120B* (80 GB),
+  *Qwen3.5 122B-A10B* (96 GB).
+
+Mixture-of-experts models (names with A3B, A4B or A10B, and gpt-oss) read only a few billion weights per token,
+so they run much faster on a CPU than their size suggests. Models marked **Vision** read images: their vision
+projector file (`mmproj`) is downloaded with them and passed to llama-server automatically. Most of the newer
+models (Qwen3.5, Qwen3.6, Qwen3.8, Gemma 4, gpt-oss) need a current llama.cpp build. When you add a model, choose where it lives:
+- **Add · nodes download** (default): each node downloads it from Hugging Face when you load it.
+  Uses no space on the controller; nodes need internet access.
+- **Store on controller:** downloaded once to the controller and copied to nodes over your
+  network. Uses controller space; nodes need no internet.
+
+
+## The Models page
+
+You can switch later: **Free controller space** or **Store on controller** on the library row.
+
+**Store all on controller** (above the library, shown while any model is downloaded by nodes) does the same for every
+such model at once, after a confirm that shows the total size and the controller's free space; with a network folder
+marked *Download here* they go into that folder instead. vLLM folder models and models from a web address or an upload
+are left as they are.
+
+The library table fits a desktop window: the row buttons stack, and a model held by more than one node shows a
+
+**N nodes** chip that opens the list. Drag the edge of a column heading to resize it; the widths are kept in this
+browser, and double-clicking an edge goes back to automatic widths. On a narrow window the table scrolls sideways and
+keeps its place when a download's progress updates or a **⋯** menu opens.
+
+**Download models from.** Settings → Models → *Advanced: where models are downloaded from* replaces `huggingface.co` for the controller and every node (a mirror, a caching proxy, a copy inside your company). Empty keeps Hugging Face. The address must serve the same API and file paths as Hugging Face. Your Hugging Face token is only sent to huggingface.co, never to the address you set, so a gated model cannot be fetched through a mirror that does not serve it openly. Downloads are still checked against the SHA-256 the server publishes. The address is yours to trust: whatever it serves ends up on your nodes. ModelScope has a different API and is not supported. Nodes on an older version refuse a mirror address until updated. The model catalog needs no mirror: the controller keeps the last good catalog it verified in its data folder.
+
+**Pause and resume.** A controller download has **Pause** on its library row; the partial file stays and **Resume** continues from it, also after the controller restarts (a download that was running then comes back as *paused*). A model a node is downloading for a load shows **Pause** on that node's progress line; **Resume** there loads the model again and the node continues from its partial files. A node on an older version ignores Pause and finishes the download.
+
+**Add from a web address.** *Add a model → Web address* (Models page) takes a direct link to a `.gguf` file from any website. **Check** asks the server for the first bytes only and shows the file name, size and how it fits your nodes; for a split model give the link to part 1 and the other parts are found. An optional SHA-256 is checked after the download. Only `http://` and `https://` links without a password work. The controller refuses addresses on this machine or your local network (and redirects to them) unless you tick *Allow addresses on my local network*. The model is downloaded to the controller, and nodes copy it from there. It has no Hugging Face source, so *Free controller space* and *Release to a node* are not offered for it.
+
+**Upload a model.** *Add a model → Upload* (Models page) sends one or more `.gguf` files from your computer to the controller in 32 MB pieces. The controller keeps what has arrived, so after a dropped connection, a reload or a controller restart you choose the same files again and it continues. Choose all parts of a split model at once, and the `mmproj` file for a vision model. Each file must start with `GGUF`; its SHA-256 is recorded. An uploaded model behaves like any controller-stored model, except that it cannot be released or freed (the controller's copy is the only copy; remove the model to delete it). A reverse proxy in front of the controller must allow request bodies of at least 64 MB.
+
+**Pinned models and models found on a disk.** A **pinned** model is never removed from a node by the automatic clean-up that frees disk space there (disk full, or a node's storage limit). Only you pin: **Pin** in a library row's ⋯ menu, or adopting files found on a disk (see below; those may be the only copy). The *Pinned* tag shows on the row and **Unpin** lets a node reclaim it again. Everything else, whether you added it from the catalog, Hugging Face, a web address or an upload, or Outpost placed it, is not pinned: when a node needs room it removes the copies of unpinned models it is not using, least recently used first, and only after those the oldest encrypted chat caches. A removed copy is fetched again the next time the model is loaded there; the library entry stays. (For one day of builds in December 2026 every model added by hand, and every older one, was pinned by rule. Those pins are dropped at the first start of a newer version; pin again the ones you want kept.) Above the library, *Found on a disk, not in the library* lists GGUF files that were copied by hand into the controller's `models` folder or a node's: **Add to library** checks their SHA-256 and keeps them (on a node, it writes the manifest there; nothing is copied or deleted). A model found on a node is held by that node only; other nodes copy it from there over the network. Loose files are moved into a folder named after the model. A folder with an unfinished download (`.part`) is not offered.
+
+**Sampler settings.** A library row's **Sampler settings…** sets temperature, top-p, top-k and min-p for that model. They apply to chat and `/v1` requests that send no value of their own; anything a request sends wins, and an empty box keeps the model family's default. A row with settings shows *Custom sampling*. Nodes on an older version apply only temperature and top-p.
+Library rows and Hugging Face file lists show a badge per node: **fits in VRAM**,
+
+**split VRAM + RAM (slower)**, **runs on CPU** (node without a GPU) or **does not fit**. It is an
+estimate: the weights plus a rough KV cache at the suggested context size, not read from the file.
+With more than 6 nodes the badges become one per kind ("fits in VRAM on 5"; hover for the names), a model
+held by more than 3 nodes shows "N nodes ▾" with the list, and a library row keeps **Load on…** and folds
+the other buttons into **⋯**. Long help paragraphs show two lines with a **More** link.
+
+**What would unlock more** (a closed card above Add a model) lists the next few built-in models that are bigger than anything your nodes already run well, and says what is missing: about N GB more RAM in a named node would let a model run (slowly, from memory), or about N GB of GPU memory would run it fully on a GPU. It is advice only, worked out from model sizes and node memory with the same estimates as the fit badges; it does not measure or promise speed. Apple Silicon nodes get no GPU hint because their memory is shared. It is hidden when there is nothing bigger to suggest.
+
+**Add a model** is one section with four tabs, **Suggested**, **Hugging Face**, **Web address** and **Upload**; only the chosen one is drawn, and **＋ Add model** in the page heading jumps to it. **Suggested** lists the built-in models as compact rows, the ones suggested for your nodes first (the best ten show until **Show all N models**; a search or a filter always shows every match),
+with a search box and filters (**Fits my nodes**, **Fits in VRAM**, **Vision**). Each row says how many
+online nodes it fits (hover for each node); the per-node detail is in the **Add and load on…** picker,
+and the **▾** next to it has **Add · nodes download** and **Store on controller**. **Store on controller** is also a
+button of its own beside it, and beside **Load on…** for a model in the library that nodes download. On a ready model,
+
+**Load on N nodes it fits** loads it on every online node where it fits fully in VRAM (this replaces
+whatever those nodes had loaded). **Load on…** opens a node picker (fit per node, and which model it
+would replace). A built-in model that is not in the library yet has **Add and load on…**, which adds it
+(nodes download it) and loads it in one step. A **Recommended** tag shows which node a model is the pick for.
+
+## Loading a model on a node
+
+### The Nodes page
+
+The **Nodes** page (sidebar) shows a one-line summary on top (online, models loaded, jobs, total speed, free VRAM,
+nodes that need attention), then one row per node, grouped into Needs attention, Healthy and Offline:
+name with an update chip when a newer version is available, OS and version, the loaded model, CPU, RAM,
+VRAM and disk bars, speed, a fix button for the first problem (failed load, model error, paused, no Vulkan,
+low disk under 10 GB) and **Details**. Click a row (or **Details**) and a details panel opens on the
+right with the node's full card (every control: idle unload, benchmark, stored models, tools, exec and
+sandbox, Pause, Restart, Logs, Rename, Remove, Run) and its recent jobs, while the list stays in view: click
+another row to switch, use the arrows in the panel header to step through the nodes, and close it with the
+cross, Esc, or a click on empty space. The panel floats over the page and the page underneath does not move; on a phone it fills the screen.
+(The card Grid view and the Detailed list view were removed; a browser that had one saved opens on the List.)
+
+**Many nodes.** From 8 nodes on, the page switches to a compact layout: a **filter bar** (search by name,
+host, OS, GPU, loaded model or label; quick filters All, Online, Offline, Needs attention, Has GPU, No model
+and Can update, each with a count; one chip per label; **Sort** by status, name or speed, remembered in this
+browser) and one-line rows with a column header (offline rows keep **Wake** where it works). The update bar
+above the list says how many nodes can update. **Recent jobs** shows the latest 8 with a node filter, a status filter and **Show more**. Housekeeping calls (chat titles, memory notes, summaries, benchmarks, update checks) are left out unless they failed; tick **Background** to see them. The **need attention** tile counts nodes with a warning and nodes that are offline (not ones asleep under Sleep when idle). The offer to install OpenSCAD shows only once someone in that browser has opened New 3D model.
+
+### Pick best and Recommended
+
+**Pick best** (on every List row and the full card, next to **Load model…**) opens a short
+list of the three best coding models for that node, best first, each with how it fits, the expected
+speed on CPU machines, the reason and how much would be downloaded. Choose one and press **Load this
+model** (the model loaded now is unloaded first), or **See all models…** for the full Load dialog. If
+nothing fits, it says why. It uses the same ranking as **Recommended**.
+
+**Pick best for all** (admins, in the Nodes header next to **Check cluster**) does the same for every node at
+once. It first shows a proposal, one coding model per node with what it replaces and what would be
+downloaded, and changes nothing until you press **Load these models**. Nodes are handled strongest first; when a
+node's second or third pick is nearly as good (same fit, at least 60% the size) and no other node got it, the
+node takes that one, so the cluster holds different models (useful for peer review) rather than copies of one.
+Offline, paused, Manual, outside-hours and pooled nodes, and any node running a job or setting up a model, are
+left alone and listed under "left alone"; the check is repeated when you confirm, so nothing running is
+interrupted. Each change shows up in the Ready models log with **Undo**.
+The full card shows **Recommended**: the biggest coding model that should still run fast on that
+node, with the reason and a one-click **Load**. How it is chosen:
+- A model that fits fully in GPU memory counts as fast.
+- A model split between GPU memory and system RAM gets a speed estimate from the share that stays
+  in VRAM. A mixture-of-experts model reads only a few percent of its weights per token, so a big
+  one split this way can beat a smaller model that fits in VRAM; a dense model that would crawl
+  cannot. This estimate is rough and has not been compared with real hardware.
+- A CPU machine (including a Linux node with a GPU but no Vulkan driver, which runs the CPU build)
+  is ranked by speed: the node times its own memory (about a second, at start-up) and the controller
+  reads each model's GGUF header to see how many weights one token reads.
+- An Apple Silicon Mac runs the model on its GPU from unified memory. Its estimate is the CPU one
+  times 1.5, which is a guess until that Mac has a benchmark.
+- **Speed floor.** A model expected to run slower than about 5 tok/s on that node (CPU, Apple Silicon
+  or split) is not recommended while a faster one fits. If nothing reaches 5, the fastest model at
+  3.5 tok/s or more is still recommended, with a note that it is under your target. Under 3.5 there is
+  no pick; the models stay in the Load dialog with a slow warning. A target below 5 lowers both limits.
+- **Target speed.** A slider beside *Context size* in the Load dialog (and one at the top of the Pick
+  best dialog) sets the tok/s you want from this node, 2 to 32 or any number from 1 to 100. The
+  default is 8. The pick is the biggest coding model estimated at or above the target; if none
+  reaches it, the biggest at half the target or better, then the fastest. It is saved per node and
+  applies to CPU machines, split GPU + RAM picks and Macs. A model that fits fully in VRAM has no speed
+  estimate, so the target never rules it out. The estimates behind it (memory speed x 0.6 on CPU,
+  x 0.7 more for mixture-of-experts, VRAM part 8x faster when split, x 1.5 on Apple Silicon) are
+  untuned guesses until compared with real hardware.
+- The pick shows **~N tok/s** where there is an estimate; under half the target (4 tok/s by default)
+  it is marked slow in orange. At or above the target (8 by default) counts as fast. A benchmark of a model on the node replaces the estimate for that
+  model (and, on CPU machines and Macs, rescales the others).
+- Sizes are checked against the memory that is free now: what other programs hold (a game, a
+  browser) is left alone and the reason says so. The node's own loaded model does not count,
+  because loading another one frees it. On CPU machines this is cautious only when the system
+  reports the memory as used.
+- A model that is not on the node yet is skipped when the disk is too small, or when it would pass
+  the node's storage limit. If the limit is set to remove old models, their space counts as room
+  and the reason says older models will be removed.
+- Nothing is picked when no llama.cpp build exists for the node.
+
+The estimates are conservative guesses until you compare them with real benchmarks; the full
+
+**Load model** list still offers every model.
+
+### The Load model dialog
+
+**Load model…** on a node opens the full list. **Context size** is a slider (powers of two from 2K up to the
+model's trained context, or 128K when that is not known) with a box beside it for an exact number. Under it,
+the dialog shows the context cache that size needs and the total with the weights, and turns amber when that
+is more than the GPU memory, more than the node can hold, or past the trained context. The controller reads
+the model's GGUF header (layers, KV heads, head size, sliding window) when the model is added, from its own
+copy or by streaming only the header from Hugging Face; until the header is read it falls back to the rough
+estimate above. **Largest that fits** sets the biggest context whose estimate stays within the node's VRAM
+(or RAM on a CPU node, or VRAM plus RAM when the weights alone do not fit the GPU), with 10% spare because the
+estimate is not exact.
+
+**Context cache** shrinks the context memory: 8-bit uses about half (answers are nearly identical), 4-bit about a
+quarter (a small loss in quality), so a longer context fits; the estimate follows the choice. It needs flash
+attention, which llama.cpp turns on by itself where it can (**Advanced → Flash attention** forces it on or off).
+
+**Experts in system RAM** appears for mixture-of-experts models (the controller reads the expert sizes from the
+model file): *All experts* passes `--cpu-moe` to llama.cpp, *First layers only* passes `--n-cpu-moe N`. The
+attention weights and the context cache stay on the GPU, so a model larger than the VRAM can run much faster than
+with a plain spill; the hint and **Largest that fits** count the experts against RAM instead of VRAM. If the extra
+arguments already contain `--cpu-moe` or `--n-cpu-moe`, those win. Needs a llama.cpp build new enough to know the
+flags; untested on real hardware.
+
+**Calls at once** (2 to 4) lets a big node run that many model calls in parallel, for example writing one subtask
+while reviewing another. Each call keeps the full context size, so the cache needs that many times the memory;
+the estimate includes it, and the dispatcher gives the node that many calls. **Advanced → Draft model** loads a
+small model of the same family (same tokenizer, under half the main model's size; a fifth or less works best)
+for speculative decoding: it guesses a few tokens ahead and the main model checks them, often 1.5 to 2 times
+faster for code on a GPU. A draft from a different family makes llama.cpp refuse to start, and the load fails
+with its message. Outpost does not measure the gain by itself: compare the tok/s on the node card with and
+without it. The node card lists these options next to the speed. Outpost installs llama.cpp on the node (Vulkan for
+GPUs, CPU otherwise), gets the model onto the node, and starts it. Downloads resume if
+interrupted and are checked against Hugging Face's SHA-256. Progress shows on the card. The node
+reloads the same model by itself after a reboot or update.
+
+### Integrity re-check and node-to-node copies
+
+**Integrity re-check:** after a node starts on a new Outpost version it hashes each stored model once in the
+background and compares it with the SHA-256 recorded when the model arrived (a model about to load is checked
+first). A mismatch means the file is corrupt on disk: the node deletes that model and reports it, and loading
+it again fetches a fresh copy. A model whose files have the same size and modification time as at a check in
+the last 7 days is not hashed again after an update, so a node that follows every build does not hold its
+first load for minutes each time; `node.log` says when a load waits for a check.
+
+**Node-to-node copies:** if another online node already holds the model, the new node copies it from up
+to 3 such nodes over the LAN (TCP port 8444, 64 MiB chunks, resumable) instead of downloading again or
+pulling it from the controller. The controller supplies the expected SHA-256, the peers' certificate
+fingerprints and a one-time token; the node pins each peer's certificate, checks every chunk and then the
+whole file, and only a match is stored. A peer that sends bad data is skipped for an hour. If no peer
+works, it falls back to Hugging Face or the controller as before. A model stored on the controller is freed
+there automatically once a node has been sent it and reports holding it (unless another node is still being sent
+it; **Settings → Models → Model copies on the controller → Advanced** keeps the copy as well, and it is always kept while Local-only mode is on, because it could not be downloaded again); **Release to a node** (Models tab) copies a stored model to the online node with
+the most free disk and then frees the controller's copy, so that node becomes the seed. `outpost install node` opens port 8444 in ufw, firewalld or (Windows, as
+administrator) Windows Firewall when one is active. Nodes started by hand may need that port opened.

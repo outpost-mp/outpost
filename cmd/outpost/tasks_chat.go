@@ -422,39 +422,52 @@ func (c *Controller) handleTaskAnswers(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "bad answers"})
 		return
 	}
+	code, msg := c.answerQuestions(t, req.Answers, req.Note, "")
+	if code != 200 {
+		writeJSON(w, code, map[string]string{"error": msg})
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// answerQuestions records the answers to the planner's waiting questions and plans again. onlyAsk, when set,
+// refuses unless the waiting questions still have that fingerprint (notify_actions.go). The answers are
+// recorded and the status moves on under one hold of the lock, so two answers cannot both be taken.
+func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note, onlyAsk string) (int, string) {
 	t.mu.Lock()
 	if t.Status != "awaiting_answers" {
 		t.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "the planner is not waiting for answers"})
-		return
+		return 409, "the planner is not waiting for answers"
 	}
-	var qs []Question
-	for i := len(t.Messages) - 1; i >= 0; i-- {
-		if t.Messages[i].Kind == "questions" {
-			qs = t.Messages[i].Questions
-			break
-		}
+	qs, fp := waitingQuestionsLocked(t)
+	if onlyAsk != "" && fp != onlyAsk {
+		t.mu.Unlock()
+		return 409, "the questions changed since this link was made"
 	}
-	t.mu.Unlock()
 	var lines []string
 	for _, q := range qs {
-		a := req.Answers[q.ID]
+		a := answers[q.ID]
 		if len(a) == 0 {
 			lines = append(lines, q.Question+" → (no preference; you decide)")
 			continue
 		}
 		lines = append(lines, q.Question+" → "+strings.Join(a, ", "))
 	}
-	if n := strings.TrimSpace(req.Note); n != "" {
+	if n := strings.TrimSpace(note); n != "" {
 		lines = append(lines, n)
 	}
 	if len(lines) == 0 {
-		writeJSON(w, 400, map[string]string{"error": "answer at least one question"})
-		return
+		t.mu.Unlock()
+		return 400, "answer at least one question"
 	}
-	t.addMsg(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n")})
+	if onlyAsk != "" {
+		t.LinkAnswered = true // the plan that follows waits for approval (autoApproveHold)
+	}
+	t.addMsgLocked(TaskMessage{Role: "user", Kind: "answers", Text: strings.Join(lines, "\n")})
+	t.Status = "planning" // replan sets it again; set here so a second answer is refused
+	t.mu.Unlock()
 	c.replan(t, "Planning with your answers.")
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	return 200, ""
 }
 
 // handleAgentAnswer takes the user's answer to a question an agent asked:

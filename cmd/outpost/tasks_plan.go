@@ -250,7 +250,7 @@ func (c *Controller) planTask(ctx context.Context, t *Task) {
 	cp := *plan
 	shownBefore := t.planShownLocked() // checked before this plan joins the messages
 	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "plan", Plan: &cp, Text: strings.TrimSpace(plan.Note)})
-	if t.Unattended && t.Round == 1 {
+	if t.Unattended && t.Round == 1 && !t.LinkAnswered {
 		now := time.Now()
 		t.Approved = &now
 		t.Status = "running"
@@ -289,6 +289,8 @@ func autoApproveHold(t *Task, p *Plan) string {
 		return "the planner could not make a plan, so you choose whether to run it as one agent task"
 	case t.HoldReason != "":
 		return t.HoldReason
+	case t.LinkAnswered:
+		return "the planner's questions were answered from a notification link, so you approve the plan yourself"
 	case isCloudPlanner(t.Planner):
 		return "this plan uses a paid cloud planner, so it starts only when you approve the cost"
 	case len(p.Delete) > 0 || len(p.Rename) > 0:

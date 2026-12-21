@@ -17,6 +17,9 @@ Checks, per online node:
   Windows    a Windows node is online, its log is readable, and the log shows no service errors
   update     "Check for updates" against the configured update repository answers (info only when
              no repository is set)
+  controller log  the controller's own log (the end kept in memory since its last start, read from
+             Download diagnostics, which needs OUTPOST_LAB_PASSWORD) has no "save failed" line: a
+             chat or task the controller could not write to disk (15 such lines went unnoticed on dev.207)
 
 Nothing is installed, loaded, restarted or deleted.
 """
@@ -168,6 +171,50 @@ def check_update_repo(lab):
         lab.fail(f"update check returned {code}: {res}")
 
 
+SAVE_FAILED = re.compile(r"save failed", re.I)
+
+
+def _controller_log(lab):
+    """The controller.log member of Download diagnostics (a session-only route), or None without the admin password."""
+    import http.cookiejar, io, json, urllib.request, zipfile
+    pw = os.environ.get("OUTPOST_LAB_PASSWORD", "")
+    if not pw:
+        return None
+    op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=lab.CTX),
+                                     urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def post(path, body):
+        req = urllib.request.Request(lab.BASE + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with op.open(req, timeout=120) as r:
+            return r.read()
+    post("/api/login", {"name": os.environ.get("OUTPOST_LAB_USER", ""), "password": pw})
+    try:
+        data = post("/api/diagnostics", {"node_logs": False, "tray_logs": False, "prompts": False})
+    finally:
+        try:
+            post("/api/logout", {})
+        except Exception:
+            pass
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return z.read("controller.log").decode("utf-8", "replace")
+
+
+def check_controller_log(lab):
+    try:
+        text = _controller_log(lab)
+    except Exception as e:
+        lab.fail(f"controller log: could not read it from Download diagnostics: {e}")
+        return
+    if text is None:
+        lab.say("info", "controller log: not checked (set OUTPOST_LAB_PASSWORD; Download diagnostics needs a sign-in)")
+        return
+    bad = [l for l in text.splitlines() if SAVE_FAILED.search(l)]
+    if bad:
+        lab.fail(f"controller log: {len(bad)} \"save failed\" lines since the controller started; last: {bad[-1][:240]}")
+    else:
+        lab.say("ok", f"controller log: no \"save failed\" lines ({len(text.splitlines())} lines since the controller started)")
+
+
 def run(lab, st):
     nodes = [n for n in (st.get("nodes") or []) if n.get("online")]
     check_versions(lab, st, nodes)
@@ -176,3 +223,4 @@ def run(lab, st):
     check_macs(lab, nodes)
     check_windows(lab, nodes)
     check_update_repo(lab)
+    check_controller_log(lab)
