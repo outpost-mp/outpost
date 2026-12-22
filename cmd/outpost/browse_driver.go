@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -539,6 +540,29 @@ func runBrowseDriver(args []string) int {
 	if err != nil {
 		return fail("%v", err)
 	}
+	// The node stops a cancelled or timed-out run with a signal to this process only. The app and
+	// the browser run in process groups of their own, so they are stopped here before leaving;
+	// otherwise they would stay on the node, with the app still answering on its port.
+	var stopMu sync.Mutex
+	var stops []func()
+	onStop := func(f func()) { stopMu.Lock(); stops = append(stops, f); stopMu.Unlock() }
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, osInterrupt())
+	returned := make(chan struct{})
+	defer close(returned)
+	defer signal.Stop(sig)
+	go func() {
+		select {
+		case <-sig:
+		case <-returned:
+			return
+		}
+		stopMu.Lock()
+		for i := len(stops) - 1; i >= 0; i-- {
+			stops[i]()
+		}
+		os.Exit(1)
+	}()
 	if *start != "" {
 		if err := localListenProbe(); err != nil {
 			return fail("%s", browseNoLocalNet)
@@ -555,6 +579,7 @@ func runBrowseDriver(args []string) int {
 		if err := app.Start(); err != nil {
 			return fail("could not start the app: %v", err)
 		}
+		onStop(func() { killProcGroup(app) })
 		defer func() { killProcGroup(app); _ = app.Wait() }()
 		up := false
 		for i := 0; i < 40 && !up; i++ {
@@ -570,6 +595,7 @@ func runBrowseDriver(args []string) int {
 		}
 	}
 	profile := ".browse-profile"
+	onStop(func() { os.RemoveAll(profile) })
 	defer os.RemoveAll(profile)
 	toChromeR, toChromeW, err := os.Pipe()
 	if err != nil {
@@ -588,6 +614,7 @@ func runBrowseDriver(args []string) int {
 		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1", "about:blank"}
 	cmd := exec.CommandContext(context.Background(), *chrome, cargs...)
 	if tmp, ok := shortTempDir(); ok { // Chromium puts a unix socket in TMPDIR, and its path may not exceed about 100 characters
+		onStop(func() { os.RemoveAll(tmp) })
 		defer os.RemoveAll(tmp)
 		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
 	}
@@ -598,6 +625,7 @@ func runBrowseDriver(args []string) int {
 	}
 	toChromeR.Close()
 	fromChromeW.Close()
+	onStop(func() { killProcGroup(cmd) })
 	defer func() { killProcGroup(cmd); _ = cmd.Wait() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
