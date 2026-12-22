@@ -401,6 +401,26 @@ func (n *Node) send(typ string, body any) error {
 	return n.conn.Write(ctx, websocket.MessageText, b)
 }
 
+// sendHelloFirst writes the hello on a fresh connection and only then lets other senders use it.
+// The list of running jobs is taken at the last moment, under the send lock: a job that ends
+// from here on sends its result after the hello.
+func (n *Node) sendHelloFirst(conn *websocket.Conn, h Hello) error {
+	n.connMu.Lock()
+	defer n.connMu.Unlock()
+	h.RunningJobs = n.runningIDs()
+	b, err := newEnvelope("node.hello", h)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := conn.Write(ctx, websocket.MessageText, b); err != nil {
+		return err
+	}
+	n.conn = conn
+	return nil
+}
+
 func (n *Node) session() (bool, error) {
 	welcomed := false
 	err := n.sessionInner(&welcomed)
@@ -423,9 +443,6 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		return err
 	}
 	conn.SetReadLimit(256 << 20)
-	n.connMu.Lock()
-	n.conn = conn
-	n.connMu.Unlock()
 	defer func() {
 		n.connMu.Lock()
 		n.conn = nil
@@ -433,7 +450,12 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		conn.CloseNow()
 	}()
 
-	if err := n.send("node.hello", n.hello()); err != nil {
+	// The hello must be the first message on a new connection: the controller closes one that
+	// starts with anything else. Jobs outlive a lost connection and keep sending (output, results,
+	// heartbeats), and the hello takes a while to build, so it is built before anything else can
+	// see the connection and written under the send lock, which is released with the connection
+	// in place.
+	if err := n.sendHelloFirst(conn, n.hello()); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
