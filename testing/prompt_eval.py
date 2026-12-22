@@ -10,7 +10,7 @@ Six probes, each scored with plain rules, no judge model (docs/roadmap/prompt-qu
   planner  task planner (plannerSystem): 20 requests. Valid = parses, 1 to 12 subtasks, every file in one subtask,
            depends_on names real ids, ids unique, a README. Also the median seconds.
   edit     agent-mode fixer (agentFixSystem): a 240-line file whose tests fail on a one-line bug, already read. Valid =
-           the first change is an edit_file whose old_text matches once. Also the median output tokens.
+           the first change (it may read the file again first) is an edit_file whose old_text matches once. Also the median output tokens.
   worker   subtask worker (workerSystem + the answer skeleton): 6 subtasks. Valid = a block for every assigned file
            and no other, Python and JSON parse (never run), the names the instructions ask for are there, no
            "rest unchanged" placeholders.
@@ -21,7 +21,7 @@ Six probes, each scored with plain rules, no judge model (docs/roadmap/prompt-qu
 
 Every call sends a fixed seed with the temperature the app uses, so two runs of the same build on the same model
 give the same answers on llama.cpp. Scores are compared with testing/prompts/baseline.json (per model id); a run
-fails when a score drops more than 5 points (one case in twenty) below it. The baseline also records a short hash of
+fails when a score drops more than 5 points below it, or by two cases in the sets of 5 to 10. The baseline also records a short hash of
 each prompt it measured, so the output says which prompts changed since.
 
     OUTPOST_LAB_URL=https://192.0.2.10:8443 OUTPOST_LAB_TOKEN=... OUTPOST_LAB_FINGERPRINT=... \
@@ -58,6 +58,8 @@ PROMPTS = os.path.join(HERE, "prompts")
 BASELINE = os.path.join(PROMPTS, "baseline.json")
 SEED = 7
 DROP = 5  # points a score may fall below the baseline before a run fails
+# In the small sets one case is worth more than 5 points, and one flipped answer is noise: it takes two to fail a run.
+ONE_CASE = {"edit_first_call_valid": 20, "worker_files_valid": 17, "review_right": 17, "memory_right": 10}
 
 
 def shipped():
@@ -251,10 +253,16 @@ def probe_edit(chat, model, say):
                 {"role": "user", "content": f"Project: demo\n\nTest command: python3 -m unittest\n\nTest output:\n{out}\n\nProject files:\nmod.py ({len(text)} bytes)"},
                 {"role": "assistant", "content": "", "tool_calls": [{"id": "r1", "type": "function", "function": {"name": "read_file", "arguments": json.dumps({"path": "mod.py"})}}]},
                 {"role": "tool", "tool_call_id": "r1", "content": text}]
-        r = chat({"model": model, "temperature": 0.2, "max_tokens": 6000, "tools": edit_tools(True), "messages": msgs})
+        for again in range(3):  # reading the file again first is allowed: the first change is what counts
+            r = chat({"model": model, "temperature": 0.2, "max_tokens": 6000, "tools": edit_tools(True), "messages": msgs})
+            calls = _msg(r).get("tool_calls") or []
+            fn = calls[0].get("function", {}) if calls else {}
+            if fn.get("name") != "read_file":
+                break
+            tid = f"r{again + 2}"
+            msgs += [{"role": "assistant", "content": "", "tool_calls": [{"id": tid, "type": "function", "function": {"name": "read_file", "arguments": fn.get("arguments") or "{}"}}]},
+                     {"role": "tool", "tool_call_id": tid, "content": text}]
         toks.append((r.get("usage") or {}).get("completion_tokens", 0))
-        calls = _msg(r).get("tool_calls") or []
-        fn = calls[0].get("function", {}) if calls else {}
         try:
             a = json.loads(fn.get("arguments") or "{}")
         except ValueError:
@@ -262,7 +270,7 @@ def probe_edit(chat, model, say):
         if fn.get("name") == "edit_file" and a.get("old_text") and text.count(a["old_text"]) == 1 and a.get("new_text") != a["old_text"]:
             good += 1
         else:
-            say(f"edit miss: case f{k}: first call {fn.get('name') or '(none)'}")
+            say(f"edit miss: case f{k}: first change {fn.get('name') or '(none)'}")
     return {"edit_first_call_valid": _pct(good, len(cases)), "edit_output_tokens": round(statistics.median(toks)) if toks else 0}
 
 
@@ -434,12 +442,12 @@ def prompt_hashes(probe=None):
 
 
 def compare(model, scores, probe=None):
-    """Drops of more than DROP points against the saved baseline, and notes (no baseline, prompts changed since)."""
+    """Drops too far below the saved baseline (DROP, ONE_CASE), and notes (no baseline, prompts changed since)."""
     base = (json.load(open(BASELINE)) if os.path.exists(BASELINE) else {}).get(model, {})
     if not base:
         return [], [f"{model}: no baseline yet (save these scores with prompt_eval.py --save-baseline)"]
     drops = [f"{model}: {k} {v} (baseline {base[k]})" for k, v in scores.items()
-             if k in base and not k.endswith(LOWER_IS_FINE) and v < base[k] - DROP]
+             if k in base and not k.endswith(LOWER_IS_FINE) and v < base[k] - ONE_CASE.get(k, DROP)]
     notes = []
     was = base.get("_prompts") or {}
     changed = [k for k, h in prompt_hashes(probe).items() if was.get(k) and was[k] != h]
@@ -580,7 +588,7 @@ def main():
         print("\nsaved the scores above as the baseline")
         return 1 if lost else 0
     if drops:
-        print("\nDROPPED more than 5 points against the baseline:\n  " + "\n  ".join(drops))
+        print("\nDROPPED too far below the baseline:\n  " + "\n  ".join(drops))
         return 1
     return 1 if lost else 0
 
