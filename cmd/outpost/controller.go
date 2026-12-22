@@ -94,6 +94,7 @@ type nodeConn struct {
 	mu    sync.Mutex
 	addr  string
 	since time.Time // when this connection said hello
+	drop  *nodeDrop // why the controller gave it up, once it has (c.mu; node_why.go)
 }
 
 func (nc *nodeConn) send(typ string, body any) error {
@@ -258,6 +259,7 @@ type Controller struct {
 	cooldown   map[string]time.Time
 	warmed     map[string]time.Time // when each node was last asked to load its idle-unloaded model back (chat_warm.go)
 	restarts   map[string]time.Time
+	why        map[string]*nodeWhy  // drops, crashes and job results per node (c.mu; node_why.go)
 	poolStale  map[string]time.Time // main node -> when a helper reconnected
 	woken      map[string]time.Time // Wake-on-LAN packets sent, by node (wol.go)
 	wakeTry    map[string]time.Time // sleeping nodes being woken: when the first packet of this try went out (sleep.go)

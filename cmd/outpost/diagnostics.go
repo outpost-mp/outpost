@@ -2,8 +2,8 @@ package main
 
 // Diagnostics: one zip to attach to a bug report, and node logs on demand.
 //
-// The zip holds the controller's recent log, versions, node hardware and
-// state, the event logs of recent tasks and Settings with every key, token,
+// The zip holds the controller's recent log, versions, node hardware,
+// state and history, the event logs of recent tasks and Settings with every key, token,
 // password and URL removed. Node logs are fetched from each online node over
 // its existing connection (node_ask.go). Nothing is written to disk.
 
@@ -14,12 +14,14 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -202,6 +204,8 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 	}
 	add("settings.json", redactEncoded(settingsJSON))
 	add("nodes.json", redactEncoded(nodesJSON))
+	add("node-history.txt", []byte(c.nodeHistoryText(names)))
+	add("metrics.txt", []byte(c.renderMetrics()))
 	add("models.json", redactEncoded(modelsJSON))
 
 	// Recent tasks: status and event log (prompts only when asked).
@@ -279,6 +283,26 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 		}
 	}
 	return z.Close()
+}
+
+// nodeHistoryText is every node's History (node_events.go), newest first: a node that is offline cannot send
+// its own log, so this is what there is about how it went.
+func (c *Controller) nodeHistoryText(names map[string]string) string {
+	ids := slices.SortedFunc(maps.Keys(names), func(a, b string) int { return strings.Compare(names[a]+a, names[b]+b) })
+	e := c.nodeEventsStore()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var b strings.Builder
+	for _, id := range ids {
+		fmt.Fprintf(&b, "%s\n", nodeInLog(names[id], id))
+		list := e.events[id]
+		for i := len(list) - 1; i >= 0; i-- {
+			ev := list[i]
+			fmt.Fprintf(&b, "  %s %-13s %s\n", ev.T.Format("01-02 15:04:05"), ev.Kind, joinParts(cleanLine(ev.Text), cleanLine(ev.Error), cleanLine(ev.Detail)))
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
 }
 
 // safeName makes a node name usable as a folder name in the zip.

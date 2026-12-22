@@ -85,7 +85,7 @@ func (l *llamaMgr) healthy() bool {
 func (l *llamaMgr) killHung() {
 	l.mu.Lock()
 	cmd := l.cmd
-	l.ready = false
+	l.ready, l.hung = false, cmd != nil
 	l.mu.Unlock()
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
