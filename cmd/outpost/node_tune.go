@@ -36,7 +36,7 @@ const (
 	tuneTurnReply    = 300              // ...and this many reply tokens to write
 	tuneProbePrompt  = 128              // the first run, which only finds out how long the test prompt may be
 	tunePromptMax    = 2048             // the longest test prompt; also the biggest batch tried (llama.cpp's default -b)
-	tunePromptTime   = 25               // seconds one run may spend reading its test prompt
+	tunePromptTime   = 18               // seconds one read of the test prompt may take; a run reads it twice (llama-bench warms up first)
 	tuneTotalCap     = 15 * time.Minute // the whole run
 	tuneRunTimeout   = 3 * time.Minute  // one llama-bench run (the first one may load the model from a cold disk)
 	tuneFirstTimeout = 6 * time.Minute
@@ -230,6 +230,19 @@ func better(a, b TuneRow) bool {
 	}
 	withPrompt := a.PP > 0 && b.PP > 0
 	return b.turnTime(withPrompt) >= a.turnTime(withPrompt)*tuneMinGain
+}
+
+// tuneBest is the row with the fastest typical turn among those that clearly beat the defaults, or the defaults.
+// Every row is held against the defaults, not against the best so far, so the order they were timed in changes nothing.
+func tuneBest(def TuneRow, rows []TuneRow) TuneRow {
+	best := def
+	for _, r := range rows {
+		withPrompt := r.PP > 0 && best.PP > 0
+		if better(r, def) && (best.Label == def.Label || r.turnTime(withPrompt) < best.turnTime(withPrompt)) {
+			best = r
+		}
+	}
+	return best
 }
 
 // combine merges the winning single-factor candidates into one (later factors win ties
@@ -551,26 +564,16 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	if ctx.Err() != nil && ctx.Err() != context.DeadlineExceeded {
 		return nil, errors.New("stopped")
 	}
-	win := tuneCand{}
 	if comb, ok := combine(defRow, singles); ok && ctx.Err() == nil {
 		say("Timing the best settings together")
-		r := run(comb, tuneRunTimeout)
-		rows = append(rows, r)
-		if r.Failed == "" {
-			win = comb
-		}
+		rows = append(rows, run(comb, tuneRunTimeout))
 	}
 	// the winner: the best timed row that beats the defaults clearly
-	best := defRow
-	for _, r := range rows {
-		if r.Label != "Defaults" && better(r, defRow) && better(r, best) {
-			best = r
-			win = tuneCand{Label: r.Label, FlashAttn: r.FlashAttn, UBatch: r.UBatch, CacheType: r.CacheType, CPUMoe: r.CPUMoe, SplitMode: r.SplitMode}
-		}
-	}
+	best := tuneBest(defRow, rows)
 	improved := best.Label != "Defaults"
-	if !improved {
-		win = tuneCand{}
+	win := tuneCand{}
+	if improved {
+		win = tuneCand{Label: best.Label, FlashAttn: best.FlashAttn, UBatch: best.UBatch, CacheType: best.CacheType, CPUMoe: best.CPUMoe, SplitMode: best.SplitMode}
 	}
 	res := &TuneResult{Model: args.Model, Improved: improved, Slots: 1}
 	sort.SliceStable(rows, func(i, j int) bool {

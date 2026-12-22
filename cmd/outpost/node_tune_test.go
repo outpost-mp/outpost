@@ -108,9 +108,24 @@ func TestPromptSpeedWins(t *testing.T) {
 	}
 }
 
+// An early small gain in reply speed must not hide a later, much faster turn.
+func TestTuneBestIgnoresOrder(t *testing.T) {
+	def := TuneRow{Label: "Defaults", PP: 130, TG: 10}
+	fa := TuneRow{Label: "Flash attention on", FlashAttn: "on", PP: 130, TG: 10.4}
+	batch := TuneRow{Label: "Batch 2048", UBatch: 2048, PP: 600, TG: 10}
+	for _, rows := range [][]TuneRow{{def, fa, batch}, {batch, fa, def}} {
+		if got := tuneBest(def, rows); got.Label != "Batch 2048" {
+			t.Errorf("picked %q", got.Label)
+		}
+	}
+	if got := tuneBest(def, []TuneRow{def, {Label: "Batch 1024", UBatch: 1024, PP: 133, TG: 10.1}}); got.Label != "Defaults" {
+		t.Errorf("no clear win, picked %q", got.Label)
+	}
+}
+
 // The test prompt must be longer than the batches it compares, and short enough for a slow machine.
 func TestTunePromptTokens(t *testing.T) {
-	for pp, want := range map[float64]int{0: 128, 4: 128, 25: 512, 45: 1024, 130: 2048, 3000: 2048} {
+	for pp, want := range map[float64]int{0: 128, 4: 128, 30: 512, 60: 1024, 130: 2048, 3000: 2048} {
 		if got := tunePromptTokens(pp); got != want {
 			t.Errorf("%v tok/s: prompt of %d, want %d", pp, got, want)
 		}

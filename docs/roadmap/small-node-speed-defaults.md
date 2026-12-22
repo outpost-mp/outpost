@@ -5,7 +5,7 @@ size: M
 release: 1.5
 manual: Timing changes; unit tests check the candidates and how a winner is picked, and the defaults are timed by hand on the lab's 8 GB GPU node and a CPU-only node.
 ---
-- **Tune this model sees batch sizes** (`node_tune.go`): it timed a 128-token prompt, so a batch of 256 or 1024 could never show a difference, and only reply speed could win. A short first run now picks a test prompt of up to 2,048 tokens (what the node reads in 25 seconds), batches 1024 and 2048 are tried where the prompt is long enough, and settings are compared by a typical turn (1,000 new prompt tokens and 300 reply tokens): at least 3% faster, at no more than 3% less reply speed.
+- **Tune this model sees batch sizes** (`node_tune.go`): it timed a 128-token prompt, so a batch of 256 or 1024 could never show a difference, and only reply speed could win. A short first run now picks a test prompt of up to 2,048 tokens (what the node reads in 18 seconds), batches 1024 and 2048 are tried where the prompt is long enough, and settings are compared by a typical turn (1,000 new prompt tokens and 300 reply tokens): at least 3% faster, at no more than 3% less reply speed.
 - **Prompt batches of 2,048 with experts in RAM** (`node_loadmode.go`, `ModelLoad.BigBatch`, set by the node only): a load that gets `-lm none` also gets `-b 2048 -ub 2048`, unless the extra arguments choose a batch size. If llama-server does not start, the bigger batch is dropped first, then `-lm none`, then every automatic setting.
 - **CPU-only nodes keep their defaults**: nothing timed there beat them.
 
