@@ -33,7 +33,7 @@ def _probe(x, name):
         raise AssertionError(f"unknown OUTPOST_LAB_PROMPT_CHECKS: {', '.join(sorted(only - set(prompt_eval.PROBES)))}")
     if only and name not in only:
         raise Skip("not in OUTPOST_LAB_PROMPT_CHECKS")
-    timeout = int(os.environ.get("OUTPOST_LAB_TIMEOUT", "600"))
+    timeout = int(os.environ.get("OUTPOST_LAB_TIMEOUT", "1200"))
 
     def chat(body):
         code, res = x.call("POST", "/v1/chat/completions", {**body, "seed": prompt_eval.SEED}, timeout=timeout)

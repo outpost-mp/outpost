@@ -95,6 +95,9 @@ func TestSuggestMemory(t *testing.T) {
 	if !strings.Contains(got[0].Messages[1].Content, "- Prefers Go.") || !strings.Contains(got[0].Messages[1].Content, "I use Go 1.26") {
 		t.Fatalf("prompt %s", got[0].Messages[1].Content)
 	}
+	if !got[0].Params.NoThink {
+		t.Fatal("a thinking model spends the short answer limit thinking and never suggests anything")
+	}
 	if suggestMemory(context.Background(), infer, nil, nil) != "" || len(got) != 5 {
 		t.Fatal("no owner text must not call the model")
 	}
