@@ -939,7 +939,7 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 		tail = lastLines(l.logTail.String(), 4)
 	}
 	wasUp, hung := l.ready, l.hung // one that never got ready is a failed load, reported as that
-	if !l.readyAt.IsZero() { // it did work
+	if !l.readyAt.IsZero() {       // it did work
 		restarts = crashesBefore(restarts, time.Since(l.readyAt))
 	}
 	l.cmd, l.exited, l.ready, l.hung = nil, nil, false, false
