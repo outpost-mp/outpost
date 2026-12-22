@@ -59,7 +59,7 @@ can be added to the workflow's `env:` if you want them; see the top of `testing/
 chaos tests), add its own `OUTPOST_LAB2_URL`, `OUTPOST_LAB2_TOKEN`, `OUTPOST_LAB2_FINGERPRINT` and optionally
 `OUTPOST_LAB2_PASSWORD`, and pick **cluster: lab2** when you start the workflow. A lab2 run uses only those secrets
 (it stops if one of the first three is missing, and never borrows the main cluster's), and it posts no GitHub
-statuses. Scheduled and push runs always test the main cluster. Give its nodes their own join to its own controller,
+statuses. Scheduled runs always test the main cluster. Give its nodes their own join to its own controller,
 so they never join the main cluster.
 
 ## 4. Keep Gitea from running the GitHub-only workflows
