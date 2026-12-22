@@ -13,8 +13,8 @@ does not exist. "Not checked" means it was not looked into.
   parallel and tested) is not what the desktop apps do. LM Studio, Jan and GPT4All serve one person on one machine
   (LM Studio can also reach your other machines). Ollama is mainly a model server. LocalAI is the closest
   competitor: it has a distributed mode, agents, users and a very wide feature list.
-- The gaps most worth closing are small ones in the API (loading and listing models by name) and one in scheduling
-  (a second copy of a busy model). Most other missing features are not worth copying.
+- The gap most worth closing is in scheduling (a second copy of a busy model). A smaller one in the API, loading and
+  listing models by name, was closed the same day. Most other missing features are not worth copying.
 - The other large difference is maturity, not features: Outpost's Windows and macOS support is only partly tried (see
   [known limits](known-limits.md)).
 
@@ -27,7 +27,7 @@ does not exist. "Not checked" means it was not looked into.
 | One model split across machines | Experimental llama.cpp pooling | Not built in | Not found | Not found | Peer-to-peer sharding for llama.cpp models | Not found |
 | Engines | llama.cpp; optional vLLM; attach your own server | llama.cpp based, plus MLX on Apple | llama.cpp and MLX | llama.cpp | Many backends | Not checked |
 | APIs | OpenAI (chat, Responses, embeddings, images), Anthropic, Ollama, MCP server | Its own, OpenAI, coding-agent launchers | Its own (stateful), OpenAI, coding-agent integrations | OpenAI-style local server | OpenAI-style and more, including realtime voice | Local API server |
-| Load a model when an API asks for it | OpenAI chat and Responses only | Yes | Yes | Not checked | Yes | Not checked |
+| Load a model when an API asks for it | Yes | Yes | Yes | Not checked | Yes | Not checked |
 | MCP tools in chat | Remote HTTP servers only | Not checked | Local and remote | Local (stdio) and remote | Local (stdio) and remote | Not checked |
 | Web search, documents | Yes, many file types | Web search; documents not checked | Documents, connectors (Gmail, Drive, Calendar) | Web search, attachments | Web search, searchable collections | Local documents (LocalDocs) |
 | Agents and multi-step work | Planned tasks with approval, parallel nodes, review, tests, agent mode | Launches outside coding agents | Agent app with terminal and skills | Agent with subagents | Saved agents, triggers, inbox | Not found |
@@ -48,15 +48,10 @@ team chat front end that can already sit on top of Outpost ([recipe](integration
 
 Effort is a rough guess: **S** is about one thread's work, **M** a few, **L** a design first.
 
-### 1. Load and list models by name on every API (S)
+### 1. Load and list models by name on every API (S): built
 
-`/v1/chat/completions` and `/v1/responses` load a library model on an idle node when a request names it. The
-Anthropic (`/v1/messages`) and Ollama (`/ollama/api/chat`, `/ollama/api/generate`) routes do not: they answer 404
-unless a node already has it. `GET /v1/models` and `/ollama/api/tags` also list only loaded models, so a tool's model
-picker cannot offer the rest of the library.
-
-**Why it matters:** clients written for Ollama expect to name any model they have and get an answer. On a cluster,
-people also should not need to open the web UI to change models.
+Built on 2026-12-22, see [roadmap/load-by-name-every-api.md](roadmap/load-by-name-every-api.md). Before that, only the
+OpenAI routes loaded a library model when a request named it, and every list showed loaded models only.
 
 ### 2. Start a second copy of a busy model (M)
 

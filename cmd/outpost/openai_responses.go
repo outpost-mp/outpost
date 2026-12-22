@@ -394,13 +394,7 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 			c.v1State.save(id, owner, append(append([]ChatMessage(nil), history...), v1AssistantMessage(out)))
 		}
 	}
-	// A library model that is not loaded is placed first, as on chat completions (hands-off placement only).
-	if want := c.apiModelAlias(strings.TrimSpace(req.Model)); want != "" && want != "auto" && want != "outpost" {
-		if c.ensureModelReady(r.Context(), want) != nil && r.Context().Err() != nil {
-			return
-		}
-	}
-	run, code, err := c.apiAcquire(r.Context(), req.Model)
+	run, code, err := c.apiAcquire(r.Context(), req.Model, c.identify(r).isAdmin())
 	if err != nil {
 		if r.Context().Err() == nil {
 			typ := "server_error"

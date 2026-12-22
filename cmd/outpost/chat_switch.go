@@ -283,6 +283,9 @@ func (c *Controller) freeForModelsLocked(id string, n *NodeRec) int64 {
 // whyNoOptIn is planChatLoadWith's reason when no node has chat switching turned on.
 const whyNoOptIn = "no node allows chat to switch models (turn on Let chat switch models here on the Nodes page)"
 
+// noBuildYet is planOnNodeFilter's reason for a node that cannot run any model yet.
+const noBuildYet = "the node has no llama.cpp build yet"
+
 // planChatLoadWith finds the cheapest way to get a model for need onto an allowed,
 // idle node, or says why it cannot. c.mu must not be held. ignoreOptIn also considers nodes that have
 // not allowed switching, to show what turning it on would do (the "Allow" prompt). Nothing is changed by planning.
@@ -339,7 +342,7 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need, only string, anyKind bool) (*chatLoadPlan, string) {
 	opts, buildOK := c.loadOptionsFor(id, 3)
 	if !buildOK {
-		return nil, "the node has no llama.cpp build yet"
+		return nil, noBuildYet
 	}
 	var cands []LoadOption
 	for _, o := range opts {

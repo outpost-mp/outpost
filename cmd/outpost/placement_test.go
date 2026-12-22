@@ -158,7 +158,7 @@ func TestEnsureModelReadyLoadsLibraryModel(t *testing.T) {
 	c.nodes["n"].Hello.Models = []ModelInfo{{Name: "qwen2.5-coder-3b-q4km", Bytes: catalogEntry("qwen2.5-coder-3b-q4km").Bytes}}
 	var got string
 	c.loadStub = func(ctx context.Context, p *chatLoadPlan) error { got = p.Node + ":" + p.Model; return nil }
-	if err := c.ensureModelReady(context.Background(), "qwen2.5-coder-3b-q4km"); err != nil || got != "n:qwen2.5-coder-3b-q4km" {
+	if err := c.ensureModelReady(context.Background(), "qwen2.5-coder-3b-q4km", true); err != nil || got != "n:qwen2.5-coder-3b-q4km" {
 		t.Fatalf("err %v got %q", err, got)
 	}
 	if ev := c.placeEvents(); len(ev) != 1 || !strings.Contains(ev[0].Why, "API") {
@@ -167,10 +167,10 @@ func TestEnsureModelReadyLoadsLibraryModel(t *testing.T) {
 	// A model that is already loaded is left alone; "ask" mode never loads.
 	got = ""
 	c.lastHB["n"].LoadedModel = "qwen2.5-coder-3b-q4km"
-	_ = c.ensureModelReady(context.Background(), "qwen2.5-coder-3b-q4km")
+	_ = c.ensureModelReady(context.Background(), "qwen2.5-coder-3b-q4km", true)
 	c.lastHB["n"].LoadedModel = ""
 	c.settings.Placement = placeAsk
-	_ = c.ensureModelReady(context.Background(), "qwen2.5-coder-3b-q4km")
+	_ = c.ensureModelReady(context.Background(), "qwen2.5-coder-3b-q4km", true)
 	if got != "" {
 		t.Errorf("loaded when it should not have: %q", got)
 	}
