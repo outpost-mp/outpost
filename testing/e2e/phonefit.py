@@ -1,6 +1,7 @@
 # Phone-width fit checks found by the Dec 13 UI sweep: in node details the Pause menu leaves its label alone, the
 # GPU line stays on one line and the model buttons keep the model name readable; in a new chat's Task mode a long
-# project name stays inside the chat box and the model box keeps a usable width; no Settings section is wider than the screen. Run after `sh testing/e2e/run.sh up`.
+# project name stays inside the chat box and the model box keeps a usable width; no Settings section is wider than the screen, nor is
+# Models with a pick recommended for several long-named nodes. Run after `sh testing/e2e/run.sh up`.
 import asyncio, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from manynodes import many
@@ -45,6 +46,23 @@ async def main():
             await pg.locator(f"#set-nav a[data-sec={sec}]").click(); await pg.wait_for_timeout(200)
             w = await pg.evaluate("document.documentElement.scrollWidth")
             assert w <= 390, f"Settings, {sec} is {w} px wide on a 390 px phone"
+        # Models: a pick recommended for three nodes with long names wraps instead of widening the page (it ran 24 px past it)
+        async def recommend(r):
+            resp = await r.fetch(); m = await resp.json()
+            m["recommended"] = {n["id"]: {"name": m["catalog"][0]["id"]} for n in long_nodes}
+            await r.fulfill(response=resp, json=m)
+        async def long_names(r):
+            resp = await r.fetch(); st = many(await resp.json(), 14)
+            for n in st["nodes"]: n["name"] = n["hello"]["hostname"] = "a-long-node-name-" + n["id"][-3:]
+            long_nodes[:] = st["nodes"]
+            await r.fulfill(response=resp, json=st)
+        long_nodes = []
+        await ctx.route("**/api/models", recommend); await ctx.route("**/api/state", long_names)
+        await pg.goto(U + "/#/models"); await pg.reload()
+        await pg.locator("#catalog .pill", has_text="Recommended").first.wait_for()
+        w = await pg.evaluate("document.documentElement.scrollWidth")
+        assert w <= 390, f"Models is {w} px wide on a 390 px phone"
+        await ctx.unroute("**/api/models", recommend); await ctx.unroute("**/api/state", long_names)
         # task mode in a new chat, with a project whose name is long
         pid = (await pg.evaluate(POST, ["/api/projects", {"name": "Phone fit check with a very long project name that goes on and on"}]))["id"]
         try:

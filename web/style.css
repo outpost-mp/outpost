@@ -867,6 +867,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .cat-rows { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .cat-row { display: grid; grid-template-columns: minmax(0, 1fr) 70px 170px 290px; gap: 14px; align-items: center; padding: 11px 14px; border-bottom: 1px solid var(--line); }
 .cat-row:last-child { border-bottom: 0; }
+.cat-row .pill { white-space: normal; overflow-wrap: anywhere; } /* "Recommended · three node names" is wider than a phone */
 .cat-act { display: flex; justify-content: flex-end; } .cat-act > .btns { flex-wrap: nowrap; justify-content: flex-end; }
 .split-btn { display: inline-flex; position: relative; }
 .split-btn > button { border-radius: 8px 0 0 8px; }
