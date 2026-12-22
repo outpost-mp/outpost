@@ -170,8 +170,8 @@ func TestPublishReleaseIsAdminOnly(t *testing.T) {
 	c := authTestController(t)
 	c.tasks = map[string]*Task{"tB": {ID: "tB", Owner: "uB", Prompt: "mine", Artifacts: []Artifact{{Path: "outpost-linux-amd64"}}}}
 	c.users = append(c.users, &User{ID: "uB", Name: "Bea", Role: roleUser, Created: c.users[0].Created, Pw: adminRecord{Algo: "pbkdf2-sha256", Iter: 1000, Salt: "s", Hash: "h"}})
-	c.sessions["sessB"] = farFuture()
-	c.sessMeta["sessB"] = sessionMeta{User: "uB"}
+	c.sessions[sessionKey("sessB")] = farFuture()
+	c.sessMeta[sessionKey("sessB")] = sessionMeta{User: "uB"}
 	h := c.scopeGate(c.controllerRoutes())
 	req := newReq("POST", "/api/tasks/tB/publish")
 	req.AddCookie(&http.Cookie{Name: "outpost_session", Value: "sessB"})
