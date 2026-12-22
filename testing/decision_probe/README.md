@@ -15,3 +15,13 @@ python3 testing/decision_probe/probe.py chat https://192.0.2.10:8443/v1 qwen3-co
 ```
 
 `cases.json` holds the hand-labelled cases; `PROBE_CASES=hard.json` runs the harder project-chat routing set (14 threads, terse messages, replies that need the latest news). A bidirectional decision model reads the whole prompt in one batch, so start the server with `-b 4096 -ub 4096 -c 4096` or long questions are refused. Results go to `results-<label>.json` (git-ignored).
+
+## Real project chats
+
+`livechats.py` asks a running controller instead: it makes one throwaway project with six threads, sends 14 labelled messages through the real project chat on one node's loaded chat model, prints where each one ended up, and deletes the project again. Run it once without a decision model in the library and once with it:
+
+```sh
+OUTPOST_LAB_URL=https://192.0.2.10:8443 OUTPOST_LAB_TOKEN=... python3 testing/decision_probe/livechats.py NODE_ID before
+```
+
+It takes 10 to 15 minutes and writes `live-<label>.json` (git-ignored). The routing model's own picks are in the controller's log (`routing model: chat <id> -> ...`). It cancels each task as soon as it starts, which may make the chat model bring that task up again.
