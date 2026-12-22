@@ -443,6 +443,17 @@ func (c *Controller) takeOffer(text string, s offerScope) (string, *SettingOffer
 	return text, nil
 }
 
+// takeChatOffer is takeOffer for a plain chat's answer. A very small model can
+// answer with nothing but the marker it was shown as an example; with no card
+// to show for it, that is an empty answer and must not be saved as a good one.
+func takeChatOffer(c *Controller, msg *ChatMsg, s offerScope) {
+	had := strings.TrimSpace(msg.Text) != ""
+	msg.Text, msg.Offer = c.takeOffer(msg.Text, s)
+	if had && strings.TrimSpace(msg.Text) == "" {
+		guardEmptyChat(msg)
+	}
+}
+
 // mayChangeSetting: a cluster setting is an admin's to change; the rest (this chat's Run code, the person's own
 // lookups) are the conversation's owner's, checked in handleSettingOffer.
 func (c *Controller) mayChangeSetting(r *http.Request, d *offerDef) bool {

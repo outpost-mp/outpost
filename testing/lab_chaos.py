@@ -24,7 +24,8 @@ Drills (OUTPOST_LAB_CHAOS_DRILLS, comma-separated, default all; a drill whose co
   ctl-kill     OUTPOST_LAB_CHAOS_CTL_KILL kills the controller process outright (its service manager starts it again)
 The commands run in a shell on the machine running this stage, for example over ssh or a hypervisor's API; they are
 yours to write for your network (examples in testing/README.md, "Failure drills"). Secrets they need belong in the
-environment, never in the command text you commit.
+environment, never in the command text you commit. A command that leaves something running in the background must send
+its output elsewhere (>/dev/null 2>&1), or the stage waits its full 120 s for the pipe to close and counts it as failed.
 
 Environment:
   OUTPOST_LAB_CHAOS_NODE   name of the node to break (required; the Gitea workflow's load_node input fills it, so the
@@ -68,7 +69,6 @@ def _node(st, name):
 
 
 def _ready(st, name, model):
-    st = _state(lab) or st  # fresh: earlier stages may have run for an hour
     n = _node(st, name)
     hb = (n or {}).get("heartbeat") or {}
     return bool(n and n.get("online") and hb.get("inference_ready") and (hb.get("loaded_model") or "") == model)
@@ -155,6 +155,10 @@ def _check_end(lab, drill, cid):
             lab.fail(f"{drill}: the error blames a missing Vision model for a chat without a picture")
         if "answered again" in note:
             lab.fail(f"{drill}: the note says it was answered on another node, but it failed")
+    elif not text.strip():
+        # Seen on the lab (2026-12-22): a blank answer saved as a good one. Say what else the message holds.
+        lab.fail(f"{drill}: the answer is empty but was saved without an error (note: {note[:160]!r}, "
+                 f"thinking: {len(a.get('think') or '')} characters, offer: {(a.get('offer') or {}).get('key') or 'none'})")
     elif "dropped out" in note or "answered again once it was back" in note:
         lab.say("ok", f"{drill}: answered again on {a.get('node')} after {int(secs)} s ({len(text)} characters), note: {note[:160]}")
     else:
@@ -216,6 +220,7 @@ def run(lab, st):
     if unknown:
         lab.fail(f"unknown OUTPOST_LAB_CHAOS_DRILLS: {', '.join(unknown)} (known: {', '.join(ALL)})")
         return
+    st = _state(lab) or st  # fresh: earlier stages may have run for an hour
     n = _node(st, name)
     if not n or not n.get("online"):
         lab.fail(f"chaos: node {name} is not online")

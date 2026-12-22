@@ -64,6 +64,31 @@ func TestTakeOffer(t *testing.T) {
 	}
 }
 
+// A small model that answers with only the marker gave no answer: with no card
+// to show, the chat says so instead of saving a blank message as a good one.
+func TestTakeChatOfferMarkerOnly(t *testing.T) {
+	c := chatController(t)
+	s := offerScope{chat: &Chat{ID: "chat_m", dir: c.chatsDir()}}
+	c.settings.ChatWebSearch = true // already on: the marker offers nothing
+	m := ChatMsg{Text: "[[offer: web_search]]"}
+	if takeChatOffer(c, &m, s); m.Text != "" || m.Offer != nil || m.Error != emptyAnswerError {
+		t.Fatalf("marker only: %+v", m)
+	}
+	m = ChatMsg{Text: "Here it is. [[offer: web_search]]"}
+	if takeChatOffer(c, &m, s); m.Text != "Here it is." || m.Error != "" {
+		t.Fatalf("with text: %+v", m)
+	}
+	c.settings.ChatWebSearch = false // the card is something to show
+	m = ChatMsg{Text: "[[offer: web_search]]"}
+	if takeChatOffer(c, &m, s); m.Offer == nil || m.Error != "" {
+		t.Fatalf("card: %+v", m)
+	}
+	m = ChatMsg{Think: "hm"} // no text to begin with: answerChatOnce already judged it
+	if takeChatOffer(c, &m, s); m.Error != "" {
+		t.Fatalf("thinking only: %+v", m)
+	}
+}
+
 func TestOfferPrompt(t *testing.T) {
 	c := chatController(t)
 	ch := &Chat{ID: "chat_p", dir: c.chatsDir()}

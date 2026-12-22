@@ -1,6 +1,6 @@
 ---
 title: Failure drills (node, model server, network and controller lost mid-answer)
-status: Built (PR 717 and a follow-up); rig drills pass; on the real cluster (2026-12-21, node01) restart, unload and hard reset pass; netdrop and the controller drills not run there yet
+status: Built (PR 717 and a follow-up); rig drills pass; on the real cluster (2026-12-21, node01) unload and hard reset pass, restart gave a blank answer and needs another run; netdrop and the controller drills not run there yet
 size: M
 release: 1.5
 e2e: chaos.py
@@ -20,5 +20,6 @@ finishes there, chats are not sent to a node that is restarting, and a job that 
 `restart` and `unload` through the API, and `netdrop`, `reset`, `ctl-restart`, `ctl-kill` through commands the owner sets for his own
 network (hypervisor, ssh). Go tests in `cmd/outpost/chaos_test.go`.
 **Real cluster, 2026-12-21:** the restart, unload and reset drills ran on node01 before and after PR 717. Before, a restart ended the answer with "inference cancelled"; after, the answer finished. The unload then showed llama-server's own "server is shutting down" with an `inference_failed:` code in front; the follow-up treats that message as the node dropping out and drops such codes from every chat error. A hard-reset VM came back in about 15 s, inside the heartbeat timeout, so the controller never showed it offline: the chat moved to another node when the node reconnected without its job.
-**Untested:** netdrop and the controller drills on the real cluster (the controller login has no sudo and the Proxmox token cannot change a VM's network), Windows and macOS nodes (a killed node's llama-server: the Windows service and
+**Third run, 2026-12-22 (1.5.10-dev.285):** unload passes (another node answered, with a note). After a restart the chat was answered again, but the answer was blank and saved without an error, and the drill passed it. The drill now fails on a blank answer and prints what else the message holds; one way to get such a message is closed (see `empty-answer-guard.md`), and the restart drill has to run again to confirm it. A `NameError` in the drill script (PR 731) stopped the stage from running at all and is fixed.
+**Untested:** the restart drill since that fix, netdrop and the controller drills on the real cluster (the controller login has no sudo and the Proxmox token cannot change a VM's network), Windows and macOS nodes (a killed node's llama-server: the Windows service and
 launchd end it with the node, a node run in a terminal leaves it running), pooled models mid-drill, tasks mid-drill.
