@@ -170,8 +170,9 @@ cannot keep it crash-looping. Restart it after fixing the cause (see the control
 - Change it in **Settings → Admin password** (8+ characters; other browsers are signed out).
 - Locked out: on the controller run `sudo outpost reset-password`. It asks for a new password, or
   you leave it blank (or pass `--clear`) to remove the password so you choose a new one in the web UI
-  (open it right away, as on first install). It restarts the service and signs everyone out. Outpost
-  never generates a password.
+  (open it right away, as on first install). It restarts the service and signs everyone out (so does starting the controller by hand with
+  `--reset-password`). API tokens are not removed by a reset: delete any you do not recognise in
+  **Settings → API tokens**. Outpost never generates a password.
 - The password is stored as a PBKDF2 hash in `/var/lib/outpost/controller/admin.json` and persists
   across restarts, reboots and updates.
 

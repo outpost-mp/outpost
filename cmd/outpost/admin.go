@@ -62,9 +62,18 @@ func (c *Controller) loadAdmin(reset bool) error {
 				return err
 			}
 		}
-		_ = os.Remove(c.sessionsPath())
+		// Everyone is signed out: the file, what an older version kept beside it, and the sessions
+		// "outpost controller --reset-password" loaded before it got here (kept in memory they would go on
+		// working as the admin's, and the next save would write them back).
+		for _, p := range []string{c.sessionsPath(), c.oldSessionMetaPath()} {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
 		c.mu.Lock()
 		c.admin, c.users = adminRecord{}, nil
+		clear(c.sessions)
+		clear(c.sessMeta)
 		c.mu.Unlock()
 		return nil
 	}

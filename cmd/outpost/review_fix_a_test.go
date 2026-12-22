@@ -343,3 +343,51 @@ func TestRunReportCleansFileNames(t *testing.T) {
 		t.Errorf("runs folder holds %d entries, want 2", len(left))
 	}
 }
+
+// AU-3: "outpost controller --reset-password" signs out the sessions it had already loaded.
+func TestResetPasswordSignsOutLoadedSessions(t *testing.T) {
+	dir := t.TempDir()
+	mk := func() *Controller {
+		return &Controller{dataDir: dir, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}, loginFails: map[string][]time.Time{}}
+	}
+	c := mk()
+	if err := c.setAdminPassword("correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	c.loadUsers()
+	c.mu.Lock()
+	tok := c.newSessionLocked(httptest.NewRequest("POST", "/api/login", nil), adminID)
+	c.mu.Unlock()
+	c.flushState()
+	if got := userOfCookie(c, tok); got != adminID {
+		t.Fatalf("before the reset the cookie signs in %q", got)
+	}
+
+	c2 := mk() // the start with --reset-password, in runController's order
+	c2.loadSessions()
+	c2.loadAPITokens()
+	if err := c2.loadAdmin(true); err != nil {
+		t.Fatal(err)
+	}
+	if got := userOfCookie(c2, tok); got != "" {
+		t.Fatalf("after the reset the old cookie still signs in as %q", got)
+	}
+	if err := c2.setAdminPassword("another good one"); err != nil { // first-run setup done
+		t.Fatal(err)
+	}
+	c2.mu.Lock()
+	newTok := c2.newSessionLocked(httptest.NewRequest("POST", "/api/login", nil), adminID)
+	c2.mu.Unlock()
+	c2.flushState()
+	c3 := mk() // and the start after that
+	c3.loadSessions()
+	if err := c3.loadAdmin(false); err != nil {
+		t.Fatal(err)
+	}
+	if got := userOfCookie(c3, tok); got != "" {
+		t.Fatalf("the old cookie came back after a restart as %q", got)
+	}
+	if got := userOfCookie(c3, newTok); got != adminID {
+		t.Fatalf("the new sign-in was lost: %q", got)
+	}
+}
