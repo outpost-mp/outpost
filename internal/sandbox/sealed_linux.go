@@ -107,6 +107,13 @@ func StartSealed(s *SealedSpec) (*SealedProc, error) {
 	return startSealed(s)
 }
 
+// StartUnlimited is StartSealed without a control group and also as root, for tests and the e2e build only:
+// a build box has no delegated groups. TestSealedAlwaysLimited in cmd/outpost checks that nothing else uses it.
+func StartUnlimited(s *SealedSpec) (*SealedProc, error) {
+	s.Group = nil
+	return startSealed(s)
+}
+
 func startSealed(s *SealedSpec) (_ *SealedProc, err error) {
 	addrs, err := sealedAddrs(s.Exits)
 	if err != nil {

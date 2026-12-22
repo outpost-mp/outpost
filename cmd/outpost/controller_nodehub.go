@@ -205,6 +205,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 
 	var readErr error
 	defer func() {
+		go c.mcpEndNode(n.ID, nc, nil, "the connection to its node was lost")
 		c.mu.Lock()
 		if c.conns[n.ID] == nc {
 			delete(c.conns, n.ID)
@@ -258,6 +259,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		conn.CloseNow()
 		return
 	}
+	c.mcpNodeUp(n.ID, nc, hello.Features)
 	for _, id := range orphans {
 		log.Printf("node %s: cancelling job %s left over from before a controller restart", n.ID, id)
 		_ = nc.send("job.cancel", JobCancel{JobID: id, Reason: "controller restarted"})
@@ -279,6 +281,10 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 			c.mu.Lock()
 			c.sleepRequestLocked(n.ID, nc, time.Now())
 			c.mu.Unlock()
+			continue
+		}
+		if strings.HasPrefix(env.Type, "mcp.") {
+			c.mcpFromNode(n.ID, &env)
 			continue
 		}
 		c.handleNodeMessage(n.ID, &env)

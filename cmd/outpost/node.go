@@ -89,6 +89,7 @@ type Node struct {
 	problem     string          // why connecting fails, when the tray can help (node_lnp.go)
 	lnpAsked    time.Time       // last time the macOS Local Network prompt was requested
 	tools       toolCache
+	mcp         nodeMCP     // MCP servers that run as a program (node_mcp.go); its own lock
 	pyLibs      pyLibsState // the Excel and Word packages for Run code (node_pylibs.go)
 	peer        peerState
 	artifacts   map[string]string // "<job>/<path>" -> file on disk, served to the controller
@@ -184,6 +185,7 @@ func runNode(args []string) error {
 	n := &Node{dataDir: *data, workRoot: filepath.Join(*data, "work"), hbSeconds: heartbeatSeconds,
 		jobs: map[string]context.CancelFunc{}, wsLastUsed: map[string]time.Time{}, stats: newStatSampler(),
 		args: stripJoin(os.Args[1:]), local: *local}
+	n.mcpTestBuild()
 	n.llama = newLlamaMgr(n)
 	n.loadNetLockState() // before any model starts
 	n.sd = newSDMgr(n)
@@ -535,6 +537,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	}
 	n.setOnline(true)
 	defer n.setOnline(false)
+	defer n.mcpStopAll("the connection to the controller was lost")
 	n.applySettings(wel.Settings)
 	log.Printf("connected to %s (exec %s)", n.cfg.Controller, onOff(wel.Settings.ExecEnabled))
 
@@ -769,6 +772,8 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			}
 		case "node.remove":
 			return errRemoved
+		default:
+			n.mcpMessage(env)
 		}
 	}
 }
@@ -804,6 +809,7 @@ func (n *Node) applySettings(s NodeSettings) {
 	n.storageMax, n.storageFull = s.StorageLimit, s.StorageFull
 	n.sleepSet(time.Duration(s.SleepAfterS) * time.Second)
 	netguard.SetOn(s.LocalOnly)
+	n.mcpSettings(s.MCPRun)
 	if n.netLock.Swap(s.EngineNetLock) != s.EngineNetLock {
 		n.saveNetLockState(s.EngineNetLock) // a restart starts the model this way, before settings arrive
 		go n.relockLoaded()
@@ -859,7 +865,7 @@ func (n *Node) hello() Hello {
 		Features:    nodeFeatures,
 		Tools:       n.toolInventory(false), Shell: nodeShell(),
 		Sandbox: n.sandboxMode(), SandboxLayers: sandboxLayers(n.sandboxMode()),
-		NetLock: netLockState(),
+		NetLock: netLockState(), MCPRun: n.mcpState(),
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
 		n.mu.Lock()

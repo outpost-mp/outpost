@@ -3,8 +3,15 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
+	"time"
+
+	"outpost/internal/sandbox"
 )
 
 // Test builds only (go build -tags e2e): point Hugging Face at a local stand-in.
@@ -19,5 +26,45 @@ func init() {
 	// Report this memory bandwidth (GB/s) instead of measuring, to see slow and fast nodes in the UI.
 	if v, err := strconv.ParseFloat(os.Getenv("OUTPOST_TEST_MEMBW"), 64); err == nil && v > 0 {
 		memBWFixed = v
+	}
+}
+
+// OUTPOST_TEST_MCP is a folder that stands in for npm and PyPI (testing/e2e/mcpprogram.py makes it): urls.json
+// maps registry addresses to answers, and look/ and install/ hold what npm or uv would leave. The programs
+// themselves run in a real sealed space, only without a control group and next to the controller.
+func (n *Node) mcpTestBuild() {
+	dir := os.Getenv("OUTPOST_TEST_MCP")
+	if dir == "" {
+		return
+	}
+	n.mcp.start = sandbox.StartUnlimited
+	n.mcp.fetch = func(q MCPInstall, out string) error {
+		from := "look"
+		if q.Lock != nil {
+			from = "install"
+		}
+		time.Sleep(300 * time.Millisecond)
+		return os.CopyFS(out, os.DirFS(filepath.Join(dir, from)))
+	}
+}
+
+func (c *Controller) mcpTestBuild() {
+	dir := os.Getenv("OUTPOST_TEST_MCP")
+	if dir == "" {
+		return
+	}
+	c.mcp.fetch = func(_ context.Context, url string, _ int64) ([]byte, error) {
+		b, err := os.ReadFile(filepath.Join(dir, "urls.json"))
+		if err != nil {
+			return nil, err
+		}
+		var all map[string]json.RawMessage
+		if err := json.Unmarshal(b, &all); err != nil {
+			return nil, err
+		}
+		if all[url] == nil {
+			return nil, errors.New("the stand-in has no " + url)
+		}
+		return all[url], nil
 	}
 }

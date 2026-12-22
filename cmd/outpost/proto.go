@@ -194,6 +194,7 @@ type Hello struct {
 	Sandbox           string       `json:"sandbox,omitempty"`          // mode exec jobs run in on this node (empty on nodes older than the sandbox)
 	SandboxLayers     []string     `json:"sandbox_layers,omitempty"`   // what that mode enforces here, e.g. landlock-v3, netns, seccomp
 	NetLock           string       `json:"net_lock,omitempty"`         // "ok" when this node can lock the network of its model programs, otherwise the reason it cannot; empty on older nodes
+	MCPRun            string       `json:"mcp_run,omitempty"`          // "ok" when this node can run MCP servers as programs, otherwise the reason it cannot; empty while that is switched off
 	FreedNote         string       `json:"freed_note,omitempty"`       // last automatic disk cleanup, e.g. "Freed 12.0 GB by removing X"
 	FreedAt           int64        `json:"freed_at,omitempty"`         // unix seconds of that cleanup
 	LimitNote         string       `json:"limit_note,omitempty"`       // last model copy refused by the storage limit
@@ -262,6 +263,8 @@ type NodeSettings struct {
 	// EngineIdle lets the idle unload (IdleUnloadS) stop a vLLM model too. Off unless the owner turns it
 	// on for the node: vLLM takes minutes, not seconds, to start again (node_vllm.go).
 	EngineIdle bool `json:"engine_idle,omitempty"`
+	// MCPRun lets this node run MCP servers as programs in a sealed space (node_mcp.go).
+	MCPRun bool `json:"mcp_run,omitempty"`
 }
 
 // SleepAnswer is the controller's "not now" to a node.sleep_request.
@@ -783,4 +786,4 @@ type NodePause struct {
 
 // nodeFeatures lists the controller-to-node messages added after 0.8.0, so the
 // controller can tell an older node apart instead of waiting for no answer.
-var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "job.decide", "engine.attach"}, kvFeatures()...)
+var nodeFeatures = append([]string{"node.ask", "node.pause", "node.gen", "node.video", "cache.scope", "storage.limit", "exec.self", "model.tune", "link.test", "job.transcribe", "job.rerank", "job.decide", "engine.attach", "mcp.run"}, kvFeatures()...)

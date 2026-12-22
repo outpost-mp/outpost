@@ -137,8 +137,8 @@ func TestRealTLSPassesThrough(t *testing.T) {
 		srv.StartTLS()
 		e := Exit{Name: "example.com", Port: 443} // the test certificate's name
 		g := New([]Exit{e}, Options{
-			lookup: func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{ip("8.8.8.8")}, nil },
-			dial: func(ctx context.Context, a netip.AddrPort) (net.Conn, error) {
+			Lookup: func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{ip("8.8.8.8")}, nil },
+			Dial: func(ctx context.Context, a netip.AddrPort) (net.Conn, error) {
 				if a.String() != "8.8.8.8:443" {
 					t.Errorf("dialled %s", a)
 				}
@@ -200,8 +200,8 @@ func TestOtherPorts(t *testing.T) {
 		}
 	}()
 	g := New([]Exit{{Name: "example.com", Port: 8443}}, Options{
-		lookup: func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{ip("8.8.8.8")}, nil },
-		dial: func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
+		Lookup: func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{ip("8.8.8.8")}, nil },
+		Dial: func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", srv.Addr().String())
 		},
 	})
@@ -284,7 +284,7 @@ func TestListedNameThatLeadsHome(t *testing.T) {
 	}
 	defer ln.Close()
 	port := uint16(ln.Addr().(*net.TCPAddr).Port)
-	g := New(nil, Options{lookup: func(context.Context, string) ([]netip.Addr, error) {
+	g := New(nil, Options{Lookup: func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{ip("127.0.0.1"), ip("::ffff:127.0.0.1")}, nil
 	}})
 	if c, err := g.connect(Exit{Name: "rebind.example.com", Port: port}); err == nil {
@@ -296,7 +296,7 @@ func TestListedNameThatLeadsHome(t *testing.T) {
 func TestLocalOnlyMode(t *testing.T) {
 	netguard.SetOn(true)
 	defer netguard.SetOn(false)
-	g := New(nil, Options{lookup: func(context.Context, string) ([]netip.Addr, error) {
+	g := New(nil, Options{Lookup: func(context.Context, string) ([]netip.Addr, error) {
 		t.Error("asked for a name")
 		return nil, errors.New("no")
 	}})

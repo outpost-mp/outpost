@@ -146,6 +146,7 @@ type Controller struct {
 	vllmUp      vllmUpdates      // newest vLLM version known (controller_vllm.go)
 	nodeGone    [2]time.Duration // tests only: grace and check interval for watchNodeGone (zero: the defaults)
 	conn        connStore        // outside MCP servers for chat (connectors.go)
+	mcp         ctlMCP           // connectors that are a program on a node (controller_mcp.go)
 	sshs        sshStore         // saved SSH servers (ssh_servers.go)
 	apis        apiStore         // saved web APIs for chat (http_apis.go)
 	v1State     v1StateStore     // stateful /v1/chat/completions (openai_state.go)
@@ -313,6 +314,7 @@ func runController(args []string) error {
 		pipelines: map[string]*pipeline{}, reserved: map[string]int{}, cooldown: map[string]time.Time{}, restarts: map[string]time.Time{}, poolStale: map[string]time.Time{},
 		resumeWake: make(chan struct{}, 1),
 	}
+	c.mcpTestBuild()
 	checkTrial(c.agentDir(), os.Args[1:]) // roll back if a fresh update keeps crashing (update_trial.go)
 	go trialHealthy(c.agentDir())
 	launchNewest(c.agentDir(), os.Args[1:])                           // switch to an installed update, if newer

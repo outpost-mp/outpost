@@ -3,7 +3,9 @@ package main
 // A small MCP client (Streamable HTTP) for connectors: outside MCP servers that Outpost's chat can use
 // (connectors.go). It speaks JSON-RPC 2.0 over POST, accepts a JSON or an event-stream reply, keeps the
 // Mcp-Session-Id the server hands out, and re-initializes once when the server forgets the session.
-// No stdio servers (they would run programs on the controller). The credential is a static header or, when
+// Servers of MCP 2026-07-28 and later have no session and no initialize: every request says its version
+// (mcp_modern.go). The old way is tried first, so a server that speaks both is used as it always was.
+// A stdio server is a program on a node (controller_mcp.go): the messages are the same, and send carries them. The credential is a static header or, when
 // an admin signed the connector in, an OAuth access token (connectors_oauth.go).
 
 import (
@@ -40,11 +42,19 @@ type mcpClient struct {
 	// bearer, when set, gives the OAuth access token for a request. stale is a token the server just refused:
 	// the answer is then a renewed token or an error.
 	bearer func(ctx context.Context, stale string) (string, error)
+	// send, when set, carries a message to a program on a node instead of posting it. The answer is the whole reply.
+	send func(ctx context.Context, method string, msg []byte, wantID bool) ([]byte, error)
+
+	reset func() // ends the program after a failed start: it must not get a second initialize
+
+	initMu sync.Mutex // one initialize at a time: a program must not get two
 
 	mu      sync.Mutex
 	session string
 	proto   string // negotiated; "" until initialize answers
+	modern  bool   // the server has no initialize (mcp_modern.go)
 	ready   bool
+	began   int // how often it was initialized
 	nextID  int
 }
 
@@ -102,11 +112,15 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 	id := m.nextID
 	sess := m.session
 	proto := m.proto
+	modern := m.modern
 	m.mu.Unlock()
 	if proto == "" {
 		proto = mcpClientProto
 	}
 	msg := map[string]any{"jsonrpc": "2.0", "method": method}
+	if modern {
+		params = modernParams(params, proto)
+	}
 	if params != nil {
 		msg["params"] = params
 	}
@@ -114,6 +128,13 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 		msg["id"] = id
 	}
 	body, _ := json.Marshal(msg)
+	if m.send != nil {
+		raw, err := m.send(ctx, method, body, wantID)
+		if err != nil || !wantID {
+			return nil, err
+		}
+		return mcpResult(raw)
+	}
 	req, err := http.NewRequestWithContext(ctx, "POST", m.url, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -121,7 +142,11 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("MCP-Protocol-Version", proto)
-	if sess != "" {
+	if modern {
+		for k, v := range modernHeaders(ctx, method, params) {
+			req.Header.Set(k, v)
+		}
+	} else if sess != "" {
 		req.Header.Set("Mcp-Session-Id", sess)
 	}
 	if m.headerName != "" && m.headerVal != "" {
@@ -135,7 +160,7 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if s := resp.Header.Get("Mcp-Session-Id"); s != "" {
+	if s := resp.Header.Get("Mcp-Session-Id"); s != "" && !modern {
 		m.mu.Lock()
 		m.session = s
 		m.mu.Unlock()
@@ -156,7 +181,11 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 		return nil, fmt.Errorf("the server refused the request (HTTP %d): check the header", resp.StatusCode)
 	}
 	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("the server answered %s", httpSays(resp.StatusCode))
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if e := readRPCFail(b); e != nil {
+			return nil, e
+		}
+		return nil, &mcpStatus{resp.StatusCode}
 	}
 	if !wantID {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -174,18 +203,27 @@ func (m *mcpClient) postOnce(ctx context.Context, method string, params any, wan
 	if err != nil {
 		return nil, err
 	}
+	return mcpResult(raw)
+}
+
+// mcpResult takes the result out of a reply.
+func mcpResult(raw []byte) (json.RawMessage, error) {
 	var rr struct {
 		Result json.RawMessage `json:"result"`
-		Error  *rpcErr         `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &rr); err != nil {
 		return nil, errors.New("the server's reply is not MCP: check the address, which often ends in /mcp")
 	}
-	if rr.Error != nil {
-		return nil, fmt.Errorf("%s (code %d)", rr.Error.Message, rr.Error.Code)
+	if e := readRPCFail(raw); e != nil {
+		return nil, e
 	}
-	return rr.Result, nil
+	return rr.Result, needsInput(rr.Result)
 }
+
+// mcpStatus is an HTTP error with nothing of MCP in it.
+type mcpStatus struct{ code int }
+
+func (e *mcpStatus) Error() string { return "the server answered " + httpSays(e.code) }
 
 var errMCPSessionGone = errors.New("the server forgot the session: try again")
 
@@ -230,12 +268,12 @@ func readSSEReply(r io.Reader, id int) ([]byte, error) {
 
 func (m *mcpClient) initialize(ctx context.Context) error {
 	m.mu.Lock()
-	m.session, m.proto, m.ready = "", "", false
+	m.session, m.proto, m.modern, m.ready = "", "", false, false
 	m.mu.Unlock()
 	res, err := m.post(ctx, "initialize", map[string]any{"protocolVersion": mcpClientProto, "capabilities": map[string]any{},
 		"clientInfo": map[string]any{"name": "outpost", "version": Version}}, true)
 	if err != nil {
-		return err
+		return m.tryModern(ctx, err)
 	}
 	var ir struct {
 		ProtocolVersion string `json:"protocolVersion"`
@@ -258,19 +296,37 @@ func (m *mcpClient) initialize(ctx context.Context) error {
 	return nil
 }
 
+// begin initializes unless that was done already, or, with gone set, unless it was done again since then.
+func (m *mcpClient) begin(ctx context.Context, gone int) (int, error) {
+	m.initMu.Lock()
+	defer m.initMu.Unlock()
+	m.mu.Lock()
+	ready, began := m.ready, m.began
+	m.mu.Unlock()
+	if ready && began != gone {
+		return began, nil
+	}
+	if err := m.initialize(ctx); err != nil {
+		if m.reset != nil {
+			m.reset()
+		}
+		return 0, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.began++
+	return m.began, nil
+}
+
 // call sends one request, initializing first and once more when the server forgot the session.
 func (m *mcpClient) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	m.mu.Lock()
-	ready := m.ready
-	m.mu.Unlock()
-	if !ready {
-		if err := m.initialize(ctx); err != nil {
-			return nil, err
-		}
+	began, err := m.begin(ctx, 0)
+	if err != nil {
+		return nil, err
 	}
 	res, err := m.post(ctx, method, params, true)
 	if errors.Is(err, errMCPSessionGone) {
-		if err = m.initialize(ctx); err != nil {
+		if _, err = m.begin(ctx, began); err != nil {
 			return nil, err
 		}
 		res, err = m.post(ctx, method, params, true)
@@ -306,6 +362,9 @@ func (m *mcpClient) listTools(ctx context.Context) ([]mcpToolInfo, error) {
 			return nil, errors.New("the server's tool list could not be read: check that the address is an MCP server")
 		}
 		for _, t := range tr.Tools {
+			if _, err := paramHeaders(t.InputSchema); err != nil && m.isModern() {
+				continue // the protocol says to leave such a tool out
+			}
 			if t.Name != "" && len(out) < mcpClientMaxTools {
 				out = append(out, mcpToolInfo{Name: t.Name, Description: t.Description, Schema: t.InputSchema, ReadOnly: t.Annotations.ReadOnly})
 			}
@@ -319,11 +378,11 @@ func (m *mcpClient) listTools(ctx context.Context) ([]mcpToolInfo, error) {
 }
 
 // callTool runs a tool and returns its text; images and other content are dropped with a note.
-func (m *mcpClient) callTool(ctx context.Context, name string, args map[string]any) (string, bool, error) {
+func (m *mcpClient) callTool(ctx context.Context, t mcpToolInfo, args map[string]any) (string, bool, error) {
 	if args == nil {
 		args = map[string]any{}
 	}
-	res, err := m.call(ctx, "tools/call", map[string]any{"name": name, "arguments": args})
+	res, err := m.call(withToolSchema(ctx, t.Schema), "tools/call", map[string]any{"name": t.Name, "arguments": args})
 	if err != nil {
 		return "", false, err
 	}
