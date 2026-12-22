@@ -23,6 +23,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/ledongthuc/pdf"
@@ -362,8 +363,23 @@ type xlsxSheet struct {
 	RID  string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
 }
 
-// xlsxPartsRead counts sheet parts read (tests).
-var xlsxPartsRead int
+// xlsxPartsRead counts sheet parts read (tests). Atomic: several uploads are read at once.
+var xlsxPartsRead atomic.Int64
+
+const (
+	maxXMLSmallPart = 4 << 20 // an XML part that is decoded whole into a list (relationships, workbook, package file)
+	maxXLSXRowCells = 16384   // cells kept from one row: the widest sheet Excel can make
+	maxXLSXCells    = 1 << 20 // rows and cells looked at in one workbook (one sheet can have 1,048,576 rows)
+)
+
+// xmlSmall decodes a small XML part whole. xml.Unmarshal builds a struct for every element, many times the
+// size of the text, so a part that is larger than any real one is refused instead of decoded.
+func xmlSmall(part []byte, v any) error {
+	if len(part) > maxXMLSmallPart {
+		return errors.New("the part is too large")
+	}
+	return xml.Unmarshal(part, v)
+}
 
 func xlsxText(data []byte) (string, int, error) {
 	zr, err := openZip(data, "Excel (.xlsx)")
@@ -413,7 +429,7 @@ func xlsxText(data []byte) (string, int, error) {
 		Sheets []xlsxSheet `xml:"sheets>sheet"`
 	}
 	if part, err := zipPart(zr, "xl/workbook.xml"); err == nil {
-		xml.Unmarshal(part, &wb)
+		xmlSmall(part, &wb)
 	}
 	rels := map[string]string{}
 	if part, err := zipPart(zr, "xl/_rels/workbook.xml.rels"); err == nil {
@@ -423,7 +439,7 @@ func xlsxText(data []byte) (string, int, error) {
 				Target string `xml:"Target,attr"`
 			} `xml:"Relationship"`
 		}
-		xml.Unmarshal(part, &r)
+		xmlSmall(part, &r)
 		for _, x := range r.Rel {
 			t := strings.TrimPrefix(x.Target, "/")
 			if !strings.HasPrefix(t, "xl/") {
@@ -456,11 +472,16 @@ func xlsxText(data []byte) (string, int, error) {
 	// read once however many sheet entries name it, and the parts read may not unpack to more than
 	// maxXLSXUnpacked in all. XML compresses about 1000 to 1, so without these a small upload (or a document from
 	// a link) could keep the controller parsing for minutes.
-	var b strings.Builder
+	var b bytes.Buffer
 	seen := map[string]bool{}
 	unpacked := 0
+	budget := maxXLSXCells
 	for i, sh := range sheets {
 		if b.Len() > maxDocText || i >= maxXLSXSheets || unpacked > maxXLSXUnpacked {
+			break
+		}
+		if budget <= 0 {
+			b.WriteString("(not read past this point: the workbook has too many cells)\n")
 			break
 		}
 		if seen[sh.file] {
@@ -472,64 +493,174 @@ func xlsxText(data []byte) (string, int, error) {
 			continue
 		}
 		unpacked += len(part)
-		xlsxPartsRead++
+		xlsxPartsRead.Add(1)
 		fmt.Fprintf(&b, "\n[sheet %s]\n", sh.name)
-		var ws struct {
-			Rows []struct {
-				Cells []struct {
-					Ref string `xml:"r,attr"`
-					T   string `xml:"t,attr"`
-					V   string `xml:"v"`
-					IS  struct {
-						T []string `xml:"t"`
-						R []struct {
-							T string `xml:"t"`
-						} `xml:"r"`
-					} `xml:"is"`
-				} `xml:"c"`
-			} `xml:"sheetData>row"`
+		start := b.Len()
+		if xlsxSheetRows(part, shared, &b, &budget) != nil {
+			b.Truncate(start) // a sheet that is not well-formed XML gives its heading only
 		}
-		if xml.Unmarshal(part, &ws) != nil {
-			continue
+	}
+	return b.String(), len(sheets), nil
+}
+
+// xlsxSheetRows writes the rows of one sheet part to b, one line per row with tabs between the cells. It reads
+// the part token by token and keeps one row at a time, so memory does not grow with the number of cells (decoding
+// the whole part into structs took about 100 times its size). It stops when b passes maxDocText or when budget
+// (rows and cells still allowed for the workbook) runs out. The elements read are the ones the struct decoder
+// read: sheetData > row > c, with v, is > t and is > r > t inside a cell; anything else is skipped.
+func xlsxSheetRows(part []byte, shared []string, b *bytes.Buffer, budget *int) error {
+	const (
+		lvTop = iota
+		lvRoot
+		lvData
+		lvRow
+		lvCell
+		lvV
+		lvIS
+		lvIST
+		lvR
+		lvRT
+	)
+	dec := xml.NewDecoder(bytes.NewReader(part))
+	level := lvTop
+	var cells []string
+	col, rowBytes := 0, 0
+	var ref, typ string
+	var val, isT, isR, rT []byte
+	// add keeps text for the cell being read, up to a little over what the whole document may keep.
+	add := func(dst []byte, s []byte) []byte {
+		if len(dst) > maxDocText {
+			return dst
 		}
-		for _, row := range ws.Rows {
-			var cells []string
-			col := 0
-			for _, c := range row.Cells {
-				if want := xlsxCol(c.Ref); want > col { // keep empty cells, so columns line up
+		return append(dst, s...)
+	}
+	flush := func() { // writes the row read so far, without its empty cells at the end
+		for len(cells) > 0 && cells[len(cells)-1] == "" {
+			cells = cells[:len(cells)-1]
+		}
+		if len(cells) > 0 {
+			b.WriteString(strings.Join(cells, "\t") + "\n")
+		}
+		cells = cells[:0]
+	}
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			name := t.Name.Local
+			switch {
+			case level == lvTop:
+				level = lvRoot
+			case level == lvRoot && name == "sheetData":
+				level = lvData
+			case level == lvData && name == "row":
+				level = lvRow
+				cells, col, rowBytes = cells[:0], 0, 0
+				*budget--
+			case level == lvRow && name == "c":
+				level = lvCell
+				ref, typ = "", ""
+				for _, a := range t.Attr {
+					switch a.Name.Local {
+					case "r":
+						ref = a.Value
+					case "t":
+						typ = a.Value
+					}
+				}
+				val, isT, isR = val[:0], isT[:0], isR[:0]
+				*budget--
+			case level == lvCell && name == "v":
+				level = lvV
+				val = val[:0] // a second <v> replaces the first
+			case level == lvCell && name == "is":
+				level = lvIS
+			case level == lvIS && name == "t":
+				level = lvIST
+			case level == lvIS && name == "r":
+				level = lvR
+				rT = rT[:0]
+			case level == lvR && name == "t":
+				level = lvRT
+				rT = rT[:0]
+			default:
+				if err := dec.Skip(); err != nil {
+					return err
+				}
+			}
+		case xml.CharData:
+			switch level {
+			case lvV:
+				val = add(val, t)
+			case lvIST:
+				isT = add(isT, t)
+			case lvRT:
+				rT = add(rT, t)
+			}
+		case xml.EndElement:
+			switch level {
+			case lvRoot:
+				return nil
+			case lvData:
+				level = lvRoot
+			case lvRow:
+				level = lvData
+				flush()
+				if b.Len() > maxDocText || *budget <= 0 {
+					return nil
+				}
+			case lvCell:
+				level = lvRow
+				if *budget <= 0 { // one row of millions of cells: keep what was read and stop
+					flush()
+					return nil
+				}
+				if len(cells) >= maxXLSXRowCells || rowBytes > maxDocText {
+					break // the row is already wider or longer than anything that is kept
+				}
+				if want := xlsxCol(ref); want > col { // keep empty cells, so columns line up
 					for ; col < want && col < 200; col++ {
 						cells = append(cells, "")
 					}
 				}
-				v := c.V
-				switch c.T {
+				v := ""
+				switch typ {
 				case "s":
-					if i, err := strconv.Atoi(c.V); err == nil && i >= 0 && i < len(shared) {
+					if i, err := strconv.Atoi(string(val)); err == nil && i >= 0 && i < len(shared) {
 						v = shared[i]
+					} else {
+						v = string(val)
 					}
 				case "inlineStr":
-					v = strings.Join(c.IS.T, "")
-					for _, r := range c.IS.R {
-						v += r.T
-					}
+					v = string(isT) + string(isR)
 				case "b":
-					v = map[string]string{"1": "TRUE", "0": "FALSE"}[c.V]
+					v = map[string]string{"1": "TRUE", "0": "FALSE"}[string(val)]
+				default:
+					v = string(val)
 				}
-				cells = append(cells, strings.ReplaceAll(strings.ReplaceAll(v, "\t", " "), "\n", " "))
+				if v != "" {
+					v = strings.ReplaceAll(strings.ReplaceAll(v, "\t", " "), "\n", " ")
+				}
+				cells = append(cells, v)
+				rowBytes += len(v)
 				col++
-			}
-			for len(cells) > 0 && cells[len(cells)-1] == "" {
-				cells = cells[:len(cells)-1]
-			}
-			if len(cells) > 0 {
-				b.WriteString(strings.Join(cells, "\t") + "\n")
-			}
-			if b.Len() > maxDocText {
-				break
+			case lvV:
+				level = lvCell
+			case lvIS:
+				level = lvCell
+			case lvIST:
+				level = lvIS
+			case lvR:
+				level = lvIS
+				isR = add(isR, rT)
+			case lvRT:
+				level = lvR
 			}
 		}
 	}
-	return b.String(), len(sheets), nil
 }
 
 // xlsxCol turns a cell reference like "C7" into a 0-based column (2).

@@ -25,14 +25,14 @@ func TestXLSXWorkIsBounded(t *testing.T) {
 		"xl/_rels/workbook.xml.rels": `<Relationships>` + rels.String() + `</Relationships>`,
 		"xl/worksheets/sheet1.xml":   sheet,
 	})
-	xlsxPartsRead = 0
+	xlsxPartsRead.Store(0)
 	start := time.Now()
 	text, _, err := xlsxText(data)
 	if err != nil || !strings.Contains(text, "some text in a cell") {
 		t.Fatalf("xlsx: %v %.40q", err, text)
 	}
-	if xlsxPartsRead != 1 {
-		t.Errorf("the one sheet part was read %d times", xlsxPartsRead)
+	if xlsxPartsRead.Load() != 1 {
+		t.Errorf("the one sheet part was read %d times", xlsxPartsRead.Load())
 	}
 	if took := time.Since(start); took > 5*time.Second {
 		t.Errorf("reading took %v", took)
@@ -46,12 +46,12 @@ func TestXLSXWorkIsBounded(t *testing.T) {
 		"xl/worksheets/sheet1.xml":   `<worksheet><sheetData>` + big + `</sheetData></worksheet>`,
 		"xl/worksheets/sheet2.xml":   `<worksheet><sheetData>` + big + `</sheetData></worksheet>`,
 	})
-	xlsxPartsRead = 0
+	xlsxPartsRead.Store(0)
 	if _, _, err := xlsxText(data); err != nil {
 		t.Fatal(err)
 	}
-	if xlsxPartsRead != 1 {
-		t.Errorf("after the text limit, %d parts were read (want 1)", xlsxPartsRead)
+	if xlsxPartsRead.Load() != 1 {
+		t.Errorf("after the text limit, %d parts were read (want 1)", xlsxPartsRead.Load())
 	}
 }
 
