@@ -482,6 +482,9 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	}
 	var env Envelope
 	var wel Welcome
+	if json.Unmarshal(msg, &env) == nil && env.Type == "node.remove" {
+		return errRemoved // removed in the web UI just as this connection was made: the same as the message later on
+	}
 	if json.Unmarshal(msg, &env) != nil || env.Type != "node.welcome" || json.Unmarshal(env.Body, &wel) != nil {
 		return errors.New("expected node.welcome")
 	}
