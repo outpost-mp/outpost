@@ -63,7 +63,7 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 
 ## Browsers
 
-The web UI is tested in Chromium, Firefox and WebKit (Safari's engine) by the browser scripts in `testing/e2e/`, with Playwright's own builds on Linux. Real Safari on a Mac or iPhone and Firefox on Windows or macOS have not been tried. Headless Firefox on a machine without a GPU library has no WebGL, so the 3D model page then offers the STL download instead of drawing the model.
+The web UI is tested in Chromium, Firefox and WebKit (Safari's engine) by the browser scripts in `testing/e2e/`, with Playwright's own builds on Linux. Real Safari on a Mac or iPhone and Firefox on Windows or macOS have not been tried. Headless Firefox on a machine without a GPU library has no WebGL, so the 3D model page then offers the STL download instead of drawing the model. Names, keyboard use, contrast and announcements are checked by a script (`a11y.py`) in all three engines; no real screen reader (VoiceOver, NVDA) has been tried.
 
 ## Linux arm64 on Ubuntu older than 24.04 runs CPU only
 
