@@ -520,6 +520,7 @@ func (c *Controller) waitNodeUpdates(ids []string, max time.Duration) bool {
 func (c *Controller) autoInstall() {
 	c.mu.Lock()
 	hold := c.settings.GitHubHoldVersion
+	wasOn := !c.settings.GitHubUpdatesOff && c.settings.GitHubAutoInstall
 	var ids []string
 	for id, n := range c.nodes {
 		if rel := c.updateCandidateLocked(n); rel != nil && c.conns[id] != nil && (hold == "" || compareVersions(rel.Version, hold) > 0) {
@@ -557,7 +558,7 @@ func (c *Controller) autoInstall() {
 	// The wait above can take many minutes. A version put on hold meanwhile (someone rolled a node back, or a
 	// node's trial of it failed) or automatic install switched off must stop the controller's own update too.
 	hold = c.settings.GitHubHoldVersion
-	if c.settings.GitHubUpdatesOff || !c.settings.GitHubAutoInstall {
+	if wasOn && (c.settings.GitHubUpdatesOff || !c.settings.GitHubAutoInstall) {
 		c.mu.Unlock()
 		log.Printf("auto-install: switched off while the nodes updated; the controller stays on %s", Version)
 		return
