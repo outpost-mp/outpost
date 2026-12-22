@@ -219,6 +219,7 @@ function openModal(id) {
   const h = m.querySelector('h3, h2');
   if (h && !m.hasAttribute('aria-labelledby') && !ov.hasAttribute('aria-labelledby')) { if (!h.id) h.id = id + '-title'; m.setAttribute('aria-labelledby', h.id); }
   if (ov.classList.contains('hidden')) modalReturn[id] = { el: document.activeElement, mark: focusMark(document.body) };
+  if (sideIsOpen()) closeSide(); // the phone drawer and its scrim sit above dialogs
   ov.classList.remove('hidden');
   if (!m.contains(document.activeElement)) {
     const f = [...m.querySelectorAll(FOCUSABLE)].find((x) => x.offsetParent !== null && !x.closest('.modal-foot'));
@@ -238,6 +239,8 @@ document.addEventListener('keydown', (e) => {
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 });
 function closeModal(id) {
+  // The leave prompt is waited on (guard.js): closing it by the backdrop or Esc is the same as Stay.
+  if (id === 'modal-leave') { if (!$(id).classList.contains('hidden')) $('leave-stay').click(); return; }
   const wasOpen = !$(id).classList.contains('hidden');
   $(id).classList.add('hidden');
   const back = modalReturn[id]; delete modalReturn[id];
@@ -455,6 +458,7 @@ document.addEventListener('click', async (e) => {
       case 'node-chip': nodeChip = el.dataset.chip; renderNodes(); return;
       case 'node-clear': nodeQuery = ''; nodeChip = 'all'; nodeLabel = ''; renderNodes(); return;
       case 'starter': $('chat-text').value = STARTERS[+el.dataset.i][1]; $('chat-text').dispatchEvent(new Event('input')); $('chat-text').focus(); return;
+      case 'project-git-show': case 'project-git-connect':
       case 'project-delete': case 'project-save': case 'project-use': case 'project-suggest': case 'pr-review-draft': case 'pr-review-post': await projectAction(act, el); break;
       default: if (act.startsWith('proj-')) { await projPageAction(act, el); return; }
         if (act.startsWith('task-') || ['show-changes', 'rewind-round', 'rewind-files', 'undo-round'].includes(act)) { await taskAction(act, el); return; }

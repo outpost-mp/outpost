@@ -57,6 +57,9 @@ function fbParseCSV(text, sep, max) {
   return rows;
 }
 
+// Plain text in the reading pane. setHTML remembers what it last wrote there (el._h) and skips an equal
+// write, so a direct write has to clear that, or the same file opened twice stays on "Loading…".
+function fbPlain(t) { const b = $('fb-body'); b.textContent = t; b._h = null; b._pend = undefined; }
 function fbMedia(html) {
   if (fb3d) { fb3d.dispose(); fb3d = null; }
   const m = $('fb-media');
@@ -72,7 +75,7 @@ async function fbShow(path, o) {
   fbPath = path; fbText = '';
   const type = fbType(path), view = o.base + '&view=1';
   $('fb-title').textContent = o.title || path;
-  $('fb-body').textContent = 'Loading…';
+  fbPlain('Loading…');
   fbMedia('');
   $('fb-dl').classList.remove('hidden'); $('fb-dl').href = o.dl;
   $('fb-edit').classList.add('hidden'); $('fb-preview').classList.add('hidden');
@@ -98,8 +101,8 @@ async function fbShow(path, o) {
     const r = await fetch(type === 'pdf' || type === 'doc' ? o.base + '&text=1' : view, { credentials: 'same-origin' });
     const text = await r.text();
     if (fbPath !== path) return; // another file was picked meanwhile
-    if (!r.ok) { let m = text; try { m = JSON.parse(text).error || text; } catch (e) { /* plain text */ } $('fb-body').textContent = m; return; }
-    if (type === 'pdf' || type === 'doc') { $('fb-body').textContent = text || '(no text in this document)'; return; }
+    if (!r.ok) { let m = text; try { m = JSON.parse(text).error || text; } catch (e) { /* plain text */ } fbPlain(m); return; }
+    if (type === 'pdf' || type === 'doc') { fbPlain(text || '(no text in this document)'); return; }
     if (text.includes('\u0000')) { setHTML('fb-body', '<span class="muted">A binary file, so there is nothing to read here. Use Download file to save it.</span>'); return; }
     fbText = text;
     if (type === 'csv') {
@@ -112,7 +115,7 @@ async function fbShow(path, o) {
     setHTML('fb-body', numbered(text, path));
     $('fb-preview').classList.toggle('hidden', !pvKindOf(path));
     $('fb-edit').classList.toggle('hidden', !(o.edit && text.length < 1e6));
-  } catch (e) { $('fb-body').textContent = e.message; }
+  } catch (e) { fbPlain(e.message); }
 }
 
 // ---------- the project's uploaded artifacts ----------
@@ -126,7 +129,7 @@ async function openProjArts(pid, path, isDir) {
   fbModeTask(false);
   fbEditing(false);
   openModal('modal-files');
-  fbPath = null; fbMedia(''); $('fb-title').textContent = ''; $('fb-body').textContent = 'Pick a file, or upload files or a folder.';
+  fbPath = null; fbMedia(''); $('fb-title').textContent = ''; fbPlain('Pick a file, or upload files or a folder.');
   ['fb-dl', 'fb-edit', 'fb-preview', 'fb-open', 'fb-del'].forEach((id) => $(id).classList.add('hidden'));
   await renderProjArts();
   if (path && !isDir) fbShowUpload(path);
@@ -179,7 +182,7 @@ async function fbDelete(el) {
   const url = el.dataset.src === 'up' ? `/api/projects/${encodeURIComponent(fbCtx.id)}/artifacts?path=${encodeURIComponent(p)}` : `/api/tasks/${curTask()}/artifact?path=${encodeURIComponent(p)}`;
   try { await api(url, { method: 'DELETE' }); } catch (e) { toast(e.message, 4000); return; }
   toast('Deleted');
-  if (fbPath && (fbPath === p || fbPath.startsWith(p + '/'))) { fbPath = null; fbMedia(''); $('fb-title').textContent = ''; $('fb-body').textContent = 'Pick a file.'; ['fb-dl', 'fb-edit', 'fb-preview', 'fb-open', 'fb-del'].forEach((id) => $(id).classList.add('hidden')); }
+  if (fbPath && (fbPath === p || fbPath.startsWith(p + '/'))) { fbPath = null; fbMedia(''); $('fb-title').textContent = ''; fbPlain('Pick a file.'); ['fb-dl', 'fb-edit', 'fb-preview', 'fb-open', 'fb-del'].forEach((id) => $(id).classList.add('hidden')); }
   if (el.dataset.src === 'up') await renderProjArts();
   else if (taskDetail) { taskDetail.artifacts = (taskDetail.artifacts || []).filter((a) => a.path !== p && !a.path.startsWith(p + '/')); renderFiles(taskDetail); pollTask(); }
   if (typeof pjFetch === 'function' && page === 'project') { await pjFetch(true); renderProjectPage(); }

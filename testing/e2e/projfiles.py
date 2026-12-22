@@ -96,6 +96,8 @@ async def main():
         await pg.click("#tv-files a[data-art][data-path='dist/info.txt']")
         await until(pg, "document.getElementById('fb-body').textContent.includes('v1')")
         assert "Build output" in await pg.inner_text("#fb-title")
+        await pg.click("#tv-files a[data-art][data-path='dist/info.txt']")  # the same file again must not stay on "Loading…"
+        await until(pg, "document.getElementById('fb-body').textContent.includes('v1')")
         assert (await pg.get_attribute("#fb-dl", "href")).endswith("/artifact?path=dist%2Finfo.txt")
         await pg.screenshot(path=OUT + "browser.png")
         await pg.click("#tv-files a[data-art][data-path='dist/app.bin']")

@@ -115,6 +115,7 @@ function readTrigRows() {
   });
 }
 function drawTrigRows(list) {
+  $('tpl-edit-trigs')._h = null; // the rows are edited in place, so the last HTML written is no guide to what is shown
   setHTML('tpl-edit-trigs', list.map(trigRowHTML).join(''));
   // Sizes set here, not in markup: the page's CSP refuses style attributes, and style.css is left alone.
   document.querySelectorAll('#tpl-edit-trigs .trig-row').forEach((row) => {

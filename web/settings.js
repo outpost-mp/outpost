@@ -538,7 +538,8 @@ const SaveBar = (() => {
   const orig = new Map(); // field -> value when first touched
   const val = (el) => (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value);
   const saveBtn = (card) => card && [...card.querySelectorAll('button.primary')].find((b) => /-save$/.test(b.id) && /^Save/.test(b.textContent.trim()) && !b.closest('.modal'));
-  const cardOf = (el) => { const c = el.closest('.card'); return c && c.closest('.set-sec') && !c.dataset.autosave && saveBtn(c) ? c : null; }; // autosave cards (autosaveCard) need no bar
+  const ownSave = (el, c) => { const r = el.closest('.btns'); return !!(r && c.contains(r) && [...r.querySelectorAll('button[id$="-save"]')].some((b) => b !== saveBtn(c))); }; // a key box with its own Save beside it
+  const cardOf = (el) => { const c = el.closest('.card'); return c && c.closest('.set-sec') && !c.dataset.autosave && saveBtn(c) && !ownSave(el, c) ? c : null; }; // autosave cards (autosaveCard) need no bar
   let bar = null;
   function mark() {
     const r = root(); if (!r) return;

@@ -15,7 +15,8 @@ const MD_MAX = 400000; // longer than this is shown as plain text, to keep typin
 const MD_DEPTH = 8; // lists and quotes nested deeper than this are shown as plain text
 
 const mdFence = (l) => /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/.exec(l);
-const mdHeading = (l) => /^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$/.exec(l);
+// The closing #s are cut in a second step: one pattern for both ran for seconds on a long run of spaces.
+const mdHeading = (l) => { const m = /^ {0,3}(#{1,6})[ \t]+(.*)$/.exec(l); if (m) m[2] = m[2].trimEnd().replace(/(^|[ \t])#+$/, '').trimEnd(); return m; };
 const mdRule = (l) => /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(l);
 const mdQuote = (l) => /^ {0,3}>/.test(l);
 const mdItem = (l) => /^( *)([-*+]|\d{1,9}[.)])(?:[ \t]+(.*)|[ \t]*)$/.exec(l);
@@ -32,6 +33,7 @@ function mdLink(url, labelHtml) {
 
 // Bold, italic and strikethrough on text that is already escaped.
 function mdEmphasis(s) {
+  if (s.length > 20000) return s; // these patterns are quadratic on one long line of unclosed markers
   return s
     .replace(/\*\*\*(?=\S)(.+?\S|\S)\*\*\*/g, '<strong><em>$1</em></strong>')
     .replace(/\*\*(?=\S)(.+?\S|\S)\*\*/g, '<strong>$1</strong>')
@@ -64,7 +66,7 @@ function mdInline(src, noLinks) {
       out += stash(esc(ticks)); i += n; continue;
     }
     if (!noLinks && (c === '[' || (c === '!' && s[i + 1] === '['))) {
-      const m = /^!?\[((?:[^\[\]\n]|\\.)*)\]\(\s*<?([^\s()<>]*(?:\([^\s()<>]*\)[^\s()<>]*)*)>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/.exec(s.slice(i));
+      const m = /^!?\[((?:[^\[\]\n\\]|\\.)*)\]\(\s*<?([^\s()<>]*(?:\([^\s()<>]*\)[^\s()<>]*)*)>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/.exec(s.slice(i));
       if (m) {
         const url = mdSafeUrl(m[2]), label = mdInline(m[1] || m[2], true);
         out += stash(url ? mdLink(url, label) : label); i += m[0].length; continue;
