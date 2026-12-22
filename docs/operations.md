@@ -136,7 +136,9 @@ like the binaries). When the controller checks GitHub for updates it fetches tha
 release and uses it on top of the one built into its own version: entries are updated and new models
 are added, none are removed. So new good models show up on the Models page without updating Outpost.
 The update Details say which list is in use. Every entry is still checked against each node's memory
-before it is suggested. Turning off GitHub checks (Settings) turns this off too.
+before it is suggested. Turning off GitHub checks (Settings) turns this off too. A list fetched by an
+older Outpost version is not used after an update: the newer version's built-in list wins until a newer
+list is fetched.
 
 ### Rolling back
 
