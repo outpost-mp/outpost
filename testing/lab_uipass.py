@@ -18,9 +18,10 @@ token; the page gets 404 instead (so it does not sign out) and they are listed a
 
 Writes <outdir>/report.json and report.txt plus a screenshot per page and mode (dark, light, phone).
 Env: UIPASS_PAGES (comma list to limit pages), UIPASS_MAX_CLICKS (per page, default 200), UIPASS_DEPTH
-(1 = also click every item of each menu or dialog a click opened; default 1).
+(1 = also click every item of each menu or dialog a click opened; default 1), UIPASS_WORKERS (pages clicked through at the same time, default 3).
 """
-import hashlib, json, os, re, socket, ssl, sys, time
+import hashlib, json, os, re, socket, ssl, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
@@ -48,6 +49,8 @@ def short(u):
     x = urlparse(u)
     return re.sub(r"/share/[^/]+", "/share/…", x.path)[:120]
 MAX_CLICKS = int(os.environ.get("UIPASS_MAX_CLICKS", "200"))
+WORKERS = int(os.environ.get("UIPASS_WORKERS", "3"))
+PAGE_MINUTES = 60
 DEPTH = int(os.environ.get("UIPASS_DEPTH", "1"))
 MODES = [("dark", "dark", 1440, 900), ("light", "light", 1440, 900), ("phone", "dark", 390, 844)]
 SKIP_TEXT = re.compile(r"^(sign out|log out)$", re.I)
@@ -57,7 +60,7 @@ NOISE = re.compile(r"ResizeObserver loop|net::ERR_ABORTED|net::ERR_FAILED|Failed
 # Candidates: everything a person can click. Hidden, disabled and iframe content are left out.
 CANDIDATES_JS = r"""
 (skipSel) => {
-  const sel = 'button, a[href], summary, [role=button], [role=menuitem], [role=tab], [role=option], [data-act], [onclick], label.switch, .tb, .chip, .side-row';
+  const sel = 'button, a[href], summary, [role=button], [role=menuitem], [role=tab], [role=option], [data-act], [onclick], label.switch, .tb, .chip, .side-row, input[type=checkbox], input[type=radio]';
   const seen = new Map(); const out = [];
   for (const el of document.querySelectorAll(sel)) {
     if (el.closest(skipSel)) continue;
@@ -67,12 +70,12 @@ CANDIDATES_JS = r"""
     let anc = el.parentElement, hiddenAnc = false;
     while (anc) { const s = getComputedStyle(anc); if (s.display === 'none' || s.visibility === 'hidden' || +s.opacity === 0) { hiddenAnc = true; break; } anc = anc.parentElement; }
     if (hiddenAnc) continue;
-    if (el.parentElement && el.parentElement.closest(sel) && !el.matches('button, a[href]')) continue; // a span inside a button
-    const txt = (el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 50);
+    if (el.parentElement && el.parentElement.closest(sel) && !el.matches('button, a[href], input')) continue; // a span inside a button
+    const txt = (el.innerText || (el.matches('input') ? (el.closest('label') || {}).innerText : el.value) || '').replace(/\s+/g, ' ').trim().slice(0, 50);
     const lab = el.getAttribute('aria-label') || el.title || '';
-    const key = [el.tagName, el.id, el.dataset.act || '', el.dataset.tab || '', lab.slice(0, 40), txt, el.getAttribute('href') || ''].join('|');
+    const key = [el.tagName, el.id, el.dataset.act || '', el.dataset.tab || '', lab.slice(0, 40), txt, el.getAttribute('href') || ''].join('|').replace(/\d+/g, '0'); // live numbers change between reloads
     const n = (seen.get(key) || 0); seen.set(key, n + 1);
-    out.push({ sig: key + '#' + n, tag: el.tagName.toLowerCase(), id: el.id, text: txt, label: lab, href: el.getAttribute('href') || '', target: el.getAttribute('target') || '' });
+    out.push({ sig: key + '#' + n, tag: el.tagName.toLowerCase(), id: el.id, text: txt, label: lab, side: !!el.closest('#side'), href: el.getAttribute('href') || '', target: el.getAttribute('target') || '' });
   }
   return out;
 }
@@ -159,12 +162,13 @@ class Pass:
             l.clear()
         return out
 
-    def goto(self, hashpath):
+    def goto(self, page):
+        hashpath, _, stored = page.partition("@")  # "settings@outpost.settingsSec=mem": a view the page keeps in storage
         target = URL + "/#/" + hashpath
         if getattr(self, "ls", None) is not None and same_origin(self.pg.url):
             # put local and session storage back as they were at the start, so a view toggle or a
             # draft from an earlier click does not change what later clicks find
-            self.pg.evaluate("(s) => { localStorage.clear(); sessionStorage.clear(); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }", self.ls)
+            self.pg.evaluate("(s) => { localStorage.clear(); sessionStorage.clear(); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }", {**self.ls, **(dict([stored.split("=", 1)]) if stored else {})})
         if self.pg.url.split("#")[0] == target.split("#")[0]:  # only the hash differs: goto would not reload
             self.pg.evaluate("(h) => { history.replaceState(null, '', h); }", "#/" + hashpath)
             self.pg.reload(wait_until="domcontentloaded")
@@ -227,15 +231,20 @@ def pages_to_visit(p):
     try:
         prj = p.pg.evaluate("fetch('/api/projects').then(r => r.json())")
         prj = prj if isinstance(prj, list) else prj.get("projects", [])
-        pages += ["projects/" + x["id"] for x in prj[:2] if x.get("id")]
+        pages += ["projects/" + x["id"] for x in [y for y in prj if y.get("id") not in (None, "", "inbox")][:2]]
     except Exception:
         pass
     tasks = st.get("tasks") or []
     pages += ["tasks/" + t["id"] + "/full" for t in tasks[:2] if isinstance(t, dict) and t.get("id")]
+    # views a page remembers in the browser: each Settings section and the Nodes settings table
+    p.goto("settings")
+    secs = p.pg.evaluate("[...document.querySelectorAll('#set-nav a')].filter(a => a.offsetParent).map(a => a.dataset.sec)")
+    pages.remove("settings")
+    pages += ["settings@outpost.settingsSec=" + x for x in secs] + ["nodes@outpost.nodeView=settings"]
     only = os.environ.get("UIPASS_PAGES")
     if only:
         want = only.split(",")
-        pages = [x for x in pages if x.split("/")[0] in want]
+        pages = [x for x in pages if re.split("[/@]", x)[0] in want]
     return pages, st
 
 
@@ -243,8 +252,9 @@ def crawl_page(p, page, report):
     p.goto(page); p.drain()
     base = p.candidates()
     base_sigs = {c["sig"] for c in base}
-    base_open = set(p.pg.evaluate(OPEN_JS))
-    done_children = set()
+    if page != "chat":  # the sidebar is the same everywhere: clicked through once, on the Chat page
+        base = [c for c in base if not c["side"]]
+    done_children, dropped = set(), max(0, len(base) - MAX_CLICKS)
     rows = []
     t0 = time.time()
     for c in base[:MAX_CLICKS]:
@@ -258,9 +268,10 @@ def crawl_page(p, page, report):
         if res == "ok" and mut == 0 and d["reqs"] == 0 and not d["native"] and not d["popups"] and not d["downloads"]:
             row["flag"] = "no visible effect"
         rows.append(row)
-        # one level deeper: whatever the click opened (menu items, dialog buttons)
-        if DEPTH > 0 and res in ("ok", "js-click") and set(opened) - base_open:
-            new = [x for x in p.candidates() if x["sig"] not in base_sigs and x["sig"] not in done_children][:25]
+        # one level deeper: whatever the click brought up (menu items, dialog buttons, a panel, another tab)
+        if DEPTH > 0 and (res == "ok" or res.startswith("js-click")):
+            new = [x for x in p.candidates() if x["sig"] not in base_sigs and x["sig"] not in done_children]
+            dropped += max(0, len(new) - 40); new = new[:40]
             done_children.update(x["sig"] for x in new)
             for n in new:
                 if SKIP_TEXT.match(n["text"]) or (n["href"].startswith("http") and not same_origin(n["href"])):
@@ -276,7 +287,7 @@ def crawl_page(p, page, report):
                 rows.append(row2)
         if res == "nav" or mut != 0 or opened:
             p.goto(page); p.drain()
-    report["pages"][page] = {"clicks": len(rows), "seconds": round(time.time() - t0)}
+    report["pages"][page] = {"clicks": len(rows), "found": len(base), "dropped": dropped, "seconds": round(time.time() - t0)}
     report["rows"] += rows
 
 
@@ -349,36 +360,88 @@ def pin():
     return ["--ignore-certificate-errors-spki-list=" + spki_sha256_b64(der)], False
 
 
+def browser_env():
+    """Libraries and fonts lab_uipass_setup.sh unpacked, for the browser only (Python keeps the machine's own)."""
+    env = dict(os.environ)
+    for k in ("OUTPOST_TOKEN", "OUTPOST_LAB_TOKEN", "OUTPOST_LAB_PASSWORD"):  # the browser never needs these
+        env.pop(k, None)
+    if env.get("OUTPOST_UIPASS_LIBS"):
+        env["LD_LIBRARY_PATH"] = env["OUTPOST_UIPASS_LIBS"]
+    if env.get("OUTPOST_UIPASS_FONTS"):
+        env["FONTCONFIG_FILE"] = env["OUTPOST_UIPASS_FONTS"]
+    return env
+
+
+def start(pw, args, insecure, mode):
+    """A browser and a signed-in Pass in one mode; the caller closes the browser."""
+    name, scheme, w, h = mode
+    b = pw.chromium.launch(args=args, env=browser_env())
+    p = Pass(b.new_context(ignore_https_errors=insecure, viewport={"width": w, "height": h}, color_scheme=scheme, accept_downloads=True), name)
+    p.goto("chat")
+    p.ls = p.pg.evaluate("Object.fromEntries(Object.entries(localStorage))")
+    return b, p
+
+
+def worker(page, path):
+    """Click through one page in its own process and write the rows to path."""
+    args, insecure = pin()
+    part = {"pages": {}, "rows": []}
+    with sync_playwright() as pw:
+        b, p = start(pw, args, insecure, MODES[0])
+        try:
+            crawl_page(p, page, part)
+        except Exception as e:
+            part["rows"].append({"page": page, "result": "crawl error: " + str(e)[:200]})
+        part["session_only"] = sorted(set(p.session_only))
+        with open(path, "w") as f:
+            json.dump(part, f)
+        b.close()
+
+
+def run_worker(i_page):
+    i, page = i_page
+    path = os.path.join(OUT, f"part-{i}.json")
+    if os.path.exists(path):
+        os.remove(path)
+    try:
+        subprocess.run([sys.executable, "-I", os.path.abspath(__file__), OUT], env={**os.environ, "UIPASS_WORKER": json.dumps([page, path])}, timeout=PAGE_MINUTES * 60)
+        with open(path) as f:
+            return json.load(f)
+    except subprocess.TimeoutExpired:
+        why = f"ran over {PAGE_MINUTES} minutes"
+    except (OSError, ValueError):
+        why = "stopped without a result"
+    return {"pages": {}, "rows": [{"page": page, "result": "crawl error: " + why}], "session_only": []}
+
+
 def main():
+    if os.environ.get("UIPASS_WORKER"):
+        worker(*json.loads(os.environ["UIPASS_WORKER"]))
+        return
     args, insecure = pin()
     report = {"url_host": "(controller)", "started": time.strftime("%Y-%m-%d %H:%M:%S"), "pages": {}, "rows": [], "loads": []}
-    with sync_playwright() as pw:
-        b = pw.chromium.launch(args=args)
-        for name, scheme, w, h in MODES:
-            ctx = b.new_context(ignore_https_errors=insecure, viewport={"width": w, "height": h}, color_scheme=scheme, accept_downloads=True)
-            p = Pass(ctx, name)
-            p.goto("chat")
-            p.ls = p.pg.evaluate("Object.fromEntries(Object.entries(localStorage))")
-            pages, st = pages_to_visit(p)
-            report["version"] = (st.get("version") or st.get("controller_version") or "")
+    session_only = set()
+    with ThreadPoolExecutor(WORKERS) as pool, sync_playwright() as pw:
+        parts, pages = None, []
+        for mode in MODES:
+            b, p = start(pw, args, insecure, mode)
+            if parts is None:
+                pages, st = pages_to_visit(p)
+                report["version"] = st.get("version") or st.get("controller_version") or ""
+                parts = pool.map(run_worker, enumerate(pages))  # clicks run beside the page loads below
             for pg in pages:
                 p.drain(); p.goto(pg)
                 ov = p.pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
                 fn = re.sub(r"[^\w-]", "_", pg)[:60]
-                p.pg.screenshot(path=f"{OUT}{fn}-{name}.png")
-                d = p.drain()
-                report["loads"].append({"page": pg, "mode": name, "overflow_px": ov, **d})
-            if name == "dark":
-                for pg in pages:
-                    try:
-                        crawl_page(p, pg, report)
-                    except Exception as e:
-                        report["rows"].append({"page": pg, "result": "crawl error: " + str(e)[:200]})
-                    json.dump(report, open(OUT + "report.json", "w"), indent=1)
-            report["session_only_" + name] = sorted(set(p.session_only))  # 404 in the page, not a failure
-            ctx.close()
-        b.close()
-    json.dump(report, open(OUT + "report.json", "w"), indent=1)
+                p.pg.screenshot(path=f"{OUT}{fn}-{mode[0]}.png")
+                report["loads"].append({"page": pg, "mode": mode[0], "overflow_px": ov, **p.drain()})
+            session_only.update(p.session_only)
+            b.close()
+        for part in parts:
+            report["pages"].update(part["pages"]); report["rows"] += part["rows"]; session_only.update(part["session_only"])
+    report["session_only"] = sorted(session_only)  # 404 in the page, not a failure
+    with open(OUT + "report.json", "w") as f:
+        json.dump(report, f, indent=1)
     lines = [f"version {report.get('version')}"]
     for l in report["loads"]:
         probs = [f"overflow {l['overflow_px']}px"] if l["overflow_px"] > 1 else []
@@ -394,7 +457,14 @@ def main():
         probs += r.get("errors", []) + r.get("bad", [])
         if probs:
             lines.append("CLICK " + who + ": " + "; ".join(probs))
-    lines.append(f"{len(report['rows'])} clicks over {len(report['pages'])} pages")
+    gone = [r for r in report["rows"] if r.get("result") == "gone"]
+    if gone:
+        lines.append(f"not reached ({len(gone)}): " + "; ".join(sorted({f"{r['page']} {r['el'].get('text') or r['el'].get('label') or r['el'].get('id')}" for r in gone})[:40]))
+    lines.append("session-only routes, not tested: " + (", ".join(report["session_only"]) or "none"))
+    for pg, x in report["pages"].items():
+        lines.append(f"page {pg}: {x['clicks']} clicks, {x['found']} controls found, {x['dropped']} over the limit and not clicked, {x['seconds']} s")
+    n = sum(1 for r in report["rows"] if r.get("result") != "gone" and not str(r.get("result", "")).startswith(("skipped", "crawl error", "click failed")))
+    lines.append(f"{n} clicks over {len(report['pages'])} pages")
     open(OUT + "report.txt", "w").write("\n".join(lines) + "\n")
     if not os.environ.get("UIPASS_QUIET"):
         print("\n".join(lines[-60:]))
