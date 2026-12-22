@@ -125,11 +125,11 @@ function renderThreadItems(items) {
   for (const it of items) {
     let el = th._items[it.key];
     if (!el) { el = document.createElement('div'); th._items[it.key] = el; grew = true; }
-    if (el._h !== it.html && !(el.parentNode && Date.now() - selForce > 1500 && selectionIn(el))) { // text selected in this card: leave it alone until the selection is gone
+    if (el._h !== it.html && !pressHolds(el) && !(el.parentNode && Date.now() - selForce > 1500 && selectionIn(el))) { // text selected in this card: leave it alone until the selection is gone
       // keep each live pane's scroll position across the rebuild (bottom stays pinned)
       const pos = {};
       el.querySelectorAll('.live-text').forEach((p) => { const k = p.closest('.live')?.dataset.sub; if (k) pos[k] = { top: p.scrollTop, stick: p.scrollHeight - p.scrollTop - p.clientHeight < 24 }; });
-      el.className = 'item ' + it.cls; el.innerHTML = it.html; el._h = it.html; grew = true;
+      el.className = 'item ' + it.cls; swapHTML(el, it.html); el._h = it.html; grew = true;
       el.querySelectorAll('.live-text').forEach((p) => { const o = pos[p.closest('.live')?.dataset.sub]; if (o) p.scrollTop = o.stick ? p.scrollHeight : o.top; });
     }
     const want = prev ? prev.nextSibling : th.firstChild;
@@ -536,7 +536,7 @@ function artifactsBlock(t) {
   const publish = arts.some((a) => /^(.*\/)?outpost-(linux|darwin|windows)-(amd64|arm64)(\.exe)?$/.test(a.path))
     ? '<button class="small" data-act="task-publish" title="Upload the outpost-&lt;platform&gt; binaries as releases. Updating the controller and nodes stays a click on the Nodes page.">Publish release</button>' : '';
   return `<div class="changed"><span class="hint">Build outputs</span>${links}</div>
-    <div class="card-actions">${publish}<a href="/api/tasks/${t.id}/artifacts.zip"><button class="small">artifacts.zip</button></a><a href="/api/tasks/${t.id}/download?artifacts=1"><button class="small">Source and build outputs .zip</button></a></div>`;
+    <div class="card-actions">${publish}<a href="/api/tasks/${t.id}/artifacts.zip" class="btn small">artifacts.zip</a><a href="/api/tasks/${t.id}/download?artifacts=1" class="btn small">Source and build outputs .zip</a></div>`;
 }
 
 function resultCard(t, m) {
@@ -561,7 +561,7 @@ function resultActions(t, m, latest) {
   }
   const menu = more.length ? `<details class="menu"><summary class="small" aria-label="More ways to get the result">More</summary><div class="menu-list">${more.join('')}</div></details>` : '';
   if (!latest) return menu ? `<div class="card-actions">${menu}</div>` : '';
-  return `<div class="card-actions"><a href="/api/tasks/${t.id}/download"><button class="primary">Download .zip</button></a>${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
+  return `<div class="card-actions"><a href="/api/tasks/${t.id}/download" class="btn primary">Download .zip</a>${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
 }
 
 // Redo one subtask (tasks_redo.go).

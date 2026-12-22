@@ -212,7 +212,7 @@ function openModal(id) {
   if (!m.hasAttribute('role') && !ov.hasAttribute('role')) { m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); }
   const h = m.querySelector('h3, h2');
   if (h && !m.hasAttribute('aria-labelledby') && !ov.hasAttribute('aria-labelledby')) { if (!h.id) h.id = id + '-title'; m.setAttribute('aria-labelledby', h.id); }
-  if (ov.classList.contains('hidden')) modalReturn[id] = document.activeElement;
+  if (ov.classList.contains('hidden')) modalReturn[id] = { el: document.activeElement, mark: focusMark(document.body) };
   ov.classList.remove('hidden');
   if (!m.contains(document.activeElement)) {
     const f = [...m.querySelectorAll(FOCUSABLE)].find((x) => x.offsetParent !== null && !x.closest('.modal-foot'));
@@ -235,7 +235,11 @@ function closeModal(id) {
   const wasOpen = !$(id).classList.contains('hidden');
   $(id).classList.add('hidden');
   const back = modalReturn[id]; delete modalReturn[id];
-  if (wasOpen && back && document.contains(back) && back.focus) back.focus({ preventScroll: true });
+  if (wasOpen && back) { // the list that opened it may have redrawn meanwhile: then its new copy of the button gets the focus
+    const el = back.el && back.el !== document.body && document.contains(back.el) ? back.el : focusFind(document.body, back.mark);
+    if (el && el.focus) el.focus({ preventScroll: true });
+    else if ($(id).contains(document.activeElement)) focusContent(); // never left inside the hidden dialog, where Safari's Tab stops working
+  }
   if (id === 'modal-job') { clearTimeout(jobTimer); openJobId = null; }
   if (id === 'modal-logs') { clearTimeout(logsTimer); logsNodeId = null; }
   if (id === 'modal-nset' && wasOpen) nsetClosed();
@@ -245,7 +249,11 @@ document.querySelectorAll('.overlay').forEach((ov) => {
   ov.addEventListener('mousedown', (e) => { if (e.target === ov) closeModal(ov.id); });
   ov.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal(ov.id); });
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('.overlay:not(.hidden)').forEach((o) => closeModal(o.id)); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented) return;
+  const open = [...document.querySelectorAll('.overlay:not(.hidden)')], last = Object.keys(modalReturn).filter((id) => open.some((o) => o.id === id)).pop();
+  if (open.length) { e.preventDefault(); closeModal(last || open[open.length - 1].id); } // the one opened last; the dialog under it stays
+});
 document.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = async () => {
   try { await navigator.clipboard.writeText($(b.dataset.copy).textContent); toast('Copied'); }
   catch (e) { const r = document.createRange(); r.selectNodeContents($(b.dataset.copy)); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Selected — press Ctrl+C'); }

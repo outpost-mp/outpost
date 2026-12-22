@@ -45,7 +45,7 @@
 <symbol id="i-think" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11.5h6.2a2.8 2.8 0 0 0 .4-5.6 3.6 3.6 0 0 0-6.9.8A2.4 2.4 0 0 0 5 11.5z"/></symbol>
 </defs></svg>
 
-<div id="login" class="card hidden">
+<div id="login" class="card hidden" role="main">
   <h1>Outpost</h1>
   <p class="sub wrap">Sign in. Forgot your password? An admin can send you a new link, or run <code>sudo outpost reset-password</code> on the controller.</p>
   <form id="login-form">
@@ -53,25 +53,25 @@
     <input id="login-name" type="text" autocomplete="username"></div>
     <label for="pw">Password</label>
     <input id="pw" type="password" autocomplete="current-password" autofocus>
-    <div class="error-msg hidden" id="login-err"></div>
+    <div class="error-msg hidden" role="alert" id="login-err"></div>
     <div class="modal-foot"><button class="primary" type="submit">Sign in</button></div>
   </form>
   <p class="legal">Free software under the <a href="/licenses">AGPL-3.0</a> · <a href="https://github.com/outpost-mp/outpost" target="_blank" rel="noopener">Source code</a></p>
 </div>
 
-<div id="invite" class="card hidden">
+<div id="invite" class="card hidden" role="main">
   <h1>Welcome to Outpost</h1>
   <p class="sub wrap" id="invite-hello"></p>
   <form id="invite-form">
     <label for="iv-new">Choose a password (8+ characters)</label><input id="iv-new" type="password" autocomplete="new-password">
     <label for="iv-new2">Repeat password</label><input id="iv-new2" type="password" autocomplete="new-password">
-    <div class="error-msg hidden" id="invite-err"></div>
+    <div class="error-msg hidden" role="alert" id="invite-err"></div>
     <div class="modal-foot"><button class="primary" type="submit">Set password and sign in</button></div>
   </form>
   <p class="legal">Free software under the <a href="/licenses">AGPL-3.0</a> · <a href="https://github.com/outpost-mp/outpost" target="_blank" rel="noopener">Source code</a></p>
 </div>
 
-<div id="setup" class="card hidden">
+<div id="setup" class="card hidden" role="main">
   <h1>Set up Outpost</h1>
   <p class="sub wrap">Choose an admin password. You only do this once. A few optional steps follow, each one skippable.</p>
   <div class="note u7"><b>Whoever opens this page first sets the password</b> and controls this cluster. Do it now, from a machine you trust; once it is set, this screen never appears again.</div>
@@ -79,7 +79,7 @@
   <form id="setup-form">
     <label for="su-new">New password (8+ characters)</label><input id="su-new" type="password" autocomplete="new-password">
     <label for="su-new2">Repeat password</label><input id="su-new2" type="password" autocomplete="new-password">
-    <div class="error-msg hidden" id="setup-err"></div>
+    <div class="error-msg hidden" role="alert" id="setup-err"></div>
     <div class="modal-foot"><button class="primary" type="submit">Set password and sign in</button></div>
   </form>
   <p class="legal">Free software under the <a href="/licenses">AGPL-3.0</a> · <a href="https://github.com/outpost-mp/outpost" target="_blank" rel="noopener">Source code</a></p>
@@ -88,13 +88,14 @@
 <div id="wizard" class="hidden" role="dialog" aria-label="Set up Outpost"></div>
 
 <div id="app" class="hidden">
-  <div class="topbar">
-    <button class="icon-btn" id="side-open" aria-label="Show tasks and menu">☰</button>
+  <button type="button" class="skip-link" id="skip-link">Skip to content</button>
+  <div class="topbar" role="banner">
+    <button class="icon-btn" id="side-open" aria-label="Show tasks and menu" aria-controls="side" aria-expanded="false">☰</button>
     <img class="brand-mark" src="icons/icon.svg" alt="" width="22" height="22"><span class="brand">Outpost</span>
     <span class="spacer"></span>
     <button class="icon-btn" id="new-btn-top" aria-label="New: chat or project" aria-haspopup="menu" aria-expanded="false" aria-controls="new-menu">＋</button>
   </div>
-  <aside class="side" id="side">
+  <aside class="side" id="side" aria-label="Pages, tasks and chats">
     <div class="side-head">
       <img class="brand-mark" src="icons/icon.svg" alt="" width="22" height="22"><span class="brand">Outpost</span>
       <button class="icon-btn side-close" id="side-close" aria-label="Close menu">✕</button>
@@ -104,7 +105,7 @@
     <nav class="side-rows" aria-label="Pages">
       <a class="side-row side-projects" href="#/chat" data-tab="chat"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg> Chat</a>
       <a class="side-row side-projects" href="#/projects" data-tab="projects"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> Projects</a>
-      <nav class="side-pins" id="side-pins" aria-label="Pinned projects"></nav>
+      <div class="side-pins" id="side-pins" role="group" aria-label="Pinned projects"></div>
       <a class="side-row side-projects" href="#/stash" data-tab="stash"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8"/></svg> Artifacts</a>
       <a class="side-row side-projects" href="#/skills" data-tab="skills"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.7z"/></svg> Skills</a>
       <a class="side-row side-projects" href="#/scheduled" data-tab="scheduled"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Scheduled <span class="badge hidden side-badge" id="badge-sched" title="Active schedules"></span></a>
@@ -142,7 +143,7 @@
     </div>
   </aside>
   <div class="scrim hidden" id="scrim"></div>
-  <div class="content">
+  <main class="content" id="content">
   <div id="recovered-banner" class="note warn hidden recovered-banner" role="status"></div>
   <div id="disk-banner" class="note bad hidden recovered-banner" role="status"></div>
   <div id="offline-banner" class="note bad hidden u1"><b>Can't reach the controller.</b> Showing the last data received; retrying every 2 seconds. If this lasts, check <code>sudo systemctl status outpost-controller</code> on the controller.</div>
@@ -176,7 +177,7 @@
           </div>
           <input id="img-neg" type="text" class="img-neg" placeholder="Avoid (negative prompt, optional)" autocomplete="off" aria-label="Negative prompt">
         </div>
-        <div class="error-msg hidden" id="img-err"></div>
+        <div class="error-msg hidden" role="alert" id="img-err"></div>
         <div id="img-accept"></div>
         <div id="img-busy"></div>
         <input type="search" id="img-search" class="img-neg hidden" placeholder="Search your images: prompt, model or seed" aria-label="Search images" autocomplete="off">
@@ -203,7 +204,7 @@
           </div>
         </div>
         <div class="optline"><span id="cad-optline"></span></div>
-        <div class="error-msg hidden" id="cad-err"></div>
+        <div class="error-msg hidden" role="alert" id="cad-err"></div>
         <div id="cad-note"></div>
         <div id="cad-busy"></div>
         <div id="cad-result"></div>
@@ -216,7 +217,7 @@
       <div class="task-bar">
         <div class="task-bar-main">
           <button class="icon-btn task-menu" id="task-menu" aria-label="Show tasks and menu">☰</button>
-          <h2 id="tv-title"></h2>
+          <h2 id="tv-title" aria-level="1"></h2>
           <a class="tb hidden" id="tv-chat" href="#/chat" title="The chat this task was started from">‹ Chat</a>
           <span class="pill" id="tv-status"></span>
         </div>
@@ -224,7 +225,7 @@
           <span id="tv-spend"></span>
           <button class="tb tb-full" data-act="task-files" id="tv-files-btn" title="The files this task wrote">Files</button>
           <button class="tb tb-full" data-act="task-activity" title="Everything the controller did for this task">Activity</button>
-          <a id="tv-download" class="hidden tb-full"><button class="tb tb-dl">Download .zip</button></a>
+          <a id="tv-download" class="hidden tb-full tb tb-dl">Download .zip</a>
           <button class="tb danger hidden" data-act="task-cancel" id="tv-stop">Stop</button>
           <button class="tb" id="tv-more" aria-haspopup="menu" aria-expanded="false" title="Copy link, duplicate, pin, delete and more" aria-label="Task actions">⋯</button>
         </div>
@@ -257,7 +258,7 @@
           <div class="task-bar pj-bar">
             <div class="task-bar-main">
               <button class="icon-btn task-menu" id="pj-menu" aria-label="Show tasks and menu">☰</button>
-              <span class="pj-title"><h2><button type="button" class="pj-name-btn" id="pj-name-btn" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">▤</span> <span id="pj-name"></span><span class="pj-caret" aria-hidden="true">⌄</span></button></h2></span>
+              <span class="pj-title"><h2 aria-level="1"><button type="button" class="pj-name-btn" id="pj-name-btn" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">▤</span> <span id="pj-name"></span><span class="pj-caret" aria-hidden="true">⌄</span></button></h2></span>
               <span class="pj-sub" id="pj-sub"></span>
             </div>
             <div class="task-bar-tools">
@@ -290,7 +291,7 @@
       <div class="chat-wrap" id="chat-wrap">
         <div class="chat-main" id="chat-main">
           <div class="chat-top">
-            <h2 class="chat-ttl" id="chat-title">New chat</h2>
+            <h2 class="chat-ttl" id="chat-title" aria-level="1">New chat</h2>
             <span class="spacer"></span>
             <button class="tb hidden" id="chat-instr-btn" title="Standing instructions for this chat, such as language or answer style"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-edit"/></svg> <span class="hide-ph">Instructions</span></button>
             <button class="tb hidden" id="chat-cmp-btn" title="Ask two nodes the same question and read the answers side by side">⇄ <span class="hide-ph">Compare</span></button>
@@ -298,7 +299,7 @@
             <button class="tb hidden" id="chat-more" aria-haspopup="menu" aria-expanded="false" title="Rename, move to a project, delete" aria-label="Chat actions">⋯</button>
             <button class="tb" id="chat-new">＋ <span class="hide-ph">New chat</span></button>
           </div>
-          <div class="chat-msgs" id="chat-msgs" aria-live="polite"></div>
+          <div class="chat-msgs" id="chat-msgs"></div>
           <div class="chat-jump-wrap"><button type="button" class="chat-jump hidden" id="chat-jump" title="Jump to the latest message" aria-label="Jump to the latest message">↓</button></div>
           <div class="chat-dock">
             <div class="chat-col">
@@ -308,11 +309,11 @@
                 <div class="chat-suggest hidden" id="chat-suggest"></div>
                 <div id="chat-cmd"></div>
                 <div class="cmd-menu hidden" id="chat-cmd-menu" role="listbox" aria-label="Commands"></div>
-                <div class="error-msg hidden" id="chat-img-warn"></div>
+                <div class="error-msg hidden" role="alert" id="chat-img-warn"></div>
                 <div class="reply-bar hidden" id="chat-reply"></div>
                 <div class="reply-bar hidden" id="chat-queued"></div>
                 <div class="img-strip" id="chat-imgs"></div>
-                <textarea id="chat-text" rows="2" enterkeyhint="enter" placeholder="Ask anything…" aria-label="Message"></textarea>
+                <textarea id="chat-text" rows="2" aria-autocomplete="list" aria-controls="chat-cmd-menu" enterkeyhint="enter" placeholder="Ask anything…" aria-label="Message"></textarea>
                 <div class="chat-bar">
                   <span class="plus-wrap"><button type="button" class="tb chat-plus" id="chat-plus" aria-haspopup="menu" aria-expanded="false" title="Attach files, run code, or make an image or 3D model" aria-label="Add: attach files, run code, make an image or 3D model">＋</button><div class="plus-menu hidden" id="chat-plus-menu" role="menu"></div></span>
                   <button type="button" class="tb chat-mic hidden" id="chat-mic" aria-pressed="false" title="Dictate: speak, and the text lands here to edit before you send" aria-label="Dictate"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-mic"/></svg></button><span class="mic-time hidden" id="chat-mic-t" aria-live="polite"></span>
@@ -346,7 +347,7 @@
                       <label class="chip-input hidden" id="nt-label-wrap" title="Only nodes with this label write and review the code (labels are set on the Nodes page)">nodes <select id="nt-label" aria-label="Nodes with label"></select></label>
                     </div>
                   </div>
-                  <div class="error-msg hidden" id="nt-err"></div>
+                  <div class="error-msg hidden" role="alert" id="nt-err"></div>
                 </div>
               </div>
               <p class="chat-note" id="chat-note">Chat uses a free node only, so task work goes first; it waits up to 5 minutes for one.</p>
@@ -359,16 +360,16 @@
             <a class="icon-btn pj-full" id="chat-pane-full" title="Open this task as a full page" aria-label="Open this task as a full page">↗</a>
             <button class="icon-btn" id="chat-pane-close" aria-label="Close the pane">✕</button>
           </div>
-          <div class="pj-panel-b hidden" id="chat-pane-rs" aria-live="polite"></div>
+          <div class="pj-panel-b hidden" id="chat-pane-rs"></div>
         </aside>
       </div>
     </section>
 
-    <main class="page-plain">
+    <div class="page-plain">
     <!-- NODES -->
     <section data-page="nodes" class="hidden">
       <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
-      <div class="section-head page-head"><h2>Nodes</h2><span class="sub u2" id="node-count"></span><span class="spacer"></span>
+      <div class="section-head page-head"><h2 aria-level="1">Nodes</h2><span class="sub u2" id="node-count"></span><span class="spacer"></span>
         <div class="nv-toggle" id="node-view-toggle" role="group" aria-label="Node view"><button data-act="node-view" data-node-view="list">List</button><button data-act="node-view" data-node-view="settings" title="Every node's settings in one table">Settings</button></div>
         <button id="btn-best-all" title="Propose the best coding model for every online node at once, then load them after one confirm"><span aria-hidden="true">★</span> Pick best for all</button>
         <button id="btn-check" title="Run a short model call, a command and a connection test on every online node">Check cluster</button>
@@ -409,7 +410,7 @@
     <!-- MODELS -->
     <section data-page="models" class="hidden">
       <div class="note ro-banner" role="note">You can see the cluster here. An admin changes nodes and models.</div>
-      <div class="section-head page-head"><h2>Models</h2><span class="sub u2">What your nodes run, and where it comes from</span><span class="spacer"></span><button class="primary" id="model-add-btn" title="Pick a suggested model, name one on Hugging Face, paste a link or upload a file">＋ Add model</button></div>
+      <div class="section-head page-head"><h2 aria-level="1">Models</h2><span class="sub u2">What your nodes run, and where it comes from</span><span class="spacer"></span><button class="primary" id="model-add-btn" title="Pick a suggested model, name one on Hugging Face, paste a link or upload a file">＋ Add model</button></div>
       <div id="placement-card"></div>
       <div class="section-head"><h2>Model library</h2><span class="sub u2" id="models-disk"></span><span class="spacer"></span><button class="small hidden" id="store-all" data-act="model-store-all">Store all on controller</button><button class="small" id="clean-all-open" title="Free disk space: delete copies of models no node has loaded for a while, after a preview">Clean up…</button><button class="small" id="try-open" title="Replay your recent chat questions on a model that is loaded now and read its answers beside the old ones">Try a model on my chats…</button></div>
       <p class="hint">Each model is either <b>downloaded by each node</b> straight from Hugging Face when you load it (uses no controller space; nodes need internet), or <b>stored on the controller</b> once and copied to nodes over your network.</p>
@@ -462,7 +463,7 @@
 
     <!-- USERS -->
     <section data-page="users" class="hidden">
-      <div class="section-head page-head"><h2>Users</h2><span class="sub u2">Who can sign in to this controller</span></div>
+      <div class="section-head page-head"><h2 aria-level="1">Users</h2><span class="sub u2">Who can sign in to this controller</span></div>
       <div class="card us-add">
         <form id="us-form" class="us-form">
           <label class="chip-input">Name <input id="us-name" type="text" maxlength="40" autocomplete="off" aria-label="New user's name"></label>
@@ -470,7 +471,7 @@
           <button class="small primary" type="submit">Add user</button>
         </form>
         <p class="sub wrap">A <b>user</b> has their own chats, projects, memory and settings, and can see the cluster but not change it. An <b>admin</b> can do everything. You get a one-time link to send them; it lets them choose their own password.</p>
-        <div class="error-msg hidden" id="us-err"></div>
+        <div class="error-msg hidden" role="alert" id="us-err"></div>
         <div class="note hidden" id="us-invite" role="status"></div>
       </div>
       <div id="us-list"></div>
@@ -479,7 +480,7 @@
 
     <!-- SPENDING -->
     <section data-page="spending" class="hidden">
-      <div class="section-head page-head"><h2>Usage</h2><span class="sub u2">What your nodes answered, and what the cloud cost</span><span class="spacer"></span>
+      <div class="section-head page-head"><h2 aria-level="1">Usage</h2><span class="sub u2">What your nodes answered, and what the cloud cost</span><span class="spacer"></span>
         <label class="chip-input">month <select id="sp-month" aria-label="Month"></select></label></div>
       <div class="note warn hidden" id="sp-paused" role="status"></div>
       <div class="tiles" id="sp-tiles"></div>
@@ -518,7 +519,7 @@
     </section>
 
     <section data-page="projects" class="hidden">
-      <div class="section-head page-head"><h2>Projects</h2><span class="spacer"></span><button class="primary" data-act="proj-new">＋ New project</button></div>
+      <div class="section-head page-head"><h2 aria-level="1">Projects</h2><span class="spacer"></span><button class="primary" data-act="proj-new">＋ New project</button></div>
       <p class="hint">Files and chats that belong together. Every task starts from the project's current files, and one task works in a project at a time.</p>
       <div id="projects-filter" class="nf hidden"><input id="pj-q" type="search" placeholder="Filter projects" aria-label="Filter projects" autocomplete="off"><button class="chip on" data-pjchip="all">All</button><button class="chip" data-pjchip="waiting">Waiting on you</button><button class="chip" data-pjchip="working">Working</button></div>
       <div id="projects-list"></div>
@@ -526,7 +527,7 @@
 
     <!-- SETTINGS -->
     <section data-page="settings" class="hidden">
-      <div class="settings set-layout">
+      <div class="settings set-layout"><h1 class="sr-only">Settings</h1>
         <nav class="set-nav" id="set-nav" aria-label="Settings sections">
           <span class="set-nav-h">Mine</span>
           <a href="#set-defaults" data-sec="defaults">Defaults</a>
@@ -601,7 +602,7 @@
             <summary><b>Name and color</b> <span class="muted" id="brand-sum"></span></summary>
             <label for="brand-name">Name <span class="muted">· shown in the sidebar and the browser tab. Blank = Outpost</span></label>
             <input id="brand-name" maxlength="30" placeholder="Outpost" autocomplete="off">
-            <label>Color <span class="muted">· for buttons, links and highlights</span></label>
+            <div class="lbl">Color <span class="muted">· for buttons, links and highlights</span></div>
             <div class="brand-swatches" id="brand-swatches" role="group" aria-label="Color">
               <button type="button" class="brand-swatch s-default" data-accent="" title="Blue (default)" aria-label="Blue (default)"></button>
               <button type="button" class="brand-swatch s-teal" data-accent="teal" title="Teal" aria-label="Teal"></button>
@@ -619,7 +620,7 @@
         <div class="section-head"><h2>Notifications</h2></div>
         <div class="card">
           <p class="hint">Get told when a task needs you or finishes. Every notification links to the task.</p>
-          <label>Events</label>
+          <div class="lbl">Events</div>
           <div id="nf-events"></div>
           <label class="check u4"><input type="checkbox" id="nf-browser"> Browser notifications while an Outpost tab is open <span class="muted" id="nf-browser-state"></span></label>
           <label for="nf-ntfy">ntfy topic URL <span class="muted">· for example https://ntfy.sh/my-topic, or your own ntfy server</span></label><input id="nf-ntfy" placeholder="https://ntfy.sh/my-topic" autocomplete="off">
@@ -652,7 +653,7 @@
         <div class="section-head"><h2>Command sandbox</h2></div>
         <div class="card">
           <p class="hint">How nodes run the commands tasks send them (tests, builds, fixes). <b>Basic</b>: a command can only change files in its own job folder, sees a cleaned-up environment and has no special rights; the network stays open. <b>Strict</b>: basic, with the network off unless the step downloads packages, and a deny list for dangerous system calls. <b>Off</b>: commands run with the node's own rights, as before. Linux nodes only for now; Windows and macOS nodes run commands unsandboxed. A node can override this in its details on the Nodes page. If a build breaks and you suspect the sandbox, set it to Off to compare.</p>
-          <select id="set-sandbox"><option value="basic">Basic (recommended)</option><option value="strict">Strict</option><option value="off">Off</option></select>
+          <select id="set-sandbox" aria-label="Command sandbox"><option value="basic">Basic (recommended)</option><option value="strict">Strict</option><option value="off">Off</option></select>
           <div class="modal-foot"><button class="primary" id="set-sandbox-save">Save</button></div>
         </div>
         </div>
@@ -664,7 +665,7 @@
               <div><label for="pw-new">New password (8+ characters)</label><input id="pw-new" type="password" autocomplete="new-password"></div>
               <div><label for="pw-new2">Repeat new password</label><input id="pw-new2" type="password" autocomplete="new-password"></div>
             </div>
-            <div class="error-msg hidden" id="pw-err"></div>
+            <div class="error-msg hidden" role="alert" id="pw-err"></div>
             <div class="modal-foot"><button class="primary" type="submit">Change password</button></div>
           </form>
           <p class="hint">Locked out? On the controller run <code>sudo outpost reset-password</code>.</p>
@@ -672,7 +673,7 @@
         <div class="section-head"><h2>Sign-in security</h2></div>
         <div class="card">
           <p class="hint" data-admin id="sec-lock"></p>
-          <label>Signed-in browsers</label>
+          <div class="lbl">Signed-in browsers</div>
           <div id="sessions-list"></div>
           <div class="modal-foot"><button class="danger" id="sess-all">Sign out everywhere</button></div>
         </div>
@@ -681,7 +682,7 @@
           <p class="hint">For scripts and tools: <code>Authorization: Bearer …</code>. Each token can be limited to chat, MCP or images.</p>
           <div id="tokens-list"></div>
           <p class="hint u3" id="agent-hint"></p>
-          <div class="btns u3"><input id="tok-name" placeholder="Token name, for example nightly script" autocomplete="off"><button id="tok-create">Create token</button></div>
+          <div class="btns u3"><input id="tok-name" aria-label="Token name" placeholder="Token name, for example nightly script" autocomplete="off"><button id="tok-create">Create token</button></div>
           <div class="tok-scope u3" role="radiogroup" aria-labelledby="tok-scope-h">
             <span class="muted" id="tok-scope-h">What can this token do?</span>
             <label class="toggle"><input type="radio" name="tok-scope" value="chat" checked> <span><b>Chat only</b>: the OpenAI-compatible API (<code>/v1/chat/completions</code>, <code>/v1/models</code>) and nothing else. For editors and chat apps.</span></label>
@@ -762,7 +763,7 @@
         <div class="section-head"><h2>Planner</h2></div>
         <div class="card">
           <label for="set-planner">Default planner (for everyone who has not set their own)</label><select id="set-planner"></select>
-          <label>Order for Auto (local + API) <span class="hint">(tried top to bottom; clear the box to skip a provider)</span></label>
+          <div class="lbl">Order for Auto (local + API) <span class="hint">(tried top to bottom; clear the box to skip a provider)</span></div>
           <div id="set-autoorder" class="auto-order"></div>
           <label class="check"><input type="checkbox" id="set-websearch"> Let the planner search the web</label>
           <p class="hint">Claude or OpenRouter planner only. About $0.01 per search on Claude and about $0.004 per result on OpenRouter, counted against the task cap.</p>
@@ -782,7 +783,7 @@
         <div class="section-head"><h2>Project instructions (for everyone who has not set their own)</h2></div>
         <div class="card">
           <p class="hint">Standing rules (like <code>CLAUDE.md</code>) put at the top of every planner, worker, reviewer and fix prompt of tasks you create from now on. A file named <code>OUTPOST.md</code> at the root of a task's files is added too. Keep it short; it is cut at 8,000 characters.</p>
-          <textarea id="set-instr" rows="6" maxlength="8000" placeholder="For example: Vendor all dependencies. No cgo. Keep the web UI vanilla JS."></textarea>
+          <textarea id="set-instr" aria-label="Project instructions for everyone" rows="6" maxlength="8000" placeholder="For example: Vendor all dependencies. No cgo. Keep the web UI vanilla JS."></textarea>
           <div class="modal-foot"><button class="primary" id="set-instr-save">Save instructions</button></div>
         </div>
         </section>
@@ -892,14 +893,14 @@
         <div class="section-head"><h2>Idle unload</h2></div>
         <div class="card">
           <p class="hint">A node stops its model after it has served nothing for this long, to give back its RAM or VRAM. The next request loads it again, which takes as long as a normal load. Pooled models are never unloaded. Type a time such as <code>30s</code>, <code>5m</code>, <code>1hr</code> or <code>2d</code>, or <code>0</code> for never. Empty means 1 hour. Each node can override this in its details on the Nodes page.</p>
-          <input id="set-idle" type="text" placeholder="1hr" autocomplete="off" spellcheck="false">
+          <input id="set-idle" aria-label="Unload a model after" type="text" placeholder="1hr" autocomplete="off" spellcheck="false">
           <div class="hint" id="set-idle-now"></div>
           <div class="modal-foot"><button class="primary" id="set-idle-save">Save</button></div>
         </div>
         <div class="section-head"><h2>Chat caches on nodes</h2></div>
         <div class="card">
           <p class="hint">A node can save what its model has already read of a chat, and load it back when the chat returns, instead of reading the whole chat again. That helps most on long chats and on nodes without a GPU. Each chat's cache is encrypted with a key of its own that only the controller keeps, so nobody else who uses the node can read the file. Deleting a chat deletes its key and its caches. While a node is answering, the chat is in its memory unencrypted, as it always is, so an administrator of that node could still read it. Linux nodes only for now. Changing this deletes the caches saved so far.</p>
-          <select id="set-kvcache"><option value="keep">Keep until the chat is deleted (recommended)</option><option value="session">Session only: delete when the model unloads or the node restarts</option><option value="off">Off</option></select>
+          <select id="set-kvcache" aria-label="Chat caches on nodes"><option value="keep">Keep until the chat is deleted (recommended)</option><option value="session">Session only: delete when the model unloads or the node restarts</option><option value="off">Off</option></select>
           <div class="modal-foot"><button class="primary" id="set-kvcache-save">Save</button></div>
         </div>
         <div class="section-head"><h2>Model copies on the controller</h2></div>
@@ -1081,8 +1082,8 @@
         </div>
       </div>
     </section>
-    </main>
-  </div>
+    </div>
+  </main>
 </div>
 
 <!-- MODALS -->
@@ -1106,7 +1107,7 @@
     <label for="nkset-val">Value</label>
     <select id="nkset-sel" aria-label="Value"></select><input id="nkset-val" class="hidden" autocomplete="off">
     <p class="hint u6" id="nkset-now"></p>
-    <div class="error-msg hidden" id="nkset-err"></div>
+    <div class="error-msg hidden" role="alert" id="nkset-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button id="nkset-reset" title="Put the default back on these nodes">Reset to default</button><button class="primary" id="nkset-go">Apply</button></div>
   </div>
 </div>
@@ -1163,7 +1164,7 @@
     <h3>Try a model on my chats</h3>
     <p class="hint">Replays the last question of your recent plain chats (no attachments, connectors or project files) on a model that is loaded now, and shows the new answers beside the old ones with the speeds. Only the question is sent, not the rest of the chat. Nothing is saved to your chats; the results are kept in memory for an hour, visible to you only. You decide which is better: there is no automatic score.</p>
     <div class="cmp-pick"><label>Model on node <select id="try-node"></select></label><label>How many chats <select id="try-count"><option>3</option><option selected>5</option><option>10</option></select></label></div>
-    <p class="error-msg hidden" id="try-err"></p>
+    <p class="error-msg hidden" role="alert" id="try-err"></p>
     <p class="sub hidden" id="try-sum"></p>
     <div id="try-items"></div>
     <div class="modal-foot"><button class="danger hidden" id="try-stop">Stop and discard</button><button data-close>Close</button><button class="primary" id="try-run">Start</button></div>
@@ -1175,7 +1176,7 @@
     <p class="hint">One prompt, two answers side by side, each from the model loaded on that node. Nothing is saved to a chat. Each node answers when it is free, so a busy one may take a while.</p>
     <div class="cmp-pick"><label>Left <select id="cmp-a"></select></label><label>Right <select id="cmp-b"></select></label></div>
     <textarea id="cmp-prompt" rows="3" maxlength="8000" placeholder="Ask something both should answer…" aria-label="Prompt"></textarea>
-    <p class="error-msg hidden" id="cmp-err"></p>
+    <p class="error-msg hidden" role="alert" id="cmp-err"></p>
     <div class="cmp-cols hidden" id="cmp-cols"></div>
     <div class="modal-foot"><button class="danger hidden" id="cmp-stop">Stop</button><button data-close>Close</button><button class="primary" id="cmp-run">Compare</button></div>
   </div>
@@ -1266,7 +1267,7 @@
       <p class="hint u6" id="load-draft-hint">A small model of the same family (same tokenizer) guesses ahead and the main model checks its guesses: often 1.5 to 2 times faster for code on a GPU. Use a model under a fifth of the main one's size, for example a 0.5B or 1.5B of the same family. Watch the tok/s on the node card; if it is not faster, load again without it.</p>
     </details>
     <div id="load-tune-panel" class="note hidden"></div>
-    <div class="error-msg hidden" id="load-err"></div>
+    <div class="error-msg hidden" role="alert" id="load-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button id="load-tune" type="button" class="llama-only" title="Time a few settings on this node and save the best as a saved setting">Tune this model…</button><button id="load-prof-save" type="button" class="llama-only">Save these settings…</button><button class="primary" id="load-go">Load</button></div>
   </div>
 </div>
@@ -1285,7 +1286,7 @@
       <div><label for="attach-label">Name shown in Outpost</label><input id="attach-label" placeholder="vLLM" autocomplete="off" maxlength="24"></div>
       <div><label for="attach-model">Model (optional)</label><input id="attach-model" placeholder="The first one the server lists" autocomplete="off" spellcheck="false"></div>
     </div>
-    <div class="error-msg hidden" id="attach-err"></div>
+    <div class="error-msg hidden" role="alert" id="attach-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="attach-go">Attach</button></div>
   </div>
 </div>
@@ -1296,9 +1297,9 @@
     <p class="hint">Anyone who has the link can read this task's conversation, plan and files, without signing in, and download the files once the task has finished. They cannot change anything. Files and messages may contain private text: share it only with people you trust, and revoke it when done.</p>
     <label for="share-days">Link expires</label>
     <select id="share-days"><option value="1">in 1 day</option><option value="7" selected>in 7 days</option><option value="30">in 30 days</option><option value="0">never</option></select>
-    <div class="error-msg hidden" id="share-err"></div>
+    <div class="error-msg hidden" role="alert" id="share-err"></div>
     <div class="hidden" id="share-new"><label for="share-url">New link (shown once)</label><input id="share-url" readonly><div class="modal-foot"><button class="small" id="share-copy">Copy link</button></div></div>
-    <label>Links for this task</label>
+    <div class="lbl">Links for this task</div>
     <div id="share-list" class="hint">None yet.</div>
     <div class="modal-foot"><button data-close>Close</button><button class="primary" id="share-make">Create link</button></div>
   </div>
@@ -1310,7 +1311,7 @@
     <p class="hint">Deletes the ticked models from this node's disk. The model that is loaded or set to load again after a restart is always kept. Copies on the controller and on other nodes are not touched; a node that needs a model again downloads it.</p>
     <div id="clean-list"></div>
     <label class="toggle u21"><input type="checkbox" id="clean-partial"> Also delete interrupted downloads</label>
-    <div class="error-msg hidden" id="clean-err"></div>
+    <div class="error-msg hidden" role="alert" id="clean-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button class="danger" id="clean-go">Delete</button></div>
   </div>
 </div>
@@ -1321,7 +1322,7 @@
     <p class="hint">Deletes copies of models that no node has loaded for a while, to free disk space. Pinned models, models loaded now or set to load after a restart, and the only copy of a model are never listed. On the controller this frees the copy of a Hugging Face model: it stays in the library and nodes download it when they need it. A node that needs a model again copies it.</p>
     <label>Not used for <select class="small" id="clean-all-days"><option value="7">7 days</option><option value="14">14 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
     <div id="clean-all-list"></div>
-    <div class="error-msg hidden" id="clean-all-err"></div>
+    <div class="error-msg hidden" role="alert" id="clean-all-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button class="danger" id="clean-all-go" disabled>Delete</button></div>
   </div>
 </div>
@@ -1339,7 +1340,7 @@
       <div><label for="smp-min-p">Min-p (0 to 1)</label><input id="smp-min-p" type="number" step="0.01" min="0" max="1" placeholder="default"></div>
     </div>
     <p class="hint">Nodes on an older version apply temperature and top-p only.</p>
-    <div class="error-msg hidden" id="smp-err"></div>
+    <div class="error-msg hidden" role="alert" id="smp-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button id="smp-reset">Reset</button><button class="primary" id="smp-save">Save</button></div>
   </div>
 </div>
@@ -1349,7 +1350,7 @@
     <h3>Load <span id="pick-model"></span> on…</h3>
     <p class="hint">Loading replaces any model the node has loaded. Need to pool memory or change context size? Use Load model… in the node's details.</p>
     <div id="pick-list"></div>
-    <div class="error-msg hidden" id="pick-err"></div>
+    <div class="error-msg hidden" role="alert" id="pick-err"></div>
     <div class="modal-foot"><button data-close>Close</button></div>
   </div>
 </div>
@@ -1407,7 +1408,7 @@
         <label class="toggle"><input type="checkbox" id="np-pr"> also open a GitHub pull request (needs an HTTPS token)</label>
         </div>
         <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="np-go">Create project</button></div>
-        <div class="error-msg hidden" id="np-err"></div>
+        <div class="error-msg hidden" role="alert" id="np-err"></div>
     </div>
   </div>
 </div>
@@ -1415,7 +1416,7 @@
   <div class="modal">
     <h3>Files</h3>
     <div id="pj-files-body"></div>
-    <div class="modal-foot"><a id="pj-files-zip"><button>Download .zip</button></a><button data-close>Close</button></div>
+    <div class="modal-foot"><a id="pj-files-zip" class="btn">Download .zip</a><button data-close>Close</button></div>
   </div>
 </div>
 <div id="modal-pj-file" class="overlay hidden">
@@ -1423,7 +1424,7 @@
     <div class="fb-bar"><h3 id="pjf-title" class="mono"></h3></div>
     <pre class="out code pj-file" id="pjf-body"></pre>
     <p class="hint">Read only. Changes go through a task.</p>
-    <div class="modal-foot"><a id="pjf-dl"><button>Download</button></a><button data-close>Close</button></div>
+    <div class="modal-foot"><a id="pjf-dl" class="btn">Download</a><button data-close>Close</button></div>
   </div>
 </div>
 <div id="modal-pv-save" class="overlay hidden">
@@ -1490,7 +1491,7 @@
         <div class="tps-ticks" aria-hidden="true"><span>2</span><button type="button" class="small" id="best-tps-reset" title="Back to the default of 8 tokens/s">Default (8)</button><span>32+</span></div></div></div>
     <p class="hint" id="best-tps-hint"></p>
     <div id="best-list"></div>
-    <div class="error-msg hidden" id="best-err"></div>
+    <div class="error-msg hidden" role="alert" id="best-err"></div>
     <div class="modal-foot"><button id="best-all">See all models…</button><span class="spacer"></span><button data-close>Cancel</button><button class="primary" id="best-go">Load this model</button></div>
   </div>
 </div>
@@ -1500,7 +1501,7 @@
     <h3>Best models for the whole cluster</h3>
     <p class="hint">One coding model per node, ranked for each node's memory, disk and target speed. Where several nodes could run the same model, they get different ones that are nearly as good. Nothing running is interrupted; busy, paused, offline and Manual nodes are left alone.</p>
     <div id="ball-list"></div>
-    <div class="error-msg hidden" id="ball-err"></div>
+    <div class="error-msg hidden" role="alert" id="ball-err"></div>
     <div class="modal-foot"><span class="sub" id="ball-sum"></span><span class="spacer"></span><button data-close>Cancel</button><button class="primary" id="ball-go">Load these models</button></div>
   </div>
 </div>
@@ -1511,7 +1512,7 @@
     <p class="hint">Outside these hours the node takes no new work (a call already running finishes) and stops its model soon after, freeing the memory. Times are the controller's clock. An end time earlier than the start means the hours run past midnight.</p>
     <div class="hours-days" id="hours-days"></div>
     <div class="btns u3"><label class="chip-input">from <input type="time" id="hours-from" value="22:00"></label><label class="chip-input">to <input type="time" id="hours-to" value="07:00"></label></div>
-    <div class="error-msg hidden" id="hours-err"></div>
+    <div class="error-msg hidden" role="alert" id="hours-err"></div>
     <div class="modal-foot"><button class="danger" id="hours-clear">Work any time</button><span class="spacer"></span><button data-close>Cancel</button><button class="primary" id="hours-go">Save</button></div>
   </div>
 </div>
@@ -1530,7 +1531,7 @@
     <select id="tpl-edit-when"><option value="passed">passed its tests</option><option value="always">ended, even if it failed</option></select>
     <p class="hint" id="tpl-edit-chain-hint">A chain stops after 10 steps, if a step would repeat, or if a command was skipped (not approved) in the step before.</p>
     <p class="hint">The options (planner, project, peer review, fix rounds, node label) stay as saved. To change them, use <b>Edit first in New task</b> and save it again.</p>
-    <div class="error-msg hidden" id="tpl-edit-err"></div>
+    <div class="error-msg hidden" role="alert" id="tpl-edit-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="tpl-edit-go">Save</button></div>
   </div>
 </div>
@@ -1552,7 +1553,7 @@
       <label class="toggle"><input type="checkbox" value="1"> Mon</label><label class="toggle"><input type="checkbox" value="2"> Tue</label><label class="toggle"><input type="checkbox" value="3"> Wed</label><label class="toggle"><input type="checkbox" value="4"> Thu</label><label class="toggle"><input type="checkbox" value="5"> Fri</label><label class="toggle"><input type="checkbox" value="6"> Sat</label><label class="toggle"><input type="checkbox" value="0"> Sun</label>
     </div>
     <p class="hint" id="sched-preview"></p>
-    <div class="error-msg hidden" id="sched-err"></div>
+    <div class="error-msg hidden" role="alert" id="sched-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="sched-go">Save</button></div>
   </div>
 </div>
@@ -1586,7 +1587,7 @@
       <div><label for="run-timeout">Timeout (seconds)</label><input id="run-timeout" type="number" value="600" min="1"></div>
       <div></div>
     </div>
-    <div class="error-msg hidden" id="run-err"></div>
+    <div class="error-msg hidden" role="alert" id="run-err"></div>
     <div class="modal-foot"><button data-close>Cancel</button><button class="primary" id="run-go">Run</button></div>
   </div>
 </div>
@@ -1599,7 +1600,7 @@
     </div>
     <div class="kv" id="job-kv"></div>
     <pre class="out" id="job-out"></pre>
-    <div class="error-msg hidden" id="job-err"></div>
+    <div class="error-msg hidden" role="alert" id="job-err"></div>
     <div class="files" id="job-files"></div>
     <div class="cleaned hidden" id="job-cleaned"></div>
     <div class="modal-foot"><button class="danger hidden" id="job-cancel">Cancel job</button><button data-close>Close</button></div>
@@ -1631,13 +1632,13 @@
     <div class="fb">
       <div class="fb-tree" id="tv-files"></div>
       <div class="fb-view">
-        <div class="fb-bar"><span class="mono" id="fb-title"></span><button class="small hidden" id="fb-edit" title="Change this file by hand; saved as your own round, so Changes and Undo work">Edit</button><button class="small hidden" id="fb-cancel">Cancel</button><button class="small primary hidden" id="fb-save">Save</button><button class="small hidden" id="fb-preview" title="Show this page, image, diagram or document in the preview panel">Preview</button><a id="fb-open" class="hidden" target="_blank" rel="noopener"><button class="small">Open in a new tab</button></a><a id="fb-dl" class="hidden"><button class="small">Download file</button></a><button class="small danger hidden" id="fb-del" data-act="fb-del">Delete</button></div>
+        <div class="fb-bar"><span class="mono" id="fb-title"></span><button class="small hidden" id="fb-edit" title="Change this file by hand; saved as your own round, so Changes and Undo work">Edit</button><button class="small hidden" id="fb-cancel">Cancel</button><button class="small primary hidden" id="fb-save">Save</button><button class="small hidden" id="fb-preview" title="Show this page, image, diagram or document in the preview panel">Preview</button><a id="fb-open" class="hidden btn small" target="_blank" rel="noopener">Open in a new tab</a><a id="fb-dl" class="hidden btn small">Download file</a><button class="small danger hidden" id="fb-del" data-act="fb-del">Delete</button></div>
         <pre class="out code" id="fb-body">Pick a file.</pre>
         <div class="fb-media hidden" id="fb-media"></div>
         <textarea class="out code fb-editor hidden" id="fb-editor" spellcheck="false" aria-label="File contents"></textarea>
       </div>
     </div>
-    <div class="modal-foot"><a id="files-dl"><button class="primary">Download .zip</button></a><button id="files-zip" title="Select files in the list first">Zip selected files</button><button class="primary hidden" id="fb-up-f">Upload files</button><button class="hidden" id="fb-up-d">Upload folder</button><input type="file" id="fb-up-files" class="hidden" multiple><input type="file" id="fb-up-dir" class="hidden" multiple webkitdirectory><button data-close>Close</button></div>
+    <div class="modal-foot"><a id="files-dl" class="btn primary">Download .zip</a><button id="files-zip" title="Select files in the list first">Zip selected files</button><button class="primary hidden" id="fb-up-f">Upload files</button><button class="hidden" id="fb-up-d">Upload folder</button><input type="file" id="fb-up-files" class="hidden" multiple><input type="file" id="fb-up-dir" class="hidden" multiple webkitdirectory><button data-close>Close</button></div>
   </div>
 </div>
 
@@ -1666,7 +1667,7 @@
 
 <div id="modal-palette" class="overlay hidden palette-ov">
   <div class="modal palette" role="dialog" aria-modal="true" aria-label="Go to or run">
-    <input id="pal-q" type="text" autocomplete="off" spellcheck="false" placeholder="Go to a chat, task, project, node or page, or run an action…" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list">
+    <input id="pal-q" aria-label="Go to or run" type="text" autocomplete="off" spellcheck="false" placeholder="Go to a chat, task, project, node or page, or run an action…" role="combobox" aria-expanded="true" aria-controls="pal-list" aria-autocomplete="list">
     <div id="pal-list" class="pal-list" role="listbox" aria-label="Results"></div>
     <div class="hint pal-hint">↑ ↓ to choose · Enter to open · Esc to close · Ctrl+K opens this anywhere</div>
   </div>

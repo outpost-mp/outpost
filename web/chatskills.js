@@ -42,7 +42,7 @@ function skillMenuSkills() {
   const list = userSkills === null ? [{ builtin: true, name: 'image-generation', enabled: true }, { builtin: true, name: '3d-modeling', enabled: true }] : userSkills.filter((x) => x.enabled);
   const rows = list.filter((x) => (x.builtin ? BUILTIN_SKILL_KIND[x.name] && !chatProject : true)).map((x) => {
     const kind = x.builtin && BUILTIN_SKILL_KIND[x.name];
-    return `<button type="button" role="menuitem" data-sk-menu="${kind || 'u:' + esc(x.id)}"${!kind && chatUserSkill && chatUserSkill.id === x.id ? ' aria-pressed="true"' : ''}><span aria-hidden="true">${skillIcon(x)}</span> ${kind ? SKILLS[kind].title : esc(x.name)}</button>`;
+    return `<button type="button" role="${kind ? 'menuitem' : 'menuitemcheckbox'}" data-sk-menu="${kind || 'u:' + esc(x.id)}"${kind ? '' : ` aria-checked="${!!(chatUserSkill && chatUserSkill.id === x.id)}"`}><span aria-hidden="true">${skillIcon(x)}</span> ${kind ? SKILLS[kind].title : esc(x.name)}</button>`;
   });
   return `<hr><div class="menu-h">Skills</div>${rows.join('')}<button type="button" role="menuitem" data-sk-menu="manage"><span aria-hidden="true">⚙</span> <span class="muted">Manage skills…</span></button>`;
 }
@@ -95,8 +95,8 @@ function skillMenuRender() {
   const run = $('chat-run').classList.contains('on'), net = $('chat-net').classList.contains('on');
   setHTML('chat-plus-menu', `<button type="button" role="menuitem" data-sk-menu="attach"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-clip"/></svg></span> Attach images or documents</button>
     <button type="button" role="menuitem" data-sk-menu="link"><span aria-hidden="true"><svg class="gly" aria-hidden="true" focusable="false"><use href="#i-link"/></svg></span> Add from link</button>
-    <button type="button" role="menuitem" data-sk-menu="run" aria-pressed="${run}"><span aria-hidden="true">▶</span> Run code${run ? ' <span class="muted">· on</span>' : ''}</button>
-    ${$('chat-net').dataset.avail ? `<button type="button" role="menuitem" data-sk-menu="net" aria-pressed="${net}" title="Lets programs the model runs in this chat use the internet. Web search, connectors and tasks work without it."><span aria-hidden="true">⛨</span> Internet for code${net ? ' <span class="muted">· on</span>' : ' <span class="muted">· off</span>'}</button>` : ''}
+    <button type="button" role="menuitemcheckbox" data-sk-menu="run" aria-checked="${run}"><span aria-hidden="true">▶</span> Run code${run ? ' <span class="muted">· on</span>' : ''}</button>
+    ${$('chat-net').dataset.avail ? `<button type="button" role="menuitemcheckbox" data-sk-menu="net" aria-checked="${net}" title="Lets programs the model runs in this chat use the internet. Web search, connectors and tasks work without it."><span aria-hidden="true">⛨</span> Internet for code${net ? ' <span class="muted">· on</span>' : ' <span class="muted">· off</span>'}</button>` : ''}
     <button type="button" role="menuitem" data-sk-menu="stash"><span aria-hidden="true">▦</span> Search artifacts${shChatIds().length ? ` <span class="muted">· ${shChatIds().length} on</span>` : ''}</button>
     ${typeof cnMenuItem === 'function' ? cnMenuItem() : ''}
     ${skillMenuSkills()}`);
@@ -106,10 +106,12 @@ $('chat-plus').onclick = (e) => {
   const open = $('chat-plus-menu').classList.contains('hidden');
   if (open) { skillMenuRender(); $('chat-plus-menu').classList.remove('hidden'); if (userSkills === null) userSkillsLoad().then(() => { if (!$('chat-plus-menu').classList.contains('hidden')) skillMenuRender(); }); } else skillMenuClose();
   $('chat-plus').setAttribute('aria-expanded', String(open));
+  if (open) $('chat-plus-menu').querySelector('button').focus({ preventScroll: true });
 };
+menuKeys($('chat-plus-menu'), (back) => { skillMenuClose(); if (back !== false) $('chat-plus').focus(); });
 $('chat-plus-menu').addEventListener('click', (e) => {
   const b = e.target.closest('[data-sk-menu]'); if (!b) return;
-  skillMenuClose();
+  skillMenuClose(); $('chat-plus').focus({ preventScroll: true });
   const k = b.dataset.skMenu;
   if (k === 'attach') { if (typeof pjMode !== 'undefined' && pjMode === 'task') $('nt-files').click(); else $('chat-attach').click(); } // Task mode attaches files to the task
   else if (k === 'link') chatAddLink();
@@ -122,7 +124,7 @@ $('chat-plus-menu').addEventListener('click', (e) => {
   else skillSet(k);
 });
 document.addEventListener('click', (e) => { if (!e.target.closest('.plus-wrap')) skillMenuClose(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') skillMenuClose(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('chat-plus-menu').classList.contains('hidden')) { e.preventDefault(); skillMenuClose(); } });
 
 // Chips next to ＋: the chosen skill and Run code when it is on. Also the suggestion under the text.
 function skillRender() {
@@ -242,7 +244,7 @@ function cadSendRoute(e) {
 }
 $('chat-send').addEventListener('click', skillIntercept, true);
 $('chat-text').addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' || e.isComposing || e.shiftKey || (typeof chatTouch === 'function' && chatTouch())) return;
+  if (e.key !== 'Enter' || composing(e) || e.shiftKey || (typeof chatTouch === 'function' && chatTouch())) return;
   if (typeof chatCtrlSend === 'function' && chatCtrlSend() && !(e.ctrlKey || e.metaKey)) return;
   skillIntercept(e);
 }, true);

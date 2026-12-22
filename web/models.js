@@ -104,7 +104,7 @@ function renderModels() {
   $('store-all').classList.toggle('hidden', !toStore.length);
   $('store-all').title = toStore.length ? `Download the ${toStore.length} model${toStore.length > 1 ? 's' : ''} that nodes now fetch from Hugging Face ${dl ? 'into ' + dl : 'to the controller'} once, so nodes copy them over your network` : '';
   setHTML('models-list', !list.length ? `<div class="empty">No models yet. Pick one below.</div>` :
-    `<div class="table-wrap"><table data-resize="models"><thead><tr><th>Model</th><th>Size</th><th>Tier</th><th>Stored</th><th>Status</th><th>Last used</th><th>On nodes</th><th></th></tr></thead><tbody>${list.map((m) => {
+    `<div class="table-wrap"><table data-resize="models"><thead><tr><th>Model</th><th>Size</th><th>Tier</th><th>Stored</th><th>Status</th><th>Last used</th><th>On nodes</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${list.map((m) => {
       const pct = m.bytes_total ? 100 * m.bytes_done / m.bytes_total : 0;
       const status = m.status === 'downloading' ? `<div class="prog"><span>downloading to ${m.share ? 'network folder' : 'controller'} ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}</div>`
         : m.status === 'paused' ? `<div class="prog"><span>${pill('paused', 'paused')} at ${bytes(m.bytes_done)} of ${bytes(m.bytes_total)}</span>${bar(pct, 'good')}${m.error ? `<span class="muted">${esc(m.error)}</span>` : ''}</div>`
@@ -205,7 +205,7 @@ let modelAddTab = 'cat';
 function showModelAddTab(t) {
   modelAddTab = t;
   document.querySelectorAll('#model-add-tabs [data-madd]').forEach((b) => {
-    b.classList.toggle('on', b.dataset.madd === t); b.setAttribute('aria-selected', b.dataset.madd === t ? 'true' : 'false');
+    b.classList.toggle('on', b.dataset.madd === t); b.setAttribute('aria-selected', b.dataset.madd === t ? 'true' : 'false'); b.tabIndex = b.dataset.madd === t ? 0 : -1;
     $('madd-' + b.dataset.madd).classList.toggle('hidden', b.dataset.madd !== t);
   });
 }
@@ -215,6 +215,7 @@ $('model-add-tabs').addEventListener('click', (e) => {
   const first = { cat: 'cat-search', hf: 'hf-repo', url: 'url-link' }[b.dataset.madd];
   if (first) $(first).focus({ preventScroll: true });
 });
+tabKeys($('model-add-tabs'), (b) => showModelAddTab(b.dataset.madd));
 $('model-add-btn').onclick = () => {
   $('model-add').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   const first = { cat: 'cat-search', hf: 'hf-repo', url: 'url-link' }[modelAddTab];

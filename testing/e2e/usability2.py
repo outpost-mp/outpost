@@ -19,6 +19,7 @@ async def main():
             await pg.wait_for_selector("#side", state="attached")
             await pg.wait_for_timeout(1500); await pg.goto(U + "/"); await pg.wait_for_selector(".chat-pick-h");  # the root address opens Chat
             await pg.wait_for_timeout(800)
+            await pg.evaluate("() => { applyPushed = () => {}; }")  # the next state push would undo the made-up nodes below
             assert await pg.locator("#chat-msgs .chat-setup").count() == 0, "no card when a node has a model ready"
             # a node that is online with nothing loaded
             await pg.evaluate("() => { window.__n = state.nodes; state.nodes = state.nodes.map(n => Object.assign({}, n, {heartbeat: Object.assign({}, n.heartbeat, {loaded_model: '', inference_ready: false})})); chatPickRender(); }")
@@ -38,10 +39,11 @@ async def main():
             await pg.evaluate("() => { state.nodes = window.__n; chatPickRender(); }")
             assert await pg.locator("#chat-msgs .chat-setup").count() == 0, "card gone again"
             # dismissing a step hides it and is remembered after a reload
-            await pg.evaluate("() => { window.__n = state.nodes; state.nodes = []; chatPickRender(); }")
-            assert await pg.locator("#chat-msgs [data-act=setup-dismiss]").count() == 2  # the rig has a key, so that step is done and has no ✕
-            await pg.click("#chat-msgs [data-act=setup-dismiss][data-id=model]")
-            assert await pg.locator("#chat-msgs [data-act=setup-dismiss]").count() == 1
+            # In one call: a state push between two calls would bring the real node back and take the card away.
+            left = await pg.evaluate("""() => { const n = () => document.querySelectorAll('#chat-msgs [data-act=setup-dismiss]').length;
+                window.__n = state.nodes; state.nodes = []; chatPickRender(); const before = n();
+                document.querySelector('#chat-msgs [data-act=setup-dismiss][data-id=model]').click(); return [before, n()]; }""")
+            assert left == [2, 1], left  # the rig has a key, so that step is done and has no ✕
             assert "model" in await pg.evaluate("() => localStorage.getItem('outpost.setupDismissed')")
             await pg.evaluate("() => { localStorage.removeItem('outpost.setupDismissed'); setupGone = []; state.nodes = window.__n; chatPickRender(); }")
             assert not errs, errs

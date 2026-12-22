@@ -34,8 +34,15 @@ async function api(path, opts = {}) {
   return body;
 }
 const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body || {}) });
+// Screen readers hear a short line without the focus moving. Two lines within the same moment are read together.
+let srLines = [], srTimer = 0;
+function srSay(msg) {
+  if (!msg) return;
+  srLines.push(String(msg)); clearTimeout(srTimer); $('sr-status').textContent = '';
+  srTimer = setTimeout(() => { $('sr-status').textContent = srLines.join('. '); srLines = []; }, 50);
+}
 function toast(msg, ms = 2600) {
-  const t = $('toast'); t.textContent = msg; t.classList.remove('hidden');
+  const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); srSay(msg);
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), ms);
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -79,21 +86,84 @@ document.addEventListener('selectionchange', () => {
   if (!selWaiting.size) return;
   for (const el of [...selWaiting]) if (!selectionIn(el)) { selWaiting.delete(el); if (el._pend !== undefined && el._h !== el._pend) { el.innerHTML = el._pend; el._h = el._pend; } el._pend = undefined; }
 });
+// The Enter that picks a word while typing Japanese, Chinese or Korean must not send. Safari ends the composition
+// before that key arrives, and only the old key code 229 still tells.
+const composing = (e) => e.isComposing || e.keyCode === 229;
+// A redraw between pressing a control and letting go replaces the control, and the browser then sends no click at
+// all: on lines that change several times a second (an answer being written, a node's load) many clicks were lost.
+// So what holds the pressed control waits for the click, at most a second (a native list can swallow the release).
+let pressedOn = null, pressedAt = 0;
+const pressWaiting = new Set();
+function pressEnd() {
+  pressedOn = null;
+  for (const el of [...pressWaiting]) { pressWaiting.delete(el); const h = el._late; el._late = undefined; if (h !== undefined && el.isConnected) setHTML(el, h); }
+}
+// An open native list closes when its select is redrawn, and the page cannot ask whether one is open. So a select
+// that was just clicked or keyed holds its panel until a choice, Esc or leaving it, or 15 seconds.
+let listOn = null, listAt = 0;
+const LIST_HOLD = 15000;
+function listStart(el) { listOn = el; listAt = Date.now(); setTimeout(() => { if (listOn && Date.now() - listAt >= LIST_HOLD) listEnd(); }, LIST_HOLD + 50); }
+function listEnd() { if (listOn) { listOn = null; setTimeout(pressEnd, 0); } }
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName !== 'SELECT') return;
+  if ([' ', 'Enter', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) listStart(e.target); else if (e.key === 'Escape' || e.key === 'Tab') listEnd();
+}, true);
+document.addEventListener('change', listEnd, true);
+const typedIn = (el) => { const a = document.activeElement; return !!a && a.matches('[data-storage-limit]') && el.contains(a); }; // a box in a panel that redraws: the panel waits, the rest of the page goes on
+document.addEventListener('focusout', (e) => { if (e.target === listOn) listEnd(); else if (e.target.matches('[data-storage-limit]')) setTimeout(pressEnd, 0); }, true);
+const pressHolds = (el) => typedIn(el) || (!!pressedOn && Date.now() - pressedAt < 1000 && el.contains(pressedOn)) || (!!listOn && Date.now() - listAt < LIST_HOLD && el.contains(listOn));
+document.addEventListener('pointerdown', (e) => {
+  if (e.button === 0 && e.target.tagName === 'SELECT') listStart(e.target); else listEnd();
+  pressedOn = e.button === 0 && e.target.closest ? e.target.closest('button, a, summary, label, [data-act], [role=button]') : null;
+  pressedAt = Date.now();
+  if (pressedOn) setTimeout(() => { if (Date.now() - pressedAt >= 1000) pressEnd(); }, 1050);
+}, true);
+document.addEventListener('click', () => { pressedOn = null; setTimeout(pressEnd, 0); }, true); // its own handlers may redraw
+document.addEventListener('pointerup', () => setTimeout(pressEnd, 80), true);
+document.addEventListener('pointercancel', pressEnd, true);
 function setHTML(el, html) {
   if (typeof el === 'string') el = $(el);
-  if (el._h === html) { el._pend = undefined; return; }
+  if (el._h === html) { el._pend = el._late = undefined; return; }
+  if (pressHolds(el)) { el._late = html; pressWaiting.add(el); return; }
+  el._late = undefined;
   if (Date.now() - selForce > 1500 && selectionIn(el)) { el._pend = html; selWaiting.add(el); return; }
   swapHTML(el, html); el._h = html; el._pend = undefined; selWaiting.delete(el);
 }
 // Redraws keep what the user was doing in a table: its sideways scroll and any menu or list opened in it
 // (a details with data-keep). Polling redraws a table whenever a row changes, such as a download's progress.
+// The control that had the keyboard focus gets it back too, or a list that redraws every few seconds (the nodes'
+// load bars) would send a keyboard user back to the top of the page each time. Text boxes are left out: what was
+// typed in one is the caller's to keep, and callers already leave a box alone while it has the focus.
+const FOCUS_TEXT = 'textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button])';
+function focusKey(e, root) {
+  const own = [e.tagName, ...['id', 'href', 'name', 'value'].map((a) => e.getAttribute(a) || ''), JSON.stringify(e.dataset)];
+  const up = (p) => (!p || p === root ? '' : Object.keys(p.dataset).length ? JSON.stringify(p.dataset) : up(p.parentElement));
+  return own.join('|') + '^' + up(e.parentElement);
+}
+function focusMark(root) {
+  const a = document.activeElement;
+  if (!a || a === root || !root.contains(a) || a.matches(FOCUS_TEXT)) return null;
+  const key = focusKey(a, root);
+  return { key, tag: a.tagName, n: [...root.querySelectorAll(a.tagName)].filter((x) => focusKey(x, root) === key).indexOf(a) };
+}
+function focusFind(root, m) { // the control that stands where the marked one stood
+  const same = m ? [...root.querySelectorAll(m.tag)].filter((x) => focusKey(x, root) === m.key) : [];
+  return same[m && m.n] || same[0] || null;
+}
+function focusBack(root, m) {
+  if (!m || (document.activeElement && document.activeElement !== document.body)) return;
+  const x = focusFind(root, m);
+  if (x) x.focus({ preventScroll: true });
+}
 function swapHTML(el, html) {
+  const mark = focusMark(el);
   const wraps = el.querySelectorAll('.table-wrap'), scroll = [...wraps].map((w) => w.scrollLeft);
   const open = [...el.querySelectorAll('details[open][data-keep]')].map((d) => d.dataset.keep);
   el.innerHTML = html;
   initColResize(el);
   if (scroll.some((x) => x)) el.querySelectorAll('.table-wrap').forEach((w, i) => { if (scroll[i]) w.scrollLeft = scroll[i]; });
   if (open.length) el.querySelectorAll('details[data-keep]').forEach((d) => { if (open.includes(d.dataset.keep)) d.open = true; });
+  focusBack(el, mark);
 }
 // Resizable columns: a table with data-resize="<name>" gets a grip on each header's right edge. Widths are kept per
 // browser (localStorage outpost.cols.<name>); double-click a grip to go back to automatic widths.
@@ -276,7 +346,7 @@ let embedHash = location.hash;
 const embedTell = (msg) => { try { window.parent.postMessage(Object.assign({ outpost: true }, msg), location.origin); } catch (e) { /* the frame was closed */ } };
 // Esc typed inside a pane frame never reaches the page around it (the message box takes the focus when the thread
 // loads), so tell the parent; it goes back to the Threads list, as for an Esc typed outside the frame.
-if (EMBED) document.addEventListener('keydown', (e) => {
+if (EMBED) window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) embedTell({ esc: true });
 });
 if (EMBED) document.addEventListener('click', (e) => { // a link out of the thread opens in the page around it
@@ -333,11 +403,17 @@ function route() {
   paneChatSide = ps ? ps[1] : null;
   paneChat = pc ? pc[1] : null;
   document.querySelectorAll('[data-page]').forEach((el) => el.classList.toggle('hidden', el.dataset.page !== page));
+  // A link in the page that just went away had the focus: put it at the start of the new one. Safari's Tab key stops
+  // working altogether when the focused element is hidden.
+  if (document.activeElement && document.activeElement.closest('[data-page].hidden')) focusContent();
   if (typeof pjPlaceTask === 'function') pjPlaceTask();
   if (typeof pjPlaceChat === 'function') pjPlaceChat();
-  document.querySelectorAll('.side-nav a, .side-projects').forEach((a) => a.classList.toggle('active', a.dataset.tab === (page === 'project' ? 'projects' : page)));
+  document.querySelectorAll('.side-nav a, .side-projects').forEach((a) => {
+    const on = a.dataset.tab === (page === 'project' ? 'projects' : page);
+    a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
   document.querySelector('.page-plain').classList.toggle('hidden', !['scheduled', 'projects', 'stash', 'skills', 'nodes', 'models', 'spending', 'settings', 'users'].includes(page));
-  document.title = pageTitle(page === 'task' ? '' : ({ new: 'New task', image: 'New image', cad: 'New 3D model', spending: 'Usage' }[page] || page[0].toUpperCase() + page.slice(1)));
+  document.title = pageTitle(page === 'task' ? '' : ({ new: 'New task', image: 'New image', cad: 'New 3D model', spending: 'Usage', stash: 'Artifacts' }[page] || page[0].toUpperCase() + page.slice(1)));
   refreshIcons();
   clampHints();
   document.body.classList.toggle('on-task', page === 'task' || page === 'project' || (page === 'chat' && !!paneTask));
@@ -366,13 +442,17 @@ window.addEventListener('hashchange', Guard.onHashChange);
 // phone's Back button or swipe closes the drawer instead of leaving the page. Closing it any other way takes that
 // entry back off; picking a page in it leaves the entry behind the new page, and Back skips it on the way back.
 function sideIsOpen() { return $('side').classList.contains('open'); }
+// The closed drawer is only moved off the screen, so it is made inert: Tab and screen readers skip it.
+const sideNarrow = matchMedia('(max-width: 860px)');
+function sideInert() { $('side').inert = sideNarrow.matches && !sideIsOpen(); }
+sideNarrow.addEventListener('change', sideInert);
 function openSide() {
-  $('side').classList.add('open'); $('scrim').classList.remove('hidden');
+  $('side').classList.add('open'); $('scrim').classList.remove('hidden'); $('side-open').setAttribute('aria-expanded', 'true'); sideInert();
   if (!(history.state && history.state.side)) history.pushState(Object.assign({}, history.state, { side: 1 }), '');
 }
 function closeSide(fromBack) {
   const was = sideIsOpen();
-  $('side').classList.remove('open'); $('scrim').classList.add('hidden');
+  $('side').classList.remove('open'); $('scrim').classList.add('hidden'); $('side-open').setAttribute('aria-expanded', 'false'); sideInert();
   if (was && fromBack !== true && history.state && history.state.side) history.back();
 }
 window.addEventListener('popstate', (e) => {
@@ -384,7 +464,7 @@ window.addEventListener('popstate', (e) => {
 if (history.state && history.state.side) { const st = Object.assign({}, history.state); delete st.side; history.replaceState(st, ''); } // a reload with the drawer open
 $('side-open').onclick = openSide; $('task-menu').onclick = openSide; $('side-close').onclick = () => closeSide(); $('scrim').onclick = () => closeSide();
 // Esc closes the phone drawer too, unless a menu or dialog is open on top of it (that one closes first).
-document.addEventListener('keydown', (e) => {
+window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented || !$('side').classList.contains('open')) return;
   if (document.querySelector('.overlay:not(.hidden), details.menu[open], [role=menu]:not(.hidden), .ctx-menu:not(.hidden)')) return;
   closeSide(); $('side-open').focus();
@@ -395,7 +475,9 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('click', (e) => {
   document.querySelectorAll('details.menu[open], details.holders[open]').forEach((d) => { if (!d.contains(e.target) || e.target.closest('.menu-list button, .menu-list a')) d.open = false; });
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open], details.holders[open]').forEach((d) => { d.open = false; }); });
+// Esc closes one layer: whoever closes something calls preventDefault, and the listeners that leave a pane, a drawer
+// or a thread frame sit on window, after all of them, and stand down when it was called.
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open], details.holders[open]').forEach((d) => { d.open = false; e.preventDefault(); }); });
 // Long help text: .clamp shows two lines and a "More" link appears when the text is cut.
 function clampHints() {
   // Help text that holds a link stays whole: a link on a folded-away line cannot be clicked (seen in Firefox, whose wider text put one there).
@@ -470,7 +552,7 @@ function announceTaskChanges() {
   (tasks || []).forEach((t) => { now[t.id] = statusWord(t); });
   if (lastStatuses) {
     const msgs = (tasks || []).filter((t) => lastStatuses[t.id] && lastStatuses[t.id] !== now[t.id]).map((t) => `${t.title || 'Task'}: ${now[t.id]}`);
-    if (msgs.length) { $('sr-status').textContent = ''; setTimeout(() => { $('sr-status').textContent = msgs.slice(0, 3).join('. '); }, 50); }
+    if (msgs.length) srSay(msgs.slice(0, 3).join('. '));
   }
   lastStatuses = now;
 }
@@ -732,8 +814,8 @@ async function runTaskMenu(act, id) {
     switch (act) {
       case 'open-tab': openTab('#/tasks/' + id); break;
       case 'rename': startRename(id); break;
-      case 'resolve': Object.assign(t, await post(`/api/tasks/${id}/meta`, { resolved: !t.resolved })); tasksSeq++; renderSideTasks(); if (page === 'project') renderProjectPage(); toast(t.resolved ? 'Resolved' : 'Moved back to Idle'); break;
-      case 'pin': Object.assign(t, await post(`/api/tasks/${id}/meta`, { pinned: !t.pinned })); tasksSeq++; renderSideTasks(); toast(t.pinned ? 'Pinned' : 'Unpinned'); break;
+      case 'resolve': { const resolved = !t.resolved; Object.assign(t, await post(`/api/tasks/${id}/meta`, { resolved }), { resolved }); } tasksSeq++; renderSideTasks(); if (page === 'project') renderProjectPage(); toast(t.resolved ? 'Resolved' : 'Moved back to Idle'); break;
+      case 'pin': { const pinned = !t.pinned; Object.assign(t, await post(`/api/tasks/${id}/meta`, { pinned }), { pinned }); } tasksSeq++; renderSideTasks(); toast(t.pinned ? 'Pinned' : 'Unpinned'); break;
       case 'copy-prompt': { const d = await api(`/api/tasks/${id}`); await copyText(d.prompt || ''); toast('Prompt copied'); break; }
       case 'copy-link': await copyText(taskLink(id)); toast('Link copied'); break;
       case 'share': openShareDialog(id); break;
@@ -761,10 +843,29 @@ async function runTaskMenu(act, id) {
   } catch (e) { toast(e.message); }
 }
 
+// Skip to content: the first Tab stop, so the sidebar need not be walked on every page. The page body takes the
+// focus only for this; it is not left focusable, or a click on empty space would move the focus there.
+function focusContent() {
+  const c = $('content');
+  c.setAttribute('tabindex', '-1'); c.focus({ preventScroll: true });
+  c.addEventListener('blur', () => c.removeAttribute('tabindex'), { once: true });
+}
+$('skip-link').onclick = focusContent;
+// tabKeys lets the arrow keys, Home and End move along a row of tabs; pick(tab) opens the one moved to.
+function tabKeys(list, pick) {
+  list.addEventListener('keydown', (e) => {
+    const tabs = [...list.querySelectorAll('[role=tab]')], i = tabs.indexOf(e.target.closest('[role=tab]'));
+    const n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (i < 0 || n === undefined) return;
+    e.preventDefault(); const t = tabs[(n + tabs.length) % tabs.length];
+    pick(t); if (t.isConnected) t.focus();
+  });
+}
 // menuKeys gives a context menu arrow-key, Home/End, Escape and Tab handling.
 function menuKeys(m, closeMenu) {
   m.addEventListener('keydown', (e) => {
-    const items = [...m.querySelectorAll('button')];
+    const items = [...m.querySelectorAll('button:not(:disabled), a[href]')].filter((x) => x.offsetParent !== null || getComputedStyle(x).position === 'fixed');
+    if (!items.length || e.target.matches('input, textarea, select')) return;
     const i = items.indexOf(document.activeElement);
     const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
     if (e.key === 'ArrowDown') go(i + 1);
@@ -920,7 +1021,8 @@ function renderAccount() {
 (function () {
   const btn = $('acct-btn'), menu = $('acct-menu');
   const close = (focus) => { menu.classList.add('hidden'); btn.setAttribute('aria-expanded', 'false'); if (focus) btn.focus(); };
-  const open = () => { menu.classList.remove('hidden'); btn.setAttribute('aria-expanded', 'true'); };
+  const open = () => { menu.classList.remove('hidden'); btn.setAttribute('aria-expanded', 'true'); const f = menu.querySelector('.side-nav a'); if (f) f.focus({ preventScroll: true }); };
+  menuKeys(menu, () => close(true));
   btn.addEventListener('click', () => (menu.classList.contains('hidden') ? open() : close(false)));
   document.addEventListener('pointerdown', (e) => { if (!menu.classList.contains('hidden') && !menu.contains(e.target) && !btn.contains(e.target)) close(false); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.classList.contains('hidden')) { e.stopPropagation(); close(true); } }, true);
@@ -949,7 +1051,7 @@ function renderJobs() {
   const jobs = all.slice(0, jobsLimit);
   setHTML('jobs', !jobs.length ? `<div class="empty">${state.jobs.length ? 'No jobs match.' : 'No jobs yet.'}</div>` :
     `<div class="table-wrap"><table><thead><tr><th>Status</th><th>Node</th><th>What</th><th>Started</th></tr></thead><tbody>${
-      jobs.map((j) => `<tr class="click" data-act="open-job" data-id="${j.id}"><td>${pill(j.status)}</td><td>${esc(j.node_name)}</td><td class="cmd">${esc(j.command)}</td><td>${ago(j.created)}</td></tr>`).join('')
+      jobs.map((j) => `<tr class="click" data-act="open-job" data-id="${j.id}"><td>${pill(j.status)}</td><td>${esc(j.node_name)}</td><td class="cmd"><button type="button" class="row-btn">${esc(j.command)}</button></td><td>${ago(j.created)}</td></tr>`).join('')
     }</tbody></table></div>${all.length > jobs.length ? `<div class="jobs-more"><button class="small" data-act="jobs-more">Show ${Math.min(JOBS_STEP * 3, all.length - jobs.length)} more</button> <span class="sub">${all.length - jobs.length} not shown</span></div>` : ''}`);
 }
 $('jobs-node').addEventListener('change', () => { jobsNode = $('jobs-node').value; jobsLimit = JOBS_STEP; renderJobs(); });

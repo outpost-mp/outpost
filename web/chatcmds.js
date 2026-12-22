@@ -59,7 +59,7 @@ $('chat-cmd-menu').addEventListener('mousedown', (e) => e.preventDefault()); // 
 $('chat-cmd-menu').addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) cmdPick(b.dataset.cmd); });
 // Capture phase on the document so these keys win over the box's own Enter-sends handler.
 document.addEventListener('keydown', (e) => {
-  if (e.target !== $('chat-text') || e.isComposing) return;
+  if (e.target !== $('chat-text') || composing(e)) return;
   if (cmdMenuOpen) {
     const list = cmdMatches(), n = list.length;
     if (!n) { cmdMenuClose(); return; }
@@ -102,7 +102,7 @@ function chatHelpShow() {
     <div class="help-h">Attachments</div><ul class="help-tips">${tips}</ul></div>`);
 }
 $('chat-cmd').addEventListener('click', (e) => { if (e.target.closest('[data-help=close]')) { chatHelpClose(); $('chat-text').focus(); } });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && $('chat-cmd').firstChild && e.target === $('chat-text')) { chatHelpClose(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && $('chat-cmd').firstChild && e.target === $('chat-text')) { e.preventDefault(); chatHelpClose(); } });
 
 chatCommand('help', 'Show the commands, chat actions, keys and attachment tips', () => { if ($('chat-cmd').firstChild) chatHelpClose(); else chatHelpShow(); });
 chatCommand('new', 'Start a new chat', () => chatNew());

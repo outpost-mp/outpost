@@ -70,6 +70,7 @@ async def main():
             await pg.click("#chat-send")
             await until(pg, f"chatCur && chatCur.id === '{main_id}' && chatCur.messages.some((m) => m.role === 'assistant' && (m.text || '').includes('Passing that on'))")
             assert "[to thread]" not in await pg.inner_text("#chat-msgs")
+            assert await pg.locator(f"#chat-msgs .pj-thline[data-thread='{th}']").all_inner_texts() and "Sent to thread" in await pg.locator(f"#chat-msgs .pj-thline[data-thread='{th}']").last.inner_text()
             ths = await pg.evaluate("(p) => fetch('/api/chats?project=' + p).then(r => r.json())", pid)
             assert [c["id"] for c in ths if c.get("parent_id")] == [th], ths  # still one thread
             msgs = (await pg.evaluate("(id) => fetch('/api/chats/' + id).then(r => r.json())", th))["messages"]

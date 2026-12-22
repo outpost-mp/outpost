@@ -415,7 +415,7 @@ function chatBubble(m, i, last) {
   const top = det ? `${pjReads(m.reads)}${chatThinkFold(m.id, m.think_s ? `Thought for ${m.think_s} s` : 'Thinking', m.think)}${shSearched(m)}` : '';
   const kept = chatCallsTag(m);
   const foot = (det && meta) || m.react || kept ? `<div class="sub ans-meta">${det ? meta : ''}${kept}${m.react ? ` ${chatReactChip(m)}` : ''}</div>` : '';
-  return `<div class="chat-answer${pj ? ' pj-answer' : ''}${det ? ' det' : ''}" data-mid="${esc(m.id)}">${chatRuns(m, det)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${top}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${foot}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads) : ''}`;
+  return `<div class="chat-answer${pj ? ' pj-answer' : ''}${det ? ' det' : ''}" data-mid="${esc(m.id)}">${chatRuns(m, det)}${pj ? pjResearchHead(m) : ''}${(pj && pjRsLive(m)) || researchCard(m)}${top}<div class="chat-text md pj-answer-text">${pj ? pjLinkRefs(md(m.text), pjKnownFiles()) : md(m.text)}</div>${shSources(m)}${pvCards(pvCollect(m.text))}${pj ? pjResearchSaved(m) : ''}${foot}${acts}${offerCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}${memSuggestCard(m, pj ? { project: pj, chat: chatCur.id } : { chat: chatCur.id })}</div>${pjTaskCards(m.tasks)}${pj ? pjThreadCards(m.threads, m.sent_to) : ''}`;
 }
 // Call captures (callcapture.go): an admin chose to keep the exact text of recent model calls. Every answer whose calls
 // were kept says so, to whoever reads it, for as long as the text can still be kept (a day). Admins can open it.
@@ -455,6 +455,22 @@ function chatJumpSync() {
   const box = $('chat-msgs'), b = $('chat-jump');
   if (box && b) b.classList.toggle('hidden', box.scrollHeight - box.scrollTop - box.clientHeight < 240);
 }
+// Screen readers hear when an answer starts and what it says once it is finished, instead of every redraw of the
+// conversation while it is written. A long answer is cut: the rest is in the conversation to read at leisure.
+let chatSaid = null; // {id, busy, n}: the chat as it was last announced
+function chatAnnounce() {
+  const c = chatCur, now = { id: c.id, busy: !!c.busy, n: c.messages.length }, was = chatSaid;
+  chatSaid = now;
+  if (!was || was.id !== now.id) return;
+  if (now.busy && !was.busy) { srSay('Working on an answer'); return; }
+  if (now.busy || !was.busy) return;
+  const m = c.messages[c.messages.length - 1];
+  if (!m || m.role !== 'assistant') return;
+  if (m.error) { srSay(m.error === 'stopped' ? 'Answer stopped' : 'The answer failed: ' + m.error); return; }
+  const el = document.querySelector(`#chat-msgs .chat-answer[data-mid="${CSS.escape(m.id)}"] .chat-text`);
+  const t = (el ? el.textContent : m.text || '').replace(/\s+/g, ' ').trim();
+  srSay('Answer: ' + (t.length > 600 ? t.slice(0, 600) + '… The rest is in the chat.' : t));
+}
 function chatRender() {
   if (!chatCur) return;
   if (typeof pjStartersRow === 'function') pjStartersRow();
@@ -472,6 +488,7 @@ function chatRender() {
   chatRenderLive();
   chatPaneRender();
   chatButtons();
+  chatAnnounce();
   if (stick) box.scrollTop = box.scrollHeight;
   chatJumpSync();
 }
@@ -479,7 +496,10 @@ function chatRender() {
 let chatPromptKey = '', chatPromptAt = 0, chatPromptTimer = 0;
 function chatPromptCard(p) {
   const key = chatCur.id + '|' + p.state + '|' + p.model + '|' + p.deadline_ms + '|' + (p.id || '');
-  if (key !== chatPromptKey) { chatPromptKey = key; chatPromptAt = Date.now(); }
+  if (key !== chatPromptKey) {
+    chatPromptKey = key; chatPromptAt = Date.now();
+    if (p.state === 'action' || p.state === 'allow' || p.state === 'ask') srSay(`The chat needs your OK${p.title ? ': ' + p.title : ''}. It waits ${p.seconds} seconds.`);
+  }
   const size = bytes(p.bytes), where = `<b>${esc(p.node_name)}</b>`;
   if (p.state === 'action') { // a chat tool wants to change the cluster (cluster_tools.go): yes, no or always
     const yes = { start_task: 'Start task', load_model: 'Load it', unload_model: 'Unload it', save_skill: 'Save skill', make_image: 'Make it', make_3d_model: 'Make it', ssh_run: 'Run it', api_request: 'Send it' }[p.kind] || 'Do it';
@@ -744,7 +764,7 @@ $('chat-send').onclick = chatSend;
 const chatCtrlSend = () => { try { return localStorage.getItem('outpost.chatSendKey') === 'ctrl'; } catch (e) { return false; } };
 // Does this Enter keypress send? Shared by every composer (Chat, projects, task follow-ups) so the setting applies everywhere.
 function composerEnterSends(e) {
-  if (e.key !== 'Enter' || e.isComposing || e.shiftKey || chatTouch()) return false;
+  if (e.key !== 'Enter' || composing(e) || e.shiftKey || chatTouch()) return false;
   return !chatCtrlSend() || e.ctrlKey || e.metaKey;
 }
 // Placeholder / hint wording for the current setting.
@@ -816,7 +836,7 @@ function chatCtxOpen(m, x, y) {
   };
 }
 document.addEventListener('click', (e) => { if (!e.target.closest('#chat-ctx')) chatCtxClose(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') chatCtxClose(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('chat-ctx')) { e.preventDefault(); chatCtxClose(); } });
 window.addEventListener('scroll', chatCtxClose, true);
 function chatCtxMsg(target) {
   if (!chatCur || !target.closest) return null;
@@ -859,7 +879,10 @@ async function chatAct(t) {
   else if ((el = b('regen'))) await chatDo('regenerate', { msg_id: el.dataset.regen });
   else if ((el = b('react-clear'))) { chatReactNote = null; await chatDo('react', { msg_id: el.dataset.reactClear, react: '' }); }
   else if ((el = b('react-why'))) { const ti = $('react-note-text'); if (ti) ti.value = el.dataset.reactWhy; }
-  else if ((el = b('react-save'))) { chatReactNote = null; await chatDo('react', { msg_id: el.dataset.reactSave, react: 'down', note: $('react-note-text').value }); }
+  else if ((el = b('react-save'))) {
+    const m = chatCur.messages.find((x) => x.id === el.dataset.reactSave), note = $('react-note-text').value;
+    if (m) { chatReactNote = null; if (!await chatDo('react', { msg_id: m.id, react: m.react, note })) { chatReactNote = m.id; chatRender(); const ti = $('react-note-text'); if (ti) ti.value = note; } }
+  }
   else if (b('react-skip')) { chatReactNote = null; chatRender(); }
   else if ((el = b('ver')) && !el.disabled) await chatDo('version', { msg_id: el.dataset.msg, ver: Number(el.dataset.ver) });
   else if ((el = b('copy-msg'))) { const m = chatCur.messages[Number(el.dataset.copyMsg)]; if (m) { await copyText(m.text || ''); toast('Copied'); } }
@@ -929,6 +952,6 @@ chatPlaceholder();
   vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
 })();
 // Esc closes the research pane of a plain chat (not while typing)
-document.addEventListener('keydown', (e) => {
+window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !e.defaultPrevented && page === 'chat' && paneRes !== null && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/chat/' + pageArg;
 });

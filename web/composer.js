@@ -26,7 +26,7 @@ function composerWrap(ta, mark) {
 // Returns true when the key was handled (and default prevented).
 function composerEdit(e) {
   const ta = e.target;
-  if (!ta || e.isComposing) return false;
+  if (!ta || composing(e)) return false;
   const a = ta.selectionStart, b = ta.selectionEnd, text = ta.value, mod = e.ctrlKey || e.metaKey;
   if (mod && !e.altKey && !e.shiftKey && (e.key === 'b' || e.key === 'i')) { e.preventDefault(); composerWrap(ta, e.key === 'b' ? '**' : '_'); return true; }
   if (mod || e.altKey) return false;

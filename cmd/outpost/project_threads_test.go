@@ -56,7 +56,7 @@ func TestProjectChatStartsThread(t *testing.T) {
 	main.mu.Lock()
 	ans := main.Messages[1]
 	main.mu.Unlock()
-	if len(ans.Threads) != 1 || strings.Contains(ans.Text, "[start thread]") {
+	if len(ans.Threads) != 1 || len(ans.SentTo) != 0 || strings.Contains(ans.Text, "[start thread]") {
 		t.Fatalf("answer threads %v text %q", ans.Threads, ans.Text)
 	}
 	th := c.getChat(ans.Threads[0])

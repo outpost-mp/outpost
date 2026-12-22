@@ -8,6 +8,7 @@ const el = () => ({ classList: { toggle() {} }, querySelector: () => null, addEv
 const drawer = el();
 const box = {
   localStorage: { getItem: () => null }, NODE_FILTER_MIN: 8, UPD_BUSY: ['sent', 'downloading', 'installing', 'restarting'],
+  window: { addEventListener() {} },
   document: { addEventListener() {}, querySelectorAll: () => [], body: el() },
   state: { nodes: [], rollout: null, update_everything: null },
   $: (id) => (id === 'node-drawer' ? drawer : el()), setHTML: (d, h) => { d.html = h; },

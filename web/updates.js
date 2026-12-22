@@ -57,7 +57,7 @@ function updGroupRows(nodes) {
     const can = list.filter((n) => n.update_to && n.online && !(n.update && UPD_BUSY.includes(n.update.state)));
     const label = key === 'offline' ? `${list.length} offline` : `${list.length} node${list.length === 1 ? '' : 's'}`;
     const nodeIds = can.map((n) => n.id).join(',');
-    out.push(`<tr class="upd-g click" data-act="upd-group" data-key="${esc(key)}" aria-expanded="${open}"><td><span class="chev">${open ? '▾' : '▸'}</span></td><td><b>${label}</b></td>
+    out.push(`<tr class="upd-g click" data-act="upd-group" data-key="${esc(key)}"><td><span class="chev" aria-hidden="true">${open ? '▾' : '▸'}</span></td><td><b><button type="button" class="row-btn" aria-expanded="${open}">${label}</button></b></td>
       <td class="hide-ph">${key === 'offline' ? '<span class="muted">mixed</span>' : esc(key)}</td><td>${vers.length ? vers.map((v) => 'v' + esc(v)).join(', ') : '?'}</td>
       <td>${avail.length ? avail.map((v) => 'v' + esc(v)).join(', ') : key === 'offline' ? '<span class="muted">when back online</span>' : '<span class="muted">up to date</span>'}</td><td></td>
       <td class="r">${updIndiv && can.length ? `<button class="small primary" data-act="upd-group-go" data-ids="${nodeIds}" ${can.some((n) => n.running_jobs) ? 'title="Nodes with running jobs wait until they finish"' : ''}>Update ${can.length === 1 ? 'this node' : 'these ' + can.length}</button>` : updIndiv ? `<button class="small" disabled title="Nothing newer to install here">Up to date</button>` : ''}</td></tr>`);
@@ -114,7 +114,7 @@ function renderUpdates() {
   const grouped = state.nodes.length >= NODE_FILTER_MIN;
   if (!grouped) for (const n of state.nodes) rows.push(nodeUpdRow(n));
   else rows.push(...updGroupRows(state.nodes));
-  setHTML('upd-table', llamaLineHTML() + `<table><thead><tr><th class="u26"></th><th>Machine</th><th class="hide-ph">Platform</th><th>Running</th><th>Available</th><th>Progress</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>`);
+  setHTML('upd-table', llamaLineHTML() + `<table><thead><tr><th class="u26"></th><th>Machine</th><th class="hide-ph">Platform</th><th>Running</th><th>Available</th><th>Progress</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows.join('')}</tbody></table>`);
   // On a phone an empty Progress column only pushes the buttons out of view; it comes back while something installs.
   const ut = $('upd-table').querySelector('table'); if (ut) ut.classList.toggle('noprog', ![...ut.querySelectorAll('tbody td:nth-child(6)')].some((td) => td.textContent.trim()));
   const uc = updateCounts(), ro = state.rollout, ue = state.update_everything;
@@ -175,7 +175,7 @@ function renderUpdates() {
   if (ueRunning && ue.state === 'controller' && !ctlWaiting) { ctlWaiting = true; ctlUpdating = true; waitControllerBack(state.controller_update_to, 'update', () => { ctlWaiting = false; }); }
   const rel = state.releases || [];
   $('upl-n').textContent = rel.length ? `· ${rel.length} uploaded` : '';
-  setHTML('releases', rel.length ? `<div class="table-wrap"><table><thead><tr><th>Platform</th><th>Version</th><th>Size</th><th>SHA-256</th><th>Uploaded</th><th></th></tr></thead><tbody>${
+  setHTML('releases', rel.length ? `<div class="table-wrap"><table><thead><tr><th>Platform</th><th>Version</th><th>Size</th><th>SHA-256</th><th>Uploaded</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${
     rel.map((r) => `<tr><td>${esc(r.platform)}</td><td>v${esc(r.version)}</td><td>${bytes(r.bytes)}</td><td class="mono" title="${esc(r.sha256)}">${esc(r.sha256.slice(0, 12))}…</td><td>${ago(r.uploaded)}</td>
       <td class="r"><button class="small danger" data-act="del-release" data-platform="${esc(r.platform)}">Delete</button></td></tr>`).join('')}</tbody></table></div>` : '');
 }

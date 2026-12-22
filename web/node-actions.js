@@ -9,7 +9,7 @@ let nkBusy = false, nkResult = '';
 
 // A tick box for a row; data-nk keeps its click away from the row (which opens the details panel).
 const nkBox = (n) => `<input type="checkbox" class="nk-box" data-nk="one" data-id="${esc(n.id)}" ${nkPicked.has(n.id) ? 'checked' : ''} aria-label="Select ${esc(nodeName(n))}">`;
-const nkGroupBox = (ns) => { const on = ns.filter((n) => nkPicked.has(n.id)).length; return `<label class="nk-grp" title="Select every node in this group"><input type="checkbox" data-nk="group" data-ids="${ns.map((n) => esc(n.id)).join(',')}" ${on === ns.length ? 'checked' : ''}> select all</label>`; };
+const nkGroupBox = (ns) => { const on = ns.filter((n) => nkPicked.has(n.id)).length; return `<label class="nk-grp" title="Select every node in this group"><input type="checkbox" aria-label="Select every node in this group" data-nk="group" data-ids="${ns.map((n) => esc(n.id)).join(',')}" ${on === ns.length ? 'checked' : ''}> select all</label>`; };
 
 const nkPickedNodes = () => [...nkPicked].map(nodeById).filter(Boolean);
 const nkPlan = (ns) => {
