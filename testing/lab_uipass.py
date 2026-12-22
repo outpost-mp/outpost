@@ -239,7 +239,8 @@ def pages_to_visit(p):
     # views a page remembers in the browser: each Settings section and the Nodes settings table
     p.goto("settings")
     secs = p.pg.evaluate("[...document.querySelectorAll('#set-nav a')].filter(a => a.offsetParent).map(a => a.dataset.sec)")
-    pages.remove("settings")
+    if secs:
+        pages.remove("settings")
     pages += ["settings@outpost.settingsSec=" + x for x in secs] + ["nodes@outpost.nodeView=settings"]
     only = os.environ.get("UIPASS_PAGES")
     if only:
@@ -248,18 +249,27 @@ def pages_to_visit(p):
     return pages, st
 
 
-def crawl_page(p, page, report):
+def crawl_page(p, page, report, save):
+    """Click through one page, adding rows to the report; save() is called after each control."""
     p.goto(page); p.drain()
     base = p.candidates()
     base_sigs = {c["sig"] for c in base}
     if page != "chat":  # the sidebar is the same everywhere: clicked through once, on the Chat page
         base = [c for c in base if not c["side"]]
     done_children, dropped = set(), max(0, len(base) - MAX_CLICKS)
-    rows = []
     t0 = time.time()
-    for c in base[:MAX_CLICKS]:
+    info = report["pages"][page] = {"found": len(base)}
+    rows = report["rows"]
+
+    def note():
+        info.update(clicks=len(rows), dropped=dropped, seconds=round(time.time() - t0))
+        save()
+
+    def control(c):
+        nonlocal dropped
         if SKIP_TEXT.match(c["text"]) or (c["href"].startswith("http") and not same_origin(c["href"])):
-            rows.append({"page": page, "el": c, "result": "skipped (sign out or off-site link)"}); continue
+            rows.append({"page": page, "el": c, "result": "skipped (sign out or off-site link)"})
+            return
         res = p.click(c["sig"])
         mut = effect(p)
         opened = p.pg.evaluate(OPEN_JS) if res not in ("gone",) and not p.pg.is_closed() else []
@@ -276,6 +286,7 @@ def crawl_page(p, page, report):
             for n in new:
                 if SKIP_TEXT.match(n["text"]) or (n["href"].startswith("http") and not same_origin(n["href"])):
                     continue
+                note()
                 p.goto(page); p.drain()
                 if p.click(c["sig"]) == "gone":
                     break
@@ -287,8 +298,15 @@ def crawl_page(p, page, report):
                 rows.append(row2)
         if res == "nav" or mut != 0 or opened:
             p.goto(page); p.drain()
-    report["pages"][page] = {"clicks": len(rows), "found": len(base), "dropped": dropped, "seconds": round(time.time() - t0)}
-    report["rows"] += rows
+
+    for c in base[:MAX_CLICKS]:
+        note()
+        try:
+            control(c)
+        except Exception as e:  # one odd control must not cost the rest of the page
+            rows.append({"page": page, "el": c, "result": "click failed: " + str(e).split("\n")[0][:160]})
+            p.goto(page); p.drain()
+    note()
 
 
 def _der(b, i):
@@ -385,16 +403,25 @@ def start(pw, args, insecure, mode):
 def worker(page, path):
     """Click through one page in its own process and write the rows to path."""
     args, insecure = pin()
-    part = {"pages": {}, "rows": []}
+    part = {"pages": {}, "rows": [], "session_only": []}
+    parent = os.getppid()
+
+    def save():
+        if os.getppid() != parent:  # the run was stopped: do not go on clicking on its own
+            os._exit(1)
+        with open(path + ".tmp", "w") as f:
+            json.dump(part, f)
+        os.replace(path + ".tmp", path)
+
     with sync_playwright() as pw:
         b, p = start(pw, args, insecure, MODES[0])
         try:
-            crawl_page(p, page, part)
+            crawl_page(p, page, part, save)
         except Exception as e:
             part["rows"].append({"page": page, "result": "crawl error: " + str(e)[:200]})
         part["session_only"] = sorted(set(p.session_only))
-        with open(path, "w") as f:
-            json.dump(part, f)
+        part["done"] = True
+        save()
         b.close()
 
 
@@ -405,13 +432,17 @@ def run_worker(i_page):
         os.remove(path)
     try:
         subprocess.run([sys.executable, "-I", os.path.abspath(__file__), OUT], env={**os.environ, "UIPASS_WORKER": json.dumps([page, path])}, timeout=PAGE_MINUTES * 60)
-        with open(path) as f:
-            return json.load(f)
+        why = "stopped early"
     except subprocess.TimeoutExpired:
         why = f"ran over {PAGE_MINUTES} minutes"
+    try:
+        with open(path) as f:
+            part = json.load(f)
     except (OSError, ValueError):
-        why = "stopped without a result"
-    return {"pages": {}, "rows": [{"page": page, "result": "crawl error: " + why}], "session_only": []}
+        part = {"pages": {}, "rows": [], "session_only": []}
+    if not part.get("done"):  # keep what it did get through
+        part["rows"].append({"page": page, "result": f"crawl error: {why}, after {len(part['rows'])} clicks"})
+    return part
 
 
 def main():
@@ -430,11 +461,14 @@ def main():
                 report["version"] = st.get("version") or st.get("controller_version") or ""
                 parts = pool.map(run_worker, enumerate(pages))  # clicks run beside the page loads below
             for pg in pages:
-                p.drain(); p.goto(pg)
-                ov = p.pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-                fn = re.sub(r"[^\w-]", "_", pg)[:60]
-                p.pg.screenshot(path=f"{OUT}{fn}-{mode[0]}.png")
-                report["loads"].append({"page": pg, "mode": mode[0], "overflow_px": ov, **p.drain()})
+                row = {"page": pg, "mode": mode[0], "overflow_px": 0}
+                try:
+                    p.drain(); p.goto(pg)
+                    row["overflow_px"] = p.pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                    p.pg.screenshot(path=f"{OUT}{re.sub(r'[^A-Za-z0-9_-]', '_', pg)[:60]}-{mode[0]}.png")
+                except Exception as e:  # one slow page must not cost the whole report
+                    p.errs.append("page load failed: " + str(e).split("\n")[0][:160])
+                report["loads"].append({**row, **p.drain()})
             session_only.update(p.session_only)
             b.close()
         for part in parts:
@@ -462,7 +496,7 @@ def main():
         lines.append(f"not reached ({len(gone)}): " + "; ".join(sorted({f"{r['page']} {r['el'].get('text') or r['el'].get('label') or r['el'].get('id')}" for r in gone})[:40]))
     lines.append("session-only routes, not tested: " + (", ".join(report["session_only"]) or "none"))
     for pg, x in report["pages"].items():
-        lines.append(f"page {pg}: {x['clicks']} clicks, {x['found']} controls found, {x['dropped']} over the limit and not clicked, {x['seconds']} s")
+        lines.append(f"page {pg}: {x.get('clicks', 0)} clicks, {x['found']} controls found, {x.get('dropped', 0)} over the limit and not clicked, {x.get('seconds', 0)} s")
     n = sum(1 for r in report["rows"] if r.get("result") != "gone" and not str(r.get("result", "")).startswith(("skipped", "crawl error", "click failed")))
     lines.append(f"{n} clicks over {len(report['pages'])} pages")
     open(OUT + "report.txt", "w").write("\n".join(lines) + "\n")

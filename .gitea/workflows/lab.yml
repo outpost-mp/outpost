@@ -88,7 +88,7 @@ jobs:
           esac
       - name: Playwright for the uipass stage (kept in the runner's cache between runs; nothing is installed on it)
         if: contains(github.event.inputs.stages, 'uipass')
-        run: sh testing/lab_uipass_setup.sh > uipass.env && cat uipass.env >> "$GITHUB_ENV"
+        run: sh testing/lab_uipass_setup.sh > uipass.env && cat uipass.env >> "$GITHUB_ENV" && rm uipass.env
       - name: Smoke checks against the real cluster
         env:
           # Each value is chosen so a lab2 run can never receive a main-cluster secret, even when its own is empty.
