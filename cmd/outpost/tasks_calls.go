@@ -276,9 +276,11 @@ func (c *Controller) workerNodes() []string {
 	}
 	// Strongest first: the node with the biggest loaded model gets work (and
 	// reviews) before a small test model that happens to sort first by ID.
-	size := map[string]int64{}
+	// Of two copies of one model, the clearly faster machine.
+	size, speed := map[string]int64{}, map[string]int{}
 	for _, id := range out {
 		size[id] = c.loadedModelBytesLocked(id)
+		speed[id] = c.speedClassLocked(id)
 	}
 	red := map[string]bool{}
 	for _, id := range out {
@@ -292,6 +294,9 @@ func (c *Controller) workerNodes() []string {
 		}
 		if size[out[i]] != size[out[j]] {
 			return size[out[i]] > size[out[j]]
+		}
+		if speed[out[i]] != speed[out[j]] {
+			return speed[out[i]] > speed[out[j]]
 		}
 		return out[i] < out[j]
 	})

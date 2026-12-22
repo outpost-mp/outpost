@@ -31,7 +31,7 @@ func (c *Controller) apiAcquire(ctx context.Context, model string, mayRemove boo
 	if err := c.ensureModelReady(ctx, want, mayRemove); err != nil {
 		return nil, loadErrCode(err), err
 	}
-	node, err := c.acquireModelNode(ctx, "auto", want, apiWait)
+	node, err := c.acquireAPINode(ctx, want)
 	if err != nil {
 		code := 503
 		if strings.Contains(err.Error(), "no ready node has") {

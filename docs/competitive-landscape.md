@@ -13,8 +13,8 @@ does not exist. "Not checked" means it was not looked into.
   parallel and tested) is not what the desktop apps do. LM Studio, Jan and GPT4All serve one person on one machine
   (LM Studio can also reach your other machines). Ollama is mainly a model server. LocalAI is the closest
   competitor: it has a distributed mode, agents, users and a very wide feature list.
-- The gap most worth closing is in scheduling (a second copy of a busy model). A smaller one in the API, loading and
-  listing models by name, was closed the same day. Most other missing features are not worth copying.
+- The two gaps most worth closing, a second copy of a busy model and loading and listing models by name on every API,
+  were closed the same day. Most other missing features are not worth copying.
 - The other large difference is maturity, not features: Outpost's Windows and macOS support is only partly tried (see
   [known limits](known-limits.md)).
 
@@ -53,15 +53,12 @@ Effort is a rough guess: **S** is about one thread's work, **M** a few, **L** a 
 Built on 2026-12-22, see [roadmap/load-by-name-every-api.md](roadmap/load-by-name-every-api.md). Before that, only the
 OpenAI routes loaded a library model when a request named it, and every list showed loaded models only.
 
-### 2. Start a second copy of a busy model (M)
+### 2. Start a second copy of a busy model (M): done
 
-When every node holding a model is busy, an API request waits up to two minutes and then gets a 503 (or 529), even
-if another node is idle and could load the same model. LocalAI's distributed mode can
-[hold replicas of a model](https://localai.io/docs/administration/distributed-mode/) on several nodes.
-
-**Why it matters:** this is what having many nodes is for. Coding agents pointed at the cluster send bursts of
-requests. It needs care so that a replica never evicts a model someone else needs, and it should stay inside the
-existing download limit and removal rules.
+Built on 2026-12-22, see [roadmap/second-copy-busy-model.md](roadmap/second-copy-busy-model.md). Before that, an API request
+for a model whose nodes were all busy waited up to two minutes and then got a 503 (or 529), even if another node was
+idle. LocalAI's distributed mode can [hold replicas of a model](https://localai.io/docs/administration/distributed-mode/)
+on several nodes.
 
 ### 3. Local (stdio) MCP servers (S for a documented bridge, M to L built in)
 
