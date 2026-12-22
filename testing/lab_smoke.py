@@ -244,9 +244,15 @@ def run_uipass():
     out = os.environ.get("OUTPOST_UIPASS_OUT", "uipass-out")
     here = os.path.dirname(os.path.abspath(__file__))
     t0 = time.time()
+    r = subprocess.Popen([py, "-I", os.path.join(here, "lab_uipass.py"), out], env={**os.environ, "UIPASS_QUIET": "1"})
     try:
-        r = subprocess.run([py, "-I", os.path.join(here, "lab_uipass.py"), out], env={**os.environ, "UIPASS_QUIET": "1"}, timeout=200 * 60)
+        r.wait(timeout=200 * 60)
     except subprocess.TimeoutExpired:
+        r.terminate()  # it signs out on this
+        try:
+            r.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            r.kill()
         fail("uipass: the click-through ran over 200 minutes and was stopped")
         return
     if r.returncode != 0:
