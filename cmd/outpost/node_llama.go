@@ -208,7 +208,8 @@ type llamaMgr struct {
 	exited  chan struct{} // closed by watch once cmd.Wait returns (Wait must run only once)
 	port    int
 	model   string
-	opts    ModelLoad
+	opts    ModelLoad // what runs, with everything the node added
+	asked   ModelLoad // the same load as it was asked for (askedLocked)
 	ready   bool
 	readyAt time.Time // when this process became ready
 	hung    bool      // the watchdog killed this process because it stopped answering (killHung)
@@ -227,7 +228,7 @@ type llamaMgr struct {
 	// cold remembers what to load again when the next request arrives.
 	idleAfter time.Duration // 0 = never
 	lastUsed  time.Time
-	cold      *ModelLoad
+	cold      *ModelLoad // as it was asked for (askedLocked)
 	wakeMu    sync.Mutex // one reload at a time
 	yieldMu   sync.Mutex // guards yield (gpu_yield.go)
 	yield     gpuYield
@@ -245,11 +246,11 @@ func newLlamaMgr(n *Node) *llamaMgr { return &llamaMgr{n: n} }
 func (l *llamaMgr) draftModel() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.cold != nil && l.cmd == nil {
-		return l.cold.Draft
+	if l.cmd != nil || (l.cold != nil && l.cold.Name == l.opts.Name) {
+		return l.opts.Draft // also one the node chose itself
 	}
-	if l.cmd != nil {
-		return l.opts.Draft
+	if l.cold != nil {
+		return l.cold.Draft
 	}
 	return ""
 }
@@ -407,7 +408,12 @@ func (l *llamaMgr) load(ml ModelLoad) { l.loadAt(ml, l.beginLoad(ml.Name)) }
 
 // loadAt runs a load for the request that holds ticket want (from begin). It reports false when a newer
 // request replaced it (nothing is reported to the controller then).
-func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
+func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool { return l.loadWith(ml, want, false) }
+
+// loadWith is loadAt. waiting: a request waits for this load (an idle-unloaded model wakes), so what
+// earlier speed checks found is used, but no new one is started.
+func (l *llamaMgr) loadWith(ml ModelLoad, want int, waiting bool) bool {
+	asked := ml
 	l.mu.Lock()
 	l.loading++
 	l.mu.Unlock()
@@ -461,6 +467,11 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		log.Printf("load %s: replaced by a newer request before it started", ml.Name)
 		return false
 	}
+	l.mu.Lock()
+	if l.epoch == epoch {
+		l.asked = asked
+	}
+	l.mu.Unlock()
 	// One engine holds the GPU. Only here, once this load is the one that goes ahead: a load that
 	// failed a check above has not touched the vLLM model (node_vllm.go).
 	if l.n.vllm.stop() {
@@ -518,7 +529,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 			}
 		}
 	}
-	if c := l.n.ensureGPUCheck(rt, ml.Name); c != nil && (ml.GPULayers == "" || ml.GPULayers == "auto") {
+	if c := l.n.ensureGPUCheck(rt, ml.Name, waiting); c != nil && (ml.GPULayers == "" || ml.GPULayers == "auto") {
 		switch {
 		case c.Slower:
 			ml.GPULayers = "0" // measured: this GPU is slower than the CPU (an explicit layer count is kept)
@@ -552,7 +563,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	autoSpec, trySpec := false, false
 	if specTyp != "" {
 		if v := l.n.savedSpecVerdict(specK, rt.Build); v == nil {
-			trySpec = true
+			trySpec = !waiting
 		} else if v.Keep {
 			ml.SpecType, autoSpec = specTyp, true
 		}
@@ -576,7 +587,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		switch {
 		case v != nil && !recheck:
 			apply()
-		case !trySpec: // no verdict yet, or a re-check; one check per load, so drafting is timed on the next one
+		case !trySpec && !waiting: // no verdict yet, or a re-check; one check per load, so drafting is timed on the next one
 			moeCands = l.n.moeCandidates(rt, ml, moe.Shape, weights, moe.Usable)
 		}
 		if recheck && len(moeCands) == 0 {

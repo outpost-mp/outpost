@@ -112,6 +112,8 @@ function imgCard(g) {
     </div></div>`;
 }
 
+const imgPick = {}; // model -> node picked to download to: the list is drawn again as a download moves on
+document.addEventListener('change', (e) => { const s = e.target.closest && e.target.closest('[data-nodesel]'); if (s) imgPick[s.dataset.nodesel] = s.value; });
 function imgModelsCard() {
   const ops = (state && state.ops) || {};
   setHTML('img-models', (imgModels || []).map((m) => {
@@ -131,7 +133,7 @@ function imgModelsCard() {
         <span class="spacer"></span><span class="sub">${bytes(m.bytes)}</span></div>
       <div class="sub">${esc(m.about)}</div>
       <div class="sub">${fitTxt}${have.length ? ' · downloaded on ' + have.map((n) => esc(n.name)).join(', ') : ''}</div>${progress}
-      ${targets.length ? `<div class="card-actions"><select class="small" data-nodesel="${esc(m.id)}" aria-label="Node to download to">${targets.map((n) => `<option value="${esc(n.id)}">${esc(n.name)}${n.fit === 'no' ? ' (too small)' : ''}</option>`).join('')}</select>
+      ${targets.length ? `<div class="card-actions"><select class="small" data-nodesel="${esc(m.id)}" aria-label="Node to download to">${targets.map((n) => `<option value="${esc(n.id)}"${imgPick[m.id] === n.id ? ' selected' : ''}>${esc(n.name)}${n.fit === 'no' ? ' (too small)' : ''}</option>`).join('')}</select>
         <button type="button" class="small" data-act="install" data-id="${esc(m.id)}">Download to node</button></div>` : ''}</div>`;
   }).join(''));
 }
@@ -191,16 +193,19 @@ $('img-model').addEventListener('change', imgRender);
 // Settings: how long and how much to keep.
 async function imgLoadSettings() {
   try { imgSet = await api('/api/images/settings'); } catch (e) { return; }
+  const unsaved = SaveBar.unsaved();
   if (document.activeElement !== $('set-img-days')) $('set-img-days').value = imgSet.retention_days;
   if (document.activeElement !== $('set-img-gb')) $('set-img-gb').value = imgSet.max_gb;
   if (document.activeElement !== $('set-img-pause')) $('set-img-pause').checked = !!imgSet.pause_for_tasks;
   if (document.activeElement !== $('set-img-api')) $('set-img-api').checked = !!imgSet.api_enabled;
+  SaveBar.putBack(unsaved);
   $('set-img-used').textContent = `Using ${bytes(imgSet.used_bytes)} now.`;
 }
 $('set-img-save').onclick = async () => {
   try {
     imgSet = await post('/api/images/settings', { retention_days: +$('set-img-days').value || 0, max_gb: +$('set-img-gb').value || 0, api_enabled: $('set-img-api').checked, pause_for_tasks: $('set-img-pause').checked });
     toast('Image limits saved'); imgLoadSettings();
+    return true;
   } catch (e) { toast(e.message); }
 };
 

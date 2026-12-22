@@ -85,6 +85,7 @@ function cmpOpen() {
   if (!$('cmp-prompt').value) $('cmp-prompt').value = $('chat-text').value;
   $('cmp-err').classList.add('hidden');
   openModal('modal-compare');
+  if (cmpId && $('cmp-run').disabled) cmpPoll(); // closed while it ran: follow it again
   $('cmp-prompt').focus();
 }
 function cmpDraw(c) {
@@ -124,7 +125,7 @@ $('cmp-run').onclick = async () => {
     cmpPoll();
   } catch (e) { $('cmp-err').textContent = e.message; $('cmp-err').classList.remove('hidden'); $('cmp-run').disabled = false; }
 };
-$('cmp-stop').onclick = async () => { try { await api('/api/compare/' + cmpId, { method: 'DELETE' }); } catch (e) { toast(e.message); } };
+$('cmp-stop').onclick = async () => { try { await api('/api/compare/' + cmpId, { method: 'DELETE' }); cmpPoll(); } catch (e) { toast(e.message); } };
 $('cmp-prompt').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('cmp-run').click(); } });
 $('cmp-cols').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-cmp-copy]');

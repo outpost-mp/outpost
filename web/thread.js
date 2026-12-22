@@ -796,12 +796,16 @@ async function loadRounds() {
   try { taskRounds = (await api(`/api/tasks/${curTask()}/rounds`)).rounds || []; } catch (e) { taskRounds = []; }
 }
 
-// A small keyword highlighter; it only colours, never changes the text.
+// A small keyword highlighter; it only colours, never changes the text. It works on escaped text, so an entity
+// such as &#39; is one piece: its # starts no comment and its digits are no number.
+const HL_REST = '|(&#?\\w+;)|\\b(func|function|def|class|return|if|else|elif|for|while|import|from|package|const|let|var|struct|type|fn|pub|use|true|false|null|nil|None|True|False|self|this|new|try|catch|except|throw|async|await)\\b|\\b(?:\\d+(?:\\.\\d+)?)\\b';
+const HL_STR = '&quot;(?:[^&\\n]|&(?!quot;))*?&quot;|&#39;[^\\n]*?&#39;|\\/\\/[^\\n]*';
+const HL_PLAIN = new RegExp(`(${HL_STR})${HL_REST}`, 'g'), HL_HASH = new RegExp(`(${HL_STR}|#[^\\n]*)${HL_REST}`, 'g');
 function highlight(code, path) {
   const e = esc(code);
   if (!/\.(go|js|ts|py|rs|c|h|cpp|java|sh|json|html|css|rb|php|cs|kt|swift)$/i.test(path)) return e;
-  return e.replace(/(&quot;(?:[^&\n]|&(?!quot;))*?&quot;|&#39;[^\n]*?&#39;|\/\/[^\n]*|#[^\n]*)|\b(func|function|def|class|return|if|else|elif|for|while|import|from|package|const|let|var|struct|type|fn|pub|use|true|false|null|nil|None|True|False|self|this|new|try|catch|except|throw|async|await)\b|\b(\d+(?:\.\d+)?)\b/g,
-    (m, str, kw, num) => str ? `<span class="hl-s">${m}</span>` : kw ? `<span class="hl-k">${m}</span>` : `<span class="hl-n">${m}</span>`);
+  const re = /\.(py|sh|rb|php)$/i.test(path) ? HL_HASH : HL_PLAIN; // elsewhere # is a color, an #include, a private field
+  return e.replace(re, (m, str, ent, kw) => (ent ? m : `<span class="${str ? 'hl-s' : kw ? 'hl-k' : 'hl-n'}">${m}</span>`));
 }
 function numbered(code, path) {
   const lines = highlight(code, path).split('\n');

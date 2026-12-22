@@ -30,6 +30,7 @@ func TestCleanupKeepsProtectedAndStaysInsideModelsDir(t *testing.T) {
 	writeStoredModel(t, n, "reload", 1000, true)
 	writeStoredModel(t, n, "copying", 1000, true)
 	writeStoredModel(t, n, "partial", 500, false)
+	os.WriteFile(filepath.Join(n.modelsDir(), "partial", "b.gguf.part"), []byte("x"), 0o644)
 
 	n.llama.cmd, n.llama.model = &exec.Cmd{}, "loaded" // as while llama-server runs
 	n.saveAutoload(&ModelLoad{Name: "reload"})
@@ -121,5 +122,81 @@ func TestCleanupKeepsHelperServerModels(t *testing.T) {
 	n.embed.cmd, n.sd.cmd = nil, nil
 	if p := n.protectedModels(); p["emb"] || p["img-x"] || p["starting"] || !p["asr"] {
 		t.Errorf("protected after stop: %v", p)
+	}
+}
+
+// NC-3: a model someone copied in has no manifest either; it may be the only copy.
+func TestCleanupKeepsHandCopiedModels(t *testing.T) {
+	n := testNode(t)
+	for path, want := range map[string]bool{
+		"copied/x.gguf":                      true,
+		"copied-split/m-00001-of-00002.gguf": true,
+		"copied-split/m-00002-of-00002.gguf": true,
+		"copied-folder/model.safetensors":    true,
+		"copied-nested/Q4/x.gguf":            true,
+		"part/x.gguf.part":                   false,
+		"part-second/a.gguf":                 false,
+		"part-second/b.gguf.part":            false,
+		"peers/x.gguf.part.done":             false,
+		"between/a.gguf":                     false, // stopped between two files
+		"between/.downloading":               false,
+		"split/m-00001-of-00003.gguf":        false, // the same, from before the mark existed
+		"split/m-00002-of-00003.gguf":        false,
+		"empty/.lastused":                    false,
+	} {
+		p := filepath.Join(n.modelsDir(), filepath.FromSlash(path))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("a.gguf\nb.gguf"), 0o644) // what the mark in "between" names
+		defer func() {
+			if exists(p) != want {
+				t.Errorf("%s there: %v, want %v", path, !want, want)
+			}
+		}()
+	}
+	for _, s := range n.listStrays() {
+		if s.Name != "copied" && s.Name != "copied-split" {
+			t.Errorf("%s is offered as a finished model", s.Name)
+		}
+	}
+	n.cleanupModels(ModelCleanup{Incomplete: true})
+}
+
+// A download marks its folder until it is complete. A model somebody copied into the folder, before or after,
+// is never taken for the download's.
+func TestMarkDownloading(t *testing.T) {
+	write := func(dir, name string) { os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644) }
+	names := []string{"a.gguf", "b.gguf"}
+
+	dir := t.TempDir()
+	done := markDownloading(dir, names)
+	write(dir, "a.gguf")
+	if !interruptedDownload(dir) || ggufFilesIn(dir) != nil {
+		t.Error("stopped after its first file, the download looks finished")
+	}
+	markDownloading(dir, names) // the next try
+	if !interruptedDownload(dir) {
+		t.Error("the second try no longer counts its first file as its own")
+	}
+	write(dir, "b.gguf")
+	if done(); interruptedDownload(dir) || len(ggufFilesIn(dir)) != 2 {
+		t.Error("the mark stayed on a finished download")
+	}
+
+	dir = t.TempDir()
+	markDownloading(dir, names)
+	write(dir, "a.gguf.part")
+	write(dir, "mine.gguf") // the owner gives up on the download and copies the model in
+	if interruptedDownload(dir) || len(ggufFilesIn(dir)) != 1 {
+		t.Error("a model copied in after a failed download was taken for the download")
+	}
+
+	for _, own := range []string{"a.gguf", "model.safetensors"} {
+		dir = t.TempDir()
+		write(dir, own)
+		markDownloading(dir, names)
+		write(dir, "b.gguf.part")
+		if interruptedDownload(dir) {
+			t.Errorf("%s was there before the download and was taken for part of it", own)
+		}
 	}
 }

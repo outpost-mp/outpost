@@ -342,6 +342,11 @@ func (n *Node) fetchModel(mf ModelFetch) {
 		return
 	}
 	defer release()
+	names := make([]string, len(mf.Files))
+	for i, f := range mf.Files {
+		names[i] = f.Path
+	}
+	downloaded := markDownloading(dir, names)
 	n.opStatus(op, mf.Name, "downloading", 0, total, "")
 	client := &http.Client{}
 	var before int64
@@ -374,6 +379,7 @@ func (n *Node) fetchModel(mf ModelFetch) {
 		fail("%v", err)
 		return
 	}
+	downloaded()
 	n.markVerified(mf.Name, true)
 	n.touchModel(mf.Name)
 	log.Printf("model %s downloaded from Hugging Face (%s)", mf.Name, humanBytes(total))

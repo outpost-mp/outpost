@@ -452,7 +452,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 			l.mu.Unlock()
 			return nil, errors.New("this node serves a pooled model: unload it first")
 		}
-		p := l.opts
+		p := l.askedLocked()
 		p.SpecType = ""
 		prev = &p
 	}

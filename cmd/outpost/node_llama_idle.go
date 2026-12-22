@@ -50,10 +50,19 @@ func (l *llamaMgr) idleCheck(now time.Time) bool {
 	return true
 }
 
+// askedLocked is the load that was asked for, without what the node added on its own (the split of a
+// model's experts, an 8-bit cache, a draft model): a reload makes those choices again. l.mu must be held.
+func (l *llamaMgr) askedLocked() ModelLoad {
+	if l.asked.Name == l.opts.Name {
+		return l.asked
+	}
+	return l.opts
+}
+
 // goCold remembers the loaded model for reloading and returns its name. It must be
 // called with l.mu held and releases it; finishCold then stops the process.
 func (l *llamaMgr) goCold() (string, int) {
-	ml := l.opts
+	ml := l.askedLocked()
 	l.cold = &ml // set before stopping, so a request arriving now waits and reloads
 	name, epoch := l.model, l.epoch
 	l.mu.Unlock()
@@ -134,7 +143,7 @@ func (l *llamaMgr) wake(model string) *ErrInfo {
 		return nil // another request already reloaded it
 	}
 	log.Printf("request for idle-unloaded model %s; loading it again", cold.Name)
-	if !l.loadAt(*cold, l.beginLoad(cold.Name)) {
+	if !l.loadWith(*cold, l.beginLoad(cold.Name), true) {
 		return errf("inference_unavailable", true, "reloading %s was replaced by another load or an unload while it was starting; try again", cold.Name)
 	}
 	l.mu.Lock()

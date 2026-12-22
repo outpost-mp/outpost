@@ -163,7 +163,9 @@ Type a number of GB in **Limit** to cap what Outpost may use on that node (leave
 list with sizes, everything ticked except the model that is loaded; the button shows how much space
 the deletion frees. The node itself always keeps the model that is loaded, the one it reloads after a
 restart (autoload), and any model being copied or downloaded right now, whatever the request says.
-*Also delete interrupted downloads* removes model folders that never finished (no manifest). Only
+*Also delete interrupted downloads* removes model folders in which Outpost's own copy or download was cut off. A folder with
+model files you copied there by hand is kept (so is, now and then, a download that an older version
+of Outpost left between two files: delete that one with its ×, or by hand). Only
 folders directly inside the node's `models/` folder are deleted, and symlinks are skipped. Copies on
 the controller and on other nodes are untouched, so a node that needs a model again fetches it again.
 The **×** next to a model still deletes just that one.

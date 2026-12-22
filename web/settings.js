@@ -37,6 +37,7 @@ async function loadPrefs() {
   try { p = (await api('/api/me')).prefs; } catch (e) { return; }
   if (!p) return;
   if (!state) state = await api('/api/state').catch(() => null);
+  const unsaved = SaveBar.unsaved(); // as in loadSettings
   const raw = p.cluster_default_planner || 'auto', cl = shownPlanner(raw);
   $('pref-planner').innerHTML = `<option value="">Cluster default (${esc(cl === 'auto' || (cl !== raw && cl === 'auto_api') ? 'Auto (local)' : cl === 'auto_api' ? 'Auto (local + API)' : cl.startsWith('node:') ? 'a node' : cl)})</option>` + (state ? plannerOptions(p.default_planner) : '');
   $('pref-chat').value = p.chat_instructions || '';
@@ -56,6 +57,7 @@ async function loadPrefs() {
   prefNoAccount = !p.has_account;
   if (prefNoAccount) $('pref-chat').value = p.cluster_chat_instructions || '';
   ['pref-planner', 'pref-task'].forEach((id) => { $(id).disabled = prefNoAccount; });
+  SaveBar.putBack(unsaved);
   // Personas were replaced by the box above; saved ones stay readable here so nothing is lost.
   let ps = [];
   try { ps = (await api('/api/settings')).chat_personas || []; } catch (e) { /* not an admin: nothing to show */ }
@@ -71,7 +73,8 @@ $('pref-run').onchange = async () => {
 $('pref-save').onclick = async () => {
   try {
     await post('/api/me/prefs', prefNoAccount ? { chat_instructions: $('pref-chat').value } : { default_planner: $('pref-planner').value, chat_instructions: $('pref-chat').value, task_instructions: $('pref-task').value });
-    toast('Defaults saved'); loadPrefs();
+    toast('Defaults saved'); if (!SaveBar.saving()) loadPrefs(); // the save bar reads everything back itself
+    return true;
   } catch (err) { toast(err.message); }
 };
 let settingsSeq = 0; // the newest read wins, and a save makes a read already on its way out of date
@@ -278,7 +281,7 @@ $('tok-create').onclick = async () => {
 };
 $('tls-save').onclick = async () => {
   if (!await askConfirm('Replace the HTTPS certificate? Connected nodes are re-pinned automatically; the page will reload.')) return;
-  try { const r = await post('/api/tls', { cert: $('tls-cert').value, key: $('tls-key').value }); $('tls-cert').value = ''; $('tls-key').value = ''; toast((r.needs_repin || []).length ? 'Certificate changed; some nodes need a re-pin' : 'Certificate changed'); loadSecurity(); } catch (e) { toast(e.message); }
+  try { const r = await post('/api/tls', { cert: $('tls-cert').value, key: $('tls-key').value }); $('tls-cert').value = ''; $('tls-key').value = ''; toast((r.needs_repin || []).length ? 'Certificate changed; some nodes need a re-pin' : 'Certificate changed'); loadSecurity(); return true; } catch (e) { toast(e.message); }
 };
 $('bk-download').onclick = async () => {
   const passphrase = $('bk-pass').value;
@@ -298,7 +301,7 @@ let quietSave = false; // an autosave must not redraw the form under the user's 
 async function saveSettings(body, msg) {
   const quiet = quietSave; quietSave = false;
   const hadKey = !!(settings && (settings.has_anthropic_key || settings.has_openrouter_key));
-  try { settings = await post('/api/settings', body); Guard.settingsSaved(); toast(msg); if (!quiet) loadSettings(); refresh(); }
+  try { settings = await post('/api/settings', body); if (!SaveBar.saving()) Guard.settingsSaved(); toast(msg); if (!quiet) loadSettings(); refresh(); }
   catch (e) {
     toast(e.message);
     // A box that saves as soon as it is ticked (or a card that saves itself) must not keep showing the refused value:
@@ -507,8 +510,9 @@ $('brand-swatches').addEventListener('click', (e) => {
   document.querySelectorAll('#brand-swatches .brand-swatch').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
 });
 $('brand-save').onclick = async () => {
-  await saveSettings({ instance_name: $('brand-name').value, instance_accent: brandPick }, 'Name and color saved');
+  const ok = await saveSettings({ instance_name: $('brand-name').value, instance_accent: brandPick }, 'Name and color saved');
   if (settings) applyBrand({ name: settings.instance_name, accent: settings.instance_accent });
+  return ok;
 };
 $('brand-reset').onclick = async () => {
   $('brand-name').value = ''; brandPick = '';
@@ -576,16 +580,24 @@ const SaveBar = (() => {
     saving = true; settingsSeq++; bar.querySelector('[data-sb=save]').disabled = true;
     // One card at a time, so a confirm dialog (a new update source, say) never stacks on another. quietSave stops
     // saveSettings reloading the form, which would put server values over the cards not saved yet.
+    // A card's Save returns true when it went through. A card that was refused, or whose question was answered
+    // with no, stays in the bar with what was typed, and its message is shown last so the next card's does not hide it.
+    let left = 0, why = '';
     try {
       for (const c of dirtyCards().keys()) {
-        const b = saveBtn(c);
+        const b = saveBtn(c), said = toastSeq;
+        let ok = false;
         quietSave = true;
-        try { await (b.onclick ? b.onclick() : b.click()); } catch (e) { toast(e.message); }
+        try { ok = await b.onclick(); } catch (e) { toast(e.message); }
+        if (ok !== true) { left++; if (toastSeq !== said) why = $('toast').textContent; continue; }
         for (const el of [...orig.keys()]) if (c.contains(el)) orig.delete(el);
+        Guard.settingsSaved(c);
       }
     } finally {
       quietSave = false; saving = false; bar.querySelector('[data-sb=save]').disabled = false;
-      Guard.settingsReset(); draw();
+      if (!left) Guard.settingsReset();
+      if (why) toast(why, 6000);
+      draw();
       if (page === 'settings') loadSettings();
     }
   }

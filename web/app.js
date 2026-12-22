@@ -64,7 +64,9 @@ function srSay(msg) {
 }
 // A toast stays for ms, or longer when its text takes longer to read. Error texts from the controller start in lower case;
 // here they are a sentence of their own. A first word that is a name (llama.cpp, vLLM, a file) is left alone.
+let toastSeq = 0; // counts the messages shown
 function toast(msg, ms = 2600) {
+  toastSeq++;
   msg = String(msg ?? '').replace(/^[a-z]+(?=[ ,])/, (w) => w[0].toUpperCase() + w.slice(1));
   ms = Math.max(ms, Math.min(12000, msg.length * 60));
   const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); srSay(msg);
@@ -370,9 +372,10 @@ document.documentElement.classList.toggle('embed', EMBED);
 let embedHash = location.hash;
 const embedTell = (msg) => { try { window.parent.postMessage(Object.assign({ outpost: true }, msg), location.origin); } catch (e) { /* the frame was closed */ } };
 // Esc typed inside a pane frame never reaches the page around it (the message box takes the focus when the thread
-// loads), so tell the parent; it goes back to the Threads list, as for an Esc typed outside the frame.
+// loads), so tell the parent, unless the Esc closed something in the thread (those handlers are on document, so they
+// run first and prevent the default); it goes back to the Threads list, as for an Esc typed outside the frame.
 if (EMBED) window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) embedTell({ esc: true });
+  if (e.key === 'Escape' && !composing(e) && !e.defaultPrevented && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) embedTell({ esc: true });
 });
 if (EMBED) document.addEventListener('click', (e) => { // a link out of the thread opens in the page around it
   const a = e.target.closest && e.target.closest('a[href^="#/"]');

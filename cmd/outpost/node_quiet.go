@@ -149,7 +149,7 @@ func (n *Node) relockLoaded() {
 			l.mu.Unlock()
 			continue
 		}
-		ml := l.opts
+		ml := l.askedLocked()
 		if saved := n.savedAutoload(); saved != nil && saved.Name == ml.Name {
 			ml = *saved
 		}

@@ -94,6 +94,31 @@ var errDecideNotReady = errors.New("the decision model is not on a node yet: it 
 // decideMinBuild is the first llama.cpp build whose server runs Nemotron 3.5 Decision (2026-12-12).
 const decideMinBuild = 13209
 
+// errDecideNoRoom: a node could run the decision model, but not with what else is in its memory now.
+var errDecideNoRoom = errors.New("no node has enough free memory for the decision model now: the chat model decides alone")
+
+// decideSpare is what must stay free beside the decision model's own file.
+const decideSpare = 1 << 30
+
+// decideHasRoom says whether the decision server fits in the memory a node has free now. It starts
+// beside the chat model, often while that one writes the answer to the same message, so on a full node it
+// would push the answer into swap. keep is the RAM the owner keeps free there. lastRan is how long ago the
+// node was last asked for a pick: while its server is still up, its memory is counted as used already.
+func decideHasRoom(h *Hello, hb *Heartbeat, m *ModelRec, keep int64, lastRan time.Duration) bool {
+	if h == nil || hb == nil || hb.RAMUsedBytes == 0 || lastRan < embedIdle {
+		return true // nothing known, or running there now
+	}
+	total := hb.RAMTotalBytes // the machine's, as the used figure is: Hello may offer only a share of it
+	if total == 0 {
+		total = h.RAMBytes
+	}
+	need := max(keep, decideSpare)
+	for _, f := range m.Files {
+		need += f.Bytes
+	}
+	return hb.RAMUsedBytes+uint64(need) <= total
+}
+
 // decideNodeOK says whether a node can run the decision model: a llama.cpp build new enough for it and
 // the RAM the catalog asks for (a CPU server beside whatever else the node runs).
 func decideNodeOK(h *Hello, model string) bool {
@@ -194,6 +219,12 @@ func (c *Controller) Decide(ctx context.Context, state, instructions string, opt
 	if err != nil {
 		return nil, err
 	}
+	c.mu.Lock() // now, not on success: a slow start leaves the server running too
+	if c.decideRan == nil {
+		c.decideRan = map[string]time.Time{}
+	}
+	c.decideRan[id] = time.Now()
+	c.mu.Unlock()
 	select {
 	case res := <-ch:
 		if res.Status != "succeeded" {
@@ -324,7 +355,7 @@ func (c *Controller) startRouteDecision(p *Project, ch *Chat) {
 		if err != nil {
 			var ei *ErrInfo
 			switch {
-			case errors.Is(err, errDecideNotReady):
+			case errors.Is(err, errDecideNotReady), errors.Is(err, errDecideNoRoom): // no pick; the next message asks again
 			case errors.Is(err, context.DeadlineExceeded):
 				// too slow this time (a cold start, another chat deciding): no pick, and a pause after several in a row
 				log.Printf("routing model: no pick for chat %s: %v", ch.ID, explainErr(err))
