@@ -1,0 +1,120 @@
+//go:build linux
+
+package sandbox
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+)
+
+// Shared memory without a private file tree. A command that has one (root_linux.go) gets a /dev/shm of its
+// own that ends with it. Elsewhere commands use the machine's, because Python's multiprocessing, PostgreSQL
+// and others cannot do without. What such programs leave there when they are killed is deleted once no
+// sandboxed command runs. Nothing tells which process made a file, so only the names those programs use are
+// touched: a file that the node's owner or another program put there meanwhile must stay.
+
+var shmNames = regexp.MustCompile(`^(psm_|pym-|sem\.(mp|loky)-|loky-|joblib_memmapping_folder_|torch_|PostgreSQL\.|\.?(org|com)\.(chromium|google)\.|ob[0-9]+$)`) // ob: our own browse driver
+
+type shmKeeper struct {
+	dir    string
+	mu     sync.Mutex
+	active int
+	before map[string]bool // what was there when the first of the running commands started
+}
+
+var shm = &shmKeeper{dir: "/dev/shm"}
+
+// CleanShared is called before a wrapped command starts; the returned func when it has ended.
+func CleanShared(p *Policy) func() {
+	if p.Root {
+		return func() {}
+	}
+	shm.begin()
+	var once sync.Once
+	return func() { once.Do(shm.end) }
+}
+
+func shmKey(name string, st *syscall.Stat_t) string { return fmt.Sprintf("%s\x00%d", name, st.Ino) }
+
+func (k *shmKeeper) each(f func(name, key string, st *syscall.Stat_t)) {
+	entries, _ := os.ReadDir(k.dir)
+	for _, e := range entries {
+		var st syscall.Stat_t
+		if syscall.Lstat(filepath.Join(k.dir, e.Name()), &st) == nil {
+			f(e.Name(), shmKey(e.Name(), &st), &st)
+		}
+	}
+}
+
+func (k *shmKeeper) begin() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.active++; k.active > 1 {
+		return
+	}
+	k.before = map[string]bool{}
+	k.each(func(_, key string, _ *syscall.Stat_t) { k.before[key] = true })
+}
+
+// end deletes new entries with such a name that belong to this account and that no process has open.
+func (k *shmKeeper) end() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.active--; k.active > 0 {
+		return
+	}
+	var left []string
+	k.each(func(name, key string, st *syscall.Stat_t) {
+		if shmNames.MatchString(name) && !k.before[key] && int(st.Uid) == os.Getuid() {
+			left = append(left, name)
+		}
+	})
+	if len(left) == 0 {
+		return
+	}
+	used := k.inUse()
+	for _, name := range left {
+		if used[name] {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(k.dir, name)); err != nil {
+			log.Printf("sandbox: shared memory left by a command: %v", err)
+		}
+	}
+}
+
+// inUse lists the entries of the folder that some process has open, mapped, or as its working folder.
+func (k *shmKeeper) inUse() map[string]bool {
+	used := map[string]bool{}
+	note := func(path string) {
+		if rest, ok := strings.CutPrefix(path, k.dir+"/"); ok {
+			name, _, _ := strings.Cut(rest, "/")
+			used[strings.TrimSuffix(name, " (deleted)")] = true
+		}
+	}
+	procs, _ := filepath.Glob("/proc/[0-9]*")
+	for _, p := range procs {
+		fds, _ := os.ReadDir(p + "/fd")
+		for _, fd := range fds {
+			if t, err := os.Readlink(p + "/fd/" + fd.Name()); err == nil {
+				note(t)
+			}
+		}
+		if t, err := os.Readlink(p + "/cwd"); err == nil {
+			note(t)
+		}
+		maps, _ := os.ReadFile(p + "/maps")
+		for _, line := range strings.Split(string(maps), "\n") {
+			if i := strings.Index(line, "/"); i >= 0 {
+				note(line[i:])
+			}
+		}
+	}
+	return used
+}

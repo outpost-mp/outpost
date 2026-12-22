@@ -440,15 +440,7 @@ func TestPickedSkillReachesTheAnswer(t *testing.T) {
 	}
 	var created struct{ ID string }
 	json.Unmarshal(rec.Body.Bytes(), &created)
-	for i := 0; i < 300; i++ {
-		mu.Lock()
-		n := len(specs)
-		mu.Unlock()
-		if n > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitChatIdle(t, c.getChat(created.ID), 2) // to the end, or the answer is saved while the test's folder is removed
 	mu.Lock()
 	defer mu.Unlock()
 	if len(specs) == 0 || !strings.Contains(specs[0].Messages[0].Content, "picked the skill 3d-modeling") {

@@ -119,14 +119,17 @@ later tasks do not download them again:
   again against `go.sum` and the checksum database. Private modules (`GOPRIVATE`, `GONOSUMDB`) are
   never copied and their names are not sent anywhere; with `GOSUMDB` set to anything else, nothing
   from Go is copied.
-- **npm packages** from npm's cache whose content matches the hash in their file name. Each new task's
-  npm cache starts as a copy, so `npm ci` with a lockfile installs them without downloading.
+- **npm packages** that npm fetched from the public registry (registry.npmjs.org), when the registry
+  publishes the same hash for that version to anyone who asks. Private packages, packages from another
+  registry or a git address, and anything else in npm's cache are never kept. Each new task's npm cache
+  starts as a copy, so `npm ci` with a lockfile installs them without downloading. A command run on its
+  own starts with an empty npm cache.
 
 Nothing built from your code (Go's build cache, pip, Cargo or anything else) is kept. The package cache
 is capped at 5 GB, oldest files first; its size shows on the node card under its tools, with **clear**
 to empty it. This applies with the sandbox off too: commands are then pointed at the task cache instead
 of the node user's own cache folders (except Cargo, which keeps using `~/.cargo` with the sandbox off).
-Nodes from before this change kept one shared `sandbox-cache/` folder; it is deleted at their first start.
+Nodes from before this change kept one shared `sandbox-cache/` folder; it is deleted at their first start. So are npm packages that an earlier version kept without asking the registry.
 
 Nodes need nothing else installed. The controller fetches llama.cpp and models once and copies
 them to nodes, and the Outpost binary carries the small system library llama.cpp needs that minimal
@@ -390,7 +393,10 @@ system folders (`/usr`, `/lib`, `/bin`, `/opt`, a few files in `/etc`) and Outpo
 your home folder, SSH keys, Outpost's data or other jobs; the environment is cleaned (no tokens from
 the node; proxy and Go module settings are kept); it has no special rights and cannot write huge
 files. Services on the node itself that work through a local socket (Docker, D-Bus, tmux) are out of reach, except for
-looking up names; see [known limits](known-limits.md) for the systems where this does not work yet. The network stays open. *Strict*: the same, with the network off except for steps that download
+looking up names; see [known limits](known-limits.md) for the systems where this does not work yet. When a command
+ends, is cancelled or runs out of time, every program it started ends with it, also one started in the background or
+as a daemon. On Linux 6.12 or newer it cannot stop programs outside its own (the node, a model server, another
+job). The network stays open. *Strict*: the same, with the network off except for steps that download
 packages (`go mod download`, `npm install`, `pip install`, `git clone`, …) and commands you type under
 **Run…**, plus a deny list for dangerous system calls. A failing command whose output looks like a
 blocked file or network access gets a note so the fixer does not rewrite working code. The node card
@@ -399,16 +405,22 @@ for file confinement; *strict* is refused on kernels that cannot do it, *basic* 
 Tools installed in your home folder (`~/.cargo`, `nvm`) are hidden from commands: install them under `/usr/local`
 or `/opt`, or set `OUTPOST_SANDBOX_EXTRA_RO` (colon-separated folders) in the node's service environment.
 Of `/dev`, commands see only `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`,
-`/dev/ptmx`, `/dev/shm` and `/dev/pts`; disks, GPUs and other devices are out of reach. A test that needs the
+`/dev/ptmx`, and a `/dev/shm` and terminals (`/dev/pts`) of their own; disks, GPUs and other devices are out of reach. A test that needs the
 GPU (CUDA, ROCm, Vulkan) fails in the sandbox unless you list its devices in `OUTPOST_SANDBOX_EXTRA_RW`
 (colon-separated, for example `/dev/dri:/dev/kfd` or `/dev/nvidia0:/dev/nvidiactl:/dev/nvidia-uvm`).
 A test that needs a local service can be given its socket the same way, for example
 `OUTPOST_SANDBOX_EXTRA_RW=/run/docker.sock`; a command that can use Docker can do anything on that machine.
+Where the node cannot give a command its own (*sockets* missing from the badge's list), `/dev/shm` is the machine's,
+and what Python, PyTorch, PostgreSQL or Chromium leave there is deleted once no command runs (other files stay until
+the machine restarts); terminals are closed: a test that needs one
+(`script`, `expect`) works only with `OUTPOST_SANDBOX_EXTRA_RW=/dev/pts`, which also opens the terminals that the node's
+account has open on that machine.
 Folders that are not listed do not exist for a command, so if a tool is reached through a link, list the folder that
 holds the link as well. Listing `/` in `OUTPOST_SANDBOX_EXTRA_RO` turns this hiding off.
 Test commands that start with a download step run with the network open for the whole step. If a build
 breaks and you suspect the sandbox, set the node to *off* and compare. Windows and macOS nodes run
-commands without a sandbox.
+commands without a sandbox. On Windows a command that is cancelled or runs out of time takes the programs it started
+with it; one that ends by itself may leave programs running, as on Linux with the sandbox off.
 
 ## Model folders on the network
 

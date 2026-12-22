@@ -21,6 +21,7 @@ import bench_history
 import lab_bench
 import lab_install
 import lab_pool
+import lab_soak
 import lab_update
 from lab_checks import live_util
 from lab_tls import PinnedContext
@@ -263,6 +264,109 @@ class BenchNodes(unittest.TestCase):
         self.assertEqual(lab_bench.node_code(a), lab_bench.node_code(b))
         b["hello"]["cpu"]["threads"] = 4
         self.assertNotEqual(lab_bench.node_code(a), lab_bench.node_code(b))
+
+
+class SoakJudging(unittest.TestCase):
+    """testing/lab_soak.py: what counts as a leak, a restart, a crash and a waiting job."""
+    START = 1_000_000
+
+    def slices(self, value, hours=18, metric="goroutines", start=None):
+        """One reading every half hour; value(h) gives the number h hours in."""
+        return [{"at": self.START + h * 1800, "idle": {"controller": {"start": start or self.START, metric: value(h / 2)}}}
+                for h in range(hours * 2)]
+
+    def test_leak(self):
+        self.assertEqual(len(lab_soak.leaks(self.slices(lambda h: 40 + 5 * h))), 1)
+        mb = 1 << 20
+        self.assertIn("heap_bytes keeps rising", lab_soak.leaks(self.slices(lambda h: (30 + 4 * h) * mb, metric="heap_bytes"))[0])
+
+    def test_not_a_leak(self):
+        flat = self.slices(lambda h: 40 + (h * 7) % 9)
+        filled = self.slices(lambda h: 40 if h < 3 else 90)      # a step up that stays
+        small = self.slices(lambda h: 40 + h * 0.5)              # under the least growth
+        short = self.slices(lambda h: 40 + 20 * h, hours=6)
+        for name, s in (("flat", flat), ("filled", filled), ("small", small), ("short", short)):
+            self.assertEqual(lab_soak.leaks(s), [], name)
+
+    def test_restart_starts_over(self):
+        a = self.slices(lambda h: 40 + 5 * h, hours=6)
+        b = [dict(s, at=s["at"] + 6 * 3600, idle={"controller": {"start": self.START + 6 * 3600, "goroutines": 40 + i * 2}})
+             for i, s in enumerate(self.slices(lambda h: 0, hours=6))]
+        self.assertEqual(lab_soak.leaks(a + b), [])
+
+    def test_ended_life_is_not_reported_for_ever(self):
+        old = self.slices(lambda h: 40 + 5 * h)
+        now = {"at": self.START + 19 * 3600, "idle": {"controller": {"start": self.START + 18 * 3600, "goroutines": 40}}}
+        self.assertEqual(lab_soak.leaks(old + [now]), [])
+
+    def test_metrics(self):
+        got = lab_soak.parse_metrics("# TYPE x gauge\noutpost_controller_goroutines 36\noutpost_controller_start_time_seconds 1.7e+09\n"
+                                     'outpost_controller_closing 0\noutpost_node_agent_open_files{node="a \\"b"} 17\noutpost_node_up{node="x"} 1\n')
+        self.assertEqual(got, {"controller": {"goroutines": 36, "start": 1.7e9}, 'node a \\"b': {"open_files": 17}})
+
+    def test_trouble(self):
+        got = lab_soak.parse_trouble('outpost_node_disconnects_total{node="a",reason="planned"} 4\noutpost_node_disconnects_total{node="a",reason="timeout"} 2\n'
+                                     'outpost_node_model_server_crashes_total{node="a"} 1\noutpost_node_jobs_total{node="a",kind="exec",result="failed"} 3\n')
+        self.assertEqual(got, {"node a: disconnects (timeout)": 2, "node a: model server crashes": 1})
+
+    def test_restarted(self):
+        was, now = {"controller": {"start": 10}, "node a": {"start": 10}}, {"controller": {"start": 99}, "node a": {"start": 11}, "node b": {"start": 5}}
+        self.assertEqual(lab_soak.restarted(was, now, set()), ["controller"])
+        self.assertEqual(lab_soak.restarted(was, now, {"controller"}), [])
+
+    def test_gives_way(self):
+        def job(run, status, label="lab-runner"):
+            return {"id": run * 10, "run_id": run, "status": status, "labels": [label]}
+        self.assertEqual(lab_soak.others_waiting([job(7, "queued"), job(8, "completed")], "7"), "")
+        self.assertIn("run 9", lab_soak.others_waiting([job(7, "in_progress"), job(9, "queued")], "7"))
+        self.assertEqual(lab_soak.others_waiting([job(9, "queued", "lab-windows")], "7"), "")
+
+    def test_save_keeps_the_file_small(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "s.jsonl")
+            first = {"at": 1, "counts": {}, "kept": {"a": "text"}}
+            lab_soak.save(p, [], first)
+            lab_soak.save(p, [first], {"at": 2, "skipped": "busy"})
+            self.assertEqual(lab_soak.load_state(p)[0]["kept"], {"a": "text"})  # a skipped slice keeps them
+            lab_soak.save(p, lab_soak.load_state(p), {"at": 3, "counts": {}, "kept": {"a": "text"}})
+            self.assertEqual(["kept" in s for s in lab_soak.load_state(p)], [False, False, True])
+
+    def test_cut_off_rollback_is_finished(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = lab_soak.Soak(types.SimpleNamespace(say=lambda *a: None))
+            s.pending, version, posted = os.path.join(d, "p"), ["1.0.0"], []
+
+            def call(method, path, body=None, timeout=30):
+                if method == "POST":
+                    posted.append((path, body))
+                    if path == "/api/controller/update":
+                        version[0] = "1.1.0"
+                return 200, {"version": version[0], "releases": [{"version": "1.1.0"}]}
+            s.call = call
+            s.remember("", "1.1.0", {"github_updates": {"hold": "0.9.0"}})
+            self.assertTrue(s.put_back())
+            self.assertEqual(posted, [("/api/controller/update", {}), ("/api/github-updates/hold", {"version": "0.9.0"})])
+            self.assertFalse(os.path.exists(s.pending) or s.failures)
+
+    def test_versions(self):
+        order = ["1.5.9", "1.5.11-dev.99", "1.5.11-dev.305", "1.5.11", "1.5.12-dev.1"]
+        self.assertEqual(sorted(reversed(order), key=lab_soak.version_key), order)
+
+    def test_log_lines(self):
+        log = "job failed: exit 1\nhttp: panic serving 192.0.2.1:1: boom\nmodel load failed: out of memory\nall fine\n"
+        self.assertEqual(len(lab_soak.bad_log_lines(log)), 2)
+
+    def test_only_on_lab2(self):
+        for cluster in ("", "main"):
+            r = subprocess.run([sys.executable, lab_soak.__file__], env={"PATH": os.environ["PATH"], "OUTPOST_LAB_CLUSTER": cluster}, capture_output=True, text=True)
+            self.assertEqual((r.returncode, "lab2" in r.stderr), (2, True))
+
+    def test_state_survives_a_cut_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "s.jsonl")
+            with open(p, "w") as f:
+                f.write('{"at": 1}\n{"at": 2, "cou')
+            self.assertEqual(lab_soak.load_state(p), [{"at": 1}])
 
 
 if __name__ == "__main__":

@@ -90,6 +90,28 @@ Stage `benchmark` times model loads and answers on your nodes and fails when one
 It loads and unloads models, so start it by hand on an idle cluster; `docs/BENCHMARK.md` has the inputs, how to save a
 result and how to read the trend.
 
+## Soak
+`.gitea/workflows/lab-soak.yml` (the **Lab soak** workflow) keeps the **second, throwaway cluster** busy for days: chats, API
+streams, files, commands and tasks around the clock, and from 00:00 to 06:00 UTC also node restarts, model unloads, updates and
+rollbacks. It looks for memory, goroutines and open files that keep rising, work that never ends, lost chats, crashes and
+restarts nobody asked for. It uses only the `OUTPOST_LAB2_*` secrets and refuses any other cluster. Snapshot both machines
+of that cluster first.
+- **Start:** make the repository variable `OUTPOST_SOAK` with the value `on` (**Settings → Actions → Variables**). A 20-minute
+  slice then starts every 30 minutes. Scheduled workflows run from the mirror's default branch.
+- **Pause, to use the cluster for something else:** set `OUTPOST_SOAK` to `off`. The running slice ends by itself within 30
+  minutes; cancel its run to have the cluster at once (the next slice removes
+  what it left, and finishes a rollback that was cut off). Set it to `on` to go on where it was.
+- **Other lab jobs** need no pause: the runner does one job at a time, and a slice looks for waiting jobs every 30 seconds and
+  ends early for them. An answer that is being written is finished first, and so is a rollback that has begun, so allow up to about 10
+  minutes. A slice that finds a job waiting when it starts does nothing; if that goes on for a day, the runs turn red.
+- **Results:** every slice's log ends with the totals so far, how the memory numbers moved, and `SOAK OK` or the findings; a run
+  with a finding is red. The history is one line per slice in `~/.cache/outpost-soak/lab2.jsonl` in the runner's home folder;
+  `OUTPOST_LAB_CLUSTER=lab2 python3 testing/lab_soak.py --report` there lists every finding so far.
+- **After rolling the cluster back to a snapshot** the next slice reports the chats it had kept as gone, once. That is expected.
+
+A leak is only judged after 8 hours without a restart, so leave it on for at least a day. For the update and rollback breaks
+the controller and node need an older version to go back to (update them once first); without one they are skipped.
+
 ## Windows lab runner
 A second runner on a **Windows PC or VM that is also an Outpost node** runs `.gitea/workflows/lab-windows.yml` (the
 **Lab (Windows)** workflow, nightly and by hand). It checks the node service on that same machine, so prefer a VM you
