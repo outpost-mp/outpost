@@ -28,14 +28,14 @@ Writes <outdir>/report.json and report.txt plus a screenshot per page and mode (
 Env: UIPASS_PAGES (comma list to limit pages), UIPASS_MAX_CLICKS (per page, default 300), UIPASS_DEPTH
 (how many levels below the page's own controls to go: menu items, then the dialog one opens; default 2), UIPASS_WORKERS (pages clicked through at the same time, default 3).
 """
-import hashlib, json, os, re, socket, ssl, subprocess, sys, time
+import hashlib, json, os, re, signal, socket, ssl, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
 URL = (os.environ.get("OUTPOST_URL") or os.environ["OUTPOST_LAB_URL"]).rstrip("/")
 TOKEN = (os.environ.get("OUTPOST_TOKEN") or os.environ["OUTPOST_LAB_TOKEN"]).strip()
-SESSION = os.environ.get("UIPASS_SESSION", "")  # the signed-in session's cookie value; main() sets it, workers inherit it
+SESSION = "" if os.environ.get("UIPASS_OWN") else os.environ.get("UIPASS_SESSION", "")  # the signed-in session's cookie value; main() sets it, workers inherit it
 WITHHELD = re.compile(r"/api/(calls(/.*)?|config/export)")
 FINGERPRINT = os.environ.get("OUTPOST_LAB_FINGERPRINT", "").replace(":", "").strip().lower()
 OUT = (sys.argv[1] if len(sys.argv) > 1 else "uipass-out").rstrip("/") + "/"
@@ -183,7 +183,7 @@ class Pass:
                 return route.continue_(headers=h)
             status, rh, body = fetch_pinned(req.method, u, h)
             if status == 401:  # a route that takes a browser session only: 404 instead, so the page does not sign out
-                self.session_only.append(path)
+                (self.bad if SESSION else self.session_only).append("the session was refused: GET " + path if SESSION else path)
                 return route.fulfill(status=404, content_type="application/json", body='{"error":"session-only route (read-only pass uses a token)"}')
             route.fulfill(status=status, headers=rh, body=body)
         except Exception:
@@ -232,7 +232,8 @@ class Pass:
             return
         path = short(r.url)
         if r.status == 401:  # a session-only stream (EventSource) the route above let through
-            self.session_only.append(urlparse(r.url).path); return
+            path = urlparse(r.url).path
+            (self.bad if SESSION else self.session_only).append("the session was refused: GET " + path if SESSION else path); return
         if r.status >= 400 and not (r.status == 404 and urlparse(r.url).path in self.session_only + self.withheld):
             self.bad.append(f"{r.status} GET {path}")
 
@@ -489,7 +490,7 @@ def start(pw, args, insecure, mode):
     """A browser and a signed-in Pass in one mode; the caller closes the browser."""
     name, scheme, w, h = mode
     b = pw.chromium.launch(args=args, env=browser_env())
-    ctx = b.new_context(ignore_https_errors=insecure, viewport={"width": w, "height": h}, color_scheme=scheme, accept_downloads=True)
+    ctx = b.new_context(ignore_https_errors=insecure, viewport={"width": w, "height": h}, color_scheme=scheme, accept_downloads=True, service_workers="block")
     if SESSION:  # for the event streams, which the browser opens itself
         ctx.add_cookies([{"name": "outpost_session", "value": SESSION, "url": URL, "httpOnly": True, "secure": True, "sameSite": "Strict"}])
     p = Pass(ctx, name)
@@ -501,12 +502,23 @@ def start(pw, args, insecure, mode):
 def sign_in():
     """Sign in with the lab password over the pinned connection; the session's cookie value. Never retried: a wrong
     password counts towards the controller's lockout."""
+    if PIN["insecure"]:
+        sys.exit("OUTPOST_LAB_PASSWORD needs OUTPOST_LAB_FINGERPRINT: the password is not sent to an unchecked controller")
     body = json.dumps({"name": os.environ.get("OUTPOST_LAB_USER", ""), "password": os.environ["OUTPOST_LAB_PASSWORD"]}).encode()
     status, rh, _ = fetch_pinned("POST", URL + "/api/login", {"Content-Type": "application/json", "Origin": ORIGIN}, body)
     m = re.search(r"outpost_session=([^;]+)", next((v for k, v in rh.items() if k.lower() == "set-cookie"), ""))
     if status != 200 or not m:
         sys.exit(f"signing in with OUTPOST_LAB_PASSWORD answered {status}; unset it to run with the token only")
     return m[1]
+
+
+def sign_out():
+    try:
+        status, _, _ = fetch_pinned("POST", URL + "/api/logout", {"Content-Type": "application/json", "Origin": ORIGIN, "cookie": "outpost_session=" + SESSION}, b"{}")
+    except Exception as e:
+        status = str(e)[:100]
+    if status != 200:
+        print(f"could not sign out ({status}): end the session under Settings, Security and tokens", file=sys.stderr)
 
 
 def worker(page, path):
@@ -540,7 +552,7 @@ def run_worker(i_page):
     if os.path.exists(path):
         os.remove(path)
     try:
-        subprocess.run([sys.executable, "-I", os.path.abspath(__file__), OUT], env={**os.environ, "UIPASS_WORKER": json.dumps([page, path])}, timeout=PAGE_MINUTES * 60)
+        subprocess.run([sys.executable, "-I", os.path.abspath(__file__), OUT], env={**{k: v for k, v in os.environ.items() if k != "OUTPOST_LAB_PASSWORD"}, "UIPASS_WORKER": json.dumps([page, path])}, timeout=PAGE_MINUTES * 60)
         why = "stopped early"
     except subprocess.TimeoutExpired:
         why = f"ran over {PAGE_MINUTES} minutes"
@@ -562,11 +574,12 @@ def main():
     args, insecure = pin()
     if os.environ.get("OUTPOST_LAB_PASSWORD") and not OWN:  # own-item runs write, so they keep to what a token may do
         SESSION = os.environ["UIPASS_SESSION"] = sign_in()
+        signal.signal(signal.SIGTERM, lambda *_: (sign_out(), os._exit(143)))  # stopped from outside: still sign out; workers see it and stop
     try:
         run(args, insecure)
     finally:
         if SESSION:
-            fetch_pinned("POST", URL + "/api/logout", {"Content-Type": "application/json", "Origin": ORIGIN, "cookie": "outpost_session=" + SESSION}, b"{}")
+            sign_out()
 
 
 def run(args, insecure):
