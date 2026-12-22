@@ -18,6 +18,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 // Exit is one place the program may connect to.
@@ -239,6 +241,9 @@ func (g *Gate) connect(e Exit) (net.Conn, error) {
 		addrs = []netip.Addr{e.Addr}
 	}
 	if len(addrs) == 0 {
+		if netguard.On() { // not even a question about the name leaves
+			return nil, netguard.ErrBlocked
+		}
 		var err error
 		if addrs, err = g.opt.lookup(ctx, e.Name); err != nil {
 			return nil, err
@@ -317,6 +322,9 @@ func (g *Gate) allowed(e Exit, a netip.Addr) error {
 	a = a.Unmap()
 	if within(never, a) || slices.ContainsFunc(g.opt.Never, func(n netip.Addr) bool { return n.Unmap().WithZone("") == a }) {
 		return fmt.Errorf("%s is never allowed", a)
+	}
+	if netguard.On() && !netguard.Allowed(a) {
+		return fmt.Errorf("%s: %w", a, netguard.ErrBlocked)
 	}
 	local, err := g.opt.Local()
 	if err != nil {

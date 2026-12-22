@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"outpost/internal/netguard"
 )
 
 func ip(s string) netip.Addr { return netip.MustParseAddr(s) }
@@ -218,6 +220,25 @@ func TestListedNameThatLeadsHome(t *testing.T) {
 	if c, err := g.connect(Exit{Name: "rebind.example.com", Port: port}); err == nil {
 		c.Close()
 		t.Fatal("connected to loopback")
+	}
+}
+
+func TestLocalOnlyMode(t *testing.T) {
+	netguard.SetOn(true)
+	defer netguard.SetOn(false)
+	g := New(nil, Options{lookup: func(context.Context, string) ([]netip.Addr, error) {
+		t.Error("asked for a name")
+		return nil, errors.New("no")
+	}})
+	if _, err := g.connect(Exit{Name: "example.com", Port: 443}); !errors.Is(err, netguard.ErrBlocked) {
+		t.Errorf("a name: %v", err)
+	}
+	pub := Exit{Name: "example.com", Port: 443, Inside: []netip.Addr{ip("8.8.8.8")}} // confirmed as inside, but it is not
+	if err := g.allowed(pub, ip("8.8.8.8")); !errors.Is(err, netguard.ErrBlocked) {
+		t.Errorf("a public address: %v", err)
+	}
+	if err := g.allowed(Exit{Inside: []netip.Addr{ip("10.0.0.7")}}, ip("10.0.0.7")); err != nil {
+		t.Errorf("a confirmed inside address: %v", err)
 	}
 }
 
