@@ -554,6 +554,14 @@ func (c *Controller) autoInstall() {
 		}
 	}
 	c.mu.Lock()
+	// The wait above can take many minutes. A version put on hold meanwhile (someone rolled a node back, or a
+	// node's trial of it failed) or automatic install switched off must stop the controller's own update too.
+	hold = c.settings.GitHubHoldVersion
+	if c.settings.GitHubUpdatesOff || !c.settings.GitHubAutoInstall {
+		c.mu.Unlock()
+		log.Printf("auto-install: switched off while the nodes updated; the controller stays on %s", Version)
+		return
+	}
 	rel := c.releases[thisPlatform()]
 	ok := rel != nil && compareVersions(rel.Version, Version) > 0 && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running() && !c.restartHold.active()
 	if ok {

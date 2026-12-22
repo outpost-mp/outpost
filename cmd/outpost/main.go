@@ -190,10 +190,12 @@ func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 		return tls.Certificate{}, "", err
 	}
 	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
+		os.Remove(certPath) // a cut-short file would stop the next start; nothing has pinned it yet
 		return tls.Certificate{}, "", err
 	}
 	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
 		os.Remove(certPath) // nothing has pinned it yet; a certificate without its key would stop the next start
+		os.Remove(keyPath)
 		return tls.Certificate{}, "", err
 	}
 	c, err = tls.LoadX509KeyPair(certPath, keyPath)
