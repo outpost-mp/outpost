@@ -361,7 +361,9 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 	if res != nil {
 		var blobs bool
 		for _, f := range res.Files {
-			name := path.Base(f.Path)
+			// The name comes from a node: cleaned before it is used in a path (a backslash is a folder
+			// separator when the controller runs on Windows) or shown.
+			name := runFileName(path.Base(f.Path))
 			if name == ".keep" {
 				continue
 			}

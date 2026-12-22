@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -308,5 +310,36 @@ func TestNotifyHostOnlyFromAdmin(t *testing.T) {
 	poll(adminID, "192.0.2.10:8443", c.handleNotifications)
 	if got := host(); got != "192.0.2.10:8443" {
 		t.Fatalf("the admin's request did not set it: %q", got)
+	}
+}
+
+// CH-1: the name of a file a run_code program wrote is cleaned before it becomes part of a path on the
+// controller (a backslash is a folder separator when the controller runs on Windows).
+func TestRunReportCleansFileNames(t *testing.T) {
+	c := chatController(t)
+	ch := &Chat{ID: "chat_r", Owner: adminID, Created: time.Now(), dir: c.chatsDir()}
+	r := &codeRunner{c: c, ch: ch}
+	run := &CodeRun{ID: "run1", Node: "n"}
+	res := &JobResult{Files: []FileEntry{
+		{Path: `out/a\..\..\..\users.json`, InlineB64: base64.StdEncoding.EncodeToString([]byte("x"))},
+		{Path: `out/C:evil.txt`, InlineB64: base64.StdEncoding.EncodeToString([]byte("y"))},
+	}}
+	text := r.report(run, &ExecOutput{}, res, "")
+	if len(run.Files) != 2 {
+		t.Fatalf("files kept: %+v", run.Files)
+	}
+	for _, f := range run.Files {
+		if strings.ContainsAny(f.File, `\/:`) || strings.ContainsAny(f.Name, `\/:`) {
+			t.Errorf("unsafe stored name: %+v", f)
+		}
+		if _, err := os.Stat(filepath.Join(ch.runsDir(), f.File)); err != nil {
+			t.Errorf("%s is not in the chat's runs folder: %v", f.File, err)
+		}
+	}
+	if strings.Contains(text, `\`) {
+		t.Errorf("the model was shown the raw name: %q", text)
+	}
+	if left, _ := os.ReadDir(ch.runsDir()); len(left) != 2 {
+		t.Errorf("runs folder holds %d entries, want 2", len(left))
 	}
 }
