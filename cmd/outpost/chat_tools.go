@@ -50,6 +50,8 @@ type chatToolset struct {
 	help    string
 	// cluster (cluster_tools.go): the cluster tools; taken from the context when nil.
 	cluster *clusterTools
+	// noScript: do not offer tool_script (chat_script.go).
+	noScript bool
 }
 
 // smallModelRe matches file names of models of 3B parameters or fewer (qwen2.5-3b, llama-3.2-1b, 0.5b).
@@ -290,14 +292,20 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		tools = append(tools, ts.runTool)
 		rounds += 2 // room to fix a failing program
 	}
+	if scriptOffered(ts, tools, ctxTok) { // chat_script.go
+		msgs[0].Content += scriptSystem
+		tools = append(tools, toolScriptDef)
+	}
 	defs := toolDefs(tools)
 	known := map[string]bool{}
+	callable := append([]agentTool(nil), tools...) // every tool with its arguments, for scripts
 	for _, t := range tools {
 		known[t.Name] = true
 	}
 	if ts.cluster != nil && ts.cluster.conn != nil {
 		for _, t := range ts.cluster.conn.hidden { // listed by all_tools; they run the same checks as the offered ones
 			known[t.Name] = true
+			callable = append(callable, t)
 		}
 	}
 	budget := (ctxTok - maxOut) * 3
@@ -307,6 +315,57 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 	}
 	// One result may take about a third of the budget, so a few of them and the conversation fit.
 	capChars := max(min(chatToolPageCap, ctxTok, budget/3), chatToolKeepMin)
+	// dispatch runs one tool call and returns the text for the model. A direct call and a call from a
+	// script (chat_script.go) both come through here, so every check a tool makes (the person's approval,
+	// outside text, who may use it) holds for both.
+	dispatch := func(call WireToolCall, capChars int) string {
+		name := call.Function.Name
+		switch {
+		case !known[name]:
+			return "Error: unknown tool " + name + "."
+		case name == toolScript: // a script is run by the loop below, never from inside a script
+			return "Error: " + toolScript + " cannot be called from a script."
+		case ts.cluster != nil && ts.cluster.has(name):
+			st.runs++
+			return ts.cluster.run(ctx, toolCall{ID: call.ID, Name: name, Args: call.Function.Arguments}, capChars)
+		case name == "run_code":
+			// Text from outside (a search, a page, a document from a link, or an earlier turn that read one)
+			// must not get a program run on a node that cannot confine it.
+			if st.tainted() || projectCtxFrom(ctx).tainted() || outsideFrom(ctx).get() || chatOutside(ts.run.ch) {
+				ts.run.setOutside()
+			}
+			// skills_chat.go: the files of the skills loaded (or picked) for this answer, under skills/<name>/
+			// A skill from outside marks the run, even one whose only file is SKILL.md: its text can steer the program.
+			var in []FileEntry
+			var outside bool
+			if ts.cluster != nil && ts.cluster.skills != nil {
+				in, outside = ts.cluster.skills.runFiles()
+			} else {
+				in, outside = c.pickedSkillRunFiles(ts.run.ch)
+			}
+			if outside {
+				ts.run.setOutside()
+			}
+			ts.run.setSkills(in)
+			st.runs++
+			return clipTool(ts.run.run(ctx, call.Function.Arguments), capChars, "print less, or write the rest to a file in out/")
+		case ts.project != nil:
+			st.runs++ // keeps "the model keeps calling tools that do not exist" from tripping on real tools
+			return ts.project.run(toolCall{ID: call.ID, Name: name, Args: call.Function.Arguments}, capChars)
+		}
+		return c.runChatTool(ctx, call, capChars, st)
+	}
+	// scriptTools: what a script may call right now (tools shown later by all_tools or a loaded skill included).
+	script := &scriptRun{}
+	scriptTools := func() []agentTool {
+		out := make([]agentTool, 0, len(callable))
+		for _, t := range callable {
+			if known[t.Name] && scriptable(t.Name) {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
 	parseFails, badCalls := 0, 0
 	faked, runsBefore := false, 0
 	if ts.run != nil {
@@ -322,6 +381,7 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 			// a skill loaded last round allows make_image or make_3d_model
 			for _, t := range ts.cluster.skills.takeExpanded() {
 				known[t.Name] = true
+				callable = append(callable, t)
 				defs = append(defs, toolDefs([]agentTool{t})...)
 			}
 		}
@@ -345,9 +405,10 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 		}
 		if len(out.ToolCalls) == 0 && !final {
 			// Some models write a call as text ("[read_file][path:a.go][/read_file]"): run it instead of showing it.
-			textTools := tools
+			// A script is never taken from text: it could be an echo of something the model read, and it can call any tool.
+			textTools := withoutTool(tools, toolScript)
 			if st.tainted() || projectCtxFrom(ctx).tainted() || (ts.cluster != nil && ts.cluster.isTainted()) {
-				textTools = withoutAskingTools(tools) // text in this answer came from outside: no action from a call it wrote as text
+				textTools = withoutAskingTools(textTools) // text in this answer came from outside: no action from a call it wrote as text
 			}
 			if tc, rest := textToolCalls(out.Text, textTools); len(tc) > 0 {
 				out.ToolCalls, out.Text = wireCalls(tc), rest
@@ -372,43 +433,31 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 			}
 			// Every call gets a result (chat templates need one), but only the first few run.
 			res := fmt.Sprintf("Error: only %d tool calls run per turn. Use the results above, or ask again in the next turn.", maxChatToolCalls)
+			noted := []string{call.Function.Name} // tools whose first use may add notes (skills_background.go)
 			switch {
 			case i >= maxChatToolCalls:
-			case !known[call.Function.Name]:
-				res = "Error: unknown tool " + call.Function.Name + "."
-			case ts.cluster != nil && ts.cluster.has(call.Function.Name):
-				res = ts.cluster.run(ctx, toolCall{ID: call.ID, Name: call.Function.Name, Args: call.Function.Arguments}, capChars)
+			case call.Function.Name == toolScript && known[toolScript]:
+				// chat_script.go: the script's calls go through dispatch, the same path as a direct call.
+				res, noted = c.runToolScript(ctx, script, call.Function.Arguments, scriptTools(), ts.cluster.scriptAlias, capChars, dispatch)
 				st.runs++
-			case call.Function.Name == "run_code":
-				// Text from outside (a search, a page, a document from a link, or an earlier turn that read one)
-				// must not get a program run on a node that cannot confine it.
-				if st.tainted() || projectCtxFrom(ctx).tainted() || outsideFrom(ctx).get() || chatOutside(ts.run.ch) {
-					ts.run.setOutside()
+				if chip := "Ran a script (" + countOf(len(noted), "tool call") + ")"; ts.project != nil {
+					ts.project.note(chip)
+				} else if ts.cluster != nil {
+					ts.cluster.note(chip)
 				}
-				// skills_chat.go: the files of the skills loaded (or picked) for this answer, under skills/<name>/
-				// A skill from outside marks the run, even one whose only file is SKILL.md: its text can steer the program.
-				var in []FileEntry
-				var outside bool
-				if ts.cluster != nil && ts.cluster.skills != nil {
-					in, outside = ts.cluster.skills.runFiles()
-				} else {
-					in, outside = c.pickedSkillRunFiles(ts.run.ch)
-				}
-				if outside {
-					ts.run.setOutside()
-				}
-				ts.run.setSkills(in)
-				res = clipTool(ts.run.run(ctx, call.Function.Arguments), capChars, "print less, or write the rest to a file in out/")
-				st.runs++
-			case ts.project != nil:
-				res = ts.project.run(toolCall{ID: call.ID, Name: call.Function.Name, Args: call.Function.Arguments}, capChars)
-				st.runs++ // keeps "the model keeps calling tools that do not exist" from tripping on real tools
 			default:
-				res = c.runChatTool(ctx, call, capChars, st)
+				res = dispatch(call, capChars)
 			}
 			if i < maxChatToolCalls && known[call.Function.Name] { // skills_background.go: the first call of a tool may add notes
-				if t := c.bgForTool(ctx, call.Function.Name, ts.cluster != nil && ts.cluster.conn.has(call.Function.Name)); t != "" {
-					res = bgDefang(res) + t // the result cannot pose as notes from Outpost
+				seen, toolNotes := map[string]bool{}, ""
+				for _, name := range noted {
+					if !seen[name] && known[name] {
+						seen[name] = true
+						toolNotes += c.bgForTool(ctx, name, ts.cluster != nil && ts.cluster.conn.has(name))
+					}
+				}
+				if toolNotes != "" {
+					res = bgDefang(res) + toolNotes // the result cannot pose as notes from Outpost
 				}
 			}
 			msgs = append(msgs, ChatMessage{Role: "tool", ToolCallID: call.ID, Content: res})

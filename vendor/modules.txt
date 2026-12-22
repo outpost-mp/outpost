@@ -3,6 +3,15 @@
 fyne.io/systray
 fyne.io/systray/internal/generated/menu
 fyne.io/systray/internal/generated/notifier
+# github.com/canonical/starlark v0.0.0-20261013114702-d127486937f6
+## explicit; go 1.18
+github.com/canonical/starlark/internal/compile
+github.com/canonical/starlark/internal/spell
+github.com/canonical/starlark/lib/json
+github.com/canonical/starlark/resolve
+github.com/canonical/starlark/starlark
+github.com/canonical/starlark/starlarkstruct
+github.com/canonical/starlark/syntax
 # github.com/coder/websocket v1.8.17
 ## explicit; go 1.26
 github.com/coder/websocket
