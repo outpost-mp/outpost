@@ -145,6 +145,16 @@ func nodeConfigMissing(cfgPath string) bool {
 	return berr != nil
 }
 
+// absDataDir makes a data folder given as a relative path absolute. The sandbox builds its folder rules
+// from it, and a sandboxed command starts inside its workspace: relative folders would be looked up from
+// there, so the real workspace, cache and toolchains would get no rule and every command would fail.
+func absDataDir(dir string) string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return dir
+}
+
 func runNode(args []string) error {
 	fsf := flag.NewFlagSet("node", flag.ExitOnError)
 	join := fsf.String("join", "", "join token from the controller UI (first run only)")
@@ -152,6 +162,7 @@ func runNode(args []string) error {
 	name := fsf.String("name", "", "display name to register with (default: hostname)")
 	local := fsf.Bool("local", false, "built-in node run by the controller (internal)")
 	_ = fsf.Parse(args)
+	*data = absDataDir(*data)
 
 	n := &Node{dataDir: *data, workRoot: filepath.Join(*data, "work"), hbSeconds: heartbeatSeconds,
 		jobs: map[string]context.CancelFunc{}, wsLastUsed: map[string]time.Time{}, stats: newStatSampler(),

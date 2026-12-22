@@ -33,6 +33,11 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   be able to read Outpost's work folder, and a screenshot over 1 MiB (a very tall page) is not collected.
 - Sandboxed commands on Linux see only a few named devices in `/dev`. GPU tests need the node's GPU devices listed in
   `OUTPOST_SANDBOX_EXTRA_RW` (see [install.md](install.md)); this has not been tried on a real GPU node.
+- The Linux command sandbox limits which files a command can open, not which unix sockets it can connect to. In
+  basic and in strict mode a command can still connect to a socket of the node's own account outside its folders: that
+  account's D-Bus session (there while the account is logged in or has a desktop session), or `docker.sock` when the
+  account is in the docker group. Through either it could start a program outside the sandbox. Until this is closed, do
+  not put the node's account in the docker group on a machine that runs other people's commands.
 - The low-level job history (Home → Recent jobs) is kept in memory and clears on restart; tasks
   and their files are kept on disk.
 - Service install: systemd on Linux, the Outpost Node service on Windows (admin shell) and a
