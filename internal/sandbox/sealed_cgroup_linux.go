@@ -62,10 +62,15 @@ func openGroups(own string) (*SealedGroups, error) {
 	base := own
 	if filepath.Base(own) == groupNode {
 		base = filepath.Dir(own)
-	} else if own == groupMount {
-		return nil, errors.New("Outpost does not run as a service with its own cgroup")
-	} else if err := stepDown(base); err != nil {
-		return nil, fmt.Errorf("Outpost's service has no cgroup of its own; reinstall the node's service once: %w", err)
+	}
+	// Anywhere else, such as a terminal's scope, there are other people's processes to move and groups to end.
+	if !strings.HasSuffix(base, ".service") {
+		return nil, errors.New("Outpost does not run as a service of its own on this machine")
+	}
+	if base == own {
+		if err := stepDown(base); err != nil {
+			return nil, fmt.Errorf("Outpost's service has no cgroup of its own; reinstall the node's service once: %w", err)
+		}
 	}
 	g := &SealedGroups{base: base}
 	have, err := os.ReadFile(filepath.Join(base, "cgroup.controllers"))

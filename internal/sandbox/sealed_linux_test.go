@@ -49,7 +49,7 @@ func asUser(t *testing.T) (again bool) {
 		}
 		return true
 	}
-	if c := sandboxProbe(); !c.UserNetNS || !c.Root || c.ABI < minLandlock {
+	if c := sandboxProbe(); os.Getenv("OUTPOST_TEST_SEALED") == "" && (!c.UserNetNS || !c.Root || c.ABI < minLandlock) {
 		t.Skipf("this machine cannot seal off programs: %+v", c)
 	}
 	return false
@@ -191,6 +191,12 @@ func attacks() []attack {
 		{"/sys", "gone", openErr("/sys", os.O_RDONLY)},
 		{"/var/lib", "gone", openErr("/var/lib", os.O_RDONLY)},
 		{"/opt", "gone", openErr("/opt", os.O_RDONLY)},
+		{"the owner's own tools", "", func() error {
+			if l, err := os.ReadDir("/usr/local"); err == nil && len(l) > 0 {
+				return errors.New("can be seen")
+			}
+			return nil
+		}},
 		{"terminal", "gone", openErr("/dev/tty", os.O_RDWR)},
 		{"kernel log", "gone", openErr("/dev/kmsg", os.O_RDONLY)},
 		{"kernel settings", "gone", openErr("/proc/sys/kernel/core_pattern", os.O_WRONLY)},
@@ -389,6 +395,9 @@ func sealedProbe(args []string) {
 			b[i] = 1
 		}
 		fmt.Println("got it", unsafe.SliceData(b) != nil)
+	case "group":
+		b, _ := os.ReadFile("/proc/self/cgroup")
+		_, _ = os.Stdout.Write(b)
 	case "fork":
 		n := 0
 		for range 1000 {
@@ -641,7 +650,7 @@ new w.Worker('require("worker_threads").parentPort.postMessage(1)',{eval:true}).
 		}
 		path, _ = filepath.EvalSymlinks(path)
 		s := &SealedSpec{Scratch: 8 << 20, Files: 2 << 20, Dir: SealedScratch, Env: []string{"HOME=/tmp", "PATH=/usr/bin:/bin"}}
-		if !strings.HasPrefix(path, "/usr/") {
+		if !strings.HasPrefix(path, "/usr/") || strings.HasPrefix(path, "/usr/local/") {
 			s.Runtime = filepath.Dir(filepath.Dir(path))
 			path = SealedRuntime + "/bin/" + filepath.Base(path)
 		}
@@ -693,13 +702,16 @@ func TestSealedLimits(t *testing.T) {
 		return
 	}
 	g, err := OpenSealedGroups()
+	if err != nil && os.Getenv("OUTPOST_TEST_SEALED") != "" {
+		t.Fatal(err)
+	}
 	if err != nil {
 		t.Skipf("no cgroup to use: %v", err)
 	}
 	if err := TrySealed(g); err != nil {
 		t.Fatal(err)
 	}
-	for _, what := range []string{"memory", "fork"} {
+	for _, what := range []string{"memory", "fork", "group"} {
 		gr, err := g.New(fmt.Sprintf("test%d%s", os.Getpid(), what), SealedLimits{Memory: 512 << 20, Processes: 256})
 		if err != nil {
 			t.Fatal(err)
@@ -709,6 +721,9 @@ func TestSealedLimits(t *testing.T) {
 		out, _, code := runSpec(t, s, "")
 		if what == "memory" && (code == 0 || !gr.OutOfMemory()) {
 			t.Errorf("600 MB under a 512 MB limit: code %d, %s", code, out)
+		}
+		if what == "group" && out != "0::/\n" {
+			t.Errorf("it sees its cgroup as %q", out)
 		}
 		if n := 0; what == "fork" {
 			if _, _ = fmt.Sscan(out, &n); n < 50 || n > 255 {

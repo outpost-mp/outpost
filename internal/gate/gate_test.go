@@ -177,6 +177,76 @@ func TestRealTLSPassesThrough(t *testing.T) {
 	}
 }
 
+// TLS on another port is checked too; plain text and servers that speak first work.
+func TestOtherPorts(t *testing.T) {
+	srv, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	got := make(chan string, 1)
+	go func() {
+		for {
+			c, err := srv.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				_, _ = c.Write([]byte("220 hi\n"))
+				b, _ := io.ReadAll(c)
+				got <- string(b)
+			}()
+		}
+	}()
+	g := New([]Exit{{Name: "example.com", Port: 8443}}, Options{
+		lookup: func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{ip("8.8.8.8")}, nil },
+		dial: func(ctx context.Context, _ netip.AddrPort) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", srv.Addr().String())
+		},
+	})
+	defer g.Close()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Serve(0, ln)
+	evil := string(hello(sni("evil.example.net")))
+	for name, tc := range map[string]struct {
+		send  string
+		first bool // the server speaks first
+		want  string
+	}{
+		"plain text":           {"GET / HTTP/1.0\n", false, "GET / HTTP/1.0\n"},
+		"server first":         {"EHLO x\n", true, "EHLO x\n"},
+		"another site":         {evil, false, "none"},
+		"another site, waited": {evil, true, ""},
+	} {
+		c, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.first {
+			b := make([]byte, 7)
+			if _, err := io.ReadFull(c, b); err != nil || string(b) != "220 hi\n" {
+				t.Errorf("%s: %q %v", name, b, err)
+			}
+		}
+		_, _ = io.WriteString(c, tc.send)
+		_ = c.(*net.TCPConn).CloseWrite()
+		_, _ = io.Copy(io.Discard, c)
+		c.Close()
+		r := "none"
+		select {
+		case r = <-got:
+		case <-time.After(300 * time.Millisecond):
+		}
+		if r != tc.want {
+			t.Errorf("%s: the server got %q", name, r)
+		}
+	}
+}
+
 func TestAddressRule(t *testing.T) {
 	local := func() ([]netip.Prefix, error) { return prefixes("192.168.7.0/24", "2a02:1234:5::/64"), nil }
 	g := New(nil, Options{Local: local, Never: []netip.Addr{ip("10.0.0.5"), ip("8.8.4.4")}})

@@ -288,6 +288,10 @@ func sealedSetupStage() error {
 	if err := unix.Sethostname([]byte("sealed")); err != nil {
 		return fmt.Errorf("host name: %w", err)
 	}
+	// Not at the start: that would make the node's own group the top of what the space sees, not the run's.
+	if err := unix.Unshare(unix.CLONE_NEWCGROUP); err != nil {
+		return fmt.Errorf("cgroup view: %w", err)
+	}
 	if err := sealedRoot(&l); err != nil {
 		return fmt.Errorf("file tree: %w", err)
 	}
@@ -428,7 +432,8 @@ func addLoopback(a netip.Addr, n int) error {
 }
 
 // sealedSystem is what a sealed program sees of the machine: programs and libraries, and the few settings
-// they need. Nothing an owner may have put a key or a name in.
+// they need. Nothing an owner may have put a key or a name in, which is why /usr/local is covered again. The
+// list of mounts still shows where on the machine App, Runtime and Out are.
 var sealedSystem = []string{
 	"/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc/alternatives", "/etc/ld.so.cache",
 	"/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/ssl/certs", "/etc/ssl/openssl.cnf", "/etc/ssl/cert.pem",
@@ -490,6 +495,12 @@ func sealedRoot(l *sealedLayout) error {
 	for _, d := range sealedSystem {
 		if err := t.show(d); err != nil {
 			return err
+		}
+	}
+	// Owners put their own tools and settings here.
+	if st, err := os.Lstat("/usr/local"); err == nil && st.IsDir() {
+		if err := unix.Mount("tmpfs", "/usr/local", "tmpfs", 0, "mode=0755,size=4k,nr_inodes=1"); err != nil {
+			return fmt.Errorf("/usr/local: %w", err)
 		}
 	}
 	for _, m := range [][2]string{{l.App, SealedApp}, {l.Runtime, SealedRuntime}, {l.Out, SealedOut}} {

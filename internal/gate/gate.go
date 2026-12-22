@@ -7,12 +7,14 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -46,6 +48,7 @@ const (
 	maxBlocked  = 50
 	dialTimeout = 10 * time.Second
 	helloTime   = 10 * time.Second
+	speakTime   = time.Second // how long a program may take to say something before the server is let speak
 )
 
 // Options are the parts of a Gate that depend on the machine.
@@ -151,8 +154,15 @@ func (g *Gate) Serve(i int, ln net.Listener) {
 		defer g.untrack(ln)
 		for {
 			c, err := ln.Accept()
-			if err != nil {
+			if errors.Is(err, net.ErrClosed) || g.ctx.Err() != nil {
 				return
+			}
+			if err != nil { // the node is short of descriptors for a moment
+				select {
+				case <-g.ctx.Done():
+				case <-time.After(100 * time.Millisecond):
+				}
+				continue
 			}
 			g.mu.Lock()
 			g.tick()
@@ -188,16 +198,12 @@ func (g *Gate) forward(e Exit, c net.Conn) {
 		return
 	}
 	defer g.untrack(c)
-	var first []byte
-	if e.Port == 443 {
-		// Nothing leaves before the greeting names the listed site. Otherwise a listed site behind a shared
-		// front (a CDN) would be a door to every other site there.
-		_ = c.SetReadDeadline(time.Now().Add(helloTime))
-		var err error
-		if first, err = g.checkHello(e, c, false); err != nil {
-			return
-		}
-		_ = c.SetReadDeadline(time.Time{})
+	// TLS is checked on any port: nothing leaves before the greeting names the listed site. Otherwise a listed
+	// site behind a shared front (a CDN) would be an easy door to every other site there. What a program says
+	// inside TLS, or in plain text on another port, is not looked at.
+	first, isTLS, err := g.greeting(e, c)
+	if err != nil {
+		return
 	}
 	up, err := g.connect(e)
 	if err != nil {
@@ -207,10 +213,10 @@ func (g *Gate) forward(e Exit, c net.Conn) {
 		return
 	}
 	defer g.untrack(up)
-	if e.Port == 443 {
-		if _, err := up.Write(first); err != nil {
-			return
-		}
+	if _, err := up.Write(first); err != nil {
+		return
+	}
+	if isTLS {
 		if err := g.checkRetry(e, c, up); err != nil {
 			return
 		}
@@ -226,10 +232,57 @@ func (g *Gate) forward(e Exit, c net.Conn) {
 		}
 		done <- struct{}{}
 	}
-	go pipe(up, c)
+	var from net.Conn = c
+	if first == nil {
+		from = &notTLS{Conn: c}
+	}
+	go pipe(up, from)
 	go pipe(c, up)
 	<-done
 	<-done
+}
+
+// greeting reads what the program says first: a whole, checked TLS greeting or one byte of something else. On
+// a port other than 443 the server may be the one to speak first (SMTP, SSH); then it returns nothing.
+func (g *Gate) greeting(e Exit, c net.Conn) (first []byte, isTLS bool, err error) {
+	defer c.SetReadDeadline(time.Time{})
+	b := []byte{recShake}
+	if e.Port != 443 {
+		_ = c.SetReadDeadline(time.Now().Add(speakTime))
+		if _, err := io.ReadFull(c, b); errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil, false, nil
+		} else if err != nil {
+			return nil, false, err
+		}
+		if b[0] != recShake {
+			return b, false, nil
+		}
+	}
+	_ = c.SetReadDeadline(time.Now().Add(helloTime))
+	var r io.Reader = c
+	if e.Port != 443 {
+		r = io.MultiReader(bytes.NewReader(b), c)
+	}
+	first, err = g.checkHello(e, r, false)
+	return first, true, err
+}
+
+// notTLS is a connection that went on unchecked because the program said nothing at first. A TLS greeting
+// that comes after all is refused.
+type notTLS struct {
+	net.Conn
+	begun bool
+}
+
+func (c *notTLS) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 && !c.begun {
+		c.begun = true
+		if b[0] == recShake {
+			return 0, errHello
+		}
+	}
+	return n, err
 }
 
 // connect makes the real connection for an exit.

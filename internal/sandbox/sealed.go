@@ -36,7 +36,10 @@ type SealedExit struct {
 type SealedSpec struct {
 	App     string // host folder shown at SealedApp, "" for none
 	Runtime string // host folder shown at SealedRuntime, "" for none
-	Out     string // host folder shown writable at SealedOut, "" for none
+	// Out is a host folder shown writable at SealedOut, "" for none. Only the size of each file is limited, and
+	// the program can leave links, pipes and set-id files there: the caller watches the total and checks every
+	// entry with lstat before anything uses the folder.
+	Out     string
 	Exits   []SealedExit
 	Scratch int64    // size of SealedScratch in bytes
 	Files   int64    // largest file the program may write
