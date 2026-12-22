@@ -139,7 +139,7 @@ func (c *cliClient) state() (*cliState, json.RawMessage, error) {
 func findNode(nodes []cliNode, want string) (*cliNode, error) {
 	w := strings.ToLower(strings.TrimSpace(want))
 	if w == "" {
-		return nil, errors.New("name a node")
+		return nil, errors.New("name a node: outpost nodes lists them")
 	}
 	for i := range nodes {
 		if nodes[i].ID == want {
@@ -239,7 +239,7 @@ func cliNodes(args []string, out, errOut io.Writer) int {
 	}
 	st, raw, err := c.state()
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if cc.asJSON {
@@ -306,12 +306,12 @@ func cliNodeLogs(args []string, out, errOut io.Writer) int {
 	}
 	st, _, err := c.state()
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	n, err := findNode(st.Nodes, pos[0])
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliFailed
 	}
 	if !n.Online {
@@ -322,7 +322,7 @@ func cliNodeLogs(args []string, out, errOut io.Writer) int {
 	var lt LogTail
 	raw, err := c.getJSON("/api/nodes/"+url.PathEscape(n.ID)+"/logs?"+q.Encode(), &lt)
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliFailed
 	}
 	if cc.asJSON {
@@ -357,12 +357,12 @@ func cliNodeAct(verb string, args []string, out, errOut io.Writer) int {
 	}
 	st, _, err := c.state()
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	n, err := findNode(st.Nodes, pos[0])
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliFailed
 	}
 	path, body, done := "/api/nodes/"+url.PathEscape(n.ID)+"/", "{}", ""
@@ -390,7 +390,7 @@ func cliNodeAct(verb string, args []string, out, errOut io.Writer) int {
 	}
 	b, status, err := c.do("POST", path, strings.NewReader(body), "application/json")
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if status/100 != 2 {

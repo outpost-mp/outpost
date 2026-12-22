@@ -229,13 +229,13 @@ type controlStatus struct {
 func (n *Node) startControl() {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		log.Printf("tray control unavailable: %v", err)
+		log.Printf("the tray icon cannot reach this node (the node itself works): %v", explainErr(err))
 		return
 	}
 	cf := controlFile{Port: ln.Addr().(*net.TCPAddr).Port, Token: randHex(16), PID: os.Getpid()}
 	b, _ := json.Marshal(cf)
 	if err := writeFileAtomic(controlPath(n.dataDir), b, 0o600); err != nil {
-		log.Printf("tray control unavailable: %v", err)
+		log.Printf("the tray icon cannot reach this node (the node itself works): %v", explainErr(err))
 		ln.Close()
 		return
 	}
@@ -245,7 +245,7 @@ func (n *Node) startControl() {
 	// to the signed-in user whose menu bar item drives it.
 	if uid, err := strconv.Atoi(os.Getenv("OUTPOST_TRAY_UID")); err == nil && uid > 0 {
 		if err := os.Chown(controlPath(n.dataDir), uid, -1); err != nil {
-			log.Printf("tray control: handing control.json to uid %d: %v", uid, err)
+			log.Printf("tray control: handing control.json to uid %d: %v", uid, explainErr(err))
 		}
 	}
 	go func() {

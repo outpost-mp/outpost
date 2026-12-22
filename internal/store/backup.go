@@ -171,7 +171,7 @@ type chunkReader struct {
 	last bool
 }
 
-var ErrBadBackup = errors.New("wrong passphrase, or the backup is damaged or incomplete")
+var ErrBadBackup = errors.New("wrong passphrase, or the backup is damaged or incomplete: type the passphrase again, then try another copy")
 
 func (c *chunkReader) Read(p []byte) (int, error) {
 	for len(c.buf) == 0 {
@@ -212,12 +212,12 @@ func newBackupReader(r io.Reader, pass string) (io.Reader, error) {
 	br := bufio.NewReader(r)
 	hdr := make([]byte, len(backupMagic)+16+4)
 	if _, err := io.ReadFull(br, hdr); err != nil || string(hdr[:len(backupMagic)]) != backupMagic {
-		return nil, errors.New("this is not an Outpost backup")
+		return nil, errors.New("this is not an Outpost backup: pick a file made under Settings → Storage and backup")
 	}
 	salt := hdr[len(backupMagic) : len(backupMagic)+16]
 	iter := int(binary.BigEndian.Uint32(hdr[len(backupMagic)+16:]))
 	if iter < 1000 || iter > 5_000_000 {
-		return nil, errors.New("unsupported backup header")
+		return nil, errors.New("this backup has a header this version cannot read: use the Outpost version that made it, or a newer one")
 	}
 	key, err := pbkdf2.Key(sha256.New, pass, salt, iter, 32)
 	if err != nil {

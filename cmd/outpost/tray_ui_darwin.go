@@ -39,7 +39,7 @@ func macSend() {
 		return
 	}
 	if _, err := macPipe.Write(append(macUI.state(), '\n')); err != nil {
-		log.Printf("tray: helper pipe: %v", err)
+		log.Printf("tray: helper pipe: %v", explainErr(err))
 	}
 }
 
@@ -47,16 +47,16 @@ func trayRunUI(onReady func()) {
 	cmd := exec.Command("/usr/bin/osascript", "-l", "JavaScript", "-e", trayHelperScript)
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		log.Printf("tray: %v", err)
+		log.Printf("tray: %v", explainErr(err))
 		return
 	}
 	out, err := cmd.StderrPipe()
 	if err != nil {
-		log.Printf("tray: %v", err)
+		log.Printf("tray: %v", explainErr(err))
 		return
 	}
 	if err := cmd.Start(); err != nil {
-		log.Printf("tray: cannot start the menu bar helper: %v", err)
+		log.Printf("tray: cannot start the menu bar helper: %v", explainErr(err))
 		return
 	}
 	macProc = cmd
@@ -80,7 +80,7 @@ func trayRunUI(onReady func()) {
 	go func() {
 		err := cmd.Wait()
 		if err != nil {
-			log.Printf("tray: the menu bar helper stopped: %v", err)
+			log.Printf("tray: the menu bar helper stopped: %v", explainErr(err))
 		}
 		macOnce.Do(func() { close(macDone) })
 	}()

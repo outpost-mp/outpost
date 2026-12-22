@@ -77,7 +77,7 @@ func listUploads(root string) (files []uploadedFile, total int64, cut bool) {
 func (c *Controller) handleProjectArtifactList(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	files, total, cut := listUploads(p.artifactsDir())
@@ -109,7 +109,7 @@ func cleanUploadPath(dir, name string) string {
 func (c *Controller) handleProjectArtifactUpload(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	root := p.artifactsDir()
@@ -209,7 +209,7 @@ func writeUpload(dst string, in io.Reader) error {
 func (c *Controller) handleProjectArtifactFile(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	serveArtifactFile(w, r, p.artifactsDir())
@@ -220,18 +220,18 @@ func (c *Controller) handleProjectArtifactFile(w http.ResponseWriter, r *http.Re
 func serveArtifactFile(w http.ResponseWriter, r *http.Request, root string) {
 	fp, err := safeJoin(root, r.URL.Query().Get("path"))
 	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad path"})
+		writeJSON(w, 400, map[string]string{"error": "that path cannot be used: give one inside the folder, without .. parts"})
 		return
 	}
 	f, err := os.Open(fp)
 	if err != nil {
-		writeJSON(w, 404, map[string]string{"error": "no such file"})
+		writeJSON(w, 404, map[string]string{"error": gone("file")})
 		return
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() {
-		writeJSON(w, 404, map[string]string{"error": "no such file"})
+		writeJSON(w, 404, map[string]string{"error": gone("file")})
 		return
 	}
 	q := r.URL.Query()
@@ -250,7 +250,7 @@ func serveArtifactFile(w http.ResponseWriter, r *http.Request, root string) {
 // serveDocText answers with a document's text (PDF, Office, OpenDocument, RTF, EPUB, a zip listing, CSV), for the viewer.
 func serveDocText(w http.ResponseWriter, name string, f *os.File, size int64) {
 	if docKind(name) == "" {
-		writeJSON(w, 400, map[string]string{"error": "not a document"})
+		writeJSON(w, 400, map[string]string{"error": "that is not a document Outpost can show: download it instead"})
 		return
 	}
 	if size > maxDocBytes {
@@ -278,7 +278,7 @@ func serveDocText(w http.ResponseWriter, name string, f *os.File, size int64) {
 func (c *Controller) handleProjectArtifactDelete(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	n, err := removeUnder(p.artifactsDir(), r.URL.Query().Get("path"))
@@ -295,7 +295,7 @@ func removeUnder(root, rel string) (int, error) {
 	rel = strings.Trim(rel, "/")
 	fp, err := safeJoin(root, rel)
 	if err != nil || filepath.Clean(fp) == filepath.Clean(root) {
-		return 0, fmt.Errorf("bad path")
+		return 0, fmt.Errorf("that path cannot be used: give one inside the folder, without .. parts")
 	}
 	st, err := os.Lstat(fp)
 	if err != nil {
@@ -327,7 +327,7 @@ func removeUnder(root, rel string) (int, error) {
 func (c *Controller) handleTaskArtifactDelete(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	rel := strings.Trim(r.URL.Query().Get("path"), "/")

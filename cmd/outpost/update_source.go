@@ -134,7 +134,7 @@ func parseUpdateSource(in, kind string) (updSource, error) {
 		return defaultSource(), nil
 	}
 	if !validHostKind(kind) {
-		return updSource{}, errors.New("unknown server type")
+		return updSource{}, errors.New("unknown server type: pick GitHub, GitLab or Gitea")
 	}
 	scheme, hostGiven := "https", false
 	if m := srcSSHRe.FindStringSubmatch(s); m != nil {
@@ -300,7 +300,7 @@ func sameOrigin(raw, origin string) bool {
 func updClient() *http.Client {
 	return &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
-			return errors.New("too many redirects")
+			return errors.New("too many redirects: use the final address")
 		}
 		if via[0].URL.Scheme == "https" && req.URL.Scheme != "https" {
 			return errors.New("refusing a redirect from https to http")

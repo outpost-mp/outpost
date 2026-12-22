@@ -58,7 +58,7 @@ func (n *Node) currentSD() *sdRuntimeRecord {
 func (n *Node) installSDRuntime(ri RuntimeInstall) {
 	op := "runtime.sd"
 	fail := func(format string, a ...any) {
-		msg := fmt.Sprintf(format, a...)
+		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("stable-diffusion.cpp %s %s: %s", ri.Build, ri.Variant, msg)
 		n.opStatus(op, ri.Variant, "failed", 0, ri.Bytes, msg)
 	}
@@ -276,7 +276,7 @@ func (m *sdMgr) ensure(ctx context.Context, spec GenSpec, modelDir string) error
 	m.stop()
 	rt := m.n.currentSD()
 	if rt == nil {
-		return errors.New("stable-diffusion.cpp is not installed on this node yet")
+		return errors.New("stable-diffusion.cpp is not installed on this node yet: making an image from the Images page installs it")
 	}
 	port, err := freePort()
 	if err != nil {
@@ -353,7 +353,7 @@ func (m *sdMgr) waitReady(ctx context.Context, timeout time.Duration) error {
 		case <-time.After(time.Second):
 		}
 	}
-	return errors.New("timed out waiting for sd-server to load the model")
+	return errors.New("timed out waiting for sd-server to load the model: it may be too big for this node, so try a smaller one")
 }
 
 // idleLoop stops the server after sdIdleAfter without work, freeing GPU memory.
@@ -454,7 +454,7 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 		return
 	}
 	if spec.Kind != genImage && spec.Kind != genVideo {
-		res.Status, res.Error = "failed", errf("bad_request", false, "this node version cannot make a %q", spec.Kind)
+		res.Status, res.Error = "failed", errf("bad_request", false, "this node's Outpost cannot make a %q: update it on the Nodes page", spec.Kind)
 		return
 	}
 	if !strings.HasPrefix(spec.Dir, "img-") || !validName(spec.Dir) {
@@ -463,7 +463,7 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 	}
 	man, err := n.modelManifest(spec.Dir)
 	if err != nil {
-		res.Status, res.Error = "failed", errf("model_missing", true, "model %s is not on this node", spec.Dir)
+		res.Status, res.Error = "failed", errf("model_missing", true, "model %s is not on this node: load it from the Models page, which copies it there", spec.Dir)
 		return
 	}
 	have := map[string]bool{}
@@ -495,11 +495,11 @@ func (n *Node) runGenerate(ctx context.Context, jd JobDispatch, res *JobResult, 
 		}
 		// Take the GPU from the chat model; it loads again on its next request.
 		if _, err := n.llama.unloadNow("making room for an image model"); err != nil && !errors.Is(err, errUnloadNothing) && !errors.Is(err, errUnloadPooled) {
-			res.Status, res.Error = "failed", errf("busy", true, "cannot free GPU memory: %v", err)
+			res.Status, res.Error = "failed", errf("busy", true, "the graphics memory could not be freed (%v): unload the node's model, then try again", err)
 			return
 		}
 		if err := n.verifyModel(spec.Dir); err != nil {
-			res.Status, res.Error = "failed", errf("model_corrupt", false, "model %s failed its integrity check: %v", spec.Dir, err)
+			res.Status, res.Error = "failed", errf("model_corrupt", false, "model %s failed its integrity check: %v. Load it again to copy a good one", spec.Dir, err)
 			return
 		}
 	}
@@ -588,7 +588,7 @@ func (m *sdMgr) generateExt(ctx context.Context, jobID string, n *Node, spec Gen
 		ID string `json:"id"`
 	}
 	if json.Unmarshal(b, &sub) != nil || sub.ID == "" {
-		return nil, "", errf("gen_failed", true, "sd-server gave no job id")
+		return nil, "", errf("gen_failed", true, "sd-server gave no answer Outpost can use: try again")
 	}
 	seq, lastStep := 0, -1
 	cancel := func() {
@@ -621,17 +621,17 @@ func (m *sdMgr) generateExt(ctx context.Context, jobID string, n *Node, spec Gen
 		}
 		var st sdJobStatus
 		if json.Unmarshal(raw, &st) != nil {
-			return nil, "", errf("gen_failed", true, "unreadable answer from sd-server")
+			return nil, "", errf("gen_failed", true, "sd-server gave an answer that cannot be read: try again")
 		}
 		switch st.Status {
 		case "completed":
 			if spec.Kind == genVideo {
 				if st.Result == nil || st.Result.B64 == "" {
-					return nil, "", errf("gen_failed", true, "sd-server returned no video")
+					return nil, "", errf("gen_failed", true, "sd-server returned no video: try again, or a smaller size or fewer frames")
 				}
 				vid, err := base64.StdEncoding.DecodeString(st.Result.B64)
 				if err != nil || len(vid) == 0 {
-					return nil, "", errf("gen_failed", true, "sd-server returned an unreadable video")
+					return nil, "", errf("gen_failed", true, "sd-server returned a video that cannot be read: try again")
 				}
 				if f := st.Result.OutputFormat; f != "" {
 					ext = genExt(genVideo, f)
@@ -639,11 +639,11 @@ func (m *sdMgr) generateExt(ctx context.Context, jobID string, n *Node, spec Gen
 				return vid, ext, nil
 			}
 			if st.Result == nil || len(st.Result.Images) == 0 {
-				return nil, "", errf("gen_failed", true, "sd-server returned no image")
+				return nil, "", errf("gen_failed", true, "sd-server returned no image: try again, or a smaller size")
 			}
 			img, err := base64.StdEncoding.DecodeString(st.Result.Images[0].B64)
 			if err != nil || len(img) == 0 {
-				return nil, "", errf("gen_failed", true, "sd-server returned an unreadable image")
+				return nil, "", errf("gen_failed", true, "sd-server returned an image that cannot be read: try again")
 			}
 			return img, ext, nil
 		case "failed", "cancelled":
@@ -680,7 +680,7 @@ func (n *Node) collectGenerated(dir, jobID string) ([]FileEntry, *ErrInfo) {
 		}
 	}
 	if st == nil {
-		return nil, errf("collect_failed", true, "no result was written")
+		return nil, errf("collect_failed", true, "no result was written: check the node's free disk space, then try again")
 	}
 	if st.Size() <= sdInlineMax {
 		data, err := os.ReadFile(filepath.Join(dir, name))

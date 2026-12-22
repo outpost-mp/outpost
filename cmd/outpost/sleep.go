@@ -294,7 +294,7 @@ func (c *Controller) wakeAsleep(ids []string) bool {
 		err := c.wakeNode(id)
 		switch {
 		case err != nil:
-			log.Printf("waking sleeping node %s: %v", id, err)
+			log.Printf("waking sleeping node %s: %v", id, explainErr(err))
 			c.mu.Lock()
 			c.wakeTryLocked(id, now) // the wait still ends after wakeGrace, with "did not wake"
 			if c.woken == nil {

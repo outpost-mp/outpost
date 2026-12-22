@@ -247,7 +247,7 @@ func (c *Controller) nodeShell(id string) string {
 
 func (t *Task) saveShot(name string, data []byte) error {
 	if !isPNG(data) {
-		return errors.New("the browser produced no screenshot (files over 1 MiB are not collected, so a very large page can fail)")
+		return errors.New("the browser produced no screenshot: the page may be too large (images over 1 MiB are not brought back), so try a smaller window")
 	}
 	return os.WriteFile(filepath.Join(t.shotsDir(), name), data, 0o644)
 }
@@ -473,7 +473,7 @@ func validateMockupPlan(p *Plan) error {
 func (c *Controller) handlePickVariant(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {
@@ -511,12 +511,12 @@ func (c *Controller) handlePickVariant(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleTaskShot(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	raw, err := os.ReadFile(filepath.Join(t.shotsDir(), filepath.Base(r.URL.Query().Get("name"))))
 	if err != nil || !isPNG(raw) {
-		writeJSON(w, 404, map[string]string{"error": "no such screenshot"})
+		writeJSON(w, 404, map[string]string{"error": gone("screenshot")})
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")

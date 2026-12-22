@@ -46,7 +46,7 @@ func trayDetachConsole(dataDir string) {
 func trayWatcherPresent() bool {
 	conn, err := dbus.SessionBus()
 	if err != nil {
-		log.Printf("tray: no desktop session bus: %v", err)
+		log.Printf("tray: no desktop session bus: %v", explainErr(err))
 		return false
 	}
 	var has bool

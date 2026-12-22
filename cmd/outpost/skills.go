@@ -395,7 +395,7 @@ func (c *Controller) skillDB() *skillStore {
 		}
 		if err != nil && !os.IsNotExist(err) { // keep the damaged index for a person to look at, rather than overwrite it with the next save
 			bad := p + ".damaged-" + time.Now().Format("20060102-150405")
-			log.Printf("skills: %s could not be read (%v); moved to %s and starting with no skills (version files are kept)", p, err, bad)
+			log.Printf("skills: %s could not be read (%v); moved to %s and starting with no skills (version files are kept)", p, explainErr(err), bad)
 			if os.Rename(p, bad) != nil {
 				s.loaded = false // could not move it: try again next time, and never write over it
 			}

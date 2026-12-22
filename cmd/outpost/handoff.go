@@ -115,7 +115,7 @@ func (t *Task) taskPatch(round int) (string, int) {
 func (c *Controller) handleTaskPatch(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	round, _ := strconv.Atoi(r.URL.Query().Get("round"))
@@ -287,11 +287,11 @@ var handoffFiles = []struct{ path, head string }{
 func (c *Controller) handleTaskHandoff(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	if !t.idle() {
-		writeJSON(w, 409, map[string]string{"error": "wait until the task has stopped"})
+		writeJSON(w, 409, map[string]string{"error": "the task is still working: press Stop, or wait until it has finished"})
 		return
 	}
 	patch, nfiles := t.taskPatch(0)

@@ -158,7 +158,7 @@ func TestNodeRestartMessages(t *testing.T) {
 		t.Fatal(e)
 	}
 	n.restarting = true
-	if e := n.updatingErrLocked(); e.Message != "node is restarting" || !isNodeProblem(e) {
+	if e := n.updatingErrLocked(); e.Message != "the node is restarting: try again in a minute" || !isNodeProblem(e) {
 		t.Fatal(e)
 	}
 }

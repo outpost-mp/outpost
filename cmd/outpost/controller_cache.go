@@ -45,11 +45,11 @@ func (c *Controller) handleClearPackageStore(w http.ResponseWriter, r *http.Requ
 	n, nc := c.nodes[id], c.conns[id]
 	c.mu.Unlock()
 	if n == nil || nc == nil {
-		writeJSON(w, 409, map[string]string{"error": "the node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	}
 	if n.Hello == nil || !slices.Contains(n.Hello.Features, "cache.scope") {
-		writeJSON(w, 409, map[string]string{"error": "update this node first"})
+		writeJSON(w, 409, map[string]string{"error": "this node runs an older Outpost that cannot do this: update it on the Nodes page first"})
 		return
 	}
 	if err := nc.send("cache.clear", struct{}{}); err != nil {

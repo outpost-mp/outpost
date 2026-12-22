@@ -138,13 +138,13 @@ func (c *Controller) superviseLocalNode(ctx context.Context, m *localNodeMgr, do
 	defer close(done)
 	exe, err := os.Executable()
 	if err != nil {
-		log.Printf("built-in node: cannot find this program: %v", err)
+		log.Printf("built-in node: cannot find this program: %v", explainErr(err))
 		return
 	}
 	backoff := time.Second
 	for ctx.Err() == nil && c.localNodeOn() {
 		if _, err := c.ensureLocalNodeRec(); err != nil {
-			log.Printf("built-in node: %v", err)
+			log.Printf("the built-in node is not running: %v", explainErr(err))
 		} else {
 			started := time.Now()
 			c.runLocalNodeOnce(ctx, m, exe)
@@ -169,11 +169,11 @@ func (c *Controller) runLocalNodeOnce(ctx context.Context, m *localNodeMgr, exe 
 	cmd.Env = append(os.Environ(), "OUTPOST_LOG_FILE="+filepath.Join(dir, "node.log"), "OUTPOST_CHILD=")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		log.Printf("built-in node: %v", err)
+		log.Printf("the built-in node is not running: %v", explainErr(err))
 		return
 	}
 	if err := cmd.Start(); err != nil {
-		log.Printf("built-in node: could not start: %v", err)
+		log.Printf("built-in node: could not start: %v", explainErr(err))
 		return
 	}
 	log.Printf("built-in node started (pid %d)", cmd.Process.Pid)

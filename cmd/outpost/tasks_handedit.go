@@ -17,7 +17,7 @@ import (
 func (c *Controller) handleSaveTaskFile(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {
@@ -30,7 +30,7 @@ func (c *Controller) handleSaveTaskFile(w http.ResponseWriter, r *http.Request) 
 	}
 	rel := cleanRel(req.Path)
 	if _, err := safeJoin(t.repoDir(), rel); err != nil || rel == "" || inGitDir(rel) {
-		writeJSON(w, 400, map[string]string{"error": "bad path"})
+		writeJSON(w, 400, map[string]string{"error": "that path cannot be used: give one inside the folder, without .. parts"})
 		return
 	}
 	if len(req.Content) > maxRepoFileSize || !utf8.ValidString(req.Content) {
@@ -38,7 +38,7 @@ func (c *Controller) handleSaveTaskFile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !t.idle() {
-		writeJSON(w, 409, map[string]string{"error": "wait until the task has stopped"})
+		writeJSON(w, 409, map[string]string{"error": "the task is still working: press Stop, or wait until it has finished"})
 		return
 	}
 	t.mu.Lock()

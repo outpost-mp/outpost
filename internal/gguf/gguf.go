@@ -358,10 +358,10 @@ func readHeader(r io.Reader, wantTensors bool) (*header, error) {
 		if g.err != nil {
 			return nil, g.err
 		}
-		return nil, errors.New("not a GGUF file")
+		return nil, errors.New("not a GGUF file: it may be damaged or another kind of model, so download it again or pick the .gguf file")
 	}
 	if v := g.u32(); v < 2 && g.err == nil {
-		return nil, fmt.Errorf("gguf version %d is not supported", v)
+		return nil, fmt.Errorf("GGUF version %d is not supported: download a newer conversion of the model", v)
 	}
 	ntensors := g.u64()
 	n := g.u64()

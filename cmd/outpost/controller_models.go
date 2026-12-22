@@ -470,7 +470,7 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 		AllowLocal bool   `json:"allow_local"` // the address may be on the local network
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	m := &ModelRec{Added: time.Now(), Ctx: 8192, Storage: "direct"}
@@ -494,7 +494,7 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 			m.Name = strings.ToLower(repo[strings.Index(repo, "/")+1:])
 		}
 	} else if req.Format != "" {
-		writeJSON(w, 400, map[string]string{"error": "unknown model format"})
+		writeJSON(w, 400, map[string]string{"error": "unknown model format: Outpost takes GGUF files, or Hugging Face folders for vLLM"})
 		return
 	} else if req.URL != "" {
 		if err := c.prepareURLModel(r.Context(), m, req.URL, req.SHA256, req.Name, req.AllowLocal); err != nil {
@@ -510,7 +510,7 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if ce == nil {
-			writeJSON(w, 400, map[string]string{"error": "unknown catalog entry"})
+			writeJSON(w, 400, map[string]string{"error": "that model is no longer in the catalog: reload the page and pick another"})
 			return
 		}
 		m.Name, m.Label, m.Repo, m.Ctx = ce.ID, ce.Label, ce.Repo, ce.Ctx
@@ -545,7 +545,7 @@ func (c *Controller) handleAddModel(w http.ResponseWriter, r *http.Request) {
 		m.Label = req.Repo + " · " + path.Base(req.Files[0])
 	}
 	if !validName(m.Name) {
-		writeJSON(w, 400, map[string]string{"error": "invalid model name"})
+		writeJSON(w, 400, map[string]string{"error": "that model name cannot be used: use letters, digits, dots, dashes and underscores"})
 		return
 	}
 	c.mu.Lock()
@@ -584,13 +584,13 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 			c.mu.Unlock() // paused or replaced: the partial files stay, nothing is reported
 			return
 		}
-		m.Status, m.Error = "failed", err.Error()
+		m.Status, m.Error = "failed", explainErr(err)
 		if ctx.Err() != nil {
 			m.Error = "cancelled"
 		}
 		c.saveModelLocked(m)
 		c.mu.Unlock()
-		log.Printf("model %s download failed: %v", m.Name, err)
+		log.Printf("model %s download failed: %v", m.Name, explainErr(err))
 		if ctx.Err() == nil {
 			go c.deliverNotification("model_failed", "Model download failed", fmt.Sprintf("%s could not be downloaded to the controller: %v. Retry on the Models page.", m.Name, err), "")
 		}
@@ -668,7 +668,7 @@ func (c *Controller) downloadModel(ctx context.Context, m *ModelRec, gen int) {
 			return
 		}
 		if resp.StatusCode != 200 {
-			fail(fmt.Errorf("%s: %s for %s", srcName(base), resp.Status, f))
+			fail(fmt.Errorf("%s: %s for %s", srcName(base), httpSays(resp.StatusCode), f))
 			return
 		}
 		sizes[i] = resp.ContentLength
@@ -745,7 +745,7 @@ func hfURLAt(base, repo, file string) string {
 var downloadStallTimeout = 2 * time.Minute
 
 // errDownloadStalled is the cause set when the stall timer cancels an attempt.
-var errDownloadStalled = errors.New("no data received")
+var errDownloadStalled = errors.New("no data received: the connection may be blocked or stalled, so try again")
 
 // downloadResumable downloads url to dst (via dst.part) and returns its SHA-256.
 // It retries with a Range request after a network error or a stall; the retry
@@ -771,7 +771,7 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 	}
 	finish := func() (string, error) {
 		if size > 0 && have != size {
-			return "", fmt.Errorf("size mismatch (%d of %d bytes)", have, size)
+			return "", fmt.Errorf("the download stopped early (%d of %d bytes): click Retry", have, size)
 		}
 		progress(have)
 		if err := os.Rename(part, dst); err != nil {
@@ -802,7 +802,7 @@ func downloadResumable(ctx context.Context, client *http.Client, u, token, dst s
 		if attempt >= 5 {
 			return "", err
 		}
-		log.Printf("download %s: %v; retrying", path.Base(dst), err)
+		log.Printf("download %s: %v; retrying", path.Base(dst), explainErr(err))
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
@@ -915,7 +915,7 @@ func (c *Controller) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 	if !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such model"})
+		writeJSON(w, 404, map[string]string{"error": gone("model")})
 		return
 	}
 	c.removeShareDownload(m, run) // a model Outpost downloaded into a network folder; found ones are left there
@@ -1037,7 +1037,7 @@ func (c *Controller) handleHFFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		writeJSON(w, 502, map[string]string{"error": srcName(base) + ": " + resp.Status})
+		writeJSON(w, 502, map[string]string{"error": srcName(base) + ": " + httpSays(resp.StatusCode)})
 		return
 	}
 	var tree []struct {
@@ -1046,7 +1046,7 @@ func (c *Controller) handleHFFiles(w http.ResponseWriter, r *http.Request) {
 		Size int64  `json:"size"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&tree); err != nil {
-		writeJSON(w, 502, map[string]string{"error": srcName(base) + ": unexpected answer"})
+		writeJSON(w, 502, map[string]string{"error": srcName(base) + " gave an answer Outpost cannot read: try again later"})
 		return
 	}
 	type group struct {
@@ -1129,7 +1129,7 @@ func hfWantSums(ctx context.Context, base, repo, token string, files []string) [
 	out := make([]string, len(files))
 	tree, err := hfTree(ctx, base, repo, token)
 	if err != nil {
-		log.Printf("model checksums for %s not checked: %v", repo, err)
+		log.Printf("the checksums of %s could not be looked up, so its files were not compared with them: %v", repo, explainErr(err))
 		return out
 	}
 	by := map[string]string{}

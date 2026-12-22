@@ -126,7 +126,7 @@ func (c *Controller) handleStorageClearRuns(w http.ResponseWriter, r *http.Reque
 	if req.ID != "" {
 		ch := c.getChat(req.ID)
 		if ch == nil {
-			writeJSON(w, 404, map[string]string{"error": "no such chat"})
+			writeJSON(w, 404, map[string]string{"error": gone("chat")})
 			return
 		}
 		targets = []*Chat{ch}

@@ -25,6 +25,6 @@ func (c *Controller) decideSetupWizard() {
 		c.settings.SetupWizard = wizardDue
 	}
 	if err := c.saveSettingsLocked(); err != nil {
-		log.Printf("settings: %v", err)
+		log.Printf("settings: %v", explainErr(err))
 	}
 }

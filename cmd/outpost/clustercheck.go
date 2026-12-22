@@ -64,7 +64,7 @@ func (c *Controller) handleStartClusterCheck(w http.ResponseWriter, r *http.Requ
 	c.check.mu.Lock()
 	if c.check.Running {
 		c.check.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "a check is already running"})
+		writeJSON(w, 409, map[string]string{"error": "a check is already running: wait for it to finish"})
 		return
 	}
 	c.check.Running, c.check.Started, c.check.Ended = true, time.Now(), nil

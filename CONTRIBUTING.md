@@ -30,6 +30,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 
 | Prefix or file | What lives there |
 | --- | --- |
+| `explain.go` | Error texts: advice for system and network causes, the answers many routes share (rules in `docs/DESIGN.md` section 8) |
 | `main.go`, `proto.go` | Commands and usage, TLS and fingerprint pinning, the wire types between controller and node, `const Version` (the base only; CI stamps the real one) |
 | `controller.go`, `controller_*.go` | The controller: routes (`runController`), state and persistence, node WebSocket hub (`controller_nodehub.go`), models and runtimes, updates (`controller_update.go`, `controller_ghupdate.go`), pooling, TLS swap, the one-paste installer (`controller_install.go`) |
 | `controller_auth.go`, `sessions.go`, `users.go`, `userdata.go`, `trustedproxy.go` | Sign-in, lockout, sessions, API tokens, accounts and roles. `userdata.go` decides which route a plain user may call (`scopeRule`); anything not listed there is refused |

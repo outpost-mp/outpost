@@ -185,7 +185,7 @@ func inspectBinary(path string) (platform, version string, err error) {
 		}
 		f.Close()
 	} else {
-		return "", "", errors.New("not a Linux, macOS or Windows executable")
+		return "", "", errors.New("not a Linux, macOS or Windows program: upload one of the files from an Outpost release")
 	}
 	if goarch == "" {
 		return "", "", fmt.Errorf("unsupported CPU architecture for %s", goos)
@@ -198,7 +198,7 @@ func inspectBinary(path string) (platform, version string, err error) {
 	// this pattern that lives in the binary itself never matches.
 	m := buildInfoRe.FindSubmatch(data)
 	if m == nil {
-		return "", "", errors.New("this is not an Outpost binary (or it is older than 0.2.0)")
+		return "", "", errors.New("this is not an Outpost program (or it is older than 0.2.0): upload one of the files from an Outpost release")
 	}
 	return platformKey(goos, goarch), string(m[1]), nil
 }
@@ -232,7 +232,7 @@ func installRelease(src, agentDir, version, wantSHA string) (string, error) {
 		got, _, err := fileSHA256(tmp)
 		if err != nil || !strings.EqualFold(got, wantSHA) {
 			os.Remove(tmp)
-			return "", errf("checksum_mismatch", true, "downloaded binary failed sha256 check")
+			return "", errf("checksum_mismatch", true, "the downloaded release is damaged (its SHA-256 differs) and was not installed: try again")
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -443,10 +443,10 @@ func prepareRollback(agentDir, version string) (agentCopy, error) {
 		}
 	}
 	if target == nil {
-		return agentCopy{}, fmt.Errorf("version %s is not installed on this machine", version)
+		return agentCopy{}, fmt.Errorf("version %s is not kept on this machine, so there is nothing to go back to", version)
 	}
 	if compareVersions(version, Version) >= 0 {
-		return agentCopy{}, fmt.Errorf("%s is not older than the running %s", version, Version)
+		return agentCopy{}, fmt.Errorf("%s is not older than the running %s: use Update instead", version, Version)
 	}
 	if err := os.MkdirAll(heldDir(agentDir), 0o755); err != nil {
 		return agentCopy{}, err

@@ -293,7 +293,7 @@ func runStep(ctx context.Context, dir string, env []string, name string, args ..
 func (v *vllmMgr) install(ei EngineInstall) {
 	const op = "engine"
 	if err := v.doInstall(ei); err != nil {
-		log.Printf("vllm install: %v", err)
+		log.Printf("vLLM was not installed: %v", explainErr(err))
 		v.n.opStatus(op, engineVLLM, "failed", 0, 0, err.Error())
 		return
 	}
@@ -358,7 +358,7 @@ func (v *vllmMgr) doInstall(ei EngineInstall) error {
 			return nil
 		}
 		if !fatal {
-			log.Printf("vllm install: %s failed (%v), going on: %s", what, err, out)
+			log.Printf("vllm install: %s failed (%v), going on: %s", what, explainErr(err), out)
 			return nil
 		}
 		os.RemoveAll(dir)
@@ -681,7 +681,7 @@ func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
 	v.opMu.Lock()
 	defer v.opMu.Unlock()
 	fail := func(format string, a ...any) {
-		msg := fmt.Sprintf(format, a...)
+		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("load %s (vLLM): %s", ml.Name, msg)
 		v.mu.Lock()
 		v.lastErr = msg
@@ -710,12 +710,12 @@ func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
 	}
 	rec, engineDir := v.installed()
 	if rec == nil {
-		fail("vLLM is not installed on this node")
+		fail("vLLM is not installed on this node: install it from the node's details")
 		return
 	}
 	m, err := n.modelManifest(ml.Name)
 	if err != nil {
-		fail("model %s is not on this node", ml.Name)
+		fail("model %s is not on this node: load it from the Models page, which copies it there", ml.Name)
 		return
 	}
 	if !isHFModel(m.Files) {
@@ -727,13 +727,13 @@ func (v *vllmMgr) load(ml ModelLoad, ticket, llamaTicket int) {
 		return
 	}
 	if _, _, busy, _ := n.llama.status(); busy > 0 || v.busyNow() > 0 {
-		fail("inference is running; try again when the node is idle")
+		fail("the model is answering a request: try again when the node is idle")
 		return
 	}
 	done := n.markModelBusy(ml.Name) // the clean-up leaves the folder alone while vLLM starts from it
 	defer done()
 	if err := n.verifyModel(ml.Name); err != nil {
-		fail("model %s failed its integrity check: %v", ml.Name, err)
+		fail("model %s failed its integrity check: %v. Load it again to copy a good one", ml.Name, err)
 		return
 	}
 	if replaced() { // the check of a large folder takes a while
@@ -816,7 +816,7 @@ func (v *vllmMgr) lastError() string {
 func (v *vllmMgr) run(ml ModelLoad, ticket int, rec vllmInstalled, engineDir string, frac float64, cards int) error {
 	n := v.n
 	setErr := func(format string, a ...any) error {
-		msg := fmt.Sprintf(format, a...)
+		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("load %s (vLLM %s): %s", ml.Name, rec.Version, msg)
 		v.mu.Lock()
 		v.lastErr = msg
@@ -1104,11 +1104,11 @@ func (v *vllmMgr) chat(ctx context.Context, spec InferenceSpec, emit func(reason
 	model, ready, port, key := v.model, v.ready, v.port, v.key
 	if model == "" || !ready {
 		v.mu.Unlock()
-		return nil, errf("inference_unavailable", true, "the vLLM model is not ready")
+		return nil, errf("inference_unavailable", true, "the vLLM model is not ready: it may still be loading, so try again in a few minutes")
 	}
 	if spec.Model != "" && spec.Model != model {
 		v.mu.Unlock()
-		return nil, errf("model_missing", true, "node serves %s, not %s", model, spec.Model)
+		return nil, errf("model_missing", true, "the node serves %s, not %s: load it there, or pick a node that has it", model, spec.Model)
 	}
 	v.busy++
 	v.lastUsed = time.Now()

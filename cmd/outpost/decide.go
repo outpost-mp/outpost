@@ -89,7 +89,7 @@ var (
 	decideWarming   sync.Map // node id -> struct{}: one background copy of the model per node
 )
 
-var errDecideNotReady = errors.New("the decision model is not on a node yet")
+var errDecideNotReady = errors.New("the decision model is not on a node yet: it is copied there first, so try again in a few minutes")
 
 // decideMinBuild is the first llama.cpp build whose server runs Nemotron 3.5 Decision (2026-12-12).
 const decideMinBuild = 13209
@@ -149,7 +149,7 @@ func (c *Controller) Decide(ctx context.Context, state, instructions string, opt
 	m := c.decideModelLocked()
 	c.mu.Unlock()
 	if m == nil {
-		return nil, errors.New("no decision model in the library")
+		return nil, errors.New("no decision model in the library: add one on the Models page first")
 	}
 	spec := DecideSpec{Model: m.Name, State: state, Instructions: instructions, Options: options}
 	if bad := checkDecideSpec(spec); bad != "" {
@@ -327,13 +327,13 @@ func (c *Controller) startRouteDecision(p *Project, ch *Chat) {
 			case errors.Is(err, errDecideNotReady):
 			case errors.Is(err, context.DeadlineExceeded):
 				// too slow this time (a cold start, another chat deciding): no pick, and a pause after several in a row
-				log.Printf("routing model: no pick for chat %s: %v", ch.ID, err)
+				log.Printf("routing model: no pick for chat %s: %v", ch.ID, explainErr(err))
 				decideTooSlow()
 			case errors.As(err, &ei) && ei.Code == "bad_request":
 				// this message was too long: no pick
-				log.Printf("routing model: no pick for chat %s: %v", ch.ID, err)
+				log.Printf("routing model: no pick for chat %s: %v", ch.ID, explainErr(err))
 			default:
-				log.Printf("routing model: no pick for chat %s: %v", ch.ID, err)
+				log.Printf("routing model: no pick for chat %s: %v", ch.ID, explainErr(err))
 				decideCoolDown()
 			}
 			return

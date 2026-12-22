@@ -123,7 +123,7 @@ func pdfTextSafe(data []byte) (string, int, error) {
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return "", 0, errors.New("the PDF took too long to read and was stopped")
+			return "", 0, errors.New("the PDF took too long to read and was stopped: split it into smaller files")
 		}
 		return "", 0, fmt.Errorf("the PDF could not be read (%v)", err)
 	}
@@ -132,7 +132,7 @@ func pdfTextSafe(data []byte) (string, int, error) {
 		return "", 0, errors.New(errPDFTooBig)
 	}
 	if err := json.Unmarshal(out.buf, &res); err != nil {
-		return "", 0, errors.New("the PDF could not be read")
+		return "", 0, errors.New("the PDF could not be read: print it to a new PDF and attach that")
 	}
 	if res.Err != "" {
 		return "", res.Pages, errors.New(res.Err)

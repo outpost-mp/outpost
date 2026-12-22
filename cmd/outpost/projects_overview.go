@@ -79,7 +79,7 @@ func clip(s string, n int) string {
 func (c *Controller) handleProjectOverview(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	me := c.me(r).ID

@@ -84,7 +84,7 @@ func (c *Controller) ensureUV(ctx context.Context, goos, goarch string) (*GoRec,
 	}
 	if uvFileSum(dst) != pin.sha256 {
 		os.Remove(dst)
-		return nil, fmt.Errorf("%s failed its SHA-256 check", pin.file)
+		return nil, fmt.Errorf("%s failed its SHA-256 check, so it was thrown away: try again", pin.file)
 	}
 	st, err := os.Stat(dst)
 	if err != nil {

@@ -395,7 +395,7 @@ func (c *Controller) openPullRequest(ctx context.Context, p *Project, request, t
 	case resp.StatusCode == 422 && strings.Contains(string(b), "already exists"):
 		return "", nil // the push updated the existing pull request
 	}
-	return "", fmt.Errorf("GitHub answered %d: %s", resp.StatusCode, firstLine(strings.ReplaceAll(string(b), token, "***"), 200))
+	return "", fmt.Errorf("GitHub answered %s: %s", httpSays(resp.StatusCode), firstLine(strings.ReplaceAll(string(b), token, "***"), 200))
 }
 
 var scpHost = regexp.MustCompile(`^(?:[^@/]+@)?([^:/]+):`)

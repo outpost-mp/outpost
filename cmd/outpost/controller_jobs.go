@@ -19,7 +19,7 @@ func (c *Controller) dispatchJob(nodeID string, job *JobDispatch, command string
 	nc := c.conns[nodeID]
 	if !ok || nc == nil {
 		c.mu.Unlock()
-		return nil, errors.New("node is offline")
+		return nil, errors.New(msgNodeOffline)
 	}
 	if job.JobID == "" {
 		job.JobID = newID("job")

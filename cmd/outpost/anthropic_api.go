@@ -28,7 +28,7 @@ func (c *Controller) anthropicRoutes(mux *http.ServeMux) {
 }
 
 func antError(w http.ResponseWriter, status int, typ, msg string) {
-	writeJSON(w, status, map[string]any{"type": "error", "error": map[string]any{"type": typ, "message": msg}})
+	writeJSON(w, status, map[string]any{"type": "error", "error": map[string]any{"type": typ, "message": advised(msg)}})
 }
 
 type antBlock struct {
@@ -271,7 +271,7 @@ func (c *Controller) handleAnthropicMessages(w http.ResponseWriter, r *http.Requ
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		antError(w, 500, "api_error", "streaming not supported")
+		antError(w, 500, "api_error", "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost")
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")

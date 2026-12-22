@@ -203,7 +203,7 @@ func (n *Node) saveSpecVerdict(key string, v specVerdict) {
 	}
 	n.specMu.Unlock()
 	if err != nil {
-		log.Printf("speed check for faster replies: saving the result: %v", err)
+		log.Printf("speed check for faster replies: saving the result: %v", explainErr(err))
 	}
 	go n.resendHello()
 }
@@ -328,7 +328,7 @@ func (l *llamaMgr) specTrial(rt *runtimeRecord, plain ModelLoad, modelPath, op s
 		if errors.Is(err, errSuperseded) {
 			return plain, epoch, err
 		}
-		log.Printf("load %s: speed check for faster replies skipped: %v", plain.Name, err)
+		log.Printf("load %s: speed check for faster replies skipped: %v", plain.Name, explainErr(err))
 		return plain, epoch, nil
 	}
 	// back to the plain load, whatever happened
@@ -349,7 +349,7 @@ func (l *llamaMgr) specTrial(rt *runtimeRecord, plain ModelLoad, modelPath, op s
 		if errors.Is(err, errSuperseded) {
 			return plain, epoch, err
 		}
-		log.Printf("load %s: %s did not start (%v); using the plain load", plain.Name, typ, err)
+		log.Printf("load %s: %s did not start (%v); using the plain load", plain.Name, typ, explainErr(err))
 		n.saveSpecVerdict(key, specVerdict{Model: plain.Name, Type: typ, Note: specNoStart, Build: rt.Build, At: time.Now()})
 		return restorePlain(epoch)
 	}
@@ -358,7 +358,7 @@ func (l *llamaMgr) specTrial(rt *runtimeRecord, plain ModelLoad, modelPath, op s
 		if errors.Is(err, errSuperseded) {
 			return plain, epoch, err
 		}
-		log.Printf("load %s: speed check for faster replies stopped: %v", plain.Name, err)
+		log.Printf("load %s: speed check for faster replies stopped: %v", plain.Name, explainErr(err))
 		return restorePlain(epoch)
 	}
 	v := specVerdict{Model: plain.Name, Type: typ, Keep: specKeep(plainTPS, specTPS), SpecTPS: mean(specTPS), PlainTPS: mean(plainTPS), Build: rt.Build, At: time.Now()}

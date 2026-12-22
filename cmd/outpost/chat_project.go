@@ -121,7 +121,7 @@ func (c *Controller) migrateProjectChat(p *Project, fresh bool) *Chat {
 	p.ConvChatID = id
 	p.mu.Unlock()
 	if err := p.save(); err != nil {
-		log.Printf("project %s: could not save the conversation link: %v", p.Name, err)
+		log.Printf("project %s: could not save the conversation link: %v", p.Name, explainErr(err))
 	}
 	return ch
 }
@@ -191,7 +191,7 @@ func (c *Controller) projectConvChatFor(p *Project, uid string, create bool) *Ch
 	p.MemberChats[uid] = ch.ID
 	p.mu.Unlock()
 	if err := p.save(); err != nil {
-		log.Printf("project %s: could not save a member's conversation link: %v", p.Name, err)
+		log.Printf("project %s: could not save a member's conversation link: %v", p.Name, explainErr(err))
 	}
 	return ch
 }

@@ -71,7 +71,7 @@ func ciGet(ctx context.Context, token, rawURL string, out any) error {
 		return errCIUnreadable
 	}
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("GitHub answered %d", resp.StatusCode)
+		return fmt.Errorf("GitHub answered %s", httpSays(resp.StatusCode))
 	}
 	if out == nil {
 		return nil

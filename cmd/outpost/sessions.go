@@ -106,7 +106,7 @@ func (c *Controller) loadSessions() {
 	}
 	// Written in place, not in the background: the tokens may only be removed once the hashes are on disk.
 	if err := writeFileAtomic(c.sessionsPath(), c.encodeSessionsLocked(), 0o600); err != nil {
-		log.Printf("sessions: could not save them hashed, trying again at the next sign-in or start: %v", err)
+		log.Printf("sessions: could not save them hashed, trying again at the next sign-in or start: %v", explainErr(err))
 		return
 	}
 	c.dropTokenFiles()
@@ -126,7 +126,7 @@ func (c *Controller) dropTokenFiles() {
 	aside, _ := filepath.Glob(filepath.Join(c.dataDir, ".before-restore-*", "sessions.json*"))
 	for _, p := range append(append(copies, aside...), c.oldSessionMetaPath()) {
 		if err := os.Remove(p); err != nil {
-			log.Printf("sessions: could not remove %s, which holds sign-ins from an older version: %v", p, err)
+			log.Printf("sessions: could not remove %s, which holds sign-ins from an older version: %v", p, explainErr(err))
 			return
 		}
 	}

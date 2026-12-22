@@ -102,7 +102,7 @@ func (s *nodeService) loop(stop <-chan struct{}) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
 		job := newKillOnCloseJob()
 		if err := cmd.Start(); err != nil {
-			log.Printf("service: starting the node: %v", err)
+			log.Printf("service: the node could not be started: %v", explainErr(err))
 			job.close() // nothing was started in it; without this each failed start kept a handle open
 		} else {
 			job.add(cmd)
@@ -122,7 +122,7 @@ func (s *nodeService) loop(stop <-chan struct{}) {
 				if errors.As(err, &ee) && ee.ExitCode() == relaunchExitCode {
 					continue // an update was installed; start the newest copy
 				}
-				log.Printf("service: node exited: %v", err)
+				log.Printf("service: node exited: %v", explainErr(err))
 			}
 		}
 		select {

@@ -80,7 +80,7 @@ func ggufFilesIn(dir string) []ModelFile {
 func (n *Node) adoptModel(name string) {
 	op := "model.adopt"
 	fail := func(format string, a ...any) {
-		msg := fmt.Sprintf(format, a...)
+		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("adopt %s: %s", name, msg)
 		n.opStatus(op, name, "failed", 0, 0, msg)
 	}

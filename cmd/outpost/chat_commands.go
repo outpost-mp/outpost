@@ -136,7 +136,7 @@ func (c *Controller) runCommand(r *http.Request, ch *Chat, text string) string {
 func (c *Controller) handleChatCommand(w http.ResponseWriter, r *http.Request) {
 	ch := c.getChat(r.PathValue("id"))
 	if ch == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	var req struct {
@@ -147,7 +147,7 @@ func (c *Controller) handleChatCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !c.appendCommand(r, ch, req.Text) {
-		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
+		writeJSON(w, 409, map[string]string{"error": "an answer is still being written: wait for it, or press Stop first"})
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})

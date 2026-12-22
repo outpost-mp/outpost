@@ -58,7 +58,7 @@ func (n *Node) pushModel(mp ModelPush) {
 	}
 	var badPeers []string
 	fail := func(format string, a ...any) {
-		msg := fmt.Sprintf(format, a...)
+		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("model %s: %s", mp.Name, msg)
 		st := OpStatus{Op: op, Target: mp.Name, State: "failed", BytesTotal: total, Error: msg, BadPeers: badPeers}
 		_ = n.send("node.op_status", st)

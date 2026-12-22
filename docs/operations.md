@@ -428,7 +428,7 @@ Those last things are done by Outpost itself, not by the model program, which is
 **Uptime monitors.** `GET /healthz` needs no login and returns `{"ok":true,"nodes_online":N,"tasks_active":M}`
 (503 while the controller is shutting down). It shows counts only: no names, versions or addresses.
 
-**Prometheus and Grafana.** `GET /metrics` returns cluster state in the Prometheus text format: nodes known and online, tasks by status, and for each node whether it is up, its CPU, RAM, GPU use, GPU memory and temperature, running jobs, requests in flight, whether it is paused and which model is loaded. Unlike `/healthz` it needs a login, because node and model names are in it: use an admin account's full-access API token (Settings → API tokens). A token limited to chat, images, MCP or run commands, or a plain user, is refused. It holds nothing about chats, tasks or people. Example scrape config:
+**Prometheus and Grafana.** `GET /metrics` returns cluster state in the Prometheus text format: nodes known and online, tasks by status, and for each node whether it is up, its CPU, RAM, GPU use, GPU memory and temperature, running jobs, requests in flight, whether it is paused and which model is loaded. Unlike `/healthz` it needs a login, because node and model names are in it: use an admin account's full-access API token (Settings → Security and tokens). A token limited to chat, images, MCP or run commands, or a plain user, is refused. It holds nothing about chats, tasks or people. Example scrape config:
 
 ```yaml
 scrape_configs:

@@ -62,7 +62,7 @@ func (f *rpcForward) pipe(in net.Conn) {
 	defer in.Close()
 	out, err := transfer.DialStream(f.peer.Addr, f.peer.Fingerprint, f.peer.Token, 10*time.Second)
 	if err != nil {
-		log.Printf("pooling: cannot reach the helper at %s over TLS: %v", f.peer.Addr, err)
+		log.Printf("pooling: cannot reach the helper at %s over TLS: %v", f.peer.Addr, explainErr(err))
 		return
 	}
 	defer out.Close()

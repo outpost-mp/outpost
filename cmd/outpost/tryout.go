@@ -126,7 +126,7 @@ func (c *Controller) handleTryoutStart(w http.ResponseWriter, r *http.Request) {
 		Count int    `json:"count"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if req.Count <= 0 {
@@ -192,7 +192,7 @@ func (c *Controller) tryoutOne(ctx context.Context, t *Tryout, i int, node strin
 	st.mu.Unlock()
 	got, err := c.acquireNodeWhere(ctx, node, nil, nil, chatWait)
 	if err != nil {
-		c.tryoutUpdate(t, i, func(s *TryoutSide) { s.Status, s.Error = compareStatus(ctx, err), err.Error() })
+		c.tryoutUpdate(t, i, func(s *TryoutSide) { s.Status, s.Error = compareStatus(ctx, err), explainErr(err) })
 		return
 	}
 	defer c.releaseNode(got)
@@ -205,7 +205,7 @@ func (c *Controller) tryoutOne(ctx context.Context, t *Tryout, i int, node strin
 	}, Params: InferenceParams{MaxTokens: maxOut}}, "Try-out", chatTimeout)
 	c.tryoutUpdate(t, i, func(s *TryoutSide) {
 		if err != nil {
-			s.Status, s.Error = compareStatus(ctx, err), err.Error()
+			s.Status, s.Error = compareStatus(ctx, err), explainErr(err)
 			if s.Status == "stopped" {
 				s.Error = "stopped"
 			}

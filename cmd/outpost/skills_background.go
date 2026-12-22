@@ -149,7 +149,7 @@ func (c *Controller) bgStore() *bgStore {
 		s.path, s.edits, s.loaded = p, map[string]bgEdit{}, true
 		if b, err := os.ReadFile(p); err == nil {
 			if err := json.Unmarshal(b, &s.edits); err != nil {
-				log.Printf("background skills: %s could not be read (%v); using the defaults", p, err)
+				log.Printf("background skills: %s could not be read (%v); using the defaults", p, explainErr(err))
 				s.edits = map[string]bgEdit{}
 			}
 		}
@@ -776,7 +776,7 @@ func (c *Controller) bgRoutes(mux *http.ServeMux) {
 func (c *Controller) handleBgEdit(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if bgSkillByName(name) == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such background skill"})
+		writeJSON(w, 404, map[string]string{"error": gone("background skill")})
 		return
 	}
 	var req struct {
@@ -785,7 +785,7 @@ func (c *Controller) handleBgEdit(w http.ResponseWriter, r *http.Request) {
 		Reset bool    `json:"reset"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if req.Text != nil {

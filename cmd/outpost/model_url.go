@@ -84,7 +84,7 @@ func probeURL(ctx context.Context, client *http.Client, raw string) (urlProbeRes
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
-		return urlProbeResult{}, fmt.Errorf("%s: %s", u.Host, resp.Status)
+		return urlProbeResult{}, fmt.Errorf("%s: %s", u.Host, httpSays(resp.StatusCode))
 	}
 	var size int64
 	if resp.StatusCode == http.StatusPartialContent {
@@ -166,7 +166,7 @@ func (c *Controller) handleURLCheck(w http.ResponseWriter, r *http.Request) {
 		AllowLocal bool   `json:"allow_local"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	parts, err := probeModelURL(r.Context(), urlClient(req.AllowLocal), req.URL)

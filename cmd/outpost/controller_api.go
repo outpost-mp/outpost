@@ -58,7 +58,7 @@ func (c *Controller) saveNodesLocked() {
 	}
 	if err != nil {
 		// Losing this file loses every node's key: say so instead of failing silently.
-		log.Printf("saving the node list failed (the last saved copy is kept): %v", err)
+		log.Printf("saving the node list failed (the last saved copy is kept): %v", explainErr(err))
 	}
 }
 
@@ -102,7 +102,7 @@ func hashSecret(salt, secret string) string {
 func writeJSONGzip(w http.ResponseWriter, r *http.Request, code int, v any) {
 	b, err := json.Marshal(v)
 	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": "encoding the answer failed"})
+		writeJSON(w, 500, map[string]string{"error": "the controller could not write its answer: see its log for the reason"})
 		return
 	}
 	writeBytesGzip(w, r, code, b)
@@ -129,7 +129,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(explainBody(v))
 }
 
 // ---- UI API ----
@@ -200,7 +200,7 @@ func (c *Controller) stateJSON(u *User) []byte {
 	defer c.mu.Unlock()
 	b, err := json.Marshal(c.stateFor(u, c.stateViewLocked(snaps)))
 	if err != nil {
-		log.Printf("encoding the cluster state failed: %v", err)
+		log.Printf("encoding the cluster state failed: %v", explainErr(err))
 		return []byte("{}")
 	}
 	return b
@@ -414,7 +414,7 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 		ModelControl *string    `json:"model_control"` // "auto" or "manual": sets chat_switch and task_models together (placement.go)
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if req.Hours != nil {
@@ -461,7 +461,7 @@ func (c *Controller) handleNodeSettings(w http.ResponseWriter, r *http.Request) 
 	n, ok := c.nodes[id]
 	if !ok {
 		c.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "no such node"})
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	}
 	if req.StorageGB != nil {
@@ -568,7 +568,7 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	c.forgetNodeEvents(id)
 	if !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such node"})
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	}
 	if nc != nil {
@@ -592,7 +592,7 @@ func (c *Controller) handleNewJob(w http.ResponseWriter, r *http.Request) {
 		TimeoutS  int    `json:"timeout_s"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || strings.TrimSpace(req.Command) == "" {
-		writeJSON(w, 400, map[string]string{"error": "command required"})
+		writeJSON(w, 400, map[string]string{"error": "type a command to run"})
 		return
 	}
 	c.mu.Lock()
@@ -600,17 +600,17 @@ func (c *Controller) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	nc := c.conns[id]
 	if !ok || nc == nil {
 		c.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	}
 	if !n.ExecEnabled {
 		c.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "exec is disabled on this node; enable it first"})
+		writeJSON(w, 409, map[string]string{"error": "this node does not allow commands: turn on Allow commands in its details on the Nodes page first"})
 		return
 	}
 	if c.runningLocked(id) >= c.effectiveMaxLocked(n) {
 		c.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "node is busy (at its job limit)"})
+		writeJSON(w, 409, map[string]string{"error": "the node is busy (at its job limit): try again when a job ends, or raise the limit in its details"})
 		return
 	}
 	argv := shellArgv(n.Hello, req.Command)
@@ -684,11 +684,11 @@ func (c *Controller) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 	if !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such job"})
+		writeJSON(w, 404, map[string]string{"error": gone("job")})
 		return
 	}
 	if err != nil {
-		writeJSON(w, 500, map[string]string{"error": "encoding the answer failed"})
+		writeJSON(w, 500, map[string]string{"error": "the controller could not write its answer: see its log for the reason"})
 		return
 	}
 	writeBytesGzip(w, r, 200, b)
@@ -703,7 +703,7 @@ func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 	if !ok || nc == nil {
-		writeJSON(w, 409, map[string]string{"error": "job or node not available"})
+		writeJSON(w, 409, map[string]string{"error": "the job has ended or its node is offline, so it cannot be stopped"})
 		return
 	}
 	_ = nc.send("job.cancel", JobCancel{JobID: j.ID, Reason: "user"})

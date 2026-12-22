@@ -59,7 +59,7 @@ func (t *Task) editTargetLocked(id string) (idx, from int, errMsg string) {
 func (c *Controller) handleEditMessage(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {

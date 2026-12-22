@@ -33,7 +33,7 @@ func keepAwake() {
 		start := time.Now()
 		err := exec.Command(bin, "-i", "-w", pid).Run()
 		if !logged || time.Since(start) > time.Hour {
-			log.Printf("keep awake: caffeinate stopped (%v); starting it again", err)
+			log.Printf("keep awake: caffeinate stopped (%v); starting it again", explainErr(err))
 			logged = true
 		}
 		time.Sleep(time.Minute)

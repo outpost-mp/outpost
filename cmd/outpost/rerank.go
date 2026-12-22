@@ -72,7 +72,7 @@ var rerankNodeLocks sync.Map // node id -> chan struct{} (size 1, so a waiting s
 // rerankWarming keeps one background copy of the model per node going.
 var rerankWarming sync.Map // node id -> struct{}
 
-var errRerankNotReady = errors.New("the reranker is not on a node yet")
+var errRerankNotReady = errors.New("the reranker is not on a node yet: it is copied there first, so try again in a few minutes")
 
 // Rerank scores the passages against the question on a node that already has the reranker. When no node has it
 // yet, the model is copied to one in the background (so the next search can use it) and errRerankNotReady returns
@@ -85,7 +85,7 @@ func (c *Controller) Rerank(ctx context.Context, query string, docs []string) ([
 	m := c.rerankModelLocked()
 	c.mu.Unlock()
 	if m == nil {
-		return nil, errors.New("no reranker model in the library")
+		return nil, errors.New("no reranker model in the library: add one on the Models page first")
 	}
 	id, err := c.auxNode(m, "job.rerank")
 	if err != nil {

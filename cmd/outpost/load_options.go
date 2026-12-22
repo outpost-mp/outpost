@@ -166,7 +166,7 @@ func (c *Controller) handleLoadOptions(w http.ResponseWriter, r *http.Request) {
 		_, known := c.nodes[id]
 		c.mu.Unlock()
 		if !known {
-			writeJSON(w, 404, map[string]string{"error": "unknown node"})
+			writeJSON(w, 404, map[string]string{"error": gone("node")})
 			return
 		}
 	}

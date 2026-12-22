@@ -118,7 +118,7 @@ func (c *Controller) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		Color string `json:"color"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	name := cleanGroupName(req.Name)
@@ -168,7 +168,7 @@ func (c *Controller) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		Position *int    `json:"position"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	c.groupMu.Lock()
@@ -180,7 +180,7 @@ func (c *Controller) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if idx < 0 {
-		writeJSON(w, 404, map[string]string{"error": "no such group"})
+		writeJSON(w, 404, map[string]string{"error": gone("group")})
 		return
 	}
 	old := append([]Group{}, c.groups...)
@@ -201,7 +201,7 @@ func (c *Controller) handleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Color != nil {
 		if !validGroupColor(*req.Color) {
-			writeJSON(w, 400, map[string]string{"error": "unknown colour"})
+			writeJSON(w, 400, map[string]string{"error": "that is not one of the group colors: pick one from the list"})
 			return
 		}
 		g.Color = *req.Color
@@ -248,7 +248,7 @@ func (c *Controller) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	if idx < 0 {
 		c.groupMu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "no such group"})
+		writeJSON(w, 404, map[string]string{"error": gone("group")})
 		return
 	}
 	old := append([]Group{}, c.groups...)
@@ -295,7 +295,7 @@ func (c *Controller) handleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 	ch := c.getChat(r.PathValue("id"))
 	if ch == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	var req struct {
@@ -307,7 +307,7 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		Archived *bool `json:"archived"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if req.Project != nil {
@@ -315,18 +315,18 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		req.Project = &v
 	}
 	if req.Project != nil && *req.Project != "" && !c.canUseProject(c.me(r), *req.Project) {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	if req.Group != nil && *req.Group != "" && !c.groupExists(c.me(r).ID, *req.Group) {
-		writeJSON(w, 400, map[string]string{"error": "no such group"})
+		writeJSON(w, 400, map[string]string{"error": gone("group")})
 		return
 	}
 	title := ""
 	if req.Title != nil {
 		title = cleanGroupName(*req.Title)
 		if title == "" {
-			writeJSON(w, 400, map[string]string{"error": "the name cannot be empty"})
+			writeJSON(w, 400, map[string]string{"error": "the name cannot be empty: type one"})
 			return
 		}
 	}
@@ -431,7 +431,7 @@ func (c *Controller) unlinkProjectChat(projectID, chatID string) {
 		return
 	}
 	if err := p.save(); err != nil {
-		log.Printf("project %s: could not save after its chat was moved out: %v", projectID, err)
+		log.Printf("project %s: could not save after its chat was moved out: %v", projectID, explainErr(err))
 	}
 }
 

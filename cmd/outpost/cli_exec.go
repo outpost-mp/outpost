@@ -36,12 +36,12 @@ func cliExec(args []string, out, errOut io.Writer) int {
 	}
 	st, _, err := c.state()
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	n, err := findNode(st.Nodes, pos[0])
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliFailed
 	}
 	// The node runs the line through its own shell (sh -c, or PowerShell on Windows), as the Nodes page does. One
@@ -62,7 +62,7 @@ func cliExec(args []string, out, errOut io.Writer) int {
 	body, _ := json.Marshal(map[string]any{"command": command, "timeout_s": int((*timeout + time.Second - 1) / time.Second)})
 	b, status, err := c.do("POST", "/api/nodes/"+url.PathEscape(n.ID)+"/jobs", strings.NewReader(string(body)), "application/json")
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if status/100 != 2 {
@@ -102,7 +102,7 @@ func (c *cliClient) followJob(id string, poll time.Duration, intr <-chan os.Sign
 		var j cliJob
 		if _, err := c.getJSON("/api/jobs/"+url.PathEscape(id), &j); err != nil {
 			if failures++; failures >= waitMaxFailures {
-				fmt.Fprintln(errOut, "error:", err)
+				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 		} else {
@@ -188,7 +188,7 @@ func cliSpending(args []string, out, errOut io.Writer) int {
 	}
 	raw, err := c.getJSON(path, &v)
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if cc.asJSON {
@@ -247,7 +247,7 @@ func cliUpdates(args []string, out, errOut io.Writer) int {
 	}
 	raw, err := c.getJSON("/api/state", &st)
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if cc.asJSON {

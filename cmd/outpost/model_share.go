@@ -285,7 +285,7 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, trun
 		return nil, nil, false, err
 	}
 	if !st.IsDir() {
-		return nil, nil, false, errors.New("not a folder")
+		return nil, nil, false, errors.New("that is not a folder: give the path of a folder")
 	}
 	sizes = map[string]int64{}
 	seen := 0
@@ -362,7 +362,7 @@ func (c *Controller) scanShare(sh ModelShare) {
 		case errors.Is(err, fs.ErrNotExist):
 			st.State, st.finds, st.sizes, st.Models, st.Error = "missing", nil, nil, 0, "the folder does not exist; is the share mounted?"
 		default:
-			st.State, st.finds, st.sizes, st.Models, st.Error = "error", nil, nil, 0, err.Error()
+			st.State, st.finds, st.sizes, st.Models, st.Error = "error", nil, nil, 0, explainErr(err)
 		}
 	}
 	s.mu.Unlock()
@@ -402,7 +402,7 @@ func (c *Controller) scanAllShares() {
 	s.mu.Lock()
 	for _, st := range s.status {
 		if st.busy && st.State != "slow" && time.Since(st.started) >= shareScanWait {
-			st.State, st.Error = "slow", "the folder is not responding"
+			st.State, st.Error = "slow", "the folder is not responding: check that its server is on and the share is mounted on the controller"
 		}
 	}
 	s.mu.Unlock()
@@ -648,7 +648,7 @@ func shareWithin(limit time.Duration, f func() error) error {
 	case err := <-res:
 		return err
 	case <-time.After(limit):
-		return errors.New("the folder is not responding")
+		return errors.New("the folder is not responding: check that its server is on and the share is mounted on the controller")
 	}
 }
 
@@ -690,7 +690,7 @@ func adoptShareRootMark(sh ModelShare) {
 		return
 	}
 	if err := shareMarkRoot(sh.Path); err != nil {
-		log.Printf("network folder %s: could not write %s: %v", sh.Name, shareRootMark, err)
+		log.Printf("network folder %s: could not write %s: %v", sh.Name, shareRootMark, explainErr(err))
 		return
 	}
 	log.Printf("network folder %s: marked as the download folder (%s)", sh.Name, shareRootMark)
@@ -874,7 +874,7 @@ func (c *Controller) removeShareDownload(m *ModelRec, run chan struct{}) {
 		}
 		os.Remove(filepath.Join(dir, shareDownloadMark))
 		if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("removing %s from network folder: %v (other files are left there)", m.Name, err)
+			log.Printf("removing %s from network folder: %v (other files are left there)", m.Name, explainErr(err))
 		}
 	}()
 }
@@ -896,7 +896,7 @@ func shareWritable(dir string) error {
 	case err := <-res:
 		return err
 	case <-time.After(10 * time.Second):
-		return errors.New("the folder is not responding")
+		return errors.New("the folder is not responding: check that its server is on and the share is mounted on the controller")
 	}
 }
 
@@ -907,13 +907,13 @@ func (c *Controller) handleShareUpdate(w http.ResponseWriter, r *http.Request) {
 		Downloads *bool `json:"downloads"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	id := r.PathValue("id")
 	root := c.shareRoot(id)
 	if root == "" {
-		writeJSON(w, 404, map[string]string{"error": "no such folder"})
+		writeJSON(w, 404, map[string]string{"error": gone("folder")})
 		return
 	}
 	if req.Downloads != nil && *req.Downloads {
@@ -980,7 +980,7 @@ func (c *Controller) handleShares(w http.ResponseWriter, r *http.Request) {
 			Name string `json:"name"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-			writeJSON(w, 400, map[string]string{"error": "bad json"})
+			writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 			return
 		}
 		c.mu.Lock()
@@ -1015,7 +1015,7 @@ func (c *Controller) handleShares(w http.ResponseWriter, r *http.Request) {
 		}
 		if !found {
 			c.mu.Unlock()
-			writeJSON(w, 404, map[string]string{"error": "no such folder"})
+			writeJSON(w, 404, map[string]string{"error": gone("folder")})
 			return
 		}
 		c.settings.ModelShares = keep

@@ -466,12 +466,12 @@ func (c *Controller) handleUpdateProject(w http.ResponseWriter, r *http.Request)
 	}
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	var req projectReq
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	p.mu.Lock()
@@ -542,7 +542,7 @@ func (c *Controller) handleDeleteProject(w http.ResponseWriter, r *http.Request)
 	}
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	archive := r.URL.Query().Get("artifacts") == "archive"
@@ -646,7 +646,7 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 	}
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	var req struct {
@@ -654,7 +654,7 @@ func (c *Controller) handleDuplicateProject(w http.ResponseWriter, r *http.Reque
 	}
 	if r.Body != nil {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-			writeJSON(w, 400, map[string]string{"error": "bad request"})
+			writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 			return
 		}
 	}
@@ -724,7 +724,7 @@ func copyName(name string) string {
 func (c *Controller) handleDownloadProject(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	// A file of this request's own: two downloads at once used to share download.zip and damage each other.

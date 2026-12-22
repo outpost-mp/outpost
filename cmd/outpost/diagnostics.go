@@ -98,7 +98,7 @@ func (c *Controller) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	if err := c.writeDiagnostics(w, opt); err != nil {
-		log.Printf("diagnostics: %v", err)
+		log.Printf("the diagnostics file is incomplete: %v", explainErr(err))
 	}
 }
 

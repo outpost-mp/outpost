@@ -170,17 +170,17 @@ func (c *Controller) checkPlannerVision(planner, orModel string) error {
 func (c *Controller) handleTaskImage(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	raw, err := os.ReadFile(filepath.Join(t.imagesDir(), filepath.Base(r.URL.Query().Get("name"))))
 	if err != nil {
-		writeJSON(w, 404, map[string]string{"error": "no such image"})
+		writeJSON(w, 404, map[string]string{"error": gone("image")})
 		return
 	}
 	media := http.DetectContentType(raw)
 	if _, ok := imageExt[media]; !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such image"})
+		writeJSON(w, 404, map[string]string{"error": gone("image")})
 		return
 	}
 	w.Header().Set("Content-Type", media)

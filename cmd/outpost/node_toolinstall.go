@@ -281,7 +281,7 @@ func (n *Node) installTool(ti ToolInstall) {
 	const op = "toolchain"
 	name := installableTools[ti.Tool]
 	fail := func(hint, format string, a ...any) {
-		msg := fmt.Sprintf(format, a...)
+		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("toolchain %s %s: %s", ti.Tool, ti.Version, msg)
 		st := OpStatus{Op: op, Target: ti.Tool, State: "failed", BytesTotal: ti.Bytes, Error: msg, Hint: hint}
 		_ = n.send("node.op_status", st)
@@ -344,7 +344,7 @@ func (n *Node) installTool(ti ToolInstall) {
 			n.opStatus(op, ti.Tool, "installing", 0, 0, "")
 			log.Printf("chromium misses %s; fetching them as .deb files into %s", strings.Join(libs, ", "), stage)
 			if err := installChromeLibsLocal(stage); err != nil {
-				log.Printf("chromium libraries: %v", err)
+				log.Printf("the libraries Chromium needs were not fetched: %v", explainErr(err))
 			}
 			test = toolTestPath(ti.Tool, stage)
 			ver, ok = toolVersion(test, toolSpecFor(ti.Tool))

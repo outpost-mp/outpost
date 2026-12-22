@@ -206,7 +206,7 @@ func OpenRouterLabel(model string) string {
 // the same way CallClaude does it.
 func CallOpenRouter(ctx context.Context, key, model string, req Request) (*Response, error) {
 	if key == "" {
-		return nil, errors.New("no OpenRouter API key; add one in Settings")
+		return nil, errors.New("no OpenRouter API key: add one in Settings, or pick a planner on your nodes")
 	}
 	if model == "" {
 		return nil, errors.New("no OpenRouter model chosen; pick one in Settings")

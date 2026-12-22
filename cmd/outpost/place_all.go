@@ -211,8 +211,8 @@ func (c *Controller) handleBestAllApply(w http.ResponseWriter, r *http.Request) 
 	for _, plan := range plans {
 		go func(plan *chatLoadPlan) {
 			if err := c.runChatLoad(context.Background(), plan); err != nil {
-				log.Printf("node %s: cluster Pick best: load %s failed: %v", plan.Node, plan.Model, err)
-				c.setNodeOp(plan.Node, OpStatus{Op: "model.load", Target: plan.Model, State: "failed", Error: err.Error()})
+				log.Printf("node %s: cluster Pick best: load %s failed: %v", plan.Node, plan.Model, explainErr(err))
+				c.setNodeOp(plan.Node, OpStatus{Op: "model.load", Target: plan.Model, State: "failed", Error: explainErr(err)})
 			}
 		}(plan)
 	}

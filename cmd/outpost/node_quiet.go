@@ -100,7 +100,7 @@ func (n *Node) saveNetLockState(on bool) {
 		v = "1"
 	}
 	if err := os.WriteFile(n.netLockFile(), []byte(v+"\n"), 0o600); err != nil {
-		log.Printf("could not save the Phoning home setting: %v", err)
+		log.Printf("could not save the Phoning home setting: %v", explainErr(err))
 	}
 }
 

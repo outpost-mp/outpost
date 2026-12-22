@@ -98,7 +98,7 @@ type nodeConn struct {
 
 func (nc *nodeConn) send(typ string, body any) error {
 	if nc.conn == nil {
-		return errors.New("node connection is not open")
+		return errors.New("node connection is not open: it may be restarting, so try again in a minute")
 	}
 	b, err := newEnvelope(typ, body)
 	if err != nil {
@@ -317,7 +317,7 @@ func runController(args []string) error {
 		// Exit with the "quit" code: the service unit does not restart on it (RestartPreventExitStatus), so the
 		// message is read once instead of scrolling past every 3 seconds.
 		fmt.Fprintln(os.Stderr, "outpost: "+err.Error())
-		log.Printf("refusing to start: %v", err)
+		log.Printf("refusing to start: %v", explainErr(err))
 		// Under the Windows launcher 75 would mean "start the newest copy again" (a tight loop), so use its quit code.
 		os.Exit(quitCode())
 	}
