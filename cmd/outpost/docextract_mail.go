@@ -201,19 +201,32 @@ func msgProps(f *oleFile, kids []int) msgPropSet {
 	return p
 }
 
-func (p msgPropSet) raw(key string) ([]byte, bool) {
+// Limits on what one .msg property may give. A directory entry costs 128 bytes of the file and may name any
+// stream, so hundreds of entries can all point at the one large stream: each property is read only up to the
+// size its kind can use.
+const (
+	msgMaxName     = 1024           // bytes of one attachment name (512 characters; file names end at 255)
+	msgMaxNames    = 32 << 10       // characters of attachment names listed from one message
+	msgMaxHeader   = 64 << 10       // bytes of From, To, Cc or Subject
+	msgMaxBody     = 8 * maxDocText // bytes of the plain text body: more than the text kept from one document
+	msgMaxHTMLBody = maxMailPart    // bytes of the HTML body, as for one part of an .eml
+)
+
+// raw returns at most the first limit bytes of a property's stream.
+func (p msgPropSet) raw(key string, limit int) ([]byte, bool) {
 	i, ok := p.idx[key]
 	if !ok {
 		return nil, false
 	}
-	return p.f.streamAt(i), true
+	return p.f.streamAtMax(i, limit), true
 }
 
-func msgString(p msgPropSet, id string) string {
-	if b, ok := p.raw(id + "001F"); ok {
+// msgString returns a string property, read from at most the first limit bytes of its stream.
+func msgString(p msgPropSet, id string, limit int) string {
+	if b, ok := p.raw(id+"001F", limit&^1); ok {
 		return strings.TrimRight(decodeUTF16LE(b), "\x00")
 	}
-	if b, ok := p.raw(id + "001E"); ok {
+	if b, ok := p.raw(id+"001E", limit); ok {
 		return strings.TrimRight(decode1252(bytes.TrimRight(b, "\x00")), "\x00")
 	}
 	return ""
@@ -258,10 +271,10 @@ func msgText(data []byte) (string, error) {
 	if len(root.idx) == 0 {
 		return "", errors.New("not an Outlook message (no message properties)")
 	}
-	from := msgString(root, "0C1A")
-	addr := msgString(root, "5D01") // the sender's SMTP address; 0C1F may be an Exchange path instead
+	from := msgString(root, "0C1A", msgMaxHeader)
+	addr := msgString(root, "5D01", msgMaxHeader) // the sender's SMTP address; 0C1F may be an Exchange path instead
 	if addr == "" {
-		if a := msgString(root, "0C1F"); strings.Contains(a, "@") {
+		if a := msgString(root, "0C1F", msgMaxHeader); strings.Contains(a, "@") {
 			addr = a
 		}
 	}
@@ -269,6 +282,7 @@ func msgText(data []byte) (string, error) {
 		from = strings.TrimSpace(from + " <" + addr + ">")
 	}
 	var attach []string
+	named := 0  // bytes of attachment names kept
 	walked := 0 // directory entries visited in attachment storages: a damaged tree can share one subtree between many
 	for _, c := range top {
 		e := f.entries[c]
@@ -276,29 +290,30 @@ func msgText(data []byte) (string, error) {
 			continue
 		}
 		kids := f.children(c)
-		if walked += len(kids); walked > len(f.entries)+64 || len(attach) >= 500 {
+		if walked += len(kids); walked > len(f.entries)+64 || len(attach) >= 500 || named > msgMaxNames {
 			break
 		}
 		p := msgProps(f, kids)
-		name := msgString(p, "3707") // long file name, then short, then display name
+		name := msgString(p, "3707", msgMaxName) // long file name, then short, then display name
 		if name == "" {
-			name = msgString(p, "3704")
+			name = msgString(p, "3704", msgMaxName)
 		}
 		if name == "" {
-			name = msgString(p, "3001")
+			name = msgString(p, "3001", msgMaxName)
 		}
 		if name == "" {
 			name = "unnamed attachment"
 		}
 		attach = append(attach, name)
+		named += len(name)
 	}
 	var b strings.Builder
-	mailHead(&b, from, msgString(root, "0E04"), msgString(root, "0E03"), msgTime(f, top, 0x0039, 0x0E06), msgString(root, "0037"), attach)
-	body := msgString(root, "1000")
+	mailHead(&b, from, msgString(root, "0E04", msgMaxHeader), msgString(root, "0E03", msgMaxHeader), msgTime(f, top, 0x0039, 0x0E06), msgString(root, "0037", msgMaxHeader), attach)
+	body := msgString(root, "1000", msgMaxBody)
 	if strings.TrimSpace(body) == "" {
-		h := msgString(root, "1013")
+		h := msgString(root, "1013", msgMaxHTMLBody)
 		if h == "" {
-			b, _ := root.raw("10130102")
+			b, _ := root.raw("10130102", msgMaxHTMLBody)
 			h = string(b) // HTML body as bytes, in the message's code page (UTF-8 in practice)
 		}
 		body = htmlToText(strings.ToValidUTF8(h, ""))

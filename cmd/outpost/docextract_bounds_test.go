@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"runtime"
 	"strconv"
 	"strings"
@@ -230,5 +231,64 @@ func TestSmallXMLPartsAreRefusedWhenHuge(t *testing.T) {
 		}
 	}); mb > 40 {
 		t.Errorf("the huge EPUB package file allocated %d MB", mb)
+	}
+}
+
+// KN-2: an Outlook message whose 500 attachment storages all name one large stream as their file name. Every
+// name was read and kept whole (500 copies of the stream as text); now a name is read up to msgMaxName bytes and
+// the list ends at msgMaxNames.
+func TestMsgSharedStreamNamesStaySmall(t *testing.T) {
+	const big = 4 << 20
+	var kids []*cfbNode
+	for i := 0; i < 500; i++ {
+		kids = append(kids, &cfbNode{name: fmt.Sprintf("__attach_version1.0_#%08X", i), dir: true, kids: []*cfbNode{msgStream("3707", "x")}})
+	}
+	kids[0].kids = append(kids[0].kids, &cfbNode{name: "__substg1.0_37010102", data: bytes.Repeat([]byte{'A', 0}, big/2)})
+	kids = append(kids, msgStream("0037", "Quarterly numbers"), msgStream("1000", "See the attached files."))
+	data := buildCFB(kids)
+	// Point every name entry at the large stream: copy its start sector and size (directory entries are 128 bytes,
+	// the name first, the start sector at 0x74 and the size at 0x78).
+	find := func(name string) (at []int) {
+		n := u16(name + "\x00")
+		for off := 512; off+128 <= len(data); off += 128 {
+			if bytes.HasPrefix(data[off:], n) {
+				at = append(at, off)
+			}
+		}
+		return at
+	}
+	src := find("__substg1.0_37010102")
+	names := find("__substg1.0_3707001F")
+	if len(src) != 1 || len(names) != 500 {
+		t.Fatalf("test file: %d data entries, %d name entries", len(src), len(names))
+	}
+	for _, off := range names {
+		copy(data[off+0x74:off+0x80], data[src[0]+0x74:src[0]+0x80])
+	}
+	var text string
+	var err error
+	start := time.Now()
+	mb := allocMB(func() { text, err = msgText(data) })
+	if err != nil || mb > 32 || len(text) > 2*msgMaxNames || time.Since(start) > 30*time.Second {
+		t.Fatalf("%v: %d MB allocated, %d bytes of text, %v", err, mb, len(text), time.Since(start))
+	}
+	longest := strings.Repeat("A", msgMaxName/2)
+	if !strings.Contains(text, "Subject: Quarterly numbers\nAttachments (not read): "+longest+", "+longest) || strings.Contains(text, longest+"A") ||
+		!strings.HasSuffix(text, "\nSee the attached files.\n") {
+		t.Errorf("text: %.200q ... %q", text, text[max(0, len(text)-60):])
+	}
+	if n := strings.Count(text, longest); n < 2 || n > msgMaxNames/(msgMaxName/2)+1 {
+		t.Errorf("%d names listed", n)
+	}
+
+	// A normal message is read as before: every property under its limit is whole.
+	to := strings.Repeat("Ola Nordmann <ola@example.local>; ", 400) // a long recipient list, 27,200 UTF-16 bytes
+	body := strings.Repeat("A line of the message. ", 20000)        // 460,000 characters
+	normal := buildCFB([]*cfbNode{msgStream("0037", "Shipment for Tromsø"), msgStream("0E04", to), msgStream("1000", body),
+		{name: "__attach_version1.0_#00000000", dir: true, kids: []*cfbNode{msgStream("3707", strings.Repeat("n", 255)+".pdf")}}})
+	text, err = msgText(normal)
+	want := "To: " + strings.TrimSpace(to) + "\nSubject: Shipment for Tromsø\nAttachments (not read): " + strings.Repeat("n", 255) + ".pdf\n\n" + strings.TrimSpace(body) + "\n"
+	if err != nil || text != want {
+		t.Errorf("normal message: %v, %d bytes (want %d): %.80q", err, len(text), len(want), text)
 	}
 }
