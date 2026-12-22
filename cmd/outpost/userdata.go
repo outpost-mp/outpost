@@ -78,8 +78,18 @@ var userAny = map[string]bool{
 	"POST /api/tryouts": true, "GET /api/tryouts/{id}": true, "DELETE /api/tryouts/{id}": true, "POST /api/compare": true, "GET /api/compare/{id}": true, "DELETE /api/compare/{id}": true,
 }
 
+// adminOwned are routes under an owned item that still change the whole cluster, so only an admin may call them
+// whoever owns the item. Publishing a task's build outputs replaces the stored Outpost release that every node and
+// the controller update to, and that new nodes install.
+var adminOwned = map[string]bool{
+	"POST /api/tasks/{id}/publish": true,
+}
+
 // scopeRule says who may call a route pattern such as "GET /api/tasks/{id}/file".
 func scopeRule(pattern string) scope {
+	if adminOwned[pattern] {
+		return scope{kind: scopeAdmin}
+	}
 	if userAny[pattern] {
 		return scope{kind: scopeAny}
 	}

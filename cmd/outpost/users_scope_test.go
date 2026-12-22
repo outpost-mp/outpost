@@ -77,6 +77,7 @@ func TestRouteScopeIsClassifiedAndFailsClosed(t *testing.T) {
 		"POST /api/placement/undo", "POST /api/tokens", "DELETE /api/nodes/{id}", "POST /api/diagnostics",
 		"POST /api/schedules/pause", "GET /api/jobs/{id}", "POST /api/runtime/check",
 		"GET /api/hf/files", "POST /api/images/models/{id}/install", "POST /api/nodes/{id}/toolchain",
+		"POST /api/tasks/{id}/publish", // replaces the stored release, although it sits under a task
 	} {
 		if !admin[p] && scopeRule(p).kind != scopeAdmin {
 			t.Errorf("%s must be admin-only", p)
@@ -160,5 +161,34 @@ func TestUsersCannotReachEachOthersItems(t *testing.T) {
 		if code := call(c2[0], c2[1]); code != 403 {
 			t.Errorf("%s %s by a user: %d, want 403", c2[0], c2[1], code)
 		}
+	}
+}
+
+// Publishing a task's build outputs replaces the stored Outpost release, so a plain user is refused even on a task
+// of their own, through the real router and in the handler itself.
+func TestPublishReleaseIsAdminOnly(t *testing.T) {
+	c := authTestController(t)
+	c.tasks = map[string]*Task{"tB": {ID: "tB", Owner: "uB", Prompt: "mine", Artifacts: []Artifact{{Path: "outpost-linux-amd64"}}}}
+	c.users = append(c.users, &User{ID: "uB", Name: "Bea", Role: roleUser, Created: c.users[0].Created, Pw: adminRecord{Algo: "pbkdf2-sha256", Iter: 1000, Salt: "s", Hash: "h"}})
+	c.sessions["sessB"] = farFuture()
+	c.sessMeta["sessB"] = sessionMeta{User: "uB"}
+	h := c.scopeGate(c.controllerRoutes())
+	req := newReq("POST", "/api/tasks/tB/publish")
+	req.AddCookie(&http.Cookie{Name: "outpost_session", Value: "sessB"})
+	rec := newRec()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 403 {
+		t.Fatalf("plain user publishing a release through the gate: %d %s, want 403", rec.Code, rec.Body)
+	}
+	// The handler refuses by itself too.
+	req = newReq("POST", "/api/tasks/tB/publish")
+	c.withUser(req, c.users[len(c.users)-1])
+	rec = newRec()
+	c.handlePublishArtifacts(rec, req)
+	if rec.Code != 403 {
+		t.Fatalf("handler let a plain user publish: %d %s", rec.Code, rec.Body)
+	}
+	if len(c.releases) != 0 {
+		t.Fatalf("a release was stored: %v", c.releases)
 	}
 }
