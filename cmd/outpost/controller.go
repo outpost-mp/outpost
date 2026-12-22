@@ -287,6 +287,9 @@ func runController(args []string) error {
 	if err != nil {
 		return fmt.Errorf("tls: %w", err)
 	}
+	if err := checkSecretKey(*data); err != nil {
+		return err
+	}
 	c := &Controller{
 		dataDir: *data, fingerprint: fp, cert: cert,
 		nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{},

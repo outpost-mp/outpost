@@ -150,11 +150,20 @@ func certFingerprint(der []byte) string {
 // fingerprint, so no CA is needed.
 func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 	certPath, keyPath := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
-	if c, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
+	c, loadErr := tls.LoadX509KeyPair(certPath, keyPath)
+	if loadErr == nil {
 		// After a certificate swap the handoff certificates are sent along (see handoffLeadsTo).
 		base, _ := splitHandoff(c.Certificate)
 		c.Certificate = append(base[:len(base):len(base)], loadHandoff(dir)...)
 		return c, certFingerprint(c.Certificate[0]), nil
+	}
+	// A new certificate is made only when there is none at all. A pair that is there but does not load
+	// (damaged, mismatched, half restored) is left alone: replacing it would give the controller a new
+	// fingerprint with no handoff, so every node would refuse it until repinned by hand.
+	_, crtErr := os.Stat(certPath)
+	_, keyErr := os.Stat(keyPath)
+	if !errors.Is(crtErr, os.ErrNotExist) || !errors.Is(keyErr, os.ErrNotExist) {
+		return tls.Certificate{}, "", fmt.Errorf("the certificate in %s and its key in %s could not be loaded (%v). They are left as they are: restore both from a backup, or delete both to make a new certificate (every node must then be given the new fingerprint with \"outpost repin\")", certPath, keyPath, loadErr)
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -184,9 +193,10 @@ func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 		return tls.Certificate{}, "", err
 	}
 	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
+		os.Remove(certPath) // nothing has pinned it yet; a certificate without its key would stop the next start
 		return tls.Certificate{}, "", err
 	}
-	c, err := tls.LoadX509KeyPair(certPath, keyPath)
+	c, err = tls.LoadX509KeyPair(certPath, keyPath)
 	return c, certFingerprint(der), err
 }
 
