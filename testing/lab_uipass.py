@@ -4,6 +4,11 @@ Every request to the controller that is not GET or HEAD is answered 503 in the b
 reaches the controller, so clicking Delete, Restart, Update or Save changes nothing. Pages, menus and
 dialogs still open, and the pass records what each click would have sent.
 
+With UIPASS_OWN set it is no longer read-only, but only for throwaway items: JSON {"pages": [...], "ids": [...]} names
+the pages to click through and the ids (chats, projects, skills, saved tasks) the caller made for this run. Writes to
+those items, and to copies the pass itself makes of them, go through (OWN_WRITES lists which); every other write is
+still blocked. The live lab check live.ui-buttons uses this. Ids of copies are listed under "made" in report.json.
+
 Usage (Python Playwright with Chromium; the Gitea lab workflow runs it as stage "uipass"):
   OUTPOST_URL=https://controller.example.local:8443 OUTPOST_TOKEN=<API token, full access> \
     python3 testing/lab_uipass.py [outdir]
@@ -51,10 +56,19 @@ def short(u):
 MAX_CLICKS = int(os.environ.get("UIPASS_MAX_CLICKS", "300"))
 WORKERS = int(os.environ.get("UIPASS_WORKERS", "3"))
 PAGE_MINUTES = 60
+OWN = json.loads(os.environ.get("UIPASS_OWN") or "null")
+# What may be sent to an item of our own: the last part of /api/<kind>/<id>/<last>, "" for the item itself. Left out on
+# purpose: anything that answers a cluster action (prompt, command), starts a task, shares, or reaches another service.
+OWN_WRITES = {
+    "chats": {"", "messages", "stop", "edit", "react", "regenerate", "version", "branch", "instructions", "meta", "runcode"},
+    "projects": {"", "file", "artifacts", "duplicate", "chat"},
+    "skills": {"", "enabled", "duplicate"},
+    "templates": {""},
+}
 DEPTH = int(os.environ.get("UIPASS_DEPTH", "2"))
 MODES = [("dark", "dark", 1440, 900), ("light", "light", 1440, 900), ("phone", "dark", 390, 844)]
 SKIP_TEXT = re.compile(r"^(sign out|log out)$", re.I)
-LAST_TEXT = re.compile(r"^(delete|remove|archive|clear)\b", re.I)  # clicked after everything else on the page
+LAST_TEXT = re.compile(r"^(delete|remove|archive|clear|regenerate)\b", re.I)  # clicked after everything else on the page
 SKIP_SEL = "#btn-logout"
 NOISE = re.compile(r"ResizeObserver loop|net::ERR_ABORTED|net::ERR_FAILED|Failed to load resource|read-only pass", re.I)
 
@@ -99,6 +113,7 @@ class Pass:
     def __init__(self, ctx, mode):
         self.ctx, self.mode = ctx, mode
         self.reqs, self.errs, self.blocked, self.bad, self.session_only = [], [], [], [], []
+        self.made, self.writes = [], []
         self.native_dialogs, self.popups, self.downloads = [], [], []
         ctx.route("**/*", self.route)
         if hasattr(ctx, "route_web_socket"):  # the UI opens none today; a future one must not slip past the block
@@ -127,6 +142,8 @@ class Pass:
             self.blocked.append("OFFSITE " + req.method + " " + (urlparse(u).hostname or "?"))
             return route.abort()
         self.reqs.append(req.method + " " + short(u))
+        if req.method not in ("GET", "HEAD") and self.own_write(u):
+            return self.send_own(route, req, u)
         if req.method not in ("GET", "HEAD"):
             self.blocked.append(req.method + " " + urlparse(u).path)
             return route.fulfill(status=503, content_type="application/json", body='{"error":"read-only pass: not sent"}')
@@ -148,6 +165,29 @@ class Pass:
             except Exception:
                 pass
 
+    def own_write(self, u):
+        """True for a write to an item this run made (UIPASS_OWN) that OWN_WRITES allows."""
+        m = re.fullmatch(r"/api/(\w+)/([\w-]+)(?:/([\w-]+))?", urlparse(u).path)
+        return bool(OWN and m and m[2] in OWN["ids"] + [i for _, i in self.made] and (m[3] or "") in OWN_WRITES.get(m[1], ()))
+
+    def send_own(self, route, req, u):
+        path = urlparse(u).path
+        try:
+            status, rh, body = fetch_pinned(req.method, u, {**req.headers, "authorization": "Bearer " + TOKEN}, req.post_data_buffer)
+        except Exception as e:
+            self.bad.append(f"{req.method} {path} got no answer: {str(e)[:100]}")
+            return route.abort()
+        self.writes.append(f"{status} {req.method} {path}")
+        if status >= 400:
+            self.bad.append(f"{status} {req.method} {path}: {body[:160].decode('utf-8', 'replace')}")
+        elif path.endswith(("/duplicate", "/branch")):
+            try:
+                d = json.loads(body)
+                self.made.append((path.split("/")[2], d.get("id") or (d.get("skill") or {})["id"]))
+            except (ValueError, KeyError):
+                self.bad.append(f"{req.method} {path} did not say what it made")
+        route.fulfill(status=status, headers=rh, body=body)
+
     def response(self, r):
         if not same_origin(r.url) or r.request.method not in ("GET", "HEAD"):
             return
@@ -158,8 +198,8 @@ class Pass:
             self.bad.append(f"{r.status} GET {path}")
 
     def drain(self):
-        out = {"errors": self.errs[:], "blocked": self.blocked[:], "bad": self.bad[:], "native": self.native_dialogs[:], "popups": self.popups[:], "downloads": self.downloads[:], "reqs": len(self.reqs)}
-        for l in (self.errs, self.blocked, self.bad, self.native_dialogs, self.popups, self.downloads, self.reqs):
+        out = {"errors": self.errs[:], "blocked": self.blocked[:], "bad": self.bad[:], "native": self.native_dialogs[:], "popups": self.popups[:], "downloads": self.downloads[:], "writes": self.writes[:], "reqs": len(self.reqs)}
+        for l in (self.errs, self.blocked, self.bad, self.native_dialogs, self.popups, self.downloads, self.reqs, self.writes):
             l.clear()
         return out
 
@@ -198,6 +238,11 @@ class Pass:
             if el:
                 break
             self.pg.wait_for_timeout(700)
+        if not el:  # its text may have changed meanwhile ("ready" to "working"): take the one that starts the same
+            stem = lambda x: [*x.split("|")[:5], x.split("|")[5][:14], *x.split("|")[6:]]
+            near = [c["sig"] for c in self.candidates() if c["sig"].count("|") == 6 and sig.count("|") == 6 and stem(c["sig"]) == stem(sig)]
+            if len(near) == 1:
+                el = self.pg.evaluate_handle(FIND_JS, [SKIP_SEL, near[0]]).as_element()
         if not el:
             return "gone"
         self.pg.evaluate(WATCH_JS)
@@ -225,6 +270,8 @@ def effect(p):
 
 def pages_to_visit(p):
     """The fixed pages plus a sample of real items: the newest chats, projects, tasks, nodes."""
+    if OWN:
+        return OWN["pages"], p.pg.evaluate("fetch('/api/state').then(r => r.json())")
     pages = ["chat", "projects", "stash", "skills", "scheduled", "nodes", "models", "spending", "settings", "users", "image", "cad"]
     try:
         st = p.pg.evaluate("fetch('/api/state').then(r => r.json())")
@@ -264,7 +311,7 @@ def crawl_page(p, page, report, save):
     base = p.candidates()
     seen = {c["sig"] for c in base}
     if page != "chat":  # the sidebar is the same everywhere: clicked through once, on the Chat page
-        base = [c for c in base if not c["side"]]
+        base = [c for c in base if not c["side"] and not (OWN and c["href"].startswith("#/"))]
     t0 = time.time()
     info = report["pages"][page] = {"found": len(base), "clicks": 0, "dropped": 0, "seconds": 0}
     rows = report["rows"]
@@ -304,7 +351,7 @@ def crawl_page(p, page, report, save):
                 row["flag"] = "no visible effect"
                 fresh = len(path) == 1  # nothing changed: the next control needs no reload
             if len(path) <= DEPTH and (res == "ok" or res.startswith("js-click")):
-                new = [x for x in p.candidates() if x["sig"] not in seen]
+                new = [x for x in p.candidates() if x["sig"] not in seen and (page == "chat" or not x["side"])]
                 seen.update(x["sig"] for x in new)
                 queue += [path + [x] for x in new]
         except Exception as e:  # one odd control must not cost the rest of the page
@@ -344,8 +391,8 @@ PIN = {"insecure": False}
 _TLS = ssl.create_default_context(); _TLS.check_hostname = False; _TLS.verify_mode = ssl.CERT_NONE  # self-signed: pinned below
 
 
-def fetch_pinned(method, url, headers):
-    """GET or HEAD the controller from Python, checking its certificate on this very connection. Playwright's own
+def fetch_pinned(method, url, headers, data=None):
+    """One request to the controller from Python, checking its certificate on this very connection. Playwright's own
     route.fetch would neither honour Chromium's key pin nor accept the self-signed certificate."""
     import http.client
     x = urlparse(url)
@@ -354,9 +401,9 @@ def fetch_pinned(method, url, headers):
         conn.connect()
         if not PIN["insecure"] and hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest() != FINGERPRINT:
             raise RuntimeError("certificate changed; not sending the token")
-        h = {k: v for k, v in headers.items() if k.lower() not in ("host", "accept-encoding", "connection")}
+        h = {k: v for k, v in headers.items() if k.lower() not in ("host", "accept-encoding", "connection", "content-length")}
         h["Accept-Encoding"] = "identity"
-        conn.request(method, (x.path or "/") + ("?" + x.query if x.query else ""), headers=h)
+        conn.request(method, (x.path or "/") + ("?" + x.query if x.query else ""), body=data, headers=h)
         r = conn.getresponse()
         body = r.read()
         rh = {k: v for k, v in r.getheaders() if k.lower() not in ("transfer-encoding", "content-encoding", "content-length", "connection")}
@@ -413,11 +460,12 @@ def worker(page, path):
     """Click through one page in its own process and write the rows to path."""
     args, insecure = pin()
     part = {"pages": {}, "rows": [], "session_only": []}
-    parent = os.getppid()
+    parent, p = os.getppid(), None
 
     def save():
         if os.getppid() != parent:  # the run was stopped: do not go on clicking on its own
             os._exit(1)
+        part["made"] = p.made if p else []
         with open(path + ".tmp", "w") as f:
             json.dump(part, f)
         os.replace(path + ".tmp", path)
@@ -448,7 +496,7 @@ def run_worker(i_page):
         with open(path) as f:
             part = json.load(f)
     except (OSError, ValueError):
-        part = {"pages": {}, "rows": [], "session_only": []}
+        part = {"pages": {}, "rows": [], "session_only": [], "made": []}
     if not part.get("done"):  # keep what it did get through
         part["rows"].append({"page": page, "result": f"crawl error: {why}, after {len(part['rows'])} clicks"})
     return part
@@ -482,6 +530,7 @@ def main():
             b.close()
         for part in parts:
             report["pages"].update(part["pages"]); report["rows"] += part["rows"]; session_only.update(part["session_only"])
+            report.setdefault("made", []).extend(part.get("made", []))
     report["session_only"] = sorted(session_only)  # 404 in the page, not a failure
     with open(OUT + "report.json", "w") as f:
         json.dump(report, f, indent=1)
@@ -506,6 +555,9 @@ def main():
     lines.append("session-only routes, not tested: " + (", ".join(report["session_only"]) or "none"))
     for pg, x in report["pages"].items():
         lines.append(f"page {pg}: {x['clicks']} clicks, {x['found']} controls found, {x['dropped']} over the limit and not clicked, {x['seconds']} s")
+    sent = [w for r in report["rows"] + report["loads"] for w in r.get("writes", [])]
+    if OWN:
+        lines.append(f"writes sent to our own items: {len(sent)}, refused: {sum(1 for w in sent if w >= '4')}")
     n = sum(1 for r in report["rows"] if r.get("result") != "gone" and not str(r.get("result", "")).startswith(("skipped", "crawl error", "click failed")))
     lines.append(f"{n} clicks over {len(report['pages'])} pages")
     open(OUT + "report.txt", "w").write("\n".join(lines) + "\n")

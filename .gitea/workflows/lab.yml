@@ -87,7 +87,7 @@ jobs:
             *) echo "cluster must be main or lab2, got: $OUTPOST_LAB_CLUSTER"; exit 1 ;;
           esac
       - name: Playwright for the uipass stage (kept in the runner's cache between runs; nothing is installed on it)
-        if: contains(github.event.inputs.stages, 'uipass')
+        if: contains(github.event.inputs.stages, 'uipass') || contains(github.event.inputs.rows, 'lab-live-ui-buttons')
         run: sh testing/lab_uipass_setup.sh > uipass.env && cat uipass.env >> "$GITHUB_ENV" && rm uipass.env
       - name: Smoke checks against the real cluster
         env:
