@@ -405,16 +405,40 @@ others) can use the cluster. Point them at:
 ```
 base URL:  https://192.0.2.10:8443/v1
 API key:   an API token from Settings → API tokens
-model:     auto   (or the name of a loaded model, from GET /v1/models)
+model:     auto   (or a model's name, from GET /v1/models)
 ```
 
 `POST /v1/chat/completions` supports streaming, `max_tokens`, `stop`, tools (tool calls stream as the model
 writes them, id and name first, then the arguments in pieces, so editors can show them live; a node that is
 still on an older version sends them in one piece at the end), image parts as `data:` URIs for vision models, and `reasoning_content`
-for thinking models (send `chat_template_kwargs: {"enable_thinking": false}`, as llama.cpp takes it, to ask a thinking model not to think). A model name that no ready node has loaded returns 404; when every node is busy a
+for thinking models (send `chat_template_kwargs: {"enable_thinking": false}`, as llama.cpp takes it, to ask a thinking model not to think). A model from your library that no node has loaded is loaded for the request, see
+[Models by name](#models-by-name); an unknown name returns 404. When every node is busy a
 request waits up to 2 minutes for a free slot, then returns 503. Choose **Chat only** when you create a
 token for a tool: such a token works on `/v1/` and nothing else. The controller's certificate is
 self-signed, so the tool must trust it (or use your own certificate, see [Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
+
+### Models by name
+
+Every API here (`/v1/chat/completions`, `/v1/responses`, the Anthropic and the Ollama one, and the MCP tool
+`ask_local_model`) takes `auto`, a loaded model, or any chat model in your library. A library model that no node has
+loaded is loaded first, by the [hands-off placement](cluster.md#model-placement-hands-off-models) rules: Placement is
+*Automatic*, the node is idle and allows it (*Let chat switch models here*, on by default), and a download is within the
+download limit. Making room by removing other models from a node's disk happens only for an admin's full access token,
+never for a Chat only one. A model that is loaded but busy is waited for, not loaded a second time; one whose node is
+paused, offline or outside its working hours can be loaded on another node.
+
+- **The first answer takes as long as the load**: seconds to minutes from a node's disk, longer with a download.
+  Nothing is sent until then, so raise your app's timeout, or load the model beforehand. If the app gives up, the load
+  goes on and the next request finds the model. Requests for the same model share one load.
+- **When it can't be loaded**, the error says why: 503 (529 on the Anthropic API) when trying later can help (the nodes
+  are busy or paused, or the node changed models in the last 10 minutes), 404 when it can't (it fits no node, is over the
+  download limit, or Placement is not Automatic), 502 (500 on the Anthropic API) when the load itself failed; the same model is then not
+  tried again for 2 minutes.
+- **Two apps naming two models** on a cluster with one suitable node will not swap back and forth: after a switch the
+  node keeps its model for 10 minutes and the other app gets 503. Use `auto` for both, or give each model its own node.
+- **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models
+  a request could load. On `/v1/models` each has `loaded` (true or false), and only loaded ones have `context_length`.
+  `/ollama/api/ps` shows only what is loaded. vLLM models are listed only while loaded, because they are loaded by hand.
 
 ### Keep exact prompts (admins, off by default)
 
@@ -537,7 +561,8 @@ Some tools only speak Claude's API or Ollama's. The same API tokens work for bot
 
 **Anthropic Messages API** at `https://<controller>:8443/anthropic` (the client adds `/v1/messages`;
 `/v1/messages` on the root works too). The token goes in `x-api-key` or `Authorization: Bearer`. Any
-model name starting with `claude-` means `auto`, so Claude Code works without changing its model names:
+model name starting with `claude-` means `auto`, so Claude Code works without changing its model names; other
+names work as in [Models by name](#models-by-name):
 
 ```
 ANTHROPIC_BASE_URL=https://192.0.2.10:8443/anthropic ANTHROPIC_AUTH_TOKEN=<token> ANTHROPIC_MODEL=auto claude
@@ -554,7 +579,7 @@ Claude Code sends a long system prompt and many tools, so only large local model
 
 **OpenAI Responses API** at `https://<controller>:8443/v1/responses`, for tools that speak only this newer API,
 such as OpenAI's Codex CLI. The same tokens as `/v1` (Chat only or Full access) and the same `model` names
-(`auto` or a loaded model). `instructions` and `input` (a string, or message, `function_call`,
+(`auto` or a [model's name](#models-by-name)). `instructions` and `input` (a string, or message, `function_call`,
 `function_call_output`, `custom_tool_call` and `custom_tool_call_output` items, with text and base64 image
 parts), `function` and `custom` tools, `tool_choice`, `max_output_tokens`, `temperature`, `top_p`,
 `text.format` (JSON object or JSON schema), `previous_response_id` and `store` (kept in controller memory for 24
@@ -571,8 +596,9 @@ file id are replaced by a short note, and there is no `GET` or `DELETE` of a sto
 
 **Ollama API** at `https://<controller>:8443/ollama`: `/api/chat` and `/api/generate` (streamed as
 newline-delimited JSON unless `"stream": false`, with `options` for temperature, top_p, seed, num_predict
-and stop, `format` for JSON output, images and tools), `/api/tags` and `/api/ps` (the loaded models plus
-`auto`), `/api/show` and `/api/version`. A `:latest` suffix is ignored. `pull`, `push`, `create`, `copy`
+and stop, `format` for JSON output, images and tools), `/api/tags` (loaded and loadable models plus `auto`, see [Models by name](#models-by-name)),
+`/api/ps` (only loaded ones), `/api/show` and `/api/version`. A `:latest` suffix is ignored. A request without a
+prompt or messages loads the model, as in Ollama; one with `keep_alive` 0 is accepted but unloads nothing. `pull`, `push`, `create`, `copy`
 and `delete` are refused, because models are managed on the Models page. The app must be able to send
 `Authorization: Bearer <token>`; Ollama itself has no sign-in, so apps that cannot add a header cannot use it.
 

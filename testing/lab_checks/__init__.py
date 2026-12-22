@@ -125,7 +125,7 @@ class Ctx:
     def model_ready(self):
         """True when some node has a model that answers (a chat or /v1 call can work)."""
         code, res = self.call("GET", "/v1/models")
-        ids = [m.get("id") for m in ((res or {}).get("data") or [])] if code == 200 else []
+        ids = [m.get("id") for m in ((res or {}).get("data") or []) if m.get("loaded", True) and not m.get("capabilities")] if code == 200 else []
         return any(i and i != "auto" for i in ids)
 
     def need_model(self):

@@ -527,8 +527,9 @@ def http_chat(base, token, ctx, timeout, nothink=False):
 
 
 def chat_models(models_json):
-    """Chat model ids from a /v1/models answer (embedding and picture models carry capabilities)."""
-    return [m["id"] for m in (models_json or {}).get("data") or [] if m.get("id") and m["id"] != "auto" and not m.get("capabilities")]
+    """Loaded chat model ids from a /v1/models answer (embedding and picture models carry capabilities; library
+    models a request would load first say "loaded": false, and older controllers do not list those)."""
+    return [m["id"] for m in (models_json or {}).get("data") or [] if m.get("id") and m["id"] != "auto" and not m.get("capabilities") and m.get("loaded", True)]
 
 
 def main():

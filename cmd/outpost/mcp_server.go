@@ -437,7 +437,8 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		if prompt == "" {
 			return "prompt is required", true
 		}
-		run, _, err := c.apiAcquire(ctx, argStr(a, "model"))
+		// A library model may be loaded for the question, but an agent's request never removes others to make room.
+		run, _, err := c.apiAcquire(ctx, argStr(a, "model"), false)
 		if err != nil {
 			return err.Error(), true
 		}
