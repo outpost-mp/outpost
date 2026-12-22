@@ -792,11 +792,16 @@
         <p class="hint">Outside services your chats can reach: MCP servers, machines over SSH and web APIs. Every call comes from the controller, never from a node, and only chats answered by a model on your nodes get them.</p>
         <div class="section-head"><h2>Connectors</h2></div>
         <div class="card" id="cn-card">
-          <p class="hint">Outside MCP servers your chats can use, for example a home automation hub or a notes app. Add the server's address (<code>https://…</code>) and, if it needs one, a header such as <code>Authorization: Bearer …</code>. Each tool asks the person first unless you set it to <b>Always</b>; a person turns a connector on per chat from the ＋ menu. Only chats answered by a model on your nodes get connector tools, so what a server returns never goes to a paid cloud model. The calls come from the controller, not from nodes.</p>
+          <p class="hint">MCP servers your chats can use, for example a home automation hub or a notes app. Add the server's address (<code>https://…</code>) and, if it needs one, a header such as <code>Authorization: Bearer …</code>. Each tool asks the person first unless you set it to <b>Always</b>; a person turns a connector on per chat from the ＋ menu. Only chats answered by a model on your nodes get connector tools, so what a server returns never goes to a paid cloud model. The calls come from the controller, not from nodes.</p>
           <label class="toggle"><input type="checkbox" id="cn-oauth-on"> <span>Allow OAuth sign-in for connectors</span></label>
           <p class="hint">Off unless you switch it on. For servers that take no header and want you to sign in on their own page: each <code>https://</code> connector then shows <b>Sign in with OAuth</b>. The sign-in is stored encrypted on the controller, like a header, and your browser must be able to return to this address afterwards.</p>
+          <label class="toggle"><input type="checkbox" id="cp-on"> <span>Allow programs as connectors</span></label>
+          <p class="hint">Off unless you switch it on. Many MCP servers are a program, not an address. This runs such a program on the Linux node you pick, sealed off from that machine and your network. It is other people's code, so read what is shown before you install one. Switching this off stops every one at once.</p>
           <div id="cn-list"></div>
-          <details class="cn-add"><summary>＋ Add a connector</summary>
+          <details class="cn-add" id="cn-addbox"><summary>＋ Add a connector</summary>
+            <div class="cp-tabs hidden" id="cp-tabs" role="group" aria-label="Kind of connector"><button type="button" data-cp-tab="web" aria-pressed="true">Web address</button><button type="button" data-cp-tab="program" aria-pressed="false">Program on a node</button></div>
+            <div id="cp-pane" class="hidden"></div>
+            <div id="cn-web">
             <div class="row2">
               <div><label for="cn-name">Name</label><input id="cn-name" placeholder="Home hub" autocomplete="off"></div>
               <div><label for="cn-url">Address</label><input id="cn-url" placeholder="https://192.0.2.20:8123/mcp" autocomplete="off" spellcheck="false"></div>
@@ -806,6 +811,7 @@
               <div><label for="cn-hval">Header value (optional)</label><input id="cn-hval" type="password" placeholder="Bearer …" autocomplete="off"></div>
             </div>
             <div class="modal-foot"><button class="primary" id="cn-add">Add connector</button></div>
+            </div>
           </details>
         </div>
         <div class="section-head"><h2>SSH servers</h2></div>
@@ -1736,6 +1742,7 @@
 <script src="chatskills.js"></script>
 <script src="chatcmds.js"></script>
 <script src="chatpolish.js"></script>
+<script src="programs.js"></script>
 <script src="connectors.js"></script>
 <script src="sshservers.js"></script>
 <script src="httpapis.js"></script>

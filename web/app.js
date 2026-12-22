@@ -51,7 +51,7 @@ async function api(path, opts = {}) {
   let body = null;
   try { body = await r.json(); } catch (e) {}
   if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error(SIGNED_OUT); }
-  if (!r.ok) throw new Error(failText(r, body));
+  if (!r.ok) throw Object.assign(new Error(failText(r, body)), { body, status: r.status });
   return body;
 }
 const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body || {}) });

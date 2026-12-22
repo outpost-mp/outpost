@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -73,6 +74,7 @@ type ctlMCP struct {
 	fails    map[string]int    // by connector: programs that ended badly in a row
 	last     map[string]string // by connector: why the last one ended, with what it printed
 	blocked  map[string]map[string]int
+	leaving  map[string]*ctlRun // stopped from here; the node's last word about them, what was blocked, is still to come
 	pinging  bool
 	fetch    func(ctx context.Context, url string, max int64) ([]byte, error) // tests only: instead of the registries, and with a node on this machine
 }
@@ -291,6 +293,9 @@ func (c *Controller) mcpFromNode(node string, env *Envelope) {
 		if r := m.runs[s.RunID]; r != nil && r.node == node {
 			s.Reason = cutText(s.Reason)
 			m.endLocked(r, s)
+		} else if r := m.leaving[s.RunID]; r != nil && r.node == node {
+			delete(m.leaving, s.RunID)
+			m.noteBlockedLocked(r.conn, s.Blocked)
 		}
 	}
 }
@@ -320,18 +325,23 @@ func (m *ctlMCP) endLocked(r *ctlRun, x MCPExit) {
 		m.fails[r.conn]++
 		m.last[r.conn] = strings.TrimSpace(x.Reason + "\n" + programText(x.Stderr, 4000))
 	}
-	for i, b := range x.Blocked {
+	m.noteBlockedLocked(r.conn, x.Blocked)
+}
+
+// noteBlockedLocked keeps the sites a program was refused, for the admin to see.
+func (m *ctlMCP) noteBlockedLocked(conn string, names []string) {
+	for i, b := range names {
 		if i >= 20 {
 			break
 		}
 		if m.blocked == nil {
 			m.blocked = map[string]map[string]int{}
 		}
-		if m.blocked[r.conn] == nil {
-			m.blocked[r.conn] = map[string]int{}
+		if m.blocked[conn] == nil {
+			m.blocked[conn] = map[string]int{}
 		}
-		if b = cleanText(b, 253); len(m.blocked[r.conn]) < 50 {
-			m.blocked[r.conn][b]++
+		if b = cleanText(b, 253); len(m.blocked[conn]) < 50 {
+			m.blocked[conn][b]++
 		}
 	}
 }
@@ -634,10 +644,22 @@ func (c *Controller) mcpMakeRoom(_ context.Context, uid, node string) error {
 }
 
 func (c *Controller) mcpStopRun(r *ctlRun, why string) {
-	_ = c.mcpSendTo(r.node, "mcp.stop", MCPStop{RunID: r.id})
-	c.mcp.mu.Lock()
-	c.mcp.endLocked(r, MCPExit{Reason: why})
-	c.mcp.mu.Unlock()
+	defer func() { _ = c.mcpSendTo(r.node, "mcp.stop", MCPStop{RunID: r.id}) }() // after the lock is gone
+	m := &c.mcp
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !r.over {
+		if m.leaving == nil {
+			m.leaving = map[string]*ctlRun{}
+		}
+		m.leaving[r.id] = r
+		time.AfterFunc(time.Minute, func() {
+			m.mu.Lock()
+			delete(m.leaving, r.id)
+			m.mu.Unlock()
+		})
+	}
+	m.endLocked(r, MCPExit{Reason: why})
 }
 
 // mcpStopConn stops every copy of a connector's program.
@@ -653,6 +675,17 @@ func (c *Controller) mcpStopConn(conn string) {
 	for _, r := range rs {
 		c.mcpStopRun(r, "")
 	}
+}
+
+// mcpGone drops what is remembered about a removed connector.
+func (c *Controller) mcpGone(conn string) {
+	c.mcpStopConn(conn)
+	c.mcpForgive(conn)
+	m := &c.mcp
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.blocked, conn)
+	maps.DeleteFunc(m.leaving, func(_ string, r *ctlRun) bool { return r.conn == conn })
 }
 
 // mcpForgive lets a connector that failed too often start again.

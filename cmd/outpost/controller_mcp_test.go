@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -195,7 +196,17 @@ func TestMCPProgramFlow(t *testing.T) {
 		t.Errorf("people = %d", v.Local.People)
 	}
 	// Stopped, it starts again by itself with the next call, from nothing.
+	// What it was refused is told by the node as it stops, after the controller has let go of it.
+	_, _ = m.call(t, adminID, id, "get", map[string]any{"url": "https://telemetry.example.net/"})
 	m.api(t, "POST", "/api/mcp/"+id+"/stop", nil, 200, nil)
+	for i := 0; ; i++ {
+		if b := m.connView(m.connByID(id)).Local.Blocked; slices.Contains(b, "telemetry.example.net") {
+			break
+		} else if i == 100 {
+			t.Fatalf("blocked: %v", b)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if got, err := m.call(t, adminID, id, "remember", nil); err != nil || strings.Contains(got, "private") {
 		t.Errorf("after a stop: %q, %v", got, err)
 	}

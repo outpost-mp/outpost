@@ -58,7 +58,7 @@ Two things work today, one is a best guess.
 
 ## MCP servers that run as a program
 
-Many MCP servers are not at a web address: their setup text starts a program, such as `npx some-mcp-server` or `uvx some-mcp-server`. Outpost's [connectors](chat-and-api.md#connectors-mcp-servers-in-chat) take an address, so put a bridge in front of the program. This recipe uses [Supergateway](https://github.com/supercorp-ai/supergateway) (MIT, needs Node.js).
+Many MCP servers are not at a web address: their setup text starts a program, such as `npx some-mcp-server` or `uvx some-mcp-server`. Outpost's [connectors](chat-and-api.md#connectors-mcp-servers-in-chat) take an address, so either let Outpost [run the program on a Linux node](chat-and-api.md#programs-as-connectors), sealed off from that machine, or put a bridge in front of the program yourself. A bridge is the way for a program that needs your files or must remember things, and for a cluster without a node that can seal programs off. This recipe uses [Supergateway](https://github.com/supercorp-ai/supergateway) (MIT, needs Node.js).
 
 **The program gets every right of the account that starts it:** your files, your network, your other programs. Run only servers you trust, on a machine without anything precious, and not on the controller, which holds the cluster's secrets. A separate virtual machine is best.
 

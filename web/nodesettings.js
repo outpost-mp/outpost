@@ -59,7 +59,7 @@ function nsetRows(n) {
     add({ sec: 'commands', key: 'sandbox', label: 'Sandbox', hint: 'How commands are confined on this node. Default follows Settings → Security and tokens.', val: sandboxPicker(n), txt: n.sandbox, def: 'from Settings', changed: !!n.sandbox, reset: { sandbox: '' } });
     const oe = openExecBox(n);
     if (oe || n.open_exec) add({ sec: 'commands', key: 'openexec', label: "Everyone's commands", hint: 'This node cannot confine commands to their own files. Turn on to let every account\'s tasks run commands here; otherwise only admins\' tasks do.', val: oe || '<span class="muted">On (shows when the node is online)</span>', txt: 'On', def: 'off', changed: !!n.open_exec, reset: { open_exec: false } });
-    add({ sec: 'commands', key: 'tools', label: 'Tools', hint: 'Programs commands can use here. Outpost can install Go, Chromium and OpenSCAD itself.', val: toolsBox(n) || '<span class="muted">Shows when the node is online</span>', wide: true });
+    add({ sec: 'commands', key: 'tools', label: 'Tools', hint: 'Programs commands can use here. Outpost can install Go, Chromium, OpenSCAD and, on Linux, Node.js itself.', val: toolsBox(n) || '<span class="muted">Shows when the node is online</span>', wide: true });
   }
   // Storage
   const st = storageBox(n);
