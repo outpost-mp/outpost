@@ -18,6 +18,8 @@ const (
 	sandboxOff    = sandbox.Off
 	sandboxBasic  = sandbox.Basic
 	sandboxStrict = sandbox.Strict
+
+	sandboxWatchLimit = sandbox.WatchLimit
 )
 
 var (

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -23,8 +24,11 @@ import (
 const (
 	watchFlag             = "--watch"
 	prSetChildSubreaper   = 36
-	watchGrace            = 3 * time.Second // from the node's SIGTERM to SIGKILL; must stay below runJob's WaitDelay
+	watchGrace            = 3 * time.Second // from the node's SIGTERM to SIGKILL
 	watchLeftoversTimeout = 3 * time.Second
+
+	// WatchLimit is how long after a cancel the watcher may need. Killed sooner, it could not end the rest.
+	WatchLimit = watchGrace + watchLeftoversTimeout + 4*time.Second
 )
 
 // runWatcher is "sandbox-child --watch <policy>". It leaves with the command's own exit code.
@@ -43,7 +47,9 @@ func runWatcher(args []string) {
 	if _, _, e := syscall.Syscall6(syscall.SYS_PRCTL, prSetChildSubreaper, 1, 0, 0, 0, 0); e != 0 {
 		die("watch the command: %v", e)
 	}
-	// The node cancels a job with SIGTERM to the process group, which reaches the command too.
+	// The node cancels a job with SIGTERM to this process, which passes it on. The command is in a group of its
+	// own: a script that signals its whole group ("kill 0") must not be taken for the node.
+	runtime.LockOSThread() // Pdeathsig is about the thread that starts the child
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
 	exe, err := os.Executable()
@@ -59,11 +65,17 @@ func runWatcher(args []string) {
 	if p.Root {
 		setNS(cmd, syscall.CLONE_NEWNS)
 	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setpgid = true
+	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL // should the watcher itself be killed
 	if err := cmd.Start(); err != nil {
 		die("start the command: %v", err)
 	}
 	go func() {
 		<-term
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 		time.Sleep(watchGrace)
 		for { // the main loop below ends once the command is gone
 			killDescendants()

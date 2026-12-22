@@ -128,6 +128,18 @@ func TestCommandCannotSignalOutside(t *testing.T) {
 	})
 }
 
+// A script may stop its helpers with "kill 0" and go on; where Landlock does not keep signals in, that
+// must not reach the watcher.
+func TestCommandMaySignalItsOwnGroup(t *testing.T) {
+	c := sandboxProbe()
+	c.ABI, c.Root = 0, false
+	withCaps(t, c)
+	r, _ := runSandboxed(t, Basic, sh("trap 'echo got it' TERM; sleep 60 & sleep 0.3; kill 0; wait; sleep 4; echo finished; exit 3"))
+	if r.err != nil || r.exit != 3 || !strings.HasSuffix(r.stdout, "finished\n") {
+		t.Errorf("%+v", r)
+	}
+}
+
 // The node reads "ended by a signal" from the missing exit code.
 func TestWatcherPassesOnHowTheCommandEnded(t *testing.T) {
 	needLandlock(t)
@@ -162,16 +174,19 @@ func TestSharedMemoryIsCleaned(t *testing.T) {
 	}
 
 	put("before")
+	put("psm_before")
 	k.begin()
-	put("left")
+	put("psm_left")
 	put("ob12/sock")
-	os.Symlink(k.dir+"/before", filepath.Join(k.dir, "link"))
-	open, err := os.Open(put("open"))
+	put("someone's file")
+	put("obsidian")
+	os.Symlink(k.dir+"/before", filepath.Join(k.dir, "torch_link"))
+	open, err := os.Open(put("psm_open"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer open.Close()
-	m, err := os.Open(put("mapped/seg"))
+	m, err := os.Open(put("torch_mapped/seg"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,9 +198,10 @@ func TestSharedMemoryIsCleaned(t *testing.T) {
 	m.Close()
 	k.begin() // a second command
 	k.end()
-	want("one still runs", map[string]bool{"left": true})
+	want("one still runs", map[string]bool{"psm_left": true})
 	k.end()
-	want("none runs", map[string]bool{"before": true, "left": false, "ob12": false, "link": false, "open": true, "mapped": true})
+	want("none runs", map[string]bool{"before": true, "psm_before": true, "psm_left": false, "ob12": false, "torch_link": false,
+		"psm_open": true, "torch_mapped": true, "someone's file": true, "obsidian": true})
 }
 
 func TestTerminalsAreNotShared(t *testing.T) {

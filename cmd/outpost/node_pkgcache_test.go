@@ -181,7 +181,7 @@ func TestPromoteNPM(t *testing.T) {
 	defer srv.Close()
 	old := npmRegistry
 	npmRegistry = srv.URL
-	defer func() { npmRegistry = old }()
+	defer func() { npmRegistry = old; npmRefused.Clear() }()
 
 	const reg = "make-fetch-happen:request-cache:https://registry.npmjs.org/"
 	c := &npmCache{t: t, dir: filepath.Join(t.TempDir(), "_cacache")}
@@ -230,7 +230,7 @@ func TestPromoteNPM(t *testing.T) {
 	os.Chtimes(seeded, past, past)
 	os.Chtimes(npmFile(dst, "odd"), past, past)
 	asked = nil
-	if n := promoteNPM(c.dir, dst); n != 0 || len(asked) != 3 {
+	if n := promoteNPM(c.dir, dst); n != 0 || len(asked) != 1 { // only the damaged one is tried again
 		t.Errorf("second run added %d, asked %v", n, asked)
 	}
 	if st, _ := os.Stat(npmFile(dst, "odd")); time.Since(st.ModTime()) > time.Minute {
@@ -359,12 +359,13 @@ func TestSweepRemovesUncheckedNPM(t *testing.T) {
 	n := newTestPeerNode(t)
 	old := filepath.Join(n.pkgStoreDir(), "npm", "_cacache", "content-v2", "sha512", "ab", "cd", "ef")
 	kept := filepath.Join(n.npmStoreDir(), "content-v2", "sha512", "ab", "cd", "ef")
-	for _, p := range []string{old, kept} {
+	cut := kept + ".1a2b3c4d.tmp"
+	for _, p := range []string{old, kept, cut} {
 		os.MkdirAll(filepath.Dir(p), 0o755)
 		os.WriteFile(p, []byte("x"), 0o644)
 	}
 	n.sweepCaches()
-	if fileExists(old) || !fileExists(kept) {
+	if fileExists(old) || fileExists(cut) || !fileExists(kept) {
 		t.Errorf("old kept %v, checked kept %v", fileExists(old), fileExists(kept))
 	}
 }

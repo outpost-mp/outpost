@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -14,7 +15,11 @@ import (
 
 // Shared memory without a private file tree. A command that has one (root_linux.go) gets a /dev/shm of its
 // own that ends with it. Elsewhere commands use the machine's, because Python's multiprocessing, PostgreSQL
-// and others cannot do without, so what they leave there is deleted once no sandboxed command runs.
+// and others cannot do without. What such programs leave there when they are killed is deleted once no
+// sandboxed command runs. Nothing tells which process made a file, so only the names those programs use are
+// touched: a file that the node's owner or another program put there meanwhile must stay.
+
+var shmNames = regexp.MustCompile(`^(psm_|pym-|sem\.(mp|loky)-|loky-|joblib_memmapping_folder_|torch_|PostgreSQL\.|\.?(org|com)\.(chromium|google)\.|ob[0-9]+$)`) // ob: our own browse driver
 
 type shmKeeper struct {
 	dir    string
@@ -57,8 +62,7 @@ func (k *shmKeeper) begin() {
 	k.each(func(_, key string, _ *syscall.Stat_t) { k.before[key] = true })
 }
 
-// end deletes the new entries of this account that no process has open. The account's other programs
-// (a desktop session) use /dev/shm too; theirs are open or mapped while they are in use.
+// end deletes new entries with such a name that belong to this account and that no process has open.
 func (k *shmKeeper) end() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -67,7 +71,7 @@ func (k *shmKeeper) end() {
 	}
 	var left []string
 	k.each(func(name, key string, st *syscall.Stat_t) {
-		if !k.before[key] && int(st.Uid) == os.Getuid() {
+		if shmNames.MatchString(name) && !k.before[key] && int(st.Uid) == os.Getuid() {
 			left = append(left, name)
 		}
 	})

@@ -42,7 +42,7 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   machine runs other people's commands.
 - On a kernel older than Linux 6.12 a sandboxed command can still stop other programs of the node's account; *signals*
   is then missing from the same list. Where *sockets* is missing, commands that run at the same time can see each
-  other's shared memory (`/dev/shm`).
+  other's shared memory (`/dev/shm`), and a file a command leaves there on purpose stays until the machine restarts.
 - The low-level job history (Nodes page → Recent jobs) is kept in memory and clears on restart; tasks
   and their files are kept on disk.
 - Service install: systemd on Linux, the Outpost Node service on Windows (admin shell) and a

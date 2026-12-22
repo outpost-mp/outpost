@@ -200,6 +200,12 @@ func (n *Node) sweepCaches() {
 		removeTree(old)
 		log.Printf("removed the npm packages an older version kept without checking them (%s)", old)
 	}
+	_ = filepath.WalkDir(n.pkgStoreDir(), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() && strings.HasSuffix(p, ".tmp") {
+			_ = os.Remove(p) // a copy cut off by a crash
+		}
+		return nil
+	})
 	n.storeMu.Unlock()
 	entries, _ := os.ReadDir(n.cacheRoot())
 	for _, e := range entries {
@@ -666,7 +672,12 @@ func sha512Hex(integrity string) string {
 	return ""
 }
 
+// npmRefused holds what the registry did not vouch for, so that each later task with the same private or
+// very old package does not ask (and log) again. It lasts until the node restarts.
+var npmRefused sync.Map // npmTarball -> true
+
 var errNPMDown = errors.New("npm registry unreachable")
+var errNPMUnknown = errors.New("not on the public npm registry")
 
 // npmPublished asks the public registry, without any sign-in, for the hash it publishes for a version.
 func npmPublished(pkg, ver string) (string, error) {
@@ -685,7 +696,7 @@ func npmPublished(pkg, ver string) (string, error) {
 		return "", fmt.Errorf("%w: %s", errNPMDown, httpSays(resp.StatusCode))
 	}
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("npm registry: %s", httpSays(resp.StatusCode))
+		return "", fmt.Errorf("%w: %s", errNPMUnknown, httpSays(resp.StatusCode))
 	}
 	var v struct {
 		Dist struct {
@@ -706,7 +717,7 @@ func promoteNPM(cacache, storeCacache string) int {
 	for _, t := range npmIndexed(cacache) {
 		if dst := filepath.Join(storeCacache, t.file()); fileExists(dst) {
 			touch(dst) // the index names what this task fetched, not what it was seeded with
-		} else if fileExists(filepath.Join(cacache, t.file())) {
+		} else if _, no := npmRefused.Load(t); !no && fileExists(filepath.Join(cacache, t.file())) {
 			ask = append(ask, t)
 		}
 	}
@@ -724,6 +735,9 @@ func promoteNPM(cacache, storeCacache string) int {
 				if err == nil {
 					added.Add(1)
 					continue
+				}
+				if errors.Is(err, errNPMUnknown) {
+					npmRefused.Store(t, true)
 				}
 				if !errors.Is(err, errNPMDown) || down.CompareAndSwap(false, true) { // once when it is down
 					log.Printf("package store: %s@%s not kept: %v", t.path, t.ver, explainErr(err))
@@ -745,6 +759,7 @@ func keepNPM(cacache, storeCacache string, t npmTarball) error {
 		return err
 	}
 	if want != t.digest {
+		npmRefused.Store(t, true)
 		return errors.New("its hash is not the one the npm registry publishes")
 	}
 	return copyFileChecked(filepath.Join(cacache, t.file()), filepath.Join(storeCacache, t.file()), func(tmp string) error {

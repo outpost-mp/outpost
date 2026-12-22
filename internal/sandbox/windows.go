@@ -3,8 +3,10 @@
 package sandbox
 
 import (
+	"log"
 	"os"
 	"os/exec"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -52,6 +54,8 @@ func jobLimits(ramBytes uint64) windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
 	return info
 }
 
+var attachFailed sync.Once
+
 // Attach puts the started command in a Job Object. There is a short gap
 // between the start and the assignment in which a child could escape; closing
 // it needs CREATE_SUSPENDED handling that is not built yet.
@@ -64,27 +68,35 @@ func Attach(cmd *exec.Cmd, mode string, ramBytes uint64) func(stopped bool) {
 	if cmd.Process == nil {
 		return noop
 	}
-	job, err := windows.CreateJobObject(nil, nil)
-	if err != nil {
+	failed := func(what string, err error) func(bool) {
+		attachFailed.Do(func() {
+			log.Printf("commands run without a job object (%s: %v): programs they start can outlive a cancelled command", what, err)
+		})
 		return noop
 	}
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return failed("create", err)
+	}
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	// A program that asks to leave the job (some browsers and build servers do) must not fail for it.
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
 	if mode != Off {
 		info = jobLimits(ramBytes)
 	}
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
 		windows.CloseHandle(job)
-		return noop
+		return failed("limits", err)
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
 	if err != nil {
 		windows.CloseHandle(job)
-		return noop
+		return failed("open the command", err)
 	}
 	defer windows.CloseHandle(h)
 	if err := windows.AssignProcessToJobObject(job, h); err != nil {
 		windows.CloseHandle(job)
-		return noop
+		return failed("assign", err)
 	}
 	return func(stopped bool) {
 		if stopped && windows.TerminateJobObject(job, 1) == nil {

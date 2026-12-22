@@ -1322,6 +1322,7 @@ func (n *Node) runJob(jd JobDispatch) {
 		}
 		netOn = pol.Net && !pol.NetNS && !pol.LLNet
 		cleanShared = cleanSharedMemory(pol)
+		cmd.WaitDelay = sandboxWatchLimit
 	}
 
 	sw := newStreamer(n, jd.JobID, spec.Stream)
@@ -1334,6 +1335,9 @@ func (n *Node) runJob(jd JobDispatch) {
 		release := sandboxAttach(cmd, mode)
 		runErr = cmd.Wait()
 		release(ctx.Err() != nil)
+		if errors.Is(runErr, exec.ErrWaitDelay) {
+			log.Printf("job %s: the command did not end in time; a program it started may still run", jd.JobID)
+		}
 	}
 	if mode != sandboxOff {
 		killProcGroup(cmd) // nothing a sandboxed job started may outlive it
