@@ -1,7 +1,10 @@
 package main
 
 import (
+	"os"
 	"path"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -104,5 +107,40 @@ func TestShareCredAndAutofs(t *testing.T) {
 	a := s.autofsEntry("/System/Volumes/Data/outpost-shares/nas", "p@ss/w:rd")
 	if !strings.Contains(a, "-fstype=smbfs") || strings.Contains(a, "p@ss/w:rd@") || !strings.Contains(a, "@nas.example.local/models") {
 		t.Fatalf("autofs: %q", a)
+	}
+}
+
+// Between making the folder and mounting it, or after a failed mount, the mount point is an empty folder on the
+// controller's own disk. It must read as not mounted, never as a reachable share.
+func TestShareAwaitsMount(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("fstab is Linux")
+	}
+	old := shareFstabFile
+	defer func() { shareFstabFile = old }()
+	shareFstabFile = filepath.Join(t.TempDir(), "fstab")
+	const p = "/mnt/outpost/outpost-unit-test"
+	if shareAwaitsMount(p) {
+		t.Fatal("no fstab: nothing is set up")
+	}
+	s := shareSpec{Kind: "nfs", Server: "192.0.2.20", Path: "/volume1/models", Name: "outpost-unit-test"}
+	if err := os.WriteFile(shareFstabFile, []byte(s.fstabEntry(p, "")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !shareAwaitsMount(p) {
+		t.Fatal("set up but not mounted: must wait")
+	}
+	for _, other := range []string{"/mnt/outpost/other", "/mnt/nas/outpost-unit-test", "/mnt/outpost/outpost-unit-test/sub"} {
+		if shareAwaitsMount(other) {
+			t.Fatalf("%s is not that share", other)
+		}
+	}
+	if backupDirAwaitsMount(p) == nil || backupDirWritable(p+"/outpost-backups") == nil {
+		t.Fatal("a backup must not be written under an unmounted share")
+	}
+	for _, d := range []string{"/mnt/outpost", "/mnt/nas/backups", "/var/backups"} {
+		if err := backupDirAwaitsMount(d); err != nil {
+			t.Fatalf("%s: %v", d, err)
+		}
 	}
 }

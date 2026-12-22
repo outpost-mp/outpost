@@ -328,6 +328,41 @@ func isMounted(p string) bool {
 	return strings.Contains(string(b), " on "+p+" (")
 }
 
+var shareFstabFile = "/etc/fstab" // a variable for the tests
+
+// shareAwaitsMount says whether p is a folder made by outpost share mount whose share is not mounted: it has
+// an entry in /etc/fstab, but only the empty mount point on the controller's own disk is there. Linux only
+// (the macOS automounter shows no such folder before the mount).
+func shareAwaitsMount(p string) bool {
+	if runtime.GOOS != "linux" || filepath.Dir(p) != shareMountBaseLinux {
+		return false
+	}
+	fstab, err := os.ReadFile(shareFstabFile)
+	return err == nil && fstabHasShare(string(fstab), filepath.Base(p)) && !isMounted(p)
+}
+
+// backupDirAwaitsMount refuses a backup folder on a share that is not mounted: the backup would land under the
+// empty mount point, on the very disk it is meant to outlive.
+func backupDirAwaitsMount(dir string) error {
+	rel, err := filepath.Rel(shareMountBaseLinux, dir)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return nil
+	}
+	first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+	mp := filepath.Join(shareMountBaseLinux, first)
+	_, _ = os.ReadDir(mp) // sets off its automount
+	if shareAwaitsMount(mp) {
+		return fmt.Errorf("the backup folder is on the network share at %s, which is not mounted; check that its server is on", mp)
+	}
+	return nil
+}
+
+// fstabHasShare says whether fstab holds the entry outpost share mount wrote for name.
+func fstabHasShare(fstab, name string) bool {
+	_, found := fstabWith(fstab, name, "")
+	return found
+}
+
 func runShareCmd(args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("usage: outpost share mount nfs SERVER:/PATH | smb //SERVER/SHARE --user USER [--name NAME]; outpost share unmount NAME; outpost share list")
@@ -405,15 +440,17 @@ func shareMount(s shareSpec, install bool, out io.Writer) error {
 		}
 		os.Remove(cred + ".outpost-bak") // no second copy of a password
 	}
-	if err := os.MkdirAll(mp, 0o755); err != nil {
-		return err
-	}
 	fstab, err := os.ReadFile("/etc/fstab")
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	next, _ := fstabWith(string(fstab), s.Name, s.fstabEntry(mp, cred))
 	if err := writeSystemFile("/etc/fstab", next, 0o644); err != nil {
+		return err
+	}
+	// After the entry, never before it: the controller may look at the folder at any moment, and the entry is
+	// what tells it that an empty folder here is a share that is not mounted yet (shareAwaitsMount).
+	if err := os.MkdirAll(mp, 0o755); err != nil {
 		return err
 	}
 	if _, err := exec.LookPath("systemctl"); err == nil {

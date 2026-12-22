@@ -939,7 +939,7 @@
         </div>
         <div class="section-head"><h2>Memory pooling</h2></div>
         <div class="card">
-          <p class="hint"><b>Off by default. Trusted home or lab networks only.</b> Pooling lets nodes lend RAM and VRAM to a model on another node through llama.cpp's RPC mode. That traffic (model data and activations) crosses the LAN <b>unencrypted</b>, and the lending node has <b>no authentication</b> beyond allowing only the main node's IP address, which a hostile device on the same network can spoof. A lending node opens its pool port only while a pool is running and closes it when the pool ends. Turning pooling off dissolves every pool and unloads the pooled models.</p>
+          <p class="hint"><b>Off by default. Trusted home or lab networks only.</b> Pooling lets nodes lend RAM and VRAM to a model on another node through llama.cpp's RPC mode. The connection between them is encrypted and needs a token made for that pool, but a node inside a pool has full control over the memory it borrows, so pool only nodes you trust. A lending node opens its pool port only while a pool is running and closes it when the pool ends. Turning pooling off dissolves every pool and unloads the pooled models.</p>
           <div id="set-pooling-notice" class="note warn hidden">A pool was already set up on this controller, so pooling was left switched on when you upgraded. Switch it off here if you no longer need it.</div>
           <label class="check"><input type="checkbox" id="set-pooling"> Allow memory pooling (adds <em>Pool memory from other nodes</em> to Load model)</label>
           <div class="modal-foot"><button class="primary" id="set-pooling-save">Save</button></div>
@@ -1077,6 +1077,9 @@
         <div class="section-head"><h2>Setup steps</h2></div>
         <div class="card set-row">
           <span><b>Setup steps</b> <span class="muted">· name, where models live, first node, starter model, privacy and updates</span></span><button class="small" id="wiz-again">Run setup again</button>
+        </div>
+        <div class="card set-row">
+          <span><b>Advanced setup</b> <span class="muted">· power and memory, tasks, cloud and web, alerts, nightly backup</span></span><button class="small" id="wiz-adv">Run advanced setup</button>
         </div>
         </section>
         </div>
@@ -1721,6 +1724,7 @@
 <script src="users.js"></script>
 <script src="dialogs.js"></script>
 <script src="wizard.js"></script>
+<script src="wizardadv.js"></script>
 <script src="tools.js"></script>
 <script src="speech.js"></script>
 <script src="images.js"></script>

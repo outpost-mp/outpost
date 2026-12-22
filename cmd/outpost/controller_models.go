@@ -351,6 +351,11 @@ func (c *Controller) modelsStoreDir() string { return filepath.Join(c.dataDir, "
 
 func (c *Controller) loadModels() {
 	c.models = map[string]*ModelRec{}
+	// Made now, not at the first download: free space is measured on this folder, and a folder that is not
+	// there yet read as "0 B free" in the setup wizard and on the Models page of a new controller.
+	if err := os.MkdirAll(c.modelsStoreDir(), 0o700); err != nil {
+		log.Printf("models folder: %v", err)
+	}
 	entries, _ := os.ReadDir(c.modelsStoreDir())
 	for _, e := range entries {
 		if strings.Contains(e.Name(), modelTrashMark) { // a removed model whose files were not all deleted before a restart

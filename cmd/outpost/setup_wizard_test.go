@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -48,5 +49,18 @@ func TestSetupWizardDueOnlyOnFreshInstall(t *testing.T) {
 	d.decideSetupWizard()
 	if d.settings.SetupWizard != wizardDone {
 		t.Fatalf("upgrade: %q", d.settings.SetupWizard)
+	}
+}
+
+// The wizard's Models step shows the controller's free space. On a new controller the models folder did not exist
+// yet, and measuring a missing folder gave "0 B free".
+func TestFreshControllerHasFreeSpace(t *testing.T) {
+	c := chatController(t)
+	if err := os.RemoveAll(c.modelsStoreDir()); err != nil {
+		t.Fatal(err)
+	}
+	c.loadModels()
+	if diskFree(c.modelsStoreDir()) == 0 {
+		t.Fatal("no free space reported for a new models folder")
 	}
 }
