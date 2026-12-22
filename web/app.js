@@ -814,8 +814,8 @@ async function runTaskMenu(act, id) {
     switch (act) {
       case 'open-tab': openTab('#/tasks/' + id); break;
       case 'rename': startRename(id); break;
-      case 'resolve': Object.assign(t, await post(`/api/tasks/${id}/meta`, { resolved: !t.resolved })); tasksSeq++; renderSideTasks(); if (page === 'project') renderProjectPage(); toast(t.resolved ? 'Resolved' : 'Moved back to Idle'); break;
-      case 'pin': Object.assign(t, await post(`/api/tasks/${id}/meta`, { pinned: !t.pinned })); tasksSeq++; renderSideTasks(); toast(t.pinned ? 'Pinned' : 'Unpinned'); break;
+      case 'resolve': { const resolved = !t.resolved; Object.assign(t, await post(`/api/tasks/${id}/meta`, { resolved }), { resolved }); } tasksSeq++; renderSideTasks(); if (page === 'project') renderProjectPage(); toast(t.resolved ? 'Resolved' : 'Moved back to Idle'); break;
+      case 'pin': { const pinned = !t.pinned; Object.assign(t, await post(`/api/tasks/${id}/meta`, { pinned }), { pinned }); } tasksSeq++; renderSideTasks(); toast(t.pinned ? 'Pinned' : 'Unpinned'); break;
       case 'copy-prompt': { const d = await api(`/api/tasks/${id}`); await copyText(d.prompt || ''); toast('Prompt copied'); break; }
       case 'copy-link': await copyText(taskLink(id)); toast('Link copied'); break;
       case 'share': openShareDialog(id); break;

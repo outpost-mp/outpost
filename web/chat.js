@@ -879,7 +879,10 @@ async function chatAct(t) {
   else if ((el = b('regen'))) await chatDo('regenerate', { msg_id: el.dataset.regen });
   else if ((el = b('react-clear'))) { chatReactNote = null; await chatDo('react', { msg_id: el.dataset.reactClear, react: '' }); }
   else if ((el = b('react-why'))) { const ti = $('react-note-text'); if (ti) ti.value = el.dataset.reactWhy; }
-  else if ((el = b('react-save'))) { chatReactNote = null; await chatDo('react', { msg_id: el.dataset.reactSave, react: 'down', note: $('react-note-text').value }); }
+  else if ((el = b('react-save'))) {
+    const m = chatCur.messages.find((x) => x.id === el.dataset.reactSave), note = $('react-note-text').value;
+    if (m) { chatReactNote = null; if (!await chatDo('react', { msg_id: m.id, react: m.react, note })) { chatReactNote = m.id; chatRender(); const ti = $('react-note-text'); if (ti) ti.value = note; } }
+  }
   else if (b('react-skip')) { chatReactNote = null; chatRender(); }
   else if ((el = b('ver')) && !el.disabled) await chatDo('version', { msg_id: el.dataset.msg, ver: Number(el.dataset.ver) });
   else if ((el = b('copy-msg'))) { const m = chatCur.messages[Number(el.dataset.copyMsg)]; if (m) { await copyText(m.text || ''); toast('Copied'); } }

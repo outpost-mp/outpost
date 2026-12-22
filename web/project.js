@@ -1063,7 +1063,7 @@ async function projPageAction(act, el) {
       const on = !!el.dataset.on;
       const t = taskById(id);
       const s = await post(`/api/tasks/${id}/meta`, { resolved: on });
-      if (t) Object.assign(t, s);
+      if (t) Object.assign(t, s, { resolved: on });
       tasksSeq++; renderProjectPage(); renderSideTasks();
       toast(on ? 'Resolved' : 'Moved back to Idle'); return;
     }

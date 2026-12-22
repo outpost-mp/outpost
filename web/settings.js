@@ -206,7 +206,7 @@ function notifyBody() {
 $('nf-save').onclick = async () => {
   if ($('nf-browser').checked && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
   const body = notifyBody(); $('nf-ntfy-token').value = '';
-  saveSettings({ notify: body }, 'Notification settings saved');
+  return saveSettings({ notify: body }, 'Notification settings saved');
 };
 $('nf-test').onclick = async () => {
   try { await post('/api/settings', { notify: notifyBody() }); $('nf-ntfy-token').value = ''; await post('/api/notifications/test'); toast('Test sent'); loadSettings(); } catch (e) { toast(e.message); }
@@ -320,16 +320,16 @@ async function askMonthlyCap() {
     refresh();
   } catch (e) { toast(e.message); }
 }
-$('set-key-save').onclick = () => { const v = $('set-key').value.trim(); if (!v) return; $('set-key').value = ''; saveSettings({ anthropic_key: v }, 'API key saved'); };
+$('set-key-save').onclick = () => { const v = $('set-key').value.trim(); if (!v) return; $('set-key').value = ''; return saveSettings({ anthropic_key: v }, 'API key saved'); };
 $('set-key-clear').onclick = async () => { if (await askConfirm('Remove the Claude API key?')) saveSettings({ anthropic_key: '' }, 'API key removed'); };
-$('set-or-key-save').onclick = () => { const v = $('set-or-key').value.trim(); if (!v) return; $('set-or-key').value = ''; orLoaded = false; saveSettings({ openrouter_key: v }, 'OpenRouter key saved'); };
+$('set-or-key-save').onclick = () => { const v = $('set-or-key').value.trim(); if (!v) return; $('set-or-key').value = ''; orLoaded = false; return saveSettings({ openrouter_key: v }, 'OpenRouter key saved'); };
 $('set-or-key-clear').onclick = async () => { if (await askConfirm('Remove the OpenRouter API key?')) saveSettings({ openrouter_key: '' }, 'OpenRouter key removed'); };
-$('set-searxng-save').onclick = () => { const v = $('set-searxng').value.trim(); if (!v) return; saveSettings({ searxng_url: v }, 'SearXNG address saved'); };
+$('set-searxng-save').onclick = () => { const v = $('set-searxng').value.trim(); if (!v) return; return saveSettings({ searxng_url: v }, 'SearXNG address saved'); };
 $('set-searxng-clear').onclick = () => { $('set-searxng').value = ''; saveSettings({ searxng_url: '' }, 'SearXNG address removed'); };
-$('set-brave-key-save').onclick = () => { const v = $('set-brave-key').value.trim(); if (!v) return; $('set-brave-key').value = ''; saveSettings({ brave_key: v }, 'Brave key saved'); };
+$('set-brave-key-save').onclick = () => { const v = $('set-brave-key').value.trim(); if (!v) return; $('set-brave-key').value = ''; return saveSettings({ brave_key: v }, 'Brave key saved'); };
 $('set-brave-key-clear').onclick = async () => { if (await askConfirm('Remove the Brave Search API key?')) saveSettings({ brave_key: '' }, 'Brave key removed'); };
 $('set-or-model-save').onclick = () => saveSettings({ openrouter_model: $('set-or-model').value.trim() }, 'OpenRouter model saved');
-$('set-hf-save').onclick = () => { const v = $('set-hf').value.trim(); if (!v) return; $('set-hf').value = ''; saveSettings({ hf_token: v }, 'Token saved'); };
+$('set-hf-save').onclick = () => { const v = $('set-hf').value.trim(); if (!v) return; $('set-hf').value = ''; return saveSettings({ hf_token: v }, 'Token saved'); };
 $('set-hf-clear').onclick = () => saveSettings({ hf_token: '' }, 'Token removed');
 $('set-instr-save').onclick = () => saveSettings({ instructions: $('set-instr').value }, 'Instructions saved');
 $('set-ghupd-save').onclick = async () => {
@@ -340,13 +340,13 @@ $('set-ghupd-save').onclick = async () => {
   const tok = $('set-ghtoken').value.trim();
   if (tok) body.github_token = tok;
   $('set-ghtoken').value = '';
-  saveSettings(body, 'Update settings saved');
+  return saveSettings(body, 'Update settings saved');
 };
 $('set-ll-save').onclick = async () => {
   const body = { llama_build: $('set-llbuild').value.trim(), llama_repo: $('set-llrepo').value.trim() };
   const def = settings.llama_repo_default || 'ggml-org/llama.cpp';
   if (body.llama_repo && body.llama_repo !== def && body.llama_repo !== (settings.llama_repo || def) && !await askConfirm('Download llama.cpp builds from ' + body.llama_repo + '? Whatever it publishes will run on your nodes.')) return;
-  saveSettings(body, 'llama.cpp settings saved');
+  return saveSettings(body, 'llama.cpp settings saved');
 };
 $('set-ghtoken-clear').onclick = () => saveSettings({ github_token: '' }, 'Access token removed');
 function ghHttpNote() { $('set-ghrepo-http').classList.toggle('hidden', !/^\s*http:\/\//i.test($('set-ghrepo').value)); }
@@ -400,7 +400,7 @@ $('set-idle-save').onclick = () => saveSettings({ idle_unload: $('set-idle').val
 $('set-model-source-save').onclick = async () => {
   const v = $('set-model-source').value.trim();
   if (v && v !== (settings.model_source || '') && !await askConfirm('Download models from ' + v + '? Whatever it serves is put on your nodes, so use an address you trust.')) return;
-  saveSettings({ model_source: v }, v ? 'Models will be downloaded from ' + v : 'Models will be downloaded from Hugging Face');
+  return saveSettings({ model_source: v }, v ? 'Models will be downloaded from ' + v : 'Models will be downloaded from Hugging Face');
 };
 $('set-keep-copies').onchange = (e) => saveSettings({ keep_model_copies: e.target.checked }, e.target.checked ? 'Controller copies kept' : 'Controller copies freed once a node has the model');
 $('set-pooling-save').onclick = () => saveSettings({ pooling_enabled: $('set-pooling').checked }, $('set-pooling').checked ? 'Pooling enabled' : 'Pooling off; pools dissolved');
@@ -443,7 +443,7 @@ $('cfg-file').onchange = async () => {
 $('set-health-save').onclick = () => {
   const a = parseInt($('set-health-amber').value, 10), r = parseInt($('set-health-red').value, 10);
   if (!(a >= 1) || !(r > a)) return toast('Red must be more points than amber, and amber at least 1');
-  saveSettings({ health_amber: a, health_red: r }, 'Health colors saved');
+  return saveSettings({ health_amber: a, health_red: r }, 'Health colors saved');
 };
 $('set-health-default').onclick = () => saveSettings({ health_amber: 5, health_red: 15 }, 'Health colors reset to 5 and 15');
 
@@ -821,7 +821,7 @@ $('bgs-save').onclick = async () => {
 $('set-calls-save').onclick = async () => {
   const n = parseInt($('set-calls').value, 10) || 0;
   if (n && !(settings.keep_calls > 0) && !await askConfirm(`Keep the exact text of the last ${n} model calls? Admins can read them, including other people's chats, for 24 hours. Every such answer shows Exact prompt kept.`)) return;
-  saveSettings({ keep_calls: n }, n ? `Keeping the last ${n} calls` : 'Exact prompts no longer kept; kept ones removed');
+  return saveSettings({ keep_calls: n }, n ? `Keeping the last ${n} calls` : 'Exact prompts no longer kept; kept ones removed');
 };
 async function loadCalls() {
   const box = $('set-calls-list');
