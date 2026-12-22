@@ -78,7 +78,7 @@ func TestOldSessionsCarryOver(t *testing.T) {
 	old := map[string]time.Time{admin: now.Add(time.Hour), kim: now.Add(time.Hour), expired: now.Add(-time.Hour), noRecord: now.Add(time.Hour)}
 	meta := map[string]sessionMeta{admin: {IP: "192.0.2.1"}, kim: {User: "u1", UA: "Firefox"}, expired: {User: "u1"}}
 	copyDir := filepath.Join(c.agentDir(), "state-before-9.9.9")
-	for _, d := range []string{dir, copyDir} {
+	for _, d := range []string{dir, copyDir, filepath.Join(dir, ".before-restore-20260101-000000")} {
 		write(filepath.Join(d, "sessions.json"), old)
 		write(filepath.Join(d, "sessions.json.meta"), meta)
 	}
@@ -116,13 +116,26 @@ func TestOldSessionsCarryOver(t *testing.T) {
 
 // A start that was cut off after converting the file finishes removing the tokens at the next one.
 func TestSessionTokenCleanupResumes(t *testing.T) {
-	c := sessionTestController(t.TempDir())
-	c.saveSessionsLocked()
-	if err := os.WriteFile(c.oldSessionMetaPath(), []byte(`{"tok":{}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c.loadSessions()
-	if _, err := os.Stat(c.oldSessionMetaPath()); !os.IsNotExist(err) {
-		t.Fatalf("sessions.json.meta is still there: %v", err)
+	for _, resetPassword := range []bool{false, true} { // reset-password removes sessions.json but not the record file
+		c := sessionTestController(t.TempDir())
+		if !resetPassword {
+			c.saveSessionsLocked()
+		}
+		copyDir := filepath.Join(c.agentDir(), "state-before-9.9.9")
+		if err := os.MkdirAll(copyDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		left := []string{c.oldSessionMetaPath(), filepath.Join(copyDir, "sessions.json")}
+		for _, p := range left {
+			if err := os.WriteFile(p, []byte(`{"tok":{}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c.loadSessions()
+		for _, p := range left {
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Errorf("reset-password %v: %s is still there: %v", resetPassword, p, err)
+			}
+		}
 	}
 }

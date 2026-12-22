@@ -183,7 +183,7 @@ same person can still sign in from elsewhere. After 30 failed sign-ins from one 
 address is blocked for 15 minutes (the page shows the failure count and who is blocked, as "name at address"). It lists every signed-in browser (as "Firefox on Windows"; hover for the full browser string) with
 Sign out, and **Sign out everywhere**. Sign-ins are stored hashed, like API tokens, so a copy of the data folder does not let
 anyone in as you. Older versions (1.5.9 and before) stored them as they are: the first start after the update converts them, so you stay
-signed in, but **rolling the controller back to such a version signs everyone out** (passwords and API tokens keep working).
+signed in, but **rolling the controller back to such a version signs everyone out**, also when a failed update rolls back by itself (passwords and API tokens keep working).
 Backups you made with the older version still hold sign-ins that work for up to 7 days after they were made; **Sign out
 everywhere** ends yours at once. **API tokens** are named, shown once, stored hashed, and sent
 as `Authorization: Bearer opt_…`. When you create one you choose what it can do: **Chat only** (the
@@ -242,7 +242,8 @@ runs (a chat being answered) can be in it half old, half new. Nodes reconnect on
 list...) to `agent/state-before-<version>/` in the data folder, keeping the last two, and refuses to start the update
 if that copy fails. *Rollback* does not put them back by itself, because that would also undo changes made since
 (new users, new tokens). To undo by hand after a rollback: stop the controller, copy the files from the newest
-`state-before-<version>` over the data folder, start it.
+`state-before-<version>` over the data folder, start it. (Browsers may have to sign in again: the first version that
+stores sign-ins hashed removes the older ones from these copies.)
 The data folder also holds `state-schema.json`: the state format number and the version that last wrote it. A
 controller that finds a **higher** format than it reads refuses to start (it would rewrite newer data in the older
 shape) and the message names the `state-before-<version>` copy to put back, or says to install the newer version
