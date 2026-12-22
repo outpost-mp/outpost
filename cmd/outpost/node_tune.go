@@ -201,7 +201,7 @@ func parseBenchRows(out []byte) (pp, tg float64, err error) {
 		}
 	}
 	if tg == 0 {
-		return 0, 0, errors.New("llama-bench reported no generation speed")
+		return 0, 0, errors.New("llama-bench reported no generation speed: load the model once to check that it works here")
 	}
 	return pp, tg, nil
 }
@@ -422,19 +422,19 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	}
 	rt := n.currentRuntime()
 	if rt == nil {
-		return nil, errors.New("llama.cpp is not installed on this node yet")
+		return nil, errors.New("llama.cpp is not installed on this node yet: loading a model from the Models page installs it")
 	}
 	bench := llamaTool(rt, "llama-bench")
 	if _, err := os.Stat(bench); err != nil {
-		return nil, errors.New("this llama.cpp build has no llama-bench")
+		return nil, errors.New("this llama.cpp build has no llama-bench, so speed cannot be measured: update llama.cpp from the Nodes page")
 	}
 	modelPath, err := n.mainModelPath(args.Model)
 	if err != nil {
-		return nil, fmt.Errorf("model %s is not on this node", args.Model)
+		return nil, fmt.Errorf("model %s is not on this node: load it from the Models page, which copies it there", args.Model)
 	}
 	m, err := n.modelManifest(args.Model)
 	if err != nil {
-		return nil, fmt.Errorf("model %s is not on this node", args.Model)
+		return nil, fmt.Errorf("model %s is not on this node: load it from the Models page, which copies it there", args.Model)
 	}
 	var weights int64
 	for _, f := range m.Files {
@@ -444,13 +444,13 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	l.mu.Lock()
 	if l.busy > 0 {
 		l.mu.Unlock()
-		return nil, errors.New("inference is running; try again when the node is idle")
+		return nil, errors.New("the model is answering a request: try again when the node is idle")
 	}
 	var prev *ModelLoad
 	if l.cmd != nil {
 		if l.opts.pooled() {
 			l.mu.Unlock()
-			return nil, errors.New("this node serves a pooled model; unload it first")
+			return nil, errors.New("this node serves a pooled model: unload it first")
 		}
 		p := l.opts
 		p.SpecType = ""
@@ -649,7 +649,7 @@ func (n *Node) answerTune(raw json.RawMessage) (any, error) {
 	}
 	res, err := n.tuneModel(a)
 	if err != nil {
-		log.Printf("tune %s: %v", a.Model, err)
+		log.Printf("tuning %s did not finish; its settings are unchanged: %v", a.Model, explainErr(err))
 		n.opStatus("model.tune", a.Model, "failed", 0, 0, err.Error())
 		return nil, err
 	}

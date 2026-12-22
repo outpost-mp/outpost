@@ -40,7 +40,7 @@ var (
 )
 
 // errSearchBlocked means the engine refused (CAPTCHA, rate limit, an unreadable page).
-var errSearchBlocked = errors.New("blocked or rate limited")
+var errSearchBlocked = errors.New("the search site blocked the request or is limiting it: wait a few minutes, or set another search service under Settings")
 
 type searchResult struct {
 	Title   string
@@ -105,7 +105,7 @@ func (c *Controller) webSearch(ctx context.Context, query string) ([]searchResul
 		return res, "Mojeek", nil
 	}
 	if err == nil {
-		err = errors.New("no results")
+		err = errors.New("no results: try other words")
 	}
 	note("Mojeek", err)
 	if ctx.Err() != nil {
@@ -162,7 +162,7 @@ func searxSearch(ctx context.Context, base, query string) ([]searchResult, error
 		return nil, errors.New("HTTP 403 (the server may not allow the json format: add json to search.formats in its settings.yml)")
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("%s", httpSays(resp.StatusCode))
 	}
 	var v struct {
 		Results []struct {
@@ -172,7 +172,7 @@ func searxSearch(ctx context.Context, base, query string) ([]searchResult, error
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(body, &v); err != nil {
-		return nil, errors.New("unreadable answer")
+		return nil, errors.New("the search service gave an answer that cannot be read: check its address under Settings")
 	}
 	var out []searchResult
 	for _, r := range v.Results {
@@ -213,7 +213,7 @@ func mojeekSearch(ctx context.Context, query string) ([]searchResult, error) {
 		return nil, errSearchBlocked
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("%s", httpSays(resp.StatusCode))
 	}
 	return parseMojeek(string(body)), nil
 }
@@ -300,7 +300,7 @@ func ddgSearch(ctx context.Context, query string) ([]searchResult, error) {
 		return nil, errSearchBlocked
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("%s", httpSays(resp.StatusCode))
 	}
 	res := parseDDG(page)
 	if len(res) == 0 && !strings.Contains(page, "no-results") && !strings.Contains(page, "No results") {
@@ -400,11 +400,11 @@ func braveSearch(ctx context.Context, key, query string) ([]searchResult, error)
 	switch resp.StatusCode {
 	case 200:
 	case 401, 403, 422:
-		return nil, errors.New("the key was refused")
+		return nil, errors.New("the key was refused: check it under Settings")
 	case 429:
-		return nil, errors.New("rate limit or monthly quota reached")
+		return nil, errors.New("its rate limit or monthly quota is reached: wait, or check your plan there")
 	default:
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("%s", httpSays(resp.StatusCode))
 	}
 	var v struct {
 		Web struct {
@@ -416,7 +416,7 @@ func braveSearch(ctx context.Context, key, query string) ([]searchResult, error)
 		} `json:"web"`
 	}
 	if err := json.Unmarshal(body, &v); err != nil {
-		return nil, errors.New("unreadable answer")
+		return nil, errors.New("the search service gave an answer that cannot be read: check its address under Settings")
 	}
 	var out []searchResult
 	for _, r := range v.Web.Results {

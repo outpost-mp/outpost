@@ -83,7 +83,7 @@ type ErrInfo struct {
 func (e *ErrInfo) Error() string { return e.Code + ": " + e.Message }
 
 func errf(code string, retry bool, format string, a ...any) *ErrInfo {
-	return &ErrInfo{Code: code, Message: fmt.Sprintf(format, a...), Retryable: retry}
+	return &ErrInfo{Code: code, Message: advised(fmt.Sprintf(format, a...)), Retryable: retry}
 }
 
 // ---- registration ----

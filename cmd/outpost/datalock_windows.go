@@ -91,12 +91,12 @@ func readTraySID(data string) string {
 func recordInstallingUser(data string) {
 	sid, err := platform.CurrentUserSID()
 	if err != nil || sid == "" {
-		log.Printf("could not tell which account installs the node: %v", err)
+		log.Printf("could not tell which account installs the node: %v", explainErr(err))
 		return
 	}
 	_ = os.Remove(filepath.Join(data, traySIDKey)) // a planted file would keep its owner
 	if err := os.WriteFile(filepath.Join(data, traySIDKey), []byte(sid+"\n"), 0o600); err != nil {
-		log.Printf("could not record the installing account: %v", err)
+		log.Printf("could not record the installing account: %v", explainErr(err))
 	}
 	_ = os.Remove(filepath.Join(data, aclMarker)) // the rules depend on it: lock again
 }
@@ -124,10 +124,10 @@ func lockProgramFolder(data string) error {
 	//     setowner below).
 	planted := untrustedCopies(agent, readTraySID(data))
 	if err := platform.ICACLS(platform.SetOwnerArgs(root, platform.SIDAdmins)...); err != nil {
-		log.Printf("service: taking ownership of %s: %v", root, err)
+		log.Printf("service: taking ownership of %s: %v", root, explainErr(err))
 	}
 	if err := platform.ICACLS(platform.ResetTreeArgs(root)...); err != nil {
-		log.Printf("service: clearing the rules under %s: %v", root, err)
+		log.Printf("service: clearing the rules under %s: %v", root, explainErr(err))
 	}
 	if err := platform.ICACLS(platform.LockTreeArgs(root)...); err != nil {
 		return err
@@ -161,7 +161,7 @@ func lockProgramFolder(data string) error {
 	// Last: everything under the folder belongs to Administrators, so nothing an ordinary account created
 	// before the lock can change its own rules any more. This must come after the planted programs are gone.
 	if err := platform.ICACLS(platform.SetOwnerArgs(root, platform.SIDAdmins)...); err != nil {
-		log.Printf("service: taking ownership of %s: %v", root, err)
+		log.Printf("service: taking ownership of %s: %v", root, explainErr(err))
 	}
 	return os.WriteFile(filepath.Join(data, aclMarker), []byte("1\n"), 0o600)
 }
@@ -197,7 +197,7 @@ func ensureProgramFolderLocked(data string) {
 		return
 	}
 	if err := lockProgramFolder(data); err != nil {
-		log.Printf("service: could not restrict %s to administrators (%v); the node keeps working, run the install command again as an administrator", data, err)
+		log.Printf("service: could not restrict %s to administrators (%v); the node keeps working, run the install command again as an administrator", data, explainErr(err))
 		return
 	}
 	log.Printf("service: the node folder is now writable by SYSTEM and administrators only")
@@ -215,7 +215,7 @@ func ensureProgramFolderLockedByNode(data string) {
 		return // the service's own lock is stricter and is not this account's to change
 	}
 	if err := lockUserFolder(data); err != nil {
-		log.Printf("node: could not restrict %s to this account (%v); the node keeps working", data, err)
+		log.Printf("node: could not restrict %s to this account (%v); the node keeps working", data, explainErr(err))
 		return
 	}
 	log.Printf("node: the node folder is now writable by this account, SYSTEM and administrators only")
@@ -280,10 +280,10 @@ func lockUserFolder(data string) error {
 	//    always change the rules of its own file), then lock the top again because the reset made it
 	//    inherit for a moment.
 	if err := platform.ICACLS(platform.SetOwnerArgs(root, "*"+sid)...); err != nil {
-		log.Printf("node: taking ownership of %s: %v", root, err)
+		log.Printf("node: taking ownership of %s: %v", root, explainErr(err))
 	}
 	if err := platform.ICACLS(platform.ResetTreeArgs(root)...); err != nil {
-		log.Printf("node: clearing the rules under %s: %v", root, err)
+		log.Printf("node: clearing the rules under %s: %v", root, explainErr(err))
 	}
 	if err := platform.ICACLS(platform.LockTreeForUserArgs(root, sid)...); err != nil {
 		return err
@@ -319,6 +319,6 @@ func grantTrayControlFile(data string) {
 		return
 	}
 	if err := platform.ICACLS(platform.GrantArgs(controlPath(data), platform.SIDUsers, "(R)")...); err != nil {
-		log.Printf("tray control: %v", err)
+		log.Printf("tray control: %v", explainErr(err))
 	}
 }

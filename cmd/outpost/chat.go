@@ -186,7 +186,7 @@ func (ch *Chat) saveLocked() {
 	b, _ := json.MarshalIndent(ch, "", "  ")
 	if err := os.MkdirAll(ch.dir, 0o700); err == nil {
 		if err := writeFileAtomic(filepath.Join(ch.dir, ch.ID+".json"), b, 0o600); err != nil {
-			log.Printf("chat %s: save failed: %v", ch.ID, err)
+			log.Printf("chat %s: save failed: %v", ch.ID, explainErr(err))
 		}
 	}
 }
@@ -341,7 +341,7 @@ func (c *Controller) chatSummariesArch(uid, filter string, archived bool) []map[
 func (c *Controller) handleGetChat(w http.ResponseWriter, r *http.Request) {
 	ch := c.getChat(r.PathValue("id"))
 	if ch == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	ch.mu.Lock()
@@ -408,7 +408,7 @@ func (req *chatReq) checked(c *Controller) ([]llmImage, error) {
 func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	var req chatReq
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if req.Command && !strings.HasPrefix(strings.TrimSpace(req.Text), "/") {
@@ -427,7 +427,7 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 	}
 	req.ProjectID = normProjectID(req.ProjectID)
 	if req.ProjectID != "" && !c.canUseProject(c.me(r), req.ProjectID) {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	if req.Node == chatPlanner && req.ProjectID == "" {
@@ -482,12 +482,12 @@ func (c *Controller) handleNewChat(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 	ch := c.getChat(r.PathValue("id"))
 	if ch == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	var req chatReq
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	ch.mu.Lock()
@@ -523,7 +523,7 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !c.startChatReplySkill(ch, req.Text, imgs, docs, req.ReplyTo, sk) {
-		writeJSON(w, 409, map[string]string{"error": "wait for the answer (or stop it) first"})
+		writeJSON(w, 409, map[string]string{"error": "an answer is still being written: wait for it, or press Stop first"})
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -532,7 +532,7 @@ func (c *Controller) handleChatSend(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleChatStop(w http.ResponseWriter, r *http.Request) {
 	ch := c.getChat(r.PathValue("id"))
 	if ch == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	ch.mu.Lock()
@@ -545,7 +545,7 @@ func (c *Controller) handleChatStop(w http.ResponseWriter, r *http.Request) {
 
 func (c *Controller) handleDeleteChat(w http.ResponseWriter, r *http.Request) {
 	if !c.removeChat(r.PathValue("id")) {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -553,12 +553,12 @@ func (c *Controller) handleDeleteChat(w http.ResponseWriter, r *http.Request) {
 
 func (c *Controller) handleChatEvents(w http.ResponseWriter, r *http.Request) {
 	if c.getChat(r.PathValue("id")) == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		writeJSON(w, 500, map[string]string{"error": "streaming not supported"})
+		writeJSON(w, 500, map[string]string{"error": "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost"})
 		return
 	}
 	serveLive(w, r, fl, "chat_"+r.PathValue("id"))
@@ -600,7 +600,7 @@ func (c *Controller) startChatReplySkill(ch *Chat, text string, imgs []llmImage,
 	}
 	names, err := ch.saveImages(imgs)
 	if err != nil {
-		log.Printf("chat %s: saving images failed: %v", ch.ID, err)
+		log.Printf("chat %s: saving images failed: %v", ch.ID, explainErr(err))
 	}
 	id := newID("m")
 	msg := ChatMsg{ID: id, Role: "user", Text: text, Images: names, Docs: ch.saveDocs(id, docs), ReplyTo: replyTo, At: time.Now()}
@@ -991,7 +991,7 @@ func (c *Controller) coolDownLost(node string, conn *nodeConn) {
 }
 
 // errNoOtherNode is what a retry says when the node that dropped out was the only one that could answer.
-var errNoOtherNode = errors.New("no other node is ready to take over")
+var errNoOtherNode = errors.New("no other node is ready to take over: load the model on a second node, or try again")
 
 // droppedOutError is the error of an answer whose node dropped out and whose
 // retry failed too: first is why the first node stopped, retry why the next try failed.
@@ -1035,7 +1035,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 	}
 	node, err := c.acquireChatNode(ctx, chatID, pref, want, noneErr, chatWait)
 	if err != nil {
-		return ChatMsg{Role: "assistant", Error: err.Error()}, ""
+		return ChatMsg{Role: "assistant", Error: explainErr(err)}, ""
 	}
 	defer c.releaseNode(node)
 	conn := c.nodeConnOf(node)
@@ -1247,7 +1247,7 @@ func (c *Controller) acquireModelNode(ctx context.Context, pref, model string, w
 	if model != "" {
 		want = func(id string) bool { return c.chatNodeModel(id) == model }
 	}
-	return c.acquireNodeWhere(ctx, pref, want, fmt.Errorf("no ready node has %s loaded", model), wait)
+	return c.acquireNodeWhere(ctx, pref, want, fmt.Errorf("no ready node has %s loaded: load it on the Nodes page, or pick another model", model), wait)
 }
 
 // modelBackWait is how long after a node connects a chat waits for the model
@@ -1338,7 +1338,7 @@ func (c *Controller) nodeMayBecomeReady(pref string, want func(string) bool) boo
 func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want func(string) bool, noneErr error, wait time.Duration) (string, error) {
 	if model, ok := strings.CutPrefix(pref, chatModelPref); ok {
 		// "model:<name>": any free node that has this model loaded.
-		pref, noneErr = "auto", fmt.Errorf("no ready node has %s loaded", model)
+		pref, noneErr = "auto", fmt.Errorf("no ready node has %s loaded: load it on the Nodes page, or pick another model", model)
 		inner := want
 		want = func(id string) bool { return c.chatNodeModel(id) == model && (inner == nil || inner(id)) }
 	}
@@ -1373,11 +1373,11 @@ func (c *Controller) acquireNodeWhere(ctx context.Context, pref string, want fun
 			case len(cands) == 0 && want != nil:
 				return "", noneErr
 			case len(cands) == 0 && pref != "" && pref != "auto":
-				return "", errors.New("that node is offline, paused or has no model ready")
+				return "", errors.New("that node is offline, paused or has no model ready: check it on the Nodes page, or pick another")
 			case len(cands) == 0:
 				return "", errors.New("no node has a model ready; load one on the Nodes page")
 			}
-			return "", fmt.Errorf("every node was busy for %s; try again later", wait.Round(time.Second))
+			return "", fmt.Errorf("every node was busy for %s: try again later, or load the model on another node", wait.Round(time.Second))
 		}
 		select {
 		case <-ctx.Done():

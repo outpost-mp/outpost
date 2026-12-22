@@ -25,12 +25,33 @@ function errorBody(text) {
   return `<p>${esc(summary)}</p><details class="err-details"><summary>Details</summary><pre class="err-raw">${esc(text)}</pre></details>`;
 }
 
+// Words for a request that failed, in one place: every page shows e.message as it is.
+const SIGNED_OUT = 'Your sign-in has ended. Sign in again to continue.';
+const NO_ANSWER = 'The controller did not answer. Check that it is running and that this device is on its network, then try again.';
+// httpFail is what to say when an answer carries no error text of its own (a proxy in front, an older controller, a crash).
+function httpFail(status) {
+  if (status === 401) return SIGNED_OUT;
+  if (status === 403) return 'You are not allowed to do this. Ask an admin, or reload the page and try again.';
+  if (status === 404 || status === 405) return 'The controller does not know this request. It may have been updated: reload the page and try again.';
+  if (status === 413) return 'That is too large to send. If a proxy sits in front of Outpost, its upload limit may be the cause.';
+  if (status === 429) return 'Too many requests. Wait a minute, then try again.';
+  if (status === 502 || status === 503 || status === 504) return 'The controller is not answering behind its proxy. It may be restarting: try again in a minute.';
+  if (status >= 500) return 'The controller had a problem with this request. Try again; its log (Settings → Storage and backup → Diagnostics) has the reason.';
+  return `The controller gave an answer this page does not understand (HTTP ${status}). Reload the page and try again.`;
+}
+// failText is the words for an answer that is not ok; body is its JSON, or null.
+const failText = (r, body) => (body && typeof (body.error || body.message) === 'string' && (body.error || body.message)) || httpFail(r.status);
+// send is fetch with this browser's sign-in, and with plain words when there is no answer. A stopped request stays an AbortError.
+async function send(path, opts = {}) {
+  try { return await fetch(path, { credentials: 'same-origin', ...opts }); }
+  catch (e) { if (e.name === 'AbortError') throw e; throw new Error(NO_ANSWER); }
+}
 async function api(path, opts = {}) {
-  const r = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts });
+  const r = await send(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
   let body = null;
   try { body = await r.json(); } catch (e) {}
-  if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error('login required'); }
-  if (!r.ok) throw new Error((body && (body.error || body.message)) || r.statusText);
+  if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error(SIGNED_OUT); }
+  if (!r.ok) throw new Error(failText(r, body));
   return body;
 }
 const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body || {}) });
@@ -41,7 +62,11 @@ function srSay(msg) {
   srLines.push(String(msg)); clearTimeout(srTimer); $('sr-status').textContent = '';
   srTimer = setTimeout(() => { $('sr-status').textContent = srLines.join('. '); srLines = []; }, 50);
 }
+// A toast stays for ms, or longer when its text takes longer to read. Error texts from the controller start in lower case;
+// here they are a sentence of their own. A first word that is a name (llama.cpp, vLLM, a file) is left alone.
 function toast(msg, ms = 2600) {
+  msg = String(msg ?? '').replace(/^[a-z]+(?=[ ,])/, (w) => w[0].toUpperCase() + w.slice(1));
+  ms = Math.max(ms, Math.min(12000, msg.length * 60));
   const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); srSay(msg);
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.add('hidden'), ms);
 }
@@ -513,7 +538,7 @@ async function refresh() {
   // A reply cut off mid-body (Safari cancels fetches as the page reloads) parses as null; keep the last state.
   try { const s = await api('/api/state'); if (!s) throw new Error('empty reply'); state = s; failures = 0; $('offline-banner').classList.add('hidden'); notifyPushed = undefined; if (!stateES) groupsPushed = false; } // polling: ask for notifications (and groups, off the stream) each time
   catch (e) {
-    if (e.message === 'login required') return;
+    if (e.message === SIGNED_OUT) return;
     if (++failures >= 2) $('offline-banner').classList.remove('hidden');
     return;
   }

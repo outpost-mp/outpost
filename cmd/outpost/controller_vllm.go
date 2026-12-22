@@ -162,11 +162,11 @@ func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request)
 	switch {
 	case n == nil:
 		c.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "no such node"})
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	case nc == nil:
 		c.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	case ei == nil:
 		c.mu.Unlock()
@@ -194,7 +194,7 @@ func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request)
 	c.mu.Unlock()
 	go func() {
 		if err := c.installEngineOn(context.Background(), id, version); err != nil {
-			c.setNodeOp(id, OpStatus{Op: "engine", Target: engineVLLM, State: "failed", Error: err.Error()})
+			c.setNodeOp(id, OpStatus{Op: "engine", Target: engineVLLM, State: "failed", Error: explainErr(err)})
 		}
 	}()
 	writeJSON(w, 202, map[string]bool{"ok": true})
@@ -205,7 +205,7 @@ func (c *Controller) handleInstallEngine(w http.ResponseWriter, r *http.Request)
 func (c *Controller) handleRemoveEngine(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if r.PathValue("engine") != engineVLLM {
-		writeJSON(w, 400, map[string]string{"error": "unknown engine"})
+		writeJSON(w, 400, map[string]string{"error": "unknown engine: only vllm can be installed or updated here"})
 		return
 	}
 	c.mu.Lock()
@@ -214,10 +214,10 @@ func (c *Controller) handleRemoveEngine(w http.ResponseWriter, r *http.Request) 
 	c.mu.Unlock()
 	switch {
 	case n == nil:
-		writeJSON(w, 404, map[string]string{"error": "no such node"})
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	case nc == nil:
-		writeJSON(w, 409, map[string]string{"error": "node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	case busy:
 		writeJSON(w, 409, map[string]string{"error": "this node is setting up a model; try again when it has finished"})
@@ -293,7 +293,7 @@ func (c *Controller) checkVLLM(ctx context.Context) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("PyPI: %s", resp.Status)
+		return "", fmt.Errorf("PyPI: %s", httpSays(resp.StatusCode))
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
@@ -301,7 +301,7 @@ func (c *Controller) checkVLLM(ctx context.Context) (string, error) {
 	}
 	v := newestVLLM(b)
 	if v == "" {
-		return "", errors.New("PyPI: no vLLM release found in the answer")
+		return "", errors.New("PyPI listed no vLLM release: try again later")
 	}
 	return v, nil
 }
@@ -367,7 +367,7 @@ func (c *Controller) vllmViewLocked() map[string]any {
 // handleCheckEngine: POST /api/engines/vllm/check looks for a newer vLLM now.
 func (c *Controller) handleCheckEngine(w http.ResponseWriter, r *http.Request) {
 	if r.PathValue("engine") != engineVLLM {
-		writeJSON(w, 400, map[string]string{"error": "unknown engine"})
+		writeJSON(w, 400, map[string]string{"error": "unknown engine: only vllm can be installed or updated here"})
 		return
 	}
 	c.refreshVLLM(true)
@@ -420,7 +420,7 @@ func hfFolderFiles(tree []hfTreeEntry, repo string) ([]string, error) {
 	case !config || !weights:
 		return nil, fmt.Errorf("%s is not a model folder vLLM can serve: it needs config.json and .safetensors weights at its top level (GGUF repos are added as llama.cpp models)", repo)
 	case len(files) > 200:
-		return nil, fmt.Errorf("%s has too many files", repo)
+		return nil, fmt.Errorf("%s has too many files to be a model folder: check the repo name", repo)
 	}
 	sort.Strings(files)
 	return files, nil
@@ -446,7 +446,7 @@ func (c *Controller) hfFolderConfig(ctx context.Context, base, repo string) (sta
 		return 0, 0, fmt.Errorf("%s refused config.json (%s); the model may be gated: accept its license on huggingface.co and add a token in Settings", srcName(base), resp.Status)
 	}
 	if resp.StatusCode != 200 {
-		return 0, 0, fmt.Errorf("%s: %s for config.json", srcName(base), resp.Status)
+		return 0, 0, fmt.Errorf("%s: %s for config.json", srcName(base), httpSays(resp.StatusCode))
 	}
 	var cfg struct {
 		AutoMap map[string]any `json:"auto_map"`
@@ -454,7 +454,7 @@ func (c *Controller) hfFolderConfig(ctx context.Context, base, repo string) (sta
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if json.Unmarshal(b, &cfg) != nil {
-		return 0, 0, fmt.Errorf("%s: config.json could not be read", repo)
+		return 0, 0, fmt.Errorf("%s: its config.json could not be read, so vLLM cannot serve it: pick another repo", repo)
 	}
 	if len(cfg.AutoMap) > 0 {
 		return 0, 0, fmt.Errorf("%s needs code from its own repo to load (trust_remote_code), which Outpost does not run", repo)

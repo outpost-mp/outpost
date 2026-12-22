@@ -28,7 +28,7 @@ const (
 
 // snappyBlock unpacks one raw Snappy block (no stream framing), giving up past max bytes.
 func snappyBlock(src []byte, max int) ([]byte, error) {
-	bad := errors.New("damaged compressed data")
+	bad := errors.New("the file is damaged: open it, save it again and attach that")
 	n, w := binary.Uvarint(src)
 	if w <= 0 || n > uint64(max) {
 		return nil, bad
@@ -98,11 +98,11 @@ func iwaUnpack(data []byte) ([]byte, error) {
 	var out []byte
 	for len(data) >= 4 {
 		if data[0] != 0 {
-			return out, errors.New("damaged part")
+			return out, errors.New("part of the file is damaged: open it, save it again and attach that")
 		}
 		n := int(data[1]) | int(data[2])<<8 | int(data[3])<<16
 		if n > len(data)-4 {
-			return out, errors.New("damaged part")
+			return out, errors.New("part of the file is damaged: open it, save it again and attach that")
 		}
 		chunk, err := snappyBlock(data[4:4+n], iwaMaxPart-len(out))
 		if err != nil {

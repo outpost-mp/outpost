@@ -342,12 +342,12 @@ func (h *liveHub) subscribe(taskID string) ([]liveEvent, chan liveEvent, func())
 func (c *Controller) handleTaskEvents(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		writeJSON(w, 500, map[string]string{"error": "streaming not supported"})
+		writeJSON(w, 500, map[string]string{"error": "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost"})
 		return
 	}
 	serveLive(w, r, fl, t.ID)

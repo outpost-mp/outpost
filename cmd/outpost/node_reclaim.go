@@ -110,7 +110,7 @@ func (n *Node) removeUntil(cands []reclaimCand, enough func(freed int64) bool, t
 			break
 		}
 		if err := os.RemoveAll(filepath.Join(n.modelsDir(), c.name)); err != nil {
-			log.Printf("auto cleanup: could not remove %s: %v", c.name, err)
+			log.Printf("auto cleanup: could not remove %s: %v", c.name, explainErr(err))
 			break
 		}
 		if c.direct {

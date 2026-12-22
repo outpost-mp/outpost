@@ -22,7 +22,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 		return
 	}
 	fail := func(format string, a ...any) {
-		msg := withDefenderHint(fmt.Sprintf(format, a...), n.dataDir)
+		msg := withDefenderHint(advised(fmt.Sprintf(format, a...)), n.dataDir)
 		log.Printf("update to %s failed: %s", u.Version, msg)
 		n.mu.Lock()
 		n.updating = false
@@ -31,11 +31,11 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 	}
 
 	if u.Platform != thisPlatform() {
-		fail("release is for %s, this node is %s", u.Platform, thisPlatform())
+		fail("the release is for %s and this node is %s: upload the right one, or check for updates again", u.Platform, thisPlatform())
 		return
 	}
 	if compareVersions(u.Version, Version) <= 0 {
-		fail("release %s is not newer than the running %s", u.Version, Version)
+		fail("release %s is not newer than the running %s, so there is nothing to install", u.Version, Version)
 		return
 	}
 	n.mu.Lock()
@@ -80,7 +80,7 @@ func (n *Node) applyUpdate(u NodeUpdate) {
 	}
 	n.connMu.Unlock()
 	relaunch(n.agentDir(), n.args)
-	fail("restart did not happen") // only reached if exec failed
+	fail("the new version is in place but the restart did not happen: restart Outpost on the node by hand") // only reached if exec failed
 }
 
 // applyRollback restarts into an older installed version.
@@ -154,7 +154,7 @@ func (n *Node) restartSelfFor(who string) {
 	if err == nil {
 		restartInto(self, n.args)
 	}
-	log.Printf("could not restart in place (%v); exiting so the service manager starts it again", err)
+	log.Printf("could not restart in place (%v); exiting so the service manager starts it again", explainErr(err))
 	os.Exit(1)
 }
 

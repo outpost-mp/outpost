@@ -109,7 +109,7 @@ function cadResult() {
   const empty = $('cad-empty');
   if (cadViewer && m.tris && cadShown !== key) {
     cadShown = key;
-    fetch(`/api/cad/${m.id}/model.stl?v=${m.version}`, { credentials: 'same-origin' }).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+    send(`/api/cad/${m.id}/model.stl?v=${m.version}`).then((r) => { if (!r.ok) throw new Error(httpFail(r.status)); return r.arrayBuffer(); })
       .then((b) => { cadViewer.load(b); empty.classList.add('hidden'); })
       .catch((e) => { empty.textContent = 'Could not load the STL: ' + e.message; empty.classList.remove('hidden'); });
   } else if (cadViewer && !m.tris) {

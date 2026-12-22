@@ -70,7 +70,7 @@ func trialRollbackTarget(agentDir, running string) (agentCopy, bool) {
 	os.Remove(trialPath(agentDir))
 	target, err := prepareRollback(agentDir, t.From)
 	if err != nil {
-		log.Printf("update trial: %s failed to start %d times but cannot roll back to %s: %v", running, t.Starts-1, t.From, err)
+		log.Printf("update trial: %s failed to start %d times but cannot roll back to %s: %v", running, t.Starts-1, t.From, explainErr(err))
 		return agentCopy{}, false
 	}
 	log.Printf("update trial: %s did not stay up %d times in a row; rolling back to %s", running, t.Starts-1, t.From)
@@ -162,7 +162,7 @@ func trialWatchStep(agentDir string, reachableFor time.Duration) (agentCopy, boo
 	}
 	target, err := prepareRollback(agentDir, t.From) // also ends the trial and pins the old version
 	if err != nil {
-		log.Printf("update trial: %s cannot connect but cannot roll back to %s: %v", Version, t.From, err)
+		log.Printf("update trial: %s cannot connect but cannot roll back to %s: %v", Version, t.From, explainErr(err))
 		os.Remove(trialPath(agentDir)) // do not try again every 30 s
 		return agentCopy{}, false
 	}

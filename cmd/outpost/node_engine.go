@@ -162,8 +162,8 @@ func (e *extEngine) reload() bool {
 	e.cfg, e.model, e.ready, e.lastErr = cfg, "", false, ""
 	switch {
 	case err != nil:
-		e.lastErr = err.Error()
-		log.Printf("attached server: %v", err)
+		e.lastErr = explainErr(err)
+		log.Printf("the attached model server is not used: %v", explainErr(err))
 	case cfg != nil:
 		log.Printf("attached server: using %s at %s", cfg.Label, cfg.URL)
 	default:
@@ -228,7 +228,7 @@ func engineModels(ctx context.Context, cfg *engineConfig) ([]string, error) {
 	case resp.StatusCode == 401 || resp.StatusCode == 403:
 		return nil, fmt.Errorf("%s refused the key (%s)", cfg.Label, resp.Status)
 	case resp.StatusCode != 200:
-		return nil, fmt.Errorf("%s answered %s to /v1/models", cfg.Label, resp.Status)
+		return nil, fmt.Errorf("%s answered /v1/models with %s", cfg.Label, httpSays(resp.StatusCode))
 	}
 	var list struct {
 		Data []struct {
@@ -418,7 +418,7 @@ func (e *extEngine) chat(ctx context.Context, spec InferenceSpec, emit func(reas
 	}
 	if spec.Model != "" && spec.Model != model {
 		e.mu.Unlock()
-		return nil, errf("model_missing", true, "node serves %s, not %s", model, spec.Model)
+		return nil, errf("model_missing", true, "the node serves %s, not %s: load it there, or pick a node that has it", model, spec.Model)
 	}
 	e.busy++
 	e.mu.Unlock()
@@ -547,7 +547,7 @@ func (n *Node) attachFromController(ea EngineAttach) {
 	const op = "engine.attach"
 	err := n.doAttach(ea)
 	if err != nil {
-		log.Printf("attach from the controller: %v", err)
+		log.Printf("attach from the controller: %v", explainErr(err))
 		n.opStatus(op, "", "failed", 0, 0, err.Error())
 		return
 	}

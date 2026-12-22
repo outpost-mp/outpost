@@ -251,7 +251,7 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 		}
 		switch s := scopeRule(pat); s.kind {
 		case scopeAdmin:
-			writeJSON(w, 403, map[string]string{"error": "only an admin can do this"})
+			writeJSON(w, 403, map[string]string{"error": msgAdminOnly})
 			return
 		case scopeOwned:
 			if s.owned == "project" { // owners and the people it is shared with, by role (projectshare.go)
@@ -263,7 +263,7 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 			}
 			owner, ok := c.ownerOfItem(s.owned, pathParam(pat, r.URL.EscapedPath(), "id"))
 			if ok && !owns(u.ID, owner) {
-				writeJSON(w, 404, map[string]string{"error": "not found"})
+				writeJSON(w, 404, map[string]string{"error": "not found: it may have been deleted, or the link is wrong"})
 				return
 			}
 		}

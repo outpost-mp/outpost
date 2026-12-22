@@ -25,7 +25,7 @@ func migratePeerFirewallRule() {
 	}
 	_ = hiddenCmd("netsh", peerFirewallDeleteArgs()...).Run()
 	if err := hiddenCmd("netsh", peerFirewallAddArgs(peerPort)...).Run(); err != nil {
-		log.Printf("could not update the Windows Firewall rule %q: %v", peerFirewallRule, err)
+		log.Printf("could not update the Windows Firewall rule %q: %v", peerFirewallRule, explainErr(err))
 		return
 	}
 	log.Printf("updated the Windows Firewall rule %q to cover port %d for every Outpost version, so updates no longer trigger firewall prompts", peerFirewallRule, peerPort)

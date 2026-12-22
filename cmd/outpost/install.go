@@ -35,7 +35,7 @@ func checkInstallable() error {
 		return errors.New("install needs root: run it with sudo")
 	}
 	if _, err := exec.LookPath("systemctl"); err != nil {
-		return errors.New("systemctl not found; install needs systemd")
+		return errors.New("systemctl not found: installing as a service needs systemd. On this machine run `outpost node` or `outpost controller` yourself")
 	}
 	return nil
 }

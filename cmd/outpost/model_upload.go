@@ -126,7 +126,7 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 		Files []uploadFile `json:"files"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	files, msg := checkUploadFiles(req.Files)
@@ -139,7 +139,7 @@ func (c *Controller) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 		name = modelNameFromFile(files[0].Name)
 	}
 	if !validName(name) {
-		writeJSON(w, 400, map[string]string{"error": "invalid model name"})
+		writeJSON(w, 400, map[string]string{"error": "that model name cannot be used: use letters, digits, dots, dashes and underscores"})
 		return
 	}
 	var total int64
@@ -195,7 +195,7 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	idx, err := strconv.Atoi(r.PathValue("index"))
 	offset, err2 := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 	if err != nil || err2 != nil || offset < 0 {
-		writeJSON(w, 400, map[string]string{"error": "bad index or offset"})
+		writeJSON(w, 400, map[string]string{"error": "the upload is out of step with the controller: start it again, and it continues where it stopped"})
 		return
 	}
 	c.mu.Lock()
@@ -203,15 +203,15 @@ func (c *Controller) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case m == nil || m.Source != "upload":
 		c.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "no such upload"})
+		writeJSON(w, 404, map[string]string{"error": gone("upload")})
 		return
 	case m.Status != "uploading" || idx < 0 || idx >= len(m.Files):
 		c.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "this upload is not accepting data"})
+		writeJSON(w, 409, map[string]string{"error": "this upload has ended or was replaced: start it again"})
 		return
 	case m.uploading:
 		c.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "another chunk of this model is still being written"})
+		writeJSON(w, 409, map[string]string{"error": "another part of this upload is still being written: is it open in a second tab? Try again in a minute"})
 		return
 	}
 	m.uploading = true
@@ -351,7 +351,7 @@ func (c *Controller) hashUploads(m *ModelRec, name string) {
 		sum, _, err := fileSHA256(filepath.Join(dir, f.Path))
 		c.mu.Lock()
 		if err != nil {
-			m.Hashing, m.Status, m.Error = false, "failed", "could not check "+f.Path+": "+err.Error()
+			m.Hashing, m.Status, m.Error = false, "failed", "could not check "+f.Path+": "+explainErr(err)
 			if c.models[name] == m { // a removed model must not be saved: that would bring its folder back
 				c.saveModelLocked(m)
 			}

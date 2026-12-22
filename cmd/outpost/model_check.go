@@ -129,7 +129,7 @@ func (c *Controller) checkModelFiles(m *ModelRec) {
 			err = read()
 		}
 		if err != nil {
-			log.Printf("model %s: file check skipped: %v", m.Name, err)
+			log.Printf("model %s: file check skipped: %v", m.Name, explainErr(err))
 			return // tried again at the next start, or when the folder is back
 		}
 		checked, warns = true, found
@@ -140,7 +140,7 @@ func (c *Controller) checkModelFiles(m *ModelRec) {
 			case "tokenizer_config.json", "chat_template.json", "chat_template.jinja":
 				b, err := c.fetchHFSmall(ctx, repo, f)
 				if err != nil {
-					log.Printf("model %s: file check skipped: %v", m.Name, err)
+					log.Printf("model %s: file check skipped: %v", m.Name, explainErr(err))
 					return
 				}
 				warns = append(warns, checkTemplateFile(path.Base(f), b)...)
@@ -156,7 +156,7 @@ func (c *Controller) checkModelFiles(m *ModelRec) {
 				err = errors.New(w[0]) // over the network this is as likely a dropped connection as a bad file
 			}
 			if err != nil {
-				log.Printf("model %s: file check skipped: %v", m.Name, err)
+				log.Printf("model %s: file check skipped: %v", m.Name, explainErr(err))
 				return // tried again at the next start
 			}
 			checked, warns = true, w
@@ -274,7 +274,7 @@ func (c *Controller) fetchHFSmall(ctx context.Context, repo, f string) ([]byte, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("%s: %s for %s", srcName(base), resp.Status, f)
+		return nil, fmt.Errorf("%s: %s for %s", srcName(base), httpSays(resp.StatusCode), f)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20+1))
 	if err == nil && len(b) > 16<<20 {
@@ -296,7 +296,7 @@ func (c *Controller) checkHFHeader(ctx context.Context, repo, hf string) ([]stri
 	}
 	defer resp.Body.Close() // closing early stops the download after the header
 	if resp.StatusCode != 200 && resp.StatusCode != 206 {
-		return nil, fmt.Errorf("%s: %s", srcName(base), resp.Status)
+		return nil, fmt.Errorf("%s: %s", srcName(base), httpSays(resp.StatusCode))
 	}
 	return gguf.Check(resp.Body, 0), nil
 }

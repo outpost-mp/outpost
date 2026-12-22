@@ -240,7 +240,7 @@ func (c *Controller) checkGitHub(ctx context.Context) (string, error) {
 	c.mu.Lock()
 	if c.ghState.Busy != "" {
 		c.mu.Unlock()
-		return "", errors.New("a check is already running")
+		return "", errors.New("a check is already running: wait for it to finish")
 	}
 	c.ghState.Busy = "checking"
 	c.mu.Unlock()
@@ -251,11 +251,11 @@ func (c *Controller) checkGitHub(ctx context.Context) (string, error) {
 		s.Fetched = fetched
 		s.Error = ""
 		if err != nil {
-			s.Error = err.Error()
+			s.Error = explainErr(err)
 		}
 	})
 	if err != nil {
-		log.Printf("update check: %v", err)
+		log.Printf("the check for a new release failed; it runs again at the next interval: %v", explainErr(err))
 	}
 	return latest, err
 }
@@ -326,7 +326,7 @@ func (c *Controller) checkGitHubRun(ctx context.Context) (latest string, fetched
 	sums := parseSums(sumBytes)
 	if branch == "" { // a branch build never changes the suggested-models list
 		if err := c.updateCatalog(ctx, src, rel, latest, sums, token); err != nil {
-			log.Printf("model catalog update: %v", err)
+			log.Printf("the model catalog was not updated; the current one stays: %v", explainErr(err))
 		}
 	}
 	if len(want) == 0 {
@@ -386,17 +386,17 @@ func (c *Controller) downloadReleaseAsset(ctx context.Context, src updSource, a 
 		return "", err
 	}
 	if size > maxUploadBytes {
-		return "", errors.New("file is too large")
+		return "", errors.New("the file is larger than a release should be, so it was not kept: check the update source in Settings")
 	}
 	if sum != wantSum {
-		return "", errors.New("SHA-256 does not match SHA256SUMS; discarded")
+		return "", errors.New("the download does not match SHA256SUMS and was discarded: try again")
 	}
 	_, ver, err := inspectBinary(tmp.Name())
 	if err != nil {
 		return "", err
 	}
 	if ver != wantVersion {
-		return "", fmt.Errorf("binary reports version %s, release is %s; discarded", ver, wantVersion)
+		return "", fmt.Errorf("the binary says it is version %s but the release is %s, so it was discarded: pick another release", ver, wantVersion)
 	}
 	ok = true
 	return tmp.Name(), nil
@@ -536,7 +536,7 @@ func (c *Controller) autoInstall() {
 	if len(ids) > 0 {
 		// One node first (rollout.go). A rollout already running is left alone.
 		if _, err := c.startRollout(ids); err != nil {
-			log.Printf("auto-install: %v", err)
+			log.Printf("the automatic update did not install; install it from the Nodes page: %v", explainErr(err))
 		} else {
 			// The rollout runs on for minutes after startRollout returns. Wait for it here, as Update
 			// everything does: without this the controller check below always saw a running rollout
@@ -594,7 +594,7 @@ func (c *Controller) autoInstall() {
 	}
 	log.Printf("auto-install: updating the controller to %s", rel.Version)
 	if err := c.restartIntoRelease(rel, "auto-install"); err != nil {
-		log.Printf("auto-install: controller: %v", err)
+		log.Printf("the automatic update of the controller did not install; install it from the Nodes page: %v", explainErr(err))
 	}
 }
 
@@ -811,12 +811,12 @@ func (c *Controller) handleGitHubHold(w http.ResponseWriter, r *http.Request) {
 		Version string `json:"version"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	v := strings.TrimPrefix(strings.TrimSpace(req.Version), "v")
 	if v != "" && !holdVersionRe.MatchString(v) {
-		writeJSON(w, 400, map[string]string{"error": "not a version number"})
+		writeJSON(w, 400, map[string]string{"error": "that is not a version number: write it like 1.4.2"})
 		return
 	}
 	c.mu.Lock()
@@ -841,7 +841,7 @@ func (c *Controller) handleGitHubChannel(w http.ResponseWriter, r *http.Request)
 		Branch string `json:"branch"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	b := strings.TrimSpace(req.Branch)

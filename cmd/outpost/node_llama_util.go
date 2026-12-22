@@ -222,7 +222,7 @@ func pruneLlamaBuilds(root, current, previous string, keep ...string) {
 				continue
 			}
 			if err := os.RemoveAll(p); err != nil {
-				log.Printf("llama.cpp: could not remove old build %s: %v", e.Name(), err)
+				log.Printf("llama.cpp: could not remove old build %s: %v", e.Name(), explainErr(err))
 			} else {
 				log.Printf("llama.cpp: removed old build %s", e.Name())
 			}
@@ -309,7 +309,7 @@ func (n *Node) fetchModel(mf ModelFetch) {
 			n.opStatus(op, mf.Name, "paused", doneBytes, total, "")
 			return
 		}
-		msg := fmt.Sprintf(format, a...)
+		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("model %s: %s", mf.Name, msg)
 		n.opStatus(op, mf.Name, "failed", 0, total, msg)
 	}

@@ -745,8 +745,8 @@ func (ct *clusterTools) loadModel(ctx context.Context, model, node string) (stri
 		bctx, cancel := context.WithTimeout(context.Background(), chatLoadTimeout)
 		defer cancel()
 		fail := func(err error) {
-			log.Printf("load %s on %s from chat failed: %v", pk.name, id, err)
-			ct.c.setNodeOp(id, OpStatus{Op: "model.load", Target: pk.name, State: "failed", Error: err.Error()})
+			log.Printf("load %s on %s from chat failed: %v", pk.name, id, explainErr(err))
+			ct.c.setNodeOp(id, OpStatus{Op: "model.load", Target: pk.name, State: "failed", Error: explainErr(err)})
 		}
 		if pk.catalog {
 			if err := ct.c.ensureInLibrary(bctx, pk.name); err != nil {

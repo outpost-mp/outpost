@@ -137,7 +137,7 @@ func (n *Node) runGPUCheck(rt *runtimeRecord, gpus []GPUInfo, ramBytes uint64) *
 		bench += ".exe"
 	}
 	if _, err := os.Stat(bench); err != nil {
-		return &GPUCheck{Skipped: "this llama.cpp build has no llama-bench"}
+		return &GPUCheck{Skipped: "this llama.cpp build has no llama-bench, so speed cannot be measured: update llama.cpp from the Nodes page"}
 	}
 	model := n.gpuCheckModel(gpuCheckLimit(gpus, ramBytes))
 	if model == "" {
@@ -259,5 +259,5 @@ func parseLlamaBenchTG(out []byte) (float64, error) {
 			return r.AvgTS, nil
 		}
 	}
-	return 0, errors.New("llama-bench reported no generation speed")
+	return 0, errors.New("llama-bench reported no generation speed: load the model once to check that it works here")
 }

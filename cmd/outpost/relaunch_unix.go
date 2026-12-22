@@ -28,7 +28,7 @@ func launchNewest(agentDir string, args []string) {
 func execTo(path string, args []string) {
 	argv := append([]string{path}, stripJoin(args)...)
 	if err := syscall.Exec(path, argv, os.Environ()); err != nil {
-		log.Printf("could not start %s: %v; continuing with %s", path, err, Version)
+		log.Printf("could not start %s: %v; continuing with %s", path, explainErr(err), Version)
 	}
 }
 

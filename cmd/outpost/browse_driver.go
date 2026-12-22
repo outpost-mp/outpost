@@ -216,7 +216,7 @@ func (c *cdpClient) call(ctx context.Context, session, method string, params any
 		}
 		return m.Result, nil
 	case <-c.closed:
-		return nil, errors.New("the browser closed")
+		return nil, errors.New("the browser closed before it finished: try again")
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

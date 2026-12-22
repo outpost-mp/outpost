@@ -211,9 +211,9 @@ async function skUpload(file) {
   if (!file) return;
   const rep = skState.replace; skState.replace = null;
   try {
-    const r = await fetch('/api/skills/upload' + (rep ? '?replace=' + encodeURIComponent(rep) : ''), { method: 'POST', credentials: 'same-origin', body: file });
+    const r = await send('/api/skills/upload' + (rep ? '?replace=' + encodeURIComponent(rep) : ''), { method: 'POST', body: file });
     const b = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(b.error || r.statusText);
+    if (!r.ok) throw new Error(failText(r, b));
     toast(`Added ${b.skills.map((x) => x.name).join(', ')}${(b.warnings || []).length ? '. ' + b.warnings.join('; ') : ''}`, 6000);
     await skLoadList();
     skGo(b.skills[0].id);

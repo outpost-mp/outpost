@@ -394,7 +394,7 @@ func hasMCPTool(tools []mcpToolInfo, name string) bool {
 func (c *Controller) handleAddConnector(w http.ResponseWriter, r *http.Request) {
 	var req connReq
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	x := &Connector{ID: newID("conn")}
@@ -425,7 +425,7 @@ func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request)
 	id := r.PathValue("id")
 	var req connReq
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	c.conn.mu.Lock()
@@ -438,7 +438,7 @@ func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request)
 	}
 	if x == nil {
 		c.conn.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "no such connector"})
+		writeJSON(w, 404, map[string]string{"error": gone("connector")})
 		return
 	}
 	cp := *x
@@ -477,7 +477,7 @@ func (c *Controller) handleEditConnector(w http.ResponseWriter, r *http.Request)
 func (c *Controller) handleRefreshConnector(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if c.connByID(id) == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such connector"})
+		writeJSON(w, 404, map[string]string{"error": gone("connector")})
 		return
 	}
 	c.refreshConnector(r.Context(), id)
@@ -507,7 +507,7 @@ func (c *Controller) handleDeleteConnector(w http.ResponseWriter, r *http.Reques
 	err := c.connSaveLocked()
 	c.conn.mu.Unlock()
 	if name == "" {
-		writeJSON(w, 404, map[string]string{"error": "no such connector"})
+		writeJSON(w, 404, map[string]string{"error": gone("connector")})
 		return
 	}
 	if err != nil {

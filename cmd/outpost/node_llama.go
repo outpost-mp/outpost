@@ -147,7 +147,7 @@ func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress
 			have = 0
 		}
 	default:
-		return fmt.Errorf("controller returned %s", resp.Status)
+		return fmt.Errorf("the controller answered %s", resp.Status)
 	}
 	flags := os.O_CREATE | os.O_WRONLY
 	if have > 0 && resp.StatusCode == http.StatusPartialContent {
@@ -189,11 +189,11 @@ func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress
 		return err
 	}
 	if wantBytes > 0 && done != wantBytes {
-		return fmt.Errorf("size mismatch: got %d bytes, want %d", done, wantBytes)
+		return fmt.Errorf("the copy is incomplete (%d of %d bytes): try again", done, wantBytes)
 	}
 	if wantSHA != "" && !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), wantSHA) {
 		os.Remove(part)
-		return errors.New("sha256 mismatch")
+		return errors.New("the copy is damaged (its SHA-256 differs) and was not kept: try again")
 	}
 	return os.Rename(part, dst)
 }
@@ -416,7 +416,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	}()
 	op := "model.load"
 	fail := func(format string, a ...any) {
-		msg := fmt.Sprintf(format, a...)
+		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("load %s: %s", ml.Name, msg)
 		l.mu.Lock()
 		l.lastErr = msg
@@ -425,19 +425,19 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	}
 	rt := l.n.currentRuntime()
 	if rt == nil {
-		fail("llama.cpp is not installed on this node yet")
+		fail("llama.cpp is not installed on this node yet: loading a model from the Models page installs it")
 		return true
 	}
 	m, err := l.n.modelManifest(ml.Name)
 	if err != nil {
-		fail("model %s is not on this node", ml.Name)
+		fail("model %s is not on this node: load it from the Models page, which copies it there", ml.Name)
 		return true
 	}
 	l.mu.Lock()
 	busy := l.busy
 	l.mu.Unlock()
 	if busy > 0 || l.n.vllm.busyNow() > 0 {
-		fail("inference is running; try again when the node is idle")
+		fail("the model is answering a request: try again when the node is idle")
 		return true
 	}
 	if l.n.tuning() {
@@ -451,7 +451,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		ml.CacheType = "q8_0"
 	}
 	if err := l.n.verifyModel(ml.Name); err != nil {
-		fail("model %s failed its integrity check: %v", ml.Name, err)
+		fail("model %s failed its integrity check: %v. Load it again to copy a good one", ml.Name, err)
 		return true
 	}
 	epoch, ok := l.stopIf(want)
@@ -476,7 +476,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		files = append(files, f.Path)
 	}
 	if len(files) == 0 {
-		fail("model %s has no model file", ml.Name)
+		fail("model %s has no model file on this node: remove it in the node's details, then load it again", ml.Name)
 		return true
 	}
 	sort.Strings(files) // split models: llama.cpp is given the first part
@@ -597,7 +597,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	}
 	if err != nil && ml.BigBatch {
 		// First only the bigger batch: it is what needs more GPU memory.
-		log.Printf("load %s: did not start with prompt batches of %d (%v); trying again with llama.cpp's own", ml.Name, bigBatch, err)
+		log.Printf("load %s: did not start with prompt batches of %d (%v); trying again with llama.cpp's own", ml.Name, bigBatch, explainErr(err))
 		if epoch, ok = l.stopOwn(epoch); !ok {
 			return false
 		}
@@ -609,7 +609,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	}
 	if err != nil && ml.LoadNone {
 		// Then only the load mode: the rest (Outpost's split of the experts, the 8-bit cache) worked before it was added.
-		log.Printf("load %s: did not start with -lm none (%v); trying again with the file mapped", ml.Name, err)
+		log.Printf("load %s: did not start with -lm none (%v); trying again with the file mapped", ml.Name, explainErr(err))
 		if epoch, ok = l.stopOwn(epoch); !ok {
 			return false
 		}
@@ -620,12 +620,12 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		}
 	}
 	if err != nil && (autoDraft || autoKV || autoSpec || beforeSplit != nil) {
-		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, err)
+		log.Printf("load %s: failed with the automatic settings (%v); trying again without them", ml.Name, explainErr(err))
 		if epoch, ok = l.stopOwn(epoch); !ok {
 			return false
 		}
 		if beforeSplit != nil {
-			log.Printf("load %s: tensor split did not start (%v); loading by layers instead", ml.Name, err)
+			log.Printf("load %s: tensor split did not start (%v); loading by layers instead", ml.Name, explainErr(err))
 		}
 		ml = plain
 		l.n.applyKVFit(&ml, modelPath, weights, false)
@@ -758,7 +758,7 @@ func (n *Node) mainModelPath(name string) (string, error) {
 		}
 	}
 	if len(files) == 0 {
-		return "", fmt.Errorf("no model file")
+		return "", fmt.Errorf("no model file on this node")
 	}
 	sort.Strings(files)
 	return filepath.Join(n.modelsDir(), name, files[0]), nil
@@ -1032,7 +1032,7 @@ func (l *llamaMgr) waitReady(epoch int, timeout time.Duration) error {
 			time.Sleep(time.Second)
 		}
 	}
-	return errors.New("timed out waiting for llama-server to load the model")
+	return errors.New("timed out waiting for llama-server to load the model: it may be too big for this node, so try a smaller one or a smaller context")
 }
 
 // promptProgress is llama-server's report while it reads the prompt
@@ -1095,12 +1095,12 @@ func (l *llamaMgr) chatSlot(ctx context.Context, spec InferenceSpec, emit func(r
 	l.mu.Lock()
 	if l.cmd == nil || !l.ready {
 		l.mu.Unlock()
-		return nil, errf("inference_unavailable", true, "no model is loaded and ready on this node")
+		return nil, errf("inference_unavailable", true, "no model is loaded and ready on this node: load one from the Nodes page")
 	}
 	if spec.Model != "" && spec.Model != l.model {
 		cur := l.model
 		l.mu.Unlock()
-		return nil, errf("model_missing", true, "node has %s loaded, not %s", cur, spec.Model)
+		return nil, errf("model_missing", true, "the node has %s loaded, not %s: load it there, or pick a node that has it", cur, spec.Model)
 	}
 	if l.kv != st {
 		slot = -1 // another server than the one the slot was chosen on (a crash and restart)

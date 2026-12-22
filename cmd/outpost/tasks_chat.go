@@ -152,7 +152,7 @@ func (t *Task) takeQueued() []string {
 func (c *Controller) handleSendNow(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	t.mu.Lock()
@@ -174,7 +174,7 @@ func (c *Controller) handleSendNow(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleRemoveQueued(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	id := r.PathValue("note")
@@ -312,7 +312,7 @@ func (c *Controller) plannerPrompt(t *Task, budget int, want []string) string {
 func (c *Controller) handleTaskMessage(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {
@@ -411,7 +411,7 @@ func (c *Controller) replan(t *Task, note string) {
 func (c *Controller) handleTaskAnswers(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {
@@ -419,7 +419,7 @@ func (c *Controller) handleTaskAnswers(w http.ResponseWriter, r *http.Request) {
 		Note    string              `json:"note"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad answers"})
+		writeJSON(w, 400, map[string]string{"error": "the answers could not be read: reload the page and answer again"})
 		return
 	}
 	code, msg := c.answerQuestions(t, req.Answers, req.Note, "")
@@ -475,7 +475,7 @@ func (c *Controller) answerQuestions(t *Task, answers map[string][]string, note,
 func (c *Controller) handleAgentAnswer(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {

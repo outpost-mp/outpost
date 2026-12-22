@@ -75,7 +75,7 @@ func readCreateRequest(w http.ResponseWriter, r *http.Request) (createReq, []att
 	var req createReq
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImageBodyBytes)).Decode(&req); err != nil {
-			return req, nil, errors.New("describe the task")
+			return req, nil, errors.New("write what the task should do first")
 		}
 		return req, nil, nil
 	}
@@ -97,7 +97,7 @@ func readCreateRequest(w http.ResponseWriter, r *http.Request) (createReq, []att
 		switch part.FormName() {
 		case "payload":
 			if err := json.NewDecoder(io.LimitReader(part, maxImageBodyBytes)).Decode(&req); err != nil {
-				return req, nil, errors.New("describe the task")
+				return req, nil, errors.New("write what the task should do first")
 			}
 		case "files":
 			name := filepath.Base(strings.ReplaceAll(part.FileName(), "\\", "/"))
@@ -207,7 +207,7 @@ func inGitDir(rel string) bool {
 func unpackAttachedZip(data []byte, dest string) (int, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return 0, errors.New("not a valid zip file")
+		return 0, errors.New("not a valid zip file: make the archive again and attach that")
 	}
 	if len(zr.File) > maxZipEntries {
 		return 0, fmt.Errorf("the archive has more than %d entries", maxZipEntries)

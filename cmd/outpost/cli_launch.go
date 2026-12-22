@@ -189,7 +189,7 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 	}
 	plan, err := buildLaunchPlan(tool, c.base, *local, *model, extra)
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return 2
 	}
 	// Check the token and the cluster before starting the tool, so a mistake shows here and not as a
@@ -211,7 +211,7 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 			if *local {
 				want = "Chat only"
 			}
-			fmt.Fprintf(errOut, "note: OUTPOST_TOKEN has full access, and %s can use all of it. A narrower token is safer: make a %q token in Settings → API tokens and put it in %s.\n", tool, want, tokVars[0])
+			fmt.Fprintf(errOut, "note: OUTPOST_TOKEN has full access, and %s can use all of it. A narrower token is safer: make a %q token in Settings → Security and tokens and put it in %s.\n", tool, want, tokVars[0])
 		}
 	}
 	if pemPath, err := c.launchCert(); err != nil {
@@ -240,7 +240,7 @@ func cliLaunch(args []string, out, errOut io.Writer) int {
 		if errors.As(err, &ee) {
 			return ee.ExitCode()
 		}
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliFailed
 	}
 	return cliOK
@@ -314,13 +314,13 @@ func (c *cliClient) launchCheckMCP(errOut io.Writer) int {
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_models","arguments":{}}}`
 	b, code, err := c.do("POST", "/mcp", strings.NewReader(body), "application/json")
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	switch code {
 	case 200:
 	case 401:
-		fmt.Fprintln(errOut, "error: the controller refused the token for its MCP server: it needs a token with \"MCP only\" or Full access (Settings → API tokens), in OUTPOST_MCP_TOKEN")
+		fmt.Fprintln(errOut, "error: the controller refused the token for its MCP server: it needs a token with \"MCP only\" or Full access (Settings → Security and tokens), in OUTPOST_MCP_TOKEN")
 		return cliConnError
 	case 403:
 		fmt.Fprintln(errOut, "error: the MCP server is for admins only, and this token belongs to someone who is not one. Use --local for a cluster model with a Chat only token.")
@@ -354,8 +354,8 @@ func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) (int,
 		} `json:"data"`
 	}
 	if _, err := c.getJSON("/v1/models", &r); err != nil {
-		fmt.Fprintln(errOut, "error:", err)
-		fmt.Fprintln(errOut, "--local needs a token with \"Chat only\" or Full access (Settings → API tokens), in OUTPOST_CHAT_TOKEN")
+		fmt.Fprintln(errOut, "error:", explainErr(err))
+		fmt.Fprintln(errOut, "--local needs a token with \"Chat only\" or Full access (Settings → Security and tokens), in OUTPOST_CHAT_TOKEN")
 		return 0, cliConnError
 	}
 	if model == "" {
@@ -407,7 +407,7 @@ func (c *cliClient) launchCert() (string, error) {
 	// certificate sent along after a swap must not become one of its roots.
 	certs := conn.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
-		return "", errors.New("the controller sent no certificate")
+		return "", errors.New("the server showed no certificate: check that the address is an Outpost controller")
 	}
 	var buf bytes.Buffer
 	pem.Encode(&buf, &pem.Block{Type: "CERTIFICATE", Bytes: certs[0].Raw})

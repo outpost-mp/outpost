@@ -208,7 +208,7 @@ func runNode(args []string) error {
 	}
 	defer unlock()
 	if nodeConfigMissing(cfgPath) {
-		return fmt.Errorf("no node config at %s; run once with --join TOKEN (create one in the controller UI)", cfgPath)
+		return fmt.Errorf("no node config at %s: run once with --join TOKEN (get one from Add node in the web UI)", cfgPath)
 	}
 	usedBak, err := readWithBackup(cfgPath, func(b []byte) error { n.cfg = NodeConfig{}; return json.Unmarshal(b, &n.cfg) })
 	if err != nil {
@@ -273,7 +273,7 @@ func runNode(args []string) error {
 		if fast {
 			wait = time.Second
 		}
-		log.Printf("not connected: %v; retrying in %s", err, wait)
+		log.Printf("not connected: %v; retrying in %s", explainErr(err), wait)
 		time.Sleep(wait)
 		if !swept && time.Since(lostSince) > disconnectGrace {
 			if n.runningCount() > 0 || n.workspaceCount() > 0 {
@@ -364,11 +364,11 @@ var errRemoved = errors.New("node removed")
 func doJoin(token, name string) (NodeConfig, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(token))
 	if err != nil {
-		return NodeConfig{}, fmt.Errorf("join token is not valid base64: %w", err)
+		return NodeConfig{}, fmt.Errorf("the join code is incomplete or damaged (%w): copy the whole code again from Add node in the web UI", err)
 	}
 	var jt JoinToken
 	if err := json.Unmarshal(raw, &jt); err != nil || jt.URL == "" || jt.Fingerprint == "" {
-		return NodeConfig{}, errors.New("join token is malformed")
+		return NodeConfig{}, errors.New("the join code is incomplete or damaged: copy the whole code again from Add node in the web UI")
 	}
 	if name == "" {
 		name, _ = os.Hostname()
@@ -377,7 +377,7 @@ func doJoin(token, name string) (NodeConfig, error) {
 	body, _ := json.Marshal(JoinRequest{Secret: jt.Secret, Hostname: name})
 	resp, err := client.Post(strings.TrimRight(jt.URL, "/")+"/v1/node/join", "application/json", bytes.NewReader(body))
 	if err != nil {
-		return NodeConfig{}, fmt.Errorf("cannot reach controller at %s: %w", jt.URL, err)
+		return NodeConfig{}, fmt.Errorf("cannot reach the controller at %s: %w", jt.URL, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -465,7 +465,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	dcancel()
 	if err != nil {
 		if resp != nil && resp.StatusCode == 401 {
-			return fmt.Errorf("controller rejected this node's key (removed in UI?): %w", err)
+			return fmt.Errorf("the controller does not accept this node's key (%w): it was probably removed in the web UI, so join it again with a new code from Add node", err)
 		}
 		return err
 	}
@@ -498,10 +498,10 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		return errRemoved // removed in the web UI just as this connection was made: the same as the message later on
 	}
 	if json.Unmarshal(msg, &env) != nil || env.Type != "node.welcome" || json.Unmarshal(env.Body, &wel) != nil {
-		return errors.New("expected node.welcome")
+		return errors.New("the controller's first answer was not the expected one: update the controller and this node to the same version")
 	}
 	if !wel.Accepted {
-		return fmt.Errorf("controller refused: %v", wel.Error)
+		return fmt.Errorf("the controller refused this node: %v", wel.Error)
 	}
 	*welcomed = true
 	if !n.local {
@@ -730,7 +730,7 @@ func (n *Node) sessionInner(welcomed *bool) error {
 			}
 			if json.Unmarshal(env.Body, &rp) == nil && len(rp.Fingerprint) == 64 {
 				if err := n.setPin(strings.ToLower(rp.Fingerprint)); err != nil {
-					log.Printf("repin: saving the new fingerprint: %v", err)
+					log.Printf("could not save the controller's new fingerprint; after a restart run outpost repin: %v", explainErr(err))
 				} else {
 					log.Printf("controller certificate changed; now pinning %s", rp.Fingerprint)
 					_ = n.send("node.repin_ack", rp)
@@ -799,9 +799,9 @@ func (n *Node) runningCount() int { return len(n.runningIDs()) }
 // updatingErrLocked is what a job hears while the node installs an update or restarts.
 func (n *Node) updatingErrLocked() *ErrInfo {
 	if n.restarting {
-		return errf("busy", true, "node is restarting")
+		return errf("busy", true, "the node is restarting: try again in a minute")
 	}
-	return errf("busy", true, "node is installing an update")
+	return errf("busy", true, "the node is installing an update: try again in a few minutes")
 }
 
 func (n *Node) cancelAll() {
@@ -987,7 +987,7 @@ func (n *Node) closeWorkspace(id, reason string) {
 	delete(n.wsLastUsed, id)
 	n.mu.Unlock()
 	if err != nil {
-		log.Printf("cleanup of %s failed: %v", id, err)
+		log.Printf("cleanup of %s failed: %v", id, explainErr(err))
 		return
 	}
 	_ = n.send("ws.closed", WSClosed{WorkspaceID: id, Reason: reason, BytesFreed: size})
@@ -1138,7 +1138,7 @@ func (n *Node) runJob(jd JobDispatch) {
 		n.markStoppedByPause(&res)
 		res.EndedAt = time.Now().UTC()
 		if err := n.send("job.result", res); err != nil {
-			log.Printf("job %s: could not send result: %v", jd.JobID, err)
+			log.Printf("job %s: could not send result: %v", jd.JobID, explainErr(err))
 		}
 		n.mu.Lock()
 		delete(n.jobs, jd.JobID)
@@ -1156,7 +1156,7 @@ func (n *Node) runJob(jd JobDispatch) {
 
 	log.Printf("job %s (%s) received", jd.JobID, jd.Kind)
 	if n.isPaused() {
-		fail(errf("busy", true, "node is paused (resume it on its card in the web UI, or with Accept new work in its tray icon)"))
+		fail(errf("busy", true, "node is paused: resume it in its details on the Nodes page, or with Accept new work in its tray icon"))
 		return
 	}
 	if jd.Kind == "embed" {
@@ -1246,7 +1246,7 @@ func (n *Node) runJob(jd JobDispatch) {
 		return
 	}
 	if !execOn {
-		fail(errf("exec_disabled", false, "exec is disabled on this node"))
+		fail(errf("exec_disabled", false, "this node does not allow commands: turn on Allow commands in its details on the Nodes page"))
 		return
 	}
 
@@ -1270,18 +1270,18 @@ func (n *Node) runJob(jd JobDispatch) {
 	var selfExe string
 	if spec.Self != "" {
 		if !execSelfAllowed[spec.Self] {
-			fail(errf("bad_request", false, "unknown helper"))
+			fail(errf("bad_request", false, "this node does not know that helper program: update Outpost on it"))
 			return
 		}
 		selfExe, _ = os.Executable()
 		if selfExe == "" {
-			fail(errf("exec_not_found", false, "this node cannot find its own binary"))
+			fail(errf("exec_not_found", false, "this node cannot find its own program file: install Outpost on it again"))
 			return
 		}
 		spec.Argv = append([]string{selfExe, spec.Self}, spec.Argv...)
 	}
 	if _, err := exec.LookPath(spec.Argv[0]); err != nil {
-		fail(errf("exec_not_found", false, "%s not found on this node", spec.Argv[0]))
+		fail(errf("exec_not_found", false, "%s is not installed on this node: install it there, or pick a node that has it", spec.Argv[0]))
 		return
 	}
 

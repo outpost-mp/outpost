@@ -97,7 +97,7 @@ func (c *Controller) draftInstructions(ctx context.Context, p *Project, uid stri
 func (c *Controller) handleDraftInstructions(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	text, err := c.draftInstructions(r.Context(), p, c.me(r).ID)

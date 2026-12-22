@@ -326,7 +326,7 @@ func (c *Controller) startTriggered(id string, p *trigPending, now time.Time) {
 			c.trig.starts[id] = l[:len(l)-1]
 		}
 		c.trig.mu.Unlock()
-		log.Printf("triggers: saved task %s did not start: %v", id, err)
+		log.Printf("triggers: saved task %s did not start: %v", id, explainErr(err))
 		go c.deliverNotification("failed", "Triggered task", "Did not start after "+what+": "+err.Error(), "")
 	}
 }
@@ -354,7 +354,7 @@ func (c *Controller) setTriggers(cp *Template, list []Trigger) error {
 	for _, tr := range list {
 		adminOnly, ok := triggerEvents[tr.Event]
 		if !ok {
-			return fmt.Errorf("unknown trigger event %q", tr.Event)
+			return fmt.Errorf("unknown trigger event %q: pick one from the list", tr.Event)
 		}
 		if adminOnly && !admin {
 			return errors.New("node and model events are for admins")
@@ -390,14 +390,14 @@ func (c *Controller) setTriggers(cp *Template, list []Trigger) error {
 				_, known := c.nodes[tr.Node]
 				c.mu.Unlock()
 				if !known {
-					return errors.New("no such node")
+					return errors.New(gone("node"))
 				}
 			}
 		}
 		if tr.Project != "" {
 			p := c.getProject(normProjectID(tr.Project))
 			if p == nil || c.projectAccess(ownerID(cp.Owner), p) == "" {
-				return errors.New("no such project")
+				return errors.New(gone("project"))
 			}
 			tr.Project = p.ID
 		}

@@ -477,7 +477,7 @@ func (c *Controller) handleSettingOffer(w http.ResponseWriter, r *http.Request) 
 	}
 	d := offerDefFor(req.Key)
 	if d == nil {
-		writeJSON(w, 400, map[string]string{"error": "unknown setting"})
+		writeJSON(w, 400, map[string]string{"error": "unknown setting: reload the page, or check the API call against the docs"})
 		return
 	}
 	var s offerScope
@@ -485,12 +485,12 @@ func (c *Controller) handleSettingOffer(w http.ResponseWriter, r *http.Request) 
 	case req.Chat != "":
 		// Plain users reach this route (userAny): only for their own chats; an admin may answer a card anywhere.
 		if s.chat = c.getChat(req.Chat); s.chat == nil || !(owns(c.me(r).ID, s.chat.Owner) || c.me(r).isAdmin()) {
-			writeJSON(w, 404, map[string]string{"error": "no such chat"})
+			writeJSON(w, 404, map[string]string{"error": gone("chat")})
 			return
 		}
 	case req.Project != "":
 		if s.project = c.getProject(req.Project); s.project == nil || c.projectAccess(c.me(r).ID, s.project) == "" {
-			writeJSON(w, 404, map[string]string{"error": "no such project"})
+			writeJSON(w, 404, map[string]string{"error": gone("project")})
 			return
 		}
 		s.chat = c.projectConvChatFor(s.project, c.me(r).ID, true) // the card is on a message of the project's conversation chat

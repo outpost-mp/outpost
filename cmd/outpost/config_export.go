@@ -279,7 +279,7 @@ func (c *Controller) cleanImportedSettingsLocked(next *Settings, prev Settings) 
 // applied to nodes with the same id. importer is the person importing: new saved tasks become theirs.
 func (c *Controller) applyConfigImport(e *configExport, importer string) (settings, templates, labels int, err error) {
 	if e.Format != configExportFormat {
-		return 0, 0, 0, fmt.Errorf("unsupported config format %d", e.Format)
+		return 0, 0, 0, fmt.Errorf("this config file has format %d, which this version cannot read: update this controller, or export the file again", e.Format)
 	}
 	stripSecrets(e.Settings) // a hand-edited file cannot plant keys either
 	// "keep" settings are never taken from a file: leave them out before the

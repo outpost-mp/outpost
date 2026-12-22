@@ -92,7 +92,7 @@ func (c *Controller) wakeNode(id string) error {
 	n := c.nodes[id]
 	if n == nil {
 		c.mu.Unlock()
-		return errors.New("no such node")
+		return errors.New(gone("node"))
 	}
 	var macs []string
 	if n.Hello != nil {
@@ -102,10 +102,10 @@ func (c *Controller) wakeNode(id string) error {
 	_, online := c.conns[id]
 	c.mu.Unlock()
 	if online {
-		return errors.New("the node is already online")
+		return errors.New("the node is already online, so there is nothing to wake")
 	}
 	if len(macs) == 0 {
-		return errors.New("this node has not reported a network card yet (it needs this version, connected once)")
+		return errors.New("this node has not reported a network card yet: update it and let it connect once, then it can be woken")
 	}
 	var errs []string
 	sent := 0

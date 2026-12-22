@@ -49,7 +49,7 @@ func runChildLoop(agentDir string, args []string) {
 			}
 		}
 		if err != nil {
-			log.Printf("launcher: child exited: %v", err)
+			log.Printf("launcher: child exited: %v", explainErr(err))
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -67,14 +67,14 @@ func relaunch(agentDir string, args []string) {
 	// process instead (it becomes the launcher for the newest copy) and exit.
 	self, err := os.Executable()
 	if err != nil {
-		log.Printf("relaunch: %v", err)
+		log.Printf("relaunch: %v", explainErr(err))
 		return
 	}
 	cmd := exec.Command(self, stripJoin(args)...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
 	if err := cmd.Start(); err != nil {
-		log.Printf("relaunch: starting %s: %v", self, err)
+		log.Printf("relaunch: starting %s: %v", self, explainErr(err))
 		return
 	}
 	log.Printf("relaunch: started %s (pid %d); this process exits", self, cmd.Process.Pid)

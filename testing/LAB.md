@@ -47,7 +47,7 @@ The lab workflow lives in this repository (`.gitea/workflows/lab.yml`). Gitea ne
 In the mirror: **Settings → Actions → Secrets** (no value goes into the repository):
 - `OUTPOST_LAB_URL`: your controller **with `https://`**, for example `https://192.0.2.10:8443`. The controller only
   answers HTTPS; plain `http://` returns a bare 400 and no scheme at all fails with "unknown url type".
-- `OUTPOST_LAB_TOKEN`: in the controller's web UI, **Settings → API tokens**, create one (not "chat only") and copy it.
+- `OUTPOST_LAB_TOKEN`: in the controller's web UI, **Settings → Security and tokens**, create one (not "chat only") and copy it.
 - `OUTPOST_LAB_FINGERPRINT` (required): the controller's certificate is self-signed, so this pin is the only proof that
   the token and password go to your controller. Without it a run stops before sending anything and its log prints the
   fingerprint it saw; check that it is yours (Settings shows it) and save it here. A fingerprint is public, unlike the token.

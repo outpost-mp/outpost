@@ -5,7 +5,7 @@ package main
 // Claude Code, Claude Desktop and other MCP clients can hand work to the
 // cluster: start a task, answer its questions, approve its plan, read its
 // files, ask a local model, see the cluster. Auth is an API token with full
-// access or the "mcp" scope (Settings → API tokens).
+// access or the "mcp" scope (Settings → Security and tokens).
 //
 // Safety defaults: tasks started this way use local planners only unless
 // Settings allow paid planners (mcp_allow_paid), and plans wait for approval
@@ -66,7 +66,7 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 		}
 		if !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="outpost"`)
-			writeJSON(w, 401, map[string]string{"error": "missing or unknown API token (Settings → API tokens, tick MCP)"})
+			writeJSON(w, 401, map[string]string{"error": "missing or unknown API token: make an MCP only token under Settings → Security and tokens"})
 			return
 		}
 		h(w, r)
@@ -97,7 +97,7 @@ func (c *Controller) handleMCP(w http.ResponseWriter, r *http.Request) {
 	// their own chats. authMCP has already refused anyone who is not an admin.
 	ctx := r.Context()
 	if u, _ := ctx.Value(userKey{}).(*User); u == nil { // fail closed: authMCP always sets it
-		writeJSON(w, 403, map[string]string{"error": "no account for this token"})
+		writeJSON(w, 403, map[string]string{"error": "the account this token belonged to is gone: make a new token"})
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
@@ -306,7 +306,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		}
 		planner := firstNonEmpty(argStr(a, "planner"), "auto")
 		if !allowPaid && (planner == "claude" || planner == "openrouter" || planner == "auto_api") {
-			return "Outpost only lets MCP start tasks with a local planner (Settings → API tokens → MCP allows paid planners is off). Use planner 'auto'.", true
+			return "Outpost only lets MCP start tasks with a local planner (Settings → Security and tokens → MCP allows paid planners is off). Use planner 'auto'.", true
 		}
 		if m := argStr(a, "model"); m != "" {
 			if argStr(a, "planner") != "" {
@@ -348,7 +348,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		t.mu.Unlock()
 		if !allowPaid && isCloudPlanner(planner) {
 			// An answer or a follow-up makes the task's planner work again, which is a paid call here.
-			return "This task plans with a paid cloud model, and Outpost does not let MCP use paid planners (Settings → API tokens → MCP allows paid planners is off). Answer it in the web UI: " + c.mcpLink("/tasks/"+id), true
+			return "This task plans with a paid cloud model, and Outpost does not let MCP use paid planners (Settings → Security and tokens → MCP allows paid planners is off). Answer it in the web UI: " + c.mcpLink("/tasks/"+id), true
 		}
 		text := argStr(a, "text")
 		if status == "awaiting_answers" {
@@ -385,7 +385,7 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 			t.mu.Unlock()
 			if !allowPaid && isCloudPlanner(planner) {
 				// Approving starts the writing, review and fix rounds, which this task's planner is paid for.
-				return "This task plans with a paid cloud model, and Outpost does not let MCP use paid planners (Settings → API tokens → MCP allows paid planners is off). Approve it in the web UI: " + c.mcpLink("/tasks/"+id), true
+				return "This task plans with a paid cloud model, and Outpost does not let MCP use paid planners (Settings → Security and tokens → MCP allows paid planners is off). Approve it in the web UI: " + c.mcpLink("/tasks/"+id), true
 			}
 			if held != "" { // held for a click: never approved from MCP, whatever the setting says
 				return "This plan is held for the owner's click (" + held + "). Approve it in the web UI: " + c.mcpLink("/tasks/"+id), true

@@ -32,7 +32,7 @@ func (c *Controller) tuneBlockedLocked(id, model string) string {
 	hb := c.lastHB[id]
 	switch {
 	case n == nil:
-		return "no such node"
+		return gone("node")
 	case c.conns[id] == nil || hb == nil:
 		return "the node is offline"
 	case hb.Paused:
@@ -70,7 +70,7 @@ func (c *Controller) handleStartTune(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Ctx < 0 || req.Ctx > 4<<20 {
-		writeJSON(w, 400, map[string]string{"error": "context size out of range"})
+		writeJSON(w, 400, map[string]string{"error": "that context size is out of range: use 0 for automatic, or up to what the model supports"})
 		return
 	}
 	c.mu.Lock()
@@ -105,7 +105,7 @@ func (c *Controller) runTune(id string, req TuneArgs, run *tuneRun) {
 	now := time.Now()
 	run.Ended = &now
 	if err != nil {
-		run.State, run.Error = "failed", err.Error()
+		run.State, run.Error = "failed", explainErr(err)
 		if errors.Is(err, errOldNode) {
 			run.Error = "the node did not answer in time; it may need an Outpost update"
 		}

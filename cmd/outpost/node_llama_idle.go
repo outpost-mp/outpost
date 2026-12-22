@@ -69,7 +69,7 @@ func (l *llamaMgr) finishCold(epoch int) {
 
 // errUnloadBusy and friends are the reasons unloadNow refuses; the tray shows them.
 var (
-	errUnloadNothing = errors.New("no model is loaded")
+	errUnloadNothing = errors.New("no model is loaded on this node")
 	errUnloadLoading = errors.New("the model is still loading; try again when it is ready")
 	errUnloadBusy    = errors.New("the model is answering a request; try again when the node is idle")
 	errUnloadPooled  = errors.New("this model is pooled across nodes; unload it from the controller's Nodes page")

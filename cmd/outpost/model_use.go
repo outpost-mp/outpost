@@ -49,7 +49,7 @@ func loadModelUse(path string) *modelUseStore {
 	u := &modelUseStore{path: path}
 	if b, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(b, u); err != nil {
-			log.Printf("model use times: %v; starting again", err)
+			log.Printf("model use times: %v; starting again", explainErr(err))
 		}
 	}
 	if u.Models == nil {
@@ -107,7 +107,7 @@ func (u *modelUseStore) save() {
 	u.dirty = false
 	u.mu.Unlock()
 	if err := writeFileAtomic(u.path, b, 0o600); err != nil {
-		log.Printf("model use times not saved: %v", err)
+		log.Printf("model use times not saved: %v", explainErr(err))
 		u.mu.Lock()
 		u.dirty = true
 		u.mu.Unlock()
@@ -269,7 +269,7 @@ func (c *Controller) handleModelCleanupRun(w http.ResponseWriter, r *http.Reques
 		} `json:"picks"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil || len(req.Picks) == 0 {
-		writeJSON(w, 400, map[string]string{"error": "nothing selected"})
+		writeJSON(w, 400, map[string]string{"error": "nothing is selected: select at least one item"})
 		return
 	}
 	if !cleanupDays[req.Days] {
@@ -315,7 +315,7 @@ func (c *Controller) handleModelCleanupRun(w http.ResponseWriter, r *http.Reques
 		c.mu.Lock()
 		nc := c.conns[id]
 		c.mu.Unlock()
-		err := errors.New("node is offline")
+		err := errors.New(msgNodeOffline)
 		if nc != nil {
 			err = nc.send("model.cleanup", ModelCleanup{Names: byNode[id]})
 		}

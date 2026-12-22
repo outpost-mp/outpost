@@ -162,7 +162,7 @@ func (c *Controller) loadSavedCatalog() {
 		return
 	}
 	if _, err := c.applyCatalog(b, false); err != nil {
-		log.Printf("saved model catalog ignored: %v", err)
+		log.Printf("the saved model catalog could not be used, so the built-in one is: %v", explainErr(err))
 	}
 }
 

@@ -150,7 +150,7 @@ func (c *Controller) renderMetrics() string {
 
 func (c *Controller) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if u := c.identify(r); u == nil || !u.isAdmin() {
-		writeJSON(w, 403, map[string]string{"error": "only an admin can do this"})
+		writeJSON(w, 403, map[string]string{"error": msgAdminOnly})
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

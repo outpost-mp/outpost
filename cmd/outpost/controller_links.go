@@ -53,7 +53,7 @@ func (c *Controller) linkBlockedLocked(id string) string {
 	hb := c.lastHB[id]
 	switch {
 	case n == nil:
-		return "no such node"
+		return "no longer in the cluster"
 	case c.conns[id] == nil || hb == nil:
 		return "offline"
 	case n.Hello == nil || n.Hello.Peer == nil || n.Hello.Peer.Port == 0 || n.Hello.Peer.Fingerprint == "":
@@ -100,7 +100,7 @@ func (c *Controller) testLink(from, to string) *LinkRec {
 	if rec.Error == "" {
 		token := randHex(16)
 		if err := toConn.send("peer.grant", PeerGrant{Token: token, TTLSeconds: linkGrantTTL}); err != nil {
-			rec.Error = err.Error()
+			rec.Error = explainErr(err)
 		} else {
 			var res struct {
 				RTTMs float64 `json:"rtt_ms"`
@@ -168,7 +168,7 @@ func (c *Controller) handleLinkTest(w http.ResponseWriter, r *http.Request) {
 	c.links.mu.Lock()
 	if c.links.running {
 		c.links.mu.Unlock()
-		writeJSON(w, 409, map[string]string{"error": "A link test is already running."})
+		writeJSON(w, 409, map[string]string{"error": "A link test is already running: wait for it to finish."})
 		return
 	}
 	c.links.running = true

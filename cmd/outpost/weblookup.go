@@ -90,7 +90,7 @@ func webClient(allowPrivate bool) *http.Client {
 	return &http.Client{Transport: tr, Timeout: webTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > webMaxRedirect {
-				return errors.New("too many redirects")
+				return errors.New("too many redirects: use the final address")
 			}
 			return nil
 		}}
@@ -100,7 +100,7 @@ func webClient(allowPrivate bool) *http.Client {
 func fetchPageText(ctx context.Context, raw string, allowPrivate bool) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return "", errors.New("not an http(s) link")
+		return "", errors.New("not a web link: it must start with http:// or https://")
 	}
 	ctx, cancel := context.WithTimeout(ctx, webTimeout)
 	defer cancel()
@@ -116,7 +116,7 @@ func fetchPageText(ctx context.Context, raw string, allowPrivate bool) (string, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf("%s", httpSays(resp.StatusCode))
 	}
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
 	if ct != "" && !strings.HasPrefix(ct, "text/") && !strings.Contains(ct, "json") && !strings.Contains(ct, "xml") {

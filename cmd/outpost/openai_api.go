@@ -2,7 +2,7 @@ package main
 
 // OpenAI-compatible API (idea 15): GET /v1/models and POST /v1/chat/completions
 // on the controller, so editors and tools (Continue, aider, Open WebUI) can use
-// the cluster. Requests need an API token (Settings → API tokens); a token made
+// the cluster. Requests need an API token (Settings → Security and tokens); a token made
 // as "chat only" works here and nowhere else. "model" is a model loaded on a
 // node, a library model Outpost can load for the request (api_models.go), or
 // "auto" for the strongest free node. Like chat, a request only takes
@@ -35,7 +35,7 @@ func (c *Controller) openAIRoutes(mux *http.ServeMux) {
 
 // oaiError writes an error in the OpenAI shape.
 func oaiError(w http.ResponseWriter, status int, typ, msg string) {
-	writeJSON(w, status, map[string]any{"error": map[string]any{"message": msg, "type": typ, "code": nil}})
+	writeJSON(w, status, map[string]any{"error": map[string]any{"message": advised(msg), "type": typ, "code": nil}})
 }
 
 // authAPI accepts a signed-in browser session or any API token, including chat-only ones.
@@ -57,7 +57,7 @@ func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 		}
 		c.mu.Unlock()
 		if !ok {
-			oaiError(w, 401, "invalid_request_error", "missing or unknown API token (create one under Settings → API tokens)")
+			oaiError(w, 401, "invalid_request_error", "missing or unknown API token (create one under Settings → Security and tokens)")
 			return
 		}
 		h(w, r)
@@ -317,7 +317,7 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		oaiError(w, 500, "server_error", "streaming not supported")
+		oaiError(w, 500, "server_error", "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost")
 		return
 	}
 	// The node's streamed text arrives through the live hub under a key of its own.

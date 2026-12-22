@@ -404,7 +404,7 @@ others) can use the cluster. Point them at:
 
 ```
 base URL:  https://192.0.2.10:8443/v1
-API key:   an API token from Settings → API tokens
+API key:   an API token from Settings → Security and tokens
 model:     auto   (or a model's name, from GET /v1/models)
 ```
 
@@ -493,7 +493,7 @@ chat models: they have no *Load* button and are never picked for chat or tasks. 
 
 An AI agent can use the cluster as its model backend, so the computing happens on your nodes:
 
-1. Settings → API tokens → name it after the agent, choose **Chat only**, create, copy the token.
+1. Settings → Security and tokens → name it after the agent, choose **Chat only**, create, copy the token.
 2. In the agent's settings choose an OpenAI-compatible provider and enter the base URL
    (`https://<controller>:8443/v1`, also shown under API tokens), the token as API key, and the model
    `auto` (or a name from `GET /v1/models`).
@@ -672,7 +672,7 @@ An MCP-only token works on `/mcp` and nothing else; chat-only tokens do not work
 
 Outpost has no editor plugins. Editors that can talk to an MCP server or an OpenAI-compatible model
 already reach it with the two addresses above, so there is nothing extra to install or keep updated.
-Make two tokens in Settings → API tokens, one **MCP only** and one **Chat only**, or use one **Full
+Make two tokens in Settings → Security and tokens, one **MCP only** and one **Chat only**, or use one **Full
 access** token if you prefer (a Full access token is more than an editor needs). The examples use the
 example address `192.0.2.10`; take the real addresses from **Connect a tool**, which has Copy buttons.
 

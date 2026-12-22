@@ -527,7 +527,7 @@ func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request)
 			ok = ok || rc.Role == role
 		}
 		if !ok || (rc.Keep != "" && rc.Keep != "always" && rc.Keep != "demand") {
-			writeJSON(w, 400, map[string]string{"error": "unknown role or keep value"})
+			writeJSON(w, 400, map[string]string{"error": "unknown role or keep value: reload the page, or check the API call against the docs"})
 			return
 		}
 		if len(rc.Fallbacks) > roleMaxFallbacks {

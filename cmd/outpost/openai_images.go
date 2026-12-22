@@ -52,12 +52,12 @@ func (c *Controller) authImages(h http.HandlerFunc) http.HandlerFunc {
 		}
 		c.mu.Unlock()
 		if !session && tok < 0 {
-			oaiError(w, 401, "invalid_request_error", "missing or unknown API token (create one under Settings → API tokens)")
+			oaiError(w, 401, "invalid_request_error", "missing or unknown API token (create one under Settings → Security and tokens)")
 			return
 		}
 		if !session {
 			if scope != "" && scope != "images" {
-				oaiError(w, 403, "invalid_request_error", "this token is chat only; make one with picture access under Settings → API tokens")
+				oaiError(w, 403, "invalid_request_error", "this token is chat only; make one with picture access under Settings → Security and tokens")
 				return
 			}
 			if !c.imageAPIOn() {
@@ -219,7 +219,7 @@ func (c *Controller) handleV1ImageFile(w http.ResponseWriter, r *http.Request) {
 	}
 	c.gens.mu.Unlock()
 	if !ok {
-		oaiError(w, 404, "invalid_request_error", "no such picture")
+		oaiError(w, 404, "invalid_request_error", gone("picture"))
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")

@@ -52,7 +52,7 @@ func (c *Controller) heartbeatOnce(u string) {
 		if resp, err = c.nt.httpClient().Do(req); err == nil {
 			resp.Body.Close()
 			if resp.StatusCode/100 != 2 {
-				err = errors.New(resp.Status)
+				err = errors.New(httpSays(resp.StatusCode))
 			}
 		}
 	}

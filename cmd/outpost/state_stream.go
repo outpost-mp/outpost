@@ -193,7 +193,7 @@ func (h *stateHub) run(c *Controller, every time.Duration) {
 func (c *Controller) handleStateEvents(w http.ResponseWriter, r *http.Request) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		writeJSON(w, 500, map[string]string{"error": "streaming not supported"})
+		writeJSON(w, 500, map[string]string{"error": "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost"})
 		return
 	}
 	ch, cancel := c.stateHub.subscribe(c, c.me(r))

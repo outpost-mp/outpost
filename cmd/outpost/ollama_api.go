@@ -214,7 +214,7 @@ func (c *Controller) ollamaRun(w http.ResponseWriter, r *http.Request, chat bool
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		ollamaError(w, 500, "streaming not supported")
+		ollamaError(w, 500, "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost")
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")

@@ -100,7 +100,7 @@ func ytFormatCaptions(raw []byte) (string, error) {
 		} `json:"events"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return "", errors.New("YouTube sent captions in a form Outpost cannot read")
+		return "", errors.New("YouTube sent captions in a form Outpost cannot read: paste the transcript instead")
 	}
 	var out strings.Builder
 	var para strings.Builder
@@ -144,7 +144,7 @@ func ytGet(ctx context.Context, cl *http.Client, u string, max int64) ([]byte, e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("YouTube answered HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("YouTube answered %s", httpSays(resp.StatusCode))
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, max))
 }
@@ -189,7 +189,7 @@ func fetchYouTubeDoc(ctx context.Context, u *url.URL, allowPrivate bool) (name s
 		return "", nil, true, err
 	}
 	if body == "" {
-		return "", nil, true, errors.New("the captions were empty")
+		return "", nil, true, errors.New("the captions were empty: paste the transcript instead")
 	}
 	kind := "captions"
 	if tr.Kind == "asr" {

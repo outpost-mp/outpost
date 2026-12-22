@@ -119,7 +119,7 @@ func (n *Node) saveMoeVerdict(key string, v moeVerdict) {
 	}
 	n.moeMu.Unlock()
 	if err != nil {
-		log.Printf("expert placement check: saving the result: %v", err)
+		log.Printf("expert placement check: saving the result: %v", explainErr(err))
 	}
 	go n.resendHello()
 }
@@ -309,7 +309,7 @@ func (l *llamaMgr) moeTrial(rt *runtimeRecord, split ModelLoad, modelPath, op st
 		if errors.Is(err, errSuperseded) {
 			return split, epoch, err
 		}
-		log.Printf("load %s: expert placement check skipped: %v", split.Name, err)
+		log.Printf("load %s: expert placement check skipped: %v", split.Name, explainErr(err))
 		return split, epoch, nil
 	}
 	running := moeSplit
@@ -333,7 +333,7 @@ func (l *llamaMgr) moeTrial(rt *runtimeRecord, split ModelLoad, modelPath, op st
 			if errors.Is(err, errSuperseded) {
 				return split, epoch, err
 			}
-			log.Printf("load %s: placement %q did not start (%v); skipping it", split.Name, c.Kind, err)
+			log.Printf("load %s: placement %q did not start (%v); skipping it", split.Name, c.Kind, explainErr(err))
 			continue
 		}
 		running = c.Kind
@@ -343,7 +343,7 @@ func (l *llamaMgr) moeTrial(rt *runtimeRecord, split ModelLoad, modelPath, op st
 			if errors.Is(err, errSuperseded) {
 				return split, epoch, err
 			}
-			log.Printf("load %s: expert placement check stopped: %v", split.Name, err)
+			log.Printf("load %s: expert placement check stopped: %v", split.Name, explainErr(err))
 			return restore(epoch) // records nothing: tried again on a later load
 		}
 		results[c.Kind] = tps
@@ -361,7 +361,7 @@ func (l *llamaMgr) moeTrial(rt *runtimeRecord, split ModelLoad, modelPath, op st
 				return split, epoch, err
 			}
 			// the split ran a moment ago but does not start now: keep the placement that worked, record nothing
-			log.Printf("load %s: Outpost's split did not start again (%v); using %s", split.Name, err, winner)
+			log.Printf("load %s: Outpost's split did not start again (%v); using %s", split.Name, explainErr(err), winner)
 			var ok bool
 			if epoch, ok = l.stopOwn(epoch); !ok {
 				return split, epoch, errSuperseded
@@ -376,7 +376,7 @@ func (l *llamaMgr) moeTrial(rt *runtimeRecord, split ModelLoad, modelPath, op st
 			if errors.Is(err, errSuperseded) {
 				return split, epoch, err
 			}
-			log.Printf("load %s: expert placement check stopped: %v", split.Name, err)
+			log.Printf("load %s: expert placement check stopped: %v", split.Name, explainErr(err))
 			return split, epoch, nil // the split is running; records nothing
 		}
 		baseTPS, confirmed = fasterOf(baseTPS, again), true
@@ -405,7 +405,7 @@ func (l *llamaMgr) moeTrial(rt *runtimeRecord, split ModelLoad, modelPath, op st
 		if errors.Is(err, errSuperseded) {
 			return split, epoch, err
 		}
-		log.Printf("load %s: the winning placement did not start again (%v); using Outpost's split", split.Name, err)
+		log.Printf("load %s: the winning placement did not start again (%v); using Outpost's split", split.Name, explainErr(err))
 		return restore(epoch)
 	}
 	return loads[winner], epoch, nil

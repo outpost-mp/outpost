@@ -92,7 +92,7 @@ func anthropicBaseURL() string {
 // prompt cached, retrying overload and rate-limit errors.
 func CallClaude(ctx context.Context, key, model string, req Request) (*Response, error) {
 	if key == "" {
-		return nil, errors.New("no Claude API key; add one in Settings")
+		return nil, errors.New("no Claude API key: add one in Settings, or pick a planner on your nodes")
 	}
 	body := map[string]any{
 		"model":      model,
@@ -173,7 +173,7 @@ func CallClaude(ctx context.Context, key, model string, req Request) (*Response,
 					} `json:"usage"`
 				}
 				if err := json.Unmarshal(raw, &out); err != nil {
-					return nil, fmt.Errorf("Claude API: bad response: %v", err)
+					return nil, fmt.Errorf("the Claude API sent an answer that cannot be read (%v): try again", err)
 				}
 				var text strings.Builder
 				var calls []ToolCall
@@ -377,7 +377,7 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 			done = true
 			return false
 		case "error":
-			streamErr = fmt.Errorf("Claude API stream: %s", ev.Error.Message)
+			streamErr = fmt.Errorf("the Claude API stopped with an error: %s", ev.Error.Message)
 			return false
 		}
 		return true
@@ -389,7 +389,7 @@ func readClaudeStream(body io.Reader, live Sink) (*Response, error) {
 		return nil, err
 	}
 	if !done {
-		return nil, errors.New("Claude API stream ended early")
+		return nil, errors.New("the Claude API stopped before the answer was complete: try again")
 	}
 	r.Text = text.String()
 	for _, i := range order {

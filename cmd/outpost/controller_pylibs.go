@@ -50,7 +50,7 @@ func (c *Controller) pyLibsFirst(ids []string) []string {
 			ctx, cancel := context.WithTimeout(context.Background(), autoToolWait)
 			defer cancel()
 			if err := c.installToolchainOn(ctx, id, "uv", false); err != nil {
-				log.Printf("uv was not installed on %s for the Excel and Word packages: %v", c.nodeLabel(id), err)
+				log.Printf("uv was not installed on %s for the Excel and Word packages: %v", c.nodeLabel(id), explainErr(err))
 			}
 		}(id)
 	}

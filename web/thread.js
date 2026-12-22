@@ -9,7 +9,7 @@ async function pollTask() {
   let t;
   try { t = await api('/api/tasks/' + id); }
   catch (e) {
-    if (id !== curTask() || e.message === 'login required') return;
+    if (id !== curTask() || e.message === SIGNED_OUT) return;
     // The controller is restarting (or the network blipped): keep showing the
     // task as it was and try again shortly, so it comes back on its own.
     if (!taskDetail || /no such task/.test(e.message)) setHTML('tv-title', esc(e.message));
