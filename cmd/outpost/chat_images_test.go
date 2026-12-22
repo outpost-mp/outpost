@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func tinyPNG(t *testing.T) string {
@@ -58,17 +57,11 @@ func TestChatScreenshots(t *testing.T) {
 	}
 	var created struct{ ID string }
 	json.Unmarshal(rec.Body.Bytes(), &created)
-	var ch *Chat
-	for i := 0; i < 200; i++ {
-		ch = c.getChat(created.ID)
-		ch.mu.Lock()
-		done := ch.Busy == "" && len(ch.Messages) == 2
-		ch.mu.Unlock()
-		if done {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	ch := c.getChat(created.ID)
+	if ch == nil {
+		t.Fatalf("the new chat was not stored: %s", rec.Body)
 	}
+	waitChatIdle(t, ch, 2)
 	ch.mu.Lock()
 	user := ch.Messages[0]
 	ch.mu.Unlock()

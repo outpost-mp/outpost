@@ -37,7 +37,7 @@ func TestChatGetsModelTitle(t *testing.T) {
 	m.ServeHTTP(rec, httptest.NewRequest("POST", "/api/chats", strings.NewReader(`{"text":"hello there"}`)))
 	var created struct{ ID string }
 	json.Unmarshal(rec.Body.Bytes(), &created)
-	for i := 0; i < 300; i++ {
+	for i := 0; i < 3000; i++ { // 30 s, as waitChatIdle
 		ch := c.getChat(created.ID)
 		ch.mu.Lock()
 		title := ch.Title

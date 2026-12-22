@@ -260,6 +260,7 @@ func (c *Controller) addReport(parent string, r threadReport) {
 // statusHoldMax.
 func (c *Controller) flushThreadReports(parent string) {
 	threadReports.Lock()
+	window, holdMax := threadReportWindow, statusHoldMax // read under the lock, as addReport does: tests set them under it
 	b := threadReports.m[parent]
 	var items []threadReport
 	var first time.Time
@@ -276,7 +277,7 @@ func (c *Controller) flushThreadReports(parent string) {
 		return
 	}
 	post := c.statusPostFor(parent, items) // reads threads and tasks: no threadReports lock held
-	hold := post != nil && post.Working > 0 && post.Needs == 0 && post.Failed == 0 && time.Since(first) < statusHoldMax
+	hold := post != nil && post.Working > 0 && post.Needs == 0 && post.Failed == 0 && time.Since(first) < holdMax
 	threadReports.Lock()
 	if threadReports.m[parent] != b {
 		threadReports.Unlock()
@@ -284,7 +285,7 @@ func (c *Controller) flushThreadReports(parent string) {
 	}
 	if hold {
 		threadReports.Unlock()
-		time.AfterFunc(threadReportWindow, func() { c.flushThreadReports(parent) })
+		time.AfterFunc(window, func() { c.flushThreadReports(parent) })
 		return
 	}
 	items = b.items // with anything that arrived while the status was read

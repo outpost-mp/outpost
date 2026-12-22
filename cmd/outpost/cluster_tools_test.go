@@ -94,7 +94,7 @@ func answerCard(t *testing.T, c *Controller, ch *Chat, action string) <-chan str
 	m.HandleFunc("POST /api/chats/{id}/prompt", c.handleChatPrompt)
 	done := make(chan string, 1)
 	go func() {
-		for i := 0; i < 300; i++ {
+		for i := 0; i < 3000; i++ { // 30 s, as waitChatIdle
 			ch.mu.Lock()
 			p := ch.Prompt
 			ch.mu.Unlock()

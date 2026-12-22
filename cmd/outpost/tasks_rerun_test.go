@@ -46,6 +46,7 @@ func TestCleanEditedPlan(t *testing.T) {
 
 func rerunController(t *testing.T, tk *Task) *Controller {
 	c := &Controller{dataDir: t.TempDir()}
+	retireTasksAtCleanup(t, c) // a rerun starts the task's goroutine, which saves into the temp folder (GE-2)
 	tk.dir = filepath.Join(c.tasksDir(), tk.ID)
 	os.MkdirAll(tk.dir, 0o755)
 	c.tasks = map[string]*Task{tk.ID: tk}

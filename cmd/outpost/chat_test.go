@@ -84,7 +84,7 @@ func fakeInferNode(t *testing.T, c *Controller, id string, specs *[]InferenceSpe
 			c.handleNodeMessage(id, &Envelope{Type: "job.result", Body: res})
 		}
 	}()
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 3000; i++ { // 30 s, as waitChatIdle: the race job on a busy runner stalls for seconds
 		c.mu.Lock()
 		ok := c.conns[id] != nil
 		c.mu.Unlock()
@@ -127,7 +127,7 @@ func TestChatConversation(t *testing.T) {
 	var created struct{ ID string }
 	json.Unmarshal(rec.Body.Bytes(), &created)
 	wait := func() *Chat {
-		for i := 0; i < 200; i++ {
+		for i := 0; i < 3000; i++ { // 30 s, as waitChatIdle
 			ch := c.getChat(created.ID)
 			ch.mu.Lock()
 			busy, n := ch.Busy, len(ch.Messages)

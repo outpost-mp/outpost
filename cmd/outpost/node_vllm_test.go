@@ -733,9 +733,20 @@ func TestVLLMRequestsKeepTheirOrder(t *testing.T) {
 	}
 	// Names that are not plain model names never reach the command line or the disk.
 	for _, bad := range []string{"../first", "-first", "a/b"} {
+		n.vllm.mu.Lock()
+		n.vllm.lastErr = ""
+		n.vllm.mu.Unlock()
 		vload(n, ModelLoad{Name: bad, Engine: engineVLLM})
-		if hb := n.buildHeartbeat(); !strings.Contains(hb.LlamaError, "bad model name") && hb.LoadedModel != "first" {
-			t.Errorf("%q: %+v", bad, hb)
+		// The heartbeat shows the error only with no model loaded, so read it where it is kept.
+		// Without the name check these are refused one step later as "not on this node" (GC-3).
+		n.vllm.mu.Lock()
+		got := n.vllm.lastErr
+		n.vllm.mu.Unlock()
+		if !strings.Contains(got, "bad model name") {
+			t.Errorf("%q: refused with %q, want bad model name", bad, got)
+		}
+		if hb := n.buildHeartbeat(); hb.LoadedModel != "first" {
+			t.Errorf("%q: the loaded model changed: %+v", bad, hb)
 		}
 	}
 }

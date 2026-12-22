@@ -27,10 +27,52 @@ func TestSplitToThreadBlocks(t *testing.T) {
 	}
 }
 
+// setThreadReportTimes sets how long thread answers are collected (and, when hold is not 0, how long
+// finished work is held) until the test ends. An answer goroutine of an earlier test may still be
+// on its way to addReport, which reads these under the batch lock, as flushThreadReports does; so
+// they are written under that lock, never bare (GD-3).
+func setThreadReportTimes(t *testing.T, window, hold time.Duration) {
+	t.Helper()
+	threadReports.Lock()
+	oldW, oldH := threadReportWindow, statusHoldMax
+	threadReportWindow = window
+	if hold != 0 {
+		statusHoldMax = hold
+	}
+	threadReports.Unlock()
+	t.Cleanup(func() {
+		threadReports.Lock()
+		threadReportWindow, statusHoldMax = oldW, oldH
+		threadReports.Unlock()
+	})
+}
+
+// dropThreadReportsAtCleanup ends a test's thread reports with the test. A report waits 20 seconds
+// by default, long after the test: its timer then posted into the project chat of a controller
+// whose temp folder was gone, which made the folder again and started a model call in the middle
+// of other tests (GD-4). The waiting batches are dropped, and the controller forgets its chats so
+// that an answer still on its way has no project chat to report to and saves nothing more.
+func dropThreadReportsAtCleanup(t *testing.T, c *Controller) {
+	t.Helper()
+	t.Cleanup(func() {
+		c.chatMu.Lock()
+		c.chats = map[string]*Chat{}
+		c.chatMu.Unlock()
+		threadReports.Lock()
+		for id, b := range threadReports.m {
+			if b.c == c {
+				delete(threadReports.m, id)
+			}
+		}
+		threadReports.Unlock()
+	})
+}
+
 // projectWithThreads makes a project chat that has started the given threads, all idle.
 func projectWithThreads(t *testing.T, titles ...string) (*Controller, *Project, *Chat, []*Chat, *[]InferenceSpec) {
 	t.Helper()
 	c := chatController(t)
+	dropThreadReportsAtCleanup(t, c)
 	p := testProjectIn(t, c, "proj_c", "coord")
 	specs := new([]InferenceSpec)
 	var mu sync.Mutex
@@ -84,9 +126,7 @@ func TestFindThread(t *testing.T) {
 // A [to thread] block sends a follow-up into the existing thread (no duplicate), marks it as coming
 // from the project chat, and a block that matches nothing is noted on the answer.
 func TestProjectChatSendsToThread(t *testing.T) {
-	old := threadReportWindow
-	threadReportWindow = time.Hour // keep the report out of this test
-	defer func() { threadReportWindow = old }()
+	setThreadReportTimes(t, time.Hour, 0) // keep the report out of this test
 	c, p, main, ths, _ := projectWithThreads(t, "Review the README")
 	m := chatMux(c)
 	body, _ := json.Marshal(map[string]any{"text": "[to thread]\nThread: review the readme\nMessage: also check the LICENSE\n[/to thread]\n[to thread]\nThread: ghost\nMessage: hi\n[/to thread]"})
@@ -121,9 +161,7 @@ func TestProjectChatSendsToThread(t *testing.T) {
 // Threads that answer close together reach the project chat as one message; what the owner types into
 // a thread does not report upward.
 func TestThreadAnswersReportedOnce(t *testing.T) {
-	old := threadReportWindow
-	threadReportWindow = 1500 * time.Millisecond
-	defer func() { threadReportWindow = old }()
+	setThreadReportTimes(t, 1500*time.Millisecond, 0)
 	c, p, main, ths, _ := projectWithThreads(t, "First look", "Second look")
 	waitFor := func(n int) {
 		t.Helper()

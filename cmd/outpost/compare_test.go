@@ -40,7 +40,7 @@ func TestCompareTwoNodes(t *testing.T) {
 	var id struct{ ID string }
 	json.Unmarshal(rec.Body.Bytes(), &id)
 	var cmp Compare
-	for i := 0; i < 300; i++ {
+	for i := 0; i < 3000; i++ { // 30 s, as waitChatIdle
 		json.Unmarshal(do("GET", "/api/compare/"+id.ID, "").Body.Bytes(), &cmp)
 		if cmp.Done {
 			break

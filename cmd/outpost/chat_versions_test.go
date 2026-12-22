@@ -37,12 +37,13 @@ func TestChatVersions(t *testing.T) {
 	json.Unmarshal(do("/api/chats", `{"text":"one","instructions":"Answer in Go."}`).Body.Bytes(), &created)
 	id := created.ID
 	wait := func() *Chat {
-		for i := 0; i < 300; i++ {
+		// Every state these tests wait for ends on an answer, so the count is even; 30 s as waitChatIdle.
+		for i := 0; i < 3000; i++ {
 			ch := c.getChat(id)
 			ch.mu.Lock()
-			busy := ch.Busy
+			busy, n := ch.Busy, len(ch.Messages)
 			ch.mu.Unlock()
-			if busy == "" {
+			if busy == "" && n > 0 && n%2 == 0 {
 				return ch
 			}
 			time.Sleep(10 * time.Millisecond)
