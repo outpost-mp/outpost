@@ -42,12 +42,12 @@ var convCreateMu sync.Mutex // one conversation chat is made per project
 
 func chatFromProjectMsg(m ProjectChatMsg) ChatMsg {
 	return ChatMsg{ID: m.ID, Role: m.Role, Text: m.Text, At: m.Time, Tasks: m.Tasks, Node: m.Who, Error: m.Error, Cost: m.Cost,
-		Reads: m.Reads, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, Threads: m.Threads, research: m.research}
+		Reads: m.Reads, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, Threads: m.Threads, SentTo: m.SentTo, research: m.research}
 }
 
 func projectMsgFromChat(m ChatMsg) ProjectChatMsg {
 	return ProjectChatMsg{ID: m.ID, Role: m.Role, Text: m.Text, Time: m.At, Tasks: m.Tasks, Who: m.Node, Error: m.Error, Cost: m.Cost,
-		Reads: m.Reads, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, Threads: m.Threads, research: m.research}
+		Reads: m.Reads, Suggest: m.Suggest, Question: m.Question, Research: m.Research, Saved: m.Saved, Note: m.Note, Offer: m.Offer, Auto: m.Auto, Threads: m.Threads, SentTo: m.SentTo, research: m.research}
 }
 
 // convChatID is the id of the chat a project's old conversation is copied into. It is derived from
@@ -442,7 +442,7 @@ func (c *Controller) answerProjectCloud(ctx context.Context, ch *Chat, p *Projec
 func (c *Controller) applyProjectBlocks(ch *Chat, p *Project, msg *ChatMsg, scope offerScope, tainted bool) {
 	scope.model = msg.Model // a small model gets no tools: no card for a tool feature
 	pm := c.projectBlocks(p, ch.ID, msg.Text, scope, tainted)
-	msg.Text, msg.Offer, msg.Tasks, msg.Threads, msg.research = pm.Text, pm.Offer, pm.Tasks, pm.Threads, pm.research
+	msg.Text, msg.Offer, msg.Tasks, msg.Threads, msg.SentTo, msg.research = pm.Text, pm.Offer, pm.Tasks, pm.Threads, pm.SentTo, pm.research
 	msg.Note = joinNotes(msg.Note, pm.Note)
 	if pm.Error != "" {
 		msg.Error = pm.Error

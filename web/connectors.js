@@ -35,10 +35,10 @@ function cnRender() {
   const host = $('cn-list');
   if (!host) return;
   if (!cnAdmin.length) { host.innerHTML = '<p class="sub">No connectors yet.</p>'; return; }
-  host.innerHTML = cnAdmin.map((x) => {
+  swapHTML(host, cnAdmin.map((x) => {
     const tools = (x.tools || []).map((t) => `<div class="cn-tool"><span class="cn-tname" title="${esc(t.description || '')}">${esc(t.name)}${t.read_only ? ' <span class="muted">· read-only hint</span>' : ''}${(x.changed || []).includes(t.name) ? ' <span class="cn-bad">· changed</span>' : ''}</span>
       <select data-cn-policy="${esc(x.id)}" data-tool="${esc(t.name)}" aria-label="Policy for ${esc(t.name)}">${CN_POLICY.map(([v, l]) => `<option value="${v}"${(x.policies[t.name] || 'ask') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`).join('');
-    return `<details class="cn-row"><summary><b>${esc(x.name)}</b> <span class="muted">${esc(x.url)}</span>
+    return `<details class="cn-row" data-keep="cn-${esc(x.id)}"><summary><b>${esc(x.name)}</b> <span class="muted">${esc(x.url)}</span>
       ${x.error ? `<span class="cn-bad">${esc(x.error)}</span>` : `<span class="muted">· ${x.tools.length} tool${x.tools.length === 1 ? '' : 's'}</span>`}${(x.changed || []).length ? ' <span class="cn-bad">· changed, review</span>' : ''}</summary>
       ${(x.changed || []).length ? `<p class="sub">The server changed ${(x.changed || []).map(esc).join(', ')} since you last set ${(x.changed || []).length === 1 ? 'it' : 'them'}. ${(x.changed || []).length === 1 ? 'It asks' : 'They ask'} before every call until you choose a setting again; saved "Always allow" choices for ${(x.changed || []).length === 1 ? 'it are' : 'them are'} gone.</p>` : ''}
       ${x.warning ? `<p class="sub cn-bad">${esc(x.warning)}</p>` : ''}
@@ -49,7 +49,7 @@ function cnRender() {
       <div class="cn-tools">${tools || '<p class="sub">The server listed no tools.</p>'}</div>
       <div class="btns u3"><button type="button" data-cn-act="refresh" data-id="${esc(x.id)}">Refresh tools</button><button type="button" class="danger" data-cn-act="remove" data-id="${esc(x.id)}" data-name="${esc(x.name)}">Remove</button></div>
     </details>`;
-  }).join('');
+  }).join(''));
 }
 async function cnLoadAdmin() {
   if (!$('cn-list') || (typeof me !== 'undefined' && me && me.role && me.role !== 'admin')) return;
@@ -163,7 +163,7 @@ function cnPickRender() {
   const on = new Set(cnChatIds());
   const items = cnMine.map((x) => `<label class="sh-opt"><input type="checkbox" data-cn-pick="${esc(x.id)}"${on.has(x.id) ? ' checked' : ''}${x.error ? ' disabled' : ''}><span><b>${esc(x.name)}</b><span class="sub">${x.error ? 'not answering' : x.tools + ' tool' + (x.tools === 1 ? '' : 's')}</span></span></label>`).join('');
   const html = `<b>Connectors in this chat</b>${items}<p class="sub wrap">Only models on your nodes use them. Anything a connector does asks you first, unless you chose Always allow.</p>`;
-  if (pop._h !== html) { pop.innerHTML = html; pop._h = html; }
+  if (pop._h !== html) { swapHTML(pop, html); pop._h = html; }
 }
 document.addEventListener('change', (e) => {
   const cb = e.target.closest('[data-cn-pick]');

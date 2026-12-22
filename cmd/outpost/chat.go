@@ -95,6 +95,7 @@ type ChatMsg struct {
 	From string `json:"from,omitempty"`
 	// Threads are the project threads this answer started (project_threads.go).
 	Threads  []string `json:"threads,omitempty"`
+	SentTo   []string `json:"sent_to,omitempty"` // the ones of Threads that were there already and got a message
 	research string   // the research question this answer asked for, started after it is saved
 }
 

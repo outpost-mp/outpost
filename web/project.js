@@ -317,8 +317,9 @@ function pjAbout(m, i) {
   }
   return `<div class="pj-auto pj-lab up"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(icon)}${href ? `<a href="${href}">${text}</a>` : `<span>${text}</span>`}</div>`;
 }
-// One line per thread an answer started: title and whether it is still answering; it opens the thread in the pane.
-function pjThreadCards(ids) {
+// One line per thread an answer started, or sent a message to when it was there already (sent): title and whether it
+// is still answering; it opens the thread in the pane.
+function pjThreadCards(ids, sent) {
   if (!(ids || []).length) return '';
   const pid = chatProject || pageArg;
   const html = ids.map((id) => {
@@ -327,7 +328,7 @@ function pjThreadCards(ids) {
     const busy = !!(c && c.busy);
     const mine = (tasks || []).filter((t) => t.chat_id === id).sort((a, b) => new Date(a.created) - new Date(b.created));
     const working = mine.filter((t) => WORKING.includes(t.status)).length;
-    return `<div class="pj-tline pj-thline pj-lab dn" data-thread="${esc(id)}"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(busy || working ? 'work' : 'done', busy || working ? 'Working' : 'Done')}<a class="pj-ttitle" href="${href}">Started thread · ${esc(c ? c.title : 'Thread')}</a>${pjBar(mine.map((t) => (WORKING.includes(t.status) ? 'work' : RESTING.includes(t.status) ? 'done' : 'todo')))}</div>`;
+    return `<div class="pj-tline pj-thline pj-lab dn" data-thread="${esc(id)}"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(busy || working ? 'work' : 'done', busy || working ? 'Working' : 'Done')}<a class="pj-ttitle" href="${href}">${(sent || []).includes(id) ? 'Sent to thread' : 'Started thread'} · ${esc(c ? c.title : 'Thread')}</a>${pjBar(mine.map((t) => (WORKING.includes(t.status) ? 'work' : RESTING.includes(t.status) ? 'done' : 'todo')))}</div>`;
   }).join('');
   return `<div class="pj-cards-under">${html}</div>`;
 }

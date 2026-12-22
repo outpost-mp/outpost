@@ -297,7 +297,7 @@ function shPickRender() {
   const on = new Set(shChatIds());
   const items = shPickList.stashes.map((s) => `<label class="sh-opt"><input type="checkbox" data-sh-pick="${esc(s.id)}"${on.has(s.id) ? ' checked' : ''}${s.status === 'empty' ? ' disabled' : ''}><span><b>${esc(s.name)}</b><span class="sub">${s.passages} passage${s.passages === 1 ? '' : 's'}${s.status === 'indexing' ? ' · indexing' : s.status === 'needs_reindex' ? ' · words only until re-indexed' : s.status === 'empty' ? ' · empty' : ''}</span></span></label>`).join('');
   const html = `<b>Search artifacts before answering</b>${items || '<p class="sub wrap">No artifact folders yet.</p>'}<p class="sub wrap"><a href="#/stash">Manage Artifacts</a></p>`;
-  if (pop._h !== html) { pop.innerHTML = html; pop._h = html; }
+  if (pop._h !== html) { swapHTML(pop, html); pop._h = html; }
 }
 document.addEventListener('change', (e) => {
   const cb = e.target.closest('[data-sh-pick]');

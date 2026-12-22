@@ -103,7 +103,7 @@ func TestProjectChatSendsToThread(t *testing.T) {
 	main.mu.Lock()
 	ans := main.Messages[3]
 	main.mu.Unlock()
-	if len(ans.Threads) != 1 || ans.Threads[0] != th.ID || strings.Contains(ans.Text, "[to thread]") {
+	if len(ans.Threads) != 1 || ans.Threads[0] != th.ID || len(ans.SentTo) != 1 || ans.SentTo[0] != th.ID || strings.Contains(ans.Text, "[to thread]") {
 		t.Fatalf("answer %+v", ans)
 	}
 	if !strings.Contains(ans.Note, `Not sent: no thread called "ghost"`) {

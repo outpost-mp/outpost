@@ -125,11 +125,11 @@ function renderThreadItems(items) {
   for (const it of items) {
     let el = th._items[it.key];
     if (!el) { el = document.createElement('div'); th._items[it.key] = el; grew = true; }
-    if (el._h !== it.html && !(el.parentNode && Date.now() - selForce > 1500 && selectionIn(el))) { // text selected in this card: leave it alone until the selection is gone
+    if (el._h !== it.html && !pressHolds(el) && !(el.parentNode && Date.now() - selForce > 1500 && selectionIn(el))) { // text selected in this card: leave it alone until the selection is gone
       // keep each live pane's scroll position across the rebuild (bottom stays pinned)
       const pos = {};
       el.querySelectorAll('.live-text').forEach((p) => { const k = p.closest('.live')?.dataset.sub; if (k) pos[k] = { top: p.scrollTop, stick: p.scrollHeight - p.scrollTop - p.clientHeight < 24 }; });
-      el.className = 'item ' + it.cls; el.innerHTML = it.html; el._h = it.html; grew = true;
+      el.className = 'item ' + it.cls; swapHTML(el, it.html); el._h = it.html; grew = true;
       el.querySelectorAll('.live-text').forEach((p) => { const o = pos[p.closest('.live')?.dataset.sub]; if (o) p.scrollTop = o.stick ? p.scrollHeight : o.top; });
     }
     const want = prev ? prev.nextSibling : th.firstChild;

@@ -568,7 +568,8 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   what came out of it: it carries on with your original request, starting the next task if the step is clear
   and asking you only if a real decision is left. At most 5 of these in a row without a message from you.
   **Labels.** A small label with a curved line says what a message belongs to. Under an answer that started
-  something it reads "Started thread · title" or "Started research · question", with a green bar beside it:
+  something it reads "Started thread · title", "Sent to thread · title" (the message went to a thread you already had)
+  or "Started research · question", with a green bar beside it:
   one segment per task or step, solid when that one is done, breathing while it is being worked on, part
   filled while another node checks it, grey when it has not started. Above an answer that reports back it
   reads "Task · title" or "Research · question". The label opens the thread, task or research in the side pane.

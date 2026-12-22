@@ -76,6 +76,7 @@ $('pref-save').onclick = async () => {
 };
 async function loadSettings() {
   try { settings = await api('/api/settings'); } catch (e) { return; }
+  const unsaved = SaveBar.unsaved(); // changed meanwhile, for example right after a Save: the values below must not undo it
   loadPrefs();
   if (settings.limited) { // a plain user: only their own memory, password, sessions and tokens
     loadMemory(); loadSecurity();
@@ -133,8 +134,9 @@ async function loadSettings() {
   loadBgSkills();
   if (document.activeElement !== $('set-calls')) $('set-calls').value = String(settings.keep_calls || 0);
   loadCalls();
+  SaveBar.putBack(unsaved);
   markDefaults();
-  Guard.settingsReset();
+  if (!unsaved.length) Guard.settingsReset();
 }
 // Order of providers for the Auto (local + API) planner: ticked ones are tried top to bottom.
 const AUTO_NAMES = { local: 'A ready node (local model)', claude: 'Claude', openrouter: 'OpenRouter' };
@@ -156,6 +158,10 @@ $('set-autoorder').addEventListener('click', (e) => {
   [keys[i], keys[j]] = [keys[j], keys[i]];
   // Unticked providers keep their place in the list but are not sent.
   renderAutoOrderKeys(keys, on);
+  // the row moved: keep the focus on it, on the other arrow when it reached an end
+  const at = autoOrderRows()[j], again = at.querySelector(`[data-ao-move="${b.dataset.aoMove}"]`);
+  (again.disabled ? at.querySelector('[data-ao-move]:not(:disabled)') : again).focus();
+  srSay(`${AUTO_NAMES[keys[j]]}: ${j + 1} of ${keys.length}`);
   $('set-autoorder').dispatchEvent(new Event('change', { bubbles: true })); // autosave (see autosaveCard)
 });
 function renderAutoOrderKeys(keys, on) {
@@ -291,7 +297,7 @@ async function saveSettings(body, msg) {
     toast(e.message);
     // A box that saves as soon as it is ticked (or a card that saves itself) must not keep showing the refused value:
     // read the saved settings back. The save bar reloads by itself after its own saves; fields still waiting in it keep what was typed.
-    if (!SaveBar.saving()) SaveBar.reload();
+    if (!SaveBar.saving()) loadSettings();
     return false;
   }
   if (!hadKey && (body.anthropic_key || body.openrouter_key)) askMonthlyCap();
@@ -591,15 +597,14 @@ const SaveBar = (() => {
   // A card's own Save (Enter in a field, or a handler) saved it: forget its fields.
   document.addEventListener('click', (e) => { const b = e.target.closest('button.sb-btn'); if (b) { const c = b.closest('.card'); for (const el of [...orig.keys()]) if (c.contains(el)) orig.delete(el); setTimeout(draw, 0); } }, true);
   // loadSettings puts the saved values in every field; a field changed but not saved yet keeps its new value.
-  async function reload() {
-    const keep = [...orig].filter(([el, o]) => el.isConnected && val(el) !== o).map(([el]) => [el, val(el)]);
-    await loadSettings();
+  const unsaved = () => [...orig].filter(([el, o]) => el.isConnected && val(el) !== o).map(([el]) => [el, val(el)]);
+  function putBack(keep) {
     for (const [el, v] of keep) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; }
     draw();
   }
   // touch remembers a field's value before code (not a person) changes it, so the bar can offer to save or discard it.
   const touch = (el) => { if (cardOf(el) && !el.onchange && !orig.has(el)) orig.set(el, val(el)); };
-  return { mark, draw, reload, touch, saving: () => saving, reset: () => { orig.clear(); draw(); } };
+  return { mark, draw, unsaved, putBack, touch, saving: () => saving, reset: () => { orig.clear(); draw(); } };
 })();
 SaveBar.mark();
 
@@ -683,7 +688,7 @@ function renderShares(list) {
   const stateText = (s) => s.state === 'ok' ? `<span class="st-ready">Reachable</span> <span class="muted">· ${s.models} model${s.models === 1 ? '' : 's'}${s.free ? ' · ' + bytes(s.free) + ' free' : ''}${s.truncated ? ' · too many files: only part was searched' : ''}</span>`
     : s.state === 'checking' ? '<span class="muted">Checking…</span>'
     : `<span class="st-failed">${s.state === 'missing' ? 'Not found' : s.state === 'slow' ? 'Not responding' : 'Cannot read'}</span> <span class="muted">· ${esc(s.error || '')}${s.offline_models ? ` · ${s.offline_models} library model${s.offline_models === 1 ? '' : 's'} offline` : ''}</span>`;
-  setHTML('set-shares', !list.length ? '<p class="muted">No folders yet.</p>' : `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Folder on the controller</th><th>State</th><th></th></tr></thead><tbody>${list.map((s) => `<tr>
+  setHTML('set-shares', !list.length ? '<p class="muted">No folders yet.</p>' : `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Folder on the controller</th><th>State</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${list.map((s) => `<tr>
     <td><b>${esc(s.name)}</b></td><td class="mono">${esc(s.path)}</td><td>${stateText(s)}</td>
     <td class="r"><div class="btns u24">
       <label class="check" title="Every model that appears in this folder joins the library by itself (its files are checked first, one model at a time)"><input type="checkbox" data-share-auto="${esc(s.id)}" ${s.auto_add ? 'checked' : ''}> Add new models</label>
@@ -819,7 +824,7 @@ async function loadCalls() {
   if (!settings || !(settings.keep_calls > 0)) { box.innerHTML = ''; $('set-calls-count').textContent = ''; return; }
   let r; try { r = await api('/api/calls'); } catch (e) { return; }
   $('set-calls-count').textContent = `${r.calls.length} kept`;
-  setHTML('set-calls-list', r.calls.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>For</th><th>Node</th><th>Model</th><th></th></tr></thead><tbody>${r.calls.slice(0, 50).map((x) =>
+  setHTML('set-calls-list', r.calls.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>For</th><th>Node</th><th>Model</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${r.calls.slice(0, 50).map((x) =>
     `<tr><td>${ago(x.at)}</td><td>${esc(x.label)}${x.error ? ' ' + pill('failed', 'failed') : ''}</td><td>${esc(x.node)}</td><td>${esc(x.model || '—')}</td><td><button type="button" class="small" data-calls="${esc(x.id)}">View</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No calls kept yet. The next model call is kept.</p>');
 }
 // The viewer: the messages as the model got them (system, user, assistant, tool), the tools offered, the parameters, then the reply.
