@@ -216,10 +216,13 @@ exit (64 + `$c)
 # No program is started as the account and no profile folder is made, so it also works when this script runs
 # as SYSTEM, where Start-Process -Credential does not. The account is a member of Users only.
 #
+# It was asked for by name, so a probe that cannot run is a FAIL, not a SKIP: a test that never ran must not
+# look like a pass.
+#
 # Control checks, so a pass means something: the account must be able to create a folder in C:\ProgramData
 # (what every local account may do by default, and why the node folder needs its own lock), must not be an
 # administrator, and the probes must have run under its name.
-$ProbeAccountNote = 'Outpost folder-lock probe (temporary, safe to delete)'
+$ProbeAccountNote = 'Outpost folder-lock probe (temporary)'   # Windows allows at most 48 characters here
 
 function Remove-ProbeAccounts {
     foreach ($u in @(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Description -eq $ProbeAccountNote })) {
@@ -228,8 +231,8 @@ function Remove-ProbeAccounts {
 }
 
 function Test-ThrowawayAccount {
-    if (-not (Test-Admin)) { Add-Result 'SKIP' 'Throwaway account probe' 'needs an Administrator PowerShell (it makes and removes a local account)'; return }
-    if (-not (Get-Command New-LocalUser -ErrorAction SilentlyContinue)) { Add-Result 'SKIP' 'Throwaway account probe' 'this Windows has no New-LocalUser command'; return }
+    if (-not (Test-Admin)) { Add-Result 'FAIL' 'Throwaway account probe did not run' 'needs an Administrator PowerShell (it makes and removes a local account)'; return }
+    if (-not (Get-Command New-LocalUser -ErrorAction SilentlyContinue)) { Add-Result 'FAIL' 'Throwaway account probe did not run' 'this Windows has no New-LocalUser command'; return }
     Remove-ProbeAccounts   # one left behind by a run that was cut off
     if (-not ('OutpostLockProbe' -as [type])) {
         try {
@@ -295,7 +298,7 @@ public static class OutpostLockProbe {
     }
 }
 '@
-        } catch { Add-Result 'SKIP' 'Throwaway account probe' ('could not build the probe: ' + $_.Exception.Message); return }
+        } catch { Add-Result 'FAIL' 'Throwaway account probe did not run' ('could not build the probe: ' + $_.Exception.Message); return }
     }
     $name = 'op-probe-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
     # 30 random characters with every class Windows' password rules ask for. Never printed, logged or written.
@@ -310,7 +313,7 @@ public static class OutpostLockProbe {
         try {
             $null = New-LocalUser -Name $name -Password $secure -Description $ProbeAccountNote -AccountNeverExpires -UserMayNotChangePassword -ErrorAction Stop
             Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name -ErrorAction Stop   # Users: what an ordinary account is
-        } catch { Add-Result 'SKIP' 'Throwaway account probe' ('could not make the account: ' + $_.Exception.Message); return }
+        } catch { Add-Result 'FAIL' 'Throwaway account probe did not run' ('could not make the account: ' + $_.Exception.Message); return }
         $result = [OutpostLockProbe]::Run($name, $plain, $DataDir, $NodeDir, $AgentDir, $env:ProgramData)
     } finally {
         $plain = $null; $secure = $null
@@ -319,10 +322,10 @@ public static class OutpostLockProbe {
     if (@(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $name }).Count -eq 0) { Add-Result 'PASS' 'Throwaway account was removed again' $name }
     else { Add-Result 'FAIL' 'Throwaway account was removed again' ("$name is still there; remove it by hand: Remove-LocalUser $name") }
     $parts = $result -split '\|'
-    if ($parts.Count -ne 3 -or $parts[0] -eq 'error') { Add-Result 'SKIP' 'Throwaway account probe' ('the probe did not run: ' + ($result -replace '^error\|', '')); return }
+    if ($parts.Count -ne 3 -or $parts[0] -eq 'error') { Add-Result 'FAIL' 'Throwaway account probe did not run' ('the probe did not run: ' + ($result -replace '^error\|', '')); return }
     $who = $parts[0]; $bits = [int]$parts[2]
-    if ($who -notlike "*\$name") { Add-Result 'SKIP' 'Throwaway account probe' ("the probes ran as $who, not as $name; that proves nothing"); return }
-    if ($parts[1] -ne 'standard') { Add-Result 'SKIP' 'Throwaway account probe' "$name counted as an administrator; that proves nothing"; return }
+    if ($who -notlike "*\$name") { Add-Result 'FAIL' 'Throwaway account probe did not run' ("the probes ran as $who, not as $name; that proves nothing"); return }
+    if ($parts[1] -ne 'standard') { Add-Result 'FAIL' 'Throwaway account probe did not run' "$name counted as an administrator; that proves nothing"; return }
     Say "  (probes ran as $who, a member of Users only)"
     if ($bits -band 16) { Add-Result 'WARN' 'Control: a standard account can create a folder in C:\ProgramData' 'it could not on this PC, so the results below may only show that this PC is locked down in general' }
     else { Add-Result 'PASS' 'Control: a standard account can create a folder in C:\ProgramData' 'so the node folder needs its own lock' }
@@ -362,7 +365,7 @@ function Test-Processes {
     $procs = Get-OutpostProcesses
     if ($procs.Count -eq 0) { Add-Result 'FAIL' 'Outpost processes are running' "none found under $DataDir"; return }
     foreach ($p in $procs) { Say ('  running: ' + $p.ExecutablePath + '  (pid ' + $p.ProcessId + ')') }
-    $versions = Get-AgentVersions
+    $versions = @(Get-AgentVersions)   # one agent comes back as a single object, which has no Count under strict mode
     if ($versions.Count -gt 0) {
         $newest = $versions[0]
         $running = @($procs | Where-Object { $_.ExecutablePath -eq $newest.Path })
