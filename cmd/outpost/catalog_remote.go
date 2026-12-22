@@ -151,6 +151,16 @@ func (c *Controller) loadSavedCatalog() {
 	if err != nil {
 		return
 	}
+	// A file kept by an older release must not replace entries of this release's built-in catalog (a
+	// corrected file name, a model now hidden): it is used only when it is not older than this binary.
+	// The same release's file has the built-in content, and applying it records that it is in use.
+	var head struct {
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(b, &head) == nil && (head.Version == "" || compareVersions(head.Version, Version) < 0) {
+		log.Printf("saved model catalog (from %q) is older than this version; using the built-in catalog", head.Version)
+		return
+	}
 	if _, err := c.applyCatalog(b, false); err != nil {
 		log.Printf("saved model catalog ignored: %v", err)
 	}
