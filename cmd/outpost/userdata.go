@@ -39,6 +39,23 @@ func (c *Controller) identify(r *http.Request) *User {
 	return nil
 }
 
+// identifyAPI is identify for the web UI's own API under /api/: a token limited to chat, pictures or MCP is
+// nobody there, as it is to every handler (authWith), so the gate answers it nothing about what exists. A
+// saved-task token stays its owner: the routes that take it (authRun) rely on the gate's owner check.
+func (c *Controller) identifyAPI(r *http.Request) *User {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if k, found := c.liveSessionLocked(r); found {
+		if u := c.sessionUserLocked(k); u != nil {
+			return u
+		}
+	}
+	if i := c.bearerAPIToken(r); i >= 0 && (c.apiTokens[i].Scope == "" || c.apiTokens[i].Scope == "run") {
+		return c.tokenUserLocked(&c.apiTokens[i])
+	}
+	return nil
+}
+
 // ---- the rule table ----
 
 type scopeKind int
@@ -210,7 +227,7 @@ func (c *Controller) scopeGate(mux *http.ServeMux) http.Handler {
 			mux.ServeHTTP(w, r)
 			return
 		}
-		u := c.identify(r)
+		u := c.identifyAPI(r)
 		if u != nil && r.Method == http.MethodPost {
 			c.noteChatSender(mux, r, u) // recall.go: whose turn the next answer is
 		}

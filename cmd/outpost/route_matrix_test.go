@@ -35,6 +35,10 @@ func TestEveryAPIRouteNeedsASignIn(t *testing.T) {
 		c.apiTokens = append(c.apiTokens, apiToken{ID: "t-" + scope, Name: scope, Hash: hashAPIToken(secret), Scope: scope, Created: time.Now()})
 	}
 	c.apiTokens = append(c.apiTokens, apiToken{ID: "t-full", Name: "full", Hash: hashAPIToken("tok-full"), Created: time.Now()})
+	c.users = append(c.users, &User{ID: "u_pat", Name: "Pat", Role: roleUser})
+	for _, scope := range []string{"chat", "images", "mcp"} {
+		c.apiTokens = append(c.apiTokens, apiToken{ID: "p-" + scope, Name: scope, Hash: hashAPIToken("pat-" + scope), Scope: scope, Owner: "u_pat", Created: time.Now()})
+	}
 	mux := c.controllerRoutes()
 	h := c.scopeGate(mux)
 	fill := regexp.MustCompile(`\{[^}]*\}`)
@@ -68,6 +72,13 @@ func TestEveryAPIRouteNeedsASignIn(t *testing.T) {
 		if !runTokenRoutes[pat] {
 			if code := call(pat, "tok-run"); code != http.StatusUnauthorized && code != http.StatusForbidden {
 				t.Errorf("%s with a \"run\" token: %d, want 401 or 403", pat, code)
+			}
+		}
+		// A plain account's limited token is nobody under /api/: 401, never the gate's 403 or 404, which
+		// would tell its holder which ids exist (found against a running controller, 2026-12-22).
+		for _, scope := range []string{"chat", "images", "mcp"} {
+			if code := call(pat, "pat-"+scope); code != http.StatusUnauthorized {
+				t.Errorf("%s with a plain account's %q token: %d, want 401", pat, scope, code)
 			}
 		}
 	}

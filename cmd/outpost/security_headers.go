@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -43,7 +44,8 @@ func secureHeaders(next http.Handler) http.Handler {
 // links, where there is no cookie yet). The cookie is SameSite=Strict, which already keeps other sites out; but
 // to a browser a "site" is wider than an origin: another program on the same host name or address (a different
 // port), or on a sibling name of the same domain, is the same site and its pages' requests carry the cookie. No
-// Outpost page makes such a request, so it is refused before any handler sees it. The model APIs (/v1,
+// Outpost page makes such a request, so it is refused before any handler sees it. A browser too old to send
+// Sec-Fetch-Site is judged by the Origin header instead (foreignOrigin). The model APIs (/v1,
 // /anthropic, /ollama, /mcp) stay open to pages of the origins listed in Settings: they send a token, not the
 // cookie. Programs that are not browsers send no Sec-Fetch-Site. Reads are left alone (links and reloads are reads).
 func crossSiteSessionWrite(r *http.Request) bool {
@@ -52,12 +54,39 @@ func crossSiteSessionWrite(r *http.Request) bool {
 		return false
 	}
 	switch r.Header.Get("Sec-Fetch-Site") {
-	case "", "same-origin", "none": // not a browser (or an old one), an Outpost page, or typed by the person
+	case "same-origin", "none": // an Outpost page, or typed by the person
 		return false
+	case "":
+		// Not a browser, or a browser from before Sec-Fetch-Site. Such a browser still names the page's
+		// origin on a write, so a write that names another origin is refused the same way.
+		if !foreignOrigin(r) {
+			return false
+		}
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		return true
 	}
 	_, err := r.Cookie("outpost_session")
 	return err == nil
+}
+
+// foreignOrigin reports a request whose Origin header names a page that is not this controller: another host or
+// port, or "null" (a sandboxed frame, a local file). No Origin header, as programs send, is not foreign. Behind a
+// reverse proxy the address the browser used is in X-Forwarded-Host; a page cannot set that header on a
+// request to another origin, so matching either is safe.
+func foreignOrigin(r *http.Request) bool {
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return false
+	}
+	u, err := url.Parse(o)
+	if err != nil || u.Host == "" {
+		return true
+	}
+	for _, own := range append([]string{r.Host}, strings.Split(r.Header.Get("X-Forwarded-Host"), ",")...) {
+		if own = strings.TrimSpace(own); own != "" && strings.EqualFold(own, u.Host) {
+			return false
+		}
+	}
+	return true
 }

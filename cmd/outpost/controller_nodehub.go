@@ -239,7 +239,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 	c.lastSeen[nodeID] = time.Now()
 	switch env.Type {
 	case "node.answer":
-		c.deliverAnswer(env.Body)
+		c.deliverAnswer(nodeID, env.Body)
 	case "node.repin_ack":
 		var a struct {
 			Fingerprint string `json:"fingerprint"`

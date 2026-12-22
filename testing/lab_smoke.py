@@ -270,12 +270,12 @@ def run_uipass():
 
 if __name__ == "__main__":
     stages = {x.strip() for x in os.environ.get("OUTPOST_LAB_STAGES", "smoke").split(",") if x.strip()} or {"smoke"}
-    unknown = stages - {"smoke", "inspect", "update", "pool", "share", "features", "chaos", "uipass"}
+    unknown = stages - {"smoke", "inspect", "update", "pool", "share", "features", "chaos", "uipass", "attack"}
     if unknown:
-        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, share, features, chaos, uipass)", file=sys.stderr)
+        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, share, features, chaos, uipass, attack)", file=sys.stderr)
         sys.exit(2)
-    if stages & {"update", "pool", "share", "chaos"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
-        print("stages update, pool, share and chaos change the cluster and never run on a schedule; start them by hand", file=sys.stderr)
+    if stages & {"update", "pool", "share", "chaos", "attack"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+        print("stages update, pool, share, chaos and attack change the cluster and never run on a schedule; start them by hand", file=sys.stderr)
         sys.exit(2)
     pin_certificate()
     state = check_state()
@@ -306,6 +306,10 @@ if __name__ == "__main__":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import lab_chaos
         lab_chaos.run(sys.modules[__name__], state)
+    if "attack" in stages:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import lab_attack
+        lab_attack.run(sys.modules[__name__], state)
     if "uipass" in stages:
         run_uipass()
     report()

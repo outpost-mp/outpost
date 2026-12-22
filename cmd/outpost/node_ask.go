@@ -50,7 +50,13 @@ var errOldNode = errors.New("this node runs an older Outpost that cannot send it
 
 type askWaiters struct {
 	mu sync.Mutex
-	m  map[string]chan AskAnswer
+	m  map[string]askWaiter
+}
+
+// askWaiter is one question on its way: who was asked, and where the answer goes.
+type askWaiter struct {
+	node string
+	ch   chan AskAnswer
 }
 
 func (c *Controller) ask(nodeID, kind string, args any, timeout time.Duration, out any) error {
@@ -70,9 +76,9 @@ func (c *Controller) ask(nodeID, kind string, args any, timeout time.Duration, o
 	ch := make(chan AskAnswer, 1)
 	c.asks.mu.Lock()
 	if c.asks.m == nil {
-		c.asks.m = map[string]chan AskAnswer{}
+		c.asks.m = map[string]askWaiter{}
 	}
-	c.asks.m[req.Req] = ch
+	c.asks.m[req.Req] = askWaiter{node: nodeID, ch: ch}
 	c.asks.mu.Unlock()
 	defer func() {
 		c.asks.mu.Lock()
@@ -96,18 +102,19 @@ func (c *Controller) ask(nodeID, kind string, args any, timeout time.Duration, o
 	}
 }
 
-// deliverAnswer is called from handleNodeMessage.
-func (c *Controller) deliverAnswer(body json.RawMessage) {
+// deliverAnswer is called from handleNodeMessage. Only the node that was asked may answer: another node's
+// answer to the same request id is dropped, as its report on another node's job is.
+func (c *Controller) deliverAnswer(nodeID string, body json.RawMessage) {
 	var a AskAnswer
 	if json.Unmarshal(body, &a) != nil {
 		return
 	}
 	c.asks.mu.Lock()
-	ch := c.asks.m[a.Req]
+	w := c.asks.m[a.Req]
 	c.asks.mu.Unlock()
-	if ch != nil {
+	if w.ch != nil && w.node == nodeID {
 		select {
-		case ch <- a:
+		case w.ch <- a:
 		default:
 		}
 	}
