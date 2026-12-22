@@ -403,7 +403,10 @@ func TestSchedulePauseHistoryAndEdit(t *testing.T) {
 	}
 	c.mu.Lock()
 	tp.Runs[1] = TplRun{At: time.Now(), Task: "t0", Kind: "scheduled"}
-	views := c.templateViewsLocked()
+	c.mu.Unlock()
+	snaps := c.templateTaskSnaps()
+	c.mu.Lock()
+	views := c.templateViewsLocked(snaps)
 	c.mu.Unlock()
 	if r := views[0].Runs[1]; r.Status != "running" {
 		t.Fatalf("run view %+v", r)
