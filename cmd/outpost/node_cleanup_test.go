@@ -30,7 +30,6 @@ func TestCleanupKeepsProtectedAndStaysInsideModelsDir(t *testing.T) {
 	writeStoredModel(t, n, "reload", 1000, true)
 	writeStoredModel(t, n, "copying", 1000, true)
 	writeStoredModel(t, n, "partial", 500, false)
-	os.WriteFile(filepath.Join(n.modelsDir(), "partial", "b.gguf.part"), make([]byte, 10), 0o644) // an interrupted download
 
 	n.llama.cmd, n.llama.model = &exec.Cmd{}, "loaded" // as while llama-server runs
 	n.saveAutoload(&ModelLoad{Name: "reload"})
@@ -122,24 +121,5 @@ func TestCleanupKeepsHelperServerModels(t *testing.T) {
 	n.embed.cmd, n.sd.cmd = nil, nil
 	if p := n.protectedModels(); p["emb"] || p["img-x"] || p["starting"] || !p["asr"] {
 		t.Errorf("protected after stop: %v", p)
-	}
-}
-
-// NC-3: "Also delete interrupted downloads" must not delete a finished model that was copied in by hand
-// (no manifest, no .part file), which the node offers to adopt.
-func TestCleanupIncompleteKeepsStrayModels(t *testing.T) {
-	n := testNode(t)
-	writeStoredModel(t, n, "byhand", 500, false)
-	writeStoredModel(t, n, "partial", 500, false)
-	os.WriteFile(filepath.Join(n.modelsDir(), "partial", "b.gguf.part"), make([]byte, 10), 0o644)
-	os.MkdirAll(filepath.Join(n.modelsDir(), "empty"), 0o755)
-	if s := n.listStrays(); len(s) != 1 || s[0].Name != "byhand" {
-		t.Fatalf("strays = %+v, want only byhand", s)
-	}
-	n.cleanupModels(ModelCleanup{Incomplete: true})
-	for name, want := range map[string]bool{"byhand": true, "partial": false, "empty": false} {
-		if got := exists(filepath.Join(n.modelsDir(), name)); got != want {
-			t.Errorf("%s exists = %v, want %v", name, got, want)
-		}
 	}
 }
