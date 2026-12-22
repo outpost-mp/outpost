@@ -74,8 +74,12 @@ $('pref-save').onclick = async () => {
     toast('Defaults saved'); loadPrefs();
   } catch (err) { toast(err.message); }
 };
+let settingsSeq = 0; // the newest read wins, and a save makes a read already on its way out of date
 async function loadSettings() {
-  try { settings = await api('/api/settings'); } catch (e) { return; }
+  const seq = ++settingsSeq;
+  let got; try { got = await api('/api/settings'); } catch (e) { return; }
+  if (!got || seq !== settingsSeq) return; // no answer: Safari cancels a read when the page is left
+  settings = got;
   const unsaved = SaveBar.unsaved(); // changed meanwhile, for example right after a Save: the values below must not undo it
   loadPrefs();
   if (settings.limited) { // a plain user: only their own memory, password, sessions and tokens
@@ -566,7 +570,7 @@ const SaveBar = (() => {
   let saving = false;
   async function save() {
     if (saving) return;
-    saving = true; bar.querySelector('[data-sb=save]').disabled = true;
+    saving = true; settingsSeq++; bar.querySelector('[data-sb=save]').disabled = true;
     // One card at a time, so a confirm dialog (a new update source, say) never stacks on another. quietSave stops
     // saveSettings reloading the form, which would put server values over the cards not saved yet.
     try {
