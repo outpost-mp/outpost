@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -119,5 +120,91 @@ func TestEditPlanAndRunKeepsTheHold(t *testing.T) {
 	task.mu.Unlock()
 	if st != "awaiting_approval" || ap != nil || title != "Plan" {
 		t.Fatalf("the refused request changed the task: %s %v %q", st, ap, title)
+	}
+}
+
+func mcpToolCaller(t *testing.T, c *Controller) func(name, args string) (string, bool) {
+	t.Helper()
+	c.apiTokens = []apiToken{{ID: "a", Hash: hashAPIToken("mcp"), Scope: "mcp"}}
+	m := http.NewServeMux()
+	c.mcpRoutes(m)
+	auth := map[string]string{"Authorization": "Bearer mcp", "Content-Type": "application/json"}
+	return func(name, args string) (string, bool) {
+		t.Helper()
+		rec := send(m, "POST", "/mcp", `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"`+name+`","arguments":`+args+`}}`, auth)
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+		var out struct{ Result map[string]any }
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Result["content"].([]any)[0].(map[string]any)["text"].(string), out.Result["isError"].(bool)
+	}
+}
+
+// CL-1: send_chat and chat_reply work only on chats that start_chat made, not on the caller's project
+// conversations or ordinary chats.
+func TestMCPChatToolsOnlyOnAgentChats(t *testing.T) {
+	c, _, specs, specMu := compatMux(t)
+	c.tasks = map[string]*Task{}
+	tool := mcpToolCaller(t, c)
+	mk := func(id, project string) *Chat {
+		ch := &Chat{ID: id, Owner: adminID, ProjectID: project, Title: "mine", Node: "auto", Created: time.Now(), Updated: time.Now(), dir: c.chatsDir(),
+			Messages: []ChatMsg{{ID: "1", Role: "user", Text: "private"}, {ID: "2", Role: "assistant", Text: "my answer"}}}
+		c.chatMu.Lock()
+		c.chats[id] = ch
+		c.chatMu.Unlock()
+		return ch
+	}
+	for _, ch := range []*Chat{mk("chat_proj", "p1"), mk("chat_plain", "")} {
+		for _, tc := range []struct{ name, args string }{
+			{"chat_reply", `{"chat_id":"` + ch.ID + `"}`},
+			{"send_chat", `{"chat_id":"` + ch.ID + `","text":"start a task"}`},
+		} {
+			if txt, isErr := tool(tc.name, tc.args); !isErr || txt != "no such chat" {
+				t.Fatalf("%s on %s: %q", tc.name, ch.ID, txt)
+			}
+		}
+		ch.mu.Lock()
+		n := len(ch.Messages)
+		ch.mu.Unlock()
+		if n != 2 {
+			t.Fatalf("%s changed: %d messages", ch.ID, n)
+		}
+	}
+	specMu.Lock()
+	defer specMu.Unlock()
+	if len(*specs) != 0 || len(c.tasks) != 0 {
+		t.Fatalf("a model call (%d) or a task (%d) was started", len(*specs), len(c.tasks))
+	}
+}
+
+// CL-2: with "MCP allows paid planners" off, answer_task does not wake a task that plans with a paid model.
+func TestMCPAnswerTaskRefusesPaidPlanner(t *testing.T) {
+	c, _, _, _ := compatMux(t)
+	c.tasks = map[string]*Task{}
+	retireTasksAtCleanup(t, c)
+	tool := mcpToolCaller(t, c)
+	for _, tc := range []struct{ status, args string }{
+		{"done", `{"task_id":"t1","text":"now add tests"}`},
+		{"awaiting_approval", `{"task_id":"t1","text":"change the plan"}`},
+		{"awaiting_answers", `{"task_id":"t1","answers":{"q1":"Go"}}`},
+	} {
+		task := &Task{ID: "t1", Status: tc.status, Planner: "claude", Round: 1, CapUSD: 5, Created: time.Now(),
+			Messages: []TaskMessage{{Kind: "questions", Questions: []Question{{ID: "q1", Question: "Which language?", Options: []string{"Go", "Python"}}}}}}
+		c.mu.Lock()
+		c.tasks["t1"] = task
+		c.mu.Unlock()
+		txt, isErr := tool("answer_task", tc.args)
+		if !isErr || !strings.Contains(txt, "paid") {
+			t.Fatalf("%s: answer_task reached a paid-planner task: %q", tc.status, txt)
+		}
+		task.mu.Lock()
+		st, round, n := task.Status, task.Round, len(task.Messages)
+		task.mu.Unlock()
+		if st != tc.status || round != 1 || n != 1 {
+			t.Fatalf("%s: the refused call changed the task: %s round %d, %d messages", tc.status, st, round, n)
+		}
 	}
 }

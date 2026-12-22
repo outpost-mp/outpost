@@ -141,16 +141,19 @@ func (c *Controller) mcpListModels() (string, any) {
 	return sb.String(), map[string]any{"models": models}
 }
 
-// mcpOwnChat is the caller's own chat with that id, or an error that does not say whether someone else has one.
+// mcpOwnChat is the caller's own chat with that id that start_chat made, or an error that does not say
+// whether another chat has that id. Only Agent chats: a message sent to a project conversation or an
+// ordinary chat would act as if its owner typed it (a paid planner's answer, [start task] blocks, the
+// chat's own tools), which would get round the MCP settings for paid planners and approval.
 func (c *Controller) mcpOwnChat(ctx context.Context, id string) (*Chat, error) {
 	ch := c.getChat(id)
 	if ch == nil {
 		return nil, fmt.Errorf("no such chat")
 	}
 	ch.mu.Lock()
-	owner := ch.Owner
+	owner, agent := ch.Owner, ch.Agent
 	ch.mu.Unlock()
-	if !owns(mcpUser(ctx).ID, owner) {
+	if !agent || !owns(mcpUser(ctx).ID, owner) {
 		return nil, fmt.Errorf("no such chat")
 	}
 	return ch, nil
