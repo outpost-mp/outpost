@@ -10,10 +10,14 @@ original node back:
   3. `outpost.exe uninstall node`: the service and the firewall rule must be gone, and the node offline
   4. moves C:\\ProgramData\\outpost aside to C:\\ProgramData\\outpost.lab-keep (models and node.json included) and
      removes the Defender exclusion, so the PC looks like one Outpost never touched
+  4b. plants the folder: a throwaway standard local account makes C:\\ProgramData\\outpost before the install,
+     owns it, gives itself full control of everything in it, and leaves a file named like a newer agent program
+     and a tray-sid file naming itself (check-windows.ps1 -PlantFolder; OUTPOST_LAB_INSTALL_PLANT=0 skips this)
   5. runs the controller's own one-paste Windows command (curl_win from the Add node dialog), unchanged
   6. checks the result: a NEW node with this computer's name joins and comes online on the release version,
      the service runs, the firewall rule and Defender exclusion are back, and testing/windows/check-windows.ps1
-     -NoPrompts passes on the fresh install
+     -NoPrompts passes on the fresh install; after 4b it runs with -PlantedFolder, which also checks that the
+     planted program, rule and ownership are gone, tests the folder lock as that same account, and removes it
   7. always, even after a failure: uninstalls the fresh node, deletes the fresh folder, moves the kept folder
      back, runs the kept outpost.exe `install node` (no join code: it reuses node.json), checks the original
      node comes back online with the same version, model files and settings, and deletes the fresh node's
@@ -108,6 +112,25 @@ def move(src, dst, lab):
     return False
 
 
+def check_script(*args, timeout=900):
+    return run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                os.path.join(HERE, "windows", "check-windows.ps1"), "-NoPrompts", *args], timeout)
+
+
+def plant(lab, root):
+    """A standard account makes the Outpost folder its own before the install. True if it did."""
+    code, out = check_script("-PlantFolder", timeout=300)
+    print(out, flush=True)
+    if code == 0:
+        lab.say("ok", f"a throwaway standard account made {root} and planted a program and a rule in it")
+        return True
+    lab.fail("could not plant the folder (see above); going on with a plain clean install")
+    check_script("-RemoveProbeAccount", timeout=120)
+    if os.path.exists(root):
+        shutil.rmtree(root, ignore_errors=True)
+    return False
+
+
 def nodes(lab):
     code, st = lab.call("GET", "/api/state")
     return (st.get("nodes") or []) if code == 200 and isinstance(st, dict) else []
@@ -185,7 +208,7 @@ def run_stage(lab):
     excluded = defender_excluded(root)
     remote = firewall_remote()
 
-    removed, moved, fresh_id = False, False, None
+    removed, moved, fresh_id, planted = False, False, None, False
     try:
         # 3. uninstall
         removed = True  # set before it runs: a failed uninstall may still have taken the service away
@@ -203,6 +226,9 @@ def run_stage(lab):
         if excluded:
             set_defender(root, False)
         lab.say("ok", f"moved {root} aside; Defender exclusion {'removed' if excluded else 'was not set'}")
+        # 4b. another account on this PC got to the folder first
+        if os.environ.get("OUTPOST_LAB_INSTALL_PLANT", "1").strip() != "0":
+            planted = plant(lab, root)
         # 5. the one-paste command from Add node, as a person pastes it
         known = {n.get("id") for n in nodes(lab)}
         code, out = ps(paste, 1800)
@@ -242,14 +268,19 @@ def run_stage(lab):
             lab.fail("fresh install: no Defender exclusion for " + root)
         report = os.path.join(os.getcwd(), "windows-report", "clean-install")
         os.makedirs(report, exist_ok=True)
-        code, out = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                         os.path.join(HERE, "windows", "check-windows.ps1"), "-NoPrompts", "-ReportDir", report], 900)
+        extra = ["-PlantedFolder"] if planted else []
+        what = "check-windows.ps1 -NoPrompts" + (" -PlantedFolder" if planted else "")
+        code, out = check_script("-ReportDir", report, *extra)
         print(out, flush=True)
         if code != 0:
-            lab.fail("check-windows.ps1 -NoPrompts failed on the fresh install (see above)")
+            lab.fail(f"{what} failed on the fresh install (see above)")
         else:
-            lab.say("ok", "check-windows.ps1 -NoPrompts passed on the fresh install")
+            lab.say("ok", f"{what} passed on the fresh install")
     finally:
+        if planted:  # the check removes the account; this is for a run that stopped before it
+            code, out = check_script("-RemoveProbeAccount", timeout=120)
+            if code != 0:
+                lab.fail("RESTORE: a throwaway account (op-probe-...) is still on this PC; remove it by hand: " + out.strip()[-200:])
         if moved:
             restore(lab, root, keep, exe, excluded, remote, old, before, name, fresh_id, timeout)
         elif removed:  # stopped before the folder was moved: the node's data is where it was, only the service is gone

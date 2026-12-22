@@ -114,12 +114,21 @@ Defender UI, and a desktop session is rarer, so a Server runner says little abou
 Defender does to a fresh update. Windows 10 or 11 is the closer match when one is available.
    Also by hand only, each after a snapshot of the VM:
    - `install` (`testing/lab_install.py`): a clean install. It uninstalls this node, moves `C:\ProgramData\outpost` aside to
-     `C:\ProgramData\outpost.lab-keep` and removes the Defender exclusion, runs the controller's own one-paste Windows
+     `C:\ProgramData\outpost.lab-keep` and removes the Defender exclusion, has a throwaway standard account make
+     `C:\ProgramData\outpost` first (it owns the folder, gives itself full control of everything in it, and leaves a file
+     named like a newer agent program; `OUTPOST_LAB_INSTALL_PLANT=0` skips this), runs the controller's own one-paste Windows
      command as a new user would, checks the fresh node (joins on the release version, service, firewall rule, Defender
-     exclusion, the node check), then always puts the original folder and node back and deletes the fresh node from the
+     exclusion, the node check, and that the planted program, rule and ownership are gone and that same account cannot
+     write to the folders or open `node.json`), then always puts the original folder and node back and deletes the fresh node from the
      controller. If it says **RESTORE** failed: delete the fresh `C:\ProgramData\outpost`, rename `outpost.lab-keep` back,
      run `C:\ProgramData\outpost\outpost.exe install node` as administrator, remove the extra node on the Nodes page; or roll
      back the snapshot. A left-over `outpost.lab-keep` stops the next run before it changes anything.
+   - `account`: the second-account part of the folder-lock hand test, with nobody at the PC. `check-windows.ps1
+     -ThrowawayAccount` makes a standard local account (member of Users only, random password that is never printed or
+     stored), signs in as it inside the script and tries to create files in `C:\ProgramData\outpost`, `node\` and
+     `node\agent` and to open `node.json`, which must all fail, while `control.json` must stay readable; then it removes
+     the account. A control check first proves that account can create a folder in `C:\ProgramData` itself. An account
+     left behind by a run that was cut off is named `op-probe-...` and is removed by the next run.
    - `reboot`: notes this node and restarts Windows 60 s after the job ends (it runs after every other stage). When Windows
      is back, run the workflow again with `afterreboot`: Windows restarted, the service came back before anyone signed in,
      and the same node is online on the same version with its model files, settings and loaded model. Two runs, because the
