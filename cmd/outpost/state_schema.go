@@ -94,7 +94,7 @@ func writeStateMark(dataDir string) {
 	}
 	b, _ := json.MarshalIndent(stateMark{Schema: stateSchema, WrittenBy: Version, At: time.Now().UTC()}, "", "  ")
 	if err := writeFileAtomic(filepath.Join(dataDir, stateSchemaFile), b, 0o600); err != nil {
-		log.Printf("state: could not write %s: %v", stateSchemaFile, err)
+		log.Printf("state: could not write %s: %v", stateSchemaFile, explainErr(err))
 	}
 }
 

@@ -96,6 +96,52 @@ func (c *Controller) storageRoom(id string, n *NodeRec) (room, extra int64, limi
 	return room, extra, true
 }
 
+// benchCost is what a token costs on the model the node was benchmarked with, or nil when opts does not have it.
+func (n *NodeRec) benchCost(opts []LoadOption) *modelCost {
+	if n.Bench != nil {
+		for i := range opts {
+			if opts[i].Name == n.Bench.Model {
+				mc := costOf(opts[i].Bytes, opts[i].shape)
+				return &mc
+			}
+		}
+	}
+	return nil
+}
+
+// estimateSpeed fills in the expected speed (EstTPS, SpeedSrc) of a model on this node from how it fits
+// (o.Fit) and the usable GPU memory uv. A model that fits in GPU memory gets none: it counts as fast.
+func (n *NodeRec) estimateSpeed(o *LoadOption, uv int64, apple bool, benchCost *modelCost) {
+	h := n.Hello
+	cost := costOf(o.Bytes, o.shape)
+	switch o.Fit {
+	case fitRAM:
+		sp := cpuSpeedFor(h, n.Bench, o.Name, cost, benchCost)
+		if apple && (sp.Source == "estimate" || sp.Source == "bandwidth") {
+			sp.TPS, sp.Source = sp.TPS*appleGPUFactor, "apple"
+		}
+		if r := integratedSpeedup(h); r > 1 && (sp.Source == "estimate" || sp.Source == "bandwidth") {
+			sp.TPS *= r // the measured gain of this node's integrated GPU over its CPU
+		}
+		o.EstTPS, o.SpeedSrc, o.Unified = sp.TPS, sp.Source, apple
+	case fitSplit:
+		// The share in VRAM runs fast and the rest at the CPU's pace. A benchmark of
+		// this very model on this node replaces the estimate.
+		cpu := estimateCPUTokPerSec(h, cost)
+		inV := float64(uv) / float64(o.Need)
+		o.EstTPS, o.SpeedSrc = cpu/((1-inV)+inV/gpuSpeedup(h)), "split"
+		if t, ok := moeExpertsInRAMTPS(cpu, gpuSpeedup(h), o.Bytes, o.shape, uv); ok && cost.Sparse {
+			o.EstTPS, o.ExpertsInRAM = t, true
+		}
+		if b := n.Bench; b != nil && b.Model == o.Name && max(b.GenTPS, b.TokPerSec) > 0 {
+			o.EstTPS, o.SpeedSrc = b.GenTPS, "measured"
+			if o.EstTPS <= 0 {
+				o.EstTPS = b.TokPerSec
+			}
+		}
+	}
+}
+
 // rankBestFit marks the best coding models for a node in opts (Rank, Group,
 // Reason and the speed fields), best first. c.mu must be held.
 func (c *Controller) rankBestFit(id string, n *NodeRec, opts []LoadOption, vram, ram, diskFree int64, maxRecommended int, target float64) {
@@ -107,16 +153,7 @@ func (c *Controller) rankBestFit(id string, n *NodeRec, opts []LoadOption, vram,
 	uv, ur, otherV, otherR := c.usableNow(id, n, opts, vram, ram)
 	room, extra, limited := c.storageRoom(id, n)
 	apple := isAppleSilicon(h) && vram == 0
-	var benchCost *modelCost
-	if n.Bench != nil {
-		for j := range opts {
-			if opts[j].Name == n.Bench.Model {
-				mc := costOf(opts[j].Bytes, opts[j].shape)
-				benchCost = &mc
-				break
-			}
-		}
-	}
+	benchCost := n.benchCost(opts)
 	var cand []int
 	for i := range opts {
 		o := &opts[i]
@@ -137,33 +174,7 @@ func (c *Controller) rankBestFit(id string, n *NodeRec, opts []LoadOption, vram,
 			o.Evicts = limited && o.Bytes > room
 		}
 		o.Fit = fit
-		cost := costOf(o.Bytes, o.shape)
-		switch fit {
-		case fitRAM:
-			sp := cpuSpeedFor(h, n.Bench, o.Name, cost, benchCost)
-			if apple && (sp.Source == "estimate" || sp.Source == "bandwidth") {
-				sp.TPS, sp.Source = sp.TPS*appleGPUFactor, "apple"
-			}
-			if r := integratedSpeedup(h); r > 1 && (sp.Source == "estimate" || sp.Source == "bandwidth") {
-				sp.TPS *= r // the measured gain of this node's integrated GPU over its CPU
-			}
-			o.EstTPS, o.SpeedSrc, o.Unified = sp.TPS, sp.Source, apple
-		case fitSplit:
-			// The share in VRAM runs fast and the rest at the CPU's pace. A benchmark of
-			// this very model on this node replaces the estimate.
-			cpu := estimateCPUTokPerSec(h, cost)
-			inV := float64(uv) / float64(o.Need)
-			o.EstTPS, o.SpeedSrc = cpu/((1-inV)+inV/gpuSpeedup(h)), "split"
-			if t, ok := moeExpertsInRAMTPS(cpu, gpuSpeedup(h), o.Bytes, o.shape, uv); ok && cost.Sparse {
-				o.EstTPS, o.ExpertsInRAM = t, true
-			}
-			if b := n.Bench; b != nil && b.Model == o.Name && max(b.GenTPS, b.TokPerSec) > 0 {
-				o.EstTPS, o.SpeedSrc = b.GenTPS, "measured"
-				if o.EstTPS <= 0 {
-					o.EstTPS = b.TokPerSec
-				}
-			}
-		}
+		n.estimateSpeed(o, uv, apple, benchCost)
 		o.SpeedLow = o.EstTPS > 0 && o.EstTPS < target/2
 		if o.EstTPS > 0 && o.EstTPS < min(slowFallbackTPS, target) {
 			continue // too slow to suggest; still listed in the Load dialog, with its warning

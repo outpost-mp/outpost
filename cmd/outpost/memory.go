@@ -287,11 +287,11 @@ type memoryReq struct {
 func (c *Controller) readMemoryReq(w http.ResponseWriter, r *http.Request) (*memoryReq, bool) {
 	var req memoryReq
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return nil, false
 	}
 	if req.Project != nil && *req.Project != "" && !c.canUseProject(c.me(r), *req.Project) {
-		writeJSON(w, 400, map[string]string{"error": "no such project"})
+		writeJSON(w, 400, map[string]string{"error": gone("project")})
 		return nil, false
 	}
 	return &req, true
@@ -382,7 +382,7 @@ func (c *Controller) handleEditMemory(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, m.list[i])
 		return
 	}
-	writeJSON(w, 404, map[string]string{"error": "no such memory"})
+	writeJSON(w, 404, map[string]string{"error": gone("memory")})
 }
 
 func (c *Controller) handleDeleteMemory(w http.ResponseWriter, r *http.Request) {
@@ -400,7 +400,7 @@ func (c *Controller) handleDeleteMemory(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	writeJSON(w, 404, map[string]string{"error": "no such memory"})
+	writeJSON(w, 404, map[string]string{"error": gone("memory")})
 }
 
 // handleMemorySuggestion answers a suggestion under a chat or project answer:
@@ -415,7 +415,7 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 		Target  string `json:"target"` // "" memory, "instructions" (a rule from a 👎 note, chat_react.go)
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	source := ""
@@ -424,7 +424,7 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 	case req.Chat != "":
 		ch := c.getChat(req.Chat)
 		if ch == nil || !owns(c.me(r).ID, ch.Owner) {
-			writeJSON(w, 404, map[string]string{"error": "no such chat"})
+			writeJSON(w, 404, map[string]string{"error": gone("chat")})
 			return
 		}
 		rulesChat = ch
@@ -447,7 +447,7 @@ func (c *Controller) handleMemorySuggestion(w http.ResponseWriter, r *http.Reque
 	case req.Project != "":
 		p := c.getProject(req.Project)
 		if p == nil || c.projectAccess(c.me(r).ID, p) == "" {
-			writeJSON(w, 404, map[string]string{"error": "no such project"})
+			writeJSON(w, 404, map[string]string{"error": gone("project")})
 			return
 		}
 		// The suggestion is on a message of the person's project conversation chat.

@@ -294,7 +294,7 @@ func (n *Node) goToSleep() {
 		return
 	}
 	if _, err := n.llama.unloadNow("the machine is going to sleep"); err != nil && err != errUnloadNothing {
-		log.Printf("not going to sleep after all: %v", err)
+		log.Printf("not going to sleep after all: %v", explainErr(err))
 		return
 	}
 	n.pushHeartbeat() // the controller keeps this one: it shows the model as unloaded and ready to load back

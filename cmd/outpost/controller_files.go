@@ -174,7 +174,7 @@ func (c *Controller) peerFor(nodeID string) (transfer.Peer, *nodeConn, error) {
 	defer c.mu.Unlock()
 	n, nc := c.nodes[nodeID], c.conns[nodeID]
 	if n == nil || nc == nil || n.Hello == nil || n.Hello.Peer == nil || n.Hello.Peer.Fingerprint == "" {
-		return transfer.Peer{}, nil, errors.New("the node is offline or is not sharing files")
+		return transfer.Peer{}, nil, errors.New("the node is offline or is not sharing files: check it on the Nodes page, and that its port 8444 is open to the controller")
 	}
 	return transfer.Peer{Name: nodeID, Addr: net.JoinHostPort(hostOf(nc.addr), fmt.Sprint(n.Hello.Peer.Port)), Fingerprint: n.Hello.Peer.Fingerprint}, nc, nil
 }
@@ -187,7 +187,7 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 	var total int64
 	for _, f := range files {
 		if f.Bytes < 0 { // sizes come from the node; a negative one would hide the others from the limit
-			return nil, fmt.Errorf("%s: bad size", f.Path)
+			return nil, fmt.Errorf("%s: the node reported a wrong size, so it was not kept: run the build again", f.Path)
 		}
 		blobs = blobs || f.Blob
 		if total += f.Bytes; total > maxJobFiles || total < 0 { // checked as it grows, so huge sizes cannot wrap it
@@ -247,11 +247,11 @@ func (c *Controller) fetchJobFiles(ctx context.Context, nodeID, jobID string, fi
 		} else {
 			data, err := base64.StdEncoding.DecodeString(f.InlineB64)
 			if err != nil {
-				return out, fmt.Errorf("%s: bad base64", f.Path)
+				return out, fmt.Errorf("%s arrived damaged from the node: run the build again", f.Path)
 			}
 			sum := sha256.Sum256(data)
 			if f.SHA256 != "" && !strings.EqualFold(hex.EncodeToString(sum[:]), f.SHA256) {
-				return out, fmt.Errorf("%s failed its SHA-256 check", f.Path)
+				return out, fmt.Errorf("%s failed its SHA-256 check, so it was thrown away: try again", f.Path)
 			}
 			if err := os.WriteFile(p, data, 0o600); err != nil {
 				return out, err
@@ -404,23 +404,23 @@ func countOf(n int, noun string) string {
 func (c *Controller) handleTaskArtifact(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	p, err := safeJoin(t.artifactsDir(), r.URL.Query().Get("path"))
 	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad path"})
+		writeJSON(w, 400, map[string]string{"error": "that path cannot be used: give one inside the folder, without .. parts"})
 		return
 	}
 	f, err := os.Open(p)
 	if err != nil {
-		writeJSON(w, 404, map[string]string{"error": "no such artifact"})
+		writeJSON(w, 404, map[string]string{"error": gone("artifact")})
 		return
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || st.IsDir() {
-		writeJSON(w, 404, map[string]string{"error": "no such artifact"})
+		writeJSON(w, 404, map[string]string{"error": gone("artifact")})
 		return
 	}
 	if q := r.URL.Query(); q.Get("view") != "" || q.Get("text") != "" { // shown in the file browser
@@ -505,7 +505,7 @@ func dirItems(root, prefix string) []zipItem {
 func (c *Controller) handleTaskArtifactsZip(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	items := dirItems(t.artifactsDir(), "")
@@ -523,7 +523,7 @@ func (c *Controller) handleTaskArtifactsZip(w http.ResponseWriter, r *http.Reque
 func (c *Controller) handleTaskZip(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	_ = r.ParseForm()
@@ -545,7 +545,7 @@ func (c *Controller) handleTaskZip(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(items) == 0 {
-		writeJSON(w, 400, map[string]string{"error": "tick at least one file"})
+		writeJSON(w, 400, map[string]string{"error": "select at least one file"})
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
@@ -587,7 +587,7 @@ func (c *Controller) publishArtifacts(t *Task) (published []*Release, refused ma
 		}
 		src, err := safeJoin(t.artifactsDir(), a.Path)
 		if err != nil {
-			refused[a.Path] = "bad path"
+			refused[a.Path] = "that path cannot be used: give one inside the folder, without .. parts"
 			continue
 		}
 		tmp, err := copyToTemp(src, c.releasesDir())
@@ -597,7 +597,7 @@ func (c *Controller) publishArtifacts(t *Task) (published []*Release, refused ma
 		}
 		sum, _, err := fileSHA256(tmp)
 		if err == nil && a.SHA256 != "" && sum != a.SHA256 {
-			err = errors.New("file changed since the build recorded it")
+			err = errors.New("the file changed since the build recorded it: run the build again")
 		}
 		if err == nil {
 			var plat string
@@ -648,12 +648,12 @@ func (c *Controller) handlePublishArtifacts(w http.ResponseWriter, r *http.Reque
 	// A stored release is what every node and the controller update to, so only an admin publishes one, whoever
 	// owns the task (scopeRule says the same; this holds if the route is ever reached another way).
 	if !c.me(r).isAdmin() {
-		writeJSON(w, 403, map[string]string{"error": "only an admin can do this"})
+		writeJSON(w, 403, map[string]string{"error": msgAdminOnly})
 		return
 	}
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	pub, refused := c.publishArtifacts(t)

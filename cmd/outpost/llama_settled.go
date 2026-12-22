@@ -10,6 +10,11 @@ package main
 // chance (the node was off or idle for 48 hours, the download failed) is dropped and may be tried later. A pin in Settings
 // wins over all of this, a model marked as needing a special build still gets the newest release, and pools
 // always use the settled build so every member speaks the same protocol.
+//
+// Nodes on Outpost's own compatible builds (variants ending in -compat or -compat-metal) are held to a settled
+// build of their own, one per variant. Those builds exist only for the versions llama.cpp numbers v1.2.0, about
+// one a week, and llama.cpp publishes no files of its own under those tags, so a tag that suits one group never
+// has a file for the other.
 
 import (
 	"context"
@@ -18,7 +23,10 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -38,13 +46,44 @@ type settledState struct {
 	Proven     time.Time         `json:"proven,omitempty"` // the trial node loaded a model and answered a call
 	Force      bool              `json:"force,omitempty"`  // an admin asked to move now
 	Failed     map[string]string `json:"failed,omitempty"` // build -> why it is not tried again
+
+	Compat map[string]*settledState `json:"compat,omitempty"` // the compatible builds' own states, by variant
 }
 
-// buildNewer says whether a is a newer llama.cpp tag than b (unnumbered tags count as different = newer).
+// isCompatVariant says whether variant is one of Outpost's own compatible builds.
+func isCompatVariant(variant string) bool { return strings.Contains(variant, "-compat") }
+
+// track is the state that holds nodes of variant: the shared one, or the variant's own for a compatible build.
+func (st *settledState) track(variant string) *settledState {
+	if !isCompatVariant(variant) {
+		return st
+	}
+	if st.Compat == nil {
+		st.Compat = map[string]*settledState{}
+	}
+	if st.Compat[variant] == nil {
+		st.Compat[variant] = &settledState{}
+	}
+	return st.Compat[variant]
+}
+
+var versionTagRe = regexp.MustCompile(`^v[0-9]+(\.[0-9]+)+$`)
+
+// compareBuilds orders two llama.cpp tags of the same kind (b6789 or v1.2.0). ok is false when they cannot be compared.
+func compareBuilds(a, b string) (cmp int, ok bool) {
+	if na, nb := buildNumber(a), buildNumber(b); na >= 0 && nb >= 0 {
+		return na - nb, true
+	}
+	if versionTagRe.MatchString(a) && versionTagRe.MatchString(b) {
+		return compareVersions(a, b), true
+	}
+	return 0, false
+}
+
+// buildNewer says whether a is a newer llama.cpp tag than b (tags that cannot be compared count as different = newer).
 func buildNewer(a, b string) bool {
-	na, nb := buildNumber(a), buildNumber(b)
-	if na >= 0 && nb >= 0 {
-		return na > nb
+	if cmp, ok := compareBuilds(a, b); ok {
+		return cmp > 0
 	}
 	return a != b
 }
@@ -136,21 +175,53 @@ func (c *Controller) settledSaveLocked() {
 	b, _ := json.MarshalIndent(&c.rtCache.st, "", "  ")
 	_ = os.MkdirAll(c.runtimeDir(), 0o755)
 	if err := writeFileAtomic(c.settledPath(), b, 0o644); err != nil {
-		log.Printf("settled llama.cpp build: not saved: %v", err)
+		log.Printf("settled llama.cpp build: not saved: %v", explainErr(err))
 	}
 }
 
-// builds the nodes run now, read under c.mu (and released before the settled lock is taken).
-func (c *Controller) nodeBuilds() []string {
+// nodeBuilds lists the builds that the nodes sharing variant's settled build run now, read under c.mu (and
+// released before the settled lock is taken).
+func (c *Controller) nodeBuilds(variant string) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var have []string
 	for _, n := range c.nodes {
-		if n != nil && n.Hello != nil && n.Hello.Runtime != nil {
+		if n == nil || n.Hello == nil || n.Hello.Runtime == nil {
+			continue
+		}
+		on := n.Hello.Runtime.Variant
+		if isCompatVariant(variant) && on == variant || !isCompatVariant(variant) && !isCompatVariant(on) {
 			have = append(have, n.Hello.Runtime.Build)
 		}
 	}
 	return have
+}
+
+// dropCompatTag repairs a shared state that an older Outpost set from a node on a compatible build: a version
+// tag such as v1.1.1, which has no file for any other node. A tag that a node sharing the state runs, or that
+// has a file for one, is real and stays. have are the shared nodes' builds. Says whether anything changed.
+func (st *settledState) dropCompatTag(rels []ghRelease, have []string) bool {
+	bad := func(tag string) bool {
+		if !versionTagRe.MatchString(tag) || slices.Contains(have, tag) {
+			return false
+		}
+		for v := range runtimeAssets {
+			if name, _, _ := assetFor(rels, v, tag); name != "" && !isCompatVariant(v) {
+				return false
+			}
+		}
+		return true
+	}
+	changed := false
+	if bad(st.Trial) {
+		st.Trial, st.TrialNode, st.TrialStart, st.Proven = "", "", time.Time{}, time.Time{}
+		changed = true
+	}
+	if bad(st.Build) {
+		st.Build, st.Since = "", time.Time{}
+		changed = true
+	}
+	return changed
 }
 
 // buildOn is the build a node's hello reports for variant ("" when it runs another variant or none).
@@ -176,36 +247,53 @@ func (c *Controller) settledTarget(ctx context.Context, id, variant, cur string)
 		return ""
 	}
 	newest := ""
-	if rels, err := c.latestReleases(ctx, false); err == nil {
+	rels, relErr := c.latestReleases(ctx, false)
+	if relErr == nil {
 		newest, _, _, _ = newestAsset(rels, variant)
 	}
-	have := c.nodeBuilds()
+	repair := relErr == nil && !isCompatVariant(variant) && c.llamaRepo() == llamaDefaultRepo
+	have := c.nodeBuilds(variant)
 	label := c.nodeLabel(id) // before the settled lock: it takes c.mu, and nothing is taken while stMu is held
 	rc := c.rtCache
 	rc.stMu.Lock()
 	defer rc.stMu.Unlock()
-	st := c.settledLockedLoad()
+	st := c.settledLockedLoad().track(variant)
+	repaired := repair && st.dropCompatTag(rels, have)
+	if isCompatVariant(variant) && st.Failed[newest] != "" {
+		// Compatible builds are few: take the newest one that has not failed, when there is one.
+		ok := slices.DeleteFunc(slices.Clone(rels), func(r ghRelease) bool { return st.Failed[r.TagName] != "" })
+		if b, _, _, _ := newestAsset(ok, variant); b != "" {
+			newest = b
+		}
+	}
 	was := st.Trial
 	target, changed := st.decide(time.Now(), id, newest, have)
-	if changed {
+	if changed || repaired {
 		c.settledSaveLocked()
 		if st.Trial != "" && st.Trial != was {
 			log.Printf("llama.cpp %s is on trial on %s; the other nodes stay on %s", st.Trial, label, st.Build)
 		}
 	}
-	if cur != "" && target != "" && st.Failed[cur] == "" && buildNumber(cur) > buildNumber(target) && buildNumber(target) >= 0 {
-		return cur
+	if cur != "" && target != "" && st.Failed[cur] == "" {
+		if cmp, ok := compareBuilds(cur, target); ok && cmp > 0 {
+			return cur
+		}
 	}
 	return target
 }
 
 // settledPoolBuild is the build pooled nodes share: the settled one, set from the nodes' builds on first use.
-func (c *Controller) settledPoolBuild(members []string, fallback string) string {
-	have := c.nodeBuilds()
+// The pool's nodes all share variant's settled build.
+func (c *Controller) settledPoolBuild(variant string, rels []ghRelease, fallback string) string {
+	have := c.nodeBuilds(variant)
+	repair := !isCompatVariant(variant) && c.llamaRepo() == llamaDefaultRepo
 	rc := c.rtCache
 	rc.stMu.Lock()
 	defer rc.stMu.Unlock()
-	st := c.settledLockedLoad()
+	st := c.settledLockedLoad().track(variant)
+	if repair && st.dropCompatTag(rels, have) {
+		c.settledSaveLocked()
+	}
 	if st.Build == "" {
 		b := highestBuild(have)
 		if b == "" {
@@ -220,24 +308,42 @@ func (c *Controller) settledPoolBuild(members []string, fallback string) string 
 	return st.Build
 }
 
-// settledTrialOf returns the build on trial on node id, or "".
-func (c *Controller) settledTrialOf(id string) string {
+// settledTrialOf returns the build of variant on trial on node id, or "".
+func (c *Controller) settledTrialOf(id, variant string) string {
 	rc := c.rtCache
 	rc.stMu.Lock()
 	defer rc.stMu.Unlock()
-	st := c.settledLockedLoad()
+	st := c.settledLockedLoad().track(variant)
 	if st.Trial != "" && st.TrialNode == id {
 		return st.Trial
 	}
 	return ""
 }
 
-// settledFailNode drops the trial when the node it runs on could not install or load it.
-func (c *Controller) settledFailNode(id, why string) {
+// settledFailed says whether build already failed a trial on a node of variant.
+func (c *Controller) settledFailed(variant, build string) bool {
 	rc := c.rtCache
 	rc.stMu.Lock()
-	st := c.settledLockedLoad()
+	defer rc.stMu.Unlock()
+	return c.settledLockedLoad().track(variant).Failed[build] != ""
+}
+
+// settledFailNode drops variant's trial when the node it runs on could not install or load it. A compatible build
+// that was settled without a trial, because no node had one yet, is given up too when it (tried) does not run.
+func (c *Controller) settledFailNode(id, variant, tried, why string) {
+	have := c.nodeBuilds(variant)
+	rc := c.rtCache
+	rc.stMu.Lock()
+	st := c.settledLockedLoad().track(variant)
 	build := st.Trial
+	if build == "" && isCompatVariant(variant) && tried != "" && tried == st.Build && !slices.Contains(have, tried) {
+		st.fail(tried, why)
+		st.Build, st.Since = "", time.Time{}
+		c.settledSaveLocked()
+		rc.stMu.Unlock()
+		log.Printf("llama.cpp %s does not run on a node that needs %s: %s; it is not used there again while another build exists", tried, variant, why)
+		return
+	}
 	if build == "" || st.TrialNode != id {
 		rc.stMu.Unlock()
 		return
@@ -256,7 +362,13 @@ func (c *Controller) settledNotify(build, why string) {
 // proveTrial runs after a model loaded on node id: when the node runs the trial build, one short call must
 // answer before the build counts as proven.
 func (c *Controller) proveTrial(id string) {
-	trial := c.settledTrialOf(id)
+	variant := ""
+	c.mu.Lock()
+	if n := c.nodes[id]; n != nil && n.Hello != nil && n.Hello.Runtime != nil {
+		variant = n.Hello.Runtime.Variant
+	}
+	c.mu.Unlock()
+	trial := c.settledTrialOf(id, variant)
 	if trial == "" {
 		return
 	}
@@ -293,14 +405,14 @@ func (c *Controller) proveTrial(id string) {
 		if hb == nil || !hb.InferenceRdy || hb.LoadedModel == "" {
 			return // the model was unloaded or the node went away meanwhile: not the build's fault, the trial stays open
 		}
-		c.settledFailNode(id, "a short model call failed: "+err.Error())
+		c.settledFailNode(id, variant, trial, "a short model call failed: "+err.Error())
 		return
 	}
 	label := c.nodeLabel(id) // before the settled lock, as in settledTarget
 	rc := c.rtCache
 	rc.stMu.Lock()
 	defer rc.stMu.Unlock()
-	if st := c.settledLockedLoad(); st.Trial == trial && st.TrialNode == id && st.Proven.IsZero() {
+	if st := c.settledLockedLoad().track(variant); st.Trial == trial && st.TrialNode == id && st.Proven.IsZero() {
 		st.Proven = time.Now()
 		c.settledSaveLocked()
 		log.Printf("llama.cpp %s loaded a model and answered on %s; the other nodes follow in about a day", trial, label)
@@ -352,19 +464,36 @@ func (c *Controller) settledAction(action string) error {
 	rc.stMu.Lock()
 	defer rc.stMu.Unlock()
 	st := c.settledLockedLoad()
+	// The compatible builds move by the same buttons, also when the shared build has nothing to do.
+	moved := false
+	for _, own := range st.Compat {
+		switch {
+		case action == "update" && own.Trial == "":
+			own.Force, moved = true, true
+		case action == "promote" && own.Trial != "" && !own.Proven.IsZero():
+			own.settle(time.Now())
+			moved = true
+		}
+	}
 	switch action {
 	case "update":
+		if st.Trial != "" && moved {
+			break
+		}
 		if st.Trial != "" {
 			return fmt.Errorf("llama.cpp %s is already on trial", st.Trial)
 		}
 		st.Force = true
 	case "promote":
+		if moved && (st.Trial == "" || st.Proven.IsZero()) {
+			break
+		}
 		if st.Trial == "" || st.Proven.IsZero() {
 			return fmt.Errorf("no trial build has proven itself yet")
 		}
 		st.settle(time.Now())
 	default:
-		return fmt.Errorf("unknown action")
+		return fmt.Errorf("unknown action: reload the page, or check the API call against the docs")
 	}
 	c.settledSaveLocked()
 	return nil
@@ -432,7 +561,7 @@ func (c *Controller) saveKeptRec(rec *RuntimeRec) {
 	protect := map[string]bool{rec.Build: true}
 	if c.dataDir != "" {
 		c.rtCache.stMu.Lock()
-		st := c.settledLockedLoad()
+		st := c.settledLockedLoad().track(rec.Variant)
 		protect[st.Build], protect[st.Trial] = true, true
 		c.rtCache.stMu.Unlock()
 	}

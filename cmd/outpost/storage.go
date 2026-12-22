@@ -210,7 +210,7 @@ func (c *Controller) cleanupTasks(days int, builds, dry bool) (int64, int) {
 			}
 			if !dry {
 				if err := os.RemoveAll(p); err != nil {
-					log.Printf("clean-up %s: %v", p, err)
+					log.Printf("clean-up %s: %v", p, explainErr(err))
 					continue
 				}
 			}
@@ -248,7 +248,7 @@ func (c *Controller) handleStorageSettings(w http.ResponseWriter, r *http.Reques
 		Run    bool `json:"run"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if req.Days < 0 || req.Days > cleanupMaxDays {

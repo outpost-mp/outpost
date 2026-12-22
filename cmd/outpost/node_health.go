@@ -88,7 +88,7 @@ func (c *Controller) recordHealth(node, kind string) {
 		h.saved = now
 		if b, err := json.Marshal(h.events); err == nil {
 			if err := writeFileAtomic(h.path, b, 0o600); err != nil {
-				log.Printf("saving health.json: %v", err)
+				log.Printf("could not save health.json; this week's health record is lost at a restart: %v", explainErr(err))
 			}
 		}
 	}
@@ -167,7 +167,7 @@ func (c *Controller) resetHealth(node string) {
 	delete(h.events, node)
 	if b, err := json.Marshal(h.events); err == nil {
 		if err := writeFileAtomic(h.path, b, 0o600); err != nil {
-			log.Printf("saving health.json: %v", err)
+			log.Printf("could not save health.json; this week's health record is lost at a restart: %v", explainErr(err))
 		}
 	}
 	h.saved = time.Now()
@@ -179,7 +179,7 @@ func (c *Controller) handleResetHealth(w http.ResponseWriter, r *http.Request) {
 	_, ok := c.nodes[id]
 	c.mu.Unlock()
 	if !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such node"})
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	}
 	c.resetHealth(id)

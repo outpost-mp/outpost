@@ -92,11 +92,11 @@ function fvOpen(a) {
 
 // Reads a file's text, stopping at FV_MAX bytes so a huge log cannot freeze the page.
 async function fvText(url) {
-  const r = await fetch(url, { credentials: 'same-origin' });
+  const r = await send(url);
   if (!r.ok) {
     let m = await r.text();
     try { m = JSON.parse(m).error || m; } catch (e) { /* plain text */ }
-    throw new Error(m || 'HTTP ' + r.status);
+    throw new Error(m || httpFail(r.status));
   }
   if (!r.body || !r.body.getReader) { const t = await r.text(); return { text: t.slice(0, FV_MAX), cut: t.length > FV_MAX }; }
   const rd = r.body.getReader(), parts = [];

@@ -132,9 +132,9 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 			return errCancelled // Stop landed between two calls: the task stays stopped, not failed
 		}
 		if kind == "monthly" {
-			return errors.New("the monthly cap is reached")
+			return errors.New("the monthly spending cap is reached: raise it on the Usage page, or use a planner on your nodes")
 		}
-		return errors.New("the cost cap is reached")
+		return errors.New("this task's spending cap is reached: raise it on the task, or use a planner on your nodes")
 	}
 	t.PausedFrom, t.Status, t.CapKind = from, "paused_cap", kind
 	ch := t.resume
@@ -280,6 +280,7 @@ func (c *Controller) workerNodes() []string {
 	for _, id := range out {
 		size[id] = c.loadedModelBytesLocked(id)
 	}
+	slow := c.slowCopiesLocked(out)
 	red := map[string]bool{}
 	for _, id := range out {
 		if sc, col, _ := c.healthOf(id); sc > 0 && col == "red" {
@@ -292,6 +293,9 @@ func (c *Controller) workerNodes() []string {
 		}
 		if size[out[i]] != size[out[j]] {
 			return size[out[i]] > size[out[j]]
+		}
+		if slow[out[i]] != slow[out[j]] {
+			return !slow[out[i]]
 		}
 		return out[i] < out[j]
 	})
@@ -325,7 +329,7 @@ func (c *Controller) loadedModelBytesLocked(id string) int64 {
 
 // errRequeue means the node, not the subtask, was the problem: the subtask goes
 // back in the queue without using up an attempt.
-var errRequeue = errors.New("node not ready")
+var errRequeue = errors.New("the node is not ready: check it on the Nodes page")
 
 func isNodeProblem(err error) bool {
 	var ei *ErrInfo

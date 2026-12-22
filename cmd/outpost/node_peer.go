@@ -45,12 +45,12 @@ func (n *Node) startPeerServer() {
 	host, _ := os.Hostname()
 	cert, fp, err := transfer.LoadOrCreateCert(n.dataDir, host)
 	if err != nil {
-		log.Printf("peer sharing disabled: %v", err)
+		log.Printf("this node shares no files with other nodes; copies go through the controller instead: %v", explainErr(err))
 		return
 	}
 	l, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
-		log.Printf("peer sharing disabled: %v", err)
+		log.Printf("this node shares no files with other nodes; copies go through the controller instead: %v", explainErr(err))
 		return
 	}
 	srv := &transfer.Server{Cert: cert, Resolve: n.resolvePeerFile, Stream: n.rpc.serveStream}

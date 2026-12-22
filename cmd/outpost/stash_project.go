@@ -54,7 +54,7 @@ func (c *Controller) projectStash(p *Project, create bool) (*Stash, error) {
 func (c *Controller) handleProjectStash(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	s, err := c.projectStash(p, true)

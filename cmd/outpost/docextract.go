@@ -228,7 +228,7 @@ func pdfText(data []byte) (string, int, error) {
 	r, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "encrypt") || strings.Contains(err.Error(), "password") {
-			return "", 0, errors.New("the PDF is password-protected")
+			return "", 0, errors.New("the PDF is password-protected: save a copy without the password and attach that")
 		}
 		return "", 0, fmt.Errorf("not a readable PDF: %v", err)
 	}
@@ -431,7 +431,7 @@ const (
 // size of the text, so a part that is larger than any real one is refused instead of decoded.
 func xmlSmall(part []byte, v any) error {
 	if len(part) > maxXMLSmallPart {
-		return errors.New("the part is too large")
+		return errors.New("one part of the file is too large to read: split the document")
 	}
 	for w := newXMLWalker(bytes.NewReader(part)); ; { // xml.Unmarshal has no depth limit of its own
 		if _, err := w.Token(); err == errXMLTooDeep {
@@ -528,7 +528,7 @@ func xlsxText(data []byte) (string, int, error) {
 		sort.Slice(sheets, func(i, j int) bool { return sheets[i].file < sheets[j].file })
 	}
 	if len(sheets) == 0 {
-		return "", 0, errors.New("the workbook has no sheets")
+		return "", 0, errors.New("the workbook has no sheets to read")
 	}
 	// Limits on the work one workbook may cause: the text limit ends the whole read (not just a sheet), a part is
 	// read once however many sheet entries name it, and the parts read may not unpack to more than

@@ -347,7 +347,7 @@ func (c *Controller) saveHist() {
 		err = writeFileAtomic(c.histPath(), b, 0o600)
 	}
 	if err != nil {
-		log.Printf("saving node history: %v", err)
+		log.Printf("could not save the node history; the charts lose this part at a restart: %v", explainErr(err))
 	}
 }
 

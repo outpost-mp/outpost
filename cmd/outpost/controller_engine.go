@@ -65,10 +65,10 @@ func (c *Controller) handleAttachEngine(w http.ResponseWriter, r *http.Request) 
 	c.mu.Unlock()
 	switch {
 	case n == nil:
-		writeJSON(w, 404, map[string]string{"error": "no such node"})
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	case nc == nil:
-		writeJSON(w, 409, map[string]string{"error": "node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	case !can:
 		writeJSON(w, 409, map[string]string{"error": "this node runs an older Outpost; update it first, or run `outpost engine attach` on the node"})

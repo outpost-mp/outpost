@@ -100,7 +100,7 @@ func (c *Controller) handleBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+backupName()+`"`)
 	c.flushState() // the latest node list, sessions and tokens (asyncwrite.go)
 	if err := writeBackup(w, c.dataDir, req.Passphrase, req.Big); err != nil {
-		log.Printf("backup: %v", err)
+		log.Printf("the backup download was cut off: %v", explainErr(err))
 		// The headers have gone out: cut the connection so the download fails
 		// in the browser instead of ending as a complete-looking file that
 		// cannot be restored.
@@ -224,8 +224,8 @@ func (c *Controller) checkBackup(path, pass string) {
 	n, err := verifyBackup(path, pass)
 	bc := &backupCheck{File: filepath.Base(path), At: time.Now(), Files: n, Verified: err == nil}
 	if err != nil {
-		bc.Error = "could not be read back: " + err.Error()
-		log.Printf("backup: %s failed its check: %v", path, err)
+		bc.Error = "could not be read back: " + explainErr(err)
+		log.Printf("backup: %s failed its check: %v", path, explainErr(err))
 	} else {
 		log.Printf("backup: %s verified (%d files)", path, n)
 	}
@@ -255,8 +255,8 @@ func (c *Controller) scheduledBackup() {
 	backupMu.Lock()
 	defer backupMu.Unlock()
 	if err := c.runScheduledBackup(); err != nil {
-		log.Printf("backup: %v", err)
-		c.recordBackup(&backupCheck{At: time.Now(), Error: err.Error()})
+		log.Printf("the scheduled backup was not made: %v", explainErr(err))
+		c.recordBackup(&backupCheck{At: time.Now(), Error: explainErr(err)})
 	}
 }
 
@@ -278,7 +278,7 @@ func stopControllerService() bool {
 		return false // not running (or no such service): nothing to stop, nothing to start again
 	}
 	if out, err := exec.Command("systemctl", "stop", "outpost-controller").CombinedOutput(); err != nil {
-		log.Printf("restore: could not stop outpost-controller (%v: %s); stop the controller yourself first if it runs", err, strings.TrimSpace(string(out)))
+		log.Printf("restore: could not stop outpost-controller (%v: %s); stop the controller yourself first if it runs", explainErr(err), strings.TrimSpace(string(out)))
 		return false
 	}
 	return true

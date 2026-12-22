@@ -35,7 +35,7 @@ const (
 
 // errAgentUnsupported means the model or server refused tools, so the caller
 // falls back to a single-shot request.
-var errAgentUnsupported = errors.New("tool calling is not supported here")
+var errAgentUnsupported = errors.New("tool calling is not supported here: pick a model that can use tools")
 
 // ---------- neutral and wire types ----------
 
@@ -68,7 +68,7 @@ func toolsUnsupported(err error) bool {
 // errAgentToolParse means the model kept producing tool calls whose JSON was
 // cut off or malformed, even after retries. Callers fall back to a plain
 // request that asks for file blocks instead of tool calls.
-var errAgentToolParse = errors.New("the model's tool calls were cut off or malformed")
+var errAgentToolParse = errors.New("the model's tool calls were cut off or malformed: try again, or use a bigger model or one marked as able to use tools")
 
 // maxToolParseRetries is how many times a step is repeated, with a note to the
 // model, after llama-server rejects a tool call's JSON.
@@ -878,7 +878,7 @@ func (c *Controller) investigate(ctx context.Context, t *Task, spec PlanSubtask,
 		report += "Changed " + strings.Join(a.Written, ", ") + "."
 	}
 	if strings.TrimSpace(report) == "" {
-		return errors.New("the investigation produced no report")
+		return errors.New("the investigation produced no report: try again, or use a bigger model")
 	}
 	heading := "Findings from "
 	if spec.Edits {

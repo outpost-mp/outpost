@@ -48,7 +48,7 @@ var bonSubIDRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 func (t *Task) bonPath(round int, sub string) (string, error) {
 	if !bonSubIDRe.MatchString(sub) || sub == "." || sub == ".." {
-		return "", errors.New("bad subtask id")
+		return "", errors.New("that subtask is not in the plan: reload the page")
 	}
 	return filepath.Join(t.roundDir(round), "bestof", sub+".json"), nil
 }
@@ -125,7 +125,7 @@ type bonView struct {
 func (c *Controller) bonForRequest(w http.ResponseWriter, r *http.Request) (*Task, *bonRecord, bool) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return nil, nil, false
 	}
 	sid := r.PathValue("sid")
@@ -193,7 +193,7 @@ func (c *Controller) handleBestOfPick(w http.ResponseWriter, r *http.Request) {
 		Label string `json:"label"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	var pick *bonRecordCand
@@ -203,7 +203,7 @@ func (c *Controller) handleBestOfPick(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if pick == nil {
-		writeJSON(w, 400, map[string]string{"error": "no such version"})
+		writeJSON(w, 400, map[string]string{"error": gone("version")})
 		return
 	}
 	t.mu.Lock()

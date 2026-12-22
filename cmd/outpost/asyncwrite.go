@@ -79,7 +79,7 @@ func writePending(path string, p *pendingWrite) {
 		err = writeFileAtomic(path, p.b, p.mode)
 	}
 	if err != nil {
-		log.Printf("saving %s failed (the last saved copy is kept): %v", filepath.Base(path), err)
+		log.Printf("saving %s failed (the last saved copy is kept): %v", filepath.Base(path), explainErr(err))
 	}
 }
 

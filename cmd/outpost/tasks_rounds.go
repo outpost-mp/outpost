@@ -119,7 +119,7 @@ type roundInfo struct {
 func (c *Controller) handleTaskRounds(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	nums := t.roundNumbers()
@@ -154,12 +154,12 @@ func readCapped(p string) (string, bool) {
 func (c *Controller) handleTaskChanges(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	n, err := strconv.Atoi(r.URL.Query().Get("round"))
 	if err != nil || n < 1 {
-		writeJSON(w, 400, map[string]string{"error": "bad round"})
+		writeJSON(w, 400, map[string]string{"error": "that round is not in this task: reload the page"})
 		return
 	}
 	dir := t.roundDir(n)
@@ -196,16 +196,16 @@ func (c *Controller) handleTaskChanges(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleUndoRound(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	n, err := strconv.Atoi(r.URL.Query().Get("round"))
 	if err != nil || n < 1 {
-		writeJSON(w, 400, map[string]string{"error": "bad round"})
+		writeJSON(w, 400, map[string]string{"error": "that round is not in this task: reload the page"})
 		return
 	}
 	if !t.idle() {
-		writeJSON(w, 409, map[string]string{"error": "wait until the task has stopped"})
+		writeJSON(w, 409, map[string]string{"error": "the task is still working: press Stop, or wait until it has finished"})
 		return
 	}
 	if nums := t.roundNumbers(); len(nums) == 0 || nums[len(nums)-1] != n {

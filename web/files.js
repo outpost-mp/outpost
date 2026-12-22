@@ -89,8 +89,8 @@ async function fbShow(path, o) {
   if (type === 'video') { fbMedia(`<video controls preload="metadata" src="${esc(view)}"></video>`); return; }
   try {
     if (type === 'stl') {
-      const r = await fetch(view, { credentials: 'same-origin' });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const r = await send(view);
+      if (!r.ok) throw new Error(httpFail(r.status));
       const buf = await r.arrayBuffer();
       if (fbPath !== path) return;
       fbMedia('<canvas class="fb-3d" id="fb-3d" aria-label="3D model; drag to turn it"></canvas>');
@@ -98,7 +98,7 @@ async function fbShow(path, o) {
       if (!fb3d) { fbMedia('<p class="muted">This browser cannot show 3D (no WebGL). Use Download file.</p>'); return; }
       fb3d.load(buf); return;
     }
-    const r = await fetch(type === 'pdf' || type === 'doc' ? o.base + '&text=1' : view, { credentials: 'same-origin' });
+    const r = await send(type === 'pdf' || type === 'doc' ? o.base + '&text=1' : view);
     const text = await r.text();
     if (fbPath !== path) return; // another file was picked meanwhile
     if (!r.ok) { let m = text; try { m = JSON.parse(text).error || text; } catch (e) { /* plain text */ } fbPlain(m); return; }
@@ -162,9 +162,9 @@ async function pjArtUpload(pid, files) {
   for (const f of files) { fd.append('files', f, f.webkitRelativePath || f.name); total += f.size; }
   toast(`Uploading ${files.length} file${files.length === 1 ? '' : 's'} (${bytes(total)})…`, 60000);
   try {
-    const r = await fetch(`/api/projects/${encodeURIComponent(pid)}/artifacts`, { method: 'POST', body: fd, credentials: 'same-origin' });
+    const r = await send(`/api/projects/${encodeURIComponent(pid)}/artifacts`, { method: 'POST', body: fd });
     const b = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(b.error || r.statusText);
+    if (!r.ok) throw new Error(failText(r, b));
     toast(`Uploaded ${b.saved.length} file${b.saved.length === 1 ? '' : 's'}`);
   } catch (e) { toast('Upload failed: ' + e.message, 5000); }
   if (fbCtx && fbCtx.kind === 'proj' && fbCtx.id === pid && !$('modal-files').classList.contains('hidden')) await renderProjArts();

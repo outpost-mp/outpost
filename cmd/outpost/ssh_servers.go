@@ -91,7 +91,7 @@ func (c *Controller) sshLoadLocked() {
 			// Unreadable: start empty, but keep the file so the next save does not destroy what was in it.
 			c.sshs.items = nil
 			_ = writeFileAtomic(c.sshPath()+".bad", b, 0o600)
-			log.Printf("ssh servers: %s cannot be read (%v); a copy is kept as ssh_servers.json.bad", c.sshPath(), err)
+			log.Printf("ssh servers: %s cannot be read (%v); a copy is kept as ssh_servers.json.bad", c.sshPath(), explainErr(err))
 		}
 	}
 }
@@ -187,7 +187,7 @@ func sshFingerprint(line string) (string, string) {
 
 func sshParseKeyLine(line string) (ssh.PublicKey, error) {
 	if line == "" {
-		return nil, errors.New("no key")
+		return nil, errors.New("no key is saved for this server: remove it and add it again")
 	}
 	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
 	return k, err
@@ -567,7 +567,7 @@ func sshAuditText(server, outcome, command string) string {
 func (c *Controller) authAdminToken(h http.HandlerFunc) http.HandlerFunc {
 	return c.auth(func(w http.ResponseWriter, r *http.Request) {
 		if !c.me(r).isAdmin() {
-			writeJSON(w, 403, map[string]string{"error": "only an admin can do this"})
+			writeJSON(w, 403, map[string]string{"error": msgAdminOnly})
 			return
 		}
 		h(w, r)
@@ -608,7 +608,7 @@ func (c *Controller) handleAddSSH(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	bad := func(msg string) { writeJSON(w, 400, map[string]string{"error": msg}) }
@@ -708,7 +708,7 @@ func (c *Controller) sshScanInto(ctx context.Context, id string) {
 	}
 	_, _ = c.sshUpdate(id, func(x *SSHServer) {
 		if err != nil {
-			x.Error = "could not read the host key: " + err.Error()
+			x.Error = "could not read the host key: " + explainErr(err)
 			return
 		}
 		x.Error = ""
@@ -726,7 +726,7 @@ func (c *Controller) handleEditSSH(w http.ResponseWriter, r *http.Request) {
 		Password *string `json:"password"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	enc := ""
@@ -756,7 +756,7 @@ func (c *Controller) handleEditSSH(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case s == nil:
-		writeJSON(w, 404, map[string]string{"error": "no such server"})
+		writeJSON(w, 404, map[string]string{"error": gone("server")})
 	case wrongAuth:
 		writeJSON(w, 400, map[string]string{"error": "this server signs in with a key"})
 	case err != nil:
@@ -770,7 +770,7 @@ func (c *Controller) handleEditSSH(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleScanSSH(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if c.sshByID(id) == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such server"})
+		writeJSON(w, 404, map[string]string{"error": gone("server")})
 		return
 	}
 	c.sshScanInto(r.Context(), id)
@@ -783,7 +783,7 @@ func (c *Controller) handleTrustSSH(w http.ResponseWriter, r *http.Request) {
 		Fingerprint string `json:"fingerprint"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	ok := false
@@ -794,7 +794,7 @@ func (c *Controller) handleTrustSSH(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case s == nil:
-		writeJSON(w, 404, map[string]string{"error": "no such server"})
+		writeJSON(w, 404, map[string]string{"error": gone("server")})
 	case !ok:
 		writeJSON(w, 409, map[string]string{"error": "the server's key changed since it was shown; check it again"})
 	case err != nil:
@@ -810,7 +810,7 @@ func (c *Controller) handleTestSSH(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	s := c.sshByID(id)
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such server"})
+		writeJSON(w, 404, map[string]string{"error": gone("server")})
 		return
 	}
 	client, err := c.sshConnect(r.Context(), s)
@@ -820,11 +820,11 @@ func (c *Controller) handleTestSSH(w http.ResponseWriter, r *http.Request) {
 	s, _ = c.sshUpdate(id, func(x *SSHServer) {
 		x.Tested, x.Error = time.Now(), ""
 		if err != nil {
-			x.Error = err.Error()
+			x.Error = explainErr(err)
 		}
 	})
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such server"})
+		writeJSON(w, 404, map[string]string{"error": gone("server")})
 		return
 	}
 	writeJSON(w, 200, sshViewOf(s))
@@ -837,12 +837,12 @@ func (c *Controller) handleRunSSH(w http.ResponseWriter, r *http.Request) {
 		TimeoutS int    `json:"timeout_s"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	s := c.sshByName(r.PathValue("id"))
 	if s == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such server"})
+		writeJSON(w, 404, map[string]string{"error": gone("server")})
 		return
 	}
 	res, err := c.sshRun(r.Context(), s, req.Command, time.Duration(req.TimeoutS)*time.Second)
@@ -872,7 +872,7 @@ func (c *Controller) handleDeleteSSH(w http.ResponseWriter, r *http.Request) {
 	c.sshs.mu.Unlock()
 	switch {
 	case name == "":
-		writeJSON(w, 404, map[string]string{"error": "no such server"})
+		writeJSON(w, 404, map[string]string{"error": gone("server")})
 	case err != nil:
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 	default:

@@ -335,7 +335,7 @@ func (s *GenSpec) validate() error {
 		return fmt.Errorf("unknown sampler %q", s.Sampler)
 	}
 	if len(s.Files) == 0 {
-		return fmt.Errorf("the model has no files")
+		return fmt.Errorf("the model has no files: remove it and add it again")
 	}
 	for _, f := range s.Files {
 		if !validGenFlag(f.Flag) || !validName(f.File) {

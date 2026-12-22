@@ -185,7 +185,7 @@ func (c *Controller) loadTemplates() {
 	}
 	var list []*Template
 	if err := json.Unmarshal(b, &list); err != nil {
-		log.Printf("templates.json unreadable: %v", err)
+		log.Printf("templates.json could not be read, so no saved task runs; restore it from a backup: %v", explainErr(err))
 		return
 	}
 	now := time.Now()
@@ -213,7 +213,7 @@ func (c *Controller) loadTemplates() {
 func (c *Controller) saveTemplatesLocked() {
 	b, _ := json.MarshalIndent(c.templates, "", "  ")
 	if err := writeFileAtomic(c.templatesPath(), b, 0o600); err != nil {
-		log.Printf("saving templates: %v", err)
+		log.Printf("could not save the saved tasks; changes since the last save are lost at a restart: %v", explainErr(err))
 	}
 }
 
@@ -370,7 +370,7 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 		Triggers []Trigger `json:"triggers"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	req.Request.Prompt = strings.TrimSpace(req.Request.Prompt)
@@ -381,7 +381,7 @@ func (c *Controller) handleNewTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Request.Project != "" && !c.canUseProject(c.me(r), req.Request.Project) {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	name := strings.TrimSpace(req.Name)
@@ -450,14 +450,14 @@ func (c *Controller) handleEditTemplate(w http.ResponseWriter, r *http.Request) 
 		Triggers *[]Trigger `json:"triggers"`  // replaces the triggers; [] clears them
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	c.mu.Lock()
 	t := c.templateLocked(r.PathValue("id"))
 	if t == nil {
 		c.mu.Unlock()
-		writeJSON(w, 404, map[string]string{"error": "no such saved task"})
+		writeJSON(w, 404, map[string]string{"error": gone("saved task")})
 		return
 	}
 	cp := *t
@@ -557,7 +557,7 @@ func (c *Controller) handleDeleteTemplate(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	writeJSON(w, 404, map[string]string{"error": "no such saved task"})
+	writeJSON(w, 404, map[string]string{"error": gone("saved task")})
 }
 
 // handleRunTemplate starts a saved task now, as if typed in (questions and
@@ -573,7 +573,7 @@ func (c *Controller) handleRunTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such saved task"})
+		writeJSON(w, 404, map[string]string{"error": gone("saved task")})
 		return
 	}
 	kind := "manual"
@@ -618,7 +618,7 @@ func (c *Controller) handleTemplateStatus(w http.ResponseWriter, r *http.Request
 	}
 	c.mu.Unlock()
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such saved task"})
+		writeJSON(w, 404, map[string]string{"error": gone("saved task")})
 		return
 	}
 	tk := c.getTask(last)
@@ -739,7 +739,7 @@ func (c *Controller) handlePauseAll(w http.ResponseWriter, r *http.Request) {
 		Paused bool `json:"paused"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	c.mu.Lock()

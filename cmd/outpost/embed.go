@@ -60,10 +60,10 @@ func (c *Controller) embedModel(want string) (*ModelRec, error) {
 	if want != "" && want != "auto" {
 		m := c.models[want]
 		if m == nil || !isEmbeddingName(m.Name) {
-			return nil, fmt.Errorf("%q is not an embedding model in the library", want)
+			return nil, fmt.Errorf("%q is not an embedding model in the library: add one on the Models page", want)
 		}
 		if m.Status != "ready" {
-			return nil, fmt.Errorf("embedding model %s is not ready (%s)", want, m.Status)
+			return nil, fmt.Errorf("embedding model %s is not ready (%s): wait for its download on the Models page", want, m.Status)
 		}
 		return m, nil
 	}
@@ -134,7 +134,7 @@ func (c *Controller) auxNode(m *ModelRec, feature string) (string, error) {
 			}
 			return "", errors.New("no online node can " + what + ": it needs llama.cpp and this version of Outpost")
 		}
-		return "", errors.New("no online node has llama.cpp installed, so nothing can compute embeddings")
+		return "", errors.New("no online node has llama.cpp installed, so nothing can compute embeddings: load any model on a node once, which installs it")
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if cands[i].has != cands[j].has {

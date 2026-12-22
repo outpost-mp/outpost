@@ -92,8 +92,8 @@ func (c *Controller) runProjectResearch(ctx context.Context, ch *Chat, p *Projec
 	msg.Note = r.Note
 	name, err := c.saveResearchToStash(p, question, r.Text)
 	if err != nil {
-		log.Printf("project research: could not save the report to the stash: %v", err)
-		msg.Error = "the report could not be saved to the project's Stash: " + err.Error()
+		log.Printf("project research: could not save the report to the stash: %v", explainErr(err))
+		msg.Error = "the report could not be saved to the project's Stash: " + explainErr(err)
 		return msg
 	}
 	msg.Saved = name

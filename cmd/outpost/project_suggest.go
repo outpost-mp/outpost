@@ -133,12 +133,12 @@ func (p *Project) addSuggestion(s ProjectSuggestion) bool {
 func (c *Controller) handleProjectSuggestion(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	sid, act := r.PathValue("sid"), r.PathValue("act")
 	if act != "add" && act != "dismiss" {
-		writeJSON(w, 404, map[string]string{"error": "unknown action"})
+		writeJSON(w, 404, map[string]string{"error": "unknown action: reload the page, or check the API call against the docs"})
 		return
 	}
 	p.mu.Lock()
@@ -156,7 +156,7 @@ func (c *Controller) handleProjectSuggestion(w http.ResponseWriter, r *http.Requ
 	}
 	p.mu.Unlock()
 	if !found {
-		writeJSON(w, 404, map[string]string{"error": "no such suggestion"})
+		writeJSON(w, 404, map[string]string{"error": gone("suggestion")})
 		return
 	}
 	if err := p.save(); err != nil {

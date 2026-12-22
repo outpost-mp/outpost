@@ -264,6 +264,7 @@ type chatLoadPlan struct {
 	Removals []evictCand `json:"removals,omitempty"`
 	Prev     string      `json:"-"` // the model loaded now, replaced by the load
 	Why      string      `json:"-"` // for the placement log
+	Ctx      int         `json:"-"` // context to load it with; 0 = the library's
 	class    int         // 0 on disk, 1 download, 2 download with removals
 }
 
@@ -282,6 +283,9 @@ func (c *Controller) freeForModelsLocked(id string, n *NodeRec) int64 {
 
 // whyNoOptIn is planChatLoadWith's reason when no node has chat switching turned on.
 const whyNoOptIn = "no node allows chat to switch models (turn on Let chat switch models here on the Nodes page)"
+
+// noBuildYet is planOnNodeFilter's reason for a node that cannot run any model yet.
+const noBuildYet = "the node has no llama.cpp build yet"
 
 // planChatLoadWith finds the cheapest way to get a model for need onto an allowed,
 // idle node, or says why it cannot. c.mu must not be held. ignoreOptIn also considers nodes that have
@@ -307,7 +311,7 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 			continue
 		}
 		hb := c.lastHB[id]
-		busy := hb == nil || hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now)
+		busy := hb == nil || hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now)
 		if busy {
 			why = "the nodes that allow switching are busy"
 			continue
@@ -339,7 +343,7 @@ func (c *Controller) planChatLoadFor(need, only string, anyKind, ignoreOptIn boo
 func (c *Controller) planOnNodeFilter(id string, n *NodeRec, hb *Heartbeat, need, only string, anyKind bool) (*chatLoadPlan, string) {
 	opts, buildOK := c.loadOptionsFor(id, 3)
 	if !buildOK {
-		return nil, "the node has no llama.cpp build yet"
+		return nil, noBuildYet
 	}
 	var cands []LoadOption
 	for _, o := range opts {
@@ -757,8 +761,45 @@ func (c *Controller) setChatSwitch(id string) {
 	}
 }
 
+// placing is an automatic load under way on a node, from the plan to its end.
+type placing struct {
+	model string
+	done  chan struct{} // closed when it ended
+}
+
+// claimedLocked: an automatic load is under way, or about to start, on this node. c.mu must be held.
+func (c *Controller) claimedLocked(id string) bool {
+	if c.placing[id] != nil {
+		return true
+	}
+	for _, l := range c.apiLoads {
+		if l.node == id {
+			return true
+		}
+	}
+	return false
+}
+
 // runChatLoad removes the planned models, then downloads if needed and loads.
 func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error {
+	// Claim the node now: its pipeline only starts after any removals and a wait for running calls.
+	c.mu.Lock()
+	if c.placing[plan.Node] != nil {
+		c.mu.Unlock()
+		return errNodeSettingUp
+	}
+	pl := &placing{model: plan.Model, done: make(chan struct{})}
+	if c.placing == nil {
+		c.placing = map[string]*placing{}
+	}
+	c.placing[plan.Node] = pl
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.placing, plan.Node)
+		c.mu.Unlock()
+		close(pl.done)
+	}()
 	if c.loadStub != nil {
 		if err := c.loadStub(ctx, plan); err != nil {
 			return err
@@ -771,7 +812,11 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	}
 	lctx, cancel := context.WithTimeout(ctx, chatLoadTimeout)
 	defer cancel()
-	if err := c.loadForTask(lctx, plan.Node, plan.Model); err != nil {
+	if plan.Ctx > 0 {
+		if err := c.loadWithPrefs(lctx, plan.Node, ModelLoad{Name: plan.Model, Ctx: plan.Ctx}, prepareFreeWait); err != nil {
+			return err
+		}
+	} else if err := c.loadForTask(lctx, plan.Node, plan.Model); err != nil {
 		return err
 	}
 	c.chatSw.noteSwitch(plan.Node)
@@ -788,7 +833,7 @@ func (c *Controller) removeForRoom(ctx context.Context, plan *chatLoadPlan) erro
 		nc := c.conns[plan.Node]
 		c.mu.Unlock()
 		if nc == nil {
-			return errors.New("node is offline")
+			return errors.New(msgNodeOffline)
 		}
 		if err := nc.send("model.remove", ModelRemove{Name: r.Name}); err != nil {
 			return err
@@ -809,7 +854,7 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 		ID     string `json:"id"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	action := req.Action
@@ -842,7 +887,7 @@ func (c *Controller) handleChatPrompt(w http.ResponseWriter, r *http.Request) {
 	ans := c.chatSw.prompts[id]
 	c.chatSw.mu.Unlock()
 	if ans == nil {
-		writeJSON(w, 409, map[string]string{"error": "nothing to answer (it may have timed out)"})
+		writeJSON(w, 409, map[string]string{"error": "nothing is waiting for an answer: it may have timed out, so ask again"})
 		return
 	}
 	select {

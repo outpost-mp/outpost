@@ -2,7 +2,7 @@
 
 Rules for anyone adding or changing the web UI in `web/`. They describe what the UI already does, so a new screen looks like it was always there. The review behind them is in the project files (`reviews/ui-consistency-review.md`). Desktop first, clean and space efficient, and it must work with more than 10 nodes and on a phone.
 
-Two of these rules are enforced by `cmd/outpost/web_terms_test.go`, which runs in CI on every pull request (see [Automatic checks](#automatic-checks)).
+Some of these rules are enforced by `cmd/outpost/web_terms_test.go` and `error_text_test.go`, which run in CI on every pull request (see [Automatic checks](#automatic-checks)).
 
 ## 1. Words
 
@@ -82,7 +82,7 @@ All colors come from the `:root` variables in `style.css`: `--bg --panel --ink -
 ## 4. Behavior
 
 - **Loading:** show the last known data at once and update it in place. For a slow action, disable the button and change its label to "Working…" or "Saving…". Never leave a blank panel.
-- **Errors:** say what failed and what to try. "Could not list branches: reason". Never show a raw status code or a stack trace. A toast for a passing error, an inline note (`.note.warn`) for one the person has to act on.
+- **Errors:** say what failed and what to try. "Could not list branches: reason". Never show a raw status code or a stack trace. The wording rules are in [section 8](#8-error-messages). A toast for a passing error, an inline note (`.note.warn`) for one the person has to act on.
 - **Empty:** see Components. Say what the page is for and how to fill it, in one sentence.
 - **Confirm** every delete, restore, rollback, restart and bulk action. Do not confirm saves or toggles.
 - **Unsaved edits** in a settings form or a draft are guarded by `guard.js` (leaving the page asks first).
@@ -113,12 +113,26 @@ All colors come from the `:root` variables in `style.css`: `--bg --panel --ink -
 - Update the matching page under `docs/` for any wording a person can see (Settings names, button labels).
 - When the guide and the UI disagree, fix the UI, or change this guide in the same pull request and say so.
 
+## 8. Error messages
+
+These hold for the web UI, the command line client, the API and the logs.
+
+- **Two parts: what went wrong, then what to do.** "the disk is full: free some space, then try again". Join them with a colon or a full stop. If there is truly nothing to do, say what that means ("the node is already online, so there is nothing to wake").
+- **Name the place** where the fix is: the page, the setting (Settings → Section) or the command. The same text is read in a browser, a terminal and an API client, so do not write "click here" or "above".
+- **Start in lower case, with no full stop at the end,** in Go. `toast()` makes the first letter a capital when the text stands alone, and a prefix such as "Rename failed: " still reads well.
+- **Do not guess.** If there are two likely causes, name both ("it may have been deleted, or the link or ID is wrong"). An item that is not there and one the caller may not see get the same text.
+- **Use what is there** (`cmd/outpost/explain.go`): `gone("chat")` for a missing item, `msgBadRequest`, `msgNodeOffline`, `msgAdminOnly`, `httpSays(code)` for another server's status, and `explainErr(err)` for an error that is logged, saved or shown. It adds the advice for causes from the system and the network (disk full, no permission, connection refused, no answer in time, name not found). `writeJSON` and `errf` add it on their own.
+- **Log lines** say what the failure means for the person, not which function failed: "could not save the node history; the charts lose this part at a restart: …".
+- **In the web UI** use `api()` or `send()` for requests: they put "the controller did not answer" and an answer without a text into words (`httpFail`).
+- Some code sorts errors by words in their text. Before changing one, search for it, and keep the words in `explainReserved` out of new advice.
+
 ## Automatic checks
 
 `cmd/outpost/web_terms_test.go` runs with `go test ./...` in the existing CI `fast` job, so no separate job is needed.
 
 - **Banned words** in `web/*.js` and `web/index.html` (comments are skipped): licence, colour, grey, "e.g.", saved chat, "Settings ›", "on its card", exec-as-a-setting-name, "Publish to Updates", "Settings, Pictures", "Chat and pictures", `class="send"` and color emoji (the reaction picker line in `chat.js` is exempt). The message names the word to write instead. Add a row to `bannedUI` when a new term is settled.
 - **No color fallbacks:** `var(--x, #hex)` in `style.css` fails the test.
+- **Error texts** (`error_text_test.go`): an answer or a job error that is only "bad request", "no such x", "node is offline", "HTTP %d" or a bare "failed" fails the test, with the helper to use instead. Add a row to `bareErrors` when another empty phrase turns up.
 - **Theme contrast:** each text token on `--panel` and `--bg`, and `--accent-ink` on `--accent-fill`, must be at least 4.5:1 in light and dark.
 
 Ideas that need a browser and are not automated yet, each a small Playwright script run by `sh testing/run_all.sh e2e`:

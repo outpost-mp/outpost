@@ -94,7 +94,7 @@ func (c *Controller) projectGate(w http.ResponseWriter, u *User, pattern, id str
 		return true
 	}
 	if have == "" {
-		writeJSON(w, 404, map[string]string{"error": "not found"})
+		writeJSON(w, 404, map[string]string{"error": "not found: it may have been deleted, or the link is wrong"})
 	} else if need == shareEdit {
 		writeJSON(w, 403, map[string]string{"error": "you can use this project but not change it; ask its owner for edit access"})
 	} else {
@@ -130,7 +130,7 @@ func (c *Controller) shareList(p *Project) []shareRow {
 func (c *Controller) handleShareGet(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	writeJSON(w, 200, c.shareList(p))
@@ -140,7 +140,7 @@ func (c *Controller) handleShareGet(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleShare(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	var req struct {
@@ -154,11 +154,11 @@ func (c *Controller) handleShare(w http.ResponseWriter, r *http.Request) {
 	uid := ownerID(req.UserID)
 	u := c.currentUser(uid)
 	if u == nil || u.Pw.Hash == "" && u.InviteHash == "" {
-		writeJSON(w, 404, map[string]string{"error": "no such person"})
+		writeJSON(w, 404, map[string]string{"error": gone("person")})
 		return
 	}
 	if owns(uid, p.Owner) {
-		writeJSON(w, 400, map[string]string{"error": "that is the owner"})
+		writeJSON(w, 400, map[string]string{"error": "that person owns it already: pick someone else"})
 		return
 	}
 	p.mu.Lock()
@@ -183,7 +183,7 @@ func (c *Controller) handleShare(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleUnshare(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	uid := ownerID(r.PathValue("uid"))

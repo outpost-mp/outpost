@@ -66,7 +66,7 @@ func (c *Controller) ask(nodeID, kind string, args any, timeout time.Duration, o
 	old := n != nil && n.Hello != nil && !c.nodeHasLocked(nodeID, "node.ask")
 	c.mu.Unlock()
 	if nc == nil {
-		return errors.New("node is offline")
+		return errors.New(msgNodeOffline)
 	}
 	if old {
 		return errOldNode
@@ -167,15 +167,15 @@ func (n *Node) answerAsk(req AskRequest) {
 	case "model.tune":
 		data, err = n.answerTune(req.Args)
 	default:
-		err = fmt.Errorf("this node does not know %q", req.Kind)
+		err = fmt.Errorf("this node does not know %q: update it", req.Kind)
 	}
 	if err != nil {
-		ans.Error = err.Error()
+		ans.Error = explainErr(err)
 	} else {
 		ans.Data, _ = json.Marshal(data)
 	}
 	if e := n.send("node.answer", ans); e != nil {
-		log.Printf("answering %s: %v", req.Kind, e)
+		log.Printf("answering %s: %v", req.Kind, explainErr(e))
 	}
 }
 
@@ -205,7 +205,7 @@ func (n *Node) logTail(a LogTailArgs) (*LogTail, error) {
 			out.Text = tailLines(t.String(), lines)
 		}
 	default:
-		return nil, fmt.Errorf("unknown log %q", a.Source)
+		return nil, fmt.Errorf("there is no log called %q: use the Logs button on the Nodes page", a.Source)
 	}
 	if out.Text == "" && out.Note == "" {
 		out.Note = "Nothing logged yet."

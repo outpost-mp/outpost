@@ -106,7 +106,7 @@ func (c *Controller) handlePrefs(w http.ResponseWriter, r *http.Request) {
 		ChatRecall       *bool     `json:"chat_recall"`  // chats may look up past chats and memory (recall.go)
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req) != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	me := c.me(r)

@@ -31,6 +31,25 @@ takes a lock it already holds (through a helper such as `c.nodeLabel()` under `c
 the same two locks in opposite orders. Either one freezes the controller. A false alarm goes in
 `lockCheckAllow` in that file, with the reason.
 
+## Mutation testing
+
+`testing/mutate` tests the tests: it breaks the code in thousands of small ways (a condition always true, a `<` that becomes `<=`, a check that is skipped, a statement that is left out, an error that is swallowed), runs the tests against each break, and lists the breaks that no test noticed. All breaks are compiled into one test program per package and switched on one at a time, so trying one takes a second or so, not a build.
+
+**It runs broken code as you.** A sandbox or a clean-up routine that is broken on purpose can write or delete files anywhere you can. Use a machine or container that can be thrown away, never a cluster machine, and a separate copy of the tree. Linux only.
+
+```sh
+git worktree add /tmp/mutate-tree HEAD && cd /tmp/mutate-tree
+go run ./testing/mutate -list                                    # how many breaks there are, per file
+go run ./testing/mutate -files 'controller_auth|userdata'        # every break in the files that match
+go run ./testing/mutate -files 'controller_auth|userdata' -retry # only what went unnoticed, after adding tests
+go run ./testing/mutate -sample 2000 -seed 3                     # a random sample of everything
+go run ./testing/mutate -files transfer -report                  # what is known so far, without trying anything
+```
+
+The first run also builds and times every test once (a few minutes on 4 cores); `-out` (default `/tmp/outpost-mutate`) keeps that and the results, so a run that was stopped goes on where it was. A break counts as noticed when a test fails twice with it, or hangs. "No test here" means that no test takes a path where the break would make any difference. A break is known by its line, so results go stale when a file changes: use a new `-out` folder after other edits.
+
+Not every unnoticed break needs a test: a log text, a sort that only makes output tidy, a limit that is off by one and a check that a second check repeats are fine to leave. Ask what a person would lose if the break were real. It is run by hand, before or after work on a risky area; what the first full round found is in `docs/roadmap/mutation-testing.md`.
+
 ## End-to-end rig (no model, no API key)
 `testing/e2e/run.sh up` builds with `-tags e2e`, starts a real controller and a real node on
 127.0.0.1, a stub Claude API (`mock_claude.py`, key `sk-test-key`) and a fake llama-server
@@ -48,6 +67,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `edit.py` | Editing messages: before approval, then after a finished round (files undone, new round). Set `OUTPOST_CHROMIUM` to a Chromium binary if Playwright's own is missing. |
 | `rerun.py` | Edit the plan (before approval, via the pencil on the plan card) and re-run an approved plan. |
 | `notifyact.py` | Answer the planner and approve the plan from the ntfy notification buttons: the option in Settings, the single-use pages without a sign-in at phone width, and the used link. Then: approving in Outpost ends the link, switching the option off ends every link, and no button is sent with a link address that is not https. |
+| `secondcopy.py` | A second copy of a busy model: joins a second real node, keeps the first busy with a long answer, and checks that an API request that waits gets a copy on the empty node after 15 s, that the copy answers it, that Recent model changes says why, and that the long answer is not disturbed. No browser. |
 | `launch.py` | `outpost launch`: the real program with an MCP only token starts a stand-in for Claude Code (`testing/fake_coding_tool.py`), which hands a request to the cluster; the chat and its answer show in the web UI. A Chat only token is refused with advice and works with `--local`; a tool that is not installed is named. |
 | `routedecide.py` | Project chat routing with a stub decision model: Models marks it Routing, chat does not offer it, the node gets it by itself; a sure pick sends the message to the existing thread instead of starting a task, an unsure one leaves the chat model's task. Desktop light, phone dark. |
 | `taskmenu.py dark\|light` | Sidebar task menu: right-click, the ⋯ button, Shift+F10, F2 rename, pin, copy link and prompt, duplicate, delete, and the phone drawer. Screenshots go to `run/menu/`. |
@@ -133,6 +153,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `triggers.py` | Event triggers on saved tasks: the Start when section of Edit saved task (add, change the event, remove, save, a bad name pattern refused), the On event label and grouping on the Scheduled page, a real run started by uploads to a project's Artifacts (pattern match, two uploads combined into one run after the 30 s debounce), phone width. About a minute. |
 | `settingssearch.py` | Settings search: "api token" finds Security › API tokens first, no-match line, folded help opens on a match, Esc restores the open section, "/" focuses the box, Connect a tool tab opens for "ollama", the API keys pointer link, phone width. |
 | `refusedsave.py` | Controls that save at once go back to the saved value when the controller refuses: Settings boxes (memory, local-only, wake, cards that save themselves) while typed text waiting in the save bar stays, a chat answer's Try on menu; the phone Settings search icon is inside its box. |
+| `errorwords.py` | What the web UI says when a request fails: no answer, a 502 from a proxy, an empty 500, a 413, the controller's own words, a missing chat, an ended sign-in; a pop-up starts with a capital and stays long enough to read |
 | `phonefit.py` | Phone width with 14 simulated nodes: node details (Pause menu clear of its label, GPU line on one line, model name not squeezed by its buttons) and a new chat's Task mode (a long project name stays inside the chat box, the model box keeps a usable width, Start task stays at the right); no Settings section is wider than the screen, nor is Models with a pick recommended for several long-named nodes. |
 | `a11y.py` | Accessibility: every page, settings section and main dialog in light and dark: controls have names, nothing works by mouse only, text contrast, one main area and heading; then by keyboard: the skip link, tabs, menus, dialogs giving the focus back, the focus and clicks surviving a redraw, the closed phone drawer staying out of the way, and what is announced to a screen reader. Tests rules a script can check, not a real screen reader. |
 | `phonesweep.py` | Phone sweep at 390 and 430 px, light and dark: 14 pages and the main menus and dialogs (answer menu, chat menu, + menu, New menu, Add node, node details, New project, project threads and menu) with no sideways scroll, nothing past the screen's edge, Esc closing each one and the drawer, a streamed chat answer, no page errors. `SHOTS=<dir>` saves screenshots; run it with `OUTPOST_E2E_BROWSER=webkit` for iPhone Safari's engine. |

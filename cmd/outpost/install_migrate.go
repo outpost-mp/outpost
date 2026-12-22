@@ -319,19 +319,19 @@ func migrateControllerUnit(dataDir string) {
 		return
 	}
 	if err := confinementWorks(text, self); err != nil {
-		log.Printf("service: this machine cannot confine the controller service (%v); the unit is unchanged and the controller runs unconfined", err)
+		log.Printf("service: this machine cannot confine the controller service (%v); the unit is unchanged and the controller runs unconfined", explainErr(err))
 		return
 	}
 	if err := os.WriteFile(unitPath("controller")+".before-confinement", []byte(unit), 0o644); err != nil {
-		log.Printf("service: could not keep a copy of the old systemd unit (%v); the unit is unchanged", err)
+		log.Printf("service: could not keep a copy of the old systemd unit (%v); the unit is unchanged", explainErr(err))
 		return
 	}
 	if err := writeFileAtomic(unitPath("controller"), []byte(text), 0o644); err != nil {
-		log.Printf("service: could not write the confined systemd unit (%v); the controller runs unconfined", err)
+		log.Printf("service: could not write the confined systemd unit (%v); the controller runs unconfined", explainErr(err))
 		return
 	}
 	if out, err := exec.Command("systemctl", "daemon-reload").CombinedOutput(); err != nil {
-		log.Printf("service: systemctl daemon-reload: %v: %s; the confined unit applies after the next restart of the machine or the service", err, strings.TrimSpace(string(out)))
+		log.Printf("service: systemctl daemon-reload: %v: %s; the confined unit applies after the next restart of the machine or the service", explainErr(err), strings.TrimSpace(string(out)))
 		return
 	}
 	// A check that runs outside the service two minutes from now: if the controller is not up and steady
@@ -342,7 +342,7 @@ func migrateControllerUnit(dataDir string) {
 	checker := unitCheckProgram
 	_ = os.Remove(checker)
 	if err := copyFile(self, checker, 0o700); err != nil {
-		log.Printf("service: could not prepare the check that undoes a failed confinement (%v); putting the old unit back", err)
+		log.Printf("service: could not prepare the check that undoes a failed confinement (%v); putting the old unit back", explainErr(err))
 		_ = writeFileAtomic(unitPath("controller"), []byte(unit), 0o644)
 		_ = exec.Command("systemctl", "daemon-reload").Run()
 		return
@@ -350,14 +350,14 @@ func migrateControllerUnit(dataDir string) {
 	if out, err := exec.Command("systemd-run", "--quiet", "--collect", "--on-active=120", "--unit=outpost-unit-check-"+strconv.Itoa(os.Getpid()),
 		checker, "unit-check", "--data", dataDir).CombinedOutput(); err != nil {
 		_ = os.Remove(checker)
-		log.Printf("service: could not schedule the check that undoes a failed confinement (%v: %s); putting the old unit back", err, strings.TrimSpace(string(out)))
+		log.Printf("service: could not schedule the check that undoes a failed confinement (%v: %s); putting the old unit back", explainErr(err), strings.TrimSpace(string(out)))
 		_ = writeFileAtomic(unitPath("controller"), []byte(unit), 0o644)
 		_ = exec.Command("systemctl", "daemon-reload").Run()
 		return
 	}
 	log.Printf("service: the controller's systemd unit is now confined (the old one is kept as %s.before-confinement); restarting once to apply it", unitPath("controller"))
 	if out, err := exec.Command("systemctl", "restart", "--no-block", "outpost-controller").CombinedOutput(); err != nil {
-		log.Printf("service: systemctl restart: %v: %s; the confined unit applies after the next restart", err, strings.TrimSpace(string(out)))
+		log.Printf("service: systemctl restart: %v: %s; the confined unit applies after the next restart", explainErr(err), strings.TrimSpace(string(out)))
 		return
 	}
 	time.Sleep(20 * time.Second) // systemd stops this process within moments; do not start work meanwhile

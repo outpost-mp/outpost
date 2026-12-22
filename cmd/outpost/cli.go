@@ -131,11 +131,11 @@ func newCLIClientToken(cc cliCommon, token, from string, out, errOut io.Writer) 
 	} else if cc.trust {
 		got, err := fetchFingerprint(base)
 		if err != nil {
-			fmt.Fprintln(errOut, "error:", err)
+			fmt.Fprintln(errOut, "error:", explainErr(err))
 			return nil, cliConnError
 		}
 		if err := saveKnown(base, got); err != nil {
-			fmt.Fprintln(errOut, "error:", err)
+			fmt.Fprintln(errOut, "error:", explainErr(err))
 			return nil, cliConnError
 		}
 		fmt.Fprintf(errOut, "trusting the server at %s with fingerprint %s (saved). Compare it with Settings, Security in the web UI\n", base, got)
@@ -157,7 +157,7 @@ func isLoopbackHost(host string) bool {
 func fetchFingerprint(base string) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil || u.Host == "" {
-		return "", errors.New("bad controller URL")
+		return "", errors.New("bad controller address: it should look like https://192.0.2.10:8443 (--controller or OUTPOST_CONTROLLER)")
 	}
 	host := u.Host
 	if u.Port() == "" {
@@ -170,7 +170,7 @@ func fetchFingerprint(base string) (string, error) {
 	defer conn.Close()
 	certs := conn.ConnectionState().PeerCertificates
 	if len(certs) == 0 {
-		return "", errors.New("no certificate")
+		return "", errors.New("the server showed no certificate: check that the address is an Outpost controller")
 	}
 	return certFingerprint(certs[0].Raw), nil
 }
@@ -229,10 +229,19 @@ func apiError(code int, b []byte) error {
 			return fmt.Errorf("controller says (%d): %s", code, msg)
 		}
 	}
-	if code == 401 {
-		return errors.New("the controller refused the token (401): check OUTPOST_TOKEN")
+	switch {
+	case code == 401:
+		return errors.New("the controller refused the token (401): check OUTPOST_TOKEN, or make a new one under Settings → Security and tokens")
+	case code == 403:
+		return errors.New("this token may not do that (403): use one with full access, from an admin account if it changes the cluster")
+	case code == 404:
+		return errors.New("the controller does not know this request (404): it may be older than this command, so update it, and check that --controller has no path at the end")
+	case code >= 502 && code <= 504:
+		return fmt.Errorf("the controller is not answering behind its proxy (%d): it may be restarting, so try again in a minute", code)
+	case code >= 500:
+		return fmt.Errorf("the controller had a problem with this request (%d): its log has the reason (journalctl -u outpost-controller)", code)
 	}
-	return fmt.Errorf("controller answered %d", code)
+	return fmt.Errorf("the controller gave an answer this command does not understand (HTTP %d): check that --controller is an Outpost controller", code)
 }
 
 // runCLI runs one client command (status, task, saved, nodes, models, projects, ask, exec, ssh, spending, updates, completion) and returns the process exit code.
@@ -356,12 +365,12 @@ func cliStatus(args []string, out, errOut io.Writer) int {
 	}
 	raw, err := c.getJSON("/api/state", &st)
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	var tasks []taskSummary
 	if _, err := c.getJSON("/api/tasks", &tasks); err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if cc.asJSON {
@@ -424,7 +433,7 @@ func cliTaskList(args []string, out, errOut io.Writer) int {
 	var tasks []taskSummary
 	raw, err := c.getJSON("/api/tasks", &tasks)
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if !*all && len(tasks) > 20 {
@@ -503,7 +512,7 @@ func cliTaskGet(args []string, out, errOut io.Writer) int {
 	var t cliTaskView
 	raw, err := c.getJSON("/api/tasks/"+url.PathEscape(id), &t)
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if cc.asJSON {
@@ -519,7 +528,7 @@ func cliTaskGet(args []string, out, errOut io.Writer) int {
 	}
 	if *files != "" {
 		if err := c.downloadFiles(id, *files); err != nil {
-			fmt.Fprintln(errOut, "error:", err)
+			fmt.Fprintln(errOut, "error:", explainErr(err))
 			return cliConnError
 		}
 		fmt.Fprintf(errOut, "files written to %s\n", *files)
@@ -672,7 +681,7 @@ func cliTaskRun(args []string, out, errOut io.Writer) int {
 	for _, f := range attach {
 		data, err := os.ReadFile(f)
 		if err != nil {
-			fmt.Fprintln(errOut, "error:", err)
+			fmt.Fprintln(errOut, "error:", explainErr(err))
 			return 2
 		}
 		fw, _ := mw.CreateFormFile("files", filepath.Base(f))
@@ -681,7 +690,7 @@ func cliTaskRun(args []string, out, errOut io.Writer) int {
 	mw.Close()
 	b, status, err := c.do("POST", "/api/tasks", &body, mw.FormDataContentType())
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if status/100 != 2 {
@@ -746,7 +755,7 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 			// a few failures in a row. A refused token or a missing task will not get better, so it stops at once.
 			failures++
 			if failures >= waitMaxFailures || code == 401 || code == 403 || code == 404 || time.Now().Add(poll).After(deadline) {
-				fmt.Fprintln(errOut, "error:", err)
+				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 			fmt.Fprintf(errOut, "%s: could not reach the controller (%v); retrying\n", time.Now().Format("15:04:05"), err)
@@ -779,7 +788,7 @@ func (c *cliClient) waitTask(id string, approve bool, timeout, poll time.Duratio
 			if approve && !approved {
 				approved = true
 				if b, code, err := c.do("POST", "/api/tasks/"+url.PathEscape(id)+"/approve", strings.NewReader("{}"), "application/json"); err != nil {
-					fmt.Fprintln(errOut, "error:", err)
+					fmt.Fprintln(errOut, "error:", explainErr(err))
 					return cliConnError
 				} else if code == 403 && t.HoldReason != "" {
 					// The controller decides: only a token made with "May approve held plans" gets past a hold.
@@ -859,7 +868,7 @@ func cliTaskAct(verb string, args []string, out, errOut io.Writer) int {
 	}
 	b, status, err := c.do("POST", "/api/tasks/"+url.PathEscape(id)+"/"+verb, strings.NewReader("{}"), "application/json")
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if status == 403 && verb == "approve" {

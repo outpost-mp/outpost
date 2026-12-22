@@ -54,7 +54,7 @@ func (c *Controller) readModelShape(ctx context.Context, m *ModelRec) (*ModelSha
 		}
 	}
 	if repo == "" || hf == "" {
-		return nil, errors.New("no model file to read")
+		return nil, errors.New("the model has no file to read: remove it and add it again")
 	}
 	return c.readShapeFromHF(ctx, repo, hf)
 }
@@ -72,7 +72,7 @@ func (c *Controller) readShapeFromHF(ctx context.Context, repo, hf string) (*Mod
 	}
 	defer resp.Body.Close() // closing early stops the download after the header
 	if resp.StatusCode != 200 && resp.StatusCode != 206 {
-		return nil, fmt.Errorf("%s: %s", srcName(base), resp.Status)
+		return nil, fmt.Errorf("%s: %s", srcName(base), httpSays(resp.StatusCode))
 	}
 	return gguf.ReadShape(resp.Body)
 }
@@ -93,7 +93,7 @@ func (c *Controller) fillModelShape(m *ModelRec) {
 	defer cancel()
 	s, err := c.readModelShape(ctx, m)
 	if err != nil {
-		log.Printf("model %s: could not read the GGUF header for the context estimate: %v", m.Name, err)
+		log.Printf("model %s: could not read the GGUF header for the context estimate: %v", m.Name, explainErr(err))
 		return
 	}
 	c.mu.Lock()

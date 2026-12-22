@@ -408,7 +408,7 @@ func (c *Controller) stashWork(s *Stash) {
 			// Its passages from an earlier index stay (stashIndexResource swaps
 			// them only when it has the new ones): dropping them here emptied
 			// the search in memory while passages.json still held them.
-			r.Status, r.Error = resFailed, err.Error()
+			r.Status, r.Error = resFailed, explainErr(err)
 		}
 		s.Updated = time.Now()
 		_ = s.saveLocked()
@@ -591,11 +591,11 @@ func (c *Controller) stashReindex(s *Stash) error {
 	go func() {
 		if redo {
 			if err := c.stashReembed(s); err != nil {
-				log.Printf("stash %s: re-index failed: %v", s.ID, err)
+				log.Printf("stash %s: re-index failed: %v", s.ID, explainErr(err))
 				s.mu.Lock()
 				for _, r := range s.Resources {
 					if r.Status == resIndexing {
-						r.Status, r.Error = resFailed, err.Error()
+						r.Status, r.Error = resFailed, explainErr(err)
 					}
 				}
 				_ = s.saveLocked()

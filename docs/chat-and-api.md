@@ -404,17 +404,63 @@ others) can use the cluster. Point them at:
 
 ```
 base URL:  https://192.0.2.10:8443/v1
-API key:   an API token from Settings → API tokens
-model:     auto   (or the name of a loaded model, from GET /v1/models)
+API key:   an API token from Settings → Security and tokens
+model:     auto   (or a model's name, from GET /v1/models)
 ```
 
 `POST /v1/chat/completions` supports streaming, `max_tokens`, `stop`, tools (tool calls stream as the model
 writes them, id and name first, then the arguments in pieces, so editors can show them live; a node that is
 still on an older version sends them in one piece at the end), image parts as `data:` URIs for vision models, and `reasoning_content`
-for thinking models (send `chat_template_kwargs: {"enable_thinking": false}`, as llama.cpp takes it, to ask a thinking model not to think). A model name that no ready node has loaded returns 404; when every node is busy a
+for thinking models (send `chat_template_kwargs: {"enable_thinking": false}`, as llama.cpp takes it, to ask a thinking model not to think). A model from your library that no node has loaded is loaded for the request, see
+[Models by name](#models-by-name); an unknown name returns 404. When every node is busy a
 request waits up to 2 minutes for a free slot, then returns 503. Choose **Chat only** when you create a
 token for a tool: such a token works on `/v1/` and nothing else. The controller's certificate is
 self-signed, so the tool must trust it (or use your own certificate, see [Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
+
+### Models by name
+
+Every API here (`/v1/chat/completions`, `/v1/responses`, the Anthropic and the Ollama one, and the MCP tool
+`ask_local_model`) takes `auto`, a loaded model, or any chat model in your library. A library model that no node has
+loaded is loaded first, by the [hands-off placement](cluster.md#model-placement-hands-off-models) rules: Placement is
+*Automatic*, the node is idle and allows it (*Let chat switch models here*, on by default), and a download is within the
+download limit. Making room by removing other models from a node's disk happens only for an admin's full access token,
+never for a Chat only one. A model that is loaded but busy is waited for, and may get [a second copy](#a-second-copy-of-a-busy-model);
+one whose node is paused, offline or outside its working hours can be loaded on another node.
+
+- **The first answer takes as long as the load**: seconds to minutes from a node's disk, longer with a download.
+  Nothing is sent until then, so raise your app's timeout, or load the model beforehand. If the app gives up, the load
+  goes on and the next request finds the model. Requests for the same model share one load.
+- **When it can't be loaded**, the error says why: 503 (529 on the Anthropic API) when trying later can help (the nodes
+  are busy or paused, or the node changed models in the last 10 minutes), 404 when it can't (it fits no node, is over the
+  download limit, or Placement is not Automatic), 502 (500 on the Anthropic API) when the load itself failed; the same model is then not
+  tried again for 2 minutes.
+- **Two apps naming two models** on a cluster with one suitable node will not swap back and forth: after a switch the
+  node keeps its model for 10 minutes and the other app gets 503. Use `auto` for both, or give each model its own node.
+- **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models
+  a request could load. On `/v1/models` each has `loaded` (true or false), and only loaded ones have `context_length`.
+  `/ollama/api/ps` shows only what is loaded. vLLM models are listed only while loaded, because they are loaded by hand.
+
+### A second copy of a busy model
+
+When every node that has a model is answering something, an API request waits for a free one, up to 2 minutes. If it has
+waited **15 seconds** and another node is idle, Outpost loads the same model there too. The request takes whichever node
+is free first, so a copy never makes it slower, and later requests are shared between them. This works for a named model and for
+`auto` (also the `claude-*` names Claude Code sends), where the strongest busy model that fits an idle node is copied.
+
+- **Where a copy goes:** a node with no model loaded, or one whose model was unloaded for being idle while another node
+  has that model too. A model that is in memory, or that no other node has, is never replaced. The node must allow it (*Let
+  chat switch models here*), have the memory free now, and be expected to reach its target speed (8 tokens per second unless
+  you set another in the Load dialog).
+- **Nothing is removed from a disk for a copy.** A node that has the model on its disk is used first. A download (or a
+  transfer from the controller or another node) must be within the download limit, and starts only after the request has
+  waited a minute.
+- **One at a time.** The cluster loads one copy, then waits 15 seconds to see whether it was enough. A copy that fails to
+  load is not tried again for 10 minutes. A sleeping node that already has the model is
+  woken instead; if it is not back within 30 seconds, a copy is loaded after all.
+- **Afterwards** the copy is an ordinary loaded model: it leaves memory when idle, and its node takes another model by the usual rules.
+  *Models → Ready models → Recent model changes* lists it as "second copy: every node with it was busy", with **Undo**.
+- **To turn it off** for a node, set its Model control to Manual; for the cluster, set Placement to *Ask first* or *Loaded
+  only* (requests then load no models at all). Chats and tasks use a copy once it is there but do not start one.
 
 ### Keep exact prompts (admins, off by default)
 
@@ -447,7 +493,7 @@ chat models: they have no *Load* button and are never picked for chat or tasks. 
 
 An AI agent can use the cluster as its model backend, so the computing happens on your nodes:
 
-1. Settings → API tokens → name it after the agent, choose **Chat only**, create, copy the token.
+1. Settings → Security and tokens → name it after the agent, choose **Chat only**, create, copy the token.
 2. In the agent's settings choose an OpenAI-compatible provider and enter the base URL
    (`https://<controller>:8443/v1`, also shown under API tokens), the token as API key, and the model
    `auto` (or a name from `GET /v1/models`).
@@ -537,7 +583,8 @@ Some tools only speak Claude's API or Ollama's. The same API tokens work for bot
 
 **Anthropic Messages API** at `https://<controller>:8443/anthropic` (the client adds `/v1/messages`;
 `/v1/messages` on the root works too). The token goes in `x-api-key` or `Authorization: Bearer`. Any
-model name starting with `claude-` means `auto`, so Claude Code works without changing its model names:
+model name starting with `claude-` means `auto`, so Claude Code works without changing its model names; other
+names work as in [Models by name](#models-by-name):
 
 ```
 ANTHROPIC_BASE_URL=https://192.0.2.10:8443/anthropic ANTHROPIC_AUTH_TOKEN=<token> ANTHROPIC_MODEL=auto claude
@@ -554,7 +601,7 @@ Claude Code sends a long system prompt and many tools, so only large local model
 
 **OpenAI Responses API** at `https://<controller>:8443/v1/responses`, for tools that speak only this newer API,
 such as OpenAI's Codex CLI. The same tokens as `/v1` (Chat only or Full access) and the same `model` names
-(`auto` or a loaded model). `instructions` and `input` (a string, or message, `function_call`,
+(`auto` or a [model's name](#models-by-name)). `instructions` and `input` (a string, or message, `function_call`,
 `function_call_output`, `custom_tool_call` and `custom_tool_call_output` items, with text and base64 image
 parts), `function` and `custom` tools, `tool_choice`, `max_output_tokens`, `temperature`, `top_p`,
 `text.format` (JSON object or JSON schema), `previous_response_id` and `store` (kept in controller memory for 24
@@ -571,8 +618,9 @@ file id are replaced by a short note, and there is no `GET` or `DELETE` of a sto
 
 **Ollama API** at `https://<controller>:8443/ollama`: `/api/chat` and `/api/generate` (streamed as
 newline-delimited JSON unless `"stream": false`, with `options` for temperature, top_p, seed, num_predict
-and stop, `format` for JSON output, images and tools), `/api/tags` and `/api/ps` (the loaded models plus
-`auto`), `/api/show` and `/api/version`. A `:latest` suffix is ignored. `pull`, `push`, `create`, `copy`
+and stop, `format` for JSON output, images and tools), `/api/tags` (loaded and loadable models plus `auto`, see [Models by name](#models-by-name)),
+`/api/ps` (only loaded ones), `/api/show` and `/api/version`. A `:latest` suffix is ignored. A request without a
+prompt or messages loads the model, as in Ollama; one with `keep_alive` 0 is accepted but unloads nothing. `pull`, `push`, `create`, `copy`
 and `delete` are refused, because models are managed on the Models page. The app must be able to send
 `Authorization: Bearer <token>`; Ollama itself has no sign-in, so apps that cannot add a header cannot use it.
 
@@ -624,7 +672,7 @@ An MCP-only token works on `/mcp` and nothing else; chat-only tokens do not work
 
 Outpost has no editor plugins. Editors that can talk to an MCP server or an OpenAI-compatible model
 already reach it with the two addresses above, so there is nothing extra to install or keep updated.
-Make two tokens in Settings → API tokens, one **MCP only** and one **Chat only**, or use one **Full
+Make two tokens in Settings → Security and tokens, one **MCP only** and one **Chat only**, or use one **Full
 access** token if you prefer (a Full access token is more than an editor needs). The examples use the
 example address `192.0.2.10`; take the real addresses from **Connect a tool**, which has Copy buttons.
 

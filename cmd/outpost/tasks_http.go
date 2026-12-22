@@ -143,7 +143,7 @@ func (c *Controller) handleListTasks(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	req, files, err := readCreateRequest(w, r)
 	if err != nil || strings.TrimSpace(req.Prompt) == "" {
-		msg := "describe the task"
+		msg := "write what the task should do first"
 		if err != nil {
 			msg = err.Error()
 		}
@@ -180,7 +180,7 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 		}
 	}
 	if req.Project != "" && (proj == nil || (owner != "" && c.projectAccess(owner, proj) == "")) {
-		return nil, 404, errors.New("no such project")
+		return nil, 404, errors.New(gone("project"))
 	}
 	if owner == "" && proj != nil {
 		owner = proj.Owner
@@ -228,11 +228,12 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	if req.CapUSD <= 0 {
 		req.CapUSD = set.DefaultCapUSD
 	}
-	if err := c.checkPlanner(req.Planner, req.ORModel); err != nil {
-		return nil, 409, err
-	}
+	// Permission first: an account without it is told so whether or not a key is saved.
 	if isCloudPlanner(req.Planner) && !c.userMayPay(owner) {
 		return nil, 403, errors.New("you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin")
+	}
+	if err := c.checkPlanner(req.Planner, req.ORModel); err != nil {
+		return nil, 409, err
 	}
 	if opt.Unattended && isCloudPlanner(req.Planner) {
 		return nil, 409, errors.New("a scheduled task must use a planner on your nodes, not a paid cloud planner")
@@ -415,7 +416,7 @@ func listRepo(dir string) []repoFile {
 func (c *Controller) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	workers, execs := c.workerCounts()
@@ -454,25 +455,25 @@ func mergeJSONObjects(a, b []byte) []byte {
 func (c *Controller) handleTaskFile(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	p, err := safeJoin(t.repoDir(), r.URL.Query().Get("path"))
 	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad path"})
+		writeJSON(w, 400, map[string]string{"error": "that path cannot be used: give one inside the folder, without .. parts"})
 		return
 	}
 	if q := r.URL.Query(); (q.Get("view") != "" || q.Get("text") != "") && q.Get("download") == "" { // the in-app viewer: media, document text
 
 		f, err := os.Open(p)
 		if err != nil {
-			writeJSON(w, 404, map[string]string{"error": "no such file"})
+			writeJSON(w, 404, map[string]string{"error": gone("file")})
 			return
 		}
 		defer f.Close()
 		st, err := f.Stat()
 		if err != nil || st.IsDir() {
-			writeJSON(w, 404, map[string]string{"error": "no such file"})
+			writeJSON(w, 404, map[string]string{"error": gone("file")})
 			return
 		}
 		if q.Get("text") != "" {
@@ -492,13 +493,13 @@ func (c *Controller) handleTaskFile(w http.ResponseWriter, r *http.Request) {
 func serveRepoFile(w http.ResponseWriter, r *http.Request, p string) {
 	f, err := os.Open(p)
 	if err != nil {
-		writeJSON(w, 404, map[string]string{"error": "no such file"})
+		writeJSON(w, 404, map[string]string{"error": gone("file")})
 		return
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || st.IsDir() {
-		writeJSON(w, 404, map[string]string{"error": "no such file"})
+		writeJSON(w, 404, map[string]string{"error": gone("file")})
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -515,7 +516,7 @@ func serveRepoFile(w http.ResponseWriter, r *http.Request, p string) {
 func (c *Controller) handleDownloadTask(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	if r.URL.Query().Get("artifacts") != "" { // source plus build outputs, streamed
@@ -659,7 +660,7 @@ func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	if req.ModelCapGB < 0 || req.ModelCapGB > 1<<20 {
@@ -735,7 +736,7 @@ func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	t.mu.Lock()
@@ -756,7 +757,7 @@ func (c *Controller) handleReplanTask(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	t.mu.Lock()
@@ -767,7 +768,7 @@ func (c *Controller) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	}
 	t.mu.Unlock()
 	if !active {
-		writeJSON(w, 409, map[string]string{"error": "task already finished"})
+		writeJSON(w, 409, map[string]string{"error": "the task has already finished, so there is nothing to stop"})
 		return
 	}
 	if cancel != nil {
@@ -782,7 +783,7 @@ func (c *Controller) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	c.mu.Lock()
@@ -802,7 +803,7 @@ const maxTaskTitle = 120
 func (c *Controller) handleTaskMeta(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {
@@ -812,18 +813,18 @@ func (c *Controller) handleTaskMeta(w http.ResponseWriter, r *http.Request) {
 		Group    *string `json:"group"` // sidebar group id; "" takes the task out of its group
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if req.Group != nil && *req.Group != "" && !c.groupExists(c.me(r).ID, *req.Group) {
-		writeJSON(w, 400, map[string]string{"error": "no such group"})
+		writeJSON(w, 400, map[string]string{"error": gone("group")})
 		return
 	}
 	var title string
 	if req.Title != nil {
 		title = strings.Join(strings.Fields(*req.Title), " ")
 		if title == "" {
-			writeJSON(w, 400, map[string]string{"error": "the name cannot be empty"})
+			writeJSON(w, 400, map[string]string{"error": "the name cannot be empty: type one"})
 			return
 		}
 		if r := []rune(title); len(r) > maxTaskTitle {
@@ -869,7 +870,7 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req)
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	if req.Planner != "" {
@@ -881,14 +882,14 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 			orModel = c.settings.OpenRouterModel
 			c.mu.Unlock()
 		}
-		if err := c.checkPlanner(req.Planner, orModel); err != nil {
-			writeJSON(w, 409, map[string]string{"error": err.Error()})
-			return
-		}
 		// The same rule as a new task: a paid planner needs the permission, for the person asking and for
-		// the task's owner (whose task spends).
+		// the task's owner (whose task spends). Checked before the planner itself, as there.
 		if isCloudPlanner(req.Planner) && !(c.userMayPay(c.me(r).ID) && c.userMayPay(owner)) {
 			writeJSON(w, 403, map[string]string{"error": "you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin"})
+			return
+		}
+		if err := c.checkPlanner(req.Planner, orModel); err != nil {
+			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
 		}
 	}

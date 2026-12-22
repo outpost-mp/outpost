@@ -48,7 +48,7 @@ func (c *Controller) fetchCatalogShapes() int {
 		s, err := c.readShapeFromHF(ctx, e.Repo, f)
 		cancel()
 		if err != nil {
-			log.Printf("catalog model %s: could not read its GGUF header: %v", e.ID, err)
+			log.Printf("catalog model %s: could not read its GGUF header: %v", e.ID, explainErr(err))
 			missing++
 			continue
 		}

@@ -144,7 +144,7 @@ func (c *Controller) projectChatRoutes(mux *http.ServeMux) {
 func (c *Controller) handleProjectFile(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	p.mu.Lock()
@@ -152,7 +152,7 @@ func (c *Controller) handleProjectFile(w http.ResponseWriter, r *http.Request) {
 	p.mu.Unlock()
 	fp, err := safeJoin(repo, r.URL.Query().Get("path"))
 	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad path"})
+		writeJSON(w, 400, map[string]string{"error": "that path cannot be used: give one inside the folder, without .. parts"})
 		return
 	}
 	serveRepoFile(w, r, fp)
@@ -164,7 +164,7 @@ func (c *Controller) handleProjectFile(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleProjectChat(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	var req struct {
@@ -172,7 +172,7 @@ func (c *Controller) handleProjectChat(w http.ResponseWriter, r *http.Request) {
 		Mode string `json:"mode"` // "" (ask) | task
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	text := strings.TrimSpace(req.Text)
@@ -259,7 +259,7 @@ func (c *Controller) startChatTask(ch *Chat, p *Project, q chatTaskReq, files []
 func (c *Controller) handleChatTask(w http.ResponseWriter, r *http.Request) {
 	ch := c.getChat(r.PathValue("id"))
 	if ch == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	ch.mu.Lock()
@@ -269,11 +269,11 @@ func (c *Controller) handleChatTask(w http.ResponseWriter, r *http.Request) {
 	if pid != "" {
 		p = c.getProject(pid)
 		if p == nil || !c.canUseProject(c.me(r), pid) {
-			writeJSON(w, 400, map[string]string{"error": "no such project"})
+			writeJSON(w, 400, map[string]string{"error": gone("project")})
 			return
 		}
 	} else if !owns(c.me(r).ID, ch.Owner) {
-		writeJSON(w, 404, map[string]string{"error": "no such chat"})
+		writeJSON(w, 404, map[string]string{"error": gone("chat")})
 		return
 	}
 	req, files, rerr := readChatTask(w, r)
@@ -312,7 +312,7 @@ func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
 	if req.ProjectID != "" && req.ProjectID != "inbox" { // no project (or the Inbox): a plain chat that starts an unfiled task
 		p = c.getProject(req.ProjectID)
 		if p == nil || !c.canUseProject(c.me(r), req.ProjectID) {
-			writeJSON(w, 404, map[string]string{"error": "no such project"})
+			writeJSON(w, 404, map[string]string{"error": gone("project")})
 			return
 		}
 	}
@@ -356,7 +356,7 @@ func (c *Controller) handleNewChatTask(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleProjectChatStop(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	if ch := c.projectConvChatFor(p, c.me(r).ID, false); ch != nil {
@@ -373,7 +373,7 @@ func (c *Controller) handleProjectChatStop(w http.ResponseWriter, r *http.Reques
 func (c *Controller) handleProjectChatClear(w http.ResponseWriter, r *http.Request) {
 	p := c.getProject(r.PathValue("id"))
 	if p == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such project"})
+		writeJSON(w, 404, map[string]string{"error": gone("project")})
 		return
 	}
 	ch := c.projectConvChatFor(p, c.me(r).ID, true) // a legacy chat.json is copied first, so it is cleared too
@@ -441,7 +441,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	}
 	planner, model, orModel, maxUSD, err := c.projectPlanner(p, uid)
 	if err != nil {
-		return ProjectChatMsg{Error: err.Error()}
+		return ProjectChatMsg{Error: explainErr(err)}
 	}
 	pc.mu.Lock()
 	hist := append([]ProjectChatMsg(nil), pc.Messages...)
@@ -501,7 +501,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 				return nil, err
 			}
 			if serr := c.recordSpendFor(planner, "projchat_"+p.ID, name+" · project chat", c.spendPlannerLabel(planner, model, orModel), resp); serr != nil {
-				log.Printf("project chat: could not save the spending ledger: %v", serr)
+				log.Printf("project chat: could not save the spending ledger: %v", explainErr(serr))
 			}
 			cost += resp.CostUSD
 			return resp, nil
@@ -596,7 +596,7 @@ func (c *Controller) answerProjectChat(ctx context.Context, p *Project, pc *proj
 	case errors.Is(ctx.Err(), context.Canceled):
 		return ProjectChatMsg{Who: who, Error: "stopped", Cost: cost, Reads: pr.Notes}
 	case err != nil:
-		return ProjectChatMsg{Who: who, Error: err.Error(), Cost: cost, Reads: pr.Notes}
+		return ProjectChatMsg{Who: who, Error: explainErr(err), Cost: cost, Reads: pr.Notes}
 	}
 	if ws.problem != "" {
 		pr.note(clip(ws.problemNote(), 120))
@@ -656,7 +656,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
 	if owner, _ := c.ownerAsk(chatID); owner != "" {
 		// decide.go: a sure pick of the routing model corrects the blocks, if its thread still exists for this person
-		if pk := c.takeRouteDecision(chatID, owner); pk != nil && (pk.threadID == "" || c.routeThreadOK(p, chatID, pk.threadID)) {
+		if pk := c.takeRouteDecision(chatID, owner); pk != nil && (pk.threadID == "" || c.routeThreadOK(p, chatID, pk.threadID)) && !c.routeSendStands(p, chatID, owner, sends) {
 			var note string
 			asks, threads, sends, note = applyRoutePick(pk, owner, asks, threads, sends)
 			if note != "" {
@@ -706,7 +706,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		ids, err := c.startProjectThreads(p, chatID, threads, tainted)
 		msg.Threads = ids
 		if err != nil {
-			msg.Error = joinNotes(msg.Error, "could not start a thread: "+err.Error())
+			msg.Error = joinNotes(msg.Error, "could not start a thread: "+explainErr(err))
 		}
 	}
 	if len(sends) > 0 {

@@ -249,7 +249,7 @@ func (n *Node) seedCache(dir string) {
 	src := filepath.Join(n.pkgStoreDir(), "npm", "_cacache", "content-v2")
 	if _, err := os.Stat(src); err == nil {
 		if err := copyTree(src, filepath.Join(dir, "npm", "_cacache", "content-v2")); err != nil {
-			log.Printf("package store: seeding npm cache: %v", err)
+			log.Printf("package store: seeding npm cache: %v", explainErr(err))
 		}
 	}
 }
@@ -313,7 +313,7 @@ func promoteGoModules(modCache, store string) int {
 			}
 			n, err := promoteGoVersion(p, filepath.Join(store, filepath.FromSlash(escPath), "@v"), modPath, escPath, ver, escVer)
 			if err != nil {
-				log.Printf("package store: %s@%s not kept: %v", modPath, ver, err)
+				log.Printf("package store: %s@%s not kept: %v", modPath, ver, explainErr(err))
 				if errors.Is(err, errSumDBDown) {
 					offline = true
 					return filepath.SkipAll
@@ -401,7 +401,7 @@ func sumLookup(escPath, escVer string) (map[string]string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("checksum database: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("checksum database: %s", httpSays(resp.StatusCode))
 	}
 	sums := map[string]string{}
 	sc := bufio.NewScanner(io.LimitReader(resp.Body, 64<<10))
@@ -712,6 +712,6 @@ func removeTree(p string) {
 		return nil
 	})
 	if err := os.RemoveAll(p); err != nil {
-		log.Printf("could not delete %s: %v", p, err)
+		log.Printf("could not delete %s: %v", p, explainErr(err))
 	}
 }

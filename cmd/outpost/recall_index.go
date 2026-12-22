@@ -465,7 +465,7 @@ func (c *Controller) recallIndexPass(ctx context.Context) (more bool) {
 		// the chat is still there: removeChat marks it deleted under ch.mu and then removes the file, so a file
 		// written around that moment is either removed by it or, seen deleted here, removed now.
 		if err := c.saveRecall(m.id, rv); err != nil {
-			log.Printf("chat %s: search index not saved: %v", m.id, err)
+			log.Printf("chat %s: search index not saved: %v", m.id, explainErr(err))
 		}
 		m.ch.mu.Lock()
 		gone := m.ch.deleted

@@ -24,7 +24,7 @@ type WorkHours struct {
 func parseHM(s string) (int, error) {
 	var h, m int
 	if _, err := fmt.Sscanf(strings.TrimSpace(s), "%d:%d", &h, &m); err != nil || h < 0 || h > 23 || m < 0 || m > 59 {
-		return 0, fmt.Errorf("%q is not a time like 22:00", s)
+		return 0, fmt.Errorf("%q is not a time: write it like 22:00", s)
 	}
 	return h*60 + m, nil
 }

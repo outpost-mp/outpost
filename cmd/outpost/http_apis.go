@@ -98,7 +98,7 @@ func (c *Controller) apiLoadLocked() {
 		if err := json.Unmarshal(b, &c.apis.items); err != nil {
 			c.apis.items = nil
 			_ = writeFileAtomic(c.apisPath()+".bad", b, 0o600)
-			log.Printf("http apis: %s cannot be read (%v); a copy is kept as http_apis.json.bad", c.apisPath(), err)
+			log.Printf("http apis: %s cannot be read (%v); a copy is kept as http_apis.json.bad", c.apisPath(), explainErr(err))
 		}
 	}
 }
@@ -313,7 +313,7 @@ func apiHeaderFor(kind, name, token string) (string, string, error) {
 func (c *Controller) apiSecrets(a *HTTPAPI) (header string, scrub []string, err error) {
 	header, err = c.decrypt(a.HeaderEnc)
 	if err != nil || header == "" {
-		return "", nil, errors.New("the token for this API cannot be read; save it again")
+		return "", nil, errors.New("the token for this API cannot be read: save it again under Settings → Connections")
 	}
 	tok, _ := c.decrypt(a.TokenEnc)
 	for _, s := range []string{header, tok, strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(header, "PVEAPIToken="), "token "))} {
@@ -547,7 +547,7 @@ func (c *Controller) apiCheckCert(ctx context.Context, id string) {
 		err = errors.New("the server sent no certificate")
 	}
 	if err != nil {
-		_, _ = c.apiUpdate(id, func(x *HTTPAPI) { x.Error = "could not read the certificate: " + err.Error() })
+		_, _ = c.apiUpdate(id, func(x *HTTPAPI) { x.Error = "could not read the certificate: " + explainErr(err) })
 		return
 	}
 	fp := certFingerprint(certs[0].Raw)
@@ -975,7 +975,7 @@ func (c *Controller) handleAddAPI(w http.ResponseWriter, r *http.Request) {
 		Token      string `json:"token"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	bad := func(msg string) { writeJSON(w, 400, map[string]string{"error": msg}) }
@@ -1045,12 +1045,12 @@ func (c *Controller) handleEditAPI(w http.ResponseWriter, r *http.Request) {
 		Token    *string `json:"token"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	cur := c.apiByID(r.PathValue("id"))
 	if cur == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such API"})
+		writeJSON(w, 404, map[string]string{"error": gone("API")})
 		return
 	}
 	var hEnc, tEnc string
@@ -1081,7 +1081,7 @@ func (c *Controller) handleEditAPI(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case a == nil:
-		writeJSON(w, 404, map[string]string{"error": "no such API"})
+		writeJSON(w, 404, map[string]string{"error": gone("API")})
 	case err != nil:
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 	default:
@@ -1097,7 +1097,7 @@ func (c *Controller) handleEditAPI(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleCheckAPI(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if c.apiByID(id) == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such API"})
+		writeJSON(w, 404, map[string]string{"error": gone("API")})
 		return
 	}
 	c.apiCheckCert(r.Context(), id)
@@ -1110,7 +1110,7 @@ func (c *Controller) handleTrustAPI(w http.ResponseWriter, r *http.Request) {
 		Fingerprint string `json:"fingerprint"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	want := apiFPPlain(req.Fingerprint)
@@ -1122,7 +1122,7 @@ func (c *Controller) handleTrustAPI(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case a == nil:
-		writeJSON(w, 404, map[string]string{"error": "no such API"})
+		writeJSON(w, 404, map[string]string{"error": gone("API")})
 	case !ok:
 		writeJSON(w, 409, map[string]string{"error": "the server's certificate changed since it was shown; check it again"})
 	case err != nil:
@@ -1148,7 +1148,7 @@ func (c *Controller) handleTestAPI(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	a := c.apiByID(id)
 	if a == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such API"})
+		writeJSON(w, 404, map[string]string{"error": gone("API")})
 		return
 	}
 	p := apiTestPath(a.Kind)
@@ -1180,7 +1180,7 @@ func (c *Controller) handleTestAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	if a == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such API"})
+		writeJSON(w, 404, map[string]string{"error": gone("API")})
 		return
 	}
 	writeJSON(w, 200, apiViewOf(a))
@@ -1203,7 +1203,7 @@ func (c *Controller) handleDeleteAPI(w http.ResponseWriter, r *http.Request) {
 	c.apis.mu.Unlock()
 	switch {
 	case name == "":
-		writeJSON(w, 404, map[string]string{"error": "no such API"})
+		writeJSON(w, 404, map[string]string{"error": gone("API")})
 	case err != nil:
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 	default:

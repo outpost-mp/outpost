@@ -2,8 +2,8 @@ package main
 
 // Ollama-compatible API under /ollama/api/...: chat, generate, tags, show,
 // version and ps, for apps that only know Ollama. Point them at
-// https://<controller>:8443/ollama. Models are the ones loaded on nodes
-// (plus "auto"); pull, push, create and delete are refused because models
+// https://<controller>:8443/ollama. Models are the ones loaded on nodes,
+// "auto", and library models Outpost loads when a request names them; pull, push, create and delete are refused because models
 // are managed on the Models page. Streaming is newline-delimited JSON as
 // Ollama sends it. Auth is an API token like the other APIs, so the app must
 // be able to send an Authorization header.
@@ -22,7 +22,7 @@ func (c *Controller) ollamaRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /ollama/api/chat", c.apiCORS(c.authAPI(c.handleOllamaChat)))
 	mux.HandleFunc("POST /ollama/api/generate", c.apiCORS(c.authAPI(c.handleOllamaGenerate)))
 	mux.HandleFunc("GET /ollama/api/tags", c.apiCORS(c.authAPI(c.handleOllamaTags)))
-	mux.HandleFunc("GET /ollama/api/ps", c.apiCORS(c.authAPI(c.handleOllamaTags)))
+	mux.HandleFunc("GET /ollama/api/ps", c.apiCORS(c.authAPI(c.handleOllamaPs)))
 	mux.HandleFunc("POST /ollama/api/show", c.apiCORS(c.authAPI(c.handleOllamaShow)))
 	mux.HandleFunc("GET /ollama/api/version", c.apiCORS(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"version": "0.6.0"}) // an Ollama version clients accept; this is not Outpost's version
@@ -75,6 +75,8 @@ type ollamaReq struct {
 	Options  ollamaOptions   `json:"options"`
 	Tools    []ToolDef       `json:"tools"`
 	Format   json.RawMessage `json:"format"`
+
+	KeepAlive json.RawMessage `json:"keep_alive"` // read only to tell an unload request (0) from a load request
 }
 
 func (req *ollamaReq) streaming() bool { return req.Stream == nil || *req.Stream } // Ollama streams by default
@@ -153,8 +155,9 @@ func (c *Controller) ollamaRun(w http.ResponseWriter, r *http.Request, chat bool
 		ollamaError(w, 400, "bad JSON: "+err.Error())
 		return
 	}
-	if !chat && req.Prompt == "" && len(req.Images) == 0 { // an empty generate only loads the model in Ollama
-		writeJSON(w, 200, map[string]any{"model": req.Model, "created_at": time.Now().UTC(), "response": "", "done": true, "done_reason": "load"})
+	mayRemove := c.apiMayRemove(r)
+	if (chat && len(req.Messages) == 0) || (!chat && req.Prompt == "" && len(req.Images) == 0) {
+		c.ollamaLoadOnly(w, r, &req, chat, mayRemove)
 		return
 	}
 	spec, err := req.spec(chat)
@@ -162,7 +165,7 @@ func (c *Controller) ollamaRun(w http.ResponseWriter, r *http.Request, chat bool
 		ollamaError(w, 400, err.Error())
 		return
 	}
-	run, code, err := c.apiAcquire(r.Context(), req.Model)
+	run, code, err := c.apiAcquire(r.Context(), req.Model, mayRemove)
 	if err != nil {
 		if r.Context().Err() == nil {
 			ollamaError(w, code, err.Error())
@@ -211,7 +214,7 @@ func (c *Controller) ollamaRun(w http.ResponseWriter, r *http.Request, chat bool
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		ollamaError(w, 500, "streaming not supported")
+		ollamaError(w, 500, "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost")
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
@@ -240,11 +243,48 @@ func (c *Controller) ollamaRun(w http.ResponseWriter, r *http.Request, chat bool
 	fl.Flush()
 }
 
-func (c *Controller) handleOllamaTags(w http.ResponseWriter, r *http.Request) {
+// ollamaLoadOnly answers a request without a prompt, which in Ollama only loads
+// the model (apps send one to warm it up), or unloads it with keep_alive 0.
+// Unloading is Outpost's own business, so that is accepted and ignored.
+func (c *Controller) ollamaLoadOnly(w http.ResponseWriter, r *http.Request, req *ollamaReq, chat, mayRemove bool) {
+	reason := "load"
+	switch strings.Trim(string(req.KeepAlive), `"`) {
+	case "0", "0s", "0m", "0h":
+		reason = "unload"
+	default:
+		if code, err := c.apiPreload(r.Context(), req.Model, mayRemove); err != nil {
+			if r.Context().Err() == nil {
+				ollamaError(w, code, err.Error())
+			}
+			return
+		}
+	}
+	m := map[string]any{"model": req.Model, "created_at": time.Now().UTC(), "done": true, "done_reason": reason}
+	if chat {
+		m["message"] = map[string]any{"role": "assistant", "content": ""}
+	} else {
+		m["response"] = ""
+	}
+	writeJSON(w, 200, m)
+}
+
+func (c *Controller) handleOllamaTags(w http.ResponseWriter, r *http.Request) { c.ollamaList(w, false) }
+
+// handleOllamaPs lists only what is loaded now, as Ollama does.
+func (c *Controller) handleOllamaPs(w http.ResponseWriter, r *http.Request) { c.ollamaList(w, true) }
+
+func (c *Controller) ollamaList(w http.ResponseWriter, loadedOnly bool) {
 	models := []map[string]any{}
 	now := time.Now().UTC()
-	for _, id := range c.v1ModelIDs() {
-		models = append(models, map[string]any{"name": id, "model": id, "modified_at": now, "size": 0, "digest": "",
+	for _, m := range c.apiModels() {
+		if loadedOnly && !m.Loaded {
+			continue
+		}
+		mod := m.Added.UTC()
+		if m.Added.IsZero() {
+			mod = now
+		}
+		models = append(models, map[string]any{"name": m.ID, "model": m.ID, "modified_at": mod, "size": m.Bytes, "digest": "",
 			"details": map[string]any{"format": "gguf", "family": "", "parameter_size": "", "quantization_level": ""}})
 	}
 	writeJSON(w, 200, map[string]any{"models": models})
@@ -257,14 +297,18 @@ func (c *Controller) handleOllamaShow(w http.ResponseWriter, r *http.Request) {
 	}
 	json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req)
 	m := c.apiModelAlias(firstNonEmpty(req.Model, req.Name))
-	for _, id := range c.v1ModelIDs() {
-		if id == m || (m == "" && id == "auto") {
+	for _, am := range c.apiModels() {
+		if am.ID == m || (m == "" && am.ID == "auto") {
+			caps := []string{"completion", "tools"}
+			if am.Vision {
+				caps = append(caps, "vision")
+			}
 			writeJSON(w, 200, map[string]any{"modelfile": "", "parameters": "", "template": "",
 				"details":      map[string]any{"format": "gguf"},
 				"model_info":   map[string]any{},
-				"capabilities": []string{"completion", "tools"}})
+				"capabilities": caps})
 			return
 		}
 	}
-	ollamaError(w, 404, "model '"+m+"' not found: no ready node has it loaded")
+	ollamaError(w, 404, "model '"+m+"' not found: no ready node has it loaded, and Outpost cannot load it from the library")
 }

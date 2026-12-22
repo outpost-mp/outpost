@@ -2,9 +2,10 @@ package main
 
 // OpenAI-compatible API (idea 15): GET /v1/models and POST /v1/chat/completions
 // on the controller, so editors and tools (Continue, aider, Open WebUI) can use
-// the cluster. Requests need an API token (Settings → API tokens); a token made
+// the cluster. Requests need an API token (Settings → Security and tokens); a token made
 // as "chat only" works here and nowhere else. "model" is a model loaded on a
-// node, or "auto" for the strongest free node. Like chat, a request only takes
+// node, a library model Outpost can load for the request (api_models.go), or
+// "auto" for the strongest free node. Like chat, a request only takes
 // a free node slot and waits up to apiWait for one, so it never interrupts
 // task work.
 
@@ -14,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 )
@@ -35,7 +35,7 @@ func (c *Controller) openAIRoutes(mux *http.ServeMux) {
 
 // oaiError writes an error in the OpenAI shape.
 func oaiError(w http.ResponseWriter, status int, typ, msg string) {
-	writeJSON(w, status, map[string]any{"error": map[string]any{"message": msg, "type": typ, "code": nil}})
+	writeJSON(w, status, map[string]any{"error": map[string]any{"message": advised(msg), "type": typ, "code": nil}})
 }
 
 // authAPI accepts a signed-in browser session or any API token, including chat-only ones.
@@ -57,30 +57,11 @@ func (c *Controller) authAPI(h http.HandlerFunc) http.HandlerFunc {
 		}
 		c.mu.Unlock()
 		if !ok {
-			oaiError(w, 401, "invalid_request_error", "missing or unknown API token (create one under Settings → API tokens)")
+			oaiError(w, 401, "invalid_request_error", "missing or unknown API token (create one under Settings → Security and tokens)")
 			return
 		}
 		h(w, r)
 	}
-}
-
-// v1ModelIDs lists the models loaded and ready on online nodes, plus "auto".
-func (c *Controller) v1ModelIDs() []string {
-	seen := map[string]bool{}
-	for _, id := range c.workerNodes() {
-		c.mu.Lock()
-		if hb := c.lastHB[id]; hb != nil && hb.LoadedModel != "" {
-			seen[hb.LoadedModel] = true
-		}
-		c.mu.Unlock()
-	}
-	out := []string{"auto"}
-	var names []string
-	for m := range seen {
-		names = append(names, m)
-	}
-	sort.Strings(names)
-	return append(out, names...)
 }
 
 func (c *Controller) handleV1Models(w http.ResponseWriter, r *http.Request) {
@@ -93,10 +74,14 @@ func (c *Controller) handleV1Models(w http.ResponseWriter, r *http.Request) {
 		ctx[m.Model] = max(ctx[m.Model], m.Ctx)
 		ctx["auto"] = max(ctx["auto"], m.Ctx)
 	}
-	for _, id := range c.v1ModelIDs() {
-		e := map[string]any{"id": id, "object": "model", "created": now, "owned_by": "outpost"}
-		if n := ctx[id]; n > 0 {
+	// "loaded" says whether a node has the model ready now; a request naming one that is not loads it first.
+	for _, m := range c.apiModels() {
+		e := map[string]any{"id": m.ID, "object": "model", "created": now, "owned_by": "outpost"}
+		if n := ctx[m.ID]; n > 0 {
 			e["context_length"] = n
+		}
+		if m.ID != "auto" {
+			e["loaded"] = m.Loaded
 		}
 		data = append(data, e)
 	}
@@ -117,13 +102,13 @@ func (c *Controller) handleV1Models(w http.ResponseWriter, r *http.Request) {
 // handleV1Model answers GET /v1/models/{id} (some clients probe a model before using it).
 func (c *Controller) handleV1Model(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	for _, m := range c.v1ModelIDs() {
-		if m == id {
-			writeJSON(w, 200, map[string]any{"id": m, "object": "model", "created": time.Now().Unix(), "owned_by": "outpost"})
+	for _, m := range c.apiModels() {
+		if m.ID == id {
+			writeJSON(w, 200, map[string]any{"id": id, "object": "model", "created": time.Now().Unix(), "owned_by": "outpost"})
 			return
 		}
 	}
-	oaiError(w, 404, "invalid_request_error", "no ready node has "+id+" loaded")
+	oaiError(w, 404, "invalid_request_error", "no ready node has "+id+" loaded, and Outpost cannot load it from the library")
 }
 
 // v1Message accepts content as a string or as a list of parts (text only;
@@ -284,10 +269,13 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	if want == "auto" || want == "" {
 		want = ""
 	}
-	if err := c.ensureModelReady(r.Context(), want); err != nil && r.Context().Err() != nil {
+	if err := c.ensureModelReady(r.Context(), want, c.apiMayRemove(r)); err != nil {
+		if r.Context().Err() == nil {
+			oaiError(w, loadErrCode(err), "server_error", err.Error())
+		}
 		return
 	}
-	node, err := c.acquireModelNode(r.Context(), "auto", want, apiWait)
+	node, err := c.acquireAPINode(r.Context(), want)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -329,7 +317,7 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		oaiError(w, 500, "server_error", "streaming not supported")
+		oaiError(w, 500, "server_error", "this connection cannot stream the answer: ask without streaming, or check the proxy in front of Outpost")
 		return
 	}
 	// The node's streamed text arrives through the live hub under a key of its own.

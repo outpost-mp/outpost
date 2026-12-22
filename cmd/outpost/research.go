@@ -124,7 +124,7 @@ func (c *Controller) runResearch(ctx context.Context, st *researchState, hist []
 			}
 			return msg
 		}
-		msg.Error = err.Error()
+		msg.Error = explainErr(err)
 		return msg
 	}
 

@@ -117,7 +117,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", explainErr(err))
 		os.Exit(1)
 	}
 }
@@ -212,7 +212,7 @@ func pinnedTLS(fingerprint string) *tls.Config {
 		InsecureSkipVerify: true, // replaced by the pin check below
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 			if len(raw) == 0 {
-				return errors.New("no server certificate")
+				return errors.New("the server showed no certificate: check that the address is an Outpost controller")
 			}
 			if certFingerprint(raw[0]) != want && !handoffLeadsTo(want, raw) {
 				return fmt.Errorf("controller certificate fingerprint mismatch (got %s); if you replaced the controller's certificate, run: outpost repin --fingerprint %s", certFingerprint(raw[0]), certFingerprint(raw[0]))

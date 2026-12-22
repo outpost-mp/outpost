@@ -24,7 +24,7 @@ import (
 func (c *Controller) handleRerunPlan(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {
@@ -206,7 +206,7 @@ func cleanEditedPlan(cur, in *Plan) (*Plan, error) {
 func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {
@@ -215,7 +215,7 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		CapUSD float64 `json:"cap_usd"`
 	}
 	if err := readJSONBody(w, r, &req); err != nil || req.Plan == nil {
-		writeJSON(w, 400, map[string]string{"error": "send the plan"})
+		writeJSON(w, 400, map[string]string{"error": "the plan is missing from the request: reload the page and save it again"})
 		return
 	}
 	t.mu.Lock()

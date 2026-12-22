@@ -251,7 +251,7 @@ func (c *Controller) ensureGo(ctx context.Context, goos, goarch string) (*GoRec,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("go.dev: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("go.dev: %s", httpSays(resp.StatusCode))
 	}
 	var rels []goRelease
 	if err := json.NewDecoder(resp.Body).Decode(&rels); err != nil {
@@ -272,7 +272,7 @@ func (c *Controller) ensureGo(ctx context.Context, goos, goarch string) (*GoRec,
 	}
 	if !strings.EqualFold(sum, rec.SHA256) {
 		os.Remove(dst)
-		return nil, fmt.Errorf("%s failed its SHA-256 check", rec.Archive)
+		return nil, fmt.Errorf("%s failed its SHA-256 check, so it was thrown away: try again", rec.Archive)
 	}
 	// Keep only the newest archive for each platform.
 	entries, _ := os.ReadDir(dir)
@@ -324,7 +324,7 @@ func (c *Controller) installToolchainOn(ctx context.Context, id, tool string, li
 	}
 	rec, err := c.ensureToolArchive(ctx, tool, hello.OS, hello.Arch)
 	if err != nil {
-		c.setNodeOp(id, OpStatus{Op: "toolchain", Target: tool, State: "failed", Error: err.Error()})
+		c.setNodeOp(id, OpStatus{Op: "toolchain", Target: tool, State: "failed", Error: explainErr(err)})
 		return err
 	}
 	return nc.send("toolchain.install", ToolInstall{Tool: tool, Version: rec.Version, Archive: rec.Archive, SHA256: rec.SHA256, Bytes: rec.Bytes})
@@ -339,7 +339,7 @@ func (c *Controller) handleInstallToolchain(w http.ResponseWriter, r *http.Reque
 		Libs bool   `json:"libs"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req) != nil || req.Tool == "" {
-		writeJSON(w, 400, map[string]string{"error": "tool required"})
+		writeJSON(w, 400, map[string]string{"error": "name the tool to install"})
 		return
 	}
 	if installableTools[req.Tool] == "" {
@@ -352,18 +352,18 @@ func (c *Controller) handleInstallToolchain(w http.ResponseWriter, r *http.Reque
 	c.mu.Unlock()
 	switch {
 	case n == nil:
-		writeJSON(w, 404, map[string]string{"error": "no such node"})
+		writeJSON(w, 404, map[string]string{"error": gone("node")})
 		return
 	case nc == nil:
-		writeJSON(w, 409, map[string]string{"error": "node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	case !exec:
-		writeJSON(w, 409, map[string]string{"error": "enable exec on this node first"})
+		writeJSON(w, 409, map[string]string{"error": "this node does not allow commands: turn on Allow commands in its details on the Nodes page first"})
 		return
 	}
 	go func() {
 		if err := c.installToolchainOn(context.Background(), id, req.Tool, req.Libs); err != nil {
-			c.setNodeOp(id, OpStatus{Op: "toolchain", Target: req.Tool, State: "failed", Error: err.Error()})
+			c.setNodeOp(id, OpStatus{Op: "toolchain", Target: req.Tool, State: "failed", Error: explainErr(err)})
 		}
 	}()
 	writeJSON(w, 202, map[string]bool{"ok": true})

@@ -293,7 +293,7 @@ func (c *Controller) authWith(h http.HandlerFunc, allowToken bool) http.HandlerF
 		}
 		c.mu.Unlock()
 		if !ok {
-			writeJSON(w, 401, map[string]string{"error": "login required"})
+			writeJSON(w, 401, map[string]string{"error": msgSignIn})
 			return
 		}
 		c.withUser(r, who)
@@ -332,7 +332,7 @@ func (c *Controller) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if who == nil {
 		c.auditAs("", req.Name, ip, "login.fail", "")
 		time.Sleep(500 * time.Millisecond)
-		writeJSON(w, 401, map[string]string{"error": "wrong name or password"})
+		writeJSON(w, 401, map[string]string{"error": "wrong name or password: check both and try again"})
 		return
 	}
 	c.mu.Lock()

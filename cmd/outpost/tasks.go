@@ -236,7 +236,7 @@ func (t *Task) saveLocked() {
 	}
 	b, err := json.MarshalIndent(t, "", "  ")
 	if err != nil {
-		log.Printf("task %s: save failed, keeping the last saved copy: %v", t.ID, err)
+		log.Printf("task %s: save failed, keeping the last saved copy: %v", t.ID, explainErr(err))
 		return
 	}
 	err = writeFileAtomicBackup(filepath.Join(t.dir, "task.json"), b, 0o600)
@@ -249,7 +249,7 @@ func (t *Task) saveLocked() {
 		}
 	}
 	if err != nil {
-		log.Printf("task %s: save failed: %v", t.ID, err)
+		log.Printf("task %s could not be saved: %v", t.ID, explainErr(err))
 	}
 }
 

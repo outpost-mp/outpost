@@ -98,7 +98,7 @@ type nodeConn struct {
 
 func (nc *nodeConn) send(typ string, body any) error {
 	if nc.conn == nil {
-		return errors.New("node connection is not open")
+		return errors.New("node connection is not open: it may be restarting, so try again in a minute")
 	}
 	b, err := newEnvelope(typ, body)
 	if err != nil {
@@ -238,6 +238,10 @@ type Controller struct {
 	chats       map[string]*Chat         // chat.go, guarded by chatMu
 	chatSw      chatSwitchState          // model switching for chat (chat_switch.go)
 	place       placementState           // model placement log (placement.go)
+	apiLoads    map[string]*apiLoad      // loads API requests started, by model (api_models.go)
+	apiFails    map[string]apiFail       // models whose load just failed for an API request
+	copies      copyState                // second copies of busy models (api_copies.go)
+	placing     map[string]*placing      // automatic loads under way, by node (chat_switch.go)
 	chatMu      sync.Mutex
 	recallIx    recallIndex       // chat vectors for meaning search (recall_index.go)
 	memRide     memRide           // models whose memory question cannot follow a chat prompt with tools (memory.go)
@@ -313,7 +317,7 @@ func runController(args []string) error {
 		// Exit with the "quit" code: the service unit does not restart on it (RestartPreventExitStatus), so the
 		// message is read once instead of scrolling past every 3 seconds.
 		fmt.Fprintln(os.Stderr, "outpost: "+err.Error())
-		log.Printf("refusing to start: %v", err)
+		log.Printf("refusing to start: %v", explainErr(err))
 		// Under the Windows launcher 75 would mean "start the newest copy again" (a tight loop), so use its quit code.
 		os.Exit(quitCode())
 	}

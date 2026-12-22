@@ -102,7 +102,7 @@ func ggufSampler(sh *ModelShape) *Sampler {
 func (c *Controller) handleSetModelSampling(w http.ResponseWriter, r *http.Request) {
 	var req Sampler
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if msg := req.valid(); msg != "" {
@@ -113,7 +113,7 @@ func (c *Controller) handleSetModelSampling(w http.ResponseWriter, r *http.Reque
 	defer c.mu.Unlock()
 	m, ok := c.models[r.PathValue("name")]
 	if !ok {
-		writeJSON(w, 404, map[string]string{"error": "no such model"})
+		writeJSON(w, 404, map[string]string{"error": gone("model")})
 		return
 	}
 	if req.empty() {

@@ -449,7 +449,7 @@ func (c *Controller) planEmptyNode(need, only string, anyKind bool) *chatLoadPla
 		if !n.chatSwitchOn() || c.conns[id] == nil || n.Hello == nil || hb == nil || hb.LoadedModel != "" {
 			continue
 		}
-		if hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now) {
+		if hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now) {
 			continue
 		}
 		p, _ := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "")
@@ -476,68 +476,6 @@ func (c *Controller) placementLoop(ctx context.Context) {
 			c.fillLineup(ctx)
 		}
 	}
-}
-
-// ensureModelReady makes sure a library model named by an API client is loaded
-// somewhere, loading it on an idle node in auto mode instead of answering 404.
-// It returns nil when a node has it (or nothing can be done: the caller then
-// gets the usual error).
-func (c *Controller) ensureModelReady(ctx context.Context, model string) error {
-	if model == "" {
-		return nil
-	}
-	c.mu.Lock()
-	if placementMode(c.settings) != placeAuto {
-		c.mu.Unlock()
-		return nil
-	}
-	for id := range c.nodes {
-		if hb := c.lastHB[id]; hb != nil && hb.LoadedModel == model {
-			c.mu.Unlock()
-			return nil
-		}
-	}
-	m := c.models[model]
-	ready := m != nil && m.Status == "ready"
-	c.mu.Unlock()
-	if !ready {
-		return nil
-	}
-	plan := c.planNamedModel(model)
-	if plan == nil || (plan.Download && plan.Bytes > placementAutoBytes(c.currentSettings())) {
-		return nil
-	}
-	plan.Why = "asked for through the API"
-	return c.runChatLoad(ctx, plan)
-}
-
-// planNamedModel finds an idle, allowed node that can load a specific model.
-func (c *Controller) planNamedModel(model string) *chatLoadPlan {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now()
-	helpers := c.helperNodesLocked()
-	var best *chatLoadPlan
-	for id, n := range c.nodes {
-		hb := c.lastHB[id]
-		if !n.chatSwitchOn() || c.conns[id] == nil || n.Hello == nil || hb == nil || hb.Engine != "" {
-			continue
-		}
-		if hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now) {
-			continue
-		}
-		if hb.LoadedModel != "" && now.Sub(c.chatSw.switchedAt(id)) < chatSwitchCool {
-			continue
-		}
-		p, _ := c.planOnNodeFilter(id, n, hb, "", model, true)
-		if p == nil {
-			continue
-		}
-		if best == nil || p.class < best.class || (p.class == best.class && p.Bytes < best.Bytes) {
-			best = p
-		}
-	}
-	return best
 }
 
 // ---- HTTP ----
@@ -589,7 +527,7 @@ func (c *Controller) handleSavePlacement(w http.ResponseWriter, r *http.Request)
 			ok = ok || rc.Role == role
 		}
 		if !ok || (rc.Keep != "" && rc.Keep != "always" && rc.Keep != "demand") {
-			writeJSON(w, 400, map[string]string{"error": "unknown role or keep value"})
+			writeJSON(w, 400, map[string]string{"error": "unknown role or keep value: reload the page, or check the API call against the docs"})
 			return
 		}
 		if len(rc.Fallbacks) > roleMaxFallbacks {

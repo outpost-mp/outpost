@@ -58,7 +58,7 @@ func (c *Controller) redoByPlanner(ctx context.Context, t *Task, spec PlanSubtas
 		end := time.Now()
 		st.Ended = &end
 		if err != nil {
-			st.Status, st.Error = "failed", err.Error()
+			st.Status, st.Error = "failed", explainErr(err)
 		} else {
 			st.Status, st.ByPlanner, st.Error = "done", true, ""
 		}
@@ -73,7 +73,7 @@ func (c *Controller) redoByPlanner(ctx context.Context, t *Task, spec PlanSubtas
 func (c *Controller) handleRedoSubtask(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {
@@ -82,7 +82,7 @@ func (c *Controller) handleRedoSubtask(w http.ResponseWriter, r *http.Request) {
 		CapUSD float64 `json:"cap_usd"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad request"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	req.Node, req.Note = strings.TrimSpace(req.Node), strings.TrimSpace(req.Note)
@@ -94,7 +94,7 @@ func (c *Controller) handleRedoSubtask(w http.ResponseWriter, r *http.Request) {
 		_, known := c.nodes[req.Node]
 		c.mu.Unlock()
 		if !known {
-			writeJSON(w, 400, map[string]string{"error": "unknown node"})
+			writeJSON(w, 400, map[string]string{"error": gone("node")})
 			return
 		}
 	}
@@ -120,7 +120,7 @@ func (c *Controller) handleRedoSubtask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "stop the task or wait for it to finish first"})
 		return
 	case !ok || spec == nil || st == nil:
-		writeJSON(w, 404, map[string]string{"error": "no such subtask in the approved plan"})
+		writeJSON(w, 404, map[string]string{"error": gone("subtask in the approved plan")})
 		return
 	case spec.Kind == "investigate":
 		writeJSON(w, 409, map[string]string{"error": "investigate steps cannot be redone on their own"})

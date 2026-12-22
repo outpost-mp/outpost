@@ -16,6 +16,9 @@ It does that once untimed and then three times, and keeps the middle value of ea
 | `prompt_tps` | Prompt tokens read per second: the long prompt divided by `ttft_s`. A little lower than llama.cpp's own figure, because it includes the way there and back. |
 | `gen_tps` | Answer tokens written per second, up to 128 of them. |
 
+The two first-word times seem to move in steps of about 0.1 s, and the load time in steps of 0.25 s, so small changes do not show on
+a very small model.
+
 Each prompt starts with a new random code, so nothing comes from the prompt cache.
 
 ## Run it
@@ -34,8 +37,8 @@ By hand:
 OUTPOST_LAB_URL=https://192.0.2.10:8443 OUTPOST_LAB_TOKEN=... OUTPOST_LAB_FINGERPRINT=... \
 OUTPOST_LAB_STAGES=benchmark OUTPOST_LAB_BENCH_NODES=mynode OUTPOST_LAB_BENCH_MODEL=mymodel python3 testing/lab_smoke.py
 ```
-The other variables are at the top of `testing/lab_bench.py`. A small model takes a few minutes; a big one on a slow
-node can take half an hour (both estimated). A node is left out, with the reason, when it is busy, paused, in a memory pool or runs vLLM, and
+The other variables are at the top of `testing/lab_bench.py`. A 0.5B model took 2 minutes; a big one on a slow
+node can take half an hour (estimated). A node is left out, with the reason, when it is busy, paused, in a memory pool or runs vLLM, and
 when another online node has the same model loaded (the answer could come from that one).
 
 ## Save the result
@@ -65,7 +68,7 @@ Every run compares itself with the committed history and **fails when a node got
 
 It compares with the middle of the last five results (a sudden drop) and of the first five (many small drops that add up).
 A node that looks slower is measured a second time, and only counts when it is slower both times. These limits are
-estimates from a few runs of one speed study, not from a long history; adjust them in `METRICS` in
+estimates: two runs back to back on an idle node agreed to within 0.03%, but there is no long history yet; adjust them in `METRICS` in
 `testing/bench_history.py` if they cry wolf.
 
 When a slowdown is real: the `outpost` and `llama` columns say which of the two changed. When it is accepted (a

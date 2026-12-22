@@ -315,7 +315,7 @@ async function uploadModel() {
         } catch (e) { if (e.name === 'AbortError') throw e; throw new Error('The connection dropped. Choose the same file again to continue from where it stopped.'); }
         const body = await res.json().catch(() => ({}));
         if (res.status === 409 && typeof body.have === 'number') { have[i] = body.have; continue; } // the controller has a different amount: continue from there
-        if (!res.ok) throw new Error(body.error || res.statusText);
+        if (!res.ok) throw new Error(failText(res, body));
         have[i] = body.have;
         const done = have.reduce((a, b) => a + b, 0), rate = (done - had0) / Math.max(1, (Date.now() - t0) / 1000);
         upStatus(`<div class="prog"><span>Uploading ${esc(f.name)}: ${bytes(done)} of ${bytes(total)} · ${bytes(rate)}/s</span>${bar(100 * done / total, 'good')}</div>`);

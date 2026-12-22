@@ -29,7 +29,7 @@ var reTitle = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 func fetchURLDoc(ctx context.Context, raw string, allowPrivate bool, maxBytes int64) (string, []byte, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return "", nil, errors.New("not an http(s) link")
+		return "", nil, errors.New("not a web link: it must start with http:// or https://")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*webTimeout)
 	defer cancel()
@@ -50,7 +50,7 @@ func fetchURLDoc(ctx context.Context, raw string, allowPrivate bool, maxBytes in
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", nil, fmt.Errorf("the link answered HTTP %d", resp.StatusCode)
+		return "", nil, fmt.Errorf("the link answered %s", httpSays(resp.StatusCode))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {

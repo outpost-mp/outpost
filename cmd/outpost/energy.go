@@ -103,7 +103,7 @@ func (c *Controller) saveEnergy() {
 		err = writeFileAtomic(c.energyPath(), b, 0o600)
 	}
 	if err != nil {
-		log.Printf("saving energy.json: %v", err)
+		log.Printf("could not save energy.json; the electricity totals since the last save are lost at a restart: %v", explainErr(err))
 	}
 }
 

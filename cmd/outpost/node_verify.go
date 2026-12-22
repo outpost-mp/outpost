@@ -138,12 +138,12 @@ func (n *Node) verifyModel(name string) error {
 		}
 		sum, size, err := fileSHA256(filepath.Join(dir, f.Path))
 		if err == nil && (!strings.EqualFold(sum, f.SHA256) || (f.Bytes > 0 && size != f.Bytes)) {
-			err = fmt.Errorf("%s does not match its recorded SHA-256 (corrupt on disk)", f.Path)
+			err = fmt.Errorf("%s does not match its recorded SHA-256: the file on disk is damaged, and if it happens again check the disk", f.Path)
 		}
 		if err != nil {
 			n.markVerified(name, false)
 			os.RemoveAll(dir)
-			log.Printf("model %s failed its re-check and was deleted: %v", name, err)
+			log.Printf("model %s failed its re-check and was deleted: %v", name, explainErr(err))
 			n.opStatus("model.verify", name, "failed", 0, 0, err.Error()+"; the model was deleted, load it again to fetch a fresh copy")
 			n.resendHello()
 			return err
@@ -163,7 +163,7 @@ func (n *Node) verifyModelsBackground() {
 			continue // protected: loaded or copying; load() checks before start
 		}
 		if err := n.verifyModel(mi.Name); err != nil {
-			log.Printf("background verify %s: %v", mi.Name, err)
+			log.Printf("model %s could not be checked in the background: %v", mi.Name, explainErr(err))
 		}
 	}
 }

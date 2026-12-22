@@ -263,9 +263,9 @@ $('logs-copy').onclick = () => { copyText($('logs-out').textContent); toast('Cop
 $('dg-download').onclick = async () => {
   const b = $('dg-download'); b.disabled = true; toast('Collecting diagnostics…', 8000);
   try {
-    const r = await fetch('/api/diagnostics', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+    const r = await send('/api/diagnostics', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ node_logs: $('dg-node').checked, tray_logs: $('dg-tray').checked, prompts: $('dg-prompts').checked }) });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+    if (!r.ok) throw new Error(failText(r, await r.json().catch(() => null)));
     const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob());
     a.download = (r.headers.get('Content-Disposition') || '').split('filename=')[1]?.replace(/"/g, '') || 'outpost-diagnostics.zip'; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10e3);

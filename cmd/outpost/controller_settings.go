@@ -153,7 +153,7 @@ func (c *Controller) migrateModelCopies() {
 	}
 	c.settings.ModelCopiesAsked = true
 	if err := c.saveSettingsLocked(); err != nil {
-		log.Printf("settings: %v", err)
+		log.Printf("settings: %v", explainErr(err))
 	}
 }
 
@@ -407,7 +407,7 @@ func (c *Controller) handleSaveSettings(w http.ResponseWriter, r *http.Request) 
 		Sandbox          *string        `json:"sandbox"`          // off | basic | strict
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	if req.ModelSource != nil {

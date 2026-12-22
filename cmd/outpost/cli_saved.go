@@ -83,7 +83,7 @@ func cliSavedList(args []string, out, errOut io.Writer) int {
 	var list []cliSaved
 	raw, err := c.getJSON("/api/templates", &list)
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if cc.asJSON {
@@ -125,19 +125,19 @@ func cliSavedRun(args []string, out, errOut io.Writer) int {
 	if _, err := c.getJSON("/api/templates", &list); err == nil {
 		s, err := findSaved(list, pos[0])
 		if err != nil {
-			fmt.Fprintln(errOut, "error:", err)
+			fmt.Fprintln(errOut, "error:", explainErr(err))
 			return cliFailed
 		}
 		id = s.ID
 	} else if !strings.HasPrefix(id, "tpl") {
 		// A run-only token cannot list saved tasks; it must be given the ID (shown in the web UI and by saved list).
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		fmt.Fprintln(errOut, "a Run saved tasks token cannot look names up: pass the saved task's ID (it starts with tpl)")
 		return cliConnError
 	}
 	b, status, err := c.do("POST", "/api/templates/"+url.PathEscape(id)+"/run", strings.NewReader("{}"), "application/json")
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if status/100 != 2 {
@@ -189,7 +189,7 @@ func (c *cliClient) waitSaved(tplID, taskID string, timeout, poll time.Duration,
 		if err != nil {
 			failures++
 			if failures >= waitMaxFailures || code == 401 || code == 403 || code == 404 || code == 409 {
-				fmt.Fprintln(errOut, "error:", err)
+				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 			time.Sleep(poll)
@@ -261,7 +261,7 @@ func cliTaskLogs(args []string, out, errOut io.Writer) int {
 		_, err := c.getJSON("/api/tasks/"+url.PathEscape(pos[0]), &t)
 		if err != nil {
 			if failures++; !*follow || failures >= waitMaxFailures {
-				fmt.Fprintln(errOut, "error:", err)
+				fmt.Fprintln(errOut, "error:", explainErr(err))
 				return cliConnError
 			}
 			time.Sleep(*poll)
@@ -308,7 +308,7 @@ func cliTaskAnswer(args []string, out, errOut io.Writer) int {
 	id, answers := pos[0], pos[1:]
 	var t cliTaskView
 	if _, err := c.getJSON("/api/tasks/"+url.PathEscape(id), &t); err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	var path string
@@ -352,7 +352,7 @@ func cliTaskAnswer(args []string, out, errOut io.Writer) int {
 	b, _ := json.Marshal(body)
 	rb, status, err := c.do("POST", "/api/tasks/"+url.PathEscape(id)+path, strings.NewReader(string(b)), "application/json")
 	if err != nil {
-		fmt.Fprintln(errOut, "error:", err)
+		fmt.Fprintln(errOut, "error:", explainErr(err))
 		return cliConnError
 	}
 	if status/100 != 2 {

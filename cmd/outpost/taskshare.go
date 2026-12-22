@@ -121,7 +121,7 @@ type shareView struct {
 func (c *Controller) handleListShares(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if c.getTask(id) == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	out := []shareView{}
@@ -139,7 +139,7 @@ func (c *Controller) handleListShares(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
-		writeJSON(w, 404, map[string]string{"error": "no such task"})
+		writeJSON(w, 404, map[string]string{"error": gone("task")})
 		return
 	}
 	var req struct {
@@ -159,7 +159,7 @@ func (c *Controller) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 	t.mu.Unlock()
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
-		writeJSON(w, 500, map[string]string{"error": "no randomness available"})
+		writeJSON(w, 500, map[string]string{"error": "the system gave no random numbers, so nothing safe could be made: try again, and restart the machine if it repeats"})
 		return
 	}
 	token := shareTokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
@@ -205,7 +205,7 @@ func (c *Controller) handleRevokeShare(w http.ResponseWriter, r *http.Request) {
 	}
 	c.shareMu.Unlock()
 	if !found {
-		writeJSON(w, 404, map[string]string{"error": "no such link"})
+		writeJSON(w, 404, map[string]string{"error": gone("link")})
 		return
 	}
 	c.audit(r, "share.revoke", taskID)
@@ -248,10 +248,11 @@ func (c *Controller) shareLookup(token string, countView bool) *Task {
 		for _, s := range c.shares {
 			if s.ID == found.ID {
 				s.Views++
-				if s.LastUsed == nil || now.Sub(*s.LastUsed) > time.Minute {
+				save := s.LastUsed == nil || now.Sub(*s.LastUsed) > time.Minute
+				s.LastUsed = &now
+				if save {
 					c.saveSharesLocked() // views are counted every time but saved at most once a minute
 				}
-				s.LastUsed = &now
 			}
 		}
 		c.shareMu.Unlock()

@@ -79,12 +79,12 @@ func (c *Controller) handleTLSInfo(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Cert, Key string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]string{"error": "bad json"})
+		writeJSON(w, 400, map[string]string{"error": msgBadRequest})
 		return
 	}
 	cert, err := tls.X509KeyPair([]byte(req.Cert), []byte(req.Key))
 	if err != nil {
-		writeJSON(w, 400, map[string]string{"error": "certificate and key do not match or are not PEM: " + err.Error()})
+		writeJSON(w, 400, map[string]string{"error": "the certificate and key do not match or are not PEM: " + err.Error()})
 		return
 	}
 	leaf, err := x509.ParseCertificate(cert.Certificate[0])
@@ -122,7 +122,7 @@ func (c *Controller) handleSetTLS(w http.ResponseWriter, r *http.Request) {
 			h, err = makeHandoff(base[0], signer, newFP)
 		}
 		if !ok || err != nil {
-			log.Printf("certificate swap: no handoff could be signed (%v); nodes that are offline will need `outpost repin`", err)
+			log.Printf("certificate swap: no handoff could be signed (%v); nodes that are offline will need `outpost repin`", explainErr(err))
 		} else {
 			extras = append(append(append(extras, prev...), base[0]), h)
 			if over := len(extras) - 2*maxHandoffs; over > 0 {
