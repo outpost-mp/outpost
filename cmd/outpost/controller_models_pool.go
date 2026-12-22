@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,7 +32,7 @@ func (c *Controller) installRuntimeOn(ctx context.Context, id, build string) err
 	if !offline && errors.As(err, &refused) {
 		// When this node was trying a newer build, the trial is over. Only when the node had the build
 		// and it did not run there: a download that failed says nothing about the build.
-		c.settledFailNode(id, err.Error())
+		c.settledFailNode(id, refused.variant, err.Error())
 	}
 	c.mu.Lock()
 	var have *RuntimeInfo
@@ -51,7 +52,10 @@ func (c *Controller) installRuntimeOn(ctx context.Context, id, build string) err
 
 // buildRefused marks an install error that says something about the build: the node had it and it did
 // not install or start there. A fetch or transfer that failed is not one.
-type buildRefused struct{ error }
+type buildRefused struct {
+	error
+	variant string
+}
 
 func (b *buildRefused) Unwrap() error { return b.error }
 
@@ -68,10 +72,10 @@ func nodeRefusedBuild(err error) bool {
 }
 
 func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (err error) {
-	refused := false
+	refused, variant := false, ""
 	defer func() {
 		if err != nil && refused {
-			err = &buildRefused{err}
+			err = &buildRefused{err, variant}
 		}
 	}()
 	c.mu.Lock()
@@ -85,7 +89,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 		return fmt.Errorf("%s is offline", c.nodeLabel(id))
 	}
 	hello.CUDABlocked = c.cudaBlocked(id)
-	variant, _ := nodeVariant(&hello)
+	variant, _ = nodeVariant(&hello)
 	if variant == "" {
 		return fmt.Errorf("no llama.cpp build for %s/%s", hello.OS, hello.Arch)
 	}
@@ -100,6 +104,9 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 		pick = func() string {
 			b := c.runtimeCeiling(id, variant)
 			pin := c.llamaPin()
+			if pin != "" && isCompatVariant(variant) {
+				pin = c.compatPin(ctx, pin, variant, hello.Runtime.buildOn(variant))
+			}
 			if pin == "" {
 				// No pin: the settled build (llama_settled.go), or the newest for a model that needs it.
 				pin = c.settledTarget(ctx, id, variant, hello.Runtime.buildOn(variant))
@@ -121,6 +128,16 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 			// No Metal build published for this llama.cpp release yet: use the CPU one.
 			log.Printf("%s: no Metal build of llama.cpp available (%v); using the CPU compatible build", c.nodeLabel(id), err)
 			variant = "macos-x64-compat"
+			if !explicit {
+				build = pick()
+			}
+			continue
+		}
+		var none *noBuildError
+		if errors.As(err, &none) && isCompatVariant(variant) && !explicit && build != "" && hello.Runtime == nil {
+			// The settled compatible build is no longer published and this node has nothing to run: take the newest.
+			log.Printf("%s: %v; using the newest compatible build", c.nodeLabel(id), err)
+			build = ""
 			continue
 		}
 		if err != nil && variant == "win-x64-cuda" {
@@ -215,11 +232,24 @@ func compatReason(h *Hello) string {
 	return "glibc " + h.Glibc + " is older than the 2.38 it needs"
 }
 
+// compatPin is what a build held in Settings means for a node on a compatible build. A tag such as b6789 has no
+// compatible build, so the node stays on the build it has, or, when it has none ("" here), takes the settled one.
+// A tag that does have a compatible build is used as it is.
+func (c *Controller) compatPin(ctx context.Context, pin, variant, cur string) string {
+	if versionTagRe.MatchString(pin) {
+		return pin
+	}
+	if rels, err := c.latestReleases(ctx, false); err == nil {
+		if name, _, _ := assetFor(rels, variant, pin); name != "" {
+			return pin
+		}
+	}
+	return cur
+}
+
 // poolBuild picks one llama.cpp build that all pool members can run.
 func (c *Controller) poolBuild(ctx context.Context, members []string) (string, error) {
-	if pin := c.llamaPin(); pin != "" {
-		return pin, nil // Settings hold every node to one build
-	}
+	pin := c.llamaPin()
 	var variants []string
 	seen := map[string]bool{}
 	c.mu.Lock()
@@ -236,6 +266,18 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 		}
 	}
 	c.mu.Unlock()
+	if len(variants) == 0 {
+		return "", errors.New("no llama.cpp build exists for the machines in this pool")
+	}
+	compat := 0
+	for _, v := range variants {
+		if isCompatVariant(v) {
+			compat++
+		}
+	}
+	if pin != "" && (compat == 0 || versionTagRe.MatchString(pin)) {
+		return pin, nil // Settings hold every node to one build
+	}
 	rels, err := c.latestReleases(ctx, false)
 	if err != nil {
 		// Offline: use the build the controller already has, if all variants share it.
@@ -251,29 +293,72 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 		}
 		return b, nil
 	}
+	if compat > 0 {
+		if pin != "" && c.releaseHasAll(ctx, rels, variants, pin, false) {
+			return pin, nil
+		}
+		mixed := compat < len(variants)
+		if pin != "" && mixed {
+			return "", fmt.Errorf("the llama.cpp build held in Settings (%s) has no file for all of: %s, so these nodes cannot share a model", pin, strings.Join(variants, ", "))
+		}
+		return c.compatPoolBuild(ctx, rels, variants, mixed)
+	}
 	b := commonBuild(rels, variants)
-	// The pool shares the settled build (a week old, so usually past the recent list: ensureRuntimeBuild
-	// asks for it by name) unless it is in the list and one of the variants has no binary in it.
-	if sb := c.settledPoolBuild(members, b); sb != "" {
-		listed, all := false, true
-		for _, r := range rels {
-			if r.TagName == sb {
-				listed = true
-				for _, v := range variants {
-					if name, _, _ := assetFor([]ghRelease{r}, v, sb); name == "" {
-						all = false
-					}
-				}
-			}
-		}
-		if !listed || all {
-			return sb, nil
-		}
+	// The pool shares the settled build (a week old, so usually past the recent list: it is then looked up by
+	// name) unless one of the variants has no binary in it.
+	if sb := c.settledPoolBuild(variants[0], rels, b); sb != "" && c.releaseHasAll(ctx, rels, variants, sb, true) {
+		return sb, nil
 	}
 	if b == "" {
 		return "", fmt.Errorf("no recent llama.cpp release has builds for all of: %s", strings.Join(variants, ", "))
 	}
 	return b, nil
+}
+
+// compatPoolBuild picks the build for a pool with nodes on Outpost's compatible builds. mixed says that other
+// nodes are in it too: they share a build only when one llama.cpp tag has files for both, which is rare.
+func (c *Controller) compatPoolBuild(ctx context.Context, rels []ghRelease, variants []string, mixed bool) (string, error) {
+	var usable []ghRelease // without the builds that already failed a trial on one of these variants
+	for _, r := range rels {
+		if !slices.ContainsFunc(variants, func(v string) bool { return c.settledFailed(v, r.TagName) }) {
+			usable = append(usable, r)
+		}
+	}
+	b := commonBuild(usable, variants)
+	if mixed {
+		if b == "" {
+			return "", fmt.Errorf("these nodes cannot share a model: every node in a pool must run the same llama.cpp build, and no build has files for all of: %s. A node that needs Outpost's compatible build (an Intel Mac without AVX2, or Linux arm64 with a glibc below %s) can only pool with others that need it", strings.Join(variants, ", "), upstreamGlibcArm64)
+		}
+		return b, nil
+	}
+	if sb := c.settledPoolBuild(variants[0], rels, b); sb != "" && c.releaseHasAll(ctx, rels, variants, sb, b == "") {
+		return sb, nil
+	}
+	if b == "" {
+		return "", fmt.Errorf("no compatible llama.cpp build is published for all of: %s", strings.Join(variants, ", "))
+	}
+	return b, nil
+}
+
+// releaseHasAll says whether the llama.cpp release build has a file for every one of variants. A release past
+// the recent list is looked up by name; when that fails the answer is unknown.
+func (c *Controller) releaseHasAll(ctx context.Context, rels []ghRelease, variants []string, build string, unknown bool) bool {
+	repo := c.llamaRepo()
+	if !slices.ContainsFunc(variants, func(v string) bool { return c.keptRec(v, build, repo) == nil }) {
+		return true // all of them are on the controller already
+	}
+	if !slices.ContainsFunc(rels, func(r ghRelease) bool { return r.TagName == build }) {
+		tag := build
+		if isCompatVariant(variants[0]) {
+			repo, tag = compatRepo(), compatTagPrefix+build
+		}
+		r, err := c.releaseByTag(ctx, repo, tag)
+		if err != nil {
+			return unknown
+		}
+		rels = []ghRelease{{TagName: build, Assets: r.Assets}}
+	}
+	return !slices.ContainsFunc(variants, func(v string) bool { name, _, _ := assetFor(rels, v, build); return name == "" })
 }
 
 func hostOf(addr string) string {

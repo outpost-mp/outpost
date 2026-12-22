@@ -124,10 +124,10 @@ func TestSettledTrialSurvivesFetchFailure(t *testing.T) {
 	// A refusal ends the trial through installRuntimeOn's check.
 	c = newC()
 	var refused *buildRefused
-	if err := error(&buildRefused{errors.New("x")}); !errors.As(err, &refused) {
+	if err := error(&buildRefused{errors.New("x"), variant}); !errors.As(err, &refused) {
 		t.Fatal("buildRefused is not found by errors.As")
 	}
-	c.settledFailNode("a", "it did not run")
+	c.settledFailNode("a", variant, "it did not run")
 	if st := c.rtCache.st; st.Trial != "" || st.Failed["b300"] == "" {
 		t.Fatalf("a refused build stayed on trial: %+v", st)
 	}

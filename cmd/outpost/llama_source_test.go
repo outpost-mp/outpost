@@ -87,10 +87,10 @@ func TestLlamaRepoFollowsSettings(t *testing.T) {
 	if err != nil || rels[0].TagName != "f9" {
 		t.Fatalf("custom repo: %+v %v", rels, err)
 	}
-	if r, err := c.releaseByTag(ctx, "b5"); err != nil || r.TagName != "b5" || len(r.Assets) != 1 {
+	if r, err := c.releaseByTag(ctx, c.llamaRepo(), "b5"); err != nil || r.TagName != "b5" || len(r.Assets) != 1 {
 		t.Fatalf("by tag: %+v %v", r, err)
 	}
-	if _, err := c.releaseByTag(ctx, "b404"); err == nil || !strings.Contains(err.Error(), "acme/fork") {
+	if _, err := c.releaseByTag(ctx, c.llamaRepo(), "b404"); err == nil || !strings.Contains(err.Error(), "acme/fork") {
 		t.Fatalf("a missing tag should name the repository: %v", err)
 	}
 }

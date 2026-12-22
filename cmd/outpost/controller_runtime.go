@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -265,8 +266,8 @@ func (c *Controller) latestReleases(ctx context.Context, force bool) ([]ghReleas
 }
 
 // releaseByTag fetches one release, for a pinned build that has scrolled out of the recent list.
-func (c *Controller) releaseByTag(ctx context.Context, tag string) (ghRelease, error) {
-	req, _ := http.NewRequestWithContext(ctx, "GET", c.ghAPIBase()+"/repos/"+c.llamaRepo()+"/releases/tags/"+url.PathEscape(tag), nil)
+func (c *Controller) releaseByTag(ctx context.Context, repo, tag string) (ghRelease, error) {
+	req, _ := http.NewRequestWithContext(ctx, "GET", c.ghAPIBase()+"/repos/"+repo+"/releases/tags/"+url.PathEscape(tag), nil)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "outpost/"+Version)
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
@@ -275,7 +276,7 @@ func (c *Controller) releaseByTag(ctx context.Context, tag string) (ghRelease, e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 404 {
-		return ghRelease{}, fmt.Errorf("%s has no release %s", c.llamaRepo(), tag)
+		return ghRelease{}, fmt.Errorf("%s has no release %s", repo, tag)
 	}
 	if resp.StatusCode != 200 {
 		return ghRelease{}, fmt.Errorf("GitHub: %s", resp.Status)
@@ -317,13 +318,25 @@ func compatRepo() string {
 // fetchCompatReleases lists the compatible builds. A failure here only means nodes that need a
 // compatible build cannot get one yet; upstream builds are unaffected, so it returns nothing.
 func (c *Controller) fetchCompatReleases(ctx context.Context, base string) []ghRelease {
-	compat, err := fetchGHReleases(ctx, base+"/repos/"+compatRepo()+"/releases?per_page=50")
-	if err != nil {
-		log.Printf("compatible llama.cpp builds: %v", err)
-		return nil
+	// They share the list with Outpost's own releases, several a day, so the newest one can be past the first page.
+	for page := 1; page <= 3; page++ {
+		rels, err := fetchGHReleases(ctx, fmt.Sprintf("%s/repos/%s/releases?per_page=100&page=%d", base, compatRepo(), page))
+		if err != nil {
+			log.Printf("compatible llama.cpp builds: %v", err)
+			return nil
+		}
+		if slices.ContainsFunc(rels, func(r ghRelease) bool { return strings.HasPrefix(r.TagName, compatTagPrefix) && len(r.Assets) > 0 }) {
+			return rels
+		}
+		if len(rels) < 100 {
+			break
+		}
 	}
-	return compat
+	return nil
 }
+
+// compatTagPrefix comes before the llama.cpp tag in the name of a compatible build's release.
+const compatTagPrefix = "llama-compat-"
 
 // mergeCompat adds the compatible builds to the matching upstream releases, so every
 // later lookup (newest, older, common build) treats them as one more asset of that release.
@@ -334,7 +347,7 @@ func (c *Controller) fetchCompatReleases(ctx context.Context, base string) []ghR
 func mergeCompat(rels, compat []ghRelease) []ghRelease {
 	merged := map[string]bool{}
 	for _, r := range compat { // newest first, as GitHub lists them
-		t, ok := strings.CutPrefix(r.TagName, "llama-compat-")
+		t, ok := strings.CutPrefix(r.TagName, compatTagPrefix)
 		if !ok || len(r.Assets) == 0 {
 			continue
 		}
@@ -453,6 +466,13 @@ func commonBuild(rels []ghRelease, variants []string) string {
 	return ""
 }
 
+// noBuildError says that a llama.cpp release has no file for a variant.
+type noBuildError struct{ build, variant string }
+
+func (e *noBuildError) Error() string {
+	return fmt.Sprintf("llama.cpp %s has no %s build", e.build, e.variant)
+}
+
 // ensureRuntimeBuild makes sure a build for variant is on the controller: the
 // given build, or the newest one when build is "".
 func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild string) (*RuntimeRec, error) {
@@ -497,13 +517,17 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 		build = wantBuild
 		name, url, size = assetFor(rels, variant, wantBuild)
 		if name == "" { // an older tag than the recent list reaches: ask for it by name
-			if r, err := c.releaseByTag(ctx, wantBuild); err == nil {
-				rels = mergeCompat(append(append([]ghRelease(nil), rels...), r), c.fetchCompatReleases(ctx, c.ghAPIBase()))
-				name, url, size = assetFor(rels, variant, wantBuild)
+			if isCompatVariant(variant) {
+				if r, err := c.releaseByTag(ctx, compatRepo(), compatTagPrefix+wantBuild); err == nil {
+					rels = []ghRelease{{TagName: wantBuild, Assets: r.Assets}}
+				}
+			} else if r, err := c.releaseByTag(ctx, repo, wantBuild); err == nil {
+				rels = append(append([]ghRelease(nil), rels...), r)
 			}
+			name, url, size = assetFor(rels, variant, wantBuild)
 		}
 		if name == "" {
-			return nil, fmt.Errorf("llama.cpp %s has no %s build", wantBuild, variant)
+			return nil, &noBuildError{wantBuild, variant}
 		}
 	}
 	if build == "" {
