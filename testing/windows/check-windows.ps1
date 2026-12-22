@@ -8,8 +8,9 @@
 # It runs every check it can by itself (service, folder permissions, firewall, Defender, node.log), then
 # asks you to do the few things only a person can (tray icon, Quit and Start, a web-UI update) and checks
 # the result of each. It ends with a PASS/FAIL summary and writes a report file to paste back.
-# It changes nothing on the machine, except that "Quit" and "Start" are done by you in the tray, and the
-# optional second-account probe starts one short PowerShell as that account.
+# It changes nothing on the machine, except that "Quit" and "Start" are done by you in the tray, the
+# optional second-account probe starts one short PowerShell as that account, and -ThrowawayAccount makes a
+# standard local account for a few seconds and removes it again (see Test-ThrowawayAccount).
 #
 # Not run on a real Windows PC when written: expect a wrong guess or two, and send the report back.
 # Keep this file plain ASCII: Windows PowerShell 5.1 reads a file without a byte-order mark as ANSI.
@@ -19,6 +20,7 @@ param(
     [string]$DataDir = 'C:\ProgramData\outpost',      # where the node is installed
     [string]$Controller = '',                           # controller address (host or host:8443): also tests reaching it
     [string]$SecondAccount = '',                        # a standard (non-admin) local account name: tests the folder lock as that person
+    [switch]$ThrowawayAccount,                          # make a standard local account, test the folder lock as it, remove it (works with -NoPrompts and as SYSTEM)
     [string]$RepoPath = '',                             # a checkout of the repository: also runs the Windows job-object go tests
     [switch]$NoPrompts,                                 # no questions: only the checks that need nobody
     [switch]$Reboot,                                    # write a marker and restart the PC in 60 seconds; run again with -AfterReboot
@@ -206,6 +208,133 @@ exit (64 + `$c)
     if ($code -band 2) { Add-Result 'FAIL' "$SecondAccount can create files in the agent folder" } else { Add-Result 'PASS' "$SecondAccount cannot create files in the agent folder" }
     if ($code -band 4) { Add-Result 'FAIL' "$SecondAccount can open node.json" } else { Add-Result 'PASS' "$SecondAccount cannot open node.json" }
     if ($code -band 8) { Add-Result 'FAIL' "$SecondAccount cannot read control.json (the tray needs it)" } else { Add-Result 'PASS' "$SecondAccount can read control.json" }
+}
+
+# The same probe with nobody to type a password (the lab runner): makes a standard local account with a random
+# password that is never printed or stored, signs in as it inside this process (LogonUser, then the probes run
+# while impersonating it, so Windows checks every file call against that account), and removes the account.
+# No program is started as the account and no profile folder is made, so it also works when this script runs
+# as SYSTEM, where Start-Process -Credential does not. The account is a member of Users only.
+#
+# Control checks, so a pass means something: the account must be able to create a folder in C:\ProgramData
+# (what every local account may do by default, and why the node folder needs its own lock), must not be an
+# administrator, and the probes must have run under its name.
+$ProbeAccountNote = 'Outpost folder-lock probe (temporary, safe to delete)'
+
+function Remove-ProbeAccounts {
+    foreach ($u in @(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Description -eq $ProbeAccountNote })) {
+        try { Remove-LocalUser -SID $u.SID -ErrorAction Stop } catch { Add-Result 'WARN' 'Throwaway account removed' ('could not remove ' + $u.Name + ': ' + $_.Exception.Message + ' (remove it by hand: Remove-LocalUser ' + $u.Name + ')') }
+    }
+}
+
+function Test-ThrowawayAccount {
+    if (-not (Test-Admin)) { Add-Result 'SKIP' 'Throwaway account probe' 'needs an Administrator PowerShell (it makes and removes a local account)'; return }
+    if (-not (Get-Command New-LocalUser -ErrorAction SilentlyContinue)) { Add-Result 'SKIP' 'Throwaway account probe' 'this Windows has no New-LocalUser command'; return }
+    Remove-ProbeAccounts   # one left behind by a run that was cut off
+    if (-not ('OutpostLockProbe' -as [type])) {
+        try {
+            Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+public static class OutpostLockProbe {
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool LogonUser(string user, string domain, string password, int type, int provider, out IntPtr token);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr h);
+
+    static bool CanCreate(string dir) {
+        string f = Path.Combine(dir, "probe-" + Guid.NewGuid().ToString("N") + ".txt");
+        try { File.WriteAllText(f, "x"); } catch { return false; }
+        try { File.Delete(f); } catch { }
+        return true;
+    }
+    static bool CanRead(string file) {
+        try { using (FileStream s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) { s.ReadByte(); } return true; } catch { return false; }
+    }
+    static bool CanMakeFolder(string parent) {
+        string d = Path.Combine(parent, "outpost-probe-" + Guid.NewGuid().ToString("N"));
+        try { Directory.CreateDirectory(d); } catch { return false; }
+        try { Directory.Delete(d); } catch { }
+        return true;
+    }
+
+    // Returns "who|admin|bits" or "error|<text>". bits: 1 created a file in dataDir, 2 created one in agentDir,
+    // 4 opened node.json, 8 could NOT read control.json, 16 could NOT create a folder in programData (the control),
+    // 32 created a file in nodeDir.
+    public static string Run(string user, string password, string dataDir, string nodeDir, string agentDir, string programData) {
+        IntPtr token = IntPtr.Zero;
+        // 2 = an interactive sign-in, the same kind as a person at the PC. Where this PC's policy does not let
+        // ordinary accounts sign in at the desktop (Windows error 1385), 3 = a network sign-in: the same
+        // account and groups for file rules, without the "signed in at this PC" group.
+        if (!LogonUser(user, ".", password, 2, 0, out token)) {
+            int first = Marshal.GetLastWin32Error();
+            if (first != 1385 || !LogonUser(user, ".", password, 3, 0, out token)) {
+                return "error|sign-in as " + user + " failed, Windows error " + first;
+            }
+        }
+        try {
+            using (WindowsIdentity id = new WindowsIdentity(token))
+            using (WindowsImpersonationContext ctx = id.Impersonate()) {
+                try {
+                    string who = WindowsIdentity.GetCurrent().Name;
+                    bool admin = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+                    int bits = 0;
+                    if (CanCreate(dataDir)) bits |= 1;
+                    if (CanCreate(agentDir)) bits |= 2;
+                    if (CanRead(Path.Combine(nodeDir, "node.json"))) bits |= 4;
+                    if (!CanRead(Path.Combine(nodeDir, "control.json"))) bits |= 8;
+                    if (!CanMakeFolder(programData)) bits |= 16;
+                    if (CanCreate(nodeDir)) bits |= 32;
+                    return who + "|" + (admin ? "admin" : "standard") + "|" + bits;
+                } finally { ctx.Undo(); }
+            }
+        } catch (Exception e) { return "error|" + e.GetType().Name + ": " + e.Message; }
+        finally { CloseHandle(token); }
+    }
+}
+'@
+        } catch { Add-Result 'SKIP' 'Throwaway account probe' ('could not build the probe: ' + $_.Exception.Message); return }
+    }
+    $name = 'op-probe-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
+    # 30 random characters with every class Windows' password rules ask for. Never printed, logged or written.
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    $bytes = New-Object byte[] 30
+    $rng.GetBytes($bytes)
+    $alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+    $plain = 'Aa9!' + (-join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] }))
+    $secure = ConvertTo-SecureString -String $plain -AsPlainText -Force
+    $result = ''
+    try {
+        try {
+            $null = New-LocalUser -Name $name -Password $secure -Description $ProbeAccountNote -AccountNeverExpires -UserMayNotChangePassword -ErrorAction Stop
+            Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name -ErrorAction Stop   # Users: what an ordinary account is
+        } catch { Add-Result 'SKIP' 'Throwaway account probe' ('could not make the account: ' + $_.Exception.Message); return }
+        $result = [OutpostLockProbe]::Run($name, $plain, $DataDir, $NodeDir, $AgentDir, $env:ProgramData)
+    } finally {
+        $plain = $null; $secure = $null
+        Remove-ProbeAccounts
+    }
+    if (@(Get-LocalUser -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $name }).Count -eq 0) { Add-Result 'PASS' 'Throwaway account was removed again' $name }
+    else { Add-Result 'FAIL' 'Throwaway account was removed again' ("$name is still there; remove it by hand: Remove-LocalUser $name") }
+    $parts = $result -split '\|'
+    if ($parts.Count -ne 3 -or $parts[0] -eq 'error') { Add-Result 'SKIP' 'Throwaway account probe' ('the probe did not run: ' + ($result -replace '^error\|', '')); return }
+    $who = $parts[0]; $bits = [int]$parts[2]
+    if ($who -notlike "*\$name") { Add-Result 'SKIP' 'Throwaway account probe' ("the probes ran as $who, not as $name; that proves nothing"); return }
+    if ($parts[1] -ne 'standard') { Add-Result 'SKIP' 'Throwaway account probe' "$name counted as an administrator; that proves nothing"; return }
+    Say "  (probes ran as $who, a member of Users only)"
+    if ($bits -band 16) { Add-Result 'WARN' 'Control: a standard account can create a folder in C:\ProgramData' 'it could not on this PC, so the results below may only show that this PC is locked down in general' }
+    else { Add-Result 'PASS' 'Control: a standard account can create a folder in C:\ProgramData' 'so the node folder needs its own lock' }
+    if ($bits -band 1) { Add-Result 'FAIL' "A standard account can create files in $DataDir" } else { Add-Result 'PASS' "A standard account cannot create files in $DataDir" }
+    if ($bits -band 32) { Add-Result 'FAIL' "A standard account can create files in $NodeDir" } else { Add-Result 'PASS' "A standard account cannot create files in $NodeDir" }
+    if ($bits -band 2) { Add-Result 'FAIL' 'A standard account can create files in the agent folder' 'it could plant a program that the service runs as SYSTEM' } else { Add-Result 'PASS' 'A standard account cannot create files in the agent folder' }
+    if (Test-Path -LiteralPath (Join-Path $NodeDir 'node.json')) {
+        if ($bits -band 4) { Add-Result 'FAIL' 'A standard account can open node.json' 'it holds the node''s key' } else { Add-Result 'PASS' 'A standard account cannot open node.json' }
+    } else { Add-Result 'SKIP' 'A standard account cannot open node.json' 'file not found (node not joined yet?)' }
+    if (Test-Path -LiteralPath (Join-Path $NodeDir 'control.json')) {
+        if ($bits -band 8) { Add-Result 'FAIL' 'A standard account can read control.json (the tray needs it)' } else { Add-Result 'PASS' 'A standard account can read control.json (the tray needs it)' }
+    } else { Add-Result 'SKIP' 'A standard account can read control.json' 'file not found (is the node running?)' }
 }
 
 function Test-ServiceState {
@@ -454,7 +583,7 @@ else {
     Test-Processes
     Section 'Folder permissions'
     Test-FolderLock 'Now:'
-    Test-SecondAccount
+    if ($ThrowawayAccount) { Test-ThrowawayAccount } else { Test-SecondAccount }
     Section 'Firewall and network'
     Test-Firewall
     Section 'Defender'

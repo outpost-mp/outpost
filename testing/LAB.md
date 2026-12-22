@@ -115,11 +115,17 @@ Defender does to a fresh update. Windows 10 or 11 is the closer match when one i
      controller. If it says **RESTORE** failed: delete the fresh `C:\ProgramData\outpost`, rename `outpost.lab-keep` back,
      run `C:\ProgramData\outpost\outpost.exe install node` as administrator, remove the extra node on the Nodes page; or roll
      back the snapshot. A left-over `outpost.lab-keep` stops the next run before it changes anything.
+   - `account`: the second-account part of the folder-lock hand test, with nobody at the PC. `check-windows.ps1
+     -ThrowawayAccount` makes a standard local account (member of Users only, random password that is never printed or
+     stored), signs in as it inside the script and tries to create files in `C:\ProgramData\outpost`, `node\` and
+     `node\agent` and to open `node.json`, which must all fail, while `control.json` must stay readable; then it removes
+     the account. A control check first proves that account can create a folder in `C:\ProgramData` itself. An account
+     left behind by a run that was cut off is named `op-probe-...` and is removed by the next run.
    - `reboot`: notes this node and restarts Windows 60 s after the job ends (it runs after every other stage). When Windows
      is back, run the workflow again with `afterreboot`: Windows restarted, the service came back before anyone signed in,
      and the same node is online on the same version with its model files, settings and loaded model. Two runs, because the
      runner goes down with the restart.
-Never give this runner `ubuntu-24.04` or `windows-latest` as a label. The tray and a per-user (`--no-service`) node stay
+Never give this runner `ubuntu-24.04` or `windows-latest` as a label. The tray, a per-user (`--no-service`) node and a clean-PC install with a folder planted beforehand stay
 by hand (`testing/windows/check-windows.ps1` with prompts).
 
 ## macOS lab runner

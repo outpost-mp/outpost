@@ -19,6 +19,10 @@ name: Lab (Windows)
 #           Snapshot the VM first. Never runs on the schedule.
 #   reboot  notes this node (testing/lab_reboot.py save) and restarts Windows 60 s after the job ends. It runs last,
 #           after every other stage. Snapshot first. Never runs on the schedule.
+#   account a second local account cannot get into the node's folders: check-windows.ps1 -ThrowawayAccount makes a
+#           standard account with a random password that is never printed, tries as that account to create files in
+#           C:\ProgramData\outpost, node\ and node\agent and to open node.json (all must fail; control.json must stay
+#           readable), and removes the account. It adds and removes a local account: snapshot first. Never on the schedule.
 #   afterreboot  run after a reboot run, once Windows is back: Windows restarted after the note, the service came
 #           back by itself before anyone signed in, and the same node is online on the same version with its
 #           model files, settings and loaded model (testing/lab_reboot.py check). Read-only; runs first.
@@ -30,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       stages:
-        description: "Stages: node, gotest (read-only, default); update, install, reboot change this machine (snapshot first); afterreboot after a reboot run"
+        description: "Stages: node, gotest (read-only, default); update, install, reboot, account change this machine (snapshot first); afterreboot after a reboot run"
         default: "node,gotest"
       update_node:
         description: "For the update stage: node name to update (default: this machine's computer name)"
@@ -79,6 +83,14 @@ jobs:
           $dir = Join-Path $PWD 'windows-report\node'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           powershell -NoProfile -ExecutionPolicy Bypass -File testing\windows\check-windows.ps1 -NoPrompts -Controller "$env:OUTPOST_LAB_URL" -ReportDir $dir
+          exit $LASTEXITCODE
+
+      - name: Second account cannot write or read the node folders (throwaway standard account)
+        if: ${{ !cancelled() && contains(env.OUTPOST_WIN_STAGES, 'account') && github.event_name != 'schedule' }}
+        run: |
+          $dir = Join-Path $PWD 'windows-report\account'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File testing\windows\check-windows.ps1 -NoPrompts -ThrowawayAccount -ReportDir $dir
           exit $LASTEXITCODE
 
       - name: go vet and go test on Windows
