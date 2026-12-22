@@ -434,6 +434,11 @@ func (n *Node) quit() {
 	n.connMu.Unlock()
 	n.sweepWorkRoot()
 	os.Remove(controlPath(n.dataDir))
+	stopForGood()
+}
+
+// stopForGood exits so that the service does not start the node again by itself.
+func stopForGood() {
 	if os.Getenv("OUTPOST_LAUNCHD") == "1" && os.Getenv("OUTPOST_SERVICE") != "1" {
 		os.Exit(0) // launchd on macOS restarts on any other exit (install_launchd.go)
 	}

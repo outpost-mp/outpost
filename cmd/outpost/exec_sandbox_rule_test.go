@@ -49,7 +49,7 @@ func TestExecNodesPlainUserNeedsFileSandbox(t *testing.T) {
 	if note := c.noExecNote(plain, "the tests were not run"); !strings.Contains(note, "safely for this account") {
 		t.Fatalf("note: %s", note)
 	}
-	if note := c.noExecNote(admin, "the tests were not run"); !strings.Contains(note, "no node has exec enabled") && !strings.Contains(note, "No node has exec enabled") {
+	if note := c.noExecNote(admin, "the tests were not run"); !strings.Contains(note, "No node allows commands") {
 		t.Fatalf("admin note: %s", note)
 	}
 }

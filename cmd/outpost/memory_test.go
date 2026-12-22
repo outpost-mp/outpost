@@ -98,6 +98,22 @@ func TestSuggestMemory(t *testing.T) {
 	if !got[0].Params.NoThink {
 		t.Fatal("a thinking model spends the short answer limit thinking and never suggests anything")
 	}
+	// A small model may answer with one of the prompt's own examples.
+	n := len(got)
+	for _, tc := range []struct{ owner, reply, want string }{
+		{"What can you help me with?", "Uses Go 1.26.", ""},
+		{"Add up the budget", "The home lab runs Gitea.", ""},
+		{"Add up the budget", "Style: Short answers, code first.", ""},
+		{"I write Go most days", "Uses Go 1.26.", "Uses Go 1.26."},
+		{"Please keep it brief", "Style: Short answers, code first.", "Style: Short answers, code first."},
+		{"My server is called Atlas", "Has a server called Atlas.", "Has a server called Atlas."},
+	} {
+		reply = tc.reply
+		if s := suggestMemory(context.Background(), infer, []string{tc.owner}, nil); s != tc.want {
+			t.Errorf("%q after %q: got %q want %q", tc.reply, tc.owner, s, tc.want)
+		}
+	}
+	got = got[:n]
 	if suggestMemory(context.Background(), infer, nil, nil) != "" || len(got) != 5 {
 		t.Fatal("no owner text must not call the model")
 	}

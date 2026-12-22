@@ -212,6 +212,8 @@ const linkSlow = (l) => !l.error && (l.mbps < 1000 || l.rtt_ms > 2);
 const linkSpeed = (mbps) => (mbps >= 1000 ? (mbps / 1000).toFixed(1) + ' Gbit/s' : Math.round(mbps) + ' Mbit/s');
 let linkTimer = null;
 function renderLinks(r) {
+  $('check-links-box').classList.toggle('hidden', !!state && state.nodes.filter((n) => n.online).length < 2); // a link needs two nodes
+  $('check-links-test').classList.toggle('hidden', $('check-links-box').classList.contains('hidden'));
   const rows = r.links || [];
   setHTML('check-links', rows.length ? `<table class="mini"><thead><tr><th>From → to</th><th>Speed</th><th>Delay</th><th>Measured</th></tr></thead><tbody>${rows.map((l) => l.error
     ? `<tr><td>${esc(l.from_name)} → ${esc(l.to_name)}</td><td colspan="2" class="muted">${esc(l.error)}</td><td>${ago(l.at)}</td></tr>`

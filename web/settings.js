@@ -38,7 +38,7 @@ async function loadPrefs() {
   if (!p) return;
   if (!state) state = await api('/api/state').catch(() => null);
   const raw = p.cluster_default_planner || 'auto', cl = shownPlanner(raw);
-  $('pref-planner').innerHTML = `<option value="">Cluster default (${esc(cl === 'auto' || (cl !== raw && cl === 'auto_api') ? 'Automatic (a node)' : cl === 'auto_api' ? 'Auto: nodes first, else API' : cl.startsWith('node:') ? 'a node' : cl)})</option>` + (state ? plannerOptions(p.default_planner) : '');
+  $('pref-planner').innerHTML = `<option value="">Cluster default (${esc(cl === 'auto' || (cl !== raw && cl === 'auto_api') ? 'Auto (local)' : cl === 'auto_api' ? 'Auto (local + API)' : cl.startsWith('node:') ? 'a node' : cl)})</option>` + (state ? plannerOptions(p.default_planner) : '');
   $('pref-chat').value = p.chat_instructions || '';
   $('pref-chat').placeholder = p.cluster_chat_instructions ? 'Cluster default: ' + p.cluster_chat_instructions : 'Cluster default: none';
   $('pref-task').value = p.task_instructions || '';
@@ -261,8 +261,10 @@ $('sess-all').onclick = async () => { if (await askConfirm('Sign out every brows
 // "May approve held plans" is offered for a full-access token only, and is off each time it appears.
 function tokHeldShow() { const pick = document.querySelector('input[name=tok-scope]:checked'); const full = !!pick && pick.value === 'full'; $('tok-held-row').classList.toggle('hidden', !full); if (!full) $('tok-held').checked = false; }
 document.querySelectorAll('input[name=tok-scope]').forEach((el) => { el.onchange = tokHeldShow; });
+// The text of a box a button needs, or '' after saying what is missing and putting the cursor there: a button that does nothing looks broken.
+function needText(id, ask) { const v = $(id).value.trim(); if (!v) { toast(ask); $(id).focus(); } return v; }
 $('tok-create').onclick = async () => {
-  const name = $('tok-name').value.trim(); if (!name) return;
+  const name = needText('tok-name', 'Give the token a name first, such as the app that will use it'); if (!name) return;
   try {
     const pick = document.querySelector('input[name=tok-scope]:checked'), scope = pick ? pick.value : 'chat';
     const chat = scope === 'chat' || scope === 'images', run = scope === 'run';
@@ -320,16 +322,16 @@ async function askMonthlyCap() {
     refresh();
   } catch (e) { toast(e.message); }
 }
-$('set-key-save').onclick = () => { const v = $('set-key').value.trim(); if (!v) return; $('set-key').value = ''; return saveSettings({ anthropic_key: v }, 'API key saved'); };
+$('set-key-save').onclick = () => { const v = needText('set-key', 'Paste the API key first'); if (!v) return; $('set-key').value = ''; return saveSettings({ anthropic_key: v }, 'API key saved'); };
 $('set-key-clear').onclick = async () => { if (await askConfirm('Remove the Claude API key?')) saveSettings({ anthropic_key: '' }, 'API key removed'); };
-$('set-or-key-save').onclick = () => { const v = $('set-or-key').value.trim(); if (!v) return; $('set-or-key').value = ''; orLoaded = false; return saveSettings({ openrouter_key: v }, 'OpenRouter key saved'); };
+$('set-or-key-save').onclick = () => { const v = needText('set-or-key', 'Paste the OpenRouter key first'); if (!v) return; $('set-or-key').value = ''; orLoaded = false; return saveSettings({ openrouter_key: v }, 'OpenRouter key saved'); };
 $('set-or-key-clear').onclick = async () => { if (await askConfirm('Remove the OpenRouter API key?')) saveSettings({ openrouter_key: '' }, 'OpenRouter key removed'); };
-$('set-searxng-save').onclick = () => { const v = $('set-searxng').value.trim(); if (!v) return; return saveSettings({ searxng_url: v }, 'SearXNG address saved'); };
+$('set-searxng-save').onclick = () => { const v = needText('set-searxng', 'Type the SearXNG address first'); if (!v) return; return saveSettings({ searxng_url: v }, 'SearXNG address saved'); };
 $('set-searxng-clear').onclick = () => { $('set-searxng').value = ''; saveSettings({ searxng_url: '' }, 'SearXNG address removed'); };
-$('set-brave-key-save').onclick = () => { const v = $('set-brave-key').value.trim(); if (!v) return; $('set-brave-key').value = ''; return saveSettings({ brave_key: v }, 'Brave key saved'); };
+$('set-brave-key-save').onclick = () => { const v = needText('set-brave-key', 'Paste the Brave key first'); if (!v) return; $('set-brave-key').value = ''; return saveSettings({ brave_key: v }, 'Brave key saved'); };
 $('set-brave-key-clear').onclick = async () => { if (await askConfirm('Remove the Brave Search API key?')) saveSettings({ brave_key: '' }, 'Brave key removed'); };
 $('set-or-model-save').onclick = () => saveSettings({ openrouter_model: $('set-or-model').value.trim() }, 'OpenRouter model saved');
-$('set-hf-save').onclick = () => { const v = $('set-hf').value.trim(); if (!v) return; $('set-hf').value = ''; return saveSettings({ hf_token: v }, 'Token saved'); };
+$('set-hf-save').onclick = () => { const v = needText('set-hf', 'Paste the Hugging Face token first'); if (!v) return; $('set-hf').value = ''; return saveSettings({ hf_token: v }, 'Token saved'); };
 $('set-hf-clear').onclick = () => saveSettings({ hf_token: '' }, 'Token removed');
 $('set-instr-save').onclick = () => saveSettings({ instructions: $('set-instr').value }, 'Instructions saved');
 $('set-ghupd-save').onclick = async () => {

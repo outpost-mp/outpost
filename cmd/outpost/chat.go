@@ -1062,7 +1062,7 @@ func (c *Controller) answerChatOnce(ctx context.Context, chatID, pref string, hi
 		return out, err
 	}
 	var thinkNote, contNote string
-	infer = withThinkBudget(infer, maxOut, &thinkNote)
+	infer = withThinkBudget(infer, maxOut, chatThinkBudget(maxOut, c.chatSpeed(node)), &thinkNote)
 	infer = withAutoContinue(infer, ctxTok, maxOut, &contNote)
 	var out *InferenceOutput
 	var note string

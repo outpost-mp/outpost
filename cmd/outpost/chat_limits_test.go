@@ -35,15 +35,40 @@ func TestWithThinkBudgetAsksAgainWithoutThinking(t *testing.T) {
 		return &InferenceOutput{FinishReason: "think_limit"}, nil
 	}
 	var note string
-	out, err := withThinkBudget(infer, 4096, &note)(context.Background(), InferenceSpec{Params: InferenceParams{MaxTokens: 4096}})
+	out, err := withThinkBudget(infer, 4096, thinkBudgetOf(4096), &note)(context.Background(), InferenceSpec{Params: InferenceParams{MaxTokens: 4096}})
 	if err != nil || out.Text != "answer" || len(specs) != 2 || specs[0].Params.ThinkBudget != 2252 || !specs[1].Params.NoThink || specs[1].Params.ThinkBudget != 0 || note == "" {
 		t.Fatalf("%v %+v %+v note %q", err, out, specs, note)
 	}
 	// A call that is not a chat answer (small limit) is left alone.
 	specs, note = nil, ""
-	withThinkBudget(infer, 4096, &note)(context.Background(), InferenceSpec{Params: InferenceParams{MaxTokens: 300}})
+	withThinkBudget(infer, 4096, thinkBudgetOf(4096), &note)(context.Background(), InferenceSpec{Params: InferenceParams{MaxTokens: 300}})
 	if len(specs) != 1 || specs[0].Params.ThinkBudget != 0 {
 		t.Fatalf("%+v", specs)
+	}
+}
+
+func TestChatThinkBudgetOnSlowNodes(t *testing.T) {
+	for _, tc := range []struct {
+		maxOut int
+		tps    float64
+		want   int
+	}{{4096, 0, 2252}, {4096, 9, 810}, {4096, 2, 512}, {4096, 100, 2252}, {600, 2, 330}} {
+		if got := chatThinkBudget(tc.maxOut, tc.tps); got != tc.want {
+			t.Errorf("chatThinkBudget(%d, %v) = %d, want %d", tc.maxOut, tc.tps, got, tc.want)
+		}
+	}
+	c := &Controller{nodes: map[string]*NodeRec{"a": {Hello: &Hello{MemBWGBs: 20}}}, lastHB: map[string]*Heartbeat{"a": {LoadedModel: "m"}},
+		models: map[string]*ModelRec{"m": {Name: "m", BytesTotal: 2e9}}}
+	if got := c.chatSpeed("a"); got < 5 || got > 7 { // 20 GB/s x 0.6 / 2 GB
+		t.Errorf("speed expected of an unmeasured CPU node = %v", got)
+	}
+	c.nodes["a"].Bench = &NodeBench{GenTPS: 11}
+	if got := c.chatSpeed("a"); got != 11 {
+		t.Errorf("a measured speed must win, got %v", got)
+	}
+	c.nodes["a"].Bench, c.nodes["a"].Hello.GPUs = nil, []GPUInfo{{}}
+	if got := c.chatSpeed("a"); got != 0 {
+		t.Errorf("a node with a GPU is unknown until measured, got %v", got)
 	}
 }
 

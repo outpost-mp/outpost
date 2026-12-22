@@ -1,5 +1,5 @@
 'use strict';
-// Advanced setup: the optional second wizard, offered at the end of the first one and under Settings → Storage and
+// Advanced setup: the optional second wizard, offered at the end of the first one and under Settings → Storage and backup and
 // backup. Five short steps for settings that already exist, drawn in the frame of wizard.js (wiz.adv is true, wiz.a
 // holds what is on screen). Next saves only what changed; Skip and Close leave the step's settings alone.
 // Plain script, loads after wizard.js.
@@ -61,7 +61,7 @@ function wizAdvBody() {
         ${wizFoot('Next')}`;
     }
     case 2: return `<h1>Cloud and web</h1><p class="wz-sub">All optional. Your own nodes plan and answer for free.</p>
-      ${s.local_only ? '<div class="note warn">Local-only mode is on, so nothing here connects until you turn it off under Settings → Security.</div>' : ''}
+      ${s.local_only ? '<div class="note warn">Local-only mode is on, so nothing here connects until you turn it off under Settings → Security and tokens.</div>' : ''}
       ${wizAdvRow('Let chats search the web', 'The local model searches by itself, at no cost.', wizAdvTog('web', 'Let chats search the web'))}
       ${wizAdvIn('claude', `Claude API key${s.has_anthropic_key ? ' <span class="muted">· one is saved</span>' : ''}`, 'sk-ant-…', 'password')}
       ${wizAdvIn('openrouter', `OpenRouter API key${s.has_openrouter_key ? ' <span class="muted">· one is saved</span>' : ''}`, 'sk-or-…', 'password')}

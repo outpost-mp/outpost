@@ -2,7 +2,7 @@ package main
 
 // The morning summary: once a day at the chosen hour, one notification that
 // lists what finished or failed since the last summary and what is waiting
-// for you. Off until ticked in Settings → Notifications. Nothing is sent on a
+// for you. Off until ticked in Settings → Display and alerts → Notifications. Nothing is sent on a
 // day with nothing to report.
 
 import (

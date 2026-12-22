@@ -138,7 +138,7 @@ func newCLIClientToken(cc cliCommon, token, from string, out, errOut io.Writer) 
 			fmt.Fprintln(errOut, "error:", explainErr(err))
 			return nil, cliConnError
 		}
-		fmt.Fprintf(errOut, "trusting the server at %s with fingerprint %s (saved). Compare it with Settings, Security in the web UI\n", base, got)
+		fmt.Fprintf(errOut, "trusting the server at %s with fingerprint %s (saved). Compare it with Settings → Security and tokens → Advanced in the web UI\n", base, got)
 		tr.TLSClientConfig = pinnedTLS(got)
 	}
 	return &cliClient{base: base, token: token, http: &http.Client{Transport: tr, Timeout: 60 * time.Second}, out: out, errOut: errOut}, 0
@@ -181,7 +181,7 @@ func (c *cliClient) explain(err error) error {
 	var hv x509.HostnameError
 	if errors.As(err, &uae) || errors.As(err, &hv) || strings.Contains(err.Error(), "certificate") {
 		if fp, ferr := fetchFingerprint(c.base); ferr == nil {
-			return fmt.Errorf("%v\nthe server at %s shows fingerprint %s. Compare it with Settings, Security in the web UI before you pass --fingerprint %s or --trust", err, c.base, fp, fp)
+			return fmt.Errorf("%v\nthe server at %s shows fingerprint %s. Compare it with Settings → Security and tokens → Advanced in the web UI before you pass --fingerprint %s or --trust", err, c.base, fp, fp)
 		}
 	}
 	return err

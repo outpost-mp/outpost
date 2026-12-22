@@ -246,7 +246,25 @@ func suggestMemory(ctx context.Context, infer inferFn, ownerTexts []string, know
 			return ""
 		}
 	}
+	if echoesExample(s, ownerTexts[start:]) {
+		return ""
+	}
 	return s
+}
+
+// memoryExampleRe finds what the examples in memorySuggestSystem are about. A small model can answer the memory
+// question with one of them ("Uses Go 1.26.") whatever the chat was about.
+var memoryExampleRe = regexp.MustCompile(`(?i)\bgo 1\.26\b|\bgitea\b|\bshort answers, code first\b`)
+
+// echoesExample says whether a suggested fact is an example of the prompt's that the owner never wrote about.
+func echoesExample(fact string, ownerTexts []string) bool {
+	hit := memoryExampleRe.FindString(fact)
+	if hit == "" {
+		return false
+	}
+	owner := strings.ToLower(strings.Join(ownerTexts, "\n"))
+	word := strings.Fields(strings.ToLower(hit))[0] // "go", "gitea" or "short"
+	return !regexp.MustCompile(`\b`+word+`\b`).MatchString(owner) && !(word == "short" && strings.Contains(owner, "brief"))
 }
 
 // ---------- HTTP ----------

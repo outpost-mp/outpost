@@ -21,7 +21,7 @@ to `main` (the workflow signs what `main` builds), it is not code signing (Windo
 program), and it is not checked for a repository you chose yourself or for a branch build. If you build your own
 releases from a fork, make your own key with the three lines at the top of `.github/sign-sums.sh`, or leave the key
 empty to keep unsigned releases. Under
-**Settings → Updates from a git host** you can switch the checks off, or switch on **Install them
+**Settings → Updates → Updates from a git host** you can switch the checks off, or switch on **Install them
 automatically**: idle nodes update first (busy ones are retried at the next check), then the
 controller in the same run once the first nodes have passed their check (if one fails, the controller is left alone), only when no task is planning, running or testing and no files are moving (see *Transfers hold the controller restart* below); otherwise it waits for the next check. **Update everything** on the Updates
 tab does the same once, on request. After a rollback, automatic install skips the version you left
@@ -60,7 +60,7 @@ back to Stable replaces a stored branch build with the latest release, and **Rol
 previous version if the stable release is not newer than what is running. Not yet tested against the live
 GitHub API or on the cluster.
 
-**Which repository, and private repositories.** *Settings → Updates from a git host* has a **Repository
+**Which repository, and private repositories.** *Settings → Updates → Updates from a git host* has a **Repository
 to trust for updates** field. It takes a repository on **GitHub** (github.com or GitHub Enterprise),
 **GitLab** (gitlab.com or self-hosted) or **Gitea / Forgejo** (Codeberg or self-hosted): paste its web
 address (`https://github.com/outpost-mp/outpost`, `https://gitlab.example.local/team/tools/outpost`,
@@ -220,17 +220,20 @@ and it picks that up on its next connection attempt. Because the old key vouches
 certificate, replace a certificate whose key may have leaked while every node is connected, or re-pin
 the offline ones by hand.
 
-**Settings → Backup.** *Download backup* gives one encrypted `.opb` file (AES-256-GCM, key from your
+**Settings → Storage and backup → Backup.** *Download backup* gives one encrypted `.opb` file (AES-256-GCM, key from your
 passphrase with PBKDF2) holding everything in the controller's data folder: accounts, settings, the encrypted
 Claude key and `secret.key`, node keys, the TLS certificate, API tokens, the spending ledger, all chats, tasks,
 projects, Artifacts (documents and indexes), groups, templates, memory, generated pictures and 3D models.
 Downloads that can be fetched again (models, llama.cpp builds, toolchains, releases) are left out unless you tick
 the box; program copies and the built-in node's own folder are never included. (Before this was fixed, chats,
-groups, templates, pictures and 3D models were missing from backups: make a new backup after updating.) The passphrase cannot be recovered. On a fresh machine:
+groups, templates, pictures and 3D models were missing from backups: make a new backup after updating.) The passphrase cannot be recovered. On a fresh machine, download Outpost
+([Install](install.md)) and run it from where you saved it, with the backup file next to it:
 
 ```sh
-sudo outpost install controller --restore outpost-backup-….opb
+sudo ./outpost-linux-amd64 install controller --restore outpost-backup-….opb
 ```
+
+(On a machine that already has Outpost, `sudo outpost install controller --restore …` does the same.)
 
 (add `--force` to overwrite an existing controller's data, or `--no-service` to only unpack the data into `--data DIR` without installing the program or the service, for example to inspect it or to test a backup; if that stops a running controller service it starts it again afterwards, or prints the command; set `OUTPOST_BACKUP_PASSPHRASE` to skip the
 prompt). The backup is unpacked beside the data folder first and only put in place once all of it has been read,
@@ -239,7 +242,7 @@ first, and whatever was there (including files that were deleted after the backu
 `.before-restore-<time>/` inside the data folder, not deleted; remove it once you are happy. A normal backup keeps
 each model's record (which repository, which files) but not the model files: after a restore those models show as
 failed with "click Retry" and download again. A backup is not a point-in-time snapshot: something written while it
-runs (a chat being answered) can be in it half old, half new. Nodes reconnect on their own because the node keys and certificate come back unchanged.
+runs (a chat being answered) can be in it half old, half new. Nodes reconnect on their own when the new machine has the old one's address, or the DNS name they were joined with, because the node keys and certificate come back unchanged. If the address is different, run the **Add node** command once on each node.
 
 **Before each controller update** the controller copies its small state files (settings, accounts, tokens, node
 list...) to `agent/state-before-<version>/` in the data folder, keeping the last two, and refuses to start the update
@@ -265,7 +268,7 @@ notification (once per distinct failure). Saving the schedule makes the first co
 
 ## Notifications
 
-**Settings → Notifications** sends a message when the planner asks a question, a plan is ready to approve,
+**Settings → Display and alerts → Notifications** sends a message when the planner asks a question, a plan is ready to approve,
 a task finishes or fails, the spending cap (the task's or the monthly one) pauses a task, a task makes no progress for 15 minutes (it is flagged in its log, not stopped), a node has been offline for 5 minutes (with what was seen as it went), a nightly
 backup fails its check, the controller's disk is nearly full, a node update or rollback fails, or a model
 download, copy or load fails. Each event can be switched off. A **weekly report** (off until ticked; Mondays at the
@@ -307,7 +310,7 @@ you fill it in (set it if you reach the controller by a name or IP different fro
 
 ## Config file, store check and node health
 
-- **Config file** (Settings → Config file): downloads settings, saved and scheduled tasks and node labels as one
+- **Config file** (Settings → Storage and backup → Config file): downloads settings, saved and scheduled tasks and node labels as one
   readable JSON file with no keys, tokens or passwords. Import merges a file back in and keeps the secrets
   already on that controller. It is not a backup: tasks, models and node keys are not in it.
 - **Model store check:** about five minutes after start and then weekly, the controller hashes every stored
@@ -413,7 +416,7 @@ that box. Nothing is sent anywhere.
 
 **Nothing phones home on its own.** Outpost downloads models, engines and packages itself, when someone asks. The programs it starts are told not to contact anyone by themselves, on every platform and with no setting: llama-server and its tools, the picture, speech and embedding servers and vLLM start with `DO_NOT_TRACK=1`, `LLAMA_ARG_OFFLINE=1` (llama.cpp's offline switch; older builds ignore it), and the Hugging Face Hub, Ray and OpenTelemetry reporting off (vLLM's usage statistics and Hub downloads were already off). A node refuses a model whose extra arguments would make llama-server download a model (`-hf`, `--model-url`, `--docker-repo`, the `-default` presets) or open its own tool runner or web proxy (`--tools`, `--webui-mcp-proxy`), with a message naming the argument: download the model on the Models page instead. Commands that tasks and chats run get the published opt-outs of common tools (npm, pip, Go, .NET, Next.js and others: no usage reporting, no update checks); a task that sets one of those variables itself keeps its own value. The agent's browser starts without component updates, sync and metrics. None of this stops a download a command asks for, web search, connectors or anything else you start. What it does not cover: a model server you attached yourself (Outpost does not start it, so check that program's own settings), and code that deliberately opens a connection (see the sandbox modes and Local-only mode). **Untested:** against a real llama-server, vLLM and Chromium with a packet capture.
 
-**Phoning home.** Settings → Security has one choice on top of those opt-outs, **Off**, **On** or **Per chat** (the default):
+**Phoning home.** Settings → Security and tokens has one choice on top of those opt-outs, **Off**, **On** or **Per chat** (the default):
 
 | | Off | On | Per chat |
 | --- | --- | --- | --- |
@@ -424,7 +427,7 @@ that box. Nothing is sent anywhere.
 
 Those last things are done by Outpost itself, not by the model program, which is why blocking does not take them away. With **Per chat**, the **Internet for code** switch in a chat's ＋ menu (shown once Run code is on, off at first) lets programs in that one chat use the internet, for example a script that fetches a feed; it never changes the setting or another chat, and an answer that holds text from outside (a web page, a search result) still runs its programs without a network. How it is enforced: on Linux nodes with kernel 6.7 or newer a model program starts behind a network lock: Landlock rules let it connect only to the pooling ports, and a filter allows only unix, netlink and plain TCP sockets (no UDP, so it cannot look up a name; no raw sockets, MPTCP, SCTP or io_uring). It can still listen on 127.0.0.1, and files, devices and the GPU are untouched. When the choice changes, or a node that restarted hears it for the first time, a loaded chat model is loaded again with the new choice at the first moment no answer is running (the node log says "reloading … the network lock"); the embedding, speech and picture servers follow it when they next start, and a pooling helper that is lending memory when it next starts lending. A node that cannot do this (Windows, macOS, an older kernel, an older Outpost) runs model programs as before and is named in the settings card with the reason; the setting never stops a model from loading. Commands that tasks run are deliberately left alone: builds and tests fetch dependencies as they go (`go test`, `cargo check`, `npm install` in a setup line), so closing their network by default would break tasks. To keep them off the internet, set the node's sandbox to **strict**, which opens the network only for download commands. Limits, plainly: the lock is a guard against programs that report or fetch on their own, not a jail for a hostile program (it keeps its user's file access and may listen); the rules go by port, so with unencrypted pooling a model program could reach that port number on another address; vLLM is not locked, because its worker processes talk to each other over ports a port rule cannot tell from outside ones (its reporting and downloads stay switched off); a model server you attached yourself is not started by Outpost and is not covered. **Untested:** with a real llama-server and a real GPU driver behind the lock, pooling behind the lock, a node service that is not root, and the real cluster.
 
-**Local-only mode.** Settings → Security → *Local-only mode* is one switch for people who want the cluster to stay off the internet. While it is on, the controller and every node on this version refuse any connection to an address outside your network: loopback, private (10.x, 172.16-31.x, 192.168.x, IPv6 fc00::/7), link-local and Tailscale-style 100.64.0.0/10 addresses count as inside. A name is resolved first and only local answers are used; no proxy is used. What stops: Hugging Face and llama.cpp downloads, the GitHub update check (upload releases by hand under Updates instead), Claude and OpenRouter, web search and web pages, remote connectors outside the network, git remotes outside the network, ntfy and webhook notifications to outside addresses, and package downloads (the node's Go checksum lookup and `apt-get`). What keeps working: chat, tasks, local models you already have, models copied between nodes, uploaded releases, node updates from the controller and rollback. Commands that tasks run (tests, installs) are only cut off from the internet on nodes whose sandbox is **strict**; on *basic* or *off* a test script can still open its own connection. Nodes on an older version do not get the switch. `OUTPOST_LOCAL_ONLY=1` in the service's environment forces it on, whatever Settings says; a node that restarts is open until it reconnects to the controller and hears the setting, unless it has that variable too. Looking up a name still asks your normal DNS server, which may be outside your network, but nothing is sent to the address it returns. Importing a config file that carries the switch applies it at once. A blocked call fails with "local-only mode is on: <host> is outside your network". A new program-wide check, `TestOutboundClientsReviewed`, fails when code adds a network client that has not been reviewed against this mode. **Untested:** on a real cluster, Windows and macOS nodes, and against a real proxy.
+**Local-only mode.** Settings → Security and tokens → *Local-only mode* is one switch for people who want the cluster to stay off the internet. While it is on, the controller and every node on this version refuse any connection to an address outside your network: loopback, private (10.x, 172.16-31.x, 192.168.x, IPv6 fc00::/7), link-local and Tailscale-style 100.64.0.0/10 addresses count as inside. A name is resolved first and only local answers are used; no proxy is used. What stops: Hugging Face and llama.cpp downloads, the GitHub update check (upload releases by hand under Updates instead), Claude and OpenRouter, web search and web pages, remote connectors outside the network, git remotes outside the network, ntfy and webhook notifications to outside addresses, and package downloads (the node's Go checksum lookup and `apt-get`). What keeps working: chat, tasks, local models you already have, models copied between nodes, uploaded releases, node updates from the controller and rollback. Commands that tasks run (tests, installs) are only cut off from the internet on nodes whose sandbox is **strict**; on *basic* or *off* a test script can still open its own connection. Nodes on an older version do not get the switch. `OUTPOST_LOCAL_ONLY=1` in the service's environment forces it on, whatever Settings says; a node that restarts is open until it reconnects to the controller and hears the setting, unless it has that variable too. Looking up a name still asks your normal DNS server, which may be outside your network, but nothing is sent to the address it returns. Importing a config file that carries the switch applies it at once. A blocked call fails with "local-only mode is on: <host> is outside your network". A new program-wide check, `TestOutboundClientsReviewed`, fails when code adds a network client that has not been reviewed against this mode. **Untested:** on a real cluster, Windows and macOS nodes, and against a real proxy.
 
 **Uptime monitors.** `GET /healthz` needs no login and returns `{"ok":true,"nodes_online":N,"tasks_active":M}`
 (503 while the controller is shutting down). It shows counts only: no names, versions or addresses.

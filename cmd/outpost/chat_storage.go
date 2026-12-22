@@ -1,6 +1,6 @@
 package main
 
-// Disk use of chats (Settings → Storage): how much each chat takes for its
+// Disk use of chats (Settings → Storage and backup): how much each chat takes for its
 // text, images, documents and files its code wrote, and a way to clear the
 // run files of one chat or of all chats not used for a while without
 // deleting the conversation.

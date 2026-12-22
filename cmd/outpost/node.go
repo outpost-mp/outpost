@@ -128,6 +128,7 @@ type Node struct {
 func (n *Node) agentDir() string { return filepath.Join(n.dataDir, "agent") }
 
 func writeNodeConfig(path string, cfg NodeConfig) error {
+	_ = os.Remove(path + ".removed") // joined again
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	return writeFileAtomicBackup(path, b, 0o600)
 }
@@ -138,6 +139,18 @@ func writeNodeConfig(path string, cfg NodeConfig) error {
 func removeNodeConfig(cfgPath string) {
 	_ = os.Remove(cfgPath)
 	_ = os.Remove(cfgPath + ".bak")
+}
+
+// markNodeRemoved deletes a removed node's config and leaves a note that it was removed. Without the note a missing
+// config can also be a data disk that is not mounted yet, where trying again is right.
+func markNodeRemoved(cfgPath string) {
+	removeNodeConfig(cfgPath)
+	_ = os.WriteFile(cfgPath+".removed", []byte("This node was removed in the controller's web UI.\n"), 0o600)
+}
+
+func nodeWasRemoved(cfgPath string) bool {
+	_, err := os.Stat(cfgPath + ".removed")
+	return err == nil
 }
 
 // nodeConfigMissing reports whether there is neither a config nor a kept copy to start from.
@@ -212,6 +225,10 @@ func runNode(args []string) error {
 	}
 	defer unlock()
 	if nodeConfigMissing(cfgPath) {
+		if !n.local && nodeWasRemoved(cfgPath) { // the machine was restarted since
+			log.Printf("this node was removed in the controller UI, so there is nothing to connect to. To use it again, run the command from Add node; to clean up: sudo outpost uninstall node")
+			stopForGood()
+		}
 		return fmt.Errorf("no node config at %s: run once with --join TOKEN (get one from Add node in the web UI)", cfgPath)
 	}
 	usedBak, err := readWithBackup(cfgPath, func(b []byte) error { n.cfg = NodeConfig{}; return json.Unmarshal(b, &n.cfg) })
@@ -260,8 +277,12 @@ func runNode(args []string) error {
 			time.Sleep(time.Second)
 			n.sweepWorkRoot()
 			n.wipeCaches()
-			removeNodeConfig(cfgPath)
-			return nil
+			markNodeRemoved(cfgPath)
+			_ = os.Remove(controlPath(n.dataDir)) // the tray must not look for this process
+			if n.local {
+				return nil
+			}
+			stopForGood() // a plain exit would have the service start again every few seconds, with no controller to go to
 		}
 		if welcomed {
 			lostSince, swept, backoff = time.Now(), false, time.Second

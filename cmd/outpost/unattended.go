@@ -104,7 +104,7 @@ func (c *Controller) noExecNote(t *Task, what string) string {
 	if _, pooled := c.execNodesSplit(); len(pooled) > 0 {
 		return "No node can run commands now, so " + what + ". Nodes that pool memory or run the picture server do not run commands unless their sandbox is strict."
 	}
-	return "No node has exec enabled, so " + what + "."
+	return "No node allows commands, so " + what + "."
 }
 
 // stopOverlongUnattended stops unattended tasks that have been active for more

@@ -137,7 +137,7 @@ func (c *Controller) checkDisk() {
 	c.storage.mu.Unlock()
 	if now && !was {
 		log.Printf("disk: only %s of %s free for the controller's data", humanBytes(int64(free)), humanBytes(int64(total)))
-		go c.deliverNotification("disk_low", "Controller disk low", "Only "+humanBytes(int64(free))+" of "+humanBytes(int64(total))+" is free on the controller. Tasks and model downloads may fail; see Settings → Storage.", "")
+		go c.deliverNotification("disk_low", "Controller disk low", "Only "+humanBytes(int64(free))+" of "+humanBytes(int64(total))+" is free on the controller. Tasks and model downloads may fail; see Settings → Storage and backup.", "")
 	}
 }
 
@@ -229,7 +229,7 @@ func (c *Controller) cleanupTasks(days int, builds, dry bool) (int64, int) {
 				t.Artifacts = nil
 			}
 			t.mu.Unlock()
-			t.logf("info", "Clean-up removed %s of old round copies%s (Settings → Storage).", humanBytes(got), map[bool]string{true: ", screenshots and build outputs", false: " and screenshots"}[builds])
+			t.logf("info", "Clean-up removed %s of old round copies%s (Settings → Storage and backup).", humanBytes(got), map[bool]string{true: ", screenshots and build outputs", false: " and screenshots"}[builds])
 		}
 	}
 	return freed, n
@@ -280,5 +280,5 @@ func (c *Controller) diskWarning() string {
 	if !low {
 		return ""
 	}
-	return "Only " + humanBytes(int64(diskFree(c.dataDir))) + " is free on the controller's disk. Tasks, uploads and model downloads may fail. See Settings → Storage."
+	return "Only " + humanBytes(int64(diskFree(c.dataDir))) + " is free on the controller's disk. Tasks, uploads and model downloads may fail. See Settings → Storage and backup."
 }

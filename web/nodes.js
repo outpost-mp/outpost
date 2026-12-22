@@ -122,7 +122,7 @@ function nodeRow(n, dense) {
       <span class="nv-acts">${act}</span></div>`;
   }
   const sub = first ? `${nvChips({ issues })} ${esc(first.text)}` : opActive(n) ? opView(n).replace(/<[^>]+>/g, ' ').trim() : n.online
-    ? `${n.running_jobs}/${n.max_jobs} jobs${n.pool_names && n.pool_names.length ? ' · pooled with ' + n.pool_names.map(esc).join(', ') : ''} · exec ${n.exec_enabled ? (n.sandbox ? 'on, sandbox ' + n.sandbox : 'on') : 'off'}` : '';
+    ? `${n.running_jobs}/${n.max_jobs} jobs${n.pool_names && n.pool_names.length ? ' · pooled with ' + n.pool_names.map(esc).join(', ') : ''} · commands ${n.exec_enabled ? (n.sandbox ? 'allowed, sandbox ' + n.sandbox : 'allowed') : 'off'}` : '';
   const action = fixIssue ? `<button class="small primary" data-act="${fixIssue.act}" data-id="${n.id}">${esc(fixIssue.fix)}</button>`
     : n.online && !n.lending_to ? `${bestBtn(n)}<button class="small" data-act="load" data-id="${n.id}">${f.loaded ? 'Change…' : 'Load model…'}</button>` : '';
   return `<div class="nv-row nv-s-${f.worst}${open ? ' open' : ''}" data-act="node-detail" data-id="${n.id}">
@@ -316,12 +316,12 @@ function opView(n, details) {
   const o = state.ops && state.ops[n.id];
   if (!o || !o.op) return '';
   const age = (Date.now() - new Date(o.updated)) / 1000;
-  const what = { runtime: 'llama.cpp', toolchain: 'Installing ' + toolName(o.target), 'model.push': 'Copying model from controller', 'model.fetch': 'Downloading from Hugging Face', rpc: 'Lending memory', 'model.load': 'Loading model', 'model.unload': 'Unloading', 'model.remove': 'Removing model', 'model.cleanup': 'Cleaning up models', 'model.tune': 'Tuning' }[o.op] || o.op;
+  const what = { runtime: 'llama.cpp', toolchain: 'Installing ' + toolName(o.target), 'model.push': 'Copying the model to this node', 'model.fetch': 'Downloading from Hugging Face', rpc: 'Lending memory', 'model.load': 'Loading model', 'model.unload': 'Unloading', 'model.remove': 'Removing model', 'model.cleanup': 'Cleaning up models', 'model.tune': 'Tuning' }[o.op] || o.op;
   if (o.op === 'model.cleanup' && o.state === 'done') return age < 600 && o.detail ? `<div class="sub u17">Cleanup: ${esc(o.detail)}</div>` : '';
   const lf = o.last_failure && (Date.now() - new Date(o.last_failure.at)) < 3600000 ? o.last_failure : null;
   if (lf) {
     // One steady message: it names the failed step, counts the tries and does not change while retries run.
-    const lwhat = { runtime: 'llama.cpp', 'model.load': 'Loading model', 'model.push': 'Copying model from controller', 'model.fetch': 'Downloading from Hugging Face' }[lf.op] || lf.op;
+    const lwhat = { runtime: 'llama.cpp', 'model.load': 'Loading model', 'model.push': 'Copying the model to this node', 'model.fetch': 'Downloading from Hugging Face' }[lf.op] || lf.op;
     const tries = lf.count > 1 ? ` (${lf.count} tries, last ${new Date(lf.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : '';
     return `<div class="note bad u17">${esc(lwhat)} failed${tries}: ${esc(lf.error)}</div>`;
   }
@@ -564,7 +564,7 @@ ${paneTop}
       <button class="small" data-act="logs" data-id="${n.id}" ${n.online ? '' : 'disabled'} title="Show this node's recent log">Logs</button>
       <button class="small" data-act="rename" data-id="${n.id}">Rename</button>
       <button class="small danger" data-act="remove" data-id="${n.id}">Remove</button>
-      <button class="small" data-act="run" data-id="${n.id}" ${n.online && n.exec_enabled ? '' : 'disabled'} title="${n.exec_enabled ? '' : 'Enable exec first'}">Run…</button>
+      <button class="small" data-act="run" data-id="${n.id}" ${n.online && n.exec_enabled ? '' : 'disabled'} title="${n.exec_enabled ? '' : 'Turn on Allow commands first'}">Run…</button>
     </div>
   </div>`;
 }
@@ -797,7 +797,7 @@ function pkgStoreLine(n) {
 }
 
 async function setExec(id, on) {
-  try { await post(`/api/nodes/${id}/settings`, { exec_enabled: on }); toast(`exec ${on ? 'enabled' : 'disabled'}`); refresh(); }
+  try { await post(`/api/nodes/${id}/settings`, { exec_enabled: on }); toast(on ? 'Commands may run on this node' : 'No commands run on this node any more'); refresh(); }
   catch (e) { toast(e.message); }
 }
 async function renameNode(id) {
@@ -1416,7 +1416,7 @@ async function bestLoad(id, target) {
   const FITP = { vram: ['st-done', 'all in VRAM'], split: ['st-loading', 'VRAM + RAM'], ram: ['st-loading', 'CPU'] };
   setHTML('best-list', bestOpts.map((o, i) => {
     const cur = loaded && o.name === loaded;
-    const where = o.on_node ? 'Already on this node, loads right away' : o.in_library ? `In the library; copies ${bytes(o.bytes)} to this node` : `Not downloaded yet; downloads ${bytes(o.bytes)} to this node`;
+    const where = o.on_node ? 'Already on this node, loads right away' : o.in_library ? `In the library; ${o.direct ? 'downloads' : 'copies'} ${bytes(o.bytes)} to this node` : `Not downloaded yet; downloads ${bytes(o.bytes)} to this node`;
     return `<label class="best-row${i === 0 ? ' top' : ''}"><input type="radio" name="best-pick" value="${i}" ${i === 0 ? 'checked' : ''}>
       <div class="grow"><div class="best-head"><b>${esc(o.label)}</b>${i === 0 ? '<span class="pill st-ready">Best pick</span>' : ''}${cur ? '<span class="pill">Loaded now</span>' : ''}
         <span class="pill ${o.unified ? 'st-done' : FITP[o.fit][0]}">${o.unified ? 'GPU, unified memory' : FITP[o.fit][1]}</span>${o.est_tok_s ? `<span class="pill ${o.speed_low ? 'st-warn' : 'st-ready'}">~${o.est_tok_s < 10 ? o.est_tok_s.toFixed(1) : Math.round(o.est_tok_s)} tok/s</span>` : ''}</div>

@@ -127,6 +127,10 @@ func (c *Controller) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.mu.Lock()
+	if u := c.userByIDLocked(adminID); u != nil {
+		u.LastLogin = time.Now() // choosing the password signs in too
+		c.saveUsersLocked()
+	}
 	tok := c.newSessionLocked(r, adminID)
 	c.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "outpost_session", Value: tok, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
