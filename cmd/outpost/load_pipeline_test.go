@@ -215,12 +215,12 @@ func TestExecNodesSkipConfiguredHelper(t *testing.T) {
 func TestPoolRefusesNodeWithoutTLS(t *testing.T) {
 	c := loadTestController(t)
 	c.nodes["h"].Hello = &Hello{}
-	if err := c.checkPool("a", []string{"h"}); err == nil || err.Error() != "update "+displayName(c.nodes["h"])+" to pool memory" {
+	if err := c.checkPool("a", []string{"h"}); err == nil || err.Error() != displayName(c.nodes["h"])+" runs an older Outpost that cannot pool memory: update it on the Nodes page first" {
 		t.Fatalf("old helper: %v", err)
 	}
 	c.nodes["h"].Hello = c.nodes["a"].Hello
 	c.nodes["a"].Hello = &Hello{}
-	if err := c.checkPool("a", []string{"h"}); err == nil || err.Error() != "update "+displayName(c.nodes["a"])+" to pool memory" {
+	if err := c.checkPool("a", []string{"h"}); err == nil || err.Error() != displayName(c.nodes["a"])+" runs an older Outpost that cannot pool memory: update it on the Nodes page first" {
 		t.Fatalf("old main: %v", err)
 	}
 }

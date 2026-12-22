@@ -169,6 +169,9 @@ func (c *Controller) runScheduledBackup() error {
 	if !on || dir == "" {
 		return nil
 	}
+	if err := backupDirAwaitsMount(dir); err != nil {
+		return err
+	}
 	files, _ := filepath.Glob(filepath.Join(dir, "outpost-backup-*.opb"))
 	sort.Strings(files)
 	if len(files) > 0 {
@@ -333,6 +336,9 @@ func (c *Controller) saveStateBeforeUpdate(version string) error {
 // backupDirWritable makes the folder and proves a file can be created in it, so a folder the confined
 // service may not write is refused when it is saved, not at 3 in the morning.
 func backupDirWritable(dir string) error {
+	if err := backupDirAwaitsMount(dir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

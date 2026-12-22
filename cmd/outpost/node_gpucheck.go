@@ -137,7 +137,7 @@ func (n *Node) runGPUCheck(rt *runtimeRecord, gpus []GPUInfo, ramBytes uint64) *
 		bench += ".exe"
 	}
 	if _, err := os.Stat(bench); err != nil {
-		return &GPUCheck{Skipped: "this llama.cpp build has no llama-bench, so speed cannot be measured: update llama.cpp from the Nodes page"}
+		return &GPUCheck{Skipped: "this llama.cpp build has no llama-bench, so speed cannot be measured: loading a model again installs the newest build, unless one is held under Settings → Updates"}
 	}
 	model := n.gpuCheckModel(gpuCheckLimit(gpus, ramBytes))
 	if model == "" {

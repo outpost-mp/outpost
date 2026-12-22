@@ -88,7 +88,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		conn.Close(websocket.StatusPolicyViolation, "expected node.hello")
 		return
 	}
-	clampFloats(&hello) // another machine's numbers (nodemsg_clean.go)
+	hello.clean() // another machine's numbers (nodemsg_clean.go)
 	hello.Hostname = cleanHostname(hello.Hostname)
 	proto, protoOK := negotiateProtocol(hello.Protocol)
 	if !protoOK {
@@ -109,6 +109,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	if old := c.conns[n.ID]; old != nil {
 		// Not under c.mu: Close waits up to 10 s for a peer that is often gone
 		// (that is why the node reconnected), and c.mu stops the whole controller.
+		c.markDropLocked(n.ID, old, dropReplaced, time.Now())
 		go old.conn.Close(websocket.StatusGoingAway, "replaced by new connection")
 	}
 	hello.NodeID = n.ID
@@ -149,6 +150,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		c.recordNodeEvent(n.ID, "update", "Now on version "+hello.AgentVersion, "")
 	}
 	trialNote := c.trialFailedLocked(n, hello.TrialFailed)
+	away := c.awayLocked(n.ID, &hello, n.AsleepSince != nil, time.Now())
 	c.nodeAwakeLocked(n, time.Now()) // it may have been asleep (sleep.go); saved just below
 	// From here others can find the connection and send on it (the pool keeper, a settings broadcast, a
 	// waiting chat), but the node drops a connection whose first message is not the welcome. So the
@@ -156,7 +158,15 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	// else has the pointer yet, and c.mu is not taken again while it is held.
 	nc.mu.Lock()
 	c.conns[n.ID] = nc
-	c.recordNodeEvent(n.ID, "connected", "Connected, version "+hello.AgentVersion, "")
+	connected := nodeEvent{T: time.Now(), Kind: "connected", Text: "Connected, version " + hello.AgentVersion}
+	if away != "" {
+		connected.Text += ", " + away
+		if hello.LinkStory != "" {
+			connected.Detail = "The node's side: " + cleanLine(hello.LinkStory)
+		}
+	}
+	name := displayName(n)
+	c.recordNodeEventAt(n.ID, connected)
 	c.lastSeen[n.ID] = time.Now()
 	n.LastAddr = nc.addr
 	seen := c.lastSeen[n.ID]
@@ -183,18 +193,14 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		welcomeErr = nc.writeHeld(welcome)
 	}
 	nc.mu.Unlock()
-	log.Printf("node %s (%s, %s/%s) connected from %s", n.ID, hello.Hostname, hello.OS, hello.Arch, r.RemoteAddr)
+	if away != "" {
+		log.Printf("node %s (%s/%s) connected from %s, %s", nodeInLog(name, n.ID), hello.OS, hello.Arch, r.RemoteAddr, away)
+	} else {
+		log.Printf("node %s (%s/%s) connected from %s", nodeInLog(name, n.ID), hello.OS, hello.Arch, r.RemoteAddr)
+	}
 	c.clearRepin(n.ID)
 	if trialNote != "" {
 		go c.deliverNotification("update_failed", "Update rolled back", trialNote, "")
-	}
-
-	if welcomeErr != nil {
-		return
-	}
-	for _, id := range orphans {
-		log.Printf("node %s: cancelling job %s left over from before a controller restart", n.ID, id)
-		_ = nc.send("job.cancel", JobCancel{JobID: id, Reason: "controller restarted"})
 	}
 
 	var readErr error
@@ -206,21 +212,56 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 		planned := plannedRestartLocked(c.updates[n.ID], c.restarts[n.ID], websocket.CloseStatus(readErr), time.Now())
 		asleep := n.AsleepSince != nil && c.conns[n.ID] == nil
+		c.markDropLocked(n.ID, nc, dropClosed, time.Now())
+		drop, name := nc.drop, nodeInLog(displayName(n), n.ID)
+		reason := drop.reason
+		switch {
+		case asleep:
+			reason = dropSleep
+		case planned:
+			reason = dropPlanned
+		}
+		if c.nodes[n.ID] == n { // not one that was just removed
+			w := c.whyLocked(n.ID)
+			w.drops[reason]++
+			if drop.reason != dropReplaced { // a replaced connection is noticed late: a newer drop may have been noted already
+				w.lastDrop = ""
+				if reason == drop.reason {
+					w.lastDrop = drop.text
+				}
+			}
+		}
 		c.mu.Unlock()
 		if asleep {
-			log.Printf("node %s closed its connection to go to sleep", n.ID)
+			log.Printf("node %s closed its connection to go to sleep", name)
 			return
 		}
 		if planned {
-			log.Printf("node %s disconnected for a planned restart", n.ID)
+			log.Printf("node %s disconnected for a planned restart", name)
 			return
 		}
-		log.Printf("node %s disconnected", n.ID)
+		errText := ""
+		if reason == dropClosed && readErr != nil {
+			if errText = linkErr(readErr); errText == "EOF" { // the plain end of the connection: "cut" says it
+				errText = ""
+			}
+		}
+		log.Printf("node %s disconnected: %s", name, joinParts(drop.text, errText, drop.detail))
 		if !controllerClosing.Load() {
 			c.recordHealth(n.ID, "disconnect")
-			c.recordNodeEvent(n.ID, "disconnected", "Connection lost", "")
+			c.recordNodeEventAt(n.ID, nodeEvent{T: drop.at, Kind: "disconnected", Text: drop.text, Error: errText, Detail: drop.detail})
 		}
 	}()
+
+	if welcomeErr != nil {
+		readErr = welcomeErr
+		conn.CloseNow()
+		return
+	}
+	for _, id := range orphans {
+		log.Printf("node %s: cancelling job %s left over from before a controller restart", n.ID, id)
+		_ = nc.send("job.cancel", JobCancel{JobID: id, Reason: "controller restarted"})
+	}
 
 	for {
 		_, msg, err := conn.Read(ctx)
@@ -271,6 +312,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			c.nodeWake.fire() // the node may have become ready or free: chats waiting for one look again now
 			c.noteModelUseLocked(nodeID, &hb)
 			c.recordHistLocked(nodeID, &hb, time.Now())
+			c.noteTroubleLocked(nodeID, &hb)
 			if !env.TS.IsZero() {
 				if c.clockSkew == nil {
 					c.clockSkew = map[string]time.Duration{}
@@ -358,7 +400,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 	case "node.hello_update":
 		var h Hello
 		if json.Unmarshal(env.Body, &h) == nil {
-			clampFloats(&h)
+			h.clean()
 			if n := c.nodes[nodeID]; n != nil {
 				h.NodeID = nodeID
 				h.Hostname = cleanHostname(h.Hostname) // as at connect: the name is shown and logged
@@ -380,13 +422,13 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 			prev := c.updates[nodeID]
 			c.updates[nodeID] = &us
 			if prev == nil || prev.State != us.State {
-				log.Printf("node %s update %s: %s %s", nodeID, us.Version, us.State, us.Error)
+				name := nodeID
+				if n := c.nodes[nodeID]; n != nil {
+					name = displayName(n)
+				}
+				log.Printf("node %s update %s: %s %s", nodeInLog(name, nodeID), us.Version, us.State, us.Error)
 				if us.State == "failed" {
 					c.recordNodeEvent(nodeID, "update_failed", "Update to "+us.Version+" failed", us.Error)
-					name := nodeID
-					if n := c.nodes[nodeID]; n != nil {
-						name = displayName(n)
-					}
 					go c.deliverNotification("update_failed", "Update failed", fmt.Sprintf("%s could not switch to v%s: %s", name, us.Version, firstNonEmpty(us.Error, "no reason given")), "")
 				}
 			}
@@ -406,6 +448,9 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 }
 
 func (c *Controller) finishJobLocked(j *JobRec, status string, e *ErrInfo) {
+	if j.Ended == nil { // a result that comes twice counts once
+		c.countJobLocked(j, status)
+	}
 	j.Status = status
 	now := time.Now()
 	j.Ended = &now
@@ -453,7 +498,12 @@ func (c *Controller) sweepOnce(now time.Time) {
 	c.mu.Lock()
 	for id, nc := range c.conns {
 		if now.Sub(c.lastSeen[id]) > 3*heartbeatSeconds*time.Second {
-			log.Printf("node %s missed 3 heartbeats; closing", id)
+			name := id
+			if n := c.nodes[id]; n != nil {
+				name = displayName(n)
+			}
+			log.Printf("node %s missed 3 heartbeats; closing", nodeInLog(name, id))
+			c.markDropLocked(id, nc, dropTimeout, now)
 			// Close in the background: its close handshake waits up to 10 s
 			// for a node that has stopped answering, and holding c.mu that
 			// long froze the web UI and every other node whenever one died.
@@ -505,7 +555,7 @@ func (c *Controller) trialFailedLocked(n *NodeRec, report string) string {
 	if compareVersions(failedVer, Version) <= 0 { // a node cannot hold back a version nobody has sent
 		c.holdAfterRollbackLocked(failedVer)
 	}
-	log.Printf("node %s: %s", n.ID, msg)
+	log.Printf("node %s: %s", nodeInLog(displayName(n), n.ID), msg)
 	return displayName(n) + ": " + msg
 }
 
@@ -544,14 +594,22 @@ const maxHostnameRunes = 253
 // cleanHostname tidies the host name a node reports at join and on every connect. It becomes the node's name,
 // goes into the node history, logs and the cluster tools' text, and since #643 a node changes it at will, so
 // control and formatting characters (line breaks, bidi overrides) are dropped and the length is capped.
-func cleanHostname(s string) string {
+func cleanHostname(s string) string { return cleanText(s, maxHostnameRunes) }
+
+// cleanLine makes one tidy line of a text a node reports, for the history and the log.
+func cleanLine(s string) string {
+	return cleanText(strings.Join(strings.Fields(s), " "), nodeEventsErrMax)
+}
+
+// cleanText drops control and formatting characters, and what is past limit characters.
+func cleanText(s string, limit int) string {
 	var b strings.Builder
 	n := 0
 	for _, r := range s {
 		if r == utf8.RuneError || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			continue
 		}
-		if n++; n > maxHostnameRunes {
+		if n++; n > limit {
 			break
 		}
 		b.WriteRune(r)

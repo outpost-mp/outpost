@@ -128,6 +128,17 @@ def parse_metrics(text):
     return out
 
 
+def parse_trouble(text):
+    """Counts of things that should not happen by themselves, from GET /metrics: crashed model servers, programs killed
+    for lack of memory, connections lost for no planned reason. They start at 0 with the controller."""
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r'outpost_node_(out_of_memory|model_server_crashes|disconnects)_total\{node="((?:[^"\\]|\\.)*)"(?:,reason="(\w+)")?\} (\S+)$', line)
+        if m and m[3] not in ("planned", "sleep"):
+            out[f"node {m[2]}: {m[1].replace('_', ' ')}" + (f" ({m[3]})" if m[3] else "")] = float(m[4])
+    return out
+
+
 def restarted(before, after, expected):
     """Processes with another start time than before that nobody here restarted."""
     return [who for who, m in after.items() if who not in expected and before.get(who, {}).get("start") and m.get("start")
@@ -208,6 +219,7 @@ class Soak:
         self.stop_early = ""
         self.expected = set()   # processes this slice restarts itself
         self.session = None
+        self.trouble = {}
         self.quiet = False      # no new work while an update waits for the node to be idle
         self.pending = ""       # file: see remember()
 
@@ -669,13 +681,16 @@ class Soak:
             return 0, ""
 
     def read_idle(self):
-        """The lowest of several readings over a minute: garbage and a passing request are not a leak."""
+        """The lowest of several readings over a minute: garbage and a passing request are not a leak. The counts of
+        parse_trouble are left in self.trouble."""
         best = {}
         for i in range(5):
             if i:
                 time.sleep(min(12, number("OUTPOST_SOAK_SETTLE", 75) / 6))
             code, text = self.read_text("/metrics")
             got = parse_metrics(text) if code == 200 else {}
+            if code == 200:
+                self.trouble = parse_trouble(text)
             for who, m in got.items():
                 b = best.setdefault(who, dict(m))
                 for k, v in m.items():
@@ -885,6 +900,7 @@ def run(path):
         s.put_back()
     s.sweep(set(kept))
     idle = s.read_idle()
+    trouble = s.trouble
     if not idle:
         lab.say("warn", "this version does not report its own memory and goroutines (GET /metrics), so no leak can be seen")
     version = (s.state() or st).get("version")
@@ -914,6 +930,10 @@ def run(path):
     time.sleep(5 if s.stop_early else number("OUTPOST_SOAK_SETTLE", 75))
     s.check_settled(len(st.get("nodes") or []), seen)
     after = s.read_idle() if not s.stop_early else {}
+    if after and not rough:  # a break causes some of these
+        for what, n in s.trouble.items():
+            if n > trouble.get(what, 0):
+                s.fail(f"{what} went up by {n - trouble.get(what, 0):g} with nothing broken on purpose")
     for who in restarted(idle, after, s.expected):
         s.fail(f"{who} restarted by itself during the slice (a crash?)")
     kept = s.check_canaries(kept)

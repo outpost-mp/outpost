@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-var procStarted = time.Now()
-
 // ProcStats describes the sending process. RSSBytes and OpenFiles are 0 where they are not read (only Linux has them).
 type ProcStats struct {
 	Goroutines int    `json:"goroutines"`
@@ -65,21 +63,20 @@ type procRow struct {
 	stats  *ProcStats
 }
 
-// procSamples writes one process's numbers per row, under the given name prefix.
+// procSamples writes one process's numbers per row, under the given name prefix. A 0 was not read and is left out.
 func (p *promWriter) procSamples(prefix, who string, rows []procRow) {
 	for _, m := range []struct {
 		name, help string
 		value      func(*ProcStats) float64
-		linuxOnly  bool // 0 means not read on this system
 	}{
-		{"goroutines", "Goroutines running in", func(s *ProcStats) float64 { return float64(s.Goroutines) }, false},
-		{"heap_bytes", "Go heap in use by", func(s *ProcStats) float64 { return float64(s.HeapBytes) }, false},
-		{"resident_bytes", "Memory held (RSS, Linux only) by", func(s *ProcStats) float64 { return float64(s.RSSBytes) }, true},
-		{"open_files", "Open files and connections (Linux only) of", func(s *ProcStats) float64 { return float64(s.OpenFiles) }, true},
-		{"start_time_seconds", "Unix time of the start of", func(s *ProcStats) float64 { return float64(s.Started) }, false},
+		{"goroutines", "Goroutines running in", func(s *ProcStats) float64 { return float64(s.Goroutines) }},
+		{"heap_bytes", "Go heap in use by", func(s *ProcStats) float64 { return float64(s.HeapBytes) }},
+		{"resident_bytes", "Memory held (RSS, Linux only) by", func(s *ProcStats) float64 { return float64(s.RSSBytes) }},
+		{"open_files", "Open files and connections (Linux only) of", func(s *ProcStats) float64 { return float64(s.OpenFiles) }},
+		{"start_time_seconds", "Unix time of the start of", func(s *ProcStats) float64 { return float64(s.Started) }},
 	} {
 		for _, r := range rows {
-			if r.stats == nil || m.linuxOnly && m.value(r.stats) == 0 {
+			if r.stats == nil || m.value(r.stats) == 0 {
 				continue
 			}
 			p.sample(prefix+m.name, "gauge", m.help+" "+who+".", r.labels, m.value(r.stats))

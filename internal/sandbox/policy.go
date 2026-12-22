@@ -61,6 +61,7 @@ type Policy struct {
 	Env      []string `json:"env"`      // the whole environment of the command
 	Landlock bool     `json:"landlock"` // parent found Landlock; the child must apply it
 	NetNS    bool     `json:"netns"`    // child runs in an empty network namespace (set up by the parent)
+	Root     bool     `json:"root"`     // child builds a private file tree (user and mount namespace set up by the parent)
 	LLNet    bool     `json:"llnet"`    // deny TCP bind/connect with Landlock (fallback when no network namespace)
 	Seccomp  bool     `json:"seccomp"`
 }
@@ -224,12 +225,12 @@ func Note(mode string, net bool) string {
 	case mode == Off || mode == "" || runtime.GOOS != "linux": // only Linux confines files and network
 		return ""
 	case net:
-		return "this command ran in the Outpost sandbox (" + mode + "): it can only change files in its job folder; the network was open"
+		return "this command ran in the Outpost sandbox (" + mode + "): it can only change files in its job folder and cannot use services on the machine such as Docker; the network was open"
 	}
-	return "this command ran in the Outpost sandbox (" + mode + "): it can only change files in its job folder, and the network was OFF (no downloads, no outside connections)"
+	return "this command ran in the Outpost sandbox (" + mode + "): it can only change files in its job folder, cannot use services on the machine such as Docker, and the network was OFF (no downloads, no outside connections)"
 }
 
-var sandboxDeniedRe = regexp.MustCompile(`(?i)permission denied|operation not permitted|network is unreachable|temporary failure in name resolution|no such host|could not resolve|dial tcp|connection refused|read-only file system|name or service not known|cannot (?:fetch|download)`)
+var sandboxDeniedRe = regexp.MustCompile(`(?i)permission denied|operation not permitted|network is unreachable|temporary failure in name resolution|no such host|cannot connect to the docker daemon|failed to connect to (?:the )?(?:docker|bus)|could not resolve|dial tcp|connection refused|read-only file system|name or service not known|cannot (?:fetch|download)`)
 
 // LooksDenied is a best-effort guess from the output of a failed run.
 func LooksDenied(exit int, stdout, stderr string) bool {

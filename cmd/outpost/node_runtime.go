@@ -22,12 +22,12 @@ import (
 func (n *Node) installRuntime(ri RuntimeInstall) {
 	op := "runtime"
 	fail := func(format string, a ...any) {
-		msg := fmt.Sprintf(format, a...)
+		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("runtime %s %s: %s", ri.Build, ri.Variant, msg)
 		n.opStatus(op, ri.Variant, "failed", 0, ri.Bytes, msg)
 	}
 	if !validName(ri.Build) || !validName(ri.Variant) || strings.ContainsAny(ri.Archive, `/\`) {
-		fail("bad runtime name")
+		fail("the controller asked for a build this node does not understand" + msgMismatch)
 		return
 	}
 	if cur := n.currentRuntime(); cur != nil && cur.Build == ri.Build && cur.Variant == ri.Variant {
@@ -71,7 +71,7 @@ func (n *Node) installRuntime(ri RuntimeInstall) {
 	server := findFile(dest, "llama-server"+exeSuffix(runtime.GOOS))
 	if server == "" {
 		os.RemoveAll(dest)
-		fail("llama-server not found in the archive")
+		fail("llama-server is not in the downloaded archive: hold another build under Settings → Updates")
 		return
 	}
 	// Self-check: the binary must start here. Libraries Outpost carries
@@ -137,7 +137,7 @@ func findFile(root, name string) string {
 func safeArchivePath(dest, name string) (string, error) {
 	p := filepath.Join(dest, filepath.FromSlash(name))
 	if r, err := filepath.Rel(dest, p); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("archive entry %q escapes the target directory", name)
+		return "", fmt.Errorf("archive entry %q points outside its folder, so the archive was not unpacked: hold another build under Settings → Updates", name)
 	}
 	return p, nil
 }
@@ -187,7 +187,7 @@ func extractTarGz(src, dest string) error {
 			// Shared-library version links (libllama.so -> libllama.so.0). Only
 			// relative targets inside the archive are allowed.
 			if filepath.IsAbs(h.Linkname) {
-				return fmt.Errorf("absolute symlink %q in archive", h.Linkname)
+				return fmt.Errorf("the archive links to %q outside its folder, so it was not unpacked: hold another build under Settings → Updates", h.Linkname)
 			}
 			if _, err := safeArchivePath(dest, filepath.Join(filepath.Dir(h.Name), h.Linkname)); err != nil {
 				return err

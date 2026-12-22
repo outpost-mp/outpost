@@ -33,11 +33,13 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   be able to read Outpost's work folder, and a screenshot over 1 MiB (a very tall page) is not collected.
 - Sandboxed commands on Linux see only a few named devices in `/dev`. GPU tests need the node's GPU devices listed in
   `OUTPOST_SANDBOX_EXTRA_RW` (see [install.md](install.md)); this has not been tried on a real GPU node.
-- The Linux command sandbox limits which files a command can open, not which unix sockets it can connect to. In
-  basic and in strict mode a command can still connect to a socket of the node's own account outside its folders: that
-  account's D-Bus session (there while the account is logged in or has a desktop session), or `docker.sock` when the
-  account is in the docker group. Through either it could start a program outside the sandbox. Until this is closed, do
-  not put the node's account in the docker group on a machine that runs other people's commands.
+- On a Linux node the command sandbox also keeps commands away from the machine's local services (the account's D-Bus
+  session, `docker.sock`, tmux), so a command cannot use them to start a program outside the sandbox. This needs user
+  namespaces, or Linux 7.1 or newer. Where the system blocks user namespaces for ordinary programs (Ubuntu 23.10 and
+  later do by default) on an older kernel, and the node runs as an ordinary user rather than root, commands can still reach those sockets: *sockets* is then missing from the
+  list you see when hovering over the node's sandbox badge. Abstract sockets (names without a file, used by some X
+  servers) are only closed on Linux 6.12 or newer, or when the command's network is off. Do not put such a node's account in the docker group if the
+  machine runs other people's commands.
 - The low-level job history (Nodes page → Recent jobs) is kept in memory and clears on restart; tasks
   and their files are kept on disk.
 - Service install: systemd on Linux, the Outpost Node service on Windows (admin shell) and a

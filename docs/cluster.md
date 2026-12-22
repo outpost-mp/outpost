@@ -93,7 +93,7 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
   connection pinned to the helper's certificate, and must present a token the controller made for that
   pool. No extra port opens, so nothing needs a new firewall rule.
 - **Older nodes are refused:** pooling is TLS-only. If the main node or a helper is too old to do TLS,
-  the load fails with "update <node> to pool memory" and nothing is started. Update that node first.
+  the load fails with "<node> runs an older Outpost that cannot pool memory" and nothing is started. Update that node first.
   A pool still opens no extra port, and with pooling off no node starts the RPC server.
 - Pools come back on their own: if a helper or the main node restarts or reboots, the controller
   loads the pooled model again once everyone is online (usually within 15 seconds).
@@ -235,7 +235,7 @@ desktop widths; on a phone it scrolls sideways.
 
 **Update** from the bar goes through the canary rollout: one node per platform first, the rest only after it passes its check, and a failed one is rolled back. Offline nodes and nodes already on the newest uploaded release are skipped and named in the result. Only one rollout runs at a time.
 
-**History.** A node's details show a *History* list under Recent jobs: connected, connection lost, model loaded, load failed (with the error text), model unloaded, update sent, updated, update failed, rollback, restart, pause, resume, went to sleep, woke, did not wake. The controller keeps the last 200 events and 30 days per node in `node_events.json` in its data folder (backups include it); removing a node deletes its history. Nodes keep nothing, and the list holds only node events, never prompts or chat text. `GET /api/nodes/{id}/events` (admin only) returns it, newest first. It records what happens from this version on.
+**History.** A node's details show a *History* list under Recent jobs: connected, connection lost, model loaded, load failed (with the error text), model unloaded, update sent, updated, update failed, rollback, restart, pause, resume, went to sleep, woke, did not wake, model server crashed, out of memory. A lost connection says how it ended (no heartbeat, or cut at once) and shows the node's last report before it: memory, swap, GPU memory, a hot GPU, a nearly full disk and what it was doing. When the node is back, the entry says how long it was gone and whether the machine restarted, only Outpost did, or neither, and how the node itself saw the break. [Troubleshooting](troubleshooting.md#a-node-keeps-dropping-out-or-misbehaves) says what each one points to. The controller keeps the last 200 events and 30 days per node in `node_events.json` in its data folder (backups include it); removing a node deletes its history. Nodes keep nothing, and the list holds only node events, never prompts or chat text. `GET /api/nodes/{id}/events` (admin only) returns it, newest first. It records what happens from this version on.
 
 ## Last-hour charts and GPU temperature
 

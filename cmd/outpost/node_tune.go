@@ -426,7 +426,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	}
 	bench := llamaTool(rt, "llama-bench")
 	if _, err := os.Stat(bench); err != nil {
-		return nil, errors.New("this llama.cpp build has no llama-bench, so speed cannot be measured: update llama.cpp from the Nodes page")
+		return nil, errors.New("this llama.cpp build has no llama-bench, so speed cannot be measured: loading a model again installs the newest build, unless one is held under Settings → Updates")
 	}
 	modelPath, err := n.mainModelPath(args.Model)
 	if err != nil {

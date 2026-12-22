@@ -304,6 +304,11 @@ class SoakJudging(unittest.TestCase):
                                      'outpost_controller_closing 0\noutpost_node_agent_open_files{node="a \\"b"} 17\noutpost_node_up{node="x"} 1\n')
         self.assertEqual(got, {"controller": {"goroutines": 36, "start": 1.7e9}, 'node a \\"b': {"open_files": 17}})
 
+    def test_trouble(self):
+        got = lab_soak.parse_trouble('outpost_node_disconnects_total{node="a",reason="planned"} 4\noutpost_node_disconnects_total{node="a",reason="timeout"} 2\n'
+                                     'outpost_node_model_server_crashes_total{node="a"} 1\noutpost_node_jobs_total{node="a",kind="exec",result="failed"} 3\n')
+        self.assertEqual(got, {"node a: disconnects (timeout)": 2, "node a: model server crashes": 1})
+
     def test_restarted(self):
         was, now = {"controller": {"start": 10}, "node a": {"start": 10}}, {"controller": {"start": 99}, "node a": {"start": 11}, "node b": {"start": 5}}
         self.assertEqual(lab_soak.restarted(was, now, set()), ["controller"])

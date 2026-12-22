@@ -13,6 +13,7 @@ package main
 // never take c.mu while holding shareState.mu.
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -342,10 +343,17 @@ func scanShareTree(root string) (finds []shareFind, sizes map[string]int64, trun
 	return finds, sizes, truncated, nil
 }
 
+// errShareAwaitsMount: only the empty mount point is there. Counting it as reachable would offer the
+// controller's own disk as the share.
+var errShareAwaitsMount = errors.New("the share is set up on the controller but not mounted; check that its server is on, and the address, path and login")
+
 // scanShare reads one folder and stores the result. It may block for as long as the share does.
 func (c *Controller) scanShare(sh ModelShare) {
 	began := time.Now()
-	finds, sizes, truncated, err := scanShareTree(sh.Path)
+	finds, sizes, truncated, err := scanShareTree(sh.Path) // reading the folder also sets off its automount
+	if err == nil && shareAwaitsMount(sh.Path) {
+		err = errShareAwaitsMount
+	}
 	var free uint64
 	if err == nil {
 		free = diskFree(sh.Path)
@@ -359,6 +367,8 @@ func (c *Controller) scanShare(sh ModelShare) {
 		switch {
 		case err == nil:
 			st.State, st.finds, st.sizes, st.Free, st.Models, st.scanned = "ok", finds, sizes, free, len(finds), began
+		case errors.Is(err, errShareAwaitsMount):
+			st.State, st.finds, st.sizes, st.Models, st.Error = "missing", nil, nil, 0, err.Error()
 		case errors.Is(err, fs.ErrNotExist):
 			st.State, st.finds, st.sizes, st.Models, st.Error = "missing", nil, nil, 0, "the folder does not exist; is the share mounted?"
 		default:
@@ -898,6 +908,69 @@ func shareWritable(dir string) error {
 	case <-time.After(10 * time.Second):
 		return errors.New("the folder is not responding: check that its server is on and the share is mounted on the controller")
 	}
+}
+
+// shareRoundTrip writes a small file in a folder, reads it back and removes it.
+func shareRoundTrip(dir string) error {
+	want := make([]byte, 1<<20)
+	_, _ = rand.Read(want)
+	f, err := os.CreateTemp(dir, ".outpost-write-check-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(want)
+	if err == nil {
+		err = f.Sync() // on a share this is when the server has really taken it
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	got, err := os.ReadFile(f.Name())
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, want) {
+		return errors.New("the test file came back different from what was written")
+	}
+	return nil
+}
+
+// handleShareTest is Test connection: reads the folder again, then writes and reads back a small file. The
+// answer is 200 with read and write true or false, and in error what is wrong and how to fix it.
+func (c *Controller) handleShareTest(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	root := c.shareRoot(id)
+	if root == "" {
+		writeJSON(w, 404, map[string]string{"error": gone("folder")})
+		return
+	}
+	c.scanAllShares() // waits at most shareScanWait
+	out := map[string]any{"read": false, "write": false}
+	for _, st := range c.shareStatuses() {
+		if st.ID != id {
+			continue
+		}
+		if st.State != "ok" {
+			msg := st.Error
+			if msg == "" {
+				msg = "the folder is still being read; try again in a moment"
+			}
+			out["error"] = msg
+			break
+		}
+		out["read"] = true
+		if err := shareWithin(20*time.Second, func() error { return shareRoundTrip(root) }); err != nil {
+			out["error"] = err.Error() + ". " + shareWriteHint(root)
+		} else {
+			out["write"] = true
+		}
+	}
+	out["shares"] = c.shareStatuses()
+	writeJSON(w, 200, out)
 }
 
 // handleShareUpdate changes a folder's two choices: add new models automatically, and download here.

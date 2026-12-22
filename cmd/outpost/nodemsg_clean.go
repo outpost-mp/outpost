@@ -74,6 +74,7 @@ func (hb *Heartbeat) clean() {
 	hb.InferenceBusy = clampI(hb.InferenceBusy, 0, maxReportedCounter)
 	hb.ModelsBytes = clampI(hb.ModelsBytes, 0, maxReportedBytes)
 	hb.PackageStoreBytes = clampI(hb.PackageStoreBytes, 0, maxReportedBytes)
+	hb.OOMKills, hb.ServerCrashes, hb.LastCrash = min(hb.OOMKills, maxReportedCounter), clampI(hb.ServerCrashes, 0, maxReportedCounter), cutText(hb.LastCrash)
 	hb.LoadedModel, hb.LlamaError, hb.Engine, hb.RPCEndpoint, hb.PausedBy = cutText(hb.LoadedModel), cutText(hb.LlamaError), cutText(hb.Engine), cutText(hb.RPCEndpoint), cutText(hb.PausedBy)
 	hb.Agent.clean()
 	if s := hb.Storage; s != nil {
@@ -81,6 +82,16 @@ func (hb *Heartbeat) clean() {
 		s.ChatCaches, s.Total = clampI(s.ChatCaches, 0, maxReportedBytes), clampI(s.Total, 0, maxReportedBytes)
 		s.DiskFree, s.DiskTotal = clampU(s.DiskFree), clampU(s.DiskTotal)
 	}
+}
+
+// maxReportedUptimeS is a century: anything longer would overflow a duration.
+const maxReportedUptimeS = 100 * 366 * 24 * 3600
+
+// clean brings a hello's numbers into range.
+func (h *Hello) clean() {
+	clampFloats(h)
+	h.UptimeS, h.MachineUptimeS = clampI(h.UptimeS, 0, maxReportedUptimeS), clampI(h.MachineUptimeS, 0, maxReportedUptimeS)
+	h.LinkStory, h.RunID = cutText(h.LinkStory), cleanText(h.RunID, 64)
 }
 
 // clean brings the speeds and counts a node measured for one model call into range.

@@ -4,6 +4,7 @@
 // the existing first-run screen, every later step can be skipped, and Finish later closes it from any step. It
 // has no settings of its own: each step writes one that already exists (POST /api/settings), so everything here
 // can be changed later in Settings. Plain script, loads after dialogs.js (it shares the Add node join code).
+// The optional second wizard, Advanced setup, draws in the same frame with its own steps (wizardadv.js).
 
 const WIZ_STEPS = ['Password', 'Name', 'Models', 'First node', 'Starter model', 'Privacy'];
 const WIZ_ACCENTS = [['', 'Blue (default)', 's-default'], ['teal', 'Teal', 's-teal'], ['green', 'Green', 's-green'], ['purple', 'Purple', 's-purple'], ['orange', 'Orange', 's-orange'], ['rose', 'Rose', 's-rose']];
@@ -17,13 +18,13 @@ async function wizMaybe() {
   if (s && s.setup_wizard_due) wizOpen(s, false);
 }
 // again: opened by hand from Settings; closing it then changes nothing on the controller.
-async function wizOpen(s, again) {
+async function wizOpen(s, again, adv) {
   if (!s) { try { s = await api('/api/settings'); } catch (e) { toast(e.message); return; } }
   if (s.limited) return;
   wiz = {
     step: 1, again, s, done: new Set([0]), skipped: new Set(),
     name: s.instance_name || '', accent: s.instance_accent || '',
-    keep: !!s.keep_model_copies, hf: '', diskFree: null,
+    where: s.keep_model_copies ? 'keep' : 'nodes', nas: { kind: 'nfs', server: '', path: '', user: '', dir: '', auto: true, dl: true }, shares: [], store: {}, hf: '', diskFree: null,
     os: /Windows/i.test(navigator.userAgent) ? 'win' : 'unix', cmdId: '',
     local: !!s.local_node, opts: {}, optsBusy: {}, pick: {},
     upd: s.github_updates === false ? 'off' : s.github_auto_install ? 'install' : 'check',
@@ -31,10 +32,12 @@ async function wizOpen(s, again) {
   };
   $('wizard').classList.remove('hidden');
   document.body.classList.add('wiz-on');
+  if (adv) wizAdvStart();
   wizRender();
   wiz.timer = setInterval(wizLive, 2000);
-  api('/api/models').then((m) => { if (wiz) { wiz.diskFree = m.disk_free; if (wiz.step === 2) wizRender(); } }).catch(() => {});
-  api('/api/tls').then((t) => { if (wiz) { wiz.tls = t; if (wiz.step === 5) wizRender(); } }).catch(() => {});
+  api('/api/models').then((m) => { if (wiz) { wiz.diskFree = m.disk_free; if (wiz.step === 2 && !wiz.adv) wizFree(); } }).catch(() => {});
+  wizShares(true);
+  api('/api/tls').then((t) => { if (wiz) { wiz.tls = t; if (wiz.step === 5 && !wiz.adv) wizRender(); } }).catch(() => {});
 }
 async function wizClose() {
   if (!wiz) return;
@@ -48,20 +51,196 @@ async function wizClose() {
   refresh();
 }
 
-// The network model folders (model_share.go, share_mount.go): not a choice here, a pointer to where it is set up,
-// since mounting a share needs a command on the controller's machine.
-function wizShareSlot() {
-  return `<div class="o"><span><b>On a NAS or file server</b> <span class="wz-tag">later</span><small>Keep models on an NFS or SMB share. After setup, Settings → Models → Model folders on the network mounts it from a server and a path, adds the models in it to the library, and can download new models there.</small></span></div>`;
+const wizSteps = () => (wiz.adv ? WIZ_ADV_STEPS : WIZ_STEPS);
+const wizFirst = () => (wiz.adv ? 0 : 1); // the first setup starts after the password, which is already set
+// A row of choices; the picked one is read back by the click handler below.
+const wizSeg = (id, cur, opts) => `<span class="nset-seg" role="group" id="${id}">${opts.map(([v, t]) => `<button type="button" data-v="${v}" class="${v === cur ? 'on' : ''}" aria-pressed="${v === cur}">${t}</button>`).join('')}</span>`;
+const wizFreeText = () => (wiz.diskFree != null ? ` The controller has <b>${bytes(wiz.diskFree)} free</b>.` : '');
+function wizFree() { if ($('wz-free')) setHTML('wz-free', wizFreeText()); }
+
+// ---------- models on a NAS (model_share.go, share_mount.go) ----------
+// The same network model folders as Settings → Models. The controller's service may not mount anything itself, so
+// a share is one command to paste; the folder is added at once and its state is followed here until it connects.
+const wizNas = () => wiz.shares.find((s) => s.id === wiz.nas.id) || null;
+const wizNasReady = () => { const s = wizNas(); return !!(wiz.where === 'nas' && s && s.state === 'ok' && s.downloads); };
+async function wizShares(first) {
+  let r;
+  try { r = await api('/api/model-shares'); } catch (e) { return; }
+  if (!wiz) return;
+  wiz.shares = r.shares || []; wiz.shareOS = r.os || ''; wiz.shareBase = r.mount_base || '/mnt/outpost'; wiz.shareExe = r.exe || '';
+  if (wiz.shareOS === 'windows') wiz.nas.kind = 'dir';
+  if (first && !wiz.nas.id && wiz.shares.length) { // set up before: show that folder, and pick it if downloads go there
+    const s = wiz.shares.find((x) => x.downloads) || wiz.shares[0];
+    Object.assign(wiz.nas, { id: s.id, label: s.path, auto: !!s.auto_add, dl: true });
+    if (s.downloads && !wiz.done.has(2)) wiz.where = 'nas';
+    if (wiz.adv) wizAdvDir();
+    else if (wiz.step === 2) { wizRender(); return; }
+  }
+  const s = wizNas();
+  if (wiz.nas.wait && s && s.state === 'ok') { wiz.nas.wait = false; await wizNasApply(); }
+  if (wiz && wiz.step === 2 && !wiz.adv && $('wz-nas-live')) setHTML('wz-nas-live', wizNasLive());
+}
+async function wizNasTest() {
+  const n = wiz.nas, id = n.id;
+  n.testing = true; n.test = null; setHTML('wz-nas-live', wizNasLive());
+  let r;
+  try { r = await post(`/api/model-shares/${encodeURIComponent(id)}/test`); } catch (e) { r = { error: e.message }; }
+  if (!wiz) return;
+  n.testing = false;
+  if (n.id !== id) return;
+  n.test = r;
+  if (r.shares) wiz.shares = r.shares;
+  if ($('wz-nas-live')) setHTML('wz-nas-live', wizNasLive());
+}
+function wizNasRender() { if (wiz && $('wz-nas')) setHTML('wz-nas', wizNasHTML()); }
+function wizNasHTML() {
+  const n = wiz.nas, err = n.err ? `<div class="error-msg" role="alert">${esc(n.err)}</div>` : '';
+  if (n.id) {
+    return `<div class="wz-nas-h"><b>${esc(n.label)}</b><button type="button" class="link-btn" data-wz="nas-change">${n.added ? 'Change' : 'Use another share'}</button></div>
+      ${n.cmd ? `<div><div class="lbl">Paste on the controller's machine. It mounts the share now and after every restart, and asks for your sudo password${n.kind === 'smb' ? ' and the share\'s password' : ''}.</div>
+      <div class="codebox"><span id="wz-nas-cmd" class="clip">${esc(n.cmd)}</span><button type="button" data-wz="nas-copy">Copy</button></div></div>` : ''}
+      <div id="wz-nas-live">${wizNasLive()}</div>${err}`;
+  }
+  const f = (k, label, ph) => `<div><label for="wz-nas-${k}">${label}</label><input id="wz-nas-${k}" data-nas="${k}" placeholder="${esc(ph)}" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(n[k])}"></div>`;
+  const win = wiz.shareOS === 'windows';
+  const kinds = win ? '' : `<div class="nset-seg wz-kind" role="group" aria-label="Kind of share">${[['nfs', 'NFS'], ['smb', 'SMB'], ['dir', 'Already mounted']].map(([v, t]) => `<button type="button" data-wz-kind="${v}" class="${v === n.kind ? 'on' : ''}" aria-pressed="${v === n.kind}">${t}</button>`).join('')}</div>`;
+  const fields = n.kind === 'dir' ? f('dir', win ? 'Shared folder (the Outpost service must be allowed to read it)' : 'Folder on the controller', win ? '\\\\nas\\models' : '/mnt/nas/models')
+    : `<div class="row2">${f('server', 'Server', '192.0.2.20')}${n.kind === 'nfs' ? f('path', 'Shared folder', '/volume1/models') : f('path', 'Share', 'models')}</div>${n.kind === 'smb' ? f('user', 'User name on the server', 'admin') : ''}`;
+  return `${kinds}${fields}${err}<div><button type="button" class="primary" data-wz="nas-make">${n.kind === 'dir' ? 'Use this folder' : 'Show the command'}</button></div>`;
+}
+// The folder's state, and what to do with it once it answers. The two choices are saved by Next.
+function wizNasLive() {
+  const n = wiz.nas, s = wizNas();
+  if (!s) return '';
+  const box = (k, t) => `<label class="check"><input type="checkbox" data-wz-nas="${k}" ${n[k] ? 'checked' : ''}> ${t}</label>`;
+  const ok = s.state === 'ok';
+  const line = ok ? `<div class="wz-wait ok"><span class="tdot work"></span><span><b>Connected</b> · ${s.models} model${s.models === 1 ? '' : 's'}${s.free ? ` · ${bytes(s.free)} free` : ''}</span></div>`
+    : `<div class="wz-wait"><span class="tdot needs"></span><span>${s.state === 'checking' ? 'Reading the folder…' : n.cmd && s.state === 'missing' && !/not mounted/.test(s.error || '') ? 'Waiting for the share. This turns green within about 10 seconds of the command finishing; Next works meanwhile.' : `Not reachable: ${esc(s.error || 'no answer')}`}</span></div>`;
+  const t = n.test;
+  const test = `<div class="wz-nas-t"><button type="button" class="small" data-wz="nas-test" ${n.testing ? 'disabled' : ''}>${n.testing ? 'Testing…' : 'Test connection'}</button>${!t || n.testing ? '<span class="muted">Reads the folder, then writes and removes a small file.</span>'
+    : t.write ? '<span class="wz-ok" role="status">✓ Reading and writing both work</span>'
+    : `<span role="status"><b class="st-failed">${t.read ? 'Reading works, writing does not' : 'Not connected'}</b> <span class="muted">${esc(t.error || '')}${t.read ? ' Models already there can be used, but new models and backups cannot be saved there.' : ''}</span></span>`}</div>`;
+  return line + test + `<div class="wz-nas-do">${box('dl', 'Download new models to this folder')}${box('auto', 'Add the models in this folder to the library')}</div>`;
+}
+// Show the command (or use a folder that is already mounted): checks the fields and adds the folder.
+async function wizNasMake() {
+  const n = wiz.nas, fail = (m) => { n.err = m; wizNasRender(); };
+  n.err = '';
+  let dir, name = '', cmd = '', label;
+  if (n.kind === 'dir') {
+    dir = label = n.dir.trim();
+    if (!dir) return fail('Enter the folder.');
+  } else {
+    let server = n.server.trim(), path = n.path.trim().replace(/\\/g, '/');
+    // The whole address pasted into the first box: server:/path, //server/share or \\server\share.
+    const m = /^([^/\\]+):(\/.*)$/.exec(server) || /^[/\\]{2}([^/\\]+)[/\\]+(.+)$/.exec(server);
+    if (m && !path) { server = m[1]; path = m[2].replace(/\\/g, '/'); }
+    server = server.replace(/^[/\\]+|[/\\:]+$/g, '');
+    if (!server || /[\s/\\]/.test(server)) return fail('Enter the server\'s name or IP address, for example 192.0.2.20.');
+    if (n.kind === 'smb') path = path.replace(/^\/+|\/+$/g, '');
+    if (!path) return fail(n.kind === 'nfs' ? 'Enter the folder the server shares, for example /volume1/models.' : 'Enter the share\'s name, for example models.');
+    if (n.kind === 'nfs' && path[0] !== '/') return fail('An NFS folder starts with /, for example /volume1/models. The server\'s NFS settings show the full path.');
+    if (!/^[A-Za-z0-9 ._+@$/-]+$/.test(path)) return fail('The folder may use letters, digits, spaces and . _ - + @ $ /');
+    if (n.kind === 'smb' && !/^[A-Za-z0-9._@-]+$/.test(n.user.trim())) return fail('Enter the user name for the share. The command asks for the password; Outpost never sees it.');
+    Object.assign(n, { server, path, user: n.user.trim() });
+    const target = n.kind === 'nfs' ? `${server}:${path}` : `//${server}/${path}`;
+    const base = mountName(path), used = (x) => wiz.shares.some((s) => s.path === `${wiz.shareBase}/${x}`);
+    name = base;
+    for (let i = 2; used(name); i++) name = `${base.slice(0, 36)}-${i}`;
+    dir = `${wiz.shareBase}/${name}`;
+    label = `${n.kind.toUpperCase()} · ${target}`;
+    cmd = `sudo ${wiz.shareExe ? shq(wiz.shareExe) : 'outpost'} share mount ${n.kind} ${shq(target)}${n.kind === 'smb' ? ' --user ' + shq(n.user) : ''} --name ${shq(name)}`;
+  }
+  const before = new Set(wiz.shares.map((s) => s.id));
+  let r;
+  try { r = await post('/api/model-shares', { path: dir, name }); } catch (e) { if (wiz) fail(e.message); return; }
+  if (!wiz) return;
+  wiz.shares = r.shares || [];
+  const s = wiz.shares.find((x) => !before.has(x.id));
+  if (!s) return fail('The folder could not be added. Try again.');
+  Object.assign(n, { id: s.id, added: true, cmd, label });
+  wizNasRender();
+}
+// A share typed here that never connected is taken off the list again (Skip, Change, or another choice).
+async function wizNasDrop() {
+  const n = wiz.nas, s = wizNas();
+  n.wait = false;
+  if (!n.id || !n.added || !s || s.state === 'ok') return;
+  try { const r = await api('/api/model-shares?id=' + encodeURIComponent(n.id), { method: 'DELETE' }); if (wiz) wiz.shares = r.shares || []; } catch (e) { toast(e.message); return; }
+  Object.assign(n, { id: '', cmd: '', added: false });
+}
+const wizNasSet = async (id, body) => { const r = await post('/api/model-shares/' + encodeURIComponent(id), body); if (wiz) wiz.shares = r.shares || []; };
+// Saves the two choices. Downloads can only be sent to a folder that answers and lets the controller write.
+async function wizNasApply() {
+  const n = wiz.nas, s = wizNas();
+  if (!s) return true;
+  n.err = '';
+  try {
+    if (n.auto !== !!s.auto_add) await wizNasSet(s.id, { auto_add: n.auto });
+    if (!wiz) return false;
+    if (n.dl !== !!s.downloads) {
+      if (n.dl && s.state !== 'ok') { n.wait = true; return true; }
+      await wizNasSet(s.id, { downloads: n.dl });
+    }
+    return true;
+  } catch (e) {
+    if (!wiz) return false;
+    n.err = e.message; n.dl = !!s.downloads; // the reason stays on the step; Next then goes on without it
+    if (wiz.step !== 2 || wiz.adv) toast(e.message, 8000);
+    wizNasRender();
+    return false;
+  }
+}
+async function wizNasSave() {
+  if (wiz.where === 'nas') {
+    if (!wiz.nas.id) { wiz.nas.err = 'Fill in the share first, or choose one of the options above.'; wizNasRender(); return false; }
+    return wizNasApply();
+  }
+  await wizNasDrop();
+  const s = wiz && wiz.shares.find((x) => x.downloads);
+  if (!s) return !!wiz;
+  try { await wizNasSet(s.id, { downloads: false }); return !!wiz; } catch (e) { toast(e.message, 6000); return false; }
+}
+function wizWhereText() {
+  const s = wizNas();
+  if (wiz.where === 'nas' && s) {
+    const name = `<b>${esc(s.name)}</b>`;
+    if (s.state !== 'ok') return `Models: ${name} is not connected yet. Its state is under Settings → Models${wiz.nas.wait ? '; once it connects, select <b>Download here</b> there' : ''}`;
+    return `Models: ${s.downloads ? 'downloaded to' : 'read from'} the network folder ${name}${s.free ? ` (${bytes(s.free)} free)` : ''}`;
+  }
+  return wiz.s.keep_model_copies ? 'Models: also kept on the controller' : 'Models: on the nodes';
+}
+// The starter model when new models go to the network folder: the controller downloads it there, then the node
+// loads it. Goes on after the wizard closes, for as long as this tab is open.
+async function wizStoreLoad(id, name) {
+  const w = wiz;
+  w.store[id] = { name, done: 0, total: 0 };
+  try {
+    await post('/api/models', { catalog_id: name, storage: 'controller' }).catch((e) => { if (!/already in the library/.test(e.message)) throw e; });
+    for (let missed = 0; ;) {
+      let m;
+      try { m = (await api('/api/models')).models.find((x) => x.name === name); missed = 0; } catch (e) { if (++missed > 30) throw e; }
+      if (m && m.status === 'ready') break;
+      if (m && m.status === 'failed') throw new Error(m.error || 'the download failed');
+      if (!m && !missed) throw new Error('it was removed from the library');
+      if (m) Object.assign(w.store[id], { done: m.bytes_done || 0, total: m.bytes_total || 0 });
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    await post(`/api/nodes/${id}/load`, { name });
+    delete w.store[id];
+    toast('Setting up the model; progress shows on the node card');
+    refresh();
+  } catch (e) { w.store[id] = { name, err: e.message }; toast(`${name}: ${e.message}`, 6000); }
 }
 
 function wizRail() {
-  return `<ol class="wz-rail" aria-label="Setup steps">${WIZ_STEPS.map((t, i) => {
+  return `<ol class="wz-rail" aria-label="Setup steps">${wizSteps().map((t, i) => {
     const cls = i === wiz.step ? 'cur' : wiz.skipped.has(i) ? 'skip' : wiz.done.has(i) ? 'done' : '';
     return `<li class="${cls}"${i === wiz.step ? ' aria-current="step"' : ''}>${i + 1}<span> · ${t}</span></li>`;
   }).join('')}</ol>`;
 }
 function wizFoot(next, opt = {}) {
-  return `<div class="wz-foot">${wiz.step > 1 ? '<button type="button" data-wz="back">Back</button>' : ''}<span class="spacer"></span>` +
+  return `<div class="wz-foot">${wiz.step > wizFirst() ? '<button type="button" data-wz="back">Back</button>' : ''}<span class="spacer"></span>` +
     `${opt.noSkip ? '' : `<button type="button" class="wz-skip" data-wz="skip">${opt.skip || 'Skip'}</button>`}<button type="button" class="primary" data-wz="next">${next}</button></div>`;
 }
 function wizNodeHw(n) {
@@ -74,6 +253,7 @@ const wizOnline = () => (state ? state.nodes.filter((n) => n.online) : []);
 
 function wizBody() {
   const w = wiz;
+  if (w.adv) return wizAdvBody();
   switch (w.step) {
     case 1: return `<h1>Name this cluster</h1>
       <p class="wz-sub">Shown in the sidebar and the browser tab, so two Outposts in two tabs look different. Blank keeps <b>Outpost</b>.</p>
@@ -84,11 +264,12 @@ function wizBody() {
       <p class="hint u4">Set when the controller was installed (<code>--advertise</code>). If your other machines cannot reach this address, reinstall the controller with <code>--advertise https://IP:8443</code> before adding nodes.</p>
       ${wizFoot('Next')}`;
     case 2: return `<h1>Where models live</h1>
-      <p class="wz-sub">Model files are large, from 2 to 60 GB each.${w.diskFree != null ? ` The controller has <b>${bytes(w.diskFree)} free</b>.` : ''}</p>
+      <p class="wz-sub">Model files are large, from 2 to 60 GB each.<span id="wz-free">${wizFreeText()}</span></p>
       <div class="wz-opt" role="radiogroup" aria-label="Where models live">
-        <label class="o${w.keep ? '' : ' sel'}"><input type="radio" name="wz-keep" value="0" ${w.keep ? '' : 'checked'}><span><b>On the nodes</b> <span class="wz-tag">default</span><small>A node downloads the model it needs. A model you store on the controller goes to the first node that needs it, then the controller frees its copy; other nodes copy it from that node over your network.</small></span></label>
-        <label class="o${w.keep ? ' sel' : ''}"><input type="radio" name="wz-keep" value="1" ${w.keep ? 'checked' : ''}><span><b>Also keep a copy on the controller</b><small>Uses the controller's disk, but a stored model can be sent to any node again, even when the node that had it is gone or the internet is down. Good with a big disk.</small></span></label>
-        ${wizShareSlot()}
+        <label class="o${w.where === 'nodes' ? ' sel' : ''}"><input type="radio" name="wz-keep" value="nodes" ${w.where === 'nodes' ? 'checked' : ''}><span><b>On the nodes</b> <span class="wz-tag">default</span><small>Each node downloads the models it needs, or copies them from another node over your network. A model you store on the controller is freed there once a node has it.</small></span></label>
+        <label class="o${w.where === 'keep' ? ' sel' : ''}"><input type="radio" name="wz-keep" value="keep" ${w.where === 'keep' ? 'checked' : ''}><span><b>Also keep a copy on the controller</b><small>Uses the controller's disk, but a stored model can be sent to any node again, even when the node that had it is gone or the internet is down. Good with a big disk.</small></span></label>
+        <label class="o${w.where === 'nas' ? ' sel' : ''}"><input type="radio" name="wz-keep" value="nas" ${w.where === 'nas' ? 'checked' : ''}><span><b>On a NAS or file server</b><small>Keep models on an NFS or SMB share. New ones can download there, and models already there can join the library.</small></span></label>
+        ${w.where === 'nas' ? `<div class="wz-nas" id="wz-nas">${wizNasHTML()}</div>` : ''}
       </div>
       <details class="u4"${w.hf ? ' open' : ''}><summary class="hint">Hugging Face token (optional, for gated models such as Llama)${w.s.has_hf_token ? ' · one is saved' : ''}</summary>
         <input id="wz-hf" type="password" placeholder="hf_…" autocomplete="off" value="${esc(w.hf)}"></details>
@@ -105,10 +286,10 @@ function wizBody() {
     case 4: return `<h1>Pick a starter model</h1>
       <p class="wz-sub">The best fit for each node, from the same ranking as <b>Pick best</b> on the Nodes page. You can load other models later.</p>
       <div id="wz-live" class="wz-models">${wizModelLive()}</div>
-      <p class="hint u4">Downloads keep going if you continue; their progress also shows on the Nodes page.</p>
+      <p class="hint u4">${wizNasReady() ? `A model downloads to <b>${esc(wizNas().name)}</b> first and is then copied to the node. Keep this browser tab open until it starts loading.` : 'Downloads keep going if you continue; their progress also shows on the Nodes page.'}</p>
       ${wizFoot('Next')}`;
     case 5: {
-      const seg = (id, cur, opts) => `<span class="nset-seg" role="group" id="${id}">${opts.map(([v, t]) => `<button type="button" data-v="${v}" class="${v === cur ? 'on' : ''}" aria-pressed="${v === cur}">${t}</button>`).join('')}</span>`;
+      const seg = wizSeg;
       const t = w.tls;
       return `<h1>Privacy and updates</h1>
       <p class="wz-sub">The defaults suit most home clusters. Each one is in Settings later.</p>
@@ -141,8 +322,11 @@ function wizModelLive() {
   if (!on.length) return `<div class="note">No node is online yet. Go back to add one, or skip; the chat page shows the same steps until a model is ready.</div>`;
   return on.map((n) => {
     const hb = n.heartbeat || {}, o = state.ops && state.ops[n.id];
+    const st = wiz.store[n.id];
     let right;
-    if (hb.loaded_model && hb.inference_ready !== false) right = `<span class="wz-ok">✓ ${esc(hb.loaded_model)} ready</span>`;
+    if (st && !st.err) right = `<span class="wz-prog"><small>Downloading ${esc(st.name)} to the network folder${st.total ? ` · ${Math.round(100 * st.done / st.total)}% of ${bytes(st.total)}` : '…'}</small>${bar(st.total ? 100 * st.done / st.total : 0, 'good')}</span>`;
+    else if (st) right = `<span class="wz-bad">Failed: ${esc(st.err)}</span>${wizPickHTML(n)}`;
+    else if (hb.loaded_model && hb.inference_ready !== false) right = `<span class="wz-ok">✓ ${esc(hb.loaded_model)} ready</span>`;
     else if (o && o.op && ['runtime', 'model.push', 'model.fetch', 'model.load'].includes(o.op) && opActive(n)) {
       const what = { runtime: 'Installing llama.cpp', 'model.push': 'Copying', 'model.fetch': 'Downloading', 'model.load': 'Loading' }[o.op];
       const pct = o.bytes_total ? 100 * o.bytes_done / o.bytes_total : (o.op === 'model.load' ? 100 : 0);
@@ -171,7 +355,7 @@ async function wizFetchOpts(id) {
     if (!wiz) return;
     wiz.opts[id] = (r.options || []).filter((o) => o.rank > 0).sort((a, b) => a.rank - b.rank).slice(0, 5);
   } catch (e) { if (wiz) wiz.opts[id] = []; }
-  if (wiz && wiz.step === 4) wizLiveRender();
+  if (wiz && wiz.step === 4 && !wiz.adv) wizLiveRender();
 }
 function wizSummary() {
   const w = wiz, on = wizOnline();
@@ -182,18 +366,20 @@ function wizSummary() {
     <ul class="wz-sum">
       ${line(0, true, 'Admin password set')}
       ${line(1, w.done.has(1), w.name ? `Named <b>${esc(w.name)}</b>, ${accent}` : `Name and color: Outpost, ${accent}`)}
-      ${line(2, w.done.has(2), w.keep ? 'Models: also kept on the controller' : 'Models: on the nodes')}
+      ${line(2, w.done.has(2), wizWhereText())}
       ${line(3, on.length > 0, on.length ? `${on.length} node${on.length === 1 ? '' : 's'} online: ${esc(on.slice(0, 4).map(nodeName).join(', '))}${on.length > 4 ? '…' : ''}` : 'No node yet: add one from the Nodes page')}
       ${line(4, ready.length > 0, ready.length ? `A model is ready on ${esc(ready.slice(0, 3).map(nodeName).join(', '))}` : 'No model ready yet')}
       ${line(5, w.done.has(5), `Updates: ${{ off: 'off', check: 'checked', install: 'checked and installed' }[w.upd]}; phoning home blocked ${{ off: 'never', on: 'always', chat: 'per chat' }[w.own]}${w.localOnly ? '; local-only mode on' : ''}`)}
     </ul>
-    <p class="hint u4">Run setup again any time from Settings → Storage and backup. Add people from the Users page.</p>
+    <div class="wz-row wz-more"><span class="grow"><b>Advanced setup</b><small>Optional, five short steps: power and memory, tasks, cloud and web, alerts and a nightly backup.</small></span><button type="button" data-wz="advanced">Advanced setup</button></div>
+    <p class="hint u4">Run either setup again any time from Settings → Storage and backup. Add people from the Users page.</p>
     <div class="wz-foot"><button type="button" data-wz="users">Invite people</button><span class="spacer"></span><button type="button" class="primary" data-wz="chat">Start a chat</button></div>`;
 }
 function wizRender() {
   if (!wiz) return;
-  const fin = wiz.step > 5;
-  setHTML('wizard', `<div class="wz-wrap"><div class="wz-top"><img class="brand-mark" src="icons/icon.svg" alt="" width="22" height="22"><b>Set up Outpost</b><span class="spacer"></span>${fin ? '' : '<button type="button" class="wz-later" data-wz="later" title="Close setup; the chat page keeps the remaining steps">Finish later</button>'}</div>${fin ? '' : wizRail()}<div class="card wz-card">${wizBody()}</div></div>`);
+  const fin = wiz.step >= wizSteps().length, adv = wiz.adv;
+  setHTML('wizard', `<div class="wz-wrap"><div class="wz-top"><img class="brand-mark" src="icons/icon.svg" alt="" width="22" height="22"><b>${adv ? 'Advanced setup' : 'Set up Outpost'}</b><span class="spacer"></span>${fin ? '' : adv ? '<button type="button" class="wz-later" data-wz="later" title="Close; steps you finished are saved">Close</button>' : '<button type="button" class="wz-later" data-wz="later" title="Close setup; the chat page keeps the remaining steps">Finish later</button>'}</div>${fin ? '' : wizRail()}<div class="card wz-card">${wizBody()}</div></div>`);
+  if (adv) return;
   if (wiz.step === 3 && !wiz.cmdId) wizToken();
   const f = $('wizard').querySelector('input:not([type=radio]):not([type=checkbox])');
   if (f && wiz.step === 1) f.focus();
@@ -205,8 +391,10 @@ function wizLiveRender() {
 // Every 2 s: the live parts follow state, and the join code is swapped once a node has used it.
 async function wizLive() {
   if (!wiz) return;
+  if (wiz.nas.id && ((wiz.step === 2 && !wiz.adv) || wiz.nas.wait)) await wizShares();
+  if (!wiz || wiz.adv) return;
   if (wiz.step === 3) await wizToken();
-  if (wiz.step === 3 || wiz.step === 4) wizLiveRender();
+  if (wiz && (wiz.step === 3 || wiz.step === 4)) wizLiveRender();
 }
 async function wizToken() {
   try {
@@ -219,13 +407,16 @@ async function wizToken() {
 // Saving a step: only what changed is sent, so Next on an untouched step writes nothing.
 async function wizSave(step) {
   const w = wiz, s = w.s, body = {};
+  if (w.adv) return wizAdvSave(step);
   if (step === 1) {
     w.name = $('wz-name').value.trim();
     if (w.name !== (s.instance_name || '')) body.instance_name = w.name;
     if (w.accent !== (s.instance_accent || '')) body.instance_accent = w.accent;
   } else if (step === 2) {
-    if (w.keep !== !!s.keep_model_copies) body.keep_model_copies = w.keep;
     w.hf = ($('wz-hf') && $('wz-hf').value.trim()) || '';
+    if (!await wizNasSave()) return false;
+    // A network folder leaves the setting as it is: models kept there are never freed, and copies already on the controller stay.
+    if (w.where !== 'nas' && (w.where === 'keep') !== !!s.keep_model_copies) body.keep_model_copies = w.where === 'keep';
     if (w.hf) body.hf_token = w.hf;
   } else if (step === 5) {
     const on = w.upd !== 'off', auto = w.upd === 'install';
@@ -244,7 +435,7 @@ async function wizSave(step) {
 }
 async function wizGo(to) {
   if (!wiz) return;
-  wiz.step = Math.max(1, Math.min(6, to));
+  wiz.step = Math.max(wizFirst(), Math.min(wizSteps().length, to));
   wizRender();
   $('wizard').scrollTop = 0;
 }
@@ -256,7 +447,7 @@ $('wizard').addEventListener('click', async (e) => {
   const act = t.dataset.wz;
   if (act === 'later') return wizClose();
   if (act === 'back') return wizGo(wiz.step - 1);
-  if (act === 'skip') { if (wiz.step === 1) applyBrand({ name: wiz.s.instance_name, accent: wiz.s.instance_accent }); wiz.skipped.add(wiz.step); wiz.done.delete(wiz.step); return wizGo(wiz.step + 1); }
+  if (act === 'skip') { if (wiz.adv) wizAdvReset(); else if (wiz.step === 2) await wizNasDrop(); if (!wiz) return; if (wiz.step === 1 && !wiz.adv) applyBrand({ name: wiz.s.instance_name, accent: wiz.s.instance_accent }); wiz.skipped.add(wiz.step); wiz.done.delete(wiz.step); return wizGo(wiz.step + 1); }
   if (act === 'next') {
     t.disabled = true;
     const ok = await wizSave(wiz.step);
@@ -280,6 +471,18 @@ $('wizard').addEventListener('click', async (e) => {
     } catch (x) { t.disabled = false; toast(x.message, 8000); }
     return;
   }
+  if (act === 'advanced') {
+    // The first setup is over: a reload from here on must not start it again.
+    if (!wiz.again) { wiz.again = true; try { await post('/api/settings', { setup_wizard_done: true }); } catch (x) { toast(x.message); } }
+    if (!wiz) return;
+    wizAdvStart(); wizRender(); $('wizard').scrollTop = 0;
+    return;
+  }
+  if (act === 'nas-make') { t.disabled = true; await wizNasMake(); return; }
+  if (act === 'nas-change') { await wizNasDrop(); if (!wiz) return; wiz.nas = { ...wiz.nas, id: '', cmd: '', added: false, wait: false, err: '', auto: true, dl: true, test: null, testing: false }; wizNasRender(); return; }
+  if (act === 'nas-test') return wizNasTest();
+  if (act === 'nas-copy') { try { await copyText($('wz-nas-cmd').textContent); toast('Copied'); } catch (x) { toast('Select the command and copy it'); } return; }
+  if (t.dataset.wzKind) { wiz.nas.kind = t.dataset.wzKind; wiz.nas.err = ''; wizNasRender(); return; }
   if (act === 'copy') { try { await copyText($('wz-cmd').textContent); toast('Copied'); } catch (x) { toast('Select the command and copy it'); } return; }
   if (act === 'users' || act === 'chat') { await wizClose(); location.hash = act === 'users' ? '#/users' : '#/chat'; return; }
   if (t.dataset.wzAccent !== undefined) {
@@ -295,20 +498,23 @@ $('wizard').addEventListener('click', async (e) => {
     const o = (wiz.opts[id] || []).find((x) => x.name === name);
     if (!o) return;
     t.disabled = true;
+    if (!o.in_library && wizNasReady()) { wizStoreLoad(id, o.name); wizLiveRender(); return; }
+    delete wiz.store[id];
     try { await loadOnNode(id, o.name, !o.in_library); } catch (x) { t.disabled = false; return; }
     wizLiveRender();
     return;
   }
   const seg = t.closest('.nset-seg');
   if (seg && t.dataset.v) {
-    if (seg.id === 'wz-upd') wiz.upd = t.dataset.v; else if (seg.id === 'wz-own') wiz.own = t.dataset.v;
+    if (seg.id === 'wz-upd') wiz.upd = t.dataset.v; else if (seg.id === 'wz-own') wiz.own = t.dataset.v; else if (wiz.adv) wiz.a[seg.id.slice(4)] = t.dataset.v;
     seg.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === t); b.setAttribute('aria-pressed', String(b === t)); });
   }
 });
 $('wizard').addEventListener('change', async (e) => {
   if (!wiz) return;
   const t = e.target;
-  if (t.name === 'wz-keep') { wiz.keep = t.value === '1'; wiz.hf = ($('wz-hf') && $('wz-hf').value) || ''; wizRender(); return; }
+  if (t.name === 'wz-keep') { wiz.where = t.value; wiz.hf = ($('wz-hf') && $('wz-hf').value) || ''; wizRender(); const r = $('wizard').querySelector('input[name=wz-keep]:checked'); if (r) r.focus(); return; }
+  if (t.dataset.wzNas) { wiz.nas[t.dataset.wzNas] = t.checked; return; }
   if (t.dataset.wzPick) { wiz.pick[t.dataset.wzPick] = t.value; return; }
   if (t.id === 'wz-pem-file') {
     const f = t.files && t.files[0];
@@ -326,6 +532,8 @@ $('wizard').addEventListener('change', async (e) => {
 });
 $('wizard').addEventListener('toggle', (e) => { if (wiz && e.target.id === 'wz-cert') wiz.certOpen = e.target.open; }, true);
 $('wizard').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.dataset.nas) { e.preventDefault(); const m = $('wizard').querySelector('[data-wz=nas-make]'); if (m) m.click(); return; }
   if (e.key === 'Enter' && e.target.id === 'wz-name') { e.preventDefault(); const n = $('wizard').querySelector('[data-wz=next]'); if (n) n.click(); }
 });
+$('wizard').addEventListener('input', (e) => { if (wiz && e.target.dataset.nas) wiz.nas[e.target.dataset.nas] = e.target.value; });
 $('wiz-again').onclick = () => wizOpen(null, true);
