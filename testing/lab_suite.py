@@ -30,7 +30,7 @@ import lab_checks  # noqa: E402
 from lab_checks import CHECKS, Ctx, Skip, PREFIX, TIERS  # noqa: E402
 
 MANIFEST = os.path.join(HERE, "features", "manifest.json")
-STAGE_ROWS = {"smoke", "inspect", "update", "pool", "share", "chaos"}
+STAGE_ROWS = {"smoke", "inspect", "update", "pool", "share", "chaos", "benchmark"}
 
 
 def _load_items():

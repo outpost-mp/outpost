@@ -241,15 +241,22 @@ def _set_pooling(lab, on):
     return True
 
 
+def load_body(prefs):
+    """The load request that repeats a node's saved load settings (load_prefs in /api/state)."""
+    body = {k: prefs.get(k) for k in ("name", "ctx", "gpu_layers", "threads", "cache_type", "flash_attn", "draft",
+                                      "parallel", "cpu_moe", "split_mode") if prefs.get(k)}
+    if prefs.get("extra_args"):  # saved as a list, asked for as one line
+        body["extra_args"] = " ".join(prefs["extra_args"])
+    return body
+
+
 def _reload(lab, n, prefs, label, had):
     if not had:
         return
     if not prefs or not prefs.get("name"):
         lab.say("warn", f"{label}: had {had} loaded but no saved load settings; load it again by hand")
         return
-    body = {k: prefs.get(k) for k in ("name", "ctx", "gpu_layers", "threads", "cache_type",
-                                      "flash_attn", "draft", "parallel", "cpu_moe") if prefs.get(k)}
-    code, res = lab.call("POST", f"/api/nodes/{n['id']}/load", body)
+    code, res = lab.call("POST", f"/api/nodes/{n['id']}/load", load_body(prefs))
     if code != 200:
         lab.fail(f"{label}: could not load its own model {prefs['name']} again ({code}: {res})")
         return
