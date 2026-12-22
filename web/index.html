@@ -918,7 +918,7 @@
         <div class="card">
           <p class="hint">Point Outpost at a folder where you keep GGUF models, such as an NFS or SMB share. The share must be mounted on the controller: use <b>Mount a share</b> below for a one-line command from a server and a path, or mount it yourself (<a href="https://github.com/outpost-mp/outpost/blob/main/docs/install.md#model-folders-on-the-network" target="_blank" rel="noopener">how</a>). Outpost never keeps share passwords. Models in the folder show under <b>Found on a disk</b> on the Models page, or join the library by themselves with <b>Add new models</b>. They stay in the folder: nodes copy them from the controller when they need them. With <b>Download here</b>, models you store on the controller are downloaded into that folder instead, and <b>Remove</b> on the Models page deletes those again; Outpost never deletes models it found there.</p>
           <div id="set-shares"></div>
-          <div class="btns u3">
+          <div class="btns">
             <input id="set-share-path" placeholder="/mnt/nas/models" autocomplete="off" spellcheck="false" aria-label="Folder on the controller">
             <input id="set-share-name" placeholder="Name (optional)" autocomplete="off" aria-label="Name">
             <button class="primary" id="set-share-add">Add folder</button>
