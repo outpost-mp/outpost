@@ -32,8 +32,10 @@ a few people you invited.
    program on the same host name or address (a different port) counts as the same site to a browser, so on top of that every
    request that changes something and is marked by the browser as coming from another origin (`Sec-Fetch-Site`) is refused
    with 403 before any handler runs when it carries the cookie or goes to `/api/` (so sign-in, first-run setup and invite
-   links are covered too; `crossSiteSessionWrite` in `security_headers.go`). The model APIs with a token from a page of an
-   allowed origin, and programs that are not browsers, are not affected.
+   links are covered too; `crossSiteSessionWrite` in `security_headers.go`). A browser too old to send `Sec-Fetch-Site` is
+   judged by its `Origin` header instead: a write that names another host or port, or `null`, is refused the same way
+   (behind a reverse proxy that changes the `Host` header, the proxy must pass `X-Forwarded-Host`). The model APIs with a
+   token from a page of an allowed origin, and programs that are not browsers, are not affected.
 
 ## Found while writing this page (not fixed here)
 

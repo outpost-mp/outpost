@@ -35,6 +35,9 @@ Environment:
                          loads it on one node and removes it again (testing/lab_share.py); refused on a schedule
                          "chaos" CHANGES the cluster: failure drills on one node in the middle of chat answers
                          (testing/lab_chaos.py, which lists its variables); refused on a schedule
+                         "attack" CHANGES the cluster: tries real attacks on sign-in, accounts and the node
+                         connection and fails when one gets through (testing/lab_attack.py, which lists its
+                         variables); needs OUTPOST_LAB_PASSWORD; refused on a schedule; for a throwaway cluster
                          "uipass" is read-only: clicks every button of the web UI with writes blocked in the
                          browser (testing/lab_uipass.py; Playwright from OUTPOST_UIPASS_PYTHON)
   "features" runs one check per roadmap row (testing/lab_suite.py, tiers read/write/cluster in OUTPOST_LAB_TIERS);
