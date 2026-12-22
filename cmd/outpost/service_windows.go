@@ -103,6 +103,7 @@ func (s *nodeService) loop(stop <-chan struct{}) {
 		job := newKillOnCloseJob()
 		if err := cmd.Start(); err != nil {
 			log.Printf("service: starting the node: %v", err)
+			job.close() // nothing was started in it; without this each failed start kept a handle open
 		} else {
 			job.add(cmd)
 			exited := make(chan error, 1)
