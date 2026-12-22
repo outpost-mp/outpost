@@ -269,7 +269,7 @@ notification (once per distinct failure). Saving the schedule makes the first co
 ## Notifications
 
 **Settings → Display and alerts → Notifications** sends a message when the planner asks a question, a plan is ready to approve,
-a task finishes or fails, the spending cap (the task's or the monthly one) pauses a task, a task makes no progress for 15 minutes (it is flagged in its log, not stopped), a node has been offline for 5 minutes, a nightly
+a task finishes or fails, the spending cap (the task's or the monthly one) pauses a task, a task makes no progress for 15 minutes (it is flagged in its log, not stopped), a node has been offline for 5 minutes (with what was seen as it went), a nightly
 backup fails its check, the controller's disk is nearly full, a node update or rollback fails, or a model
 download, copy or load fails. Each event can be switched off. A **weekly report** (off until ticked; Mondays at the
 morning-summary hour) lists the week's finished and failed tasks, cloud planner cost, the busiest nodes by subtasks
@@ -408,8 +408,9 @@ diagnostics* includes the report. Please attach it to a bug report: it shows exa
 stuck. `OUTPOST_NO_WATCHDOG=1` in the service's environment switches the watchdog off.
 
 **Diagnostics for a bug report.** *Settings → Storage and backup → Download diagnostics* builds one zip in your
-browser: `summary.txt` (versions, nodes, uptime, the controller's `git` and `ssh` versions), the controller's recent log, settings, nodes and models
-(every key, token, password, hash and URL replaced by `(removed)`), the event log of the 20 newest tasks and,
+browser: `summary.txt` (versions, nodes, uptime, the controller's `git` and `ssh` versions), the controller's recent log, settings, nodes and models,
+each node's History (`node-history.txt`) and the current metrics (`metrics.txt`)
+(every key, token, password, hash and URL replaced by `(removed)` in settings, nodes and models), the event log of the 20 newest tasks and,
 if ticked, the node, llama-server and tray logs of every online node. Task prompts are left out unless you tick
 that box. Nothing is sent anywhere.
 
@@ -431,7 +432,7 @@ Those last things are done by Outpost itself, not by the model program, which is
 **Uptime monitors.** `GET /healthz` needs no login and returns `{"ok":true,"nodes_online":N,"tasks_active":M}`
 (503 while the controller is shutting down). It shows counts only: no names, versions or addresses.
 
-**Prometheus and Grafana.** `GET /metrics` returns cluster state in the Prometheus text format: nodes known and online, tasks by status, and for each node whether it is up, its CPU, RAM, GPU use, GPU memory and temperature, running jobs, requests in flight, whether it is paused and which model is loaded. Unlike `/healthz` it needs a login, because node and model names are in it: use an admin account's full-access API token (Settings → Security and tokens). A token limited to chat, images, MCP or run commands, or a plain user, is refused. It holds nothing about chats, tasks or people. Example scrape config:
+**Prometheus and Grafana.** `GET /metrics` returns cluster state in the Prometheus text format: nodes known and online, tasks by status, and for each node whether it is up, its CPU, RAM, GPU use, GPU memory and temperature, running jobs, requests in flight, whether it is paused and which model is loaded, plus the signs of trouble listed below. Unlike `/healthz` it needs a login, because node and model names are in it: use an admin account's full-access API token (Settings → Security and tokens). A token limited to chat, images, MCP or run commands, or a plain user, is refused. It holds no text of chats or tasks and nothing about people. Example scrape config:
 
 ```yaml
 scrape_configs:
@@ -442,5 +443,20 @@ scrape_configs:
     static_configs: [{ targets: ["outpost.example.local:8443"] }]
 ```
 
-[`docs/grafana/outpost-dashboard.json`](grafana/outpost-dashboard.json) is a ready dashboard (Grafana: Dashboards → New → Import, then pick your Prometheus). Not yet tried against a real Prometheus or Grafana.
+[`docs/grafana/outpost-dashboard.json`](grafana/outpost-dashboard.json) is a ready dashboard (Grafana: Dashboards → New → Import, then pick your Prometheus), and [`docs/grafana/outpost-alerts.yml`](grafana/outpost-alerts.yml) has alert rules to list under `rule_files` in your Prometheus configuration. The page and the rules were checked with a real Prometheus; the dashboard has not been tried in a real Grafana.
+
+What to look at when a node misbehaves (all names start with `outpost_node_`; counts ending in `_total` start at 0 when the controller starts):
+
+| Metric | Tells you |
+| --- | --- |
+| `disconnects_total{reason}` | Lost connections: `timeout` (no heartbeat), `closed` (cut at once), `replaced` (back before that was noticed), `planned`, `sleep` |
+| `last_seen_timestamp_seconds`, `heartbeat_age_seconds` | How long it has been silent; also for nodes that are offline now |
+| `boot_time_seconds`, `process_start_time_seconds` | Whether the machine or only Outpost restarted |
+| `out_of_memory_total`, `swap_used_bytes`, `ram_used_bytes` | Memory trouble (the count is Linux only) |
+| `model_server_crashes_total`, `model_error`, `load_failures_total` | Trouble with the model server |
+| `jobs_total{kind,result}` | Work that failed, timed out or was lost, per node |
+| `first_token_seconds_total` ÷ `model_calls_total` | Average wait for the first token; divide their rates |
+| `disk_free_bytes`, `gpu_temp_celsius`, `clock_skew_seconds`, `health_points` | Disk, heat, clock and the health score of the node's card |
+
+For the controller itself: `outpost_controller_start_time_seconds`, `_goroutines`, `_heap_bytes`, `_lock_wait_seconds` and `_disk_free_bytes`. A goroutine or heap line that only climbs is a leak.
 

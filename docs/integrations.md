@@ -1,6 +1,6 @@
 # Integration recipes
 
-Short recipes for wiring Outpost into tools people already run: Open WebUI, LiteLLM, n8n and Home Assistant. They use only what Outpost already has: the OpenAI-compatible API, the Ollama API, saved-task run addresses and the notification webhook (see [Chat, the API and cloud planners](chat-and-api.md) and [Operations](operations.md#notifications)). Nothing here needs a change on the cluster.
+Short recipes for wiring Outpost into tools people already run: Open WebUI, LiteLLM, n8n and Home Assistant, and for using MCP servers that run as a local program. They use only what Outpost already has: the OpenAI-compatible API, the Ollama API, saved-task run addresses and the notification webhook (see [Chat, the API and cloud planners](chat-and-api.md) and [Operations](operations.md#notifications)). Nothing here needs a change on the cluster.
 
 **Before you start.**
 - Make an API token under Settings → Security and tokens → API tokens. **Chat only** is right for anything that just asks a model questions; use **Run saved tasks** for a script that starts a saved task. Make one token per tool, so you can revoke one without touching the others.
@@ -8,7 +8,7 @@ Short recipes for wiring Outpost into tools people already run: Open WebUI, Lite
 - The controller's certificate is self-signed unless you installed your own. Tools running in Docker or on another machine must trust it, or be told to skip verification for this one host. Each recipe says where. Installing your own certificate is the cleaner fix ([Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
 - Use model `auto` unless you want one model; `GET /v1/models` lists the names, and a library model that is not loaded yet is [loaded for the request](chat-and-api.md#models-by-name).
 
-**None of these have been tried against the real tools.** The Outpost side of each recipe (the endpoints) is tested; the menus and settings names of the other programs are written from their documentation and may differ in your version. Home Assistant in particular cannot be tested from the build machine.
+**None of these have been tried against the real tools**, except the MCP bridge near the end. The Outpost side of each recipe (the endpoints) is tested; the menus and settings names of the other programs are written from their documentation and may differ in your version. Home Assistant in particular cannot be tested from the build machine.
 
 ## Open WebUI
 
@@ -55,6 +55,39 @@ Two things work today, one is a best guess.
 **Start a saved task from Home Assistant.** Add a `rest_command` that POSTs to `https://192.0.2.10:8443/api/templates/<id>/run` with the header `Authorization: Bearer <token>` (a **Run saved tasks** token), then call it from any automation. Set `verify_ssl: false` on the command if the certificate is self-signed.
 
 **Use the cluster as the voice assistant's brain (best guess).** Home Assistant's own *OpenAI Conversation* integration may not let you change the server address; the HACS integration *Extended OpenAI Conversation* does take a base URL and an API key, so give it `https://192.0.2.10:8443/v1`, the token and the model `auto`. The built-in *Ollama* integration asks for a server URL: try `https://192.0.2.10:8443/ollama`, which is Outpost's Ollama-compatible address. Whether Home Assistant accepts a path in that URL, and whether it talks to a self-signed certificate, is **not verified**. Small local models are slow to answer a voice request on a CPU-only node, so check the speed of the loaded model first. Tool calling for controlling devices needs a model that handles tools well.
+
+## MCP servers that run as a program
+
+Many MCP servers are not at a web address: their setup text starts a program, such as `npx some-mcp-server` or `uvx some-mcp-server`. Outpost's [connectors](chat-and-api.md#connectors-mcp-servers-in-chat) take an address, so put a bridge in front of the program. This recipe uses [Supergateway](https://github.com/supercorp-ai/supergateway) (MIT, needs Node.js).
+
+**The program gets every right of the account that starts it:** your files, your network, your other programs. Run only servers you trust, on a machine without anything precious, and not on the controller, which holds the cluster's secrets. A separate virtual machine is best.
+
+On the machine that will run the server (Linux or macOS):
+
+```sh
+openssl rand -hex 32 > ~/mcp-bridge.key && chmod 600 ~/mcp-bridge.key
+npx -y supergateway@4.5.0 \
+  --stdio "npx -y some-mcp-server@1.2.3" \
+  --outputTransport streamableHttp \
+  --host 192.0.2.20 --port 8931 \
+  --apiKeyFile ~/mcp-bridge.key \
+  --logLevel none
+```
+
+- **`--host`** is this machine's own address. Without it the bridge listens on every network the machine has.
+- **`--apiKeyFile`** makes it ask for the key. Without a key anyone on your network can use the tools.
+- **`--logLevel none`** matters: the default log writes out every question and answer.
+- **Name an exact version** (`@1.2.3`). Without one, `npx` may start a newer version that nobody has looked at.
+- A server that needs its own key reads it from the environment: set it in the same terminal first (`export SOME_API_KEY=…`), not in the command, which other accounts on the machine can see.
+- `--tools name` (repeat it) offers only the tools you name.
+
+Then, in Outpost: **Settings → Connections → Connectors → Add a connector**, address `http://192.0.2.20:8931/mcp`, header name `Authorization`, header value `Bearer ` followed by the key in the file. Each tool asks first until you set it otherwise.
+
+**The connection is not encrypted** (Outpost shows a warning), so the key and everything the tools see cross your network readable. Keep it to a network you trust, let only the controller through the machine's firewall, or put a reverse proxy with a certificate in front.
+
+By default the bridge starts the program again for every connection. A server that must remember something between calls needs `--stateful`. The bridge stops when the terminal closes; to keep it, run it as a service of your own.
+
+**Tried on 2026-12-22** with Supergateway 4.5.0 and a small test server on one Linux machine: Outpost listed its tool with the right key and was refused with a wrong one. Not tried: `--stateful`, a tool call from a chat, two machines, macOS, Windows, and any published MCP server.
 
 ## Other tools
 

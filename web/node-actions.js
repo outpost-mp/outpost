@@ -124,7 +124,7 @@ document.addEventListener('change', (e) => {
 // ---- History in the node details ----
 const nkEv = {}; // node id -> { at, list, err }
 const nkEvAll = {};
-const NK_EV_BAD = ['load_failed', 'update_failed', 'disconnected', 'wake_failed'];
+const NK_EV_BAD = ['load_failed', 'update_failed', 'disconnected', 'wake_failed', 'crash', 'out_of_memory'];
 function nodeHistoryBox(n) {
   const c = nkEv[n.id];
   if (!c || Date.now() - c.at > 15000) {
@@ -139,8 +139,8 @@ function nodeHistoryBox(n) {
   const cur = nkEv[n.id];
   if (cur.err) return '';
   const all = !!nkEvAll[n.id], list = all ? cur.list : cur.list.slice(0, 8);
-  const row = (ev) => `<tr class="${NK_EV_BAD.includes(ev.kind) ? 'nk-bad' : ''}"><td class="nk-t" title="${esc(new Date(ev.t).toLocaleString())}">${ago(ev.t)}</td><td>${esc(ev.text || ev.kind)}${ev.error ? `<div class="sub nk-err">${esc(ev.error)}</div>` : ''}</td></tr>`;
+  const row = (ev) => `<tr class="${NK_EV_BAD.includes(ev.kind) ? 'nk-bad' : ''}"><td class="nk-t" title="${esc(new Date(ev.t).toLocaleString())}">${ago(ev.t)}</td><td>${esc(ev.text || ev.kind)}${ev.error ? `<div class="sub nk-err">${esc(ev.error)}</div>` : ''}${ev.detail ? `<div class="sub nk-detail">${esc(ev.detail)}</div>` : ''}</td></tr>`;
   return `<div class="section-head"><h2>History</h2><span class="sub u2">connections, models, updates, restarts, sleep</span></div>
-    ${list.length ? `<div class="table-wrap"><table><tbody>${list.map(row).join('')}</tbody></table></div>${cur.list.length > 8 ? `<div class="jobs-more"><a href="#" data-act="node-hist-more" data-id="${esc(n.id)}">${all ? 'Show fewer' : `Show all ${cur.list.length}`}</a></div>` : ''}`
+    ${list.length ? `<div class="table-wrap nk-hist"><table><tbody>${list.map(row).join('')}</tbody></table></div>${cur.list.length > 8 ? `<div class="jobs-more"><a href="#" data-act="node-hist-more" data-id="${esc(n.id)}">${all ? 'Show fewer' : `Show all ${cur.list.length}`}</a></div>` : ''}`
       : '<div class="empty">Nothing recorded yet.</div>'}`;
 }

@@ -2319,6 +2319,11 @@ table.mini tr.good td { font-weight: 600; }
 .nk-res .bad, .nk-bad td, .nk-err { color: var(--bad); }
 .nk-t { white-space: nowrap; width: 90px; color: var(--muted); }
 .nk-err { font-size: 11.5px; overflow-wrap: anywhere; }
+.nk-bad .nk-detail, .nk-detail { font-size: 11.5px; overflow-wrap: anywhere; color: var(--muted); }
+.nk-hist table { min-width: 0; width: 100%; }
+.nk-hist td { white-space: normal; overflow-wrap: anywhere; }
+.nk-hist td.nk-t { white-space: nowrap; overflow-wrap: normal; }
+.nk-hist td .sub { margin: 2px 0 0; white-space: normal; }
 @media (max-width: 860px) {
   .nv-row.dn { grid-template-columns: 40px minmax(0, 1fr) auto auto; }
   .nv-row:not(.dn) > .nv-min { padding-left: 46px; } .nv-row:not(.dn) .nv-acts { padding-left: 46px; }

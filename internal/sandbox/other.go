@@ -13,7 +13,7 @@ func Wrap(cmd *exec.Cmd, p *Policy) error { return nil }
 func RunChild(args []string) {}
 
 // Attach runs after the command started; the returned func runs when it ended.
-func Attach(cmd *exec.Cmd, mode string, ramBytes uint64) func() { return func() {} }
+func Attach(cmd *exec.Cmd, mode string, ramBytes uint64) func(stopped bool) { return func(bool) {} }
 
 // PlatformMode is the mode this OS can enforce for the one asked for.
 func PlatformMode(mode string) string { return Off }

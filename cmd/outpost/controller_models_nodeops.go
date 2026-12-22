@@ -67,6 +67,9 @@ func (c *Controller) recordNodeOpLocked(nodeID string, st OpStatus) {
 			c.recordNodeEvent(nodeID, "load", "Loaded "+st.Target, "")
 		case st.State == "failed" && (st.Op == "model.load" || st.Op == "runtime" || st.Op == "model.fetch" || st.Op == "model.push"):
 			c.recordNodeEvent(nodeID, "load_failed", opEventText(st), st.Error)
+			if st.Op == "model.load" && c.nodes[nodeID] != nil {
+				c.whyLocked(nodeID).loadFailures++
+			}
 		case st.Op == "model.unload" && (st.State == "ready" || st.State == "done"):
 			c.recordNodeEvent(nodeID, "unload", "Model unloaded", "")
 		}

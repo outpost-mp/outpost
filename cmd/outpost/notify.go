@@ -126,8 +126,13 @@ func (c *Controller) notifyTask(t *Task, event, message string) {
 	go c.deliverNotification(event, title, message, id)
 }
 
-func (c *Controller) notifyNodeOffline(name string) {
-	go c.deliverNotification("node_offline", "Node offline", fmt.Sprintf("%s has been offline for 5 minutes.", name), "")
+// notifyNodeOffline says a node is gone and, when known, what was seen as it went (nodeWhy.lastDrop).
+func (c *Controller) notifyNodeOffline(name, why string) {
+	msg := fmt.Sprintf("%s has been offline for 5 minutes.", name)
+	if why != "" {
+		msg += " " + why + "."
+	}
+	go c.deliverNotification("node_offline", "Node offline", msg, "")
 }
 
 func (c *Controller) deliverNotification(event, title, message, taskID string) {
@@ -347,7 +352,11 @@ func (c *Controller) sweepOfflineNodes(now time.Time) {
 			if n := c.nodes[id]; n != nil && n.Name != "" {
 				name = n.Name
 			}
-			c.notifyNodeOffline(name)
+			why := ""
+			if w := c.why[id]; w != nil {
+				why = w.lastDrop
+			}
+			c.notifyNodeOffline(name, why)
 			c.fireEvent(ctlEvent{Kind: "node_offline", Node: id, Text: name + " went offline"})
 		}
 		c.nt.mu.Unlock()
