@@ -23,6 +23,7 @@ import (
 	"math/rand"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -31,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -54,7 +56,7 @@ type test struct {
 
 type result struct {
 	mutant
-	Status string  `json:"status"` // killed, timeout, survived, untested
+	Status string  `json:"status"` // killed, timeout, survived, untested, slow (only tests that -slow left out)
 	By     string  `json:"by,omitempty"`
 	Tests  int     `json:"tests"`
 	Secs   float64 `json:"secs"`
@@ -89,6 +91,12 @@ func main() {
 		report = flag.Bool("report", false, "try nothing, only show the results so far")
 	)
 	flag.Parse()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-stop
+		giveUp(errors.New("interrupted"))
+	}()
 	r := &runner{out: *out, slow: *slow}
 	want, err := newFilter(*files, *funcs, *ops)
 	switch {
@@ -197,7 +205,7 @@ func (r *runner) build(patterns []string) error {
 	}
 	r.root = r.pkgs[0].Module.Dir
 	rtPath := r.pkgs[0].Module.Path + "/internal/mutrt"
-	src := filepath.Join(r.out, "src")
+	src := filepath.Join(r.out, "mutate-src")
 	if err := os.RemoveAll(src); err != nil {
 		return err
 	}
@@ -285,11 +293,11 @@ func (r *runner) build(patterns []string) error {
 func (r *runner) runTests(pkg int, names []string, id int, hits string, limit time.Duration) (ok bool, failed string, timeout bool, output string) {
 	r.mu.Lock()
 	r.runSeq++
-	mark := fmt.Sprintf("OUTPOST_MUTANT_RUN=%d-%d", os.Getpid(), r.runSeq)
-	tmp := filepath.Join(r.out, "tmp", strconv.Itoa(r.runSeq))
+	mark := fmt.Sprintf("OUTPOST_MUTANT_RUN=%d-%d.", os.Getpid(), r.runSeq)
+	tmp := filepath.Join(r.out, "mutate-tmp", strconv.Itoa(r.runSeq))
 	r.mu.Unlock()
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
-		return false, "", false, err.Error()
+		giveUp(err)
 	}
 	defer func() {
 		killMarked(mark)
@@ -297,7 +305,8 @@ func (r *runner) runTests(pkg int, names []string, id int, hits string, limit ti
 	}()
 	// The memory limit stops a break that allocates without end from taking the machine down.
 	c := exec.Command("sh", "-c", `ulimit -d 6000000; exec "$@"`, "sh", r.bins[pkg],
-		"-test.run", "^("+strings.Join(names, "|")+")$", "-test.failfast", "-test.v", "-test.count=1")
+		"-test.run", "^("+strings.Join(names, "|")+")$", "-test.failfast", "-test.v", "-test.count=1",
+		"-test.timeout="+(limit+time.Minute).String()) // in case this program is killed and cannot stop them itself
 	c.Dir = r.pkgs[pkg].Dir
 	c.Env = append(os.Environ(), mark, "TMPDIR="+tmp, "GOMAXPROCS=2")
 	if id >= 0 {
@@ -308,13 +317,13 @@ func (r *runner) runTests(pkg int, names []string, id int, hits string, limit ti
 	}
 	logFile, err := os.Create(filepath.Join(tmp, ".output"))
 	if err != nil {
-		return false, "", false, err.Error()
+		giveUp(err)
 	}
 	defer logFile.Close()
 	c.Stdout, c.Stderr = logFile, logFile
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := c.Start(); err != nil {
-		return false, "", false, err.Error()
+		giveUp(err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- c.Wait() }()
@@ -344,12 +353,28 @@ func (r *runner) runTests(pkg int, names []string, id int, hits string, limit ti
 	return err == nil && !timeout, failed, timeout, string(b)
 }
 
-// killMarked stops every process a test left behind (fake servers and the like).
+// stopping is set once test programs are being ended from outside: how they end says nothing about a break.
+var stopping atomic.Bool
+
+// giveUp ends the run when a test program cannot be started at all (a full disk, say): counted as a failed
+// test, that would look like a break that was noticed. The results so far are kept.
+func giveUp(err error) {
+	fmt.Fprintln(os.Stderr, "mutate: stopped:", err)
+	stopping.Store(true)
+	stopAll()
+	os.Exit(1)
+}
+
+// stopAll ends every test program that is running.
+func stopAll() { killMarked(fmt.Sprintf("OUTPOST_MUTANT_RUN=%d-", os.Getpid())) }
+
+// killMarked stops every process whose environment holds mark: a test program, and what a test left behind
+// (fake servers and the like).
 func killMarked(mark string) {
 	dirs, _ := filepath.Glob("/proc/[0-9]*")
 	for _, d := range dirs {
 		b, err := os.ReadFile(d + "/environ")
-		if err != nil || !strings.Contains(string(b), mark+"\x00") {
+		if err != nil || !strings.Contains(string(b), mark) {
 			continue
 		}
 		if pid, err := strconv.Atoi(filepath.Base(d)); err == nil {
@@ -488,6 +513,9 @@ func (r *runner) try(m mutant, tests []test) result {
 	}
 	if len(use) == 0 {
 		res.Status = "untested"
+		if res.Slow > 0 {
+			res.Status = "slow"
+		}
 		return res
 	}
 	for _, b := range batches(use) { // quick tests first, so slow ones only run when nothing else noticed
@@ -570,6 +598,9 @@ func (r *runner) tryAll(picked []mutant, jobs int, retry bool) error {
 	var writeErr error
 	parallel(jobs, len(todo), func(i int) {
 		x := r.try(todo[i], reach[todo[i].ID])
+		if stopping.Load() {
+			return
+		}
 		b, _ := json.Marshal(x)
 		mu.Lock()
 		defer mu.Unlock()
@@ -648,9 +679,11 @@ func show(all []result) {
 		what := "not noticed"
 		if x.Status == "untested" {
 			what = "no test here"
+		} else if x.Status == "slow" {
+			what = "only slow tests here, left out"
 		}
 		fmt.Printf("  %d: %s: %s: %s\n", x.Line, what, opText[x.Op], x.Src)
 	}
-	fmt.Printf("\n%d tried: %d noticed, %d ended in a hang or time limit, %d not noticed, %d reached by no test\n",
-		len(all), count["killed"], count["timeout"], count["survived"], count["untested"])
+	fmt.Printf("\n%d tried: %d noticed, %d ended in a hang or time limit, %d not noticed, %d reached by no test, %d only by tests that -slow left out\n",
+		len(all), count["killed"], count["timeout"], count["survived"], count["untested"], count["slow"])
 }

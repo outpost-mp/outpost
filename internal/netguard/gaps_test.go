@@ -63,9 +63,12 @@ func TestDialTriesEveryLocalAddress(t *testing.T) {
 	if c, err := d(ctx, "tcp", "localhost:80"); err != nil || c == nil || len(dialled) != 1 {
 		t.Errorf("the first address that answers is enough: %v, dialled %q", err, dialled)
 	}
+	// A look-up that fails is an error, not a way out (the stopped context keeps the network out of it).
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
 	dialled = nil
-	if _, err := d(ctx, "tcp", "nothing.invalid:80"); err == nil || errors.Is(err, ErrBlocked) || len(dialled) != 0 {
-		t.Errorf("a name that does not exist: %v, dialled %q", err, dialled)
+	if _, err := d(stopped, "tcp", "nothing.invalid:80"); err == nil || errors.Is(err, ErrBlocked) || len(dialled) != 0 {
+		t.Errorf("a look-up that fails: %v, dialled %q", err, dialled)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,9 +23,10 @@ import (
 
 // nodeLink is a controller behind a real WebSocket server with two known nodes, n1 (key "k1") and n2 (key "k2").
 type nodeLink struct {
-	t   *testing.T
-	c   *Controller
-	url string
+	t     *testing.T
+	c     *Controller
+	url   string
+	ended atomic.Int32 // connections whose handler has returned
 }
 
 func newNodeLink(t *testing.T) *nodeLink {
@@ -35,10 +37,12 @@ func newNodeLink(t *testing.T) *nodeLink {
 		"n2": {ID: "n2", Name: "two", KeyHash: hashSecret("node", "k2")},
 	}
 	mux := http.NewServeMux()
+	g := &nodeLink{t: t, c: c}
 	var open sync.WaitGroup
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
 		open.Add(1)
 		defer open.Done()
+		defer g.ended.Add(1)
 		c.handleNodeWS(w, r)
 	})
 	srv := httptest.NewServer(mux)
@@ -46,7 +50,8 @@ func newNodeLink(t *testing.T) *nodeLink {
 		srv.Close()
 		open.Wait()
 	})
-	return &nodeLink{t, c, "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"}
+	g.url = "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+	return g
 }
 
 // linkConn is the node's end of a connection.
@@ -282,7 +287,7 @@ func TestNodeReconnectPutsTheRecordRight(t *testing.T) {
 	if _, code := l.next(); code != websocket.StatusGoingAway {
 		t.Errorf("the old connection was closed with %d", code)
 	}
-	time.Sleep(30 * time.Millisecond) // the old connection's handler ends here; it must leave the new one alone
+	waitFor(t, func() bool { return g.ended.Load() == 1 }) // the old connection's handler must leave the new one alone
 	c.mu.Lock()
 	if c.conns["n1"] == nil {
 		t.Error("the old connection's end took the new connection off the list")
@@ -426,6 +431,7 @@ func TestDispatchJobFailures(t *testing.T) {
 	nc := c.conns["n1"]
 	c.mu.Unlock()
 	nc.conn.CloseNow()
+	waitFor(t, func() bool { return g.ended.Load() == 1 }) // its handler takes it off the list
 	c.mu.Lock()
 	c.conns["n1"] = nc // the connection just broke and nobody has noticed yet
 	c.mu.Unlock()

@@ -665,9 +665,7 @@ func TestCopyFromPeersCleansUp(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- c.copyFromPeers(context.Background(), "a", m) }()
 	waitFor(t, func() bool { return slices.Contains(gotA(), "model.push") })
-	if want := []string{"peer.grant"}; !slices.Equal(gotS(), want) {
-		t.Errorf("the source was told %v before the copy, want %v", gotS(), want)
-	}
+	waitFor(t, func() bool { return slices.Equal(gotS(), []string{"peer.grant"}) }) // the source was told of the copy
 	c.setNodeOp("a", OpStatus{Op: "model.push", Target: "m", State: "failed", Error: "hash mismatch", BadPeers: []string{"s"}})
 	if err := <-done; err == nil || err.Error() != "hash mismatch" {
 		t.Errorf("the copy ended with %v", err)
