@@ -161,8 +161,8 @@ function renderUpdates() {
     const sub = uc.offline ? `${uc.offline} offline node${uc.offline === 1 ? '' : 's'} update when back.` : '';
     bar0 = `<div class="upd-bar avail"><span class="ic" aria-hidden="true">⬆</span><span class="g"><b>${to ? 'v' + esc(to) + ' is available' : 'Updates are available'}</b> for ${parts.join(' and ')}<span class="sub">${esc(sub)}${g.checked && g.checked > '2000' ? ' Checked ' + ago(g.checked) + '.' : ''}</span></span>${det}<button class="small" data-act="gh-check" ${g.busy ? 'disabled' : ''} title="Looks for a newer release now">${g.busy && g.busy.startsWith('checking') ? 'Checking…' : 'Check now'}</button><button id="btn-upd-all" class="primary" data-act="upd-all" title="Updates ${esc(parts.join(' and '))}: one node first, a quick check, the other nodes, and the controller last (it restarts).">Update everything</button></div>`;
   } else {
-    const src = !g.enabled ? 'automatic checks are off' : g.branch ? `following the ${esc(g.branch)} branch` : 'Stable channel';
-    bar0 = `<div class="upd-bar ok"><span class="ic" aria-hidden="true">✓</span><span class="g">Everything runs <b>v${esc(state.version)}</b>${g.checked && g.checked > '2000' ? ' · checked ' + ago(g.checked) : ''} · ${src}</span>${det}<button class="small" data-act="gh-check" title="Looks for a newer release now">Check now</button></div>`;
+    const src = !state.github_updates ? '' : !g.enabled ? 'automatic checks are off' : g.branch ? `following the ${esc(g.branch)} branch` : 'Stable channel';
+    bar0 = `<div class="upd-bar ok"><span class="ic" aria-hidden="true">✓</span><span class="g">Everything runs <b>v${esc(state.version)}</b>${g.checked && g.checked > '2000' ? ' · checked ' + ago(g.checked) : ''}${src ? ' · ' + src : ''}</span>${det}<button class="small" data-act="gh-check" title="Looks for a newer release now">Check now</button></div>`;
   }
   setHTML('upd-bar', bar0);
   // The shimmer is rebuilt with the banner on each change; resuming at the clock's phase (a negative delay, since inline style attributes are blocked by the CSP) keeps it from restarting.

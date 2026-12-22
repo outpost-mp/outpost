@@ -532,7 +532,7 @@
           <span class="set-nav-h">Mine</span>
           <a href="#set-defaults" data-sec="defaults">Defaults</a>
           <a href="#set-mem" data-sec="mem">Memory</a>
-          <a href="#set-ui" data-sec="ui">Display</a>
+          <a href="#set-ui" data-sec="ui">Display and alerts</a>
           <a href="#set-sec" data-sec="sec">Security and tokens</a>
           <span class="set-nav-h" data-admin>Cluster (admins)</span>
           <a href="#set-chat" data-sec="chat" data-admin>Chat</a>
@@ -1000,7 +1000,7 @@
           <h2 class="set-sec-title">Updates</h2>
         <div class="section-head"><h2>Updates from a git host</h2></div>
         <div class="card">
-          <p class="hint">Outpost can look at a repository's releases on GitHub, GitLab, Gitea or Forgejo every 6 hours and download newer binaries for the controller and the platforms of your nodes. Each file is checked against the release's <code>SHA256SUMS</code> and must be an Outpost binary of that version before it is kept; it then appears in Details on the Nodes page like an uploaded one. <code>SHA256SUMS</code> catches damaged downloads, not a tampered repository, since the releases are unsigned. Only the version check and downloads go to that server; nothing about your cluster is sent. Rollback works as before.</p>
+          <p class="hint">Outpost can look at a repository's releases on GitHub, GitLab, Gitea or Forgejo every 6 hours and download newer binaries for the controller and the platforms of your nodes. Each file is checked against the release's <code>SHA256SUMS</code> and must be an Outpost binary of that version before it is kept; it then appears in Details on the Nodes page like an uploaded one. Releases of the default repository are also signed, and a file with a wrong or missing signature is refused; builds from a branch, or from another repository, are not signed, so there <code>SHA256SUMS</code> only catches a damaged download. Only the version check and downloads go to that server; nothing about your cluster is sent. Rollback works as before.</p>
           <label for="set-ghrepo">Repository to trust for updates <span class="hint">(its web or clone address on any GitHub, GitLab, Gitea or Forgejo server, or owner/repo for github.com; empty uses the default)</span></label>
           <input id="set-ghrepo" placeholder="https://github.com/outpost-mp/outpost" autocomplete="off" spellcheck="false">
           <details class="u3"><summary>Advanced: server type</summary>
@@ -1062,7 +1062,7 @@
         </div>
         <div class="section-head"><h2>Config file</h2></div>
         <div class="card">
-          <p class="hint">Settings, saved and scheduled tasks and node labels as one readable JSON file, without any keys, tokens or passwords. Use it to compare changes or to copy a setup to a second cluster. Importing keeps the secrets already on this controller; it does not restore tasks, models or nodes (that is the backup below).</p>
+          <p class="hint">Settings, saved and scheduled tasks and node labels as one readable JSON file, without any keys, tokens or passwords. Use it to compare changes or to copy a setup to a second cluster. Importing keeps the secrets already on this controller; it does not restore tasks, models or nodes (that is the backup above).</p>
           <div class="modal-foot"><button id="cfg-import">Import config…</button><button class="primary" id="cfg-export">Download config</button></div>
           <input type="file" id="cfg-file" accept=".json,application/json" class="hidden">
         </div>
@@ -1187,7 +1187,7 @@
 <div id="modal-add" class="overlay hidden">
   <div class="modal">
     <h3>Add a node</h3>
-    <p class="hint">Linux: installs a service that starts at boot and runs as the user who ran <code>sudo</code>. Windows: runs in the background with a tray icon and starts at sign-in. Each code works once and expires in 1 hour. Once a node joins with it, a new code appears here, so you can add the next node straight away.</p>
+    <p class="hint">Installs Outpost as a service that starts at boot. On Linux it runs as the user who ran <code>sudo</code>; Windows also gets a tray icon and a Mac a menu bar item. Each code works once and expires in 1 hour. Once a node joins with it, a new code appears here, so you can add the next node straight away.</p>
     <div id="add-note" class="note hidden u7"></div>
     <div class="nv-toggle" role="group" aria-label="Operating system of the new machine"><button type="button" data-addos="unix">Linux / macOS</button><button type="button" data-addos="win">Windows</button></div>
     <div id="add-unix">
@@ -1364,9 +1364,11 @@
     <p class="hint">A 16-token model call, an <code>echo</code> command and a connection to the file-sharing port on every online node, plus disk space, clock and version. Nothing is changed.</p>
     <div id="check-body"></div>
     <div id="check-notes"></div>
+    <div id="check-links-box">
     <h4 class="u6">Links between nodes</h4>
     <p class="hint">Speed and delay between each pair over the file-sharing port (32 MB each, one pair at a time). Pooling a model across a slow link is slow.</p>
     <div id="check-links"></div>
+    </div>
     <div class="modal-foot"><span class="sub" id="check-when"></span><button id="check-links-test">Test links</button><span class="spacer"></span><button id="check-again">Run again</button><button data-close>Close</button></div>
   </div>
 </div>

@@ -286,8 +286,11 @@ admins' commands run there unless an admin ticks **everyone's commands** on the 
 
 ## Chat and tasks
 
-**"No node is online with a model loaded".** Load a model on a node ([Getting started](getting-started.md#6-load-a-model))
-and wait until the node shows it as ready.
+**"No node has a model loaded, so nothing can answer".** Load a model on a node ([Getting started](getting-started.md#6-load-a-model))
+and wait until the node shows it as ready. While its first model is still downloading or loading, the message says that instead.
+
+**"GitHub answers only 60 requests an hour from one internet address".** GitHub's limit for lookups without an account; every
+machine behind your router counts as one address. Nothing is wrong with the cluster: the message says when to try again.
 
 **A task is paused at the cap.** A Claude or OpenRouter task reached its spending cap, or this month's cap. Raise it,
 or finish with a local planner. See [Claude usage and the spending cap](chat-and-api.md#claude-usage-and-the-spending-cap).

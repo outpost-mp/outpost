@@ -2,7 +2,7 @@ package main
 
 // Approve a plan or answer the planner's questions from a phone notification.
 //
-// When Settings → Notifications → "Approve and answer from the notification" is on, the ntfy message for a waiting
+// When Settings → Display and alerts → Notifications → "Approve and answer from the notification" is on, the ntfy message for a waiting
 // plan or question carries a button that opens a small page on the controller. The page needs no sign-in: the code
 // in its address is the proof. It shows what is waiting and one button; pressing it does the same as the web UI.
 //

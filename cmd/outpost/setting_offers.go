@@ -261,7 +261,7 @@ var settingOffers = []offerDef{
 		about:    "reaching anything outside the local network (web search, web pages, Claude, OpenRouter, model downloads), which local-only mode blocks",
 		why:      "Local-only mode is on, so nothing outside your network could be reached.",
 		label:    "Open Security in Settings",
-		where:    "Settings → Security → Keep the cluster off the internet",
+		where:    "Settings → Security and tokens → Keep the cluster off the internet",
 		link:     "set-sec#set-localonly",
 		linkOnly: true,
 		admin:    true,

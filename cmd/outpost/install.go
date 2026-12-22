@@ -459,7 +459,16 @@ func runResetPassword(args []string) error {
 	}
 	pw := ""
 	if !*clearPw {
-		pw = readPassword("New admin password (leave blank to choose it in the web UI instead): ")
+		c.loadUsers()
+		others := len(c.users) > 1 // then the password cannot be cleared: the next visitor would be the admin
+		ask := "New admin password (leave blank to choose it in the web UI instead): "
+		if others {
+			ask = "New admin password: "
+		}
+		pw = readPassword(ask)
+		if pw == "" && others {
+			return errors.New("no password was typed; nothing changed")
+		}
 		if pw != "" {
 			if err := validNewPassword(pw); err != nil {
 				return err

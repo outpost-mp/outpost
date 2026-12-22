@@ -90,7 +90,7 @@ func TestAgentToolsReadSearchWrite(t *testing.T) {
 	}
 	want := map[string]string{
 		"a": "main.go (", "b": "return a - b", "c": "sub/util.go:2: // TODO fix", "d": "(lines 3-3 of 4)",
-		"e": "wrote main.go", "f": "error:", "g": "error: no such tool", "h": "no node has exec", "i": "not a JSON object",
+		"e": "wrote main.go", "f": "error:", "g": "error: no such tool", "h": "no node allows commands", "i": "not a JSON object",
 	}
 	last := (*seen)[2].Msgs
 	for _, m := range last {

@@ -231,7 +231,7 @@ func (c *Controller) sdReleases(ctx context.Context, force bool) ([]ghRelease, e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("GitHub: %s", httpSays(resp.StatusCode))
+		return nil, errGitHub(resp)
 	}
 	var rels []ghRelease
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&rels); err != nil {

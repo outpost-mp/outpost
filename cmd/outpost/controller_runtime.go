@@ -280,13 +280,28 @@ func (c *Controller) releaseByTag(ctx context.Context, repo, tag string) (ghRele
 		return ghRelease{}, fmt.Errorf("%s has %w %s", repo, errNoRelease, tag)
 	}
 	if resp.StatusCode != 200 {
-		return ghRelease{}, fmt.Errorf("GitHub: %s", httpSays(resp.StatusCode))
+		return ghRelease{}, errGitHub(resp)
 	}
 	var r ghRelease
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
 		return ghRelease{}, err
 	}
 	return r, nil
+}
+
+// errGitHub says why GitHub refused. Without a sign-in it answers 60 requests an hour from one internet address, which
+// every machine at home shares, and past that it says 403: not a refusal that needs fixing, only a wait.
+func errGitHub(resp *http.Response) error {
+	if (resp.StatusCode == 403 || resp.StatusCode == 429) && resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		wait := "within the hour"
+		if at, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+			if d := time.Until(time.Unix(at, 0)); d > 0 && d < 2*time.Hour {
+				wait = fmt.Sprintf("in about %d min", int(d.Minutes())+1)
+			}
+		}
+		return fmt.Errorf("GitHub answers only 60 requests an hour from one internet address and yours has used them; try again %s", wait)
+	}
+	return fmt.Errorf("GitHub: %s", httpSays(resp.StatusCode))
 }
 
 func fetchGHReleases(ctx context.Context, url string) ([]ghRelease, error) {
@@ -299,7 +314,7 @@ func fetchGHReleases(ctx context.Context, url string) ([]ghRelease, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("GitHub: %s", httpSays(resp.StatusCode))
+		return nil, errGitHub(resp)
 	}
 	var rels []ghRelease
 	if err := json.NewDecoder(resp.Body).Decode(&rels); err != nil {

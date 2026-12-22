@@ -56,7 +56,7 @@ function nsetRows(n) {
   add({ sec: 'commands', key: 'exec', label: 'Allow commands', hint: 'Lets tasks, tests and a chat\'s Run code run shell commands on this node. Off until you turn it on.',
     val: nsetSwitch('data-exec', n, n.exec_enabled, 'Allow commands'), txt: n.exec_enabled ? 'On' : 'Off', def: 'off', changed: !!n.exec_enabled, reset: { exec_enabled: false } });
   if (n.exec_enabled) {
-    add({ sec: 'commands', key: 'sandbox', label: 'Sandbox', hint: 'How commands are confined on this node. Default follows Settings → Security.', val: sandboxPicker(n), txt: n.sandbox, def: 'from Settings', changed: !!n.sandbox, reset: { sandbox: '' } });
+    add({ sec: 'commands', key: 'sandbox', label: 'Sandbox', hint: 'How commands are confined on this node. Default follows Settings → Security and tokens.', val: sandboxPicker(n), txt: n.sandbox, def: 'from Settings', changed: !!n.sandbox, reset: { sandbox: '' } });
     const oe = openExecBox(n);
     if (oe || n.open_exec) add({ sec: 'commands', key: 'openexec', label: "Everyone's commands", hint: 'This node cannot confine commands to their own files. Turn on to let every account\'s tasks run commands here; otherwise only admins\' tasks do.', val: oe || '<span class="muted">On (shows when the node is online)</span>', txt: 'On', def: 'off', changed: !!n.open_exec, reset: { open_exec: false } });
     add({ sec: 'commands', key: 'tools', label: 'Tools', hint: 'Programs commands can use here. Outpost can install Go, Chromium and OpenSCAD itself.', val: toolsBox(n) || '<span class="muted">Shows when the node is online</span>', wide: true });
@@ -107,7 +107,7 @@ function nodePanel(n) {
   const hb = n.online ? n.heartbeat || {} : {};
   const attached = hb.engine && !hb.engine_managed;
   const quick = [];
-  if (n.online && !n.lending_to && !attached) quick.push(`<div class="nset-row"><div class="nset-l"><span>Model control</span><small>Outpost may load and remove models here</small></div><div class="nset-v">${nsetControlSeg(n)}</div></div>`);
+  if (n.online && !n.lending_to && !attached) quick.push(`<div class="nset-row"><div class="nset-l"><span>Model control</span><small>Automatic: Outpost may load and remove models here. Manual: only you do</small></div><div class="nset-v">${nsetControlSeg(n)}</div></div>`);
   quick.push(`<div class="nset-row"><div class="nset-l"><span>Allow commands</span><small>Needed for tests and Run code</small></div><div class="nset-v">${nsetSwitch('data-exec', n, n.exec_enabled, 'Allow commands')}</div></div>`);
   if (n.online && canPause(n)) quick.push(`<div class="nset-row"><div class="nset-l"><span>Pause</span></div><div class="nset-v">${hb.paused ? `<button class="small" data-act="node-resume" data-id="${n.id}">Resume</button>` : pausePicker(n)}</div></div>`);
   const ch = nsetChanged(n).filter((r) => r.key !== 'exec' && r.key !== 'control');

@@ -58,7 +58,7 @@ func (c *Controller) testAndFix(ctx context.Context, t *Task) {
 			t.mu.Lock()
 			t.TestStatus = "skipped"
 			t.mu.Unlock()
-			t.logf("warn", "%s Enable exec on a node to test automatically.", c.noExecNote(t, "the tests were not run"))
+			t.logf("warn", "%s To have tests run, turn on Allow commands for a node on the Nodes page.", c.noExecNote(t, "the tests were not run"))
 			c.finishTask(t)
 			return
 		}
