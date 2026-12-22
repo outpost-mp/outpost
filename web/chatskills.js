@@ -124,7 +124,7 @@ $('chat-plus-menu').addEventListener('click', (e) => {
   else skillSet(k);
 });
 document.addEventListener('click', (e) => { if (!e.target.closest('.plus-wrap')) skillMenuClose(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') skillMenuClose(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('chat-plus-menu').classList.contains('hidden')) { e.preventDefault(); skillMenuClose(); } });
 
 // Chips next to ＋: the chosen skill and Run code when it is on. Also the suggestion under the text.
 function skillRender() {
@@ -244,7 +244,7 @@ function cadSendRoute(e) {
 }
 $('chat-send').addEventListener('click', skillIntercept, true);
 $('chat-text').addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' || e.isComposing || e.shiftKey || (typeof chatTouch === 'function' && chatTouch())) return;
+  if (e.key !== 'Enter' || composing(e) || e.shiftKey || (typeof chatTouch === 'function' && chatTouch())) return;
   if (typeof chatCtrlSend === 'function' && chatCtrlSend() && !(e.ctrlKey || e.metaKey)) return;
   skillIntercept(e);
 }, true);

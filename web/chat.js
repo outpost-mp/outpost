@@ -764,7 +764,7 @@ $('chat-send').onclick = chatSend;
 const chatCtrlSend = () => { try { return localStorage.getItem('outpost.chatSendKey') === 'ctrl'; } catch (e) { return false; } };
 // Does this Enter keypress send? Shared by every composer (Chat, projects, task follow-ups) so the setting applies everywhere.
 function composerEnterSends(e) {
-  if (e.key !== 'Enter' || e.isComposing || e.shiftKey || chatTouch()) return false;
+  if (e.key !== 'Enter' || composing(e) || e.shiftKey || chatTouch()) return false;
   return !chatCtrlSend() || e.ctrlKey || e.metaKey;
 }
 // Placeholder / hint wording for the current setting.
@@ -836,7 +836,7 @@ function chatCtxOpen(m, x, y) {
   };
 }
 document.addEventListener('click', (e) => { if (!e.target.closest('#chat-ctx')) chatCtxClose(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') chatCtxClose(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('chat-ctx')) { e.preventDefault(); chatCtxClose(); } });
 window.addEventListener('scroll', chatCtxClose, true);
 function chatCtxMsg(target) {
   if (!chatCur || !target.closest) return null;
@@ -949,6 +949,6 @@ chatPlaceholder();
   vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
 })();
 // Esc closes the research pane of a plain chat (not while typing)
-document.addEventListener('keydown', (e) => {
+window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !e.defaultPrevented && page === 'chat' && paneRes !== null && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/chat/' + pageArg;
 });

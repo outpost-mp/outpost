@@ -307,7 +307,7 @@ document.addEventListener('change', (e) => {
   shChatSet(ids);
 });
 document.addEventListener('click', (e) => { const p = $('sh-pop'); if (p && !e.target.closest('#sh-pop') && !e.target.closest('[data-sk-menu="stash"]')) p.remove(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const p = $('sh-pop'); if (p) p.remove(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const p = $('sh-pop'); if (p) { e.preventDefault(); p.remove(); } } });
 
 // The "Searched …" fold above an answer and the source chips below it.
 function shSearched(m) {

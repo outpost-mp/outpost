@@ -86,6 +86,9 @@ document.addEventListener('selectionchange', () => {
   if (!selWaiting.size) return;
   for (const el of [...selWaiting]) if (!selectionIn(el)) { selWaiting.delete(el); if (el._pend !== undefined && el._h !== el._pend) { el.innerHTML = el._pend; el._h = el._pend; } el._pend = undefined; }
 });
+// The Enter that picks a word while typing Japanese, Chinese or Korean must not send. Safari ends the composition
+// before that key arrives, and only the old key code 229 still tells.
+const composing = (e) => e.isComposing || e.keyCode === 229;
 // A redraw between pressing a control and letting go replaces the control, and the browser then sends no click at
 // all: on lines that change several times a second (an answer being written, a node's load) many clicks were lost.
 // So what holds the pressed control waits for the click, at most a second (a native list can swallow the release).
@@ -95,8 +98,22 @@ function pressEnd() {
   pressedOn = null;
   for (const el of [...pressWaiting]) { pressWaiting.delete(el); const h = el._late; el._late = undefined; if (h !== undefined && el.isConnected) setHTML(el, h); }
 }
-const pressHolds = (el) => !!pressedOn && Date.now() - pressedAt < 1000 && el.contains(pressedOn);
+// An open native list closes when its select is redrawn, and the page cannot ask whether one is open. So a select
+// that was just clicked or keyed holds its panel until a choice, Esc or leaving it, or 15 seconds.
+let listOn = null, listAt = 0;
+const LIST_HOLD = 15000;
+function listStart(el) { listOn = el; listAt = Date.now(); setTimeout(() => { if (listOn && Date.now() - listAt >= LIST_HOLD) listEnd(); }, LIST_HOLD + 50); }
+function listEnd() { if (listOn) { listOn = null; setTimeout(pressEnd, 0); } }
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName !== 'SELECT') return;
+  if ([' ', 'Enter', 'ArrowDown', 'ArrowUp', 'F4'].includes(e.key)) listStart(e.target); else if (e.key === 'Escape' || e.key === 'Tab') listEnd();
+}, true);
+document.addEventListener('change', listEnd, true);
+const typedIn = (el) => { const a = document.activeElement; return !!a && a.matches('[data-storage-limit]') && el.contains(a); }; // a box in a panel that redraws: the panel waits, the rest of the page goes on
+document.addEventListener('focusout', (e) => { if (e.target === listOn) listEnd(); else if (e.target.matches('[data-storage-limit]')) setTimeout(pressEnd, 0); }, true);
+const pressHolds = (el) => typedIn(el) || (!!pressedOn && Date.now() - pressedAt < 1000 && el.contains(pressedOn)) || (!!listOn && Date.now() - listAt < LIST_HOLD && el.contains(listOn));
 document.addEventListener('pointerdown', (e) => {
+  if (e.button === 0 && e.target.tagName === 'SELECT') listStart(e.target); else listEnd();
   pressedOn = e.button === 0 && e.target.closest ? e.target.closest('button, a, summary, label, [data-act], [role=button]') : null;
   pressedAt = Date.now();
   if (pressedOn) setTimeout(() => { if (Date.now() - pressedAt >= 1000) pressEnd(); }, 1050);
@@ -329,7 +346,7 @@ let embedHash = location.hash;
 const embedTell = (msg) => { try { window.parent.postMessage(Object.assign({ outpost: true }, msg), location.origin); } catch (e) { /* the frame was closed */ } };
 // Esc typed inside a pane frame never reaches the page around it (the message box takes the focus when the thread
 // loads), so tell the parent; it goes back to the Threads list, as for an Esc typed outside the frame.
-if (EMBED) document.addEventListener('keydown', (e) => {
+if (EMBED) window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) embedTell({ esc: true });
 });
 if (EMBED) document.addEventListener('click', (e) => { // a link out of the thread opens in the page around it
@@ -447,7 +464,7 @@ window.addEventListener('popstate', (e) => {
 if (history.state && history.state.side) { const st = Object.assign({}, history.state); delete st.side; history.replaceState(st, ''); } // a reload with the drawer open
 $('side-open').onclick = openSide; $('task-menu').onclick = openSide; $('side-close').onclick = () => closeSide(); $('scrim').onclick = () => closeSide();
 // Esc closes the phone drawer too, unless a menu or dialog is open on top of it (that one closes first).
-document.addEventListener('keydown', (e) => {
+window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented || !$('side').classList.contains('open')) return;
   if (document.querySelector('.overlay:not(.hidden), details.menu[open], [role=menu]:not(.hidden), .ctx-menu:not(.hidden)')) return;
   closeSide(); $('side-open').focus();
@@ -458,7 +475,9 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('click', (e) => {
   document.querySelectorAll('details.menu[open], details.holders[open]').forEach((d) => { if (!d.contains(e.target) || e.target.closest('.menu-list button, .menu-list a')) d.open = false; });
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open], details.holders[open]').forEach((d) => { d.open = false; }); });
+// Esc closes one layer: whoever closes something calls preventDefault, and the listeners that leave a pane, a drawer
+// or a thread frame sit on window, after all of them, and stand down when it was called.
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('details.menu[open], details.holders[open]').forEach((d) => { d.open = false; e.preventDefault(); }); });
 // Long help text: .clamp shows two lines and a "More" link appears when the text is cut.
 function clampHints() {
   // Help text that holds a link stays whole: a link on a folded-away line cannot be clicked (seen in Firefox, whose wider text put one there).

@@ -536,7 +536,7 @@ function artifactsBlock(t) {
   const publish = arts.some((a) => /^(.*\/)?outpost-(linux|darwin|windows)-(amd64|arm64)(\.exe)?$/.test(a.path))
     ? '<button class="small" data-act="task-publish" title="Upload the outpost-&lt;platform&gt; binaries as releases. Updating the controller and nodes stays a click on the Nodes page.">Publish release</button>' : '';
   return `<div class="changed"><span class="hint">Build outputs</span>${links}</div>
-    <div class="card-actions">${publish}<a href="/api/tasks/${t.id}/artifacts.zip"><button class="small">artifacts.zip</button></a><a href="/api/tasks/${t.id}/download?artifacts=1"><button class="small">Source and build outputs .zip</button></a></div>`;
+    <div class="card-actions">${publish}<a href="/api/tasks/${t.id}/artifacts.zip" class="btn small">artifacts.zip</a><a href="/api/tasks/${t.id}/download?artifacts=1" class="btn small">Source and build outputs .zip</a></div>`;
 }
 
 function resultCard(t, m) {
@@ -561,7 +561,7 @@ function resultActions(t, m, latest) {
   }
   const menu = more.length ? `<details class="menu"><summary class="small" aria-label="More ways to get the result">More</summary><div class="menu-list">${more.join('')}</div></details>` : '';
   if (!latest) return menu ? `<div class="card-actions">${menu}</div>` : '';
-  return `<div class="card-actions"><a href="/api/tasks/${t.id}/download"><button class="primary">Download .zip</button></a>${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
+  return `<div class="card-actions"><a href="/api/tasks/${t.id}/download" class="btn primary">Download .zip</a>${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
 }
 
 // Redo one subtask (tasks_redo.go).

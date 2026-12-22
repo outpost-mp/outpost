@@ -276,7 +276,7 @@ function pjSteps(t, f) {
 function pjTaskLine(t, f) {
   const tone = taskTone(t);
   const href = pjTaskHref(t);
-  const act = t.needs_you ? `<a class="pj-open" href="${href}"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>` : '';
+  const act = t.needs_you ? `<a class="pj-open btn small primary" href="${href}">${t.status === 'awaiting_approval' ? 'Review plan' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</a>` : '';
   return `<div class="pj-tline pj-lab dn ${t.resolved ? 'resolved' : ''}"><span class="pj-curve" aria-hidden="true"></span>${statusIcon(taskIconKey(t))}<a class="pj-ttitle" href="${href}">${esc(t.title)}</a>
     <span class="pj-tmeta ${tone === 'needs' ? 'needs' : tone === 'bad' ? 'bad' : ''}">${esc(pjTaskMeta(t, !(WORKING.includes(t.status) && f && (f.subtasks || []).length)))}</span>${WORKING.includes(t.status) ? pjBar(f && (f.subtasks || []).length ? f.subtasks : ['work']) : ''}${act}</div>${pjSteps(t, f)}`;
 }
@@ -483,7 +483,7 @@ function pjRow(t, f) {
   const note = f && f.result && g !== 'working' && g !== 'waiting' ? f.result.split('\n').find((l) => l.trim()) : '';
   const sub = (note || statusWord(t)) + (t.round > 1 && !note ? ' · request ' + t.round : '');
   let extra = '';
-  if (g === 'waiting') extra = `<a href="#/tasks/${esc(t.id)}" tabindex="-1"><button class="small primary">${t.status === 'awaiting_approval' ? 'Review' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</button></a>`;
+  if (g === 'waiting') extra = `<a href="#/tasks/${esc(t.id)}" tabindex="-1" class="btn small primary">${t.status === 'awaiting_approval' ? 'Review' : t.status === 'awaiting_answers' ? 'Answer' : 'Open'}</a>`;
   else if (g === 'working' && f && f.subtasks.length) extra = `${pjStrip(f.subtasks, 'strip pj-mini')}<span class="pj-cnt">${t.done}/${t.total}</span>`;
   const prN = f && f.pr ? /\/pull\/(\d+)/.exec(f.pr) : null;
   const pr = f && f.pr ? `<a class="pj-chip pj-pr" href="${esc(f.pr)}" target="_blank" rel="noopener" title="${esc(f.pr)}">⇄ ${prN ? '#' + prN[1] : 'Pull request'}</a>` : '';
@@ -832,11 +832,11 @@ $('pj-wrap').addEventListener('click', (e) => {
 });
 $('pj-panel-close').onclick = () => { setPjPanel(false); $('pj-threads-btn').focus(); };
 $('pj-menu').onclick = openSide;
-document.addEventListener('keydown', (e) => { // Esc in the pane goes back from an open task or conversation to the list
+window.addEventListener('keydown', (e) => { // Esc in the pane goes back from an open task or conversation to the list
   if (e.key === 'Escape' && !e.defaultPrevented && page === 'project' && (paneTask || paneChatSide || paneRes !== null) && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !document.querySelector('.overlay:not(.hidden), .menu[open], .ctx-menu:not(.hidden)')) location.hash = '#/projects/' + pageArg;
 });
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && page === 'project' && pjPanelOpen && !pjWide() && !document.querySelector('.overlay:not(.hidden)')) setPjPanel(false);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !e.defaultPrevented && page === 'project' && pjPanelOpen && !pjWide() && !document.querySelector('.overlay:not(.hidden)')) setPjPanel(false);
 });
 
 // ---------- Files, settings, artifacts and new-project dialogs ----------

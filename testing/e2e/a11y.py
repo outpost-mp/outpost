@@ -201,6 +201,20 @@ async def main():
                 if not await pg.evaluate("(m) => { const e = document.querySelector(m); return !!e && e.contains(document.activeElement); }", menu):
                     bad("keyboard", f"{btn} opens its menu without giving it the focus: " + await focus())
                 await press("Escape"); await want(btn + " menu closed", btn)
+            # Esc closes one layer: the dialog opened last, then the one under it
+            await pg.evaluate("() => { openModal('modal-add'); openModal('modal-best'); }"); await press("Escape")
+            if not await pg.evaluate("() => $('modal-best').classList.contains('hidden') && !$('modal-add').classList.contains('hidden')"):
+                bad("keyboard", "Esc does not close just the dialog on top")
+            await press("Escape"); await pg.wait_for_timeout(100)
+            if await pg.locator(".overlay:not(.hidden)").count():
+                bad("keyboard", "a second Esc leaves the lower dialog open")
+            # the Enter that picks a word in a Japanese or Chinese keyboard does not send (Safari marks it only with key code 229)
+            await pg.fill("#chat-text", "nihongo")
+            await pg.evaluate("() => { const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }); Object.defineProperty(e, 'keyCode', { value: 229 }); $('chat-text').dispatchEvent(e); }")
+            await pg.wait_for_timeout(200)
+            if await pg.input_value("#chat-text") != "nihongo":
+                bad("keyboard", "Enter while choosing a word sends the message")
+            await pg.fill("#chat-text", "")
             # the order of the Auto planner: a moved row keeps the focus
             await pg.evaluate("location.hash = '#/settings'"); await pg.wait_for_timeout(500)
             await pg.evaluate("document.querySelector('#set-nav a[data-sec=tasks]').click()")
@@ -224,6 +238,20 @@ async def main():
                 bad("mouse", "a click is lost when the list redraws while the button is pressed")
             if not await pg.locator("#nodes .w71").count():
                 bad("mouse", "the redraw that waited for the click never came")
+            # a list that was opened is not redrawn under the pointer; the rest of the page goes on, and the panel follows once it is left
+            pick = pg.locator("#node-drawer select").first
+            if await pick.count():
+                await pick.evaluate("(s) => { window.__pick = s; s.focus(); s.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })); }")
+                await pg.evaluate("() => { state.nodes[0].heartbeat.cpu_pct = 33; renderNodes(); }")
+                if not await pg.evaluate("() => window.__pick.isConnected"):
+                    bad("mouse", "an open list in the node details is redrawn, which closes it")
+                if not await pg.locator("#nodes .w33").count():
+                    bad("mouse", "the node list stops redrawing while a list in the details is open")
+                await pg.keyboard.press(TAB); await pg.wait_for_timeout(200)
+                if await pg.evaluate("() => window.__pick.isConnected"):
+                    bad("mouse", "the node details do not catch up after the list was left")
+            else:
+                bad("mouse", "no list in the node details to try")
             await pg.reload(); await pg.wait_for_selector("#side", state="attached")  # state pushes, held above so that none hides the redraw, are back
             # a setting changed while the page reloads the saved values keeps the change
             await pg.evaluate("location.hash = '#/settings'"); await pg.wait_for_selector("#set-nav a[data-sec=upd]"); await pg.wait_for_timeout(600)

@@ -249,7 +249,11 @@ document.querySelectorAll('.overlay').forEach((ov) => {
   ov.addEventListener('mousedown', (e) => { if (e.target === ov) closeModal(ov.id); });
   ov.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => closeModal(ov.id); });
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('.overlay:not(.hidden)').forEach((o) => closeModal(o.id)); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented) return;
+  const open = [...document.querySelectorAll('.overlay:not(.hidden)')], last = Object.keys(modalReturn).filter((id) => open.some((o) => o.id === id)).pop();
+  if (open.length) { e.preventDefault(); closeModal(last || open[open.length - 1].id); } // the one opened last; the dialog under it stays
+});
 document.querySelectorAll('[data-copy]').forEach((b) => { b.onclick = async () => {
   try { await navigator.clipboard.writeText($(b.dataset.copy).textContent); toast('Copied'); }
   catch (e) { const r = document.createRange(); r.selectNodeContents($(b.dataset.copy)); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Selected — press Ctrl+C'); }

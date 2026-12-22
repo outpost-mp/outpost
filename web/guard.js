@@ -71,7 +71,13 @@ const Guard = (() => {
     if (!touched.has(k)) touched.set(k, { el, orig: orig === undefined ? val(el) : orig });
   };
   document.addEventListener('focusin', (e) => note(e.target), true);
-  document.addEventListener('change', (e) => { if (e.isTrusted && e.target.type === 'checkbox') note(e.target, !e.target.checked); }, true);
+  // Safari gives no focus to a box, a list or a round button picked with the mouse, so its change is the first sign.
+  // What a list held before is not known then: an own Symbol never equals it, so it counts as changed until saved.
+  document.addEventListener('change', (e) => {
+    if (!e.isTrusted) return;
+    if (e.target.type === 'checkbox') note(e.target, !e.target.checked);
+    else if (e.target.type === 'radio' || e.target.type === 'select-one') note(e.target, Symbol('before'));
+  }, true);
   // Remember which card a button belongs to, so a successful save resets only that card.
   let lastCard = null, lastClick = 0;
   document.addEventListener('click', (e) => {

@@ -173,4 +173,4 @@ document.addEventListener('change', (e) => {
   cnSet(ids);
 });
 document.addEventListener('click', (e) => { const p = $('cn-pop'); if (p && !e.target.closest('#cn-pop') && !e.target.closest('[data-sk-menu="connectors"]')) p.remove(); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const p = $('cn-pop'); if (p) p.remove(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { const p = $('cn-pop'); if (p) { e.preventDefault(); p.remove(); } } });

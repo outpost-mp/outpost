@@ -203,8 +203,6 @@ function renderNodeFilter(nodes, rows, labels, dense) {
   if ($('nf-sort').value !== nodeSort) $('nf-sort').value = nodeSort;
 }
 function renderNodes() {
-  const a = document.activeElement;
-  if (a && a.matches && a.matches('[data-storage-limit], [data-rec-node]') && document.body.contains(a)) return; // typing a limit: redraw after
   const nodes = state.nodes;
   const online = nodes.filter((n) => n.online).length;
   setHTML('node-count', nodes.length ? `${online} of ${nodes.length} online` : '');
@@ -265,9 +263,9 @@ function renderNodeDrawer(shown) {
       <button class="small nd-x" data-act="node-drawer-close" title="Close (Esc)" aria-label="Close node details">✕</button></div>
     <div class="nd-body">${nodePanel(n)}${nodeJobs(n)}</div>`);
 }
-document.addEventListener('keydown', (e) => {
+window.addEventListener('keydown', (e) => {
   // Dialogs opened from the panel (Load model, Logs…) close first; they handle their own Escape.
-  if (e.key !== 'Escape' || !nodeDrawer || document.querySelector('.overlay:not(.hidden)')) return;
+  if (e.key !== 'Escape' || e.defaultPrevented || !nodeDrawer || document.querySelector('.overlay:not(.hidden)')) return;
   closeNodeDrawer();
 });
 // A click on empty page space (not the panel, a row, a control or a dialog) closes the panel.

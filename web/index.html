@@ -105,7 +105,7 @@
     <nav class="side-rows" aria-label="Pages">
       <a class="side-row side-projects" href="#/chat" data-tab="chat"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg> Chat</a>
       <a class="side-row side-projects" href="#/projects" data-tab="projects"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> Projects</a>
-      <nav class="side-pins" id="side-pins" aria-label="Pinned projects"></nav>
+      <div class="side-pins" id="side-pins" role="group" aria-label="Pinned projects"></div>
       <a class="side-row side-projects" href="#/stash" data-tab="stash"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8"/></svg> Artifacts</a>
       <a class="side-row side-projects" href="#/skills" data-tab="skills"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 19l-5-3-5 3 1.4-6.2L4 9l5.8-.7z"/></svg> Skills</a>
       <a class="side-row side-projects" href="#/scheduled" data-tab="scheduled"><svg class="ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Scheduled <span class="badge hidden side-badge" id="badge-sched" title="Active schedules"></span></a>
@@ -225,7 +225,7 @@
           <span id="tv-spend"></span>
           <button class="tb tb-full" data-act="task-files" id="tv-files-btn" title="The files this task wrote">Files</button>
           <button class="tb tb-full" data-act="task-activity" title="Everything the controller did for this task">Activity</button>
-          <a id="tv-download" class="hidden tb-full"><button class="tb tb-dl">Download .zip</button></a>
+          <a id="tv-download" class="hidden tb-full tb tb-dl">Download .zip</a>
           <button class="tb danger hidden" data-act="task-cancel" id="tv-stop">Stop</button>
           <button class="tb" id="tv-more" aria-haspopup="menu" aria-expanded="false" title="Copy link, duplicate, pin, delete and more" aria-label="Task actions">⋯</button>
         </div>
@@ -602,7 +602,7 @@
             <summary><b>Name and color</b> <span class="muted" id="brand-sum"></span></summary>
             <label for="brand-name">Name <span class="muted">· shown in the sidebar and the browser tab. Blank = Outpost</span></label>
             <input id="brand-name" maxlength="30" placeholder="Outpost" autocomplete="off">
-            <label>Color <span class="muted">· for buttons, links and highlights</span></label>
+            <div class="lbl">Color <span class="muted">· for buttons, links and highlights</span></div>
             <div class="brand-swatches" id="brand-swatches" role="group" aria-label="Color">
               <button type="button" class="brand-swatch s-default" data-accent="" title="Blue (default)" aria-label="Blue (default)"></button>
               <button type="button" class="brand-swatch s-teal" data-accent="teal" title="Teal" aria-label="Teal"></button>
@@ -620,7 +620,7 @@
         <div class="section-head"><h2>Notifications</h2></div>
         <div class="card">
           <p class="hint">Get told when a task needs you or finishes. Every notification links to the task.</p>
-          <label>Events</label>
+          <div class="lbl">Events</div>
           <div id="nf-events"></div>
           <label class="check u4"><input type="checkbox" id="nf-browser"> Browser notifications while an Outpost tab is open <span class="muted" id="nf-browser-state"></span></label>
           <label for="nf-ntfy">ntfy topic URL <span class="muted">· for example https://ntfy.sh/my-topic, or your own ntfy server</span></label><input id="nf-ntfy" placeholder="https://ntfy.sh/my-topic" autocomplete="off">
@@ -673,7 +673,7 @@
         <div class="section-head"><h2>Sign-in security</h2></div>
         <div class="card">
           <p class="hint" data-admin id="sec-lock"></p>
-          <label>Signed-in browsers</label>
+          <div class="lbl">Signed-in browsers</div>
           <div id="sessions-list"></div>
           <div class="modal-foot"><button class="danger" id="sess-all">Sign out everywhere</button></div>
         </div>
@@ -763,7 +763,7 @@
         <div class="section-head"><h2>Planner</h2></div>
         <div class="card">
           <label for="set-planner">Default planner (for everyone who has not set their own)</label><select id="set-planner"></select>
-          <label>Order for Auto (local + API) <span class="hint">(tried top to bottom; clear the box to skip a provider)</span></label>
+          <div class="lbl">Order for Auto (local + API) <span class="hint">(tried top to bottom; clear the box to skip a provider)</span></div>
           <div id="set-autoorder" class="auto-order"></div>
           <label class="check"><input type="checkbox" id="set-websearch"> Let the planner search the web</label>
           <p class="hint">Claude or OpenRouter planner only. About $0.01 per search on Claude and about $0.004 per result on OpenRouter, counted against the task cap.</p>
@@ -1299,7 +1299,7 @@
     <select id="share-days"><option value="1">in 1 day</option><option value="7" selected>in 7 days</option><option value="30">in 30 days</option><option value="0">never</option></select>
     <div class="error-msg hidden" role="alert" id="share-err"></div>
     <div class="hidden" id="share-new"><label for="share-url">New link (shown once)</label><input id="share-url" readonly><div class="modal-foot"><button class="small" id="share-copy">Copy link</button></div></div>
-    <label>Links for this task</label>
+    <div class="lbl">Links for this task</div>
     <div id="share-list" class="hint">None yet.</div>
     <div class="modal-foot"><button data-close>Close</button><button class="primary" id="share-make">Create link</button></div>
   </div>
@@ -1416,7 +1416,7 @@
   <div class="modal">
     <h3>Files</h3>
     <div id="pj-files-body"></div>
-    <div class="modal-foot"><a id="pj-files-zip"><button>Download .zip</button></a><button data-close>Close</button></div>
+    <div class="modal-foot"><a id="pj-files-zip" class="btn">Download .zip</a><button data-close>Close</button></div>
   </div>
 </div>
 <div id="modal-pj-file" class="overlay hidden">
@@ -1424,7 +1424,7 @@
     <div class="fb-bar"><h3 id="pjf-title" class="mono"></h3></div>
     <pre class="out code pj-file" id="pjf-body"></pre>
     <p class="hint">Read only. Changes go through a task.</p>
-    <div class="modal-foot"><a id="pjf-dl"><button>Download</button></a><button data-close>Close</button></div>
+    <div class="modal-foot"><a id="pjf-dl" class="btn">Download</a><button data-close>Close</button></div>
   </div>
 </div>
 <div id="modal-pv-save" class="overlay hidden">
@@ -1632,13 +1632,13 @@
     <div class="fb">
       <div class="fb-tree" id="tv-files"></div>
       <div class="fb-view">
-        <div class="fb-bar"><span class="mono" id="fb-title"></span><button class="small hidden" id="fb-edit" title="Change this file by hand; saved as your own round, so Changes and Undo work">Edit</button><button class="small hidden" id="fb-cancel">Cancel</button><button class="small primary hidden" id="fb-save">Save</button><button class="small hidden" id="fb-preview" title="Show this page, image, diagram or document in the preview panel">Preview</button><a id="fb-open" class="hidden" target="_blank" rel="noopener"><button class="small">Open in a new tab</button></a><a id="fb-dl" class="hidden"><button class="small">Download file</button></a><button class="small danger hidden" id="fb-del" data-act="fb-del">Delete</button></div>
+        <div class="fb-bar"><span class="mono" id="fb-title"></span><button class="small hidden" id="fb-edit" title="Change this file by hand; saved as your own round, so Changes and Undo work">Edit</button><button class="small hidden" id="fb-cancel">Cancel</button><button class="small primary hidden" id="fb-save">Save</button><button class="small hidden" id="fb-preview" title="Show this page, image, diagram or document in the preview panel">Preview</button><a id="fb-open" class="hidden btn small" target="_blank" rel="noopener">Open in a new tab</a><a id="fb-dl" class="hidden btn small">Download file</a><button class="small danger hidden" id="fb-del" data-act="fb-del">Delete</button></div>
         <pre class="out code" id="fb-body">Pick a file.</pre>
         <div class="fb-media hidden" id="fb-media"></div>
         <textarea class="out code fb-editor hidden" id="fb-editor" spellcheck="false" aria-label="File contents"></textarea>
       </div>
     </div>
-    <div class="modal-foot"><a id="files-dl"><button class="primary">Download .zip</button></a><button id="files-zip" title="Select files in the list first">Zip selected files</button><button class="primary hidden" id="fb-up-f">Upload files</button><button class="hidden" id="fb-up-d">Upload folder</button><input type="file" id="fb-up-files" class="hidden" multiple><input type="file" id="fb-up-dir" class="hidden" multiple webkitdirectory><button data-close>Close</button></div>
+    <div class="modal-foot"><a id="files-dl" class="btn primary">Download .zip</a><button id="files-zip" title="Select files in the list first">Zip selected files</button><button class="primary hidden" id="fb-up-f">Upload files</button><button class="hidden" id="fb-up-d">Upload folder</button><input type="file" id="fb-up-files" class="hidden" multiple><input type="file" id="fb-up-dir" class="hidden" multiple webkitdirectory><button data-close>Close</button></div>
   </div>
 </div>
 
