@@ -295,43 +295,6 @@ func (c *Controller) updateControllerHeld(rel *Release, why string) error {
 	return nil
 }
 
-// ---- sessions survive controller restarts (and updates) ----
-
-func (c *Controller) sessionsPath() string { return filepath.Join(c.dataDir, "sessions.json") }
-
-func (c *Controller) loadSessions() {
-	b, err := os.ReadFile(c.sessionsPath())
-	if err != nil {
-		return
-	}
-	var m map[string]time.Time
-	if json.Unmarshal(b, &m) == nil {
-		for k, v := range m {
-			if time.Now().Before(v) {
-				c.sessions[k] = v
-			}
-		}
-	}
-	if mb, err := os.ReadFile(c.sessionsPath() + ".meta"); err == nil {
-		var meta map[string]sessionMeta
-		if json.Unmarshal(mb, &meta) == nil {
-			for k, v := range meta {
-				if _, ok := c.sessions[k]; ok {
-					c.sessMeta[k] = v
-				}
-			}
-		}
-	}
-}
-
-// saveSessionsLocked must be called with c.mu held.
-func (c *Controller) saveSessionsLocked() {
-	b, _ := json.Marshal(c.sessions)
-	c.files.write(c.sessionsPath(), b, 0o600, false) // asyncwrite.go
-	mb, _ := json.Marshal(c.sessMeta)
-	c.files.write(c.sessionsPath()+".meta", mb, 0o600, false)
-}
-
 func (c *Controller) handleRollbackNode(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	c.mu.Lock()

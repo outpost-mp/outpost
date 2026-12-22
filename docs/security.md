@@ -9,7 +9,7 @@ a few people you invited.
 
 | Caller | How it is recognised | What it can reach |
 | --- | --- | --- |
-| Admin (browser) | Session cookie (7 days, stored on the controller, hashed token id in the sessions list) | Every `/api/` route |
+| Admin (browser) | Session cookie (7 days; the controller stores only its SHA-256, `sessions.go`) | Every `/api/` route |
 | User (browser) | Same cookie; the session carries the user id | Only the routes in `userAny` and items they own (`userdata.go`) |
 | API token | `Authorization: Bearer opt_…`, stored hashed, owned by the person who made it | By scope: *chat*/*pictures* (the `/v1`, `/anthropic`, `/ollama` APIs), *mcp* (`/mcp`, admins only), *run* (headless saved tasks), *full* (acts as its owner on `/api/`) |
 | Node | Join code once, then a node id and secret over a pinned TLS connection | The node protocol only |

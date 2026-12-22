@@ -33,10 +33,8 @@ func (c *Controller) authImages(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		session := false
 		c.mu.Lock()
-		if ck, err := r.Cookie("outpost_session"); err == nil {
-			if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
-				session = c.sessionUserLocked(ck.Value) != nil // not for an account that is gone or disabled
-			}
+		if k, found := c.liveSessionLocked(r); found {
+			session = c.sessionUserLocked(k) != nil // not for an account that is gone or disabled
 		}
 		tok := -1
 		scope := ""
