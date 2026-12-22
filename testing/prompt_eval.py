@@ -99,7 +99,7 @@ def steady(chat, say, tries=3, wait=45):
         for n in range(tries):
             res = chat(body)
             err = str(res.get("error") or "")
-            if not LOST.search(err) or "timed out" in err:
+            if not LOST.search(err) or re.search(r"timed[ _]out", err):  # the controller says timed_out
                 return res
             say(f"call lost ({err[:160]}), try {n + 1} of {tries}")
             if n + 1 < tries:
