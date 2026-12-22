@@ -36,7 +36,7 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
 - On a Linux node the command sandbox also keeps commands away from the machine's local services (the account's D-Bus
   session, `docker.sock`, tmux), so a command cannot use them to start a program outside the sandbox. This needs user
   namespaces, or Linux 7.1 or newer. Where the system blocks user namespaces for ordinary programs (Ubuntu 23.10 and
-  later do by default) on an older kernel, commands can still reach those sockets: *sockets* is then missing from the
+  later do by default) on an older kernel, and the node runs as an ordinary user rather than root, commands can still reach those sockets: *sockets* is then missing from the
   list you see when hovering over the node's sandbox badge. Abstract sockets (names without a file, used by some X
   servers) are only closed on Linux 6.12 or newer, or when the command's network is off. Do not put such a node's account in the docker group if the
   machine runs other people's commands.
