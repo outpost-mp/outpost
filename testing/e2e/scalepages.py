@@ -37,10 +37,10 @@ async def main():
             rows = await pg.locator("#upd-table tbody tr").count()
             assert rows < N, f"collapsed groups keep the table short: {rows} rows for {N} nodes"
             await pg.screenshot(path=S + f"updates-{scheme}.png", full_page=True)
-            first = pg.locator(".upd-g").first
+            first = pg.locator(".upd-g button.row-btn").first
             assert await first.get_attribute("aria-expanded") == "true"
             await first.click(); await pg.wait_for_timeout(200)
-            assert await pg.locator(".upd-g").first.get_attribute("aria-expanded") == "false", "clicking a group row collapses it"
+            assert await pg.locator(".upd-g button.row-btn").first.get_attribute("aria-expanded") == "false", "clicking a group row collapses it"
             await pg.locator(".upd-g").first.click(); await pg.wait_for_timeout(200)
             # models
             await pg.goto(U + "/#/models"); await pg.wait_for_selector("#models-list tbody tr"); await pg.wait_for_timeout(800)
