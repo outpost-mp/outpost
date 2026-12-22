@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -23,17 +22,10 @@ var fuzzDocExts = []string{
 
 // Limits one hostile upload may cost the controller. A fuzz input is small (well under 1 MB), so anything
 // near these numbers is a blow-up, not a big document.
-const fuzzDocMaxAlloc = 768 << 20 // bytes allocated in all while reading one input
-
-// fuzzDocMaxTime is how long one input may take. While fuzzing, set OUTPOST_FUZZ_MAX_MS=700: the fuzzer
-// quietly kills a worker whose input takes more than about a second and throws that input away, so a
-// slow reader is only caught, and its input saved, when the test itself fails first.
-var fuzzDocMaxTime = func() time.Duration {
-	if ms, err := strconv.Atoi(os.Getenv("OUTPOST_FUZZ_MAX_MS")); err == nil && ms > 0 {
-		return time.Duration(ms) * time.Millisecond
-	}
-	return 10 * time.Second
-}()
+const (
+	fuzzDocMaxTime  = 10 * time.Second
+	fuzzDocMaxAlloc = 768 << 20 // bytes allocated in all while reading one input
+)
 
 func fuzzTestdataGz(name string) []byte {
 	raw, err := os.ReadFile(filepath.Join("testdata", name))

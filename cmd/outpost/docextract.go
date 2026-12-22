@@ -37,7 +37,7 @@ const (
 	maxXLSXSheets   = 200       // sheets read from one workbook
 	maxXLSXShared   = 2_000_000 // entries kept from a workbook's shared strings
 	maxXLSXUnpacked = 256 << 20 // unpacked bytes of sheet parts read from one workbook
-	maxCSVColumns   = 20_000    // separators on one line of a CSV or TSV file before it is read as plain text
+	maxCSVColumns   = 20_000    // separators in one record of a CSV or TSV file before it is read as plain text
 )
 
 // DocInfo describes what was read from a document; it is shown on the chip.
@@ -300,17 +300,23 @@ const maxXMLDepth = 512
 var errXMLTooDeep = errors.New("the XML is nested too deeply")
 
 // xmlWalker is an xml.Decoder that refuses to go deeper than maxXMLDepth. Every reader of a document's XML
-// takes its tokens from one of these.
+// takes its tokens from one of these. The decoder is a named field on purpose: were it embedded, its own
+// Skip (and anything else that reads tokens) would be used and go around the limit.
 type xmlWalker struct {
-	*xml.Decoder
-	open int
+	dec    *xml.Decoder
+	open   int
+	Strict bool // as xml.Decoder.Strict; set before the first Token
+	set    bool
 }
 
-func newXMLWalker(r io.Reader) *xmlWalker { return &xmlWalker{Decoder: xml.NewDecoder(r)} }
+func newXMLWalker(r io.Reader) *xmlWalker { return &xmlWalker{dec: xml.NewDecoder(r), Strict: true} }
 
 // Token is the decoder's Token with the depth limit.
 func (x *xmlWalker) Token() (xml.Token, error) {
-	tok, err := x.Decoder.Token()
+	if !x.set {
+		x.dec.Strict, x.set = x.Strict, true
+	}
+	tok, err := x.dec.Token()
 	switch tok.(type) {
 	case xml.StartElement:
 		if x.open++; x.open > maxXMLDepth {
@@ -320,6 +326,24 @@ func (x *xmlWalker) Token() (xml.Token, error) {
 		x.open--
 	}
 	return tok, err
+}
+
+// Skip reads to the end of the element whose start was just returned, as xml.Decoder.Skip does, under
+// the same depth limit.
+func (x *xmlWalker) Skip() error {
+	for depth := 1; depth > 0; {
+		tok, err := x.Token()
+		if err != nil {
+			return err
+		}
+		switch tok.(type) {
+		case xml.StartElement:
+			depth++
+		case xml.EndElement:
+			depth--
+		}
+	}
+	return nil
 }
 
 // xmlText walks an XML part: text inside elements named by isText is kept,
@@ -715,33 +739,50 @@ func xlsxCol(ref string) int {
 
 // ---- CSV ----
 
+// csvSource hands a CSV file to the reader in small pieces and counts the separators handed over while one
+// record is being read (csvText sets seps to 0 before each). More than maxCSVColumns, plus the one piece the
+// reader may hold ahead, means a record wider than any real table, and the read fails.
+type csvSource struct {
+	data []byte
+	sep  byte
+	seps int
+}
+
+const csvPiece = 4096
+
+var errCSVWide = errors.New("a record has too many columns")
+
+func (s *csvSource) Read(p []byte) (int, error) {
+	if len(s.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p[:min(len(p), csvPiece)], s.data)
+	if s.seps += bytes.Count(s.data[:n], []byte{s.sep}); s.seps > maxCSVColumns+csvPiece {
+		return 0, errCSVWide
+	}
+	s.data = s.data[n:]
+	return n, nil
+}
+
 func csvText(name string, data []byte) (string, error) {
 	if !utf8.Valid(data) {
 		return "", errors.New("the file is not UTF-8 text")
 	}
-	r := csv.NewReader(bytes.NewReader(data))
+	// A record's fields are all held at once, at some thirty bytes each beyond their text: 20 MB of bare
+	// commas on one line took over 3 GB. No real table has tens of thousands of columns, so a file with such
+	// a record is handed over as plain text. The limit is kept by the source the reader pulls from, because
+	// only the reader knows where a record ends (quoted fields span lines).
+	src := &csvSource{data: data, sep: ','}
+	r := csv.NewReader(src)
 	r.FieldsPerRecord = -1
 	r.LazyQuotes = true
 	if strings.HasSuffix(strings.ToLower(name), ".tsv") {
-		r.Comma = '\t'
-	}
-	// A record's fields are all held at once, at some thirty bytes each beyond their text: 20 MB of bare
-	// commas on one line took over 3 GB. No real table has a line of tens of thousands of columns, so a file
-	// with one is handed over as plain text.
-	for rest := data; len(rest) > 0; {
-		line := rest
-		if i := bytes.IndexByte(rest, '\n'); i >= 0 {
-			line, rest = rest[:i], rest[i+1:]
-		} else {
-			rest = nil
-		}
-		if bytes.Count(line, []byte{byte(r.Comma)}) > maxCSVColumns {
-			return string(data), nil
-		}
+		r.Comma, src.sep = '\t', '\t'
 	}
 	r.ReuseRecord = true
 	var b strings.Builder
 	for b.Len() < maxDocText {
+		src.seps = 0
 		rec, err := r.Read()
 		if err == io.EOF {
 			break

@@ -33,7 +33,7 @@ const (
 	pdfChildMaxMem = 1 << 30
 	// pdfChildMaxOut is the most the child may write back: the text kept from one document, as JSON, with room
 	// for escaping and the page marks.
-	pdfChildMaxOut = 8*maxDocText + 1<<20
+	pdfChildMaxOut = 12*maxDocText + 1<<20
 )
 
 var errPDFTooBig = "the PDF needs too much memory to read (a page unpacks to far more than its size)"
@@ -92,20 +92,22 @@ func runPDFText() {
 	answer(res)
 }
 
-// capBuffer keeps what is written to it up to max bytes and notes when there was more.
+// capBuffer keeps what is written to it up to max bytes and notes when there was more. It has Write and
+// nothing else a copier could use instead (os/exec would prefer a ReadFrom and go around the limit).
 type capBuffer struct {
-	bytes.Buffer
+	buf  []byte
 	max  int
 	over bool
 }
 
 func (b *capBuffer) Write(p []byte) (int, error) {
-	if room := b.max - b.Len(); len(p) > room {
+	if room := b.max - len(b.buf); len(p) > room {
 		b.over = true
-		b.Buffer.Write(p[:max(room, 0)])
+		b.buf = append(b.buf, p[:max(room, 0)]...)
 		return len(p), nil // not an error to the child: it is told nothing and ends as usual
 	}
-	return b.Buffer.Write(p)
+	b.buf = append(b.buf, p...)
+	return len(p), nil
 }
 
 func pdfTextSafe(data []byte) (string, int, error) {
@@ -129,7 +131,7 @@ func pdfTextSafe(data []byte) (string, int, error) {
 	if out.over {
 		return "", 0, errors.New(errPDFTooBig)
 	}
-	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+	if err := json.Unmarshal(out.buf, &res); err != nil {
 		return "", 0, errors.New("the PDF could not be read")
 	}
 	if res.Err != "" {

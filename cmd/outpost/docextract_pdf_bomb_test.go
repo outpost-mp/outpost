@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -44,8 +45,8 @@ func bombPDF(ops int) []byte {
 // KN-13: a 0.5 MB PDF whose one page unpacks to eight million text operators made the child process use
 // several GB and hand back 80 MB of text. The child now stops itself at pdfChildMaxMem.
 func TestPDFStreamBombIsStopped(t *testing.T) {
-	if testing.Short() {
-		t.Skip("takes several seconds of CPU")
+	if testing.Short() || raceEnabled {
+		t.Skip("takes several seconds of CPU; under the race detector the child is several times slower and uses memory the limit cannot see")
 	}
 	data := bombPDF(8_000_000)
 	var err error
@@ -54,7 +55,7 @@ func TestPDFStreamBombIsStopped(t *testing.T) {
 	if err == nil {
 		t.Fatal("the PDF was read in full")
 	}
-	// under the race detector the child may run into the time limit before the memory limit; both stop it
+	// on a very slow machine the child may run into the time limit before the memory limit; both stop it
 	if !strings.Contains(err.Error(), "too much memory") && !strings.Contains(err.Error(), "too long") {
 		t.Fatalf("err = %v", err)
 	}
@@ -76,13 +77,17 @@ func TestPDFLongPageIsCut(t *testing.T) {
 }
 
 func TestCapBuffer(t *testing.T) {
-	b := capBuffer{max: 5}
+	b := &capBuffer{max: 5}
 	b.Write([]byte("abc"))
-	if n, err := b.Write([]byte("defgh")); n != 5 || err != nil || !b.over || b.String() != "abcde" {
-		t.Fatalf("n %d err %v over %v %q", n, err, b.over, b.String())
+	if n, err := b.Write([]byte("defgh")); n != 5 || err != nil || !b.over || string(b.buf) != "abcde" {
+		t.Fatalf("n %d err %v over %v %q", n, err, b.over, b.buf)
 	}
-	b.Write([]byte("more"))
-	if b.String() != "abcde" {
-		t.Fatalf("%q", b.String())
+	// through io.Copy, as os/exec fills it: a buffer with a ReadFrom of its own would take everything
+	b = &capBuffer{max: 1000}
+	if _, err := io.Copy(b, bytes.NewReader(make([]byte, 5_000_000))); err != nil || len(b.buf) != 1000 || !b.over {
+		t.Fatalf("len %d over %v err %v", len(b.buf), b.over, err)
+	}
+	if _, ok := any(b).(io.ReaderFrom); ok {
+		t.Fatal("capBuffer has a ReadFrom, which goes around its limit")
 	}
 }

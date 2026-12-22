@@ -37,7 +37,7 @@ func fuzzAPIMux() (*http.ServeMux, error) {
 			fuzzAPI.err = err
 			return
 		}
-		apiWait = 200 * time.Millisecond
+		apiWait = 200 * time.Millisecond // never put back, like the folder, server and socket below: they live as long as the test process, and the fuzz tests run after the ordinary ones
 		c := &Controller{dataDir: dir,
 			conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{"n": {LoadedModel: "m", InferenceRdy: true}}, lastSeen: map[string]time.Time{},
 			jobs: map[string]*JobRec{}, waiters: map[string]chan *JobResult{}, reserved: map[string]int{}, pipelines: map[string]*pipeline{},

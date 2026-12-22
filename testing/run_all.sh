@@ -67,12 +67,18 @@ perf() {
 # every later "go test" runs it again.
 fuzz() {
 	secs="${FUZZ_SECONDS:-30}"
-	for pkg in $(go list ./cmd/... ./internal/... ./transfer/...); do
-		for name in $(go test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true); do
+	rc=0
+	pkgs=$(go list ./cmd/... ./internal/... ./transfer/...) || return 1
+	for pkg in $pkgs; do
+		# its own status is checked: a package that does not compile must fail the step, not fuzz nothing
+		list=$(go test -list '^Fuzz' "$pkg") || { echo "fuzz: listing the fuzz tests of $pkg failed" >&2; rc=1; continue; }
+		for name in $(printf '%s\n' "$list" | grep '^Fuzz' || true); do
 			step "fuzz $name ($pkg, ${secs}s)"
-			go test -run '^$' -fuzz "^$name\$" -fuzztime "${secs}s" -fuzzminimizetime 5s "$pkg"
+			# "|| rc=1", not set -e: this also runs inside an "if" in e2e, where set -e does nothing
+			go test -run '^$' -fuzz "^$name\$" -fuzztime "${secs}s" -fuzzminimizetime 5s "$pkg" || { rc=1; echo "fuzz: $name failed" >&2; }
 		done
 	done
+	return $rc
 }
 
 race() {
