@@ -5,6 +5,7 @@ package sandbox
 import (
 	"os"
 	"os/exec"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -54,16 +55,23 @@ func jobLimits(ramBytes uint64) windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
 // Attach puts the started command in a Job Object. There is a short gap
 // between the start and the assignment in which a child could escape; closing
 // it needs CREATE_SUSPENDED handling that is not built yet.
-func Attach(cmd *exec.Cmd, mode string, ramBytes uint64) func() {
-	noop := func() {}
-	if mode == Off || cmd.Process == nil {
+//
+// With the sandbox off (every release) the job object has no limits and is only the way to stop the
+// whole tree: call the returned func with stopped true when the command was cancelled or timed out.
+// A command that ended by itself may leave a program running then, as on Linux with the sandbox off.
+func Attach(cmd *exec.Cmd, mode string, ramBytes uint64) func(stopped bool) {
+	noop := func(bool) {}
+	if cmd.Process == nil {
 		return noop
 	}
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return noop
 	}
-	info := jobLimits(ramBytes)
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	if mode != Off {
+		info = jobLimits(ramBytes)
+	}
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
 		windows.CloseHandle(job)
 		return noop
@@ -78,5 +86,25 @@ func Attach(cmd *exec.Cmd, mode string, ramBytes uint64) func() {
 		windows.CloseHandle(job)
 		return noop
 	}
-	return func() { windows.CloseHandle(job) } // KILL_ON_JOB_CLOSE ends anything left
+	return func(stopped bool) {
+		if stopped && windows.TerminateJobObject(job, 1) == nil {
+			// The processes are gone a moment later; until then their open files keep the job folder.
+			for i := 0; i < 100 && jobProcesses(job) > 0; i++ {
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+		windows.CloseHandle(job) // KILL_ON_JOB_CLOSE (sandbox on) ends anything left
+	}
+}
+
+// jobProcesses is how many processes in the job still run; 0 when Windows does not say.
+func jobProcesses(job windows.Handle) uint32 {
+	var info struct { // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+		TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime int64
+		TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses     uint32
+	}
+	if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil {
+		return 0
+	}
+	return info.ActiveProcesses
 }

@@ -33,6 +33,7 @@ func TestLayersSayWhatIsThere(t *testing.T) {
 		{sandboxCaps{ABI: 1, Seccomp: true}, "env caps rlimit landlock-v1", "env caps rlimit landlock-v1 seccomp"},
 		{sandboxCaps{ABI: 3}, "env caps rlimit landlock-v3", "env caps rlimit landlock-v3"},
 		{sandboxCaps{ABI: 4}, "env caps rlimit landlock-v4", "env caps rlimit landlock-v4 tcp-rules"},
+		{sandboxCaps{ABI: 6}, "env caps rlimit landlock-v6 signals", "env caps rlimit landlock-v6 signals tcp-rules"},
 		{sandboxCaps{ABI: 5, UserNetNS: true, Seccomp: true}, "env caps rlimit landlock-v5", "env caps rlimit landlock-v5 netns seccomp"},
 	} {
 		withCaps(t, tc.caps)
@@ -70,7 +71,7 @@ func TestWrapRefusesWhatItCannotEnforce(t *testing.T) {
 		}
 		closed := !p.Net
 		if err != nil || p.Landlock != (tc.caps.ABI > 0) || p.NetNS != (closed && tc.caps.UserNetNS) || p.LLNet != (closed && !tc.caps.UserNetNS) ||
-			p.Seccomp != (p.Mode == Strict && tc.caps.Seccomp) || (cmd.SysProcAttr != nil) != p.NetNS || cmd.Env == nil || len(cmd.Env) != 0 {
+			p.Seccomp != (p.Mode == Strict && tc.caps.Seccomp) || cmd.SysProcAttr != nil || len(cmd.Args) != 4 || cmd.Args[2] != watchFlag || cmd.Env == nil || len(cmd.Env) != 0 {
 			t.Errorf("%s: %v %+v env %v", tc.name, err, p, cmd.Env)
 		}
 	}

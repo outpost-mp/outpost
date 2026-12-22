@@ -1307,6 +1307,7 @@ func (n *Node) runJob(jd JobDispatch) {
 	setProcGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	netOn := true
+	cleanShared := func() {}
 	if mode != sandboxOff {
 		extraRO := filepath.SplitList(os.Getenv("OUTPOST_SANDBOX_EXTRA_RO"))
 		if selfExe != "" {
@@ -1320,6 +1321,7 @@ func (n *Node) runJob(jd JobDispatch) {
 			return
 		}
 		netOn = pol.Net && !pol.NetNS && !pol.LLNet
+		cleanShared = cleanSharedMemory(pol)
 	}
 
 	sw := newStreamer(n, jd.JobID, spec.Stream)
@@ -1331,11 +1333,12 @@ func (n *Node) runJob(jd JobDispatch) {
 	if runErr == nil {
 		release := sandboxAttach(cmd, mode)
 		runErr = cmd.Wait()
-		release()
+		release(ctx.Err() != nil)
 	}
 	if mode != sandboxOff {
 		killProcGroup(cmd) // nothing a sandboxed job started may outlive it
 	}
+	cleanShared()
 	sw.close()
 
 	out := ExecOutput{ExitCode: -1, StdoutTail: stdoutTail.String(), StderrTail: stderrTail.String()}

@@ -40,6 +40,9 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   list you see when hovering over the node's sandbox badge. Abstract sockets (names without a file, used by some X
   servers) are only closed on Linux 6.12 or newer, or when the command's network is off. Do not put such a node's account in the docker group if the
   machine runs other people's commands.
+- On a kernel older than Linux 6.12 a sandboxed command can still stop other programs of the node's account; *signals*
+  is then missing from the same list. Where *sockets* is missing, commands that run at the same time can see each
+  other's shared memory (`/dev/shm`).
 - The low-level job history (Nodes page → Recent jobs) is kept in memory and clears on restart; tasks
   and their files are kept on disk.
 - Service install: systemd on Linux, the Outpost Node service on Windows (admin shell) and a

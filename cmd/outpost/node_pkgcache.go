@@ -15,8 +15,9 @@ package main
 //     database (sum.golang.org). The store is served to jobs as a read-only
 //     file:// GOPROXY in front of the normal proxy, and the go command checks
 //     each module again against go.sum and the checksum database when it uses it.
-//   - npm tarballs from npm's content-addressed cache whose hash matches their
-//     file name. A new task's npm cache starts as a copy of these.
+//   - npm tarballs that npm fetched from the public registry and whose hash is
+//     the one the registry publishes for that version. A new task's npm cache
+//     starts as a copy of these.
 // Nothing built from the task's code is copied: not Go's build cache, not pip
 // or Cargo, not anything else. The store is capped at pkgStoreMax, oldest
 // files first, and can be cleared from the node card.
@@ -25,7 +26,6 @@ import (
 	"archive/zip"
 	"bufio"
 	"context"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -33,16 +33,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"outpost/internal/sandbox"
@@ -77,6 +79,10 @@ func (n *Node) pkgStoreDir() string {
 	return p
 }
 
+// npmStoreDir holds the npm part of the store. Releases before the registry check kept any file from npm's
+// cache in "npm"; sweepCaches deletes that folder.
+func (n *Node) npmStoreDir() string { return filepath.Join(n.pkgStoreDir(), "npm-public") }
+
 // acquireCache returns the build cache folder for a job and a func to call
 // when the job ends.
 func (n *Node) acquireCache(scope, jobID string) (string, func()) {
@@ -101,7 +107,9 @@ func (n *Node) acquireCache(scope, jobID string) (string, func()) {
 	n.mu.Unlock()
 	if fresh {
 		_ = os.MkdirAll(dir, 0o700)
-		n.seedCache(dir)
+		if !oneShot { // a single command seldom runs npm; copying gigabytes for it is not worth it
+			n.seedCache(dir)
+		}
 		close(s.ready)
 	} else {
 		<-s.ready
@@ -186,6 +194,13 @@ func (n *Node) sweepCaches() {
 		removeTree(n.sandboxCacheDir())
 		log.Printf("removed the old shared build cache %s", n.sandboxCacheDir())
 	}
+	n.storeMu.Lock()
+	old := filepath.Join(n.pkgStoreDir(), "npm")
+	if _, err := os.Stat(old); err == nil {
+		removeTree(old)
+		log.Printf("removed the npm packages an older version kept without checking them (%s)", old)
+	}
+	n.storeMu.Unlock()
 	entries, _ := os.ReadDir(n.cacheRoot())
 	for _, e := range entries {
 		n.retireCache(filepath.Join(n.cacheRoot(), e.Name()))
@@ -209,7 +224,7 @@ func (n *Node) retireCache(dir string) {
 	n.storeMu.Lock()
 	defer n.storeMu.Unlock()
 	goN := promoteGoModules(filepath.Join(dir, "gomod"), filepath.Join(n.pkgStoreDir(), "go"))
-	npmN := promoteNPM(filepath.Join(dir, "npm", "_cacache"), filepath.Join(n.pkgStoreDir(), "npm", "_cacache"))
+	npmN := promoteNPM(filepath.Join(dir, "npm", "_cacache"), n.npmStoreDir())
 	if goN+npmN > 0 {
 		capStore(n.pkgStoreDir(), pkgStoreMax)
 		log.Printf("package store: added %d Go and %d npm files from %s", goN, npmN, filepath.Base(dir))
@@ -246,7 +261,7 @@ func (n *Node) storeSize() {
 // and a file the size cap removes mid-copy is just skipped.
 func (n *Node) seedCache(dir string) {
 	_ = os.MkdirAll(filepath.Join(n.pkgStoreDir(), "go"), 0o755)
-	src := filepath.Join(n.pkgStoreDir(), "npm", "_cacache", "content-v2")
+	src := filepath.Join(n.npmStoreDir(), "content-v2")
 	if _, err := os.Stat(src); err == nil {
 		if err := copyTree(src, filepath.Join(dir, "npm", "_cacache", "content-v2")); err != nil {
 			log.Printf("package store: seeding npm cache: %v", explainErr(err))
@@ -371,14 +386,14 @@ func promoteGoVersion(srcV, dstV, modPath, escPath, ver, escVer string) (int, er
 		added++
 	}
 	if needZip {
-		h, err := hashZip(zipSrc)
+		err := copyFileChecked(zipSrc, zipDst, func(tmp string) error {
+			h, err := hashZip(tmp)
+			if err == nil && h != sums[modPath+" "+ver] {
+				err = fmt.Errorf("zip hash %s does not match the checksum database", h)
+			}
+			return err
+		})
 		if err != nil {
-			return added, err
-		}
-		if h != sums[modPath+" "+ver] {
-			return added, fmt.Errorf("zip hash %s does not match the checksum database", h)
-		}
-		if err := copyFileAtomic(zipSrc, zipDst); err != nil {
 			return added, err
 		}
 		added++
@@ -558,53 +573,195 @@ func rebuildGoLists(store string) {
 
 // ---- npm ----
 
-// promoteNPM copies tarballs from npm's content-addressed cache whose content
-// matches the hash in their path (content-v2/<algo>/<hex digest split 2/2/rest>).
-func promoteNPM(cacache, storeCacache string) int {
-	root := filepath.Join(cacache, "content-v2")
-	if _, err := os.Stat(root); err != nil {
-		return 0
+// npmRegistry is the public npm registry (tests point it at a stub).
+var npmRegistry = "https://registry.npmjs.org"
+
+// npmKeyPrefix starts the cache key of every package npm fetched from the public registry. A package from
+// another registry, a git dependency or the registry's own answers have other keys.
+const npmKeyPrefix = "make-fetch-happen:request-cache:https://registry.npmjs.org/"
+
+const npmLookupsAtOnce = 8
+
+// npmTarball is a package tarball that npm's cache index names.
+type npmTarball struct {
+	path   string // "is-odd" or "@types/ms"
+	ver    string
+	digest string // hex SHA-512
+}
+
+func (t npmTarball) file() string {
+	return filepath.Join("content-v2", "sha512", t.digest[:2], t.digest[2:4], t.digest[4:])
+}
+
+// parseNPMKey reads "[@scope/]name/-/name-1.2.3.tgz".
+func parseNPMKey(key string) (pkg, ver string, ok bool) {
+	rest, ok := strings.CutPrefix(key, npmKeyPrefix)
+	if !ok {
+		return "", "", false
 	}
-	added := 0
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	rest = strings.Replace(strings.Replace(rest, "%2f", "/", 1), "%2F", "/", 1) // @types%2fms
+	pkg, file, ok := strings.Cut(rest, "/-/")
+	if !ok || strings.ContainsAny(rest, "?#% \\") || strings.Contains(rest, "..") {
+		return "", "", false
+	}
+	base := pkg
+	if strings.HasPrefix(pkg, "@") {
+		_, base, ok = strings.Cut(pkg, "/")
+	}
+	if !ok || base == "" || strings.Contains(base, "/") {
+		return "", "", false
+	}
+	ver, ok = strings.CutPrefix(file, base+"-")
+	if ok {
+		ver, ok = strings.CutSuffix(ver, ".tgz")
+	}
+	return pkg, ver, ok && ver != "" && !strings.Contains(ver, "/")
+}
+
+// npmIndexed lists the public packages a cache's index names. Index files hold lines of
+// "<hash>\t<json>"; the command may have written anything in them, so this only says what to ask about.
+func npmIndexed(cacache string) []npmTarball {
+	var out []npmTarball
+	seen := map[npmTarball]bool{}
+	_ = filepath.WalkDir(filepath.Join(cacache, "index-v5"), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {
 			return nil
 		}
-		rel, _ := filepath.Rel(root, p)
-		parts := strings.Split(filepath.ToSlash(rel), "/")
-		if len(parts) != 4 {
+		if info, err := d.Info(); err != nil || info.Size() > 4<<20 {
 			return nil
 		}
-		var h hash.Hash
-		switch parts[0] {
-		case "sha512":
-			h = sha512.New()
-		case "sha1":
-			h = sha1.New()
-		default:
-			return nil
-		}
-		want := parts[1] + parts[2] + parts[3]
-		dst := filepath.Join(storeCacache, "content-v2", filepath.FromSlash(filepath.ToSlash(rel)))
-		if fileExists(dst) {
-			touch(dst)
-			return nil
-		}
-		f, err := os.Open(p)
+		b, err := os.ReadFile(p)
 		if err != nil {
 			return nil
 		}
-		_, err = io.Copy(h, f)
-		f.Close()
-		if err != nil || hex.EncodeToString(h.Sum(nil)) != want {
-			return nil
-		}
-		if copyFileAtomic(p, dst) == nil {
-			added++
+		for _, line := range strings.Split(string(b), "\n") {
+			_, js, ok := strings.Cut(line, "\t")
+			var e struct {
+				Key       string `json:"key"`
+				Integrity string `json:"integrity"`
+			}
+			if !ok || json.Unmarshal([]byte(js), &e) != nil {
+				continue
+			}
+			t := npmTarball{digest: sha512Hex(e.Integrity)}
+			if t.path, t.ver, ok = parseNPMKey(e.Key); ok && t.digest != "" && !seen[t] {
+				seen[t] = true
+				out = append(out, t)
+			}
 		}
 		return nil
 	})
-	return added
+	return out
+}
+
+// sha512Hex is the SHA-512 of an "sha512-<base64> ..." integrity string as hex, "" when it has none.
+func sha512Hex(integrity string) string {
+	for _, f := range strings.Fields(integrity) {
+		if v, ok := strings.CutPrefix(f, "sha512-"); ok {
+			if b, err := base64.StdEncoding.DecodeString(v); err == nil && len(b) == sha512.Size {
+				return hex.EncodeToString(b)
+			}
+		}
+	}
+	return ""
+}
+
+var errNPMDown = errors.New("npm registry unreachable")
+
+// npmPublished asks the public registry, without any sign-in, for the hash it publishes for a version.
+func npmPublished(pkg, ver string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", npmRegistry+"/"+strings.Replace(pkg, "/", "%2f", 1)+"/"+url.PathEscape(ver), nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", errNPMDown, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 429 || resp.StatusCode >= 500 {
+		return "", fmt.Errorf("%w: %s", errNPMDown, httpSays(resp.StatusCode))
+	}
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("npm registry: %s", httpSays(resp.StatusCode))
+	}
+	var v struct {
+		Dist struct {
+			Integrity string `json:"integrity"`
+		} `json:"dist"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&v); err != nil {
+		return "", fmt.Errorf("npm registry: %w", err)
+	}
+	return sha512Hex(v.Dist.Integrity), nil
+}
+
+// promoteNPM copies the tarballs this cache fetched from the public npm registry into the store, when the
+// registry publishes the same hash for that version to anyone who asks. A private package, one from another
+// registry or a git address, and anything else a command put in the cache fails that and is not kept.
+func promoteNPM(cacache, storeCacache string) int {
+	var ask []npmTarball
+	for _, t := range npmIndexed(cacache) {
+		if dst := filepath.Join(storeCacache, t.file()); fileExists(dst) {
+			touch(dst) // the index names what this task fetched, not what it was seeded with
+		} else if fileExists(filepath.Join(cacache, t.file())) {
+			ask = append(ask, t)
+		}
+	}
+	var added atomic.Int32
+	var down atomic.Bool
+	var wg sync.WaitGroup
+	next := make(chan npmTarball)
+	for range min(npmLookupsAtOnce, len(ask)) {
+		wg.Go(func() {
+			for t := range next {
+				if down.Load() {
+					continue
+				}
+				err := keepNPM(cacache, storeCacache, t)
+				if err == nil {
+					added.Add(1)
+					continue
+				}
+				if !errors.Is(err, errNPMDown) || down.CompareAndSwap(false, true) { // once when it is down
+					log.Printf("package store: %s@%s not kept: %v", t.path, t.ver, explainErr(err))
+				}
+			}
+		})
+	}
+	for _, t := range ask {
+		next <- t
+	}
+	close(next)
+	wg.Wait()
+	return int(added.Load())
+}
+
+func keepNPM(cacache, storeCacache string, t npmTarball) error {
+	want, err := npmPublished(t.path, t.ver)
+	if err != nil {
+		return err
+	}
+	if want != t.digest {
+		return errors.New("its hash is not the one the npm registry publishes")
+	}
+	return copyFileChecked(filepath.Join(cacache, t.file()), filepath.Join(storeCacache, t.file()), func(tmp string) error {
+		f, err := os.Open(tmp)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		h := sha512.New()
+		if _, err := io.Copy(h, f); err != nil {
+			return err
+		}
+		if hex.EncodeToString(h.Sum(nil)) != t.digest {
+			return errors.New("its content does not match its hash")
+		}
+		return nil
+	})
 }
 
 // ---- store size cap and file helpers ----
@@ -655,7 +812,11 @@ func writeAtomic(p string, b []byte) error {
 	return os.Rename(tmp, p)
 }
 
-func copyFileAtomic(src, dst string) error {
+func copyFileAtomic(src, dst string) error { return copyFileChecked(src, dst, nil) }
+
+// copyFileChecked copies src and puts the copy in place only if check accepts it. Checking the copy, not
+// the source, means nothing can change it in between.
+func copyFileChecked(src, dst string, check func(tmp string) error) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
@@ -664,7 +825,7 @@ func copyFileAtomic(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	tmp := dst + ".tmp"
+	tmp := dst + "." + randHex(4) + ".tmp" // npm packages are kept several at once
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
@@ -677,6 +838,12 @@ func copyFileAtomic(src, dst string) error {
 	if err := out.Close(); err != nil {
 		os.Remove(tmp)
 		return err
+	}
+	if check != nil {
+		if err := check(tmp); err != nil {
+			os.Remove(tmp)
+			return err
+		}
 	}
 	return os.Rename(tmp, dst)
 }

@@ -108,10 +108,11 @@ var sandboxSystemRO = []string{
 
 // sandboxDevRW are the device files and folders a command may use. The rest of /dev (disks, GPUs,
 // /dev/mem, input devices) stays out of reach; a node owner can add GPU devices with
-// OUTPOST_SANDBOX_EXTRA_RW.
+// OUTPOST_SANDBOX_EXTRA_RW. The terminals in /dev/pts are added where a command has its own (Wrap): the
+// machine's include the ones this account has open, such as an admin's SSH session.
 var sandboxDevRW = []string{
 	"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx",
-	"/dev/shm", "/dev/pts",
+	"/dev/shm",
 }
 
 // Variables from the node's environment that a job may inherit: proxies,
