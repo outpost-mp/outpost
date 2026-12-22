@@ -17,8 +17,8 @@ Routes that take a browser session only (API tokens, sessions, TLS, connectors, 
 token; the page gets 404 instead (so it does not sign out) and they are listed apart, not as failures.
 
 Writes <outdir>/report.json and report.txt plus a screenshot per page and mode (dark, light, phone).
-Env: UIPASS_PAGES (comma list to limit pages), UIPASS_MAX_CLICKS (per page, default 200), UIPASS_DEPTH
-(1 = also click every item of each menu or dialog a click opened; default 1), UIPASS_WORKERS (pages clicked through at the same time, default 3).
+Env: UIPASS_PAGES (comma list to limit pages), UIPASS_MAX_CLICKS (per page, default 300), UIPASS_DEPTH
+(how many levels below the page's own controls to go: menu items, then the dialog one opens; default 2), UIPASS_WORKERS (pages clicked through at the same time, default 3).
 """
 import hashlib, json, os, re, socket, ssl, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -48,12 +48,13 @@ def short(u):
     """A URL for the report: path only, share links cut, no query."""
     x = urlparse(u)
     return re.sub(r"/share/[^/]+", "/share/…", x.path)[:120]
-MAX_CLICKS = int(os.environ.get("UIPASS_MAX_CLICKS", "200"))
+MAX_CLICKS = int(os.environ.get("UIPASS_MAX_CLICKS", "300"))
 WORKERS = int(os.environ.get("UIPASS_WORKERS", "3"))
 PAGE_MINUTES = 60
-DEPTH = int(os.environ.get("UIPASS_DEPTH", "1"))
+DEPTH = int(os.environ.get("UIPASS_DEPTH", "2"))
 MODES = [("dark", "dark", 1440, 900), ("light", "light", 1440, 900), ("phone", "dark", 390, 844)]
 SKIP_TEXT = re.compile(r"^(sign out|log out)$", re.I)
+LAST_TEXT = re.compile(r"^(delete|remove|archive|clear)\b", re.I)  # clicked after everything else on the page
 SKIP_SEL = "#btn-logout"
 NOISE = re.compile(r"ResizeObserver loop|net::ERR_ABORTED|net::ERR_FAILED|Failed to load resource|read-only pass", re.I)
 
@@ -178,7 +179,14 @@ class Pass:
             self.pg.wait_for_selector("#app:not(.hidden)", timeout=20000)
         except Exception:
             pass
-        self.pg.wait_for_timeout(1500)
+        n, same = -1, 0
+        for _ in range(12):  # drawn when the number of controls stops changing
+            self.pg.wait_for_timeout(200)
+            k = self.pg.evaluate("document.querySelectorAll('button, a, input').length")
+            same = same + 1 if k == n else 0
+            n = k
+            if same >= 2:
+                break
 
     def candidates(self):
         return self.pg.evaluate(CANDIDATES_JS, SKIP_SEL)
@@ -250,63 +258,64 @@ def pages_to_visit(p):
 
 
 def crawl_page(p, page, report, save):
-    """Click through one page, adding rows to the report; save() is called after each control."""
+    """Click every control of one page, then whatever each click brought up (menu items, dialog buttons, panels, tabs),
+    DEPTH levels down, reloading the page before each path. Controls that delete come last. save() runs after each one."""
     p.goto(page); p.drain()
     base = p.candidates()
-    base_sigs = {c["sig"] for c in base}
+    seen = {c["sig"] for c in base}
     if page != "chat":  # the sidebar is the same everywhere: clicked through once, on the Chat page
         base = [c for c in base if not c["side"]]
-    done_children, dropped = set(), max(0, len(base) - MAX_CLICKS)
     t0 = time.time()
-    info = report["pages"][page] = {"found": len(base)}
+    info = report["pages"][page] = {"found": len(base), "clicks": 0, "dropped": 0, "seconds": 0}
     rows = report["rows"]
-
-    def note():
-        info.update(clicks=len(rows), dropped=dropped, seconds=round(time.time() - t0))
-        save()
-
-    def control(c):
-        nonlocal dropped
-        if SKIP_TEXT.match(c["text"]) or (c["href"].startswith("http") and not same_origin(c["href"])):
-            rows.append({"page": page, "el": c, "result": "skipped (sign out or off-site link)"})
-            return
-        res = p.click(c["sig"])
-        mut = effect(p)
-        opened = p.pg.evaluate(OPEN_JS) if res not in ("gone",) and not p.pg.is_closed() else []
-        d = p.drain()
-        row = {"page": page, "el": c, "result": res, "mutations": mut, "opened": opened, **d}
-        if res == "ok" and mut == 0 and d["reqs"] == 0 and not d["native"] and not d["popups"] and not d["downloads"]:
-            row["flag"] = "no visible effect"
+    queue, last = [[c] for c in base], []
+    fresh = True
+    while queue or last:
+        if info["clicks"] >= MAX_CLICKS:
+            info["dropped"] = len(queue) + len(last)
+            break
+        if not queue:
+            queue, last = last, []
+        path = queue.pop(0)
+        c = path[-1]
+        if LAST_TEXT.match(c["text"]) and not path[0].get("late"):
+            path[0] = {**path[0], "late": True}
+            last.append(path)
+            continue
+        row = {"page": page, "parent": " > ".join(name(x) for x in path[:-1]), "el": c}
         rows.append(row)
-        # one level deeper: whatever the click brought up (menu items, dialog buttons, a panel, another tab)
-        if DEPTH > 0 and (res == "ok" or res.startswith("js-click")):
-            new = [x for x in p.candidates() if x["sig"] not in base_sigs and x["sig"] not in done_children]
-            dropped += max(0, len(new) - 40); new = new[:40]
-            done_children.update(x["sig"] for x in new)
-            for n in new:
-                if SKIP_TEXT.match(n["text"]) or (n["href"].startswith("http") and not same_origin(n["href"])):
-                    continue
-                note()
-                p.goto(page); p.drain()
-                if p.click(c["sig"]) == "gone":
-                    break
-                p.drain()
-                r2 = p.click(n["sig"]); m2 = effect(p); d2 = p.drain()
-                row2 = {"page": page, "parent": c["text"] or c["label"] or c["id"], "el": n, "result": r2, "mutations": m2, **d2}
-                if r2 == "ok" and m2 == 0 and d2["reqs"] == 0 and not d2["native"] and not d2["downloads"]:
-                    row2["flag"] = "no visible effect"
-                rows.append(row2)
-        if res == "nav" or mut != 0 or opened:
-            p.goto(page); p.drain()
-
-    for c in base[:MAX_CLICKS]:
-        note()
+        if SKIP_TEXT.match(c["text"]) or (c["href"].startswith("http") and not same_origin(c["href"])):
+            row["result"] = "skipped (sign out or off-site link)"
+            continue
+        info["clicks"] += 1
         try:
-            control(c)
+            if not fresh:
+                p.goto(page)
+            fresh = False
+            if any(p.click(x["sig"]) == "gone" for x in path[:-1]):
+                row["result"] = "gone"
+                continue
+            p.drain()
+            res = p.click(c["sig"])
+            mut = effect(p)
+            row.update(result=res, mutations=mut, opened=p.pg.evaluate(OPEN_JS), **p.drain())
+            quiet = not (row["reqs"] or row["native"] or row["popups"] or row["downloads"])
+            if res == "ok" and mut == 0 and quiet:
+                row["flag"] = "no visible effect"
+                fresh = len(path) == 1  # nothing changed: the next control needs no reload
+            if len(path) <= DEPTH and (res == "ok" or res.startswith("js-click")):
+                new = [x for x in p.candidates() if x["sig"] not in seen]
+                seen.update(x["sig"] for x in new)
+                queue += [path + [x] for x in new]
         except Exception as e:  # one odd control must not cost the rest of the page
-            rows.append({"page": page, "el": c, "result": "click failed: " + str(e).split("\n")[0][:160]})
-            p.goto(page); p.drain()
-    note()
+            row["result"] = "click failed: " + str(e).split("\n")[0][:160]
+        info["seconds"] = round(time.time() - t0)
+        save()
+    save()
+
+
+def name(c):
+    return c["text"] or c["label"] or c["id"] or c["tag"]
 
 
 def _der(b, i):
@@ -484,7 +493,7 @@ def main():
             lines.append(f"LOAD {l['page']} [{l['mode']}]: " + "; ".join(probs))
     for r in report["rows"]:
         el = r.get("el", {})
-        who = f"{r['page']} :: {(r.get('parent') + ' > ') if r.get('parent') else ''}{el.get('text') or el.get('label') or el.get('id') or el.get('tag')}"
+        who = f"{r['page']} :: {(r['parent'] + ' > ') if r.get('parent') else ''}{name(el) if el else ''}"
         probs = []
         if r.get("flag"): probs.append(r["flag"])
         if str(r.get("result", "")).startswith(("click failed", "crawl error")): probs.append(r["result"])
@@ -496,7 +505,7 @@ def main():
         lines.append(f"not reached ({len(gone)}): " + "; ".join(sorted({f"{r['page']} {r['el'].get('text') or r['el'].get('label') or r['el'].get('id')}" for r in gone})[:40]))
     lines.append("session-only routes, not tested: " + (", ".join(report["session_only"]) or "none"))
     for pg, x in report["pages"].items():
-        lines.append(f"page {pg}: {x.get('clicks', 0)} clicks, {x['found']} controls found, {x.get('dropped', 0)} over the limit and not clicked, {x.get('seconds', 0)} s")
+        lines.append(f"page {pg}: {x['clicks']} clicks, {x['found']} controls found, {x['dropped']} over the limit and not clicked, {x['seconds']} s")
     n = sum(1 for r in report["rows"] if r.get("result") != "gone" and not str(r.get("result", "")).startswith(("skipped", "crawl error", "click failed")))
     lines.append(f"{n} clicks over {len(report['pages'])} pages")
     open(OUT + "report.txt", "w").write("\n".join(lines) + "\n")
