@@ -33,6 +33,10 @@ fast() {
 	GOOS=windows go vet ./... # keeps the Windows code and the tests compiling for Windows
 	step "go test"
 	go test ./...
+	if [ "${GITHUB_ACTIONS:-}" = true ]; then # changes a kernel setting, so only on a throwaway machine
+		step "attack tests of the sealed space (testing/sealed.sh)"
+		sh testing/sealed.sh
+	fi
 	step "lab scripts (testing/lab_unit_test.py)"
 	python3 testing/lab_unit_test.py
 	step "JavaScript syntax (node --check)"

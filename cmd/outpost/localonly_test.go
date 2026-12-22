@@ -31,6 +31,7 @@ var outboundReviewed = map[string]string{
 	"cmd/outpost/http_apis.go":        "web APIs an admin saved: every dial goes through netguard.DialContext (apiDial)",
 	"cmd/outpost/weblookup.go":        "web look-ups: dialer wrapped with netguard.DialContext",
 	"cmd/outpost/wol.go":              "Wake-on-LAN broadcast on the local network",
+	"internal/gate/gate.go":           "sites of a program in a sealed space: public names and addresses refused in local-only mode, checked on the address dialled",
 	"transfer/link.go":                "link test between cluster nodes, pinned peers on the local network",
 	"transfer/stream.go":              "peer-to-peer model transfer, pinned peers on the local network",
 	"transfer/transfer.go":            "peer-to-peer model transfer, pinned peers on the local network",

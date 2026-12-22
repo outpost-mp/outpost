@@ -22,6 +22,10 @@ func TestMain(m *testing.M) {
 		RunChild(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "sealed-probe" {
+		sealedProbe(os.Args[2:])
+		return
+	}
 	os.Exit(m.Run())
 }
 

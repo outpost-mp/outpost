@@ -81,6 +81,11 @@ func TestUnconfinedControllerUnit(t *testing.T) {
 // A node's commands need real files (project folders, tools), so only the controller is confined.
 func TestNodeUnitIsNotConfined(t *testing.T) {
 	u := unitText("node", "Outpost node", "alice", "/home/alice", []string{"node", "--data", "/home/alice/.outpost/node"})
+	for _, l := range []string{"Delegate=memory pids cpu", "DelegateSubgroup=node", "OOMPolicy=continue"} { // for sealed programs
+		if !strings.Contains(u, "\n"+l+"\n") {
+			t.Errorf("node unit has no %s", l)
+		}
+	}
 	for _, bad := range []string{"ProtectSystem", "ProtectHome", "NoNewPrivileges", "PrivateTmp", "ReadWritePaths", "CapabilityBoundingSet", "ExecStartPre", unitFormatMark} {
 		if strings.Contains(u, bad) {
 			t.Errorf("node unit must not contain %s:\n%s", bad, u)
