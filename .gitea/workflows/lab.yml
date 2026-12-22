@@ -34,7 +34,7 @@ on:
         description: "Cluster to test: main (OUTPOST_LAB_* secrets) or lab2 (OUTPOST_LAB2_* secrets, the separate test cluster for disruptive runs)"
         default: "main"
       stages:
-        description: "Stages: smoke, inspect, features (read-only by default); uipass clicks every button of the web UI with all writes blocked in the browser (read-only, about 1 hour); update restarts one node three times; pool tests memory pooling on two nodes; share downloads a model into the network model folder and loads it on load_node"
+        description: "Stages: smoke, inspect, features (read-only by default); uipass clicks every button of the web UI with all writes blocked in the browser (read-only, about 1 hour); update restarts one node three times; pool tests memory pooling on two nodes; benchmark times loads and answers on bench_nodes (docs/BENCHMARK.md); share downloads a model into the network model folder and loads it on load_node"
         default: "smoke,inspect,features"
       tiers:
         description: "For the features stage: read and account (default, safe; account signs in as the disabled test user lab-test-user and needs the OUTPOST_LAB_PASSWORD secret), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first), live (real chats, file edits, 3D models, skills and tasks on the loaded models; 1 to 2 hours; snapshot first), prompts (scores the built-in prompts on every loaded model, read-only, 30 to 60 minutes per model; use rows prompt-quality-checks)"
@@ -65,6 +65,12 @@ on:
         default: ""
       pool_model:
         description: "For the pool stage: library model to load pooled"
+        default: ""
+      bench_nodes:
+        description: "For the benchmark stage: nodes to measure, comma-separated; empty = every online node with a model loaded"
+        default: ""
+      bench_model:
+        description: "For the benchmark stage: library model to load with default settings (on the node's disk already); empty = the model each node has loaded"
         default: ""
   schedule:
     - cron: "30 8 * * *"
@@ -115,10 +121,16 @@ jobs:
           OUTPOST_LAB_POOL_MAIN: ${{ github.event.inputs.pool_main }}
           OUTPOST_LAB_POOL_HELPER: ${{ github.event.inputs.pool_helper }}
           OUTPOST_LAB_POOL_MODEL: ${{ github.event.inputs.pool_model }}
+          OUTPOST_LAB_CLUSTER: ${{ github.event.inputs.cluster || 'main' }}
+          OUTPOST_LAB_BENCH_NODES: ${{ github.event.inputs.bench_nodes }}
+          OUTPOST_LAB_BENCH_MODEL: ${{ github.event.inputs.bench_model }}
         run: python3 testing/lab_smoke.py
       - name: Feature report
         if: always()
         run: cat feature-report.md 2>/dev/null || true
+      - name: Benchmark results (add them with testing/bench_history.py add)
+        if: always() && contains(github.event.inputs.stages, 'benchmark')
+        run: cat bench-results.jsonl 2>/dev/null || true
       - name: Prompt scores (tier prompts; keep with prompt_eval.py --save-baseline --from)
         if: always() && contains(github.event.inputs.tiers, 'prompts')
         run: cat prompt-scores.json 2>/dev/null || true

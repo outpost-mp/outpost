@@ -154,6 +154,7 @@ Take an encrypted backup (Settings) before you put real work in it, and keep it 
 | [User guide](docs/USER-GUIDE.md) | Everything else, by topic: [install and first run](docs/install.md), [models](docs/models.md), [tasks](docs/using-tasks.md), [nodes working together](docs/cluster.md), [chat and API](docs/chat-and-api.md), [updates, security and operations](docs/operations.md), [known limits](docs/known-limits.md) |
 | [SECURITY.md](SECURITY.md) | Threat model, protections, limits, reporting a problem |
 | [docs/BUILDING.md](docs/BUILDING.md) | Verifying downloads, building from source |
+| [docs/BENCHMARK.md](docs/BENCHMARK.md) | Measuring node speed over time, to spot a slower release |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Data folders, node connection, task lifecycle, update flow |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Roadmap and feature list: what was built, what is proposed or dropped, what is untested |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Changing the code: set-up, code map, rules, concurrency pitfalls, the doc checks |

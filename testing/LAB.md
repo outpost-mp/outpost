@@ -85,6 +85,11 @@ for example `lab-live-feature-runs` for only the live checks. Add the optional s
 sessions, TLS and backup can sign in; without it they are skipped. The run ends with a table of every roadmap row: passed, failed,
 skipped, covered only by the local rig or another stage, or **NO CHECK**. Details and how to add a check: `testing/README.md`.
 
+## Speed benchmark
+Stage `benchmark` times model loads and answers on your nodes and fails when one got slower than in the committed history.
+It loads and unloads models, so start it by hand on an idle cluster; `docs/BENCHMARK.md` has the inputs, how to save a
+result and how to read the trend.
+
 ## Windows lab runner
 A second runner on a **Windows PC or VM that is also an Outpost node** runs `.gitea/workflows/lab-windows.yml` (the
 **Lab (Windows)** workflow, nightly and by hand). It checks the node service on that same machine, so prefer a VM you

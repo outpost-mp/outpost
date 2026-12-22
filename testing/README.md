@@ -143,6 +143,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `bgskills.py` | Background skills: Settings → Tasks lists all 12, turning one off, editing the house style and Reset save through the API; Settings → Memory marks a `Style:` note as house style and shows the cluster's house style; light, dark, phone. |
 | `httpapis.py` | HTTP APIs: add a Proxmox-style API in Settings → API keys against a small HTTPS stub with a self-signed certificate (needs `openssl`); the certificate starts untrusted and nothing is sent until it is trusted, Test connection reaches the stub with the token, the token never on the page; light, dark, phone. |
 | `labsuite.py` | The lab `features` stage (all three tiers) against the rig, then checks it left no `lab-test-` chats, projects, saved tasks, groups or memory behind and that the test user is disabled. |
+| `labbench.py` | The lab `benchmark` stage against the rig (no browser, about 2.5 minutes): the first run writes one valid result without the node's name and puts the model back with its settings; against a much faster history it measures twice, names what is slower and fails; an unknown node fails. |
 | `tokenscope.py` | Settings, Security: API token access is one choice (Chat only by default), each choice stores the right scope, Full access is stored as an empty scope like older tokens and is labelled "full access" in the list; light, dark and phone shots. Removes its tokens after. |
 | `chatmd.py` | Chat answers drawn as markdown (headings, lists, table, code with Copy, links); HTML in an answer stays text. Screenshots before and after. |
 | `chatpicker.py` | The chat model picker with many simulated nodes: one card per model, "Pick a specific model…", a chat sent to "this model, any free node". |
@@ -186,7 +187,7 @@ small helpers for what differs (`grant_clipboard`, `permissions`, `console_noise
 feature (a CDP session) checks `BROWSER` and skips that part. New scripts should launch with `launch(p, ...)` from it.
 The nightly E2E workflow runs the full set in Firefox on `dev` as well as in Chromium on `dev` and `main`. A run for
 another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`,
-`labsuite.py`, `manynodes.py`) and the perf step: the Chromium run of the same branch already covers them.
+`labsuite.py`, `labbench.py`, `manynodes.py`) and the perf step: the Chromium run of the same branch already covers them.
 
 ## Screenshots (visual.go)
 `TestRenderShotsWithBrowser` and `TestVisualCheckFixesWhatItSees` run a fake node over a real
@@ -275,6 +276,10 @@ Not covered: a main restart mid-pool, more than one helper, Windows or macOS hel
 when the pool ends (the runner never sees the real token).
 The inspect and update stages passed on the real cluster on 2026-11-22; the pool stage ran on the real cluster on 2026-12-05 with the old check, which passed main's existing unpooled model as the
 pool (fixed since; the new check has run only against a simulated controller); tray, phone, Windows install and real GPU loads are still by hand.
+
+**Stage `benchmark`** (`testing/lab_bench.py`) **loads and unloads models** on the nodes it measures, one after another, and puts
+each node's own model back. It times loads, first words, reading and writing, compares them with `testing/bench/history.jsonl`
+and fails when a node got slower twice in a row. Refused on a scheduled run. See `docs/BENCHMARK.md`.
 
 **Stage `chaos`** (`testing/lab_chaos.py`) **breaks one node, and the controller when you let it**, each time in the middle of a long chat
 answer: set `OUTPOST_LAB_CHAOS_NODE` (or the workflow's `load_node`) to a node with a model loaded. Refused on a scheduled run; snapshot the
