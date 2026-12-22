@@ -121,7 +121,7 @@ func (n *Node) cleanupModels(req ModelCleanup) {
 		if !validName(name) {
 			continue
 		}
-		if prot[name] {
+		if prot[name] || n.protectedModels()[name] { // looked at again: a load may have begun while earlier folders were deleted
 			kept++
 			continue
 		}

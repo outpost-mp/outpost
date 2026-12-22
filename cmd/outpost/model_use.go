@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -254,6 +255,77 @@ func (c *Controller) handleModelCleanupPreview(w http.ResponseWriter, r *http.Re
 	u := c.useStore()
 	places, other := c.modelCleanupPreview(time.Now().Add(-time.Duration(days)*24*time.Hour), u)
 	writeJSON(w, 200, map[string]any{"places": places, "others": other, "since": u.since()})
+}
+
+// handleModelCleanupRun deletes the copies picked in the Clean up dialog. The list a browser holds can be
+// minutes old (Local-only switched on since, a network folder gone offline, a model loaded or pinned), so
+// the preview is worked out again here and a pick that is no longer in it is skipped, not deleted.
+func (c *Controller) handleModelCleanupRun(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Days  int `json:"days"`
+		Picks []struct {
+			Place string `json:"place"` // node id; empty for the controller's own copy
+			Name  string `json:"name"`
+		} `json:"picks"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil || len(req.Picks) == 0 {
+		writeJSON(w, 400, map[string]string{"error": "nothing selected"})
+		return
+	}
+	if !cleanupDays[req.Days] {
+		writeJSON(w, 400, map[string]string{"error": "days must be 7, 14, 30 or 90"})
+		return
+	}
+	places, _ := c.modelCleanupPreview(time.Now().Add(-time.Duration(req.Days)*24*time.Hour), c.useStore())
+	offered, placeName := map[[2]string]bool{}, map[string]string{}
+	for _, p := range places {
+		placeName[p.ID] = p.Name
+		for _, it := range p.Items {
+			offered[[2]string{p.ID, it.Name}] = true
+		}
+	}
+	byNode, order := map[string][]string{}, []string{}
+	skipped, deleted := []string{}, 0
+	for _, pk := range req.Picks {
+		if !offered[[2]string{pk.Place, pk.Name}] {
+			skipped = append(skipped, pk.Name+": no longer on the list (in use, pinned, or the only copy that can be reached)")
+			continue
+		}
+		if pk.Place != "" {
+			if byNode[pk.Place] == nil {
+				order = append(order, pk.Place)
+			}
+			byNode[pk.Place] = append(byNode[pk.Place], pk.Name)
+			continue
+		}
+		c.mu.Lock()
+		why := c.transferBusyLocked(pk.Name, false)
+		c.mu.Unlock()
+		if why != "" {
+			skipped = append(skipped, pk.Name+": the controller's copy stays for now: "+why)
+			continue
+		}
+		if err := c.unstoreModel(pk.Name); err != nil {
+			skipped = append(skipped, pk.Name+": "+err.Error())
+			continue
+		}
+		deleted++
+	}
+	for _, id := range order {
+		c.mu.Lock()
+		nc := c.conns[id]
+		c.mu.Unlock()
+		err := errors.New("node is offline")
+		if nc != nil {
+			err = nc.send("model.cleanup", ModelCleanup{Names: byNode[id]})
+		}
+		if err != nil {
+			skipped = append(skipped, placeName[id]+": "+err.Error())
+			continue
+		}
+		deleted += len(byNode[id])
+	}
+	writeJSON(w, 200, map[string]any{"deleted": deleted, "skipped": skipped})
 }
 
 // modelCleanupPreview lists, per place, the copies not used since cutoff that may be deleted. others counts

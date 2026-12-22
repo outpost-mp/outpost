@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -176,5 +177,34 @@ func TestCleanupPreviewReturnedCopyIsNew(t *testing.T) {
 	c.handleNodeMessage("n", &Envelope{Type: "node.hello_update", Body: mustJSON(t, Hello{Models: []ModelInfo{{Name: "back", Bytes: 7}}})})
 	if got := cleanupNames(first(c.modelCleanupPreview(cutoff, u))); strings.Contains(got, "n:back") {
 		t.Fatalf("the copy that just came back is listed as unused: %q", got)
+	}
+}
+
+// The delete does not trust the list the browser holds: a copy that left the preview since (here Local-only was
+// switched on while the dialog was open) is skipped, not deleted.
+func TestCleanupRunChecksThePreviewAgain(t *testing.T) {
+	c, u := oldCleanupRig(t, []*ModelRec{{Name: "stored", Storage: "controller", Repo: "a/stored"}}, "stored")
+	c.modelUse = u
+	c.modelUseOnce.Do(func() {})
+	c.settings.LocalOnly = true // since the dialog listed the controller's copy
+	r := newReq("POST", "/api/model-cleanup")
+	r.Body = io.NopCloser(strings.NewReader(`{"days":30,"picks":[{"place":"","name":"stored"},{"place":"n","name":"nosuch"}]}`))
+	w := newRec()
+	c.handleModelCleanupRun(w, r)
+	var out struct {
+		Deleted int      `json:"deleted"`
+		Skipped []string `json:"skipped"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if out.Deleted != 0 || len(out.Skipped) != 2 {
+		t.Fatalf("deleted %d, skipped %v; want both picks skipped", out.Deleted, out.Skipped)
+	}
+	c.mu.Lock()
+	st := c.models["stored"].Storage
+	c.mu.Unlock()
+	if st != "controller" {
+		t.Fatalf("the controller's copy was freed: storage %q", st)
 	}
 }

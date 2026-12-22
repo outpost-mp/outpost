@@ -15,3 +15,5 @@ Fixes from the December line-by-line review to Models **Clean up** (`model_use.g
 - **D2-4:** a chat request to load a model by name no longer finds the decision model in the catalog.
 
 Left open: the Clean up dialog still starts with every listed box ticked (`web/model-cleanup.js`); **Free controller space** by hand is still allowed in Local-only mode; a really damaged stored copy stays "ready" although the banner says to use Retry.
+
+The delete itself no longer trusts the list the browser holds: the dialog posts its picks to `POST /api/model-cleanup`, the controller works the preview out again and skips any copy that has left it since (`handleModelCleanupRun`, `TestCleanupRunChecksThePreviewAgain`), and the node looks at what is in use again before each folder it deletes.

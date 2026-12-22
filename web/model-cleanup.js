@@ -1,7 +1,7 @@
 'use strict';
 // Models page: Clean up… for the whole cluster (model_use.go). Lists, per place, copies of models not
-// loaded for the chosen number of days, and deletes the ticked ones through the existing routes: a node's
-// models/cleanup and a model's unstore (the controller's copy of a Hugging Face model).
+// loaded for the chosen number of days, and deletes the ticked ones: the controller checks the list
+// again and deletes only what is still on it.
 let cleanAllData = null, cleanAllSeq = 0;
 async function openCleanAll() {
   $('clean-all-err').classList.add('hidden');
@@ -38,15 +38,14 @@ function updateCleanAll() {
 $('clean-all-open').onclick = openCleanAll;
 $('clean-all-days').onchange = loadCleanAll;
 $('clean-all-go').onclick = async () => {
-  const byNode = {}, ctl = [], errs = [];
-  cleanAllPicked().forEach(([p, it]) => { if (p.id) (byNode[p.id] = byNode[p.id] || []).push(it.name); else ctl.push(it.name); });
+  // The controller works the list out again and deletes only what is still on it (the dialog may have been open a while).
+  const picks = cleanAllPicked().map(([p, it]) => ({ place: p.id || '', name: it.name }));
   $('clean-all-go').disabled = true;
-  for (const [id, names] of Object.entries(byNode)) {
-    try { await post(`/api/nodes/${encodeURIComponent(id)}/models/cleanup`, { names }); } catch (e) { errs.push(`${nodeName(nodeById(id) || { id })}: ${e.message}`); }
-  }
-  for (const name of ctl) {
-    try { await post(`/api/models/${encodeURIComponent(name)}/unstore`); } catch (e) { errs.push(`${name}: ${e.message}`); }
-  }
-  if (errs.length) { $('clean-all-err').textContent = 'Some copies were not deleted. ' + errs.join('; '); $('clean-all-err').classList.remove('hidden'); updateCleanAll(); return; }
+  let r;
+  try { r = await post('/api/model-cleanup', { days: +$('clean-all-days').value, picks }); }
+  catch (e) { $('clean-all-err').textContent = e.message; $('clean-all-err').classList.remove('hidden'); updateCleanAll(); return; }
+  if ((r.skipped || []).length) {
+    await loadCleanAll();
+    $('clean-all-err').textContent = 'Some copies were not deleted. ' + r.skipped.join('; '); $('clean-all-err').classList.remove('hidden'); refresh(); return; }
   closeModal('modal-clean-all'); toast('Cleaning up'); refresh();
 };
