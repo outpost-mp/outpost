@@ -656,7 +656,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 	asks, threads, routed := c.routeBlocks(chatID, asks, threads)
 	if owner, _ := c.ownerAsk(chatID); owner != "" {
 		// decide.go: a sure pick of the routing model corrects the blocks, if its thread still exists for this person
-		if pk := c.takeRouteDecision(chatID, owner); pk != nil && (pk.threadID == "" || c.routeThreadOK(p, chatID, pk.threadID)) {
+		if pk := c.takeRouteDecision(chatID, owner); pk != nil && (pk.threadID == "" || c.routeThreadOK(p, chatID, pk.threadID)) && !c.routeSendStands(p, chatID, owner, sends) {
 			var note string
 			asks, threads, sends, note = applyRoutePick(pk, owner, asks, threads, sends)
 			if note != "" {

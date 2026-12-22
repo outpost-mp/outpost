@@ -1,6 +1,6 @@
 ---
 title: Lab and browser checks for the features merged on 2026-12-21
-status: Built; run on the real cluster on 2026-12-22 (10 of 12 passed, the routing check still needs its model there)
+status: Built; run on the real cluster on 2026-12-22 (10 of 12 passed at first; the other two passed later that day)
 size: M
 checks: api.responses, api.mcp-models, security.prompt-captures-closed, security.notify-link-closed, security.oauth-return-closed, api.responses-chain, api.mcp-handoff, cli.launch, admin.keep-exact-prompts, admin.connector-oauth-guard, live.responses-tools, live.route-decision
 e2e: launch.py, routedecide.py, notifyact.py, connoauth.py, callcapture.py
@@ -17,6 +17,6 @@ Most of what was merged on 2026-12-21 had only met stubs. This item adds twelve 
 
 Run the lab checks alone with `rows` set to `lab-checks-dec-21-features` and `tiers` to `read,write,live`.
 
-**First run on the real cluster (2026-12-22):** 10 passed, 1 failed, 1 skipped. `live.responses-tools` failed on a 0.5B model that wrote its tool call as plain text; the four larger models completed the loop. A model under 4 billion parameters that does this is now a warning. `api.mcp-handoff` had passed although the same small model answered with nothing: a blank answer now fails, or warns for a small model. `live.route-decision` was skipped, because no decision model was in the library; it has not run on a real one yet.
+**First run on the real cluster (2026-12-22):** 10 passed, 1 failed, 1 skipped. `live.responses-tools` failed on a 0.5B model that wrote its tool call as plain text; the four larger models completed the loop. A model under 4 billion parameters that does this is now a warning. `api.mcp-handoff` had passed although the same small model answered with nothing: a blank answer now fails, or warns for a small model. `live.route-decision` was skipped, because no decision model was in the library. **Second run, live tier only, the same day (Gitea run 299, 1.5.11-dev.310):** both live checks passed; `live.route-decision` picked the right thread, 97% sure, in 6.4 s.
 
 Still by hand: the real Claude Code, Codex and opencode; the buttons in the ntfy phone apps (they need an https link address and an https ntfy server); a complete OAuth sign-in at a real service; Windows and macOS for `outpost launch`.
