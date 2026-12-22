@@ -496,71 +496,77 @@ func (c *Controller) poolKeeper() {
 	last := map[string]time.Time{}
 	tlsWarned := map[string]bool{}
 	for range time.Tick(15 * time.Second) {
-		var warn [][3]string
-		type job struct {
-			id  string
-			ml  ModelLoad
-			ctx context.Context
-			p   *pipeline
-		}
-		var todo []job
-		c.mu.Lock()
-		if !c.poolingOnLocked() {
-			c.mu.Unlock()
+		c.poolKeeperPass(last, tlsWarned)
+	}
+}
+
+// poolKeeperPass is one look of poolKeeper at every pool. last holds when each main node was last started again,
+// tlsWarned the ones already told that a member is too old.
+func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[string]bool) {
+	var warn [][3]string
+	type job struct {
+		id  string
+		ml  ModelLoad
+		ctx context.Context
+		p   *pipeline
+	}
+	var todo []job
+	c.mu.Lock()
+	if !c.poolingOnLocked() {
+		c.mu.Unlock()
+		return
+	}
+	for id, n := range c.nodes {
+		if len(n.Pool) == 0 || n.LoadPrefs == nil || c.pipelines[id] != nil || c.conns[id] == nil {
 			continue
 		}
-		for id, n := range c.nodes {
-			if len(n.Pool) == 0 || n.LoadPrefs == nil || c.pipelines[id] != nil || c.conns[id] == nil {
-				continue
-			}
-			hb := c.lastHB[id]
-			stale := !c.poolStale[id].IsZero() && c.poolStale[id].After(last[id])
-			if !stale && hb != nil && hb.LoadedModel == n.LoadPrefs.Name && (hb.InferenceRdy || hb.LlamaError == "") {
-				continue // running or starting
-			}
-			all := true
-			for _, h := range n.Pool {
-				if c.conns[h] == nil {
-					all = false
-				}
-			}
-			if !all || (!stale && time.Since(last[id]) < 90*time.Second) {
-				continue
-			}
-			if old := c.poolTLSBlockerLocked(id, n.Pool); old != "" {
-				// A pool saved before T2-4 with a node too old for TLS: say so once, don't retry.
-				if !tlsWarned[id] {
-					tlsWarned[id] = true
-					warn = append(warn, [3]string{id, n.LoadPrefs.Name, "update " + old + " to pool memory"})
-				}
-				continue
-			}
-			delete(tlsWarned, id)
-			delete(c.poolStale, id)
-			last[id] = time.Now()
-			ctx, cancel := context.WithCancel(context.Background())
-			p := newPipeline(cancel)
-			c.pipelines[id] = p
-			todo = append(todo, job{id, *n.LoadPrefs, ctx, p})
+		hb := c.lastHB[id]
+		stale := !c.poolStale[id].IsZero() && c.poolStale[id].After(last[id])
+		if !stale && hb != nil && hb.LoadedModel == n.LoadPrefs.Name && (hb.InferenceRdy || hb.LlamaError == "") {
+			continue // running or starting
 		}
-		c.mu.Unlock()
-		for _, w := range warn {
-			log.Printf("pool keeper: %s: %s", c.nodeLabel(w[0]), w[2])
-			c.setNodeOp(w[0], OpStatus{Op: "model.load", Target: w[1], State: "failed", Error: w[2]})
+		all := true
+		for _, h := range n.Pool {
+			if c.conns[h] == nil {
+				all = false
+			}
 		}
-		for _, j := range todo {
-			go func(j job) {
-				defer c.endPipeline(j.id, j.p)
-				log.Printf("pool keeper: starting the pooled model on %s again", c.nodeLabel(j.id))
-				if err := c.loadPipeline(j.ctx, j.id, j.ml); err != nil {
-					if j.ctx.Err() != nil {
-						return
-					}
-					log.Printf("pool keeper: %s: %v", c.nodeLabel(j.id), err)
-					c.setNodeOp(j.id, OpStatus{Op: "model.load", Target: j.ml.Name, State: "failed", Error: err.Error()})
+		if !all || (!stale && time.Since(last[id]) < 90*time.Second) {
+			continue
+		}
+		if old := c.poolTLSBlockerLocked(id, n.Pool); old != "" {
+			// A pool saved before T2-4 with a node too old for TLS: say so once, don't retry.
+			if !tlsWarned[id] {
+				tlsWarned[id] = true
+				warn = append(warn, [3]string{id, n.LoadPrefs.Name, "update " + old + " to pool memory"})
+			}
+			continue
+		}
+		delete(tlsWarned, id)
+		delete(c.poolStale, id)
+		last[id] = time.Now()
+		ctx, cancel := context.WithCancel(context.Background())
+		p := newPipeline(cancel)
+		c.pipelines[id] = p
+		todo = append(todo, job{id, *n.LoadPrefs, ctx, p})
+	}
+	c.mu.Unlock()
+	for _, w := range warn {
+		log.Printf("pool keeper: %s: %s", c.nodeLabel(w[0]), w[2])
+		c.setNodeOp(w[0], OpStatus{Op: "model.load", Target: w[1], State: "failed", Error: w[2]})
+	}
+	for _, j := range todo {
+		go func(j job) {
+			defer c.endPipeline(j.id, j.p)
+			log.Printf("pool keeper: starting the pooled model on %s again", c.nodeLabel(j.id))
+			if err := c.loadPipeline(j.ctx, j.id, j.ml); err != nil {
+				if j.ctx.Err() != nil {
+					return
 				}
-			}(j)
-		}
+				log.Printf("pool keeper: %s: %v", c.nodeLabel(j.id), err)
+				c.setNodeOp(j.id, OpStatus{Op: "model.load", Target: j.ml.Name, State: "failed", Error: err.Error()})
+			}
+		}(j)
 	}
 }
 

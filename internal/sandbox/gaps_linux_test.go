@@ -1,0 +1,192 @@
+//go:build linux
+
+package sandbox
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Tests added after breaking this package on purpose (docs/roadmap/mutation-testing.md).
+
+// withCaps pretends that this machine's kernel can do no more than c.
+func withCaps(t *testing.T, c sandboxCaps) {
+	t.Helper()
+	old := sandboxProbe()
+	capsVal = c
+	t.Cleanup(func() { capsVal = old })
+}
+
+func TestLayersSayWhatIsThere(t *testing.T) {
+	for _, tc := range []struct {
+		caps          sandboxCaps
+		basic, strict string
+	}{
+		{sandboxCaps{}, "env caps rlimit", "env caps rlimit"},
+		{sandboxCaps{ABI: 1, Seccomp: true}, "env caps rlimit landlock-v1", "env caps rlimit landlock-v1 seccomp"},
+		{sandboxCaps{ABI: 3}, "env caps rlimit landlock-v3", "env caps rlimit landlock-v3"},
+		{sandboxCaps{ABI: 4}, "env caps rlimit landlock-v4", "env caps rlimit landlock-v4 tcp-rules"},
+		{sandboxCaps{ABI: 5, UserNetNS: true, Seccomp: true}, "env caps rlimit landlock-v5", "env caps rlimit landlock-v5 netns seccomp"},
+	} {
+		withCaps(t, tc.caps)
+		if b, s := strings.Join(Layers(Basic), " "), strings.Join(Layers(Strict), " "); b != tc.basic || s != tc.strict || Layers(Off) != nil {
+			t.Errorf("%+v: basic %q, strict %q, off %q", tc.caps, b, s, Layers(Off))
+		}
+	}
+}
+
+// Asked for something this kernel cannot enforce, the sandbox refuses; it never runs the command with less.
+func TestWrapRefusesWhatItCannotEnforce(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		caps sandboxCaps
+		p    Policy
+		want string // "" = runs
+	}{
+		{"strict without Landlock", sandboxCaps{UserNetNS: true, Seccomp: true}, Policy{Mode: Strict, Net: true}, "needs Landlock"},
+		{"basic without Landlock", sandboxCaps{}, Policy{Mode: Basic, Net: true}, ""},
+		{"strict, nothing closes the network", sandboxCaps{ABI: 3}, Policy{Mode: Strict}, "cannot turn the network off"},
+		{"basic told to deny, nothing closes the network", sandboxCaps{ABI: 3}, Policy{Mode: Basic}, "cannot turn the network off"},
+		{"strict with the network allowed", sandboxCaps{ABI: 1}, Policy{Mode: Strict, Net: true}, ""},
+		{"TCP rules", sandboxCaps{ABI: 4, Seccomp: true}, Policy{Mode: Strict}, ""},
+		{"namespace", sandboxCaps{ABI: 4, UserNetNS: true}, Policy{Mode: Basic}, ""},
+	} {
+		withCaps(t, tc.caps)
+		p := tc.p
+		cmd := &exec.Cmd{}
+		err := Wrap(cmd, &p)
+		if tc.want != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.want) || cmd.Path != "" {
+				t.Errorf("%s: %v, command %q", tc.name, err, cmd.Path)
+			}
+			continue
+		}
+		closed := !p.Net
+		if err != nil || p.Landlock != (tc.caps.ABI > 0) || p.NetNS != (closed && tc.caps.UserNetNS) || p.LLNet != (closed && !tc.caps.UserNetNS) ||
+			p.Seccomp != (p.Mode == Strict && tc.caps.Seccomp) || (cmd.SysProcAttr != nil) != p.NetNS || cmd.Env == nil || len(cmd.Env) != 0 {
+			t.Errorf("%s: %v %+v env %v", tc.name, err, p, cmd.Env)
+		}
+	}
+}
+
+// Where no network namespace can be made (many distributions), Landlock's TCP rules close the network.
+func TestStrictWithoutNamespaces(t *testing.T) {
+	c := sandboxProbe()
+	if c.ABI < 4 {
+		t.Skip("needs Landlock 4 (Linux 6.7)")
+	}
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("needs bash for /dev/tcp")
+	}
+	c.UserNetNS = false
+	withCaps(t, c)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer ln.Close()
+	script := fmt.Sprintf("echo started; exec 3<>/dev/tcp/127.0.0.1/%d && echo connected", ln.Addr().(*net.TCPAddr).Port)
+	spec := ExecSpec{Argv: []string{"bash", "-c", script}}
+	if r, _ := runSandboxed(t, Strict, spec); r.err != nil || !strings.Contains(r.stdout, "started") || strings.Contains(r.stdout, "connected") {
+		t.Errorf("network off: %+v", r)
+	}
+	spec.Network = "allow"
+	if r, _ := runSandboxed(t, Strict, spec); r.err != nil || !strings.Contains(r.stdout, "connected") {
+		t.Errorf("network allowed: %+v", r)
+	}
+}
+
+// The child that locks itself in stops on anything it does not understand; it never runs the command unlocked.
+func TestSandboxChildRefusals(t *testing.T) {
+	echo, err := exec.LookPath("echo")
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "broken"), []byte("not a program"), 0o755)
+	child := func(args ...string) (int, string) {
+		cmd := exec.Command(os.Args[0], append([]string{"sandbox-child"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return ee.ExitCode(), string(out)
+		}
+		return 0, string(out)
+	}
+	pol := func(argv ...string) string {
+		return (&Policy{Mode: Basic, Dir: dir, Tmp: filepath.Join(dir, "tmp"), Argv: argv, Env: []string{"PATH=/usr/bin:/bin"}}).Encode()
+	}
+	type run struct {
+		code int
+		says string
+		args []string
+	}
+	runs := []run{
+		{125, "missing policy", nil},
+		{125, "missing policy", []string{pol(echo, "ran"), "more"}},
+		{125, "bad policy", []string{"%%%"}},
+		{125, "bad policy", []string{"bm90IGpzb24="}},
+		{125, "bad policy", []string{pol()}},
+		{127, "command not found", []string{pol("no-such-command-here")}},
+		{127, "command not found", []string{pol("./no-such-command-here")}},
+		{126, "broken", []string{pol("./broken")}},
+		{0, "ran", []string{pol("echo", "ran")}},
+		{125, "missing program", []string{netLockFlag}},
+		{125, "missing program", []string{netLockFlag, "80"}},
+	}
+	for _, port := range []string{"0", "-1", "65536", "x", "80,,99999"} {
+		runs = append(runs, run{125, "bad port", []string{netLockFlag, port, echo, "ran"}})
+	}
+	if ok, _ := NetLockAvailable(); ok {
+		runs = append(runs, run{0, "ran", []string{netLockFlag, "", echo, "ran"}}, run{0, "ran", []string{netLockFlag, "1,65535", echo, "ran"}},
+			run{126, "broken", []string{netLockFlag, "", filepath.Join(dir, "broken")}})
+	}
+	for _, r := range runs {
+		code, out := child(r.args...)
+		if code != r.code || !strings.Contains(out, r.says) || r.says != "ran" && strings.Contains(out, "ran\n") {
+			t.Errorf("%.60q: exit %d, %q; want %d, %q", r.args, code, out, r.code, r.says)
+		}
+	}
+}
+
+func TestCommandLookup(t *testing.T) {
+	dir := t.TempDir()
+	mk := func(rel string, mode os.FileMode) string {
+		p := filepath.Join(dir, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, nil, mode)
+		return p
+	}
+	tool, second, local := mk("b/tool", 0o755), mk("c/only-c", 0o755), mk("work/bin/local", 0o755)
+	mk("a/tool", 0o644) // not a program
+	os.MkdirAll(filepath.Join(dir, "a/only-c"), 0o755)
+	path := strings.Join([]string{filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "c")}, ":")
+	for file, want := range map[string]string{"tool": tool, "only-c": second, "bin/local": local, "./bin/local": local, tool: tool,
+		"nope": "", "bin": "", "bin/nope": "", "./bin": "", filepath.Join(dir, "a"): ""} {
+		got, err := lookPathIn(file, path, filepath.Join(dir, "work"))
+		if got != want || (err == nil) != (want != "") {
+			t.Errorf("%s: %q %v, want %q", file, got, err, want)
+		}
+	}
+	if v := envValue([]string{"PATH=/first", "XPATH=/x", "PATH=/last"}, "PATH"); v != "/last" {
+		t.Errorf("PATH = %q", v)
+	}
+}
+
+// Landlock refuses a mask with bits that its version does not know, and leaves alone what is not in the mask.
+func TestLandlockMaskFitsTheKernel(t *testing.T) {
+	var got []uint64
+	for abi := 1; abi <= 6; abi++ {
+		got = append(got, llFSMask(abi)>>13)
+	}
+	if want := []uint64{0, 1, 3, 3, 7, 7}; !slices.Equal(got, want) || llFSMask(1) != 0x1fff {
+		t.Errorf("bits above 12 per version: %v, want %v", got, want)
+	}
+}

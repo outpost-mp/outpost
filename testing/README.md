@@ -31,6 +31,25 @@ takes a lock it already holds (through a helper such as `c.nodeLabel()` under `c
 the same two locks in opposite orders. Either one freezes the controller. A false alarm goes in
 `lockCheckAllow` in that file, with the reason.
 
+## Mutation testing
+
+`testing/mutate` tests the tests: it breaks the code in thousands of small ways (a condition always true, a `<` that becomes `<=`, a check that is skipped, a statement that is left out, an error that is swallowed), runs the tests against each break, and lists the breaks that no test noticed. All breaks are compiled into one test program per package and switched on one at a time, so trying one takes a second or so, not a build.
+
+**It runs broken code as you.** A sandbox or a clean-up routine that is broken on purpose can write or delete files anywhere you can. Use a machine or container that can be thrown away, never a cluster machine, and a separate copy of the tree. Linux only.
+
+```sh
+git worktree add /tmp/mutate-tree HEAD && cd /tmp/mutate-tree
+go run ./testing/mutate -list                                    # how many breaks there are, per file
+go run ./testing/mutate -files 'controller_auth|userdata'        # every break in the files that match
+go run ./testing/mutate -files 'controller_auth|userdata' -retry # only what went unnoticed, after adding tests
+go run ./testing/mutate -sample 2000 -seed 3                     # a random sample of everything
+go run ./testing/mutate -files transfer -report                  # what is known so far, without trying anything
+```
+
+The first run also builds and times every test once (a few minutes on 4 cores); `-out` (default `/tmp/outpost-mutate`) keeps that and the results, so a run that was stopped goes on where it was. A break counts as noticed when a test fails twice with it, or hangs. "No test here" means that no test takes a path where the break would make any difference. A break is known by its line, so results go stale when a file changes: use a new `-out` folder after other edits.
+
+Not every unnoticed break needs a test: a log text, a sort that only makes output tidy, a limit that is off by one and a check that a second check repeats are fine to leave. Ask what a person would lose if the break were real. It is run by hand, before or after work on a risky area; what the first full round found is in `docs/roadmap/mutation-testing.md`.
+
 ## End-to-end rig (no model, no API key)
 `testing/e2e/run.sh up` builds with `-tags e2e`, starts a real controller and a real node on
 127.0.0.1, a stub Claude API (`mock_claude.py`, key `sk-test-key`) and a fake llama-server
