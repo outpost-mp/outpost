@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -200,4 +202,56 @@ func TestToolVersionLine(t *testing.T) {
 			t.Errorf("git: %q", got)
 		}
 	}
+}
+
+// Review CC-4: the zip encoded the live settings, node and model records after c.mu was released,
+// while handlers and node messages change them under c.mu (a data race; a write to the
+// notification events map at the wrong moment stops the controller). Run with -race.
+func TestDiagnosticsZipBesideChanges(t *testing.T) {
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Name: "alpha", Hello: &Hello{AgentVersion: "1.0.0"}}},
+		conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{}, lastSeen: map[string]time.Time{},
+		models: map[string]*ModelRec{"m": {Name: "m"}}, tasks: map[string]*Task{}, updates: map[string]*UpdateStatus{}}
+	c.settings.Notify.Events = map[string]bool{"question": true}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			c.mu.Lock()
+			c.settings.Notify.Events[fmt.Sprintf("e%d", i%50)] = i%2 == 0
+			c.nodes["a"].Name = fmt.Sprintf("alpha-%d", i)
+			c.nodes["a"].Labels = append([]string(nil), "gpu", fmt.Sprint(i))
+			c.nodes["a"].Hello = &Hello{AgentVersion: fmt.Sprintf("1.0.%d", i)}
+			c.models["m"].HFFiles = []string{fmt.Sprint(i)}
+			c.mu.Unlock()
+		}
+	}()
+	for i := 0; i < 40; i++ {
+		var buf bytes.Buffer
+		if err := c.writeDiagnostics(&buf, diagOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range zr.File {
+			if f.Name != "settings.json" && f.Name != "nodes.json" && f.Name != "models.json" {
+				continue
+			}
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			rc.Close()
+			if !json.Valid(b) || len(b) < 10 {
+				t.Fatalf("%s is not a JSON record: %q", f.Name, b)
+			}
+		}
+	}
+	close(stop)
+	<-done
 }

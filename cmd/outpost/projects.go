@@ -712,12 +712,19 @@ func (c *Controller) handleDownloadProject(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, 404, map[string]string{"error": "no such project"})
 		return
 	}
-	zp := filepath.Join(p.dir, "download.zip")
+	// A file of this request's own: two downloads at once used to share download.zip and damage each other.
+	f, err := os.CreateTemp(p.dir, "download-*.zip")
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	zp := f.Name()
+	f.Close()
+	defer os.Remove(zp)
 	if err := zipDir(p.repoDir(), zp); err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	defer os.Remove(zp)
 	name := slug(p.Name)
 	if name == "" {
 		name = p.ID
