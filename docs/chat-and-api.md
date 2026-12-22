@@ -422,16 +422,18 @@ self-signed, so the tool must trust it (or use your own certificate, see [Sign-i
 Every API here (`/v1/chat/completions`, `/v1/responses`, the Anthropic and the Ollama one, and the MCP tool
 `ask_local_model`) takes `auto`, a loaded model, or any chat model in your library. A library model that no node has
 loaded is loaded first, by the [hands-off placement](cluster.md#model-placement-hands-off-models) rules: Placement is
-*Automatic*, the node is idle and its *Model control* is not Manual, and a download is within the download limit. Making
-room by removing other models from a node's disk happens only for an admin's token. Outpost never starts a second copy
-of a model that a node already has.
+*Automatic*, the node is idle and allows it (*Let chat switch models here*, on by default), and a download is within the
+download limit. Making room by removing other models from a node's disk happens only for an admin's full access token,
+never for a Chat only one. A model that is loaded but busy is waited for, not loaded a second time; one whose node is
+paused, offline or outside its working hours can be loaded on another node.
 
 - **The first answer takes as long as the load**: seconds to minutes from a node's disk, longer with a download.
   Nothing is sent until then, so raise your app's timeout, or load the model beforehand. If the app gives up, the load
   goes on and the next request finds the model. Requests for the same model share one load.
 - **When it can't be loaded**, the error says why: 503 (529 on the Anthropic API) when trying later can help (the nodes
   are busy or paused, or the node changed models in the last 10 minutes), 404 when it can't (it fits no node, is over the
-  download limit, or Placement is not Automatic), 502 (500 on the Anthropic API) when the load itself failed.
+  download limit, or Placement is not Automatic), 502 (500 on the Anthropic API) when the load itself failed; the same model is then not
+  tried again for 2 minutes.
 - **Two apps naming two models** on a cluster with one suitable node will not swap back and forth: after a switch the
   node keeps its model for 10 minutes and the other app gets 503. Use `auto` for both, or give each model its own node.
 - **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models

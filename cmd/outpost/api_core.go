@@ -19,16 +19,16 @@ type apiRun struct {
 
 // apiAcquire reserves a free slot for model ("" or "auto" = the strongest
 // free node). A library model no node has loaded is loaded first (api_models.go);
-// admin says whether that may remove other models from a node's disk to make
+// mayRemove says whether that may remove other models from a node's disk to make
 // room. It returns an HTTP status with the error.
-func (c *Controller) apiAcquire(ctx context.Context, model string, admin bool) (*apiRun, int, error) {
+func (c *Controller) apiAcquire(ctx context.Context, model string, mayRemove bool) (*apiRun, int, error) {
 	model = strings.TrimSpace(model)
 	want := model
 	if want == "auto" || want == "outpost" {
 		want = ""
 	}
 	want = c.apiModelAlias(want)
-	if err := c.ensureModelReady(ctx, want, admin); err != nil {
+	if err := c.ensureModelReady(ctx, want, mayRemove); err != nil {
 		return nil, loadErrCode(err), err
 	}
 	node, err := c.acquireModelNode(ctx, "auto", want, apiWait)

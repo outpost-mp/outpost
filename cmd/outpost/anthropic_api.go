@@ -231,7 +231,7 @@ func (c *Controller) handleAnthropicMessages(w http.ResponseWriter, r *http.Requ
 		antError(w, 400, "invalid_request_error", err.Error())
 		return
 	}
-	run, code, err := c.apiAcquire(r.Context(), req.Model, c.identify(r).isAdmin())
+	run, code, err := c.apiAcquire(r.Context(), req.Model, c.apiMayRemove(r))
 	if err != nil {
 		if r.Context().Err() == nil {
 			typ, status := "overloaded_error", 529 // every node busy: clients retry on 529

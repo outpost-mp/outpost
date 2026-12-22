@@ -32,20 +32,16 @@ type apiModel struct {
 // apiModels lists "auto", then by name the chat models that are loaded and
 // those a request can get loaded.
 func (c *Controller) apiModels() []apiModel {
-	workers := c.workerNodes()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	loaded := map[string]bool{}
-	for _, id := range workers {
-		if hb := c.lastHB[id]; hb != nil && hb.LoadedModel != "" {
-			loaded[hb.LoadedModel] = true
+	now := time.Now()
+	// Not workerNodes: a model on a node that is taking no work for a moment (a picture is rendering) is still loaded.
+	loaded, names := map[string]bool{}, map[string]bool{}
+	for id, n := range c.nodes {
+		if hb := c.lastHB[id]; c.conns[id] != nil && hb != nil && hb.InferenceRdy && !hb.Paused && hb.LoadedModel != "" && c.pipelines[id] == nil && n.Hours.open(now) {
+			loaded[hb.LoadedModel], names[hb.LoadedModel] = true, true
 		}
 	}
-	names := map[string]bool{}
-	for m := range loaded {
-		names[m] = true
-	}
-	now := time.Now()
 	for name := range c.models {
 		if !names[name] && (c.modelServedLocked(name, now) || c.apiLoadableLocked(name)) {
 			names[name] = true
@@ -158,12 +154,35 @@ type apiLoad struct {
 	err  error
 }
 
+// apiFail is a load that just failed. Clients retry server errors by themselves, and each try would
+// take a node through the same long failure, so for apiFailWait they get the same answer at once.
+type apiFail struct {
+	err   error
+	until time.Time
+}
+
+const apiFailWait = 2 * time.Minute
+
+// apiMayRemove: may this request remove models from a node's disk to make room? As in chat, only an admin
+// may, signed in or with a full access token: a token limited to the APIs is for tools and does not manage the cluster.
+func (c *Controller) apiMayRemove(r *http.Request) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if k, found := c.liveSessionLocked(r); found {
+		if u := c.sessionUserLocked(k); u != nil {
+			return u.isAdmin()
+		}
+	}
+	i := c.bearerAPIToken(r)
+	return i >= 0 && c.apiTokens[i].Scope == "" && c.tokenUserLocked(&c.apiTokens[i]).isAdmin()
+}
+
 // ensureModelReady makes sure a library model named by an API client is loaded
 // somewhere, loading it on an idle node in Automatic mode. It returns nil when
 // a node has it, or when the library does not know the name (acquiring a node
-// then gives the usual "no ready node has it"). admin: the request may remove
-// other models from a node's disk to make room, as in chat.
-func (c *Controller) ensureModelReady(ctx context.Context, model string, admin bool) error {
+// then gives the usual "no ready node has it"). mayRemove: the request may
+// remove other models from a node's disk to make room (apiMayRemove).
+func (c *Controller) ensureModelReady(ctx context.Context, model string, mayRemove bool) error {
 	if model == "" {
 		return nil
 	}
@@ -177,10 +196,10 @@ func (c *Controller) ensureModelReady(ctx context.Context, model string, admin b
 			c.mu.Unlock()
 			return l.wait(ctx)
 		}
-		if p := c.loadingLocked(model); p != nil { // someone else is loading it: from the web UI, a chat, a task
+		if done := c.loadingLocked(model); done != nil { // someone else is loading it: from the web UI, a chat, a task
 			c.mu.Unlock()
 			select {
-			case <-p.done:
+			case <-done:
 				continue
 			case <-ctx.Done():
 				return ctx.Err()
@@ -190,7 +209,11 @@ func (c *Controller) ensureModelReady(ctx context.Context, model string, admin b
 			c.mu.Unlock()
 			return nil
 		}
-		plan, err := c.planNamedModelLocked(model, admin)
+		if f, ok := c.apiFails[model]; ok && time.Now().Before(f.until) {
+			c.mu.Unlock()
+			return f.err
+		}
+		plan, err := c.planNamedModelLocked(model, mayRemove)
 		if err != nil {
 			c.mu.Unlock()
 			return err
@@ -208,6 +231,13 @@ func (c *Controller) ensureModelReady(ctx context.Context, model string, admin b
 				l.err = &loadErr{http.StatusBadGateway, fmt.Sprintf("could not load %s on %s: %v", model, plan.NodeName, err)}
 			}
 			c.mu.Lock()
+			delete(c.apiFails, model)
+			if l.err != nil {
+				if c.apiFails == nil {
+					c.apiFails = map[string]apiFail{}
+				}
+				c.apiFails[model] = apiFail{l.err, time.Now().Add(apiFailWait)}
+			}
 			delete(c.apiLoads, model)
 			c.mu.Unlock()
 			close(l.done)
@@ -225,11 +255,17 @@ func (l *apiLoad) wait(ctx context.Context) error {
 	}
 }
 
-// loadingLocked finds a model setup already running for this model. c.mu must be held.
-func (c *Controller) loadingLocked(model string) *pipeline {
+// loadingLocked finds a setup already under way for this model; the channel
+// closes when it ends. c.mu must be held.
+func (c *Controller) loadingLocked(model string) <-chan struct{} {
+	for _, p := range c.placing {
+		if p.model == model {
+			return p.done
+		}
+	}
 	for id, p := range c.pipelines {
 		if n := c.nodes[id]; p != nil && p.done != nil && n != nil && n.LoadPrefs != nil && n.LoadPrefs.Name == model {
-			return p
+			return p.done
 		}
 	}
 	return nil
@@ -237,7 +273,7 @@ func (c *Controller) loadingLocked(model string) *pipeline {
 
 // planNamedModelLocked finds an idle, allowed node that can load a specific
 // library model, or says why there is none. c.mu must be held.
-func (c *Controller) planNamedModelLocked(model string, admin bool) (*chatLoadPlan, error) {
+func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLoadPlan, error) {
 	refuse := func(code int, why string) (*chatLoadPlan, error) {
 		return nil, &loadErr{code, fmt.Sprintf("no ready node has %s loaded, and it could not be loaded now: %s", model, why)}
 	}
@@ -259,10 +295,6 @@ func (c *Controller) planNamedModelLocked(model string, admin bool) (*chatLoadPl
 	limit := placementAutoBytes(c.settings)
 	now := time.Now()
 	helpers := c.helperNodesLocked()
-	claimed := map[string]bool{} // nodes another request's load is about to use
-	for _, l := range c.apiLoads {
-		claimed[l.node] = true
-	}
 	var best *chatLoadPlan
 	// The reason given is the most hopeful one: a node that only has to become free beats one that never fits.
 	why, code := "no online node lets Outpost change its model", 404
@@ -283,11 +315,11 @@ func (c *Controller) planNamedModelLocked(model string, admin bool) (*chatLoadPl
 			if code == 404 {
 				why = fmt.Sprintf("its %s download is over the %s limit for automatic downloads", humanBytes(p.Bytes), humanBytes(limit))
 			}
-		case len(p.Removals) > 0 && !admin:
+		case len(p.Removals) > 0 && !mayRemove:
 			if code == 404 {
-				why = "making room for it would remove other models, which only an admin's request may do"
+				why = "making room for it would remove other models, which only an admin's full access token may do"
 			}
-		case hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || claimed[id] || !n.Hours.open(now) || c.nodeMakingPicture(id):
+		case hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || c.claimedLocked(id) || !n.Hours.open(now) || c.nodeMakingPicture(id):
 			why, code = "every node that can run it is busy, paused or outside its working hours; try again later", 503
 		case hb.LoadedModel != "" && now.Sub(c.chatSw.switchedAt(id)) < chatSwitchCool:
 			if code == 404 {
@@ -317,12 +349,12 @@ func betterNamedPlan(a, b *chatLoadPlan) bool {
 
 // apiPreload loads a named model without running anything on it (Ollama's empty
 // request). "auto" has nothing to load.
-func (c *Controller) apiPreload(ctx context.Context, model string, admin bool) (int, error) {
+func (c *Controller) apiPreload(ctx context.Context, model string, mayRemove bool) (int, error) {
 	model = c.apiModelAlias(model)
 	if model == "" || model == "auto" || model == "outpost" {
 		return 0, nil
 	}
-	if err := c.ensureModelReady(ctx, model, admin); err != nil {
+	if err := c.ensureModelReady(ctx, model, mayRemove); err != nil {
 		return loadErrCode(err), err
 	}
 	c.mu.Lock()

@@ -269,7 +269,7 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 	if want == "auto" || want == "" {
 		want = ""
 	}
-	if err := c.ensureModelReady(r.Context(), want, c.identify(r).isAdmin()); err != nil {
+	if err := c.ensureModelReady(r.Context(), want, c.apiMayRemove(r)); err != nil {
 		if r.Context().Err() == nil {
 			oaiError(w, loadErrCode(err), "server_error", err.Error())
 		}

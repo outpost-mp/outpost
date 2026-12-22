@@ -394,7 +394,7 @@ func (c *Controller) handleV1Responses(w http.ResponseWriter, r *http.Request) {
 			c.v1State.save(id, owner, append(append([]ChatMessage(nil), history...), v1AssistantMessage(out)))
 		}
 	}
-	run, code, err := c.apiAcquire(r.Context(), req.Model, c.identify(r).isAdmin())
+	run, code, err := c.apiAcquire(r.Context(), req.Model, c.apiMayRemove(r))
 	if err != nil {
 		if r.Context().Err() == nil {
 			typ := "server_error"

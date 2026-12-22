@@ -155,9 +155,9 @@ func (c *Controller) ollamaRun(w http.ResponseWriter, r *http.Request, chat bool
 		ollamaError(w, 400, "bad JSON: "+err.Error())
 		return
 	}
-	admin := c.identify(r).isAdmin()
+	mayRemove := c.apiMayRemove(r)
 	if (chat && len(req.Messages) == 0) || (!chat && req.Prompt == "" && len(req.Images) == 0) {
-		c.ollamaLoadOnly(w, r, &req, chat, admin)
+		c.ollamaLoadOnly(w, r, &req, chat, mayRemove)
 		return
 	}
 	spec, err := req.spec(chat)
@@ -165,7 +165,7 @@ func (c *Controller) ollamaRun(w http.ResponseWriter, r *http.Request, chat bool
 		ollamaError(w, 400, err.Error())
 		return
 	}
-	run, code, err := c.apiAcquire(r.Context(), req.Model, admin)
+	run, code, err := c.apiAcquire(r.Context(), req.Model, mayRemove)
 	if err != nil {
 		if r.Context().Err() == nil {
 			ollamaError(w, code, err.Error())
@@ -246,13 +246,13 @@ func (c *Controller) ollamaRun(w http.ResponseWriter, r *http.Request, chat bool
 // ollamaLoadOnly answers a request without a prompt, which in Ollama only loads
 // the model (apps send one to warm it up), or unloads it with keep_alive 0.
 // Unloading is Outpost's own business, so that is accepted and ignored.
-func (c *Controller) ollamaLoadOnly(w http.ResponseWriter, r *http.Request, req *ollamaReq, chat, admin bool) {
+func (c *Controller) ollamaLoadOnly(w http.ResponseWriter, r *http.Request, req *ollamaReq, chat, mayRemove bool) {
 	reason := "load"
 	switch strings.Trim(string(req.KeepAlive), `"`) {
 	case "0", "0s", "0m", "0h":
 		reason = "unload"
 	default:
-		if code, err := c.apiPreload(r.Context(), req.Model, admin); err != nil {
+		if code, err := c.apiPreload(r.Context(), req.Model, mayRemove); err != nil {
 			if r.Context().Err() == nil {
 				ollamaError(w, code, err.Error())
 			}

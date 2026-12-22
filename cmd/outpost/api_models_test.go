@@ -145,6 +145,7 @@ func TestLoadByNameRefusals(t *testing.T) {
 		"busy":          {func(c *Controller) { c.reserved["n"] = 1 }, 503, "busy"},
 		"paused":        {func(c *Controller) { c.lastHB["n"].Paused = true }, 503, "paused"},
 		"claimed":       {func(c *Controller) { c.apiLoads = map[string]*apiLoad{"other": {node: "n"}} }, 503, "busy"},
+		"chat loading":  {func(c *Controller) { c.placing = map[string]*placing{"n": {model: "other"}} }, 503, "busy"},
 		"just switched": {func(c *Controller) { c.chatSw.noteSwitch("n") }, 503, "minutes ago"},
 		"manual":        {func(c *Controller) { c.nodes["n"].setModelControl("manual") }, 404, "change its model"},
 		"ask first":     {func(c *Controller) { c.settings.Placement = placeAsk }, 404, "Placement"},
@@ -154,9 +155,6 @@ func TestLoadByNameRefusals(t *testing.T) {
 			c.settings.PlacementAutoGB = 1
 			c.nodes["n"].Hello.Models = nil
 		}, 404, "limit"},
-		"load failed": {func(c *Controller) {
-			c.loadStub = func(context.Context, *chatLoadPlan) error { return errors.New("out of memory") }
-		}, 502, "out of memory"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, _, loads := byNameMux(t)
@@ -210,17 +208,26 @@ func TestLoadByNameIsSharedAndOutlivesTheClient(t *testing.T) {
 	if n := <-started; n != "n2" {
 		t.Errorf("loaded on %s: the empty node should go before one with a model", n)
 	}
+	// A second request waits for that load instead of starting a copy on the other node.
+	short, stop := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer stop()
+	if err := c.ensureModelReady(short, byNameModel, true); !errors.Is(err, context.DeadlineExceeded) || len(started) != 0 {
+		t.Fatalf("second request: %v, %d more loads started", err, len(started))
+	}
 	second := make(chan error, 1)
 	go func() { second <- c.ensureModelReady(context.Background(), byNameModel, false) }()
 	cancel()
 	if err := <-gone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the client that left got %v", err)
 	}
-	time.Sleep(50 * time.Millisecond) // the second request must be waiting, not loading a copy of its own
+	c.mu.Lock()
+	load := c.apiLoads[byNameModel]
+	c.mu.Unlock()
 	close(release)
 	if err := <-second; err != nil || loads.Load() != 1 || len(started) != 0 {
 		t.Fatalf("second request: %v, %d loads, %d more started", err, loads.Load(), len(started))
 	}
+	<-load.done // the second request may see the model loaded a moment before the load is over
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.apiLoads) != 0 {
@@ -259,5 +266,81 @@ func TestLoadByNameIgnoresAnOfflineHolder(t *testing.T) {
 	c.mu.Unlock()
 	if err := c.ensureModelReady(context.Background(), byNameModel, true); err != nil || loads.Load() != 1 {
 		t.Fatalf("%v, %d loads", err, loads.Load())
+	}
+}
+
+// Clients retry server errors by themselves: a load that failed is not started again right away.
+func TestLoadByNameFailureIsNotRepeatedAtOnce(t *testing.T) {
+	c, m, _ := byNameMux(t)
+	mark, tries := c.loadStub, 0
+	c.loadStub = func(context.Context, *chatLoadPlan) error { tries++; return errors.New("out of memory") }
+	body := `{"model":"` + byNameModel + `","max_tokens":9,"messages":[{"role":"user","content":"hi"}]}`
+	for range 2 {
+		if rec := send(m, "POST", "/v1/messages", body, tokHdr); rec.Code != 500 || !strings.Contains(rec.Body.String(), "out of memory") {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+	}
+	if tries != 1 {
+		t.Fatalf("tried %d times", tries)
+	}
+	c.mu.Lock()
+	c.apiFails[byNameModel] = apiFail{errors.New("old"), time.Now().Add(-time.Second)}
+	c.loadStub = mark
+	c.mu.Unlock()
+	if rec := send(m, "POST", "/v1/messages", body, tokHdr); rec.Code != 200 {
+		t.Fatalf("after the wait: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A chat's switch holds its node from the plan on, before its pipeline exists.
+func TestLoadByNameWaitsForAChatSwitch(t *testing.T) {
+	c, _, _ := byNameMux(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	mark := c.loadStub
+	c.loadStub = func(ctx context.Context, p *chatLoadPlan) error { close(started); <-release; return mark(ctx, p) }
+	chat := make(chan error, 1)
+	go func() {
+		chat <- c.runChatLoad(context.Background(), &chatLoadPlan{Node: "n", Model: byNameModel})
+	}()
+	<-started
+	short, stop := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer stop()
+	if err := c.ensureModelReady(short, byNameModel, true); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("did not wait for the chat: %v", err)
+	}
+	if err := c.runChatLoad(context.Background(), &chatLoadPlan{Node: "n", Model: "other"}); err == nil {
+		t.Fatal("two loads on one node")
+	}
+	if p, _ := c.planChatLoadFor("", byNameModel, true, false); p != nil {
+		t.Fatalf("a chat planned on a claimed node: %+v", p)
+	}
+	close(release)
+	if err := <-chat; err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ensureModelReady(context.Background(), byNameModel, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A token limited to the APIs never removes models, even an admin's.
+func TestAPIMayRemove(t *testing.T) {
+	c, _, _ := byNameMux(t)
+	c.users = []*User{{ID: adminID, Role: roleAdmin}, {ID: "bob", Role: roleUser}}
+	c.apiTokens = []apiToken{{Hash: hashAPIToken("chat"), Scope: "chat"}, {Hash: hashAPIToken("full")}, {Hash: hashAPIToken("bob"), Owner: "bob"}}
+	for tok, want := range map[string]bool{"chat": false, "full": true, "bob": false, "none": false} {
+		r, _ := http.NewRequest("POST", "/v1/messages", nil)
+		r.Header.Set("X-Api-Key", tok)
+		if got := c.apiMayRemove(r); got != want {
+			t.Errorf("%s token: %v", tok, got)
+		}
+	}
+}
+
+func TestMCPAskLoadsAModelByName(t *testing.T) {
+	c, _, loads := byNameMux(t)
+	txt, isErr := c.mcpTool(context.Background(), "ask_local_model", map[string]any{"prompt": "hi", "model": byNameModel})
+	if isErr || !strings.HasPrefix(txt, "echo: hi") || loads.Load() != 1 {
+		t.Fatalf("%q, %d loads", txt, loads.Load())
 	}
 }

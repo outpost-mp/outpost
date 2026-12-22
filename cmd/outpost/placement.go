@@ -449,7 +449,7 @@ func (c *Controller) planEmptyNode(need, only string, anyKind bool) *chatLoadPla
 		if !n.chatSwitchOn() || c.conns[id] == nil || n.Hello == nil || hb == nil || hb.LoadedModel != "" {
 			continue
 		}
-		if hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now) {
+		if hb.Paused || c.pipelines[id] != nil || c.reserved[id] > 0 || c.claimedLocked(id) || len(n.Pool) > 0 || helpers[id] || !n.Hours.open(now) {
 			continue
 		}
 		p, _ := c.planOnNodeFilter(id, n, hb, need, only, anyKind && only != "")
