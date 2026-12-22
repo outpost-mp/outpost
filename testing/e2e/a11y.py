@@ -28,6 +28,11 @@ AUDIT = r"""() => {
     || (!e.matches('input, select, textarea') && text(e).trim()) || (e.title || '').trim();
   for (const e of top.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], [role=menuitem], [role=option], [role=checkbox], summary'))
     if (shown(e) && !e.closest('[aria-hidden=true]') && !named(e)) out.add('no name: ' + short(e));
+  // a box or round button drawn with no size (Safari squeezed one to nothing); hidden ones behind a drawn switch are fine
+  for (const e of top.querySelectorAll('input[type=checkbox], input[type=radio]')) {
+    const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    if (e.offsetParent && s.visibility !== 'hidden' && +s.opacity > .05 && s.position !== 'absolute' && (r.width < 8 || r.height < 8)) out.add(`squeezed to ${Math.round(r.width)}x${Math.round(r.height)}: ` + short(e));
+  }
   for (const e of top.querySelectorAll('img')) if (shown(e) && !e.hasAttribute('alt')) out.add('no alt: ' + short(e));
   for (const e of top.querySelectorAll('[aria-labelledby], [aria-describedby]')) if (shown(e)) for (const id of [...ref(e, 'aria-labelledby'), ...ref(e, 'aria-describedby')]) if (!document.getElementById(id)) out.add(`aria points at a missing #${id}: ` + short(e));
   // a mouse-only control: it has the hand cursor, and neither it nor anything in it can take the focus

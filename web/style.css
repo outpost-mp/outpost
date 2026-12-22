@@ -2308,6 +2308,7 @@ table.mini tr.good td { font-weight: 600; }
 .dn-first { display: flex; align-items: center; gap: 6px; }
 .nv-row.dn { grid-template-columns: 40px minmax(120px, 1.1fr) 130px minmax(150px, 1.4fr) 200px 76px 80px; }
 .nk-grp { margin-left: 14px; white-space: nowrap; font-weight: 400; font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.nk-grp input { width: auto; flex: none; margin: 0; } /* Safari gave the general width: 100% of a field no room at all here, so the box was not drawn */
 .nk { position: sticky; top: 0; z-index: 5; margin: 0 0 10px; }
 .nk-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: 0 2px 8px rgba(0, 0, 0, .08); font-size: 12.5px; }
 .nk-bar select.small { width: auto; }
