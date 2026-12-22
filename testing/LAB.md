@@ -99,9 +99,11 @@ of that cluster first.
 - **Start:** make the repository variable `OUTPOST_SOAK` with the value `on` (**Settings → Actions → Variables**). A 20-minute
   slice then starts every 30 minutes. Scheduled workflows run from the mirror's default branch.
 - **Pause, to use the cluster for something else:** set `OUTPOST_SOAK` to `off`. The running slice ends by itself within 30
-  minutes; cancel its run to have the cluster at once (the next slice removes what it left). Set it to `on` to go on where it was.
+  minutes; cancel its run to have the cluster at once (the next slice removes
+  what it left, and finishes a rollback that was cut off). Set it to `on` to go on where it was.
 - **Other lab jobs** need no pause: the runner does one job at a time, and a slice looks for waiting jobs every 30 seconds and
-  ends early for them. An answer that is being written is finished first, so allow a few minutes.
+  ends early for them. An answer that is being written is finished first, and so is a rollback that has begun, so allow up to about 10
+  minutes. A slice that finds a job waiting when it starts does nothing; if that goes on for a day, the runs turn red.
 - **Results:** every slice's log ends with the totals so far, how the memory numbers moved, and `SOAK OK` or the findings; a run
   with a finding is red. The history is one line per slice in `~/.cache/outpost-soak/lab2.jsonl` in the runner's home folder;
   `OUTPOST_LAB_CLUSTER=lab2 python3 testing/lab_soak.py --report` there lists every finding so far.

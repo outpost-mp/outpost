@@ -294,6 +294,11 @@ class SoakJudging(unittest.TestCase):
              for i, s in enumerate(self.slices(lambda h: 0, hours=6))]
         self.assertEqual(lab_soak.leaks(a + b), [])
 
+    def test_ended_life_is_not_reported_for_ever(self):
+        old = self.slices(lambda h: 40 + 5 * h)
+        now = {"at": self.START + 19 * 3600, "idle": {"controller": {"start": self.START + 18 * 3600, "goroutines": 40}}}
+        self.assertEqual(lab_soak.leaks(old + [now]), [])
+
     def test_metrics(self):
         got = lab_soak.parse_metrics("# TYPE x gauge\noutpost_controller_goroutines 36\noutpost_controller_start_time_seconds 1.7e+09\n"
                                      'outpost_controller_closing 0\noutpost_node_agent_open_files{node="a \\"b"} 17\noutpost_node_up{node="x"} 1\n')
@@ -305,10 +310,42 @@ class SoakJudging(unittest.TestCase):
         self.assertEqual(lab_soak.restarted(was, now, {"controller"}), [])
 
     def test_gives_way(self):
-        runs = [{"id": 7, "status": "running"}, {"id": 8, "status": "completed"}]
-        self.assertEqual(lab_soak.others_waiting(runs, "7"), "")
-        self.assertIn("run 9", lab_soak.others_waiting(runs + [{"id": 9, "status": "queued", "path": "lab.yml"}], "7"))
-        self.assertEqual(lab_soak.others_waiting([{"id": 7, "status": "queued"}], "7"), "")
+        def job(run, status, label="lab-runner"):
+            return {"id": run * 10, "run_id": run, "status": status, "labels": [label]}
+        self.assertEqual(lab_soak.others_waiting([job(7, "queued"), job(8, "completed")], "7"), "")
+        self.assertIn("run 9", lab_soak.others_waiting([job(7, "in_progress"), job(9, "queued")], "7"))
+        self.assertEqual(lab_soak.others_waiting([job(9, "queued", "lab-windows")], "7"), "")
+
+    def test_save_keeps_the_file_small(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "s.jsonl")
+            first = {"at": 1, "counts": {}, "kept": {"a": "text"}}
+            lab_soak.save(p, [], first)
+            lab_soak.save(p, [first], {"at": 2, "skipped": "busy"})
+            self.assertEqual(lab_soak.load_state(p)[0]["kept"], {"a": "text"})  # a skipped slice keeps them
+            lab_soak.save(p, lab_soak.load_state(p), {"at": 3, "counts": {}, "kept": {"a": "text"}})
+            self.assertEqual(["kept" in s for s in lab_soak.load_state(p)], [False, False, True])
+
+    def test_cut_off_rollback_is_finished(self):
+        with tempfile.TemporaryDirectory() as d:
+            s = lab_soak.Soak(types.SimpleNamespace(say=lambda *a: None))
+            s.pending, version, posted = os.path.join(d, "p"), ["1.0.0"], []
+
+            def call(method, path, body=None, timeout=30):
+                if method == "POST":
+                    posted.append((path, body))
+                    if path == "/api/controller/update":
+                        version[0] = "1.1.0"
+                return 200, {"version": version[0], "releases": [{"version": "1.1.0"}]}
+            s.call = call
+            s.remember("", "1.1.0", {"github_updates": {"hold": "0.9.0"}})
+            self.assertTrue(s.put_back())
+            self.assertEqual(posted, [("/api/controller/update", {}), ("/api/github-updates/hold", {"version": "0.9.0"})])
+            self.assertFalse(os.path.exists(s.pending) or s.failures)
+
+    def test_versions(self):
+        order = ["1.5.9", "1.5.11-dev.99", "1.5.11-dev.305", "1.5.11", "1.5.12-dev.1"]
+        self.assertEqual(sorted(reversed(order), key=lab_soak.version_key), order)
 
     def test_log_lines(self):
         log = "job failed: exit 1\nhttp: panic serving 192.0.2.1:1: boom\nmodel load failed: out of memory\nall fine\n"

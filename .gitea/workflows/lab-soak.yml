@@ -20,7 +20,7 @@ on:
         description: "steady (no restarts), rough (one restart, unload, update or rollback in the middle) or auto (rough from 00:00 to 06:00 UTC)"
         default: "auto"
       break_name:
-        description: "For a rough slice: node-restart, unload, node-rollback or ctl-rollback; empty = the next in turn"
+        description: "For a rough slice: update, node-restart, unload, node-rollback or ctl-rollback; empty = the next in turn"
         default: ""
   schedule:
     - cron: "5,35 * * * *"

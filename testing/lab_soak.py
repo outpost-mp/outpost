@@ -16,7 +16,7 @@ One slice (OUTPOST_SOAK_MINUTES, default 20):
   3. OUTPOST_SOAK_WORKERS (3) people at once: chats with follow-ups, Stop, Regenerate, edits, deletes mid-answer, API
      streams read to the end or dropped half way, live pages opened and dropped, projects with files, commands, one task
   4. in the rough hours (00:00 to 06:00 UTC) it also breaks something in the middle: node restart, model unload and
-     load, node or controller rollback and update, in turn. The other 18 hours have no restart, so a slow leak shows
+     load, node or controller rollback and update, update of everything to the newest release, in turn. The other 18 hours have no restart, so a slow leak shows
   5. lets everything settle, then checks: every node online and listed once, model ready, nothing still running or
      answering, no error reports or crashes in the logs, the kept chats still there word for word, and no process
      restarted that this script did not restart
@@ -59,7 +59,7 @@ SERIES = {              # metric suffix: least growth that counts, in its own un
     "resident_bytes": 64 << 20,
     "open_files": 20,
 }
-BREAKS = ["node-restart", "unload", "node-rollback", "ctl-rollback"]
+BREAKS = ["update", "node-restart", "unload", "node-rollback", "ctl-rollback"]
 PROMPTS = [
     "Name three uses for a paper clip.",
     "Write a short paragraph about how rain forms.",
@@ -74,16 +74,18 @@ LONG = "Write a detailed essay of about 800 words on how suspension bridges carr
 
 def leaks(slices):
     """Findings for every number that keeps rising in one process's life. Each slice has "idle": {process: {"start": t,
-    metric: value}} read before its load began, and "at". One life is the readings with the same start.
+    metric: value}} read before its load began, and "at". One life is the readings with the same start; only lives still going are judged, or one
+    finding would keep every later slice red.
 
     A reading counts from an hour after the start (caches fill first). It takes 8 hours and 12 readings; then the median
     of the last quarter must be above the first quarter's by a fifth and by the metric's least growth, and also the
     middle must lie between them: a step up that then stays flat (a cache that filled) is not a leak."""
+    newest = next((s["idle"] for s in reversed(slices) if s.get("idle")), {})
     lives = {}
     for s in slices:
         for who, m in (s.get("idle") or {}).items():
             start = m.get("start")
-            if not start or s["at"] - start < 3600:
+            if not start or s["at"] - start < 3600 or start != (newest.get(who) or {}).get("start"):
                 continue
             for metric in SERIES:
                 if m.get(metric):
@@ -132,12 +134,19 @@ def restarted(before, after, expected):
             and abs(m["start"] - before[who]["start"]) > 2]
 
 
-def others_waiting(runs, own_id):
-    """Why this slice should give way: another run waits for a runner. A waiting soak slice counts too (it takes over),
-    so slices that piled up behind a long job do not each run in full."""
-    for r in runs:
-        if str(r.get("id")) != str(own_id) and (r.get("status") or "") in ("waiting", "queued", "pending"):
-            return f"run {r.get('id')} ({r.get('path') or r.get('display_title') or 'another job'}) is waiting for the runner"
+def version_key(v):
+    """1.5.11-dev.305 < 1.5.11-dev.306 < 1.5.11, compared as numbers."""
+    base, _, pre = (v or "0").lstrip("v").partition("-")
+    return [int(x) for x in re.findall(r"\d+", base)], [int(x) for x in re.findall(r"\d+", pre)] or [1 << 60]
+
+
+def others_waiting(jobs, own_run):
+    """Why this slice should give way: another job waits for this runner. A waiting soak slice counts too (it takes over),
+    so slices that piled up behind a long job do not each run in full. Jobs for another runner (the Windows or Mac one,
+    perhaps asleep) do not count."""
+    for j in jobs:
+        if str(j.get("run_id")) != str(own_run) and (j.get("status") or "") in ("waiting", "queued", "pending") and "lab-runner" in (j.get("labels") or []):
+            return f"job {j.get('name') or j.get('id')} of run {j.get('run_id')} is waiting for the runner"
     return ""
 
 
@@ -170,7 +179,8 @@ def summary(slices):
         for k, v in s["counts"].items():
             total[k] = total.get(k, 0) + v
     lines = [f"soak so far: {len(runs)} slices since {stamp(runs[0]['at'])}, "
-             f"{sum(1 for s in runs if s.get('failures'))} with a failed check; "
+             f"{sum(1 for s in runs if s.get('failures'))} with a failed check, "
+             f"{sum(1 for s in slices if s.get('skipped'))} skipped for other jobs; "
              + ", ".join(f"{k} {v}" for k, v in sorted(total.items()))]
     last = runs[-1].get("idle") or {}
     for who, m in sorted(last.items()):
@@ -198,6 +208,7 @@ class Soak:
         self.stop_early = ""
         self.expected = set()   # processes this slice restarts itself
         self.session = None
+        self.pending = ""       # file: see remember()
 
     # ---- small helpers ----
 
@@ -470,6 +481,42 @@ class Soak:
                 self.fail(f"{act.__name__}: {type(e).__name__}: {e}")
                 time.sleep(5)
 
+    # ---- versions: a slice cut off between a rollback and its update must not leave the cluster on the old one ----
+
+    def remember(self, node, version, st):
+        """Notes what to go back to before a rollback: node is an id, or "" for the controller."""
+        with open(self.pending, "w") as f:
+            json.dump({"node": node, "version": version, "hold": (st.get("github_updates") or {}).get("hold", "")}, f)
+
+    def put_back(self):
+        """Finishes a rollback that was cut off, or this slice's own. True when nothing is left to do."""
+        try:
+            with open(self.pending) as f:
+                want = json.load(f)
+        except FileNotFoundError:
+            return True
+        except ValueError:
+            want = {}
+        node, version, st = want.get("node"), want.get("version"), self.state() or {}
+        if version and not self.on_version(node, version, 1, newer=True):
+            if not any(version_key(r.get("version")) >= version_key(version) for r in st.get("releases") or []):
+                self.fail(f"the cluster should go back to {version} after a rollback, but the controller no longer holds that release")
+                os.remove(self.pending)
+                return True
+            res = [0, None]
+
+            def ask():
+                res[0], res[1] = self.call("POST", f"/api/nodes/{node}/update" if node else "/api/controller/update", {}, timeout=60)
+                return res[0] == 200
+            if not self.until(ask, 180, 5) or not self.on_version(node, version, newer=True):
+                self.fail(f"{'the node' if node else 'the controller'} did not get back to {version} ({res[0]}: {str(res[1])[:160]})")
+                return False
+        # A rollback stops automatic installs of the version it left; put that back as it was.
+        if self.call("POST", "/api/github-updates/hold", {"version": want.get("hold", "")})[0] != 200:
+            return False
+        os.remove(self.pending)
+        return True
+
     # ---- breaks ----
 
     def do_break(self, name):
@@ -500,6 +547,9 @@ class Soak:
             elif name == "node-rollback":
                 self.expected.add(who)
                 self.switch_node(nid, n)
+            elif name == "update":
+                if not self.update_all(st):
+                    self.lab.say("skip", "update: nothing newer than what runs now")
             elif name == "ctl-rollback":
                 self.expected.add("controller")
                 self.switch_controller(st)
@@ -524,34 +574,54 @@ class Soak:
             return n and n.get("online") and not n.get("restarting") and (not model or hb.get("loaded_model") == model and hb.get("inference_ready"))
         return self.until(ok, secs, 3)
 
-    def on_version(self, nid, want, secs=600):
-        """Waits for the controller (nid "") or a node to run `want`."""
+    def on_version(self, nid, want, secs=600, newer=False):
+        """Waits for the controller (nid "") or a node to run `want`, or with newer also anything above it."""
+        def good(v):
+            return v == want or newer and bool(v) and version_key(v) >= version_key(want)
+
         def ok():
             st = self.state() or {}
             if not nid:
-                return st.get("version") == want
-            return any(n["id"] == nid and n.get("online") and (n.get("hello") or {}).get("agent_version") == want for n in st.get("nodes") or [])
+                return good(st.get("version"))
+            return any(n["id"] == nid and n.get("online") and good((n.get("hello") or {}).get("agent_version")) for n in st.get("nodes") or [])
         return self.until(ok, secs, 3)
+
+    def update_all(self, st):
+        """Updates everything to the newest release, as the Updates bar does. False when there is nothing newer."""
+        self.call("POST", "/api/github-updates/check", {}, timeout=120)
+        st = self.until(lambda: (lambda s: s if s and (s.get("controller_update_to") or any(n.get("update_to") for n in s.get("nodes") or [])) else None)(self.state()), 180, 5)
+        if not st:
+            return False
+        want = max([r.get("version") for r in st.get("releases") or [] if r.get("platform") == st.get("platform")] or [st["version"]], key=version_key)
+        self.lab.say("info", f"update: everything from {st['version']} to {want}")
+        self.expected.update(["controller"] + ["node " + (n.get("name") or "") for n in st["nodes"]])
+        if self.post("/api/update-everything", "update"):
+            for nid in [n["id"] for n in st["nodes"] if n.get("online")] + [""]:
+                if not self.on_version(nid, want, 900, newer=True):
+                    self.fail(f"update: {'a node' if nid else 'the controller'} was not on {want} after 15 minutes")
+                    return True
+            self.count("updates of everything")
+        return True
 
     def switch_node(self, nid, n):
         now, back = (n.get("hello") or {}).get("agent_version"), (n.get("hello") or {}).get("rollback_to")
         if not back:
             self.lab.say("skip", "node-rollback: no older version is kept on the node")
             return
-        # Commands must be finished first or the controller refuses (409), so ask again for a while.
-        for action, want in (("rollback", back), ("update", now)):
-            res = [0, None]
+        self.remember(nid, now, self.state() or {})
+        res = [0, None]
 
-            def ask():
-                res[0], res[1] = self.call("POST", f"/api/nodes/{nid}/{action}", {}, timeout=60)
-                return res[0] == 200
-            if not self.until(ask, 180, 5):
-                self.fail(f"node {action} to {want} was refused for 3 minutes ({res[0]}: {str(res[1])[:160]})")
-                return
-            if not self.on_version(nid, want):
-                self.fail(f"the node was not on {want} 10 minutes after its {action}")
-                return
-            self.count(f"node {action}s")
+        def ask():  # commands must have finished first or the controller refuses (409), so ask again for a while
+            res[0], res[1] = self.call("POST", f"/api/nodes/{nid}/rollback", {}, timeout=60)
+            return res[0] == 200
+        if not self.until(ask, 180, 5):
+            self.fail(f"node rollback to {back} was refused for 3 minutes ({res[0]}: {str(res[1])[:160]})")
+        elif not self.on_version(nid, back):
+            self.fail(f"the node was not on {back} 10 minutes after its rollback")
+        else:
+            self.count("node rollbacks")
+        if self.put_back():
+            self.count("node updates")
 
     def switch_controller(self, st):
         now, back = st.get("version"), st.get("controller_rollback_to")
@@ -561,21 +631,16 @@ class Soak:
         if st.get("transfers"):
             self.lab.say("skip", "ctl-rollback: files are moving; a restart would cut them off")
             return
-        hold = (st.get("github_updates") or {}).get("hold", "")
+        self.remember("", now, st)
         if not self.post("/api/controller/rollback", "ctl-rollback"):
             return
         if not self.on_version("", back):
             self.fail(f"the controller was not on {back} 10 minutes after its rollback")
-            return
-        self.count("controller rollbacks")
-        time.sleep(20)  # let the nodes reconnect to the old version for a moment, with chats running
-        self.post("/api/controller/update", "ctl-rollback")
-        if not self.on_version("", now):
-            self.fail(f"the controller was not on {now} again 10 minutes after its update")
-            return
-        self.count("controller updates")
-        # A rollback stops automatic installs of the version it left; put that back as it was.
-        self.call("POST", "/api/github-updates/hold", {"version": hold})
+        else:
+            self.count("controller rollbacks")
+            time.sleep(20)  # let the nodes reconnect to the old version for a moment, with chats running
+        if self.put_back():
+            self.count("controller updates")
 
     # ---- readings and checks ----
 
@@ -620,10 +685,14 @@ class Soak:
         ok, lost = {}, []
         for cid, want in kept.items():
             code, ch = self.call("GET", f"/api/chats/{cid}")
-            if code == 0:
-                code, ch = self.call("GET", f"/api/chats/{cid}")
             if code != 200:
+                time.sleep(10)
+                code, ch = self.call("GET", f"/api/chats/{cid}")
+            if code == 404:
                 lost.append(cid)
+            elif code != 200:
+                self.fail(f"kept chat {cid} could not be read ({code}); looking again in the next slice")
+                ok[cid] = want
             elif chat_text(ch) != want:
                 self.fail(f"kept chat {cid} changed: it had {len(want)} characters, now {len(chat_text(ch))}")
             else:
@@ -684,7 +753,7 @@ class Soak:
         for note in map(str, st.get("recovered") or []):
             if note in seen:  # shown until someone dismisses it
                 continue
-            seen.add(note)
+            seen.setdefault(note)
             self.fail(f"the controller repaired something at its last start: {note[:200]}")
 
     def sign_in(self):
@@ -705,7 +774,7 @@ class Soak:
             return r.read()
 
     def check_logs(self, seen):
-        """Crashes in the logs that no earlier slice reported. `seen` holds a line's text and is added to."""
+        """Crashes in the logs that no earlier slice reported. `seen` (text, oldest first) is added to."""
         if not self.session:
             return
         try:
@@ -716,12 +785,12 @@ class Soak:
             return
         for f in z.namelist():
             if os.path.basename(f).startswith("freeze-") and f not in seen:
-                seen.add(f)
+                seen.setdefault(f)
                 self.fail(f"the controller froze and restarted itself: {f}")
             elif f.endswith(".log"):
                 for line in bad_log_lines(z.read(f).decode(errors="replace")):
                     if line not in seen:
-                        seen.add(line)
+                        seen.setdefault(line)
                         self.fail(f"{f}: {line}")
 
     # ---- giving way ----
@@ -730,10 +799,10 @@ class Soak:
         base, tok, own = (os.environ.get("OUTPOST_SOAK_ACTIONS_" + k, "") for k in ("URL", "TOKEN", "RUN"))
         if not base or not tok:
             return ""
-        req = urllib.request.Request(f"{base}/actions/runs?status=queued&limit=50", headers={"Authorization": "token " + tok})
+        req = urllib.request.Request(f"{base}/actions/jobs?status=queued&limit=50", headers={"Authorization": "token " + tok})
         try:
             with urllib.request.urlopen(req, timeout=15) as r:
-                return others_waiting((json.load(r) or {}).get("workflow_runs") or [], own)
+                return others_waiting((json.load(r) or {}).get("jobs") or [], own)
         except (urllib.error.URLError, OSError, ValueError) as e:
             if not getattr(self, "told", False):
                 self.told = True
@@ -774,27 +843,39 @@ def run(path):
     old = load_state(path)
     last = next((s for s in reversed(old) if "counts" in s), {})
     s = Soak(lab)
+    s.pending = path + ".pending"
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     why = s.waiting()
     if why:
         lab.say("info", f"giving way before starting: {why}")
+        save(path, old, {"at": time.time(), "skipped": why})
+        # A queue that never empties would otherwise stop the soak without anyone noticing.
+        idle_h = (time.time() - last["at"]) / 3600 if last else 0
+        if idle_h > 24:
+            lab.say("FAIL", f"no slice has run for {idle_h:.0f} hours: every one gave way")
+            return 1
         return 0
     t0 = time.time()
     minutes = number("OUTPOST_SOAK_MINUTES", 20)
     st = s.until(s.state, 60, 5)
     if not st:
         s.fail("the controller does not answer")
-        return finish(path, s, {"at": t0, "counts": {}, "idle": {}, "kept": last.get("kept") or {}, "seen": last.get("seen") or []})
+        return finish(path, s, {"at": t0, "counts": {}, "idle": {}, **{k: last[k] for k in ("kept", "seen", "turn", "version") if k in last}}, old)
     rough = rough_now(t0)
     lab.say("info", f"{'rough' if rough else 'steady'} slice of {minutes:g} min on controller {st.get('version')}, "
                     f"{len(st.get('nodes') or [])} node(s)")
-    kept, seen = last.get("kept") or {}, set(last.get("seen") or [])
+    kept, seen = last.get("kept") or {}, dict.fromkeys(last.get("seen") or [])
+    if os.path.exists(s.pending):
+        lab.say("info", "the last slice was cut off after a rollback; going back to the newer version first")
+        s.expected.update(["controller"] + ["node " + (n.get("name") or "") for n in st.get("nodes") or []])
+        s.put_back()
     s.sweep(set(kept))
     idle = s.read_idle()
     if not idle:
         lab.say("warn", "this version does not report its own memory and goroutines (GET /metrics), so no leak can be seen")
-    version = st.get("version")
+    version = (s.state() or st).get("version")
     if last.get("version") == version:
-        for who in restarted(last.get("after") or {}, idle, set()):
+        for who in restarted(last.get("after") or {}, idle, s.expected):
             s.fail(f"{who} restarted by itself between two slices")
     s.sign_in()
     kept = s.check_canaries(kept)
@@ -830,17 +911,25 @@ def run(path):
             pass
     now = s.state() or {}
     return finish(path, s, {"at": t0, "minutes": round((time.time() - t0) / 60, 1), "mode": "rough" if rough else "steady", "version": now.get("version") or version,
-                            "gave_way": s.stop_early, "counts": s.counts, "idle": idle, "after": after or idle, "size": s.size(), "turn": turn,
-                            "kept": kept, "seen": sorted(seen)[-200:]}, old)
+                            "gave_way": s.stop_early, "counts": s.counts, "idle": idle, "after": after, "size": s.size(), "turn": turn,
+                            "kept": kept, "seen": list(seen)[-300:]}, old)
 
 
-def finish(path, s, rec, old=()):
+def finish(path, s, rec, old):
     rec["failures"] = s.failures
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "a") as f:
-        f.write(json.dumps(rec) + "\n")
-    # The kept chats' text is only needed from the newest line, so the file stays small.
+    save(path, old, rec)
     return report([*old, rec])
+
+
+def save(path, old, rec):
+    """Writes the history with this slice at the end. The kept chats and the reported log lines are needed only from the
+    newest full slice, so older lines drop them."""
+    full = "counts" in rec
+    with open(path + ".new", "w") as f:
+        for s in old:
+            f.write(json.dumps({k: v for k, v in s.items() if not full or k not in ("kept", "seen")}) + "\n")
+        f.write(json.dumps(rec) + "\n")
+    os.replace(path + ".new", path)
 
 
 def report(slices):
