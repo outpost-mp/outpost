@@ -28,6 +28,8 @@ each prompt it measured, so the output says which prompts changed since.
         python3 testing/prompt_eval.py [tools|planner|edit|worker|review|memory|all] [--model ID] [--save-baseline]
     python3 testing/prompt_eval.py --save-baseline --from prompt-scores.json   # keep the scores a lab run wrote
 
+A call the cluster lost (node offline, nothing free) is tried three times; if it stays lost, that probe has no score and
+the run fails, so a dropped node never reads as a worse prompt.
 Without --model it scores every chat model a node has loaded (/v1/models). Environment: OUTPOST_LAB_URL,
 OUTPOST_LAB_TOKEN (chat access; never printed), OUTPOST_LAB_FINGERPRINT (certificate SHA-256; required for https,
 or OUTPOST_LAB_INSECURE=1 on a throwaway rig), OUTPOST_LAB_MODEL (same as --model), OUTPOST_LAB_TIMEOUT (seconds per
@@ -64,6 +66,29 @@ def shipped():
 
 def _jsonl(name):
     return [json.loads(line) for line in open(os.path.join(PROMPTS, name)) if line.strip()]
+
+
+class NotScored(Exception):
+    """The cluster, not the model, failed a call (a node dropped, nothing free): the probe has no fair score."""
+
+
+LOST = re.compile(r"HTTP (0|429|502|503|504)\b")
+
+
+def steady(chat, say, tries=3, wait=45):
+    """Repeat a call the cluster lost, so a node that drops for a minute is not scored as a wrong answer. A call that
+    timed out or was refused for its content is returned as it is and counts as a miss."""
+    def call(body):
+        for n in range(tries):
+            res = chat(body)
+            err = str(res.get("error") or "")
+            if not LOST.search(err) or "timed out" in err:
+                return res
+            say(f"call lost ({err[:160]}), try {n + 1} of {tries}")
+            if n + 1 < tries:
+                time.sleep(wait)
+        raise NotScored(err[:160])
+    return call
 
 
 def _msg(res):
@@ -405,7 +430,7 @@ def save_baseline(results):
     for model, scores in results.items():
         entry = saved.get(model, {})
         entry.update({k: v for k, v in scores.items() if not k.startswith("_")})
-        entry["_prompts"] = {**entry.get("_prompts", {}), **(scores.get("_prompts") or prompt_hashes())}
+        entry["_prompts"] = {**entry.get("_prompts", {}), **scores.get("_prompts", {})}
         entry["_saved"] = scores.get("_saved") or time.strftime("%Y-%m-%d")
         saved[model] = dict(sorted(entry.items()))
     with open(BASELINE, "w") as f:
@@ -460,9 +485,9 @@ def http_chat(base, token, ctx, timeout, nothink=False):
             with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
-            return {"error": f"HTTP {e.code}"}
+            return {"error": f"HTTP {e.code}: {e.read()[:160].decode(errors='replace')}"}
         except (urllib.error.URLError, OSError, ValueError) as e:
-            return {"error": str(e)}
+            return {"error": f"HTTP 0: {e}"}
     return chat
 
 
@@ -499,15 +524,20 @@ def main():
         if not models:
             print("no chat model is loaded on any node", file=sys.stderr)
             return 2
-    results, drops = {}, []
+    results, drops, lost = {}, [], []
     for model in models:
         print(f"\n== {model}")
-        score = {}
+        score, done = {}, []
         for name, fn in PROBES.items():
             if mode not in ("all", name):
                 continue
             say = lambda s: print("  " + s, flush=True)
-            score.update(fn(chat, model, say, text_tools="--text-tools" in flags) if name == "tools" else fn(chat, model, say))
+            call = steady(chat, say)
+            try:
+                score.update(fn(call, model, say, text_tools="--text-tools" in flags) if name == "tools" else fn(call, model, say))
+                done.append(name)
+            except NotScored as e:
+                lost.append(f"{model}: {name}: {e}")
         print(f"\n{'metric':34} {'score':>7}")
         for k, v in score.items():
             print(f"{k:34} {v:>7}")
@@ -515,15 +545,17 @@ def main():
         for n in notes:
             print("note: " + n)
         drops += d
-        results[model] = dict(score, _prompts=prompt_hashes(None if mode == "all" else mode))
+        results[model] = dict(score, _prompts={k: h for name in done for k, h in prompt_hashes(name).items()})
+    if lost:
+        print("\nNOT SCORED, the cluster lost the calls:\n  " + "\n  ".join(lost))
     if "--save-baseline" in flags:
-        save_baseline(results)
-        print(f"\nsaved as the baseline for {', '.join(results)}")
-        return 0
+        save_baseline({m: v for m, v in results.items() if v["_prompts"]})
+        print("\nsaved the scores above as the baseline")
+        return 1 if lost else 0
     if drops:
         print("\nDROPPED more than 5 points against the baseline:\n  " + "\n  ".join(drops))
         return 1
-    return 0
+    return 1 if lost else 0
 
 
 if __name__ == "__main__":
