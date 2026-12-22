@@ -93,7 +93,7 @@ RAM and VRAM. Helpers lend memory through llama.cpp's RPC mode:
   connection pinned to the helper's certificate, and must present a token the controller made for that
   pool. No extra port opens, so nothing needs a new firewall rule.
 - **Older nodes are refused:** pooling is TLS-only. If the main node or a helper is too old to do TLS,
-  the load fails with "update <node> to pool memory" and nothing is started. Update that node first.
+  the load fails with "<node> runs an older Outpost that cannot pool memory" and nothing is started. Update that node first.
   A pool still opens no extra port, and with pooling off no node starts the RPC server.
 - Pools come back on their own: if a helper or the main node restarts or reboots, the controller
   loads the pooled model again once everyone is online (usually within 15 seconds).

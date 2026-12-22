@@ -62,7 +62,7 @@ func recordPoolNode(t *testing.T, c *Controller, id string) func() []string {
 }
 
 // When the pool keeper starts a pool again, and when it leaves it alone. The model is not in the library here,
-// so a try ends at once with "unavailable" and shows as a failed load.
+// so a try ends at once with "no longer in the library" and shows as a failed load.
 func TestPoolKeeperDecides(t *testing.T) {
 	running := func(c *Controller) {
 		c.lastHB["a"] = &Heartbeat{LoadedModel: "m", InferenceRdy: true}
@@ -117,7 +117,7 @@ func TestPoolKeeperDecides(t *testing.T) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			st := c.opResultLocked("a", "model.load", "m")
-			return c.pipelines["a"] == nil && st != nil && st.State == "failed" && strings.Contains(st.Error, "unavailable")
+			return c.pipelines["a"] == nil && st != nil && st.State == "failed" && strings.Contains(st.Error, "no longer in the library")
 		})
 		if stale {
 			t.Errorf("%s: the pool is still marked as needing a new start", tc.name)
@@ -140,7 +140,7 @@ func TestPoolKeeperSaysOnceThatAMemberIsTooOld(t *testing.T) {
 		return st.Error
 	}
 	c.poolKeeperPass(last, warned)
-	if said() != "update node-b to pool memory" || !last["a"].IsZero() {
+	if said() != "node-b runs an older Outpost that cannot pool memory: update it on the Nodes page first" || !last["a"].IsZero() {
 		t.Fatalf("said %q, last try %v", said(), last["a"])
 	}
 	c.mu.Lock()
@@ -178,8 +178,8 @@ func TestCheckPoolRefusals(t *testing.T) {
 		{"a node that runs a pool", "d", []string{"a"}, nil, "node-a runs its own pool"},
 		{"a helper of another", "d", []string{"b"}, nil, "node-b already lends its memory to node-a"},
 		{"a main node that lends", "b", nil, nil, "this node lends its memory to node-a"},
-		{"a helper that is too old", "a", []string{"d"}, func(c *Controller) { c.nodes["d"].Hello.Peer.Stream = false }, "update node-d"},
-		{"a main node that is too old", "a", []string{"d"}, func(c *Controller) { c.nodes["a"].Hello.Peer.Port = 0 }, "update node-a"},
+		{"a helper that is too old", "a", []string{"d"}, func(c *Controller) { c.nodes["d"].Hello.Peer.Stream = false }, "node-d runs an older Outpost"},
+		{"a main node that is too old", "a", []string{"d"}, func(c *Controller) { c.nodes["a"].Hello.Peer.Port = 0 }, "node-a runs an older Outpost"},
 	} {
 		c := gapPool(t)
 		if tc.set != nil {
@@ -274,13 +274,13 @@ func TestPoolBuildChoice(t *testing.T) {
 	if got, err := pick(); err != nil || got != "b200" {
 		t.Errorf("offline: %q %v", got, err)
 	}
-	if _, err := pick(win); err == nil || !strings.Contains(err.Error(), "no common build on the controller") {
+	if _, err := pick(win); err == nil || !strings.Contains(err.Error(), "keeps no build that fits the whole pool") {
 		t.Errorf("offline, with no copy for Windows: %v", err)
 	}
 	if _, err := pick(win, func(c *Controller) {
 		v, _ := nodeVariant(c.nodes["b"].Hello)
 		c.runtimes[v] = &RuntimeRec{Build: "b199"}
-	}); err == nil || !strings.Contains(err.Error(), "no common build on the controller") {
+	}); err == nil || !strings.Contains(err.Error(), "keeps no build that fits the whole pool") {
 		t.Errorf("offline, two different copies: %v", err)
 	}
 }
@@ -298,8 +298,8 @@ func TestStartHelpersRefusals(t *testing.T) {
 	}{
 		"main offline":    {func(c *Controller) { delete(c.conns, "a") }, "main node is offline"},
 		"helper offline":  {func(c *Controller) { delete(c.conns, "b") }, "node-b is offline"},
-		"helper too old":  {func(c *Controller) { c.nodes["b"].Hello.Peer = nil }, "update node-b to pool memory"},
-		"main is too old": {func(c *Controller) { c.nodes["a"].Hello.Peer = nil }, "update node-a to pool memory"},
+		"helper too old":  {func(c *Controller) { c.nodes["b"].Hello.Peer = nil }, "node-b runs an older Outpost"},
+		"main is too old": {func(c *Controller) { c.nodes["a"].Hello.Peer = nil }, "node-a runs an older Outpost"},
 	} {
 		if err := start(tc.set); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
@@ -316,7 +316,7 @@ func TestStartHelpersRefusals(t *testing.T) {
 	}()
 	waitFor(t, func() bool { return slices.Contains(got(), "rpc.start") })
 	c.setNodeOp("b", OpStatus{Op: "rpc", Target: "serve", State: "ready"})
-	if err := <-done; err == nil || !strings.Contains(err.Error(), "node-b started lending but reported no address") {
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "node-b started lending memory but gave no address") {
 		t.Errorf("no address: %v", err)
 	}
 

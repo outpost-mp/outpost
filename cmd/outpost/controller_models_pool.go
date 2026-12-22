@@ -86,12 +86,12 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 	nc := c.conns[id]
 	c.mu.Unlock()
 	if nc == nil {
-		return fmt.Errorf("%s is offline", c.nodeLabel(id))
+		return fmt.Errorf("%s is offline: check that its machine is on, awake and connected, then try again", c.nodeLabel(id))
 	}
 	hello.CUDABlocked = c.cudaBlocked(id)
 	variant, _ = nodeVariant(&hello)
 	if variant == "" {
-		return fmt.Errorf("no llama.cpp build for %s/%s", hello.OS, hello.Arch)
+		return fmt.Errorf("there is no llama.cpp build for %s/%s, so this machine cannot run models: attach a model server of your own with `outpost engine attach`", hello.OS, hello.Arch)
 	}
 	// Nodes with an older glibc cannot run the newest llama.cpp builds. When the
 	// node says so, try older releases (newest first) until one runs, and remember
@@ -261,7 +261,7 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 		n := c.nodes[m]
 		if n == nil || n.Hello == nil {
 			c.mu.Unlock()
-			return "", fmt.Errorf("pool member %s is unknown or never connected", m)
+			return "", fmt.Errorf("pool member %s is unknown or never connected: start it once, or leave it out of the pool", m)
 		}
 		v, _ := nodeVariant(n.Hello)
 		if v != "" && !seen[v] {
@@ -271,7 +271,7 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 	}
 	c.mu.Unlock()
 	if len(variants) == 0 {
-		return "", errors.New("no llama.cpp build exists for the machines in this pool")
+		return "", errors.New("no llama.cpp build exists for the machines in this pool: load the model on one node instead")
 	}
 	compat := 0
 	for _, v := range variants {
@@ -291,7 +291,7 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 		for _, v := range variants {
 			rt := c.runtimes[v]
 			if rt == nil || (b != "" && rt.Build != b) {
-				return "", fmt.Errorf("cannot check llama.cpp releases (%v) and the pool has no common build on the controller", err)
+				return "", fmt.Errorf("the llama.cpp releases could not be looked up (%v) and the controller keeps no build that fits the whole pool: check its internet connection, then try again", err)
 			}
 			b = rt.Build
 		}
@@ -303,7 +303,7 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 		}
 		mixed := compat < len(variants)
 		if pin != "" && mixed {
-			return "", fmt.Errorf("the llama.cpp build held in Settings (%s) has no file for all of: %s, so these nodes cannot share a model", pin, strings.Join(variants, ", "))
+			return "", fmt.Errorf("the llama.cpp build held in Settings (%s) has no file for all of: %s, so these nodes cannot share a model: clear it under Settings → Updates, or pool other nodes", pin, strings.Join(variants, ", "))
 		}
 		return c.compatPoolBuild(ctx, rels, variants, mixed)
 	}
@@ -314,7 +314,7 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 		return sb, nil
 	}
 	if b == "" {
-		return "", fmt.Errorf("no recent llama.cpp release has builds for all of: %s", strings.Join(variants, ", "))
+		return "", fmt.Errorf("no recent llama.cpp release has builds for all of: %s. Pool nodes of the same kind, or try again after the next release", strings.Join(variants, ", "))
 	}
 	return b, nil
 }
@@ -350,7 +350,7 @@ func (c *Controller) compatPoolBuild(ctx context.Context, rels []ghRelease, vari
 		settled = slices.DeleteFunc(settled, func(s string) bool { return s == sb })
 	}
 	if b == "" {
-		return "", fmt.Errorf("no compatible llama.cpp build is published for all of: %s", strings.Join(variants, ", "))
+		return "", fmt.Errorf("no compatible llama.cpp build is published for all of: %s. Pool nodes of the same kind instead", strings.Join(variants, ", "))
 	}
 	return b, nil
 }
@@ -417,10 +417,10 @@ func (c *Controller) startHelpers(ctx context.Context, main string, helpers []st
 	old := c.poolTLSBlockerLocked(main, helpers)
 	c.mu.Unlock()
 	if mainConn == nil {
-		return nil, nil, errors.New("main node is offline")
+		return nil, nil, errors.New("the main node is offline: check that its machine is on, awake and connected, then try again")
 	}
 	if old != "" {
-		return nil, nil, fmt.Errorf("update %s to pool memory", old)
+		return nil, nil, fmt.Errorf("%s runs an older Outpost that cannot pool memory: update it on the Nodes page first", old)
 	}
 	// Each helper gets its build and starts lending on its own, side by side: one after another, a pool waited
 	// for every helper's install and start in turn. All are waited for before anything is returned, so a failed
@@ -486,14 +486,14 @@ func (c *Controller) startHelper(ctx context.Context, h string, mainHello *Hello
 	}
 	c.mu.Unlock()
 	if hc == nil {
-		return "", nil, fmt.Errorf("%s is offline", c.nodeLabel(h))
+		return "", nil, fmt.Errorf("%s is offline: check that its machine is on, awake and connected, then try again", c.nodeLabel(h))
 	}
 	if err := ctx.Err(); err != nil {
 		return "", nil, err // cancelled by an unload: send nothing more
 	}
 	c.setNodeOp(h, OpStatus{Op: "rpc", Target: "serve", State: "starting"})
 	if !poolTLSOK(mainHello, helperHello) {
-		return "", nil, fmt.Errorf("update %s to pool memory", c.nodeLabel(h))
+		return "", nil, fmt.Errorf("%s runs an older Outpost that cannot pool memory: update it on the Nodes page first", c.nodeLabel(h))
 	}
 	rs := RPCStart{Host: hostOf(hc.addr), Threads: threads, TLS: true, Token: randHex(24)}
 	peer := &RPCPeer{Addr: net.JoinHostPort(hostOf(hc.addr), strconv.Itoa(helperHello.Peer.Port)),
@@ -512,7 +512,7 @@ func (c *Controller) startHelper(ctx context.Context, h string, mainHello *Hello
 	}
 	c.mu.Unlock()
 	if ep == "" {
-		return "", nil, fmt.Errorf("%s started lending but reported no address", c.nodeLabel(h))
+		return "", nil, fmt.Errorf("%s started lending memory but gave no address to reach it: load the model again, and see its logs if it repeats", c.nodeLabel(h))
 	}
 	return "", peer, nil // a TLS helper is reached through its peer entry, not by this address
 }
@@ -536,24 +536,24 @@ func (c *Controller) checkPoolLocked(main string, pool []string) error {
 		case h == main || seen[h]:
 			return errors.New("each helper can be listed once and cannot be the main node")
 		case n == nil:
-			return fmt.Errorf("unknown node %s", h)
+			return fmt.Errorf("unknown node %s: it may have been removed, so pick the helpers again", h)
 		case c.conns[h] == nil:
-			return fmt.Errorf("%s is offline", displayName(n))
+			return fmt.Errorf("%s is offline: check that its machine is on, awake and connected, then try again", displayName(n))
 		case c.attachedLocked(h):
-			return fmt.Errorf("%s uses a model server its owner attached and cannot lend memory", displayName(n))
+			return fmt.Errorf("%s uses a model server its owner attached and cannot lend memory: pick another helper, or detach that server first", displayName(n))
 		case c.engineLocked(h):
 			return fmt.Errorf("%s is serving a vLLM model, which takes its whole graphics card; unload it first", displayName(n))
 		case len(n.Pool) > 0:
 			return fmt.Errorf("%s runs its own pool; unload it first", displayName(n))
 		}
 		if other := c.lendingToLocked(h); other != "" && other != main {
-			return fmt.Errorf("%s already lends its memory to %s", displayName(n), displayName(c.nodes[other]))
+			return fmt.Errorf("%s already lends its memory to %s: unload that model first, or pick another helper", displayName(n), displayName(c.nodes[other]))
 		}
 		seen[h] = true
 	}
 	if len(pool) > 0 {
 		if old := c.poolTLSBlockerLocked(main, pool); old != "" {
-			return fmt.Errorf("update %s to pool memory", old)
+			return fmt.Errorf("%s runs an older Outpost that cannot pool memory: update it on the Nodes page first", old)
 		}
 	}
 	return nil
@@ -638,7 +638,7 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 			// A pool saved before T2-4 with a node too old for TLS: say so once, don't retry.
 			if !tlsWarned[id] {
 				tlsWarned[id] = true
-				warn = append(warn, [3]string{id, n.LoadPrefs.Name, "update " + old + " to pool memory"})
+				warn = append(warn, [3]string{id, n.LoadPrefs.Name, old + " runs an older Outpost that cannot pool memory: update it on the Nodes page first"})
 			}
 			continue
 		}
@@ -663,8 +663,8 @@ func (c *Controller) poolKeeperPass(last map[string]time.Time, tlsWarned map[str
 				if j.ctx.Err() != nil {
 					return
 				}
-				log.Printf("pool keeper: %s: %v", c.nodeLabel(j.id), err)
-				c.setNodeOp(j.id, OpStatus{Op: "model.load", Target: j.ml.Name, State: "failed", Error: err.Error()})
+				log.Printf("the pooled model on %s did not start again: %v", c.nodeLabel(j.id), explainErr(err))
+				c.setNodeOp(j.id, OpStatus{Op: "model.load", Target: j.ml.Name, State: "failed", Error: explainErr(err)})
 			}
 		}(j)
 	}

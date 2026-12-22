@@ -96,19 +96,19 @@ func (r *rpcMgr) start(rs RPCStart) {
 	defer r.opMu.Unlock()
 	n := r.n
 	fail := func(format string, a ...any) {
-		msg := fmt.Sprintf(format, a...)
+		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("rpc: %s", msg)
 		n.opStatus("rpc", "serve", "failed", 0, 0, msg)
 	}
 	if !rs.TLS {
 		// Plain lending (an open port that checked only the caller's address) is gone: no controller
 		// since 1.0 asks for it. Refused before anything is stopped, so the node's own model stays.
-		fail("this controller asked to lend memory without TLS, which this node no longer does; update the controller")
+		fail("this controller asked to lend memory without TLS, which this node no longer does: update the controller")
 		return
 	}
 	rt := n.currentRuntime()
 	if rt == nil {
-		fail("llama.cpp is not installed on this node yet")
+		fail("llama.cpp is not installed on this node yet: loading a model from the Models page installs it")
 		return
 	}
 	dir := filepath.Dir(rt.ServerPath)
@@ -120,7 +120,7 @@ func (r *rpcMgr) start(rs RPCStart) {
 		}
 	}
 	if bin == "" {
-		fail("this llama.cpp build has no RPC server")
+		fail("this llama.cpp build has no RPC server, so this node cannot lend memory: hold another build under Settings → Updates")
 		return
 	}
 	// Lending memory replaces this node's own model.
@@ -148,7 +148,7 @@ func (r *rpcMgr) launch(bin string, cfg rpcConfig, restarts, wantGen int) error 
 		}
 	}
 	if local == 0 {
-		return fmt.Errorf("no free local port for the RPC server")
+		return fmt.Errorf("no free local port for the RPC server: restart Outpost on this node, then load the model again")
 	}
 	args := []string{"-H", "127.0.0.1", "-p", strconv.Itoa(local), "-t", strconv.Itoa(cfg.Threads), "-c"}
 	cmd := exec.Command(bin, args...)
@@ -244,7 +244,7 @@ func (r *rpcMgr) launch(bin string, cfg rpcConfig, restarts, wantGen int) error 
 				return
 			}
 			if e := r.launch(bin, cfg, restarts+1, gen); e != nil && !errors.Is(e, errRPCSuperseded) {
-				log.Printf("RPC server restart failed: %v", e)
+				log.Printf("the RPC server did not start again, so this node lends no memory now: %v", e)
 			}
 		}
 		r.n.pushHeartbeat()
@@ -350,7 +350,7 @@ const poolTokenTTL = 24 * time.Hour
 func (r *rpcMgr) startTLS(bin string, rs RPCStart, wantGen int) {
 	n := r.n
 	fail := func(format string, a ...any) {
-		msg := fmt.Sprintf(format, a...)
+		msg := advised(fmt.Sprintf(format, a...))
 		log.Printf("rpc: %s", msg)
 		n.opStatus("rpc", "serve", "failed", 0, 0, msg)
 	}
@@ -358,7 +358,7 @@ func (r *rpcMgr) startTLS(bin string, rs RPCStart, wantGen int) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	if rs.Token == "" || n.peerInfo() == nil {
-		fail("this node's peer server is not running, so it cannot lend memory over TLS")
+		fail("this node's peer server is not running, so it cannot lend memory: check that port 8444 is free there and restart Outpost on it")
 		return
 	}
 	threads := rs.Threads
