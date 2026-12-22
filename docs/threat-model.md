@@ -116,5 +116,5 @@ reports it on every run.
 On a real two-machine cluster the same day (before and after the fixes): the build from before them showed both gaps
 live (a write with a foreign `Origin` reached another account's memory), and the fixed build refused them. That run
 also showed that on a cluster with no cloud key, an account without the paid permission that asked for a cloud planner
-was told 409 (no key) instead of 403; no task started, but the answer told it whether a key is saved, so the permission
-is now checked first. Not tried there: forged job reports (no node on that cluster ran commands).
+was told 409 (no key) instead of 403; no task started, but the answer told it whether a key is saved, so for a request
+that names a cloud planner the permission is now checked first. Not tried there: forged job reports (no node on that cluster ran commands).
