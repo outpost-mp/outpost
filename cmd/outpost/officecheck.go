@@ -150,7 +150,7 @@ func officeWalkText(f *zip.File, total *int, visit func(stack []string, t xml.St
 	budget := int64(max(0, min(officeCheckPart, officeCheckTotal-*total)))
 	lr := &io.LimitedReader{R: rc, N: budget + 1}
 	defer func() { *total += int(budget + 1 - lr.N) }()
-	dec := xml.NewDecoder(lr)
+	dec := newXMLWalker(lr)
 	dec.Strict = true
 	var stack []string
 	roots := 0

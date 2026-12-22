@@ -193,7 +193,7 @@ func odpText(data []byte) (string, int, error) {
 	if err != nil {
 		return "", 0, errors.New("not an OpenDocument presentation (content.xml is missing)")
 	}
-	dec := xml.NewDecoder(bytes.NewReader(part))
+	dec := newXMLWalker(bytes.NewReader(part))
 	dec.Strict = false
 	var b strings.Builder
 	depth, slides := 0, 0
@@ -694,7 +694,7 @@ func odsText(data []byte) (string, int, error) {
 		}
 		return n
 	}
-	dec := xml.NewDecoder(bytes.NewReader(part))
+	dec := newXMLWalker(bytes.NewReader(part))
 	dec.Strict = false
 	var b strings.Builder
 	var row []string

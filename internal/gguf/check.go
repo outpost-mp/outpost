@@ -23,7 +23,7 @@ const chatTemplateMax = 64 << 10
 // disk, or 0 when it is not known (a header read over the network), which skips the length check.
 // It never fails: an unreadable file is itself a warning.
 func Check(r io.Reader, size int64) []string {
-	h, err := readHeader(io.LimitReader(r, 256<<20), true)
+	h, err := readHeader(io.LimitReader(r, maxHeaderBytes), true)
 	if err != nil {
 		return []string{fmt.Sprintf("Its GGUF header could not be read (%v), so llama.cpp will likely refuse it.", strings.TrimPrefix(err.Error(), "gguf header: "))}
 	}
