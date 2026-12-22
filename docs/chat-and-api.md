@@ -452,7 +452,7 @@ An AI agent can use the cluster as its model backend, so the computing happens o
 **Continuing an answer.** A client can skip resending its history: put the `id` of an earlier chat answer in
 `previous_response_id` and send only the new messages. Outpost puts the saved conversation in front (a system
 message in the new request replaces the saved one). Conversations are kept in the controller's memory only, for 24 hours
-and for the newest 200 answers, and only the token's owner can continue them, so after a restart or a long pause the
+and for the newest 200 answers or 256 MiB of text and pictures in all (the oldest go first), and only the token's owner can continue them, so after a restart or a long pause the
 answer is a 404 (`previous_response_id is unknown or has expired`) and the client sends the whole conversation
 again. `"store": false` keeps a request out. Every answer, with or without this, also carries a `timings` block
 (`prompt_tokens`, `cached_tokens`, `completion_tokens`, `tokens_per_second`; in a stream it is on the last chunk).
