@@ -103,6 +103,16 @@ func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress
 			have = 0
 		}
 	}
+	if wantBytes > 0 && have == wantBytes {
+		// Everything arrived earlier but the rename did not happen (the node was stopped just then).
+		// Asking for the rest would get "416 Range Not Satisfiable", so finish here.
+		if wantSHA == "" || strings.EqualFold(hex.EncodeToString(h.Sum(nil)), wantSHA) {
+			return os.Rename(part, dst)
+		}
+		os.Remove(part) // whole but wrong: fetch it again from the start
+		h.Reset()
+		have = 0
+	}
 	// If the controller goes silent without closing the connection (powered off,
 	// a dropped network path), no read would ever return. Drop the request after
 	// downloadStallTimeout without data; the .part stays for the next try.
@@ -136,7 +146,6 @@ func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress
 			h.Reset()
 			have = 0
 		}
-	case resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && have == wantBytes:
 	default:
 		return fmt.Errorf("controller returned %s", resp.Status)
 	}
@@ -153,29 +162,27 @@ func (n *Node) fetchFile(urlPath, dst, wantSHA string, wantBytes int64, progress
 	done := have
 	last := time.Now()
 	buf := make([]byte, 1<<20)
-	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
-		for {
-			k, rerr := resp.Body.Read(buf)
-			if k > 0 {
-				stall.Reset(downloadStallTimeout)
-				if _, werr := f.Write(buf[:k]); werr != nil {
-					f.Close()
-					return werr
-				}
-				h.Write(buf[:k])
-				done += int64(k)
-				if progress != nil && time.Since(last) > 2*time.Second {
-					progress(done)
-					last = time.Now()
-				}
-			}
-			if rerr == io.EOF {
-				break
-			}
-			if rerr != nil {
+	for {
+		k, rerr := resp.Body.Read(buf)
+		if k > 0 {
+			stall.Reset(downloadStallTimeout)
+			if _, werr := f.Write(buf[:k]); werr != nil {
 				f.Close()
-				return why(rerr) // keep .part for resume
+				return werr
 			}
+			h.Write(buf[:k])
+			done += int64(k)
+			if progress != nil && time.Since(last) > 2*time.Second {
+				progress(done)
+				last = time.Now()
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			f.Close()
+			return why(rerr) // keep .part for resume
 		}
 	}
 	if err := f.Close(); err != nil {
