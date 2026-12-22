@@ -218,11 +218,12 @@ async def main():
             await pg.evaluate("location.hash = '#/nodes'"); await pg.wait_for_selector(".nv-row"); await pg.wait_for_timeout(300)
             box = await pg.locator('#nodes [data-act="node-detail"]:is(button)').first.bounding_box()
             await pg.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2); await pg.mouse.down()
-            await pg.evaluate("() => { state.nodes[0].heartbeat.cpu_pct = 71; renderNodes(); }"); await pg.mouse.up(); await pg.wait_for_timeout(300)
+            await pg.evaluate("() => { applyPushed = () => {}; state.nodes[0].heartbeat.cpu_pct = 71; renderNodes(); }"); await pg.mouse.up(); await pg.wait_for_timeout(300)
             if await pg.locator("#node-drawer.hidden").count():
                 bad("mouse", "a click is lost when the list redraws while the button is pressed")
             if not await pg.locator("#nodes .w71").count():
                 bad("mouse", "the redraw that waited for the click never came")
+            await pg.reload(); await pg.wait_for_selector("#side", state="attached")  # state pushes, held above so that none hides the redraw, are back
             # a setting changed while the page reloads the saved values keeps the change
             await pg.evaluate("location.hash = '#/settings'"); await pg.wait_for_selector("#set-nav a[data-sec=upd]"); await pg.wait_for_timeout(600)
             await pg.click("#set-nav a[data-sec=upd]")
