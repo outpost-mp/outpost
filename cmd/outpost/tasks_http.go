@@ -833,9 +833,9 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "no such task"})
 		return
 	}
-	if req.Planner != "" && t != nil {
+	if req.Planner != "" {
 		t.mu.Lock()
-		orModel := t.ORModel
+		orModel, owner := t.ORModel, t.Owner
 		t.mu.Unlock()
 		if orModel == "" {
 			c.mu.Lock()
@@ -846,21 +846,35 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
 		}
-	}
-	t.mu.Lock()
-	if req.CapUSD > 0 {
-		t.CapUSD = req.CapUSD
-	}
-	if req.Planner != "" {
-		t.Planner = req.Planner
-		if req.Planner == "openrouter" && t.ORModel == "" {
-			c.mu.Lock()
-			t.ORModel = c.settings.OpenRouterModel
-			c.mu.Unlock()
+		// The same rule as a new task: a paid planner needs the permission, for the person asking and for
+		// the task's owner (whose task spends).
+		if isCloudPlanner(req.Planner) && !(c.userMayPay(c.me(r).ID) && c.userMayPay(owner)) {
+			writeJSON(w, 403, map[string]string{"error": "you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin"})
+			return
 		}
 	}
+	var defaultOR string
+	if req.Planner == "openrouter" {
+		c.mu.Lock()
+		defaultOR = c.settings.OpenRouterModel
+		c.mu.Unlock()
+	}
+	t.mu.Lock()
 	status, from, ch := t.Status, t.PausedFrom, t.resume
-	t.saveLocked()
+	switch status {
+	case "paused_cap", "interrupted", "failed":
+		// The cap and the planner change only when the task really resumes: a refused request changes nothing.
+		if req.CapUSD > 0 {
+			t.CapUSD = req.CapUSD
+		}
+		if req.Planner != "" {
+			t.Planner = req.Planner
+			if req.Planner == "openrouter" && t.ORModel == "" {
+				t.ORModel = defaultOR
+			}
+		}
+		t.saveLocked()
+	}
 	t.mu.Unlock()
 	switch status {
 	case "paused_cap":
