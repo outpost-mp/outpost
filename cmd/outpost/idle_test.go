@@ -278,3 +278,41 @@ func TestWorkMode(t *testing.T) {
 		}
 	}
 }
+
+// PL-3: an idle unload (and the tray's Unload now) keeps the load that was asked for, not the load with the
+// node's own additions: a measured expert cache would come back as bare --cpu-moe.
+func TestIdleUnloadKeepsTheAskedLoad(t *testing.T) {
+	for _, how := range []string{"idle", "tray"} {
+		l := idleTestMgr("m", nil)
+		l.n.dataDir = t.TempDir()
+		asked := ModelLoad{Name: "m", Ctx: 8192}
+		l.n.saveAutoload(&asked)
+		// what loadAt left in l.opts after applying a speed check's verdict and an automatic draft model
+		l.opts = ModelLoad{Name: "m", Ctx: 8192, CPUMoe: "all", MoECacheFit: true, Draft: "small", DraftPath: "/x/small.gguf", ExtraArgs: []string{"--no-kv-offload"}}
+		if how == "idle" {
+			if !l.idleCheck(time.Now()) {
+				t.Fatal("an idle model should be unloaded")
+			}
+		} else if _, err := l.unloadNow("test"); err != nil {
+			t.Fatal(err)
+		}
+		l.mu.Lock()
+		cold := l.cold
+		l.mu.Unlock()
+		if cold == nil || cold.Name != "m" || cold.Ctx != 8192 {
+			t.Fatalf("%s: cold = %+v", how, cold)
+		}
+		if cold.CPUMoe != "" || cold.MoECacheFit || cold.Draft != "" || len(cold.ExtraArgs) != 0 {
+			t.Fatalf("%s: the node's own choices would be reloaded as the person's: %+v", how, *cold)
+		}
+	}
+	// No saved request for this model (another model's file): the running load is kept, as before.
+	l := idleTestMgr("m", nil)
+	l.n.dataDir = t.TempDir()
+	l.n.saveAutoload(&ModelLoad{Name: "other"})
+	l.opts.CPUMoe = "all"
+	l.idleCheck(time.Now())
+	if l.cold == nil || l.cold.CPUMoe != "all" {
+		t.Fatalf("cold without a saved request: %+v", l.cold)
+	}
+}

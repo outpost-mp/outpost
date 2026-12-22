@@ -54,6 +54,14 @@ func (l *llamaMgr) idleCheck(now time.Time) bool {
 // called with l.mu held and releases it; finishCold then stops the process.
 func (l *llamaMgr) goCold() (string, int) {
 	ml := l.opts
+	// l.opts is the load after the node's own choices (the expert split or cache a speed check picked, an
+	// automatic draft model, a lowered context). Loaded again as it stands, those would count as the
+	// person's settings: the expert cache is dropped and the experts stay on the CPU, and nothing is tried
+	// again without them. So reload what was asked for (the saved autoload, as relockLoaded and tuning do),
+	// and the node makes its choices afresh.
+	if saved := l.n.savedAutoload(); saved != nil && saved.Name == ml.Name {
+		ml = *saved
+	}
 	l.cold = &ml // set before stopping, so a request arriving now waits and reloads
 	name, epoch := l.model, l.epoch
 	l.mu.Unlock()
