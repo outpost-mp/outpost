@@ -180,9 +180,9 @@ type Controller struct {
 	hist        map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
 	lastSeen    map[string]time.Time
 	tokens      map[string]time.Time
-	usedTok     map[string]usedToken // token id -> who used it (so the Add node dialog can move on)
-	sessions    map[string]time.Time
-	sessMeta    map[string]sessionMeta
+	usedTok     map[string]usedToken  // token id -> who used it (so the Add node dialog can move on)
+	sessions    map[sessKey]time.Time // by the hash of the cookie token (sessions.go)
+	sessMeta    map[sessKey]sessionMeta
 	apiTokens   []apiToken
 	shareMu     sync.Mutex   // shares (taskshare.go); never held while taking c.mu or a task lock
 	shares      []*TaskShare // task_shares.json
@@ -290,7 +290,7 @@ func runController(args []string) error {
 		dataDir: *data, fingerprint: fp, cert: cert,
 		nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{},
 		lastHB: map[string]*Heartbeat{}, lastSeen: map[string]time.Time{},
-		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[string]time.Time{}, sessMeta: map[string]sessionMeta{}, loginFails: map[string][]time.Time{},
+		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}, loginFails: map[string][]time.Time{},
 		jobs: map[string]*JobRec{}, updates: map[string]*UpdateStatus{},
 		waiters: map[string]chan *JobResult{}, nodeOps: map[string]*nodeOpView{},
 		pipelines: map[string]*pipeline{}, reserved: map[string]int{}, cooldown: map[string]time.Time{}, restarts: map[string]time.Time{}, poolStale: map[string]time.Time{},

@@ -78,6 +78,19 @@ class H(BaseHTTPRequestHandler):
         secs = max(0, len(wav) - 44) / 32000.0
         out = json.dumps({"choices": [{"message": {"role": "assistant", "content": "language English<asr_text>hello from the stub, %.1f seconds heard" % secs}}]}).encode()
         self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    def decide(self, body):
+        # A decision model's /v1/systemone (routedecide.py, node_decide.go): the first option that shares the word after
+        # "about the" with the owner's message, 93% sure, or 55% when the message says "maybe"; else answer_here.
+        q = body["questions"]["q"]
+        said = body["state"].split("Owner's message in the project chat: ")[-1].lower()
+        word = re.search(r"about the (\w+)", said)
+        hit = next((k for k, v in q["criteria"].items() if word and k.startswith("thread_") and word.group(1) in (v or "").lower()), None)
+        sure = 0.55 if "maybe" in said else 0.93
+        pick = hit or "answer_here"
+        rest = [k for k in q["criteria"] if k != pick]
+        probs = {pick: sure, **{k: (1 - sure) / len(rest) for k in rest}}
+        out = json.dumps({"model": body.get("model"), "answers": {"q": {"type": "choice", "choice": pick, "confidence": sure, "probabilities": probs}}}).encode()
+        self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
     def slot_file(self, body):
         # The stand-in has no KV cache: "save" writes a small marker file where the node told llama-server to, "restore" only checks it is there.
         action = self.path.split("action=")[-1]
@@ -103,6 +116,8 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         if self.path.startswith("/slots/"):
             return self.slot_file(body)  # chat caches (node_kvcache.go): save, restore or erase a slot
+        if self.path.endswith("/systemone"):
+            return self.decide(body)
         if self.path.endswith("/embeddings"):
             return self.embeddings(body)
         user = body["messages"][-1]["content"]
@@ -307,6 +322,10 @@ def agent_turn(self, body):
                 "[start research]\nHow does the Hermes AI agent framework work, and what would a replacement need?\n[/start research]")
         return
     last_user = next((m["content"] for m in reversed(body["messages"]) if m["role"] == "user"), "")
+    if "This is the project chat" in system and "routing sample" in last_user.lower():
+        # The project chat takes a follow-up for a new task, the mistake a routing model corrects (routedecide.py).
+        stream_tool_calls(self, [], "I will add that.\n\n[start task]\nAdd the install steps to the README.\n[/start task]")
+        return
     if "This is a thread of the project chat" in system:
         # A thread (projthreads.py): answer the brief in full.
         stream_tool_calls(self, [], "I read the README. It is missing an install section and a usage example.")

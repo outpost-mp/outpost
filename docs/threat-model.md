@@ -13,7 +13,7 @@ It is not a hostile multi-tenant service and must not be put on the internet.
 | Asset | Where it lives | Why it matters |
 | --- | --- | --- |
 | The machines | The controller and every node | A node runs commands as its service account. Whoever controls the controller controls every node. |
-| Secrets | On the controller: `secret.key`, encrypted cloud keys, git tokens and keys, SSH logins, HTTP API tokens, connector headers, API token hashes, sessions, node key hashes, the TLS key | Cloud spending, private repositories, other machines, sign-in |
+| Secrets | On the controller: `secret.key`, encrypted cloud keys, git tokens and keys, SSH logins, HTTP API tokens, connector headers, API token hashes, session hashes, node key hashes, the TLS key | Cloud spending, private repositories, other machines, sign-in |
 | People's work | On the controller: chats, projects, Artifacts, memory, task files | Privacy between accounts; loss through a bad update or backup |
 | Compute | GPUs and memory on nodes | Other people's jobs, endless work |
 | The update path | The GitHub repository, its CI and release files | Code that every controller and node will run |
@@ -39,7 +39,7 @@ vLLM, Go or the operating system.
 
 | Boundary | Actors | Held by | State |
 | --- | --- | --- | --- |
-| Browser to controller | A1, A7 | TLS; session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`); sign-in lockout per person and per address, also on the change-password route; first-run setup only from the LAN; strict Content-Security-Policy with no inline code; uploaded files are never served as HTML or script; requests that change something from another origin are refused before any handler (`crossSiteSessionWrite`) | Sound |
+| Browser to controller | A1, A7 | TLS; session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), stored hashed; sign-in lockout per person and per address, also on the change-password route; first-run setup only from the LAN; strict Content-Security-Policy with no inline code; uploaded files are never served as HTML or script; requests that change something from another origin are refused before any handler (`crossSiteSessionWrite`) | Sound |
 | Token to controller | A6 | Tokens stored hashed, scoped (*chat*, *images*, *mcp*, *run*, full); a full token cannot manage tokens, sessions, certificates or backups, and approves a held plan only when made for that | Sound |
 | Person to person | A2, A3 | Every item has an owner; `scopeRule` and `scopeGate` (`userdata.go`) refuse every `/api/` route not listed for plain users; another person's item answers 404; list handlers filter by owner; shared projects check a role per route (`projectshare.go`) | Sound in the code read; not yet used by a real household |
 | Person to controller machine | A2, A3 | Paths from requests go through `safeJoin` (text and resolved links); writes are temp-file-and-rename; archives skip links; git runs with an allow-listed environment, no hooks, no account keys, https and ssh only; links in a cloned repository are kept as plain files | Sound after the 2026-12-21 fix (links in cloned repositories) |
@@ -69,7 +69,6 @@ These are known and left as they are, by decision:
 - **People with *Can edit* on a project are trusted like its owner** for what its instructions and files say: their edits reach the owner's tasks and chats in that project as trusted text. Share for editing only with people you would let write your prompts.
 - **Admins are all-powerful.** An admin can reset any account through an invite link and run commands on every node.
 - **One shared model queue**, no quotas per person.
-- **Sessions are kept on the controller's disk as they are**, so whoever can read the controller's data folder can act as a signed-in person until that session ends. API tokens and node keys are stored hashed.
 - **The binaries are not code signed.**
 
 ## 6. Rules for new code

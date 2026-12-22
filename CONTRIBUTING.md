@@ -32,7 +32,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 | --- | --- |
 | `main.go`, `proto.go` | Commands and usage, TLS and fingerprint pinning, the wire types between controller and node, `const Version` (the base only; CI stamps the real one) |
 | `controller.go`, `controller_*.go` | The controller: routes (`runController`), state and persistence, node WebSocket hub (`controller_nodehub.go`), models and runtimes, updates (`controller_update.go`, `controller_ghupdate.go`), pooling, TLS swap, the one-paste installer (`controller_install.go`) |
-| `controller_auth.go`, `users.go`, `userdata.go`, `trustedproxy.go` | Sign-in, lockout, sessions, API tokens, accounts and roles. `userdata.go` decides which route a plain user may call (`scopeRule`); anything not listed there is refused |
+| `controller_auth.go`, `sessions.go`, `users.go`, `userdata.go`, `trustedproxy.go` | Sign-in, lockout, sessions, API tokens, accounts and roles. `userdata.go` decides which route a plain user may call (`scopeRule`); anything not listed there is refused |
 | `tasks*.go`, `agent*.go`, `routing.go`, `bestofn*.go` | Tasks: model, planner (`tasks_plan.go`), dispatch loop (`tasks_dispatch.go`), review, test and fix rounds, the agent tool loop, routing by node speed and model |
 | `chat*.go`, `cluster_tools.go`, `ssh_servers.go`, `ssh_chat.go`, `openai_*.go`, `anthropic_api.go`, `ollama_api.go`, `mcp_server.go` | Chat, its tools and commands, and the OpenAI, Anthropic, Ollama and MCP endpoints |
 | `projects*.go`, `project_*.go`, `attachments.go`, `stash*.go`, `memory.go` | Projects, their conversations and threads, git export, artifacts and documents, memory |

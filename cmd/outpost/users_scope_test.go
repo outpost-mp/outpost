@@ -124,8 +124,8 @@ func TestUsersCannotReachEachOthersItems(t *testing.T) {
 	c.groups = []Group{{ID: "gA", Name: "A group"}, {ID: "gB", Owner: "uB", Name: "B group"}}
 	c.users = append(c.users, &User{ID: "uB", Name: "Bea", Role: roleUser, Created: c.users[0].Created, Pw: adminRecord{Algo: "pbkdf2-sha256", Iter: 1000, Salt: "s", Hash: "h"}})
 	c.mem().list = []Memory{{ID: "mA", Text: "A fact"}, {ID: "mB", Owner: "uB", Text: "B fact"}}
-	c.sessions["sessB"] = farFuture()
-	c.sessMeta["sessB"] = sessionMeta{User: "uB"}
+	c.sessions[sessionKey("sessB")] = farFuture()
+	c.sessMeta[sessionKey("sessB")] = sessionMeta{User: "uB"}
 	mux := c.controllerRoutes()
 	h := c.scopeGate(mux)
 	call := func(method, path string) int {

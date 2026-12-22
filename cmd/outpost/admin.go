@@ -163,10 +163,7 @@ func (c *Controller) handleChangePassword(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	keep := ""
-	if ck, err := r.Cookie("outpost_session"); err == nil {
-		keep = ck.Value
-	}
+	keep := cookieSession(r)
 	c.mu.Lock()
 	for s := range c.sessions {
 		m := c.sessMeta[s].User
