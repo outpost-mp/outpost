@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from . import check, Skip
 from .live_util import need_live, new_chat, send, skill_md
 
@@ -32,13 +33,15 @@ def ui_buttons(x):
     env = {**os.environ, "OUTPOST_LAB_URL": x.lab.BASE, "OUTPOST_LAB_TOKEN": x.lab.TOKEN, "UIPASS_OWN": json.dumps(own), "UIPASS_QUIET": "1"}
     try:
         r = subprocess.run([py, "-I", script, out], env=env, timeout=LIMIT)
+    except BaseException:
+        time.sleep(65)  # the workers send nothing more once the run is gone; let a request already on its way finish
+        raise
     finally:
-        # Copies the pass made, also when it was stopped half way: each page's part file lists them.
-        for f in sorted(os.listdir(out)):
-            if f.startswith("part-") and f.endswith(".json"):
-                with open(os.path.join(out, f)) as fh:
-                    for kind, i in json.load(fh).get("made", []):
-                        x.later(lambda k=kind, i=i: x.call("DELETE", f"/api/{k}/{i}"), f"delete copy in {kind}")
+        made = os.path.join(out, "made.jsonl")
+        if os.path.exists(made):
+            with open(made) as fh:
+                for kind, i in map(json.loads, fh):
+                    x.later(lambda k=kind, i=i: x.call("DELETE", f"/api/{k}/{i}"), f"delete copy in {kind}")
     assert r.returncode == 0, f"the click-through stopped with exit code {r.returncode}"
     with open(os.path.join(out, "report.txt")) as fh:
         print(fh.read())
@@ -46,8 +49,9 @@ def ui_buttons(x):
         rep = json.load(fh)
     rows = rep["rows"] + rep["loads"]
     sent = [w for row in rows for w in row.get("writes", [])]
-    broken = [e for row in rows for e in row.get("errors", [])] + [b for row in rows for b in row.get("bad", []) if b.startswith("5")]
+    broken = [e for row in rows for e in row.get("errors", [])] + [b for row in rows for b in row.get("bad", []) if b.startswith("5") or "got no answer" in b or "did not say" in b]
     broken += [row["result"] for row in rows if str(row.get("result", "")).startswith("crawl error")]
     print(f"ui-buttons: {len(sent)} writes sent to the throwaway items, {sum(1 for w in sent if w >= '4')} refused", file=sys.stdout)
-    assert sent, "no click reached the controller: the pass did not test anything"
+    for page in own["pages"]:
+        assert any(page.split("/")[1] in w for w in sent), f"no click on {page.split('/')[0]} reached the controller: that page was not tested"
     assert not broken, f"{len(broken)} problems, first: " + " | ".join(broken[:5])

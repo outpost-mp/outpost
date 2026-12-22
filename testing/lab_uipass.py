@@ -7,7 +7,7 @@ dialogs still open, and the pass records what each click would have sent.
 With UIPASS_OWN set it is no longer read-only, but only for throwaway items: JSON {"pages": [...], "ids": [...]} names
 the pages to click through and the ids (chats, projects, skills, saved tasks) the caller made for this run. Writes to
 those items, and to copies the pass itself makes of them, go through (OWN_WRITES lists which); every other write is
-still blocked. The live lab check live.ui-buttons uses this. Ids of copies are listed under "made" in report.json.
+still blocked. The live lab check live.ui-buttons uses this. Copies are listed in <outdir>/made.jsonl as they are made.
 
 Usage (Python Playwright with Chromium; the Gitea lab workflow runs it as stage "uipass"):
   OUTPOST_URL=https://controller.example.local:8443 OUTPOST_TOKEN=<API token, full access> \
@@ -56,14 +56,31 @@ def short(u):
 MAX_CLICKS = int(os.environ.get("UIPASS_MAX_CLICKS", "300"))
 WORKERS = int(os.environ.get("UIPASS_WORKERS", "3"))
 PAGE_MINUTES = 60
+PARENT = os.getppid()  # a worker whose run was stopped stops too
 OWN = json.loads(os.environ.get("UIPASS_OWN") or "null")
-# What may be sent to an item of our own: the last part of /api/<kind>/<id>/<last>, "" for the item itself. Left out on
-# purpose: anything that answers a cluster action (prompt, command), starts a task, shares, or reaches another service.
+# What may be sent to an item of our own: (kind, last part of /api/<kind>/<id>/<last>, method) and the body fields it may
+# set. Any other field must be empty, and a query is refused, so a click cannot move our chat into someone's project,
+# change a default, let a chat pick another model, run code, or start a task. Nothing here answers a cluster action.
 OWN_WRITES = {
-    "chats": {"", "messages", "stop", "edit", "react", "regenerate", "version", "branch", "instructions", "meta", "runcode"},
-    "projects": {"", "file", "artifacts", "duplicate", "chat"},
-    "skills": {"", "enabled", "duplicate"},
-    "templates": {""},
+    ("chats", "", "DELETE"): (),
+    ("chats", "stop", "POST"): (),
+    ("chats", "edit", "POST"): ("msg_id", "text", "node"),
+    ("chats", "react", "POST"): ("msg_id", "react", "note"),
+    ("chats", "regenerate", "POST"): ("msg_id", "node"),
+    ("chats", "version", "POST"): ("msg_id", "ver"),
+    ("chats", "branch", "POST"): ("msg_id",),
+    ("chats", "instructions", "POST"): ("instructions",),
+    ("chats", "meta", "POST"): ("title", "archived"),
+    ("projects", "", "DELETE"): (),
+    ("projects", "", "POST"): ("name", "instructions", "pinned", "planner", "review", "test_command", "format_command", "agent_commands",
+                               "fix_rounds", "test_minutes", "node_label"),  # its own settings; no git field
+    ("projects", "chat", "DELETE"): (),
+    ("projects", "file", "POST"): ("path", "content"),
+    ("projects", "duplicate", "POST"): ("detach",),
+    ("skills", "", "DELETE"): (),
+    ("skills", "", "POST"): ("files", "restore", "name"),
+    ("skills", "enabled", "POST"): ("on",),
+    ("skills", "duplicate", "POST"): (),
 }
 DEPTH = int(os.environ.get("UIPASS_DEPTH", "2"))
 MODES = [("dark", "dark", 1440, 900), ("light", "light", 1440, 900), ("phone", "dark", 390, 844)]
@@ -90,7 +107,7 @@ CANDIDATES_JS = r"""
     const lab = el.getAttribute('aria-label') || el.title || '';
     const key = [el.tagName, el.id, el.dataset.act || '', el.dataset.tab || '', lab.slice(0, 40), txt, el.getAttribute('href') || ''].join('|').replace(/\d+/g, '0'); // live numbers change between reloads
     const n = (seen.get(key) || 0); seen.set(key, n + 1);
-    out.push({ sig: key + '#' + n, tag: el.tagName.toLowerCase(), id: el.id, text: txt, label: lab, side: !!el.closest('#side'), href: el.getAttribute('href') || '', target: el.getAttribute('target') || '' });
+    out.push({ sig: key + '#' + n, tag: el.tagName.toLowerCase(), id: el.id, text: txt, label: lab, side: !!el.closest('#side'), view: !!el.closest('#set-nav, [data-node-view]'), href: el.getAttribute('href') || '', target: el.getAttribute('target') || '' });
   }
   return out;
 }
@@ -142,7 +159,7 @@ class Pass:
             self.blocked.append("OFFSITE " + req.method + " " + (urlparse(u).hostname or "?"))
             return route.abort()
         self.reqs.append(req.method + " " + short(u))
-        if req.method not in ("GET", "HEAD") and self.own_write(u):
+        if req.method not in ("GET", "HEAD") and self.own_write(req):
             return self.send_own(route, req, u)
         if req.method not in ("GET", "HEAD"):
             self.blocked.append(req.method + " " + urlparse(u).path)
@@ -165,10 +182,20 @@ class Pass:
             except Exception:
                 pass
 
-    def own_write(self, u):
+    def own_write(self, req):
         """True for a write to an item this run made (UIPASS_OWN) that OWN_WRITES allows."""
-        m = re.fullmatch(r"/api/(\w+)/([\w-]+)(?:/([\w-]+))?", urlparse(u).path)
-        return bool(OWN and m and m[2] in OWN["ids"] + [i for _, i in self.made] and (m[3] or "") in OWN_WRITES.get(m[1], ()))
+        x = urlparse(req.url)
+        m = re.fullmatch(r"/api/(\w+)/([\w-]+)(?:/([\w-]+))?", x.path)
+        if not (OWN and m and m[2] in OWN["ids"] + [i for _, i in self.made]) or x.query or os.getppid() != PARENT:
+            return False
+        fields = OWN_WRITES.get((m[1], m[3] or "", req.method))
+        if fields is None:
+            return False
+        try:
+            body = json.loads(req.post_data_buffer or b"{}")
+        except ValueError:
+            return False
+        return isinstance(body, dict) and all(k in fields or not v for k, v in body.items())
 
     def send_own(self, route, req, u):
         path = urlparse(u).path
@@ -184,6 +211,8 @@ class Pass:
             try:
                 d = json.loads(body)
                 self.made.append((path.split("/")[2], d.get("id") or (d.get("skill") or {})["id"]))
+                with open(OUT + "made.jsonl", "a") as f:  # at once: whoever cleans up must know even if we are stopped now
+                    f.write(json.dumps(self.made[-1]) + "\n")
             except (ValueError, KeyError):
                 self.bad.append(f"{req.method} {path} did not say what it made")
         route.fulfill(status=status, headers=rh, body=body)
@@ -315,7 +344,7 @@ def crawl_page(p, page, report, save):
     t0 = time.time()
     info = report["pages"][page] = {"found": len(base), "clicks": 0, "dropped": 0, "seconds": 0}
     rows = report["rows"]
-    queue, last = [[c] for c in base], []
+    queue, last = [[c] for c in base], []  # a "view" switch is clicked, not followed: each view is a page of its own
     fresh = True
     while queue or last:
         if info["clicks"] >= MAX_CLICKS:
@@ -350,7 +379,7 @@ def crawl_page(p, page, report, save):
             if res == "ok" and mut == 0 and quiet:
                 row["flag"] = "no visible effect"
                 fresh = len(path) == 1  # nothing changed: the next control needs no reload
-            if len(path) <= DEPTH and (res == "ok" or res.startswith("js-click")):
+            if len(path) <= DEPTH and not c["view"] and (res == "ok" or res.startswith("js-click")):
                 new = [x for x in p.candidates() if x["sig"] not in seen and (page == "chat" or not x["side"])]
                 seen.update(x["sig"] for x in new)
                 queue += [path + [x] for x in new]
@@ -460,12 +489,11 @@ def worker(page, path):
     """Click through one page in its own process and write the rows to path."""
     args, insecure = pin()
     part = {"pages": {}, "rows": [], "session_only": []}
-    parent, p = os.getppid(), None
+    p = None
 
     def save():
-        if os.getppid() != parent:  # the run was stopped: do not go on clicking on its own
+        if os.getppid() != PARENT:  # the run was stopped: do not go on clicking on its own
             os._exit(1)
-        part["made"] = p.made if p else []
         with open(path + ".tmp", "w") as f:
             json.dump(part, f)
         os.replace(path + ".tmp", path)
@@ -496,7 +524,7 @@ def run_worker(i_page):
         with open(path) as f:
             part = json.load(f)
     except (OSError, ValueError):
-        part = {"pages": {}, "rows": [], "session_only": [], "made": []}
+        part = {"pages": {}, "rows": [], "session_only": []}
     if not part.get("done"):  # keep what it did get through
         part["rows"].append({"page": page, "result": f"crawl error: {why}, after {len(part['rows'])} clicks"})
     return part
@@ -530,7 +558,6 @@ def main():
             b.close()
         for part in parts:
             report["pages"].update(part["pages"]); report["rows"] += part["rows"]; session_only.update(part["session_only"])
-            report.setdefault("made", []).extend(part.get("made", []))
     report["session_only"] = sorted(session_only)  # 404 in the page, not a failure
     with open(OUT + "report.json", "w") as f:
         json.dump(report, f, indent=1)
