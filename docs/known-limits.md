@@ -72,7 +72,7 @@ The web UI is tested in Chromium, Firefox and WebKit (Safari's engine) by the br
 
 ## Linux arm64 on Ubuntu older than 24.04 runs CPU only
 
-llama.cpp's Linux arm64 releases need glibc 2.38 (Ubuntu 24.04). A node on an older system (for example a Jetson on JetPack 6, Ubuntu 22.04, glibc 2.35) gets Outpost's own CPU-only compatible build instead (see install.md). There is no GPU/Vulkan build for it; use Ubuntu 24.04 or newer (JetPack 7) for that. The compatible build is made by a CI workflow after each llama.cpp release, so a brand new release can take up to a week to reach those nodes; the node keeps its current build meanwhile. Intel Macs without AVX2 likewise use a compatible build and run slower than newer Macs.
+llama.cpp's Linux arm64 releases need glibc 2.38 (Ubuntu 24.04). A node on an older system (for example a Jetson on JetPack 6, Ubuntu 22.04, glibc 2.35) gets Outpost's own CPU-only compatible build instead (see install.md). There is no GPU/Vulkan build for it; use Ubuntu 24.04 or newer (JetPack 7) for that. The compatible build is made by a CI workflow after each llama.cpp release, so a brand new release can take up to a week to reach those nodes; the node keeps its current build meanwhile. Intel Macs without AVX2 likewise use a compatible build and run slower than newer Macs. These machines can pool memory only with each other, not with other nodes: every node in a pool must run the same llama.cpp build, and the compatible builds are made for version tags (`v1.2.0`) that have no files for anything else.
 
 ## Dictation and audio files
 
