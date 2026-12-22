@@ -381,8 +381,12 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		}
 		if t := c.getTask(id); t != nil {
 			t.mu.Lock()
-			held := t.HoldReason
+			held, planner := t.HoldReason, t.Planner
 			t.mu.Unlock()
+			if !allowPaid && isCloudPlanner(planner) {
+				// Approving starts the writing, review and fix rounds, which this task's planner is paid for.
+				return "This task plans with a paid cloud model, and Outpost does not let MCP use paid planners (Settings → API tokens → MCP allows paid planners is off). Approve it in the web UI: " + c.mcpLink("/tasks/"+id), true
+			}
 			if held != "" { // held for a click: never approved from MCP, whatever the setting says
 				return "This plan is held for the owner's click (" + held + "). Approve it in the web UI: " + c.mcpLink("/tasks/"+id), true
 			}

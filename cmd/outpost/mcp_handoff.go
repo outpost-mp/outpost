@@ -151,9 +151,11 @@ func (c *Controller) mcpOwnChat(ctx context.Context, id string) (*Chat, error) {
 		return nil, fmt.Errorf("no such chat")
 	}
 	ch.mu.Lock()
-	owner, agent := ch.Owner, ch.Agent
+	owner, agent, project := ch.Owner, ch.Agent, ch.ProjectID
 	ch.mu.Unlock()
-	if !agent || !owns(mcpUser(ctx).ID, owner) {
+	// A chat that start_chat made and that was later moved into a project is a project conversation now:
+	// its answers can come from the project's planner and start tasks, so it is out of reach like the rest.
+	if !agent || project != "" || !owns(mcpUser(ctx).ID, owner) {
 		return nil, fmt.Errorf("no such chat")
 	}
 	return ch, nil

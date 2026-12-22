@@ -160,7 +160,9 @@ func TestMCPChatToolsOnlyOnAgentChats(t *testing.T) {
 		c.chatMu.Unlock()
 		return ch
 	}
-	for _, ch := range []*Chat{mk("chat_proj", "p1"), mk("chat_plain", "")} {
+	moved := mk("chat_moved", "p1") // made by start_chat, then moved into a project
+	moved.Agent = true
+	for _, ch := range []*Chat{mk("chat_proj", "p1"), mk("chat_plain", ""), moved} {
 		for _, tc := range []struct{ name, args string }{
 			{"chat_reply", `{"chat_id":"` + ch.ID + `"}`},
 			{"send_chat", `{"chat_id":"` + ch.ID + `","text":"start a task"}`},
@@ -389,5 +391,27 @@ func TestResetPasswordSignsOutLoadedSessions(t *testing.T) {
 	}
 	if got := userOfCookie(c3, newTok); got != adminID {
 		t.Fatalf("the new sign-in was lost: %q", got)
+	}
+}
+
+// CL-2, the same for approve_plan: with MCP approval on and MCP paid planners off, a paid-planner task is not approved.
+func TestMCPApprovePlanRefusesPaidPlanner(t *testing.T) {
+	c, _, _, _ := compatMux(t)
+	c.tasks = map[string]*Task{}
+	retireTasksAtCleanup(t, c)
+	c.mu.Lock()
+	c.settings.MCPAllowApprove, c.settings.MCPAllowPaid = true, false
+	task := &Task{ID: "t1", Status: "awaiting_approval", Planner: "claude", Round: 1, CapUSD: 5, Created: time.Now()}
+	c.tasks["t1"] = task
+	c.mu.Unlock()
+	txt, isErr := mcpToolCaller(t, c)("approve_plan", `{"task_id":"t1"}`)
+	if !isErr || !strings.Contains(txt, "paid") {
+		t.Fatalf("approve_plan reached a paid-planner task: %q", txt)
+	}
+	task.mu.Lock()
+	st := task.Status
+	task.mu.Unlock()
+	if st != "awaiting_approval" {
+		t.Fatalf("the refused call changed the task: %s", st)
 	}
 }
