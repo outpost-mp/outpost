@@ -2,7 +2,7 @@
 title: MCP servers that run as a program
 status: Steps 1 and 2 built; of step 3 the server side is built (off, no screens yet), the screens follow
 size: L
-manual: Step 1 was tried by hand against Supergateway 4.5.0 with a test server; the attack tests of step 2 are internal/sandbox/sealed_linux_test.go and internal/gate/gate_test.go; of step 3, TestLiveMCPInstall installs two real packages without starting them
+manual: Step 1 was tried by hand against Supergateway 4.5.0 with a test server; the attack tests of step 2 are internal/sandbox/sealed_linux_test.go and internal/gate/gate_test.go; of step 3, TestLiveMCPInstall installs three real packages without starting them
 ---
 Gap 3 in `docs/competitive-landscape.md`; owner approved the plan 2026-12-22. Many MCP servers are started as a local program (stdio), which Outpost's connectors cannot use.
 

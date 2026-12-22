@@ -809,7 +809,7 @@ func (n *Node) applySettings(s NodeSettings) {
 	n.storageMax, n.storageFull = s.StorageLimit, s.StorageFull
 	n.sleepSet(time.Duration(s.SleepAfterS) * time.Second)
 	netguard.SetOn(s.LocalOnly)
-	go n.mcpSettings(s.MCPRun)
+	n.mcpSettings(s.MCPRun)
 	if n.netLock.Swap(s.EngineNetLock) != s.EngineNetLock {
 		n.saveNetLockState(s.EngineNetLock) // a restart starts the model this way, before settings arrive
 		go n.relockLoaded()

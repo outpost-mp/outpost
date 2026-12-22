@@ -181,6 +181,12 @@ func parseJSON(text string) (label string, words []string, env map[string]string
 	return label, append([]string{command}, args...), env, nil
 }
 
+// optionName leaves out the value of --name=value, which may be a secret.
+func optionName(s string) string {
+	n, _, _ := strings.Cut(s, "=")
+	return n
+}
+
 func clip(s string) string {
 	if len(s) > 40 {
 		return s[:40] + "…"
@@ -270,7 +276,7 @@ func parseCommand(w []string) (*Program, error) {
 		return nil, fmt.Errorf("it starts %q; Outpost can only run servers started with npx or uvx. Use a bridge for others", clip(cmd))
 	}
 	if strings.HasPrefix(spec, "-") {
-		return nil, fmt.Errorf("the option %q of %s is not supported", clip(spec), cmd)
+		return nil, fmt.Errorf("the option %q of %s is not supported", clip(optionName(spec)), cmd)
 	}
 	if spec == "" {
 		return nil, fmt.Errorf("%s has no package name", cmd)

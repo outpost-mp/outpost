@@ -122,6 +122,7 @@ type npmEntry struct {
 	m        map[string]json.RawMessage
 	version  string
 	dep      Dep
+	around   *npmEntry // for one shipped inside another package: that package
 }
 
 func (e *npmEntry) text(k string) string {
@@ -136,7 +137,7 @@ func (e *npmEntry) is(k string) bool {
 }
 
 // npmKeep are the parts of a lock entry that npm needs to install it.
-var npmKeep = []string{"version", "resolved", "integrity", "inBundle", "bundleDependencies", "dependencies", "optionalDependencies",
+var npmKeep = []string{"name", "version", "resolved", "integrity", "inBundle", "bundleDependencies", "dependencies", "optionalDependencies",
 	"peerDependencies", "peerDependenciesMeta", "optional", "peer", "bin", "engines", "os", "cpu", "libc", "hasInstallScript"}
 
 // PackageJSON is the package.json that goes with a list for npm.
@@ -192,8 +193,11 @@ func (c *Checker) NPM(ctx context.Context, p *Program, runtime string, file []by
 		}
 		e := &npmEntry{at: at, name: name, m: m}
 		e.version = e.text("version")
-		if n := e.text("name"); n != "" && n != name {
-			return nil, fmt.Errorf("%s is another package under a false name (%s)", name, clip(n))
+		if n := e.text("name"); n != "" && n != name { // an alias: judged, and shown, as the package it really is
+			if !npmName.MatchString(n) || at == "node_modules/"+p.Package {
+				return nil, fmt.Errorf("%s is another package under a false name (%s)", name, clip(n))
+			}
+			name, e.name = n, n
 		}
 		if e.is("link") || !npmVer.MatchString(e.version) {
 			return nil, fmt.Errorf("%s does not come from the registry", name)
@@ -209,13 +213,17 @@ func (c *Checker) NPM(ctx context.Context, p *Program, runtime string, file []by
 	}
 	// A package shipped inside another one has no hash of its own; the one around it does.
 	for _, e := range all {
-		for up := e; up.is("inBundle"); {
+		up := e
+		for up.is("inBundle") {
 			_, parent, _ := npmPath(up.at)
 			next := all[parent]
 			if next == nil {
 				return nil, fmt.Errorf("%s has no hash", e.name)
 			}
 			up = next
+		}
+		if up != e {
+			e.around = up
 		}
 	}
 	names := make([]string, 0, len(byName))
@@ -245,6 +253,8 @@ func (c *Checker) NPM(ctx context.Context, p *Program, runtime string, file []by
 					Integrity string `json:"integrity"`
 				} `json:"dist"`
 				Scripts map[string]json.RawMessage `json:"scripts"`
+				Bundle  json.RawMessage            `json:"bundleDependencies"`
+				Bundled json.RawMessage            `json:"bundledDependencies"`
 			}
 			raw, ok := doc.Versions[e.version]
 			if !ok || json.Unmarshal(raw, &v) != nil {
@@ -255,6 +265,12 @@ func (c *Checker) NPM(ctx context.Context, p *Program, runtime string, file []by
 			}
 			if e.text("resolved") != v.Dist.Tarball || !strings.HasPrefix(v.Dist.Tarball, npmHost+name+"/-/") {
 				return fmt.Errorf("%s %s: it would come from another address than npm's", name, e.version)
+			}
+			delete(e.m, "bundleDependencies") // what it ships is for npm to say, not the node
+			for _, b := range []json.RawMessage{v.Bundled, v.Bundle} {
+				if s := string(b); s != "" && s != "null" && s != "false" && s != "[]" {
+					e.m["bundleDependencies"] = b
+				}
 			}
 			var when time.Time
 			_ = json.Unmarshal(doc.Time[e.version], &when)
@@ -272,6 +288,16 @@ func (c *Checker) NPM(ctx context.Context, p *Program, runtime string, file []by
 	})
 	if err != nil {
 		return nil, err
+	}
+	for _, e := range all {
+		if e.around == nil {
+			continue
+		}
+		if !e.around.is("bundleDependencies") {
+			return nil, fmt.Errorf("%s does not ship %s, as the list says", e.around.name, e.name)
+		}
+		delete(e.m, "resolved") // it comes out of the package around it, or not at all
+		delete(e.m, "integrity")
 	}
 	l := &Lock{Registry: NPM, Runtime: runtime, Main: main.dep, Start: start}
 	out := map[string]any{"": map[string]any{"name": "sealed", "version": "1.0.0", "dependencies": map[string]string{main.name: main.version}}}

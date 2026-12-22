@@ -74,7 +74,7 @@ type ctlMCP struct {
 	last     map[string]string // by connector: why the last one ended, with what it printed
 	blocked  map[string]map[string]int
 	pinging  bool
-	fetch    func(ctx context.Context, url string, max int64) ([]byte, error) // tests only
+	fetch    func(ctx context.Context, url string, max int64) ([]byte, error) // tests only: instead of the registries, and with a node on this machine
 }
 
 type mcpWait struct {
@@ -142,7 +142,7 @@ func (c *Controller) mcpNodes() []mcpNodeView {
 		}
 		v := mcpNodeView{ID: id, Name: displayName(n), About: fmt.Sprintf("%s, %d cores, %d GB", h.OS, h.CPU.Cores, (h.RAMBytes+1<<29)>>30)}
 		switch {
-		case n.Local:
+		case n.Local || c.mcp.fetch == nil && onThisMachine(n.LastAddr):
 			v.Why = "Never on the controller"
 		case h.OS != "linux":
 			v.Why = "Linux only"
@@ -177,6 +177,13 @@ func (c *Controller) mcpNodes() []mcpNodeView {
 		return out[i].Name < out[j].Name
 	})
 	return out
+}
+
+// onThisMachine reports a node that connected from one of the controller's own addresses. The node checks this
+// too; behind a reverse proxy on this machine every node looks like that, and then none can run programs.
+func onThisMachine(addr string) bool {
+	ap, err := netip.ParseAddrPort(addr)
+	return err == nil && (ap.Addr().Unmap().IsLoopback() || slices.Contains(ownAddrs(), ap.Addr().Unmap().WithZone("")))
 }
 
 func mcpCap(s string) string {
@@ -217,7 +224,7 @@ func (c *Controller) mcpSendTo(node, typ string, body any) error {
 	switch {
 	case n == nil:
 		return errors.New("its node was removed: remove the connector and add it again")
-	case n.Local:
+	case n.Local || c.mcp.fetch == nil && onThisMachine(n.LastAddr):
 		return errors.New("programs never run on the controller")
 	case nc == nil:
 		return fmt.Errorf("%s is offline", name)
@@ -476,6 +483,21 @@ func (t *mcpRunner) send(ctx context.Context, method string, msg []byte, wantID 
 		default:
 		}
 		return nil, fmt.Errorf("the program ended: %s", firstNonEmpty(r.end.Reason, "it was stopped"))
+	}
+}
+
+// reset stops the person's copy.
+func (t *mcpRunner) reset() {
+	t.c.mcp.mu.Lock()
+	var run *ctlRun
+	for _, r := range t.c.mcp.runs {
+		if r.conn == t.conn && r.uid == t.uid {
+			run = r
+		}
+	}
+	t.c.mcp.mu.Unlock()
+	if run != nil {
+		t.c.mcpStopRun(run, "")
 	}
 }
 
@@ -872,7 +894,7 @@ func (c *Controller) handleMCPLook(w http.ResponseWriter, r *http.Request) {
 	if d.program.Registry == mcppkg.PyPI {
 		check = ck.PyPI
 	}
-	if d.lock, err = check(ctx, d.program, st.Runtime, st.File); err != nil {
+	if d.lock, err = check(ctx, d.program, cleanText(st.Runtime, 80), st.File); err != nil {
 		bad(422, err, "")
 		return
 	}
@@ -1127,6 +1149,14 @@ func (c *Controller) handleMCPInstall(w http.ResponseWriter, r *http.Request) {
 		bad(400, "give the connector a name")
 		return
 	}
+	c.mcp.mu.Lock()
+	first := c.mcp.drafts[req.Draft] == d
+	delete(c.mcp.drafts, req.Draft)
+	c.mcp.mu.Unlock()
+	if !first { // a double click
+		bad(410, "it is being installed already")
+		return
+	}
 	id := d.conn
 	c.conn.mu.Lock()
 	c.connLoadLocked()
@@ -1151,9 +1181,6 @@ func (c *Controller) handleMCPInstall(w http.ResponseWriter, r *http.Request) {
 		bad(500, err.Error())
 		return
 	}
-	c.mcp.mu.Lock()
-	delete(c.mcp.drafts, req.Draft)
-	c.mcp.mu.Unlock()
 	c.audit(r, "connector.program_install", fmt.Sprintf("%s: %s %s from %s on %s", name, d.lock.Main.Name, d.lock.Main.Version, d.lock.Registry, c.mcpNodeName(d.node)))
 	go c.mcpDoInstall(id, c.me(r).ID, l)
 	writeJSON(w, 200, c.connView(c.connByID(id)))
@@ -1196,6 +1223,9 @@ func (c *Controller) mcpDoInstall(id, uid string, l *LocalProgram) {
 		c.refreshConnectorAs(ctx, id, uid)
 	}
 	c.mcpTidyNode(l.Node)
+	if l.Previous != nil && l.Previous.Node != l.Node {
+		c.mcpTidyNode(l.Previous.Node)
+	}
 }
 
 // mcpTidyNode lets a node delete programs that are no longer used.
@@ -1247,7 +1277,7 @@ func (c *Controller) mcpApplyEdit(ctx context.Context, l *LocalProgram, e mcpEdi
 // mcpLookForNewer notes, at most once a day, that a newer version has been out for two weeks.
 func (c *Controller) mcpLookForNewer(conn string) {
 	x := c.connByID(conn)
-	if x == nil || x.Local == nil || netguard.On() || time.Since(x.Local.NewerSeen) < mcpNewerEvery {
+	if x == nil || x.Local == nil || x.Local.State != mcpReady || netguard.On() || time.Since(x.Local.NewerSeen) < mcpNewerEvery {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

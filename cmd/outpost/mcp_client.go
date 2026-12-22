@@ -45,6 +45,8 @@ type mcpClient struct {
 	// send, when set, carries a message to a program on a node instead of posting it. The answer is the whole reply.
 	send func(ctx context.Context, method string, msg []byte, wantID bool) ([]byte, error)
 
+	reset func() // ends the program after a failed start: it must not get a second initialize
+
 	initMu sync.Mutex // one initialize at a time: a program must not get two
 
 	mu      sync.Mutex
@@ -305,6 +307,9 @@ func (m *mcpClient) begin(ctx context.Context, gone int) (int, error) {
 		return began, nil
 	}
 	if err := m.initialize(ctx); err != nil {
+		if m.reset != nil {
+			m.reset()
+		}
 		return 0, err
 	}
 	m.mu.Lock()

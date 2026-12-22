@@ -96,7 +96,7 @@ func (n *Node) mcpSettings(on bool) {
 	try := on && !was
 	m.mu.Unlock()
 	if was && !on {
-		n.mcpStopAll("")
+		go n.mcpStopAll("programs as connectors were switched off")
 	}
 	if try {
 		go func() {
@@ -388,7 +388,23 @@ func (n *Node) mcpRun(q MCPStart, r *nodeRun, say func(error)) {
 	if x.Reason != "" {
 		x.Stderr = end.Stderr
 	}
+	x.Reason, x.Stderr = hideValues(x.Reason, q.Env), hideValues(x.Stderr, q.Env)
 	_ = n.mcpSend("mcp.exit", x)
+}
+
+// hideValues takes the program's own settings out of what it printed: they are secrets, and an admin may read this.
+func hideValues(s string, env map[string]string) string {
+	vals := make([]string, 0, len(env))
+	for _, v := range env {
+		if len(v) >= 4 {
+			vals = append(vals, v)
+		}
+	}
+	slices.SortFunc(vals, func(a, b string) int { return len(b) - len(a) })
+	for _, v := range vals {
+		s = strings.ReplaceAll(s, v, "(hidden)")
+	}
+	return s
 }
 
 // mcpSpec says how to start an installed program.

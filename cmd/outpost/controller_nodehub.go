@@ -205,11 +205,11 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 
 	var readErr error
 	defer func() {
+		go c.mcpEndNode(n.ID, nc, nil, "the connection to its node was lost")
 		c.mu.Lock()
 		if c.conns[n.ID] == nc {
 			delete(c.conns, n.ID)
 			c.saveLastSeenLocked(n.ID, 0)
-			go c.mcpEndNode(n.ID, nc, nil, "the connection to its node was lost")
 		}
 		planned := plannedRestartLocked(c.updates[n.ID], c.restarts[n.ID], websocket.CloseStatus(readErr), time.Now())
 		asleep := n.AsleepSince != nil && c.conns[n.ID] == nil

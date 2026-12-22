@@ -112,7 +112,8 @@ func (c *Controller) connClient(x *Connector, uid string) (*mcpClient, error) {
 		}
 		k := x.ID + "/" + uid
 		if c.conn.programs[k] == nil {
-			c.conn.programs[k] = &mcpClient{send: (&mcpRunner{c: c, conn: x.ID, uid: uid}).send}
+			t := &mcpRunner{c: c, conn: x.ID, uid: uid}
+			c.conn.programs[k] = &mcpClient{send: t.send, reset: t.reset}
 		}
 		return c.conn.programs[k], nil
 	}
@@ -206,7 +207,11 @@ func (x *Connector) toolSig(t mcpToolInfo) string {
 	if x.Local == nil || x.Local.Lock == nil {
 		return mcpToolSig(t)
 	}
-	h := sha256.Sum256([]byte(mcpToolSig(t) + x.Local.Lock.ID()))
+	l := x.Local
+	if l.State != mcpReady && l.Previous != nil {
+		l = l.Previous // it is still the one that answers
+	}
+	h := sha256.Sum256([]byte(mcpToolSig(t) + l.Lock.ID()))
 	return hex.EncodeToString(h[:])[:12]
 }
 

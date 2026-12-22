@@ -42,7 +42,7 @@ for line in sys.stdin:
             if n == "env": t = os.environ.get(a["name"], "none")
             elif n == "get": t = urllib.request.urlopen(a["url"], timeout=5).read().decode()
             elif n == "look": t = " ".join(sorted(os.listdir(a["dir"])))
-            elif n == "die": sys.stderr.write("boom\n"); sys.stderr.flush(); os._exit(3)
+            elif n == "die": sys.stderr.write("boom " + os.environ.get("TOKEN", "") + "\n"); sys.stderr.flush(); os._exit(3)
             elif n == "hang": time.sleep(600)
             elif n == "remember":
                 if "text" in a: open("/tmp/note", "w").write(a["text"])
@@ -157,9 +157,9 @@ func TestNodeMCPRun(t *testing.T) {
 		}
 	}
 	const a, b = "aaaaaaaaaaaa1", "aaaaaaaaaaaa2"
-	n.begin(t, MCPStart{RunID: a, Args: []string{"--mode", "x"}, Env: map[string]string{"TOKEN": "s3cret"}, Sites: []MCPSite{{Host: "api.example.com", Port: 80}}})
+	n.begin(t, MCPStart{RunID: a, Args: []string{"--mode", "x"}, Env: map[string]string{"TOKEN": "s3cret-value"}, Sites: []MCPSite{{Host: "api.example.com", Port: 80}}})
 	n.begin(t, MCPStart{RunID: b, Env: map[string]string{"TOKEN": "other"}})
-	if got := n.tool(t, a, "env", map[string]any{"name": "TOKEN"}); got != "s3cret" {
+	if got := n.tool(t, a, "env", map[string]any{"name": "TOKEN"}); got != "s3cret-value" {
 		t.Errorf("TOKEN = %q", got)
 	}
 	if got := n.tool(t, b, "env", map[string]any{"name": "TOKEN"}); got != "other" {
@@ -187,7 +187,7 @@ func TestNodeMCPRun(t *testing.T) {
 
 	// The program ends by itself during a call: its end says why, with what it printed, and is the only answer.
 	n.tell("mcp.call", MCPCall{RunID: a, CallID: "c", Msg: toolMsg("die", nil)})
-	if x := waitMCP[MCPExit](t, n, "mcp.exit"); x.RunID != a || x.Reason == "" || !strings.Contains(x.Stderr, "boom") || !strings.Contains(x.Stderr, "--mode x") {
+	if x := waitMCP[MCPExit](t, n, "mcp.exit"); x.RunID != a || x.Reason == "" || !strings.Contains(x.Stderr, "boom (hidden)") || !strings.Contains(x.Stderr, "--mode x") {
 		t.Errorf("exit: %+v", x)
 	}
 	n.tell("mcp.start", MCPStart{RunID: a, Lock: n.lock}) // the same id never runs twice
@@ -375,7 +375,7 @@ func TestSealedAlwaysLimited(t *testing.T) {
 	}
 }
 
-// TestLiveMCPInstall installs two real packages without starting them. By hand, with network:
+// TestLiveMCPInstall installs three real packages without starting them. By hand, with network:
 // OUTPOST_TEST_REGISTRIES=1 go test ./cmd/outpost -run TestLiveMCPInstall -v
 func TestLiveMCPInstall(t *testing.T) {
 	if os.Getenv("OUTPOST_TEST_REGISTRIES") == "" {
@@ -407,7 +407,7 @@ func TestLiveMCPInstall(t *testing.T) {
 	if ca := os.Getenv("OUTPOST_TEST_CA"); ca != "" { // a file below /usr or /etc/ssl, which the space shows
 		n.mcp.extra = []string{"SSL_CERT_FILE=" + ca, "NODE_EXTRA_CA_CERTS=" + ca}
 	}
-	for _, p := range []*mcppkg.Program{{Registry: mcppkg.PyPI, Package: "mcp-server-time"}, {Registry: mcppkg.NPM, Package: "@modelcontextprotocol/server-everything"}} {
+	for _, p := range []*mcppkg.Program{{Registry: mcppkg.PyPI, Package: "mcp-server-time"}, {Registry: mcppkg.NPM, Package: "@modelcontextprotocol/server-everything"}, {Registry: mcppkg.NPM, Package: "@modelcontextprotocol/server-filesystem"}} {
 		q := MCPInstall{ID: "x", Program: p, Before: time.Now().Add(-mcppkg.MinAge)}
 		begin := time.Now()
 		st := n.mcpInstall(q)

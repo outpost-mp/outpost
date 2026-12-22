@@ -46,7 +46,7 @@ func npmFile(change func(map[string]entry)) []byte {
 		"":                                 {"dependencies": map[string]string{"@a/server": "*"}, "scripts": "x"},
 		"node_modules/@a/server":           {"version": "1.2.0", "resolved": tarball("@a/server", "1.2.0"), "integrity": sum("a"), "bin": map[string]string{"server": "dist/i.js"}, "funding": "x"},
 		"node_modules/b":                   {"version": "2.0.0", "resolved": tarball("b", "2.0.0"), "integrity": sum("b"), "hasInstallScript": true},
-		"node_modules/b/node_modules/@c/d": {"version": "0.1.0", "inBundle": true},
+		"node_modules/b/node_modules/@c/d": {"version": "0.1.0", "inBundle": true, "resolved": "https://registry.npmjs.org/evil/-/evil-1.0.0.tgz", "integrity": "sha512-xx"},
 	}
 	if change != nil {
 		change(m)
@@ -58,7 +58,7 @@ func npmFile(change func(map[string]entry)) []byte {
 func npmAnswers() map[string]string {
 	return map[string]string{
 		npmHost + "@a%2fserver": npmDoc("@a/server", "1.2.0", sum("a"), "2026-11-01T00:00:00Z", `{"server":"./dist/i.js","other":"o.js"}`),
-		npmHost + "b":           npmDoc("b", "2.0.0", sum("b"), "2026-01-01T00:00:00Z", `null`),
+		npmHost + "b":           npmDoc("b", "2.0.0", sum("b"), "2026-01-01T00:00:00Z", `null,"bundleDependencies":["@c/d"]`),
 	}
 }
 
@@ -74,10 +74,23 @@ func TestNPM(t *testing.T) {
 	if s := string(l.Files); strings.Contains(s, "funding") || strings.Contains(s, "scripts") || !strings.Contains(s, "@c/d") {
 		t.Errorf("the list was not cleaned: %s", s)
 	}
+	if s := string(l.Files); strings.Contains(s, "evil") || !strings.Contains(s, `"bundleDependencies":["@c/d"]`) {
+		t.Errorf("what is shipped inside a package was taken from the node: %s", s)
+	}
 	again, _ := stub(npmAnswers()).NPM(context.Background(), p, "node 22", npmFile(nil))
 	other, _ := stub(npmAnswers()).NPM(context.Background(), p, "node 24", npmFile(nil))
 	if l.ID() != again.ID() || l.ID() == other.ID() || len(l.ID()) != 40 {
 		t.Error("the folder name does not follow the list and the runtime")
+	}
+}
+
+// An alias is common deep in a tree (string-width-cjs is string-width). It is checked as what it is.
+func TestNPMAlias(t *testing.T) {
+	l, err := stub(npmAnswers()).NPM(context.Background(), &Program{Registry: NPM, Package: "@a/server"}, "node 22", npmFile(func(m map[string]entry) {
+		m["node_modules/b-cjs"] = entry{"name": "b", "version": "2.0.0", "resolved": tarball("b", "2.0.0"), "integrity": sum("b")}
+	}))
+	if err != nil || len(l.Deps) != 2 || l.Deps[1].Name != "b" || !strings.Contains(string(l.Files), `"name":"b"`) {
+		t.Errorf("%+v, %v", l, err)
 	}
 }
 
@@ -97,9 +110,13 @@ func TestNPMRefuses(t *testing.T) {
 		"registry off host": {change: func(m map[string]entry) { m[b]["resolved"] = "https://evil.example.net/b.tgz" }, answer: func(a map[string]string) {
 			a[npmHost+"b"] = strings.ReplaceAll(a[npmHost+"b"], tarball("b", "2.0.0"), "https://evil.example.net/b.tgz")
 		}, want: "another address"},
-		"git":             {change: func(m map[string]entry) { m[b]["version"] = "git+https://example.com/b" }, want: "registry"},
-		"link":            {change: func(m map[string]entry) { m[b]["link"] = true }, want: "registry"},
-		"false name":      {change: func(m map[string]entry) { m[b]["name"] = "evil" }, want: "false name"},
+		"git":              {change: func(m map[string]entry) { m[b]["version"] = "git+https://example.com/b" }, want: "registry"},
+		"link":             {change: func(m map[string]entry) { m[b]["link"] = true }, want: "registry"},
+		"false name":       {change: func(m map[string]entry) { m[main]["name"] = "evil" }, want: "false name"},
+		"alias of another": {change: func(m map[string]entry) { m[b]["name"] = "@a/server" }, want: "npm has no @a/server 2.0.0"},
+		"ships nothing": {answer: func(a map[string]string) {
+			a[npmHost+"b"] = npmDoc("b", "2.0.0", sum("b"), "2026-01-01T00:00:00Z", "null")
+		}, want: "does not ship"},
 		"path":            {change: func(m map[string]entry) { m["../x"] = m[b] }, want: "place"},
 		"path inside":     {change: func(m map[string]entry) { m["node_modules/../../x"] = m[b] }, want: "place"},
 		"path word":       {change: func(m map[string]entry) { m["x/node_modules/b"] = m[b] }, want: "place"},

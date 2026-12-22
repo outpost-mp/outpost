@@ -221,6 +221,14 @@ func TestMCPProgramFlow(t *testing.T) {
 		t.Errorf("REGION = %q, %v", got, err)
 	}
 	m.api(t, "POST", "/api/connectors/"+id, map[string]any{"env": map[string]string{"PATH": "/x"}}, 400, nil)
+	// Failing right after the start must not leave a copy that is begun twice, and a removed node ends its runs.
+	m.mu.Lock()
+	nc := m.conns["box"]
+	delete(m.conns, "box") // as the removal of a node or the offline check does, before the link is closed
+	m.mu.Unlock()
+	nc.conn.CloseNow()
+	m.until(t, "no run outlives its link", func() bool { m.mcp.mu.Lock(); defer m.mcp.mu.Unlock(); return len(m.mcp.runs) == 0 })
+	m.until(t, "connected again", func() bool { return m.mcpNodes()[0].OK })
 	// The connection is lost and comes back: the program begins again.
 	m.drop()
 	m.until(t, "works after a new connection", func() bool {
