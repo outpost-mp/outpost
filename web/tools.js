@@ -306,11 +306,11 @@ function renderStorage(s) {
   $('st-status').textContent = parts.join(' ');
   $('st-run').disabled = !(s.cleanup_days > 0);
 }
-async function loadStorage() { try { renderStorage(await api('/api/storage')); } catch (e) {} }
+async function loadStorage() { try { const s = await api('/api/storage'), unsaved = SaveBar.unsaved(); renderStorage(s); SaveBar.putBack(unsaved); } catch (e) {} }
 async function saveStorage(run) {
   const days = $('st-on').checked ? parseInt($('st-days').value, 10) || 0 : 0;
   if (run && !await askConfirm(`Remove old round copies${$('st-builds').checked ? ', build outputs' : ''} and screenshots of tasks finished more than ${days} days ago?`)) return;
-  try { const s = await post('/api/storage', { cleanup_days: days, cleanup_builds: $('st-builds').checked, run }); renderStorage(s); toast(run ? `Freed ${bytes(s.last_freed)}` : 'Saved'); }
+  try { const s = await post('/api/storage', { cleanup_days: days, cleanup_builds: $('st-builds').checked, run }); renderStorage(s); toast(run ? `Freed ${bytes(s.last_freed)}` : 'Saved'); return true; }
   catch (e) { toast(e.message); }
 }
 $('st-save').onclick = () => saveStorage(false);

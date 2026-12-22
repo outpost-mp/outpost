@@ -64,7 +64,9 @@ function srSay(msg) {
 }
 // A toast stays for ms, or longer when its text takes longer to read. Error texts from the controller start in lower case;
 // here they are a sentence of their own. A first word that is a name (llama.cpp, vLLM, a file) is left alone.
+let toastSeq = 0; // counts the messages shown
 function toast(msg, ms = 2600) {
+  toastSeq++;
   msg = String(msg ?? '').replace(/^[a-z]+(?=[ ,])/, (w) => w[0].toUpperCase() + w.slice(1));
   ms = Math.max(ms, Math.min(12000, msg.length * 60));
   const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); srSay(msg);

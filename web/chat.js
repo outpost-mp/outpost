@@ -14,7 +14,7 @@ const chatShows = (id) => chatWant === id && chatVisible();
 // On a phone: Enter makes a new line (the Send button sends); Ctrl+Enter still sends from a keyboard.
 const chatTouch = () => window.matchMedia('(pointer: coarse)').matches;
 const chatPhone = () => window.matchMedia('(max-width: 700px)').matches;
-function chatReset() { chatCur = null; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
+function chatReset() { chatCur = null; chatNodeFor = ''; chatTyped = {}; chatLive = {}; chatLast = null; chatPickOpen = false; chatEditing = null; chatReplySet(''); chatReactNote = null; chatPendingInstr = null; chatPendingRun = null; chatPendingNet = false; chatPendingStash = []; if (typeof cnPending !== 'undefined') cnPending = []; }
 async function chatOpen(id) {
   chatReset(); chatProject = ''; chatWant = id || '';
   pjModeSet('ask', true);
@@ -59,7 +59,7 @@ function chatChoices() {
   const auto = { id: 'auto', t: 'Auto (local, strongest free node)', s: 'The best free node picks up your message', tone: canAnswer ? 'on' : 'needs', note: '' };
   const research = { id: 'research', t: 'Research (across nodes)', s: 'Splits the question, searches the web on several nodes, writes a report with sources', tone: canAnswer ? 'on' : 'needs', note: 'web' };
   const lead = [auto, research];
-  if (chatProject) lead.unshift({ id: 'planner', t: pjPlannerLabel(), s: "Answers with this project's planner (project settings → Planner)", tone: canAnswer || state.has_claude_key || state.has_openrouter_key ? 'on' : 'needs', note: 'planner' });
+  if (chatProject) lead.unshift({ id: 'planner', t: pjPlannerLabel(), s: "Answers with this project's planner (project settings → Planner)", tone: canAnswer || (state && (state.has_claude_key || state.has_openrouter_key)) ? 'on' : 'needs', note: 'planner' });
   return lead.concat(nodes.map((n) => {
     const h = n.heartbeat, busy = h.inference_busy > 0, paused = h.paused;
     return { id: n.id, t: h.loaded_model, s: nodeName(n), tone: busy || paused ? 'needs' : 'on', note: paused ? 'paused' : busy ? 'busy' : h.inference_ready === false ? 'loading' : 'local' };
@@ -165,6 +165,7 @@ function chatPickRender() {
     })())));
   if (pjMode === 'task') renderSaved();
 }
+let chatNodeFor = ''; // the chat whose own model and Ask/Research choice were put in the box; after that it is the person's to change
 async function chatLoad(id) {
   let c;
   try { c = await api('/api/chats/' + id); } catch (e) { if (chatShows(id)) setHTML('chat-msgs', `<p class="error-msg">${esc(e.message)}</p>`); return; }
@@ -174,9 +175,13 @@ async function chatLoad(id) {
   chatQueueRestore(c);
   if (!c.busy) chatLast = null;
   // A project conversation that last used research goes back to the planner: Research is chosen per message there.
-  const want = chatProject && chatCur.node === 'research' ? 'planner' : chatCur.node;
-  $('chat-node').value = [...$('chat-node').options].some((o) => o.value === want) ? want : (chatProject ? 'planner' : 'auto');
-  pjModeFromNode(); // a plain chat that last used research opens with the Research switch on
+  // Only once: a chat loads again whenever something in it changes, and that must not undo a choice made for the next message.
+  if (chatNodeFor !== id) {
+    if (state) chatNodeFor = id; // the nodes are in the list only once the state is here
+    const want = chatProject && chatCur.node === 'research' ? 'planner' : chatCur.node;
+    $('chat-node').value = [...$('chat-node').options].some((o) => o.value === want) ? want : (chatProject ? 'planner' : 'auto');
+    pjModeFromNode(); // a plain chat that last used research opens with the Research switch on
+  }
   $('chat-title').textContent = chatCur.title || (chatProject ? 'Project chat' : 'Chat');
   chatRender();
   chatStream(id);
@@ -387,7 +392,7 @@ function chatBubble(m, i, last) {
   if (m.role === 'user' && m.auto) return m.status ? pjStatusPost(m) : `${pjAbout(m, i)}${pjTaskCards(m.tasks)}`;
   if (m.role === 'user') {
     if (chatEditing === m.id) {
-      return `<div class="bubble-row"><div class="bubble-edit"><textarea id="chat-edit-text" rows="3" aria-label="Edit message">${esc(m.text)}</textarea>
+      return `<div class="bubble-row"><div class="bubble-edit"><textarea id="chat-edit-text" rows="3" aria-label="Edit message">${esc(chatTypedFor('edit', m.id) ?? m.text)}</textarea>
         <div class="bubble-edit-actions"><span class="hint">Sending answers again from here. The old message and what followed stay as an earlier version.</span><button class="small" data-edit-cancel>Cancel</button><button class="small primary" data-edit-send="${esc(m.id)}">Send</button></div></div></div>`;
     }
     const src = (n) => `/api/chats/${encodeURIComponent(chatCur.id)}/image?name=${encodeURIComponent(n)}`;
@@ -471,8 +476,16 @@ function chatAnnounce() {
   const t = (el ? el.textContent : m.text || '').replace(/\s+/g, ' ').trim();
   srSay('Answer: ' + (t.length > 600 ? t.slice(0, 600) + '… The rest is in the chat.' : t));
 }
+// What is being typed in the messages (an edit, the note under a thumbs-down): a redraw puts it and the caret back.
+let chatTyped = {}; // 'edit' or 'note' -> { id: message, v: text }
+const chatTypedFor = (what, id) => (chatTyped[what] && chatTyped[what].id === id ? chatTyped[what].v : undefined);
+$('chat-msgs').addEventListener('input', (e) => {
+  if (e.target.id === 'chat-edit-text') chatTyped.edit = { id: chatEditing, v: e.target.value };
+  else if (e.target.id === 'react-note-text') chatTyped.note = { id: chatReactNote, v: e.target.value };
+});
 function chatRender() {
   if (!chatCur) return;
+  const at = document.activeElement, caret = at && ['chat-edit-text', 'react-note-text'].includes(at.id) ? [at.id, at.selectionStart, at.selectionEnd, at.scrollTop] : null;
   if (typeof pjStartersRow === 'function') pjStartersRow();
   $('chat-main').classList.remove('chat-fresh');
   const box = $('chat-msgs'), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
@@ -485,6 +498,7 @@ function chatRender() {
   }
   const of = '';
   setHTML('chat-msgs', of + instr + (chatProject && !chatCur.messages.length ? pjEmptyHead() : '') + chatMsgsHTML() + '<div id="chat-live"></div>');
+  if (caret && !at.isConnected && $(caret[0])) { const ta = $(caret[0]); ta.focus({ preventScroll: true }); ta.setSelectionRange(caret[1], caret[2]); ta.scrollTop = caret[3]; }
   chatRenderLive();
   chatPaneRender();
   chatButtons();
@@ -698,7 +712,7 @@ function chatQueueTake(text, images, docs) {
 function chatQueueButtons(busy) {
   const send = $('chat-send'), has = !!$('chat-text').value.trim() || chatImg.payload().length || chatImg.docs().length;
   if (busy) { send.textContent = 'Queue'; send.title = 'Send this when the answer ends'; send.disabled = !has || !!chatQueued; }
-  else { send.textContent = pjMode === 'task' ? 'Start task' : pjMode === 'research' ? 'Research' : 'Send'; send.removeAttribute('title'); send.disabled = false; }
+  else { send.textContent = pjMode === 'task' ? 'Start task' : pjMode === 'research' ? 'Research' : 'Send'; send.removeAttribute('title'); send.disabled = !!chatSending; }
   const bar = $('chat-queued');
   if (!bar) return;
   bar.classList.toggle('hidden', !chatQueued);
@@ -711,13 +725,22 @@ async function chatQueueFlush() {
   try {
     await post(`/api/chats/${q.id}/messages`, { text: q.text, node: q.node, images: q.images, docs: q.docs, skill: q.skill });
     if (chatProject) chatSentAt = Date.now();
+    if (chatProject && q.node === 'research') chatNodeFor = '';
     await chatLoad(q.id);
   } catch (e) { toast('Queued message not sent: ' + e.message, 6000); $('chat-text').value = q.text; }
   finally { chatQueueSending = false; }
 }
 $('chat-text').addEventListener('input', () => { if (chatCur && chatCur.busy) chatQueueButtons(true); });
 document.addEventListener('click', (e) => { if (e.target.closest('[data-queue-clear]')) { if (chatQueued) chatQueueForget(chatQueued.id); chatQueued = null; chatButtons(); } });
+let chatSending = null; // the send on its way: a second Enter before it is accepted must not send the message twice
 async function chatSend() {
+  if (chatSending) return;
+  const mine = chatSending = {};
+  try { await chatSendNow(() => { if (chatSending === mine) chatSending = null; }); }
+  finally { if (chatSending === mine) { chatSending = null; chatButtons(); } }
+}
+// accepted is called once the controller has the message: the next one may be sent then.
+async function chatSendNow(accepted) {
   let text = $('chat-text').value.trim(); const images = chatImg.payload(), docs = chatImg.docs();
   if (!text && !images.length && !docs.length) return;
   if (chatImg.busy()) { toast('Wait for the transcript to finish, or remove it.', 4000); return; }
@@ -726,6 +749,11 @@ async function chatSend() {
   if (pjMode === 'task') { await pjStartTask(text); return; } // Task: start it as a task (in the project, or unfiled for a plain chat)
   if (chatNothingReady()) { toast('No node is online with a model loaded. Add a node on the Nodes page first.', 5000); return; } // nothing could answer; don't queue
   if (chatCur && chatCur.busy) { chatQueueTake(text, images, docs); return; } // an answer is still running: hold this one and send it when the answer ends
+  if (!chatCur && chatWant) { // the chat on this page has not loaded: never start another one instead
+    await chatLoad(chatWant);
+    if (!chatCur) { toast('This chat has not loaded yet, so nothing was sent. Try again in a moment.', 4000); return; }
+    if (chatCur.busy) { chatQueueTake(text, images, docs); return; }
+  }
   $('chat-send').disabled = true;
   // Research in a project is chosen per message with the Ask | Task | Research switch.
   const node = pjMode === 'research' ? 'research' : $('chat-node').value;
@@ -740,7 +768,7 @@ async function chatSend() {
       if (typeof cnPending !== 'undefined' && cnPending.length) body.connectors = cnPending;
       if (chatProject) body.project_id = chatProject;
       if (chatProject && EMBED_PARENT) body.parent_id = EMBED_PARENT; // a new thread in the pane
-      const r = await post('/api/chats', body);
+      const r = await post('/api/chats', body); accepted();
       $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
       if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
       if (chatProject) chatSentAt = Date.now();
@@ -748,11 +776,12 @@ async function chatSend() {
       location.hash = chatProject ? `#/projects/${chatProject}/chats/${r.id}` : '#/chat/' + r.id + (node === 'research' && chatRsPane() ? '/research' : ''); // Research opens in the pane
       return;
     }
-    await post(`/api/chats/${chatCur.id}/messages`, { text, node, images, docs, reply_to: chatReplyTo || undefined, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined });
+    await post(`/api/chats/${chatCur.id}/messages`, { text, node, images, docs, reply_to: chatReplyTo || undefined, skill: (typeof chatUserSkill !== 'undefined' && chatUserSkill) ? chatUserSkill.id : undefined }); accepted();
     chatReplySet('');
     if (typeof chatUserSkillSet === 'function') chatUserSkillSet(null);
     $('chat-text').value = ''; $('chat-text').style.height = ''; chatImg.clear();
     if (chatProject) chatSentAt = Date.now();
+    if (chatProject && node === 'research') chatNodeFor = ''; // in a project Research is for one message
     await chatLoad(chatCur.id);
     if (node === 'research' && chatRsPane() && paneRes === null && !paneTask && !paneChatSide) location.hash = chatRsHref('');
     if (chatProject) chatListChanged();
@@ -804,7 +833,7 @@ function chatReactChip(m) {
 function chatReactNoteBox(m) {
   if (chatReactNote !== m.id || !CHAT_BAD.includes(m.react)) return '';
   const why = ['Wrong', 'Too long', 'Ignored my instructions'].map((w) => `<button class="react-chip" data-react-why="${esc(w)}">${w}</button>`).join('');
-  return `<div class="react-note" data-react-box="${esc(m.id)}"><div class="react-chips">${why}</div><input id="react-note-text" maxlength="300" placeholder="What went wrong? (optional)" value="${esc(m.react_note || '')}"><button class="small primary" data-react-save="${esc(m.id)}">Save</button><button class="small" data-react-skip>Skip</button><span class="hint">Used in this chat's next answers.</span></div>`;
+  return `<div class="react-note" data-react-box="${esc(m.id)}"><div class="react-chips">${why}</div><input id="react-note-text" maxlength="300" placeholder="What went wrong? (optional)" value="${esc(chatTypedFor('note', m.id) ?? (m.react_note || ''))}"><button class="small primary" data-react-save="${esc(m.id)}">Save</button><button class="small" data-react-skip>Skip</button><span class="hint">Used in this chat's next answers.</span></div>`;
 }
 function chatBusyNow() { return !!(chatCur && chatCur.busy); }
 function chatCtxClose() { const x = $('chat-ctx'); if (x) x.remove(); }
@@ -828,7 +857,7 @@ function chatCtxOpen(m, x, y) {
     chatCtxClose();
     if (t.hasAttribute('data-ctx-copy')) { await copyText(m.text || ''); toast('Copied'); return; }
     if (t.hasAttribute('data-ctx-det')) { chatDet[m.id] = !chatDet[m.id]; if (chatDet[m.id]) chatThinkOpen[m.id] = false; chatRender(); return; }
-    if (t.hasAttribute('data-ctx-edit')) { chatEditing = m.id; chatRender(); const ta = $('chat-edit-text'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } return; }
+    if (t.hasAttribute('data-ctx-edit')) { chatEditing = m.id; chatTyped.edit = null; chatRender(); const ta = $('chat-edit-text'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } return; }
     const kind = t.dataset.ctxReact, off = m.react === kind;
     chatReactNote = !off && CHAT_BAD.includes(kind) ? m.id : null;
     await chatDo('react', { msg_id: m.id, react: off ? '' : kind });
@@ -866,24 +895,25 @@ async function chatAct(t) {
   if ((el = b('reply'))) { chatReplySet(el.dataset.reply); $('chat-text').focus(); }
   else if (b('reply-clear')) chatReplySet('');
   else if ((el = b('quote-go'))) { const t = document.querySelector(`[data-mid="${CSS.escape(el.dataset.quoteGo)}"]`); if (t) t.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
-  else if ((el = b('edit'))) { chatEditing = el.dataset.edit; chatRender(); const ta = $('chat-edit-text'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } }
+  else if ((el = b('edit'))) { chatEditing = el.dataset.edit; chatTyped.edit = null; chatRender(); const ta = $('chat-edit-text'); if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } }
   else if (b('edit-cancel')) { chatEditing = null; chatRender(); }
   else if ((el = b('edit-send'))) {
     const text = $('chat-edit-text').value.trim();
     if (!text) return;
     chatEditing = null;
-    await chatDo('edit', { msg_id: el.dataset.editSend, text, node: $('chat-node').value });
+    const id = el.dataset.editSend, chat = chatCur.id;
+    if (!await chatDo('edit', { msg_id: id, text, node: $('chat-node').value }) && chatCur && chatCur.id === chat) { chatEditing = id; chatTyped.edit = { id, v: text }; chatRender(); } // refused: the edit stays open
   }
   else if ((el = b('prompt'))) await chatDo('prompt', { action: el.dataset.prompt, id: (chatCur.prompt && chatCur.prompt.id) || '' });
   else if (b('continue')) await chatDo('messages', { text: 'Please continue from exactly where you stopped.', node: $('chat-node').value, images: [], docs: [] });
   else if ((el = b('regen'))) await chatDo('regenerate', { msg_id: el.dataset.regen });
   else if ((el = b('react-clear'))) { chatReactNote = null; await chatDo('react', { msg_id: el.dataset.reactClear, react: '' }); }
-  else if ((el = b('react-why'))) { const ti = $('react-note-text'); if (ti) ti.value = el.dataset.reactWhy; }
+  else if ((el = b('react-why'))) { const ti = $('react-note-text'); if (ti) { ti.value = el.dataset.reactWhy; chatTyped.note = { id: chatReactNote, v: ti.value }; } }
   else if ((el = b('react-save'))) {
     const m = chatCur.messages.find((x) => x.id === el.dataset.reactSave), note = $('react-note-text').value;
-    if (m) { chatReactNote = null; if (!await chatDo('react', { msg_id: m.id, react: m.react, note })) { chatReactNote = m.id; chatRender(); const ti = $('react-note-text'); if (ti) ti.value = note; } }
+    if (m) { chatReactNote = null; chatTyped.note = null; if (!await chatDo('react', { msg_id: m.id, react: m.react, note })) { chatReactNote = m.id; chatRender(); const ti = $('react-note-text'); if (ti) ti.value = note; } }
   }
-  else if (b('react-skip')) { chatReactNote = null; chatRender(); }
+  else if (b('react-skip')) { chatReactNote = null; chatTyped.note = null; chatRender(); }
   else if ((el = b('ver')) && !el.disabled) await chatDo('version', { msg_id: el.dataset.msg, ver: Number(el.dataset.ver) });
   else if ((el = b('copy-msg'))) { const m = chatCur.messages[Number(el.dataset.copyMsg)]; if (m) { await copyText(m.text || ''); toast('Copied'); } }
   else if ((el = b('branch'))) {

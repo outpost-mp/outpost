@@ -85,7 +85,8 @@ const Guard = (() => {
     const root = settingsRoot();
     if (b && root && root.contains(b)) { lastCard = b.closest('.card') || root; lastClick = Date.now(); }
   }, true);
-  function settingsSaved() {   // call after a settings save went through
+  function settingsSaved(card) {   // call after a settings save went through; card: the one saved, when known
+    if (card) { for (const [k, t] of touched) if (card.contains(t.el)) touched.delete(k); return; }
     if (!lastCard || Date.now() - lastClick > 15000) return;
     for (const [k, t] of touched) if (lastCard.contains(t.el)) touched.delete(k);
   }

@@ -218,7 +218,7 @@ function openTaskForm(q, then) {
   const fill = () => {
     // A project's page opens its conversation once the list has arrived, and that puts the switch back to Ask.
     if (dest !== '#/chat' && location.hash === dest && chatProject !== q.project && Date.now() < until) { setTimeout(fill, 50); return; }
-    if (!chatProject && chatCur) chatNew(); // a fresh plain chat; a project page keeps its conversation
+    if (page === 'chat' && !chatProject && chatCur) chatNew(); // a fresh plain chat; a project page keeps its conversation
     pjModeSet('task', true);
     const missed = ntFill(q);
     if (then) then(missed);

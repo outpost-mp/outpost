@@ -72,7 +72,7 @@ function composerPaste(e) {
 function composerAttach(ta, send) {
   if (!ta) return;
   ta.addEventListener('keydown', (e) => {
-    if (send && composerEnterSends(e)) { e.preventDefault(); send(); } else composerEdit(e);
+    if (send && composerEnterSends(e)) { e.preventDefault(); if (!e.repeat) send(); } else composerEdit(e);
   });
   ta.addEventListener('paste', composerPaste);
   ta.addEventListener('input', () => { if (ta.value) composerLast.set(ta.id, ta.value); });
