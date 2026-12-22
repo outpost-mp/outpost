@@ -291,7 +291,8 @@ within `OUTPOST_LAB_CHAOS_END` seconds (180) either answered again (another node
 or with a plain error that says what happened, that half an answer is never kept as a whole one, that the node is back and ready with its
 model within `OUTPOST_LAB_CHAOS_BACK` seconds (900) and answers a new chat. Afterwards no job may be left running, the node list may not
 grow (a duplicate) and no chat or project may be missing. The controller drills wait for transfers first, like the update stage.
-`OUTPOST_LAB_CHAOS_DELAY` (8 s) is how long the answer runs before the break and `OUTPOST_LAB_CHAOS_PROMPT` the question. The local rig
+`OUTPOST_LAB_CHAOS_DELAY` (2 s) is how long the answer runs before the break and `OUTPOST_LAB_CHAOS_PROMPT` the question; an answer that ends
+before the break fails the drill, and nothing is broken. The local rig
 version with the fake model server is `testing/e2e/chaos.py`; the same stage runs against the rig with shell commands that stop and
 start the rig's processes.
 

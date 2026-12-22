@@ -68,6 +68,38 @@ class RestoreFile(unittest.TestCase):
         self.assertTrue(os.path.exists(live_util.RESTORE_FILE))
 
 
+class HoldModels(unittest.TestCase):
+    def run_with(self, mode):
+        x = FakeCtx("https://192.0.2.10:8443", "aa")
+        said, x.state = [], {}
+        x.lab.say = lambda level, text: said.append((level, text))
+        x.ok = lambda method, path, body=None: {"mode": mode, "prefs": {}}
+        x.later = lambda fn, label="": None
+        old, live_util.RESTORE_FILE = live_util.RESTORE_FILE, os.path.join(tempfile.mkdtemp(), "restore.json")
+        env, os.environ["OUTPOST_LAB_PASSWORD"] = os.environ.get("OUTPOST_LAB_PASSWORD"), "x"
+        try:
+            live_util.hold_models(x)
+            return said, x.posted, live_util._saved(x)
+        finally:
+            shutil.rmtree(os.path.dirname(live_util.RESTORE_FILE))
+            live_util.RESTORE_FILE = old
+            if env is None:
+                del os.environ["OUTPOST_LAB_PASSWORD"]
+            else:
+                os.environ["OUTPOST_LAB_PASSWORD"] = env
+
+    def test_auto_is_remembered(self):
+        said, posted, saved = self.run_with("auto")
+        self.assertEqual(said, [])
+        self.assertEqual(posted, [("/api/placement", {"mode": "loaded"})])
+        self.assertEqual([(d["kind"], d["old"]) for d in saved], [("placement", "auto")])
+
+    def test_already_loaded_is_said(self):
+        said, posted, saved = self.run_with("loaded")
+        self.assertEqual([level for level, _ in said], ["warn"])
+        self.assertEqual((posted, saved), ([], []))
+
+
 class InstallPutsNodeBack(unittest.TestCase):
     """run_stage with every Windows step faked: whatever fails after the uninstall, the node is installed again."""
     def stage(self, uninstall_ok, move_ok):
