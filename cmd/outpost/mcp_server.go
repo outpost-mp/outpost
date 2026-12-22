@@ -43,10 +43,8 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ok := false
 		c.mu.Lock()
-		if ck, err := r.Cookie("outpost_session"); err == nil {
-			if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
-				ok = true
-			}
+		if _, found := c.liveSessionLocked(r); found {
+			ok = true
 		}
 		if i := c.bearerAPIToken(r); !ok && i >= 0 && (c.apiTokens[i].Scope == "" || c.apiTokens[i].Scope == "mcp") {
 			ok = true

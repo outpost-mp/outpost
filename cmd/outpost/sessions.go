@@ -1,0 +1,134 @@
+package main
+
+// Browser sign-in sessions as the controller keeps them. The browser holds a random token in the
+// outpost_session cookie; the controller keeps only its SHA-256, in memory and in sessions.json, so reading
+// the data folder does not give a cookie to sign in with (the token is 256 random bits, so a plain hash is
+// enough, as for API tokens).
+//
+// sessions.json up to 1.5.9 was a bare list of tokens with the who and where in sessions.json.meta. loadSessions
+// takes those over, so an update signs nobody out. The new shape is deliberately one an older Outpost cannot
+// parse: it must not read a hash as if it were a token, because the hash itself would then sign in. A rollback
+// therefore signs everyone out; that loses nothing else, so stateSchema stays as it is.
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// sessKey is the hash of a session token: what c.sessions and c.sessMeta are keyed by. It is its own type so
+// a cookie value cannot be used as a key without going through sessionKey.
+type sessKey string
+
+func sessionKey(token string) sessKey { return sessKey(hashAPIToken(token)) }
+
+// cookieSession is the key of the session cookie a request carries ("" without one). It says nothing about
+// whether that session exists; see liveSessionLocked.
+func cookieSession(r *http.Request) sessKey {
+	ck, err := r.Cookie("outpost_session")
+	if err != nil {
+		return ""
+	}
+	return sessionKey(ck.Value)
+}
+
+// liveSessionLocked finds the unexpired session a request's cookie belongs to; must hold c.mu. Whether its
+// account may still sign in is for sessionUserLocked.
+func (c *Controller) liveSessionLocked(r *http.Request) (sessKey, bool) {
+	k := cookieSession(r)
+	exp, found := c.sessions[k]
+	return k, found && time.Now().Before(exp)
+}
+
+const sessionsFormat = 2
+
+type sessionsFile struct {
+	Format   int                      `json:"format"`
+	Sessions map[sessKey]savedSession `json:"sessions"`
+}
+
+type savedSession struct {
+	Expires time.Time `json:"expires"`
+	sessionMeta
+}
+
+func (c *Controller) sessionsPath() string { return filepath.Join(c.dataDir, "sessions.json") }
+
+// loadSessions runs once at start-up, before the web server.
+func (c *Controller) loadSessions() {
+	b, err := os.ReadFile(c.sessionsPath())
+	if err != nil {
+		if os.IsNotExist(err) { // signed out by reset-password
+			c.dropTokenFiles()
+		}
+		return
+	}
+	now := time.Now()
+	var f sessionsFile
+	if json.Unmarshal(b, &f) == nil && f.Format == sessionsFormat {
+		for k, s := range f.Sessions {
+			if now.Before(s.Expires) {
+				c.sessions[k], c.sessMeta[k] = s.Expires, s.sessionMeta
+			}
+		}
+		c.dropTokenFiles() // when the start that converted the file was cut off before it got to this
+		return
+	}
+	var old map[string]time.Time
+	var meta map[string]sessionMeta
+	if json.Unmarshal(b, &old) != nil {
+		return
+	}
+	if mb, err := os.ReadFile(c.oldSessionMetaPath()); err == nil {
+		_ = json.Unmarshal(mb, &meta)
+	}
+	for tok, exp := range old {
+		// Without its record nobody knows whose session it is, and "nobody's" would mean the admin's: drop it.
+		if m, ok := meta[tok]; ok && now.Before(exp) {
+			k := sessionKey(tok)
+			c.sessions[k], c.sessMeta[k] = exp, m
+		}
+	}
+	// Written in place, not in the background: the tokens may only be removed once the hashes are on disk.
+	if err := writeFileAtomic(c.sessionsPath(), c.encodeSessionsLocked(), 0o600); err != nil {
+		log.Printf("sessions: could not save them hashed, trying again at the next sign-in or start: %v", err)
+		return
+	}
+	c.dropTokenFiles()
+}
+
+// oldSessionMetaPath was only written before format 2; its keys are session tokens.
+func (c *Controller) oldSessionMetaPath() string { return c.sessionsPath() + ".meta" }
+
+// dropTokenFiles removes what an older version left with tokens in it: the record file, and the sessions in
+// the state copies it took before updates (saveStateBeforeUpdate). The record file goes last, because its
+// presence is what says there is something to remove.
+func (c *Controller) dropTokenFiles() {
+	if _, err := os.Lstat(c.oldSessionMetaPath()); err != nil {
+		return
+	}
+	copies, _ := filepath.Glob(filepath.Join(c.agentDir(), "state-before-*", "sessions.json*"))
+	for _, p := range append(copies, c.oldSessionMetaPath()) {
+		if err := os.Remove(p); err != nil {
+			log.Printf("sessions: could not remove %s, which holds sign-ins from an older version: %v", p, err)
+			return
+		}
+	}
+}
+
+func (c *Controller) encodeSessionsLocked() []byte {
+	f := sessionsFile{Format: sessionsFormat, Sessions: map[sessKey]savedSession{}}
+	for k, exp := range c.sessions {
+		f.Sessions[k] = savedSession{exp, c.sessMeta[k]}
+	}
+	b, _ := json.Marshal(f)
+	return b
+}
+
+// saveSessionsLocked must be called with c.mu held.
+func (c *Controller) saveSessionsLocked() {
+	c.files.write(c.sessionsPath(), c.encodeSessionsLocked(), 0o600, false) // asyncwrite.go
+}

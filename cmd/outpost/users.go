@@ -208,9 +208,9 @@ func (c *Controller) withUser(r *http.Request, u *User) {
 	*r = *r.WithContext(context.WithValue(r.Context(), userKey{}, u))
 }
 
-// sessionUserLocked is the active user a session cookie belongs to (sessions saved before 1.0.0 belong to the admin).
-func (c *Controller) sessionUserLocked(tok string) *User {
-	id := c.sessMeta[tok].User
+// sessionUserLocked is the active user a session belongs to (sessions saved before 1.0.0 belong to the admin).
+func (c *Controller) sessionUserLocked(k sessKey) *User {
+	id := c.sessMeta[k].User
 	if id == "" {
 		id = adminID
 	}
