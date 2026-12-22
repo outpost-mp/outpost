@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +32,11 @@ import (
 
 const (
 	tuneMinGain      = 1.03             // a setting must beat the defaults by 3% to count
+	tuneTurnPrompt   = 1000             // the turn settings are compared by: this many new prompt tokens to read...
+	tuneTurnReply    = 300              // ...and this many reply tokens to write
+	tuneProbePrompt  = 128              // the first run, which only finds out how long the test prompt may be
+	tunePromptMax    = 2048             // the longest test prompt; also the biggest batch tried (llama.cpp's default -b)
+	tunePromptTime   = 18               // seconds one read of the test prompt may take; a run reads it twice (llama-bench warms up first)
 	tuneTotalCap     = 15 * time.Minute // the whole run
 	tuneRunTimeout   = 3 * time.Minute  // one llama-bench run (the first one may load the model from a cold disk)
 	tuneFirstTimeout = 6 * time.Minute
@@ -60,8 +67,8 @@ type TuneRow struct {
 // TuneResult is the node's answer.
 type TuneResult struct {
 	Model     string    `json:"model"`
-	Rows      []TuneRow `json:"rows"`                 // best first; the defaults are marked by Label "Defaults"
-	Improved  bool      `json:"improved"`             // the best row beats the defaults by tuneMinGain
+	Rows      []TuneRow `json:"rows"`                 // the kept settings first, then best first; the defaults are marked by Label "Defaults"
+	Improved  bool      `json:"improved"`             // the first row beats the defaults (better)
 	Slots     int       `json:"slots"`                // calls at once the node serves well (1 when unknown)
 	SlotsNote string    `json:"slots_note,omitempty"` // why, in a few words
 	Load      ModelLoad `json:"load"`                 // the settings to save as a profile
@@ -92,13 +99,29 @@ type tuneCand struct {
 	SplitMode string
 }
 
-// tuneCandidates lists the single-factor variants worth timing on this machine.
-func tuneCandidates(hw tuneHW) []tuneCand {
+// tunePromptTokens picks the test prompt's length from the prompt speed of the first short run: as long as a run can
+// read in tunePromptTime, because a batch bigger than the prompt changes nothing (a 128-token prompt could never
+// show one). A slow machine gets a shorter prompt, so the whole run still fits its time.
+func tunePromptTokens(pp float64) int {
+	for n := tunePromptMax; n > tuneProbePrompt; n /= 2 {
+		if pp*tunePromptTime >= float64(n) {
+			return n
+		}
+	}
+	return tuneProbePrompt
+}
+
+// tuneCandidates lists the single-factor variants worth timing on this machine with a test prompt of prompt tokens.
+func tuneCandidates(hw tuneHW, prompt int) []tuneCand {
+	return slices.DeleteFunc(allTuneCandidates(hw), func(c tuneCand) bool { return c.UBatch > prompt })
+}
+
+func allTuneCandidates(hw tuneHW) []tuneCand {
 	c := []tuneCand{
 		{Label: "Flash attention off", FlashAttn: "off"},
 		{Label: "Flash attention on", FlashAttn: "on"},
-		{Label: "Batch 256", UBatch: 256},
 		{Label: "Batch 1024", UBatch: 1024},
+		{Label: "Batch 2048", UBatch: 2048},
 		{Label: "8-bit cache", FlashAttn: "on", CacheType: "q8_0"},
 	}
 	if hw.F8 {
@@ -122,8 +145,8 @@ func tuneCandidates(hw tuneHW) []tuneCand {
 }
 
 // benchArgs builds the llama-bench arguments for the defaults plus cand.
-func benchArgs(model, ngl string, cand tuneCand, moeBase string) []string {
-	a := []string{"-m", model, "-ngl", ngl, "-p", "128", "-n", "32", "-r", "1", "-o", "json"}
+func benchArgs(model, ngl string, prompt int, cand tuneCand, moeBase string) []string {
+	a := []string{"-m", model, "-ngl", ngl, "-p", strconv.Itoa(prompt), "-n", "32", "-r", "1", "-o", "json"}
 	return append(a, candArgs(cand, moeBase)...)
 }
 
@@ -183,15 +206,43 @@ func parseBenchRows(out []byte) (pp, tg float64, err error) {
 	return pp, tg, nil
 }
 
-// better says whether a beats b: more reply speed, ties (within 3%) by prompt speed.
+// turnTime is how long a typical turn takes with these speeds: a message to read and a reply to write. Without a
+// prompt speed only the reply counts.
+func (r TuneRow) turnTime(withPrompt bool) float64 {
+	if r.TG <= 0 {
+		return math.Inf(1)
+	}
+	t := tuneTurnReply / r.TG
+	if withPrompt {
+		t += tuneTurnPrompt / r.PP
+	}
+	return t
+}
+
+// better says whether a beats b clearly: a typical turn is at least 3% faster. So a big gain in prompt speed (the
+// wait for the first word) counts too, not only reply speed, but never one that costs over 3% of the reply speed.
 func better(a, b TuneRow) bool {
-	if b.TG <= 0 {
-		return a.TG > 0
+	if a.Failed != "" || a.TG <= 0 {
+		return false
 	}
-	if a.TG > b.TG*1.03 {
-		return true
+	if a.TG < b.TG/tuneMinGain {
+		return false
 	}
-	return a.TG >= b.TG/1.03 && a.PP > b.PP*1.03 && a.TG >= b.TG*0.99
+	withPrompt := a.PP > 0 && b.PP > 0
+	return b.turnTime(withPrompt) >= a.turnTime(withPrompt)*tuneMinGain
+}
+
+// tuneBest is the row with the fastest typical turn among those that clearly beat the defaults, or the defaults.
+// Every row is held against the defaults, not against the best so far, so the order they were timed in changes nothing.
+func tuneBest(def TuneRow, rows []TuneRow) TuneRow {
+	best := def
+	for _, r := range rows {
+		withPrompt := r.PP > 0 && best.PP > 0
+		if better(r, def) && (best.Label == def.Label || r.turnTime(withPrompt) < best.turnTime(withPrompt)) {
+			best = r
+		}
+	}
+	return best
 }
 
 // combine merges the winning single-factor candidates into one (later factors win ties
@@ -202,12 +253,19 @@ func combine(base TuneRow, rows []TuneRow) (tuneCand, bool) {
 	// Of the cache types that won (8-bit, 8-bit float), only the fastest goes into the combination.
 	bestCache := -1
 	for i, r := range rows {
-		if r.Failed == "" && r.TG >= base.TG*tuneMinGain && r.CacheType != "" && r.SplitMode == "" && (bestCache < 0 || r.TG > rows[bestCache].TG) {
+		if better(r, base) && r.CacheType != "" && r.SplitMode == "" && (bestCache < 0 || r.TG > rows[bestCache].TG) {
 			bestCache = i
 		}
 	}
+	// Of the batch sizes that won, only the fastest.
+	bestBatch := -1
 	for i, r := range rows {
-		if r.Failed != "" || r.TG < base.TG*tuneMinGain || (r.CacheType != "" && r.SplitMode == "" && i != bestCache) {
+		if better(r, base) && r.UBatch > 0 && (bestBatch < 0 || r.turnTime(base.PP > 0 && r.PP > 0) < rows[bestBatch].turnTime(base.PP > 0 && rows[bestBatch].PP > 0)) {
+			bestBatch = i
+		}
+	}
+	for i, r := range rows {
+		if !better(r, base) || (r.UBatch > 0 && i != bestBatch) || (r.CacheType != "" && r.SplitMode == "" && i != bestCache) {
 			continue
 		}
 		set := false
@@ -461,8 +519,9 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 			tw.MoeTotal = shape.Layers
 		}
 	}
-	cands := tuneCandidates(tw)
-	total := len(cands) + 3 // defaults, the combination, the slot test
+	prompt := tuneProbePrompt
+	cands := tuneCandidates(tw, tunePromptMax)
+	total := len(cands) + 4 // the first short run, defaults, the combination, the slot test
 	step := 0
 	say := func(s string) {
 		step++
@@ -470,7 +529,7 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	}
 	run := func(c tuneCand, timeout time.Duration) TuneRow {
 		row := TuneRow{Label: c.Label, FlashAttn: c.FlashAttn, UBatch: c.UBatch, CacheType: c.CacheType, CPUMoe: c.CPUMoe, SplitMode: c.SplitMode}
-		out, err := runTool(ctx, bench, timeout, benchArgs(modelPath, ngl, c, moeBase))
+		out, err := runTool(ctx, bench, timeout, benchArgs(modelPath, ngl, prompt, c, moeBase))
 		if err == nil {
 			row.PP, row.TG, err = parseBenchRows(out)
 		}
@@ -480,8 +539,14 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 		return row
 	}
 
-	say("Timing the defaults")
+	say("Finding a test prompt length")
 	defRow := run(tuneCand{Label: "Defaults"}, tuneFirstTimeout)
+	if prompt = tunePromptTokens(defRow.PP); defRow.Failed == "" && prompt > tuneProbePrompt {
+		say("Timing the defaults")
+		defRow = run(tuneCand{Label: "Defaults"}, tuneRunTimeout)
+	}
+	cands = tuneCandidates(tw, prompt)
+	total = step + len(cands) + 2
 	if defRow.Failed != "" {
 		return nil, fmt.Errorf("the first timing run failed: %s", defRow.Failed)
 	}
@@ -499,33 +564,26 @@ func (n *Node) tuneModel(args TuneArgs) (*TuneResult, error) {
 	if ctx.Err() != nil && ctx.Err() != context.DeadlineExceeded {
 		return nil, errors.New("stopped")
 	}
-	win := tuneCand{}
 	if comb, ok := combine(defRow, singles); ok && ctx.Err() == nil {
 		say("Timing the best settings together")
-		r := run(comb, tuneRunTimeout)
-		rows = append(rows, r)
-		if r.Failed == "" {
-			win = comb
-		}
+		rows = append(rows, run(comb, tuneRunTimeout))
 	}
 	// the winner: the best timed row that beats the defaults clearly
-	best := defRow
-	for _, r := range rows {
-		if r.Failed == "" && r.Label != "Defaults" && r.TG >= defRow.TG*tuneMinGain && better(r, best) {
-			best = r
-			win = tuneCand{Label: r.Label, FlashAttn: r.FlashAttn, UBatch: r.UBatch, CacheType: r.CacheType, CPUMoe: r.CPUMoe, SplitMode: r.SplitMode}
-		}
-	}
+	best := tuneBest(defRow, rows)
 	improved := best.Label != "Defaults"
-	if !improved {
-		win = tuneCand{}
+	win := tuneCand{}
+	if improved {
+		win = tuneCand{Label: best.Label, FlashAttn: best.FlashAttn, UBatch: best.UBatch, CacheType: best.CacheType, CPUMoe: best.CPUMoe, SplitMode: best.SplitMode}
 	}
 	res := &TuneResult{Model: args.Model, Improved: improved, Slots: 1}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if (rows[i].Failed == "") != (rows[j].Failed == "") {
 			return rows[i].Failed == ""
 		}
-		return rows[i].TG > rows[j].TG
+		if w := best.Label; (rows[i].Label == w) != (rows[j].Label == w) { // the settings kept come first
+			return rows[i].Label == w
+		}
+		return rows[i].turnTime(rows[i].PP > 0) < rows[j].turnTime(rows[j].PP > 0)
 	})
 	res.Rows = rows
 	res.Load = ModelLoad{Name: args.Model, Ctx: args.Ctx, FlashAttn: win.FlashAttn, CacheType: win.CacheType, CPUMoe: win.CPUMoe, SplitMode: win.SplitMode}
