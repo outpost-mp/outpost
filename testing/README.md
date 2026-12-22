@@ -143,6 +143,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `bgskills.py` | Background skills: Settings → Tasks lists all 12, turning one off, editing the house style and Reset save through the API; Settings → Memory marks a `Style:` note as house style and shows the cluster's house style; light, dark, phone. |
 | `httpapis.py` | HTTP APIs: add a Proxmox-style API in Settings → API keys against a small HTTPS stub with a self-signed certificate (needs `openssl`); the certificate starts untrusted and nothing is sent until it is trusted, Test connection reaches the stub with the token, the token never on the page; light, dark, phone. |
 | `labsuite.py` | The lab `features` stage (all three tiers) against the rig, then checks it left no `lab-test-` chats, projects, saved tasks, groups or memory behind and that the test user is disabled. |
+| `attack.py` | The lab `attack` stage (`testing/lab_attack.py`) against the rig, no browser: every `/api/` route with no, made-up, limited, plain-account and switched-off credentials; marker words in other people's private items that the attacker must never see; copied cookies after sign-out, password change and reset; writes from another origin; a rogue node's forged job reports and oversized messages. Then checks both test accounts are switched off and the rogue node is gone. |
 | `labbench.py` | The lab `benchmark` stage against the rig (no browser, about 2.5 minutes): the first run writes one valid result without the node's name and puts the model back with its settings; against a much faster history it measures twice, names what is slower and fails; an unknown node fails. |
 | `tokenscope.py` | Settings, Security: API token access is one choice (Chat only by default), each choice stores the right scope, Full access is stored as an empty scope like older tokens and is labelled "full access" in the list; light, dark and phone shots. Removes its tokens after. |
 | `chatmd.py` | Chat answers drawn as markdown (headings, lists, table, code with Copy, links); HTML in an answer stays text. Screenshots before and after. |
@@ -300,6 +301,19 @@ grow (a duplicate) and no chat or project may be missing. The controller drills 
 before the break fails the drill, and nothing is broken. The local rig
 version with the fake model server is `testing/e2e/chaos.py`; the same stage runs against the rig with shell commands that stop and
 start the rig's processes.
+
+**Stage `attack`** (`testing/lab_attack.py`) **tries real attacks on the controller's sign-in and trust boundaries** and fails when one
+gets through. It needs the admin password (`OUTPOST_LAB_PASSWORD`), is refused on a scheduled run, and is meant for a throwaway
+cluster with a snapshot to roll back to: it makes two standing plain accounts (`lab-attacker`, `lab-victim`, switched off again at the
+end), throwaway items named `lab-attack-...` and one extra node record (`lab-rogue-node`, removed at the end). Parts
+(`OUTPOST_LAB_ATTACK_PARTS`, default all): `routes` calls every `/api/` route found in the checkout's source
+(`OUTPOST_LAB_ATTACK_SRC`, default `cmd/outpost`) with no sign-in, made-up and limited credentials, the plain account's session and
+token; `data` plants marker words in an admin's and another plain account's private items and fails if the attacker is ever shown
+one; `sessions` reuses copied cookies after sign-out, a password change, a reset and *sign out everywhere*, sends writes from
+another origin and uses a switched-off account's cookie and tokens on every route; `node` joins a node with a real join code and
+has it report on another node's job, ask for its files, use its key as a sign-in and send malformed and oversized messages. It also
+says it has a model loaded that nobody put there and reports (as a warning, not a failure) how many chats it was then sent: an
+accepted risk in `docs/threat-model.md`. The rig version is `testing/e2e/attack.py`.
 
 `testing/lab_status.py` runs as the last step of the Gitea lab workflow after a run whose stages included `update` passed: with the secret `OUTPOST_GITHUB_STATUS_TOKEN` it posts the commit status `lab/update` on the dev build's commit, which `promote.yml` requires when the repository variable `OUTPOST_REQUIRE_LAB` is `true` (docs/BUILDING.md). Without the secret it does nothing.
 

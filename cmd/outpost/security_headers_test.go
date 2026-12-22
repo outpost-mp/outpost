@@ -117,4 +117,43 @@ func TestCrossSiteSessionWriteRefused(t *testing.T) {
 			t.Errorf("%s site=%q: status %d, want 403 with the usual headers", tc.method, tc.site, w.Code)
 		}
 	}
+	// A browser from before Sec-Fetch-Site is judged by the Origin header (found against a running controller, 2026-12-22).
+	for _, tc := range []struct {
+		method, origin, fwdHost, path string
+		cookie, want                  bool
+	}{
+		{"POST", "https://attacker.example", "", "/api/groups", true, false},
+		{"POST", "null", "", "/api/groups", true, false},
+		{"POST", "https://example.com:9999", "", "/api/groups", true, false}, // same host, another port
+		{"POST", "https://attacker.example", "", "/api/login", false, false},
+		{"DELETE", "https://attacker.example", "", "/api/groups/x", true, false},
+		{"POST", "https://example.com", "", "/api/groups", true, true},                    // the page's own origin
+		{"POST", "https://EXAMPLE.com", "", "/api/groups", true, true},                    // host names ignore case
+		{"POST", "https://outpost.example", "outpost.example", "/api/groups", true, true}, // behind a reverse proxy
+		{"POST", "https://attacker.example", "outpost.example", "/api/groups", true, false},
+		{"POST", "http://example.com", "", "/api/groups", true, false},                // plain http is another origin
+		{"POST", "https://example.com", "example.com:443", "/api/groups", true, true}, // a proxy that passes the default port
+		{"POST", "https://example.com:443", "", "/api/groups", true, true},
+		{"POST", "", "", "/api/groups", true, true},                              // curl, the CLI
+		{"POST", "https://app.example", "", "/v1/chat/completions", false, true}, // a page of an allowed origin, with a token
+		{"POST", "https://app.example", "", "/v1/chat/completions", true, false}, // ... but never with the cookie
+		{"GET", "https://attacker.example", "", "/api/groups", true, true},       // reads are left alone
+	} {
+		reached = false
+		r := httptest.NewRequest(tc.method, tc.path, nil) // Host is example.com
+		if tc.origin != "" {
+			r.Header.Set("Origin", tc.origin)
+		}
+		if tc.fwdHost != "" {
+			r.Header.Set("X-Forwarded-Host", tc.fwdHost)
+		}
+		if tc.cookie {
+			r.AddCookie(&http.Cookie{Name: "outpost_session", Value: "x"})
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if reached != tc.want {
+			t.Errorf("%s %s origin=%q forwarded=%q cookie=%v: reached handler = %v, want %v", tc.method, tc.path, tc.origin, tc.fwdHost, tc.cookie, reached, tc.want)
+		}
+	}
 }

@@ -1,6 +1,6 @@
 # Threat model
 
-Last reviewed 2026-12-21 against `dev` (security audit of the whole repository). This page says what Outpost
+Last reviewed 2026-12-22 against `dev` (security audit of the whole repository on 2026-12-21, then attacks tried against a running cluster on 2026-12-22, section 8). This page says what Outpost
 protects, from whom, what each protection rests on in the code, and which risks are accepted. It is the
 maintainers' own reading of the code, not an outside audit. [SECURITY.md](../SECURITY.md) has the short version
 and how to report a problem; [security.md](security.md) has the route-by-route detail for accounts and tokens.
@@ -39,13 +39,13 @@ vLLM, Go or the operating system.
 
 | Boundary | Actors | Held by | State |
 | --- | --- | --- | --- |
-| Browser to controller | A1, A7 | TLS; session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), stored hashed; sign-in lockout per person and per address, also on the change-password route; first-run setup only from the LAN; strict Content-Security-Policy with no inline code; uploaded files are never served as HTML or script; requests that change something from another origin are refused before any handler (`crossSiteSessionWrite`) | Sound |
-| Token to controller | A6 | Tokens stored hashed, scoped (*chat*, *images*, *mcp*, *run*, full); a full token cannot manage tokens, sessions, certificates or backups, and approves a held plan only when made for that | Sound |
+| Browser to controller | A1, A7 | TLS; session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), stored hashed; sign-in lockout per person and per address, also on the change-password route; first-run setup only from the LAN; strict Content-Security-Policy with no inline code; uploaded files are never served as HTML or script; requests that change something from another origin are refused before any handler (`crossSiteSessionWrite`: by `Sec-Fetch-Site`, or by `Origin` from a browser that does not send it) | Sound |
+| Token to controller | A6 | Tokens stored hashed, scoped (*chat*, *images*, *mcp*, *run*, full); a limited token is nobody under `/api/` (401 on every route, also at the gate; a saved-task token is its owner only on the two routes that start a saved task and read its status); a full token cannot manage tokens, sessions, certificates or backups, and approves a held plan only when made for that | Sound |
 | Person to person | A2, A3 | Every item has an owner; `scopeRule` and `scopeGate` (`userdata.go`) refuse every `/api/` route not listed for plain users; another person's item answers 404; list handlers filter by owner; shared projects check a role per route (`projectshare.go`) | Sound in the code read; not yet used by a real household |
 | Person to controller machine | A2, A3 | Paths from requests go through `safeJoin` (text and resolved links); writes are temp-file-and-rename; archives skip links; git runs with an allow-listed environment, no hooks, no account keys, https and ssh only; links in a cloned repository are kept as plain files | Sound after the 2026-12-21 fix (links in cloned repositories) |
 | Person to node machine | A2 | The exec sandbox (Landlock, seccomp and a network namespace on Linux; a Job Object on Windows); a plain user's commands run only on nodes that confine files; code a chat model runs has the network closed unless the owner opens it; each task has its own build cache and only verified third-party packages are shared | Linux: sound. Windows and macOS do not confine files, so they are admin-only unless an admin ticks *everyone's commands* |
 | Outside text to actions | A4 | Tools that change something ask first; an answer that read outside text cannot start a plan or skip a card (*Always allow* is ignored); SSH and HTTP API writes always ask; cloud and cluster actions follow the same rule; no remote images or connections from the page | Sound in the code read. Small local models follow injected text more readily than large ones, so nothing here relies on the model noticing |
-| Node to controller | A5 | Pinned certificate, a key per node (stored hashed), single-use join codes; a node may report only on jobs sent to it and fetch only inputs of its own jobs; names and sizes a node reports are cleaned and bounded; files it returns are written through `safeJoin` and checked against their hashes | Sound. A hostile node can still lie about its own results and hardware, and sees the prompts and files of the jobs it is given |
+| Node to controller | A5 | Pinned certificate, a key per node (stored hashed), single-use join codes; a node may report only on jobs sent to it, answer only questions put to it and fetch only inputs of its own jobs; names and sizes a node reports are cleaned and bounded; files it returns are written through `safeJoin` and checked against their hashes | Sound. A hostile node can still lie about its own results, its hardware and which model it has loaded, and sees the prompts and files of the jobs it is given (accepted, section 5) |
 | Node to node | A5 | Pinned peer certificates and short-lived grants for file transfer; pooling only over authenticated TLS with a pool token | Sound |
 | Chat caches on nodes | A5 | AES-256-GCM in pieces with a key per chat that only the controller holds (`kvcrypt.go`); the key is never written to the node | Sound. The node holds the plain cache in memory while the model is loaded, as it must |
 | Controller to update source | A8 | HTTPS to the configured repository; `SHA256SUMS` with an Ed25519 signature for stable releases; the version inside the binary must match and be newer; staged rollout with a first-node check; trial with automatic rollback | Stable: integrity and authorship (not against someone who can push to `main`). Branch builds: integrity only (accepted, see below) |
@@ -67,6 +67,7 @@ These are known and left as they are, by decision:
 - **Branch builds are not signed.** A controller that follows a branch (for example `dev`) trusts that branch's release files with a checksum only. Follow a branch only on a cluster you would rebuild.
 - **Run code switched on by hand** may use a node without a sandbox, and treats files you upload as your own text.
 - **People with *Can edit* on a project are trusted like its owner** for what its instructions and files say: their edits reach the owner's tasks and chats in that project as trusted text. Share for editing only with people you would let write your prompts.
+- **A node is believed about itself.** The controller sends work by what each node reports: its hardware, its sandbox, its speed and the model it says is loaded. A node that was joined with a real join code and is later taken over can say it has a model ready and will then be sent other people's chats (their prompts and files, and its answers go back as the model's). It cannot read anything it was not sent, report on other nodes' jobs or reach the controller's files. Nodes that download models themselves are also sent the Hugging Face token when one is saved. Join only machines you control, and remove a node you no longer trust (its key stops working at once).
 - **Admins are all-powerful.** An admin can reset any account through an invite link and run commands on every node.
 - **One shared model queue**, no quotas per person.
 - **The binaries are not code signed.**
@@ -90,3 +91,24 @@ These are known and left as they are, by decision:
 
 Several real people on one controller; a real reverse proxy; command nodes on Windows and macOS; a restore of
 a real backup onto a new machine; prompt injection against the local models people actually run; Safari.
+
+## 8. Attacks tried against a running cluster
+
+The lab stage `attack` (`testing/lab_attack.py`, [testing/README.md](../testing/README.md)) plays three of the actors
+above against a real controller and fails when one gets through: every `/api/` route called with no sign-in, made-up
+and limited credentials, a plain account's session and token, and a switched-off account's stolen cookie and tokens
+(A1, A2, A6); private items of two other people that carry a marker word the attacker must never be shown, through
+lists, search, the live page feed and ids put inside its own requests (A2); copied cookies after sign-out, a password
+change, a reset and *sign out everywhere*, and writes sent from another origin (A7); and a node that joined properly and
+then reports on another node's job, asks for its files, uses its key as a sign-in and sends malformed and oversized
+messages (A5). It runs against the local rig in CI (`testing/e2e/attack.py`) and by hand against a throwaway cluster.
+
+First run, 2026-12-22: every admin-only route, other people's items, stolen and switched-off credentials and the forged
+node reports were refused (pictures and 3D models were tried with made-up ids only: the stage makes none). Two gaps
+were found by the run and closed in the same change: a write with another origin's `Origin` header and no
+`Sec-Fetch-Site` was accepted with a session cookie (old browsers; `SameSite=Strict` still applied), and a plain
+account's limited token was told 403 or 404 instead of 401 by the route gate, which showed whether an id existed. A
+third was found by reading the node code for the stage and is covered by a unit test, not by the stage: an answer to
+the controller's question to one node was accepted from any node that knew the request id. A node that
+only says it has a model loaded was sent other people's chats: that is the accepted risk in section 5, and the stage
+reports it on every run.
