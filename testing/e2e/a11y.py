@@ -118,7 +118,10 @@ async def main():
         async def look(scheme):
             pg = await login(scheme)
             async def audit(where):
-                for x in await pg.evaluate(AUDIT):
+                found = await pg.evaluate(AUDIT)
+                if "no top heading" in found:  # a task or chat still loading has no title yet
+                    await pg.wait_for_timeout(2000); found = await pg.evaluate(AUDIT)
+                for x in found:
                     bad(f"{scheme} {where}", x)
             for r in PAGES:
                 await pg.evaluate("(h) => { location.hash = h; }", r); await pg.wait_for_timeout(700); await audit(r.split("_")[0])
