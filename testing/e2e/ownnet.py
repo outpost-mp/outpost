@@ -49,7 +49,7 @@ async def main():
             await pg.keyboard.press("Escape")
             await run_on(pg)
             await pg.click("#chat-plus"); await pg.wait_for_selector("[data-sk-menu=net]")
-            assert await pg.get_attribute("[data-sk-menu=net]", "aria-pressed") == "false", "blocked at first"
+            assert await pg.get_attribute("[data-sk-menu=net]", "aria-checked") == "false", "blocked at first"
             await pg.screenshot(path=S + f"menu-{scheme}.png")
             await pg.click("[data-sk-menu=net]")
             await pg.wait_for_selector("[data-sk-chip=net]")
@@ -81,7 +81,7 @@ async def main():
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector(".mcard")
         await run_on(pg)
         await pg.click("#chat-plus"); await pg.click("[data-sk-menu=net]")
-        await pg.click("#chat-plus"); await pg.wait_for_selector("[data-sk-menu=net][aria-pressed=true]")
+        await pg.click("#chat-plus"); await pg.wait_for_selector("[data-sk-menu=net][aria-checked=true]")
         await pg.screenshot(path=S + "menu-phone.png")
         assert not await pg.locator("[data-sk-chip=net]").is_visible(), "phone: no chip, the + menu shows the state"
         await b.close()

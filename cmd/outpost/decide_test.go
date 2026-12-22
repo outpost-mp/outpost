@@ -209,7 +209,7 @@ func TestProjectChatRoutingModel(t *testing.T) {
 	}
 	before := count(speed)
 	ans := send("the race job is the slow one, about 14 min")
-	if !strings.Contains(ans.Note, `"Speed test"`) || !slices.Contains(ans.Threads, speed.ID) {
+	if !strings.Contains(ans.Note, `"Speed test"`) || !slices.Contains(ans.Threads, speed.ID) || !slices.Contains(ans.SentTo, speed.ID) {
 		t.Fatalf("not routed: note %q threads %v", ans.Note, ans.Threads)
 	}
 	waitChatIdle(t, speed, before+2)

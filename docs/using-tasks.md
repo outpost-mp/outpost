@@ -28,8 +28,9 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
   instead of asking every 2 seconds. If the stream does not get through (some proxies hold it back), the
   page goes back to asking every 2 seconds on its own.
 - **Keyboard and screen readers:** dialogs take the focus when they open, keep Tab inside, and give it
-  back when they close (Esc closes). Task status changes (Plan ready, Done, Failed) are read out by
-  screen readers. Text colours meet WCAG AA contrast in both themes.
+  back when they close (Esc closes). The first Tab on a page offers **Skip to content**, and arrow keys
+  move in menus and tabs. Task status changes (Plan ready, Done, Failed), finished chat answers and
+  short messages are read out by screen readers. Text colours meet WCAG AA contrast in both themes.
 
 ## Working with tasks
 
@@ -569,7 +570,8 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   what came out of it: it carries on with your original request, starting the next task if the step is clear
   and asking you only if a real decision is left. At most 5 of these in a row without a message from you.
   **Labels.** A small label with a curved line says what a message belongs to. Under an answer that started
-  something it reads "Started thread · title" or "Started research · question", with a green bar beside it:
+  something it reads "Started thread · title", "Sent to thread · title" (the message went to a thread you already had)
+  or "Started research · question", with a green bar beside it:
   one segment per task or step, solid when that one is done, breathing while it is being worked on, part
   filled while another node checks it, grey when it has not started. Above an answer that reports back it
   reads "Task · title" or "Research · question". The label opens the thread, task or research in the side pane.
@@ -661,7 +663,7 @@ are refused.
 controller clones it (needs the `git` command on the controller VM, `sudo apt install git`). Each
 finished round is committed to the branch you choose (default `outpost`, created if missing),
 with your request as the commit message, and pushed if *push* is on. An HTTPS token or an SSH
-private key is stored encrypted with `secret.key`. A project uses only the token or key pasted into it, whoever owns it: never the SSH keys, SSH agent, saved git logins or `~/.gitconfig` of the account the controller runs as. (Projects that relied on that account's own SSH key stopped working with this version: paste a deploy key or token into the project.) Git hooks in a project's repository are never run on the controller. Symbolic links in a repository are kept as small plain files holding the link's target (the way git stores them where links are not available), so nothing on the controller follows one; a build or test that needs a real link has to make it itself. With a `github.com` URL and a token with repo
+private key is stored encrypted with `secret.key`. A URL with a name, token or password in it (`https://name:token@…`) is refused: paste the token into the *HTTPS token* box instead. A project uses only the token or key pasted into it, whoever owns it: never the SSH keys, SSH agent, saved git logins or `~/.gitconfig` of the account the controller runs as. (Projects that relied on that account's own SSH key stopped working with this version: paste a deploy key or token into the project.) Git hooks in a project's repository are never run on the controller. Symbolic links in a repository are kept as small plain files holding the link's target (the way git stores them where links are not available), so nothing on the controller follows one; a build or test that needs a real link has to make it itself. With a `github.com` URL and a token with repo
 access, *open PR* also opens a pull request from that branch to the repository's default branch.
 Nothing is pulled after the first clone, so edits made on the remote afterwards are not seen.
 

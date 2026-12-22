@@ -97,8 +97,8 @@ async def main():
         r = await pg.evaluate("fetch('/api/connectors/oauth/callback?code=x&state=y').then(r=>r.status)")
         assert r == 400, f"the return address refuses while off: {r}"
         # switch it on: the button appears
-        await pg.locator("#cn-oauth-on").check(); await pg.wait_for_timeout(600)
-        await pg.locator(".cn-row > summary").click(); await pg.wait_for_selector("[data-cn-act=oauth-in]")
+        await pg.locator("#cn-oauth-on").check(); await pg.wait_for_timeout(600)  # the open row stays open
+        await pg.wait_for_selector("[data-cn-act=oauth-in]")
         await pg.screenshot(path=S + "signed-out.png")
         await pg.click("[data-cn-act=oauth-in]"); await pg.wait_for_selector("#modal-ask:not(.hidden)")
         assert f"127.0.0.1:{srv.server_port}" in await pg.locator("#ask-title").inner_text() + await pg.locator("#ask-body").inner_text(), "the question names the sign-in address"

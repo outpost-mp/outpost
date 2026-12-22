@@ -186,7 +186,7 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (!fv.el) return;
-  if (e.key === 'Escape') fvClose();
+  if (e.key === 'Escape') { e.preventDefault(); fvClose(); }
   else if (e.key === 'ArrowLeft' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(-1);
   else if (e.key === 'ArrowRight' && !/^(VIDEO|AUDIO)$/.test(document.activeElement && document.activeElement.tagName)) fvStep(1);
   else if (e.key === 'Tab') { // keep focus inside the viewer

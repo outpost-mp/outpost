@@ -57,14 +57,24 @@ func (c *Controller) loadAdmin(reset bool) error {
 		if n > 1 {
 			return errors.New("there are other users: reset one password with 'outpost reset-password --user NAME' (clearing everything would lock them out)")
 		}
+		// Everyone is signed out: the file, what an older version kept beside it, and the sessions
+		// "outpost controller --reset-password" loaded before it got here (kept in memory they would go on
+		// working as the admin's, and the next save would write them back).
+		for _, p := range []string{c.sessionsPath(), c.oldSessionMetaPath()} {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		// The password goes last: if the session files could not be removed, the old password still stands.
 		for _, p := range []string{c.adminPath(), c.usersPath()} {
 			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 				return err
 			}
 		}
-		_ = os.Remove(c.sessionsPath())
 		c.mu.Lock()
 		c.admin, c.users = adminRecord{}, nil
+		clear(c.sessions)
+		clear(c.sessMeta)
 		c.mu.Unlock()
 		return nil
 	}

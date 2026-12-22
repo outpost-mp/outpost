@@ -282,7 +282,7 @@ async function moveItem(kind, id, groupId) {
   try {
     const s = await post(url, { group: groupId || '' });
     sideSeq++;
-    if (kind === 'chat') obj.group_id = groupId || ''; else { tasksSeq++; Object.assign(obj, s); }
+    if (kind === 'chat') obj.group_id = groupId || ''; else { tasksSeq++; Object.assign(obj, s, { group_id: s.group_id || '' }); } // an empty group is left out of the answer
     toast(groupId ? `Moved to ${groupById(groupId).name}` : 'Taken out of its group');
   } catch (e) { toast(e.message); }
   renderSideTasks(true);

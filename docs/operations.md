@@ -170,8 +170,9 @@ cannot keep it crash-looping. Restart it after fixing the cause (see the control
 - Change it in **Settings → Admin password** (8+ characters; other browsers are signed out).
 - Locked out: on the controller run `sudo outpost reset-password`. It asks for a new password, or
   you leave it blank (or pass `--clear`) to remove the password so you choose a new one in the web UI
-  (open it right away, as on first install). It restarts the service and signs everyone out. Outpost
-  never generates a password.
+  (open it right away, as on first install). It restarts the service and signs everyone out (so does starting the controller by hand with
+  `--reset-password`). API tokens are not removed by a reset: delete any you do not recognise in
+  **Settings → API tokens**. Outpost never generates a password.
 - The password is stored as a PBKDF2 hash in `/var/lib/outpost/controller/admin.json` and persists
   across restarts, reboots and updates.
 
@@ -298,7 +299,7 @@ last one, tasks waiting for you and offline nodes; on a quiet day it sends nothi
   when the pings stop (Healthchecks, an Uptime Kuma push monitor): that is the only way to hear about a controller
   that is down, since it cannot send a notification itself. Local-only mode blocks it like any outside address.
 
-Links use the address you were browsing when you saved or tested, or the *Address used in links* box if
+Links use the address an admin was last browsing (other people's browsers do not change it), or the *Address used in links* box if
 you fill it in (set it if you reach the controller by a name or IP different from the one nodes use).
 *Send test* checks the channels. Notifications are not stored: the controller keeps only the last 50 in memory for browsers.
 

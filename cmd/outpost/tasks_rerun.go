@@ -228,10 +228,18 @@ func (c *Controller) handleEditPlan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	heldBlocked := c.heldPlanBlocked(r) // takes c.mu, so read it before t.mu
 	t.mu.Lock()
 	if t.Status != status {
 		t.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "the task changed; try again"})
+		return
+	}
+	if pending && req.Run && t.HoldReason != "" && heldBlocked {
+		// "Edit plan and run" approves the plan, so the hold counts here as it does in approvePlan.
+		// Refused before anything changes.
+		t.mu.Unlock()
+		writeJSON(w, 403, map[string]string{"error": heldPlanRefusal})
 		return
 	}
 	// The plan being replaced: the latest live plan message of this round.

@@ -26,11 +26,16 @@ button:hover { border-color: var(--muted); }
 button.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-ink); }
 button.danger { color: var(--bad); }
 button.small { padding: 3px 9px; font-size: 12px; }
+a.btn { display: inline-block; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 6px 12px; white-space: nowrap; text-decoration: none; } /* a link that looks like a button; a button inside a link is not valid and is two Tab stops */
+a.tb { text-decoration: none; }
+a.btn:hover { border-color: var(--muted); }
+a.btn.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--accent-ink); }
+a.btn.small { padding: 3px 9px; font-size: 12px; }
 button:disabled { opacity: .5; cursor: default; }
 input, textarea, select { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 100%; }
 textarea { resize: vertical; }
 textarea.mono { font-family: var(--mono); font-size: 13px; }
-label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+label, .lbl { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
 code { font-family: var(--mono); font-size: 12.5px; }
 .hidden { display: none !important; }
 /* Load dialog: a folder model runs on vLLM, so llama.cpp's settings are hidden (nodes.js onLoadModelChange) */
@@ -253,6 +258,13 @@ button.new-task[aria-expanded="true"] { border-color: var(--muted); }
 #login .legal { padding: 14px 0 0; text-align: center; }
 .link-btn { border: 0; background: none; padding: 0; color: var(--muted); font-size: 12px; }
 .link-btn:hover { color: var(--ink); text-decoration: underline; }
+/* A row that opens something has a real button in it for the keyboard, drawn as the plain text it replaces. */
+.row-btn { border: 0; background: none; padding: 0; border-radius: 4px; color: inherit; font: inherit; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: inherit; vertical-align: bottom; }
+.row-btn:hover, .row-btn:active { box-shadow: none; }
+.skip-link { position: fixed; top: 8px; left: 8px; z-index: 60; transform: translateY(-200%); }
+.skip-link:focus { transform: none; }
+html.embed .skip-link { display: none; }
+.content:focus { outline: none; }
 #np-git-show { white-space: normal; text-align: left; } /* wraps on a phone instead of running past the dialog */
 .icon-btn { border: 0; background: none; font-size: 18px; line-height: 1; padding: 6px 8px; border-radius: 8px; color: var(--ink); text-decoration: none; }
 .icon-btn:hover { background: var(--side-hover); }
@@ -798,6 +810,7 @@ details.live summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .nset-sec .nset-l small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; }
 .nset-row select { width: auto; max-width: 100%; }
 .nset-row select[data-pause] { field-sizing: content; max-width: 220px; } /* sized to "Pause…", not its longest choice, so it never covers the label */
+@supports not (field-sizing: content) { .nset-row select[data-pause] { width: 11ch; } }
 .nset-sec .nset-v { justify-content: flex-start; }
 .nset-sec .nset-row.wide { grid-template-columns: minmax(0, 1fr) auto; }
 .nset-row.wide .nset-w { grid-column: 1 / -1; min-width: 0; }
@@ -967,7 +980,6 @@ textarea.fb-editor { font-family: var(--mono); font-size: 12.5px; width: 100%; m
 .chat-acts .ver { font-size: 12px; color: var(--muted); padding: 0 2px; font-variant-numeric: tabular-nums; }
 .bubble-col { display: flex; flex-direction: column; align-items: flex-end; max-width: 82%; min-width: 0; }
 .bubble-col .bubble { max-width: 100%; }
-.chat-answer .chat-acts { opacity: .85; }
 @media (max-width: 480px) { .chat-acts { gap: 0; } .chat-acts button, .chat-acts select { padding: 3px 4px; } } /* a phone fits an answer's actions on one line */
 .chat-pick-h { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); padding: 0 4px 8px; margin: auto auto 0; }
 .chat-pick-h .grow { flex: 1; }
@@ -1267,7 +1279,7 @@ a.pj-cn:hover { text-decoration: underline; }
   .pj-rb { visibility: visible; }
 }
 @media (hover: none) { .pj-rb { visibility: visible; } }
-#pj-download button, #pj-files-zip button { color: var(--ink); }
+#pj-download button { color: var(--ink); }
 .pj-answer { display: flex; flex-direction: column; gap: 8px; }
 .pj-answer-text { white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
 .pj-answer .error-msg { margin: 0; }
@@ -2173,7 +2185,7 @@ body.is-user .ro-banner { display: block; margin: 0 0 12px; }
 .pj-thline .sico { margin-left: 2px; }
 .pj-answer .chat-acts, .pj-ucol .chat-acts { opacity: 0; transition: opacity .12s; }
 .pj-answer:hover .chat-acts, .pj-answer:focus-within .chat-acts, .pj-ucol:hover .chat-acts, .pj-ucol:focus-within .chat-acts { opacity: 1; }
-@media (hover: none) { .pj-answer .chat-acts, .pj-ucol .chat-acts { opacity: .85; } }
+@media (hover: none) { .pj-answer .chat-acts, .pj-ucol .chat-acts { opacity: 1; } }
 .pj-ago, .pj-fwd { font-size: 12px; color: var(--muted); text-align: right; margin-top: 4px; }
 .pj-fwd a { color: inherit; }
 .pj-stepcard { border: 1px solid var(--line, var(--tint)); border-radius: 12px; padding: 8px 14px; margin: 14px 0; display: flex; flex-direction: column; }
@@ -2296,6 +2308,7 @@ table.mini tr.good td { font-weight: 600; }
 .dn-first { display: flex; align-items: center; gap: 6px; }
 .nv-row.dn { grid-template-columns: 40px minmax(120px, 1.1fr) 130px minmax(150px, 1.4fr) 200px 76px 80px; }
 .nk-grp { margin-left: 14px; white-space: nowrap; font-weight: 400; font-size: 12px; text-transform: none; letter-spacing: 0; color: var(--muted); display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.nk-grp input { width: auto; flex: none; margin: 0; } /* Safari gave the general width: 100% of a field no room at all here, so the box was not drawn */
 .nk { position: sticky; top: 0; z-index: 5; margin: 0 0 10px; }
 .nk-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: 0 2px 8px rgba(0, 0, 0, .08); font-size: 12.5px; }
 .nk-bar select.small { width: auto; }
@@ -2351,6 +2364,7 @@ table.mini tr.good td { font-weight: 600; }
 .sk-item { display: flex; gap: 10px; align-items: flex-start; padding: 7px 8px; border-radius: 8px; color: inherit; text-decoration: none; }
 .sk-item:hover { background: var(--side-hover); }
 .sk-item.on { background: var(--tint); }
+.sk-item.on .muted { color: color-mix(in srgb, var(--muted) 70%, var(--ink)); }
 .sk-it { min-width: 0; }
 .sk-item b { font-weight: 600; font-size: 13.5px; display: block; overflow-wrap: anywhere; }
 .sk-item .muted { font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

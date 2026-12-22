@@ -50,6 +50,8 @@ type ProjectChatMsg struct {
 	Offer *SettingOffer `json:"offer,omitempty"`
 	// Threads are the project threads this answer started (project_threads.go).
 	Threads []string `json:"threads,omitempty"`
+	// SentTo are the ones of Threads that were there already: the answer sent them a message instead of starting them.
+	SentTo []string `json:"sent_to,omitempty"`
 }
 
 type projectChat struct {
@@ -725,6 +727,7 @@ func (c *Controller) projectBlocks(p *Project, chatID, text string, scope offerS
 		for _, id := range sent {
 			if !slices.Contains(msg.Threads, id) {
 				msg.Threads = append(msg.Threads, id)
+				msg.SentTo = append(msg.SentTo, id)
 			}
 		}
 		msg.Note = joinNotes(msg.Note, notes)
