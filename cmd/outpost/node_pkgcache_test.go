@@ -4,13 +4,17 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -118,29 +122,158 @@ func TestPromoteGoModules(t *testing.T) {
 	}
 }
 
-func TestPromoteNPM(t *testing.T) {
-	src := filepath.Join(t.TempDir(), "_cacache")
-	dst := filepath.Join(t.TempDir(), "_cacache")
-	put := func(content, digest string) string {
-		p := filepath.Join(src, "content-v2", "sha512", digest[:2], digest[2:4], digest[4:])
+// npmCache is a task's npm cache as npm writes it.
+type npmCache struct {
+	t   *testing.T
+	dir string
+	n   int
+}
+
+func integrityOf(content string) string {
+	sum := sha512.Sum512([]byte(content))
+	return "sha512-" + base64.StdEncoding.EncodeToString(sum[:])
+}
+
+func npmFile(root, content string) string {
+	sum := sha512.Sum512([]byte(content))
+	return filepath.Join(root, npmTarball{digest: hex.EncodeToString(sum[:])}.file())
+}
+
+// put stores content under the hash of named, with an index line for key ("" = none).
+func (c *npmCache) put(key, content, named string) {
+	c.t.Helper()
+	writeBytes := func(p, s string) {
 		os.MkdirAll(filepath.Dir(p), 0o755)
-		os.WriteFile(p, []byte(content), 0o644)
-		return p
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			c.t.Fatal(err)
+		}
 	}
-	sum := sha512.Sum512([]byte("tarball"))
-	good := hex.EncodeToString(sum[:])
-	put("tarball", good)
-	other := sha512.Sum512([]byte("other"))
-	bad := hex.EncodeToString(other[:])
-	put("tampered", bad)
-	if n := promoteNPM(src, dst); n != 1 {
-		t.Fatalf("added %d, want 1", n)
+	writeBytes(npmFile(c.dir, named), content)
+	if key != "" {
+		c.n++
+		js, _ := json.Marshal(map[string]any{"key": key, "integrity": integrityOf(named), "size": len(content)})
+		writeBytes(filepath.Join(c.dir, "index-v5", "aa", "bb", fmt.Sprint(c.n)), "\nnot json\n8eeea\t"+string(js))
 	}
-	if !fileExists(filepath.Join(dst, "content-v2", "sha512", good[:2], good[2:4], good[4:])) {
-		t.Error("verified tarball not stored")
+}
+
+// SB-6: only what the public registry itself publishes under that hash is kept for other tasks.
+func TestPromoteNPM(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	published := map[string]string{
+		"/is-odd/3.0.1":       "odd",
+		"/@types%2fms/2.1.0":  "ms",
+		"/tampered/1.0.0":     "the real one",
+		"/damaged/1.0.0":      "damaged",
+		"/pre/1.0.0-rc.1+b.2": "pre",
 	}
-	if fileExists(filepath.Join(dst, "content-v2", "sha512", bad[:2], bad[2:4], bad[4:])) {
-		t.Error("tampered tarball stored")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.URL.EscapedPath())
+		mu.Unlock()
+		body, ok := published[r.URL.EscapedPath()]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"dist": map[string]string{"integrity": integrityOf(body)}})
+	}))
+	defer srv.Close()
+	old := npmRegistry
+	npmRegistry = srv.URL
+	defer func() { npmRegistry = old; npmRefused.Clear() }()
+
+	const reg = "make-fetch-happen:request-cache:https://registry.npmjs.org/"
+	c := &npmCache{t: t, dir: filepath.Join(t.TempDir(), "_cacache")}
+	keep := []string{"odd", "ms", "pre"}
+	c.put(reg+"is-odd/-/is-odd-3.0.1.tgz", "odd", "odd")
+	c.put(reg+"@types/ms/-/ms-2.1.0.tgz", "ms", "ms")
+	c.put(reg+"pre/-/pre-1.0.0-rc.1+b.2.tgz", "pre", "pre")
+	drop := []string{"no index", "other registry", "answer", "swapped", "damaged", "private"}
+	c.put("", "no index", "no index")
+	c.put("make-fetch-happen:request-cache:https://npm.example.com/x/-/x-1.0.0.tgz", "other registry", "other registry")
+	c.put(reg+"is-odd", "answer", "answer")
+	c.put(reg+"tampered/-/tampered-1.0.0.tgz", "swapped", "swapped") // published with another hash
+	c.put(reg+"damaged/-/damaged-1.0.0.tgz", "bytes that are not it", "damaged")
+	c.put(reg+"@corp/private/-/private-1.0.0.tgz", "private", "private") // the registry says 404
+
+	dst := t.TempDir()
+	if n := promoteNPM(c.dir, dst); n != len(keep) {
+		t.Errorf("added %d, want %d (asked %v)", n, len(keep), asked)
+	}
+	for _, s := range keep {
+		if b, err := os.ReadFile(npmFile(dst, s)); err != nil || string(b) != s {
+			t.Errorf("%s not stored: %v", s, err)
+		}
+	}
+	for _, s := range drop {
+		if fileExists(npmFile(dst, s)) {
+			t.Errorf("%q was stored", s)
+		}
+	}
+	if len(asked) != 6 {
+		t.Errorf("asked %v", asked)
+	}
+	_ = filepath.WalkDir(dst, func(p string, d os.DirEntry, err error) error {
+		if strings.HasSuffix(p, ".tmp") {
+			t.Errorf("left %s", p)
+		}
+		return nil
+	})
+
+	// The second time nothing already stored is looked up, and only what the task fetched counts as used.
+	past := time.Now().Add(-time.Hour)
+	seeded := npmFile(dst, "seeded")
+	os.MkdirAll(filepath.Dir(seeded), 0o755)
+	os.WriteFile(seeded, []byte("seeded"), 0o644)
+	c.put("", "seeded", "seeded")
+	os.Chtimes(seeded, past, past)
+	os.Chtimes(npmFile(dst, "odd"), past, past)
+	asked = nil
+	if n := promoteNPM(c.dir, dst); n != 0 || len(asked) != 1 { // only the damaged one is tried again
+		t.Errorf("second run added %d, asked %v", n, asked)
+	}
+	if st, _ := os.Stat(npmFile(dst, "odd")); time.Since(st.ModTime()) > time.Minute {
+		t.Error("a package the task fetched was not marked as used")
+	}
+	if st, _ := os.Stat(seeded); time.Since(st.ModTime()) < time.Minute {
+		t.Error("a package the task was only seeded with was marked as used")
+	}
+}
+
+// With the registry out of reach nothing is kept, and it is not asked once per package.
+func TestPromoteNPMRegistryDown(t *testing.T) {
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		w.WriteHeader(503)
+	}))
+	defer srv.Close()
+	old := npmRegistry
+	npmRegistry = srv.URL
+	defer func() { npmRegistry = old }()
+	c := &npmCache{t: t, dir: t.TempDir()}
+	for i := range 100 {
+		s := fmt.Sprint("pkg", i)
+		c.put("make-fetch-happen:request-cache:https://registry.npmjs.org/"+s+"/-/"+s+"-1.0.0.tgz", s, s)
+	}
+	if n := promoteNPM(c.dir, t.TempDir()); n != 0 || asked.Load() > npmLookupsAtOnce {
+		t.Errorf("added %d after asking %d times", n, asked.Load())
+	}
+}
+
+func TestParseNPMKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"is-odd/-/is-odd-3.0.1.tgz": "is-odd 3.0.1", "@types/ms/-/ms-2.1.0.tgz": "@types/ms 2.1.0", "@types%2fms/-/ms-2.1.0.tgz": "@types/ms 2.1.0",
+		"a/-/b-1.0.0.tgz": "", "a/-/a-.tgz": "", "a/b/-/b-1.tgz": "", "@a/-/a-1.tgz": "", "../x/-/x-1.tgz": "", "a/-/a-1.tgz?x=1": "", "a": "", "": "", "/-/-1.tgz": "",
+	} {
+		pkg, ver, ok := parseNPMKey(npmKeyPrefix + in)
+		if got := strings.TrimSpace(pkg + " " + ver); ok != (want != "") || ok && got != want {
+			t.Errorf("%q: %q %v, want %q", in, got, ok, want)
+		}
+	}
+	if _, _, ok := parseNPMKey("make-fetch-happen:request-cache:https://registry.npmjs.org.example.com/a/-/a-1.tgz"); ok {
+		t.Error("another host passed as the public registry")
 	}
 }
 
@@ -201,7 +334,7 @@ func TestCacheScopes(t *testing.T) {
 
 func TestCacheSeededFromStore(t *testing.T) {
 	n := newTestPeerNode(t)
-	f := filepath.Join(n.pkgStoreDir(), "npm", "_cacache", "content-v2", "sha512", "ab", "cd", "ef")
+	f := filepath.Join(n.npmStoreDir(), "content-v2", "sha512", "ab", "cd", "ef")
 	os.MkdirAll(filepath.Dir(f), 0o755)
 	os.WriteFile(f, []byte("pkg"), 0o644)
 	d, rel := n.acquireCache("task_c", "job1")
@@ -209,9 +342,31 @@ func TestCacheSeededFromStore(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(d, "npm", "_cacache", "content-v2", "sha512", "ab", "cd", "ef")); err != nil || string(b) != "pkg" {
 		t.Fatalf("npm cache not seeded: %v", err)
 	}
+	// SB-7: a single command is not made to wait for a copy of the whole store.
+	d1, rel1 := n.acquireCache("", "job2")
+	defer rel1()
+	if _, err := os.Stat(filepath.Join(d1, "npm")); err == nil {
+		t.Error("a command without a task got a copy of the store")
+	}
 	env := strings.Join(n.cacheEnv(d, true), "\n")
 	if !strings.Contains(env, "GOPROXY=file://") || !strings.Contains(env, "GOMODCACHE="+filepath.Join(d, "gomod")) {
 		t.Errorf("env: %s", env)
+	}
+}
+
+// What older releases kept without checking goes at the first start.
+func TestSweepRemovesUncheckedNPM(t *testing.T) {
+	n := newTestPeerNode(t)
+	old := filepath.Join(n.pkgStoreDir(), "npm", "_cacache", "content-v2", "sha512", "ab", "cd", "ef")
+	kept := filepath.Join(n.npmStoreDir(), "content-v2", "sha512", "ab", "cd", "ef")
+	cut := kept + ".1a2b3c4d.tmp"
+	for _, p := range []string{old, kept, cut} {
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("x"), 0o644)
+	}
+	n.sweepCaches()
+	if fileExists(old) || fileExists(cut) || !fileExists(kept) {
+		t.Errorf("old kept %v, checked kept %v", fileExists(old), fileExists(kept))
 	}
 }
 

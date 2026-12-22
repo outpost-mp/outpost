@@ -18,6 +18,8 @@ const (
 	sandboxOff    = sandbox.Off
 	sandboxBasic  = sandbox.Basic
 	sandboxStrict = sandbox.Strict
+
+	sandboxWatchLimit = sandbox.WatchLimit
 )
 
 var (
@@ -29,6 +31,7 @@ var (
 	looksSandboxDenied = sandbox.LooksDenied
 	execNetwork        = sandbox.ExecNetwork
 	runSandboxChild    = sandbox.RunChild
+	cleanSharedMemory  = sandbox.CleanShared
 )
 
 // sandboxWrap rewrites cmd to start the sandbox child. A sandbox that cannot be
@@ -45,7 +48,7 @@ func sandboxWrap(cmd *exec.Cmd, p *sandboxPolicy) *ErrInfo {
 	return errf("sandbox_unavailable", false, "%v", err)
 }
 
-func sandboxAttach(cmd *exec.Cmd, mode string) func() {
+func sandboxAttach(cmd *exec.Cmd, mode string) func(stopped bool) {
 	return sandbox.Attach(cmd, mode, windowsRAM())
 }
 

@@ -44,10 +44,38 @@ func TestJobObjectKillsLeftovers(t *testing.T) {
 	}
 	start := time.Now()
 	release := Attach(cmd, Basic, 0)
-	release() // closing the job kills the process
+	release(false) // closing the job kills the process
 	// A process ended by closing its job may still report exit code 0, so judge by time: ping -n 30 runs ~29 s.
 	_ = cmd.Wait()
 	if d := time.Since(start); d > 10*time.Second {
 		t.Errorf("process should have been killed by the job object, but ran %s", d)
+	}
+}
+
+// Needs a real Windows machine. SB-8: a cancelled command must take the programs it started with it, with
+// the sandbox off as in every release; one that ended by itself may leave them running.
+func TestStoppedCommandTakesItsTreeAlong(t *testing.T) {
+	cmd := exec.Command("cmd", "/c", "ping -n 30 127.0.0.1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	release := Attach(cmd, Off, 0)
+	buf := make([]byte, 64)
+	if _, err := out.Read(buf); err != nil { // ping is running now
+		t.Fatal(err)
+	}
+	_ = cmd.Process.Kill() // what a cancelled job does: only cmd.exe ends
+	start := time.Now()
+	release(true)
+	for err == nil { // the pipe closes when ping is gone too
+		_, err = out.Read(buf)
+	}
+	_ = cmd.Wait()
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("ping ran on for %s", d)
 	}
 }

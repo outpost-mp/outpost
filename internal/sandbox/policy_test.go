@@ -156,10 +156,13 @@ func TestPolicyDevIsNarrow(t *testing.T) {
 	if has["/dev"] || has["/dev/"] || has["/"] || has["dev"] || has["."] {
 		t.Fatal("the whole of /dev is writable")
 	}
-	for _, want := range []string{"/dev/null", "/dev/urandom", "/dev/shm", "/dev/pts", "/dev/dri"} {
+	for _, want := range []string{"/dev/null", "/dev/urandom", "/dev/shm", "/dev/dri"} {
 		if !has[want] {
 			t.Errorf("missing %s in %v", want, p.RW)
 		}
+	}
+	if has["/dev/pts"] {
+		t.Error("the account's open terminals are shared with commands")
 	}
 }
 

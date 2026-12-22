@@ -19,9 +19,11 @@ import (
 
 // Linux sandbox: the node re-runs its own binary as "sandbox-child <policy>".
 // That process locks itself in and then execs the command, because Go cannot run
-// code between fork and exec. Layers (see sandboxCaps):
+// code between fork and exec. A watcher in between ends what the command leaves running
+// (watch_linux.go). Layers (see sandboxCaps):
 //
-//	landlock  filesystem confinement (kernel 5.13+), no root needed
+//	landlock  filesystem confinement (kernel 5.13+), no root needed; from ABI 6 also no signals to
+//	          processes outside the sandbox
 //	root      a private file tree with only the policy's folders, through a user and mount namespace,
 //	          so the node account's unix sockets are out of reach (root_linux.go)
 //	netns     an empty network namespace through a user namespace (strict, network off)
@@ -47,6 +49,7 @@ const (
 	llNetBindTCP   = 1 << 0
 	llNetConnectTP = 1 << 1
 	llScopeUnix    = 1 << 0 // no abstract unix sockets made outside the sandbox
+	llScopeSignal  = 1 << 1 // no signals to processes outside the sandbox
 
 	prSetNoNewPrivs = 38
 	prCapBsetDrop   = 24
@@ -137,6 +140,9 @@ func Layers(mode string) []string {
 	if c.Root || c.ABI >= 9 {
 		l = append(l, "sockets")
 	}
+	if c.ABI >= 6 {
+		l = append(l, "signals")
+	}
 	if mode == Strict {
 		if c.UserNetNS {
 			l = append(l, "netns")
@@ -177,23 +183,21 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 		}
 	}
 	p.Root = c.Root && !showsWholeSystem(p)
+	if p.Root {
+		p.RW = append(p.RW, "/dev/pts") // its own (see devices); the machine's holds this account's open terminals
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return unavailable("cannot find the node binary: %v", err)
 	}
 	exe = strings.TrimSuffix(exe, " (deleted)")
-	cmd.Path, cmd.Args = exe, []string{exe, "sandbox-child", p.Encode()}
+	cmd.Path, cmd.Args = exe, []string{exe, "sandbox-child", watchFlag, p.Encode()} // the watcher makes the namespaces
 	cmd.Env = []string{}
-	if p.NetNS {
-		setNS(cmd, syscall.CLONE_NEWNET)
-	}
-	if p.Root {
-		setNS(cmd, syscall.CLONE_NEWNS)
-	}
 	return nil
 }
 
-func Attach(cmd *exec.Cmd, mode string, ramBytes uint64) func() { return func() {} }
+// Attach has nothing to add on Linux: the watcher ends what a command leaves behind.
+func Attach(cmd *exec.Cmd, mode string, ramBytes uint64) func(stopped bool) { return func(bool) {} }
 
 func PlatformMode(mode string) string { return mode }
 
@@ -225,6 +229,10 @@ func RunChild(args []string) {
 	}
 	if len(args) > 0 && args[0] == netLockFlag {
 		runNetLockChild(args[1:])
+		return
+	}
+	if len(args) > 0 && args[0] == watchFlag {
+		runWatcher(args[1:])
 		return
 	}
 	runtime.LockOSThread() // Landlock and seccomp apply per thread; exec from this one
@@ -398,7 +406,7 @@ func applyLandlock(p *Policy) error {
 		size = 16
 	}
 	if abi >= 6 {
-		binary.NativeEndian.PutUint64(attr[16:], llScopeUnix)
+		binary.NativeEndian.PutUint64(attr[16:], llScopeUnix|llScopeSignal)
 		size = 24
 	}
 	fd, _, e := syscall.Syscall(sysLandlockCreate, uintptr(unsafe.Pointer(&attr[0])), size, 0)
