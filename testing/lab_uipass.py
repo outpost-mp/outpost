@@ -4,6 +4,11 @@ Every request to the controller that is not GET or HEAD is answered 503 in the b
 reaches the controller, so clicking Delete, Restart, Update or Save changes nothing. Pages, menus and
 dialogs still open, and the pass records what each click would have sent.
 
+With UIPASS_OWN set it is no longer read-only, but only for throwaway items: JSON {"pages": [...], "ids": [...]} names
+the pages to click through and the ids (chats, projects, skills, saved tasks) the caller made for this run. Writes to
+those items, and to copies the pass itself makes of them, go through (OWN_WRITES lists which); every other write is
+still blocked. The live lab check live.ui-buttons uses this. Copies are listed in <outdir>/made.jsonl as they are made.
+
 Usage (Python Playwright with Chromium; the Gitea lab workflow runs it as stage "uipass"):
   OUTPOST_URL=https://controller.example.local:8443 OUTPOST_TOKEN=<API token, full access> \
     python3 testing/lab_uipass.py [outdir]
@@ -17,10 +22,11 @@ Routes that take a browser session only (API tokens, sessions, TLS, connectors, 
 token; the page gets 404 instead (so it does not sign out) and they are listed apart, not as failures.
 
 Writes <outdir>/report.json and report.txt plus a screenshot per page and mode (dark, light, phone).
-Env: UIPASS_PAGES (comma list to limit pages), UIPASS_MAX_CLICKS (per page, default 200), UIPASS_DEPTH
-(1 = also click every item of each menu or dialog a click opened; default 1).
+Env: UIPASS_PAGES (comma list to limit pages), UIPASS_MAX_CLICKS (per page, default 300), UIPASS_DEPTH
+(how many levels below the page's own controls to go: menu items, then the dialog one opens; default 2), UIPASS_WORKERS (pages clicked through at the same time, default 3).
 """
-import hashlib, json, os, re, socket, ssl, sys, time
+import hashlib, json, os, re, socket, ssl, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
@@ -47,17 +53,46 @@ def short(u):
     """A URL for the report: path only, share links cut, no query."""
     x = urlparse(u)
     return re.sub(r"/share/[^/]+", "/share/…", x.path)[:120]
-MAX_CLICKS = int(os.environ.get("UIPASS_MAX_CLICKS", "200"))
-DEPTH = int(os.environ.get("UIPASS_DEPTH", "1"))
+MAX_CLICKS = int(os.environ.get("UIPASS_MAX_CLICKS", "300"))
+WORKERS = int(os.environ.get("UIPASS_WORKERS", "3"))
+PAGE_MINUTES = 60
+PARENT = os.getppid()  # a worker whose run was stopped stops too
+OWN = json.loads(os.environ.get("UIPASS_OWN") or "null")
+# What may be sent to an item of our own: (kind, last part of /api/<kind>/<id>/<last>, method) and the body fields it may
+# set. Any other field must be empty, and a query is refused, so a click cannot move our chat into someone's project,
+# change a default, let a chat pick another model, run code, or start a task. Nothing here answers a cluster action.
+OWN_WRITES = {
+    ("chats", "", "DELETE"): (),
+    ("chats", "stop", "POST"): (),
+    ("chats", "edit", "POST"): ("msg_id", "text", "node"),
+    ("chats", "react", "POST"): ("msg_id", "react", "note"),
+    ("chats", "regenerate", "POST"): ("msg_id", "node"),
+    ("chats", "version", "POST"): ("msg_id", "ver"),
+    ("chats", "branch", "POST"): ("msg_id",),
+    ("chats", "instructions", "POST"): ("instructions",),
+    ("chats", "meta", "POST"): ("title", "archived"),
+    ("projects", "", "DELETE"): (),
+    ("projects", "", "POST"): ("name", "instructions", "pinned", "planner", "review", "test_command", "format_command", "agent_commands",
+                               "fix_rounds", "test_minutes", "node_label"),  # its own settings; no git field
+    ("projects", "chat", "DELETE"): (),
+    ("projects", "file", "POST"): ("path", "content"),
+    ("projects", "duplicate", "POST"): ("detach",),
+    ("skills", "", "DELETE"): (),
+    ("skills", "", "POST"): ("files", "restore", "name"),
+    ("skills", "enabled", "POST"): ("on",),
+    ("skills", "duplicate", "POST"): (),
+}
+DEPTH = int(os.environ.get("UIPASS_DEPTH", "2"))
 MODES = [("dark", "dark", 1440, 900), ("light", "light", 1440, 900), ("phone", "dark", 390, 844)]
 SKIP_TEXT = re.compile(r"^(sign out|log out)$", re.I)
+LAST_TEXT = re.compile(r"^(delete|remove|archive|clear|regenerate)\b", re.I)  # clicked after everything else on the page
 SKIP_SEL = "#btn-logout"
 NOISE = re.compile(r"ResizeObserver loop|net::ERR_ABORTED|net::ERR_FAILED|Failed to load resource|read-only pass", re.I)
 
 # Candidates: everything a person can click. Hidden, disabled and iframe content are left out.
 CANDIDATES_JS = r"""
 (skipSel) => {
-  const sel = 'button, a[href], summary, [role=button], [role=menuitem], [role=tab], [role=option], [data-act], [onclick], label.switch, .tb, .chip, .side-row';
+  const sel = 'button, a[href], summary, [role=button], [role=menuitem], [role=tab], [role=option], [data-act], [onclick], label.switch, .tb, .chip, .side-row, input[type=checkbox], input[type=radio]';
   const seen = new Map(); const out = [];
   for (const el of document.querySelectorAll(sel)) {
     if (el.closest(skipSel)) continue;
@@ -67,12 +102,12 @@ CANDIDATES_JS = r"""
     let anc = el.parentElement, hiddenAnc = false;
     while (anc) { const s = getComputedStyle(anc); if (s.display === 'none' || s.visibility === 'hidden' || +s.opacity === 0) { hiddenAnc = true; break; } anc = anc.parentElement; }
     if (hiddenAnc) continue;
-    if (el.parentElement && el.parentElement.closest(sel) && !el.matches('button, a[href]')) continue; // a span inside a button
-    const txt = (el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 50);
+    if (el.parentElement && el.parentElement.closest(sel) && !el.matches('button, a[href], input')) continue; // a span inside a button
+    const txt = (el.innerText || (el.matches('input') ? (el.closest('label') || {}).innerText : el.value) || '').replace(/\s+/g, ' ').trim().slice(0, 50);
     const lab = el.getAttribute('aria-label') || el.title || '';
-    const key = [el.tagName, el.id, el.dataset.act || '', el.dataset.tab || '', lab.slice(0, 40), txt, el.getAttribute('href') || ''].join('|');
+    const key = [el.tagName, el.id, el.dataset.act || '', el.dataset.tab || '', lab.slice(0, 40), txt, el.getAttribute('href') || ''].join('|').replace(/\d+/g, '0'); // live numbers change between reloads
     const n = (seen.get(key) || 0); seen.set(key, n + 1);
-    out.push({ sig: key + '#' + n, tag: el.tagName.toLowerCase(), id: el.id, text: txt, label: lab, href: el.getAttribute('href') || '', target: el.getAttribute('target') || '' });
+    out.push({ sig: key + '#' + n, tag: el.tagName.toLowerCase(), id: el.id, text: txt, label: lab, side: !!el.closest('#side'), view: !!el.closest('#set-nav, [data-node-view]'), href: el.getAttribute('href') || '', target: el.getAttribute('target') || '' });
   }
   return out;
 }
@@ -95,6 +130,7 @@ class Pass:
     def __init__(self, ctx, mode):
         self.ctx, self.mode = ctx, mode
         self.reqs, self.errs, self.blocked, self.bad, self.session_only = [], [], [], [], []
+        self.made, self.writes = [], []
         self.native_dialogs, self.popups, self.downloads = [], [], []
         ctx.route("**/*", self.route)
         if hasattr(ctx, "route_web_socket"):  # the UI opens none today; a future one must not slip past the block
@@ -123,6 +159,8 @@ class Pass:
             self.blocked.append("OFFSITE " + req.method + " " + (urlparse(u).hostname or "?"))
             return route.abort()
         self.reqs.append(req.method + " " + short(u))
+        if req.method not in ("GET", "HEAD") and self.own_write(req):
+            return self.send_own(route, req, u)
         if req.method not in ("GET", "HEAD"):
             self.blocked.append(req.method + " " + urlparse(u).path)
             return route.fulfill(status=503, content_type="application/json", body='{"error":"read-only pass: not sent"}')
@@ -144,6 +182,41 @@ class Pass:
             except Exception:
                 pass
 
+    def own_write(self, req):
+        """True for a write to an item this run made (UIPASS_OWN) that OWN_WRITES allows."""
+        x = urlparse(req.url)
+        m = re.fullmatch(r"/api/(\w+)/([\w-]+)(?:/([\w-]+))?", x.path)
+        if not (OWN and m and m[2] in OWN["ids"] + [i for _, i in self.made]) or x.query or os.getppid() != PARENT:
+            return False
+        fields = OWN_WRITES.get((m[1], m[3] or "", req.method))
+        if fields is None:
+            return False
+        try:
+            body = json.loads(req.post_data_buffer or b"{}")
+        except ValueError:
+            return False
+        return isinstance(body, dict) and all(k in fields or not v for k, v in body.items())
+
+    def send_own(self, route, req, u):
+        path = urlparse(u).path
+        try:
+            status, rh, body = fetch_pinned(req.method, u, {**req.headers, "authorization": "Bearer " + TOKEN}, req.post_data_buffer)
+        except Exception as e:
+            self.bad.append(f"{req.method} {path} got no answer: {str(e)[:100]}")
+            return route.abort()
+        self.writes.append(f"{status} {req.method} {path}")
+        if status >= 400:
+            self.bad.append(f"{status} {req.method} {path}: {body[:160].decode('utf-8', 'replace')}")
+        elif path.endswith(("/duplicate", "/branch")):
+            try:
+                d = json.loads(body)
+                self.made.append((path.split("/")[2], d.get("id") or (d.get("skill") or {})["id"]))
+                with open(OUT + "made.jsonl", "a") as f:  # at once: whoever cleans up must know even if we are stopped now
+                    f.write(json.dumps(self.made[-1]) + "\n")
+            except (ValueError, KeyError):
+                self.bad.append(f"{req.method} {path} did not say what it made")
+        route.fulfill(status=status, headers=rh, body=body)
+
     def response(self, r):
         if not same_origin(r.url) or r.request.method not in ("GET", "HEAD"):
             return
@@ -154,17 +227,18 @@ class Pass:
             self.bad.append(f"{r.status} GET {path}")
 
     def drain(self):
-        out = {"errors": self.errs[:], "blocked": self.blocked[:], "bad": self.bad[:], "native": self.native_dialogs[:], "popups": self.popups[:], "downloads": self.downloads[:], "reqs": len(self.reqs)}
-        for l in (self.errs, self.blocked, self.bad, self.native_dialogs, self.popups, self.downloads, self.reqs):
+        out = {"errors": self.errs[:], "blocked": self.blocked[:], "bad": self.bad[:], "native": self.native_dialogs[:], "popups": self.popups[:], "downloads": self.downloads[:], "writes": self.writes[:], "reqs": len(self.reqs)}
+        for l in (self.errs, self.blocked, self.bad, self.native_dialogs, self.popups, self.downloads, self.reqs, self.writes):
             l.clear()
         return out
 
-    def goto(self, hashpath):
+    def goto(self, page):
+        hashpath, _, stored = page.partition("@")  # "settings@outpost.settingsSec=mem": a view the page keeps in storage
         target = URL + "/#/" + hashpath
         if getattr(self, "ls", None) is not None and same_origin(self.pg.url):
             # put local and session storage back as they were at the start, so a view toggle or a
             # draft from an earlier click does not change what later clicks find
-            self.pg.evaluate("(s) => { localStorage.clear(); sessionStorage.clear(); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }", self.ls)
+            self.pg.evaluate("(s) => { localStorage.clear(); sessionStorage.clear(); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }", {**self.ls, **(dict([stored.split("=", 1)]) if stored else {})})
         if self.pg.url.split("#")[0] == target.split("#")[0]:  # only the hash differs: goto would not reload
             self.pg.evaluate("(h) => { history.replaceState(null, '', h); }", "#/" + hashpath)
             self.pg.reload(wait_until="domcontentloaded")
@@ -174,7 +248,14 @@ class Pass:
             self.pg.wait_for_selector("#app:not(.hidden)", timeout=20000)
         except Exception:
             pass
-        self.pg.wait_for_timeout(1500)
+        n, same = -1, 0
+        for _ in range(12):  # drawn when the number of controls stops changing
+            self.pg.wait_for_timeout(200)
+            k = self.pg.evaluate("document.querySelectorAll('button, a, input').length")
+            same = same + 1 if k == n else 0
+            n = k
+            if same >= 2:
+                break
 
     def candidates(self):
         return self.pg.evaluate(CANDIDATES_JS, SKIP_SEL)
@@ -186,6 +267,11 @@ class Pass:
             if el:
                 break
             self.pg.wait_for_timeout(700)
+        if not el:  # its text may have changed meanwhile ("ready" to "working"): take the one that starts the same
+            stem = lambda x: [*x.split("|")[:5], x.split("|")[5][:14], *x.split("|")[6:]]
+            near = [c["sig"] for c in self.candidates() if c["sig"].count("|") == 6 and sig.count("|") == 6 and stem(c["sig"]) == stem(sig)]
+            if len(near) == 1:
+                el = self.pg.evaluate_handle(FIND_JS, [SKIP_SEL, near[0]]).as_element()
         if not el:
             return "gone"
         self.pg.evaluate(WATCH_JS)
@@ -213,6 +299,8 @@ def effect(p):
 
 def pages_to_visit(p):
     """The fixed pages plus a sample of real items: the newest chats, projects, tasks, nodes."""
+    if OWN:
+        return OWN["pages"], p.pg.evaluate("fetch('/api/state').then(r => r.json())")
     pages = ["chat", "projects", "stash", "skills", "scheduled", "nodes", "models", "spending", "settings", "users", "image", "cad"]
     try:
         st = p.pg.evaluate("fetch('/api/state').then(r => r.json())")
@@ -227,57 +315,83 @@ def pages_to_visit(p):
     try:
         prj = p.pg.evaluate("fetch('/api/projects').then(r => r.json())")
         prj = prj if isinstance(prj, list) else prj.get("projects", [])
-        pages += ["projects/" + x["id"] for x in prj[:2] if x.get("id")]
+        pages += ["projects/" + x["id"] for x in [y for y in prj if y.get("id") not in (None, "", "inbox")][:2]]
     except Exception:
         pass
     tasks = st.get("tasks") or []
     pages += ["tasks/" + t["id"] + "/full" for t in tasks[:2] if isinstance(t, dict) and t.get("id")]
+    # views a page remembers in the browser: each Settings section and the Nodes settings table
+    p.goto("settings")
+    secs = p.pg.evaluate("[...document.querySelectorAll('#set-nav a')].filter(a => a.offsetParent).map(a => a.dataset.sec)")
+    if secs:
+        pages.remove("settings")
+    pages += ["settings@outpost.settingsSec=" + x for x in secs] + ["nodes@outpost.nodeView=settings"]
     only = os.environ.get("UIPASS_PAGES")
     if only:
         want = only.split(",")
-        pages = [x for x in pages if x.split("/")[0] in want]
+        pages = [x for x in pages if re.split("[/@]", x)[0] in want]
     return pages, st
 
 
-def crawl_page(p, page, report):
+def crawl_page(p, page, report, save):
+    """Click every control of one page, then whatever each click brought up (menu items, dialog buttons, panels, tabs),
+    DEPTH levels down, reloading the page before each path. Controls that delete come last. save() runs after each one."""
     p.goto(page); p.drain()
     base = p.candidates()
-    base_sigs = {c["sig"] for c in base}
-    base_open = set(p.pg.evaluate(OPEN_JS))
-    done_children = set()
-    rows = []
+    seen = {c["sig"] for c in base}
+    if page != "chat":  # the sidebar is the same everywhere: clicked through once, on the Chat page
+        base = [c for c in base if not c["side"] and not (OWN and c["href"].startswith("#/"))]
     t0 = time.time()
-    for c in base[:MAX_CLICKS]:
-        if SKIP_TEXT.match(c["text"]) or (c["href"].startswith("http") and not same_origin(c["href"])):
-            rows.append({"page": page, "el": c, "result": "skipped (sign out or off-site link)"}); continue
-        res = p.click(c["sig"])
-        mut = effect(p)
-        opened = p.pg.evaluate(OPEN_JS) if res not in ("gone",) and not p.pg.is_closed() else []
-        d = p.drain()
-        row = {"page": page, "el": c, "result": res, "mutations": mut, "opened": opened, **d}
-        if res == "ok" and mut == 0 and d["reqs"] == 0 and not d["native"] and not d["popups"] and not d["downloads"]:
-            row["flag"] = "no visible effect"
+    info = report["pages"][page] = {"found": len(base), "clicks": 0, "dropped": 0, "seconds": 0}
+    rows = report["rows"]
+    queue, last = [[c] for c in base], []  # a "view" switch is clicked, not followed: each view is a page of its own
+    fresh = True
+    while queue or last:
+        if info["clicks"] >= MAX_CLICKS:
+            info["dropped"] = len(queue) + len(last)
+            break
+        if not queue:
+            queue, last = last, []
+        path = queue.pop(0)
+        c = path[-1]
+        if LAST_TEXT.match(c["text"]) and not path[0].get("late"):
+            path[0] = {**path[0], "late": True}
+            last.append(path)
+            continue
+        row = {"page": page, "parent": " > ".join(name(x) for x in path[:-1]), "el": c}
         rows.append(row)
-        # one level deeper: whatever the click opened (menu items, dialog buttons)
-        if DEPTH > 0 and res in ("ok", "js-click") and set(opened) - base_open:
-            new = [x for x in p.candidates() if x["sig"] not in base_sigs and x["sig"] not in done_children][:25]
-            done_children.update(x["sig"] for x in new)
-            for n in new:
-                if SKIP_TEXT.match(n["text"]) or (n["href"].startswith("http") and not same_origin(n["href"])):
-                    continue
-                p.goto(page); p.drain()
-                if p.click(c["sig"]) == "gone":
-                    break
-                p.drain()
-                r2 = p.click(n["sig"]); m2 = effect(p); d2 = p.drain()
-                row2 = {"page": page, "parent": c["text"] or c["label"] or c["id"], "el": n, "result": r2, "mutations": m2, **d2}
-                if r2 == "ok" and m2 == 0 and d2["reqs"] == 0 and not d2["native"] and not d2["downloads"]:
-                    row2["flag"] = "no visible effect"
-                rows.append(row2)
-        if res == "nav" or mut != 0 or opened:
-            p.goto(page); p.drain()
-    report["pages"][page] = {"clicks": len(rows), "seconds": round(time.time() - t0)}
-    report["rows"] += rows
+        if SKIP_TEXT.match(c["text"]) or (c["href"].startswith("http") and not same_origin(c["href"])):
+            row["result"] = "skipped (sign out or off-site link)"
+            continue
+        info["clicks"] += 1
+        try:
+            if not fresh:
+                p.goto(page)
+            fresh = False
+            if any(p.click(x["sig"]) == "gone" for x in path[:-1]):
+                row["result"] = "gone"
+                continue
+            p.drain()
+            res = p.click(c["sig"])
+            mut = effect(p)
+            row.update(result=res, mutations=mut, opened=p.pg.evaluate(OPEN_JS), **p.drain())
+            quiet = not (row["reqs"] or row["native"] or row["popups"] or row["downloads"])
+            if res == "ok" and mut == 0 and quiet:
+                row["flag"] = "no visible effect"
+                fresh = len(path) == 1  # nothing changed: the next control needs no reload
+            if len(path) <= DEPTH and not c["view"] and (res == "ok" or res.startswith("js-click")):
+                new = [x for x in p.candidates() if x["sig"] not in seen and (page == "chat" or not x["side"])]
+                seen.update(x["sig"] for x in new)
+                queue += [path + [x] for x in new]
+        except Exception as e:  # one odd control must not cost the rest of the page
+            row["result"] = "click failed: " + str(e).split("\n")[0][:160]
+        info["seconds"] = round(time.time() - t0)
+        save()
+    save()
+
+
+def name(c):
+    return c["text"] or c["label"] or c["id"] or c["tag"]
 
 
 def _der(b, i):
@@ -306,8 +420,8 @@ PIN = {"insecure": False}
 _TLS = ssl.create_default_context(); _TLS.check_hostname = False; _TLS.verify_mode = ssl.CERT_NONE  # self-signed: pinned below
 
 
-def fetch_pinned(method, url, headers):
-    """GET or HEAD the controller from Python, checking its certificate on this very connection. Playwright's own
+def fetch_pinned(method, url, headers, data=None):
+    """One request to the controller from Python, checking its certificate on this very connection. Playwright's own
     route.fetch would neither honour Chromium's key pin nor accept the self-signed certificate."""
     import http.client
     x = urlparse(url)
@@ -316,9 +430,9 @@ def fetch_pinned(method, url, headers):
         conn.connect()
         if not PIN["insecure"] and hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest() != FINGERPRINT:
             raise RuntimeError("certificate changed; not sending the token")
-        h = {k: v for k, v in headers.items() if k.lower() not in ("host", "accept-encoding", "connection")}
+        h = {k: v for k, v in headers.items() if k.lower() not in ("host", "accept-encoding", "connection", "content-length")}
         h["Accept-Encoding"] = "identity"
-        conn.request(method, (x.path or "/") + ("?" + x.query if x.query else ""), headers=h)
+        conn.request(method, (x.path or "/") + ("?" + x.query if x.query else ""), body=data, headers=h)
         r = conn.getresponse()
         body = r.read()
         rh = {k: v for k, v in r.getheaders() if k.lower() not in ("transfer-encoding", "content-encoding", "content-length", "connection")}
@@ -349,36 +463,104 @@ def pin():
     return ["--ignore-certificate-errors-spki-list=" + spki_sha256_b64(der)], False
 
 
+def browser_env():
+    """Libraries and fonts lab_uipass_setup.sh unpacked, for the browser only (Python keeps the machine's own)."""
+    env = dict(os.environ)
+    for k in ("OUTPOST_TOKEN", "OUTPOST_LAB_TOKEN", "OUTPOST_LAB_PASSWORD"):  # the browser never needs these
+        env.pop(k, None)
+    if env.get("OUTPOST_UIPASS_LIBS"):
+        env["LD_LIBRARY_PATH"] = env["OUTPOST_UIPASS_LIBS"]
+    if env.get("OUTPOST_UIPASS_FONTS"):
+        env["FONTCONFIG_FILE"] = env["OUTPOST_UIPASS_FONTS"]
+    return env
+
+
+def start(pw, args, insecure, mode):
+    """A browser and a signed-in Pass in one mode; the caller closes the browser."""
+    name, scheme, w, h = mode
+    b = pw.chromium.launch(args=args, env=browser_env())
+    p = Pass(b.new_context(ignore_https_errors=insecure, viewport={"width": w, "height": h}, color_scheme=scheme, accept_downloads=True), name)
+    p.goto("chat")
+    p.ls = p.pg.evaluate("Object.fromEntries(Object.entries(localStorage))")
+    return b, p
+
+
+def worker(page, path):
+    """Click through one page in its own process and write the rows to path."""
+    args, insecure = pin()
+    part = {"pages": {}, "rows": [], "session_only": []}
+    p = None
+
+    def save():
+        if os.getppid() != PARENT:  # the run was stopped: do not go on clicking on its own
+            os._exit(1)
+        with open(path + ".tmp", "w") as f:
+            json.dump(part, f)
+        os.replace(path + ".tmp", path)
+
+    with sync_playwright() as pw:
+        b, p = start(pw, args, insecure, MODES[0])
+        try:
+            crawl_page(p, page, part, save)
+        except Exception as e:
+            part["rows"].append({"page": page, "result": "crawl error: " + str(e)[:200]})
+        part["session_only"] = sorted(set(p.session_only))
+        part["done"] = True
+        save()
+        b.close()
+
+
+def run_worker(i_page):
+    i, page = i_page
+    path = os.path.join(OUT, f"part-{i}.json")
+    if os.path.exists(path):
+        os.remove(path)
+    try:
+        subprocess.run([sys.executable, "-I", os.path.abspath(__file__), OUT], env={**os.environ, "UIPASS_WORKER": json.dumps([page, path])}, timeout=PAGE_MINUTES * 60)
+        why = "stopped early"
+    except subprocess.TimeoutExpired:
+        why = f"ran over {PAGE_MINUTES} minutes"
+    try:
+        with open(path) as f:
+            part = json.load(f)
+    except (OSError, ValueError):
+        part = {"pages": {}, "rows": [], "session_only": []}
+    if not part.get("done"):  # keep what it did get through
+        part["rows"].append({"page": page, "result": f"crawl error: {why}, after {len(part['rows'])} clicks"})
+    return part
+
+
 def main():
+    if os.environ.get("UIPASS_WORKER"):
+        worker(*json.loads(os.environ["UIPASS_WORKER"]))
+        return
     args, insecure = pin()
     report = {"url_host": "(controller)", "started": time.strftime("%Y-%m-%d %H:%M:%S"), "pages": {}, "rows": [], "loads": []}
-    with sync_playwright() as pw:
-        b = pw.chromium.launch(args=args)
-        for name, scheme, w, h in MODES:
-            ctx = b.new_context(ignore_https_errors=insecure, viewport={"width": w, "height": h}, color_scheme=scheme, accept_downloads=True)
-            p = Pass(ctx, name)
-            p.goto("chat")
-            p.ls = p.pg.evaluate("Object.fromEntries(Object.entries(localStorage))")
-            pages, st = pages_to_visit(p)
-            report["version"] = (st.get("version") or st.get("controller_version") or "")
+    session_only = set()
+    with ThreadPoolExecutor(WORKERS) as pool, sync_playwright() as pw:
+        parts, pages = None, []
+        for mode in MODES:
+            b, p = start(pw, args, insecure, mode)
+            if parts is None:
+                pages, st = pages_to_visit(p)
+                report["version"] = st.get("version") or st.get("controller_version") or ""
+                parts = pool.map(run_worker, enumerate(pages))  # clicks run beside the page loads below
             for pg in pages:
-                p.drain(); p.goto(pg)
-                ov = p.pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-                fn = re.sub(r"[^\w-]", "_", pg)[:60]
-                p.pg.screenshot(path=f"{OUT}{fn}-{name}.png")
-                d = p.drain()
-                report["loads"].append({"page": pg, "mode": name, "overflow_px": ov, **d})
-            if name == "dark":
-                for pg in pages:
-                    try:
-                        crawl_page(p, pg, report)
-                    except Exception as e:
-                        report["rows"].append({"page": pg, "result": "crawl error: " + str(e)[:200]})
-                    json.dump(report, open(OUT + "report.json", "w"), indent=1)
-            report["session_only_" + name] = sorted(set(p.session_only))  # 404 in the page, not a failure
-            ctx.close()
-        b.close()
-    json.dump(report, open(OUT + "report.json", "w"), indent=1)
+                row = {"page": pg, "mode": mode[0], "overflow_px": 0}
+                try:
+                    p.drain(); p.goto(pg)
+                    row["overflow_px"] = p.pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                    p.pg.screenshot(path=f"{OUT}{re.sub(r'[^A-Za-z0-9_-]', '_', pg)[:60]}-{mode[0]}.png")
+                except Exception as e:  # one slow page must not cost the whole report
+                    p.errs.append("page load failed: " + str(e).split("\n")[0][:160])
+                report["loads"].append({**row, **p.drain()})
+            session_only.update(p.session_only)
+            b.close()
+        for part in parts:
+            report["pages"].update(part["pages"]); report["rows"] += part["rows"]; session_only.update(part["session_only"])
+    report["session_only"] = sorted(session_only)  # 404 in the page, not a failure
+    with open(OUT + "report.json", "w") as f:
+        json.dump(report, f, indent=1)
     lines = [f"version {report.get('version')}"]
     for l in report["loads"]:
         probs = [f"overflow {l['overflow_px']}px"] if l["overflow_px"] > 1 else []
@@ -387,14 +569,24 @@ def main():
             lines.append(f"LOAD {l['page']} [{l['mode']}]: " + "; ".join(probs))
     for r in report["rows"]:
         el = r.get("el", {})
-        who = f"{r['page']} :: {(r.get('parent') + ' > ') if r.get('parent') else ''}{el.get('text') or el.get('label') or el.get('id') or el.get('tag')}"
+        who = f"{r['page']} :: {(r['parent'] + ' > ') if r.get('parent') else ''}{name(el) if el else ''}"
         probs = []
         if r.get("flag"): probs.append(r["flag"])
         if str(r.get("result", "")).startswith(("click failed", "crawl error")): probs.append(r["result"])
         probs += r.get("errors", []) + r.get("bad", [])
         if probs:
             lines.append("CLICK " + who + ": " + "; ".join(probs))
-    lines.append(f"{len(report['rows'])} clicks over {len(report['pages'])} pages")
+    gone = [r for r in report["rows"] if r.get("result") == "gone"]
+    if gone:
+        lines.append(f"not reached ({len(gone)}): " + "; ".join(sorted({f"{r['page']} {r['el'].get('text') or r['el'].get('label') or r['el'].get('id')}" for r in gone})[:40]))
+    lines.append("session-only routes, not tested: " + (", ".join(report["session_only"]) or "none"))
+    for pg, x in report["pages"].items():
+        lines.append(f"page {pg}: {x['clicks']} clicks, {x['found']} controls found, {x['dropped']} over the limit and not clicked, {x['seconds']} s")
+    sent = [w for r in report["rows"] + report["loads"] for w in r.get("writes", [])]
+    if OWN:
+        lines.append(f"writes sent to our own items: {len(sent)}, refused: {sum(1 for w in sent if w >= '4')}")
+    n = sum(1 for r in report["rows"] if r.get("result") != "gone" and not str(r.get("result", "")).startswith(("skipped", "crawl error", "click failed")))
+    lines.append(f"{n} clicks over {len(report['pages'])} pages")
     open(OUT + "report.txt", "w").write("\n".join(lines) + "\n")
     if not os.environ.get("UIPASS_QUIET"):
         print("\n".join(lines[-60:]))
