@@ -88,7 +88,7 @@ All colors come from the `:root` variables in `style.css`: `--bg --panel --ink -
 - **Unsaved edits** in a settings form or a draft are guarded by `guard.js` (leaving the page asks first).
 - **Keyboard:** every action has a keyboard path. Menus open with Shift+F10, F2 renames, Del deletes, Esc closes the top-most dialog or pane, Ctrl+K opens the command palette.
 - **Motion:** quiet and short. Controls ease between states in 120 ms, and dialogs, menus and toasts arrive in 120 to 160 ms; the rules are the zero-weight "Feel" block at the end of `style.css`, so a new control gets them without any CSS of its own. Do not animate anything that redraws on a server push (a list row, a menu inside one): it would flicker. Wrap any new animation in `prefers-reduced-motion`. A hovered or pressed button is tinted by that block; do not add a one-off hover color.
-- **Live updates:** state arrives by server push; do not add timers that redraw a whole page, and keep scroll position and open details when a list redraws.
+- **Live updates:** state arrives by server push; do not add timers that redraw a whole page, and keep scroll position and open details when a list redraws. Draw through `setHTML` or `swapHTML` (`app.js`), not `innerHTML`: they give the keyboard focus back to the same control after a redraw, and hold a redraw while a control in it is being pressed, so the click is not lost.
 
 ## 5. Responsive
 
@@ -101,7 +101,11 @@ All colors come from the `:root` variables in `style.css`: `--bg --panel --ink -
 - Every input has a label or `aria-label`. Placeholders are examples, not labels.
 - Dialogs trap focus, close on Esc and return focus to the button that opened them (`dialogs.js` and `confirm.js` do this; use them).
 - Group toggles have `role="group"` and `aria-pressed`. Status changes that appear without a click use `role="status"`.
-- Use real `button` and `a` elements. A clickable `div` must have `role="button"` and `tabindex="0"`.
+- Use real `button` and `a` elements. A clickable `div` must have `role="button"` and `tabindex="0"`. A table row that opens something has a `button.row-btn` around its name; the rest of the row may stay clickable for the mouse.
+- Something that finishes on its own and is worth hearing (an answer, a failure) is said with `srSay()`; `toast()` already does. Never put `aria-live` on a list or a chat that redraws.
+- A row of tabs uses `tabKeys()` (arrow keys move, Tab leaves). A menu takes the focus when it opens, moves with the arrow keys and gives it back.
+- Each page has one `main` area and one level-1 heading. What is off screen, such as the closed phone drawer, is `inert`.
+- `testing/e2e/a11y.py` checks these on every page.
 
 ## 7. Process
 

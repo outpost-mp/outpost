@@ -28,8 +28,9 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
   instead of asking every 2 seconds. If the stream does not get through (some proxies hold it back), the
   page goes back to asking every 2 seconds on its own.
 - **Keyboard and screen readers:** dialogs take the focus when they open, keep Tab inside, and give it
-  back when they close (Esc closes). Task status changes (Plan ready, Done, Failed) are read out by
-  screen readers. Text colours meet WCAG AA contrast in both themes.
+  back when they close (Esc closes). The first Tab on a page offers **Skip to content**, and arrow keys
+  move in menus and tabs. Task status changes (Plan ready, Done, Failed), finished chat answers and
+  short messages are read out by screen readers. Text colours meet WCAG AA contrast in both themes.
 
 ## Working with tasks
 
