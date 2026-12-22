@@ -323,12 +323,22 @@ func heapBytes() int64 {
 	return int64(sample[0].Value.Uint64())
 }
 
+// processBytes is what the whole process holds from the system: heap, stacks and the runtime's own.
+func processBytes() int64 {
+	s := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
+	metrics.Read(s)
+	if s[0].Value.Kind() != metrics.KindUint64 || s[1].Value.Kind() != metrics.KindUint64 {
+		return 0
+	}
+	return int64(s[0].Value.Uint64()) - int64(s[1].Value.Uint64())
+}
+
 // watch cancels the thread when the script has computed for MaxCompute or the heap has grown by
 // MaxHeapGrowth since it started. Before blaming the script for memory it collects garbage once.
 //
 // Cancelling only works between the interpreter's steps. With hardExit (in the child process) a script
-// that is still running hardGrace after it was told to stop, or whose heap passes three times the limit,
-// takes the process with it. That check runs on a goroutine of its own, so a slow collection here does
+// that is still running hardGrace after it was told to stop, or whose process holds twice the limit
+// (stacks included, which the heap figure leaves out), takes the process with it. That check runs on a goroutine of its own, so a slow collection here does
 // not hold it up.
 func watch(thread *starlark.Thread, lim Limits, inCall *atomic.Bool, stopped *atomic.Value, quit <-chan struct{}, hardExit func(int)) {
 	base := heapBytes()
@@ -342,7 +352,7 @@ func watch(thread *starlark.Thread, lim Limits, inCall *atomic.Bool, stopped *at
 				case <-quit:
 					return
 				case <-tick.C:
-					if heapBytes() > 3*lim.MaxHeapGrowth {
+					if processBytes() > 2*lim.MaxHeapGrowth {
 						hardExit(exitTooBig)
 					}
 				}
@@ -510,12 +520,22 @@ func exampleArgs(required []string) string {
 // values to a walk.
 const maxArgValues = 20_000
 
+// maxArgBytes is how much text one call's arguments may hold, a string counted each time it is reached.
+const maxArgBytes = 1 << 20
+
 // toGo converts a script value into what encoding/json writes. left counts down the values still allowed.
 func toGo(v starlark.Value, depth int, left *int) (any, error) {
 	if depth > 20 {
 		return nil, errors.New("the value is nested too deeply")
 	}
-	if *left--; *left < 0 {
+	*left--
+	switch x := v.(type) { // text counts by its length, in units of maxArgBytes/maxArgValues
+	case starlark.String:
+		*left -= len(x) / (maxArgBytes / maxArgValues)
+	case *toolResult:
+		*left -= len(x.text) / (maxArgBytes / maxArgValues)
+	}
+	if *left < 0 {
 		return nil, errors.New("the arguments are too large")
 	}
 	switch x := v.(type) {

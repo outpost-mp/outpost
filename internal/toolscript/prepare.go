@@ -114,8 +114,17 @@ func rewrite(s string, depth int) (string, error) {
 			}
 			prefix := s[p:i]
 			b.WriteString(fixCode(s[start:p]))
-			end, body, quote := scanString(s, i)
+			end, body, quote, closed := scanStringClosed(s, i)
 			if strings.ContainsAny(prefix, "fF") {
+				// What is text and what is code must never be in doubt here, so the two cases where it
+				// could be are refused: a raw f-string (a backslash before a field would escape the quote
+				// of the piece written for it) and one that is not closed.
+				if strings.ContainsAny(prefix, "rR") {
+					return "", errors.New("Error: raw f-strings (rf\"...\") are not available. Build the text with + and str() instead.")
+				}
+				if !closed {
+					return "", errors.New("Error: an f-string is not closed. Build the text with + and str() instead.")
+				}
 				rest := strings.NewReplacer("f", "", "F", "", "u", "", "U", "").Replace(prefix)
 				conv, err := fstring(body, rest, quote, strings.ContainsAny(prefix, "rR"), depth)
 				if err != nil {
@@ -139,6 +148,12 @@ func rewrite(s string, depth int) (string, error) {
 // scanString reads the string literal whose opening quote is at s[i]. end is just past its closing quote
 // (or where the text stops if it is not closed: the interpreter reports that).
 func scanString(s string, i int) (end int, body, quote string) {
+	end, body, quote, _ = scanStringClosed(s, i)
+	return end, body, quote
+}
+
+// scanStringClosed is scanString that also says whether the string has its closing quote.
+func scanStringClosed(s string, i int) (end int, body, quote string, closed bool) {
 	q := s[i]
 	quote = string(q)
 	if strings.HasPrefix(s[i:], quote+quote+quote) {
@@ -150,14 +165,14 @@ func scanString(s string, i int) (end int, body, quote string) {
 		case s[j] == '\\' && j+1 < len(s):
 			j += 2
 		case strings.HasPrefix(s[j:], quote):
-			return j + len(quote), s[i+len(quote) : j], quote
+			return j + len(quote), s[i+len(quote) : j], quote, true
 		case s[j] == '\n' && len(quote) == 1:
-			return j, s[i+len(quote) : j], quote
+			return j, s[i+len(quote) : j], quote, false
 		default:
 			j++
 		}
 	}
-	return len(s), s[min(i+len(quote), len(s)):], quote
+	return len(s), s[min(i+len(quote), len(s)):], quote, false
 }
 
 // fstring turns the body of an f-string into ("text" + str(expr) + ...).
@@ -193,6 +208,9 @@ func fstring(body, prefix, quote string, raw bool, depth int) (string, error) {
 			if !ok || strings.TrimSpace(expr) == "" {
 				return "", errors.New("Error: an f-string has a { that is not closed. Build the text with + and str() instead.")
 			}
+			if hashOutsideStrings(expr) {
+				return "", errors.New("Error: an f-string has a # inside { }. Build the text with + and str() instead.")
+			}
 			if strings.ContainsAny(spec, "{}") {
 				return "", errors.New("Error: an f-string has a format inside a format ({x:{width}}), which is not available. Build the text with + and str() instead.")
 			}
@@ -224,6 +242,21 @@ func fstring(body, prefix, quote string, raw bool, depth int) (string, error) {
 		return prefix + quote + quote, nil
 	}
 	return "(" + strings.Join(parts, " + ") + ")", nil
+}
+
+// hashOutsideStrings: the expression of an f-string field holds a # that would start a comment and
+// swallow the code written after the field.
+func hashOutsideStrings(e string) bool {
+	for i := 0; i < len(e); i++ {
+		switch e[i] {
+		case '"', '\'':
+			end, _, _ := scanString(e, i)
+			i = end - 1
+		case '#':
+			return true
+		}
+	}
+	return false
 }
 
 // oneLine rewrites the inside of a triple-quoted string for a string with single quotes of kind q: line

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime/debug"
 	"strings"
 	"time"
 )
@@ -55,6 +56,7 @@ func Serve(in io.Reader, out io.Writer) int {
 	if err := dec.Decode(&req); err != nil {
 		return 2
 	}
+	debug.SetMemoryLimit(req.Limits.withDefaults().MaxHeapGrowth) // collect harder well before the watchdog's limits
 	call := func(_ context.Context, name, args string) (string, bool) {
 		if err := enc.Encode(childMsg{Call: &Call{Name: name, Args: args}}); err != nil {
 			os.Exit(2) // the parent is gone
@@ -90,6 +92,7 @@ func RunChild(ctx context.Context, argv []string, src string, tools []Tool, call
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = childEnv()
+	cmd.Dir = os.TempDir() // not the controller's folder: the child has no use for any
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return fail("Error: the script could not be started.")
@@ -141,8 +144,22 @@ func RunChild(ctx context.Context, argv []string, src string, tools []Tool, call
 			}
 		}
 	}()
+	// send writes one line to the child. A child that does not read would hold the write for good, so
+	// the child is ended when the answer is cancelled or the write takes childSlack.
 	enc := json.NewEncoder(stdin)
-	if err := enc.Encode(childRequest{Src: src, Tools: tools, Limits: lim}); err != nil {
+	send := func(v any) error {
+		kill := func() { _ = cmd.Process.Kill() }
+		stop := context.AfterFunc(ctx, kill)
+		t := time.AfterFunc(childSlack, kill)
+		err := enc.Encode(v)
+		stop()
+		t.Stop()
+		return err
+	}
+	if err := send(childRequest{Src: src, Tools: tools, Limits: lim}); err != nil {
+		if ctx.Err() != nil {
+			return fail("stopped")
+		}
 		return fail("Error: the script could not be started.")
 	}
 
@@ -178,9 +195,15 @@ func RunChild(ctx context.Context, argv []string, src string, tools []Tool, call
 		switch {
 		case m.Done != nil:
 			d := *m.Done
-			res.Output, res.Cut, res.Err, res.Stopped = clipBytes(d.Output, lim.MaxOutput), d.Cut, d.Err, d.Stopped
+			res.Output, res.Cut = clipBytes(d.Output, lim.MaxOutput), d.Cut
+			if !res.Stopped { // a stop is the parent's word, whatever the child says of it
+				res.Err = clipBytes(d.Err, 4000)
+			}
 			return res
 		case m.Call != nil:
+			if res.Stopped { // told to stop, and it asked for another call: it gets none
+				return res
+			}
 			if len(res.Calls) >= lim.MaxCalls { // the child checks this too; it is not trusted to
 				return fail(fmt.Sprintf("Error: a script may make at most %d tool calls", lim.MaxCalls))
 			}
@@ -195,7 +218,16 @@ func RunChild(ctx context.Context, argv []string, src string, tools []Tool, call
 			if ctx.Err() != nil {
 				return fail("stopped")
 			}
-			if err := enc.Encode(childReply{Text: text, Stop: stop}); err != nil {
+			if stop {
+				res.Stopped, res.Err = true, text
+			}
+			if err := send(childReply{Text: text, Stop: stop}); err != nil {
+				if ctx.Err() != nil {
+					return fail("stopped")
+				}
+				if res.Stopped {
+					return res
+				}
 				return fail("Error: the script stopped without a result.")
 			}
 			left := lim.MaxCompute - res.Compute

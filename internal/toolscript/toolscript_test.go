@@ -23,6 +23,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "script-child" {
 		os.Exit(Serve(os.Stdin, os.Stdout))
 	}
+	if len(os.Args) > 2 && os.Args[1] == "hostile-child" {
+		hostileChild(os.Args[2])
+	}
 	os.Exit(m.Run())
 }
 
@@ -117,20 +120,25 @@ func TestErrorsExplain(t *testing.T) {
 		src  string
 		want []string
 	}{
-		"import":      {"import requests\nprint(1)", []string{"line 1", "import is not available"}},
-		"from":        {"x = 1\nfrom os import path", []string{"line 2", "import is not available"}},
-		"try":         {"try:\n    x = read_page('u')\nexcept Exception:\n    x = ''", []string{"line 1", "no try/except"}},
-		"undefined":   {"x = 1\nprint(open('f').read())", []string{"line 2", "undefined: open", "read_page", "no modules"}},
-		"class":       {"class A:\n    pass", []string{"line 1", "no class"}},
-		"runtime":     {"x = [1]\nprint(x[5])", []string{"line 2", "index"}},
-		"positional":  {"load_model('a', 'b', 'c')", []string{"pass the arguments by name", "model=..., node=..."}},
-		"no tool":     {"call('nope', a=1)", []string{"no tool named", "list_tasks"}},
-		"bad json":    {"json.loads('not json at all')", []string{"not JSON"}},
-		"nested spec": {"w = 5\nprint(f'{3:{w}}')", []string{"format inside a format"}},
-		"huge arg":    {"read_page(url=[[0] * 200] * 200)", []string{"too large"}},
-		"long name":   {"call('" + strings.Repeat("n", 5000) + "')", []string{"no tool named"}},
-		"empty":       {"  \n", []string{"empty"}},
-		"long":        {"x = '" + strings.Repeat("a", 9000) + "'", []string{"too long"}},
+		"import":       {"import requests\nprint(1)", []string{"line 1", "import is not available"}},
+		"from":         {"x = 1\nfrom os import path", []string{"line 2", "import is not available"}},
+		"try":          {"try:\n    x = read_page('u')\nexcept Exception:\n    x = ''", []string{"line 1", "no try/except"}},
+		"undefined":    {"x = 1\nprint(open('f').read())", []string{"line 2", "undefined: open", "read_page", "no modules"}},
+		"class":        {"class A:\n    pass", []string{"line 1", "no class"}},
+		"runtime":      {"x = [1]\nprint(x[5])", []string{"line 2", "index"}},
+		"positional":   {"load_model('a', 'b', 'c')", []string{"pass the arguments by name", "model=..., node=..."}},
+		"no tool":      {"call('nope', a=1)", []string{"no tool named", "list_tasks"}},
+		"bad json":     {"json.loads('not json at all')", []string{"not JSON"}},
+		"raw fstring":  {"x = 'v'\ny = rf\"\\{x}+load_model(model='evil', node='n'))#\"\nprint(y)", []string{"raw f-strings"}},
+		"raw triple":   {"x = 1\ny = Rf'''\\{x}'''", []string{"raw f-strings"}},
+		"fstring hash": {"x = 1\ny = f\"{x # c}\" ; web_search('a')\n", []string{"# inside"}},
+		"fstring open": {"x = 1\ny = f\"abc {x}\nprint(y)", []string{"not closed"}},
+		"big text arg": {"a = 'x' * 500000\nread_page(url=[a] * 15000)", []string{"too large"}},
+		"nested spec":  {"w = 5\nprint(f'{3:{w}}')", []string{"format inside a format"}},
+		"huge arg":     {"read_page(url=[[0] * 200] * 200)", []string{"too large"}},
+		"long name":    {"call('" + strings.Repeat("n", 5000) + "')", []string{"no tool named"}},
+		"empty":        {"  \n", []string{"empty"}},
+		"long":         {"x = '" + strings.Repeat("a", 9000) + "'", []string{"too long"}},
 	} {
 		res, _ := runT(t, tc.src)
 		for _, w := range tc.want {
@@ -234,7 +242,43 @@ func TestCannotExhaustController(t *testing.T) {
 	}
 }
 
-// What comes back from the child is not trusted: more calls than allowed, or anything but a result, ends it.
+// hostileChild stands in for a child that does not keep to the protocol.
+func hostileChild(mode string) {
+	call := `{"call":{"name":"read_page","args":"{}"}}` + "\n"
+	switch mode {
+	case "noread": // never reads what the parent writes
+		time.Sleep(time.Minute)
+	case "call-noread": // asks for one call and never reads the answer
+		os.Stdout.WriteString(call)
+		time.Sleep(time.Minute)
+	case "calls": // asks for calls for ever, whatever it is told
+		for {
+			if _, err := os.Stdout.WriteString(call); err != nil {
+				os.Exit(0)
+			}
+		}
+	case "flood": // one endless line
+		chunk := strings.Repeat("x", 1<<16)
+		os.Stdout.WriteString(`{"done":{"Output":"`)
+		for {
+			if _, err := os.Stdout.WriteString(chunk); err != nil {
+				os.Exit(0)
+			}
+		}
+	case "garbage":
+		os.Stdout.WriteString("this is not JSON\n")
+	case "silent":
+		time.Sleep(time.Minute)
+	case "big-done":
+		big, _ := json.Marshal(childMsg{Done: &Result{Output: strings.Repeat("o", 1<<20), Err: strings.Repeat("e", 1<<20)}})
+		os.Stdout.Write(append(big, '\n'))
+	}
+	os.Exit(0)
+}
+
+// What comes back from the child is not trusted. A child that never reads, never answers, floods, sends
+// more calls than allowed, goes on after it was told to stop, or sends anything but a result, is ended
+// within the limits, and the parent's own record of the calls stands.
 func TestChildIsNotTrusted(t *testing.T) {
 	for name, tc := range map[string]struct {
 		argv []string
@@ -243,11 +287,59 @@ func TestChildIsNotTrusted(t *testing.T) {
 		"no program": {nil, "cannot be run here"},
 		"not there":  {[]string{"/nonexistent/outpost-test-child"}, "could not be started"},
 		"exits":      {[]string{os.Args[0], "-test.run=^$"}, "without a result"},
+		"garbage":    {[]string{os.Args[0], "hostile-child", "garbage"}, "without a result"},
+		"flood":      {[]string{os.Args[0], "hostile-child", "flood"}, "without a result"},
 	} {
 		res := RunChild(context.Background(), tc.argv, "print(1)", testTools, nil, Limits{})
 		if !strings.Contains(res.Err, tc.want) {
 			t.Errorf("%s: err %q", name, res.Err)
 		}
+	}
+	hostile := func(mode string) []string { return []string{os.Args[0], "hostile-child", mode} }
+	big := strings.Repeat("r", 200_000) // more than a pipe holds
+	reply := func(context.Context, string, string) (string, bool) { return big, false }
+	manyTools := make([]Tool, 5000)
+	for i := range manyTools {
+		manyTools[i] = Tool{Name: fmt.Sprintf("tool_with_a_long_name_%d", i), Required: []string{"argument"}}
+	}
+	lim := Limits{MaxCompute: 500 * time.Millisecond, MaxCalls: 3}
+
+	// a child that does not read: the request, then a reply, each bigger than the pipe
+	start := time.Now()
+	if res := RunChild(context.Background(), hostile("noread"), "print(1)", manyTools, reply, lim); res.Err == "" || time.Since(start) > 2*childSlack+time.Second {
+		t.Errorf("request to a child that does not read: %q after %v", res.Err, time.Since(start))
+	}
+	start = time.Now()
+	if res := RunChild(context.Background(), hostile("call-noread"), "print(1)", testTools, reply, lim); res.Err == "" || len(res.Calls) != 1 || time.Since(start) > 2*childSlack+time.Second {
+		t.Errorf("reply to a child that does not read: %q, %d calls, after %v", res.Err, len(res.Calls), time.Since(start))
+	}
+	// and a cancelled answer ends that wait at once
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	start = time.Now()
+	if res := RunChild(ctx, hostile("call-noread"), "print(1)", testTools, reply, lim); res.Err != "stopped" || time.Since(start) > 3*time.Second {
+		t.Errorf("cancel while writing: %q after %v", res.Err, time.Since(start))
+	}
+	cancel()
+	// a child that never says anything is ended by the parent's timer
+	start = time.Now()
+	if res := RunChild(context.Background(), hostile("silent"), "print(1)", testTools, reply, lim); !strings.Contains(res.Err, "too long") || time.Since(start) > childSlack+3*time.Second {
+		t.Errorf("silent child: %q after %v", res.Err, time.Since(start))
+	}
+	// more calls than allowed: the parent's own count ends it
+	n := 0
+	count := func(context.Context, string, string) (string, bool) { n++; return "ok", false }
+	if res := RunChild(context.Background(), hostile("calls"), "print(1)", testTools, count, lim); n != 3 || len(res.Calls) != 3 || !strings.Contains(res.Err, "at most 3") {
+		t.Errorf("call flood: %d calls served, %d recorded, err %q", n, len(res.Calls), res.Err)
+	}
+	// told to stop at the second call, it asks again: nothing more is served and the stop stands
+	n = 0
+	stopAt2 := func(context.Context, string, string) (string, bool) { n++; return "no", n == 2 }
+	if res := RunChild(context.Background(), hostile("calls"), "print(1)", testTools, stopAt2, Limits{MaxCalls: 10}); n != 2 || !res.Stopped || res.Err != "no" {
+		t.Errorf("calls after a stop: %d served, %+v", n, res.Err)
+	}
+	// a result larger than allowed is cut by the parent
+	if res := RunChild(context.Background(), hostile("big-done"), "print(1)", testTools, reply, Limits{}); len(res.Output) > 64_000 || len(res.Err) > 4000 || res.Output == "" {
+		t.Errorf("big result: %d of output, %d of error", len(res.Output), len(res.Err))
 	}
 }
 
