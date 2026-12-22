@@ -289,6 +289,11 @@ func installedCopies(agentDir string) []agentCopy {
 		if v == "" || strings.ContainsAny(v, " /\\") {
 			continue
 		}
+		if strings.HasSuffix(v, ".tmp") {
+			// A half-written copy left by an earlier release (it copied to outpost-<version>.tmp). Without a
+			// file extension it looked like a version, and sorted above the real one.
+			continue
+		}
 		out = append(out, agentCopy{filepath.Join(agentDir, name), v})
 	}
 	sort.Slice(out, func(i, j int) bool { return compareVersions(out[i].version, out[j].version) > 0 })
@@ -384,10 +389,20 @@ func ensureSelfCopy(agentDir string) {
 	if os.MkdirAll(agentDir, 0o755) != nil {
 		return
 	}
-	dst := filepath.Join(agentDir, agentBinaryName(Version))
-	tmp := dst + ".tmp"
-	if copyFile(self, tmp, 0o755) == nil {
-		_ = os.Rename(tmp, dst)
+	copyIntoAgentDir(self, agentDir, agentBinaryName(Version))
+}
+
+// copyIntoAgentDir copies src to agentDir/name through a temporary file that no release lists as an
+// installed copy: its name does not start with "outpost-", which installedCopies has always required,
+// so a launcher from an older release ignores a leftover too. A failed copy is removed.
+func copyIntoAgentDir(src, agentDir, name string) {
+	tmp := filepath.Join(agentDir, ".selfcopy")
+	if err := copyFile(src, tmp, 0o755); err != nil {
+		os.Remove(tmp)
+		return
+	}
+	if err := os.Rename(tmp, filepath.Join(agentDir, name)); err != nil {
+		os.Remove(tmp)
 	}
 }
 
@@ -404,10 +419,7 @@ func adoptInstalledBinary(agentDir string) {
 			return
 		}
 	}
-	dst := filepath.Join(agentDir, agentBinaryName(version))
-	if copyFile(installedBinary, dst+".tmp", 0o755) == nil {
-		_ = os.Rename(dst+".tmp", dst)
-	}
+	copyIntoAgentDir(installedBinary, agentDir, agentBinaryName(version))
 }
 
 // previousVersion is the newest installed version older than the running one.
