@@ -67,7 +67,7 @@ and LM Studio run those directly.
 
 **Why it matters:** it is the difference between "add this tool" and "first find a way to serve it over HTTPS". Running
 arbitrary commands is a real security decision: it would have to run inside the exec sandbox on a node and keep no job
-data there. A tested recipe for a stdio-to-HTTP bridge is the cheap first step.
+data there. A tested recipe for a stdio-to-HTTP bridge is the cheap first step. The [recipe](integrations.md#mcp-servers-that-run-as-a-program) was written on 2026-12-22, and the built-in version is being built ([roadmap/local-mcp-servers.md](roadmap/local-mcp-servers.md)).
 
 ### 4. MLX on Apple Silicon (S to measure, L to manage)
 

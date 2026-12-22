@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -110,10 +109,9 @@ func (c *Controller) renderMetrics() string {
 	p.sample("outpost_info", "gauge", "Controller version.", `version="`+promEscape(Version)+`"`, 1)
 	p.sample("outpost_controller_closing", "gauge", "1 while the controller is shutting down.", "", b2f(controllerClosing.Load()))
 	p.sample("outpost_controller_start_time_seconds", "gauge", "When the controller started, unix time. The counters below start at 0 then.", "", unixSeconds(ctlStarted))
-	p.sample("outpost_controller_goroutines", "gauge", "Goroutines in the controller; one that only climbs is a leak.", "", float64(runtime.NumGoroutine()))
-	var ms runtime.MemStats
-	runtime.ReadMemStats(&ms)
-	p.sample("outpost_controller_heap_bytes", "gauge", "Memory the controller's own data takes.", "", float64(ms.HeapAlloc))
+	own := readProcStats()
+	own.Started = 0 // given just above
+	p.procSamples("outpost_controller_", "the controller", []procRow{{"", own}})
 	p.sample("outpost_controller_lock_wait_seconds", "gauge", "How long this page waited for the controller's main lock.", "", lockWait.Seconds())
 	if free := diskFree(c.dataDir); c.dataDir != "" && free > 0 {
 		p.sample("outpost_controller_disk_free_bytes", "gauge", "Free space where the controller keeps its data.", "", float64(free))
@@ -267,6 +265,9 @@ func (c *Controller) renderMetrics() string {
 			p.sample("outpost_node_boot_time_seconds", "gauge", "When the node's machine started, unix time.", lbl(r), unixSeconds(r.why.booted))
 		}
 	})
+	var agents []procRow
+	each(func(r row, hb *Heartbeat) { agents = append(agents, procRow{lbl(r), hb.Agent}) })
+	p.procSamples("outpost_node_agent_", "the node's Outpost process", agents)
 	return p.b.String()
 }
 
