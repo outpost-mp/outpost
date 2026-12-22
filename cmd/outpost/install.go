@@ -405,7 +405,8 @@ func installNode(args []string) error {
 		if err := writeRootFile(nd, "node.json", b, 0o600); err != nil {
 			return err
 		}
-		_ = nd.Remove("node.json.bak") // an earlier join's copy must not come back as this node's identity
+		_ = nd.Remove("node.json.bak")     // an earlier join's copy must not come back as this node's identity
+		_ = nd.Remove("node.json.removed") // nor its removal (markNodeRemoved)
 		fmt.Printf("Joined %s as %s\n", cfg.Controller, cfg.NodeID)
 	} else if _, err := nd.Lstat("node.json"); err != nil {
 		return fmt.Errorf("no node config in %s; add --join TOKEN (from Add node in the controller UI)", dir)
@@ -435,6 +436,8 @@ func installNode(args []string) error {
 	return nil
 }
 
+var askPassword = readPassword // tests replace it
+
 // runResetPassword sets a new admin password and restarts the service so it
 // takes effect. Existing browser sessions are signed out.
 func runResetPassword(args []string) error {
@@ -459,13 +462,13 @@ func runResetPassword(args []string) error {
 	}
 	pw := ""
 	if !*clearPw {
-		c.loadUsers()
+		c.loadUsers()              // also keeps the others: saving the new password writes the whole list
 		others := len(c.users) > 1 // then the password cannot be cleared: the next visitor would be the admin
 		ask := "New admin password (leave blank to choose it in the web UI instead): "
 		if others {
 			ask = "New admin password: "
 		}
-		pw = readPassword(ask)
+		pw = askPassword(ask)
 		if pw == "" && others {
 			return errors.New("no password was typed; nothing changed")
 		}
@@ -473,7 +476,7 @@ func runResetPassword(args []string) error {
 			if err := validNewPassword(pw); err != nil {
 				return err
 			}
-			if again := readPassword("Repeat it: "); again != pw {
+			if again := askPassword("Repeat it: "); again != pw {
 				return errors.New("the passwords do not match; nothing changed")
 			}
 		}
@@ -528,7 +531,7 @@ func resetUser(c *Controller, name string, clear bool) error {
 	if err := validNewPassword(pw); err != nil {
 		return err
 	}
-	if again := readPassword("Repeat it: "); again != pw {
+	if again := askPassword("Repeat it: "); again != pw {
 		return errors.New("the passwords do not match; nothing changed")
 	}
 	if err := c.setUserPassword(u.Name, pw); err != nil {

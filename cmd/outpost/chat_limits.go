@@ -35,7 +35,8 @@ const (
 )
 
 // chatThinkBudget is thinkBudgetOf, held to what a node writing tps tokens a second (0: unknown) thinks in
-// chatThinkTime. Its share of the length limit alone is minutes of waiting on a node without a GPU.
+// chatThinkTime. Its share of the length limit alone is minutes of waiting on a slow node, which is most
+// nodes without a GPU and any node with a model that is big for it (below about 25 tokens a second).
 func chatThinkBudget(maxOut int, tps float64) int {
 	n := thinkBudgetOf(maxOut)
 	if tps > 0 {
@@ -92,7 +93,7 @@ func withThinkBudget(infer inferFn, maxOut, budget int, note *string) inferFn {
 		spec.Params.ThinkBudget, spec.Params.NoThink = 0, true
 		*note = "The model's thinking used up its share of the length limit, so it was asked again to answer directly."
 		if budget < thinkBudgetOf(maxOut) {
-			*note = "The model was still thinking after about a minute and a half on this slow node, so it was asked again to answer directly."
+			*note = "The model was still thinking after a long while on this slow node, so it was asked again to answer directly."
 		}
 		return infer(ctx, spec)
 	}
