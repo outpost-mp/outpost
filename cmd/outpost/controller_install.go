@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"time"
 )
@@ -100,7 +99,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fetch() { curl -fsSk --pinnedpubkey "sha256//$PIN" "$1" -o "$2"; }
 echo "Downloading Outpost for $platform from $BASE ..."
-fetch "$BASE/install/sha256/$platform?t=` + q + `" "$tmp/sum" || { echo "The controller has no release for $platform. Upload it in Details of the update bar on the Nodes page." >&2; exit 1; }
+# The checksum request shows the controller's own words when it refuses.
+status=$(curl -sSk --pinnedpubkey "sha256//$PIN" -o "$tmp/sum" -w '%{http_code}' "$BASE/install/sha256/$platform?t=` + q + `") || { echo "Could not reach the controller." >&2; exit 1; }
+if [ "$status" != 200 ]; then cat "$tmp/sum" >&2; exit 1; fi
 want=$(cat "$tmp/sum")
 fetch "$BASE/install/bin/$platform?t=` + q + `" "$tmp/outpost"
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/outpost" | cut -d' ' -f1); else got=$(shasum -a 256 "$tmp/outpost" | cut -d' ' -f1); fi
@@ -212,7 +213,7 @@ func (c *Controller) handleInstallSum(w http.ResponseWriter, r *http.Request) {
 	p := r.PathValue("platform")
 	rel, _ := c.addNodeBuild(p)
 	if rel == nil {
-		http.Error(w, "no release uploaded for "+p, http.StatusNotFound)
+		http.Error(w, c.addNodeWhyNot(p), http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain")
@@ -226,7 +227,7 @@ func (c *Controller) handleInstallBin(w http.ResponseWriter, r *http.Request) {
 	p := r.PathValue("platform")
 	rel, path := c.addNodeBuild(p)
 	if rel == nil {
-		http.Error(w, "no release uploaded for "+p, http.StatusNotFound)
+		http.Error(w, c.addNodeWhyNot(p), http.StatusNotFound)
 		return
 	}
 	name := "outpost-" + p // the name the Add node dialog's commands expect
@@ -252,19 +253,6 @@ func (c *Controller) installCommands(code string) map[string]string {
 		"curl_unix": "curl -fsSk --pinnedpubkey 'sha256//" + c.spkiPin() + "' '" + base + "/install.sh?t=" + url.QueryEscape(code) + "' | sh",
 		"curl_win":  psCommand(base, c.fingerprintNow(), code),
 	}
-}
-
-// releasePlatforms lists the platforms that have an uploaded binary, so the
-// dialog can say which one-paste commands will work.
-func (c *Controller) releasePlatforms() []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	out := make([]string, 0, len(c.releases))
-	for p := range c.releases {
-		out = append(out, p)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func encodeJoinToken(url, fp, secret string) string {

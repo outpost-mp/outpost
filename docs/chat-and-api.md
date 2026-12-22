@@ -173,7 +173,7 @@ pages, sheets, slides, chapters or files and word count, and **Text** opens what
 (`chats/<id>-docs/`, deleted with the chat, copied by **Branch**) and goes to the model with that
 message every time the chat is answered, so any model can use it, not only Vision models. Limits: a
 scanned PDF has no text layer and is not read as images (the chip warns "a scan?"); text past about
-400,000 characters is cut (the chip says "cut to fit"); and when the conversation is longer than the
+400,000 characters is cut (the chip says "cut to fit"); an `.xlsx` workbook is read for at most 1,048,576 rows and cells, and the text says so when it stops there; and when the conversation is longer than the
 node's context window, older documents are cut first and the newest message keeps the most, with a
 note to the model that the rest did not fit. Office 97-2003 files (`.doc`, `.xls`, `.ppt`) are read for their text only:
 Word's text with tables as tab-separated cells and fields as their shown result, Excel cells with numbers as stored
@@ -452,7 +452,7 @@ An AI agent can use the cluster as its model backend, so the computing happens o
 **Continuing an answer.** A client can skip resending its history: put the `id` of an earlier chat answer in
 `previous_response_id` and send only the new messages. Outpost puts the saved conversation in front (a system
 message in the new request replaces the saved one). Conversations are kept in the controller's memory only, for 24 hours
-and for the newest 200 answers, and only the token's owner can continue them, so after a restart or a long pause the
+and for the newest 200 answers or 256 MiB of text and pictures in all (the oldest go first), and only the token's owner can continue them, so after a restart or a long pause the
 answer is a 404 (`previous_response_id is unknown or has expired`) and the client sends the whole conversation
 again. `"store": false` keeps a request out. Every answer, with or without this, also carries a `timings` block
 (`prompt_tokens`, `cached_tokens`, `completion_tokens`, `tokens_per_second`; in a stream it is on the last chunk).

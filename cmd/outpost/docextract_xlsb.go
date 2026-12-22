@@ -6,7 +6,6 @@ package main
 
 import (
 	"encoding/binary"
-	"encoding/xml"
 	"errors"
 	"math"
 	"path"
@@ -82,7 +81,7 @@ func xlsbText(data []byte) (string, int, error) {
 				Target string `xml:"Target,attr"`
 			} `xml:"Relationship"`
 		}
-		if xml.Unmarshal(rels, &doc) == nil {
+		if xmlSmall(rels, &doc) == nil {
 			for _, r := range doc.R {
 				targets[r.ID] = path.Join("xl", strings.TrimPrefix(r.Target, "/xl/"))
 			}

@@ -78,7 +78,7 @@ func TestFetchForAddNode(t *testing.T) {
 
 	full := newC()
 	for _, p := range allPlatforms {
-		full.releases[p] = &Release{Version: "1.0.0"}
+		full.releases[p] = &Release{Version: Version}
 	}
 	full.fetchForAddNode()
 	if full.ghWantAll {

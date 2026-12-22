@@ -53,6 +53,21 @@ func TestLoadNoneWanted(t *testing.T) {
 	}
 }
 
+// The bigger prompt batch is one argument pair, and never over a batch size the person chose.
+func TestBigBatch(t *testing.T) {
+	if got := strings.Join(servingArgs(ModelLoad{CPUMoe: "37", LoadNone: true, BigBatch: true}), " "); got != "--n-cpu-moe 37 -lm none -b 2048 -ub 2048" {
+		t.Errorf("args %q", got)
+	}
+	for _, args := range [][]string{{"-ub", "512"}, {"-b", "1024"}, {"--ubatch-size=256"}, {"--batch-size", "512"}} {
+		if !hasBatchArg(args) {
+			t.Errorf("%v chooses a batch size", args)
+		}
+	}
+	if hasBatchArg([]string{"-t", "7", "--no-kv-offload"}) || hasBatchArg(nil) {
+		t.Error("no batch size chosen")
+	}
+}
+
 // The 8-bit floating point cache aborts llama-server on Vulkan, so a Vulkan build never gets it.
 func TestF8CacheNotOnVulkan(t *testing.T) {
 	n := &Node{dataDir: t.TempDir()}

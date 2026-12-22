@@ -155,20 +155,7 @@ func (c *Controller) handleProjectFile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "bad path"})
 		return
 	}
-	b, err := os.ReadFile(fp)
-	if err != nil {
-		writeJSON(w, 404, map[string]string{"error": "no such file"})
-		return
-	}
-	if len(b) > maxRepoFileSize {
-		b = b[:maxRepoFileSize]
-	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.URL.Query().Get("download") != "" {
-		w.Header().Set("Content-Disposition", "attachment; filename=\""+strings.ReplaceAll(filepath.Base(fp), "\"", "")+"\"")
-	}
-	w.Write(b)
+	serveRepoFile(w, r, fp)
 }
 
 // handleProjectChat takes one message. mode "task" starts it as a task at once;

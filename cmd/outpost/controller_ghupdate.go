@@ -163,6 +163,10 @@ func otherPlatforms(all []string, skip string) []string {
 // for a first Windows, Mac or Arm node. It makes the update check fetch all five from the signed release.
 // It does nothing when update checks are off, when everything is here, or when a check is already running.
 func (c *Controller) fetchForAddNode() {
+	if netguard.On() { // local-only mode: the check would refuse
+		return
+	}
+	stale := len(c.addNodeNeeds()) > 0 // reads files, so before taking the lock
 	c.mu.Lock()
 	missing := false
 	for _, p := range allPlatforms {
@@ -171,11 +175,10 @@ func (c *Controller) fetchForAddNode() {
 		}
 	}
 	off := c.settings.GitHubUpdatesOff
-	stale := c.addNodeStaleLocked()
 	// A check that failed a moment ago is not repeated by every click: a platform that cannot be fetched
 	// (a branch build without it, a bad checksum) would otherwise be downloaded again each time.
 	failedLately := c.ghState.Error != "" && time.Since(c.ghState.Checked) < 10*time.Minute
-	// Everything is stored, but it is newer than this controller: the controller's own version is still to fetch
+	// Everything is stored, but not all of it is this controller's version: the controller's own version is still to fetch
 	// (controller_addnode.go). Not repeated by every click after a failed try.
 	staleOnly := !missing && stale && time.Since(c.ghState.AddNodeTried) > 10*time.Minute
 	if (!missing && !staleOnly) || off || !c.ghRunning || failedLately {
