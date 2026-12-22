@@ -623,7 +623,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 			return false
 		}
 		err = terr
-	} else if trySpec {
+	} else if err == nil && trySpec { // only a server that started is timed: a failed start falls through to the report below
 		var terr error
 		done := l.beginCheck()
 		ml, epoch, terr = l.specTrial(rt, ml, modelPath, op, epoch, specTyp, specK)
