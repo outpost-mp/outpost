@@ -108,6 +108,11 @@ func (n *Node) cleanupModels(req ModelCleanup) {
 		for _, e := range entries {
 			if e.IsDir() {
 				if _, err := n.modelManifest(e.Name()); err != nil {
+					// A folder of finished .gguf files with no manifest and no .part file is a model someone
+					// copied in by hand, which the node offers to adopt (listStrays): not an interrupted download.
+					if len(ggufFilesIn(filepath.Join(n.modelsDir(), e.Name()))) > 0 {
+						continue
+					}
 					add(e.Name())
 				}
 			}
