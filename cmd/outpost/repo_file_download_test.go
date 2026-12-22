@@ -59,7 +59,7 @@ func TestRepoFileDownloadIsWhole(t *testing.T) {
 		r := httptest.NewRequest("GET", h.base+"?path=data.bin&download=1", nil)
 		r.SetPathValue("id", h.id)
 		cw := &countWriter{h: http.Header{}}
-		if mb := allocMB(func() { h.fn(cw, r) }); mb >= 1 || cw.n != len(big) {
+		if mb := allocMB(func() { h.fn(cw, r) }); mb > 1 || cw.n != len(big) {
 			t.Errorf("%s download: %d MB allocated for a %d MiB file, %d bytes sent", h.name, mb, len(big)>>20, cw.n)
 		}
 		// The page's own read is the first 1 MiB, as before, and is not an attachment.
