@@ -811,6 +811,33 @@ There is no slash command or `outpost` command-line equivalent yet, and no uploa
 
 **Untested:** against real Gitea, Forgejo, GitHub and Proxmox servers (the tests use a small API inside the test), whether Proxmox accepts every call with a JSON body, real local models choosing the tool, the real cluster, Windows and macOS controllers, Firefox and Safari.
 
+### Scripts: several tool calls in one step
+
+When a chat has tools with long or many results, a local model may write one short script instead of calling the tools one at a time. Every other tool of the chat is a function in the script, and only what the script prints goes back to the model. Asked "which open issues mention a timeout?", a model with an issue-tracker connector can write
+
+```python
+for i in list_issues():
+    if i["state"] == "open" and "timeout" in get_issue(number=i["number"])["body"]:
+        print(i["number"], i["title"])
+```
+
+and read two lines back, where calling the tools directly would put every issue's full text into its context. Under the answer the chips show **Ran a script**, then each tool the script used.
+
+Where it is offered: project conversations, and chats that have a connector, a saved web API or a saved server. Models of 3B and smaller get no tools at all, as before, and a model whose context is under 6,000 tokens is not offered scripts. A plain chat without those tools is sent exactly what it was sent before. There is no setting.
+
+What a script can and cannot do:
+
+- A script runs on the controller, in a small built-in interpreter (a Python subset). It has no files, no network, no imports and no clock. All it can do is call the chat's tools and work on what they return. It never runs on a node, and it cannot call **Run code** or start another script.
+- Each script is interpreted in a short-lived process of its own (the Outpost program started a second time, with an empty environment), which the controller ends when the script is done or will not stop. The tools themselves still run in the controller: the script's process only asks for them.
+- A tool that asks first still asks. A call from a script takes the same path as a direct call: the same card with the same details and the same **Always allow** rules. When you say no, that call is not made and the script stops there; the model is told which calls had already run. Once an answer has read outside text, the stricter rules for it apply to the rest of the script too, and what comes back from the script (what it printed, or its error) is handed to the model marked as outside text.
+- A person's script has the tools that person's chat has, no others.
+- A script written as plain text in an answer is never run; only a real tool call is.
+- Limits: 16 tool calls per script and 32 per answer, 8,000 characters of script, 10 seconds of the script's own work and 30 seconds for all scripts of one answer (waiting for a tool or for your click does not count), and a cap on memory. Two scripts run at a time on the controller; a third waits. A script that passes one is stopped and the model is told why. Calls made before that are not undone.
+
+The language is Python's basics: variables, `if`, `for`, `while`, functions, lists and dicts, string methods, f-strings (not raw ones, `rf"..."`), `json.loads` and `json.dumps`. A tool's result is text (`"timeout" in page`, `page[:500]`), and when the text is JSON it can be used as data straight away (`issue["title"]`, `for i in list_issues()`). There is no `import`, `try`/`except`, `class` or file access; the model is told what to write instead when it tries one.
+
+**Checked with real models, on a CPU only:** Qwen3.5 4B and 9B (Q4_K_M) against a made-up issue tracker, thinking off. The numbers are in `docs/roadmap/tool-scripts.md`. **Untested:** the real cluster, other models, thinking on, project conversations with a real model, Windows and macOS controllers.
+
 ### Loading a model from chat
 
 Admins can load a model without leaving Chat. Under **Pick a specific model…** the button **Load another model…** opens the same dialog as the Nodes page, for the selected node (or the first online one). `/load` alone opens that dialog.

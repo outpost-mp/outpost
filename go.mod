@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	fyne.io/systray v1.12.2
+	github.com/canonical/starlark v0.0.0-20261013114702-d127486937f6
 	github.com/coder/websocket v1.8.17
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/ledongthuc/pdf v0.0.0-20261209143936-5d80f2d4399e

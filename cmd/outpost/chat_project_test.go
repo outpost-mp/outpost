@@ -221,7 +221,7 @@ func TestProjectChatPrefixStable(t *testing.T) {
 	for _, tl := range firsts[0].Tools {
 		names = append(names, tl.Function.Name)
 	}
-	if strings.Join(names, ",") != "list_files,read_file,search,outline,read_thread" {
+	if strings.Join(names, ",") != "list_files,read_file,search,outline,read_thread,"+toolScript { // chat_script.go: offered here from a 6,000-token context up
 		t.Fatalf("project tools %v", names)
 	}
 	u0, u1 := firsts[0].Messages[1].Content, firsts[1].Messages[len(firsts[1].Messages)-1].Content

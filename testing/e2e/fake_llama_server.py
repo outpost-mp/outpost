@@ -358,6 +358,17 @@ def agent_turn(self, body):
             "[start thread]\nTitle: Review the README\nBrief: Read README.md and list what is missing.\n[/start thread]")
         return
     if "lead for the software project" in system:
+        if "tool_script" in names and "with a script" in last_u.lower():
+            # toolscript.py: one script makes two tool calls and prints two lines; the answer repeats them.
+            script = ('hits = search(pattern="count_words")\n'
+                      'n = len([l for l in hits.splitlines() if "count_words" in l])\n'
+                      'head = read_file(path="wordcount/core.py", start_line=1, end_line=1)\n'
+                      'print(f"{n} lines mention count_words")\n'
+                      'if 1 <= n <= 50:\n'
+                      '    print(head)\n')
+            if done == 0: stream_tool_calls(self, [("tool_script", {"script": script})], "")
+            else: stream_tool_calls(self, [], "The script says: " + " / ".join(body["messages"][-1]["content"].split("\n")[:3]))
+            return
         # Project conversation: look at the files, then answer with file:line references.
         if done == 0: stream_tool_calls(self, [("list_files", {}), ("search", {"pattern": "count_words"})], "")
         elif done == 2: stream_tool_calls(self, [("read_file", {"path": "wordcount/core.py", "start_line": 1, "end_line": 5})], "")

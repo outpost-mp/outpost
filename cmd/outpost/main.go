@@ -81,6 +81,8 @@ func main() {
 		err = runResetPassword(os.Args[2:])
 	case "sandbox-child":
 		runSandboxChild(os.Args[2:])
+	case "script-child":
+		runScriptChild() // chat_script.go: interprets one tool_script script for the controller
 	case "browse-driver":
 		os.Exit(runBrowseDriver(os.Args[2:]))
 	case "pdf-text":
