@@ -172,6 +172,6 @@ class Ctx:
 
 
 def load_all():
-    from . import core, apis, chat, projects, admin, cluster, security, recent  # noqa: F401  (importing registers the checks)
+    from . import core, apis, chat, projects, admin, cluster, security, recent, dec21  # noqa: F401  (importing registers the checks)
     from . import live_files, live_skills, live_features, live_projects, live_users, live_ui  # noqa: F401
     from . import prompts  # noqa: F401
