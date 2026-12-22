@@ -669,15 +669,26 @@ func (c *Controller) addJobLocked(j *JobRec) {
 	}
 }
 
+// handleGetJob answers with one job. The record is live and can carry a megabyte of output, so it is
+// encoded while c.mu is held and written after the unlock: a client that stops reading must not hold c.mu.
 func (c *Controller) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	j, ok := c.jobs[r.PathValue("id")]
+	var b []byte
+	var err error
+	if ok {
+		b, err = json.Marshal(j)
+	}
+	c.mu.Unlock()
 	if !ok {
 		writeJSON(w, 404, map[string]string{"error": "no such job"})
 		return
 	}
-	writeJSON(w, 200, j)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "encoding the answer failed"})
+		return
+	}
+	writeBytesGzip(w, r, 200, b)
 }
 
 func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {
