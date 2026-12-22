@@ -305,7 +305,7 @@ func (c *Controller) handleNewToken(w http.ResponseWriter, r *http.Request) {
 	tok := encodeJoinToken(c.advertise, c.fingerprintNow(), secret)
 	c.fetchForAddNode()
 	c.mu.Lock()
-	fetching := c.ghWantAll && !c.settings.GitHubUpdatesOff && c.ghState.Error == ""
+	fetching := c.addNodeFetchingLocked()
 	c.mu.Unlock()
 	cmds := c.installCommands(tok)
 	plats, newer := c.addNodeOffer()

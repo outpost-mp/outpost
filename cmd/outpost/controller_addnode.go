@@ -149,9 +149,11 @@ func (c *Controller) addNodeOffer() (have []string, newer map[string]string) {
 	return have, newer
 }
 
-// addNodeFetchingLocked reports whether programs for Add node are being downloaded. c.mu must be held.
+// addNodeFetchingLocked reports whether programs for Add node are being downloaded. After a failed try only a
+// check that Add node itself started counts, so a routine check does not promise a program that will not come.
+// c.mu must be held.
 func (c *Controller) addNodeFetchingLocked() bool {
-	return c.ghWantAll && (c.ghState.Busy != "" || c.ghAllQueued)
+	return c.ghWantAll && (c.ghAllQueued || (c.ghState.Busy != "" && c.ghState.AddNodeTried.IsZero()))
 }
 
 // addNodeWhyNot tells the person at the new machine why there is no program for p and what to do.

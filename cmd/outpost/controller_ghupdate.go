@@ -163,6 +163,9 @@ func otherPlatforms(all []string, skip string) []string {
 // for a first Windows, Mac or Arm node. It makes the update check fetch all five from the signed release.
 // It does nothing when update checks are off, when everything is here, or when a check is already running.
 func (c *Controller) fetchForAddNode() {
+	if netguard.On() { // local-only mode: the check would refuse
+		return
+	}
 	stale := len(c.addNodeNeeds()) > 0 // reads files, so before taking the lock
 	c.mu.Lock()
 	missing := false

@@ -142,6 +142,23 @@ func TestAddNodeNeverHandsOutNewer(t *testing.T) {
 	}
 }
 
+// A routine update check does not promise a program that could not be fetched before.
+func TestAddNodeFetchingAfterFailure(t *testing.T) {
+	c := addNodeCtl(t)
+	c.ghState.Busy = "checking"
+	if !c.addNodeFetchingLocked() {
+		t.Fatal("the first fetch is not reported")
+	}
+	c.ghState.AddNodeTried = time.Now()
+	if c.addNodeFetchingLocked() {
+		t.Fatal("a routine check is reported as fetching after a failed try")
+	}
+	c.ghAllQueued = true
+	if !c.addNodeFetchingLocked() {
+		t.Fatal("a try started by Add node is not reported")
+	}
+}
+
 // The controller can always hand out its own program for its own platform, whatever is stored.
 func TestAddNodeServesTheRunningProgram(t *testing.T) {
 	c := addNodeCtl(t)
