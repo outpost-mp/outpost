@@ -35,6 +35,8 @@ Environment:
                          loads it on one node and removes it again (testing/lab_share.py); refused on a schedule
                          "chaos" CHANGES the cluster: failure drills on one node in the middle of chat answers
                          (testing/lab_chaos.py, which lists its variables); refused on a schedule
+                         "uipass" is read-only: clicks every button of the web UI with writes blocked in the
+                         browser (testing/lab_uipass.py; Playwright from OUTPOST_UIPASS_PYTHON)
   "features" runs one check per roadmap row (testing/lab_suite.py, tiers read/write/cluster in OUTPOST_LAB_TIERS);
                          read is the default and is safe on a schedule, write and cluster are refused on a schedule
   OUTPOST_LAB_SKIP_PEER  optional (inspect): node names the runner cannot reach on their sharing port
@@ -234,11 +236,37 @@ def check_chat():
         say("ok", f"chat completion answered: {text.strip()[:80]!r}")
 
 
+def run_uipass():
+    """Stage uipass: the read-only web UI click-through (lab_uipass.py) in the Playwright venv the workflow made.
+    Its findings are reported, not failed: a click with no visible effect is often fine."""
+    import subprocess
+    py = os.environ.get("OUTPOST_UIPASS_PYTHON") or sys.executable
+    out = os.environ.get("OUTPOST_UIPASS_OUT", "uipass-out")
+    here = os.path.dirname(os.path.abspath(__file__))
+    t0 = time.time()
+    try:
+        r = subprocess.run([py, "-I", os.path.join(here, "lab_uipass.py"), out], env={**os.environ, "UIPASS_QUIET": "1"}, timeout=200 * 60)
+    except subprocess.TimeoutExpired:
+        fail("uipass: the click-through ran over 200 minutes and was stopped")
+        return
+    if r.returncode != 0:
+        fail(f"uipass: the click-through stopped with exit code {r.returncode}")
+        return
+    try:
+        lines = open(os.path.join(out, "report.txt")).read().splitlines()
+    except OSError as e:
+        fail(f"uipass: no report ({e})")
+        return
+    print("\n".join(lines))
+    probs = [l for l in lines if l.startswith(("LOAD ", "CLICK "))]
+    say("warn" if probs else "ok", f"uipass: {lines[-1] if lines else ''}, {len(probs)} findings, {round((time.time() - t0) / 60)} min")
+
+
 if __name__ == "__main__":
     stages = {x.strip() for x in os.environ.get("OUTPOST_LAB_STAGES", "smoke").split(",") if x.strip()} or {"smoke"}
-    unknown = stages - {"smoke", "inspect", "update", "pool", "share", "features", "chaos"}
+    unknown = stages - {"smoke", "inspect", "update", "pool", "share", "features", "chaos", "uipass"}
     if unknown:
-        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, share, features, chaos)", file=sys.stderr)
+        print(f"unknown OUTPOST_LAB_STAGES: {', '.join(sorted(unknown))} (known: smoke, inspect, update, pool, share, features, chaos, uipass)", file=sys.stderr)
         sys.exit(2)
     if stages & {"update", "pool", "share", "chaos"} and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
         print("stages update, pool, share and chaos change the cluster and never run on a schedule; start them by hand", file=sys.stderr)
@@ -272,4 +300,6 @@ if __name__ == "__main__":
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import lab_chaos
         lab_chaos.run(sys.modules[__name__], state)
+    if "uipass" in stages:
+        run_uipass()
     report()

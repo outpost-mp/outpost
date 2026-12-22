@@ -160,7 +160,10 @@ async def main():
         await pg.evaluate(dup_git)
         await pg.wait_for_selector("#modal-pj-dup:not(.hidden)")
         await pg.click("#pj-dup-body [data-dup=detach]")
-        await pg.wait_for_function("() => fetch('/api/projects').then(r => r.json()).then(l => l.some(p => p.name === 'Dice roller CLI (copy)'))")
+        for _ in range(50):  # wait_for_function took fetch's promise as truthy and went on before the copy existed
+            if "Dice roller CLI (copy)" in await names():
+                break
+            await pg.wait_for_timeout(200)
         d = next(p for p in await pg.evaluate("() => fetch('/api/projects').then(r => r.json())") if p["name"] == "Dice roller CLI (copy)")
         dup = d["id"]
         assert d["git_url"] == "", d

@@ -34,7 +34,7 @@ on:
         description: "Cluster to test: main (OUTPOST_LAB_* secrets) or lab2 (OUTPOST_LAB2_* secrets, the separate test cluster for disruptive runs)"
         default: "main"
       stages:
-        description: "Stages: smoke, inspect, features (read-only by default); update restarts one node three times; pool tests memory pooling on two nodes; share downloads a model into the network model folder and loads it on load_node"
+        description: "Stages: smoke, inspect, features (read-only by default); uipass clicks every button of the web UI with all writes blocked in the browser (read-only, about 1 hour); update restarts one node three times; pool tests memory pooling on two nodes; share downloads a model into the network model folder and loads it on load_node"
         default: "smoke,inspect,features"
       tiers:
         description: "For the features stage: read and account (default, safe; account signs in as the disabled test user lab-test-user and needs the OUTPOST_LAB_PASSWORD secret), write (makes and deletes throwaway chats, projects, saved tasks, one disabled test user), cluster (loads a model on one node; snapshot it first), live (real chats, file edits, 3D models, skills and tasks on the loaded models; 1 to 2 hours; snapshot first), prompts (scores the built-in prompts on every loaded model, read-only, 30 to 60 minutes per model; use rows prompt-quality-checks)"
@@ -86,6 +86,15 @@ jobs:
               echo "Cluster: lab2" ;;
             *) echo "cluster must be main or lab2, got: $OUTPOST_LAB_CLUSTER"; exit 1 ;;
           esac
+      - name: Playwright for the uipass stage (kept in the runner's cache between runs)
+        if: contains(github.event.inputs.stages, 'uipass')
+        run: |
+          d="$HOME/.cache/outpost-uipass"
+          [ -x "$d/venv/bin/python" ] || python3 -m venv "$d/venv"
+          "$d/venv/bin/pip" install -q playwright==1.63.0
+          PLAYWRIGHT_BROWSERS_PATH="$d/browsers" "$d/venv/bin/python" -m playwright install chromium
+          echo "OUTPOST_UIPASS_PYTHON=$d/venv/bin/python" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$d/browsers" >> "$GITHUB_ENV"
       - name: Smoke checks against the real cluster
         env:
           # Each value is chosen so a lab2 run can never receive a main-cluster secret, even when its own is empty.
