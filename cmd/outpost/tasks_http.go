@@ -482,19 +482,33 @@ func (c *Controller) handleTaskFile(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	b, err := os.ReadFile(p)
+	serveRepoFile(w, r, p)
+}
+
+// serveRepoFile answers one file of a task's or project's folder as plain text. With download=1 it is the whole
+// file as an attachment, sent from the open file (a picture, archive or data file over maxRepoFileSize used to
+// be saved cut off, and was read into memory whole first); without it, it is the text the page shows, which
+// ends at maxRepoFileSize.
+func serveRepoFile(w http.ResponseWriter, r *http.Request, p string) {
+	f, err := os.Open(p)
 	if err != nil {
 		writeJSON(w, 404, map[string]string{"error": "no such file"})
 		return
 	}
-	if len(b) > maxRepoFileSize {
-		b = b[:maxRepoFileSize]
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		writeJSON(w, 404, map[string]string{"error": "no such file"})
+		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.URL.Query().Get("download") != "" {
 		w.Header().Set("Content-Disposition", "attachment; filename=\""+strings.ReplaceAll(filepath.Base(p), "\"", "")+"\"")
+		http.ServeContent(w, r, "", st.ModTime(), f)
+		return
 	}
-	w.Write(b)
+	_, _ = io.Copy(w, io.LimitReader(f, maxRepoFileSize))
 }
 
 func (c *Controller) handleDownloadTask(w http.ResponseWriter, r *http.Request) {
