@@ -194,8 +194,9 @@ const Guard = (() => {
     if (r === 'stay') return;
     p.drop();
     if (r === 'discard' || r === 'saved') {
-      if (idx !== cur) { ignore++; history.go(idx - cur); }
-      cur = idx;
+      // history.go is not instant: drawing now would draw the page being left. The hashchange that
+      // follows takes the normal path above (nothing is unsaved any more) and draws the new page.
+      if (idx !== cur) { ignore = 0; history.go(idx - cur); return; }
       route();
     }
   }

@@ -180,7 +180,7 @@ function clusterSummary(nodes) {
   const attWhy = (n, f) => { const i = f.issues.find((x) => x.lvl === 'bad' || x.lvl === 'warn'); return i ? i.short.toLowerCase() : 'offline'; };
   const off = nodes.filter((n) => !n.online);
   const cell = (v, k, tip, cls = '') => `<div class="${cls}" title="${esc(tip || '')}"><b>${v}</b><span>${esc(k)}</span></div>`;
-  return `<div class="strip">
+  return `<div class="nsum">
     ${cell(`${on.length} / ${nodes.length}`, off.length ? `online · ${off.length} offline` : 'online', off.map(nodeName).join(', ') + (off.length ? ' offline' : ''))}
     ${cell(loaded, 'models loaded', [pooled && pooled + ' pooled', setting && setting + ' setting up'].filter(Boolean).join(' · '))}
     ${cell(`${jobs} / ${slots}`, 'jobs running')}
@@ -368,7 +368,7 @@ function openHours(id) {
   const n = nodeById(id); hoursNode = id;
   const w = n.hours || { from: '22:00', to: '07:00', days: [] };
   $('hours-node').textContent = nodeName(n);
-  setHTML('hours-days', [1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="toggle"><input type="checkbox" value="${d}" ${!w.days || !w.days.length || w.days.includes(d) ? 'checked' : ''}> ${DAYS[d]}</label>`).join(''));
+  $('hours-days')._h = null; setHTML('hours-days', [1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="toggle"><input type="checkbox" value="${d}" ${!w.days || !w.days.length || w.days.includes(d) ? 'checked' : ''}> ${DAYS[d]}</label>`).join(''));
   $('hours-from').value = w.from; $('hours-to').value = w.to;
   $('hours-err').classList.add('hidden');
   openModal('modal-hours');
@@ -994,7 +994,7 @@ function openLoad(id, prefOverride) {
   $('load-moe').value = pm === '' || pm === 'all' || pm === 'off' ? pm : 'n';
   $('load-moe-n').value = pm && pm !== 'all' && pm !== 'off' ? pm : 20;
   loadDraftPref = pref.draft || '';
-  $('load-draft').innerHTML = '';
+  $('load-draft').innerHTML = ''; $('load-draft')._h = null;
   const helpers = state.nodes.filter((x) => x.id !== id && !(x.pool_names && x.pool_names.length));
   const inPool = new Set(n.pool || []);
   $('load-pool').innerHTML = helpers.length ? helpers.map((x) => {
