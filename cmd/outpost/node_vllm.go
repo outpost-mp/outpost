@@ -1057,10 +1057,15 @@ func (v *vllmMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int) {
 	err := cmd.Wait()
 	v.mu.Lock()
 	mine := v.gen == gen
+	crash := ""
 	if mine { // not stopped on purpose
+		wasUp := v.ready
 		v.cmd, v.exited, v.ready = nil, nil, false
 		v.lastErr = fmt.Sprintf("vLLM exited (%v): %s", err, lastLines(v.tail.String(), 4))
 		log.Printf("%s: %s", v.model, v.lastErr)
+		if wasUp {
+			crash = v.model + ": " + v.lastErr
+		}
 		v.model = ""
 		v.gen++
 	}
@@ -1068,6 +1073,9 @@ func (v *vllmMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen int) {
 	close(exited)
 	if mine {
 		killProcGroup(cmd) // workers the parent left behind still hold GPU memory
+		if crash != "" {
+			v.n.noteCrash(crash)
+		}
 		v.n.pushHeartbeat()
 	}
 }

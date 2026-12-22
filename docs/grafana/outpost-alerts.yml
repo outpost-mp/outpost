@@ -1,0 +1,43 @@
+# Prometheus alert rules for Outpost. In prometheus.yml:
+#   rule_files: ["outpost-alerts.yml"]
+# Thresholds are starting points; the History of a node (Nodes page) says why it happened.
+groups:
+  - name: outpost
+    rules:
+      - alert: OutpostControllerUnreachable
+        expr: up{job="outpost"} == 0
+        for: 5m
+        annotations: { summary: "The Outpost controller does not answer (or refuses the token)" }
+      - alert: OutpostNodeOffline
+        expr: outpost_node_up == 0 and time() - outpost_node_last_seen_timestamp_seconds < 86400
+        for: 5m
+        annotations: { summary: "{{ $labels.node }} is offline" }
+      - alert: OutpostNodeKeepsDropping
+        expr: sum by (node) (increase(outpost_node_disconnects_total{reason!~"planned|sleep"}[1h])) >= 3
+        annotations: { summary: "{{ $labels.node }} lost its connection 3 times or more in an hour" }
+      - alert: OutpostNodeOutOfMemory
+        expr: increase(outpost_node_out_of_memory_total[15m]) > 0
+        annotations: { summary: "{{ $labels.node }} ran out of memory and its system stopped a program" }
+      - alert: OutpostNodeMemoryNearlyFull
+        expr: outpost_node_ram_used_bytes / outpost_node_ram_total_bytes > 0.95
+        for: 5m
+        annotations: { summary: "{{ $labels.node }} has used over 95% of its RAM for 5 minutes" }
+      - alert: OutpostModelServerCrashing
+        expr: increase(outpost_node_model_server_crashes_total[1h]) >= 2
+        annotations: { summary: "The model server on {{ $labels.node }} crashed twice or more in an hour" }
+      - alert: OutpostModelServerDown
+        expr: outpost_node_model_error == 1
+        for: 10m
+        annotations: { summary: "{{ $labels.node }} has a model server that failed and did not come back" }
+      - alert: OutpostNodeDiskLow
+        expr: outpost_node_disk_free_bytes < 5e9
+        for: 15m
+        annotations: { summary: "{{ $labels.node }} has under 5 GB of disk left" }
+      - alert: OutpostNodeClockWrong
+        expr: abs(outpost_node_clock_skew_seconds) > 60
+        for: 10m
+        annotations: { summary: "The clock of {{ $labels.node }} is off by more than a minute" }
+      - alert: OutpostControllerDiskLow
+        expr: outpost_controller_disk_free_bytes < 5e9
+        for: 15m
+        annotations: { summary: "The controller has under 5 GB of disk left" }

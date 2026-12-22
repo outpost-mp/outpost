@@ -210,6 +210,7 @@ type llamaMgr struct {
 	model   string
 	opts    ModelLoad
 	ready   bool
+	hung    bool // the watchdog killed this process because it stopped answering (killHung)
 	busy    int
 	served  int // requests ever taken by chatT: lets a timing run notice that something else used the server
 	lastErr string
@@ -920,7 +921,8 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	if l.logTail != nil {
 		tail = lastLines(l.logTail.String(), 4)
 	}
-	l.cmd, l.exited, l.ready = nil, nil, false
+	wasUp, hung := l.ready, l.hung // one that never got ready is a failed load, reported as that
+	l.cmd, l.exited, l.ready, l.hung = nil, nil, false, false
 	kv := l.kv // its chat caches went with it: let go of the chats' keys and the RAM files now, not at the next load
 	l.kv = nil
 	lastErr := fmt.Sprintf("llama-server exited (%v): %s", err, tail)
@@ -930,6 +932,12 @@ func (l *llamaMgr) watch(cmd *exec.Cmd, exited chan struct{}, gen, epoch int, rt
 	l.lastErr = lastErr
 	l.mu.Unlock()
 	l.n.kvAfterStop(kv)
+	switch {
+	case hung:
+		l.n.noteCrash(ml.Name + ": llama-server stopped answering, so it was stopped and started again")
+	case wasUp:
+		l.n.noteCrash(ml.Name + ": " + lastErr)
+	}
 	log.Printf("%s", lastErr)
 	if restarts >= 3 && rt != nil && rt.Variant == "macos-x64-compat-metal" {
 		// The Metal build keeps failing: stop asking for it, so the next load installs the CPU build.

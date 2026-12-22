@@ -141,6 +141,11 @@ func (c *Controller) recordCallSpeed(id string, out *InferenceOutput, now time.T
 		c.hist[id] = h
 	}
 	h.add(now, s)
+	if s.FT >= 0 {
+		w := c.whyLocked(id)
+		w.calls++
+		w.firstToken += float64(out.FirstTokenMS) / 1000
+	}
 }
 
 // mergeHist merges a sample into the point for its step (a running average per

@@ -2,14 +2,19 @@ package main
 
 // GET /metrics: cluster state in the Prometheus text format, for Grafana and other monitors.
 // It needs an admin session or a full-access API token (send it as "Authorization: Bearer ..."),
-// because node names and model names are in it. It carries cluster totals and node states only:
+// because node names and model names are in it. It carries cluster totals, node states and counts only:
 // no chats, tasks, prompts or per-person data. Unlike /healthz it is not public.
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
+	"runtime"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // promEscape escapes a label value as the text format requires.
@@ -36,7 +41,7 @@ func (p *promWriter) sample(name, typ, help string, labels string, v float64) {
 	if labels != "" {
 		labels = "{" + labels + "}"
 	}
-	fmt.Fprintf(&p.b, "%s%s %g\n", name, labels, v)
+	fmt.Fprintf(&p.b, "%s%s %s\n", name, labels, strconv.FormatFloat(v, 'g', -1, 64))
 }
 
 func b2f(b bool) float64 {
@@ -49,21 +54,46 @@ func b2f(b bool) float64 {
 // renderMetrics builds the whole page. Samples of one metric are written together, as the format asks.
 func (c *Controller) renderMetrics() string {
 	type row struct {
-		name   string
-		online bool
-		hb     *Heartbeat
+		id, name string
+		online   bool
+		hb       *Heartbeat
+		seen     time.Time
+		skew     time.Duration
+		hasSkew  bool
+		version  string
+		platform string
+		why      nodeWhy // a copy, its maps included
 	}
+	asked := time.Now()
 	c.mu.Lock()
+	lockWait := time.Since(asked)
 	var rows []row
+	names := map[string]int{}
 	for id, n := range c.nodes {
 		_, on := c.conns[id]
-		rows = append(rows, row{n.Name, on, c.lastHB[id]})
+		r := row{id: id, name: displayName(n), online: on, hb: c.lastHB[id]}
+		r.seen, _ = c.lastSeenOfLocked(id)
+		r.skew, r.hasSkew = c.clockSkew[id]
+		if n.Hello != nil {
+			r.version, r.platform = n.Hello.AgentVersion, n.Hello.OS+"/"+n.Hello.Arch
+		}
+		if w := c.why[id]; w != nil {
+			r.why = *w
+			r.why.drops, r.why.jobs = maps.Clone(w.drops), maps.Clone(w.jobs)
+		}
+		names[r.name]++
+		rows = append(rows, r)
 	}
 	tasks := make([]*Task, 0, len(c.tasks))
 	for _, t := range c.tasks {
 		tasks = append(tasks, t)
 	}
 	c.mu.Unlock() // never hold c.mu while taking a task's lock
+	for i := range rows {
+		if names[rows[i].name] > 1 { // two samples with the same labels would make a monitor refuse the whole page
+			rows[i].name += " (" + rows[i].id + ")"
+		}
+	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].name < rows[j].name })
 
 	byStatus := map[string]int{}
@@ -73,9 +103,19 @@ func (c *Controller) renderMetrics() string {
 		t.mu.Unlock()
 	}
 
+	now := time.Now()
 	var p promWriter
 	p.sample("outpost_info", "gauge", "Controller version.", `version="`+promEscape(Version)+`"`, 1)
 	p.sample("outpost_controller_closing", "gauge", "1 while the controller is shutting down.", "", b2f(controllerClosing.Load()))
+	p.sample("outpost_controller_start_time_seconds", "gauge", "When the controller started, unix time. The counters below start at 0 then.", "", unixSeconds(ctlStarted))
+	p.sample("outpost_controller_goroutines", "gauge", "Goroutines in the controller; one that only climbs is a leak.", "", float64(runtime.NumGoroutine()))
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	p.sample("outpost_controller_heap_bytes", "gauge", "Memory the controller's own data takes.", "", float64(ms.HeapAlloc))
+	p.sample("outpost_controller_lock_wait_seconds", "gauge", "How long this page waited for the controller's main lock.", "", lockWait.Seconds())
+	if free := diskFree(c.dataDir); c.dataDir != "" && free > 0 {
+		p.sample("outpost_controller_disk_free_bytes", "gauge", "Free space where the controller keeps its data.", "", float64(free))
+	}
 	online := 0
 	for _, r := range rows {
 		if r.online {
@@ -96,6 +136,52 @@ func (c *Controller) renderMetrics() string {
 	lbl := func(r row) string { return `node="` + promEscape(r.name) + `"` }
 	for _, r := range rows {
 		p.sample("outpost_node_up", "gauge", "1 when the node is connected.", lbl(r), b2f(r.online))
+	}
+	for _, r := range rows {
+		p.sample("outpost_node_info", "gauge", "Version and platform the node last reported.", lbl(r)+`,version="`+promEscape(r.version)+`",platform="`+promEscape(r.platform)+`"`, 1)
+	}
+	for _, r := range rows {
+		if !r.seen.IsZero() {
+			p.sample("outpost_node_last_seen_timestamp_seconds", "gauge", "When the node was last heard from, unix time.", lbl(r), unixSeconds(r.seen))
+		}
+	}
+	for _, r := range rows {
+		score, _, _ := c.healthOf(r.id)
+		p.sample("outpost_node_health_points", "gauge", "Trouble in the last 7 days: 1 per lost connection, 2 per piece of work it could not take or finish.", lbl(r), float64(score))
+	}
+	for _, r := range rows {
+		for _, reason := range dropReasons {
+			p.sample("outpost_node_disconnects_total", "counter", "Connections that ended, by reason: timeout (no heartbeat), closed (cut at once), replaced (it was back before that was noticed), planned (update or restart), sleep.", lbl(r)+`,reason="`+reason+`"`, float64(r.why.drops[reason]))
+		}
+	}
+	for _, r := range rows {
+		p.sample("outpost_node_out_of_memory_total", "counter", "Programs the node's system killed for lack of memory (Linux).", lbl(r), float64(r.why.oomTotal))
+	}
+	for _, r := range rows {
+		p.sample("outpost_node_model_server_crashes_total", "counter", "Model servers that died on their own while in use.", lbl(r), float64(r.why.crashTotal))
+	}
+	for _, r := range rows {
+		p.sample("outpost_node_load_failures_total", "counter", "Model loads that failed.", lbl(r), float64(r.why.loadFailures))
+	}
+	for _, r := range rows {
+		if r.why.jobs == nil {
+			r.why.jobs = map[[2]string]uint64{}
+		}
+		for _, kind := range []string{"exec", "inference"} { // start at 0, or a monitor does not see the first failure as a rise
+			for result := range jobResults {
+				r.why.jobs[[2]string{kind, result}] += 0
+			}
+		}
+		keys := slices.SortedFunc(maps.Keys(r.why.jobs), func(a, b [2]string) int { return strings.Compare(a[0]+" "+a[1], b[0]+" "+b[1]) })
+		for _, k := range keys {
+			p.sample("outpost_node_jobs_total", "counter", "Finished jobs by kind (inference, exec, ...) and result.", lbl(r)+`,kind="`+promEscape(k[0])+`",result="`+k[1]+`"`, float64(r.why.jobs[k]))
+		}
+	}
+	for _, r := range rows {
+		p.sample("outpost_node_model_calls_total", "counter", "Model calls whose wait for the first token was measured.", lbl(r), float64(r.why.calls))
+	}
+	for _, r := range rows {
+		p.sample("outpost_node_first_token_seconds_total", "counter", "Those waits added up; divide its rate by the rate of outpost_node_model_calls_total for the average.", lbl(r), r.why.firstToken)
 	}
 	// The remaining per-node metrics come from the last heartbeat, so only nodes that are online and have one.
 	each := func(f func(r row, hb *Heartbeat)) {
@@ -145,8 +231,41 @@ func (c *Controller) renderMetrics() string {
 			p.sample("outpost_node_model_loaded", "gauge", "1 for the model loaded on the node.", lbl(r)+`,model="`+promEscape(hb.LoadedModel)+`"`, b2f(hb.InferenceRdy))
 		}
 	})
+	each(func(r row, hb *Heartbeat) {
+		p.sample("outpost_node_swap_used_bytes", "gauge", "Memory moved out to disk.", lbl(r), float64(hb.SwapUsedBytes))
+	})
+	each(func(r row, hb *Heartbeat) {
+		if s := hb.Storage; s != nil && s.DiskTotal > 0 {
+			p.sample("outpost_node_disk_free_bytes", "gauge", "Free space where the node keeps its models.", lbl(r), float64(s.DiskFree))
+		}
+	})
+	each(func(r row, hb *Heartbeat) {
+		p.sample("outpost_node_model_error", "gauge", "1 while the node reports that its model server failed.", lbl(r), b2f(hb.LlamaError != ""))
+	})
+	each(func(r row, hb *Heartbeat) {
+		if !hb.recv.IsZero() {
+			p.sample("outpost_node_heartbeat_age_seconds", "gauge", "Time since the last report; it comes every 10 seconds.", lbl(r), now.Sub(hb.recv).Seconds())
+		}
+	})
+	each(func(r row, hb *Heartbeat) {
+		if r.hasSkew {
+			p.sample("outpost_node_clock_skew_seconds", "gauge", "The node's clock minus the controller's.", lbl(r), r.skew.Seconds())
+		}
+	})
+	each(func(r row, hb *Heartbeat) {
+		if !r.why.started.IsZero() {
+			p.sample("outpost_node_process_start_time_seconds", "gauge", "When Outpost started on the node, unix time.", lbl(r), unixSeconds(r.why.started))
+		}
+	})
+	each(func(r row, hb *Heartbeat) {
+		if !r.why.booted.IsZero() {
+			p.sample("outpost_node_boot_time_seconds", "gauge", "When the node's machine started, unix time.", lbl(r), unixSeconds(r.why.booted))
+		}
+	})
 	return p.b.String()
 }
+
+func unixSeconds(t time.Time) float64 { return float64(t.UnixMilli()) / 1000 }
 
 func (c *Controller) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if u := c.identify(r); u == nil || !u.isAdmin() {

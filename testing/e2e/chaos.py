@@ -154,6 +154,15 @@ def drill(name, fn):
     print(f"  ok ({time.time() - t:.0f} s)")
 
 
+def history(kind, *want):
+    """Waits for the newest event of this kind in the node's History to hold every wanted text."""
+    def look():
+        evs = [e for e in call("GET", f"/api/nodes/{node()['id']}/events")["events"] if e["kind"] == kind]
+        text = " | ".join(str(evs[0].get(k) or "") for k in ("text", "error", "detail")) if evs else ""
+        return text if text and all(w in text for w in want) else None
+    print(f"  history: {until(f'{kind} with {want} in the History', look, 20)[:300]}")
+
+
 def model_server_killed():
     cid = slow_chat()
     kill("llama", signal.SIGKILL)
@@ -163,6 +172,7 @@ def model_server_killed():
     assert a.get("error"), f"half an answer was saved as a whole one: {a.get('text')!r}"
     assert "stopped in the middle" in a["error"] and not a["error"].startswith("inference_unavailable:"), a["error"]
     until("the model server to come back", lambda: pids("llama") and ready(), 60)
+    history("crash", "The model server crashed", "killed")
     next_chat_answers("model server killed")
     call("DELETE", f"/api/chats/{cid}")
 
@@ -187,6 +197,8 @@ def node_killed():
     # those seconds fails with "no model is loaded and ready on this node". Look again once a new one must have come.
     time.sleep(6)
     until("the node to have its model again", ready, 60)
+    history("disconnected", "it was cut", "Last report")
+    history("connected", "back after", "Outpost restarted there")
     next_chat_answers("node killed")
     call("DELETE", f"/api/chats/{cid}")
 
@@ -204,6 +216,8 @@ def node_frozen():
         for p in ps:
             os.kill(p, signal.SIGCONT)
     until("the node to reconnect", ready, 30)
+    history("disconnected", "no heartbeat for", "Last report")
+    history("connected", "back after", "kept running there", "The node's side")
     next_chat_answers("node frozen")
     call("DELETE", f"/api/chats/{cid}")
 

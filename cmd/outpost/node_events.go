@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -26,9 +27,11 @@ const (
 
 type nodeEvent struct {
 	T     time.Time `json:"t"`
-	Kind  string    `json:"kind"`            // connected, disconnected, load, load_failed, unload, update, update_failed, rollback, restart, pause, resume, sleep, wake, wake_failed
+	Kind  string    `json:"kind"`            // connected, disconnected, load, load_failed, unload, update, update_failed, rollback, restart, pause, resume, sleep, wake, wake_failed, crash, out_of_memory
 	Text  string    `json:"text,omitempty"`  // short, for people
 	Error string    `json:"error,omitempty"` // the node's error text, clipped
+	// Detail is background to the text: a node's last report before it dropped out, or how it saw the break itself.
+	Detail string `json:"detail,omitempty"`
 }
 
 type nodeEvents struct {
@@ -67,15 +70,25 @@ func trimNodeEvents(list []nodeEvent, now time.Time) []nodeEvent {
 
 // recordNodeEvent adds one event to a node's timeline. Safe with c.mu held.
 func (c *Controller) recordNodeEvent(node, kind, text, errText string) {
+	c.recordNodeEventAt(node, nodeEvent{T: time.Now(), Kind: kind, Text: text, Error: errText})
+}
+
+// recordNodeEventAt is recordNodeEvent for an event with a detail, or one that is only noticed later: it goes
+// where its time belongs. Safe with c.mu held.
+func (c *Controller) recordNodeEventAt(node string, ev nodeEvent) {
 	if node == "" {
 		return
 	}
+	ev.Text, ev.Error, ev.Detail = clipAudit(ev.Text, nodeEventsTextMax), clipAudit(ev.Error, nodeEventsErrMax), clipAudit(ev.Detail, nodeEventsErrMax)
 	e := c.nodeEventsStore()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	now := time.Now()
-	ev := nodeEvent{T: now, Kind: kind, Text: clipAudit(text, nodeEventsTextMax), Error: clipAudit(errText, nodeEventsErrMax)}
-	e.events[node] = append(trimNodeEvents(e.events[node], now), ev)
+	list := trimNodeEvents(e.events[node], time.Now())
+	i := len(list)
+	for i > 0 && list[i-1].T.After(ev.T) {
+		i--
+	}
+	e.events[node] = slices.Insert(list, i, ev)
 	e.saveLocked(c)
 }
 

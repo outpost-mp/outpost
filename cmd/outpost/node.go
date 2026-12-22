@@ -107,6 +107,10 @@ type Node struct {
 	storeMu     sync.Mutex      // guards the package store
 	storeBytes  int64
 	storage     *StorageUse            // last measurement of Outpost's folders (node_storage.go)
+	crashes     int                    // model servers that died on their own (node_uptime.go)
+	lastCrash   string                 // the last of them
+	linkEnd     string                 // how the last connection to the controller ended
+	linkTry     string                 // why it could not be made again
 	storageKick chan struct{}          // asks storageLoop to measure again
 	metalFailed string                 // the Metal build kept failing to start on this Mac (until restart)
 	keepVRAM    atomic.Int64           // GPU memory the owner keeps free for other programs, bytes (keepfree.go)
@@ -265,6 +269,7 @@ func runNode(args []string) error {
 		} else {
 			n.noteConnectError(err)
 		}
+		n.noteLink(welcomed, err)
 		// For the first minute after losing the controller, retry every
 		// second: a controller update restarts it in a few seconds, and
 		// interrupted tasks resume as soon as this node is back.
@@ -870,6 +875,8 @@ func (n *Node) hello() Hello {
 	h.Peer = n.peerInfo()
 	h.MACs = wakeMACs()
 	h.CanSleep, h.SleepNote = n.sleepHello()
+	h.LinkStory = n.linkStory()
+	h.UptimeS, h.MachineUptimeS = uptimes() // last: the hardware checks above can take seconds
 	return h
 }
 
@@ -926,7 +933,9 @@ func (n *Node) buildHeartbeat() Heartbeat {
 	n.mu.Lock()
 	hb.PackageStoreBytes = n.storeBytes
 	hb.Storage = n.storage
+	hb.ServerCrashes, hb.LastCrash = n.crashes, n.lastCrash
 	n.mu.Unlock()
+	hb.OOMKills = oomKills()
 	return hb
 }
 

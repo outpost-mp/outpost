@@ -187,20 +187,23 @@ type Hello struct {
 	RollbackTo        string       `json:"rollback_to,omitempty"`  // previous installed Outpost version
 	TrialFailed       string       `json:"trial_failed,omitempty"` // set once after an update that could not connect rolled itself back (update_trial.go)
 	Paused            bool         `json:"paused,omitempty"`
-	Features          []string     `json:"features,omitempty"`       // newer messages this node understands (nodeFeatures)
-	Tools             []ToolInfo   `json:"tools,omitempty"`          // developer tools found, rescanned hourly
-	Shell             string       `json:"shell,omitempty"`          // sh | powershell | cmd: what exec jobs run in
-	Peer              *PeerInfo    `json:"peer,omitempty"`           // where this node serves model files to other nodes
-	Sandbox           string       `json:"sandbox,omitempty"`        // mode exec jobs run in on this node (empty on nodes older than the sandbox)
-	SandboxLayers     []string     `json:"sandbox_layers,omitempty"` // what that mode enforces here, e.g. landlock-v3, netns, seccomp
-	NetLock           string       `json:"net_lock,omitempty"`       // "ok" when this node can lock the network of its model programs, otherwise the reason it cannot; empty on older nodes
-	FreedNote         string       `json:"freed_note,omitempty"`     // last automatic disk cleanup, e.g. "Freed 12.0 GB by removing X"
-	FreedAt           int64        `json:"freed_at,omitempty"`       // unix seconds of that cleanup
-	LimitNote         string       `json:"limit_note,omitempty"`     // last model copy refused by the storage limit
-	LimitAt           int64        `json:"limit_at,omitempty"`       // unix seconds of that refusal
-	MACs              []string     `json:"macs,omitempty"`           // wired/wireless interfaces with an IPv4 address, for Wake-on-LAN
-	CanSleep          bool         `json:"can_sleep,omitempty"`      // the node can suspend the machine and be woken again (node_sleep.go)
-	SleepNote         string       `json:"sleep_note,omitempty"`     // why it cannot, or why the last try to sleep failed
+	Features          []string     `json:"features,omitempty"`         // newer messages this node understands (nodeFeatures)
+	Tools             []ToolInfo   `json:"tools,omitempty"`            // developer tools found, rescanned hourly
+	Shell             string       `json:"shell,omitempty"`            // sh | powershell | cmd: what exec jobs run in
+	Peer              *PeerInfo    `json:"peer,omitempty"`             // where this node serves model files to other nodes
+	Sandbox           string       `json:"sandbox,omitempty"`          // mode exec jobs run in on this node (empty on nodes older than the sandbox)
+	SandboxLayers     []string     `json:"sandbox_layers,omitempty"`   // what that mode enforces here, e.g. landlock-v3, netns, seccomp
+	NetLock           string       `json:"net_lock,omitempty"`         // "ok" when this node can lock the network of its model programs, otherwise the reason it cannot; empty on older nodes
+	FreedNote         string       `json:"freed_note,omitempty"`       // last automatic disk cleanup, e.g. "Freed 12.0 GB by removing X"
+	FreedAt           int64        `json:"freed_at,omitempty"`         // unix seconds of that cleanup
+	LimitNote         string       `json:"limit_note,omitempty"`       // last model copy refused by the storage limit
+	LimitAt           int64        `json:"limit_at,omitempty"`         // unix seconds of that refusal
+	MACs              []string     `json:"macs,omitempty"`             // wired/wireless interfaces with an IPv4 address, for Wake-on-LAN
+	CanSleep          bool         `json:"can_sleep,omitempty"`        // the node can suspend the machine and be woken again (node_sleep.go)
+	SleepNote         string       `json:"sleep_note,omitempty"`       // why it cannot, or why the last try to sleep failed
+	UptimeS           int64        `json:"uptime_s,omitempty"`         // seconds since this program started (node_uptime.go)
+	MachineUptimeS    int64        `json:"machine_uptime_s,omitempty"` // seconds since the machine started; 0 = unknown
+	LinkStory         string       `json:"link_story,omitempty"`       // how this run lost its last connection to the controller, in the node's words
 }
 
 // PeerInfo is a node's model-sharing endpoint: the port and the fingerprint
@@ -300,6 +303,9 @@ type Heartbeat struct {
 	recv              time.Time   `json:"-"`                             // when the controller stored this report (not sent; lets the update check tell a fresh report from one kept from before a restart)
 	IdleUnloaded      bool        `json:"idle_unloaded,omitempty"`       // LoadedModel was stopped for idleness; the next request loads it again
 	Storage           *StorageUse `json:"storage,omitempty"`             // disk Outpost uses on this node (node_storage.go)
+	OOMKills          uint64      `json:"oom_kills,omitempty"`           // programs the system killed for lack of memory since the machine started (Linux)
+	ServerCrashes     int         `json:"server_crashes,omitempty"`      // model servers that died on their own since this program started
+	LastCrash         string      `json:"last_crash,omitempty"`          // the last of them
 }
 
 // StorageUse is what Outpost keeps on a node's disk, by kind, measured every

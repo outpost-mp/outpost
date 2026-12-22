@@ -1,0 +1,86 @@
+package main
+
+// Why a node misbehaves, node side: how long the program and the machine have been up, how the last connection
+// ended, how often a model server died, and how often the system killed something for lack of memory. A node
+// that dropped out cannot explain itself at that moment, so it does when it is back (Hello) and in heartbeats.
+
+import (
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"outpost/internal/platform"
+)
+
+var procStarted = time.Now()
+
+// uptimes are whole seconds, at least 1, since this program and the machine started; the machine's is 0 when unknown.
+func uptimes() (proc, machine int64) {
+	proc = max(1, int64(time.Since(procStarted).Seconds()))
+	if m := platform.MachineUptime(); m > 0 {
+		machine = max(1, int64(m.Seconds()))
+	}
+	return proc, machine
+}
+
+// oomKills is how many programs the kernel has killed for lack of memory since the machine started. Linux only
+// (0 elsewhere). In a container it is the host's count. A user-space killer such as systemd-oomd is not in it.
+func oomKills() uint64 {
+	if runtime.GOOS != "linux" {
+		return 0
+	}
+	b, err := os.ReadFile("/proc/vmstat")
+	if err != nil {
+		return 0
+	}
+	return parseOOMKills(string(b))
+}
+
+func parseOOMKills(vmstat string) uint64 {
+	for _, line := range strings.Split(vmstat, "\n") {
+		if v, ok := strings.CutPrefix(line, "oom_kill "); ok {
+			n, _ := strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+			return n
+		}
+	}
+	return 0
+}
+
+// noteCrash counts a model server that ended without being asked to. Call it without n.mu held.
+func (n *Node) noteCrash(what string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.crashes++
+	n.lastCrash = clipAudit(what, nodeEventsErrMax)
+}
+
+// noteLink remembers how the connection to the controller ended (welcomed) or why it could not be made again,
+// for the next hello.
+func (n *Node) noteLink(welcomed bool, err error) {
+	if err == nil {
+		return
+	}
+	text := clipAudit(advised(linkErr(err)), nodeEventsErrMax/2)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if welcomed {
+		n.linkEnd, n.linkTry = text, ""
+	} else {
+		n.linkTry = text
+	}
+}
+
+// linkStory is noteLink's record as one line, "" when this run has not lost a connection yet.
+func (n *Node) linkStory() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	switch {
+	case n.linkEnd == "":
+		return n.linkTry
+	case n.linkTry == "" || n.linkTry == n.linkEnd:
+		return n.linkEnd
+	}
+	return n.linkEnd + "; then, trying again: " + n.linkTry
+}
