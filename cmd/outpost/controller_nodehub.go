@@ -272,14 +272,22 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 					go c.releaseHelpers(pool, nil) // takes c.mu itself
 				}
 			}
-			if hb.RPCEndpoint != "" && !c.poolingOnLocked() {
-				// A node is still lending (it resumed after a restart) while pooling is off.
+			if hb.RPCEndpoint != "" && (!c.poolingOnLocked() || c.lendingToLocked(nodeID) == "") {
+				// A node is still lending (it resumed after a restart) while pooling is off, or while no
+				// pool names it: its pool was unloaded or changed while it was offline, so nobody told it
+				// to stop. A pool is written to its main node's record before its helpers are started
+				// (handleLoadModel) and kept while the pool keeper retries, so a helper being set up is
+				// never stopped here.
 				if nc := c.conns[nodeID]; nc != nil {
 					name := nodeID // not c.nodeLabel: c.mu is held here, and taking it again stops the whole controller
 					if n := c.nodes[nodeID]; n != nil {
 						name = displayName(n)
 					}
-					log.Printf("pooling is off: telling %s to stop lending memory", name)
+					why := "pooling is off"
+					if c.poolingOnLocked() {
+						why = "no pool uses it"
+					}
+					log.Printf("%s: telling %s to stop lending memory", why, name)
 					go nc.send("rpc.stop", struct{}{})
 				}
 			}
