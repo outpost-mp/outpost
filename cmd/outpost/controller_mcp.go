@@ -644,10 +644,8 @@ func (c *Controller) mcpMakeRoom(_ context.Context, uid, node string) error {
 }
 
 func (c *Controller) mcpStopRun(r *ctlRun, why string) {
-	defer func() { _ = c.mcpSendTo(r.node, "mcp.stop", MCPStop{RunID: r.id}) }() // after the lock is gone
 	m := &c.mcp
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if !r.over {
 		if m.leaving == nil {
 			m.leaving = map[string]*ctlRun{}
@@ -659,6 +657,10 @@ func (c *Controller) mcpStopRun(r *ctlRun, why string) {
 			m.mu.Unlock()
 		})
 	}
+	m.mu.Unlock()
+	_ = c.mcpSendTo(r.node, "mcp.stop", MCPStop{RunID: r.id})
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.endLocked(r, MCPExit{Reason: why})
 }
 
@@ -943,7 +945,13 @@ func (c *Controller) handleMCPLook(w http.ResponseWriter, r *http.Request) {
 		v.Env = append(v.Env, mcpEnvView{e.Name, e.Value != "" || old != nil && old.Secrets[e.Name] != ""})
 	}
 	if old != nil {
-		v.Name, v.Now = c.connByID(d.conn).Name, old.Lock.Main.Version
+		v.Name = c.connByID(d.conn).Name
+		if now := old; now.State == mcpReady || now.Previous != nil { // otherwise nothing is installed yet
+			if now.State != mcpReady {
+				now = now.Previous
+			}
+			v.Now = now.Lock.Main.Version
+		}
 		v.Sites = append(v.Sites, old.Sites...)
 	}
 	if n, err := ck.Newest(ctx, d.program.Registry, d.program.Package); err == nil && n.Version != v.Main.Version && d.program.Version == "" {

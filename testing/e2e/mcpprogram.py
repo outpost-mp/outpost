@@ -137,9 +137,20 @@ async def main():
         await pg.press("#cp-pane [data-cp-site]", "Enter")
         assert await pg.locator("#cp-pane [data-cp-act=site-del]").count() == sites + 1
         assert await pg.input_value("[data-cp-env=REGION]") == "eu", "a typed value survives a redraw"
+        # a refused install asks again before the next try
+        await pg.route("**/api/mcp/install", lambda r: r.fulfill(status=400, json={"error": "give the connector a name"}))
+        await pg.click("[data-cp-act=install]"); await ask(); await yes(); await pg.wait_for_selector("#cp-pane [role=alert]")
+        await pg.unroute("**/api/mcp/install")
         await pg.click("[data-cp-act=install]"); t = await ask()
         assert "stub-mcp 1.0.0" in t and "--site" in t, t
+        # the install fails on the node: the row says so, and Try again goes on from the same review page
+        os.rename(M + "install", M + "gone")
         await pg.screenshot(path=S + "confirm.png"); await yes()
+        await pg.wait_for_selector(".cn-row:has-text('not installed')", timeout=30000); os.rename(M + "gone", M + "install")
+        if not await pg.locator(".cn-row[open]").count(): await pg.click(".cn-row > summary")
+        await pg.click(".cn-row .cp-box [data-cp-act=update]"); await pg.wait_for_selector(".cp-rev:has-text('not installed yet')", timeout=20000)
+        assert await pg.evaluate("document.activeElement.tagName + document.activeElement.textContent") == "H3tracker", "the keyboard moves to what appeared"
+        await pg.click("[data-cp-act=install]"); assert "Install stub-mcp 1.0.0" in await ask(); await yes()
         await pg.wait_for_selector(".cn-row"); await pg.wait_for_selector(".cn-row:has-text('2 tools')", timeout=30000)
         if not await pg.locator(".cn-row[open]").count(): await pg.click(".cn-row > summary")
         x = (await get("/api/connectors"))[0]
@@ -165,7 +176,7 @@ async def main():
         await pg.locator("[data-cp-act=secret]").first.click(); await ask()
         assert await pg.get_attribute("#ask-input", "type") == "password"
         await pg.fill("#ask-input", "new-hidden-value"); await yes(); await pg.wait_for_selector("text=Saved. The program starts again")
-        assert "new-hidden-value" not in await pg.evaluate("document.querySelector('#cn-card').outerHTML")
+        assert "new-hidden-value" not in await pg.evaluate("document.querySelector('#cn-card').outerHTML") and not await pg.input_value("#ask-input"), "the secret is gone from the page"
         # an address in the person's own network is asked about, and held to that address
         await pg.route("**/api/connectors/" + x["id"], lambda r: r.fulfill(status=409, json={"error": "inside", "inside": {"host": "nas.example.com", "port": 443, "addrs": ["192.0.2.7"]}}) if "192.0.2.7" not in (r.request.post_data or "") else r.fallback())
         await pg.click("[data-cp-act=edit]"); await pg.fill(".cn-row [data-cp-site]", "nas.example.com"); await pg.click(".cn-row [data-cp-act=edit-save]")

@@ -38,7 +38,7 @@ function cnRender() {
   if (typeof cpHead === 'function') cpHead();
   if (!cnAdmin.length) { host.innerHTML = '<p class="sub">No connectors yet.</p>'; return; }
   // What was typed in a connector and not saved yet stays; the rows themselves stay open by data-keep.
-  const typed = ['cnHval', 'cnCid', 'cnCsec'].flatMap((k) => cnBoxes(host, k).filter((i) => i.value !== i.defaultValue).map((i) => [k, i.dataset[k], i.value]));
+  const typed = ['cnHval', 'cnCid', 'cnCsec', 'cpSite'].flatMap((k) => cnBoxes(host, k).filter((i) => i.value !== i.defaultValue).map((i) => [k, i.dataset[k], i.value]));
   swapHTML(host, cnAdmin.map((x) => {
     const p = x.local;
     const tools = (x.tools || []).map((t) => `<div class="cn-tool"><span class="cn-tname" title="${esc(t.description || '')}">${esc(t.name)}${t.read_only ? ' <span class="muted">· read-only hint</span>' : ''}${(x.changed || []).includes(t.name) ? ' <span class="cn-bad">· changed</span>' : ''}</span>

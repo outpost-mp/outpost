@@ -32,6 +32,7 @@ function askFinish(ok) {
   const done = askDone; askDone = null;
   askEl.classList.add('hidden');
   const input = askEl.querySelector('#ask-input'), val = input.value;
+  input.value = ''; // a secret must not stay in the page
   const back = done.back; if (back && document.contains(back) && back.focus) back.focus({ preventScroll: true });
   done.resolve(done.text ? (ok ? val : null) : ok);
 }
