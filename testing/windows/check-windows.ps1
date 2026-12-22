@@ -406,7 +406,9 @@ function Test-AfterReboot {
         $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $si.Cim.ProcessId) -ErrorAction SilentlyContinue
         if ($p) {
             $started = $p.CreationDate
-            $sessions = @(Get-CimInstance Win32_LogonSession -ErrorAction SilentlyContinue | Where-Object { $_.LogonType -in 2, 10, 11 -and $_.StartTime -gt $boot } | Sort-Object StartTime)
+            # Windows signs in its own display accounts (DWM-1, UMFD-0) as interactive sessions at every boot: not a person.
+            $own = @(Get-CimInstance Win32_LoggedOnUser -ErrorAction SilentlyContinue | Where-Object { $_.Antecedent.Name -match '^(DWM|UMFD)-\d+$' } | ForEach-Object { [string]$_.Dependent.LogonId })
+            $sessions = @(Get-CimInstance Win32_LogonSession -ErrorAction SilentlyContinue | Where-Object { $_.LogonType -in 2, 10, 11 -and $_.StartTime -gt $boot -and $own -notcontains [string]$_.LogonId } | Sort-Object StartTime)
             if ($sessions.Count -gt 0 -and $started -lt $sessions[0].StartTime) { Add-Result 'PASS' 'Service started before anyone signed in' ("service $started, first sign-in $($sessions[0].StartTime)") }
             elseif ($sessions.Count -gt 0) { Add-Result 'WARN' 'Service started before anyone signed in' ("service $started is after the first sign-in $($sessions[0].StartTime); it may have been restarted since") }
             else { Add-Result 'PASS' 'Service started at boot' "service started $started" }
