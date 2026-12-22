@@ -148,6 +148,7 @@ Each task is a conversation:
    include `outpost-<platform>` binaries (the names `build.sh` produces), the card offers **Publish to
    Updates**: each binary is checked (same hash as the build, a real Outpost binary whose platform matches
    its name) and uploaded as the release for that platform, like the upload in the Nodes page's update Details.
+   Only an admin can publish, also from another person's own task: a published release is what every machine updates to.
    Updating the controller and nodes stays your click there; a task never updates anything by itself. The **Files**
    view has checkboxes and **Zip selected files**.
    The file browser opens each file in a viewer that fits it: pictures as pictures, sound and video with
