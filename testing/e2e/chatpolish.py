@@ -93,7 +93,7 @@ async def main():
                 await pg.evaluate("document.querySelectorAll('.overlay').forEach(o => o.classList.add('hidden'))")
 
                 # compare
-                await pg.wait_for_function("!document.getElementById('chat-cmp-btn').classList.contains('hidden')", timeout=15000)
+                await pg.wait_for_selector("#chat-cmp-btn:not(.hidden)", timeout=15000)
                 await pg.click("#chat-cmp-btn")
                 assert await pg.locator("#cmp-a option").count() == 2
                 assert await pg.input_value("#cmp-a") != await pg.input_value("#cmp-b")
@@ -101,7 +101,7 @@ async def main():
                 await pg.screenshot(path=S + f"compare-pick-{tag}.png")
                 await pg.click("#cmp-run")
                 await pg.wait_for_selector(".cmp-col .cmp-text", timeout=60000)
-                await pg.wait_for_function("document.querySelectorAll('.cmp-col.done').length === 2", timeout=60000)
+                await pg.wait_for_selector(".cmp-col.done >> nth=1", timeout=60000)
                 assert await pg.locator("#cmp-run").is_enabled()
                 await pg.screenshot(path=S + f"compare-done-{tag}.png")
                 await pg.click("#modal-compare [data-close]")
