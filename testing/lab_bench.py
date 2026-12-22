@@ -61,6 +61,11 @@ def node_code(n):
     return ("gpu-" if gpus else "cpu-") + hashlib.sha256(raw.encode()).hexdigest()[:6]
 
 
+def agent_version(n, st):
+    """The Outpost version the node itself runs: it can differ from the controller's while an update rolls out."""
+    return (n.get("hello") or {}).get("agent_version") or st.get("version") or "?"
+
+
 def settings_code(body):
     """"default" for a load with the model's name alone, else a short code of the settings used."""
     rest = {k: v for k, v in body.items() if k != "name"}
@@ -272,7 +277,7 @@ def run(lab, st):
             got = _measure(lab, n, body, runs, timeout)
             now = _get_state(lab)
             cur = lab_pool._find(now, n["name"]) or {}
-            rec = {"v": bench_history.VERSION, "date": time.strftime("%Y-%m-%d", time.gmtime()), "outpost": now.get("version") or "?",
+            rec = {"v": bench_history.VERSION, "date": time.strftime("%Y-%m-%d", time.gmtime()), "outpost": agent_version(cur or n, now),
                    "llama": ((cur.get("hello") or hello).get("runtime") or {}).get("build") or "?", "cluster": cluster,
                    "node": node_code(n), "model": body["name"], "settings": settings_code(body),
                    "ctx": (cur.get("load_prefs") or {}).get("ctx") or 0, **got}

@@ -265,6 +265,11 @@ class BenchNodes(unittest.TestCase):
         b["hello"]["cpu"]["threads"] = 4
         self.assertNotEqual(lab_bench.node_code(a), lab_bench.node_code(b))
 
+    def test_a_result_names_the_nodes_own_version(self):
+        st = {"version": "1.5.0"}
+        self.assertEqual(lab_bench.agent_version({"hello": {"agent_version": "1.5.2"}}, st), "1.5.2")
+        self.assertEqual(lab_bench.agent_version({"hello": {}}, st), "1.5.0")
+
 
 class SoakJudging(unittest.TestCase):
     """testing/lab_soak.py: what counts as a leak, a restart, a crash and a waiting job."""
