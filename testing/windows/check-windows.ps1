@@ -185,7 +185,7 @@ try { `$f = Join-Path '$DataDir' ('probe-' + [guid]::NewGuid().ToString('N') + '
 try { `$f = Join-Path '$AgentDir' ('probe-' + [guid]::NewGuid().ToString('N') + '.txt'); Set-Content -LiteralPath `$f -Value x -ErrorAction Stop; Remove-Item -LiteralPath `$f -ErrorAction SilentlyContinue; `$c = `$c -bor 2 } catch {}
 try { `$null = Get-Content -LiteralPath '$NodeDir\node.json' -TotalCount 1 -ErrorAction Stop; `$c = `$c -bor 4 } catch {}
 try { `$null = Get-Content -LiteralPath '$NodeDir\control.json' -TotalCount 1 -ErrorAction Stop } catch { `$c = `$c -bor 8 }
-exit `$c
+exit (64 + `$c)
 "@
     $tmp = Join-Path $ReportDir 'second-account-probe.ps1'
     Set-Content -LiteralPath $tmp -Value $probe -Encoding ASCII
@@ -195,7 +195,13 @@ exit `$c
     } catch {
         Add-Result 'SKIP' 'Second account probe' ('could not start a process as ' + $SecondAccount + ': ' + $_.Exception.Message + ' (the probe script is in ' + $ReportDir + ' and can be run by that account by hand)')
         return
-    } finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+    }
+    # 64 marks a probe that ran to its end; any other code means that account could not run the script, which proves nothing
+    if ($code -lt 64 -or $code -gt 79) {
+        Add-Result 'SKIP' 'Second account probe' ("the probe did not run as $SecondAccount (exit code $code); that account can run it by hand: " + $tmp)
+        return
+    }
+    Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
     if ($code -band 1) { Add-Result 'FAIL' "$SecondAccount can create files in $DataDir" } else { Add-Result 'PASS' "$SecondAccount cannot create files in $DataDir" }
     if ($code -band 2) { Add-Result 'FAIL' "$SecondAccount can create files in the agent folder" } else { Add-Result 'PASS' "$SecondAccount cannot create files in the agent folder" }
     if ($code -band 4) { Add-Result 'FAIL' "$SecondAccount can open node.json" } else { Add-Result 'PASS' "$SecondAccount cannot open node.json" }
@@ -218,7 +224,8 @@ function Test-ServiceState {
     $fail = (& sc.exe qfailure $ServiceName 2>&1 | Out-String)
     if ($fail -match 'RESTART') { Add-Result 'PASS' 'Service restarts itself if it stops' } else { Add-Result 'WARN' 'Service recovery actions' 'no RESTART action found in sc qfailure' }
     $sd = (& sc.exe sdshow $ServiceName 2>&1 | Out-String)
-    if ($sd -match 'IU') { Add-Result 'PASS' 'Signed-in users may start and stop the service (tray Start)' } else { Add-Result 'WARN' 'Service permissions for signed-in users' 'no interactive-user entry in the service security descriptor' }
+    # every service has an IU entry that only allows queries: RP (start) and WP (stop) must be in it
+    if ($sd -match '\(A;;(?=[A-Z]*RP)(?=[A-Z]*WP)[A-Z]*;;;IU\)') { Add-Result 'PASS' 'Signed-in users may start and stop the service (tray Start)' } else { Add-Result 'WARN' 'Service permissions for signed-in users' 'no start and stop rights for interactive users in the service security descriptor' }
     return $true
 }
 

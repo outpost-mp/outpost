@@ -13,7 +13,9 @@ the status token it says so and exits 0, so the lab run stays green and promotio
 The controller must be running a dev build (v<x.y.z>-dev.<n>, a prerelease of this repository); a stable
 or hand-uploaded version has no dev commit to mark and is skipped.
 """
-import hashlib, json, os, re, socket, ssl, sys, urllib.error, urllib.parse, urllib.request
+import hashlib, json, os, re, socket, sys, urllib.error, urllib.parse, urllib.request
+
+from lab_tls import PinnedContext
 
 REPO = os.environ.get("OUTPOST_GITHUB_REPO", "outpost-mp/outpost")
 API = os.environ.get("OUTPOST_GITHUB_API", "https://api.github.com").rstrip("/")
@@ -39,8 +41,7 @@ def main():
     if not base or not token:
         print("OUTPOST_LAB_URL and OUTPOST_LAB_TOKEN are needed to read the controller version", file=sys.stderr)
         return 1
-    ctx = ssl.create_default_context()
-    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # the lab controller is self-signed: pinned below
+    ctx = PinnedContext()  # the lab controller is self-signed: pinned below
     u = urllib.parse.urlparse(base)
     fp = os.environ.get("OUTPOST_LAB_FINGERPRINT", "").replace(":", "").strip().lower()
     if u.scheme == "https" and (fp or os.environ.get("OUTPOST_LAB_INSECURE") != "1"):
@@ -51,6 +52,7 @@ def main():
             print("OUTPOST_LAB_FINGERPRINT is not set or does not match the controller's certificate; "
                   "not sending the token.", file=sys.stderr)
             return 1
+        ctx.pin = fp
     req = urllib.request.Request(base + "/api/state")
     req.add_header("Authorization", "Bearer " + token)
     with urllib.request.urlopen(req, timeout=30, context=ctx) as r:

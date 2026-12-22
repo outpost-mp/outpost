@@ -1,0 +1,51 @@
+"""Puts the rig's settings back after a script failed half way (run_all.sh calls this), so the scripts after it are not
+judged on what the failed one left: commands off on the only node, another product name, a mirror for model downloads.
+
+    python3 testing/e2e/rigreset.py save      right after the rig is up
+    python3 testing/e2e/rigreset.py restore   after a failed script
+
+Only settings that scripts change and that others depend on; chats, tasks and users a script made stay."""
+import http.cookiejar, json, os, ssl, sys, urllib.request
+
+E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
+U = "https://127.0.0.1:18460"
+FILE = E + "settings-at-start.json"
+SETTINGS = ["instance_name", "instance_accent", "keep_calls", "model_source", "own_net", "auto_order", "agent_mode", "auto_free",
+            "chat_web_search", "connector_oauth", "local_only", "pooling_enabled", "kv_cache"]
+NODE = {"exec_enabled": False, "open_exec": False, "idle_unload": ""}
+op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
+def call(path, body=None):
+    r = urllib.request.Request(U + path, json.dumps(body).encode() if body is not None else None, {"Content-Type": "application/json"})
+    with op.open(r, timeout=30) as f:
+        return json.loads(f.read() or b"null")
+
+
+def now():
+    s = call("/api/settings")
+    with open(E + "node/node.json") as f:
+        nid = json.load(f)["node_id"]
+    n = next(n for n in call("/api/state")["nodes"] if n["id"] == nid)
+    return {"settings": {k: s[k] for k in SETTINGS if k in s}, "placement": call("/api/placement")["mode"], "node_id": nid,
+            "node": {**{k: n.get(k) or v for k, v in NODE.items()},
+                     "model_control": "manual" if n.get("chat_switch") is False and n.get("task_models") is False else "auto"}}
+
+
+call("/api/login", {"password": open(E + "pw.txt").read().strip()})
+if sys.argv[1] == "save":
+    with open(FILE, "w") as f:
+        json.dump(now(), f)
+else:
+    with open(FILE) as f:
+        want = json.load(f)
+    have = now()
+    for path, a, b in (("/api/settings", want["settings"], have["settings"]), ("/api/placement", {"mode": want["placement"]}, {"mode": have["placement"]}),
+                       (f"/api/nodes/{want['node_id']}/settings", want["node"], have["node"])):
+        for k in a:  # one at a time: a value that is refused must not keep the others
+            if a[k] != b.get(k):
+                print(f"rigreset: {k} back to {a[k]!r} (was {b.get(k)!r})")
+                try:
+                    call(path, {k: a[k]})
+                except urllib.error.HTTPError as e:
+                    print(f"rigreset: {k} refused: {e.code} {e.read().decode()[:200]}")

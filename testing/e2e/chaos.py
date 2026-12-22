@@ -13,7 +13,7 @@
 #   4. controller stopped    SIGTERM, then started again: the cut-off answer says the controller restarted, the
 #                            node reconnects, the next chat is answered.
 #   5. controller killed     the same with SIGKILL (no clean shutdown).
-# At the end there is still one node, online, with its model, and no job is left running.
+# At the end the node is online, with its model, and no job is left running.
 #
 #   OUTPOST_E2E_DIR=$PWD/testing/e2e/run python3 testing/e2e/chaos.py
 #
@@ -106,9 +106,10 @@ def gone(ps):
 
 
 def node():
-    ns = call("GET", "/api/state")["nodes"]
-    assert len(ns) == 1, f"expected one node, the controller lists {len(ns)}"
-    return ns[0]
+    """The rig's own node: an earlier script may have joined another that is offline now."""
+    with open(E + "node/node.json") as f:
+        nid = json.load(f)["node_id"]
+    return next(n for n in call("GET", "/api/state")["nodes"] if n["id"] == nid)
 
 
 def ready():
@@ -182,6 +183,10 @@ def node_killed():
     assert a.get("error"), a
     assert "Vision" not in a["error"] and "answered again" not in (a.get("note") or "") and not a["error"].startswith("lost:"), a
     until("the node to reconnect with its model", ready, 60)
+    # The controller still shows the last heartbeat from before the kill until the node sends a new one: a chat sent in
+    # those seconds fails with "no model is loaded and ready on this node". Look again once a new one must have come.
+    time.sleep(6)
+    until("the node to have its model again", ready, 60)
     next_chat_answers("node killed")
     call("DELETE", f"/api/chats/{cid}")
 

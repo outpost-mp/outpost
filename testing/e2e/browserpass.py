@@ -41,4 +41,5 @@ async def main():
             await ctx.close()
         await b.close()
     print("\n".join(findings) or "no findings")
+    if findings: raise SystemExit(1)
 asyncio.run(main())

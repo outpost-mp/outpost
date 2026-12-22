@@ -49,7 +49,8 @@ def check_versions(lab, st, nodes):
         name, h = n.get("name"), n.get("hello") or {}
         have = h.get("agent_version")
         up = (n.get("update") or {}).get("state")
-        if n.get("update_to") or up in ("downloading", "installing", "restarting"):
+        # update_to only says an update is offered, which is so for every node that is behind: not a reason to pass it
+        if up in ("downloading", "installing", "restarting"):
             lab.say("info", f"{name}: update in progress ({up}); version not compared")
         elif have != want:
             lab.fail(f"{name}: runs {have}, controller runs {want}")

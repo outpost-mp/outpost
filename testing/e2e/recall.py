@@ -108,7 +108,9 @@ async def main():
         await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(400)
         await pg.fill("#chat-text", "How did we set up the lab runner?")
         await pg.click("#chat-send"); await idle(pg)
-        assert await pg.locator(".chat-answer .pj-read", has_text="Searched your chats").count() == 0, "no lookups when off"
+        ch = await pg.evaluate("(id) => fetch('/api/chats/' + id).then(r => r.json())", pg.url.rsplit("/", 1)[1])  # the chips show only once Details is open
+        last = ch["messages"][-1]
+        assert last["role"] == "assistant" and not any("Searched your chats" in str(r) for r in last.get("reads") or []), f"no lookups when off: {last.get('reads')}"
         await ctx.close(); await b.close()
         assert not errs, errs
         print("recall ok")

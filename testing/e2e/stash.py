@@ -47,7 +47,7 @@ async def main():
         await pg.click("[data-sh=new]")
         await pg.fill("#ask-input", "Product docs"); await pg.click("#ask-yes")
         await pg.wait_for_selector("#sh-drop")
-        assert pg.url.endswith("/#/stash/" + pg.url.split("/")[-1]) and "stash_" in pg.url or "stash" in pg.url
+        assert "/#/stash/" in pg.url and pg.url.split("/")[-1], pg.url
         sid = pg.url.split("/")[-1]
         # drop zone: two files at once, then pasted text
         await pg.set_input_files("#sh-file", [{"name": "Refund policy.md", "mimeType": "text/markdown", "buffer": REFUND.encode()},
@@ -96,6 +96,7 @@ async def main():
         await pg.wait_for_selector(".sh-src button", timeout=60000)
         ans = await pg.locator(".chat-answer").last.inner_text()
         assert "Sources" in ans and "Refund policy.md" in ans, ans
+        assert "From your artifacts:" in ans and "30 days" in ans, f"the answer does not use the passage the model was given: {ans}"
         await answer_details(pg)
         assert "Searched artifacts" in await pg.locator(".chat-answer").last.inner_text()
         await pg.locator(".sh-fold summary").first.click()

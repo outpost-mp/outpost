@@ -14,8 +14,8 @@ it planned at once or asked, its assumptions, how long it took, and the plan's s
 Environment:
   OUTPOST_LAB_URL        controller address, https:// (required)
   OUTPOST_LAB_TOKEN      an API token from Settings, API tokens (required; never printed)
-  OUTPOST_LAB_FINGERPRINT optional: the controller certificate's SHA-256 (hex, colons allowed); without it the
-                         self-signed certificate is not verified (acceptable on a LAN)
+  OUTPOST_LAB_FINGERPRINT the controller certificate's SHA-256 (hex, colons allowed; required for an https address,
+                         or set OUTPOST_LAB_INSECURE=1 for a throwaway rig)
   OUTPOST_LAB_PLANNERS   optional, default "auto,claude": comma-separated planners; "claude" is skipped when no key
   OUTPOST_LAB_TIMEOUT    optional, seconds to wait for each planner answer, default 900
   OUTPOST_LAB_OUT        optional, report path, default ./lab-assume-report.html
@@ -26,12 +26,13 @@ import html
 import json
 import os
 import socket
-import ssl
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from lab_tls import PinnedContext
 
 REQUESTS = [
     "A tool to track the books I read.",
@@ -65,9 +66,7 @@ TIMEOUT = int(os.environ.get("OUTPOST_LAB_TIMEOUT", "900"))
 OUT = os.environ.get("OUTPOST_LAB_OUT", "lab-assume-report.html")
 PLANNERS = [p.strip() for p in os.environ.get("OUTPOST_LAB_PLANNERS", "auto,claude").split(",") if p.strip()]
 
-CTX = ssl.create_default_context()
-CTX.check_hostname = False
-CTX.verify_mode = ssl.CERT_NONE
+CTX = PinnedContext()
 
 
 def pin_certificate():
@@ -86,6 +85,7 @@ def pin_certificate():
     if got != FINGERPRINT:
         print("The controller's certificate does not match OUTPOST_LAB_FINGERPRINT.", file=sys.stderr)
         sys.exit(2)
+    CTX.pin = FINGERPRINT  # every connection from here on is checked
 
 
 def call(method, path, body=None, timeout=60):

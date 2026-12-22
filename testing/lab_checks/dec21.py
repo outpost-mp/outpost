@@ -187,6 +187,12 @@ def responses_chain(x):
     assert code == 404, f"an answer made with store false could be continued ({code})"
 
 
+def _small(model):
+    """Under 4 billion parameters by its name: such a model may fail at the task itself, which is no fault of Outpost's."""
+    size = re.search(r"(\d+(?:\.\d+)?)b\b", model.lower())
+    return bool(size) and float(size.group(1)) < 4
+
+
 @check("api.mcp-handoff", "write")
 def mcp_handoff(x):
     """What Claude Code does with the hand-off tools: start_chat on every loaded model at once, collect each answer with
@@ -215,7 +221,9 @@ def mcp_handoff(x):
         last = ch["messages"][-1]
         assert ch.get("agent"), "the chat is not marked as started by a tool"
         assert not last.get("runs") and not last.get("reads"), f"an answer for a tool used tools itself: {last.get('reads')}"
-        x.lab.say("info", f"  {m['model']} on {m['node']}: {len(last.get('text') or '')} characters")
+        n = len((last.get("text") or "").strip())
+        assert n or _small(m["model"]), f"{m['model']} on {m['node']} gave a blank answer"
+        x.lab.say("info" if n else "warn", f"  {m['model']} on {m['node']}: {n} characters")
     cid = started[0][1]
     _tool(x, "send_chat", {"chat_id": cid, "text": "Which of the three is the safest? One line."})
     _reply(x, cid)
@@ -400,12 +408,13 @@ def connector_oauth_guard(x):
 @check("live.responses-tools", "live")
 def responses_tools(x):
     """The loop Codex runs, on every node with a chat model: the model is made to call a function, gets its result through
-    previous_response_id, and answers from it. A model that ignores the result is a warning under 4 billion parameters."""
+    previous_response_id, and answers from it. A model under 4 billion parameters that makes no call or ignores the result is a
+    warning; when no model gets through the whole loop the check is skipped, not passed."""
     from .live_util import need_live
     need_live(x)
     tool = {"type": "function", "name": "read_meter", "description": "Reads a meter in the cellar and returns its value.",
             "parameters": {"type": "object", "properties": {"meter": {"type": "string", "enum": ["water", "gas"]}}, "required": ["meter"]}}
-    bad, seen = [], set()
+    bad, seen, done = [], set(), 0
     for m in _loaded(x):
         if m["model"] in seen:
             continue
@@ -415,21 +424,26 @@ def responses_tools(x):
                                  "input": "What does the water meter in the cellar read now? Use the tool."}, timeout=600)
             assert code == 200, f"HTTP {code}: {raw[:200]!r}"
             r = _stream_ok(_sse(raw))
+            if _small(m["model"]) and not any(o["type"] == "function_call" for o in r["output"]):
+                x.lab.say("warn", f"  {m['model']} (small) made no call: {r.get('output_text', '')[:120]!r}")
+                continue
             call = _token_call(r)[0]
             assert call["name"] == "read_meter" and json.loads(call["arguments"]).get("meter") in ("water", "gas"), f"a wrong call: {call}"
             r2 = x.v1("/v1/responses", {"model": m["model"], "tools": [tool], "previous_response_id": r["id"], "max_output_tokens": 2048,
                                         "input": [{"type": "function_call_output", "call_id": call["call_id"], "output": "48213 litres"}]}, timeout=600)
             text = re.sub(r"(?<=\d)[,. \u00a0\u202f](?=\d{3})", "", r2["output_text"])
-            size = re.search(r"(\d+(?:\.\d+)?)b\b", m["model"].lower())
             if "48213" in text:
+                done += 1
                 x.lab.say("info", f"  {m['model']} on {m['node']}: called the tool and answered from it")
-            elif size and float(size.group(1)) < 4:
+            elif _small(m["model"]):
                 x.lab.say("warn", f"  {m['model']} (small) called the tool but did not use the result: {r2['output_text'][:120]!r}")
             else:
                 raise AssertionError(f"the answer does not use the tool's result: {r2['output_text'][:200]!r}, status {r2['status']}")
         except AssertionError as e:
             bad.append(f"{m['model']} on {m['node']}: {e}")
     assert not bad, "; ".join(bad)
+    if not done:
+        raise Skip("no loaded model got through the loop, and all of them are under 4 billion parameters")
 
 
 ROUTE_LINE = re.compile(r"routing model: chat (\S+) -> (\w+) (\S*) ?\((\d+)% sure, ([^)]+)\)")

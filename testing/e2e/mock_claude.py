@@ -44,6 +44,12 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        # refused as the real API does, so a request it would not take fails here too
+        if self.path != "/v1/messages":
+            return self.send(404, {"type": "error", "error": {"type": "not_found_error", "message": "no such path " + self.path}})
+        if not self.headers.get("anthropic-version") or not body.get("max_tokens"):
+            return self.send(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "anthropic-version and max_tokens are required"}})
+        self.stream = bool(body.get("stream"))
         if self.headers.get("x-api-key") != "sk-test-key":
             return self.send(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}})
         calls["n"] += 1
@@ -87,7 +93,7 @@ class H(BaseHTTPRequestHandler):
             elif n == 5: content = [tool_use(4, "run", command="python3 -m unittest discover -s tests")]
             else: content = [{"type": "text", "text": "count_words gave every word a count of 1; it now adds up repeats."}]
             return self.send(200, {"id": "msg_t", "type": "message", "role": "assistant", "model": body["model"], "content": content,
-                "stop_reason": "tool_use" if n < 7 else "end_turn", "usage": {"input_tokens": 900, "output_tokens": 80}})
+                "stop_reason": "tool_use" if content[0]["type"] == "tool_use" else "end_turn", "usage": {"input_tokens": 900, "output_tokens": 80}})
         system = body["system"][0]["text"]
         user = body["messages"][0]["content"]
         if "planner for Outpost" in system:
@@ -128,6 +134,7 @@ class H(BaseHTTPRequestHandler):
                     plan["build_command"] = "python3 -c \"import os;os.makedirs('dist',exist_ok=True);open('dist/app.bin','wb').write(bytes(range(256))*12000);open('dist/info.txt','w').write('v1')\""
                     plan["artifacts"] = ["dist/*"]
                 plan["note"] = "I went with a small Python package and unittest, since you asked for standard tools."
+                if "slow plan" in user: plan["note"] = "The counts are kept in SQLite, as you asked." if "sqlite" in user.lower() else "No database."  # steer.py
                 text = json.dumps(plan)
         elif "lead for the software project" in system:
             # Project chat: a question gets an answer; anything else starts one task.
@@ -150,7 +157,28 @@ class H(BaseHTTPRequestHandler):
         self.send(200, {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
             "content": [{"type": "text", "text": text}], "stop_reason": "end_turn",
             "usage": {"input_tokens": 1200, "output_tokens": 600, "cache_creation_input_tokens": 800, "cache_read_input_tokens": 0}})
+    stream = False
+    def send_events(self, msg):
+        """A finished answer as the server-sent events the real API streams: the text in pieces, a tool's input as pieces of JSON."""
+        self.send_response(200); self.send_header("content-type", "text/event-stream; charset=utf-8"); self.send_header("connection", "close"); self.end_headers()
+        def ev(kind, **d):
+            self.wfile.write(f"event: {kind}\ndata: {json.dumps(dict(d, type=kind))}\n\n".encode())
+        cut = lambda s, n: [s[i:i + n] for i in range(0, len(s), n)]
+        ev("message_start", message=dict(msg, content=[], stop_reason=None, usage=dict(msg["usage"], output_tokens=1)))
+        for i, b in enumerate(msg["content"]):
+            if b["type"] == "text":
+                ev("content_block_start", index=i, content_block={"type": "text", "text": ""})
+                for piece in cut(b["text"], 40): ev("content_block_delta", index=i, delta={"type": "text_delta", "text": piece})
+            else:
+                ev("content_block_start", index=i, content_block=dict(b, input={}))
+                for piece in cut(json.dumps(b["input"]), 25): ev("content_block_delta", index=i, delta={"type": "input_json_delta", "partial_json": piece})
+            ev("content_block_stop", index=i)
+            if i == 0: ev("ping")
+        ev("message_delta", delta={"stop_reason": msg["stop_reason"], "stop_sequence": None}, usage={"output_tokens": msg["usage"]["output_tokens"]})
+        ev("message_stop")
+        self.close_connection = True
     def send(self, code, obj):
+        if code == 200 and self.stream: return self.send_events(obj)
         b = json.dumps(obj).encode()
         self.send_response(code); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
 

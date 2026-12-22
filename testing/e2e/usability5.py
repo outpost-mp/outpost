@@ -41,7 +41,11 @@ async def main():
             assert order[0] != first or len(order) < 2, order
             # put everything back
             await pg.evaluate("() => { const a = document.getElementById('set-agent'); a.checked = !a.checked; a.dispatchEvent(new Event('change', {bubbles: true})); const f = document.getElementById('set-autofree'); f.checked = !f.checked; f.dispatchEvent(new Event('change', {bubbles: true})); }")
-            await pg.wait_for_timeout(1000)
+            await pg.evaluate("(o) => fetch('/api/settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({auto_order: o})})", before["auto_order"])
+            await pg.wait_for_timeout(1500)
+            end = await pg.evaluate(GET)
+            for k in ("agent_mode", "auto_free", "auto_order"):
+                assert end[k] == before[k], f"{k} was not put back: {end[k]}, was {before[k]}"
             assert not errs, errs
             await ctx.close()
         await b.close()

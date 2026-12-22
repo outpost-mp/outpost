@@ -318,7 +318,11 @@ def unsupported_types(x):
             x.later(lambda cid=cid: x.call("DELETE", f"/api/chats/{cid}"), "delete chat")
             x.call("POST", f"/api/chats/{cid}/stop", {})
             x.call("POST", f"/api/chats/{cid}/meta", {"title": f"{x.name} accepted {name}"})
-            x.lab.say("info", f"  {name}: accepted (Outpost reads it now; add a read check)")
+            info = next((i for m in x.ok("GET", f"/api/chats/{cid}").get("messages") or [] for i in m.get("docs") or []), {})
+            if not info.get("words") and not info.get("warning"):
+                gaps.append(f"{name}: accepted with no text and no warning: {info}")
+            else:
+                x.lab.say("info", f"  {name}: accepted, {info.get('words')} words, warning {info.get('warning')!r} (a type Outpost reads now needs a read check)")
         elif code != 400 or not (res or {}).get("error"):
             gaps.append(f"{name}: {code} {str(res)[:80]}")
         else:

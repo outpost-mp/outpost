@@ -197,6 +197,30 @@ func TestE2EScriptsAreDocumented(t *testing.T) {
 	}
 }
 
+// A browser script in no list of run_all.sh is never run, so it goes stale unseen (eighteen had by 2026-12-22).
+func TestE2EScriptsAreRun(t *testing.T) {
+	notTests := map[string]bool{"pwlaunch.py": true, "manynodes.py": true, "mock_claude.py": true, "fake_llama_server.py": true, "rigreset.py": true,
+		"shots.py":         true, // retakes the README screenshots
+		"upgrade_drill.py": true} // has a workflow of its own
+	r := loadRepoFiles(t)
+	listed := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^\s*scripts="([^"]*)"$`).FindAllStringSubmatch(r.read(t, "testing/run_all.sh"), -1) {
+		for _, f := range strings.Fields(m[1]) {
+			listed[f] = true
+		}
+	}
+	for f := range r.all {
+		if b := filepath.Base(f); strings.HasPrefix(f, "testing/e2e/") && strings.HasSuffix(f, ".py") && strings.Count(f, "/") == 2 && !listed[b] && !notTests[b] {
+			t.Errorf("%s is in no scripts= list of testing/run_all.sh, so nothing runs it", f)
+		}
+	}
+	for f := range listed {
+		if strings.HasSuffix(f, ".py") && !r.all["testing/e2e/"+f] {
+			t.Errorf("testing/run_all.sh runs %s, which does not exist", f)
+		}
+	}
+}
+
 func TestTopLevelCommandsAreDocumented(t *testing.T) {
 	r := loadRepoFiles(t)
 	usageText := r.read(t, "cmd/outpost/main.go")

@@ -288,7 +288,7 @@ def trigger_upload(x):
     x.later(lambda: x.call("DELETE", f"/api/templates/{t['id']}"), "delete saved task")
     body, ctype = _multipart({}, [("files", "notes.txt", b"not a csv\n")])
     x.raw("POST", f"/api/projects/{pid}/artifacts", data=body, ctype=ctype)
-    time.sleep(15)
+    time.sleep(45)  # longer than triggerDebounce (30 s, triggers.go): before that even a wrong match has not started yet
     assert x.ok("GET", f"/api/templates/{t['id']}/status")["status"] == "never_run", "a .txt upload started a task meant for *.csv"
     body, ctype = _multipart({}, [("files", "data.csv", b"a,b\n1,2\n")])
     code, _, raw = x.raw("POST", f"/api/projects/{pid}/artifacts", data=body, ctype=ctype)

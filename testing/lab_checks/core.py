@@ -78,7 +78,7 @@ def spending(x):
 @check("core.placement")
 def placement(x):
     r = x.ok("GET", "/api/placement")
-    assert r.get("mode") in ("auto", "manual", "off") or r.get("mode"), r
+    assert r.get("mode") in ("auto", "ask", "loaded"), r
     assert isinstance(r.get("roles"), list), r
     # a node told to run its best pick on CPU although it has a GPU is a finding, not a failure
     for role in r["roles"]:

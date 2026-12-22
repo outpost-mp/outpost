@@ -32,6 +32,8 @@ fast() {
 	GOOS=windows go vet ./... # keeps the Windows code and the tests compiling for Windows
 	step "go test"
 	go test ./...
+	step "lab scripts (testing/lab_unit_test.py)"
+	python3 testing/lab_unit_test.py
 	step "JavaScript syntax (node --check)"
 	for f in web/*.js; do
 		echo "check $f"
@@ -74,12 +76,15 @@ e2e() {
 	trap 'sh "$ROOT/testing/e2e/run.sh" down >/dev/null 2>&1 || true' EXIT
 	step "start the rig"
 	sh testing/e2e/run.sh up
+	python3 testing/e2e/rigreset.py save
 	# groups.py goes first: it expects no groups yet and drags rows in a short sidebar.
 	scripts="groups.py steer.py edit.py rerun.py taskmenu.py projmenu.py projfiles.py projdrop.py mobile.py dropzone.py projectnew.py chatpage.py chatsidebar.py sendkey.py composer.py staleui.py keepsel.py placement.py users.py userscope.py chatthink.py chatmd.py schedules.py settingssearch.py tokenscope.py researchpane.py chatpane.py projthreads.py labsuite.py connectors.py connoauth.py updinterval.py pickbestall.py taskrewind.py"
 	# E2E_FULL (the nightly run) also runs every other browser script, about 25 more minutes; until 2026-12-11 these
-	# only ran by hand, so they had gone stale unseen. shots.py is a screenshot helper, not a test, and stays out.
+	# only ran by hand, so they had gone stale unseen
+	# (TestE2EScriptsAreRun fails for a script in no list). shots.py is a screenshot helper, not a test, and stays out.
 	if [ "${E2E_FULL:-}" = 1 ]; then
-		scripts="$scripts a11y.py advisor.py assume.py brand.py wizard.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py projectshare.py projpane.py projresearch.py projdraft.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py nodebulk.py manynodes.py nodesscale.py nodesettings.py manyperf.py notifyact.py callcapture.py launch.py routedecide.py"
+		scripts="$scripts a11y.py advisor.py assume.py brand.py wizard.py browserpass.py browserpass_new.py cad.py chat3d.py chatcluster.py chatcmds.py chatimages.py chatpaste.py chatpicker.py chatpolish.py chatqueue.py chatreact.py chatskills.py chattask.py chatversions.py docs.py embeddings.py energy.py gpucheck.py memory.py modelsampling.py modelupload.py nodetools.py panelresize.py panextras.py preview.py projectreads.py projectshare.py projpane.py projresearch.py projdraft.py prreview.py research.py ownnet.py runcode.py scalepages.py settingsphone.py speech.py stash.py stashdrop.py storagechats.py taskmode.py tryout.py usability1.py usability2.py usability3.py usability4.py usability5.py userprefs.py waitmark.py nodebulk.py nodesscale.py nodesettings.py manyperf.py notifyact.py callcapture.py launch.py routedecide.py"
+		scripts="$scripts addnode.py bgskills.py chatload.py fileview.py httpapis.py modelcleanup.py modelshare.py phonefit.py phonesweep.py pjwelcome.py recall.py refusedsave.py setdefaults.py skills.py sshservers.py statuspost.py triggers.py updchannel.py"
 		scripts="$scripts flow.py soak.py chaos.py"
 	fi
 	# update_rollback.py goes last: it uploads a higher version, which later scripts would show as an available update.
@@ -109,6 +114,8 @@ e2e() {
 			mkdir -p "$OUTPOST_E2E_DIR/failed"
 			cp "$OUTPOST_E2E_DIR/ctl.log" "$OUTPOST_E2E_DIR/failed/${s%.py}-ctl.log" 2>/dev/null || true
 			cp "$OUTPOST_E2E_DIR/node.log" "$OUTPOST_E2E_DIR/failed/${s%.py}-node.log" 2>/dev/null || true
+			# settings it changed and did not put back would fail the scripts after it too
+			python3 testing/e2e/rigreset.py restore || true
 		fi
 	done
 	if [ "${E2E_FULL:-}" = 1 ] && [ -z "$other_browser" ] && ! (perf); then

@@ -200,6 +200,17 @@ def chat(a, text):
     last = ms[-1].get("text") or ms[-1].get("content") or ""
     return cid, last
 
+def planned(a, label):
+    """The saved Claude key still works: one small task planned by Claude (the stub refuses any other key), deleted again."""
+    tid = a.call("POST", "/api/tasks", {"prompt": f"Build a word counter CLI ({label}).", "planner": "claude", "cap_usd": 1})["id"]
+    def ended():
+        t = a.call("GET", f"/api/tasks/{tid}")
+        return t if t["status"] not in ("planning", "queued") else None
+    t = until(f"Claude's plan ({label})", ended, 120)
+    check(t["status"] == "awaiting_approval", f"{label}: Claude did not plan the task: {t['status']} {t.get('error') or ''}")
+    a.call("POST", f"/api/tasks/{tid}/cancel", {})
+    a.call("DELETE", f"/api/tasks/{tid}")
+
 # What the settings page shows for what the drill set; the rest of the view is status (counts, lockouts, prices).
 VIEW_SETTINGS = ("has_anthropic_key", "anthropic_key_hint", "default_cap_usd", "default_planner", "github_updates")
 
@@ -358,6 +369,7 @@ def drill(old, new_bin, new_ver, results):
         until(f"the node back online ({label})", lambda: [n for n in a.call("GET", "/api/state")["nodes"] if n["id"] == nid and n.get("online")], 120)
         c2, ans2 = chat(a, f"drill: after {label}")
         check(ans2, f"{label}: empty answer")
+        planned(a, label)
 
     step("upload " + new_ver)
     rel = a.call("POST", "/api/releases", data=open(new_bin, "rb").read(), headers={"X-Filename": "outpost-linux-amd64", "Content-Type": "application/octet-stream"}, timeout=300)
