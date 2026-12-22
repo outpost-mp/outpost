@@ -488,6 +488,8 @@ func (c *Controller) applyShareState() {
 	}
 	s.mu.Unlock()
 	offline := map[string]int{}
+	var recheck []*ModelRec
+	now := time.Now()
 	c.mu.Lock()
 	for _, m := range c.models {
 		if m.Share == "" {
@@ -498,6 +500,9 @@ func (c *Controller) applyShareState() {
 		if m.Offline {
 			offline[m.Share]++
 			continue
+		}
+		if modelCheckBackground && shareCheckDue(m, now) {
+			recheck = append(recheck, m) // its file check found the folder away (at start, before the mount): try again
 		}
 		if m.Status != "ready" || v.cut || m.readyAt.After(v.scanned) {
 			continue // readyAt: its files were finished after this scan began reading, so the scan may not have seen them
@@ -511,6 +516,9 @@ func (c *Controller) applyShareState() {
 		}
 	}
 	c.mu.Unlock()
+	for _, m := range recheck {
+		go c.checkModelFiles(m)
+	}
 	s.mu.Lock()
 	for id, st := range s.status {
 		st.Offline = offline[id]

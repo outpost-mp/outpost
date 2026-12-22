@@ -43,8 +43,19 @@ var modelCheckBackground = true
 // modelCheckSem keeps checks from reading many large files at once (after a restart with many models).
 var modelCheckSem = make(chan struct{}, 2)
 
-// modelCheckTimeout bounds one model's check: a header read from Hugging Face or a slow network folder.
+// modelCheckTimeout bounds one model's check: a header read from Hugging Face, or the reads from a network
+// folder (shareWithin: a share that has stopped answering blocks the read itself, so the check gives up on it).
 const modelCheckTimeout = 2 * time.Minute
+
+// modelCheckRetry is how often a network folder's scan starts the check of a model again when its files
+// could not be read last time (shareCheckDue).
+const modelCheckRetry = time.Hour
+
+// shareCheckDue says whether a network folder's scan should start the file check of m: its folder answers,
+// the model has no check of its current files, and the last try was a while ago. Caller holds c.mu.
+func shareCheckDue(m *ModelRec, now time.Time) bool {
+	return m.Share != "" && !m.Offline && modelNeedsCheck(m) && now.Sub(m.checkTried) >= modelCheckRetry
+}
 
 // modelNeedsCheck says whether a ready model has no check of its current files under the current rules.
 // Caller holds c.mu (or owns m alone).
@@ -64,13 +75,17 @@ func checkKey(m *ModelRec) string {
 
 // checkModelFiles checks a ready model's files and saves the result on it. It does nothing when the model
 // was already checked under the current rules, or when its files cannot be reached from the controller
-// (a model found on a node's disk).
+// (a model found on a node's disk). A file that cannot be opened or read (a network folder that is not
+// mounted yet, or has stopped answering) is not a finding: nothing is saved, and the check runs again at the
+// next start or when the folder's scan finds it back (applyShareState).
 func (c *Controller) checkModelFiles(m *ModelRec) {
 	c.mu.Lock()
-	if !modelNeedsCheck(m) || c.models[m.Name] != m {
+	if !modelNeedsCheck(m) || c.models[m.Name] != m || (m.Share != "" && m.Offline) {
 		c.mu.Unlock()
 		return
 	}
+	m.checkTried = time.Now()
+	share := m.Share
 	storage, repo, format, dir, key := m.Storage, m.Repo, m.Format, c.modelFileDir(m), checkKey(m)
 	files := append([]ModelFile(nil), m.Files...)
 	hfFiles := append([]string(nil), m.HFFiles...)
@@ -85,16 +100,39 @@ func (c *Controller) checkModelFiles(m *ModelRec) {
 	checked := false
 	switch {
 	case storage == "controller" && dir != "" && len(files) > 0:
-		checked = true
-		for _, f := range files {
-			p := filepath.Join(dir, filepath.FromSlash(f.Path))
-			for _, w := range checkLocalModelFile(p, format) {
-				if len(files) > 1 {
-					w = path.Base(f.Path) + ": " + w
+		var found []string // only read once read() has answered: after a timeout it may still be running
+		read := func() error {
+			for _, f := range files {
+				p := filepath.Join(dir, filepath.FromSlash(f.Path))
+				ws, err := checkLocalModelFile(p, format)
+				if err != nil {
+					return err
 				}
-				warns = append(warns, w)
+				if share != "" && len(ws) > 0 {
+					if _, err := os.Stat(p); err != nil {
+						return err // the folder went away while the file was read: the warning is about that, not the file
+					}
+				}
+				for _, w := range ws {
+					if len(files) > 1 {
+						w = path.Base(f.Path) + ": " + w
+					}
+					found = append(found, w)
+				}
 			}
+			return nil
 		}
+		var err error
+		if share != "" {
+			err = shareWithin(modelCheckTimeout, read) // frees this check's slot when the share hangs
+		} else {
+			err = read()
+		}
+		if err != nil {
+			log.Printf("model %s: file check skipped: %v", m.Name, err)
+			return // tried again at the next start, or when the folder is back
+		}
+		checked, warns = true, found
 	case storage == "direct" && repo != "" && format == "hf":
 		// A Hugging Face folder model that nodes download: fetch only its small template files.
 		for _, f := range hfFiles {
@@ -139,33 +177,40 @@ func (c *Controller) checkModelFiles(m *ModelRec) {
 	}
 }
 
-// checkLocalModelFile returns the warnings for one file on the controller (or a network folder).
-func checkLocalModelFile(p, format string) []string {
+// checkLocalModelFile returns the warnings for one file on the controller (or a network folder). The error
+// is for a file that could not be opened or read at all: that says nothing about the file (the folder may
+// not be mounted), so the caller saves no result.
+func checkLocalModelFile(p, format string) ([]string, error) {
 	base := strings.ToLower(filepath.Base(p))
 	switch {
 	case strings.HasSuffix(base, ".gguf"):
 		f, err := os.Open(p)
 		if err != nil {
-			return []string{"It could not be opened for the check: " + err.Error()}
+			return nil, err
 		}
 		defer f.Close()
-		var size int64
-		if st, err := f.Stat(); err == nil {
-			size = st.Size()
+		st, err := f.Stat()
+		if err != nil {
+			return nil, err
 		}
-		return gguf.Check(f, size)
+		return gguf.Check(f, st.Size()), nil
 	case format == "hf":
 		if base != "chat_template.jinja" && base != "tokenizer_config.json" && base != "chat_template.json" {
-			return nil
+			return nil, nil
 		}
 		b, err := readSmall(p)
-		if err != nil {
-			return nil
+		if errors.Is(err, errSmallTooBig) {
+			return nil, nil // not a template file anyone could use; as before, nothing to say
 		}
-		return checkTemplateFile(base, b)
+		if err != nil {
+			return nil, err
+		}
+		return checkTemplateFile(base, b), nil
 	}
-	return nil
+	return nil, nil
 }
+
+var errSmallTooBig = errors.New("over 16 MB")
 
 // checkTemplateFile checks a Hugging Face folder model's template file by its name.
 func checkTemplateFile(base string, b []byte) []string {
@@ -184,7 +229,7 @@ func readSmall(p string) ([]byte, error) {
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, 16<<20+1))
 	if err == nil && len(b) > 16<<20 {
-		return nil, fmt.Errorf("%s is over 16 MB", filepath.Base(p))
+		return nil, fmt.Errorf("%s is %w", filepath.Base(p), errSmallTooBig)
 	}
 	return b, err
 }
