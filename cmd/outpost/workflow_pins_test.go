@@ -147,3 +147,28 @@ func TestBuildJobHasNoSecrets(t *testing.T) {
 		t.Error("the sign job must need the build job")
 	}
 }
+
+// SC-1: every Dependabot entry opens its pull requests against dev. Without target-branch they go to the
+// default branch (main), where a merge is released at once and stops the nightly promotion.
+func TestDependabotTargetsDev(t *testing.T) {
+	b, err := os.ReadFile("../../.github/dependabot.yml")
+	if err != nil {
+		t.Skip("no dependabot.yml next to the tests")
+	}
+	entries := strings.Split(string(b), "- package-ecosystem:")[1:]
+	if len(entries) == 0 {
+		t.Fatal("no update entries found in dependabot.yml")
+	}
+	for _, e := range entries {
+		name := strings.TrimSpace(strings.SplitN(e, "\n", 2)[0])
+		ok := false
+		for _, line := range strings.Split(e, "\n") {
+			if strings.TrimSpace(line) == "target-branch: dev" {
+				ok = true
+			}
+		}
+		if !ok {
+			t.Errorf("dependabot.yml: the %s entry has no \"target-branch: dev\"", name)
+		}
+	}
+}
