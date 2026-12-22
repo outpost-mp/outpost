@@ -415,3 +415,24 @@ func TestMCPApprovePlanRefusesPaidPlanner(t *testing.T) {
 		t.Fatalf("the refused call changed the task: %s", st)
 	}
 }
+
+// Without a saved key, an account that lacks the paid permission is still told 403 (not the 409 about the
+// missing key) when it asks for a cloud planner, on a new task and on a resume. Found by the lab attack
+// stage on a cluster with no key.
+func TestPaidPermissionIsCheckedBeforeTheKey(t *testing.T) {
+	c := prefsController(t)
+	retireTasksAtCleanup(t, c)
+	for _, p := range []string{"claude", "openrouter"} {
+		if _, code, err := c.createTask(createReq{Prompt: "x", Planner: p}, nil, createOpts{Owner: "uA"}); code != 403 {
+			t.Fatalf("new task on %s with no key and no permission: %d %v", p, code, err)
+		}
+	}
+	c.tasks["t1"] = &Task{ID: "t1", Owner: "uA", Status: "done", Planner: "node:n", CapUSD: 1, Created: time.Now()}
+	if w := resumeAs(c, "uA", "t1", `{"planner":"claude"}`); w.Code != 403 {
+		t.Fatalf("resume on claude with no key and no permission: %d %s", w.Code, w.Body)
+	}
+	// With the permission the missing key is the answer.
+	if _, code, _ := c.createTask(createReq{Prompt: "x", Planner: "claude"}, nil, createOpts{Owner: adminID}); code != 409 {
+		t.Fatalf("admin's new task on claude with no key: %d", code)
+	}
+}
