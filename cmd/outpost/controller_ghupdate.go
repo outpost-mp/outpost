@@ -511,8 +511,10 @@ func (c *Controller) waitNodeUpdates(ids []string, max time.Duration) bool {
 	}
 }
 
-// autoInstall updates idle nodes, then the controller once no node update is in flight and no
-// task is working. Anything skipped (busy node, running task) is retried by the next check.
+// autoInstall updates idle nodes (one per system first, rollout.go), waits for that to end, then
+// updates the controller once no node update is in flight and no task is working. When the first
+// nodes fail, the controller is left alone. Anything skipped (busy node, running task) is retried
+// by the next check.
 // It never installs a version at or below the hold set by a rollback. The controller is never
 // restarted while files are moving (restart_hold.go): this run skips it and the next check tries again.
 func (c *Controller) autoInstall() {
@@ -526,39 +528,53 @@ func (c *Controller) autoInstall() {
 	}
 	c.mu.Unlock()
 	sort.Strings(ids)
+	ours := map[string]bool{} // nodes whose update this run started and then waited for
 	if len(ids) > 0 {
 		// One node first (rollout.go). A rollout already running is left alone.
 		if _, err := c.startRollout(ids); err != nil {
 			log.Printf("auto-install: %v", err)
+		} else {
+			// The rollout runs on for minutes after startRollout returns. Wait for it here, as Update
+			// everything does: without this the controller check below always saw a running rollout
+			// and the controller stayed on the old version until the next check, hours later.
+			if state, text := c.waitRolloutEnd(); state != "done" {
+				log.Printf("auto-install: the node update did not finish (%s), so the controller is not updated: %s", state, text)
+				return
+			}
+			// The controller serves the node downloads, so restarting it mid-download would cut them
+			// off. Wait until each node has its binary installed ("restarting") or has failed.
+			if !c.waitNodeUpdates(ids, nodeUpdateWait) {
+				// Restarting now would cut those downloads off; the next check tries again.
+				log.Printf("auto-install: node updates still running after %s; the controller update waits for the next check", nodeUpdateWait)
+				return
+			}
+			for _, id := range ids {
+				ours[id] = true
+			}
 		}
 	}
 	c.mu.Lock()
 	rel := c.releases[thisPlatform()]
 	ok := rel != nil && compareVersions(rel.Version, Version) > 0 && (hold == "" || compareVersions(rel.Version, hold) > 0) && !c.rollout.running() && !c.everything.running() && !c.restartHold.active()
 	if ok {
-		for _, u := range c.updates {
+		for id, u := range c.updates {
+			if ours[id] && u.State == "restarting" {
+				continue // waited for above: its binary is installed, so it needs nothing more from this controller
+			}
 			if time.Since(u.Updated) < 10*time.Minute && (u.State == "sent" || u.State == "downloading" || u.State == "installing" || u.State == "restarting") {
 				ok = false
 			}
 		}
 	}
 	c.mu.Unlock()
-	if !ok || c.tasksBusy() {
+	if !ok {
 		return
 	}
-	if len(ids) > 0 {
-		// The controller serves the node downloads, so restarting it mid-download would cut them
-		// off. Wait until each node has its binary installed ("restarting") or has failed.
-		if !c.waitNodeUpdates(ids, nodeUpdateWait) {
-			// Restarting now would cut those downloads off; the next check tries again.
-			log.Printf("auto-install: node updates still running after %s; the controller update waits for the next check", nodeUpdateWait)
-			return
+	if c.tasksBusy() {
+		if len(ours) > 0 {
+			log.Printf("auto-install: a task is running after the nodes updated; the controller update waits for the next check")
 		}
-		// A task may have started while the nodes updated; the next check retries.
-		if c.tasksBusy() {
-			log.Printf("auto-install: a task started while nodes updated; the controller update waits for the next check")
-			return
-		}
+		return
 	}
 	if list := c.transfers(); len(list) > 0 {
 		log.Printf("auto-install: the controller update waits for the next check; still moving: %s", strings.Join(list, "; "))
@@ -567,6 +583,25 @@ func (c *Controller) autoInstall() {
 	log.Printf("auto-install: updating the controller to %s", rel.Version)
 	if err := c.restartIntoRelease(rel, "auto-install"); err != nil {
 		log.Printf("auto-install: controller: %v", err)
+	}
+}
+
+// waitRolloutEnd blocks until the node rollout that is running has ended and returns its last state
+// and text ("done" when every first node passed). The rollout bounds itself (rolloutBackWait and the
+// check waits), so this does too.
+func (c *Controller) waitRolloutEnd() (state, text string) {
+	for {
+		c.mu.Lock()
+		r := c.rollout
+		ended := r == nil || r.Ended != nil
+		if r != nil {
+			state, text = r.State, r.Text
+		}
+		c.mu.Unlock()
+		if ended {
+			return state, text
+		}
+		time.Sleep(rolloutPoll)
 	}
 }
 
