@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,14 @@ import (
 // drops a connection whose first message is something else.
 func TestWelcomeIsTheFirstMessageToANode(t *testing.T) {
 	c := chatController(t)
+	// The hub writes its last notes about a connection (last seen, events) a moment after the socket closes,
+	// which can be after this test: a folder that is removed without failing the test when that happens.
+	dir, err := os.MkdirTemp("", "welcome")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	c.dataDir = dir
 	c.mu.Lock()
 	c.nodes["b"] = &NodeRec{ID: "b", KeyHash: hashSecret("node", "key-b")}
 	c.mu.Unlock()
