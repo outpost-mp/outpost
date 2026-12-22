@@ -280,6 +280,7 @@ func (c *Controller) workerNodes() []string {
 	for _, id := range out {
 		size[id] = c.loadedModelBytesLocked(id)
 	}
+	slow := c.slowCopiesLocked(out)
 	red := map[string]bool{}
 	for _, id := range out {
 		if sc, col, _ := c.healthOf(id); sc > 0 && col == "red" {
@@ -292,6 +293,9 @@ func (c *Controller) workerNodes() []string {
 		}
 		if size[out[i]] != size[out[j]] {
 			return size[out[i]] > size[out[j]]
+		}
+		if slow[out[i]] != slow[out[j]] {
+			return !slow[out[i]]
 		}
 		return out[i] < out[j]
 	})

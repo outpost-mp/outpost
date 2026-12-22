@@ -240,6 +240,7 @@ type Controller struct {
 	place       placementState           // model placement log (placement.go)
 	apiLoads    map[string]*apiLoad      // loads API requests started, by model (api_models.go)
 	apiFails    map[string]apiFail       // models whose load just failed for an API request
+	copies      copyState                // second copies of busy models (api_copies.go)
 	placing     map[string]*placing      // automatic loads under way, by node (chat_switch.go)
 	chatMu      sync.Mutex
 	recallIx    recallIndex       // chat vectors for meaning search (recall_index.go)

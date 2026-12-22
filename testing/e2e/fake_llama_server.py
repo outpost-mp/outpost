@@ -184,6 +184,8 @@ class H(BaseHTTPRequestHandler):
             text = "I read " + ", ".join(f"{n} ({k}) starting “{first.strip()[:60]}”" for n, k, first in docs) + "."
         elif "think test" in user:
             reason, text = "Let me think this through step by step. " * 30, "The answer is 42."  # chat thinking fold (chatthink.py)
+        elif "very slow answer" in user:
+            text, pace = "A hash map stores values under keys, so a lookup goes straight to the right bucket. " * 8, 2  # about 40 s (secondcopy.py)
         elif "slow write test" in user:
             text, pace = "A hash map stores values under keys, so a lookup goes straight to the right bucket. " * 8, 0.5  # the folded \"Writing the answer\" line (browserpass_new.py)
         elif "length test" in user:

@@ -264,6 +264,7 @@ type chatLoadPlan struct {
 	Removals []evictCand `json:"removals,omitempty"`
 	Prev     string      `json:"-"` // the model loaded now, replaced by the load
 	Why      string      `json:"-"` // for the placement log
+	Ctx      int         `json:"-"` // context to load it with; 0 = the library's
 	class    int         // 0 on disk, 1 download, 2 download with removals
 }
 
@@ -785,7 +786,7 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	c.mu.Lock()
 	if c.placing[plan.Node] != nil {
 		c.mu.Unlock()
-		return errors.New("the node is already setting up a model")
+		return errNodeSettingUp
 	}
 	pl := &placing{model: plan.Model, done: make(chan struct{})}
 	if c.placing == nil {
@@ -811,7 +812,11 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	}
 	lctx, cancel := context.WithTimeout(ctx, chatLoadTimeout)
 	defer cancel()
-	if err := c.loadForTask(lctx, plan.Node, plan.Model); err != nil {
+	if plan.Ctx > 0 {
+		if err := c.loadWithPrefs(lctx, plan.Node, ModelLoad{Name: plan.Model, Ctx: plan.Ctx}, prepareFreeWait); err != nil {
+			return err
+		}
+	} else if err := c.loadForTask(lctx, plan.Node, plan.Model); err != nil {
 		return err
 	}
 	c.chatSw.noteSwitch(plan.Node)

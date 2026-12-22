@@ -424,8 +424,8 @@ Every API here (`/v1/chat/completions`, `/v1/responses`, the Anthropic and the O
 loaded is loaded first, by the [hands-off placement](cluster.md#model-placement-hands-off-models) rules: Placement is
 *Automatic*, the node is idle and allows it (*Let chat switch models here*, on by default), and a download is within the
 download limit. Making room by removing other models from a node's disk happens only for an admin's full access token,
-never for a Chat only one. A model that is loaded but busy is waited for, not loaded a second time; one whose node is
-paused, offline or outside its working hours can be loaded on another node.
+never for a Chat only one. A model that is loaded but busy is waited for, and may get [a second copy](#a-second-copy-of-a-busy-model);
+one whose node is paused, offline or outside its working hours can be loaded on another node.
 
 - **The first answer takes as long as the load**: seconds to minutes from a node's disk, longer with a download.
   Nothing is sent until then, so raise your app's timeout, or load the model beforehand. If the app gives up, the load
@@ -439,6 +439,28 @@ paused, offline or outside its working hours can be loaded on another node.
 - **Lists**: `GET /v1/models`, `/anthropic/v1/models` and `/ollama/api/tags` show the loaded models and the library models
   a request could load. On `/v1/models` each has `loaded` (true or false), and only loaded ones have `context_length`.
   `/ollama/api/ps` shows only what is loaded. vLLM models are listed only while loaded, because they are loaded by hand.
+
+### A second copy of a busy model
+
+When every node that has a model is answering something, an API request waits for a free one, up to 2 minutes. If it has
+waited **15 seconds** and another node is idle, Outpost loads the same model there too. The request takes whichever node
+is free first, so a copy never makes it slower, and later requests are shared between them. This works for a named model and for
+`auto` (also the `claude-*` names Claude Code sends), where the strongest busy model that fits an idle node is copied.
+
+- **Where a copy goes:** a node with no model loaded, or one whose model was unloaded for being idle while another node
+  has that model too. A model that is in memory, or that no other node has, is never replaced. The node must allow it (*Let
+  chat switch models here*), have the memory free now, and be expected to reach its target speed (8 tokens per second unless
+  you set another in the Load dialog).
+- **Nothing is removed from a disk for a copy.** A node that has the model on its disk is used first. A download (or a
+  transfer from the controller or another node) must be within the download limit, and starts only after the request has
+  waited a minute.
+- **One at a time.** The cluster loads one copy, then waits 15 seconds to see whether it was enough. A copy that fails to
+  load is not tried again for 10 minutes. A sleeping node that already has the model is
+  woken instead; if it is not back within 30 seconds, a copy is loaded after all.
+- **Afterwards** the copy is an ordinary loaded model: it leaves memory when idle, and its node takes another model by the usual rules.
+  *Models → Ready models → Recent model changes* lists it as "second copy: every node with it was busy", with **Undo**.
+- **To turn it off** for a node, set its Model control to Manual; for the cluster, set Placement to *Ask first* or *Loaded
+  only* (requests then load no models at all). Chats and tasks use a copy once it is there but do not start one.
 
 ### Keep exact prompts (admins, off by default)
 

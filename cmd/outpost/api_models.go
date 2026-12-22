@@ -8,7 +8,7 @@ package main
 // only, on an idle node whose Model control is Automatic, within the download
 // limit. Requests for the same model share one load, and the load goes on when
 // a client gives up, so its next try finds the model instead of starting over.
-// It never starts a second copy of a model a node already has.
+// A second copy of a model whose nodes stay busy is started by api_copies.go.
 
 import (
 	"context"
@@ -135,9 +135,11 @@ func (c *Controller) modelServedLocked(model string, now time.Time) bool {
 type loadErr struct {
 	code int // 404 will not work as things are, 503 worth another try later, 502 the load failed
 	msg  string
+	err  error // the cause, when a load was tried
 }
 
 func (e *loadErr) Error() string { return e.msg }
+func (e *loadErr) Unwrap() error { return e.err }
 
 func loadErrCode(err error) int {
 	var le *loadErr
@@ -219,31 +221,40 @@ func (c *Controller) ensureModelReady(ctx context.Context, model string, mayRemo
 			return err
 		}
 		plan.Why = "asked for through the API"
-		l := &apiLoad{node: plan.Node, done: make(chan struct{})}
-		if c.apiLoads == nil {
-			c.apiLoads = map[string]*apiLoad{}
-		}
-		c.apiLoads[model] = l
-		c.mu.Unlock()
-		go func() {
-			// Not the request's context: a client that gives up on a long load usually asks again.
-			if err := c.runChatLoad(context.Background(), plan); err != nil {
-				l.err = &loadErr{http.StatusBadGateway, fmt.Sprintf("could not load %s on %s: %v", model, plan.NodeName, err)}
-			}
-			c.mu.Lock()
+		l := c.startAPILoadLocked(plan, func(err error) {
 			delete(c.apiFails, model)
-			if l.err != nil {
+			if err != nil {
 				if c.apiFails == nil {
 					c.apiFails = map[string]apiFail{}
 				}
-				c.apiFails[model] = apiFail{l.err, time.Now().Add(apiFailWait)}
+				c.apiFails[model] = apiFail{err, time.Now().Add(apiFailWait)}
 			}
-			delete(c.apiLoads, model)
-			c.mu.Unlock()
-			close(l.done)
-		}()
+		})
+		c.mu.Unlock()
 		return l.wait(ctx)
 	}
+}
+
+// startAPILoadLocked runs a planned load in the background and records it in apiLoads, which holds the
+// node from now on. ended is called with c.mu held when it is over. c.mu must be held.
+func (c *Controller) startAPILoadLocked(plan *chatLoadPlan, ended func(error)) *apiLoad {
+	l := &apiLoad{node: plan.Node, done: make(chan struct{})}
+	if c.apiLoads == nil {
+		c.apiLoads = map[string]*apiLoad{}
+	}
+	c.apiLoads[plan.Model] = l
+	go func() {
+		// Not the request's context: a client that gives up on a long load usually asks again.
+		if err := c.runChatLoad(context.Background(), plan); err != nil {
+			l.err = &loadErr{http.StatusBadGateway, fmt.Sprintf("could not load %s on %s: %v", plan.Model, plan.NodeName, err), err}
+		}
+		c.mu.Lock()
+		ended(l.err)
+		delete(c.apiLoads, plan.Model)
+		c.mu.Unlock()
+		close(l.done)
+	}()
+	return l
 }
 
 func (l *apiLoad) wait(ctx context.Context) error {
@@ -275,7 +286,7 @@ func (c *Controller) loadingLocked(model string) <-chan struct{} {
 // library model, or says why there is none. c.mu must be held.
 func (c *Controller) planNamedModelLocked(model string, mayRemove bool) (*chatLoadPlan, error) {
 	refuse := func(code int, why string) (*chatLoadPlan, error) {
-		return nil, &loadErr{code, fmt.Sprintf("no ready node has %s loaded, and it could not be loaded now: %s", model, why)}
+		return nil, &loadErr{code: code, msg: fmt.Sprintf("no ready node has %s loaded, and it could not be loaded now: %s", model, why)}
 	}
 	m := c.models[model]
 	switch {

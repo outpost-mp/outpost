@@ -275,7 +275,7 @@ func (c *Controller) handleV1Chat(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	node, err := c.acquireModelNode(r.Context(), "auto", want, apiWait)
+	node, err := c.acquireAPINode(r.Context(), want)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
