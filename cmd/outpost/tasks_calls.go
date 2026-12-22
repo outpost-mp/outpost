@@ -123,6 +123,19 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	if from == "paused_cap" { // already paused (woken but still over a cap): keep where it came from
 		from = t.PausedFrom
 	}
+	if from == "done" || from == "failed" || from == "cancelled" {
+		// A call made after the run ended (a project rule suggestion): nothing
+		// is running that a Resume could continue, so the call is refused
+		// instead of turning a finished task into a paused one for good.
+		t.mu.Unlock()
+		if ctx.Err() != nil {
+			return errCancelled // Stop landed between two calls: the task stays stopped, not failed
+		}
+		if kind == "monthly" {
+			return errors.New("the monthly cap is reached")
+		}
+		return errors.New("the cost cap is reached")
+	}
 	t.PausedFrom, t.Status, t.CapKind = from, "paused_cap", kind
 	ch := t.resume
 	cost, cap := t.CostUSD, t.CapUSD
@@ -148,6 +161,7 @@ func (c *Controller) pauseForCap(ctx context.Context, t *Task, est float64, kind
 	}
 	t.mu.Lock()
 	t.Status, t.PausedFrom, t.CapKind = from, "", ""
+	t.runStarted = time.Now() // the wait at the cap does not count towards the unattended limit
 	t.saveLocked()
 	t.mu.Unlock()
 	t.logf("info", "Continuing with a %s cap.", fmtUSD(t.CapUSD))

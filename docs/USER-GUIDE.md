@@ -24,6 +24,7 @@ short overview.
 
 **More documentation:** [SECURITY.md](../SECURITY.md) (threat model, protections, known limits, reporting) ·
 [BUILDING.md](BUILDING.md) (verify downloads, build from source) ·
+[BENCHMARK.md](BENCHMARK.md) (measure node speed over time) ·
 [ARCHITECTURE.md](ARCHITECTURE.md) (data folders, connection, task lifecycle) ·
 [ROADMAP.md](ROADMAP.md) (roadmap and feature list: what was built, proposed and dropped) · [testing/README.md](../testing/README.md)
 

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -329,6 +330,23 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A thread reports to its project chat, and a project chat is where its threads report, so neither
+	// can change project: the links (ParentID) would point into another project.
+	if req.Project != nil {
+		ch.mu.Lock()
+		moving, parent := ch.ProjectID != *req.Project, ch.ParentID
+		ch.mu.Unlock()
+		// A thread whose project chat was deleted reports to nothing, so it can move.
+		if moving && parent != "" && c.getChat(parent) != nil {
+			writeJSON(w, 400, map[string]string{"error": "a thread stays with its project chat"})
+			return
+		}
+		if moving && c.chatHasThreads(ch.ID) {
+			writeJSON(w, 400, map[string]string{"error": "this chat has threads, so it stays with its project"})
+			return
+		}
+	}
+	movedFrom := ""
 	ch.mu.Lock()
 	if req.Archived != nil && *req.Archived {
 		toProject := ch.ProjectID != ""
@@ -352,6 +370,7 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 		ch.GroupID = *req.Group
 	}
 	if req.Project != nil && ch.ProjectID != *req.Project {
+		movedFrom = ch.ProjectID
 		ch.ProjectID = *req.Project
 		if ch.ProjectID != "" {
 			ch.Archived = false // a project conversation is never archived
@@ -363,7 +382,57 @@ func (c *Controller) handleChatMeta(w http.ResponseWriter, r *http.Request) {
 	ch.saveLocked()
 	out := map[string]any{"id": ch.ID, "title": ch.Title, "group": ch.GroupID, "project_id": ch.ProjectID, "archived": ch.Archived}
 	ch.mu.Unlock()
+	if movedFrom != "" {
+		c.unlinkProjectChat(movedFrom, ch.ID)
+	}
 	writeJSON(w, 200, out)
+}
+
+// chatHasThreads reports whether any chat is a thread of chatID.
+func (c *Controller) chatHasThreads(chatID string) bool {
+	c.chatMu.Lock()
+	defer c.chatMu.Unlock()
+	for _, ch := range c.chats {
+		if ch.parentID() == chatID {
+			return true
+		}
+	}
+	return false
+}
+
+// movedProjectChat stands in p.ConvChatID for a project chat that was moved out of the project. It names
+// no chat, so the project is in the same state as after its chat was deleted: the next message starts a
+// new project chat (or the oldest conversation left is claimed), and the old log is not copied again.
+const movedProjectChat = "moved"
+
+// unlinkProjectChat makes the project forget chatID as its project chat (the owner's or a member's)
+// after the chat was moved out of it. Without this the project's page kept posting into a chat that
+// now belongs to another project, or to none.
+func (c *Controller) unlinkProjectChat(projectID, chatID string) {
+	p := c.getProject(projectID)
+	if p == nil {
+		return
+	}
+	convCreateMu.Lock()
+	defer convCreateMu.Unlock()
+	changed := false
+	p.mu.Lock()
+	if p.ConvChatID == chatID {
+		p.ConvChatID, changed = movedProjectChat, true
+	}
+	for uid, id := range p.MemberChats {
+		if id == chatID {
+			delete(p.MemberChats, uid)
+			changed = true
+		}
+	}
+	p.mu.Unlock()
+	if !changed {
+		return
+	}
+	if err := p.save(); err != nil {
+		log.Printf("project %s: could not save after its chat was moved out: %v", projectID, err)
+	}
 }
 
 // handleArchiveOlder archives the caller's chats outside any project that have had no new message for

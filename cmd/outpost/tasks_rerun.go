@@ -94,8 +94,24 @@ func (c *Controller) handleRerunPlan(w http.ResponseWriter, r *http.Request) {
 func (c *Controller) rerunWhole(t *Task, capUSD float64, edited bool) (restored, round int, err error) {
 	t.mu.Lock()
 	old := t.Round
+	// The round the plan ran in. Saving a file by hand starts a round of its
+	// own on top of it (tasks_handedit.go), so the newest round is not always
+	// the plan's: undo from the newest down over the hand-edit rounds only, or
+	// the hand edits would be put back while the files the plan wrote stay.
+	// It never steps over a request's round: after a Rewind the newest plan
+	// message can belong to an earlier request, whose work must stay.
+	hand := map[int]bool{}
+	for _, m := range t.Messages {
+		if m.Kind == "hand_edit" {
+			hand[m.Round] = true
+		}
+	}
+	planRound := old
+	for planRound > 1 && hand[planRound] {
+		planRound--
+	}
 	t.mu.Unlock()
-	if restored, err = t.undoRound(old); err != nil {
+	if restored, err = t.rewindTo(planRound - 1); err != nil {
 		return 0, 0, err
 	}
 	t.mu.Lock()
@@ -115,8 +131,12 @@ func (c *Controller) rerunWhole(t *Task, capUSD float64, edited bool) (restored,
 	p := *t.Plan
 	t.addMsgLocked(TaskMessage{Role: "assistant", Kind: "plan", Plan: &p, Edited: edited})
 	note := "You approved the plan again; it runs from the start as request " + strconv.Itoa(old+1) + ". The earlier run stays above."
+	handNote := ""
+	if planRound < old {
+		handNote = " (your edits by hand since then are undone too)"
+	}
 	if restored > 0 {
-		note = "You approved the plan again; " + countOf(restored, "file") + " put back to the state before request " + strconv.Itoa(old) + ", and it runs from the start as request " + strconv.Itoa(old+1) + ". The earlier run stays above."
+		note = "You approved the plan again; " + countOf(restored, "file") + " put back to the state before request " + strconv.Itoa(planRound) + handNote + ", and it runs from the start as request " + strconv.Itoa(old+1) + ". The earlier run stays above."
 	}
 	t.addMsgLocked(TaskMessage{Role: "event", Kind: "event", Text: note})
 	t.mu.Unlock()

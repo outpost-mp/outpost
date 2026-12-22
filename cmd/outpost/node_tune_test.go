@@ -9,34 +9,34 @@ import (
 )
 
 func TestTuneCandidates(t *testing.T) {
-	plain := tuneCandidates(tuneHW{GPU: true})
+	plain := tuneCandidates(tuneHW{GPU: true}, tunePromptMax)
 	if len(plain) != 5 {
 		t.Fatalf("dense model: %d candidates", len(plain))
 	}
-	moe := tuneCandidates(tuneHW{GPU: true, MoeLayers: 20, MoeTotal: 48})
+	moe := tuneCandidates(tuneHW{GPU: true, MoeLayers: 20, MoeTotal: 48}, tunePromptMax)
 	if len(moe) != 7 || moe[5].CPUMoe != "10" || moe[6].CPUMoe != "30" {
 		t.Fatalf("%+v", moe)
 	}
-	if got := tuneCandidates(tuneHW{GPU: false, MoeLayers: 20, MoeTotal: 48}); len(got) != 5 {
+	if got := tuneCandidates(tuneHW{GPU: false, MoeLayers: 20, MoeTotal: 48}, tunePromptMax); len(got) != 5 {
 		t.Fatal("a CPU run has no expert split to try")
 	}
-	capped := tuneCandidates(tuneHW{GPU: true, MoeLayers: 40, MoeTotal: 48}) // 60 is clamped to 48
+	capped := tuneCandidates(tuneHW{GPU: true, MoeLayers: 40, MoeTotal: 48}, tunePromptMax) // 60 is clamped to 48
 	if capped[len(capped)-1].CPUMoe != "48" {
 		t.Fatalf("%+v", capped)
 	}
 }
 
 func TestBenchArgs(t *testing.T) {
-	got := benchArgs("/m.gguf", "99", tuneCand{FlashAttn: "on", UBatch: 1024, CacheType: "q8_0"}, "")
-	want := []string{"-m", "/m.gguf", "-ngl", "99", "-p", "128", "-n", "32", "-r", "1", "-o", "json", "-fa", "on", "-ub", "1024", "-ctk", "q8_0", "-ctv", "q8_0"}
+	got := benchArgs("/m.gguf", "99", 2048, tuneCand{FlashAttn: "on", UBatch: 1024, CacheType: "q8_0"}, "")
+	want := []string{"-m", "/m.gguf", "-ngl", "99", "-p", "2048", "-n", "32", "-r", "1", "-o", "json", "-fa", "on", "-ub", "1024", "-ctk", "q8_0", "-ctv", "q8_0"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v", got)
 	}
-	got = benchArgs("/m.gguf", "99", tuneCand{CPUMoe: "10"}, "20")
+	got = benchArgs("/m.gguf", "99", 2048, tuneCand{CPUMoe: "10"}, "20")
 	if !strings.HasSuffix(strings.Join(got, " "), "--n-cpu-moe 10") {
 		t.Fatalf("a tried expert count replaces the default one: %v", got)
 	}
-	got = benchArgs("/m.gguf", "99", tuneCand{}, "20")
+	got = benchArgs("/m.gguf", "99", 2048, tuneCand{}, "20")
 	if !strings.HasSuffix(strings.Join(got, " "), "--n-cpu-moe 20") {
 		t.Fatalf("the default expert split is kept in every run: %v", got)
 	}
@@ -64,7 +64,7 @@ func TestBetterAndCombine(t *testing.T) {
 	if !better(TuneRow{TG: 22}, TuneRow{TG: 20}) || better(TuneRow{TG: 20.3}, TuneRow{TG: 20}) {
 		t.Fatal("a win needs more than 3%")
 	}
-	if !better(TuneRow{TG: 20, PP: 600}, TuneRow{TG: 20.2, PP: 500}) {
+	if !better(TuneRow{TG: 20, PP: 600}, TuneRow{TG: 20.2, PP: 300}) {
 		t.Fatal("a tie in reply speed goes to prompt speed")
 	}
 	base := TuneRow{Label: "Defaults", TG: 20}
@@ -82,6 +82,58 @@ func TestBetterAndCombine(t *testing.T) {
 	}
 	if _, ok := combine(base, []TuneRow{{Label: "x", UBatch: 256, TG: 20.3}}); ok {
 		t.Fatal("under 3% is no win")
+	}
+}
+
+// A bigger batch mostly speeds up reading the prompt: that counts when the reply speed holds.
+func TestPromptSpeedWins(t *testing.T) {
+	base := TuneRow{Label: "Defaults", TG: 17.5, PP: 130}
+	fast := TuneRow{Label: "Batch 2048", UBatch: 2048, TG: 17.2, PP: 270}
+	mid := TuneRow{Label: "Batch 1024", UBatch: 1024, TG: 17.4, PP: 190}
+	if !better(fast, base) || !better(fast, mid) || better(base, fast) {
+		t.Fatal("twice the prompt speed at the same reply speed is a win")
+	}
+	if better(TuneRow{TG: 15, PP: 400}, base) {
+		t.Fatal("prompt speed must not cost reply speed")
+	}
+	if better(TuneRow{TG: 30, PP: 2100}, TuneRow{TG: 30, PP: 2000}) {
+		t.Fatal("on a fast GPU a little prompt speed changes nothing")
+	}
+	if better(TuneRow{TG: 40, PP: 400, Failed: "boom"}, base) {
+		t.Fatal("a failed run never wins")
+	}
+	c, ok := combine(base, []TuneRow{mid, fast})
+	if !ok || c.UBatch != 2048 || c.Label != "Batch 2048" {
+		t.Fatalf("only the fastest batch goes into the combination: %+v", c)
+	}
+}
+
+// An early small gain in reply speed must not hide a later, much faster turn.
+func TestTuneBestIgnoresOrder(t *testing.T) {
+	def := TuneRow{Label: "Defaults", PP: 130, TG: 10}
+	fa := TuneRow{Label: "Flash attention on", FlashAttn: "on", PP: 130, TG: 10.4}
+	batch := TuneRow{Label: "Batch 2048", UBatch: 2048, PP: 600, TG: 10}
+	for _, rows := range [][]TuneRow{{def, fa, batch}, {batch, fa, def}} {
+		if got := tuneBest(def, rows); got.Label != "Batch 2048" {
+			t.Errorf("picked %q", got.Label)
+		}
+	}
+	if got := tuneBest(def, []TuneRow{def, {Label: "Batch 1024", UBatch: 1024, PP: 133, TG: 10.1}}); got.Label != "Defaults" {
+		t.Errorf("no clear win, picked %q", got.Label)
+	}
+}
+
+// The test prompt must be longer than the batches it compares, and short enough for a slow machine.
+func TestTunePromptTokens(t *testing.T) {
+	for pp, want := range map[float64]int{0: 128, 4: 128, 30: 512, 60: 1024, 130: 2048, 3000: 2048} {
+		if got := tunePromptTokens(pp); got != want {
+			t.Errorf("%v tok/s: prompt of %d, want %d", pp, got, want)
+		}
+	}
+	for _, c := range tuneCandidates(tuneHW{GPU: true}, 1024) {
+		if c.UBatch > 1024 {
+			t.Errorf("%s cannot show anything with a 1024-token prompt", c.Label)
+		}
 	}
 }
 
@@ -184,10 +236,10 @@ func TestUpsertProfile(t *testing.T) {
 }
 
 func TestTuneCandidatesTensorSplit(t *testing.T) {
-	if got := tuneCandidates(tuneHW{GPU: true, GPUs: 1}); len(got) != 5 {
+	if got := tuneCandidates(tuneHW{GPU: true, GPUs: 1}, tunePromptMax); len(got) != 5 {
 		t.Fatalf("one GPU has no split to try: %d", len(got))
 	}
-	got := tuneCandidates(tuneHW{GPU: true, GPUs: 2})
+	got := tuneCandidates(tuneHW{GPU: true, GPUs: 2}, tunePromptMax)
 	last := got[len(got)-1]
 	if len(got) != 6 || last.SplitMode != "tensor" || last.FlashAttn != "on" {
 		t.Fatalf("%+v", got)
@@ -241,10 +293,10 @@ func TestF8Cache(t *testing.T) {
 		}
 		return false
 	}
-	if has(tuneCandidates(tuneHW{GPU: true})) {
+	if has(tuneCandidates(tuneHW{GPU: true}, tunePromptMax)) {
 		t.Error("f8 cache offered on a build without it")
 	}
-	if !has(tuneCandidates(tuneHW{GPU: true, F8: true})) {
+	if !has(tuneCandidates(tuneHW{GPU: true, F8: true}, tunePromptMax)) {
 		t.Error("f8 cache not offered (with flash attention on) on a build that has it")
 	}
 	c := &Controller{}

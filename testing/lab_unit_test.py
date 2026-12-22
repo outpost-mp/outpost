@@ -3,6 +3,7 @@
     python3 testing/lab_unit_test.py
 """
 import http.server
+import json
 import os
 import shutil
 import ssl
@@ -16,7 +17,10 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_history
+import lab_bench
 import lab_install
+import lab_pool
 import lab_update
 from lab_checks import live_util
 from lab_tls import PinnedContext
@@ -66,6 +70,38 @@ class RestoreFile(unittest.TestCase):
             live_util._remember(b, "placement", "mode", "ask")
         self.assertEqual(b.posted, [])
         self.assertTrue(os.path.exists(live_util.RESTORE_FILE))
+
+
+class HoldModels(unittest.TestCase):
+    def run_with(self, mode):
+        x = FakeCtx("https://192.0.2.10:8443", "aa")
+        said, x.state = [], {}
+        x.lab.say = lambda level, text: said.append((level, text))
+        x.ok = lambda method, path, body=None: {"mode": mode, "prefs": {}}
+        x.later = lambda fn, label="": None
+        old, live_util.RESTORE_FILE = live_util.RESTORE_FILE, os.path.join(tempfile.mkdtemp(), "restore.json")
+        env, os.environ["OUTPOST_LAB_PASSWORD"] = os.environ.get("OUTPOST_LAB_PASSWORD"), "x"
+        try:
+            live_util.hold_models(x)
+            return said, x.posted, live_util._saved(x)
+        finally:
+            shutil.rmtree(os.path.dirname(live_util.RESTORE_FILE))
+            live_util.RESTORE_FILE = old
+            if env is None:
+                del os.environ["OUTPOST_LAB_PASSWORD"]
+            else:
+                os.environ["OUTPOST_LAB_PASSWORD"] = env
+
+    def test_auto_is_remembered(self):
+        said, posted, saved = self.run_with("auto")
+        self.assertEqual(said, [])
+        self.assertEqual(posted, [("/api/placement", {"mode": "loaded"})])
+        self.assertEqual([(d["kind"], d["old"]) for d in saved], [("placement", "auto")])
+
+    def test_already_loaded_is_said(self):
+        said, posted, saved = self.run_with("loaded")
+        self.assertEqual([level for level, _ in said], ["warn"])
+        self.assertEqual((posted, saved), ([], []))
 
 
 class InstallPutsNodeBack(unittest.TestCase):
@@ -142,6 +178,91 @@ class Pinning(unittest.TestCase):
                 self.assertEqual(seen, ["Bearer t"])  # the second request never left
             finally:
                 srv.shutdown(); srv.server_close()
+
+
+def result(**kw):
+    rec = {"v": 1, "date": "2026-12-22", "outpost": "1.5.0", "llama": "b1", "cluster": "main", "node": "cpu-1a2b3c", "model": "m",
+           "settings": "default", "ctx": 4096, "load_s": 5.0, "first_chat_s": 1.0, "ttft_s": 10.0, "prompt_tps": 260.0,
+           "gen_tps": 20.0, "prompt_tokens": 2600, "gen_tokens": 128, "runs": 3}
+    return {**rec, **kw}
+
+
+class BenchHistory(unittest.TestCase):
+    def slower(self, history, **kw):
+        return [(r[0], r[4]) for r in bench_history.compare(history, result(**kw))]
+
+    def test_committed_history_is_valid(self):
+        bench_history.load()
+
+    def test_sudden_drop_and_noise(self):
+        past = [result(gen_tps=g) for g in (19.5, 20, 20.5)]
+        self.assertEqual(self.slower(past, gen_tps=18), [])
+        self.assertEqual(self.slower(past, gen_tps=16), [("gen_tps", "recent")])
+        self.assertEqual(self.slower(past, ttft_s=5, prompt_tps=520, gen_tps=40), [])  # faster is never a regression
+        self.assertEqual(self.slower([result(load_s=1.0)], load_s=2.0), [])  # twice as long, but only a second
+        self.assertEqual(self.slower([], gen_tps=1), [])
+
+    def test_many_small_drops(self):
+        past = [result(gen_tps=20 * 0.97 ** i) for i in range(11)]
+        self.assertEqual(self.slower(past, gen_tps=20 * 0.97 ** 11), [("gen_tps", "first")])
+
+    def test_only_its_own_series(self):
+        for other in ({"node": "cpu-ffffff"}, {"model": "x"}, {"settings": "set-1"}, {"cluster": "lab2"}):
+            self.assertEqual(self.slower([result(gen_tps=90, **other)]), [], other)
+        self.assertEqual(self.slower([result(gen_tps=90, llama="b0", outpost="1.4.0")]), [("gen_tps", "recent")])
+
+    def test_new_baseline(self):
+        past = [result(gen_tps=40), result(gen_tps=20, baseline="bigger context")]
+        self.assertEqual(self.slower(past), [])
+
+    def test_parse_log_and_refuse_names(self):
+        log = "2026-12-22T10:00:00Z [info] x\n2026-12-22T10:00:01Z BENCH " + bench_history.line(result()) + "\n[ok] done"
+        self.assertEqual(bench_history.parse(log), [result()])
+        for bad in ({"node": "office-pc"}, {"gen_tps": 0}, {"v": 2}, {"date": "today"}, {"extra": 1}):
+            with self.assertRaises(bench_history.BadHistory):
+                bench_history.parse(json.dumps(result(**bad)))
+
+    def test_add_twice(self):
+        path = os.path.join(tempfile.mkdtemp(), "h.jsonl")
+        self.assertEqual(bench_history.add([result()], path, "start"), 1)
+        self.assertEqual(bench_history.add([result(), result(gen_tps=21)], path), 1)
+        self.assertEqual([r.get("baseline") for r in bench_history.load(path)], ["start", None])
+        self.assertIn("(+5%)", bench_history.trend(bench_history.load(path)))
+
+
+class BenchNodes(unittest.TestCase):
+    def pick(self, nodes, names=(), model="", **state):
+        said = []
+        lab = types.SimpleNamespace(fail=lambda t: said.append("FAIL " + t), say=lambda level, t: said.append(level + " " + t))
+        got = lab_bench._pick(lab, {"nodes": nodes, **state}, list(names), model)
+        return [(n["name"], body) for n, body in got], said
+
+    def node(self, name, model="m", **kw):
+        return {"id": name + "-id", "name": name, "online": True, "heartbeat": {"loaded_model": model},
+                "hello": {"models": [{"name": "m"}, {"name": "x"}], "cpu": {"model": "c", "threads": 8}}, **kw}
+
+    def test_own_settings_come_back_whole(self):
+        prefs = {"name": "m", "ctx": 8192, "extra_args": ["-ub", "2048"], "split_mode": "tensor", "gpu_layers": "", "threads": 0}
+        body = {"name": "m", "ctx": 8192, "extra_args": "-ub 2048", "split_mode": "tensor"}
+        self.assertEqual(lab_pool.load_body(prefs), body)
+        self.assertEqual(self.pick([self.node("a", load_prefs=prefs)])[0], [("a", body)])
+        self.assertEqual(self.pick([self.node("a", load_prefs=prefs)], model="x")[0], [("a", {"name": "x"})])
+
+    def test_left_out(self):
+        self.assertEqual(self.pick([self.node("a", "x"), self.node("b", online=False), self.node("c", running_jobs=1), self.node("d", "")])[0],
+                         [("a", {"name": "x"})])
+        got, said = self.pick([self.node("a"), self.node("b")], ["A"])
+        self.assertEqual(got, [])
+        self.assertIn("also loaded on b", said[0])
+        self.assertTrue(said[0].startswith("FAIL"))  # asked for by name, so silence would hide it
+        self.assertEqual(self.pick([self.node("a")], transfers=["m downloading"])[0], [])
+
+    def test_code_follows_hardware_not_name(self):
+        a, b = self.node("a"), self.node("a")
+        b["name"] = "renamed"
+        self.assertEqual(lab_bench.node_code(a), lab_bench.node_code(b))
+        b["hello"]["cpu"]["threads"] = 4
+        self.assertNotEqual(lab_bench.node_code(a), lab_bench.node_code(b))
 
 
 if __name__ == "__main__":

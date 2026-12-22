@@ -437,3 +437,19 @@ func TestSyntaxCommandsQuoteNames(t *testing.T) {
 		t.Errorf("windows: %v", cmds)
 	}
 }
+
+// TK-5: with a copy dropped by the syntax check the pool has gaps (B and C);
+// the judge's letter names a version, it is not a position in the pool.
+func TestJudgePickIsMatchedByLabel(t *testing.T) {
+	b, cc := &bonCand{node: "nb", label: "B"}, &bonCand{node: "nc", label: "C"}
+	pool := []*bonCand{b, cc}
+	if win, reason, ok := judgedCandidate("<<<PICK B>>>\nREASON: B is right.", pool); !ok || win != b || reason != "B is right." {
+		t.Fatalf("PICK B gave %+v %q %v", win, reason, ok)
+	}
+	if win, _, ok := judgedCandidate("<<<PICK C>>>", pool); !ok || win != cc {
+		t.Fatalf("PICK C gave %+v %v", win, ok)
+	}
+	if _, _, ok := judgedCandidate("<<<PICK A>>>", pool); ok {
+		t.Fatal("A was dropped and must not be picked")
+	}
+}

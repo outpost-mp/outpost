@@ -739,3 +739,51 @@ func TestReadChatTaskOptions(t *testing.T) {
 		t.Fatal("bad JSON accepted")
 	}
 }
+
+// PJ-4: moving the project chat out of its project makes the project forget it, so the next message
+// gets a different chat; a thread, and a chat that has threads, cannot change project.
+func TestMoveProjectChatUnlinksIt(t *testing.T) {
+	c := chatController(t)
+	a := testProjectIn(t, c, "proj_a", "a")
+	testProjectIn(t, c, "proj_b", "b")
+	m := chatMux(c)
+	main := c.projectConvChat(a, true)
+	if main == nil || a.mainChatID() != main.ID {
+		t.Fatalf("no project chat: %v %q", main, a.mainChatID())
+	}
+	// A thread stays where it is, and so does the chat it reports to.
+	th := &Chat{ID: "chat_thread", Owner: main.Owner, ProjectID: "proj_a", ParentID: main.ID, Messages: []ChatMsg{}, dir: c.chatsDir()}
+	c.chatMu.Lock()
+	c.chats[th.ID] = th
+	c.chatMu.Unlock()
+	for _, id := range []string{th.ID, main.ID} {
+		if rec := chatDo(m, "POST", "/api/chats/"+id+"/meta", `{"project_id":"proj_b"}`); rec.Code != 400 {
+			t.Fatalf("move of %s: %d %s", id, rec.Code, rec.Body)
+		}
+	}
+	if th.projectID() != "proj_a" || main.projectID() != "proj_a" || a.mainChatID() != main.ID {
+		t.Fatalf("a refused move changed something: %q %q %q", th.projectID(), main.projectID(), a.mainChatID())
+	}
+	// A rename of a thread (same project named) is still fine.
+	if rec := chatDo(m, "POST", "/api/chats/"+th.ID+"/meta", `{"title":"t","project_id":"proj_a"}`); rec.Code != 200 {
+		t.Fatalf("rename of a thread: %d %s", rec.Code, rec.Body)
+	}
+	c.chatMu.Lock()
+	delete(c.chats, th.ID)
+	c.chatMu.Unlock()
+	// Without threads the project chat can move; project A then has no project chat and makes a new one.
+	if rec := chatDo(m, "POST", "/api/chats/"+main.ID+"/meta", `{"project_id":"proj_b"}`); rec.Code != 200 || main.projectID() != "proj_b" {
+		t.Fatalf("move: %d %s", rec.Code, rec.Body)
+	}
+	if got := c.projectConvChat(a, false); got != nil {
+		t.Fatalf("project A still has chat %s", got.ID)
+	}
+	next := c.projectConvChat(a, true)
+	if next == nil || next.ID == main.ID || next.projectID() != "proj_a" {
+		t.Fatalf("project A's new chat: %+v", next)
+	}
+	var onDisk Project
+	if err := json.Unmarshal(mustRead(t, filepath.Join(a.dir, "project.json")), &onDisk); err != nil || onDisk.ConvChatID != next.ID {
+		t.Fatalf("saved link %q (%v), want %q", onDisk.ConvChatID, err, next.ID)
+	}
+}

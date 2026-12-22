@@ -235,6 +235,42 @@ func (zeroReader) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// addBackupFile adds the file at p (under dir) to the archive. The file is
+// opened before its header is written, so one that vanished since the walk
+// listed it (a chat or task deleted meanwhile, a temp file renamed away) is
+// skipped instead of failing the backup after a header with no content.
+func addBackupFile(tw *tar.Writer, dir, p string) error {
+	f, err := os.Open(p)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	name, _ := filepath.Rel(dir, p)
+	h := &tar.Header{Name: filepath.ToSlash(name), Mode: 0o600, Size: info.Size(), ModTime: info.ModTime()}
+	if err := tw.WriteHeader(h); err != nil {
+		return err
+	}
+	// Exactly Size bytes: a file that grows while it is read (audit.log,
+	// a chat being answered) must not fail the whole backup with
+	// "write too long", and one that shrinks is padded so the archive
+	// stays readable.
+	n, err := io.Copy(tw, io.LimitReader(f, h.Size))
+	if err == nil && n < h.Size {
+		_, err = io.CopyN(tw, zeroReader{}, h.Size-n)
+	}
+	return err
+}
+
 // WriteBackup writes the encrypted archive of dir to w.
 func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 	ew, err := newBackupWriter(w, pass)
@@ -254,29 +290,7 @@ func WriteBackup(w io.Writer, dir, pass string, big bool) error {
 			if !d.Type().IsRegular() || isBackupFile(d.Name()) {
 				return nil
 			}
-			info, err := d.Info()
-			if err != nil {
-				return nil
-			}
-			name, _ := filepath.Rel(dir, p)
-			h := &tar.Header{Name: filepath.ToSlash(name), Mode: 0o600, Size: info.Size(), ModTime: info.ModTime()}
-			if err := tw.WriteHeader(h); err != nil {
-				return err
-			}
-			f, err := os.Open(p)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			// Exactly Size bytes: a file that grows while it is read (audit.log,
-			// a chat being answered) must not fail the whole backup with
-			// "write too long", and one that shrinks is padded so the archive
-			// stays readable.
-			n, err := io.Copy(tw, io.LimitReader(f, h.Size))
-			if err == nil && n < h.Size {
-				_, err = io.CopyN(tw, zeroReader{}, h.Size-n)
-			}
-			return err
+			return addBackupFile(tw, dir, p)
 		})
 	}
 	items, err := backupItems(dir, big)

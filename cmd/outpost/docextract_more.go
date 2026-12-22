@@ -80,7 +80,7 @@ type ooxmlRels struct {
 func relsFor(p *partReader, part string) ooxmlRels {
 	var r ooxmlRels
 	if b, err := p.read(path.Join(path.Dir(part), "_rels", path.Base(part)+".rels")); err == nil {
-		xml.Unmarshal(b, &r)
+		xmlSmall(b, &r)
 	}
 	return r
 }
@@ -107,7 +107,7 @@ func pptxText(data []byte) (string, int, error) {
 				RID string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
 			} `xml:"sldIdLst>sldId"`
 		}
-		xml.Unmarshal(b, &pres)
+		xmlSmall(b, &pres)
 		rels := map[string]string{}
 		for _, r := range relsFor(p, "ppt/presentation.xml").Rel {
 			rels[r.ID] = zipTarget("ppt/presentation.xml", r.Target)
@@ -250,7 +250,7 @@ func epubText(data []byte) (string, int, error) {
 	if b, err := p.read("META-INF/container.xml"); err != nil {
 		return "", 0, errors.New("not an EPUB book (META-INF/container.xml is missing)")
 	} else {
-		xml.Unmarshal(b, &container)
+		xmlSmall(b, &container)
 	}
 	if len(container.Rootfiles) == 0 {
 		return "", 0, errors.New("not an EPUB book (no package file is named)")
@@ -273,7 +273,7 @@ func epubText(data []byte) (string, int, error) {
 			Linear string `xml:"linear,attr"`
 		} `xml:"spine>itemref"`
 	}
-	if err := xml.Unmarshal(opf, &pkg); err != nil {
+	if err := xmlSmall(opf, &pkg); err != nil {
 		return "", 0, errors.New("the EPUB's package file could not be read")
 	}
 	// DRM: the chapters themselves are encrypted (fonts may be obfuscated in any book, that is fine).

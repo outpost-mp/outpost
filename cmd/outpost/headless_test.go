@@ -162,9 +162,26 @@ func TestUnattendedTimeLimit(t *testing.T) {
 	long := &Task{ID: "u", dir: dir, Unattended: true, Status: "running", Created: old}
 	manual := &Task{ID: "m", dir: dir, Status: "running", Created: old}
 	recent := &Task{ID: "r", dir: dir, Unattended: true, Status: "running", Created: time.Now()}
-	c.tasks = map[string]*Task{"u": long, "m": manual, "r": recent}
+	// AU-2: an old unattended task whose current run (a follow-up, resume or
+	// re-run) has only just started is left alone; one whose run is old is not.
+	follow := &Task{ID: "f", dir: dir, Unattended: true, Status: "planning", Created: old, runStarted: time.Now()}
+	longRun := &Task{ID: "l", dir: dir, Unattended: true, Status: "running", Created: old.Add(-time.Hour), runStarted: old}
+	c.tasks = map[string]*Task{"u": long, "m": manual, "r": recent, "f": follow, "l": longRun}
 	c.stopOverlongUnattended(time.Now())
 	if long.Status != "failed" || manual.Status != "running" || recent.Status != "running" {
 		t.Fatalf("u=%s m=%s r=%s", long.Status, manual.Status, recent.Status)
+	}
+	if follow.Status != "planning" || longRun.Status != "failed" {
+		t.Fatalf("follow-up=%s long run=%s", follow.Status, longRun.Status)
+	}
+	// startTask stamps the run.
+	st := &Task{ID: "s", dir: dir, Unattended: true, Status: "planning", Created: old}
+	c.startTask(st, func(context.Context, *Task) {})
+	st.mu.Lock()
+	stamped, done := !st.runStarted.IsZero(), st.done
+	st.mu.Unlock()
+	<-done
+	if !stamped {
+		t.Fatal("startTask did not record when the run began")
 	}
 }

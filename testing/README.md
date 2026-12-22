@@ -144,6 +144,7 @@ Then, with `OUTPOST_E2E_DIR=$PWD/testing/e2e/run`:
 | `httpapis.py` | HTTP APIs: add a Proxmox-style API in Settings → API keys against a small HTTPS stub with a self-signed certificate (needs `openssl`); the certificate starts untrusted and nothing is sent until it is trusted, Test connection reaches the stub with the token, the token never on the page; light, dark, phone. |
 | `labsuite.py` | The lab `features` stage (all three tiers) against the rig, then checks it left no `lab-test-` chats, projects, saved tasks, groups or memory behind and that the test user is disabled. |
 | `attack.py` | The lab `attack` stage (`testing/lab_attack.py`) against the rig, no browser: every `/api/` route with no, made-up, limited, plain-account and switched-off credentials; marker words in other people's private items that the attacker must never see; copied cookies after sign-out, password change and reset; writes from another origin; a rogue node's forged job reports and oversized messages. Then checks both test accounts are switched off and the rogue node is gone. |
+| `labbench.py` | The lab `benchmark` stage against the rig (no browser, about 2.5 minutes): the first run writes one valid result without the node's name and puts the model back with its settings; against a much faster history it measures twice, names what is slower and fails; an unknown node fails. |
 | `tokenscope.py` | Settings, Security: API token access is one choice (Chat only by default), each choice stores the right scope, Full access is stored as an empty scope like older tokens and is labelled "full access" in the list; light, dark and phone shots. Removes its tokens after. |
 | `chatmd.py` | Chat answers drawn as markdown (headings, lists, table, code with Copy, links); HTML in an answer stays text. Screenshots before and after. |
 | `chatpicker.py` | The chat model picker with many simulated nodes: one card per model, "Pick a specific model…", a chat sent to "this model, any free node". |
@@ -187,7 +188,7 @@ small helpers for what differs (`grant_clipboard`, `permissions`, `console_noise
 feature (a CDP session) checks `BROWSER` and skips that part. New scripts should launch with `launch(p, ...)` from it.
 The nightly E2E workflow runs the full set in Firefox on `dev` as well as in Chromium on `dev` and `main`. A run for
 another engine leaves out the scripts that open no browser (`soak.py`, `backup_restore.py`, `update_rollback.py`, `chaos.py`,
-`labsuite.py`, `manynodes.py`) and the perf step: the Chromium run of the same branch already covers them.
+`labsuite.py`, `labbench.py`, `manynodes.py`) and the perf step: the Chromium run of the same branch already covers them.
 
 ## Screenshots (visual.go)
 `TestRenderShotsWithBrowser` and `TestVisualCheckFixesWhatItSees` run a fake node over a real
@@ -227,7 +228,7 @@ rig, `python3 testing/e2e/labsuite.py` runs all tiers and checks nothing is left
 To add a feature: add `docs/roadmap/<name>.md` (its front matter is the manifest entry; the numbered rows in `testing/features/manifest.json` are frozen), and add a check where the API can show it works.
 
 `.gitea/workflows/lab.yml` runs it on a LAN runner: a Gitea instance keeps a **pull mirror** of this repository
-and an `act_runner`/`gitea-runner` with the label `lab-runner` takes the job. It starts by hand, nightly, or when the mirror syncs a new commit of `dev` (read-only stages `smoke,inspect,features` with the read and account tiers only; write, cluster, update and pool stay hand-started, never on a pull request). Each default run marks the dev commit the controller runs with the GitHub status `lab/features` (success or failure, report only) through `testing/lab_status.py` when `OUTPOST_GITHUB_STATUS_TOKEN` is set. GitHub never runs it (it only reads
+and an `act_runner`/`gitea-runner` with the label `lab-runner` takes the job. It starts by hand or nightly, never when the mirror syncs a new commit (the nightly run uses the read-only stages `smoke,inspect,features` with the read and account tiers only; write, cluster, update and pool stay hand-started, never on a pull request). Each default run marks the dev commit the controller runs with the GitHub status `lab/features` (success or failure, report only) through `testing/lab_status.py` when `OUTPOST_GITHUB_STATUS_TOKEN` is set. GitHub never runs it (it only reads
 `.github/workflows/`). Gitea lists the mirror's `.github/workflows/` files too, but they need `ubuntu-24.04` runners,
 which the lab runner does not have, so they only queue (cancel them or disable those workflows in Gitea; never give
 the lab runner that label, or it would try the release build). No cluster address or token is in the repository: they are Gitea secrets
@@ -277,6 +278,10 @@ when the pool ends (the runner never sees the real token).
 The inspect and update stages passed on the real cluster on 2026-11-22; the pool stage ran on the real cluster on 2026-12-05 with the old check, which passed main's existing unpooled model as the
 pool (fixed since; the new check has run only against a simulated controller); tray, phone, Windows install and real GPU loads are still by hand.
 
+**Stage `benchmark`** (`testing/lab_bench.py`) **loads and unloads models** on the nodes it measures, one after another, and puts
+each node's own model back. It times loads, first words, reading and writing, compares them with `testing/bench/history.jsonl`
+and fails when a node got slower twice in a row. Refused on a scheduled run. See `docs/BENCHMARK.md`.
+
 **Stage `chaos`** (`testing/lab_chaos.py`) **breaks one node, and the controller when you let it**, each time in the middle of a long chat
 answer: set `OUTPOST_LAB_CHAOS_NODE` (or the workflow's `load_node`) to a node with a model loaded. Refused on a scheduled run; snapshot the
 controller and that node first. Drills (`OUTPOST_LAB_CHAOS_DRILLS`, default all): `restart` (the Nodes page's Restart) and `unload` (its
@@ -292,7 +297,8 @@ within `OUTPOST_LAB_CHAOS_END` seconds (180) either answered again (another node
 or with a plain error that says what happened, that half an answer is never kept as a whole one, that the node is back and ready with its
 model within `OUTPOST_LAB_CHAOS_BACK` seconds (900) and answers a new chat. Afterwards no job may be left running, the node list may not
 grow (a duplicate) and no chat or project may be missing. The controller drills wait for transfers first, like the update stage.
-`OUTPOST_LAB_CHAOS_DELAY` (8 s) is how long the answer runs before the break and `OUTPOST_LAB_CHAOS_PROMPT` the question. The local rig
+`OUTPOST_LAB_CHAOS_DELAY` (2 s) is how long the answer runs before the break and `OUTPOST_LAB_CHAOS_PROMPT` the question; an answer that ends
+before the break fails the drill, and nothing is broken. The local rig
 version with the fake model server is `testing/e2e/chaos.py`; the same stage runs against the rig with shell commands that stop and
 start the rig's processes.
 

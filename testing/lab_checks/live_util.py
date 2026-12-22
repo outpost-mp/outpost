@@ -232,6 +232,11 @@ def hold_models(x):
         _remember(x, "placement", "mode", old)
         _once_restore(x)
         x.admin("POST", "/api/placement", {"mode": "loaded"})
+    else:
+        # Nothing to put back, so say it: the first live run (2026-12-12) signed out before its clean-up and left
+        # "loaded" behind, and every later run took that for the owner's choice.
+        x.lab.say("warn", "model placement was already \"Only use what is loaded\" before this run and stays that way; if nobody chose that, "
+                          "choose \"Load it automatically\" (Models page, Ready models, Settings)")
     set_pref(x, "always_allow", [])
     x.state["live_hold"] = True
 

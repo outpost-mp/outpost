@@ -103,16 +103,19 @@ func (c *Controller) installRelease(src, fileName string) (*Release, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.Rename(src, dst); err != nil {
+	c.keepAddNodeCopy(platform, version)
+	_ = os.Chmod(src, 0o755)
+	rel := &Release{Platform: platform, Version: version, SHA256: sum, Bytes: size, Uploaded: time.Now(), FileName: fileName}
+	c.mu.Lock() // file and record change together: Add node decides by the record and then serves the file
+	if err = os.Rename(src, dst); err == nil {
+		c.releases[platform] = rel
+	}
+	c.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
-	_ = os.Chmod(dst, 0o755)
-	rel := &Release{Platform: platform, Version: version, SHA256: sum, Bytes: size, Uploaded: time.Now(), FileName: fileName}
 	b, _ := json.MarshalIndent(rel, "", "  ")
 	_ = writeFileAtomic(filepath.Join(filepath.Dir(dst), "release.json"), b, 0o600)
-	c.mu.Lock()
-	c.releases[platform] = rel
-	c.mu.Unlock()
 	log.Printf("release uploaded: %s %s (%d bytes)", platform, version, size)
 	return rel, nil
 }

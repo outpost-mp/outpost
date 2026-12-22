@@ -533,6 +533,7 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	plain.MoECacheMiB, ml.MoECacheMiB = 0, 0 // likewise: only the node's own check sets the expert cache
 	plain.MoECacheFit, ml.MoECacheFit = false, false
 	plain.LoadNone, ml.LoadNone = false, false // and whether the weights are read into RAM (node_loadmode.go)
+	plain.BigBatch, ml.BigBatch = false, false // and the bigger prompt batch that goes with it
 	if autoDraft {
 		plain.Draft, plain.DraftPath = "", ""
 	}
@@ -583,6 +584,10 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 	if moe.Shape != nil && loadNoneWanted(ml, moe.Shape, kvMemAvailable()) && l.n.hasServerFlag(rt.ServerPath, loadModeFlag) {
 		ml.LoadNone = true
 		log.Printf("load %s: experts kept in RAM: reading the weights into RAM (-lm none) instead of mapping the file, which reads long prompts faster", ml.Name)
+		if !hasBatchArg(ml.ExtraArgs) {
+			ml.BigBatch = true
+			log.Printf("load %s: reading prompts in batches of %d tokens", ml.Name, bigBatch)
+		}
 	}
 	autoKV := ml.CacheType != plain.CacheType || ml.CPUMoe != plain.CPUMoe || ml.MoECacheMiB != plain.MoECacheMiB || ml.MoECacheFit != plain.MoECacheFit || ml.LoadNone != plain.LoadNone
 	err = l.startAndWait(rt, ml, modelPath, op, epoch)
@@ -590,8 +595,20 @@ func (l *llamaMgr) loadAt(ml ModelLoad, want int) bool {
 		log.Printf("load %s: replaced by a newer request", ml.Name)
 		return false
 	}
+	if err != nil && ml.BigBatch {
+		// First only the bigger batch: it is what needs more GPU memory.
+		log.Printf("load %s: did not start with prompt batches of %d (%v); trying again with llama.cpp's own", ml.Name, bigBatch, err)
+		if epoch, ok = l.stopOwn(epoch); !ok {
+			return false
+		}
+		ml.BigBatch = false
+		err = l.startAndWait(rt, ml, modelPath, op, epoch)
+		if errors.Is(err, errSuperseded) {
+			return false
+		}
+	}
 	if err != nil && ml.LoadNone {
-		// First only the load mode: the rest (Outpost's split of the experts, the 8-bit cache) worked before it was added.
+		// Then only the load mode: the rest (Outpost's split of the experts, the 8-bit cache) worked before it was added.
 		log.Printf("load %s: did not start with -lm none (%v); trying again with the file mapped", ml.Name, err)
 		if epoch, ok = l.stopOwn(epoch); !ok {
 			return false
@@ -709,6 +726,9 @@ func servingArgs(ml ModelLoad) []string {
 	}
 	if ml.LoadNone {
 		a = append(a, "-lm", "none")
+	}
+	if ml.BigBatch {
+		a = append(a, "-b", strconv.Itoa(bigBatch), "-ub", strconv.Itoa(bigBatch))
 	}
 	if ml.SpecType != "" && ml.DraftPath == "" {
 		a = append(a, "--spec-type", ml.SpecType)

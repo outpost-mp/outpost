@@ -1,8 +1,10 @@
 package store
 
 import (
+	"archive/tar"
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -356,5 +358,31 @@ func TestSaveFailingNeedsTwoInARow(t *testing.T) {
 	}
 	if SaveFailing() != "" {
 		t.Fatal("a good save clears it")
+	}
+}
+
+// AU-5: a file that vanished after the walk listed it is skipped, with no
+// header written, so the archive stays complete and restorable.
+func TestBackupSkipsFileThatVanished(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "kept.json"), []byte("kept"), 0o600)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := addBackupFile(tw, dir, filepath.Join(dir, "gone.json")); err != nil {
+		t.Fatalf("a vanished file failed the backup: %v", err)
+	}
+	if err := addBackupFile(tw, dir, filepath.Join(dir, "kept.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(&buf)
+	h, err := tr.Next()
+	if err != nil || h.Name != "kept.json" {
+		t.Fatalf("first entry %v, %v", h, err)
+	}
+	if _, err := tr.Next(); err != io.EOF {
+		t.Fatalf("expected one entry only, got %v", err)
 	}
 }

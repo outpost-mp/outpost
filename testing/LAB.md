@@ -59,7 +59,7 @@ can be added to the workflow's `env:` if you want them; see the top of `testing/
 chaos tests), add its own `OUTPOST_LAB2_URL`, `OUTPOST_LAB2_TOKEN`, `OUTPOST_LAB2_FINGERPRINT` and optionally
 `OUTPOST_LAB2_PASSWORD`, and pick **cluster: lab2** when you start the workflow. A lab2 run uses only those secrets
 (it stops if one of the first three is missing, and never borrows the main cluster's), and it posts no GitHub
-statuses. Scheduled and push runs always test the main cluster. Give its nodes their own join to its own controller,
+statuses. Scheduled runs always test the main cluster. Give its nodes their own join to its own controller,
 so they never join the main cluster.
 
 ## 4. Keep Gitea from running the GitHub-only workflows
@@ -84,6 +84,11 @@ it runs and are deleted at the end; 1 to 2 hours; snapshot first). The `rows` in
 for example `lab-live-feature-runs` for only the live checks. Add the optional secret `OUTPOST_LAB_PASSWORD` (the admin password) so the checks for users,
 sessions, TLS and backup can sign in; without it they are skipped. The run ends with a table of every roadmap row: passed, failed,
 skipped, covered only by the local rig or another stage, or **NO CHECK**. Details and how to add a check: `testing/README.md`.
+
+## Speed benchmark
+Stage `benchmark` times model loads and answers on your nodes and fails when one got slower than in the committed history.
+It loads and unloads models, so start it by hand on an idle cluster; `docs/BENCHMARK.md` has the inputs, how to save a
+result and how to read the trend.
 
 ## Windows lab runner
 A second runner on a **Windows PC or VM that is also an Outpost node** runs `.gitea/workflows/lab-windows.yml` (the

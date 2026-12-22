@@ -118,7 +118,13 @@ func (c *Controller) stopOverlongUnattended(now time.Time) {
 	c.mu.Unlock()
 	for _, t := range list {
 		t.mu.Lock()
-		over := t.Unattended && now.Sub(t.Created) > unattendedMaxRun
+		// Count the current run (a follow-up, resume or re-run starts a new
+		// one), not the task's age.
+		started := t.runStarted
+		if started.IsZero() {
+			started = t.Created
+		}
+		over := t.Unattended && now.Sub(started) > unattendedMaxRun
 		cancel := t.cancel
 		t.mu.Unlock()
 		if !over || !taskActive(t) {

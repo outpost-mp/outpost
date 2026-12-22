@@ -53,7 +53,7 @@ archives of each `llama-compat-<tag>` release). For a release made before that, 
 **Promotion and the lab.** `promote.yml` does not require the lab unless the repository variable
 `OUTPOST_REQUIRE_LAB` is `true`. To use it, put the secret `OUTPOST_GITHUB_STATUS_TOKEN` (a fine-grained GitHub token for this
 repository only, "Commit statuses: Read and write") on the lab's Gitea. The lab then marks a dev build's commit `lab/features`
-after its read-only run (every dev build, no person needed) and `lab/update` after a run that includes the `update` stage
+after its read-only run (nightly or by hand, on the build the lab controller runs at that time) and `lab/update` after a run that includes the `update` stage
 (`testing/lab_status.py`). With the variable on, a commit is promoted when either is `success` and `lab/features` did not fail
 on it; a commit the lab has not run on waits, and the nightly run promotes the newest commit that passed. The Promote
 workflow's `skip_lab` input overrides it.

@@ -3,7 +3,10 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +64,7 @@ func TestGitEnvNoProjectGetsAccountIdentity(t *testing.T) {
 	}
 	// With the project's own key: that key and nothing else.
 	joined = strings.Join(gitEnv(base, dir, "", "", "/tmp/k"), "\n")
-	if !strings.Contains(joined, "-i /tmp/k") || !strings.Contains(joined, "IdentityAgent=none") || strings.Contains(joined, "IdentityFile=none") {
+	if !strings.Contains(joined, "-i '/tmp/k'") || !strings.Contains(joined, "IdentityAgent=none") || strings.Contains(joined, "IdentityFile=none") {
 		t.Errorf("key case wrong: %s", joined)
 	}
 	// A token becomes a header, and the config count matches the keys.
@@ -188,5 +191,37 @@ func TestFreezeWatchdogRestartsAStuckController(t *testing.T) {
 	b, _ := os.ReadFile(files[0])
 	if !strings.Contains(string(b), "goroutine") || !strings.Contains(string(b), "chat list lock") {
 		t.Fatalf("the report does not say what was stuck:\n%.300s", b)
+	}
+}
+
+// PJ-5: the ssh line git runs through a shell keeps a path with a space (the macOS data folder) or a
+// quote in one piece.
+func TestGitEnvSSHCommandQuotesPaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	dir, key := "/tmp/Application Support/it's", "/tmp/k y/id"
+	line := ""
+	for _, kv := range gitEnv(nil, dir, "", "", key) {
+		if v, ok := strings.CutPrefix(kv, "GIT_SSH_COMMAND="); ok {
+			line = v
+		}
+	}
+	if line == "" {
+		t.Fatal("no GIT_SSH_COMMAND")
+	}
+	// As git does: the line, then the host, split by the shell. printf stands in for ssh.
+	out, err := exec.Command(sh, "-c", `ssh() { printf '%s\n' "$@"; }; `+line+` git@example.local`).Output()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want := []string{"-F", os.DevNull, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+		"-o", `UserKnownHostsFile="` + dir + `/known_hosts"`, "-i", key, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "git@example.local"}
+	if got := strings.Split(strings.TrimSpace(string(out)), "\n"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the shell split the line into\n%q\nwant\n%q", got, want)
 	}
 }

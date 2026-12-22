@@ -4,8 +4,8 @@
 Run by .gitea/workflows/lab.yml after every run. Two statuses:
   lab/update    = success, only after a run whose stages included `update` passed (OUTPOST_LAB_CONTEXT=lab/update,
                   the default). promote.yml requires it on dev's newest commit when OUTPOST_REQUIRE_LAB is "true".
-  lab/features  = success or failure for the read-only run of every dev build (OUTPOST_LAB_CONTEXT=lab/features,
-                  OUTPOST_LAB_STATE=the job's status; anything but success posts failure), so each dev commit shows what the lab said about it.
+  lab/features  = success or failure for a default read-only run, nightly or by hand (OUTPOST_LAB_CONTEXT=lab/features,
+                  OUTPOST_LAB_STATE=the job's status; anything but success posts failure), so the dev commit the controller runs shows what the lab said about it.
 
 Needs OUTPOST_LAB_URL, OUTPOST_LAB_TOKEN (read the controller's version) and OUTPOST_GITHUB_STATUS_TOKEN
 (a fine-grained GitHub token for this repository only, with "Commit statuses: Read and write"). Without
