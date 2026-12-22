@@ -147,7 +147,10 @@ func TestPromoteNPM(t *testing.T) {
 func waitGone(t *testing.T, p string) {
 	t.Helper()
 	for i := 0; i < 200; i++ {
-		if _, err := os.Stat(p); os.IsNotExist(err) {
+		// A retired cache is first moved to "<name>.gone-<hex>" and deleted from there, so the folder
+		// is only gone once those are gone too (or the test's temp folder is removed under the delete).
+		left, _ := filepath.Glob(p + ".gone-*")
+		if _, err := os.Stat(p); os.IsNotExist(err) && len(left) == 0 {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
