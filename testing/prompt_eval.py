@@ -33,7 +33,7 @@ the run fails, so a dropped node never reads as a worse prompt.
 Without --model it scores every chat model a node has loaded (/v1/models). Environment: OUTPOST_LAB_URL,
 OUTPOST_LAB_TOKEN (chat access; never printed), OUTPOST_LAB_FINGERPRINT (certificate SHA-256; required for https,
 or OUTPOST_LAB_INSECURE=1 on a throwaway rig), OUTPOST_LAB_MODEL (same as --model), OUTPOST_LAB_TIMEOUT (seconds per
-call, default 600). Two experiments, compared with the plain run and never saved as a baseline:
+call, default 1200). Two experiments, compared with the plain run and never saved as a baseline:
   --nothink     sends chat_template_kwargs enable_thinking=false on every call (P7)
   --text-tools  tools probe only: lists the tools in the system message instead of the native `tools` field (P3)
 The lab runs the same probes as the features-stage checks prompts.* (tier prompts, row prompt-quality-checks).
@@ -73,6 +73,20 @@ class NotScored(Exception):
 
 
 LOST = re.compile(r"HTTP (0|429|502|503|504)\b")
+
+
+def as_app(chat):
+    """What the app does with a thinking model: a planner, worker, review or fixer call whose thinking used up the length
+    limit is asked again without thinking (nodeCall in cmd/outpost/tasks_calls.go; the app stops the thinking earlier, at
+    55% of the limit, which this API cannot ask for)."""
+    def call(body):
+        res = chat(body)
+        c = (res.get("choices") or [{}])[0]
+        m = c.get("message") or {}
+        if c.get("finish_reason") == "length" and not (m.get("content") or "").strip() and not m.get("tool_calls"):
+            return chat({**body, "chat_template_kwargs": {"enable_thinking": False}})
+        return res
+    return call
 
 
 def steady(chat, say, tries=3, wait=45):
@@ -180,6 +194,7 @@ def plan_problem(text):
 
 
 def probe_planner(chat, model, say):
+    chat = as_app(chat)
     system = shipped()["prompts"]["planner"]
     ok = asked = total = 0
     secs = []
@@ -226,6 +241,7 @@ def edit_case(k):
 
 
 def probe_edit(chat, model, say):
+    chat = as_app(chat)
     system = shipped()["prompts"]["fixer"]
     good, toks = 0, []
     cases = (3, 11, 19, 27, 35)
@@ -313,6 +329,7 @@ def subtask_prompt(c, write_word="Write these files:"):
 
 
 def probe_worker(chat, model, say):
+    chat = as_app(chat)
     system = shipped()["prompts"]["worker"]
     good = total = 0
     for c in _jsonl("worker.jsonl"):
@@ -342,6 +359,7 @@ def probe_worker(chat, model, say):
 # ---------- review ----------
 
 def probe_review(chat, model, say):
+    chat = as_app(chat)
     system = shipped()["prompts"]["review"]
     good = total = 0
     for c in _jsonl("review.jsonl"):
@@ -380,7 +398,7 @@ def probe_memory(chat, model, say):
     for c in _jsonl("memory.jsonl"):
         known = c.get("known") or []
         user = "Known facts:\n" + ("".join(f"- {k}\n" for k in known) or "(none)\n") + "\nThe owner's messages (newest last):\n" + "".join(f"- {m}\n" for m in c["msgs"])
-        res = chat({"model": model, "max_tokens": 80,
+        res = chat({"model": model, "max_tokens": 80, "chat_template_kwargs": {"enable_thinking": False},  # as suggestMemory asks
                     "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
         total += 1
         # the same clean-up as suggestMemory in cmd/outpost/memory.go
@@ -523,7 +541,7 @@ def main():
         print(f"unknown probe {mode}: one of {', '.join(PROBES)} or all", file=sys.stderr)
         return 2
     base, token, ctx = setup()
-    timeout = int(os.environ.get("OUTPOST_LAB_TIMEOUT", "600"))
+    timeout = int(os.environ.get("OUTPOST_LAB_TIMEOUT", "1200"))
     chat = http_chat(base, token, ctx, timeout, "--nothink" in flags)
     models = [opt("--model") or os.environ.get("OUTPOST_LAB_MODEL", "")]
     if not models[0]:
