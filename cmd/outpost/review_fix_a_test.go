@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -253,5 +254,59 @@ func TestMCPAgentChatGetsNoWebSearch(t *testing.T) {
 			t.Errorf("search with %q: %d calls went to the cloud model", via, n)
 		}
 		srv.Close()
+	}
+}
+
+// PJ-1: a git address with a login in it is refused before anything is cloned or stored.
+func TestGitURLWithLoginRefused(t *testing.T) {
+	for _, u := range []string{"https://admin:tok@example.local/a/b.git", "https://tok@example.local/a/b.git", "https://admin:@example.local/a/b.git",
+		"ssh://git:pw@example.local/a/b.git", "https://admin:tok@[bad/a.git"} {
+		if validGitURL(u) || !gitURLHasLogin(u) {
+			t.Errorf("%q should be refused", u)
+		}
+	}
+	for _, u := range []string{"https://example.local/a/b.git", "ssh://git@example.local/a/b.git", "ssh://git@example.local:2222/a/b.git", "git@example.local:a/b.git"} {
+		if !validGitURL(u) || gitURLHasLogin(u) {
+			t.Errorf("%q should be accepted", u)
+		}
+	}
+	c := &Controller{dataDir: t.TempDir(), projects: map[string]*Project{}, tasks: map[string]*Task{}}
+	r := httptest.NewRequest("POST", "/api/projects", strings.NewReader(`{"name":"P","git_url":"https://admin:tok@example.local/a/b.git"}`))
+	w := httptest.NewRecorder()
+	c.handleCreateProject(w, r)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "HTTPS token box") || strings.Contains(w.Body.String(), "tok@") {
+		t.Fatalf("create with a login in the address: %d %s", w.Code, w.Body)
+	}
+	if len(c.projects) != 0 {
+		t.Fatal("the project was kept")
+	}
+	if left, _ := os.ReadDir(c.projectsDir()); len(left) != 0 {
+		t.Fatalf("a project folder was left behind: %v", left)
+	}
+}
+
+// PJ-2: only an admin's request sets the address used in notification links.
+func TestNotifyHostOnlyFromAdmin(t *testing.T) {
+	c := prefsController(t)
+	poll := func(uid, host string, h http.HandlerFunc) {
+		r := httptest.NewRequest("GET", "/api/notifications", nil)
+		r.Host = host
+		c.withUser(r, c.currentUser(uid))
+		h(httptest.NewRecorder(), r)
+	}
+	host := func() string {
+		c.nt.mu.Lock()
+		defer c.nt.mu.Unlock()
+		return c.nt.host
+	}
+	poll(adminID, "outpost.example.local:8443", c.handleNotifications)
+	poll("uA", "evil.example.local", c.handleNotifications)
+	poll("uA", "evil.example.local", c.handleNotifyTest)
+	if got := host(); got != "outpost.example.local:8443" {
+		t.Fatalf("a plain user's Host header set the link address: %q", got)
+	}
+	poll(adminID, "192.0.2.10:8443", c.handleNotifications)
+	if got := host(); got != "192.0.2.10:8443" {
+		t.Fatalf("the admin's request did not set it: %q", got)
 	}
 }
