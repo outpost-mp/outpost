@@ -1,4 +1,6 @@
 # Answer the planner and approve the plan from the ntfy notification's buttons: the single-use page that needs no sign-in (notify_actions.go).
+# Then: a plan approved in Outpost itself ends its link, switching the option off ends every link, and with it off (or with
+# a link address that is not https) the message has no Approve button. The settings are put back even when a step fails.
 import asyncio, json, os, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from playwright.async_api import async_playwright
@@ -6,6 +8,7 @@ from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 U = "https://127.0.0.1:18460"
 posts = []
+tasks = []  # the extra tasks, cancelled at the end
 
 class Ntfy(BaseHTTPRequestHandler):  # stands in for an ntfy server: keeps what the controller publishes
     def do_POST(self):
@@ -25,6 +28,7 @@ async def main():
         await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
         await pg.wait_for_selector("#chat-text"); await pg.wait_for_timeout(1500)
         # 1. the checkbox is off until ticked; tick it in Settings and save
+        await pg.evaluate("post('/api/settings', {notify: {actions: false}})")  # what an earlier run may have left on
         await pg.evaluate(f"post('/api/settings', {{notify: {{ntfy_url: 'http://127.0.0.1:{srv.server_port}/e2e-topic', public_url: '{U}'}}}})")
         await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(1200)
         box = pg.locator("#nf-actions")
@@ -71,9 +75,55 @@ async def main():
         # 4. used up; the task says where the approval came from
         r = await ph.goto(link)
         assert r.status == 404 and "already used" in await ph.inner_text("body")
-        await pg.wait_for_function("document.querySelector('#thread') && document.querySelector('#thread').innerText.includes('from a notification')", timeout=30000)
-        await pg.evaluate("post('/api/settings', {notify: {ntfy_url: '', public_url: '', actions: false}})")
+        for _ in range(300):  # not wait_for_function with a string: the page's CSP refuses it
+            if "from a notification" in await pg.evaluate("(document.querySelector('#thread') || {}).innerText || ''"): break
+            await pg.wait_for_timeout(100)
+        else: raise AssertionError("the task does not say it was approved from a notification")
+        # 5. another way to the same end: the plan is approved in Outpost, so its unused link is dead
+        async def plan(prompt):
+            """Starts a task and waits for its plan's ntfy message: (task id, Approve link or "")."""
+            seen = len(posts)
+            tid = (await pg.evaluate("p => post('/api/tasks', {prompt: p, planner: 'claude'})", prompt))["id"]
+            tasks.append(tid)
+            for _ in range(240):
+                for m in posts[seen:]:
+                    if (await pg.evaluate("i => api('/api/tasks/' + i)", tid))["status"] == "awaiting_approval" and tid in json.dumps(m):
+                        return tid, next((a["url"] for a in m.get("actions", []) if a["label"] == "Approve"), "")
+                await pg.wait_for_timeout(250)
+            raise AssertionError(f"no message about the plan of {tid}: {posts[seen:]}")
+        async def dead(url):
+            r = await ph.goto(url)
+            return r.status == 404 and "already used" in await ph.inner_text("body")
+        tid, link = await plan("Build a word counter CLI, second one.")
+        assert link and not await dead(link), "a fresh link opens"
+        await pg.evaluate("i => post('/api/tasks/' + i + '/approve', {})", tid)
+        assert await dead(link), "the link of a plan approved in Outpost still works"
+        # 6. switching the option off ends the links already sent, and later messages have no button
+        tid, link = await plan("Build a word counter CLI, third one.")
+        assert link and not await dead(link), "a fresh link opens"
+        await pg.evaluate("post('/api/settings', {notify: {actions: false}})")
+        assert await dead(link), "a link still works with the option off"
+        await pg.evaluate("post('/api/settings', {notify: {actions: true}})")
+        assert await dead(link), "switching the option on again revived a link"
+        # 7. a link address that is not https would send the code in the clear: no button
+        await pg.evaluate(f"post('/api/settings', {{notify: {{public_url: '{U.replace('https', 'http')}'}}}})")
+        tid, link = await plan("Build a word counter CLI, fourth one.")
+        assert not link, "an Approve button with a plain http address"
         print("page errors:", errors)
         assert not errors
         await b.close()
-asyncio.run(main())
+
+def put_back():
+    """Signs in by itself, so a browser that died does not leave the option on or tasks running."""
+    import http.cookiejar, ssl, urllib.request
+    op = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def post(path, body): op.open(urllib.request.Request(U + path, json.dumps(body).encode(), {"Content-Type": "application/json"})).read()
+    post("/api/login", {"password": open(E + "pw.txt").read().strip()})
+    post("/api/settings", {"notify": {"ntfy_url": "", "public_url": "", "actions": False}})
+    for t in tasks:
+        try: post(f"/api/tasks/{t}/cancel", {})
+        except urllib.request.HTTPError: pass  # it ended by itself
+
+try: asyncio.run(main())
+finally: put_back()
+print("notifyact ok")

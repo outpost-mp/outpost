@@ -1,7 +1,8 @@
 # Settings → Chat → Keep exact prompts (callcapture.go): off by default; turning it on asks first; a chat answer then
 # shows "Exact prompt kept" with View, which opens the exact messages and the reply; Off removes what was kept.
+# A plain user's own answer says its prompt was kept, but offers no View, and the routes refuse that user.
 # Shots (light, dark, phone) in $OUTPOST_E2E_DIR/shots/callcapture/.
-import asyncio, json, os
+import asyncio, json, os, time
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
@@ -14,6 +15,28 @@ GET = "(u) => fetch(u).then(r => r.json())"
 
 def check(c, msg):
     if not c: raise SystemExit("FAIL: " + msg)
+
+async def plain_user(b, admin, errors):
+    name = "Kit" + str(int(time.time()) % 100000)
+    link = (await admin.evaluate(POST, ["/api/users", {"name": name}]))["invite"]
+    ctx = await b.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True)
+    r = await ctx.request.post(U + "/api/invite/" + link.rsplit("/", 1)[1], data=json.dumps({"password": "kits long password"}), headers={"content-type": "application/json"})
+    check(r.ok, f"the invite link: {r.status}")
+    pg = await ctx.new_page()
+    pg.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
+    await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-text")
+    check((await pg.evaluate(GET, "/api/me"))["role"] == "user", "signed in as a plain user")
+    await pg.fill("#chat-text", "say hello from a plain user"); await pg.click("#chat-send")
+    chip = pg.locator("#chat-msgs > .chat-answer .calls-kept")
+    await chip.wait_for(timeout=60000)  # the person is told
+    check(await chip.locator("[data-calls]").count() == 0, "a plain user is offered View")
+    own = (await pg.evaluate("chatCur.messages"))[-1]["calls"][0]
+    for path in ("/api/calls", "/api/calls/" + own):
+        code = await pg.evaluate("(u) => fetch(u).then(r => r.status)", path)
+        check(code == 403, f"GET {path} as a plain user returned {code}")
+    uid = next(u["id"] for u in (await admin.evaluate(GET, "/api/users")) if u["name"] == name)
+    await admin.evaluate(POST, ["/api/users/" + uid, {"disabled": True}])  # users cannot be deleted
+    await ctx.close()
 
 async def main():
     async with async_playwright() as p:
@@ -49,6 +72,8 @@ async def main():
             await pg.wait_for_timeout(300)
             await pg.screenshot(path=S + "viewer-" + scheme + ".png")
             await pg.keyboard.press("Escape")
+            if first:
+                await plain_user(b, pg, errors)
             # The list under the setting.
             await pg.goto(U + "/#/settings"); await pg.wait_for_timeout(1200)
             await pg.evaluate("document.querySelector('#set-nav a[data-sec=chat]').click()")
