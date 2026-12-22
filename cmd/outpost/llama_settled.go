@@ -19,7 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -177,8 +176,7 @@ func (c *Controller) settledTarget(ctx context.Context, id, variant, cur string)
 		return ""
 	}
 	newest := ""
-	rels, err := c.latestReleases(ctx, false)
-	if err == nil {
+	if rels, err := c.latestReleases(ctx, false); err == nil {
 		newest, _, _, _ = newestAsset(rels, variant)
 	}
 	have := c.nodeBuilds()
@@ -195,42 +193,10 @@ func (c *Controller) settledTarget(ctx context.Context, id, variant, cur string)
 			log.Printf("llama.cpp %s is on trial on %s; the other nodes stay on %s", st.Trial, label, st.Build)
 		}
 	}
-	if target != "" && compatVariant(variant) && err == nil && len(rels) > 0 {
-		// Compatible builds are made once a week, for the upstream tag that is newest then, so the settled
-		// tag (set by whichever node tried a build first) rarely has one. The release list holds every
-		// compatible build, so a tag without one there will never get it: such a node takes the newest
-		// compatible build at or below the settled tag, or the newest there is when none is that old.
-		if name, _, _ := assetFor(rels, variant, target); name == "" {
-			if b := buildAtOrBelow(rels, variant, target); b != "" {
-				target = b
-			} else {
-				target = newest
-			}
-		}
-	}
 	if cur != "" && target != "" && st.Failed[cur] == "" && buildNumber(cur) > buildNumber(target) && buildNumber(target) >= 0 {
 		return cur
 	}
 	return target
-}
-
-// compatVariant says whether variant is one of Outpost's own compatible llama.cpp builds.
-func compatVariant(variant string) bool { return strings.Contains(variant, "-compat") }
-
-// buildAtOrBelow is the newest release in rels, numbered at or below tag, that has a binary for variant.
-func buildAtOrBelow(rels []ghRelease, variant, tag string) string {
-	top := buildNumber(tag)
-	best := ""
-	for _, r := range rels {
-		n := buildNumber(r.TagName)
-		if top < 0 || n < 0 || n > top || (best != "" && n <= buildNumber(best)) {
-			continue
-		}
-		if name, _, _ := assetFor([]ghRelease{r}, variant, r.TagName); name != "" {
-			best = r.TagName
-		}
-	}
-	return best
 }
 
 // settledPoolBuild is the build pooled nodes share: the settled one, set from the nodes' builds on first use.

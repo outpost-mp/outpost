@@ -266,14 +266,7 @@ func (c *Controller) poolBuild(ctx context.Context, members []string) (string, e
 				}
 			}
 		}
-		// A compatible build that exists is always in the list (mergeCompat adds every one), so an unlisted
-		// settled tag has no binary for a member that needs a compatible build: the pool then takes the
-		// newest release that has all of them, as it does when a listed tag lacks one.
-		needsCompat := false
-		for _, v := range variants {
-			needsCompat = needsCompat || compatVariant(v)
-		}
-		if (!listed && !needsCompat) || (listed && all) {
+		if !listed || all {
 			return sb, nil
 		}
 	}
