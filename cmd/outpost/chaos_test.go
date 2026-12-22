@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 // Failure cases found by breaking the e2e rig on purpose (testing/e2e/chaos.py):
@@ -246,5 +249,39 @@ func TestChaosReviewFollowUps(t *testing.T) {
 	}
 	if got := droppedOutError("lost: vm restarted", "no node has a model ready", false); got != "vm restarted, and then: no node has a model ready" {
 		t.Fatal(got)
+	}
+}
+
+// A node that crashed while its model was ready connects again: until its first
+// new heartbeat it gets no work (it is still loading the model), but a chat
+// waits for it. The old heartbeat used to count as ready.
+func TestReconnectedNodeNotReadyUntilItsHeartbeat(t *testing.T) {
+	c, key := hubController(t)
+	c.nodes["n1"].LoadPrefs = &ModelLoad{Name: "m"}
+	before := &Heartbeat{LoadedModel: "m", InferenceRdy: true}
+	c.lastHB["n1"] = before
+	ready := func() bool { return slices.Contains(c.workerNodes(), "n1") }
+	connectAndDrop(t, c, key, func(conn *websocket.Conn) {
+		if ready() {
+			t.Error("ready on the heartbeat from before it went away")
+		}
+		if !c.nodeMayBecomeReady("auto", nil) {
+			t.Error("a chat would not wait for it")
+		}
+		b, err := newEnvelope("node.heartbeat", Heartbeat{LoadedModel: "m", InferenceRdy: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Write(context.Background(), websocket.MessageText, b); err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(5 * time.Second); !ready(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("still not ready after a new heartbeat")
+			}
+		}
+	}, websocket.StatusGoingAway)
+	if !before.InferenceRdy {
+		t.Error("changed the old heartbeat in place")
 	}
 }
