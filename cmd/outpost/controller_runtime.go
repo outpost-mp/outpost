@@ -73,7 +73,7 @@ func nodeVariant(h *Hello) (variant, note string) {
 	}
 	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[h.Arch]
 	if arch == "" {
-		return "", "unsupported CPU architecture"
+		return "", "llama.cpp has no build for this kind of processor"
 	}
 	switch h.OS {
 	case "linux":
@@ -102,7 +102,7 @@ func nodeVariant(h *Hello) (variant, note string) {
 		}
 		return "macos-" + arch, ""
 	}
-	return "", "unsupported OS"
+	return "", "llama.cpp has no build for this operating system"
 }
 
 type RuntimeRec struct {
@@ -144,7 +144,7 @@ func verifyDownload(path, name, got, want string) error {
 		return nil
 	}
 	os.Remove(path)
-	return fmt.Errorf("%s does not match the SHA-256 GitHub publishes for it (got %s, want %s); the download was removed", name, got, want)
+	return fmt.Errorf("%s does not match the SHA-256 GitHub publishes for it (got %s, want %s); the download was removed: try again", name, got, want)
 }
 
 type blockedBuild struct {
@@ -280,7 +280,7 @@ func (c *Controller) releaseByTag(ctx context.Context, repo, tag string) (ghRele
 		return ghRelease{}, fmt.Errorf("%s has %w %s", repo, errNoRelease, tag)
 	}
 	if resp.StatusCode != 200 {
-		return ghRelease{}, fmt.Errorf("GitHub: %s", resp.Status)
+		return ghRelease{}, fmt.Errorf("GitHub: %s", httpSays(resp.StatusCode))
 	}
 	var r ghRelease
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
@@ -299,7 +299,7 @@ func fetchGHReleases(ctx context.Context, url string) ([]ghRelease, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("GitHub: %s", resp.Status)
+		return nil, fmt.Errorf("GitHub: %s", httpSays(resp.StatusCode))
 	}
 	var rels []ghRelease
 	if err := json.NewDecoder(resp.Body).Decode(&rels); err != nil {
@@ -323,7 +323,7 @@ func (c *Controller) fetchCompatReleases(ctx context.Context, base string) []ghR
 	for page := 1; page <= 3; page++ {
 		rels, err := fetchGHReleases(ctx, fmt.Sprintf("%s/repos/%s/releases?per_page=100&page=%d", base, compatRepo(), page))
 		if err != nil {
-			log.Printf("compatible llama.cpp builds: %v", err)
+			log.Printf("the compatible llama.cpp builds could not be looked up: %v", explainErr(err))
 			return nil
 		}
 		if slices.ContainsFunc(rels, func(r ghRelease) bool { return strings.HasPrefix(r.TagName, compatTagPrefix) && len(r.Assets) > 0 }) {
@@ -480,7 +480,7 @@ func (e *noBuildError) Error() string {
 // given build, or the newest one when build is "".
 func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild string) (*RuntimeRec, error) {
 	if _, ok := runtimeAssets[variant]; !ok {
-		return nil, fmt.Errorf("unknown variant %s", variant)
+		return nil, fmt.Errorf("there is no llama.cpp build called %s: update the controller", variant)
 	}
 	c.rtCache.mu.Lock()
 	lk := c.rtCache.locks[variant]
@@ -510,7 +510,7 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 	rels, err := c.latestReleases(ctx, false)
 	if err != nil {
 		if have != nil {
-			log.Printf("llama.cpp release check failed (%v); using %s", err, have.Build)
+			log.Printf("llama.cpp release check failed (%v); using %s", explainErr(err), have.Build)
 			return have, nil
 		}
 		return nil, err
@@ -567,7 +567,7 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 		// The CUDA build needs its runtime libraries next to it: fold both zips into one archive.
 		curl, csize := findAssetNamed(rels, build, comp)
 		if curl == "" {
-			return nil, fmt.Errorf("llama.cpp %s has no %s", build, comp)
+			return nil, fmt.Errorf("llama.cpp %s has no file %s: hold another build under Settings → Updates", build, comp)
 		}
 		cpath := filepath.Join(dir, comp)
 		csum, err := downloadResumable(ctx, &http.Client{}, curl, "", cpath, csize, func(int64) {})
@@ -653,7 +653,7 @@ func (c *Controller) handleCheckRuntime(w http.ResponseWriter, r *http.Request) 
 	}
 	build, _, _, _ := newestAsset(rels, "linux-x64-cpu")
 	if build == "" {
-		writeJSON(w, 502, map[string]string{"error": errors.New("no llama.cpp release with binaries found").Error()})
+		writeJSON(w, 502, map[string]string{"error": "no llama.cpp release with programs to download was found: try again later"})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"latest": build, "settled": c.settledStatus()})
@@ -719,12 +719,12 @@ func verifyCompatSigned(ctx context.Context, rels []ghRelease, variant, build, n
 				}
 				defer resp.Body.Close()
 				if resp.StatusCode != 200 {
-					return nil, fmt.Errorf("%s: %s", want, resp.Status)
+					return nil, fmt.Errorf("%s: %s", want, httpSays(resp.StatusCode))
 				}
 				return io.ReadAll(io.LimitReader(resp.Body, maxSumsBytes))
 			}
 		}
-		return nil, fmt.Errorf("the compatible build release for llama.cpp %s has no %s (its checksums are not signed); not installing %s", build, want, name)
+		return nil, fmt.Errorf("the compatible build release for llama.cpp %s has no %s (its checksums are not signed); not installing %s: try again after the next compatible build", build, want, name)
 	}
 	sums, err := fetch("SHA256SUMS")
 	if err != nil {
@@ -735,10 +735,10 @@ func verifyCompatSigned(ctx context.Context, rels []ghRelease, variant, build, n
 		return err
 	}
 	if err := verifySums(sums, sig, releaseSigningKey); err != nil {
-		return fmt.Errorf("compatible build %s: %v; not installing", name, err)
+		return fmt.Errorf("compatible build %s was not installed: %v", name, err)
 	}
 	if want := parseSums(sums)[name]; want == "" || !strings.EqualFold(want, sum) {
-		return fmt.Errorf("compatible build %s does not match the signed SHA256SUMS of its release; not installing", name)
+		return fmt.Errorf("compatible build %s does not match the signed SHA256SUMS of its release, so it was not installed: try again", name)
 	}
 	return nil
 }

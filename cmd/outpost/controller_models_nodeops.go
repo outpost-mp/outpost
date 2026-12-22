@@ -254,7 +254,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 		SplitMode string   `json:"split_mode"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody)).Decode(&req); err != nil || req.Name == "" {
-		writeJSON(w, 400, map[string]string{"error": "model name required"})
+		writeJSON(w, 400, map[string]string{"error": "give the model's name"})
 		return
 	}
 	c.mu.Lock()
@@ -269,26 +269,26 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	c.mu.Unlock()
 	switch {
 	case m == nil || m.Status != "ready":
-		writeJSON(w, 409, map[string]string{"error": "that model is not ready in the library yet"})
+		writeJSON(w, 409, map[string]string{"error": "that model is not ready in the library yet: check its download on the Models page"})
 		return
 	case n == nil || !online:
-		writeJSON(w, 409, map[string]string{"error": "node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	case busy:
-		writeJSON(w, 409, map[string]string{"error": "this node is already setting up a model"})
+		writeJSON(w, 409, map[string]string{"error": "this node is already setting up a model: wait until it has finished, then try again"})
 		return
 	case c.attached(id):
 		writeJSON(w, 409, map[string]string{"error": attachedNodeMsg})
 		return
 	}
 	if len(req.Pool) > 0 && !c.poolingOn() {
-		writeJSON(w, 409, map[string]string{"error": "memory pooling is off; enable it under Settings first (trusted networks only)"})
+		writeJSON(w, 409, map[string]string{"error": "memory pooling is off: turn it on under Settings → Models first (trusted networks only)"})
 		return
 	}
 	hf := m.Format == modelFormatHF
 	if hf { // served by vLLM: llama.cpp's options do not apply (controller_vllm.go)
 		if len(req.Pool) > 0 {
-			writeJSON(w, 400, map[string]string{"error": "vLLM models cannot use memory pooling"})
+			writeJSON(w, 400, map[string]string{"error": "vLLM models cannot use memory pooling: load it on one node, or pick a GGUF model"})
 			return
 		}
 		if err := c.vllmLoadCheck(id, m); err != nil {
@@ -323,13 +323,13 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	if req.SplitMode == "tensor" {
 		switch {
 		case len(req.Pool) > 0:
-			writeJSON(w, 400, map[string]string{"error": "a tensor split works between GPUs in one machine, not with a pool"})
+			writeJSON(w, 400, map[string]string{"error": "a tensor split works between GPUs in one machine, not with a pool: choose layers, or remove the helpers"})
 			return
 		case req.CacheType != "" || req.FlashAttn == "off":
 			writeJSON(w, 400, map[string]string{"error": "a tensor split needs flash attention and the 16-bit context cache"})
 			return
 		case gpuN < 2:
-			writeJSON(w, 400, map[string]string{"error": "this node has fewer than two GPUs"})
+			writeJSON(w, 400, map[string]string{"error": "this node has fewer than two GPUs, so there is nothing to split across"})
 			return
 		}
 	}
@@ -349,13 +349,13 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 	var refused string
 	switch {
 	case c.models[req.Name] == nil || c.models[req.Name].Status != "ready":
-		refused = "that model is not ready in the library yet"
+		refused = "that model is not ready in the library yet: check its download on the Models page"
 	case c.nodes[id] == nil || c.conns[id] == nil:
-		refused = "node is offline"
+		refused = msgNodeOffline
 	case c.pipelines[id] != nil:
-		refused = "this node is already setting up a model"
+		refused = "this node is already setting up a model: wait until it has finished, then try again"
 	case len(req.Pool) > 0 && !c.poolingOnLocked():
-		refused = "memory pooling is off; enable it under Settings first (trusted networks only)"
+		refused = "memory pooling is off: turn it on under Settings → Models first (trusted networks only)"
 	default:
 		if err := c.checkPoolLocked(id, req.Pool); err != nil {
 			refused = err.Error()
@@ -386,7 +386,7 @@ func (c *Controller) handleLoadModel(w http.ResponseWriter, r *http.Request) {
 			if ctx.Err() != nil {
 				return // cancelled by an unload
 			}
-			log.Printf("node %s: load %s failed: %v", id, ml.Name, err)
+			log.Printf("node %s: load %s failed: %v", id, ml.Name, explainErr(err))
 			c.setNodeOp(id, OpStatus{Op: "model.load", Target: ml.Name, State: "failed", Error: c.withBuildHint(id, ml.Name, err)})
 		}
 	}()
@@ -412,7 +412,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		return errors.New(attachedNodeMsg)
 	}
 	if n == nil || nc == nil || m == nil {
-		return errors.New("node or model unavailable")
+		return errors.New("the node is not connected, or the model is no longer in the library")
 	}
 	if m.Format == modelFormatHF { // a Hugging Face folder model: vLLM, not llama.cpp (controller_vllm.go)
 		return c.loadVLLMPipeline(ctx, id, nc, m, ml)
@@ -440,7 +440,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 	// 1b. helpers lend their memory
 	if len(pool) > 0 {
 		if !c.poolingOn() {
-			return errors.New("memory pooling is off; enable it under Settings first")
+			return errors.New("memory pooling is off: turn it on under Settings → Models first")
 		}
 		// From here helpers may be lending: when the load fails, stop them (the pool keeper
 		// starts them again on its next try) instead of leaving them lending until an unload.
@@ -460,7 +460,7 @@ func (c *Controller) loadPipeline(ctx context.Context, id string, ml ModelLoad) 
 		dm := c.models[ml.Draft]
 		c.mu.Unlock()
 		if dm == nil || dm.Status != "ready" {
-			return fmt.Errorf("the draft model %s is not ready in the library", ml.Draft)
+			return fmt.Errorf("the draft model %s is not ready in the library: check its download on the Models page, or load without it", ml.Draft)
 		}
 		if err := c.ensureModelOnNode(ctx, id, nc, dm); err != nil {
 			return fmt.Errorf("draft model: %w", err)
@@ -496,7 +496,7 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, nc *nodeCon
 	c.setRuntimeBlocked(id, f.variant, f.build, fmt.Sprintf("llama.cpp %s did not load %s on %s, so the node went back to %s", f.build, ml.Name, label, f.prev))
 	c.settledFailNode(id, f.variant, f.build, fmt.Sprintf("it did not load %s on %s", ml.Name, label))
 	if err := c.installRuntimeTry(ctx, id, f.prev); err != nil {
-		log.Printf("%s: could not go back to llama.cpp %s: %v", label, f.prev, err)
+		log.Printf("%s: could not go back to llama.cpp %s: %v", label, f.prev, explainErr(err))
 		return false
 	}
 	c.takeFreshBuild(id) // going back is not a fresh build
@@ -514,7 +514,7 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, nc *nodeCon
 	// The older build did not help either: put the newer one back and report the first error.
 	c.clearRuntimeBlocked(id, f.variant, f.build)
 	if err := c.installRuntimeTry(ctx, id, f.build); err != nil {
-		log.Printf("%s: could not return to llama.cpp %s: %v", label, f.build, err)
+		log.Printf("%s: could not return to llama.cpp %s: %v", label, f.build, explainErr(err))
 	}
 	c.takeFreshBuild(id)
 	return false
@@ -527,11 +527,11 @@ func (c *Controller) ensureModelOnNode(ctx context.Context, id string, nc *nodeC
 	// 2. model files: from another node first, checked against the controller's hash
 	if !c.nodeHasModel(id, m.Name) {
 		if err := c.copyFromPeers(ctx, id, m); err != nil && ctx.Err() == nil {
-			log.Printf("node %s: copy of %s from other nodes failed (%v); using the usual route", id, m.Name, err)
+			log.Printf("node %s: copy of %s from other nodes failed (%v); using the usual route", id, m.Name, explainErr(err))
 		}
 	}
 	if !c.nodeHasModel(id, m.Name) && m.Storage == "direct" && m.Repo == "" {
-		return fmt.Errorf("%s was found on another node and could not be copied from it; it has no download address", m.Name)
+		return fmt.Errorf("%s was found on another node and could not be copied from it; it has no download address: bring that node online, or upload the file under Add a model", m.Name)
 	}
 	if !c.nodeHasModel(id, m.Name) && m.Storage == "direct" {
 		base := c.modelBase()
@@ -594,7 +594,7 @@ func (c *Controller) freeControllerCopy(nodeID, name string) {
 		return
 	}
 	if err := c.unstoreModel(name); err != nil {
-		log.Printf("freeing the controller's copy of %s: %v", name, err)
+		log.Printf("the controller's copy of %s could not be removed and still takes disk space: %v", name, explainErr(err))
 		return
 	}
 	log.Printf("freed the controller's copy of %s: node %s holds it now", name, c.nodeLabel(nodeID))
@@ -613,7 +613,7 @@ func (c *Controller) sendToNode(w http.ResponseWriter, id, typ string, body any)
 	nc := c.conns[id]
 	c.mu.Unlock()
 	if nc == nil {
-		writeJSON(w, 409, map[string]string{"error": "node is offline"})
+		writeJSON(w, 409, map[string]string{"error": msgNodeOffline})
 		return
 	}
 	if err := nc.send(typ, body); err != nil {
@@ -663,7 +663,7 @@ func (c *Controller) handlePauseNodeDownload(w http.ResponseWriter, r *http.Requ
 	}
 	c.mu.Unlock()
 	if target == "" {
-		writeJSON(w, 409, map[string]string{"error": "this node is not downloading a model"})
+		writeJSON(w, 409, map[string]string{"error": "this node is not downloading a model, so there is nothing to stop"})
 		return
 	}
 	waitPipeline(p, 5*time.Second)
@@ -679,7 +679,7 @@ func (c *Controller) handleRemoveNodeModel(w http.ResponseWriter, r *http.Reques
 func (c *Controller) handleCleanupNodeModels(w http.ResponseWriter, r *http.Request) {
 	var req ModelCleanup
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil || (len(req.Names) == 0 && !req.Incomplete) {
-		writeJSON(w, 400, map[string]string{"error": "nothing selected"})
+		writeJSON(w, 400, map[string]string{"error": "nothing is selected: select at least one item"})
 		return
 	}
 	c.sendToNode(w, r.PathValue("id"), "model.cleanup", req)
@@ -694,7 +694,7 @@ func (c *Controller) handleCleanupNodeModels(w http.ResponseWriter, r *http.Requ
 func (c *Controller) withBuildHint(id, model string, err error) string {
 	ce := catalogEntry(model)
 	if ce == nil || ce.NeedsBuild == "" {
-		return err.Error()
+		return explainErr(err)
 	}
 	have := "an unknown llama.cpp build"
 	c.mu.Lock()

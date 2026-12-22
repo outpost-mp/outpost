@@ -9,4 +9,6 @@ Every error a person can meet says what went wrong and what to do about it, in t
 
 In the web UI a controller that does not answer, a sign-in that has ended and an answer without a text now have their own words instead of "Failed to fetch", "login required" or an empty pop-up, and a pop-up stays long enough to read. The rules are in `docs/DESIGN.md` section 8 and `error_text_test.go` keeps the empty phrases out.
 
-Not covered: the llama.cpp install and pooling files, which another change was editing at the time, and texts that come from llama.cpp, git or a connector, which are passed on as they are.
+The llama.cpp install and pooling messages followed in a second PR.
+
+Not covered: texts that come from llama.cpp, git or a connector, which are passed on as they are.

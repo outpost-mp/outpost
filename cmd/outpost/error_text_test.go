@@ -135,8 +135,7 @@ func TestErrorTextsSayWhatToDo(t *testing.T) {
 		}
 	}
 	for _, f := range files {
-		// controller_models_nodeops.go: two texts there wait for the llama.cpp install work that is changing the file.
-		if strings.HasSuffix(f, "_test.go") || f == "controller_models_nodeops.go" {
+		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
 		src, err := os.ReadFile(f)
