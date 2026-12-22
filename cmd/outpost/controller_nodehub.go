@@ -122,6 +122,15 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	// retry went elsewhere. A fresh connection is a new start: without this, a
 	// one-node cluster made every chat wait out that minute after a node restart.
 	delete(c.cooldown, n.ID)
+	// Its last heartbeat is from before it went away. After a crash that one says
+	// the model is ready, while the node is still loading it again: a chat sent
+	// before the first new heartbeat was refused with "no model is loaded". A copy,
+	// because others may hold the old one.
+	if old := c.lastHB[n.ID]; old != nil && old.InferenceRdy {
+		hb := *old
+		hb.InferenceRdy = false
+		c.lastHB[n.ID] = &hb
+	}
 	if len(n.Pool) > 0 && n.LoadPrefs != nil && hello.LoadedModel == "" {
 		c.poolStale[n.ID] = time.Now() // a pooled main node came back: re-form now
 	}
