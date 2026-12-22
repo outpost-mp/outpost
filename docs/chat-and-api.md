@@ -455,7 +455,8 @@ is free first, so a copy never makes it slower, and later requests are shared be
   transfer from the controller or another node) must be within the download limit, and starts only after the request has
   waited a minute.
 - **One at a time.** The cluster loads one copy, then waits 15 seconds to see whether it was enough. A copy that fails to
-  load is not tried again for 10 minutes. A sleeping node that already has the model is woken instead.
+  load is not tried again for 10 minutes. A sleeping node that already has the model is
+  woken instead; if it is not back within 30 seconds, a copy is loaded after all.
 - **Afterwards** the copy is an ordinary loaded model: it leaves memory when idle, and its node takes another model by the usual rules.
   *Models → Ready models → Recent model changes* lists it as "second copy: every node with it was busy", with **Undo**.
 - **To turn it off** for a node, set its Model control to Manual; for the cluster, set Placement to *Ask first* or *Loaded

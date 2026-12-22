@@ -22,7 +22,7 @@ package main
 
 import (
 	"context"
-	"math"
+	"errors"
 	"sort"
 	"time"
 )
@@ -32,6 +32,7 @@ var (
 	copyWait         = 15 * time.Second // all of the model's nodes busy for this long: load a copy from a node's disk
 	copyDownloadWait = time.Minute      // or download one
 	copyRetry        = 10 * time.Minute // a copy that failed to load is not tried again for this long
+	copyWakeWait     = 30 * time.Second // how long a sleeping node that has the model may take to wake before a copy is loaded after all
 )
 
 // copyState is guarded by c.mu.
@@ -72,7 +73,7 @@ func (c *Controller) startCopy(ctx context.Context, model string, waited time.Du
 	c.mu.Lock()
 	busy := c.busyModelsLocked(model, time.Now())
 	c.mu.Unlock()
-	if len(busy) == 0 {
+	if len(busy) == 0 || ctx.Err() != nil {
 		return
 	}
 	// A sleeping node that has the model loaded is the better second copy: wake it instead.
@@ -80,11 +81,16 @@ func (c *Controller) startCopy(ctx context.Context, model string, waited time.Du
 	if model != "" {
 		has = func(id string) bool { return c.chatNodeModel(id) == model }
 	}
-	if c.wakeSleepersFor("auto", has) {
-		return
-	}
+	waking := c.wakeSleepersFor("auto", has)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if waking {
+		for id, since := range c.wakeTry {
+			if c.asleepLocked(id) && time.Since(since) < copyWakeWait {
+				return
+			}
+		}
+	}
 	if ctx.Err() != nil {
 		return // the request has its slot, or gave up
 	}
@@ -98,7 +104,8 @@ func (c *Controller) startCopy(ctx context.Context, model string, waited time.Du
 		c.startAPILoadLocked(plan, func(err error) {
 			c.copies.loading = false
 			c.copies.settle = time.Now().Add(copyWait)
-			if err != nil {
+			// A node that was taken by something else in the meantime says nothing about the model.
+			if err != nil && !errors.Is(err, errNodeSettingUp) && !errors.Is(err, errNodeStayedBusy) {
 				if c.copies.failed == nil {
 					c.copies.failed = map[string]time.Time{}
 				}
@@ -122,6 +129,9 @@ func (c *Controller) busyModelsLocked(model string, now time.Time) []string {
 	size := map[string]int64{}
 	for id, n := range c.nodes {
 		hb := c.lastHB[id]
+		if back := c.modelComingBackLocked(id, now); back != "" && (model == "" || back == model) && (hb == nil || !hb.Paused && hb.LoadedModel == "") && n.Hours.open(now) {
+			return nil // restarting, or loading the model back: it can answer in a moment
+		}
 		if c.conns[id] == nil || hb == nil || hb.Paused || hb.LoadedModel == "" || !hb.InferenceRdy || !n.Hours.open(now) {
 			continue
 		}
@@ -215,7 +225,8 @@ func betterCopy(a, b *chatLoadPlan, oa, ob LoadOption) bool {
 func (c *Controller) idleForCopyLocked(id string, n *NodeRec, now time.Time) bool {
 	hb := c.lastHB[id]
 	if hb.Paused || hb.GPUYielding || hb.InferenceBusy != 0 || n.Benching || c.reserved[id] > 0 || c.pipelines[id] != nil || c.claimedLocked(id) ||
-		!n.Hours.open(now) || c.nodeMakingPicture(id) || now.Before(c.cooldown[id]) || c.restartingLocked(id, now) {
+		!n.Hours.open(now) || c.nodeMakingPicture(id) || now.Before(c.cooldown[id]) || c.restartingLocked(id, now) ||
+		now.Sub(c.warmed[id]) < warmCooldown { // someone is typing a chat message: its model is on the way back into memory
 		return false
 	}
 	if hb.LoadedModel == "" {
@@ -248,13 +259,20 @@ func (c *Controller) benchCostLocked(n *NodeRec) *modelCost {
 	return n.benchCost([]LoadOption{{Name: m.Name, Bytes: m.BytesTotal, shape: pickShape(m.Shape, c.catShapes[m.Name])}})
 }
 
-// speedClassLocked is a node's measured speed with its loaded model in steps of two times (0 = not measured), so
-// that two alike machines keep their order from one request to the next, and with it the prompts they have cached.
-// c.mu must be held.
-func (c *Controller) speedClassLocked(id string) int {
-	s := c.scoreLocked(id).Speed
-	if s < 1 {
-		return 0
+// slowCopiesLocked picks out the nodes that are measured at half the speed or less of another one with the same
+// model: they are asked after it. Alike nodes keep their order, whatever the small changes in their measured speeds,
+// and with it the prompts they have cached. c.mu must be held.
+func (c *Controller) slowCopiesLocked(ids []string) map[string]bool {
+	top := map[string]float64{}
+	for _, id := range ids {
+		s := c.scoreLocked(id)
+		top[s.Model] = max(top[s.Model], s.Speed)
 	}
-	return 1 + int(math.Log2(s))
+	slow := map[string]bool{}
+	for _, id := range ids {
+		if s := c.scoreLocked(id); s.Speed > 0 && 2*s.Speed <= top[s.Model] {
+			slow[id] = true
+		}
+	}
+	return slow
 }

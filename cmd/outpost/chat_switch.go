@@ -786,7 +786,7 @@ func (c *Controller) runChatLoad(ctx context.Context, plan *chatLoadPlan) error 
 	c.mu.Lock()
 	if c.placing[plan.Node] != nil {
 		c.mu.Unlock()
-		return errors.New("the node is already setting up a model")
+		return errNodeSettingUp
 	}
 	pl := &placing{model: plan.Model, done: make(chan struct{})}
 	if c.placing == nil {

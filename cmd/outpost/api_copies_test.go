@@ -70,6 +70,26 @@ func waitCopy(t *testing.T, ok func() bool) {
 	}
 }
 
+// A request that has its slot, or gave up, starts nothing; nor does losing the node to another load count as a failure.
+func TestCopyAfterTheWaitIsOver(t *testing.T) {
+	c, loads := copyRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.startCopy(ctx, byNameModel, 0)
+	copiesDone(t, c)
+	if loads.Load() != 0 {
+		t.Fatal("a copy for nobody")
+	}
+	c.loadStub = func(context.Context, *chatLoadPlan) error { return errNodeSettingUp }
+	c.startCopy(context.Background(), byNameModel, 0)
+	copiesDone(t, c)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.copies.failed) != 0 || c.copies.settle.IsZero() {
+		t.Fatalf("%+v", c.copies)
+	}
+}
+
 // copiesDone waits until no copy is being loaded.
 func copiesDone(t *testing.T, c *Controller) {
 	t.Helper()
@@ -136,13 +156,29 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 		"its idle model is elsewhere":  {both, "n2", 0},
 		"the other holder is changing": {func(c *Controller) { both(c); c.placing = map[string]*placing{"n3": {model: "x"}} }, "", 0},
 		"the other holder is offline":  {func(c *Controller) { both(c); delete(c.conns, "n3") }, "", 0},
-		"it changed models just now":   {func(c *Controller) { both(c); c.chatSw.noteSwitch("n2") }, "", 0},
-		"an empty node goes first":     {func(c *Controller) { both(c); addNode(c, "n4", "") }, "n4", 0},
-		"download, too early":          {func(c *Controller) { c.nodes["n2"].Hello.Models = nil }, "", 0},
-		"download":                     {func(c *Controller) { c.nodes["n2"].Hello.Models = nil }, "n2", copyDownloadWait},
-		"download over the limit":      {func(c *Controller) { c.nodes["n2"].Hello.Models = nil; c.settings.PlacementAutoGB = 1 }, "", copyDownloadWait},
-		"no room for the download":     {func(c *Controller) { c.nodes["n2"].Hello.Models = nil; c.nodes["n2"].Hello.ModelsFreeBytes = 1 << 20 }, "", copyDownloadWait},
-		"on disk before a download":    {func(c *Controller) { both(c); addNode(c, "n4", ""); c.nodes["n4"].Hello.Models = nil }, "n2", copyDownloadWait},
+		"a chat is waking its model":   {func(c *Controller) { both(c); c.warmed = map[string]time.Time{"n2": time.Now()} }, "", 0},
+		"a holder is restarting": {func(c *Controller) {
+			addNode(c, "n3", "")
+			c.nodes["n3"].LoadPrefs = &ModelLoad{Name: byNameModel}
+			c.restarts = map[string]time.Time{"n3": time.Now()}
+			delete(c.conns, "n3")
+		}, "", 0},
+		"it changed models just now": {func(c *Controller) { both(c); c.chatSw.noteSwitch("n2") }, "", 0},
+		"an empty node goes first":   {func(c *Controller) { both(c); addNode(c, "n4", "") }, "n4", 0},
+		"download, too early":        {func(c *Controller) { c.nodes["n2"].Hello.Models = nil }, "", 0},
+		"download":                   {func(c *Controller) { c.nodes["n2"].Hello.Models = nil }, "n2", copyDownloadWait},
+		"download over the limit":    {func(c *Controller) { c.nodes["n2"].Hello.Models = nil; c.settings.PlacementAutoGB = 1 }, "", copyDownloadWait},
+		"no room for the download":   {func(c *Controller) { c.nodes["n2"].Hello.Models = nil; c.nodes["n2"].Hello.ModelsFreeBytes = 1 << 20 }, "", copyDownloadWait},
+		"on disk before a download":  {func(c *Controller) { both(c); addNode(c, "n4", ""); c.nodes["n4"].Hello.Models = nil }, "n2", copyDownloadWait},
+		"a sleeping node does not wake": {func(c *Controller) {
+			at := time.Now()
+			addNode(c, "n3", byNameModel)
+			c.nodes["n3"].AsleepSince = &at
+			c.nodes["n3"].Hello.MACs = []string{"02:00:00:00:00:01"}
+			delete(c.conns, "n3")
+			c.woken = map[string]time.Time{"n3": at}
+			c.wakeTry = map[string]time.Time{"n3": at.Add(-copyWakeWait)}
+		}, "n2", 0},
 		"a sleeping node has it": {func(c *Controller) {
 			at := time.Now()
 			addNode(c, "n3", byNameModel)
@@ -173,6 +209,9 @@ func TestWhenACopyIsLoaded(t *testing.T) {
 			}
 			if got.Load() != tc.want {
 				t.Fatalf("copy on %q, want %q", got.Load(), tc.want)
+			}
+			if tc.want != "" {
+				copiesDone(t, c) // its log line is written into the test's folder
 			}
 		})
 	}
@@ -213,14 +252,14 @@ func TestManyWaitersStartOneCopy(t *testing.T) {
 		}()
 	}
 	waitCopy(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.copies.loading })
-	time.Sleep(5 * copyWait) // every one of them has looked by now
-	close(release)
+	time.Sleep(5 * copyWait) // every one of them has looked by now, and gets nothing more while this copy loads
+	cancel()
 	for range 8 {
-		if err := <-got; err != nil {
+		if err := <-got; !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 	}
-	cancel()
+	close(release)
 	copiesDone(t, c)
 	if loads.Load() != 1 {
 		t.Fatalf("%d copies", loads.Load())
@@ -240,6 +279,12 @@ func TestFasterCopyGoesFirst(t *testing.T) {
 	}
 	if got := order(9, 70); !slices.Equal(got, []string{"n2", "n"}) {
 		t.Errorf("faster second node: %v", got)
+	}
+	if got := order(15.9, 16.1); !slices.Equal(got, []string{"n", "n2"}) {
+		t.Errorf("alike nodes on either side of 16: %v", got)
+	}
+	if got := order(0, 70); !slices.Equal(got, []string{"n", "n2"}) {
+		t.Errorf("a node that is not measured yet: %v", got)
 	}
 	if got := order(20, 24); !slices.Equal(got, []string{"n", "n2"}) {
 		t.Errorf("alike nodes: %v", got)

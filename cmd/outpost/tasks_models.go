@@ -331,6 +331,12 @@ func (c *Controller) loadForTask(ctx context.Context, id, name string) error {
 	return c.loadWithPrefs(ctx, id, ModelLoad{Name: name, Ctx: m.Ctx}, prepareFreeWait)
 }
 
+// A load refused because the node was taken by something else: nothing was tried.
+var (
+	errNodeStayedBusy = errors.New("the node stayed busy with other work")
+	errNodeSettingUp  = errors.New("the node is already setting up a model")
+)
+
 // loadWithPrefs runs a load the way the Load button does and waits for it.
 func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad, freeWait time.Duration) error {
 	// Wait for calls running on the node (other tasks) to end; once the
@@ -350,7 +356,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	// c.mu is held here.
 	if c.reserved[id] > 0 {
 		c.mu.Unlock()
-		return errors.New("the node stayed busy with other work")
+		return errNodeStayedBusy
 	}
 	if ctx.Err() != nil {
 		c.mu.Unlock()
@@ -368,7 +374,7 @@ func (c *Controller) loadWithPrefs(ctx context.Context, id string, ml ModelLoad,
 	case c.pipelines[id] != nil:
 		c.mu.Unlock()
 		cancel()
-		return errors.New("the node is already setting up a model")
+		return errNodeSettingUp
 	case m == nil || m.Status != "ready":
 		c.mu.Unlock()
 		cancel()
