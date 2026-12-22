@@ -101,8 +101,10 @@ although it is imported directly; harmless.
 - **`exec.Cmd.Wait` may only be called once.** Supervisors (`llamaMgr`, `rpcMgr`) own an `exited` channel
   that `watch()` closes after `Wait`; `stop()` waits on the channel. A second `Wait` hangs forever.
 - **Windows cannot replace a running exe.** The node runs under a launcher: `launchNewest` and
-  `runChildLoop` (`OUTPOST_CHILD=1`), child exit code 75 means quit, a different code means relaunch
-  the newest version. In 0.6.0 a non-child `relaunch()` ran the child loop inside the old process, leaving
+  `runChildLoop` (`OUTPOST_CHILD=1`), child exit code 75 means relaunch the newest version
+  (`relaunchExitCode`, which must never change: the launcher is the installed exe and can be releases older than
+  its child), 76 means a deliberate quit (`quitExitCode`), any other code ends the launcher. On Linux 75 is the quit
+  code named in the systemd units (`exitQuit`). In 0.6.0 a non-child `relaunch()` ran the child loop inside the old process, leaving
   two live nodes with the same ID; 0.6.1 spawns a fresh process and exits instead, and both modes take a
   per-data-dir lock (`acquireNodeLock`, `node.lock`). Never run the child loop inside the process that is
   being replaced.

@@ -28,7 +28,41 @@ import (
 	"time"
 )
 
-const relaunchExitCode = 75 // Windows: child asks its launcher to start the newest copy
+// relaunchExitCode is what a Windows child exits with to ask its launcher (or the service) to start the
+// newest copy. It must stay 75: the launcher is the installed outpost.exe, which can be many releases
+// older than the child it runs, and every launcher so far reads 75 as "start the newest copy".
+// A deliberate quit under a launcher therefore uses exitQuitService (76), never 75 (quitExitCode).
+const relaunchExitCode = 75
+
+// quitCode is quitExitCode for this process.
+func quitCode() int {
+	return quitExitCode(runtime.GOOS, os.Getenv("OUTPOST_CHILD") == "1", os.Getenv("OUTPOST_SERVICE") == "1")
+}
+
+// childExitAction is what a Windows launcher does when its child exits with code: "quit" (stop, the
+// person or a refused start asked for it), "relaunch" (start the newest copy) or "fail".
+func childExitAction(code int) string {
+	switch code {
+	case exitQuitService:
+		return "quit"
+	case relaunchExitCode:
+		return "relaunch"
+	case 0:
+		return "done"
+	}
+	return "fail"
+}
+
+// quitExitCode is the exit code for a deliberate stop that must not be followed by a restart.
+// Under a Windows launcher or the Windows service (child) it is exitQuitService, because 75 means
+// "relaunch" there; a launcher from before this rule logs 76 and exits without restarting.
+// Everywhere else it is exitQuit, which installed systemd units name in RestartPreventExitStatus.
+func quitExitCode(goos string, child, service bool) int {
+	if service || (goos == "windows" && child) {
+		return exitQuitService
+	}
+	return exitQuit
+}
 
 func platformKey(goos, goarch string) string { return goos + "-" + goarch }
 
