@@ -7,7 +7,7 @@ manual: Go unit tests, and a tool that is run by hand (testing/mutate); nothing 
 ---
 Tests for the tests. `testing/mutate` breaks the code on purpose in about 66,000 small ways (a condition always true, a boundary moved by one, a check left out, a statement removed, an error swallowed), one at a time, and lists the breaks that no test notices. How to run it, and why only on a machine that can be thrown away, is in `testing/README.md` ("Mutation testing"). It is not part of CI.
 
-The first round (December 2026) tried about 9,400 breaks in the risky areas (sign-in and accounts, the link between controller and nodes, pooling, copies between nodes, updates and rollback, backups, certificates, the sandbox, local-only mode, encrypted chat caches) and 6,000 picked at random from everything. RESULTS
+The first round (December 2026) tried about 9,400 breaks in the risky areas (sign-in and accounts, the link between controller and nodes, pooling, copies between nodes, updates and rollback, backups, certificates, the sandbox, local-only mode, encrypted chat caches) and 6,000 picked at random from everything. Of the random ones, 45% were noticed before and 47% after: the new tests are aimed, not spread.
 
 New tests, by what would have gone wrong unseen:
 
