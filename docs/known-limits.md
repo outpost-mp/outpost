@@ -28,7 +28,8 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   **Calls at once** above 1. A node lending memory
   to a pool runs no model of its own.
 - Nodes need a current Outpost version for agent mode: update old nodes before using it with them.
-- Outpost installs Go, Chromium and OpenSCAD on Linux and Windows (64-bit Intel/AMD) nodes only; on a Mac or an Arm machine they are detected, not installed. The Chromium and OpenSCAD downloads come with no publisher checksum (see install.md). The installs and PowerShell test runs are untested on real Windows.
+- Outpost installs Go, Chromium and OpenSCAD on Linux and Windows (64-bit Intel/AMD) nodes only, and Node.js on Linux nodes only; on a Mac or an Arm machine they are detected, not installed. The Chromium and OpenSCAD downloads come with no publisher checksum (see install.md). The installs and PowerShell test runs are untested on real Windows.
+- MCP servers that are programs run on Linux nodes that can seal them off, never on the controller, Windows or macOS (see [Programs as connectors](chat-and-api.md#programs-as-connectors)). No published server has been started this way yet.
 - Screenshots need a Chromium or Chrome that can run headless on the node. A snap-packaged Chromium may not
   be able to read Outpost's work folder, and a screenshot over 1 MiB (a very tall page) is not collected.
 - Sandboxed commands on Linux see only a few named devices in `/dev`. GPU tests need the node's GPU devices listed in

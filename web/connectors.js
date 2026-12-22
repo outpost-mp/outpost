@@ -35,22 +35,25 @@ const cnBoxes = (host, k) => [...host.querySelectorAll('input')].filter((i) => k
 function cnRender() {
   const host = $('cn-list');
   if (!host) return;
+  if (typeof cpHead === 'function') cpHead();
   if (!cnAdmin.length) { host.innerHTML = '<p class="sub">No connectors yet.</p>'; return; }
   // What was typed in a connector and not saved yet stays; the rows themselves stay open by data-keep.
-  const typed = ['cnHval', 'cnCid', 'cnCsec'].flatMap((k) => cnBoxes(host, k).filter((i) => i.value !== i.defaultValue).map((i) => [k, i.dataset[k], i.value]));
+  const typed = ['cnHval', 'cnCid', 'cnCsec', 'cpSite'].flatMap((k) => cnBoxes(host, k).filter((i) => i.value !== i.defaultValue).map((i) => [k, i.dataset[k], i.value]));
   swapHTML(host, cnAdmin.map((x) => {
+    const p = x.local;
     const tools = (x.tools || []).map((t) => `<div class="cn-tool"><span class="cn-tname" title="${esc(t.description || '')}">${esc(t.name)}${t.read_only ? ' <span class="muted">· read-only hint</span>' : ''}${(x.changed || []).includes(t.name) ? ' <span class="cn-bad">· changed</span>' : ''}</span>
       <select data-cn-policy="${esc(x.id)}" data-tool="${esc(t.name)}" aria-label="Policy for ${esc(t.name)}">${CN_POLICY.map(([v, l]) => `<option value="${v}"${(x.policies[t.name] || 'ask') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`).join('');
-    return `<details class="cn-row" data-keep="cn-${esc(x.id)}"><summary><b>${esc(x.name)}</b> <span class="muted">${esc(x.url)}</span>
-      ${x.error ? `<span class="cn-bad">${esc(x.error)}</span>` : `<span class="muted">· ${x.tools.length} tool${x.tools.length === 1 ? '' : 's'}</span>`}${(x.changed || []).length ? ' <span class="cn-bad">· changed, review</span>' : ''}</summary>
+    return `<details class="cn-row" data-keep="cn-${esc(x.id)}"><summary><b>${esc(x.name)}</b> ${p ? cpWhere(p) : `<span class="muted">${esc(x.url)}</span>`}
+      ${p ? cpStatus(x) : x.error ? `<span class="cn-bad">${esc(x.error)}</span>` : `<span class="muted">· ${x.tools.length} tool${x.tools.length === 1 ? '' : 's'}</span>`}${(x.changed || []).length ? ' <span class="cn-bad">· changed, review</span>' : ''}</summary>
       ${(x.changed || []).length ? `<p class="sub">The server changed ${(x.changed || []).map(esc).join(', ')} since you last set ${(x.changed || []).length === 1 ? 'it' : 'them'}. ${(x.changed || []).length === 1 ? 'It asks' : 'They ask'} before every call until you choose a setting again; saved "Always allow" choices for ${(x.changed || []).length === 1 ? 'it are' : 'them are'} gone.</p>` : ''}
       ${x.warning ? `<p class="sub cn-bad">${esc(x.warning)}</p>` : ''}
+      ${p ? cpFacts(x) : ''}
       <label class="check"><input type="checkbox" data-cn-everyone="${esc(x.id)}"${x.everyone ? ' checked' : ''}> Everyone may use this connector (default: admins only)</label>
-      ${x.has_header ? `<p class="sub">Sends the header <code>${esc(x.header_name || '')}</code> (value hidden). Type a new one below to replace it.</p>` : ''}
+      ${p ? '' : `${x.has_header ? `<p class="sub">Sends the header <code>${esc(x.header_name || '')}</code> (value hidden). Type a new one below to replace it.</p>` : ''}
       <div class="btns u3"><input data-cn-hval="${esc(x.id)}" type="password" placeholder="${x.has_header ? 'New header value' : 'Header value'}" autocomplete="off" aria-label="Header value"><button type="button" data-cn-act="header" data-id="${esc(x.id)}">Save header</button></div>
-      ${cnOAuthHTML(x)}
-      <div class="cn-tools">${tools || '<p class="sub">The server listed no tools.</p>'}</div>
-      <div class="btns u3"><button type="button" data-cn-act="refresh" data-id="${esc(x.id)}">Refresh tools</button><button type="button" class="danger" data-cn-act="remove" data-id="${esc(x.id)}" data-name="${esc(x.name)}">Remove</button></div>
+      ${cnOAuthHTML(x)}`}
+      <div class="cn-tools">${tools || (p && p.state === 'installing' ? '' : '<p class="sub">The server listed no tools.</p>')}</div>
+      <div class="btns u3">${p && p.people ? `<button type="button" data-cp-act="stop" data-id="${esc(x.id)}">Stop now</button>` : ''}<button type="button" data-cn-act="refresh" data-id="${esc(x.id)}">Refresh tools</button><button type="button" class="danger" data-cn-act="remove" data-id="${esc(x.id)}" data-name="${esc(x.name)}">Remove</button></div>
     </details>`;
   }).join(''));
   for (const [k, id, v] of typed) { const i = cnBoxes(host, k).find((x) => x.dataset[k] === id); if (i) i.value = v; }
@@ -59,8 +62,9 @@ async function cnLoadAdmin() {
   if (!$('cn-list') || (typeof me !== 'undefined' && me && me.role && me.role !== 'admin')) return;
   try {
     const [list, st] = await Promise.all([api('/api/connectors'), api('/api/settings')]);
-    cnAdmin = list; cnOAuthOn = !!st.connector_oauth;
+    cnAdmin = list; cnOAuthOn = !!st.connector_oauth; cpOn = !!st.connector_programs;
     if ($('cn-oauth-on')) $('cn-oauth-on').checked = cnOAuthOn;
+    cpWait();
     cnRender();
   } catch (e) { /* not an admin, or none yet */ }
 }

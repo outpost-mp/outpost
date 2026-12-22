@@ -17,6 +17,7 @@ export OUTPOST_ANTHROPIC_URL=http://127.0.0.1:18700
 export OUTPOST_TEST_DDG=http://127.0.0.1:18700/ddg
 # the rig must not reach the real GitHub: on a runner with internet the controller would install the newest real llama.cpp and run it on the fake model file (chatpage.py then waited 60 s for an answer that never came); offline, as on the build box, it uses the stub archive
 export OUTPOST_GITHUB_API=http://127.0.0.1:1
+export OUTPOST_TEST_MCP=$RUN/mcp # stands in for npm and PyPI, filled by mcpprogram.py; the program still runs in a real sealed space
 export OUTPOST_NO_PYLIBS=1   # the rig never fetches the Excel and Word packages from the Python package index
 
 stop_claude() { # this rig's stub Claude only

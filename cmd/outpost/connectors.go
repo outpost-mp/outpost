@@ -604,7 +604,7 @@ func (c *Controller) handleDeleteConnector(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if node != "" {
-		c.mcpStopConn(id)
+		c.mcpGone(id)
 		c.mcpTidyNode(node)
 	}
 	c.pruneConnAllowed()

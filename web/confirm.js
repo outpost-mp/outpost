@@ -32,16 +32,17 @@ function askFinish(ok) {
   const done = askDone; askDone = null;
   askEl.classList.add('hidden');
   const input = askEl.querySelector('#ask-input'), val = input.value;
+  input.value = ''; // a secret must not stay in the page
   const back = done.back; if (back && document.contains(back) && back.focus) back.focus({ preventScroll: true });
   done.resolve(done.text ? (ok ? val : null) : ok);
 }
-function askShow({ title, body, yes, no, danger, text, value }) {
+function askShow({ title, body, yes, no, danger, text, value, secret }) {
   const el = askBuild();
   if (askDone) askFinish(false);
   const back = document.activeElement;
   el.querySelector('#ask-title').textContent = title;
   const b = el.querySelector('#ask-body'); b.textContent = body || ''; b.classList.toggle('hidden', !body);
-  const input = el.querySelector('#ask-input'); input.classList.toggle('hidden', !text); input.value = text ? (value || '') : '';
+  const input = el.querySelector('#ask-input'); input.classList.toggle('hidden', !text); input.type = secret ? 'password' : 'text'; input.value = text ? (value || '') : '';
   el.querySelector('#ask-no').textContent = no || 'Cancel';
   const y = el.querySelector('#ask-yes'); y.textContent = yes; y.classList.toggle('danger', !!danger); y.classList.toggle('primary', !danger);
   el.classList.remove('hidden');
@@ -59,5 +60,5 @@ function askConfirm(message, opts = {}) {
   return askShow({ title, body, yes: opts.ok || yes, danger: opts.danger ?? danger });
 }
 function askText(message, value = '', opts = {}) {
-  return askShow({ title: message, body: opts.body || '', yes: opts.ok || 'Save', no: opts.no, text: true, value });
+  return askShow({ title: message, body: opts.body || '', yes: opts.ok || 'Save', no: opts.no, text: true, value, secret: opts.secret });
 }

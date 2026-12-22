@@ -276,7 +276,7 @@ document.addEventListener('click', (e) => {
   closeNodeDrawer();
 });
 
-const toolName = (k) => ({ go: 'Go', chromium: 'Chromium', openscad: 'OpenSCAD' }[k] || k);
+const toolName = (k) => ({ go: 'Go', chromium: 'Chromium', openscad: 'OpenSCAD', uv: 'uv', node: 'Node.js' }[k] || k);
 const recHidden = {};
 // "No node has X" notices with a recommended node and one Install button (controller_toolinstall.go).
 function toolRecBanners() {
@@ -731,7 +731,7 @@ function toolsBox(n) {
   if (!n.exec_enabled || !h.shell) return n.exec_enabled ? '<div class="sub u17">Tools: unknown until the node updates</div>' : '';
   const tools = h.tools || [];
   const chips = tools.map((t) => `<span class="tag" title="${esc(t.path || '')}${t.managed ? ' (installed by Outpost)' : ''}">${esc(t.name)}${t.version ? ' ' + esc(t.version) : ''}</span>`).join(' ');
-  const links = n.online ? ['go', 'chromium', 'openscad'].map((k) => {
+  const links = n.online ? ['go', 'chromium', 'openscad', ...(h.os === 'linux' ? ['node'] : [])].map((k) => {
     const t = tools.find((x) => x.name === k);
     if (t && !t.managed) return '';  // found on the system: detected, never touched
     return t ? `<a href="#" data-act="install-tool" data-tool="${k}" data-id="${n.id}">Reinstall ${toolName(k)}</a> <a href="#" data-act="remove-tool" data-tool="${k}" data-id="${n.id}">Remove</a>`
