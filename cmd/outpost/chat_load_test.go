@@ -112,3 +112,24 @@ func TestLoadCommandRunsInTheBackground(t *testing.T) {
 		t.Fatalf("answer: %+v", m)
 	}
 }
+
+// D2-4: helper models in the catalog (embedding, speech, reranker, decision) cannot write text, so a chat
+// request to load one by its ID or label finds nothing.
+func TestFindLoadModelSkipsHelperCatalogModels(t *testing.T) {
+	c := switchCtl(bigCPU(), "")
+	n := 0
+	for _, e := range catalogNow() {
+		if !(e.Embedding || e.Speech || e.Rerank || e.Decision) {
+			continue
+		}
+		n++
+		for _, name := range []string{e.ID, e.Label} {
+			if pk, _ := c.findLoadModel(name); pk != nil {
+				t.Errorf("%q can be loaded as a chat model: %+v", name, pk)
+			}
+		}
+	}
+	if pk, _ := c.findLoadModel("nemotron-3.5-decision-8b-q4"); pk != nil || n == 0 {
+		t.Fatalf("decision model offered (%+v), or no helper model in the catalog (%d)", pk, n)
+	}
+}

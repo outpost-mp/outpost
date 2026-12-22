@@ -606,7 +606,7 @@ func (c *Controller) findLoadModel(name string) (*loadPick, string) {
 	var hits []CatalogEntry
 	c.mu.Lock()
 	for _, e := range catalogNow() {
-		if e.Embedding || e.Speech || e.Rerank {
+		if e.Embedding || e.Speech || e.Rerank || e.Decision {
 			continue
 		}
 		if lm := c.models[e.ID]; lm != nil && lm.Status != "failed" {
