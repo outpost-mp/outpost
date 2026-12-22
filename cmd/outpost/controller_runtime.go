@@ -266,6 +266,7 @@ func (c *Controller) latestReleases(ctx context.Context, force bool) ([]ghReleas
 }
 
 // releaseByTag fetches one release, for a pinned build that has scrolled out of the recent list.
+// The error is errNoRelease when GitHub says that there is none.
 func (c *Controller) releaseByTag(ctx context.Context, repo, tag string) (ghRelease, error) {
 	req, _ := http.NewRequestWithContext(ctx, "GET", c.ghAPIBase()+"/repos/"+repo+"/releases/tags/"+url.PathEscape(tag), nil)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -276,7 +277,7 @@ func (c *Controller) releaseByTag(ctx context.Context, repo, tag string) (ghRele
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 404 {
-		return ghRelease{}, fmt.Errorf("%s has no release %s", repo, tag)
+		return ghRelease{}, fmt.Errorf("%s has %w %s", repo, errNoRelease, tag)
 	}
 	if resp.StatusCode != 200 {
 		return ghRelease{}, fmt.Errorf("GitHub: %s", resp.Status)
@@ -466,6 +467,8 @@ func commonBuild(rels []ghRelease, variants []string) string {
 	return ""
 }
 
+var errNoRelease = errors.New("no release")
+
 // noBuildError says that a llama.cpp release has no file for a variant.
 type noBuildError struct{ build, variant string }
 
@@ -517,13 +520,15 @@ func (c *Controller) ensureRuntimeBuild(ctx context.Context, variant, wantBuild 
 		build = wantBuild
 		name, url, size = assetFor(rels, variant, wantBuild)
 		if name == "" { // an older tag than the recent list reaches: ask for it by name
+			from, tag := repo, wantBuild
 			if isCompatVariant(variant) {
-				if r, err := c.releaseByTag(ctx, compatRepo(), compatTagPrefix+wantBuild); err == nil {
-					rels = []ghRelease{{TagName: wantBuild, Assets: r.Assets}}
-				}
-			} else if r, err := c.releaseByTag(ctx, repo, wantBuild); err == nil {
-				rels = append(append([]ghRelease(nil), rels...), r)
+				from, tag = compatRepo(), compatTagPrefix+wantBuild
 			}
+			r, err := c.releaseByTag(ctx, from, tag)
+			if err != nil && !errors.Is(err, errNoRelease) {
+				return nil, fmt.Errorf("looking up llama.cpp %s: %w", wantBuild, err)
+			}
+			rels = []ghRelease{{TagName: wantBuild, Assets: r.Assets}}
 			name, url, size = assetFor(rels, variant, wantBuild)
 		}
 		if name == "" {

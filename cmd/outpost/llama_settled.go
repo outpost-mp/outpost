@@ -259,6 +259,13 @@ func (c *Controller) settledTarget(ctx context.Context, id, variant, cur string)
 	defer rc.stMu.Unlock()
 	st := c.settledLockedLoad().track(variant)
 	repaired := repair && st.dropCompatTag(rels, have)
+	if isCompatVariant(variant) && st.Failed[newest] != "" {
+		// Compatible builds are few: take the newest one that has not failed, when there is one.
+		ok := slices.DeleteFunc(slices.Clone(rels), func(r ghRelease) bool { return st.Failed[r.TagName] != "" })
+		if b, _, _, _ := newestAsset(ok, variant); b != "" {
+			newest = b
+		}
+	}
 	was := st.Trial
 	target, changed := st.decide(time.Now(), id, newest, have)
 	if changed || repaired {
@@ -321,12 +328,22 @@ func (c *Controller) settledFailed(variant, build string) bool {
 	return c.settledLockedLoad().track(variant).Failed[build] != ""
 }
 
-// settledFailNode drops variant's trial when the node it runs on could not install or load it.
-func (c *Controller) settledFailNode(id, variant, why string) {
+// settledFailNode drops variant's trial when the node it runs on could not install or load it. A compatible build
+// that was settled without a trial, because no node had one yet, is given up too when it (tried) does not run.
+func (c *Controller) settledFailNode(id, variant, tried, why string) {
+	have := c.nodeBuilds(variant)
 	rc := c.rtCache
 	rc.stMu.Lock()
 	st := c.settledLockedLoad().track(variant)
 	build := st.Trial
+	if build == "" && isCompatVariant(variant) && tried != "" && tried == st.Build && !slices.Contains(have, tried) {
+		st.fail(tried, why)
+		st.Build, st.Since = "", time.Time{}
+		c.settledSaveLocked()
+		rc.stMu.Unlock()
+		log.Printf("llama.cpp %s does not run on a node that needs %s: %s; it is not used there again while another build exists", tried, variant, why)
+		return
+	}
 	if build == "" || st.TrialNode != id {
 		rc.stMu.Unlock()
 		return
@@ -388,7 +405,7 @@ func (c *Controller) proveTrial(id string) {
 		if hb == nil || !hb.InferenceRdy || hb.LoadedModel == "" {
 			return // the model was unloaded or the node went away meanwhile: not the build's fault, the trial stays open
 		}
-		c.settledFailNode(id, variant, "a short model call failed: "+err.Error())
+		c.settledFailNode(id, variant, trial, "a short model call failed: "+err.Error())
 		return
 	}
 	label := c.nodeLabel(id) // before the settled lock, as in settledTarget
@@ -447,25 +464,34 @@ func (c *Controller) settledAction(action string) error {
 	rc.stMu.Lock()
 	defer rc.stMu.Unlock()
 	st := c.settledLockedLoad()
+	// The compatible builds move by the same buttons, also when the shared build has nothing to do.
+	moved := false
+	for _, own := range st.Compat {
+		switch {
+		case action == "update" && own.Trial == "":
+			own.Force, moved = true, true
+		case action == "promote" && own.Trial != "" && !own.Proven.IsZero():
+			own.settle(time.Now())
+			moved = true
+		}
+	}
 	switch action {
 	case "update":
+		if st.Trial != "" && moved {
+			break
+		}
 		if st.Trial != "" {
 			return fmt.Errorf("llama.cpp %s is already on trial", st.Trial)
 		}
 		st.Force = true
-		for _, own := range st.Compat {
-			own.Force = own.Trial == ""
-		}
 	case "promote":
+		if moved && (st.Trial == "" || st.Proven.IsZero()) {
+			break
+		}
 		if st.Trial == "" || st.Proven.IsZero() {
 			return fmt.Errorf("no trial build has proven itself yet")
 		}
 		st.settle(time.Now())
-		for _, own := range st.Compat {
-			if own.Trial != "" && !own.Proven.IsZero() {
-				own.settle(time.Now())
-			}
-		}
 	default:
 		return fmt.Errorf("unknown action")
 	}

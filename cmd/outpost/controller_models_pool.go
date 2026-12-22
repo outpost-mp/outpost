@@ -32,7 +32,7 @@ func (c *Controller) installRuntimeOn(ctx context.Context, id, build string) err
 	if !offline && errors.As(err, &refused) {
 		// When this node was trying a newer build, the trial is over. Only when the node had the build
 		// and it did not run there: a download that failed says nothing about the build.
-		c.settledFailNode(id, refused.variant, err.Error())
+		c.settledFailNode(id, refused.variant, refused.build, err.Error())
 	}
 	c.mu.Lock()
 	var have *RuntimeInfo
@@ -54,7 +54,7 @@ func (c *Controller) installRuntimeOn(ctx context.Context, id, build string) err
 // not install or start there. A fetch or transfer that failed is not one.
 type buildRefused struct {
 	error
-	variant string
+	variant, build string
 }
 
 func (b *buildRefused) Unwrap() error { return b.error }
@@ -72,10 +72,10 @@ func nodeRefusedBuild(err error) bool {
 }
 
 func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (err error) {
-	refused, variant := false, ""
+	refused, variant, tried := false, "", ""
 	defer func() {
 		if err != nil && refused {
-			err = &buildRefused{err, variant}
+			err = &buildRefused{err, variant, tried}
 		}
 	}()
 	c.mu.Lock()
@@ -122,6 +122,10 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 		build = pick()
 	}
 	for attempt := 0; ; attempt++ {
+		refused = false
+		if on := hello.Runtime.buildOn(variant); on != "" && on == build && c.runtimeBlocked(id, variant, build) == "" {
+			return nil // it runs this build already: nothing to look up or fetch
+		}
 		c.setNodeOp(id, OpStatus{Op: "runtime", Target: variant, State: "preparing"})
 		rt, err := c.ensureRuntimeBuild(ctx, variant, build)
 		if err != nil && variant == "macos-x64-compat-metal" {
@@ -196,7 +200,7 @@ func (c *Controller) installRuntimeTry(ctx context.Context, id, build string) (e
 			// self-check refused it, which leaves the node on the build it had). Do not
 			// fetch and try the same build again before every load for the next hour.
 			c.setRuntimeBlocked(id, variant, rt.Build, fmt.Sprintf("llama.cpp %s did not run on %s: %v", rt.Build, c.nodeLabel(id), err))
-			refused = ctx.Err() == nil && nodeRefusedBuild(err)
+			refused, tried = ctx.Err() == nil && nodeRefusedBuild(err), rt.Build
 		}
 		if explicit || attempt >= 8 || !strings.HasPrefix(err.Error(), glibcTooOldMarker) {
 			return fmt.Errorf("installing llama.cpp on %s: %w", c.nodeLabel(id), err)
@@ -331,8 +335,19 @@ func (c *Controller) compatPoolBuild(ctx context.Context, rels []ghRelease, vari
 		}
 		return b, nil
 	}
-	if sb := c.settledPoolBuild(variants[0], rels, b); sb != "" && c.releaseHasAll(ctx, rels, variants, sb, b == "") {
-		return sb, nil
+	// Variants can be settled on different builds: the newest of them that suits all.
+	var settled []string
+	for _, v := range variants {
+		if sb := c.settledPoolBuild(v, rels, ""); sb != "" && !slices.Contains(settled, sb) {
+			settled = append(settled, sb)
+		}
+	}
+	for len(settled) > 0 {
+		sb := highestBuild(settled)
+		if !slices.ContainsFunc(variants, func(v string) bool { return c.settledFailed(v, sb) }) && c.releaseHasAll(ctx, rels, variants, sb, b == "") {
+			return sb, nil
+		}
+		settled = slices.DeleteFunc(settled, func(s string) bool { return s == sb })
 	}
 	if b == "" {
 		return "", fmt.Errorf("no compatible llama.cpp build is published for all of: %s", strings.Join(variants, ", "))

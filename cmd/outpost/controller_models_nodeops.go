@@ -494,7 +494,7 @@ func (c *Controller) rollBackRuntime(ctx context.Context, id string, nc *nodeCon
 	label := c.nodeLabel(id)
 	log.Printf("%s: %s did not load on llama.cpp %s (%v); going back to %s", label, ml.Name, f.build, loadErr, f.prev)
 	c.setRuntimeBlocked(id, f.variant, f.build, fmt.Sprintf("llama.cpp %s did not load %s on %s, so the node went back to %s", f.build, ml.Name, label, f.prev))
-	c.settledFailNode(id, f.variant, fmt.Sprintf("it did not load %s on %s", ml.Name, label))
+	c.settledFailNode(id, f.variant, f.build, fmt.Sprintf("it did not load %s on %s", ml.Name, label))
 	if err := c.installRuntimeTry(ctx, id, f.prev); err != nil {
 		log.Printf("%s: could not go back to llama.cpp %s: %v", label, f.prev, err)
 		return false
