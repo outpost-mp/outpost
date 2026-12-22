@@ -131,25 +131,28 @@ func TestXLSXStreamingMatchesStructDecode(t *testing.T) {
 	}
 }
 
-// peakHeapMB runs f and returns how many megabytes the live heap grew by at its highest point while f ran
-// (sampled every millisecond). Unlike allocMB it does not count short-lived garbage, which a token decoder makes
-// a lot of.
+// peakHeapMB runs f and returns how many megabytes the live heap grew by at its highest point while f ran.
+// A second goroutine collects garbage over and over and reads the heap after each collection, so what is counted
+// is what f still holds, not the short-lived garbage a token decoder makes a lot of, and not garbage that other
+// tests left waiting for the next collection.
 func peakHeapMB(f func()) int {
-	runtime.GC()
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	base, peak := m.HeapAlloc, m.HeapAlloc
+	live := func() uint64 {
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	base := live()
+	peak := base
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		var m runtime.MemStats
 		for {
 			select {
 			case <-stop:
 				return
-			case <-time.After(time.Millisecond):
-				runtime.ReadMemStats(&m)
-				peak = max(peak, m.HeapAlloc)
+			case <-time.After(5 * time.Millisecond):
+				peak = max(peak, live())
 			}
 		}
 	}()
@@ -174,6 +177,7 @@ func TestXLSXHostileSheetStaysSmall(t *testing.T) {
 		xlsxPartsRead.Store(0)
 		start := time.Now()
 		mb := peakHeapMB(func() { text, _, err = xlsxText(data) })
+		t.Logf("%s: the live heap grew by %d MB for a part of %d MB", name, mb, len(sheet)>>20)
 		if err != nil || mb > 48 || time.Since(start) > 30*time.Second {
 			t.Errorf("%s: %v, the heap grew by %d MB for a part of %d MB, %v", name, err, mb, len(sheet)>>20, time.Since(start))
 		}
