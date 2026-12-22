@@ -156,6 +156,11 @@ const unitFormatMark = "# Outpost controller unit, format 2."
 // otherwise made on first use by whoever uses the GPU first, which the confined controller may no longer do.
 const nvidiaPreStart = "ExecStartPre=+-/usr/bin/nvidia-modprobe -u -c=0\n"
 
+// nodeGroups gives the node its own part of the cgroup tree, so that it can limit the memory and the number of
+// processes of a program in a sealed space (internal/sandbox, sealed_cgroup_linux.go). OOMPolicy keeps the node
+// running when the kernel ends such a program; without it systemd would stop the whole service.
+const nodeGroups = "Delegate=memory pids cpu\nDelegateSubgroup=node\nOOMPolicy=continue\n"
+
 // unitOpts are the parts of a unit that are not the same for every install.
 type unitOpts struct {
 	Unconfined bool     // controller only: this machine cannot set the confinement up (confinementWorks)
@@ -208,6 +213,9 @@ func unitTextWith(role, description, userName, home string, execArgs []string, o
 			fmt.Fprintf(&b, "ReadWritePaths=%s\n", unitPathValue(w, true))
 		}
 		b.WriteString(nvidiaPreStart)
+	}
+	if role == "node" {
+		b.WriteString(nodeGroups)
 	}
 	// Exit code 75 is a deliberate quit from the tray icon: stay stopped.
 	fmt.Fprintf(&b, "ExecStart=%s\nRestart=always\nRestartSec=3\nRestartPreventExitStatus=%d\n\n[Install]\nWantedBy=multi-user.target\n", strings.Join(parts, " "), exitQuit)

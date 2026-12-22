@@ -227,6 +227,9 @@ func RunChild(args []string) {
 		}
 		os.Exit(0)
 	}
+	if len(args) == 1 && strings.HasPrefix(args[0], "--sealed-") {
+		runSealed(args[0])
+	}
 	if len(args) > 0 && args[0] == netLockFlag {
 		runNetLockChild(args[1:])
 		return
