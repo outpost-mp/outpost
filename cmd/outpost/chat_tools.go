@@ -438,13 +438,17 @@ func (c *Controller) chatWithToolset(ctx context.Context, infer inferFn, hist []
 			case i >= maxChatToolCalls:
 			case call.Function.Name == toolScript && known[toolScript]:
 				// chat_script.go: the script's calls go through dispatch, the same path as a direct call.
-				res, noted = c.runToolScript(ctx, script, call.Function.Arguments, scriptTools(), ts.cluster.scriptAlias, capChars, dispatch)
-				st.runs++
-				if chip := "Ran a script (" + countOf(len(noted), "tool call") + ")"; ts.project != nil {
+				// Its chip goes first: an answer shows a set number of chips, and this one must not be the one left out.
+				if chip := "Ran a script"; ts.project != nil {
 					ts.project.note(chip)
 				} else if ts.cluster != nil {
 					ts.cluster.note(chip)
 				}
+				outside := func() bool {
+					return st.tainted() || projectCtxFrom(ctx).tainted() || (ts.cluster != nil && ts.cluster.isTainted())
+				}
+				res, noted = c.runToolScript(ctx, script, call.Function.Arguments, scriptTools(), ts.cluster.scriptAlias, outside, capChars, dispatch)
+				st.runs++
 			default:
 				res = dispatch(call, capChars)
 			}

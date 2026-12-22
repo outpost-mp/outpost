@@ -1,7 +1,7 @@
 # Scripts that call several tools (tool_script): in a project conversation the model (the fake llama-server)
 # sends one script that searches and reads a file; the answer carries what the script printed and the
 # details list each tool the script used plus "Ran a script". Run after `sh testing/e2e/run.sh up`.
-import asyncio, json, os, ssl, urllib.request, http.cookiejar
+import asyncio, json, os, ssl, time, urllib.request, http.cookiejar
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/toolscript/"
 os.makedirs(S, exist_ok=True)
@@ -18,12 +18,28 @@ def api(path, body=None, method=None):
     r = urllib.request.Request(U + path, data=data, method=method or ("POST" if data else "GET"), headers={"content-type": "application/json"})
     return json.loads(op.open(r).read() or b"null")
 
+used = []  # the node whose context this check changed
+
+def load(node, ctx):
+    # load the rig's model with this context and wait until the node reports it
+    api("/api/nodes/" + node + "/load", {"name": "tiny-test", "ctx": ctx})
+    end, steady = time.time() + 40, 0
+    while time.time() < end:
+        n = [x for x in api("/api/state")["nodes"] if x["id"] == node][0]
+        hb = n.get("heartbeat") or {}
+        ready = (n.get("load_prefs") or {}).get("ctx") == ctx and hb.get("loaded_model") and hb.get("inference_ready")
+        steady = steady + 1 if ready else 0
+        if steady >= 6:  # ready for three seconds: the reload is over, not about to start
+            return
+        time.sleep(0.5)
+    raise AssertionError("the model did not load with a context of %d" % ctx)
+
 async def main():
     api("/api/login", {"password": pw})
     node = [n for n in api("/api/state")["nodes"] if n.get("online")][0]["id"]
     # the rig loads its model with a 4,096-token context; scripts are offered from 6,000 up
-    api("/api/nodes/" + node + "/load", {"name": "tiny-test", "ctx": 8192})
-    await asyncio.sleep(4)
+    used.append(node)
+    load(node, 8192)
     p = api("/api/projects", {"name": "Script counter"})
     api("/api/projects/" + p["id"], {"planner": "node:" + node})
     repo = None
@@ -52,7 +68,7 @@ async def main():
         assert "The script says: 3 lines mention count_words" in text and "def count_words(text):" in text, text
         await answer_details(pg)
         chips = await pg.locator(".pj-read").all_inner_texts()
-        assert chips == ['Searched "count_words"', "Read wordcount/core.py 1-1", "Ran a script (2 tool calls)"], chips
+        assert chips == ["Ran a script", 'Searched "count_words"', "Read wordcount/core.py 1-1"], chips
         await pg.screenshot(path=S + "answer.png")
         await ctx.close()
         await b.close()
@@ -64,9 +80,8 @@ async def main():
 def restore():
     # put the rig's model back on its usual context, also after a failed check
     try:
-        for n in api("/api/state")["nodes"]:
-            if n.get("online"):
-                api("/api/nodes/" + n["id"] + "/load", {"name": "tiny-test", "ctx": 4096})
+        for node in used:
+            load(node, 4096)
     except Exception as e:
         print("could not restore the context:", e)
 

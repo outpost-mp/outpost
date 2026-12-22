@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // scriptFixture is an admin chat with the stub connector on, the kind of chat tool_script is offered in.
@@ -143,7 +144,7 @@ func TestScriptClusterActionAsks(t *testing.T) {
 	if changed || !strings.Contains(res[0], "did not approve") {
 		t.Fatalf("declined unload: changed=%v %q", changed, res[0])
 	}
-	if n := strings.Join(ct.allNotes(), "; "); !strings.Contains(n, "Ran a script (1 tool call)") {
+	if n := strings.Join(ct.allNotes(), "; "); !strings.Contains(n, "Ran a script") {
 		t.Fatalf("chips: %s", n)
 	}
 }
@@ -164,11 +165,17 @@ func TestScriptOutsideTextCountsBetweenItsCalls(t *testing.T) {
 	postConn(t, c, "/api/connectors/"+id, `{"policies":{"echo":"always"}}`)
 	_, ctx = mk()
 	card := answerCard(t, c, a, "no")
-	res = runScripts(t, c, ctx, "a = mcp_home_tools_echo(text='1')\nb = mcp_home_tools_echo(text='2')\nprint('first:', a)\nprint('second:', b)")
+	// The "no" ends the script: the third call never asks, and the model is told what ran and what did not.
+	res = runScripts(t, c, ctx, "a = mcp_home_tools_echo(text='1')\nprint('first:', 'echo: 1' in a)\nb = mcp_home_tools_echo(text='2')\nprint('second:', b)\nmcp_home_tools_echo(text='3')")
 	if got := <-card; !strings.Contains(got, "Use echo on Home Tools?") {
 		t.Fatalf("card: %q", got)
 	}
-	if s.calls != 1 || !strings.Contains(res[0], "first: Result from the outside server") || !strings.Contains(res[0], "second: "+actionDeclined) {
+	for _, want := range []string{"stopped at its call to mcp_home_tools_echo", actionDeclined, "ran before that and are not undone: mcp_home_tools_echo.", "Printed before it stopped:\n" + scriptOutsideNote + "first: True"} {
+		if !strings.Contains(res[0], want) {
+			t.Errorf("declined in a script: %q lacks %q", res[0], want)
+		}
+	}
+	if s.calls != 1 || strings.Contains(res[0], "second:") {
 		t.Fatalf("the second call of a tool that can change things: %d calls, %q", s.calls, res[0])
 	}
 	// An answer that read the web first: the card shows whatever the policy.
@@ -224,12 +231,12 @@ func TestScriptNeverRunsCodeOrItself(t *testing.T) {
 	var ran []string
 	dispatch := func(call WireToolCall, _ int) string { ran = append(ran, call.Function.Name); return "ok" }
 	for _, src := range []string{`run_code(language="python", code="1")`, `call("run_code", code="1")`, `tool_script(script="1")`, `call("tool_script", script="1")`} {
-		text, _ := c.runToolScript(context.Background(), &scriptRun{}, scriptJSON(src), tools, nil, 4000, dispatch)
+		text, _ := c.runToolScript(context.Background(), &scriptRun{}, scriptJSON(src), tools, nil, nil, 4000, dispatch)
 		if len(ran) != 0 || !strings.Contains(text, "Error") {
 			t.Fatalf("%s reached dispatch (%v): %q", src, ran, text)
 		}
 	}
-	if text, called := c.runToolScript(context.Background(), &scriptRun{}, `{"script":"print(cluster_status())"}`, tools, nil, 4000, dispatch); text != "ok" || len(called) != 1 || len(ran) != 1 {
+	if text, called := c.runToolScript(context.Background(), &scriptRun{}, `{"script":"print(cluster_status())"}`, tools, nil, nil, 4000, dispatch); text != "ok" || len(called) != 1 || len(ran) != 1 {
 		t.Fatalf("allowed call: %q %v %v", text, called, ran)
 	}
 }
@@ -274,11 +281,55 @@ func TestScriptKeepsLongResultsOutOfTheContext(t *testing.T) {
 	res := runScripts(t, c, ctx,
 		"r = mcp_home_tools_echo(text='x' * 30000)\nprint(len(str(r)) > 30000, 'cut' in str(r)[-200:])",
 		"print(mcp_home_tools_echo(text='y' * 30000))")
-	if res[0] != "True False" {
+	if res[0] != scriptOutsideNote+"True False" { // the label a connector puts on its result, which the script did not print
+
 		t.Fatalf("the script did not get the whole result: %q", res[0])
 	}
 	if len(res[1]) > 8000 || !strings.Contains(res[1], "print less") {
 		t.Fatalf("printed text was not cut for the model: %d characters", len(res[1]))
+	}
+}
+
+// A connector's tool cannot be reached under the name of one of Outpost's own tools that the chat lacks.
+func TestScriptAliasNeverTakesABuiltInName(t *testing.T) {
+	c, _, _ := clusterFixture(t)
+	tools := []agentTool{{Name: "mcp_x_load_model"}, {Name: "mcp_x_run_code"}, {Name: "mcp_x_find"}, clusterToolDefs["cluster_status"]}
+	alias := func(n string) string { return strings.TrimPrefix(n, "mcp_x_") }
+	var ran []string
+	dispatch := func(call WireToolCall, _ int) string { ran = append(ran, call.Function.Name); return "ok" }
+	for _, src := range []string{`load_model(model="m")`, `run_code(code="1")`, `call("load_model")`} {
+		if text, _ := c.runToolScript(context.Background(), &scriptRun{}, scriptJSON(src), tools, alias, nil, 4000, dispatch); len(ran) != 0 || !strings.Contains(text, "Error") {
+			t.Fatalf("%s reached %v: %q", src, ran, text)
+		}
+	}
+	if text, _ := c.runToolScript(context.Background(), &scriptRun{}, scriptJSON(`print(find())`), tools, alias, nil, 4000, dispatch); text != "ok" || len(ran) != 1 || ran[0] != "mcp_x_find" {
+		t.Fatalf("a plain short name: %q %v", text, ran)
+	}
+}
+
+// Scripts share one answer's time, an error is cut like any result, and a script that will not stop is ended.
+func TestScriptTimeAndErrorBounds(t *testing.T) {
+	c, _, _ := clusterFixture(t)
+	tools := []agentTool{clusterToolDefs["cluster_status"], clusterToolDefs["list_tasks"]}
+	dispatch := func(WireToolCall, int) string { return "ok" }
+	sr := &scriptRun{compute: scriptComputePerReply - 500*time.Millisecond}
+	start := time.Now()
+	text, _ := c.runToolScript(context.Background(), sr, scriptJSON("a = 'x'\nb = 'x'\nfor i in range(9):\n    a = [a] * 30\n    b = [b] * 30\nprint(a == b)"), tools, nil, nil, 4000, dispatch)
+	if !strings.Contains(text, "ran too long") || time.Since(start) > 8*time.Second {
+		t.Fatalf("after %v: %q", time.Since(start), text)
+	}
+	if text, _ := c.runToolScript(context.Background(), sr, scriptJSON("print(1)"), tools, nil, nil, 4000, dispatch); !strings.Contains(text, "as long as one answer allows") {
+		t.Fatalf("time for the answer is used up, yet: %q", text)
+	}
+	text, _ = c.runToolScript(context.Background(), &scriptRun{}, scriptJSON("x = {'"+strings.Repeat("k", 7000)+"': 1}\nprint(x['nope'])"), tools, nil, nil, 4000, dispatch)
+	if len(text) > 3000 || !strings.Contains(text, "Error") {
+		t.Fatalf("error text of %d characters: %.200q", len(text), text)
+	}
+	old := scriptChildArgv
+	scriptChildArgv = func() []string { return nil }
+	defer func() { scriptChildArgv = old }()
+	if text, _ := c.runToolScript(context.Background(), &scriptRun{}, scriptJSON("print(1)"), tools, nil, nil, 4000, dispatch); !strings.Contains(text, "cannot be run here") {
+		t.Fatalf("no child, yet: %q", text)
 	}
 }
 

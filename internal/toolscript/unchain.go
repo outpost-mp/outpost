@@ -109,13 +109,16 @@ func unchain(src string) string {
 	if !strings.ContainsAny(src, "<>=") {
 		return src
 	}
+	// A region is one run of code a chain can sit in. open: it begins at the start of a line, so its real
+	// start is its first token. Text put in before the indentation would move the statement out of its block.
 	type region struct {
 		start int
+		open  bool
 		ops   []pyTok
 	}
 	var ins []insertion
 	key := 0
-	stack := []*region{{}}
+	stack := []*region{{open: true}}
 	finish := func(end int) {
 		depth := len(stack) - 1
 		r := stack[depth]
@@ -134,6 +137,10 @@ func unchain(src string) string {
 	}
 	for _, t := range pyTokens(src) {
 		top := stack[len(stack)-1]
+		lineEnd := t.kind == 'c' || t.kind == 'l'
+		if top.open && !lineEnd {
+			top.start, top.open = t.start, false
+		}
 		switch {
 		case t.kind == '(':
 			stack = append(stack, &region{start: t.end})
@@ -146,7 +153,7 @@ func unchain(src string) string {
 			}
 		case t.kind == 'c', t.kind == 'l' && len(stack) == 1, (t.kind == 'w' || t.kind == 'o') && chainEnds[t.text]:
 			finish(t.start)
-			*top = region{start: t.end}
+			*top = region{start: t.end, open: lineEnd}
 		case t.kind == 'o' && compareOps[t.text]:
 			top.ops = append(top.ops, t)
 		}

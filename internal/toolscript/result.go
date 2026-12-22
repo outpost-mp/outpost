@@ -7,13 +7,14 @@ import (
 	"github.com/canonical/starlark/starlark"
 )
 
-// A toolResult is what a tool call returns inside a script. Tools return text, but a model that sees
-// get_issue(number=3) writes issue["title"] as often as json.loads(issue)["title"], so the value is
-// both: it is the text (print, str(), slices, string methods, "word" in result), and when the text holds
-// JSON it also answers like the parsed data (result["title"], result[0], for x in result, .get, .items).
+// A tool call returns its text. Most results are plain text and come back as a plain string, with
+// everything a string can do. A result that holds JSON comes back as a toolResult: a model that sees
+// get_issue(number=3) writes issue["title"] as often as json.loads(issue)["title"], so that value answers
+// like the parsed data (result["title"], result[0], for x in result, .get, .items, "key" in result) and
+// still prints, and passes on to another tool, as the text it was.
 type toolResult struct {
 	text string
-	data starlark.Value // *starlark.Dict or *starlark.List when the text holds JSON, else nil
+	data starlark.Value // *starlark.Dict or *starlark.List
 }
 
 var (
@@ -25,7 +26,7 @@ var (
 
 // newToolResult wraps text. JSON is looked for only where a tool would put it: the whole text, or the
 // text after a first line of words.
-func newToolResult(th *starlark.Thread, dec *starlark.Builtin, text string) *toolResult {
+func newToolResult(th *starlark.Thread, dec *starlark.Builtin, text string) starlark.Value {
 	r := &toolResult{text: text}
 	t := strings.TrimSpace(text)
 	cand := ""
@@ -40,15 +41,16 @@ func newToolResult(th *starlark.Thread, dec *starlark.Builtin, text string) *too
 		}
 	}
 	if cand == "" {
-		return r
+		return starlark.String(text)
 	}
 	if v, err := starlark.Call(th, dec, starlark.Tuple{starlark.String(cand)}, nil); err == nil {
 		switch v.(type) {
 		case *starlark.Dict, *starlark.List:
 			r.data = v
+			return r
 		}
 	}
-	return r
+	return starlark.String(text)
 }
 
 func (r *toolResult) String() string        { return r.text }
@@ -115,32 +117,33 @@ func (r *toolResult) SafeGet(th *starlark.Thread, k starlark.Value) (starlark.Va
 			return v, found, err
 		}
 	}
+	if l, ok := r.data.(*starlark.List); ok {
+		for i := 0; i < l.Len(); i++ { // "open" in result: is it one of the items
+			a, aok := starlark.AsString(l.Index(i))
+			b, bok := starlark.AsString(k)
+			if aok && bok && a == b {
+				return starlark.None, true, nil
+			}
+		}
+		if s, isStr := starlark.AsString(k); isStr {
+			// an error is "not found" to `in` and the message to result["key"]
+			return nil, false, fmt.Errorf("the result is a list, so it has no key %q. Loop over it, or take an item with result[0]. To look for a word in its text, use %q in str(result)", clip(s, 80), clip(s, 80))
+		}
+		return nil, false, nil
+	}
 	s, isStr := starlark.AsString(k)
 	if !isStr {
 		return nil, false, nil
 	}
-	if d, ok := r.data.(*starlark.Dict); ok { // result["missing"]: say what is there
-		if strings.Contains(r.text, s) {
-			return starlark.None, true, nil // "word" in result: the text has it, though no key is named so
-		}
-		var keys []string
+	var keys []string
+	if d, ok := r.data.(*starlark.Dict); ok {
 		for _, kv := range d.Keys() {
 			if ks, ok := starlark.AsString(kv); ok && len(keys) < 30 {
-				keys = append(keys, ks)
+				keys = append(keys, clip(ks, 40))
 			}
 		}
-		return nil, false, fmt.Errorf("the result has no key %q. Its keys are: %s", s, strings.Join(keys, ", "))
 	}
-	if _, isList := r.data.(*starlark.List); isList {
-		if strings.Contains(r.text, s) {
-			return starlark.None, true, nil
-		}
-		return nil, false, fmt.Errorf("the result is a list, so it has no key %q. Loop over it, or take an item with result[0]", s)
-	}
-	if strings.Contains(r.text, s) {
-		return starlark.None, true, nil
-	}
-	return nil, false, nil
+	return nil, false, fmt.Errorf("the result has no key %q. Its keys are: %s. To look for a word in its text, use %q in str(result)", clip(s, 80), strings.Join(keys, ", "), clip(s, 80))
 }
 
 func (r *toolResult) Attr(name string) (starlark.Value, error) { return r.SafeAttr(nil, name) }

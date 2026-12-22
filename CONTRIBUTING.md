@@ -42,6 +42,7 @@ or node area has its own prefix, and each test file sits beside the file it test
 | `cli.go`, `cli_nodes.go`, `cli_models.go`, `cli_saved.go`, `cli_ask.go`, `cli_exec.go`, `cli_extra.go`, `doctor.go`, `diagnostics.go` | The command line client (`outpost status`, `task`, `saved`, `nodes`, `models`, `projects`, `ask`, `exec`, `spending`, `updates`, `completion`), `outpost doctor`, diagnostics download |
 | `cad.go`, `imggen.go`, `research.go`, `weblookup.go`, `websearch.go`, `visual.go` | 3D models, image generation, research mode, web look-ups, screenshots for visual review |
 | `internal/llm` | Claude and OpenRouter clients, prices, request and tool types |
+| `internal/toolscript` | The interpreter behind the `tool_script` chat tool (vendored Starlark). The controller runs its own binary as `script-child` for each script and ends it when it will not stop; tool calls come back over a pipe (`cmd/outpost/chat_script.go`) |
 | `internal/sandbox` | The command sandbox (Linux Landlock and seccomp, Windows job object). The node runs its own binary as `sandbox-child` |
 | `internal/gguf`, `internal/platform` | GGUF header parsing, per-OS helpers (disk, process groups, node lock, firewall text) |
 | `transfer/` | The peer file server on port 8444 |

@@ -20,9 +20,10 @@ var importRe = regexp.MustCompile(`^\s*(?:import\s+([A-Za-z_][\w.]*)|from\s+([A-
 func prepare(src string) (string, error) {
 	src = strings.ReplaceAll(src, "\r\n", "\n")
 	lines := strings.Split(src, "\n")
+	inside := linesInStrings(src)
 	for i, ln := range lines {
 		m := importRe.FindStringSubmatch(ln)
-		if m == nil {
+		if m == nil || inside[i] {
 			continue
 		}
 		if mod := m[1] + m[2]; mod == "json" && strings.TrimSpace(ln) == "import json" {
@@ -36,6 +37,36 @@ func prepare(src string) (string, error) {
 		return "", err
 	}
 	return unchain(out), nil
+}
+
+// linesInStrings marks the lines (from 0) that begin inside a string that runs over several lines: text
+// there is not code, whatever it looks like.
+func linesInStrings(s string) map[int]bool {
+	in := map[int]bool{}
+	line := 0
+	for i := 0; i < len(s); {
+		switch c := s[i]; {
+		case c == '#':
+			for i < len(s) && s[i] != '\n' {
+				i++
+			}
+		case c == '"' || c == '\'':
+			end, _, _ := scanString(s, i)
+			for _, ch := range []byte(s[i:end]) {
+				if ch == '\n' {
+					line++
+					in[line] = true
+				}
+			}
+			i = end
+		case c == '\n':
+			line++
+			i++
+		default:
+			i++
+		}
+	}
+	return in
 }
 
 var (
@@ -135,7 +166,13 @@ func fstring(body, prefix, quote string, raw bool, depth int) (string, error) {
 	var lit strings.Builder
 	flush := func() {
 		if lit.Len() > 0 {
-			parts = append(parts, prefix+quote+lit.String()+quote)
+			text, q := lit.String(), quote
+			if len(quote) == 3 && !raw {
+				// A piece of a triple-quoted string can end in a quote ("""say "{x}" """): write it as a
+				// one-line string, where each quote and line break is escaped.
+				text, q = oneLine(text, quote[0]), quote[:1]
+			}
+			parts = append(parts, prefix+q+text+q)
 			lit.Reset()
 		}
 	}
@@ -155,6 +192,12 @@ func fstring(body, prefix, quote string, raw bool, depth int) (string, error) {
 			next, expr, conv, spec, ok := scanField(body, i+1)
 			if !ok || strings.TrimSpace(expr) == "" {
 				return "", errors.New("Error: an f-string has a { that is not closed. Build the text with + and str() instead.")
+			}
+			if strings.ContainsAny(spec, "{}") {
+				return "", errors.New("Error: an f-string has a format inside a format ({x:{width}}), which is not available. Build the text with + and str() instead.")
+			}
+			if raw && len(quote) == 3 && strings.HasSuffix(lit.String(), quote[:1]) {
+				return "", errors.New("Error: this raw f-string cannot be read. Build the text with + and str() instead.")
 			}
 			e, err := rewrite(expr, depth+1)
 			if err != nil {
@@ -181,6 +224,32 @@ func fstring(body, prefix, quote string, raw bool, depth int) (string, error) {
 		return prefix + quote + quote, nil
 	}
 	return "(" + strings.Join(parts, " + ") + ")", nil
+}
+
+// oneLine rewrites the inside of a triple-quoted string for a string with single quotes of kind q: line
+// breaks become \n and bare quotes get a backslash. Escapes already there are kept as they are.
+func oneLine(text string, q byte) string {
+	var b strings.Builder
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case c == '\\' && i+1 < len(text):
+			if text[i+1] == '\n' { // a backslash at the end of a line joins the lines
+				i++
+				continue
+			}
+			b.WriteString(text[i : i+2])
+			i++
+		case c == '\n':
+			b.WriteString(`\n`)
+		case c == '\r':
+		case c == q:
+			b.WriteByte('\\')
+			b.WriteByte(c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // scanField reads one {expression!r:spec} field starting just after its {. next is just past its }.

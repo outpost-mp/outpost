@@ -3,8 +3,11 @@
 // only things a script can reach are the functions it is given. Each tool call goes to the caller's own
 // function, which is where permissions are checked; this package never runs a tool itself.
 //
-// The interpreter is github.com/canonical/starlark, the fork that counts steps and allocations, so a
-// script cannot spin or eat the controller's memory (x = x * x in a loop, "a" * 10**9).
+// The interpreter is github.com/canonical/starlark, the fork that counts steps and allocations
+// (x = x * x in a loop, "a" * 10**9). It does not count everything: comparing or printing a list that
+// holds itself many times over runs inside the interpreter's own Go code, where no limit and no cancel
+// reaches. So callers run scripts with RunChild (child.go), in a process of their own that can be
+// killed; Run alone is for that child and for tests.
 package toolscript
 
 import (
@@ -90,21 +93,39 @@ type Result struct {
 	Cut    bool   // Output was longer than MaxOutput
 	Calls  []Call
 	Err    string // "" when the script ran to its end
+	// Stopped: the caller's CallFunc ended the script (a person said no to a call). Err is set too.
+	Stopped bool
+	// Compute is how long the script itself ran, tool calls not counted. RunChild fills it in.
+	Compute time.Duration
 }
 
-// CallFunc runs one tool and returns the text a model would see for it.
-type CallFunc func(ctx context.Context, name, argsJSON string) string
+// CallFunc runs one tool and returns the text a model would see for it. stop ends the script there:
+// the text is kept as the reason.
+type CallFunc func(ctx context.Context, name, argsJSON string) (text string, stop bool)
+
+// Exit codes of the child process when its own watchdog ends it (child.go).
+const (
+	exitTooLong = 3
+	exitTooBig  = 4
+)
 
 const safe = starlark.CPUSafe | starlark.MemSafe
 
 var fileOpts = &syntax.FileOptions{Set: true, While: true, TopLevelControl: true, GlobalReassign: true, Recursion: true}
 
 // Run executes src. It returns when the script ends, fails, passes a limit or ctx is done.
-func Run(ctx context.Context, src string, tools []Tool, call CallFunc, lim Limits) (res Result) {
+func Run(ctx context.Context, src string, tools []Tool, call CallFunc, lim Limits) Result {
+	return run(ctx, src, tools, call, lim, nil)
+}
+
+// run is Run; hardExit, when set, ends the whole process (the child) if the script will not stop.
+func run(ctx context.Context, src string, tools []Tool, call CallFunc, lim Limits, hardExit func(code int)) (res Result) {
 	lim = lim.withDefaults()
+	var out strings.Builder
 	defer func() {
 		if r := recover(); r != nil {
-			res.Err = fmt.Sprintf("the script could not be run (%v)", r)
+			res.Output = out.String()
+			res.Err = clip(fmt.Sprintf("Error: the script could not be run (%v)", r), 300)
 		}
 	}()
 	src = Unfence(src)
@@ -123,7 +144,6 @@ func Run(ctx context.Context, src string, tools []Tool, call CallFunc, lim Limit
 		return res
 	}
 
-	var out strings.Builder
 	thread := &starlark.Thread{Name: "toolscript"}
 	thread.SetParentContext(ctx)
 	defer thread.Cancel("done") // frees the context watcher
@@ -149,7 +169,7 @@ func Run(ctx context.Context, src string, tools []Tool, call CallFunc, lim Limit
 	var stopped atomic.Value // why the watchdog stopped the script
 	quit := make(chan struct{})
 	defer close(quit)
-	go watch(thread, lim, &inCall, &stopped, quit)
+	go watch(thread, lim, &inCall, &stopped, quit, hardExit)
 
 	pre := starlark.StringDict{}
 	for k, v := range helpers() {
@@ -172,8 +192,13 @@ func Run(ctx context.Context, src string, tools []Tool, call CallFunc, lim Limit
 		}
 		res.Calls = append(res.Calls, Call{Name: name, Args: string(js)})
 		inCall.Store(true)
-		text := call(ctx, name, string(js))
+		text, stop := call(ctx, name, string(js))
 		inCall.Store(false)
+		if stop {
+			res.Stopped = true
+			stopped.Store(text)
+			return nil, errors.New("stopped")
+		}
 		if err := th.AddAllocs(starlark.SafeInt(len(text) + 64)); err != nil {
 			return nil, err
 		}
@@ -220,7 +245,10 @@ func Run(ctx context.Context, src string, tools []Tool, call CallFunc, lim Limit
 			}
 		}
 		if !ok || !known {
-			return nil, fmt.Errorf("call: there is no tool named %s. The tools are: %s", args[0].String(), toolNames(tools))
+			if !ok {
+				name = "of type " + args[0].Type()
+			}
+			return nil, fmt.Errorf("call: there is no tool named %s. The tools are: %s", clip(name, 80), toolNames(tools))
 		}
 		return invoke(th, t.Name, t.Required, args[1:], kwargs)
 	})
@@ -281,6 +309,9 @@ func Run(ctx context.Context, src string, tools []Tool, call CallFunc, lim Limit
 
 const watchEvery = 10 * time.Millisecond
 
+// hardGrace is how long a script that was told to stop has to do so before its process is ended.
+const hardGrace = time.Second
+
 var heapMetric = "/memory/classes/heap/objects:bytes"
 
 func heapBytes() int64 {
@@ -293,12 +324,35 @@ func heapBytes() int64 {
 }
 
 // watch cancels the thread when the script has computed for MaxCompute or the heap has grown by
-// MaxHeapGrowth since it started. The heap is the whole process's, so before blaming the script it
-// collects garbage once: what is left after that is held by someone, and if it is not the script the
-// new level becomes the base.
-func watch(thread *starlark.Thread, lim Limits, inCall *atomic.Bool, stopped *atomic.Value, quit <-chan struct{}) {
+// MaxHeapGrowth since it started. Before blaming the script for memory it collects garbage once.
+//
+// Cancelling only works between the interpreter's steps. With hardExit (in the child process) a script
+// that is still running hardGrace after it was told to stop, or whose heap passes three times the limit,
+// takes the process with it. That check runs on a goroutine of its own, so a slow collection here does
+// not hold it up.
+func watch(thread *starlark.Thread, lim Limits, inCall *atomic.Bool, stopped *atomic.Value, quit <-chan struct{}, hardExit func(int)) {
 	base := heapBytes()
+	if hardExit != nil {
+		base = 0 // the child's heap is all the script's
+		go func() {
+			tick := time.NewTicker(watchEvery)
+			defer tick.Stop()
+			for {
+				select {
+				case <-quit:
+					return
+				case <-tick.C:
+					if heapBytes() > 3*lim.MaxHeapGrowth {
+						hardExit(exitTooBig)
+					}
+				}
+			}
+		}()
+	}
 	var busy time.Duration
+	last := time.Now()
+	var told time.Time // when the script was told to stop
+	code := 0
 	tick := time.NewTicker(watchEvery)
 	defer tick.Stop()
 	for {
@@ -307,23 +361,46 @@ func watch(thread *starlark.Thread, lim Limits, inCall *atomic.Bool, stopped *at
 			return
 		case <-tick.C:
 		}
+		now := time.Now()
+		step := now.Sub(last)
+		last = now
 		if inCall.Load() {
 			continue
 		}
-		if busy += watchEvery; busy > lim.MaxCompute {
-			stopped.Store("Error: the script ran too long and was stopped. Do less in one script.")
+		if !told.IsZero() {
+			if hardExit != nil && now.Sub(told) > hardGrace {
+				hardExit(code)
+			}
+			continue
+		}
+		if busy += step; busy > lim.MaxCompute {
+			stopped.Store(errTooLong)
 			thread.Cancel("ran too long")
-			return
+			told, code = now, exitTooLong
+			continue
 		}
 		if h := heapBytes(); h-base > lim.MaxHeapGrowth {
 			runtime.GC()
 			if h = heapBytes(); h-base > lim.MaxHeapGrowth/2 {
-				stopped.Store("Error: the script used too much memory and was stopped. Keep less text in variables.")
+				stopped.Store(errTooBig)
 				thread.Cancel("too much memory")
-				return
+				told, code = time.Now(), exitTooBig
 			}
+			last = time.Now()
 		}
 	}
+}
+
+const (
+	errTooLong = "Error: the script ran too long and was stopped. Do less in one script."
+	errTooBig  = "Error: the script used too much memory and was stopped. Keep less text in variables."
+)
+
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "") + "..."
 }
 
 // Unfence takes a Markdown code fence off a script a model wrapped in one.
@@ -386,9 +463,10 @@ func toolNames(tools []Tool) string {
 // callArgs turns a call's arguments into the JSON object a tool takes.
 func callArgs(name string, required []string, args starlark.Tuple, kwargs []starlark.Tuple) (map[string]any, error) {
 	out := map[string]any{}
+	left := maxArgValues
 	if len(args) == 1 && len(kwargs) == 0 {
 		if d, ok := args[0].(*starlark.Dict); ok { // tool({"a": 1}), as the arguments are written in a direct call
-			v, err := toGo(d, 0)
+			v, err := toGo(d, 0, &left)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %v", name, err)
 			}
@@ -399,7 +477,7 @@ func callArgs(name string, required []string, args starlark.Tuple, kwargs []star
 		return nil, fmt.Errorf("%s: pass the arguments by name, e.g. %s(%s)", name, name, exampleArgs(required))
 	}
 	for i, a := range args {
-		v, err := toGo(a, 0)
+		v, err := toGo(a, 0, &left)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %v", name, err)
 		}
@@ -407,7 +485,7 @@ func callArgs(name string, required []string, args starlark.Tuple, kwargs []star
 	}
 	for _, kv := range kwargs {
 		k, _ := starlark.AsString(kv[0])
-		v, err := toGo(kv[1], 0)
+		v, err := toGo(kv[1], 0, &left)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %s: %v", name, k, err)
 		}
@@ -427,10 +505,18 @@ func exampleArgs(required []string) string {
 	return strings.Join(p, ", ")
 }
 
-// toGo converts a script value into what encoding/json writes.
-func toGo(v starlark.Value, depth int) (any, error) {
+// maxArgValues is how many values one call's arguments may hold, nested ones counted each time they are
+// reached: a list that holds itself 30 times, 18 levels deep, is a few kilobytes to the script and 30^18
+// values to a walk.
+const maxArgValues = 20_000
+
+// toGo converts a script value into what encoding/json writes. left counts down the values still allowed.
+func toGo(v starlark.Value, depth int, left *int) (any, error) {
 	if depth > 20 {
 		return nil, errors.New("the value is nested too deeply")
+	}
+	if *left--; *left < 0 {
+		return nil, errors.New("the arguments are too large")
 	}
 	switch x := v.(type) {
 	case starlark.NoneType:
@@ -454,7 +540,7 @@ func toGo(v starlark.Value, depth int) (any, error) {
 	case *starlark.List:
 		out := make([]any, 0, x.Len())
 		for i := 0; i < x.Len(); i++ {
-			e, err := toGo(x.Index(i), depth+1)
+			e, err := toGo(x.Index(i), depth+1, left)
 			if err != nil {
 				return nil, err
 			}
@@ -464,7 +550,7 @@ func toGo(v starlark.Value, depth int) (any, error) {
 	case starlark.Tuple:
 		out := make([]any, 0, len(x))
 		for _, it := range x {
-			e, err := toGo(it, depth+1)
+			e, err := toGo(it, depth+1, left)
 			if err != nil {
 				return nil, err
 			}
@@ -478,7 +564,7 @@ func toGo(v starlark.Value, depth int) (any, error) {
 			if !ok {
 				return nil, errors.New("argument names must be text")
 			}
-			e, err := toGo(it[1], depth+1)
+			e, err := toGo(it[1], depth+1, left)
 			if err != nil {
 				return nil, err
 			}
@@ -497,11 +583,8 @@ func helpers() starlark.StringDict {
 	loads := starlark.NewBuiltinWithSafety("json.loads", safe, func(th *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		if len(args) == 1 && len(kwargs) == 0 {
 			switch x := args[0].(type) {
-			case *toolResult: // a tool's result: already parsed when it held JSON
-				if x.data != nil {
-					return x.data, nil
-				}
-				args = starlark.Tuple{starlark.String(x.text)}
+			case *toolResult: // a tool's result that held JSON: already parsed
+				return x.data, nil
 			case *starlark.Dict, *starlark.List: // already data, e.g. an item of a parsed result
 				return x, nil
 			}
@@ -531,8 +614,11 @@ func helpers() starlark.StringDict {
 	kept := map[int]starlark.Value{} // the middle values of chained comparisons (unchain.go)
 	return starlark.StringDict{
 		"__keep": starlark.NewBuiltinWithSafety("__keep", safe, func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+			if len(args) != 2 {
+				return nil, errors.New("__keep is not for scripts to call")
+			}
 			k, err := starlark.AsInt32(args[0])
-			if err != nil || len(args) != 2 {
+			if err != nil {
 				return nil, errors.New("__keep is not for scripts to call")
 			}
 			kept[k] = args[1]
@@ -665,7 +751,7 @@ func explain(err error, src string, tools []Tool) string {
 	if line > 0 {
 		out += fmt.Sprintf(" on line %d", line)
 	}
-	out += ": " + msg
+	out += ": " + clip(msg, 600)
 	if text != "" && len(text) <= 200 {
 		out += "\n    " + text
 	}
@@ -678,9 +764,9 @@ func explain(err error, src string, tools []Tool) string {
 	case strings.HasPrefix(low, "undefined:"):
 		out += "\nOnly these exist: the tool functions (" + toolNames(tools) + "), json.loads, json.dumps, and the basic built-ins (len, str, int, sorted, range, print and so on). There are no modules to import and no files."
 	case strings.Contains(low, "too many steps"):
-		out = "Error: the script ran too long and was stopped. Do less in one script."
+		out = errTooLong
 	case strings.Contains(low, "alloc"):
-		out = "Error: the script used too much memory and was stopped. Keep less text in variables."
+		out = errTooBig
 	}
 	return out
 }
