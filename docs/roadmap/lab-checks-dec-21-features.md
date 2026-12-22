@@ -1,6 +1,6 @@
 ---
 title: Lab and browser checks for the features merged on 2026-12-21
-status: Built (this PR); the lab checks pass on the local rig, not yet run on the real cluster
+status: Built; run on the real cluster on 2026-12-22 (10 of 12 passed, the routing check still needs its model there)
 size: M
 checks: api.responses, api.mcp-models, security.prompt-captures-closed, security.notify-link-closed, security.oauth-return-closed, api.responses-chain, api.mcp-handoff, cli.launch, admin.keep-exact-prompts, admin.connector-oauth-guard, live.responses-tools, live.route-decision
 e2e: launch.py, routedecide.py, notifyact.py, connoauth.py, callcapture.py
@@ -16,5 +16,7 @@ Most of what was merged on 2026-12-21 had only met stubs. This item adds twelve 
 **Browser**: `launch.py` and `routedecide.py` are new. `notifyact.py` failed at its last step (the page's content policy refused how it waited) and was in no nightly list, so nobody saw it; it is fixed and extended. `callcapture.py` gained a plain user, `connoauth.py` token renewal, an ended and a declined sign-in. All but `connoauth.py`, which was there already, join the nightly run.
 
 Run the lab checks alone with `rows` set to `lab-checks-dec-21-features` and `tiers` to `read,write,live`.
+
+**First run on the real cluster (2026-12-22):** 10 passed, 1 failed, 1 skipped. `live.responses-tools` failed on a 0.5B model that wrote its tool call as plain text; the four larger models completed the loop. A model under 4 billion parameters that does this is now a warning. `api.mcp-handoff` had passed although the same small model answered with nothing: a blank answer now fails, or warns for a small model. `live.route-decision` was skipped, because no decision model was in the library; it has not run on a real one yet.
 
 Still by hand: the real Claude Code, Codex and opencode; the buttons in the ntfy phone apps (they need an https link address and an https ntfy server); a complete OAuth sign-in at a real service; Windows and macOS for `outpost launch`.
