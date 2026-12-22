@@ -603,7 +603,11 @@ func zipDir(src, dst string) error {
 		os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, dst)
+	if err := os.Rename(tmp, dst); err != nil {
+		os.Remove(tmp) // each zip has a name of its own now, so a failed rename would leave one behind every time
+		return err
+	}
+	return nil
 }
 
 func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
