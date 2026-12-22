@@ -298,7 +298,7 @@ last one, tasks waiting for you and offline nodes; on a quiet day it sends nothi
   when the pings stop (Healthchecks, an Uptime Kuma push monitor): that is the only way to hear about a controller
   that is down, since it cannot send a notification itself. Local-only mode blocks it like any outside address.
 
-Links use the address you were browsing when you saved or tested, or the *Address used in links* box if
+Links use the address an admin was last browsing (other people's browsers do not change it), or the *Address used in links* box if
 you fill it in (set it if you reach the controller by a name or IP different from the one nodes use).
 *Send test* checks the channels. Notifications are not stored: the controller keeps only the last 50 in memory for browsers.
 
