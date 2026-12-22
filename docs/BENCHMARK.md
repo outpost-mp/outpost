@@ -48,7 +48,8 @@ The run cannot write to the repository by itself. It prints one `BENCH {...}` li
 python3 testing/bench_history.py add bench-results.jsonl
 ```
 and commit `testing/bench/history.jsonl`. Adding the same result twice does nothing. The file is public, so a node is in it
-under a code such as `cpu-1a2b3c`; the run's log says which node that is.
+under a code such as `cpu-1a2b3c`; the run's log says which node that is. `gpu-` only means that the node has a
+graphics card: a model can still run on its processor. `outpost` is the version the node itself ran.
 
 ## Read the trend
 `python3 testing/bench_history.py trend` prints a table per series, newest last, with the change against the line before. A

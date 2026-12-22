@@ -1,6 +1,6 @@
 ---
 title: Standing speed benchmark
-status: Built (PR 764); two real runs on a one-node CPU test cluster (2026-12-22), GPU nodes not yet measured
+status: Built (PR 764); real runs on a one-node test cluster and on four nodes of the main cluster, two of them using a GPU (2026-12-22)
 size: M
 stages: benchmark
 e2e: labbench.py
@@ -15,4 +15,6 @@ Also fixed: the lab stages that put a node's own model back (`lab_pool.load_body
 
 First real runs (2026-12-22, second lab cluster, one CPU node, a 0.5B model): two runs, back to back, took 2 minutes each and gave the same figures to within 0.03%, single rounds differed by about 2%, so the limits for "slower" are well above the noise of an idle node. How much results differ from day to day is not known yet.
 
-Untested: GPU nodes, Windows and macOS nodes, a thinking model that ignores the request not to think.
+First run on the main cluster (2026-12-22, four nodes, 18 minutes): two nodes with a mixture-of-experts model split between an 8 to 16 GB card and system memory, one node with graphics cards whose model ran on the processor, one CPU-only node. Single rounds differed by up to about 13%. It showed that a result carried the controller's Outpost version even when the node ran another one; it now carries the node's own. A load can also install a newer llama.cpp on a node first, which the untimed round absorbs.
+
+Untested: a model that fits a GPU completely, Windows and Apple Silicon nodes, a thinking model that ignores the request not to think.
