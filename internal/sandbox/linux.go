@@ -244,14 +244,23 @@ func RunChild(args []string) {
 			die(125, "network namespace: %v", err)
 		}
 	}
+	// The temporary folder is inside the job's folder, so a command could have left a link in its place.
+	// Followed, it would open whatever it points to.
+	if st, err := os.Lstat(p.Tmp); err == nil && !st.IsDir() {
+		die(125, "%s is not a folder", p.Tmp)
+	}
 	for _, d := range append([]string{p.Tmp}, p.RW...) {
 		if d != "" && !strings.HasPrefix(d, "/dev/") { // never create a missing device as a folder
 			_ = os.MkdirAll(d, 0o700)
 		}
 	}
 	if p.Root {
-		if err := enterPrivateRoot(p); err != nil {
+		skipped, err := enterPrivateRoot(p)
+		if err != nil {
 			die(125, "private file tree: %v", err)
+		}
+		for _, e := range skipped {
+			fmt.Fprintf(os.Stderr, "outpost sandbox: not available to this command: %v\n", e)
 		}
 	}
 	dropCaps()

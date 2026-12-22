@@ -144,9 +144,9 @@ func TestSandboxPrivateRootKeepsSystemUsable(t *testing.T) {
 			t.Errorf("%s is not the machine's own: %+v", f, r)
 		}
 	}
-	script := "set -e; id -u; pwd; echo x > made; cat made; echo via-fd | cat /dev/fd/0; echo y > /dev/stdout; test ! -e " + oldRoot
+	script := "set -e; id -u; pwd; echo x > made; cat made; echo via-fd | cat /dev/fd/0; echo y > /dev/stdout; awk 'BEGIN{print \"awk\"}'; test ! -e " + oldRoot
 	r, dir := runSandboxed(t, Basic, sh(script))
-	if want := fmt.Sprintf("%d\n%s\nx\nvia-fd\ny\n", os.Getuid(), dir); r.err != nil || r.exit != 0 || r.stdout != want {
+	if want := fmt.Sprintf("%d\n%s\nx\nvia-fd\ny\nawk\n", os.Getuid(), dir); r.err != nil || r.exit != 0 || r.stdout != want {
 		t.Errorf("got %+v, want stdout %q", r, want)
 	}
 	r, _ = runSandboxed(t, Basic, python(t, "import os,pty\nm,s=pty.openpty()\nos.write(s,b'hi')\nprint(os.read(m,2), os.ttyname(s))"))
@@ -155,21 +155,91 @@ func TestSandboxPrivateRootKeepsSystemUsable(t *testing.T) {
 	}
 }
 
+// Landlock refuses to open these but not to look at them (stat), so "test -e" shows whether they exist
+// for the command at all.
 func TestSandboxPrivateRootHides(t *testing.T) {
 	needPrivateRoot(t)
+	outside := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(outside, []byte("x"), 0o600)
+	hidden := []string{outside, "/sys/kernel", "/etc/shadow", "/dev/mem", "/dev/kmsg"}
 	shm := fmt.Sprintf("/dev/shm/outpost-test-%d", os.Getpid())
 	if err := os.WriteFile(shm, []byte("x"), 0o600); err == nil {
 		defer os.Remove(shm)
+		hidden = append(hidden, shm)
 	}
-	r, _ := runSandboxed(t, Basic, sh("ls -A /run /tmp /home /root /var/lib /dev/shm 2>/dev/null; ls -A /"))
-	for _, bad := range []string{"outpost-test-", "outpost-old-root", "systemd\n"} {
-		if strings.Contains(r.stdout, bad) {
-			t.Errorf("%q is visible:\n%s", bad, r.stdout)
+	for _, f := range hidden {
+		if _, err := os.Stat(f); err != nil {
+			continue
+		}
+		if r, _ := runSandboxed(t, Basic, sh("test -e "+f)); r.err != nil || r.exit != 1 {
+			t.Errorf("%s exists for a sandboxed command: %+v", f, r)
 		}
 	}
 	// Nothing the child mounts may appear on the machine.
-	if b, _ := os.ReadFile("/proc/self/mountinfo"); strings.Contains(string(b), "outpost-old-root") {
+	if b, _ := os.ReadFile("/proc/self/mountinfo"); strings.Contains(string(b), oldRoot) {
 		t.Error("the sandbox's mounts leaked out")
+	}
+}
+
+// The child sets itself up with capabilities in its own user namespace; the command gets none of them.
+func TestSandboxDropsAllCaps(t *testing.T) {
+	needLandlock(t)
+	for _, mode := range []string{Basic, Strict} {
+		for _, network := range []string{"allow", "deny"} {
+			spec := sh("grep ^Cap /proc/self/status")
+			spec.Network = network
+			r, _ := runSandboxed(t, mode, spec)
+			if r.err != nil {
+				t.Logf("%s/%s refused here: %v", mode, network, r.err)
+				continue
+			}
+			for _, set := range []string{"CapInh", "CapPrm", "CapEff", "CapAmb"} {
+				if !strings.Contains(r.stdout, set+":\t0000000000000000") {
+					t.Errorf("%s/%s: %s is not empty:\n%s", mode, network, set, r.stdout)
+				}
+			}
+		}
+	}
+}
+
+// A command can put a link where its temporary folder was. A later command in the same folder must not
+// be given what the link points to.
+func TestSandboxPlantedTmpLink(t *testing.T) {
+	needLandlock(t)
+	outside, dir, cache := t.TempDir(), t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(outside, "secret"), []byte("tls-key"), 0o600)
+	for _, target := range []string{outside, "/"} {
+		os.Remove(filepath.Join(dir, ".outpost-tmp"))
+		if err := os.Symlink(target, filepath.Join(dir, ".outpost-tmp")); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh")
+		cmd.Dir = dir
+		if err := Wrap(cmd, Build(Input{Mode: Basic, Dir: dir, CacheDir: cache, Argv: []string{"cat", outside + "/secret"}})); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := cmd.CombinedOutput(); err == nil || strings.Contains(string(out), "tls-key") {
+			t.Errorf("link to %s was followed: %v %s", target, err, out)
+		}
+	}
+}
+
+// An extra path that needs a folder the sandbox makes itself, or that cannot be shown, stops nothing.
+func TestSandboxExtraDevPaths(t *testing.T) {
+	needPrivateRoot(t)
+	shm := fmt.Sprintf("/dev/shm/outpost-extra-%d", os.Getpid())
+	if err := os.WriteFile(shm, []byte("shared"), 0o600); err != nil {
+		t.Skip(err)
+	}
+	defer os.Remove(shm)
+	dir := t.TempDir()
+	cmd := exec.Command("sh")
+	cmd.Dir = dir
+	if err := Wrap(cmd, Build(Input{Mode: Basic, Dir: dir, CacheDir: t.TempDir(), ExtraRW: []string{shm, "/dev/pts/ptmx"}, Argv: []string{"cat", shm}})); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cmd.Output(); err != nil || string(out) != "shared" {
+		t.Fatalf("%v: %s", err, out)
 	}
 }
 

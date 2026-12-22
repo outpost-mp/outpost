@@ -46,50 +46,49 @@ func showsWholeSystem(p *Policy) bool {
 
 // enterPrivateRoot replaces this process's root. It needs a fresh user and mount namespace and
 // CAP_SYS_ADMIN in it, and must run before dropCaps and before Landlock (which forbids mounting).
-func enterPrivateRoot(p *Policy) error {
+// A listed path that cannot be shown is left out and returned in skipped; one odd extra folder should not
+// stop every command on the node.
+func enterPrivateRoot(p *Policy) (skipped []error, err error) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Nothing done here may show up on the machine; unmounts there still arrive here.
 	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_SLAVE, ""); err != nil {
-		return fmt.Errorf("mount propagation: %w", err)
+		return nil, fmt.Errorf("mount propagation: %w", err)
 	}
 	// The new root needs a folder to be mounted on for a moment. pivot_root moves it to the top, which
 	// uncovers that folder again in the old tree.
 	if err := syscall.Mount("tmpfs", p.Dir, "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, "mode=0755"); err != nil {
-		return fmt.Errorf("new root: %w", err)
+		return nil, fmt.Errorf("new root: %w", err)
 	}
 	if err := os.Chdir(p.Dir); err != nil {
-		return err
+		return nil, err
 	}
 	if err := os.Mkdir("."+oldRoot, 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	if err := syscall.PivotRoot(".", "."+oldRoot); err != nil {
-		return fmt.Errorf("pivot_root: %w", err)
+		return nil, fmt.Errorf("pivot_root: %w", err)
 	}
 	if err := os.Chdir("/"); err != nil {
-		return err
+		return nil, err
 	}
 	var t rootTree
-	for _, d := range slices.Concat(p.RO, p.RW) {
+	if err := devices(); err != nil {
+		return nil, err
+	}
+	paths := slices.Concat(p.RO, p.RW)
+	if p.Net {
+		paths = append(paths, resolverSockets...)
+	}
+	for _, d := range paths {
 		if privateDev[d] {
 			continue
 		}
 		if err := t.show(d); err != nil {
-			return err
+			skipped = append(skipped, fmt.Errorf("%s: %w", d, err))
 		}
-	}
-	if p.Net {
-		for _, s := range resolverSockets {
-			if err := t.show(s); err != nil {
-				return err
-			}
-		}
-	}
-	if err := t.devices(); err != nil {
-		return err
 	}
 	// Programs look for these; without them "no such file" would hide the real reason, which is that
 	// a command may only write in its own folders. Errors are for the ones that are already there.
@@ -98,18 +97,18 @@ func enterPrivateRoot(p *Policy) error {
 	}
 	_ = os.Symlink("/run", "/var/run")
 	if err := syscall.Unmount(oldRoot, syscall.MNT_DETACH); err != nil {
-		return fmt.Errorf("leave the old root: %w", err)
+		return nil, fmt.Errorf("leave the old root: %w", err)
 	}
 	if err := os.Remove(oldRoot); err != nil {
-		return err
+		return nil, err
 	}
 	if err := syscall.Mount("", "/", "", syscall.MS_REMOUNT|syscall.MS_BIND|syscall.MS_RDONLY|syscall.MS_NOSUID|syscall.MS_NODEV, ""); err != nil {
-		return fmt.Errorf("read-only root: %w", err)
+		return nil, fmt.Errorf("read-only root: %w", err)
 	}
 	if err := os.Chdir(cwd); err != nil {
-		return fmt.Errorf("job folder: %w", err)
+		return nil, fmt.Errorf("job folder: %w", err)
 	}
-	return nil
+	return skipped, nil
 }
 
 // privateDev are the parts of /dev each command gets its own copy of (see devices).
@@ -202,13 +201,13 @@ func (t *rootTree) bind(path string, dir bool) error {
 // devices adds the parts of /dev that are not plain device files: the usual links, and a /dev/shm and
 // terminals of the command's own, because the machine's hold other programs' files and sockets and
 // this account's open terminals.
-func (t *rootTree) devices() error {
-	if t.covered("/dev") {
-		return nil
+// It runs before anything is shown, so an extra path below them (/dev/shm/x) can still be added.
+func devices() error {
+	if err := os.Mkdir("/dev", 0o755); err != nil {
+		return err
 	}
-	_ = os.Mkdir("/dev", 0o755)
 	for name, target := range map[string]string{"fd": "/proc/self/fd", "stdin": "fd/0", "stdout": "fd/1", "stderr": "fd/2"} {
-		if err := os.Symlink(target, "/dev/"+name); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := os.Symlink(target, "/dev/"+name); err != nil {
 			return err
 		}
 	}
@@ -231,5 +230,6 @@ func probeRoot() error {
 	if err := os.Chdir("/usr"); err != nil { // started from wherever the node was
 		return err
 	}
-	return enterPrivateRoot(&Policy{Dir: "/usr", RO: sandboxSystemRO, RW: sandboxDevRW, Net: true})
+	skipped, err := enterPrivateRoot(&Policy{Dir: "/usr", RO: sandboxSystemRO, RW: sandboxDevRW, Net: true})
+	return errors.Join(append(skipped, err)...)
 }

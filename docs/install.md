@@ -396,6 +396,8 @@ GPU (CUDA, ROCm, Vulkan) fails in the sandbox unless you list its devices in `OU
 (colon-separated, for example `/dev/dri:/dev/kfd` or `/dev/nvidia0:/dev/nvidiactl:/dev/nvidia-uvm`).
 A test that needs a local service can be given its socket the same way, for example
 `OUTPOST_SANDBOX_EXTRA_RW=/run/docker.sock`; a command that can use Docker can do anything on that machine.
+Folders that are not listed do not exist for a command, so if a tool is reached through a link, list the folder that
+holds the link as well. Listing `/` in `OUTPOST_SANDBOX_EXTRA_RO` turns this hiding off.
 Test commands that start with a download step run with the network open for the whole step. If a build
 breaks and you suspect the sandbox, set the node to *off* and compare. Windows and macOS nodes run
 commands without a sandbox.
