@@ -132,13 +132,18 @@ func fakeExecNode(t *testing.T, c *Controller, id string) {
 	}))
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ws.SetReadLimit(64 << 20)
+	// A cancelled job may still be running here when the test ends: wait for it, or it writes into the test's
+	// folders while they are being removed. Asking for a folder first makes the wait run before that removal.
+	t.TempDir()
+	done := make(chan struct{})
+	t.Cleanup(func() { cancel(); <-done })
 	go func() {
+		defer close(done)
 		for {
 			_, b, err := ws.Read(ctx)
 			if err != nil {

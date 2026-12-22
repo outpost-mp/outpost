@@ -455,5 +455,5 @@ What to look at when a node misbehaves (all names start with `outpost_node_`; co
 | `first_token_seconds_total` ÷ `model_calls_total` | Average wait for the first token; divide their rates |
 | `disk_free_bytes`, `gpu_temp_celsius`, `clock_skew_seconds`, `health_points` | Disk, heat, clock and the health score of the node's card |
 
-For the controller itself: `outpost_controller_start_time_seconds`, `_goroutines`, `_heap_bytes`, `_lock_wait_seconds` and `_disk_free_bytes`. A goroutine or heap line that only climbs is a leak.
+For the controller itself: `outpost_controller_start_time_seconds`, `_goroutines`, `_heap_bytes`, `_resident_bytes` (memory held), `_open_files`, `_lock_wait_seconds` and `_disk_free_bytes`. Each node reports the same about its own Outpost process: `outpost_node_agent_goroutines`, `_heap_bytes`, `_resident_bytes`, `_open_files` and `_start_time_seconds` (nodes on an older version send none). Memory held and open files are read on Linux only. A line that only climbs over days is a leak: please report it.
 
