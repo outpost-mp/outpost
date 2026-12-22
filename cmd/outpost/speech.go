@@ -155,6 +155,7 @@ func (c *Controller) Transcribe(ctx context.Context, wav []byte) (text, model st
 		if err := json.Unmarshal(res.Output, &out); err != nil {
 			return "", "", err
 		}
+		c.useStore().note(id, m.Name, time.Now())
 		return out.Text, m.Name, nil
 	case <-ctx.Done():
 		c.cancelJob(job.JobID)

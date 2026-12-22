@@ -88,3 +88,38 @@ func TestRemoveModelKeepsProtected(t *testing.T) {
 		}
 	}
 }
+
+// MD-2: a helper server (embedding, speech, reranker, decision) or the image server has its model's files
+// open without the model being "loaded"; clean-up and Remove must leave them alone.
+func TestCleanupKeepsHelperServerModels(t *testing.T) {
+	n := testNode(t)
+	n.embed, n.speech, n.rerank, n.decide, n.sd = newEmbedMgr(n), newSpeechMgr(n), newRerankMgr(n), newDecideMgr(n), newSDMgr(n)
+	names := []string{"emb", "asr", "rr", "dec", "img-x", "idle", "starting"}
+	for _, name := range names {
+		writeStoredModel(t, n, name, 100, true)
+	}
+	n.embed.cmd, n.embed.model = &exec.Cmd{}, "emb" // as while each server runs
+	n.speech.cmd, n.speech.model = &exec.Cmd{}, "asr"
+	n.rerank.cmd, n.rerank.model = &exec.Cmd{}, "rr"
+	n.decide.cmd, n.decide.model = &exec.Cmd{}, "dec"
+	n.sd.cmd, n.sd.loaded = &exec.Cmd{}, genKey(GenSpec{Dir: "img-x"})
+	done := n.markModelBusy("starting") // as embedMgr.ensure does while its server starts
+
+	n.cleanupModels(ModelCleanup{Names: names})
+	for _, name := range names {
+		if got, want := exists(filepath.Join(n.modelsDir(), name)), name != "idle"; got != want {
+			t.Errorf("%s exists = %v, want %v", name, got, want)
+		}
+	}
+	n.removeModel("emb")
+	if !exists(filepath.Join(n.modelsDir(), "emb")) {
+		t.Error("Remove deleted the running embedding server's model")
+	}
+
+	// Stopped servers protect nothing.
+	done()
+	n.embed.cmd, n.sd.cmd = nil, nil
+	if p := n.protectedModels(); p["emb"] || p["img-x"] || p["starting"] || !p["asr"] {
+		t.Errorf("protected after stop: %v", p)
+	}
+}

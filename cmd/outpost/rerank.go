@@ -147,6 +147,7 @@ func (c *Controller) Rerank(ctx context.Context, query string, docs []string) ([
 		if len(out.Scores) != len(docs) {
 			return nil, errors.New("the reranker returned the wrong number of scores")
 		}
+		c.useStore().note(id, m.Name, time.Now())
 		return out.Scores, nil
 	case <-ctx.Done():
 		c.cancelJob(job.JobID)

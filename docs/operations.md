@@ -311,7 +311,8 @@ you fill it in (set it if you reach the controller by a name or IP different fro
 - **Model store check:** about five minutes after start and then weekly, the controller hashes every stored
   model file again and compares it with the checksum recorded at download. A damaged or missing file raises a
   banner and a *model download/load failed* notification; **Retry** on the Models page downloads it again.
-  It finds damage after the download, not a bad download.
+  It finds damage after the download, not a bad download. A model whose controller copy was freed, released,
+  removed or downloaded again while the check ran is not reported.
 - **Stalled downloads:** a download that receives nothing for two minutes is dropped instead of waiting for
   ever. Downloads from Hugging Face and GitHub (models, llama.cpp builds, the Go toolchain) then resume by
   themselves from where they stopped; a refusal such as a gated model is reported at once. A node fetching a

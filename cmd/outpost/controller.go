@@ -520,6 +520,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/models/{name}/sampling", c.auth(c.handleSetModelSampling))
 	mux.HandleFunc("POST /api/models/{name}/unstore", c.auth(c.handleUnstoreModel))
 	mux.HandleFunc("GET /api/model-cleanup", c.auth(c.handleModelCleanupPreview))
+	mux.HandleFunc("POST /api/model-cleanup", c.auth(c.handleModelCleanupRun))
 	mux.HandleFunc("POST /api/models/{name}/release", c.auth(c.handleReleaseModel))
 	mux.HandleFunc("GET /api/hf/files", c.auth(c.handleHFFiles))
 	mux.HandleFunc("POST /api/runtime/check", c.auth(c.handleCheckRuntime))
