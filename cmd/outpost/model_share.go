@@ -945,7 +945,7 @@ func (c *Controller) handleShareTest(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	root := c.shareRoot(id)
 	if root == "" {
-		writeJSON(w, 404, map[string]string{"error": "no such folder"})
+		writeJSON(w, 404, map[string]string{"error": gone("folder")})
 		return
 	}
 	c.scanAllShares() // waits at most shareScanWait
