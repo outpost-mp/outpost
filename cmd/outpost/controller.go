@@ -211,6 +211,7 @@ type Controller struct {
 	pipelines   map[string]*pipeline           // model setups in progress; cancel stops one
 	jobBlobs    map[string]map[string]string   // job -> input path -> file on the controller, for nodes to download
 	peerBad     map[string]time.Time           // nodes skipped as model sources until then (served data failing its hash)
+	peerCopies  map[string][]string            // node copying a model from other nodes -> those nodes, while the copy runs (sleep.go)
 	tasks       map[string]*Task
 	recovered   recoveredNotes           // damaged state files found at start-up (recovered.go)
 	asks        askWaiters               // node.ask requests waiting for their answer (node_ask.go)

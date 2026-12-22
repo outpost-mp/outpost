@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -128,4 +129,38 @@ func newTestPeerNode(t *testing.T) *Node {
 	n.llama = newLlamaMgr(n)
 	n.rpc = newRPCMgr(n)
 	return n
+}
+
+// NC-5: while a node copies a model from another node, that source is kept awake, and no
+// longer than the copy runs.
+func TestPeerCopyKeepsItsSourceAwake(t *testing.T) {
+	c := sleepController(t)
+	c.models = map[string]*ModelRec{}
+	c.nodes["b"].Hello.Peer = &PeerInfo{Stream: true, Fingerprint: "ab", Port: 8444}
+	c.nodes["b"].Hello.Models = []ModelInfo{{Name: "m"}}
+	c.nodes["b"].SleepAfter = c.nodes["a"].SleepAfter
+	recordingNode(t, c, "a")
+	recordingNode(t, c, "b")
+	m := &ModelRec{Name: "m", Files: []ModelFile{{Path: "a.gguf", Bytes: 5, SHA256: strings.Repeat("ab", 32)}}}
+	refusal := func() string {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.sleepRefusalLocked(c.nodes["b"], time.Now())
+	}
+	if got := refusal(); got != "" {
+		t.Fatalf("test set-up: the source may not sleep even with no copy running: %s", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.copyFromPeers(ctx, "a", m) }()
+	waitFor(t, func() bool { return strings.Contains(refusal(), "copying a model from this node") })
+	cancel() // the copy ends (here: given up)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("copyFromPeers did not return")
+	}
+	if got := refusal(); got != "" {
+		t.Fatalf("the source is still kept awake after the copy ended: %s", got)
+	}
 }
