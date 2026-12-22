@@ -29,9 +29,9 @@ example, a rewrite much shorter than the original).
 ### Benchmarks and smart routing
 
 When a model finishes loading, the controller runs a short benchmark on it (about 1,000 tokens in,
-256 out) and the Nodes tab shows the speed. Real subtasks then update that figure as a rolling average.
+256 out) and the Nodes page shows the speed. Real subtasks then update that figure as a rolling average.
 Each model also has a **tier**, Small, Medium or Large, guessed from the parameter count in its
-name (under 9B, under 25B, larger); change it in the Tier column on the Models tab.
+name (under 9B, under 25B, larger); change it in the Tier column on the Models page.
 
 The planner tags every subtask `easy`, `normal` or `hard`, and the plan card lets you change the tag
 before you approve. Hard subtasks go to the strongest free model and wait up to 2 minutes for it
@@ -77,7 +77,7 @@ change have no saved versions. Tested with stub nodes and a faked comparison in 
 ### Pooling memory (experimental, off by default)
 
 Pooling is **off by default**. Read the security model below before switching it on; it is meant for a
-home or lab network where you trust every device. To enable it, open **Settings > Memory pooling**,
+home or lab network where you trust every device. To enable it, open **Settings → Models → Memory pooling**,
 tick **Allow memory pooling** and save. Only then does **Pool memory from other nodes** appear in
 **Load model**.
 
@@ -151,7 +151,7 @@ leave it alone too. The card shows *Off hours* while it is outside them.
 restarts and reboots. "Never connected" now means the node really has not connected since it joined.
 
 **Wake-on-LAN.** Nodes report their network cards' MAC addresses. An offline node that has reported one
-gets a **Wake** button. With *Settings → Wake sleeping nodes* on, the controller also wakes offline nodes
+gets a **Wake** button. With *Settings → Nodes → Wake sleeping nodes* on, the controller also wakes offline nodes
 (inside their hours, with the task's label if any, at most once per 10 minutes each) when a task is
 waiting for a worker. Wake-on-LAN must be on in the machine's firmware and OS, and the controller must be
 on the same network segment: the packet is a broadcast (to `255.255.255.255` and the node's last /24) and

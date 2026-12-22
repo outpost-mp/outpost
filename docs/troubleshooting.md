@@ -6,6 +6,22 @@ message you see; each entry says the likely cause and the fix. For the normal pa
 
 Part of the [Outpost user guide](USER-GUIDE.md).
 
+## Index
+
+Find what you see, then follow the link.
+
+| What you see | Go to |
+| --- | --- |
+| The install line fails, or the controller does not start | [Installing the controller](#installing-the-controller) |
+| The web page does not open, or you cannot sign in | [The web UI](#the-web-ui) |
+| The Add node command fails | [Adding a node](#adding-a-node) |
+| A node shows offline or "never connected", or a firewall is in the way | [A node will not connect](#a-node-will-not-connect), [Ports and firewalls](#ports-and-firewalls) |
+| Certificate warnings, "fingerprint mismatch", a tool that rejects the certificate | [Certificates](#certificates-tls) |
+| A model will not download or load, or is slow | [Models do not download](#models-do-not-download), [Models do not load](#models-do-not-load) |
+| An update fails, waits or was rolled back | [Updates and rollback](#updates-and-rollback) |
+| A test or command is blocked, or does not run at all | [Commands and the sandbox](#commands-and-the-sandbox) |
+| Chat or a task says no node is ready | [Chat and tasks](#chat-and-tasks) |
+
 ## Where to look first
 
 | What | Where |
@@ -111,12 +127,7 @@ a Defender exclusion for `C:\ProgramData\outpost`; for a program you downloaded 
 a quarantine flag. Clear it with `xattr -d com.apple.quarantine ./outpost-darwin-arm64` and run the command again.
 The `curl ... | sh` command does not need this.
 
-**A small node goes offline in the middle of an answer and comes back minutes later.**
-It may be running out of memory: look at its RAM on the Nodes page while it answers. llama-server keeps earlier
-prompts in RAM so it can pick them up again; Outpost limits that to a sixteenth of the machine's RAM (512 MB on an
-8 GB machine) unless that would be more than llama-server's own limit of 8 GB. To set it yourself, add
-`--cache-ram` and a size in MiB (0 turns it off) to the model's extra arguments. If the RAM is still nearly full,
-use a smaller model or context length.
+## A node will not connect
 
 **The node joined but shows as offline, or "never connected".**
 1. Read the node's log (table above). `connected to https://...` means it reached the controller; anything else
@@ -124,26 +135,58 @@ use a smaller model or context length.
 2. `no route to host` on a Mac: macOS blocks programs from the local network until allowed. The installed system
    service is exempt; a node started by hand needs **System Settings → Privacy & Security → Local Network** turned on
    for `outpost`.
-3. `controller certificate fingerprint mismatch`: the controller's certificate was replaced. If you did that, run
-   the `outpost repin --fingerprint ...` command the log shows on the node. If the controller was reinstalled with a
-   fresh data folder, it is a new controller: join the node again with a new code from **Add node**
-   (`install node --join` again).
+3. `controller certificate fingerprint mismatch`: see [Certificates](#certificates-tls).
 4. Run `outpost doctor` on the node: it checks the connection, certificate and clock.
+
+**A small node goes offline in the middle of an answer and comes back minutes later.**
+It may be running out of memory: look at its RAM on the Nodes page while it answers. llama-server keeps earlier
+prompts in RAM so it can pick them up again; Outpost limits that to a sixteenth of the machine's RAM (512 MB on an
+8 GB machine) unless that would be more than llama-server's own limit of 8 GB. To set it yourself, add
+`--cache-ram` and a size in MiB (0 turns it off) to the model's extra arguments. If the RAM is still nearly full,
+use a smaller model or context length.
+
+## Ports and firewalls
+
+| Port | On | Who connects to it | If it is closed |
+| --- | --- | --- | --- |
+| TCP 8443 (or your `--listen` port) | Controller | Browsers, every node, API tools | The page does not open and nodes cannot join. The installer does **not** open it |
+| TCP 8444 | Every node | The controller (files over 1 MiB) and other nodes (model copies, pooling) | Model copies and large files fail. The node installer opens it in ufw, firewalld or Windows Firewall when one is active |
+
+Nothing else has to be open, and nothing should be forwarded from your router. The controller also needs outbound
+HTTPS to `github.com` for releases and llama.cpp, and nodes (or the controller) to `huggingface.co` for models.
 
 **Check cluster says the file-sharing port failed.** The controller cannot reach the node on TCP 8444, so files over
 1 MB from that node and model copies between nodes fail. Open 8444 on the node's firewall. A Windows node on a
 different subnet from the controller needs a wider rule; Check cluster shows the exact PowerShell command, and
 [install.md](install.md) explains it. If Windows calls the network **Public**, set it to **Private**.
 
-## Models do not load
+## Certificates (TLS)
 
-**The node row says "GPU found, but no Vulkan driver"** and models run slowly on the CPU. On the node, install the
-driver and load the model again: `sudo apt install libvulkan1 mesa-vulkan-drivers` for AMD and Intel, the NVIDIA
-driver from your distribution for NVIDIA cards (other distributions: the package that provides Vulkan drivers, such
-as `vulkan-radeon`). `outpost doctor` shows whether the Vulkan loader is found.
+The controller makes its own certificate. Nodes remember (pin) its fingerprint when they join and refuse any other.
 
-**Models do not download.** By default each node downloads its models from `huggingface.co`, so nodes need
+**The browser warns that the connection is not private.** Expected, see [The web UI](#the-web-ui).
+
+**A node logs `controller certificate fingerprint mismatch`.** The controller's certificate changed. If you changed it,
+run the `outpost repin --fingerprint ...` command that the log shows, on that node. (Changing it under **Settings →
+Security and tokens → HTTPS certificate** tells connected nodes by itself, and nodes that were offline pick it up
+when they return.) If the controller was reinstalled with a fresh data folder, it is a new controller: join the node
+again with a new command from **Add node**. If you did neither, do not repin until you know why the certificate is
+different.
+
+**A tool or script rejects the certificate.** Either install a certificate it trusts (**Settings → Security and tokens
+→ HTTPS certificate**), or tell that one tool to trust the controller's: `NODE_EXTRA_CA_CERTS` for Node-based editors,
+`curl -k` for a quick test, `--trust` or `--fingerprint` for the `outpost` command line. See
+[Integration recipes](integrations.md).
+
+**Saving or signing in through a reverse proxy gives 403, "this request came from another web page".** The proxy must
+pass the address you typed, as `Host` or `X-Forwarded-Host`. See
+[Behind a reverse proxy](operations.md#sign-in-security-api-tokens-certificate-and-backups).
+
+## Models do not download
+
+By default each node downloads its models from `huggingface.co`, so nodes need
 internet access to it.
+
 - **No internet on the nodes:** choose **Store on controller** for the model on the Models page. The controller
   downloads it once and copies it to the nodes over your network.
 - **A gated model** (the download fails with 401 or 403 from Hugging Face): accept the model's terms on Hugging
@@ -151,6 +194,13 @@ internet access to it.
 - **A mirror or proxy:** Settings → Models → *Advanced: where models are downloaded from*.
 - **No internet anywhere:** download the `.gguf` file elsewhere and use **Add a model → Upload** on the Models page, or
   a model folder on a NAS ([install.md](install.md#model-folders-on-the-network)).
+
+## Models do not load
+
+**The node row says "GPU found, but no Vulkan driver"** and models run slowly on the CPU. On the node, install the
+driver and load the model again: `sudo apt install libvulkan1 mesa-vulkan-drivers` for AMD and Intel, the NVIDIA
+driver from your distribution for NVIDIA cards (other distributions: the package that provides Vulkan drivers, such
+as `vulkan-radeon`). `outpost doctor` shows whether the Vulkan loader is found.
 
 **`not enough disk space: need ... have ...`.** The node frees old models it can download again before it gives up;
 this message means even that was not enough. Free space on the node, pick a smaller model, or raise the node's
@@ -168,10 +218,46 @@ the node, which only suggests models expected to reach your target speed (8 toke
 llama.cpp than the node has. **Update llama.cpp** in the update bar's **Details** on the Nodes page moves nodes to the
 newest build.
 
-## Chat and tasks
+## Updates and rollback
 
-**"No node is online with a model loaded".** Load a model on a node ([Getting started](getting-started.md#6-load-a-model))
-and wait until the node shows it as ready.
+The update bar on the **Nodes** page does updates; **Details** on it has the per-machine table, **Roll back** and
+uploads. The full behavior is in [Updating](operations.md#updating).
+
+**The update check finds nothing, or "repository found, but no usable release".** The controller needs outbound
+HTTPS to the repository (nothing is checked in Local-only mode). If you set your own repository, its release needs
+the five binaries and `SHA256SUMS`; use **Test connection** under **Settings → Updates**. You can always drop the
+binaries on the Nodes page by hand.
+
+**A download is discarded: `SHA-256 does not match SHA256SUMS`, or the signature is missing or wrong.** The file is
+not what the release says it is. Do not install it by hand. Check again later; if it stays, report it.
+
+**"Node has running jobs" or the node is skipped.** Updates wait for idle nodes, and offline nodes update when they
+are back.
+
+**The controller does not restart and the bar says it is waiting.** It waits for running tasks (up to an hour) and
+for downloads, uploads and model copies to finish. **Restart now** cuts them off; **Cancel** keeps the old version.
+
+**A node's update failed or was rolled back.** One node of each system updates first; if it does not come back or
+fails its check it returns to its previous version and the others are left alone. A node that cannot connect for 10
+minutes after an update rolls itself back, and the reason shows in **Details**. Read that node's log, then try the next
+release; automatic install skips the failed one.
+
+**A new version misbehaves.** **Details → Roll back** puts the controller or a node on its previous version.
+
+**The controller refuses to start after a rollback and names a `state-before-<version>` folder.** Newer data must not
+be rewritten by an older version. Either install the newer version again, or stop the controller, copy the files from
+that folder over the data folder and start it.
+
+**The banner says safe mode.** The controller started three times within five minutes, so scheduled and resumed tasks
+are off. Fix the cause (see the controller log) and restart it.
+
+**Windows: the update from the web UI fails.** Defender may be blocking the unsigned program. In an Administrator
+PowerShell: `Add-MpPreference -ExclusionPath 'C:\ProgramData\outpost'`, then update again.
+
+## Commands and the sandbox
+
+On Linux nodes, commands for tasks and chats run in a sandbox. See
+[Letting nodes run commands](install.md#letting-nodes-run-commands).
 
 **A task never runs its tests.** No online node allows commands. On the Nodes page click a node and turn on
 **Allow commands**. If the tests need a tool such as Go, **Install Go** on that node's tools line.
@@ -179,6 +265,31 @@ and wait until the node shows it as ready.
 **A test fails with a "permission denied" or "not found" for a tool in your home folder.** Linux commands run in a
 sandbox that hides your home folder. Install the tool under `/usr/local` or `/opt`, or see the sandbox section in
 [install.md](install.md#letting-nodes-run-commands).
+
+**A download step fails with no network.** The node's sandbox is **strict**, which only opens the network for commands
+that name an installer (`pip install`, `npm install`, `go mod download`, `git clone` and the like). Put the installer
+in the task's setup command itself, not inside a script it calls.
+
+**A test that needs the GPU fails.** The sandbox hides devices. List them in `OUTPOST_SANDBOX_EXTRA_RW` for the node
+service (`sudo systemctl edit outpost-node`, then `Environment=OUTPOST_SANDBOX_EXTRA_RW=/dev/dri:/dev/kfd` under
+`[Service]`, then restart it). `OUTPOST_SANDBOX_EXTRA_RO` does the same for folders of tools to read.
+
+**Strict is refused on a node.** Its kernel is too old to enforce it. Use **basic** there, or a newer kernel.
+
+**Another account's tasks skip their tests on a Windows or Mac node.** Those nodes cannot confine files, so only
+admins' commands run there unless an admin ticks **everyone's commands** on the node.
+
+**Not sure the sandbox is the cause.** Set that node's sandbox to **off** on its card, try again, and set it back.
+
+## Chat and tasks
+
+**"No node is online with a model loaded".** Load a model on a node ([Getting started](getting-started.md#6-load-a-model))
+and wait until the node shows it as ready.
+
+**A task is paused at the cap.** A Claude or OpenRouter task reached its spending cap, or this month's cap. Raise it,
+or finish with a local planner. See [Claude usage and the spending cap](chat-and-api.md#claude-usage-and-the-spending-cap).
+
+**A task says "Waiting for project".** Only one task works in a project at a time. It starts when the first finishes.
 
 ## Still stuck
 
