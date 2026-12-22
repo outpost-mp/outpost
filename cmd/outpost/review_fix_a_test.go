@@ -95,3 +95,29 @@ func TestPlannerCallChecksOwnersPermission(t *testing.T) {
 		t.Fatalf("err = %v, cloud calls = %d; want a permission error and no call", err, hits.Load())
 	}
 }
+
+// TK-2: "Edit plan and run" approves the plan, so a held plan needs the same right as Approve.
+func TestEditPlanAndRunKeepsTheHold(t *testing.T) {
+	c := chatController(t)
+	c.tasks = map[string]*Task{}
+	retireTasksAtCleanup(t, c)
+	c.apiTokens = []apiToken{{ID: "old", Hash: hashAPIToken("old"), Scope: ""}}
+	plan := &Plan{Title: "Plan", Subtasks: []PlanSubtask{{ID: "s1", Title: "One", Instructions: "Write a.txt", Files: []string{"a.txt"}}}}
+	task := &Task{ID: "t1", Status: "awaiting_approval", HoldReason: "read a web page", Planner: "node:n", Plan: plan, Created: time.Now()}
+	c.tasks["t1"] = task
+	body := `{"run":true,"plan":{"title":"Changed","subtasks":[{"id":"s1","title":"One","instructions":"Write a.txt","files":["a.txt"]}]}}`
+	r := httptest.NewRequest("POST", "/api/tasks/t1/plan/edit", strings.NewReader(body))
+	r.SetPathValue("id", "t1")
+	r.Header.Set("Authorization", "Bearer old")
+	w := httptest.NewRecorder()
+	c.handleEditPlan(w, r)
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "held for a click") {
+		t.Fatalf("a plain token ran a held plan through Edit plan: %d %s", w.Code, w.Body)
+	}
+	task.mu.Lock()
+	st, ap, title := task.Status, task.Approved, task.Plan.Title
+	task.mu.Unlock()
+	if st != "awaiting_approval" || ap != nil || title != "Plan" {
+		t.Fatalf("the refused request changed the task: %s %v %q", st, ap, title)
+	}
+}
