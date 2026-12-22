@@ -64,6 +64,7 @@ type Node struct {
 	hbSeconds   int
 	jobs        map[string]context.CancelFunc
 	wsLastUsed  map[string]time.Time
+	wsInUse     map[string]int // workspaces a running command is in: the janitor leaves these alone
 	conn        *websocket.Conn
 	connMu      sync.Mutex
 	stats       *statSampler
@@ -999,18 +1000,50 @@ func (n *Node) sweepWorkRoot() int64 {
 
 func (n *Node) workspaceJanitor() {
 	for range time.Tick(time.Minute) {
-		n.mu.Lock()
-		var idle []string
-		for id, t := range n.wsLastUsed {
-			if time.Since(t) > workspaceTTL {
-				idle = append(idle, id)
-			}
-		}
-		n.mu.Unlock()
-		for _, id := range idle {
+		for _, id := range n.idleWorkspaces(time.Now()) {
 			n.closeWorkspace(id, "ttl")
 		}
 		n.expireCacheScopes()
+	}
+}
+
+// idleWorkspaces lists the workspaces nobody used for workspaceTTL. One with a command still
+// running in it is never idle, however long the command takes (limits go up to 24 hours).
+func (n *Node) idleWorkspaces(now time.Time) []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var idle []string
+	for id, t := range n.wsLastUsed {
+		if n.wsInUse[id] == 0 && now.Sub(t) > workspaceTTL {
+			idle = append(idle, id)
+		}
+	}
+	return idle
+}
+
+// holdWorkspace marks a workspace as in use by a running command; the returned function ends
+// that and starts the idle time again, so files left for the controller to fetch get the full
+// workspaceTTL from the end of the command.
+func (n *Node) holdWorkspace(id string) (release func()) {
+	n.mu.Lock()
+	if n.wsInUse == nil {
+		n.wsInUse = map[string]int{}
+	}
+	n.wsInUse[id]++
+	n.wsLastUsed[id] = time.Now()
+	n.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			n.mu.Lock()
+			if n.wsInUse[id]--; n.wsInUse[id] <= 0 {
+				delete(n.wsInUse, id)
+			}
+			if _, ok := n.wsLastUsed[id]; ok { // not after a sweep of the work root took it off the list
+				n.wsLastUsed[id] = time.Now()
+			}
+			n.mu.Unlock()
+		})
 	}
 }
 
@@ -1088,7 +1121,9 @@ func (n *Node) runJob(jd JobDispatch) {
 	n.jobs[jd.JobID] = cancel
 	n.mu.Unlock()
 
+	releaseWS := func() {} // set once a command's workspace is held (holdWorkspace)
 	finish := func() {
+		releaseWS()
 		n.markStoppedByPause(&res)
 		res.EndedAt = time.Now().UTC()
 		if err := n.send("job.result", res); err != nil {
@@ -1209,9 +1244,7 @@ func (n *Node) runJob(jd JobDispatch) {
 		fail(errf("disk_full", true, "%v", err))
 		return
 	}
-	n.mu.Lock()
-	n.wsLastUsed[wsID] = time.Now()
-	n.mu.Unlock()
+	releaseWS = n.holdWorkspace(wsID)
 
 	if e := n.writeInputs(dir, jd.JobID, jd.Inputs); e != nil {
 		fail(e)
