@@ -90,7 +90,18 @@ jobs:
         if: contains(github.event.inputs.stages, 'uipass')
         run: |
           d="$HOME/.cache/outpost-uipass"
-          [ -x "$d/venv/bin/python" ] || python3 -m venv "$d/venv"
+          # A runner without the python3-venv package has no ensurepip: make the venv without pip and fetch pip
+          # instead. A half-made venv from an earlier failed run is removed first.
+          if [ ! -x "$d/venv/bin/pip" ]; then
+            rm -rf "$d/venv"; mkdir -p "$d"
+            python3 -m venv "$d/venv" 2>/dev/null || {
+              rm -rf "$d/venv"; python3 -m venv --without-pip "$d/venv"
+              url=$(python3 -c 'import json,urllib.request;u=json.load(urllib.request.urlopen("https://pypi.org/pypi/pip/json"))["urls"];print([x["url"] for x in u if x["packagetype"]=="bdist_wheel"][0])')
+              whl="$d/${url##*/}"
+              curl -fsSL "$url" -o "$whl"
+              "$d/venv/bin/python" "$whl/pip" install -q "$whl"
+            }
+          fi
           "$d/venv/bin/pip" install -q playwright==1.63.0
           PLAYWRIGHT_BROWSERS_PATH="$d/browsers" "$d/venv/bin/python" -m playwright install chromium
           echo "OUTPOST_UIPASS_PYTHON=$d/venv/bin/python" >> "$GITHUB_ENV"
