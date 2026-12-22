@@ -66,3 +66,115 @@ func TestModelCleanupPreview(t *testing.T) {
 		t.Fatalf("not reloaded: %+v", u3)
 	}
 }
+
+// cleanupNames lists "place:model" for every item of a preview ("" is the controller).
+func cleanupNames(places []cleanupPlace) string {
+	var out []string
+	for _, p := range places {
+		for _, it := range p.Items {
+			out = append(out, p.ID+":"+it.Name)
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// oldCleanupRig is a controller with one online node "n" whose copies have all been held, unused, for 100 days.
+func oldCleanupRig(t *testing.T, recs []*ModelRec, onNode ...string) (*Controller, *modelUseStore) {
+	t.Helper()
+	c := chatController(t)
+	c.conns["n"] = &nodeConn{}
+	long := time.Now().Add(-100 * 24 * time.Hour)
+	u := loadModelUse(filepath.Join(c.dataDir, "model_use.json"))
+	u.Since = long
+	c.nodes["n"].Hello = &Hello{}
+	for _, m := range recs {
+		m.Status, m.Added = "ready", long
+		c.models[m.Name] = m
+	}
+	for _, name := range onNode {
+		c.nodes["n"].Hello.Models = append(c.nodes["n"].Hello.Models, ModelInfo{Name: name, Bytes: 7})
+		u.Seen["n|"+name] = long
+	}
+	return c, u
+}
+
+// MD-2, D2-2, D3-1: helper models run in their own servers and are never "loaded"; Clean up must not offer them.
+func TestCleanupPreviewSkipsHelperModels(t *testing.T) {
+	helpers := []string{"my-embed-model", "my-rerank", "my-decision", "my-whisper"}
+	recs := []*ModelRec{{Name: "plain", Storage: "controller", Repo: "a/plain"}}
+	for _, h := range helpers {
+		if !isAuxName(h) {
+			t.Fatalf("%s is not a helper name", h)
+		}
+		recs = append(recs, &ModelRec{Name: h, Storage: "controller", Repo: "a/" + h})
+	}
+	c, u := oldCleanupRig(t, recs, append([]string{"plain"}, helpers...)...)
+	places, _ := c.modelCleanupPreview(time.Now().Add(-30*24*time.Hour), u)
+	if got := cleanupNames(places); got != ":plain n:plain" {
+		t.Fatalf("listed %q, want only the plain model's two copies", got)
+	}
+}
+
+// MD-1: in Local-only mode nothing can be downloaded again, so only node copies of models the controller
+// stores may be offered, and never the controller's own copy.
+func TestCleanupPreviewLocalOnly(t *testing.T) {
+	c, u := oldCleanupRig(t, []*ModelRec{
+		{Name: "stored", Storage: "controller", Repo: "a/stored"},
+		{Name: "direct", Storage: "direct", Repo: "a/direct"},
+	}, "stored", "direct")
+	cutoff := time.Now().Add(-30 * 24 * time.Hour)
+	places, _ := c.modelCleanupPreview(cutoff, u)
+	if got := cleanupNames(places); got != ":stored n:stored n:direct" && got != ":stored n:direct n:stored" {
+		t.Fatalf("without Local-only: %q", got)
+	}
+	c.settings.LocalOnly = true
+	places, _ = c.modelCleanupPreview(cutoff, u)
+	if got := cleanupNames(places); got != "n:stored" {
+		t.Fatalf("Local-only listed %q, want only the node copy the controller can send again", got)
+	}
+}
+
+// D3-4: while a model's network folder is offline the node's copy may be the only one in reach.
+func TestCleanupPreviewSkipsOfflineShare(t *testing.T) {
+	c, u := oldCleanupRig(t, []*ModelRec{
+		{Name: "shared", Storage: "controller", Source: "share", Share: "s1"},
+	}, "shared")
+	cutoff := time.Now().Add(-30 * 24 * time.Hour)
+	if got := cleanupNames(first(c.modelCleanupPreview(cutoff, u))); got != "n:shared" {
+		t.Fatalf("folder online: %q", got)
+	}
+	c.models["shared"].Offline = true
+	if got := cleanupNames(first(c.modelCleanupPreview(cutoff, u))); got != "" {
+		t.Fatalf("folder offline, still listed %q", got)
+	}
+}
+
+func first(p []cleanupPlace, _ int) []cleanupPlace { return p }
+
+// MD-6: a copy that left a node and came back is new; it must not inherit the old copy's age.
+func TestCleanupPreviewReturnedCopyIsNew(t *testing.T) {
+	c, u := oldCleanupRig(t, []*ModelRec{{Name: "back", Storage: "controller", Repo: "a/back"}}, "back")
+	c.modelUse = u
+	c.modelUseOnce.Do(func() {})
+	u.Nodes["n|back"] = time.Now().Add(-60 * 24 * time.Hour)
+	u.Nodes["x|back"] = time.Now().Add(-60 * 24 * time.Hour) // another node's times are left alone
+	cutoff := time.Now().Add(-30 * 24 * time.Hour)
+	if got := cleanupNames(first(c.modelCleanupPreview(cutoff, u))); !strings.Contains(got, "n:back") {
+		t.Fatalf("before: %q", got)
+	}
+	// The node reports its list without the model (deleted), then with it again (copied back).
+	c.handleNodeMessage("n", &Envelope{Type: "node.hello_update", Body: mustJSON(t, Hello{})})
+	if _, ok := u.Nodes["n|back"]; ok {
+		t.Fatal("the lost copy kept its last-used time")
+	}
+	if _, ok := u.Seen["n|back"]; ok {
+		t.Fatal("the lost copy kept its first-seen time")
+	}
+	if _, ok := u.Nodes["x|back"]; !ok {
+		t.Fatal("another node's time was dropped")
+	}
+	c.handleNodeMessage("n", &Envelope{Type: "node.hello_update", Body: mustJSON(t, Hello{Models: []ModelInfo{{Name: "back", Bytes: 7}}})})
+	if got := cleanupNames(first(c.modelCleanupPreview(cutoff, u))); strings.Contains(got, "n:back") {
+		t.Fatalf("the copy that just came back is listed as unused: %q", got)
+	}
+}

@@ -190,6 +190,7 @@ func (c *Controller) Decide(ctx context.Context, state, instructions string, opt
 		if !spec.keys()[out.Choice] {
 			return nil, errors.New("the decision model chose an answer that was not offered")
 		}
+		c.useStore().note(id, m.Name, time.Now())
 		return &out, nil
 	case <-ctx.Done():
 		// Stop waiting, but let the job finish on the node (it has its own limit): a cold server then

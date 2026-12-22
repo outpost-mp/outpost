@@ -117,6 +117,7 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	n.Hello = &hello
+	c.useStore().holds(n.ID, hello.Models) // copies it no longer has lose their use times (model_use.go)
 	delete(c.restarts, n.ID)
 	// A chat that lost this node mid-answer cooled it down for a minute so the
 	// retry went elsewhere. A fresh connection is a new start: without this, a
@@ -326,6 +327,7 @@ func (c *Controller) handleNodeMessage(nodeID string, env *Envelope) {
 				h.NodeID = nodeID
 				h.Hostname = cleanHostname(h.Hostname) // as at connect: the name is shown and logged
 				n.Hello = &h
+				c.useStore().holds(nodeID, h.Models)
 				c.saveNodesSoonLocked()
 			}
 		}
