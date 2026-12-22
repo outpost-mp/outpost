@@ -216,9 +216,10 @@ async def main():
             pg = await login()
             # a click on something that redraws between press and release still counts
             await pg.evaluate("location.hash = '#/nodes'"); await pg.wait_for_selector(".nv-row"); await pg.wait_for_timeout(300)
+            await pg.evaluate("() => { applyPushed = () => {}; }")
             box = await pg.locator('#nodes [data-act="node-detail"]:is(button)').first.bounding_box()
             await pg.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2); await pg.mouse.down()
-            await pg.evaluate("() => { applyPushed = () => {}; state.nodes[0].heartbeat.cpu_pct = 71; renderNodes(); }"); await pg.mouse.up(); await pg.wait_for_timeout(300)
+            await pg.evaluate("() => { state.nodes[0].heartbeat.cpu_pct = 71; renderNodes(); }"); await pg.mouse.up(); await pg.wait_for_timeout(300)
             if await pg.locator("#node-drawer.hidden").count():
                 bad("mouse", "a click is lost when the list redraws while the button is pressed")
             if not await pg.locator("#nodes .w71").count():
