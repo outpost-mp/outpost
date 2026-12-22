@@ -16,9 +16,9 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
   sidebar opens it too. With two or more letters typed, its last entry, *Search task and chat text*, runs
   the sidebar search below.
 - **Name and color:** an admin can give this controller a name (up to 30 characters) and one of five accent colors under
-  Settings → Display → Name and color, so two Outposts open in two tabs look different. The name shows in the
+  Settings → Display and alerts → Name and color, so two Outposts open in two tabs look different. The name shows in the
   sidebar and the tab title ("Chat · Home lab"); it applies to everyone who signs in. Blank keeps "Outpost" in blue.
-- **Theme:** Settings → Display → Appearance picks light, dark or the system's setting, kept in this
+- **Theme:** Settings → Display and alerts → Appearance picks light, dark or the system's setting, kept in this
   browser.
 - **On a phone:** add the page to the home screen (Safari: Share → Add to Home Screen; Chrome: menu →
   Add to Home screen) and it opens full screen with the Outpost icon. With the controller's self-signed
@@ -141,7 +141,7 @@ Each task is a conversation:
    same way once the cap is raised.
 5. **The result card** lists the files, the test outcome, and a **Download .zip** button. If the
    plan has a **build command** (for example `sh build.sh`) and **artifact patterns** (for example
-   `dist/*`), the build runs on an exec node after the tests pass and its outputs appear on the card.
+   `dist/*`), the build runs on a node that allows commands after the tests pass and its outputs appear on the card.
    Click one to open it in the file browser (under **Build outputs**), or download them one by one, as
    `artifacts.zip`, or together with the source. When the task has finished, a build output, or a whole
    folder of them, can be deleted there (✕ beside it, or **Delete** above an open file). A failed build does not
@@ -218,7 +218,7 @@ the end. Unzip it, open the folder in the assistant and ask it to read `HANDOFF.
 anywhere by Outpost; the zip is only a download.
 
 **Redo one subtask.** When a task has stopped, **Redo…** on a subtask row writes just that subtask
-again and then runs the tests (and fix rounds) again; the other subtasks and their files are kept.
+again and then runs the tests (and fix rounds) again; the other subtasks and their files are kept. When the tests were skipped because no node allowed commands, turn on **Allow commands** for a node on the Nodes page and press **Run the tests** on the Finished card: the files are kept, and a failing test starts the fix rounds.
 Choose who writes it: the strongest free node, a particular node (it waits up to 10 minutes for that
 node to be free, then lets any node take it), or the planner (a cloud planner counts against the
 spending cap). An optional note ("use argparse, not click") is added to that subtask's instructions

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -28,5 +30,40 @@ func TestRemovedNodeLeavesNoConfigToRestore(t *testing.T) {
 	}
 	if usedBak, err := readWithBackup(cfgPath, func(b []byte) error { cfg = NodeConfig{NodeKey: "restored"}; return nil }); err == nil || usedBak || cfg.NodeKey != "" {
 		t.Fatalf("the removed node's config was restored from the kept copy (used copy %v, err %v)", usedBak, err)
+	}
+}
+
+// Removed in the web UI, a node must stay stopped: its service starts it again after any other exit, and every few
+// seconds was how it went on for good. A missing config alone (a disk not mounted yet) must still be tried again.
+func TestRemovedNodeStaysStopped(t *testing.T) {
+	if dir := os.Getenv("OUTPOST_TEST_REMOVED_NODE"); dir != "" {
+		if err := runNode([]string{"--data", dir}); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "node.json")
+	start := func() int {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRemovedNodeStaysStopped$")
+		cmd.Env = append(os.Environ(), "OUTPOST_TEST_REMOVED_NODE="+dir)
+		_ = cmd.Run()
+		return cmd.ProcessState.ExitCode()
+	}
+	if got := start(); got != 1 {
+		t.Fatalf("no config: exit %d, want 1 so the service tries again", got)
+	}
+	if err := writeNodeConfig(cfgPath, NodeConfig{NodeID: "nd_x"}); err != nil {
+		t.Fatal(err)
+	}
+	markNodeRemoved(cfgPath)
+	if got, want := start(), quitCode(); got != want {
+		t.Fatalf("removed: exit %d, want %d (stay stopped)", got, want)
+	}
+	if err := writeNodeConfig(cfgPath, NodeConfig{NodeID: "nd_y"}); err != nil {
+		t.Fatal(err)
+	}
+	if nodeWasRemoved(cfgPath) {
+		t.Fatal("a node that joined again still counts as removed")
 	}
 }

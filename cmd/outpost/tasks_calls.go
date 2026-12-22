@@ -205,7 +205,7 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 		// As in chats: a thinking model that spends its share of the limit on thinking is asked again to
 		// answer directly, or a plan, review or file comes back empty and the whole attempt is lost.
 		var note string
-		infer = withThinkBudget(infer, req.MaxTokens, &note)
+		infer = withThinkBudget(infer, req.MaxTokens, thinkBudgetOf(req.MaxTokens), &note)
 	}
 	out, err := infer(ctx, spec)
 	if err != nil {

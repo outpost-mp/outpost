@@ -3,7 +3,7 @@ package main
 // The weekly report: Mondays at the morning-summary hour, one notification
 // with the week's tasks (finished, failed), what the cloud planners cost, which
 // nodes wrote the most subtasks, tasks waiting for you, offline nodes and disk
-// use. Off until ticked in Settings → Notifications. Cost counts tasks that
+// use. Off until ticked in Settings → Display and alerts → Notifications. Cost counts tasks that
 // ended in the week (their full cost, including earlier days); deleted tasks
 // are not counted.
 

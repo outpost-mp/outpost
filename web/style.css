@@ -2527,11 +2527,11 @@ body.wiz-on { overflow: hidden; }
 .wz-row .grow { flex: 1; min-width: 0; }
 .wz-models { max-height: 52vh; overflow: auto; }
 .wz-pick { display: flex; gap: 6px; align-items: center; min-width: 0; }
-.wz-pick select { width: auto; max-width: 280px; padding: 4px 8px; font-size: 12.5px; }
+.wz-pick select { width: auto; max-width: 340px; padding: 4px 8px; font-size: 12.5px; }
 .wz-prog { width: 260px; max-width: 45%; }
 .wz-prog small { margin: 0 0 4px; }
 .wz-ok { color: var(--good); font-size: 13px; }
-.wz-bad { color: var(--bad); font-size: 12px; max-width: 200px; }
+.wz-row small.wz-bad { color: var(--bad); font-size: 12px; overflow-wrap: anywhere; }
 .wz-row .nset-seg button.on { background: var(--tint); color: var(--accent); font-weight: 600; }
 .wz-sum { padding: 0; margin: 4px 0 0; }
 .wz-sum li { padding: 5px 0; list-style: none; font-size: 13.5px; }

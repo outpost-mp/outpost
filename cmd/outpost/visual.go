@@ -61,7 +61,7 @@ func localURL(u string) bool {
 
 func (t *Task) shotsDir() string { return filepath.Join(t.dir, "shots") }
 
-const noChromiumNote = "No node that runs commands has Chromium or Chrome, so no screenshots were taken. Use Install Chromium on the Nodes page (one click on a Linux or Windows node), or install Chromium or Chrome on a node with exec enabled yourself."
+const noChromiumNote = "No node that runs commands has Chromium or Chrome, so no screenshots were taken. Use Install Chromium on the Nodes page (one click on a Linux or Windows node), or install Chromium or Chrome yourself on a node that allows commands."
 
 // chromiumNodeFor picks an exec node that reports Chromium or Chrome and may
 // run commands for t's owner (execNodesFor: plain users only get file-sandboxed nodes).

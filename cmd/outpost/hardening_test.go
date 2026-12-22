@@ -390,6 +390,9 @@ func TestFirstRunSetup(t *testing.T) {
 	if c.needsSetup() || c.authenticate("", "a long enough one") == nil {
 		t.Fatal("password not stored")
 	}
+	if u := c.userByIDLocked(adminID); u == nil || u.LastLogin.IsZero() {
+		t.Error("choosing the password signs in, so Users must not say the admin never did")
+	}
 	// Never again once a password exists.
 	if w := setupPost(c, "10.0.0.5", "another password"); w.Code != 409 || c.authenticate("", "a long enough one") == nil {
 		t.Fatalf("second setup: %d", w.Code)

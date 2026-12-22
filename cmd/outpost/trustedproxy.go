@@ -8,7 +8,7 @@ import (
 )
 
 // Behind a reverse proxy every request arrives from the proxy's address, so the sign-in lockout would
-// treat everyone as one client. Settings → Security can name the proxies to trust (addresses or CIDR
+// treat everyone as one client. Settings → Security and tokens can name the proxies to trust (addresses or CIDR
 // ranges); a request from one of them is attributed to the address the proxy reports in X-Forwarded-For.
 // With the list empty (the default) the header is ignored, so nobody can fake an address.
 

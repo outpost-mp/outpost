@@ -39,7 +39,7 @@ another user's password; with `--clear` it prints a one-time link instead (add y
 - **Settings** has two groups: **Mine** (defaults, memory, display, password, sessions, API tokens, connect a tool) for everyone, and
   **Cluster (admins)** for the rest. Users see only the first.
 - **Defaults (Mine → Defaults)**: each person has their own default planner, their instructions for every chat and instructions for every
-  task. A box left empty uses the cluster's value (Settings → Cluster, shown in grey), so nothing changes until someone sets one.
+  task. A box left empty uses the cluster's value (from the *Cluster (admins)* sections, shown in grey), so nothing changes until someone sets one.
   A task, a saved task or a schedule uses its owner's defaults. A person without the Paid permission cannot pick a paid planner (Claude, OpenRouter, Auto with API).
 - **Sharing a project**: the owner picks **Share…** in the project's ⋯ menu and adds people as **Can use** (chat, run tasks, read
   and download files) or **Can edit** (also change the instructions and settings, and write files). The project's files,

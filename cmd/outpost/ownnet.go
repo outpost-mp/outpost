@@ -1,6 +1,6 @@
 package main
 
-// "Phoning home" (Settings → Security; docs/plans/no-phoning-home.md).
+// "Phoning home" (Settings → Security and tokens; docs/plans/no-phoning-home.md).
 // One cluster-wide choice:
 //
 //	off   nothing beyond the always-on opt-outs (node_quiet.go)
@@ -95,7 +95,7 @@ func (c *Controller) handleChatNetOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.ownNetMode() != ownNetChat {
-		writeJSON(w, 409, map[string]string{"error": "the cluster's setting decides this for every chat (Settings → Security)"})
+		writeJSON(w, 409, map[string]string{"error": "the cluster's setting decides this for every chat (Settings → Security and tokens)"})
 		return
 	}
 	ch.mu.Lock()

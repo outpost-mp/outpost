@@ -102,6 +102,7 @@ function setupCardHTML() {
   const online = state.nodes.filter((n) => n.online);
   const hasNode = online.length > 0, hasModel = workerCount() > 0, hasKey = state.has_claude_key || state.has_openrouter_key;
   if (hasNode && hasModel) return '';
+  const admin = !!(me && me.role === 'admin'); // others see what is missing, without buttons that only an admin can use
   const target = online.find((n) => !(n.heartbeat && n.heartbeat.loaded_model)) || online[0];
   const row = (id, done, text, action) => (done || !setupGone.includes(id))
     ? `<li class="${done ? 'done' : ''}"><span class="tick" aria-hidden="true">${done ? '✓' : '○'}</span><span class="st">${text}</span>${action || ''}${done ? '' : `<button type="button" class="setup-x" data-act="setup-dismiss" data-id="${id}" aria-label="Dismiss this step" title="Dismiss this step">✕</button>`}</li>` : '';
@@ -123,16 +124,16 @@ function setupCardHTML() {
   })();
   const liveHTML = (l) => {
     if (l.err) return `<div class="setup-live bad"><span>Model setup on ${esc(nodeName(l.node))} failed: ${esc(l.err)}</span></div>`;
-    const o = l.o, what = { runtime: 'Installing llama.cpp', 'model.push': 'Copying model from controller', 'model.fetch': 'Downloading from Hugging Face', 'model.load': 'Loading model into memory' }[o.op] || o.op;
+    const o = l.o, what = { runtime: 'Installing llama.cpp', 'model.push': 'Copying the model to the node', 'model.fetch': 'Downloading from Hugging Face', 'model.load': 'Loading model into memory' }[o.op] || o.op;
     const pct = o.bytes_total ? 100 * o.bytes_done / o.bytes_total : (o.state === 'loading' ? 100 : 0);
     const nums = o.bytes_total ? ` ${Math.round(pct)}% (${bytes(o.bytes_done)} of ${bytes(o.bytes_total)})` : '…';
     const wait = o.op === 'model.load' ? 'Waiting for the model to start answering.' : o.op === 'runtime' ? 'The model downloads next.' : 'It loads when the download finishes.';
     return `<div class="setup-live"><span>${esc(what)}${o.target ? ' · ' + esc(o.target) : ''}${nums}</span>${bar(pct, 'good')}<span class="hint">${wait} Details on the <a href="#/nodes">Nodes</a> page.</span></div>`;
   };
   const steps = [
-    row('node', hasNode, hasNode ? `${online.length} node${online.length === 1 ? '' : 's'} online` : state.nodes.length ? 'A node to run models on (yours are offline)' : 'A node to run models on', hasNode ? '' : `<button class="small primary" data-act="setup-add">Add a node</button>${state.nodes.some((n) => n.local) ? '' : ' <button class="small" data-act="setup-local">Use this controller</button>'}`),
-    row('model', hasModel, hasModel ? 'A model is ready' : 'A model loaded on a node' + (modelLive ? liveHTML(modelLive) : ''), hasModel ? '' : hasNode ? `${modelLive && !modelLive.err ? '' : `<button class="small primary" data-act="best" data-id="${esc(target.id)}">Pick a model for ${esc(nodeName(target))}</button>`}` : '<span class="hint">after a node is online</span>'),
-    row('key', hasKey, hasKey ? 'Cloud key saved' : 'Optional: a Claude or OpenRouter key. Not needed, a node plans for free.', hasKey ? '' : '<a class="small" href="#/settings">Settings</a>'),
+    row('node', hasNode, hasNode ? `${online.length} node${online.length === 1 ? '' : 's'} online` : state.nodes.length ? 'A node to run models on (yours are offline)' : 'A node to run models on', hasNode ? '' : !admin ? '<span class="hint">an admin adds it</span>' : `<button class="small primary" data-act="setup-add">Add a node</button>${state.nodes.some((n) => n.local) ? '' : ' <button class="small" data-act="setup-local">Use this controller</button>'}`),
+    row('model', hasModel, hasModel ? 'A model is ready' : 'A model loaded on a node' + (modelLive ? liveHTML(modelLive) : ''), hasModel ? '' : !admin ? '<span class="hint">an admin loads it</span>' : hasNode ? `${modelLive && !modelLive.err ? '' : `<button class="small primary" data-act="best" data-id="${esc(target.id)}">Pick a model for ${esc(nodeName(target))}</button>`}` : '<span class="hint">after a node is online</span>'),
+    admin && row('key', hasKey, hasKey ? 'Cloud key saved' : 'Optional: a Claude or OpenRouter key. Not needed, a node plans for free.', hasKey ? '' : '<a class="small" href="#/settings">Settings</a>'),
   ].filter(Boolean);
   if (!steps.length) return '';
   return `<div class="setup chat-setup"><b>Get ready for your first task</b><ul class="steps">${steps.join('')}</ul></div>`;
@@ -644,6 +645,15 @@ function chatNothingReady() {
   const nodes = state.nodes.filter((n) => n.online);
   return !nodes.some((n) => (n.heartbeat && n.heartbeat.loaded_model) || n.chat_switch) && !state.has_claude_key && !state.has_openrouter_key;
 }
+// Why nothing can answer, and the next step for the person who asked: a new user is often just waiting for the first download.
+function chatNothingReadyText() {
+  const admin = !!(me && me.role === 'admin'), nodes = state.nodes.filter((n) => n.online);
+  if (!nodes.length) return state.nodes.length ? 'No node is online, so nothing can answer. Start one of your nodes, then send again.'
+    : admin ? 'There is no node yet, so nothing can answer. Add one on the Nodes page first.' : 'There is no node yet, so nothing can answer. Ask an admin to add one.';
+  const busy = nodes.find((n) => { const o = state.ops && state.ops[n.id]; return o && ['runtime', 'model.push', 'model.fetch', 'model.load'].includes(o.op) && opActive(n); });
+  if (busy) return `The model on ${nodeName(busy)} is not ready yet: ${state.ops[busy.id].op === 'model.load' ? 'it is loading' : 'it is still being downloaded or installed'}. Send again when it is.`;
+  return admin ? 'No node has a model loaded, so nothing can answer. Pick one with Load model on the Nodes page.' : 'No node has a model loaded, so nothing can answer. Ask an admin to load one.';
+}
 // "Load another model…": admins only, opens the same dialog as the Nodes page for an online node.
 const chatCanLoad = () => !!(me && me.role === 'admin' && state && state.nodes.some((n) => n.online));
 function chatLoadMore() {
@@ -747,7 +757,7 @@ async function chatSendNow(accepted) {
   if (!images.length && !docs.length) text = chatTypedLoad(text) || text; // "load X on node02" runs as /load
   if (!images.length && !docs.length && typeof chatCommandRun === 'function' && chatCommandRun(text)) return; // a slash command (chatcmds.js)
   if (pjMode === 'task') { await pjStartTask(text); return; } // Task: start it as a task (in the project, or unfiled for a plain chat)
-  if (chatNothingReady()) { toast('No node is online with a model loaded. Add a node on the Nodes page first.', 5000); return; } // nothing could answer; don't queue
+  if (chatNothingReady()) { toast(chatNothingReadyText(), 6000); return; } // nothing could answer; don't queue
   if (chatCur && chatCur.busy) { chatQueueTake(text, images, docs); return; } // an answer is still running: hold this one and send it when the answer ends
   if (!chatCur && chatWant) { // the chat on this page has not loaded: never start another one instead
     await chatLoad(chatWant);
@@ -789,7 +799,7 @@ async function chatSendNow(accepted) {
   chatButtons();
 }
 $('chat-send').onclick = chatSend;
-// Desktop: Enter sends by default; Settings → Display (or the key badge by Send) switches to Ctrl+Enter. Shift+Enter is always a new line.
+// Desktop: Enter sends by default; Settings → Display and alerts (or the key badge by Send) switches to Ctrl+Enter. Shift+Enter is always a new line.
 const chatCtrlSend = () => { try { return localStorage.getItem('outpost.chatSendKey') === 'ctrl'; } catch (e) { return false; } };
 // Does this Enter keypress send? Shared by every composer (Chat, projects, task follow-ups) so the setting applies everywhere.
 function composerEnterSends(e) {

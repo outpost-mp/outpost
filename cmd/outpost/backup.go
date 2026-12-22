@@ -68,7 +68,7 @@ func runRestore(file, dir string, force, noService bool) error {
 		}
 		return err
 	}
-	fmt.Printf("Restored %d files into %s. Nodes reconnect on their own: their keys and the TLS certificate are unchanged.\n", n, dir)
+	fmt.Printf("Restored %d files into %s. Nodes reconnect on their own if this machine has the old one's address (their keys and the TLS certificate are unchanged); otherwise run the Add node command once on each.\n", n, dir)
 	if aside != "" {
 		fmt.Printf("What was there before is kept in %s (delete it once you are happy with the restore).\n", aside)
 	}

@@ -29,6 +29,9 @@ var (
 	}
 )
 
+// cliStdinHint is how long ask waits for piped input before it says what it is waiting for.
+var cliStdinHint = 3 * time.Second
+
 // cliMaxStdin caps piped input: a local model's context holds far less, and a runaway pipe should not fill memory.
 const cliMaxStdin = 1 << 20
 
@@ -49,7 +52,12 @@ func cliAsk(args []string, out, errOut io.Writer) int {
 		prompt = ""
 	}
 	if !*noStdin && cliStdinPiped() {
+		// A pipe that nobody closes (some terminals and scripts) would wait forever without a word.
+		hint := time.AfterFunc(cliStdinHint, func() {
+			fmt.Fprintln(errOut, "waiting for piped input to end (use --no-stdin if there is none)...")
+		})
 		b, err := io.ReadAll(io.LimitReader(cliStdin, cliMaxStdin+1))
+		hint.Stop()
 		if err != nil {
 			fmt.Fprintln(errOut, "error: reading input:", explainErr(err))
 			return 2

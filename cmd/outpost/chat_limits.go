@@ -28,6 +28,42 @@ func chatOutCap(ctxTok int, tps float64) int {
 // spend on thinking before it is asked to answer without: the rest is for the answer.
 func thinkBudgetOf(maxOut int) int { return maxOut * 55 / 100 }
 
+// How long a chat may show nothing but "Thinking" on a slow node, and the least thinking it gets anyway.
+const (
+	chatThinkTime   = 90 * time.Second
+	chatThinkMinTok = 512
+)
+
+// chatThinkBudget is thinkBudgetOf, held to what a node writing tps tokens a second (0: unknown) thinks in
+// chatThinkTime. Its share of the length limit alone is minutes of waiting on a slow node, which is most
+// nodes without a GPU and any node with a model that is big for it (below about 25 tokens a second).
+func chatThinkBudget(maxOut int, tps float64) int {
+	n := thinkBudgetOf(maxOut)
+	if tps > 0 {
+		n = min(n, max(int(tps*chatThinkTime.Seconds()), chatThinkMinTok))
+	}
+	return n
+}
+
+// chatSpeed is the node's measured speed or, for a node without a GPU that was never measured, the speed expected of
+// the model it has loaded. 0 if unknown.
+func (c *Controller) chatSpeed(id string) float64 {
+	if tps := c.nodeSpeed(id); tps > 0 {
+		return tps
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n, hb := c.nodes[id], c.lastHB[id]
+	if n == nil || n.Hello == nil || hb == nil || len(n.Hello.GPUs) > 0 || isAppleSilicon(n.Hello) {
+		return 0
+	}
+	m := c.models[hb.LoadedModel]
+	if m == nil {
+		return 0
+	}
+	return estimateCPUTokPerSec(n.Hello, costOf(m.BytesTotal, pickShape(m.Shape, c.catShapes[m.Name])))
+}
+
 // nodeSpeed is the node's measured generation speed in tokens a second, 0 if unknown.
 func (c *Controller) nodeSpeed(id string) float64 {
 	c.mu.Lock()
@@ -42,20 +78,23 @@ func (c *Controller) nodeSpeed(id string) float64 {
 }
 
 // withThinkBudget wraps infer so a thinking model cannot spend a whole answer
-// on thinking: past the budget the call is stopped and asked again without
-// thinking. note is set when that happened.
-func withThinkBudget(infer inferFn, maxOut int, note *string) inferFn {
+// on thinking: past budget tokens of it the call is stopped and asked again
+// without thinking. note is set when that happened.
+func withThinkBudget(infer inferFn, maxOut, budget int, note *string) inferFn {
 	return func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
 		if spec.Params.MaxTokens < maxOut || spec.Params.ThinkBudget > 0 {
 			return infer(ctx, spec)
 		}
-		spec.Params.ThinkBudget = thinkBudgetOf(maxOut)
+		spec.Params.ThinkBudget = budget
 		out, err := infer(ctx, spec)
 		if err != nil || out == nil || out.FinishReason != "think_limit" {
 			return out, err
 		}
 		spec.Params.ThinkBudget, spec.Params.NoThink = 0, true
 		*note = "The model's thinking used up its share of the length limit, so it was asked again to answer directly."
+		if budget < thinkBudgetOf(maxOut) {
+			*note = "The model was still thinking after a long while on this slow node, so it was asked again to answer directly."
+		}
 		return infer(ctx, spec)
 	}
 }

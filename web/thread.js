@@ -561,7 +561,10 @@ function resultActions(t, m, latest) {
   }
   const menu = more.length ? `<details class="menu"><summary class="small" aria-label="More ways to get the result">More</summary><div class="menu-list">${more.join('')}</div></details>` : '';
   if (!latest) return menu ? `<div class="card-actions">${menu}</div>` : '';
-  return `<div class="card-actions"><a href="/api/tasks/${t.id}/download" class="btn primary">Download .zip</a>${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
+  // The tests were skipped because no node allowed commands; now one does, so they can run without writing the files again.
+  const tests = t.status === 'done' && t.test_status === 'skipped' && t.plan && t.plan.test_command && t.exec_nodes
+    ? '<button type="button" data-act="task-rerun" data-mode="failed" title="Runs the tests on these files, and fixes them if a test fails">Run the tests</button>' : '';
+  return `<div class="card-actions"><a href="/api/tasks/${t.id}/download" class="btn primary">Download .zip</a>${tests}${menu}<span class="hint">Want changes? Send a follow-up below; it builds on these files.</span></div>`;
 }
 
 // Redo one subtask (tasks_redo.go).
@@ -937,7 +940,7 @@ async function taskAction(act, el) {
         const whole = el.dataset.mode !== 'failed';
         if (whole && !await askConfirm('Put the files back as they were before the last run and run the same plan from the start?')) return;
         await post(`/api/tasks/${id}/rerun`, { mode: whole ? 'all' : 'failed' });
-        toast(whole ? 'Re-running the plan' : 'Retrying');
+        toast(whole ? 'Re-running the plan' : el.textContent === 'Run the tests' ? 'Running the tests' : 'Retrying');
         break;
       }
       case 'task-msg-cancel': editing = null; renderTask(taskDetail); return;

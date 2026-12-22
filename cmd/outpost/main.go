@@ -32,7 +32,7 @@ Set up as a service that starts at boot (Linux, systemd; run with sudo):
   outpost install node --join TOKEN [--user USER] [--data DIR] [--name NAME]
   outpost install node                  (machine already joined; reuse its config)
   outpost uninstall controller|node     (removes the service, keeps data)
-  outpost reset-password [--user NAME]   (set a password, or clear it to choose in the web UI; restarts the service)
+  outpost reset-password [--user NAME]   (set a new password; restarts the service)
   outpost install controller --restore backup.opb    (rebuild a controller from a backup)
 
 Run in the foreground:
@@ -40,7 +40,7 @@ Run in the foreground:
   outpost node --join TOKEN [--data DIR] [--name NAME]   (first run)
   outpost node [--data DIR]                              (later runs)
 
-  outpost status | task | saved | nodes | models | projects | ask | exec | spending | updates | completion | launch   (command line client for a controller; "outpost task" alone shows help)
+  outpost status | task | saved | nodes | models | projects | ask | exec | ssh | spending | updates | completion | launch   (command line client for a controller; "outpost task" alone shows help)
   outpost version
   outpost tray [--data DIR]              (status icon: pause work, join another controller, quit)
   outpost repin --fingerprint SHA256 [--data DIR]
@@ -50,9 +50,9 @@ Run in the foreground:
   outpost engine attach --url http://127.0.0.1:8000 [--key-file FILE] [--label NAME] | detach | status
                                         (node: use a model server you run yourself, such as vLLM, instead of llama.cpp)
   outpost doctor [--controller URL] [--fingerprint SHA256] [--data DIR]
+                                        (check this machine before or after joining: folder, controller, clock, ports, GPU)
   outpost share mount nfs SERVER:/PATH | smb //SERVER/SHARE --user USER [--name NAME]   (sudo; a model folder on the network)
   outpost share unmount NAME | list
-                                        (check this machine before or after joining: folder, controller, clock, ports, GPU)
 `, Version)
 }
 
@@ -66,7 +66,7 @@ func main() {
 		os.Exit(2)
 	}
 	logToFileFromEnv()
-	netguard.Install() // local-only mode (Settings → Security): guards http.DefaultTransport
+	netguard.Install() // local-only mode (Settings → Security and tokens): guards http.DefaultTransport
 	var err error
 	switch os.Args[1] {
 	case "controller":

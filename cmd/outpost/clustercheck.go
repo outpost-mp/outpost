@@ -181,7 +181,11 @@ func (c *Controller) checkNode(row *checkRow) {
 		}
 		c.addNote(row, "warn", fmt.Sprintf("its clock is %+.0f s off the controller's. Timings and stall warnings may be wrong; turn on time sync.", skew.Seconds()), fix)
 	default:
-		c.setStep(row, "clock", "ok", fmt.Sprintf("%+.1f s", skew.Seconds()))
+		off := fmt.Sprintf("%+.1f s", skew.Seconds())
+		if off == "+0.0 s" || off == "-0.0 s" {
+			off = "0 s"
+		}
+		c.setStep(row, "clock", "ok", off)
 	}
 
 	var wg sync.WaitGroup

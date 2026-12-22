@@ -179,7 +179,7 @@ func (c *Controller) deliverNotification(event, title, message, taskID string) {
 		}
 	}
 	if err := c.sendChannels(ns, token, n); err != nil {
-		log.Printf("notification %q was not sent; check the address under Settings → Display: %v", event, explainErr(err))
+		log.Printf("notification %q was not sent; check the address under Settings → Display and alerts: %v", event, explainErr(err))
 	}
 }
 

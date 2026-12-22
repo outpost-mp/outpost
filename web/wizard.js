@@ -261,7 +261,7 @@ function wizBody() {
       <label>Color</label><div class="brand-swatches" role="group" aria-label="Color">${WIZ_ACCENTS.map(([v, t, c]) =>
         `<button type="button" class="brand-swatch ${c}" data-wz-accent="${v}" title="${t}" aria-label="${t}" aria-pressed="${v === w.accent}"></button>`).join('')}</div>
       <label>Nodes will connect to</label><div class="codebox wz-addr">${esc((state && state.advertise) || location.origin)}</div>
-      <p class="hint u4">Set when the controller was installed (<code>--advertise</code>). If your other machines cannot reach this address, reinstall the controller with <code>--advertise https://IP:8443</code> before adding nodes.</p>
+      <p class="hint u4">This is the address Outpost found for this machine, or the one given with <code>--advertise</code>. If your other machines cannot reach it, reinstall the controller with <code>--advertise https://IP:8443</code> before adding nodes.</p>
       ${wizFoot('Next')}`;
     case 2: return `<h1>Where models live</h1>
       <p class="wz-sub">Model files are large, from 2 to 60 GB each.<span id="wz-free">${wizFreeText()}</span></p>
@@ -323,18 +323,18 @@ function wizModelLive() {
   return on.map((n) => {
     const hb = n.heartbeat || {}, o = state.ops && state.ops[n.id];
     const st = wiz.store[n.id];
-    let right;
+    let right, bad = '';
     if (st && !st.err) right = `<span class="wz-prog"><small>Downloading ${esc(st.name)} to the network folder${st.total ? ` · ${Math.round(100 * st.done / st.total)}% of ${bytes(st.total)}` : '…'}</small>${bar(st.total ? 100 * st.done / st.total : 0, 'good')}</span>`;
-    else if (st) right = `<span class="wz-bad">Failed: ${esc(st.err)}</span>${wizPickHTML(n)}`;
+    else if (st) { bad = st.err; right = wizPickHTML(n); }
     else if (hb.loaded_model && hb.inference_ready !== false) right = `<span class="wz-ok">✓ ${esc(hb.loaded_model)} ready</span>`;
     else if (o && o.op && ['runtime', 'model.push', 'model.fetch', 'model.load'].includes(o.op) && opActive(n)) {
       const what = { runtime: 'Installing llama.cpp', 'model.push': 'Copying', 'model.fetch': 'Downloading', 'model.load': 'Loading' }[o.op];
       const pct = o.bytes_total ? 100 * o.bytes_done / o.bytes_total : (o.op === 'model.load' ? 100 : 0);
       right = `<span class="wz-prog"><small>${what}${o.target ? ' ' + esc(o.target) : ''}${o.bytes_total ? ` · ${Math.round(pct)}% of ${bytes(o.bytes_total)}` : '…'}</small>${bar(pct, 'good')}</span>`;
     } else if (hb.loaded_model) right = `<span class="wz-prog"><small>Loading ${esc(hb.loaded_model)}…</small>${bar(100, 'good')}</span>`;
-    else if (o && o.state === 'failed' && o.error && (Date.now() - new Date(o.updated)) < 3600000) right = `<span class="wz-bad">Failed: ${esc(o.error)}</span>${wizPickHTML(n)}`;
+    else if (o && o.state === 'failed' && o.error && (Date.now() - new Date(o.updated)) < 3600000) { bad = o.error; right = wizPickHTML(n); }
     else right = wizPickHTML(n);
-    return `<div class="wz-row"><span class="tdot work"></span><span class="grow"><b>${esc(nodeName(n))}</b><small>${esc(wizNodeHw(n))}</small></span>${right}</div>`;
+    return `<div class="wz-row"><span class="tdot work"></span><span class="grow"><b>${esc(nodeName(n))}</b><small>${esc(wizNodeHw(n))}</small>${bad ? `<small class="wz-bad">Failed: ${esc(bad)}</small>` : ''}</span>${right}</div>`;
   }).join('');
 }
 function wizPickHTML(n) {
@@ -459,13 +459,13 @@ $('wizard').addEventListener('click', async (e) => {
   }
   if (act === 'certfile') { wiz.pemFor = t.dataset.for; $('wz-pem-file').value = ''; $('wz-pem-file').click(); return; }
   if (act === 'cert') {
-    // The same upload as Settings → Security → Advanced → HTTPS certificate (POST /api/tls); it takes effect at once.
+    // The same upload as Settings → Security and tokens → Advanced → HTTPS certificate (POST /api/tls); it takes effect at once.
     const cert = $('wz-cert-pem').value.trim(), key = $('wz-key-pem').value.trim();
     if (!cert || !key) { toast('Paste or choose both the certificate and its private key'); return; }
     t.disabled = true;
     try {
       const r = await post('/api/tls', { cert, key });
-      toast((r.needs_repin || []).length ? 'Certificate changed; some nodes need a re-pin (see Settings → Security)' : 'Certificate changed', 6000);
+      toast((r.needs_repin || []).length ? 'Certificate changed; some nodes need a re-pin (see Settings → Security and tokens)' : 'Certificate changed', 6000);
       try { wiz.tls = await api('/api/tls'); } catch (x) { /* keep the old line */ }
       wiz.certOpen = false; wizRender();
     } catch (x) { t.disabled = false; toast(x.message, 8000); }
