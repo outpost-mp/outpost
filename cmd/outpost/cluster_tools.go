@@ -365,6 +365,7 @@ func (ct *clusterTools) confirmAlways(ignoreAlways bool, ctx context.Context, ki
 // ask shows an action card and waits. A typed command (ct.asked) skips it unless force is set.
 func (ct *clusterTools) ask(ctx context.Context, ignoreAlways, force bool, p *ChatPrompt) bool {
 	if (ct.asked && !force) || (!ignoreAlways && ct.c.alwaysAllowed(ct.uid, p.Kind)) {
+		markActed(ctx) // the action goes ahead: this answer is not retried on its own (answerChatNode)
 		return true
 	}
 	p.ID = newID("act")
@@ -373,8 +374,10 @@ func (ct *clusterTools) ask(ctx context.Context, ignoreAlways, force bool, p *Ch
 	ct.c.setChatPrompt(ct.chatID, nil)
 	switch ans {
 	case "yes":
+		markActed(ctx)
 		return true
 	case "always":
+		markActed(ctx)
 		if !p.NoAlways { // a card without the button is a plain yes, however the answer was sent
 			ct.c.setAlwaysAllow(ct.uid, p.Kind, true)
 		}

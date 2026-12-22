@@ -282,7 +282,16 @@ func (c *Controller) applyConfigImport(e *configExport, importer string) (settin
 		return 0, 0, 0, fmt.Errorf("unsupported config format %d", e.Format)
 	}
 	stripSecrets(e.Settings) // a hand-edited file cannot plant keys either
-	b, err := json.Marshal(e.Settings)
+	// "keep" settings are never taken from a file: leave them out before the
+	// file is laid over this controller's settings, so a keep field added to
+	// the table later cannot slip through either.
+	taken := make(map[string]any, len(e.Settings))
+	for k, v := range e.Settings {
+		if importedSettingFields[k] != "keep" {
+			taken[k] = v
+		}
+	}
+	b, err := json.Marshal(taken)
 	if err != nil {
 		return
 	}

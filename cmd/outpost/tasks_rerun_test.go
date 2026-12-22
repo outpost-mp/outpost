@@ -113,3 +113,95 @@ func TestRerunWholePutsFilesBack(t *testing.T) {
 		tk.cancel()
 	}
 }
+
+// TK-10: Re-run plan after a hand edit puts the plan's own files back (and the
+// hand edit with them), instead of undoing only the hand edit and running the
+// plan on top of its earlier output.
+func TestRerunWholeAfterHandEditUndoesThePlansFiles(t *testing.T) {
+	tk := &Task{ID: "t1", Status: "done", Round: 1, Plan: samplePlan(), Planner: "node:n1", Approved: &[]time.Time{time.Now()}[0],
+		Subtasks: []*SubtaskState{{ID: "s1", Status: "done"}, {ID: "s2", Status: "done"}}}
+	tk.Messages = []TaskMessage{{ID: "m1", Role: "assistant", Kind: "plan", Plan: samplePlan(), Round: 1}}
+	c := rerunController(t, tk)
+	os.MkdirAll(tk.repoDir(), 0o755)
+	os.WriteFile(filepath.Join(tk.repoDir(), "dice.py"), []byte("before the plan"), 0o644)
+	// Round 1: the plan writes two files.
+	if err := tk.writeFile("dice.py", "written by the plan"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tk.writeFile("cli.py", "added by the plan"); err != nil {
+		t.Fatal(err)
+	}
+	// Round 2: the person edits one of them by hand.
+	if w := post(c, c.handleSaveTaskFile, "t1", `{"path":"dice.py","content":"edited by hand"}`); w.Code != 200 {
+		t.Fatalf("hand edit: %d %s", w.Code, w.Body)
+	}
+	if tk.Round != 2 {
+		t.Fatalf("the hand edit should start round 2, got %d", tk.Round)
+	}
+	w := post(c, c.handleRerunPlan, "t1", `{}`)
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	tk.mu.Lock()
+	if tk.cancel != nil {
+		tk.cancel()
+	}
+	done := tk.done
+	note := ""
+	for _, m := range tk.Messages {
+		if m.Kind == "event" && strings.Contains(m.Text, "approved the plan again") {
+			note = m.Text
+		}
+	}
+	tk.mu.Unlock()
+	<-done
+	if b, _ := os.ReadFile(filepath.Join(tk.repoDir(), "dice.py")); string(b) != "before the plan" {
+		t.Errorf("dice.py is %q, want the state before the plan ran", b)
+	}
+	if _, err := os.Stat(filepath.Join(tk.repoDir(), "cli.py")); err == nil {
+		t.Error("cli.py, added by the plan, is still there")
+	}
+	if !strings.Contains(note, "before request 1") || !strings.Contains(note, "edits by hand") {
+		t.Errorf("note: %q", note)
+	}
+}
+
+// TK-10: after a Rewind the newest live plan message belongs to an earlier
+// request. Re-run plan must not step back over that request and undo its work.
+func TestRerunWholeAfterRewindKeepsEarlierRequests(t *testing.T) {
+	tk := &Task{ID: "t1", Status: "done", Round: 1, Plan: samplePlan(), Planner: "node:n1", Approved: &[]time.Time{time.Now()}[0],
+		Subtasks: []*SubtaskState{{ID: "s1", Status: "done"}, {ID: "s2", Status: "done"}}}
+	tk.Messages = []TaskMessage{{ID: "m1", Role: "assistant", Kind: "plan", Plan: samplePlan(), Round: 1}}
+	c := rerunController(t, tk)
+	os.MkdirAll(tk.repoDir(), 0o755)
+	if err := tk.writeFile("app.py", "round one"); err != nil {
+		t.Fatal(err)
+	}
+	// Request 2 with its own plan.
+	tk.mu.Lock()
+	tk.Round = 2
+	tk.Messages = append(tk.Messages, TaskMessage{ID: "m2", Role: "assistant", Kind: "plan", Plan: samplePlan(), Round: 2})
+	tk.mu.Unlock()
+	if err := tk.writeFile("app.py", "round two"); err != nil {
+		t.Fatal(err)
+	}
+	if w := post(c, c.handleRewind, "t1", `{"round":1}`); w.Code != 200 {
+		t.Fatalf("rewind: %d %s", w.Code, w.Body)
+	}
+	if b, _ := os.ReadFile(filepath.Join(tk.repoDir(), "app.py")); string(b) != "round one" {
+		t.Fatalf("after the rewind app.py is %q", b)
+	}
+	if w := post(c, c.handleRerunPlan, "t1", `{}`); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	tk.mu.Lock()
+	if tk.cancel != nil {
+		tk.cancel()
+	}
+	done := tk.done
+	tk.mu.Unlock()
+	<-done
+	if b, _ := os.ReadFile(filepath.Join(tk.repoDir(), "app.py")); string(b) != "round one" {
+		t.Errorf("app.py is %q: request 1's work was undone by Re-run plan", b)
+	}
+}

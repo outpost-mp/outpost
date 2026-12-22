@@ -306,7 +306,13 @@ func (c *Controller) addMemory(owner, text, project, source string) (Memory, int
 	m := c.mem()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.list) >= maxMemories {
+	mine := 0 // the limit is each person's own: one account must not fill memory for everyone
+	for _, x := range m.list {
+		if ownerID(x.Owner) == ownerID(owner) {
+			mine++
+		}
+	}
+	if mine >= maxMemories {
 		return Memory{}, 400, fmt.Errorf("memory is full (%d facts); forget some first", maxMemories)
 	}
 	for _, x := range m.list {

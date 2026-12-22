@@ -171,19 +171,23 @@ type httpErr struct {
 func (c *Controller) stashApplyUpdate(s *Stash, name, desc *string, chunk, overlap *int) *httpErr {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Everything is checked before anything is changed: a refused request (409
+	// while indexing runs) must leave the stash as it was. A passage size set
+	// here and refused would still cut the queued resources and would make the
+	// repeated request look like no change, so nothing was ever cut again.
+	newName, newDesc := s.Name, s.Description
 	if name != nil {
-		n := cleanStashText(*name, stashNameMax)
-		if n == "" {
+		if newName = cleanStashText(*name, stashNameMax); newName == "" {
 			return &httpErr{400, "give the stash a name"}
 		}
-		s.Name = n
 	}
 	if desc != nil {
-		s.Description = cleanStashText(*desc, stashDescMax)
+		newDesc = cleanStashText(*desc, stashDescMax)
 	}
 	rebuild := false
+	size, ov := s.ChunkChars, s.Overlap
 	if chunk != nil || overlap != nil {
-		size, ov := firstInt(s.ChunkChars, stashChunkDefault), firstInt(s.Overlap, stashOverlapDefault)
+		size, ov = firstInt(s.ChunkChars, stashChunkDefault), firstInt(s.Overlap, stashOverlapDefault)
 		if chunk != nil {
 			size = *chunk
 		}
@@ -194,13 +198,13 @@ func (c *Controller) stashApplyUpdate(s *Stash, name, desc *string, chunk, overl
 			return &httpErr{400, fmt.Sprintf("passage size must be %d to %d characters and the overlap at most a third of it", stashChunkMin, stashChunkMax)}
 		}
 		rebuild = size != firstInt(s.ChunkChars, stashChunkDefault) || ov != firstInt(s.Overlap, stashOverlapDefault)
-		s.ChunkChars, s.Overlap = size, ov
 	}
+	if rebuild && len(s.Resources) > 0 && s.working {
+		return &httpErr{409, "indexing is running; change the passage size when it is done"}
+	}
+	s.Name, s.Description, s.ChunkChars, s.Overlap = newName, newDesc, size, ov
 	if rebuild && len(s.Resources) > 0 {
 		// New passage sizes: every resource is cut and embedded again from its stored file.
-		if s.working {
-			return &httpErr{409, "indexing is running; change the passage size when it is done"}
-		}
 		s.idx = &stashIndex{}
 		s.Model, s.Dim = "", 0
 		for _, x := range s.Resources {

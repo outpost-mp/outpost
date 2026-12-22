@@ -69,6 +69,10 @@ func (c *Controller) suggestFromFailure(t *Task) {
 			t.logf("info", "No project rule suggested: the call would pass the cost cap.")
 			return
 		}
+		if limit, spent := c.monthlyCap(); limit > 0 && spent+est > limit {
+			t.logf("info", "No project rule suggested: the call would pass the monthly cap.")
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), suggestTimeout)
 	defer cancel()

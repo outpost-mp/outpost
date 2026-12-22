@@ -202,9 +202,13 @@ type Task struct {
 	dir       string
 	repo      string // working files; the project's repo for a project task, else <dir>/repo
 	cancel    context.CancelFunc
-	resume    chan struct{}
-	done      chan struct{} // closed when the goroutine started by startTask has ended
-	deleted   bool          // set by retire: saves become no-ops so a dying goroutine cannot recreate the folder
+	// runStarted is when the current run began (startTask, or the end of a
+	// cost-cap pause). The unattended time limit counts from here, not from
+	// Created, so a follow-up on an old task gets its own time.
+	runStarted time.Time
+	resume     chan struct{}
+	done       chan struct{} // closed when the goroutine started by startTask has ended
+	deleted    bool          // set by retire: saves become no-ops so a dying goroutine cannot recreate the folder
 
 	asks map[string]chan string // agent questions waiting for an answer, by message id
 	act  []ActStep              // what the test-and-fix phase is doing now (tasks_activity.go), memory only
