@@ -208,6 +208,7 @@ class Soak:
         self.stop_early = ""
         self.expected = set()   # processes this slice restarts itself
         self.session = None
+        self.quiet = False      # no new work while an update waits for the node to be idle
         self.pending = ""       # file: see remember()
 
     # ---- small helpers ----
@@ -474,6 +475,9 @@ class Soak:
         rnd = random.Random(seed)
         acts = [self.do_chat] * 5 + [self.do_stream] * 3 + [self.do_stop] * 2 + [self.do_pages] * 2 + [self.do_project, self.do_command]
         while self.left() > 30:
+            if self.quiet:
+                time.sleep(1)
+                continue
             act = rnd.choice(acts)
             try:
                 act(rnd)
@@ -595,7 +599,17 @@ class Soak:
         want = max([r.get("version") for r in st.get("releases") or [] if r.get("platform") == st.get("platform")] or [st["version"]], key=version_key)
         self.lab.say("info", f"update: everything from {st['version']} to {want}")
         self.expected.update(["controller"] + ["node " + (n.get("name") or "") for n in st["nodes"]])
-        if self.post("/api/update-everything", "update"):
+        res = [0, None]
+
+        def ask():  # refused while the node has jobs
+            res[0], res[1] = self.call("POST", "/api/update-everything", {}, timeout=60)
+            return res[0] == 200
+        self.quiet = True
+        started = self.until(ask, ANSWER_LIMIT, 3)
+        self.quiet = False
+        if not started:
+            self.fail(f"update: refused for {ANSWER_LIMIT} s with no new work coming in ({res[0]}: {str(res[1])[:200]})")
+        else:
             for nid in [n["id"] for n in st["nodes"] if n.get("online")] + [""]:
                 if not self.on_version(nid, want, 900, newer=True):
                     self.fail(f"update: {'a node' if nid else 'the controller'} was not on {want} after 15 minutes")
