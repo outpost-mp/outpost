@@ -381,7 +381,8 @@ change files in its own job folder, a private temporary folder and its task's bu
 system folders (`/usr`, `/lib`, `/bin`, `/opt`, a few files in `/etc`) and Outpost's toolchains but not
 your home folder, SSH keys, Outpost's data or other jobs; the environment is cleaned (no tokens from
 the node; proxy and Go module settings are kept); it has no special rights and cannot write huge
-files. The network stays open. *Strict*: the same, with the network off except for steps that download
+files. Services on the node itself that work through a local socket (Docker, D-Bus, tmux) are out of reach, except for
+looking up names; see [known limits](known-limits.md) for the systems where this does not work yet. The network stays open. *Strict*: the same, with the network off except for steps that download
 packages (`go mod download`, `npm install`, `pip install`, `git clone`, …) and commands you type under
 **Run…**, plus a deny list for dangerous system calls. A failing command whose output looks like a
 blocked file or network access gets a note so the fixer does not rewrite working code. The node card
@@ -393,6 +394,8 @@ Of `/dev`, commands see only `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random
 `/dev/ptmx`, `/dev/shm` and `/dev/pts`; disks, GPUs and other devices are out of reach. A test that needs the
 GPU (CUDA, ROCm, Vulkan) fails in the sandbox unless you list its devices in `OUTPOST_SANDBOX_EXTRA_RW`
 (colon-separated, for example `/dev/dri:/dev/kfd` or `/dev/nvidia0:/dev/nvidiactl:/dev/nvidia-uvm`).
+A test that needs a local service can be given its socket the same way, for example
+`OUTPOST_SANDBOX_EXTRA_RW=/run/docker.sock`; a command that can use Docker can do anything on that machine.
 Test commands that start with a download step run with the network open for the whole step. If a build
 breaks and you suspect the sandbox, set the node to *off* and compare. Windows and macOS nodes run
 commands without a sandbox.

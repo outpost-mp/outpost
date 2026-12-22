@@ -74,6 +74,68 @@ def llama_needs_key(x):
         raise Skip("; ".join(notes) or "no exec node has a loaded model")
 
 
+SOCKETS = '''import os, socket
+seen = []
+for p in ("/run/dbus/system_bus_socket", "/run/user/%d/bus" % os.getuid(), "/run/systemd/private", "/run/docker.sock"):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(5)
+    try:
+        s.connect(p)
+        seen.append(p)
+    except OSError:
+        pass
+print("reached", " ".join(seen) or "nothing")
+try:
+    print("dns", socket.getaddrinfo("github.com", 443)[0][4][0])
+except OSError as e:
+    print("dns failed:", e)
+'''
+
+
+def _probe(x, n, script):
+    """Runs a small Python script as a command on a node and returns its output."""
+    body = {"command": "python3 probe.py", "input_name": "probe.py", "input_text": script, "timeout_s": 60}
+
+    def start():
+        code, res = x.call("POST", f"/api/nodes/{n['id']}/jobs", body)
+        if code == 409 and "busy" in str(res):
+            return None  # at its job limit: try again shortly
+        assert code == 200, f"starting the probe returned {code}: {str(res)[:150]}"
+        return res
+    jid = x.wait("a free job slot on " + (n.get("name") or n["id"]), start, 90, 5)["job_id"]
+
+    def done():
+        j = x.ok("GET", f"/api/jobs/{jid}")
+        return j if j.get("status") not in ("dispatched", "running") else None
+    out = x.wait("probe job on " + (n.get("name") or n["id"]), done, 90, 2).get("exec_output") or {}
+    return out.get("stdout_tail") or "", out.get("stderr_tail") or ""
+
+
+@check("security.sandbox-local-sockets")
+def sandbox_local_sockets(x):
+    """A sandboxed command cannot connect to the node's D-Bus or Docker sockets, and can still look up names."""
+    tested, notes = 0, []
+    for n in _exec_nodes(x):
+        name, h = n.get("name") or n["id"], n.get("hello") or {}
+        if h.get("os") != "linux" or h.get("sandbox") in ("", "off", None):
+            continue
+        if "sockets" not in (h.get("sandbox_layers") or []):
+            notes.append(f"{name}: local sockets are not hidden here (layers: {', '.join(h.get('sandbox_layers') or [])})")
+            continue
+        out, err = _probe(x, n, SOCKETS)
+        if "reached" not in out:
+            notes.append(f"{name}: the probe did not run: {err[:120]}")
+            continue
+        assert "reached nothing" in out, f"{name}: a sandboxed command reached a local service: {out.strip()[:200]!r}"
+        if "dns failed" in out:
+            notes.append(f"{name}: names could not be looked up in the sandbox (expected only with strict, Local-only mode or no internet): {out.strip()[-120:]!r}")
+        tested += 1
+    for note in notes:
+        x.lab.say("warn", "  " + note)
+    if not tested:
+        raise Skip("; ".join(notes) or "no online Linux node with a sandbox has exec enabled")
+
+
 @check("security.open-exec-switch", "write")
 def open_exec_switch(x):
     """The per-node 'everyone's commands' switch saves and reads back, then is put back (row 70)."""

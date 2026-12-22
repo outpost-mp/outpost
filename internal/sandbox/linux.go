@@ -22,6 +22,8 @@ import (
 // code between fork and exec. Layers (see sandboxCaps):
 //
 //	landlock  filesystem confinement (kernel 5.13+), no root needed
+//	root      a private file tree with only the policy's folders, through a user and mount namespace,
+//	          so the node account's unix sockets are out of reach (root_linux.go)
 //	netns     an empty network namespace through a user namespace (strict, network off)
 //	llnet     Landlock TCP rules (kernel 6.7+), used when user namespaces are not allowed
 //	seccomp   deny list for ptrace, mount, bpf, kernel modules, keyrings and the like (strict)
@@ -41,8 +43,10 @@ const (
 	llFSRefer      = 1 << 13
 	llFSTruncate   = 1 << 14
 	llFSIoctlDev   = 1 << 15
+	llFSUnix       = 1 << 16 // connect to a unix socket made outside the sandbox
 	llNetBindTCP   = 1 << 0
 	llNetConnectTP = 1 << 1
+	llScopeUnix    = 1 << 0 // no abstract unix sockets made outside the sandbox
 
 	prSetNoNewPrivs = 38
 	prCapBsetDrop   = 24
@@ -54,6 +58,7 @@ const (
 type sandboxCaps struct {
 	ABI       int  // Landlock ABI version, 0 = none
 	UserNetNS bool // an unprivileged user + network namespace can be created
+	Root      bool // a private file tree can be built in a user + mount namespace
 	Seccomp   bool
 }
 
@@ -71,12 +76,16 @@ func sandboxProbe() sandboxCaps {
 		capsVal.ABI = landlockABI()
 		capsVal.Seccomp = seccompArch != 0
 		if exe, err := os.Executable(); err == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", "--probe")
-			cmd.WaitDelay = time.Second
-			setNetNS(cmd)
-			capsVal.UserNetNS = cmd.Run() == nil
+			probe := func(arg string, ns uintptr) bool {
+				ctx, cancel := context.WithTimeout(context.Background(), probeLimit)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, strings.TrimSuffix(exe, " (deleted)"), "sandbox-child", arg)
+				cmd.WaitDelay = time.Second
+				setNS(cmd, ns)
+				return cmd.Run() == nil
+			}
+			capsVal.UserNetNS = probe("--probe", syscall.CLONE_NEWNET)
+			capsVal.Root = probe("--probe-root", syscall.CLONE_NEWNS)
 		}
 	})
 	return capsVal
@@ -93,14 +102,26 @@ func landlockABI() int {
 	return int(abi)
 }
 
-func setNetNS(cmd *exec.Cmd) {
+// Capabilities the child needs in its own user namespace to set the sandbox up (dropCaps ends them).
+const (
+	capSetPCap  = 8  // empty the bounding set
+	capNetAdmin = 12 // bring loopback up
+	capSysAdmin = 21 // mount
+)
+
+// setNS starts cmd in the given new namespaces, inside a new user namespace. The command keeps the
+// node's own user id there: shown as root, tar would try to change file owners and programs such as
+// PostgreSQL would refuse to start.
+func setNS(cmd *exec.Cmd, ns uintptr) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	cmd.SysProcAttr.Cloneflags |= syscall.CLONE_NEWUSER | syscall.CLONE_NEWNET
-	cmd.SysProcAttr.UidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}}
-	cmd.SysProcAttr.GidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}}
-	cmd.SysProcAttr.GidMappingsEnableSetgroups = false
+	a := cmd.SysProcAttr
+	a.Cloneflags |= syscall.CLONE_NEWUSER | ns
+	a.UidMappings = []syscall.SysProcIDMap{{ContainerID: os.Getuid(), HostID: os.Getuid(), Size: 1}}
+	a.GidMappings = []syscall.SysProcIDMap{{ContainerID: os.Getgid(), HostID: os.Getgid(), Size: 1}}
+	a.GidMappingsEnableSetgroups = false
+	a.AmbientCaps = []uintptr{capSetPCap, capNetAdmin, capSysAdmin} // an id other than 0 loses the rest at exec
 }
 
 // Layers lists what a job in the given mode gets on this machine.
@@ -112,6 +133,9 @@ func Layers(mode string) []string {
 	l := []string{"env", "caps", "rlimit"}
 	if c.ABI > 0 {
 		l = append(l, fmt.Sprintf("landlock-v%d", c.ABI))
+	}
+	if c.Root || c.ABI >= 9 {
+		l = append(l, "sockets")
 	}
 	if mode == Strict {
 		if c.UserNetNS {
@@ -152,6 +176,7 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 			p.Seccomp = c.Seccomp
 		}
 	}
+	p.Root = c.Root && !showsWholeSystem(p)
 	exe, err := os.Executable()
 	if err != nil {
 		return unavailable("cannot find the node binary: %v", err)
@@ -160,7 +185,10 @@ func Wrap(cmd *exec.Cmd, p *Policy) error {
 	cmd.Path, cmd.Args = exe, []string{exe, "sandbox-child", p.Encode()}
 	cmd.Env = []string{}
 	if p.NetNS {
-		setNetNS(cmd)
+		setNS(cmd, syscall.CLONE_NEWNET)
+	}
+	if p.Root {
+		setNS(cmd, syscall.CLONE_NEWNS)
 	}
 	return nil
 }
@@ -175,6 +203,14 @@ func RunChild(args []string) {
 		// Some distros (Ubuntu 24.04) let the namespace be created but strip its capabilities.
 		// Bringing loopback up proves they are there.
 		if err := loopbackUp(); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(args) > 0 && args[0] == "--probe-root" {
+		runtime.LockOSThread()
+		if err := probeRoot(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -203,17 +239,26 @@ func RunChild(args []string) {
 	if err != nil {
 		die(125, "bad policy: %v", err)
 	}
-	path, err := lookPathIn(p.Argv[0], envValue(p.Env, "PATH"), p.Dir)
-	if err != nil {
-		die(127, "%s: command not found", p.Argv[0])
-	}
 	if p.NetNS {
 		if err := loopbackUp(); err != nil {
 			die(125, "network namespace: %v", err)
 		}
 	}
+	for _, d := range append([]string{p.Tmp}, p.RW...) {
+		if d != "" && !strings.HasPrefix(d, "/dev/") { // never create a missing device as a folder
+			_ = os.MkdirAll(d, 0o700)
+		}
+	}
+	if p.Root {
+		if err := enterPrivateRoot(p); err != nil {
+			die(125, "private file tree: %v", err)
+		}
+	}
 	dropCaps()
-	_ = os.MkdirAll(p.Tmp, 0o700)
+	path, err := lookPathIn(p.Argv[0], envValue(p.Env, "PATH"), p.Dir)
+	if err != nil {
+		die(127, "%s: command not found", p.Argv[0])
+	}
 	setLimit(syscall.RLIMIT_CORE, 0)
 	if p.FSize > 0 {
 		setLimit(syscall.RLIMIT_FSIZE, uint64(p.FSize))
@@ -324,6 +369,9 @@ func llFSMask(abi int) uint64 {
 	if abi >= 5 {
 		m |= llFSIoctlDev
 	}
+	if abi >= 9 {
+		m |= llFSUnix
+	}
 	return m
 }
 
@@ -333,12 +381,16 @@ func applyLandlock(p *Policy) error {
 		return fmt.Errorf("not supported")
 	}
 	handled := llFSMask(abi)
-	var attr [16]byte
+	var attr [24]byte
 	size := uintptr(8)
 	binary.NativeEndian.PutUint64(attr[0:], handled)
 	if p.LLNet && abi >= 4 {
 		binary.NativeEndian.PutUint64(attr[8:], llNetBindTCP|llNetConnectTP)
 		size = 16
+	}
+	if abi >= 6 {
+		binary.NativeEndian.PutUint64(attr[16:], llScopeUnix)
+		size = 24
 	}
 	fd, _, e := syscall.Syscall(sysLandlockCreate, uintptr(unsafe.Pointer(&attr[0])), size, 0)
 	if e != 0 {
@@ -349,7 +401,7 @@ func applyLandlock(p *Policy) error {
 
 	ro := uint64(llFSExecute|llFSReadFile|llFSReadDir) & handled
 	rw := handled
-	fileBits := uint64(llFSExecute|llFSWriteFile|llFSReadFile|llFSTruncate|llFSIoctlDev) & handled
+	fileBits := uint64(llFSExecute|llFSWriteFile|llFSReadFile|llFSTruncate|llFSIoctlDev|llFSUnix) & handled
 	add := func(path string, access uint64) error {
 		st, err := os.Stat(path)
 		if err != nil {
@@ -371,11 +423,6 @@ func applyLandlock(p *Policy) error {
 		}
 		return nil
 	}
-	for _, d := range p.RW {
-		if d != "" && !strings.HasPrefix(d, "/dev/") { // never create a missing device as a folder
-			_ = os.MkdirAll(d, 0o700)
-		}
-	}
 	for _, d := range p.RO {
 		if d == "" {
 			continue
@@ -390,6 +437,13 @@ func applyLandlock(p *Policy) error {
 		}
 		if err := add(d, rw); err != nil {
 			return err
+		}
+	}
+	if p.Net && handled&llFSUnix != 0 {
+		for _, s := range resolverSockets {
+			if err := add(s, llFSUnix); err != nil {
+				return err
+			}
 		}
 	}
 	if _, _, e := syscall.Syscall(sysLandlockRest, uintptr(rs), 0, 0); e != 0 {
