@@ -160,7 +160,8 @@ Each task is a conversation:
    A line under **Finished** sums the request up: how long it took, which nodes wrote it, how many
    subtasks needed another try, the fix rounds, the cloud cost and roughly how many lines changed.
    **.patch** next to **Changes** downloads that request's changes as a git diff (`git apply` takes it),
-   and **All changes .patch** downloads everything Outpost changed in the task as one diff.
+   and **All changes .patch** downloads everything Outpost changed in the task as one diff. When two versions of a
+   file differ in more than 2,000 lines, the patch shows the changed part as removed and added whole.
    Files of any size up to 2 GB per job move between the controller and exec nodes in hash-checked
    pieces (project files over 1 MiB go to the build node, build outputs come back). A node holds a
    build's output only until the controller has fetched it, and the node's file-sharing port (8444) must
@@ -334,7 +335,7 @@ change and only the declarations of files they depend on. Put a `.outpostignore`
 
 **Stop** halts a task and keeps its files; a later message continues from there. **Activity** shows
 the controller's full log for the task. **Files** opens a file tree with line numbers and light
-syntax colouring, and a download button per file (HTML, SVG, Markdown and Mermaid files also get
+syntax colouring, and a download button per file, which saves the whole file whatever its size (the page itself shows the first 1 MiB) (HTML, SVG, Markdown and Mermaid files also get
 **Preview**, see Live preview in [chat-and-api.md](chat-and-api.md)). Before each request writes a file, the controller
 keeps the previous copy (`tasks/<id>/rounds/<n>/`). A result card's **Changes** button shows a
 unified diff of that request against the files as they are now, and **Undo this request** (latest

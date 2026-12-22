@@ -2,7 +2,8 @@ package main
 
 // A small unified diff writer (git style) for patch downloads. Lines are
 // compared with the Myers O(ND) algorithm; files over maxDiffLines lines on
-// either side are shown as a whole replacement instead.
+// either side are shown as a whole replacement instead, and so is the changed
+// part of two versions that differ in more than maxDiffEdits lines.
 
 import (
 	"fmt"
@@ -12,6 +13,7 @@ import (
 const (
 	diffContext  = 3
 	maxDiffLines = 20000
+	maxDiffEdits = 2000 // lines added plus removed that the line search follows; its memory grows with the square
 )
 
 func splitLines(s string) []string {
@@ -31,34 +33,72 @@ type diffOp struct {
 	line string
 }
 
-// myers returns the edit script turning a into b.
+// myers returns the edit script turning a into b. The lines both start with are kept as they are and one side
+// with nothing left is all additions or all removals (both are what the search would find, without its memory);
+// the rest goes through the Myers search. When the two differ in more than maxDiffEdits lines the part between
+// the lines they start and end with is shown as removed and added whole.
 func myers(a, b []string) []diffOp {
+	p := 0
+	for p < len(a) && p < len(b) && a[p] == b[p] {
+		p++
+	}
+	ops := make([]diffOp, 0, len(a)+len(b)-p)
+	for _, l := range a[:p] {
+		ops = append(ops, diffOp{' ', l})
+	}
+	a, b = a[p:], b[p:]
+	if len(a) > 0 && len(b) > 0 {
+		if mid, ok := myersSearch(a, b); ok {
+			return append(ops, mid...)
+		}
+	}
+	s := 0
+	for s < len(a) && s < len(b) && a[len(a)-1-s] == b[len(b)-1-s] {
+		s++
+	}
+	for _, l := range a[:len(a)-s] {
+		ops = append(ops, diffOp{'-', l})
+	}
+	for _, l := range b[:len(b)-s] {
+		ops = append(ops, diffOp{'+', l})
+	}
+	for _, l := range a[len(a)-s:] {
+		ops = append(ops, diffOp{' ', l})
+	}
+	return ops
+}
+
+// myersSearch is the Myers O(ND) search. It keeps, for each edit step d, only the 2d+3 positions the walk back
+// reads (not the whole row, which made an added or deleted file of N lines cost 16*N*N bytes), and gives up
+// (false) past maxDiffEdits steps, so its memory ends at about 4*maxDiffEdits*maxDiffEdits bytes.
+func myersSearch(a, b []string) ([]diffOp, bool) {
 	n, m := len(a), len(b)
 	max := n + m
-	if max == 0 {
-		return nil
-	}
-	v := make([]int, 2*max+2)
-	var trace [][]int
+	v := make([]int32, 2*max+3)
+	var trace [][]int32
 	off := max + 1
 	found := false
 	for d := 0; d <= max && !found; d++ {
-		snap := make([]int, len(v))
-		copy(snap, v)
+		if d > maxDiffEdits {
+			return nil, false
+		}
+		// The steps of round d, and the walk back through it, read positions -d-1 to d+1 at most.
+		snap := make([]int32, 2*d+3)
+		copy(snap, v[off-d-1:off+d+2])
 		trace = append(trace, snap)
 		for k := -d; k <= d; k += 2 {
 			var x int
 			if k == -d || (k != d && v[off+k-1] < v[off+k+1]) {
-				x = v[off+k+1]
+				x = int(v[off+k+1])
 			} else {
-				x = v[off+k-1] + 1
+				x = int(v[off+k-1]) + 1
 			}
 			y := x - k
 			for x < n && y < m && a[x] == b[y] {
 				x++
 				y++
 			}
-			v[off+k] = x
+			v[off+k] = int32(x)
 			if x >= n && y >= m {
 				found = true
 				break
@@ -70,6 +110,7 @@ func myers(a, b []string) []diffOp {
 	x, y := n, m
 	for d := len(trace) - 1; d >= 0 && (x > 0 || y > 0); d-- {
 		vv := trace[d]
+		off := d + 1 // position 0 in this step's snapshot
 		k := x - y
 		var prevK int
 		if k == -d || (k != d && vv[off+k-1] < vv[off+k+1]) {
@@ -77,7 +118,7 @@ func myers(a, b []string) []diffOp {
 		} else {
 			prevK = k - 1
 		}
-		prevX := vv[off+prevK]
+		prevX := int(vv[off+prevK])
 		prevY := prevX - prevK
 		for x > prevX && y > prevY {
 			x--
@@ -103,7 +144,7 @@ func myers(a, b []string) []diffOp {
 	for i, j := 0, len(ops)-1; i < j; i, j = i+1, j-1 {
 		ops[i], ops[j] = ops[j], ops[i]
 	}
-	return ops
+	return ops, true
 }
 
 // unifiedDiff writes one file's diff in git's format. before or after "" with

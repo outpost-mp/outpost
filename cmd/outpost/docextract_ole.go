@@ -203,11 +203,18 @@ func (f *oleFile) children(i int) []int {
 
 // streamAt returns the stream at directory entry i, or nil.
 func (f *oleFile) streamAt(i int) []byte {
+	return f.streamAtMax(i, maxOLEStream)
+}
+
+// streamAtMax returns at most the first limit bytes of the stream at directory entry i, or nil. Only that much is
+// read: many directory entries may name the same large stream, so a caller that keeps what it reads asks for no
+// more than it will keep.
+func (f *oleFile) streamAtMax(i int, limit int) []byte {
 	if i < 0 || i >= len(f.entries) || f.entries[i].typ != 2 {
 		return nil
 	}
 	e := f.entries[i]
-	size := int(min(e.size, maxOLEStream))
+	size := int(min(e.size, maxOLEStream, uint64(max(limit, 0))))
 	if e.size < f.cutoff {
 		// A small stream lives in the mini stream, in 64-byte mini sectors chained by the mini FAT.
 		var out []byte
