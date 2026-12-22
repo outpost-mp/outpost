@@ -228,11 +228,12 @@ func (c *Controller) createTask(req createReq, files []attachedFile, opt createO
 	if req.CapUSD <= 0 {
 		req.CapUSD = set.DefaultCapUSD
 	}
-	if err := c.checkPlanner(req.Planner, req.ORModel); err != nil {
-		return nil, 409, err
-	}
+	// Permission first: an account without it is told so whether or not a key is saved.
 	if isCloudPlanner(req.Planner) && !c.userMayPay(owner) {
 		return nil, 403, errors.New("you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin")
+	}
+	if err := c.checkPlanner(req.Planner, req.ORModel); err != nil {
+		return nil, 409, err
 	}
 	if opt.Unattended && isCloudPlanner(req.Planner) {
 		return nil, 409, errors.New("a scheduled task must use a planner on your nodes, not a paid cloud planner")
@@ -881,14 +882,14 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 			orModel = c.settings.OpenRouterModel
 			c.mu.Unlock()
 		}
-		if err := c.checkPlanner(req.Planner, orModel); err != nil {
-			writeJSON(w, 409, map[string]string{"error": err.Error()})
-			return
-		}
 		// The same rule as a new task: a paid planner needs the permission, for the person asking and for
-		// the task's owner (whose task spends).
+		// the task's owner (whose task spends). Checked before the planner itself, as there.
 		if isCloudPlanner(req.Planner) && !(c.userMayPay(c.me(r).ID) && c.userMayPay(owner)) {
 			writeJSON(w, 403, map[string]string{"error": "you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin"})
+			return
+		}
+		if err := c.checkPlanner(req.Planner, orModel); err != nil {
+			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
 		}
 	}
