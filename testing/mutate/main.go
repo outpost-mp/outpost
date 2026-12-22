@@ -322,6 +322,9 @@ func (r *runner) runTests(pkg int, names []string, id int, hits string, limit ti
 	defer logFile.Close()
 	c.Stdout, c.Stderr = logFile, logFile
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if stopping.Load() {
+		select {} // the program is about to end
+	}
 	if err := c.Start(); err != nil {
 		giveUp(err)
 	}
@@ -366,7 +369,12 @@ func giveUp(err error) {
 }
 
 // stopAll ends every test program that is running.
-func stopAll() { killMarked(fmt.Sprintf("OUTPOST_MUTANT_RUN=%d-", os.Getpid())) }
+func stopAll() {
+	for range 2 { // twice, for one that was just being started
+		killMarked(fmt.Sprintf("OUTPOST_MUTANT_RUN=%d-", os.Getpid()))
+		time.Sleep(300 * time.Millisecond)
+	}
+}
 
 // killMarked stops every process whose environment holds mark: a test program, and what a test left behind
 // (fake servers and the like).
