@@ -3,10 +3,10 @@
 Short recipes for wiring Outpost into tools people already run: Open WebUI, LiteLLM, n8n and Home Assistant. They use only what Outpost already has: the OpenAI-compatible API, the Ollama API, saved-task run addresses and the notification webhook (see [Chat, the API and cloud planners](chat-and-api.md) and [Operations](operations.md#notifications)). Nothing here needs a change on the cluster.
 
 **Before you start.**
-- Make an API token under Settings → API tokens (or Sign-in security). **Chat only** is right for anything that just asks a model questions; use **Run saved tasks** for a script that starts a saved task. Make one token per tool, so you can revoke one without touching the others.
+- Make an API token under Settings → Security and tokens → API tokens. **Chat only** is right for anything that just asks a model questions; use **Run saved tasks** for a script that starts a saved task. Make one token per tool, so you can revoke one without touching the others.
 - The examples use `https://192.0.2.10:8443` for the controller and `<token>` for the token. Replace them with your own.
 - The controller's certificate is self-signed unless you installed your own. Tools running in Docker or on another machine must trust it, or be told to skip verification for this one host. Each recipe says where. Installing your own certificate is the cleaner fix ([Sign-in security](operations.md#sign-in-security-api-tokens-certificate-and-backups)).
-- Use model `auto` unless you want one loaded model; `GET /v1/models` lists the names.
+- Use model `auto` unless you want one model; `GET /v1/models` lists the names, and a library model that is not loaded yet is [loaded for the request](chat-and-api.md#models-by-name).
 
 **None of these have been tried against the real tools.** The Outpost side of each recipe (the endpoints) is tested; the menus and settings names of the other programs are written from their documentation and may differ in your version. Home Assistant in particular cannot be tested from the build machine.
 

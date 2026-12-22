@@ -349,6 +349,8 @@ func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) (int,
 		Data []struct {
 			ID  string `json:"id"`
 			Ctx int    `json:"context_length"`
+			// Loaded is false for a library model the first request loads; older controllers list only loaded ones and leave it out.
+			Loaded *bool `json:"loaded"`
 		} `json:"data"`
 	}
 	if _, err := c.getJSON("/v1/models", &r); err != nil {
@@ -359,16 +361,18 @@ func (c *cliClient) launchCheckLocal(tool, model string, errOut io.Writer) (int,
 	if model == "" {
 		model = "auto"
 	}
-	found, ctx, loaded := false, 0, 0
+	found, ctx, loaded, onDemand := false, 0, 0, false
 	for _, d := range r.Data {
 		if d.Ctx > 0 && d.ID != "auto" {
 			loaded++
 		}
 		if d.ID == model {
-			found, ctx = true, d.Ctx
+			found, ctx, onDemand = true, d.Ctx, d.ID != "auto" && d.Loaded != nil && !*d.Loaded
 		}
 	}
 	switch {
+	case onDemand:
+		fmt.Fprintf(errOut, "warning: %q is not loaded yet: %s's first request loads it, which can take minutes, with its default context. To choose the context, load it first: outpost models load MODEL --ctx 65536\n", model, tool)
 	case loaded == 0:
 		fmt.Fprintf(errOut, "warning: no model is loaded on the cluster; %s's first request waits for one or fails. Load one first: outpost models load MODEL --ctx 65536\n", tool)
 	case !found:

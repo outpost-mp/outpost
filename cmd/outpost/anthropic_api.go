@@ -231,12 +231,15 @@ func (c *Controller) handleAnthropicMessages(w http.ResponseWriter, r *http.Requ
 		antError(w, 400, "invalid_request_error", err.Error())
 		return
 	}
-	run, code, err := c.apiAcquire(r.Context(), req.Model)
+	run, code, err := c.apiAcquire(r.Context(), req.Model, c.apiMayRemove(r))
 	if err != nil {
 		if r.Context().Err() == nil {
 			typ, status := "overloaded_error", 529 // every node busy: clients retry on 529
-			if code == 404 {
+			switch code {
+			case 404:
 				typ, status = "not_found_error", 404
+			case 502: // the model could not be loaded
+				typ, status = "api_error", 500
 			}
 			antError(w, status, typ, err.Error())
 		}
@@ -358,8 +361,8 @@ func (c *Controller) handleAnthropicCount(w http.ResponseWriter, r *http.Request
 func (c *Controller) handleAnthropicModels(w http.ResponseWriter, r *http.Request) {
 	var data []map[string]any
 	now := time.Now().UTC().Format(time.RFC3339)
-	for _, id := range c.v1ModelIDs() {
-		data = append(data, map[string]any{"type": "model", "id": id, "display_name": id, "created_at": now})
+	for _, m := range c.apiModels() {
+		data = append(data, map[string]any{"type": "model", "id": m.ID, "display_name": firstNonEmpty(m.Label, m.ID), "created_at": now})
 	}
 	first, last := "", ""
 	if len(data) > 0 {

@@ -139,8 +139,11 @@ The practical result: a new llama.cpp release (support for a new model family, a
 
 Outpost is developed and tested on Linux, mostly on a small home cluster plus a local test rig with a stub Claude API and a fake model server. It is written with Claude Code and has had only the maintainers' own security reviews (see [SECURITY.md](SECURITY.md)). **Treat everything else as untested until you have tried it:**
 
-- **Windows** (service install, tray icon, self-update, Defender exclusion, PowerShell test runs, GPU use from a service) has been built and unit-tested but never run on a real Windows machine. Commands on Windows and macOS nodes are not confined, so plain users' commands stay off those nodes unless an admin allows them.
-- **macOS** (system service, menu bar item) has never run on a real Mac.
+- **Windows:** the node service and the Go tests pass on Windows Server 2022. A desktop Windows PC (tray icon, Defender,
+  self-update, PowerShell test runs, GPU use from a service) has not been checked. Commands on Windows and macOS nodes
+  are not confined, so plain users' commands stay off those nodes unless an admin allows them.
+- **macOS:** install, the system service, Metal, update and rollback have been tried on Apple Silicon. The menu bar item,
+  the Gatekeeper prompt and Intel Macs have not.
 - Real people sharing one controller (accounts, projects shared between them) is tested only in the rig.
 - The newest features (the MCP, Anthropic and Ollama endpoints, 3D models, research mode, memory pooling over TLS, the cluster tools in chat) have mostly been exercised only in the test rig and in unit tests; the live OpenRouter API was never called.
 

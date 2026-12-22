@@ -238,6 +238,9 @@ type Controller struct {
 	chats       map[string]*Chat         // chat.go, guarded by chatMu
 	chatSw      chatSwitchState          // model switching for chat (chat_switch.go)
 	place       placementState           // model placement log (placement.go)
+	apiLoads    map[string]*apiLoad      // loads API requests started, by model (api_models.go)
+	apiFails    map[string]apiFail       // models whose load just failed for an API request
+	placing     map[string]*placing      // automatic loads under way, by node (chat_switch.go)
 	chatMu      sync.Mutex
 	recallIx    recallIndex       // chat vectors for meaning search (recall_index.go)
 	memRide     memRide           // models whose memory question cannot follow a chat prompt with tools (memory.go)

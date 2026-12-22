@@ -74,11 +74,7 @@ func (c *Controller) loadOptionsTarget(id string, maxRecommended int, target flo
 	var opts []LoadOption
 	add := func(o LoadOption) {
 		o.OnNode = onNode[o.Name]
-		resident := memBytes(o.Name, o.Bytes)
-		o.Need = estimateModelBytes(resident, o.Ctx)
-		if o.shape != nil && o.Ctx > 0 { // real KV size from the GGUF header
-			o.Need = resident + o.shape.KVBytes(o.Ctx) + overheadFor(resident)
-		}
+		o.Need = loadNeed(o.Name, o.Bytes, o.Ctx, o.shape)
 		o.Fit = fitNo
 		if buildOK {
 			o.Fit = n.fitFor(o.Need, vram, ram)
@@ -191,4 +187,13 @@ func pickShape(a, b *ModelShape) *ModelShape {
 		return b
 	}
 	return a
+}
+
+// loadNeed is the memory a model takes when loaded with a ctx-token context.
+func loadNeed(name string, bytes int64, ctx int, shape *ModelShape) int64 {
+	resident := memBytes(name, bytes)
+	if shape != nil && ctx > 0 { // real KV size from the GGUF header
+		return resident + shape.KVBytes(ctx) + overheadFor(resident)
+	}
+	return estimateModelBytes(resident, ctx)
 }

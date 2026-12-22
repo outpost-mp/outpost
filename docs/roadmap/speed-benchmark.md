@@ -1,6 +1,6 @@
 ---
 title: Standing speed benchmark
-status: Built (this PR); run against the local rig only, first real run pending
+status: Built (PR 764); two real runs on a one-node CPU test cluster (2026-12-22), GPU nodes not yet measured
 size: M
 stages: benchmark
 e2e: labbench.py
@@ -13,4 +13,6 @@ It is started by hand, like the other stages that change a cluster. The runner h
 
 Also fixed: the lab stages that put a node's own model back (`lab_pool.load_body`) dropped its extra llama-server arguments and its split across GPUs.
 
-Untested: any real cluster, GPU nodes, a thinking model that ignores the request not to think. The limits for "slower" are estimates until a few real runs show the normal spread.
+First real runs (2026-12-22, second lab cluster, one CPU node, a 0.5B model): two runs, back to back, took 2 minutes each and gave the same figures to within 0.03%, single rounds differed by about 2%, so the limits for "slower" are well above the noise of an idle node. How much results differ from day to day is not known yet.
+
+Untested: GPU nodes, Windows and macOS nodes, a thinking model that ignores the request not to think.

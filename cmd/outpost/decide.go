@@ -9,9 +9,10 @@ package main
 // threads, in a new thread, in a new task, or is it a plain question? When the chat model is done, the
 // pick corrects its blocks only when the decision model is at least decideSure sure:
 //
-//   - it names an existing thread and the chat model wrote no [to thread] block: the message (or the
-//     chat model's single brief) goes to that thread, and any task or thread the chat model started
-//     for it is not started;
+//   - it names an existing thread and the chat model wrote no [to thread] block: the owner's message
+//     goes to that thread, and the task or thread the chat model started for it is not started;
+//   - it names an existing thread and the chat model sent the message to another one: at decideOverrule
+//     sure it goes to the named thread instead, unless the owner's message names the other thread;
 //   - it says "new thread" and the chat model started tasks only: they become threads (a review is not a
 //     task, as routeBlocks does by keywords).
 //
@@ -36,7 +37,8 @@ import (
 
 const (
 	decideJobTimeout = 2 * time.Minute  // node-side limit of one job
-	decideSure       = 0.8              // below this the chat model's choice stands (probe: 32 of 40 hard cases at or above it, all right)
+	decideSure       = 0.8              // below this the chat model's choice stands (probe: 32 of 40 hard cases at or above it, all right; on a real node with real project chats 9 of 12, its thread picks 4 of 4)
+	decideOverrule   = 0.9              // to replace the thread the chat model itself chose
 	routeDecideWait  = 20 * time.Second // longest an answer waits, counted from the owner's message, for the pick
 	routeRunMaxAge   = 15 * time.Minute // a pick older than this is never applied
 	routeStateChars  = 1500             // characters of the owner's message the model reads
@@ -397,6 +399,38 @@ func (c *Controller) routeThreadOK(p *Project, chatID, id string) bool {
 	return err == nil && th.ID == id
 }
 
+// routeSendStands resolves the one [to thread] block of an answer to its thread's id, so that a pick can be
+// compared with it, and says whether it must stand whatever the pick is: the owner's message names that thread.
+func (c *Controller) routeSendStands(p *Project, chatID, owner string, sends []toThreadBlock) bool {
+	ch := c.getChat(chatID)
+	if len(sends) != 1 || ch == nil {
+		return false
+	}
+	ch.mu.Lock()
+	uid := ch.Owner
+	ch.mu.Unlock()
+	th, err := c.findThread(p, uid, sends[0].ref)
+	if err != nil {
+		return false
+	}
+	th.mu.Lock()
+	title := strings.TrimSpace(th.Title)
+	th.mu.Unlock()
+	sends[0].ref = th.ID
+	return title != "" && strings.Contains(strings.ToLower(oneLine(owner)), strings.ToLower(oneLine(title)))
+}
+
+// routeMessage is what a thread is sent when the pick, not the chat model, chose it: the owner's own words.
+// The chat model's brief was written for something else, often about another subject; it is only added when
+// the owner's message is a bare go-ahead that says nothing by itself ("yes, do it").
+func routeMessage(owner, brief string) string {
+	owner, brief = strings.TrimSpace(owner), strings.TrimSpace(brief)
+	if brief != "" && !strings.Contains(owner, brief) && len(strings.Fields(owner)) <= 3 {
+		return strings.TrimSpace(owner + "\n\n" + brief)
+	}
+	return owner
+}
+
 // applyRoutePick corrects the chat model's blocks with a sure pick (see the top of this file). owner is the
 // owner's message. It returns the blocks to act on and a note for the owner.
 func applyRoutePick(pk *routePick, owner string, asks []string, threads []threadBlock, sends []toThreadBlock) ([]string, []threadBlock, []toThreadBlock, string) {
@@ -406,23 +440,30 @@ func applyRoutePick(pk *routePick, owner string, asks []string, threads []thread
 	sure := fmt.Sprintf("%.0f%%", 100*pk.conf)
 	switch pk.choice {
 	case "thread":
-		if len(sends) > 0 || len(asks)+len(threads) > 1 {
-			// the chat model already sent something to a thread, or started several things: its choice stands
-			return asks, threads, sends, ""
+		if len(sends)+len(asks)+len(threads) > 1 {
+			return asks, threads, sends, "" // the chat model started several things: its choice stands
 		}
-		msg := strings.TrimSpace(owner)
+		brief := ""
 		switch {
+		case len(sends) == 1:
+			if sends[0].ref == pk.threadID || pk.conf < decideOverrule {
+				return asks, threads, sends, ""
+			}
+			brief = sends[0].message
 		case len(asks) == 1:
-			msg = strings.TrimSpace(asks[0])
+			brief = asks[0]
 		case len(threads) == 1:
-			msg = strings.TrimSpace(threads[0].brief)
+			brief = threads[0].brief
 		}
+		msg := routeMessage(owner, brief)
 		if msg == "" {
 			return asks, threads, sends, ""
 		}
 		send := toThreadBlock{ref: pk.threadID, message: clip(msg, maxChatMsgChars)}
 		what := ""
 		switch {
+		case len(sends) > 0:
+			what = "instead of another thread"
 		case len(asks) > 0:
 			what = "instead of starting a task"
 		case len(threads) > 0:

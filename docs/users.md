@@ -65,7 +65,7 @@ another user's password; with `--clear` it prints a one-time link instead (add y
 in step with the `admin` account, so rolling back to a 0.x controller keeps your password. API tokens, sessions and
 saved data carry an owner; anything saved before 1.0.0 belongs to `admin`.
 
-Untested: Safari and Firefox, a real multi-person household, rollback to 0.x with several users (the others are ignored there).
+Untested: real Safari, Firefox on Windows and macOS, a real multi-person household, rollback to 0.x with several users (the others are ignored there).
 
 ## Where plain users' commands run
 Tasks, chat code runs, task screenshots and 3D renders started by a non-admin account only use exec nodes whose sandbox confines

@@ -38,7 +38,7 @@ Most of Outpost is built and tested against stand-ins (a stub cloud model, a fak
   account's D-Bus session (there while the account is logged in or has a desktop session), or `docker.sock` when the
   account is in the docker group. Through either it could start a program outside the sandbox. Until this is closed, do
   not put the node's account in the docker group on a machine that runs other people's commands.
-- The low-level job history (Home → Recent jobs) is kept in memory and clears on restart; tasks
+- The low-level job history (Nodes page → Recent jobs) is kept in memory and clears on restart; tasks
   and their files are kept on disk.
 - Service install: systemd on Linux, the Outpost Node service on Windows (admin shell) and a
   LaunchDaemon (root system service) on macOS, because macOS blocks login items from the local network.

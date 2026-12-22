@@ -6,7 +6,7 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 ## Updating
 
-Every merge to `main` is built by GitHub Actions as the next patch version (0.8.1, 0.8.2, ...; after patch 19 the minor rolls, so 0.8.19 is followed by 0.9.0) and published as a release `v<version>` with the five binaries, a zip and `SHA256SUMS`, so each build shows up as a newer version in the update bar on the Nodes page. Major versions (1.0) are set by hand in `cmd/outpost/proto.go`, and versions compare numerically (0.8.10 is newer than 0.8.9) in `cmd/outpost/proto.go`.
+Every merge to `main` is built by GitHub Actions as the next patch version (0.8.1, 0.8.2, ...; after patch 19 the minor rolls, so 0.8.19 is followed by 0.9.0) and published as a release `v<version>` with the five binaries, a zip and `SHA256SUMS`, so each build shows up as a newer version in the update bar on the Nodes page. Major versions (1.0) are set by hand in `cmd/outpost/proto.go`, and versions compare numerically (0.8.10 is newer than 0.8.9).
 
 **From GitHub, GitLab or Gitea (on by default).** The controller checks the update repository's latest release (this project's GitHub repository unless you set another, see below) every 6 hours
 (and when you click **Check now** in the Nodes page's update Details) and downloads the binaries for its own platform
@@ -14,7 +14,7 @@ and for the platforms of the nodes it knows. Each file must match the release's 
 Outpost binary of that version, or it is discarded; accepted ones are kept exactly like a manual upload (listed under *Upload your own builds*), so **Update everything** and rollback work unchanged. `SHA256SUMS` catches
 corrupt downloads. **Signed checksums:** the build workflow also signs `SHA256SUMS` with an Ed25519 key that is kept
 in the `release` environment of the repository (limited to `main`, so a workflow on another branch cannot read it) and publishes the signature as `SHA256SUMS.sig`. Once the matching public key is built into
-Outpost (`releaseSigningKey` in `cmd/outpost/release_sign.go`; the Updates tab then says "Releases must carry a valid
+Outpost (`releaseSigningKey` in `cmd/outpost/release_sign.go`; the update bar's Details then say "Releases must carry a valid
 signature"), a controller that follows the default repository refuses a release whose signature is missing or wrong, so
 changing a release's files is not enough to get a binary installed. It does not protect against someone who can push
 to `main` (the workflow signs what `main` builds), it is not code signing (Windows and macOS still see an unsigned
@@ -155,7 +155,7 @@ A **node** has a second rule, because the usual bad update does not crash: it st
 the controller, and the node would stay offline until someone logged in to it. A node's trial therefore ends
 on its first accepted connection, not after 90 seconds. If the new version has gone 10 minutes without one
 while the controller answered the whole time, the node goes back to the version before, reconnects, and the
-Updates tab shows the reason on that node ("could not connect to the controller for 10 minutes ..."). You
+update bar's Details show the reason on that node ("could not connect to the controller for 10 minutes ..."). You
 also get an **Update rolled back** notification, and that version is held back from automatic installs, as
 after a failed rollout. A controller that is switched off, restarting or unreachable is never a reason to
 roll back: the node just keeps waiting. Before updating a node the controller also checks that the node has about three times
@@ -169,18 +169,18 @@ cannot keep it crash-looping. Restart it after fixing the cause (see the control
 ## Passwords
 
 - More than one person? See [Users and permissions](users.md). `outpost reset-password --user NAME` resets one user.
-- Change it in **Settings → Admin password** (8+ characters; other browsers are signed out).
+- Change it in **Settings → Security and tokens → Password** (8+ characters; other browsers are signed out).
 - Locked out: on the controller run `sudo outpost reset-password`. It asks for a new password, or
   you leave it blank (or pass `--clear`) to remove the password so you choose a new one in the web UI
   (open it right away, as on first install). It restarts the service and signs everyone out (so does starting the controller by hand with
   `--reset-password`). API tokens are not removed by a reset: delete any you do not recognise in
-  **Settings → API tokens**. Outpost never generates a password.
+  **Settings → Security and tokens → API tokens**. Outpost never generates a password.
 - The password is stored as a PBKDF2 hash in `/var/lib/outpost/controller/admin.json` and persists
   across restarts, reboots and updates.
 
 ## Sign-in security, API tokens, certificate and backups
 
-**Settings → Sign-in security.** After 10 wrong passwords for one name from one address in 15 minutes,
+**Settings → Security and tokens → Sign-in security.** After 10 wrong passwords for one name from one address in 15 minutes,
 that name is blocked at that address for 15 minutes; other people behind the same address can still sign in, and the
 same person can still sign in from elsewhere. After 30 failed sign-ins from one address, whatever the names, the whole
 address is blocked for 15 minutes (the page shows the failure count and who is blocked, as "name at address"). It lists every signed-in browser (as "Firefox on Windows"; hover for the full browser string) with
@@ -207,7 +207,7 @@ images only from the controller itself, no inline code), `X-Frame-Options: DENY`
 browser's "continue anyway" button after a certificate change. The web UI therefore has no `style=`
 attributes or inline handlers; new UI code must use CSS classes and `addEventListener`.
 
-**Settings → HTTPS certificate.** Paste a certificate chain and key (PEM) from your own CA or a
+**Settings → Security and tokens → HTTPS certificate** (under Advanced). Paste a certificate chain and key (PEM) from your own CA or a
 Let's Encrypt DNS-01 certificate. The controller saves it, switches without a restart, and then tells
 the connected nodes the new fingerprint, which each confirms. No node has to be online for this: the
 controller signs a small handoff certificate with the old key that names the new certificate, and
@@ -422,15 +422,6 @@ that box. Nothing is sent anywhere.
 | Web search, pages, connectors, downloads you start, Claude and OpenRouter, pooling, copying models | work | work | work |
 
 Those last things are done by Outpost itself, not by the model program, which is why blocking does not take them away. With **Per chat**, the **Internet for code** switch in a chat's ＋ menu (shown once Run code is on, off at first) lets programs in that one chat use the internet, for example a script that fetches a feed; it never changes the setting or another chat, and an answer that holds text from outside (a web page, a search result) still runs its programs without a network. How it is enforced: on Linux nodes with kernel 6.7 or newer a model program starts behind a network lock: Landlock rules let it connect only to the pooling ports, and a filter allows only unix, netlink and plain TCP sockets (no UDP, so it cannot look up a name; no raw sockets, MPTCP, SCTP or io_uring). It can still listen on 127.0.0.1, and files, devices and the GPU are untouched. When the choice changes, or a node that restarted hears it for the first time, a loaded chat model is loaded again with the new choice at the first moment no answer is running (the node log says "reloading … the network lock"); the embedding, speech and picture servers follow it when they next start, and a pooling helper that is lending memory when it next starts lending. A node that cannot do this (Windows, macOS, an older kernel, an older Outpost) runs model programs as before and is named in the settings card with the reason; the setting never stops a model from loading. Commands that tasks run are deliberately left alone: builds and tests fetch dependencies as they go (`go test`, `cargo check`, `npm install` in a setup line), so closing their network by default would break tasks. To keep them off the internet, set the node's sandbox to **strict**, which opens the network only for download commands. Limits, plainly: the lock is a guard against programs that report or fetch on their own, not a jail for a hostile program (it keeps its user's file access and may listen); the rules go by port, so with unencrypted pooling a model program could reach that port number on another address; vLLM is not locked, because its worker processes talk to each other over ports a port rule cannot tell from outside ones (its reporting and downloads stay switched off); a model server you attached yourself is not started by Outpost and is not covered. **Untested:** with a real llama-server and a real GPU driver behind the lock, pooling behind the lock, a node service that is not root, and the real cluster.
-
-| | Off | On | Per chat |
-| --- | --- | --- | --- |
-| Model programs (llama-server, the picture, speech and embedding servers, the pooling helper) | may connect out | cannot connect outside their own machine | same as On: one model server serves every chat |
-| Code the model runs in tasks | as the node's sandbox mode says | no network, except package and source downloads | each chat and project conversation has its own switch; new ones start blocked |
-| Code the model runs in a chat (Run code) | no network | no network | no network, unless you open that chat |
-| Web search, pages, connectors, downloads you start, Claude and OpenRouter, pooling, copying models | work | work | work |
-
-Those last things are done by Outpost itself, not by the model program, which is why blocking does not take them away. What you can lose is a script that itself calls a web address; with **Per chat**, the **Internet for code** switch beside Run code opens one chat for that and never changes the setting or another chat. Even in an open chat, a program runs without a network when the answer holds text from outside (a web page, a search result). How it is enforced: on Linux nodes with kernel 6.7 or newer a model program starts behind a network lock (Landlock rules that let it connect only to the pooling ports, and a filter that refuses UDP and raw sockets, so it cannot look up a name either); it can still listen on 127.0.0.1, and files, devices and the GPU are untouched. A change applies to a model the next time it loads. A node that cannot do this (Windows, macOS, an older kernel, an older Outpost) runs model programs as before and is named in the settings card with the reason; the setting never stops a model from loading. For commands, the controller asks the node's sandbox to close the network unless the command is a package or source download (`pip install`, `npm install`, `go mod download`, `git clone` and the like; not `curl` or `wget`), and only on nodes that can close it. Limits: a command line that installs packages and runs code in one go (a task's setup and test command) keeps the network; vLLM is not locked, because its worker processes talk to each other over ports a port rule cannot tell from outside ones (its reporting and downloads stay switched off); a model server you attached yourself is not started by Outpost and is not covered; the rules go by port, so with unencrypted pooling a model program could reach that port number on another address. **Untested:** with a real llama-server and a real GPU driver behind the lock, on the real cluster, and as a service that is not root.
 
 **Local-only mode.** Settings → Security → *Local-only mode* is one switch for people who want the cluster to stay off the internet. While it is on, the controller and every node on this version refuse any connection to an address outside your network: loopback, private (10.x, 172.16-31.x, 192.168.x, IPv6 fc00::/7), link-local and Tailscale-style 100.64.0.0/10 addresses count as inside. A name is resolved first and only local answers are used; no proxy is used. What stops: Hugging Face and llama.cpp downloads, the GitHub update check (upload releases by hand under Updates instead), Claude and OpenRouter, web search and web pages, remote connectors outside the network, git remotes outside the network, ntfy and webhook notifications to outside addresses, and package downloads (the node's Go checksum lookup and `apt-get`). What keeps working: chat, tasks, local models you already have, models copied between nodes, uploaded releases, node updates from the controller and rollback. Commands that tasks run (tests, installs) are only cut off from the internet on nodes whose sandbox is **strict**; on *basic* or *off* a test script can still open its own connection. Nodes on an older version do not get the switch. `OUTPOST_LOCAL_ONLY=1` in the service's environment forces it on, whatever Settings says; a node that restarts is open until it reconnects to the controller and hears the setting, unless it has that variable too. Looking up a name still asks your normal DNS server, which may be outside your network, but nothing is sent to the address it returns. Importing a config file that carries the switch applies it at once. A blocked call fails with "local-only mode is on: <host> is outside your network". A new program-wide check, `TestOutboundClientsReviewed`, fails when code adds a network client that has not been reviewed against this mode. **Untested:** on a real cluster, Windows and macOS nodes, and against a real proxy.
 

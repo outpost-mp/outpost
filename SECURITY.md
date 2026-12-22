@@ -41,7 +41,7 @@ other than your own LAN.
 **Out of scope**
 
 - Attacks that need an already-hostile LAN, such as ARP or IP spoofing, or a rogue device on your
-  network, against the old plain-text pooling mode (see the pooling section below).
+  network.
 - Anyone who already has admin access, root on the controller, or physical access to a machine.
 - Commands run by an exec-enabled node doing what they were told to do. This is the product's job;
   see "Known limits" for what is and is not isolated.
@@ -53,15 +53,16 @@ other than your own LAN.
 
 - **TLS everywhere between nodes and controller, with fingerprint pinning.** The controller makes a
   self-signed certificate; nodes pin its SHA-256 fingerprint when they join and refuse a different one.
-  Changing the certificate is a deliberate step (Settings → HTTPS certificate, `outpost repin`).
+  Changing the certificate is a deliberate step (Settings → Security and tokens → HTTPS certificate, `outpost repin`).
 - **Single-use join codes.** Adding a node needs a join code from the web UI. Codes are single use and
   expire; generating a new code cancels the previous unused one. After joining, a node authenticates with
   its own key.
 - **First-run setup limited to the LAN.** The first admin password is chosen in the browser, and by
   default only from private/LAN addresses. Outpost never generates or logs a password. To allow setup from
   elsewhere you must opt in with `--setup-allow-from` (CIDRs, or `any`).
-- **Sign-in protection.** Passwords are stored as PBKDF2 hashes. Ten failed sign-ins from one address
-  in 15 minutes block that address for 15 minutes. Sessions are stored
+- **Sign-in protection.** Passwords are stored as PBKDF2 hashes. Ten failed sign-ins for one name from
+  one address in 15 minutes block that name at that address for 15 minutes, and thirty from one address block the
+  address. Sessions are stored
   hashed; you can list and end them, and sign out everywhere. API tokens are shown once, stored hashed, and cannot manage tokens, sessions, the
   certificate or backups.
 - **Browser hardening.** A strict `Content-Security-Policy` (no inline script or style), plus
@@ -70,9 +71,8 @@ other than your own LAN.
   because the certificate is self-signed by default.
 - **Memory pooling is off by default.** llama.cpp's RPC protocol has no authentication or encryption of
   its own, so Outpost never exposes it. Between updated nodes the pool runs over TLS with a pinned
-  certificate and a per-pool token. Only a helper that has not been updated falls back to a plain port
-  behind a source-IP check, which is clear text and spoofable on a hostile network: update every node,
-  or leave pooling off. A node that lends memory takes no commands unless its sandbox is strict.
+  certificate and a per-pool token. A node too old to do this is refused: there is no plain-text
+  fallback. A node that lends memory takes no commands unless its sandbox is strict.
 - **Encrypted backups.** Backups are AES-256-GCM with a key derived from your passphrase (PBKDF2). The
   passphrase cannot be recovered.
 - **Supply chain.** GitHub Actions in this repository are pinned to commit SHAs and kept current by
@@ -93,7 +93,7 @@ other than your own LAN.
 These are real gaps. Please do not treat them as fixed.
 
 - **Node command execution is sandboxed on Linux only, and the sandbox is new and untested on the real cluster.**
-  Linux nodes run exec jobs in a sandbox by default (Settings → Command sandbox, overridable per node):
+  Linux nodes run exec jobs in a sandbox by default (Settings → Security and tokens → Command sandbox, overridable per node):
   *basic* confines file access to the job folder with Landlock (kernel 5.13 or newer), scrubs the
   environment, drops all capabilities and limits file size; *strict* adds a network-off namespace (or Landlock
   TCP rules) unless a step downloads packages, and a seccomp deny list. It is defence in depth for
@@ -110,9 +110,8 @@ These are real gaps. Please do not treat them as fixed.
 - **Binaries are not code-signed or notarized.** Windows SmartScreen and Defender may complain; macOS
   Gatekeeper may too. The release checksums are signed (see above), the programs are not. Verify
   downloads as described in [docs/BUILDING.md](docs/BUILDING.md), or build from source.
-- **Pooling with a node that is not updated is clear text and IP-based** (see above).
-- **Untested on real hardware.** Windows (service, Defender, updates), macOS, and many recent features
-  have only run in the local test rig, so treat their security behaviour as unverified too.
+- **Little testing on real hardware.** What has been tried on real Windows and macOS is narrow (see
+  [known limits](docs/known-limits.md)), so treat their security behaviour as unverified.
 - **Written by AI, reviewed by AI, no third-party audit.** The code is written with Claude Code, and the
   maintainers' own reviews (a full-repository review on 2026-12-05 and weekly scans) are the only ones so
   far; nobody outside the project has audited it. CI runs `govulncheck` on every pull request and weekly,
@@ -124,7 +123,7 @@ These are real gaps. Please do not treat them as fixed.
 1. Keep the controller and nodes on a private network; do not forward their ports from your router.
 2. Choose a strong admin password at first run, and do it right after install.
 3. Run nodes as a normal user, and enable command execution only where needed.
-4. Leave memory pooling off unless you need it, and firewall the pool port from everything but the pool.
+4. Leave memory pooling off unless you need it.
 5. Leave automatic update install off unless your GitHub account is locked down.
 6. Take encrypted backups and keep the passphrase somewhere safe.
 
@@ -135,7 +134,7 @@ Please report privately, not in a public issue.
 Use **GitHub private vulnerability reporting**: on the repository, open the **Security** tab and choose
 **Report a vulnerability**. The report stays private between you and the maintainer.
 
-Include the version (Settings or the Updates tab), what you did, what you expected and what
+Include the version (`outpost version`, or the sidebar), what you did, what you expected and what
 happened. This is a small personal project maintained by one person, so there is no bounty or
 guaranteed response time; the aim is to acknowledge reports within about a week and to fix
 confirmed issues in the next release. Please give a reasonable time to fix before disclosing publicly.

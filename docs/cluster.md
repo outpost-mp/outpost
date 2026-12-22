@@ -29,9 +29,9 @@ example, a rewrite much shorter than the original).
 ### Benchmarks and smart routing
 
 When a model finishes loading, the controller runs a short benchmark on it (about 1,000 tokens in,
-256 out) and the Nodes tab shows the speed. Real subtasks then update that figure as a rolling average.
+256 out) and the Nodes page shows the speed. Real subtasks then update that figure as a rolling average.
 Each model also has a **tier**, Small, Medium or Large, guessed from the parameter count in its
-name (under 9B, under 25B, larger); change it in the Tier column on the Models tab.
+name (under 9B, under 25B, larger); change it in the Tier column on the Models page.
 
 The planner tags every subtask `easy`, `normal` or `hard`, and the plan card lets you change the tag
 before you approve. Hard subtasks go to the strongest free model and wait up to 2 minutes for it
@@ -77,7 +77,7 @@ change have no saved versions. Tested with stub nodes and a faked comparison in 
 ### Pooling memory (experimental, off by default)
 
 Pooling is **off by default**. Read the security model below before switching it on; it is meant for a
-home or lab network where you trust every device. To enable it, open **Settings > Memory pooling**,
+home or lab network where you trust every device. To enable it, open **Settings → Models → Memory pooling**,
 tick **Allow memory pooling** and save. Only then does **Pool memory from other nodes** appear in
 **Load model**.
 
@@ -129,7 +129,7 @@ Outpost can keep the right models loaded by itself, so you (and anyone else who 
 - **Fallbacks.** Coding, General and Vision can each list up to 3 more models (*+ fallback* under the role's model). When the role's model, pinned or Auto, can't be placed on any node (nothing it fits is free, or its download is over the limit) or fails to load, Outpost tries the fallbacks in order: when keeping an *Always ready* role filled, and when chat switches models for a message. Chat tries a pinned role model first, then the fallbacks, then the best fit as the last resort. A fallback is only used if it can go ahead without a prompt (already on a node's disk, or a download under the limit in Automatic mode). The answer's note says when a fallback was used and why the first choice was skipped, and so does Recent model changes. A loaded fallback counts as serving its role (State shows *On fallback*), so Outpost does not keep swapping models to reach the first choice; unload it, or load the first choice by hand, to go back. Embeddings and Images have no fallbacks: vectors from two embedding models can't be mixed in one index.
 - **Manual nodes.** A node whose *Model control* is Manual (both "Let chat switch models here" and "Let tasks pick models here" off) is never changed. Its model stays what you loaded.
 - **Recent model changes** lists every automatic load, download and removal with the reason (a chat message, a task, "kept ready", an API request) and an **Undo** that puts the previous model back. The log keeps the last 200 changes in `placement_log.json` on the controller.
-- **The API waits instead of failing.** A request to `/v1/chat/completions` for a library model that is not loaded now loads it on an idle node (in Automatic mode) instead of returning 404, up to the download limit.
+- **The API waits instead of failing.** A request on any of the APIs (OpenAI, Anthropic, Ollama) that names a library model no node has loaded loads it on an idle node (in Automatic mode), up to the download limit. See [Models by name](chat-and-api.md#models-by-name).
 - **Transfer speed.** While a model is being downloaded from the internet or copied from the controller or a peer, the node's details panel shows the current speed in megabits per second after the byte count (for example "· 412 Mbps"). It is averaged over the last few seconds and appears after about two seconds of progress. The Nodes list does not show it.
 
 ## Labels, working hours and Wake-on-LAN
@@ -151,7 +151,7 @@ leave it alone too. The card shows *Off hours* while it is outside them.
 restarts and reboots. "Never connected" now means the node really has not connected since it joined.
 
 **Wake-on-LAN.** Nodes report their network cards' MAC addresses. An offline node that has reported one
-gets a **Wake** button. With *Settings → Wake sleeping nodes* on, the controller also wakes offline nodes
+gets a **Wake** button. With *Settings → Nodes → Wake sleeping nodes* on, the controller also wakes offline nodes
 (inside their hours, with the task's label if any, at most once per 10 minutes each) when a task is
 waiting for a worker. Wake-on-LAN must be on in the machine's firmware and OS, and the controller must be
 on the same network segment: the packet is a broadcast (to `255.255.255.255` and the node's last /24) and
