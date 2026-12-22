@@ -529,7 +529,11 @@ func taskResultZip(t *Task) (path, name string, err error) {
 	zp := filepath.Join(t.dir, "result.zip")
 	if _, err := os.Stat(zp); err != nil {
 		if err := zipDir(t.repoDir(), zp); err != nil {
-			return "", "", err
+			// Another download may have put its zip in place first (on Windows the rename over a
+			// file that is being served fails): that one is complete, so use it.
+			if _, serr := os.Stat(zp); serr != nil {
+				return "", "", err
+			}
 		}
 	}
 	t.mu.Lock()
@@ -558,12 +562,15 @@ func slug(s string) string {
 	return out
 }
 
+// zipDir zips the regular files under src into dst. It writes a temporary file of its own beside dst
+// and renames it into place, so two calls for the same dst at once (two downloads) cannot write into
+// each other's file: dst is always one call's complete zip.
 func zipDir(src, dst string) error {
-	tmp := dst + ".tmp"
-	f, err := os.Create(tmp)
+	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.tmp")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
 	zw := zip.NewWriter(f)
 	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() && d.Name() == ".git" {
