@@ -263,7 +263,7 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	localOnly := c.settings.LocalOnly // nothing can be downloaded again: only the controller's own copies count as a source
-	loaded := map[string]bool{} // loaded or set to load somewhere: the controller's copy is kept too
+	loaded := map[string]bool{}       // loaded or set to load somewhere: the controller's copy is kept too
 	for id, n := range c.nodes {
 		if hb := c.lastHB[id]; hb != nil && hb.LoadedModel != "" {
 			loaded[hb.LoadedModel] = true
