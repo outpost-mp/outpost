@@ -13,7 +13,8 @@ name: Lab (Windows)
 #   update  updates this machine's node to the controller's other release, rolls back and updates again
 #           (testing/lab_update.py), then runs the node check again (Defender, locks, firewall after an
 #           update). Restarts the node three times: snapshot the VM first. Never runs on the schedule.
-#   install clean install (testing/lab_install.py): uninstalls this node, moves C:\ProgramData\outpost aside, runs the
+#   install clean install (testing/lab_install.py): uninstalls this node, moves C:\ProgramData\outpost aside, has a
+#           throwaway standard account make that folder first and plant a program and a rule in it, runs the
 #           controller's own one-paste Windows command as a new user would, checks the fresh node and runs the node
 #           check on it, then always puts the original node back and deletes the fresh one from the controller.
 #           Snapshot the VM first. Never runs on the schedule.
