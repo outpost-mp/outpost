@@ -231,7 +231,7 @@ func suggestMemory(ctx context.Context, infer inferFn, ownerTexts []string, know
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	out, err := infer(ctx, InferenceSpec{Messages: []ChatMessage{{Role: "system", Content: memorySuggestSystem}, {Role: "user", Content: b.String()}},
-		Params: InferenceParams{MaxTokens: memorySuggestOut}})
+		Params: InferenceParams{MaxTokens: memorySuggestOut, NoThink: true}}) // thinking would use up the short answer limit before the fact
 	if err != nil || out == nil {
 		return ""
 	}

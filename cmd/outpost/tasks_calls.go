@@ -176,13 +176,19 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 	start := time.Now()
 	live := taskLive.begin(t.ID, req.Sub, req.Label, c.nodeLabel(nodeID), false)
 	defer live.End()
-	var out *InferenceOutput
-	var err error
-	if c.inferStub != nil {
-		out, err = c.inferStub(ctx, nodeID, spec)
-	} else {
-		out, err = c.runInferenceJobLive(ctx, nodeID, spec, req.Label, inferTimeout, live)
+	infer := func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+		if c.inferStub != nil {
+			return c.inferStub(ctx, nodeID, spec)
+		}
+		return c.runInferenceJobLive(ctx, nodeID, spec, req.Label, inferTimeout, live)
 	}
+	if len(req.JSONSchema) == 0 {
+		// As in chats: a thinking model that spends its share of the limit on thinking is asked again to
+		// answer directly, or a plan, review or file comes back empty and the whole attempt is lost.
+		var note string
+		infer = withThinkBudget(infer, req.MaxTokens, &note)
+	}
+	out, err := infer(ctx, spec)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errCancelled

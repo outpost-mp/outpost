@@ -806,6 +806,7 @@ func (l *llamaMgr) start(rt *runtimeRecord, ml ModelLoad, modelPath string, rest
 		args = append(args, "--slot-save-path", kvSlotDir)
 	}
 	args = append(args, servingArgs(ml)...)
+	args = append(args, l.n.cacheRAMArgs(rt.ServerPath, ml.ExtraArgs, machineRAM())...)
 	if ml.Threads > 0 {
 		args = append(args, "-t", strconv.Itoa(ml.Threads))
 	} else if t := vmThreads(); t > 0 && !hasThreadsArg(ml.ExtraArgs) {

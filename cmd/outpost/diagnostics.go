@@ -73,6 +73,11 @@ func redact(v any) any {
 
 func redactedJSON(x any) []byte {
 	b, _ := json.Marshal(x)
+	return redactEncoded(b)
+}
+
+// redactEncoded is redactedJSON for a value that is already encoded.
+func redactEncoded(b []byte) []byte {
 	var v any
 	_ = json.Unmarshal(b, &v)
 	out, _ := json.MarshalIndent(redact(v), "", "  ")
@@ -115,6 +120,7 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 		Rec       *NodeRec      `json:"record"`
 		Heartbeat *Heartbeat    `json:"heartbeat,omitempty"`
 		Update    *UpdateStatus `json:"update,omitempty"`
+		version   string        // agent version and platform, for the summary
 	}
 	var nodes []nodeDiag
 	var online []string
@@ -127,6 +133,9 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 		if t, ok := c.lastSeenOfLocked(id); ok {
 			t := t
 			d.LastSeen = &t
+		}
+		if n.Hello != nil {
+			d.version = n.Hello.AgentVersion + " " + n.Hello.OS + "/" + n.Hello.Arch
 		}
 		nodes = append(nodes, d)
 	}
@@ -142,25 +151,28 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 	for _, t := range c.tasks {
 		tasks = append(tasks, t)
 	}
-	c.mu.Unlock()
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
+	// The settings, node and model records are live: handlers and node messages change them under c.mu
+	// (settings.Notify.Events is a map shared with c.settings). So they are encoded here, before the
+	// unlock, as stateJSON does; encoding them later was a data race that could stop the controller.
+	settingsJSON, _ := json.Marshal(settings)
+	nodesJSON, _ := json.Marshal(nodes)
+	modelsJSON, _ := json.Marshal(models)
+	nModels := len(models)
+	c.mu.Unlock()
 
 	var sum strings.Builder
 	fmt.Fprintf(&sum, "Outpost diagnostics, %s\n\n", time.Now().Format(time.RFC1123))
 	fmt.Fprintf(&sum, "Controller version: %s (%s, %s)\n", Version, thisPlatform(), runtime.Version())
 	fmt.Fprintf(&sum, "Up since: %s (%s)\n", ctlStarted.Format(time.RFC3339), time.Since(ctlStarted).Round(time.Second))
 	fmt.Fprintf(&sum, "Data folder free: %s\n", humanBytes(int64(diskFree(c.dataDir))))
-	fmt.Fprintf(&sum, "Nodes: %d (%d online)\nModels: %d\nTasks: %d\n\n", len(nodes), len(online), len(models), len(tasks))
+	fmt.Fprintf(&sum, "Nodes: %d (%d online)\nModels: %d\nTasks: %d\n\n", len(nodes), len(online), nModels, len(tasks))
 	for _, n := range nodes {
 		st := "offline"
 		if n.Online {
 			st = "online"
 		}
-		v := ""
-		if n.Rec != nil && n.Rec.Hello != nil {
-			v = n.Rec.Hello.AgentVersion + " " + n.Rec.Hello.OS + "/" + n.Rec.Hello.Arch
-		}
-		fmt.Fprintf(&sum, "  %-24s %-8s %s\n", n.Name, st, v)
+		fmt.Fprintf(&sum, "  %-24s %-8s %s\n", n.Name, st, n.version)
 	}
 	// Programs the controller itself runs: git problems are the most common "works on one machine" report.
 	fmt.Fprintf(&sum, "\nPrograms on the controller:\n  git: %s\n  ssh: %s\n", toolVersionLine("git", "--version"), toolVersionLine("ssh", "-V"))
@@ -188,9 +200,9 @@ func (c *Controller) writeDiagnostics(w io.Writer, opt diagOptions) error {
 			}
 		}
 	}
-	add("settings.json", redactedJSON(settings))
-	add("nodes.json", redactedJSON(nodes))
-	add("models.json", redactedJSON(models))
+	add("settings.json", redactEncoded(settingsJSON))
+	add("nodes.json", redactEncoded(nodesJSON))
+	add("models.json", redactEncoded(modelsJSON))
 
 	// Recent tasks: status and event log (prompts only when asked).
 	sort.Slice(tasks, func(i, j int) bool { return tasks[i].Created.After(tasks[j].Created) })
