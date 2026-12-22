@@ -75,12 +75,16 @@ Right after the password a short wizard opens. Every step can be skipped and cha
 1. **Name**: a name and color for this controller, and the address nodes will connect to. Check that address now.
 2. **Models**: keep models on the nodes only (the default, each node downloads from Hugging Face) or also keep a
    copy on the controller (download once, copy to nodes over your network; choose this when nodes have no
-   internet). A Hugging Face token is only needed for gated models.
+   internet), or on a NAS or file server: enter the NFS or SMB share and paste the one command it shows on the
+   controller. A Hugging Face token is only needed for gated models.
 3. **First node**: a ready-to-paste join command (step 5 below). Leave this page open while you run it. The
    **Run models on this controller** box makes the controller its own node instead.
 4. **Starter model**: once a node has joined, one row per node with the best model for it and **Load**.
 5. **Privacy and updates**: automatic update checks, blocking model programs from phoning home, Local-only
    mode, and the HTTPS certificate. The defaults are fine to start with.
+
+The last page offers **Advanced setup**: optional steps for power and memory, tasks, cloud keys and web search,
+alerts, and a nightly backup.
 
 **Finish later** closes the wizard; the empty chat page then keeps a short checklist of what is left.
 **Settings → Storage and backup → Run setup again** reopens it.
