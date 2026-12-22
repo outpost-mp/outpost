@@ -97,6 +97,14 @@ func (c *Controller) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	c.mu.Lock()
+	if c.nodes[n.ID] != n {
+		// Removed in the web UI after its key was checked and before this hello: it has no
+		// record any more, so it is told to leave as a connected node is, not registered.
+		c.mu.Unlock()
+		_ = nc.send("node.remove", map[string]string{"reason": "removed in UI"})
+		conn.Close(websocket.StatusPolicyViolation, "removed")
+		return
+	}
 	if old := c.conns[n.ID]; old != nil {
 		// Not under c.mu: Close waits up to 10 s for a peer that is often gone
 		// (that is why the node reconnected), and c.mu stops the whole controller.

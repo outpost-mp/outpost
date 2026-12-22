@@ -107,8 +107,12 @@ func (c *Controller) sleepRefusalLocked(n *NodeRec, now time.Time) string {
 		if other == id {
 			return "an operation is in progress on it (" + op.Op + ")"
 		}
-		if op.Op == "model.fetch" {
-			return "another node is copying a model, which may come from this node"
+	}
+	for _, sources := range c.peerCopies { // set by copyFromPeers for as long as the copy runs
+		for _, src := range sources {
+			if src == id {
+				return "another node is copying a model from this node"
+			}
 		}
 	}
 	if role := c.onlyAlwaysReadyLocked(id); role != "" {

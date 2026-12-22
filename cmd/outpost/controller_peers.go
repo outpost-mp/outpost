@@ -125,6 +125,18 @@ func (c *Controller) copyFromPeers(ctx context.Context, id string, m *ModelRec) 
 		return err
 	}
 	log.Printf("node %s: copying %s from nodes %s", id, m.Name, strings.Join(names, ", "))
+	// The sources must stay awake until the copy ends: serving files does not count as use on them.
+	c.mu.Lock()
+	if c.peerCopies == nil {
+		c.peerCopies = map[string][]string{}
+	}
+	c.peerCopies[id] = names
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.peerCopies, id)
+		c.mu.Unlock()
+	}()
 	c.setNodeOp(id, OpStatus{Op: "model.push", Target: m.Name, State: "downloading", BytesTotal: totalBytes(m.Files), Detail: "from " + strings.Join(names, ", ")})
 	if err := nc.send("model.push", ModelPush{Name: m.Name, Files: m.Files, Peers: peers, PeerToken: token}); err != nil {
 		return err

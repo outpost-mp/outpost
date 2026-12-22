@@ -321,6 +321,10 @@ func (c *Controller) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 // triggers one notification until it returns.
 func (c *Controller) sweepOfflineNodes(now time.Time) {
 	for id, seen := range c.lastSeen {
+		if c.nodes[id] == nil { // removed in the web UI: nothing to report, now or later
+			delete(c.lastSeen, id)
+			continue
+		}
 		c.nt.mu.Lock()
 		if c.nt.offlined == nil {
 			c.nt.offlined = map[string]bool{}
