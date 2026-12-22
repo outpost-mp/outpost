@@ -2,7 +2,7 @@
 
 Read-only (model calls that store nothing), but each model takes 30 to 60 minutes, so the tier is hand-started:
 OUTPOST_LAB_TIERS=prompts OUTPOST_LAB_ROWS=prompt-quality-checks. A check fails when a score falls more than 5 points
-below testing/prompts/baseline.json for that model; a model with no baseline passes with a note. Every score is written
+(two cases in the small sets) below testing/prompts/baseline.json for that model; a model with no baseline passes with a note. Every score is written
 to OUTPOST_LAB_PROMPT_SCORES (default prompt-scores.json) as it comes in, so a run's scores can be kept with
 `python3 testing/prompt_eval.py --save-baseline --from prompt-scores.json`. OUTPOST_LAB_PROMPT_MODELS (comma-separated
 model ids) limits the run to those models, OUTPOST_LAB_PROMPT_CHECKS (tools, memory, review, worker, edit, planner) to those checks.
@@ -59,7 +59,7 @@ def _probe(x, name):
         for n in notes:
             x.lab.say("info", n)
         drops += d
-    bad = (["score dropped more than 5 points: " + "; ".join(drops)] if drops else []) + (
+    bad = (["score dropped too far: " + "; ".join(drops)] if drops else []) + (
         ["not scored, the cluster lost the calls: " + "; ".join(lost)] if lost else [])
     if bad:
         raise AssertionError(" | ".join(bad))
