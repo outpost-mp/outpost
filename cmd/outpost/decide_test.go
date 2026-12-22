@@ -105,12 +105,12 @@ func TestApplyRoutePick(t *testing.T) {
 	}
 	// A task the chat model started for a message that continues a thread goes to the thread instead.
 	a, ts, s, note = applyRoutePick(th, owner, []string{"Make the race job faster"}, nil, nil)
-	if len(a) != 0 || len(ts) != 0 || len(s) != 1 || s[0].ref != "chat_t" || s[0].message != "Make the race job faster" || !strings.Contains(note, "instead of starting a task") {
+	if len(a) != 0 || len(ts) != 0 || len(s) != 1 || s[0].ref != "chat_t" || s[0].message != owner || !strings.Contains(note, "instead of starting a task") {
 		t.Fatalf("task -> thread: %v %v %+v %q", a, ts, s, note)
 	}
-	// A new thread likewise, with its brief.
+	// A new thread likewise.
 	a, ts, s, note = applyRoutePick(th, owner, nil, []threadBlock{{title: "CI", brief: "Look at the race job"}}, nil)
-	if len(s) != 1 || s[0].message != "Look at the race job" || len(ts) != 0 || !strings.Contains(note, "new thread") {
+	if len(s) != 1 || s[0].message != owner || len(ts) != 0 || !strings.Contains(note, "new thread") {
 		t.Fatalf("thread -> thread: %v %v %+v %q", a, ts, s, note)
 	}
 	// Several things started: the chat model's choice stands.
@@ -123,8 +123,27 @@ func TestApplyRoutePick(t *testing.T) {
 	if len(s) != 1 || s[0].message != owner || !strings.HasPrefix(note, "Also sent") {
 		t.Fatalf("plain answer: %+v %q", s, note)
 	}
-	// The chat model already wrote a [to thread] block: its choice stands, even for another thread.
+	// A bare go-ahead says nothing by itself: the chat model's brief goes with it.
+	_, _, s, _ = applyRoutePick(th, "yes, do it", []string{"Make the race job faster"}, nil, nil)
+	if len(s) != 1 || s[0].message != "yes, do it\n\nMake the race job faster" {
+		t.Fatalf("go-ahead: %+v", s)
+	}
+	// The chat model sent it to a thread: a very sure pick of another thread replaces that, a less sure one or
+	// the same thread does not, and neither does any pick when it started something else too.
 	other := []toThreadBlock{{ref: "Docs", message: "x"}}
+	most := *th
+	most.conf = 0.97
+	if _, _, s, note = applyRoutePick(&most, owner, nil, nil, other); len(s) != 1 || s[0].ref != "chat_t" || s[0].message != owner || !strings.Contains(note, "instead of another thread") {
+		t.Fatalf("wrong thread not replaced: %+v %q", s, note)
+	}
+	less := *th
+	less.conf = 0.85
+	if _, _, s, note = applyRoutePick(&less, owner, nil, nil, other); s[0].ref != "Docs" || note != "" {
+		t.Fatalf("85%% replaced the chat model's thread: %+v %q", s, note)
+	}
+	if _, _, s, note = applyRoutePick(&most, owner, nil, nil, []toThreadBlock{{ref: "chat_t", message: "x"}}); s[0].message != "x" || note != "" {
+		t.Fatalf("the same thread was rewritten: %+v %q", s, note)
+	}
 	_, _, s, note = applyRoutePick(th, owner, []string{"t"}, nil, other)
 	if len(s) != 1 || s[0].ref != "Docs" || note != "" {
 		t.Fatalf("existing send replaced: %+v %q", s, note)
@@ -219,6 +238,14 @@ func TestProjectChatRoutingModel(t *testing.T) {
 	}
 	if !c.routeThreadOK(p, main.ID, speed.ID) || c.routeThreadOK(p, main.ID, "chat_gone") {
 		t.Fatal("routeThreadOK")
+	}
+	// A send to the thread the owner's message names stands whatever the pick; its title becomes an id either way.
+	sends := []toThreadBlock{{ref: "Speed test", message: "x"}}
+	if c.routeSendStands(p, main.ID, "the race job is slow", sends) || sends[0].ref != speed.ID {
+		t.Fatalf("an unnamed thread stands, or its id is missing: %+v", sends)
+	}
+	if !c.routeSendStands(p, main.ID, "tell the speed  test thread that the README is wrong", sends) {
+		t.Fatal("the thread the owner named must stand")
 	}
 	// Unsure: nothing is passed on.
 	conf.Store(0.5)
