@@ -248,10 +248,11 @@ func (c *Controller) shareLookup(token string, countView bool) *Task {
 		for _, s := range c.shares {
 			if s.ID == found.ID {
 				s.Views++
-				if s.LastUsed == nil || now.Sub(*s.LastUsed) > time.Minute {
+				save := s.LastUsed == nil || now.Sub(*s.LastUsed) > time.Minute
+				s.LastUsed = &now
+				if save {
 					c.saveSharesLocked() // views are counted every time but saved at most once a minute
 				}
-				s.LastUsed = &now
 			}
 		}
 		c.shareMu.Unlock()

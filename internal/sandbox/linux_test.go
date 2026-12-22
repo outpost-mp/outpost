@@ -188,9 +188,11 @@ func TestSandboxBasicConfinesFiles(t *testing.T) {
 			t.Errorf("%s: should have been refused (stdout %q)", name, r.stdout)
 		}
 	}
-	if _, err := os.Stat("/tmp/outpost-sandbox-test-file"); err == nil {
-		os.Remove("/tmp/outpost-sandbox-test-file")
-		t.Error("sandboxed job wrote to /tmp")
+	for _, f := range []string{"/tmp/outpost-sandbox-test-file", "/usr/outpost-test"} {
+		if _, err := os.Stat(f); err == nil {
+			os.Remove(f) // or the next run finds it there
+			t.Error("a sandboxed job wrote " + f)
+		}
 	}
 	if b, _ := os.ReadFile(filepath.Join(outside, "secret")); string(b) != "tls-key" {
 		t.Error("outside file was changed")
