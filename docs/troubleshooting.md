@@ -86,9 +86,13 @@ on its own without `| sh` to see why:
 - `curl: (90) SSL: public key does not match pinned public key`: the controller's certificate changed after the
   command was made. Open **Add node** again for a fresh command.
 
-**"The controller has no release for linux-arm64"** (or another system). The controller could not download that
+**"The controller has no Outpost program for linux-arm64"** (or another system). The controller could not download that
 program from GitHub. Upload the five programs from the [releases page](https://github.com/outpost-mp/outpost/releases)
 under **Nodes → update bar → Details**, or copy the program to the node yourself.
+
+**"A new node must not be newer than its controller".** The controller could not get the program of its own version
+for that system, only a newer one. Update the controller on the **Nodes** page, then copy a new command from
+**Add node**.
 
 **Windows: "Open PowerShell as Administrator and paste the command again".** Right-click Start, choose
 **Terminal (Admin)** (or Windows PowerShell (Admin)), and paste again. The code was not used, so it still works.

@@ -191,9 +191,10 @@ type Controller struct {
 	jobOrder    []string
 	releases    map[string]*Release
 	ghState     ghUpdateState
-	ghRunning   bool // the update loop was started (a real controller, not a unit test): only then may Add node trigger a check
-	ghAllQueued bool // an Add node check is already waiting for a running check: more clicks do not queue another
-	ghWantAll   bool // set once Add node is used: the update check then keeps every platform's binary, not only the ones in use
+	ghRunning   bool          // the update loop was started (a real controller, not a unit test): only then may Add node trigger a check
+	ghAllQueued bool          // an Add node check is already waiting for a running check: more clicks do not queue another
+	ghWantAll   bool          // set once Add node is used: the update check then keeps every platform's binary, not only the ones in use
+	ownBuildC   ownBuildCache // the running program, served by Add node (controller_addnode.go)
 	updates     map[string]*UpdateStatus
 
 	settings    Settings

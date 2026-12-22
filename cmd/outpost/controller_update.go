@@ -103,6 +103,7 @@ func (c *Controller) installRelease(src, fileName string) (*Release, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return nil, err
 	}
+	c.keepAddNodeCopy(platform, version)
 	if err := os.Rename(src, dst); err != nil {
 		return nil, err
 	}

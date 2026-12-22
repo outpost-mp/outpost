@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,6 +59,9 @@ func addNodeCtl(t *testing.T) *Controller {
 	if runtime.GOOS != "linux" {
 		t.Skip("uses the test binary as an ELF")
 	}
+	// The test binary is itself this version: hide it, so a test sees what a stored program or copy gives.
+	ownProgram = func() (string, error) { return "", os.ErrNotExist }
+	t.Cleanup(func() { ownProgram = os.Executable })
 	return &Controller{dataDir: t.TempDir(), releases: map[string]*Release{}, nodes: map[string]*NodeRec{}, ghWantAll: true}
 }
 
@@ -101,13 +105,14 @@ func TestAddNodeGetsControllersOwnVersion(t *testing.T) {
 	if _, err := os.Stat(c.addNodeDir(p)); err == nil {
 		t.Fatal("a copy of another version was kept")
 	}
-	if rel, path := c.addNodeBuild(p); rel.Version != "99.0.0" || path != c.releasePath(p) {
-		t.Fatalf("without a copy the newest is handed out, got %+v", rel)
+	if rel, _ := c.addNodeBuild(p); rel != nil {
+		t.Fatalf("without a copy a program newer than the controller was handed out: %+v", rel)
 	}
 }
 
-// When the controller's own release is gone, or its checksum is wrong, the newest is handed out as before.
-func TestAddNodeFallsBackToNewest(t *testing.T) {
+// When the controller's own release is gone, or its checksum is wrong, the newest is not handed out
+// instead: the new node would be newer than its controller. The refusal says what to do.
+func TestAddNodeNeverHandsOutNewer(t *testing.T) {
 	for name, stub := range map[string]func(t *testing.T) *httptest.Server{
 		"tag gone":     func(t *testing.T) *httptest.Server { return addNodeStub(t, false, false) },
 		"bad checksum": func(t *testing.T) *httptest.Server { return addNodeStub(t, true, true) },
@@ -117,14 +122,108 @@ func TestAddNodeFallsBackToNewest(t *testing.T) {
 			c := addNodeCtl(t)
 			_, _ = c.checkGitHub(t.Context())
 			p := thisPlatform()
-			rel, path := c.addNodeBuild(p)
-			if rel == nil || rel.Version != "99.0.0" || path != c.releasePath(p) {
-				t.Fatalf("got %+v %s, want the newest release", rel, path)
+			if r := c.releases[p]; r == nil || r.Version != "99.0.0" {
+				t.Fatalf("stored release %+v, want the newest", r)
+			}
+			if rel, _ := c.addNodeBuild(p); rel != nil {
+				t.Fatalf("handed out %+v", rel)
+			}
+			have, newer := c.addNodeOffer()
+			if len(have) != 0 || newer[p] != "99.0.0" {
+				t.Fatalf("offer %v %v, want nothing and the newer version named", have, newer)
+			}
+			if why := c.addNodeWhyNot(p); !strings.Contains(why, "99.0.0") || !strings.Contains(why, Version) || !strings.Contains(why, "Update the controller") {
+				t.Fatalf("unclear refusal: %s", why)
 			}
 			if _, err := os.Stat(c.addNodeDir(p)); err == nil {
 				t.Fatal("a copy was stored")
 			}
 		})
+	}
+}
+
+// The controller can always hand out its own program for its own platform, whatever is stored.
+func TestAddNodeServesTheRunningProgram(t *testing.T) {
+	c := addNodeCtl(t)
+	ownProgram = os.Executable
+	p := thisPlatform()
+	c.releases[p] = &Release{Platform: p, Version: "99.0.0"}
+	rel, path := c.addNodeBuild(p)
+	exe, _ := os.Executable()
+	if rel == nil || rel.Version != Version || path != exe {
+		t.Fatalf("got %+v %s, want the running program", rel, path)
+	}
+	if sum, _, _ := fileSHA256(exe); rel.SHA256 != sum {
+		t.Fatal("wrong checksum")
+	}
+	// The file was replaced by another version while this controller still runs: not served.
+	other := filepath.Join(t.TempDir(), "outpost")
+	b, _ := relabelTestBinary(exe)
+	if err := os.WriteFile(other, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ownProgram = func() (string, error) { return other, nil }
+	if rel, _ := c.addNodeBuild(p); rel != nil {
+		t.Fatalf("served a replaced file as %+v", rel)
+	}
+}
+
+// An older stored program is still handed out: the controller offers that node an update.
+func TestAddNodeServesOlderStoredProgram(t *testing.T) {
+	c := addNodeCtl(t)
+	c.releases["windows-amd64"] = &Release{Platform: "windows-amd64", Version: "0.0.9"}
+	if rel, path := c.addNodeBuild("windows-amd64"); rel == nil || path != c.releasePath("windows-amd64") {
+		t.Fatalf("got %+v %s", rel, path)
+	}
+}
+
+// Replacing a stored program of the controller's version keeps it for Add node (branch builds are deleted
+// from the release page after a few newer ones).
+func TestAddNodeKeepsReplacedOwnVersion(t *testing.T) {
+	c := addNodeCtl(t)
+	p := thisPlatform()
+	exe, _ := os.Executable()
+	own, _ := os.ReadFile(exe)
+	newest, _ := relabelTestBinary(exe)
+	if err := os.MkdirAll(c.releasesDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range [][]byte{own, newest} {
+		src := filepath.Join(c.releasesDir(), ".upload-x")
+		if err := os.WriteFile(src, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.installRelease(src, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rel, path := c.addNodeBuild(p)
+	if rel == nil || rel.Version != Version || path != c.addNodePath(p) || binVersion(t, path) != Version {
+		t.Fatalf("got %+v %s, want the kept copy", rel, path)
+	}
+	if sum, _, _ := fileSHA256(path); sum != rel.SHA256 {
+		t.Fatal("the kept copy does not match its checksum")
+	}
+	if v := binVersion(t, c.releasePath(p)); v != "99.0.0" {
+		t.Fatalf("stored program is %s, want the newest", v)
+	}
+}
+
+// A refused install answers with the reason, and the script prints it.
+func TestInstallScriptShowsWhyNot(t *testing.T) {
+	c, _ := installTestController(t)
+	ownProgram = func() (string, error) { return "", os.ErrNotExist }
+	t.Cleanup(func() { ownProgram = os.Executable })
+	c.releases["linux-amd64"].Version = "99.0.0"
+	w := installGet(c, "/install/sha256/linux-amd64?t="+mustToken(c, "sekrit"), "192.168.1.50")
+	if w.Code != 404 || !strings.Contains(w.Body.String(), "must not be newer than its controller") {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if w := installGet(c, "/install/bin/linux-amd64?t="+mustToken(c, "sekrit"), "192.168.1.50"); w.Code != 404 {
+		t.Fatalf("the newer program was served: %d", w.Code)
+	}
+	if !strings.Contains(installShellScript("https://192.0.2.10:8443", "pin", "code"), `cat "$tmp/sum" >&2; exit 1`) {
+		t.Fatal("the script no longer shows the controller's reason")
 	}
 }
 

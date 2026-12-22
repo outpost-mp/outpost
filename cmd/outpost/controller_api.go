@@ -308,6 +308,7 @@ func (c *Controller) handleNewToken(w http.ResponseWriter, r *http.Request) {
 	fetching := c.ghWantAll && !c.settings.GitHubUpdatesOff && c.ghState.Error == ""
 	c.mu.Unlock()
 	cmds := c.installCommands(tok)
+	plats, newer := c.addNodeOffer()
 	writeJSON(w, 200, map[string]any{
 		"id":        tokenID(secret),
 		"token":     tok,
@@ -317,7 +318,9 @@ func (c *Controller) handleNewToken(w http.ResponseWriter, r *http.Request) {
 		"macos":     "outpost install node --join " + tok,
 		"curl_unix": cmds["curl_unix"],
 		"curl_win":  cmds["curl_win"],
-		"platforms": c.releasePlatforms(),
+		"platforms": plats,
+		"newer":     newer, // platform -> stored version that is newer than this controller, so not handed out
+		"version":   Version,
 		"fetching":  fetching,
 	})
 }
@@ -334,25 +337,21 @@ func tokenID(secret string) string { return hashSecret("token-id", secret)[:16] 
 // usable, so it can show a fresh one once a node has joined with it.
 func (c *Controller) handleTokenStatus(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	plats, newer := c.addNodeOffer() // the dialog shows which programs are still missing
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	plats := make([]string, 0, len(c.releases)) // the dialog shows which programs are still missing
-	for p := range c.releases {
-		plats = append(plats, p)
-	}
-	sort.Strings(plats)
-	busy := c.ghWantAll && c.ghState.Busy != "" // the other systems' programs are being fetched
+	busy := c.addNodeFetchingLocked() // the other systems' programs are being fetched
 	if u, ok := c.usedTok[id]; ok {
-		writeJSON(w, 200, map[string]any{"status": "used", "node": u.Node, "at": u.At, "platforms": plats, "fetching": busy})
+		writeJSON(w, 200, map[string]any{"status": "used", "node": u.Node, "at": u.At, "platforms": plats, "newer": newer, "fetching": busy})
 		return
 	}
 	for s, exp := range c.tokens {
 		if tokenID(s) == id && time.Now().Before(exp) {
-			writeJSON(w, 200, map[string]any{"status": "valid", "expires": exp, "platforms": plats, "fetching": busy})
+			writeJSON(w, 200, map[string]any{"status": "valid", "expires": exp, "platforms": plats, "newer": newer, "fetching": busy})
 			return
 		}
 	}
-	writeJSON(w, 200, map[string]any{"status": "expired", "platforms": plats, "fetching": busy})
+	writeJSON(w, 200, map[string]any{"status": "expired", "platforms": plats, "newer": newer, "fetching": busy})
 }
 
 // nodeSettingsLocked is what a node is told: the exec switch, the heartbeat and
