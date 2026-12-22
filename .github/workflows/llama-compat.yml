@@ -41,7 +41,8 @@ env:
 
 jobs:
   check:
-    if: ${{ !inputs.sign_only }}
+    # Only on main: publish runs only there, so a run from another branch would leave a draft that nothing publishes.
+    if: ${{ !inputs.sign_only && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.t.outputs.tag }}

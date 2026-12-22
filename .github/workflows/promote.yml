@@ -87,10 +87,13 @@ jobs:
           fi
           # The runs of ci.yml itself on dev, started by a push or by hand (another workflow with a job called `check` must
           # not count). Three pages cover about two weeks of dev at today's pace; an older commit is simply not considered.
-          CI=$(for page in 1 2 3; do
-            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=dev&per_page=100&page=$page" \
-              --jq '.workflow_runs[]|select(.event=="push" or .event=="workflow_dispatch")|{id,head_sha,status,created_at}' || exit 1
-          done | jq -s '.')
+          # No pipe around the loop: a page that fails must stop the step, not be dropped without a word.
+          CI='[]'
+          for page in 1 2 3; do
+            P=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=dev&per_page=100&page=$page" \
+              --jq '[.workflow_runs[]|select(.event=="push" or .event=="workflow_dispatch")|{id,head_sha,status,created_at}]')
+            CI=$(jq -n --argjson a "$CI" --argjson b "$P" '$a + $b')
+          done
           # Reverts on dev: a commit "R reverts T" keeps every commit from T up to (not including) R off main.
           # The revert's own text names T either as "This reverts commit <sha>" (git revert) or, when a GitHub "Revert" pull
           # request was squashed with its description, as "Reverts <owner>/<repo>#N": then T is the dev commit whose subject ends "(#N)".
@@ -130,6 +133,8 @@ jobs:
             REV=""
             while read -r R T; do
               [ -n "$R" ] || continue
+              # A revert of something main already carries holds nothing back.
+              if git merge-base --is-ancestor "$T" "$MAIN" 2>/dev/null; then continue; fi
               if git merge-base --is-ancestor "$T" "$C" 2>/dev/null && ! git merge-base --is-ancestor "$R" "$C"; then REV="$T (reverted by ${R:0:7})"; break; fi
             done <<<"$REVERTS"
             if [ -n "$REV" ]; then echo "$S: carries $REV."; continue; fi
