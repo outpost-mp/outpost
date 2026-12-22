@@ -490,7 +490,7 @@ def start(pw, args, insecure, mode):
     """A browser and a signed-in Pass in one mode; the caller closes the browser."""
     name, scheme, w, h = mode
     b = pw.chromium.launch(args=args, env=browser_env())
-    ctx = b.new_context(ignore_https_errors=insecure, viewport={"width": w, "height": h}, color_scheme=scheme, accept_downloads=True, service_workers="block")
+    ctx = b.new_context(ignore_https_errors=insecure, viewport={"width": w, "height": h}, color_scheme=scheme, accept_downloads=True)  # the UI has no service worker, which would slip past the block below
     if SESSION:  # for the event streams, which the browser opens itself
         ctx.add_cookies([{"name": "outpost_session", "value": SESSION, "url": URL, "httpOnly": True, "secure": True, "sameSite": "Strict"}])
     p = Pass(ctx, name)
