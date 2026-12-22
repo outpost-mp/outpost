@@ -9,5 +9,6 @@ The December lab rerun (Gitea run 264) found that node01's 0.5B model sometimes 
 
 - In "search once, then answer", an empty reply (no text, thinking or tool call) is asked again once without the search results, with a note saying so.
 - A chat answer with no text, thinking, runs or tool chips is saved with the error "the model gave an empty answer; try again, or use another model", so it shows Retry instead of a blank bubble that looks like a hang.
+- An answer that is nothing but a `[[offer: ...]]` marker, with no card to show for it, gets the same treatment: the marker was removed after the check above, which left a blank message with no error (`takeChatOffer`). Found by reading the code after a lab failure drill saved a blank answer (2026-12-22). It fits what that drill showed but is not proven to be its cause: the raw model output was not kept.
 
 `live.background-notes` asks each loaded model a short request and fails on an empty answer, so the lab run covers it.

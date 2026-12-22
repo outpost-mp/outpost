@@ -719,7 +719,7 @@ func (c *Controller) beginAnswerLocked(ch *Chat, alts []ChatAlt, ver int) {
 			default:
 				sc := scope
 				sc.model = msg.Model // a small model gets no tools: no card for a tool feature
-				msg.Text, msg.Offer = c.takeOffer(msg.Text, sc)
+				takeChatOffer(c, &msg, sc)
 			}
 		}
 		ch.mu.Lock()
