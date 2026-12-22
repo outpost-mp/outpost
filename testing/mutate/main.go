@@ -1,7 +1,9 @@
 //go:build linux
 
 // Command mutate breaks the code on purpose, one small break at a time, and reports the breaks no test
-// notices. See testing/README.md ("Mutation testing"). It changes no file in the tree.
+// notices. See testing/README.md ("Mutation testing"). It edits no source file, but it runs the tests with
+// broken code as the current user, and a broken program can write or delete files a test would never touch:
+// run it as shown there, on a machine or container that can be thrown away, never on a cluster machine.
 //
 //	go run ./testing/mutate -files 'controller_auth|userdata' -out /tmp/mutate
 package main
@@ -82,7 +84,7 @@ func main() {
 		jobs   = flag.Int("j", 2*runtime.NumCPU(), "test programs to run at the same time")
 		slow   = flag.Float64("slow", 0, "leave out tests that take longer than this many seconds (0: none, but they always run last)")
 		out    = flag.String("out", "/tmp/outpost-mutate", "folder for the build, the record of tests and results.jsonl")
-		retry  = flag.Bool("retry", false, "try the breaks that no test noticed last time again (after adding tests)")
+		retry  = flag.Bool("retry", false, "try only the breaks that no test noticed last time, again (after adding tests)")
 		list   = flag.Bool("list", false, "only count the breaks per file")
 		report = flag.Bool("report", false, "try nothing, only show the results so far")
 	)
@@ -151,7 +153,7 @@ func (r *runner) run(pkgs string, want filter, sample int, seed int64, jobs int,
 	if err := r.learn(jobs); err != nil {
 		return err
 	}
-	if sample > 0 && sample < len(picked) {
+	if sample > 0 && sample < len(picked) && !retry {
 		rand.New(rand.NewSource(seed)).Shuffle(len(picked), func(i, j int) { picked[i], picked[j] = picked[j], picked[i] })
 		picked = picked[:sample]
 	}
@@ -545,17 +547,17 @@ func (r *runner) tryAll(picked []mutant, jobs int, retry bool) error {
 	if err != nil {
 		return err
 	}
-	have := map[string]bool{}
+	tried, missed := map[string]bool{}, map[string]bool{}
 	for _, x := range old {
-		have[x.key()] = !retry || x.noticed()
+		tried[x.key()], missed[x.key()] = true, !x.noticed()
 	}
 	var todo []mutant
 	for _, m := range picked {
-		if !have[m.key()] {
+		if retry && missed[m.key()] || !retry && !tried[m.key()] {
 			todo = append(todo, m)
 		}
 	}
-	fmt.Printf("%d breaks to try (%d already have a result)\n", len(todo), len(picked)-len(todo))
+	fmt.Printf("%d of %d breaks to try, %d tried earlier\n", len(todo), len(picked), len(tried))
 	f, err := os.OpenFile(r.resultsFile(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err

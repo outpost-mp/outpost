@@ -1,3 +1,5 @@
+//go:build linux
+
 package main
 
 // rtSource is the small package compiled into the instrumented test programs (through go's -overlay,

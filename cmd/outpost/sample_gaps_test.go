@@ -182,6 +182,10 @@ func TestChangesSurviveARestart(t *testing.T) {
 	if w := g.call("DELETE", "/api/templates/gone", "", "sA"); w.Code != 200 {
 		t.Fatalf("delete a saved task: HTTP %d", w.Code)
 	}
+	if w := g.call("POST", "/api/nodes/n1/profiles", `{"name":"fast","model":"m"}`, "sA"); w.Code != 200 {
+		t.Fatalf("save load settings: HTTP %d %s", w.Code, w.Body)
+	}
+	c.setAlwaysAllow("uB", actUnload, true)
 	c.setSkillOff("uB", "sk1", true)
 	c.setSkillOff("uB", "sk1", true)
 	c.setSkillOff("uB", "sk2", true)
@@ -201,7 +205,10 @@ func TestChangesSurviveARestart(t *testing.T) {
 	if off := c2.skillsOff("uB"); !slices.Equal(off, []string{"sk1"}) {
 		t.Errorf("skills that are off: %v", off)
 	}
-	if n := c2.nodes["n1"]; n == nil || n.SleepAfter != "10m" {
+	if !c2.alwaysAllowed("uB", actUnload) {
+		t.Error("an Always allow was forgotten")
+	}
+	if n := c2.nodes["n1"]; n == nil || n.SleepAfter != "10m" || len(n.Profiles) != 1 {
 		t.Errorf("node settings: %+v", n)
 	}
 	if len(c2.templates) != 1 || c2.templates[0].ID != "keep" {
@@ -270,33 +277,9 @@ func TestCommandResultsReachTheController(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses sh")
 	}
-	got := make(chan Envelope, 100)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer conn.CloseNow()
-		for {
-			_, b, err := conn.Read(r.Context())
-			if err != nil {
-				return
-			}
-			var env Envelope
-			json.Unmarshal(b, &env)
-			got <- env
-		}
-	}))
-	defer srv.Close()
-	conn, _, err := websocket.Dial(t.Context(), srv.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.CloseNow()
-	n := newTestPeerNode(t)
+	n, got := listeningNode(t)
 	n.jobs, n.wsLastUsed = map[string]context.CancelFunc{}, map[string]time.Time{}
 	n.execEnabled, n.sandbox = true, sandboxOff
-	n.conn = conn
 	run := func(timeoutS int, argv ...string) (JobResult, ExecOutput) {
 		spec, _ := json.Marshal(ExecSpec{Argv: argv, Env: map[string]string{"GREETING": "hello"}})
 		n.runJob(JobDispatch{JobID: "j", Kind: "exec", TimeoutS: timeoutS, Spec: spec})
@@ -330,5 +313,211 @@ func TestCommandResultsReachTheController(t *testing.T) {
 	}
 	if len(n.jobs) != 0 {
 		t.Errorf("%d jobs still listed as running", len(n.jobs))
+	}
+}
+
+// listeningNode is a node whose messages to the controller arrive on the channel.
+func listeningNode(t *testing.T) (*Node, <-chan Envelope) {
+	t.Helper()
+	got := make(chan Envelope, 100)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		for {
+			_, b, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var env Envelope
+			json.Unmarshal(b, &env)
+			got <- env
+		}
+	}))
+	conn, _, err := websocket.Dial(t.Context(), srv.URL, nil)
+	if err != nil {
+		srv.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.CloseNow(); srv.Close() })
+	n := newTestPeerNode(t)
+	n.conn = conn
+	return n, got
+}
+
+// A node in the middle of a job is not restarted under it, and says why.
+func TestBusyNodeRefusesToUpdate(t *testing.T) {
+	n, got := listeningNode(t)
+	n.jobs = map[string]context.CancelFunc{"j1": func() {}}
+	last := func() UpdateStatus {
+		select {
+		case env := <-got:
+			var st UpdateStatus
+			json.Unmarshal(env.Body, &st)
+			return st
+		case <-time.After(10 * time.Second):
+			t.Fatal("the node said nothing")
+		}
+		return UpdateStatus{}
+	}
+	newer := NodeUpdate{Version: "999.0.0", Platform: thisPlatform()}
+	n.applyUpdate(newer)
+	if st := last(); st.State != "failed" || !strings.Contains(st.Error, "1 job still running") {
+		t.Errorf("update while busy: %+v", st)
+	}
+	n.applyRollback("0.0.1")
+	if st := last(); st.State != "failed" || !strings.Contains(st.Error, "jobs are running") {
+		t.Errorf("rollback while busy: %+v", st)
+	}
+	n.jobs = nil
+	n.applyUpdate(NodeUpdate{Version: "999.0.0", Platform: "plan9-mips"})
+	if st := last(); !strings.Contains(st.Error, "release is for plan9-mips") {
+		t.Errorf("another platform's release: %+v", st)
+	}
+	n.applyUpdate(NodeUpdate{Version: Version, Platform: thisPlatform()})
+	if st := last(); !strings.Contains(st.Error, "not newer") {
+		t.Errorf("the running version: %+v", st)
+	}
+	if n.updating {
+		t.Error("a refused update left the node waiting for a restart")
+	}
+}
+
+func TestSandboxModeOfANode(t *testing.T) {
+	n := &Node{}
+	for set, want := range map[string]string{"": sandboxBasic, sandboxOff: sandboxOff, sandboxBasic: sandboxBasic, "strict": "strict"} {
+		n.sandbox = set
+		if got := n.sandboxMode(); got != sandboxPlatformMode(want) {
+			t.Errorf("set to %q: %q", set, got)
+		}
+	}
+}
+
+// A project's build ends as passed, failed with its output, or skipped; a failed one never looks like a pass and
+// does not take away the files of an earlier one.
+func TestBuildEndings(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses sh")
+	}
+	c := newShotController("")
+	c.dataDir = t.TempDir()
+	c.lastHB["n"], c.lastSeen["n"] = &Heartbeat{}, time.Now()
+	fakeExecNode(t, c, "n")
+	dir := t.TempDir()
+	task := &Task{ID: "t1", Title: "app", dir: dir, repo: filepath.Join(dir, "repo")}
+	os.MkdirAll(task.repoDir(), 0o755)
+	os.WriteFile(filepath.Join(task.repoDir(), "src.txt"), []byte("source"), 0o644)
+	build := func(cmd string) {
+		t.Helper()
+		task.Plan = &Plan{BuildCommand: cmd, Artifacts: []string{"out.bin"}}
+		if !c.runBuild(t.Context(), task) {
+			t.Fatalf("%q: taken as cancelled", cmd)
+		}
+	}
+	stored := func() string {
+		b, _ := os.ReadFile(filepath.Join(task.artifactsDir(), "out.bin"))
+		return string(b)
+	}
+	build("cat src.txt > out.bin")
+	if task.BuildStatus != "passed" || len(task.Artifacts) != 1 || task.Artifacts[0].Path != "out.bin" || stored() != "source" {
+		t.Fatalf("a build that works: %s %+v %q %s", task.BuildStatus, task.Artifacts, stored(), task.BuildOutput)
+	}
+	build("echo half > out.bin; echo no such header >&2; exit 2")
+	if task.BuildStatus != "failed" || !strings.Contains(task.BuildOutput, "no such header") || stored() != "source" {
+		t.Errorf("a build that fails: %s %q, stored %q", task.BuildStatus, task.BuildOutput, stored())
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if c.runBuild(ctx, task) {
+		t.Error("a cancelled task's build carried on")
+	}
+	c.nodes["n"].ExecEnabled = false
+	build("true")
+	if task.BuildStatus != "skipped" {
+		t.Errorf("no node that runs commands: %s", task.BuildStatus)
+	}
+}
+
+// ---------- doors ----------
+
+// The addresses other programs are set up with stay where they are, and each one asks for a token.
+func TestProgramAddressesAskForAToken(t *testing.T) {
+	g := newAccountsRig(t)
+	for _, p := range []string{"GET /v1/models", "POST /v1/chat/completions", "POST /v1/responses", "POST /v1/embeddings", "POST /v1/messages", "POST /v1/images/generations",
+		"POST /ollama/api/chat", "POST /ollama/api/generate", "GET /ollama/api/tags", "GET /ollama/api/ps", "POST /ollama/api/show", "GET /metrics", "POST /mcp"} {
+		method, path, _ := strings.Cut(p, " ")
+		if w := g.call(method, path, "{}", ""); w.Code != 401 {
+			t.Errorf("%s without a token: HTTP %d", p, w.Code)
+		}
+	}
+}
+
+// A link in a notification works once and is gone when it is dropped.
+func TestNotificationLinksEnd(t *testing.T) {
+	c := &Controller{}
+	add := func(tok string, exp time.Time) string {
+		tok = actTokenPrefix + tok
+		if c.nt.acts == nil {
+			c.nt.acts = map[string]*actLink{}
+		}
+		c.nt.acts[actHash(tok)] = &actLink{taskID: tok, exp: exp}
+		return tok
+	}
+	later := time.Now().Add(time.Hour)
+	a, b, old := add("a", later), add("b", later), add("old", time.Now().Add(-time.Second))
+	if c.actFind(a, false) == nil || c.actFind(a, true) == nil || c.actFind(a, true) != nil {
+		t.Error("a link must work until it is used, and once")
+	}
+	c.actDrop(b)
+	if c.actFind(b, false) != nil {
+		t.Error("a dropped link still works")
+	}
+	if c.actFind(old, true) != nil || len(c.nt.acts) != 0 {
+		t.Errorf("a link that ran out works, or is kept: %d left", len(c.nt.acts))
+	}
+}
+
+// Reviewing a pull request uses the project's own GitHub token, so a person the project is shared with may not.
+func TestOnlyTheOwnerReviewsPullRequests(t *testing.T) {
+	g := newAccountsRig(t)
+	g.c.projects = map[string]*Project{"p": {ID: "p", Owner: "uB", Name: "p", GitURL: "https://github.com/o/r.git"}}
+	ask := func(uid, url string) (int, error) {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.SetPathValue("id", "p")
+		g.c.withUser(r, g.c.userByIDLocked(uid))
+		_, _, _, _, _, code, err := g.c.prReviewTarget(r, url)
+		return code, err
+	}
+	const pr = "https://github.com/o/r/pull/7"
+	if code, err := ask("uB", pr); code != 0 || err != nil {
+		t.Errorf("the owner: %d %v", code, err)
+	}
+	if code, err := ask("uC", pr); code != 403 || err == nil {
+		t.Errorf("another person: %d %v", code, err)
+	}
+	if code, err := ask("uB", "https://github.com/other/r/pull/7"); code != 400 || err == nil {
+		t.Errorf("another repository: %d %v", code, err)
+	}
+}
+
+// Files that a task wrote are shown from the controller's own address, so none of them may run there.
+func TestViewedFilesNeverRun(t *testing.T) {
+	dir := t.TempDir()
+	for name, want := range map[string]string{"a.html": "text/plain; charset=utf-8", "a.svg": "text/plain; charset=utf-8", "a.js": "text/plain; charset=utf-8", "A.PNG": "image/png", "a.pdf": "application/pdf"} {
+		p := filepath.Join(dir, name)
+		os.WriteFile(p, []byte("<script>1</script>"), 0o644)
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, _ := f.Stat()
+		w := httptest.NewRecorder()
+		serveViewable(w, httptest.NewRequest("GET", "/", nil), name, f, st)
+		f.Close()
+		if w.Header().Get("Content-Type") != want || w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Body.Len() == 0 {
+			t.Errorf("%s: %v", name, w.Header())
+		}
 	}
 }
