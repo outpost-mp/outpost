@@ -151,9 +151,7 @@ func TestApplyRoutePick(t *testing.T) {
 // chat model writes no block; the decision model is sure the message continues "Speed test", so it is
 // passed to that thread. Then an unsure pick changes nothing, and a failing model cools down.
 func TestProjectChatRoutingModel(t *testing.T) {
-	old := threadReportWindow
-	threadReportWindow = time.Hour
-	defer func() { threadReportWindow = old }()
+	setThreadReportTimes(t, time.Hour, 0)
 	decideCoolUntil.Store(0)
 	defer decideCoolUntil.Store(0)
 	c, p, main, ths, _ := projectWithThreads(t, "Review the README", "Speed test")

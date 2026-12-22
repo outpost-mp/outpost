@@ -223,16 +223,8 @@ func TestAskChatTimersAndAnswers(t *testing.T) {
 	m := http.NewServeMux()
 	m.HandleFunc("POST /api/chats/{id}/prompt", c.handleChatPrompt)
 	done := make(chan string)
-	go func() { done <- c.askChat(ctx, "c1", &ChatPrompt{}, 5*time.Second) }()
-	for i := 0; i < 100; i++ {
-		c.chatSw.mu.Lock()
-		n := len(c.chatSw.prompts)
-		c.chatSw.mu.Unlock()
-		if n > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	go func() { done <- c.askChat(ctx, "c1", &ChatPrompt{}, time.Minute) }() // long: only the page's answer may end it
+	waitChatQuestion(t, c, "c1")
 	post := func(body string) int {
 		rec := httptest.NewRecorder()
 		m.ServeHTTP(rec, httptest.NewRequest("POST", "/api/chats/c1/prompt", strings.NewReader(body)))
@@ -323,18 +315,10 @@ func TestChatSwitchAllowPrompt(t *testing.T) {
 	if offer == nil {
 		t.Fatal("no offer")
 	}
-	chatAskOther = 5 * time.Second
+	chatAskOther = time.Minute // long: only the answer below may end the wait
 	done := make(chan string)
 	go func() { done <- c.askAllow(context.Background(), "c1", needVision, offer) }()
-	for i := 0; i < 100; i++ {
-		c.chatSw.mu.Lock()
-		n := len(c.chatSw.prompts)
-		c.chatSw.mu.Unlock()
-		if n > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitChatQuestion(t, c, "c1")
 	ch := c.chats["c1"]
 	ch.mu.Lock()
 	p := ch.Prompt
@@ -452,4 +436,20 @@ func TestChatPromptAllowIsAdminOnly(t *testing.T) {
 	if len(ans) != 1 {
 		t.Fatal("only the admin's answer should have been delivered")
 	}
+}
+
+// waitChatQuestion waits until a chat's question is waiting for its answer, and fails the test
+// when it never appears (30 s, as waitChatIdle: the race job on a busy runner stalls for seconds).
+func waitChatQuestion(t *testing.T, c *Controller, id string) {
+	t.Helper()
+	for i := 0; i < 3000; i++ {
+		c.chatSw.mu.Lock()
+		ok := c.chatSw.prompts[id] != nil
+		c.chatSw.mu.Unlock()
+		if ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("chat %s never asked its question", id)
 }

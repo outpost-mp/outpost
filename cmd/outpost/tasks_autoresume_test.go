@@ -187,13 +187,27 @@ func TestOrphanJobs(t *testing.T) {
 func TestAutoResumeLockOrder(t *testing.T) {
 	c := &Controller{dataDir: t.TempDir(), conns: map[string]*nodeConn{}, lastHB: map[string]*Heartbeat{},
 		pipelines: map[string]*pipeline{}, cooldown: map[string]time.Time{}, models: map[string]*ModelRec{}, nodes: map[string]*NodeRec{}}
+	retireTasksAtCleanup(t, c) // the loop's last log line saves a moment later: stop that save too
 	c.resumeWake = make(chan struct{}, 1)
 	dir := filepath.Join(c.tasksDir(), "t1")
 	os.MkdirAll(dir, 0o755)
 	waiting := &Task{ID: "t1", Planner: "node:n1", Status: "interrupted", AutoResume: true, dir: dir}
 	running := &Task{ID: "t2", Planner: "node:n2", Status: "running", dir: dir}
 	c.tasks = map[string]*Task{"t1": waiting, "t2": running}
-	go c.autoResumeInterrupted(time.Second, 50*time.Microsecond)
+	// The loop gives up after its second and then saves the waiting task: the test waits for that,
+	// so the save does not land in a temp folder that is being, or has been, removed (GE-2).
+	stopped := make(chan struct{})
+	go func() {
+		c.autoResumeInterrupted(time.Second, 50*time.Microsecond)
+		close(stopped)
+	}()
+	defer func() {
+		select {
+		case <-stopped:
+		case <-time.After(30 * time.Second):
+			t.Error("the auto-resume loop did not end")
+		}
+	}()
 	done := make(chan struct{})
 	go func() {
 		for end := time.Now().Add(700 * time.Millisecond); time.Now().Before(end); {

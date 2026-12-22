@@ -48,11 +48,62 @@ func TestPickPeers(t *testing.T) {
 	}
 }
 
+// A model file with no SHA-256 is never copied from another node: nothing is sent to the
+// source or the target. With a hash, the same set-up hands out the transfer token (GD-2).
 func TestCopyFromPeersNeedsHashes(t *testing.T) {
-	c := &Controller{}
+	c := sleepController(t)
+	c.models = map[string]*ModelRec{}
+	c.nodes["b"].Hello.Peer = &PeerInfo{Stream: true, Fingerprint: "ab", Port: 8444}
+	c.nodes["b"].Hello.Models = []ModelInfo{{Name: "m"}}
+	recordingNode(t, c, "a")
+	source := recordingNode(t, c, "b")
+	if len(c.pickPeers("a", "m")) != 1 {
+		t.Fatal("test set-up: node b is not a usable source for m")
+	}
+	// A context that is already over stops a copy after the token went out and before the
+	// wait for the node, so both calls return at once.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	markers := 0
+	grants := func() int {
+		t.Helper()
+		markers++
+		// Messages arrive in order: once the marker is seen, every earlier one was counted.
+		c.mu.Lock()
+		pc := c.conns["b"]
+		c.mu.Unlock()
+		if err := pc.send("test.marker", struct{}{}); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		waitFor(t, func() bool {
+			n = 0
+			seen := 0
+			for _, typ := range source() {
+				if typ == "peer.grant" {
+					n++
+				}
+				if typ == "test.marker" {
+					seen++
+				}
+			}
+			return seen == markers
+		})
+		return n
+	}
 	m := &ModelRec{Name: "m", Files: []ModelFile{{Path: "a.gguf", Bytes: 5}}} // no SHA-256: never trust peers
-	if err := c.copyFromPeers(context.Background(), "x", m); err != nil {
-		t.Fatal(err)
+	if err := c.copyFromPeers(ctx, "a", m); err != nil {
+		t.Fatalf("a model with no hash: %v, want nil (not tried)", err)
+	}
+	if n := grants(); n != 0 {
+		t.Fatalf("a model with no hash had %d transfer tokens sent to the source", n)
+	}
+	m.Files[0].SHA256 = strings.Repeat("ab", 32)
+	if err := c.copyFromPeers(ctx, "a", m); err == nil {
+		t.Fatal("test set-up: the copy with a hash was not tried")
+	}
+	if n := grants(); n != 2 { // handed out, then taken back
+		t.Fatalf("a model with a hash: %d token messages to the source, want 2", n)
 	}
 }
 

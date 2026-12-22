@@ -141,9 +141,7 @@ func TestMembersSeeOnlyTheirOwnThings(t *testing.T) {
 	// the task counts are the viewer's own
 	for who, want := range map[string]int{"A": 1, "B": 1} {
 		var views []projectView
-		c.mu.Lock()
 		uid := map[string]string{"A": adminID, "B": "uB"}[who]
-		c.mu.Unlock()
 		for _, v := range c.projectViews(uid) {
 			if v.ID == "pA" {
 				views = append(views, v)
@@ -180,7 +178,7 @@ func TestMembersSeeOnlyTheirOwnThings(t *testing.T) {
 		}
 	}
 	// the state the project chat is told lists only the viewer's tasks
-	if s := c.projectState(p, "uB"); !strings.Contains(s, "member task") && strings.Contains(s, "owner task") {
+	if s := c.projectState(p, "uB"); !strings.Contains(s, "member task") || strings.Contains(s, "owner task") {
 		t.Errorf("a member's project state shows the owner's task: %s", s)
 	}
 	if s := c.projectState(p, adminID); strings.Contains(s, "member task") {
