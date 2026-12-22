@@ -173,7 +173,7 @@ pages, sheets, slides, chapters or files and word count, and **Text** opens what
 (`chats/<id>-docs/`, deleted with the chat, copied by **Branch**) and goes to the model with that
 message every time the chat is answered, so any model can use it, not only Vision models. Limits: a
 scanned PDF has no text layer and is not read as images (the chip warns "a scan?"); text past about
-400,000 characters is cut (the chip says "cut to fit"); and when the conversation is longer than the
+400,000 characters is cut (the chip says "cut to fit"); an `.xlsx` workbook is read for at most 1,048,576 rows and cells, and the text says so when it stops there; and when the conversation is longer than the
 node's context window, older documents are cut first and the newest message keeps the most, with a
 note to the model that the rest did not fit. Office 97-2003 files (`.doc`, `.xls`, `.ppt`) are read for their text only:
 Word's text with tables as tab-separated cells and fields as their shown result, Excel cells with numbers as stored
