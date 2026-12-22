@@ -41,10 +41,14 @@ def _node(lab, name):
     # The runner workflows default to the machine's hostname, which need not be the node's name in Outpost
     # (a Mac named "Mac-mini" whose LocalHostName is "example-Mac-mini"): fall back to the hostname it reported.
     short = name.split(".")[0].lower()
-    for n in st.get("nodes") or []:
-        if ((n.get("hello") or {}).get("hostname") or "").split(".")[0].lower() == short:
+    hosts = [(((n.get("hello") or {}).get("hostname") or "").split(".")[0].lower(), n) for n in st.get("nodes") or []]
+    for h, n in hosts:
+        if h == short:
             return n, st
-    return None, st
+    # Windows cuts COMPUTERNAME to 15 characters while the node reports the full hostname. Only a single match
+    # counts: these stages restart or reinstall the node they find.
+    cut = [n for h, n in hosts if len(short) == 15 and h.startswith(short)]
+    return (cut[0] if len(cut) == 1 else None), st
 
 
 def _release(st, n):
