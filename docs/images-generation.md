@@ -1,4 +1,4 @@
-# Image generation (backend; the New image page follows)
+# Image generation
 
 Nodes can make pictures with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)
 (MIT license), installed and run by Outpost the way it handles llama.cpp: the controller keeps a copy of the

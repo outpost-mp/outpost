@@ -31,9 +31,9 @@ models (Qwen3.5, Qwen3.6, Qwen3.8, Gemma 4, gpt-oss) need a current llama.cpp bu
   network. Uses controller space; nodes need no internet.
 
 
-## The Models page
-
 You can switch later: **Free controller space** or **Store on controller** on the library row.
+
+## The Models page
 
 **Store all on controller** (above the library, shown while any model is downloaded by nodes) does the same for every
 such model at once, after a confirm that shows the total size and the controller's free space; with a network folder
@@ -41,7 +41,6 @@ marked *Download here* they go into that folder instead. vLLM folder models and 
 are left as they are.
 
 The library table fits a desktop window: the row buttons stack, and a model held by more than one node shows a
-
 **N nodes** chip that opens the list. Drag the edge of a column heading to resize it; the widths are kept in this
 browser, and double-clicking an edge goes back to automatic widths. On a narrow window the table scrolls sideways and
 keeps its place when a download's progress updates or a **⋯** menu opens.
@@ -61,8 +60,8 @@ keeps its place when a download's progress updates or a **⋯** menu opens.
 **Pinned models and models found on a disk.** A **pinned** model is never removed from a node by the automatic clean-up that frees disk space there (disk full, or a node's storage limit). Only you pin: **Pin** in a library row's ⋯ menu, or adopting files found on a disk (see below; those may be the only copy). The *Pinned* tag shows on the row and **Unpin** lets a node reclaim it again. Everything else, whether you added it from the catalog, Hugging Face, a web address or an upload, or Outpost placed it, is not pinned: when a node needs room it removes the copies of unpinned models it is not using, least recently used first, and only after those the oldest encrypted chat caches. A removed copy is fetched again the next time the model is loaded there; the library entry stays. (For one day of builds in December 2026 every model added by hand, and every older one, was pinned by rule. Those pins are dropped at the first start of a newer version; pin again the ones you want kept.) Above the library, *Found on a disk, not in the library* lists GGUF files that were copied by hand into the controller's `models` folder or a node's: **Add to library** checks their SHA-256 and keeps them (on a node, it writes the manifest there; nothing is copied or deleted). A model found on a node is held by that node only; other nodes copy it from there over the network. Loose files are moved into a folder named after the model. A folder with an unfinished download (`.part`) is not offered.
 
 **Sampler settings.** A library row's **Sampler settings…** sets temperature, top-p, top-k and min-p for that model. They apply to chat and `/v1` requests that send no value of their own; anything a request sends wins, and an empty box falls to what the model's own file says (many GGUF files carry the maker's recommended temperature, top-p and top-k), then to the model family's default. A call that asks a thinking model not to think skips the file's values and keeps the family's non-thinking ones. A row with settings shows *Custom sampling*. Nodes on an older version apply only temperature and top-p.
-Library rows and Hugging Face file lists show a badge per node: **fits in VRAM**,
 
+Library rows and Hugging Face file lists show a badge per node: **fits in VRAM**,
 **split VRAM + RAM (slower)**, **runs on CPU** (node without a GPU) or **does not fit**. It is an
 estimate: the weights plus a rough KV cache at the suggested context size, not read from the file.
 With more than 6 nodes the badges become one per kind ("fits in VRAM on 5"; hover for the names), a model
@@ -76,7 +75,6 @@ with a search box and filters (**All**, **Fits my nodes**, **Fits in VRAM**, **V
 online nodes it fits (hover for each node); the per-node detail is in the **Add and load on…** picker,
 and the **▾** next to it has **Add · nodes download** and **Store on controller**. **Store on controller** is also a
 button of its own beside it, and beside **Load on…** for a model in the library that nodes download. On a ready model,
-
 **Load on N nodes it fits** loads it on every online node where it fits fully in VRAM (this replaces
 whatever those nodes had loaded). **Load on…** opens a node picker (fit per node, and which model it
 would replace). A built-in model that is not in the library yet has **Add and load on…**, which adds it
@@ -156,7 +154,6 @@ node, with the reason and a one-click **Load**. How it is chosen:
 - Nothing is picked when no llama.cpp build exists for the node.
 
 The estimates are conservative guesses until you compare them with real benchmarks; the full
-
 **Load model** list still offers every model.
 
 ### The Load model dialog
@@ -211,6 +208,6 @@ fingerprints and a one-time token; the node pins each peer's certificate, checks
 whole file, and only a match is stored. A peer that sends bad data is skipped for an hour. If no peer
 works, it falls back to Hugging Face or the controller as before. A model stored on the controller is freed
 there automatically once a node has been sent it and reports holding it (unless another node is still being sent
-it; **Settings → Models → Model copies on the controller → Advanced** keeps the copy as well, and it is always kept while Local-only mode is on, because it could not be downloaded again); **Release to a node** (Models tab) copies a stored model to the online node with
+it; **Settings → Models → Model copies on the controller → Advanced** keeps the copy as well, and it is always kept while Local-only mode is on, because it could not be downloaded again); **Release to a node** (Models page) copies a stored model to the online node with
 the most free disk and then frees the controller's copy, so that node becomes the seed. Release and **Free controller space** are held (greyed out, with the reason beside the status) while any node is copying that model or a release of it runs; a release that reaches its node waits for other nodes' copies to finish (up to 6 hours) before it deletes the controller's copy. `outpost install node` opens port 8444 in ufw, firewalld or (Windows, as
 administrator) Windows Firewall when one is active. Nodes started by hand may need that port opened.

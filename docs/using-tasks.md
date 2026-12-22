@@ -6,7 +6,7 @@ Part of the [Outpost user guide](USER-GUIDE.md).
 
 ## Tasks from a chat
 
-Two things hold your work: **chats** and **projects**. Any chat has an **Ask | Task** switch next to the model box. **Ask** talks to a model as before. **Task** runs your message as a task with the defaults from Settings (planner, review, caps): the plan, questions and result show as a line under your message, with **Review plan** or **Answer** when it waits for you. Starting a task opens it in a pane beside the chat (on a wide screen): the plan, questions, progress, files and result, with the same buttons as the task page, while the chat stays on the left. Close the pane with ✕, or open the task as a full page with ↗. On a narrow screen the line opens the task's own page, which has a **‹ Chat** link back. A task started from a chat with no project is unfiled and shows in the sidebar list; in a project's conversation it belongs to that project. Choosing **Task** shows the task controls under the box: a **Project** choice (in a new chat), starting files through **Attach** in the ＋ menu (a small chip shows how many are attached), a line saying what the planner will use with **Change options** (planner, Claude model, cap, peer review, tests first, mockups first, fix rounds, test limit, node label) and **Save for later**; in an empty chat, a few example tasks and your saved tasks appear too. The old New task page is gone: `#/new` opens Chat in Task mode (`#/new/<project>` opens that project's page). Messages that started a task are passed to later answers as "started as a task", so the chat keeps its thread. **Scheduled** lists your **saved chats**: requests kept to run again, by hand, on a schedule or through the API (the `Run saved tasks` token scope and `/api/templates/…` routes keep their names). Existing tasks, saved tasks, schedules, API routes (`/api/tasks…`) and tokens are unchanged; `POST /api/chats/{id}/task` and `POST /api/chats/task` also work for chats with no project.
+Two things hold your work: **chats** and **projects**. Any chat has an **Ask | Task** switch next to the model box. **Ask** talks to a model as before. **Task** runs your message as a task with the defaults from Settings (planner, review, caps): the plan, questions and result show as a line under your message, with **Review plan** or **Answer** when it waits for you. Starting a task opens it in a pane beside the chat (on a wide screen): the plan, questions, progress, files and result, with the same buttons as the task page, while the chat stays on the left. Close the pane with ✕, or open the task as a full page with ↗. On a narrow screen the line opens the task's own page, which has a **‹ Chat** link back. A task started from a chat with no project is unfiled and shows in the sidebar list; in a project's conversation it belongs to that project. Choosing **Task** shows the task controls under the box: a **Project** choice (in a new chat), starting files through **Attach** in the ＋ menu (a small chip shows how many are attached), a line saying what the planner will use with **Change options** (planner, Claude model, cap, peer review, tests first, mockups first, fix rounds, test limit, node label) and **Save for later**; in an empty chat, a few example tasks and your saved tasks appear too. The old New task page is gone: `#/new` opens Chat in Task mode (`#/new/<project>` opens that project's page). Messages that started a task are passed to later answers as "started as a task", so the chat keeps its thread. **Scheduled** lists your **saved tasks**: requests kept to run again, by hand, on a schedule or through the API (the `Run saved tasks` token scope and `/api/templates/…` routes keep their names). Existing tasks, saved tasks, schedules, API routes (`/api/tasks…`) and tokens are unchanged; `POST /api/chats/{id}/task` and `POST /api/chats/task` also work for chats with no project.
 
 ## Using the web UI
 
@@ -195,10 +195,10 @@ to ask for different variants. Screenshots are kept with the task, not in the zi
 
 **Which node gets the work.** Subtasks go to the free node with the biggest loaded model first, and
 reviews to the next biggest, so a small test model only gets work when the bigger nodes are busy.
-To keep a node out of tasks altogether, unload its model on the Nodes tab.
+To keep a node out of tasks altogether, unload its model on the Nodes page.
 
 **Idle unload.** A node stops its model after it has served nothing for an hour, so the RAM or VRAM
-comes back. Change the wait in Settings → Idle unload, or per node with **change** on its card (empty =
+comes back. Change the wait in Settings → Models → Idle unload, or per node with **change** on its card (empty =
 use the Settings value). Type a time such as `30s`, `5m`, `1hr`, `1.5h` or `2d` (10 seconds to 365 days; a number
 needs a unit), or `0` (also `never`) to keep models loaded. A bad value is refused with a message. The card
 shows the wait that applies and marks a node whose model was unloaded for idleness as **idle, unloaded**;
@@ -286,7 +286,7 @@ for a short summary and the round continues with whatever it changed.
   for new files and small rewrites, and refuses to cut a file of more than 40 lines to under half its size
   unless the call says `"shrink": true`.
 - **`run`** executes a command on an exec-enabled node with a fresh copy of the project, on a node
-  that has the tools the command names (see the Nodes tab). Nothing persists between runs, so the
+  that has the tools the command names (see the Nodes page). Nothing persists between runs, so the
   agent chains steps with `&&`. With no node that runs commands the agent is told so and reads the code instead.
 - **`browse`** opens a page of the project in headless Chromium on an exec node and returns it as text: every
   link, button and field has a number in square brackets, plus the console errors and failed requests. The agent
@@ -321,7 +321,7 @@ for a short summary and the round continues with whatever it changed.
   you can instead have the agent **ask before risky commands** or **before every command**: the question appears in
   the task thread with **Run it** and **Skip it** (typing an answer skips the command and passes your words on).
   A scheduled run nobody is watching skips such commands instead of waiting.
-- **Turn it off** in Settings (**Agent mode**): fix rounds and the planner go back to single
+- **Turn it off** in Settings → Tasks (**Agent mode for fixes**): fix rounds and the planner go back to single
   requests, and the planner stops proposing investigate subtasks.
 
 **Large projects.** When a follow-up's files are too big to paste into the planner's window, the
@@ -499,7 +499,7 @@ is on and *Resume all*; Run now still works. Saved tasks with no schedule are li
 composer and the task starts from the project's current files and writes into them, the way a
 follow-up round does. Only one task works in a project at a time; later ones show *Waiting for
 project* and start when the first finishes. A project can store defaults (test command, peer review, fix rounds, test time limit) and its own instructions.
-Tasks without a project work as before, and existing tasks stay as they were. There is no Inbox page any more (removed 2026-11-30; the server still lists a virtual `inbox` project, the web UI ignores it, and old `#/inbox` and `#/projects/inbox` links go to Chat). A task with no project shows in the sidebar list like any other task and opens on its own page (`#/tasks/<id>/full`), or beside the chat that started it. The **New task** form has a **Project** field: the project you came from, else **none**. On a finished unfiled task, **⋯ → Start a project from these files…** makes a new project from a copy of the task's files. Deleting a
+Tasks without a project work as before, and existing tasks stay as they were. There is no Inbox page any more (removed 2026-11-30; the server still lists a virtual `inbox` project, the web UI ignores it, and old `#/inbox` and `#/projects/inbox` links go to Chat). A task with no project shows in the sidebar list like any other task and opens on its own page (`#/tasks/<id>/full`), or beside the chat that started it. In Task mode the **Project** choice starts as the project you came from, else none. On a finished unfiled task, **⋯ → Start a project from these files…** makes a new project from a copy of the task's files. Deleting a
 project deletes its tasks too (see the project menu below).
 
 **The Projects page** shows one card per project with its counts (waiting on you, working, idle,

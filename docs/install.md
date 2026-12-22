@@ -71,7 +71,8 @@ then download the matching binary from the controller, check its SHA-256 against
 release and run `install node --join` (using `sudo` on Linux when needed). The connection is pinned
 to the controller's own certificate, so no `-k` trust-on-first-use is involved. The downloads only
 work with an unused, unexpired join code and only from private/LAN addresses (widen with
-`--setup-allow-from`). **Untested on real Windows, macOS and the real cluster.**
+`--setup-allow-from`). The `curl` line has been used on Linux and an Apple Silicon Mac; the Windows command and Intel Macs
+are **untested**.
 
 The Windows command runs no script from the web: no `iex`, no `-ExecutionPolicy Bypass`, no
 `DownloadString`. Those are what browser add-ons such as uBlock Origin look for to stop "ClickFix"
@@ -149,7 +150,7 @@ Nodes report whether the CPU has AVX2; without it the controller installs Outpos
 be installed or does not run, the node keeps the llama.cpp it had and the load continues with it; the node card says what failed and what was kept
 (pool members are the exception, since they must share one build). **Untested** on a real Jetson, a Mac Pro and any real run of the new workflow: covered by unit tests only.
 
-**Freeing disk space automatically:** when a node is about to receive a model (copied from the controller or downloaded from Hugging Face) and its disk is too small, it deletes stored models to make room instead of failing. It removes models the controller also holds a copy of first, then, only if that is not enough, models it downloaded straight from Hugging Face (they download again when needed); within each group the least recently used goes first (last load or arrival), and it stops as soon as the new model fits with some headroom (the larger of 1 GB and 5%). It never touches the loaded model, the one it reloads after a restart, or one being copied or downloaded, and models the controller does not know are left alone. If deleting everything eligible would still not make room, nothing is deleted and the error says so (`not enough disk space: need 16.9 GB, have 15.4 GB; ... nothing was deleted`). Each cleanup is written to the node log and shown on the node card for a day ("Freed 12.0 GB by removing X"). Turn it off under Settings -> Free disk space. The "need" figure subtracts what a partly downloaded model already has on disk. **Untested** on real nodes, Windows and macOS: covered by unit tests with a simulated disk.
+**Freeing disk space automatically:** when a node is about to receive a model (copied from the controller or downloaded from Hugging Face) and its disk is too small, it deletes stored models to make room instead of failing. It removes models the controller also holds a copy of first, then, only if that is not enough, models it downloaded straight from Hugging Face (they download again when needed); within each group the least recently used goes first (last load or arrival), and it stops as soon as the new model fits with some headroom (the larger of 1 GB and 5%). It never touches the loaded model, the one it reloads after a restart, or one being copied or downloaded, and models the controller does not know are left alone. If deleting everything eligible would still not make room, nothing is deleted and the error says so (`not enough disk space: need 16.9 GB, have 15.4 GB; ... nothing was deleted`). Each cleanup is written to the node log and shown on the node card for a day ("Freed 12.0 GB by removing X"). Turn it off under Settings → Nodes → Free disk space. The "need" figure subtracts what a partly downloaded model already has on disk. **Untested** on real nodes, Windows and macOS: covered by unit tests with a simulated disk.
 
 **Storage use and a limit per node.** Open a node's details (Nodes, List, Details) to see the **Storage** block: how much disk Outpost uses on that node, split into models, package cache (the package store and per-task build caches), toolchains and llama.cpp builds, and the agent with its logs and config. Job folders are not counted, because they are deleted after each job. The node measures its folders every five minutes and shortly after a model is added or removed. The collapsed list row shows the same figure as a DISK bar next to CPU and RAM: measured against the limit when one is set, otherwise against the disk.
 
@@ -214,7 +215,7 @@ this one (comma-separated, such as `198.51.100.0/24`). Use `New-NetFirewallRule`
 PowerShell drops the quotes around the rule name, so `netsh` fails without creating the rule. If a rule of that
 name already exists, remove it first with `Remove-NetFirewallRule -DisplayName 'Outpost model sharing'`.
 
-*Untested on real Windows:* the service, and whether llama.cpp's Vulkan backend can use the GPU
+*Tried on Windows Server 2022* (the service only). *Untested:* a desktop Windows PC, and whether llama.cpp's Vulkan backend can use the GPU
 when run by a service (session 0). If a GPU node shows no GPU after switching, reinstall with
 `--no-service`.
 
@@ -230,8 +231,8 @@ Running `sudo outpost install node` without `--join` on a Mac set up by Outpost 
 the node's config and models from `~/.outpost/node` into the new folder, keeps the same node in the
 controller, and removes the old LaunchAgent. `sudo outpost uninstall node` removes the service and
 keeps the data. Because the node runs as root, commands run on it (when **Exec** is on for this node) also
-run as root. *Untested on a real Mac*, including whether llama.cpp can use the GPU through Metal from a
-system service. Running `outpost node --join <token>` in a terminal still works. A binary downloaded
+run as root. The install, the system service, Metal on the GPU from that service, update and rollback have been tried on an
+Apple Silicon Mac; Intel Macs have not. Running `outpost node --join <token>` in a terminal still works. A binary downloaded
 in a browser is blocked by Gatekeeper (unsigned); clear it with `xattr -d com.apple.quarantine <file>`. The one-paste
 command downloads with `curl`, which sets no quarantine flag, so it needs nothing. A step-by-step hand test is in
 `testing/README.md` (macOS hand test).
@@ -355,9 +356,8 @@ model OpenRouter offers. Without a key a local model on one of your nodes plans 
 
 ## Letting nodes run commands
 
-Tasks run their tests, builds and setup steps on a node that allows commands. This is off on every node until you turn it on.
-
-Turn on **Allow commands** on at least one node (Nodes, click the node) so tasks can run their tests and builds.
+Tasks run their tests, builds and setup steps on a node that allows commands. This is off on every node until you
+turn it on: on the **Nodes** page, click a node and turn on **Allow commands**.
 Exec nodes list the tools they have (Go, Python, Node, gcc, git, zip, Chromium; rescanned hourly)
 on their card. The planner is told what each node has and which shell it uses, and each test or
 setup command goes to a node that has the tool it starts with. For Go, click **Install Go** on the

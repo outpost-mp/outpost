@@ -327,7 +327,7 @@ words only and tells the model so. **Untested:** how well real local models deci
 how well a real embedding model's closeness threshold (0.55, and within 0.15 of the closest chat) separates related chats from unrelated ones; tested
 with a scripted model, a stand-in embedding model and the stub rig (`recall.py`).
 
-**Web search in chats** (Settings, Tasks, Planner: "Let chats search the web", off by default). The same
+**Web search in chats** (**Settings → Chat**: "Let chats search the web", off by default). The same
 switch lets the project conversation look things up (always with the built-in free search; see
 using-tasks.md, *Web look-ups*). Local models cannot search by themselves, so a **Search with** menu
 picks how chats get the web:
@@ -335,7 +335,7 @@ picks how chats get the web:
 - **The local model itself** (free, no cloud key). The model gets two tools, `web_search` and `read_page`,
   and the controller runs them while it answers, for up to 4 rounds, then the model writes the answer
   with source links. Searches try, in order: your own **SearXNG** server if its address is saved
-  (Settings, Web search; the server must allow the json format), DuckDuckGo's HTML page (spaced 1.5 seconds
+  (Settings → API keys → Web search; the server must allow the json format), DuckDuckGo's HTML page (spaced 1.5 seconds
   apart; no key, but unofficial, and often refused from server or VPN addresses), **Mojeek**'s page (no
   key), then **Brave Search** if a key is saved. DuckDuckGo is skipped for 10 minutes after it blocked
   us. If every engine fails, the chat note names each failure and the fix: Settings, Web search. `read_page` fetches a page and reads it as text (1 MB, 15 s, about 8,000 characters per page, less
@@ -532,8 +532,8 @@ need tuning), large PDFs and large folders, scanned PDFs (no text means no passa
 
 ### The Anthropic and Ollama APIs
 
-Some tools only speak Claude's API or Ollama's. The same API tokens work for both; Settings → Sign-in
-security → **Connect a tool** shows the addresses with Copy buttons.
+Some tools only speak Claude's API or Ollama's. The same API tokens work for both; Settings → Security and tokens
+→ **Connect a tool** shows the addresses with Copy buttons.
 
 **Anthropic Messages API** at `https://<controller>:8443/anthropic` (the client adds `/v1/messages`;
 `/v1/messages` on the root works too). The token goes in `x-api-key` or `Authorization: Bearer`. Any
@@ -587,7 +587,7 @@ against the fake node in the unit tests.
 
 `https://<controller>:8443/mcp` speaks the Model Context Protocol (Streamable HTTP, plain JSON replies, no
 event stream), so an MCP client can hand work to the cluster. Create a token with **MCP only** chosen
-(Settings → Sign-in security; a full-access token works too), then, for Claude Code:
+(Settings → Security and tokens → API tokens; a full-access token works too), then, for Claude Code:
 
 ```
 claude mcp add --transport http outpost https://192.0.2.10:8443/mcp --header "Authorization: Bearer <token>"
@@ -690,7 +690,7 @@ have changed in your version; the server side is the same `/mcp` and `/v1` endpo
 
 ### Cluster tools in chat
 
-Chat can check and act on the cluster, the same way the MCP server does for Claude Code (**Settings → Cluster → Let chats use cluster tools**, on by default; models of about 3B parameters and smaller get no tools).
+Chat can check and act on the cluster, the same way the MCP server does for Claude Code (**Settings → Chat → Let chats use cluster tools**, on by default; models of about 3B parameters and smaller get no tools).
 
 - **Runs at once**, shown as a chip under the answer: `cluster_status`, `list_models`, `list_tasks`, `task_status`, `task_files`, `estimate_speed` (see below). Everyone sees only their **own** tasks, admins included (the node and model lists are cluster-wide, as in the Nodes page).
 - **Asks first, in a card in the chat:** starting a task (`start_task`, plain chats only, always with the local Auto planner; the plan still waits for your approval), loading a library model on a node (`load_model`) and unloading a node's model (`unload_model`). The card is written by Outpost from the call's arguments, not from the model's words. Buttons: the action, **Skip**, **Always allow**. Nobody answering for 120 s counts as Skip, and the model is told not to try again. Always allow remembers the kind of action for you only, in every chat; undo it under **Settings → Defaults → Always allowed in chat** with **Ask again**. The card shows anyway, whatever Always allow says, in an answer that used web search, read a page, or has a document added from a link: that text could have been written by a stranger. In a chat with a connector switched on, Always allow does not apply to these cards at all. After outside text is in an answer, the web page tool opens only addresses you wrote or its own search returned, and otherwise asks you to paste the address. The mark lasts for your next two requests too, because the answer that read the text stays in the conversation, and it also applies after a connector reply, a cloud search summary, or reading a task whose plan was held because it read outside text.
@@ -749,7 +749,7 @@ Background skills are short instructions that Outpost adds to a chat **by itself
 **Untested:** real local models following the notes, how often the word triggers fire on real messages (the word lists are a first guess), and the guide excerpts chosen for real questions.
 
 ### Connectors (MCP servers in chat)
-An admin adds outside MCP servers under **Settings > API keys > Connectors** (name, `https://` URL, optional header such as `Authorization`; the header value is stored encrypted and never shown again). **Refresh tools** lists what the server offers, and each tool is set to **Ask** (default: a card asks before every call, with Always allow), **Always** or **Off**. A connector can be limited to the admin or offered to everyone. In a chat, **＋ > Connectors** turns connectors on for that chat; a chip shows what is on. Once an answer has read outside text from another source (a web page, a document, another connector) every connector call asks first, whatever Always says. After a connector has replied in an answer, a tool that the server does not mark read-only asks again even with Always; read-only tools keep running in a row. A call the model wrote as plain text in an answer that read outside text asks too. The card lists every argument (long values are cut one by one, never a whole argument). At most 40 connector tools are offered per answer. When more than 12 are on, the model is shown only the up to 8 whose names or descriptions match your message (plus an `all_tools` tool that lists every one and offers them all from the next step); when your message matches none, all are offered. A tool result that is cut to fit ends with a note such as "showing lines 1-200 of 1,430" and how to ask for the rest (`start_line` for project files, `start` for web pages). Changing a connector's address clears its saved header. If a refresh finds that a tool's description or inputs changed, its **Always** setting goes back to **Ask**, the admin list marks it "changed, review" until a setting is chosen again, and people's saved **Always allow** choices for the old version are dropped. Outpost tells the server the MCP version they negotiated; a server that only speaks a version Outpost does not know is refused with a plain message. An `http://` address (not this machine) with a header shows a warning, because the header then crosses the network unencrypted. With **Everyone** on, people use the connector with the header you saved, so the outside system sees your account for all of them. Only local (node) models use connectors, results are shown to the model as outside data, not instructions, and replies over 2 MB are cut. Streamable HTTP servers only (no stdio servers). Untested against real third-party servers.
+An admin adds outside MCP servers under **Settings → Connections → Connectors** (name, `https://` URL, optional header such as `Authorization`; the header value is stored encrypted and never shown again). **Refresh tools** lists what the server offers, and each tool is set to **Ask** (default: a card asks before every call, with Always allow), **Always** or **Off**. A connector can be limited to the admin or offered to everyone. In a chat, **＋ > Connectors** turns connectors on for that chat; a chip shows what is on. Once an answer has read outside text from another source (a web page, a document, another connector) every connector call asks first, whatever Always says. After a connector has replied in an answer, a tool that the server does not mark read-only asks again even with Always; read-only tools keep running in a row. A call the model wrote as plain text in an answer that read outside text asks too. The card lists every argument (long values are cut one by one, never a whole argument). At most 40 connector tools are offered per answer. When more than 12 are on, the model is shown only the up to 8 whose names or descriptions match your message (plus an `all_tools` tool that lists every one and offers them all from the next step); when your message matches none, all are offered. A tool result that is cut to fit ends with a note such as "showing lines 1-200 of 1,430" and how to ask for the rest (`start_line` for project files, `start` for web pages). Changing a connector's address clears its saved header. If a refresh finds that a tool's description or inputs changed, its **Always** setting goes back to **Ask**, the admin list marks it "changed, review" until a setting is chosen again, and people's saved **Always allow** choices for the old version are dropped. Outpost tells the server the MCP version they negotiated; a server that only speaks a version Outpost does not know is refused with a plain message. An `http://` address (not this machine) with a header shows a warning, because the header then crosses the network unencrypted. With **Everyone** on, people use the connector with the header you saved, so the outside system sees your account for all of them. Only local (node) models use connectors, results are shown to the model as outside data, not instructions, and replies over 2 MB are cut. Streamable HTTP servers only (no stdio servers). Untested against real third-party servers.
 
 **OAuth sign-in (off unless you switch it on).** Some hosted MCP servers take no header and want you to sign in on their own page. Tick **Allow OAuth sign-in for connectors** on the Connectors card; each connector with an `https://` address then shows **Sign in with OAuth**. Outpost asks the server where its sign-in service is, registers itself there when the service allows that, and sends your browser to the sign-in page (it shows you the address first: check that it is the one you expect). After you agree there, the browser comes back to the controller and the connector is signed in. What to know:
 
@@ -767,7 +767,7 @@ An admin adds outside MCP servers under **Settings > API keys > Connectors** (na
 
 An admin can let chat run commands on other machines over SSH, for example a web server or a NAS ("ssh to nas and check how full the disks are").
 
-**Set up (Settings > API keys > SSH servers, admins only).** Add a server with a name (one word, such as `web01`), its address, the user to sign in as and the port. By default Outpost makes a new key pair for that server: copy the public key shown into `~/.ssh/authorized_keys` of that user on the server. The other choice is a password. The private key or password is stored encrypted on the controller, is never sent to a node and never sent back to the browser. Removing a server deletes its login.
+**Set up (Settings → Connections → SSH servers, admins only).** Add a server with a name (one word, such as `web01`), its address, the user to sign in as and the port. By default Outpost makes a new key pair for that server: copy the public key shown into `~/.ssh/authorized_keys` of that user on the server. The other choice is a password. The private key or password is stored encrypted on the controller, is never sent to a node and never sent back to the browser. Removing a server deletes its login.
 
 **The host key must be trusted first.** After adding, the card shows the fingerprint of the host key the server answered with. Compare it with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server and press **Trust this key**. Until then nothing is sent to the server, not even the login. If the server later shows a different key (it was reinstalled, or something else answers at its address), every command is refused, the card says so, and an admin must trust the new key. Outpost pins the server's plain host key (ed25519, ECDSA or RSA), not a host certificate. **Test connection** signs in and out again.
 
@@ -775,7 +775,7 @@ An admin can let chat run commands on other machines over SSH, for example a web
 
 **Limits.** One command per call, with no terminal and no keyboard input, so editors, pagers and `sudo` that asks for a password do not work. A command is stopped after 60 seconds unless a longer time is asked for (at most 10 minutes); 256 KB of each of stdout and stderr is kept. A command may be at most 2,000 characters and 20 lines and may not contain control or invisible characters, so the card always shows all of it. At most 4 commands run at once and 50 servers can be saved. No file copy and no port forwarding.
 
-**Who and where.** Admins only: other people are never offered the tool, `/ssh` or the routes. Not in project conversations, not for tasks, and never with a cloud model, so output from your servers is not sent to a paid API. **Chats may use this server** on each server switches chat use off while keeping it for the command line. **Settings > Cluster > Let chats use cluster tools** off also removes the tool from the model (a typed `/ssh` still works). In Local-only mode, servers outside your network are refused. Every run, by chat or command line, goes to the audit log with who ran it, the exit code and the command (a command that had started and was cut off because the chat or the caller stopped is logged as started, then stopped); the log cuts long entries, so each one also carries the command's length and a SHA-256 fingerprint of all of it. An admin's **Full access** API token may list the servers and run commands (that is what `outpost ssh` uses, and a typed `/ssh` sent through the API counts the same); adding, trusting, changing and removing servers needs a signed-in admin in the browser. `/ssh` is taken only from the chat's own owner.
+**Who and where.** Admins only: other people are never offered the tool, `/ssh` or the routes. Not in project conversations, not for tasks, and never with a cloud model, so output from your servers is not sent to a paid API. **Chats may use this server** on each server switches chat use off while keeping it for the command line. **Settings → Chat → Let chats use cluster tools** off also removes the tool from the model (a typed `/ssh` still works). In Local-only mode, servers outside your network are refused. Every run, by chat or command line, goes to the audit log with who ran it, the exit code and the command (a command that had started and was cut off because the chat or the caller stopped is logged as started, then stopped); the log cuts long entries, so each one also carries the command's length and a SHA-256 fingerprint of all of it. An admin's **Full access** API token may list the servers and run commands (that is what `outpost ssh` uses, and a typed `/ssh` sent through the API counts the same); adding, trusting, changing and removing servers needs a signed-in admin in the browser. `/ssh` is taken only from the chat's own owner.
 
 A command can do anything its user may do on that server, and Outpost cannot undo it. Sign in as a user with only the rights you need rather than root.
 
@@ -785,7 +785,7 @@ A command can do anything its user may do on that server, and Outpost cannot und
 
 An admin can let chat call web APIs with a saved token, for example to inspect a repository on a Gitea server, turn on its Actions, add a workflow file, start a run, read why a step failed, make a release, or take a Proxmox snapshot before changing a machine ("turn on Actions for admin/app, add a Windows build workflow and start it").
 
-**Set up (Settings > API keys > HTTP APIs, admins only).** Add an API with a name (one word, such as `gitea`), its kind, the site's address and a token:
+**Set up (Settings → Connections → HTTP APIs, admins only).** Add an API with a name (one word, such as `gitea`), its kind, the site's address and a token:
 
 - **Gitea or Forgejo:** a token from **Settings > Applications**; Outpost sends it as `Authorization: token …` and adds `/api/v1` to the address if you leave it out.
 - **GitHub:** a fine-grained token, sent as `Authorization: Bearer …`. `https://github.com` becomes `https://api.github.com`; a GitHub Enterprise address gets `/api/v3`.
@@ -805,7 +805,7 @@ The token is stored encrypted on the controller and is never sent to a node, bac
 - **Where a request can go:** only below the saved address. The path may not hold a host, `..` or `.` parts (also %-encoded), `\`, `#`, spaces or invisible characters, and a body may not hold invisible characters, so the card always shows what is sent. A read may follow up to 3 redirects. The token goes only to the saved address and only below its path; a redirect to another host (GitHub sends logs that way) is followed without the token, the token is not sent again after such a detour, and the answer says so. From an API on a public address, a redirect may not reach loopback or private addresses, and from any API it may not reach link-local ones (such as cloud metadata). A write's redirect is never followed. **Test connection** is in the audit log too, and so is a write you skipped.
 - What the API returns is treated as outside text: the model is told it is data, not instructions, and from then on other tools in that chat ask first even where you chose Always allow.
 
-**Who and where.** Admins only, in their own plain chats (not project conversations, not tasks), and never with a cloud model, so replies from your servers are not sent to a paid API. **Chats may use this API** switches one off. **Settings > Cluster > Let chats use cluster tools** off removes the tool too. In Local-only mode, addresses outside your network are refused. Every request goes to the audit log with who sent it, the method, the path, the status, and the body's length and SHA-256 fingerprint. A request that got no reply (the time ran out, the connection dropped) is logged as *no reply*, never as not sent, because it may have reached the API; the model is told to check before it sends a change again. The setup routes need a signed-in admin in the browser; API tokens cannot use them. At most 4 requests run at once, a request is stopped after 60 seconds unless a longer time is asked for (at most 5 minutes), 4 MB of a reply is read, and a body may be at most 32 KB.
+**Who and where.** Admins only, in their own plain chats (not project conversations, not tasks), and never with a cloud model, so replies from your servers are not sent to a paid API. **Chats may use this API** switches one off. **Settings → Chat → Let chats use cluster tools** off removes the tool too. In Local-only mode, addresses outside your network are refused. Every request goes to the audit log with who sent it, the method, the path, the status, and the body's length and SHA-256 fingerprint. A request that got no reply (the time ran out, the connection dropped) is logged as *no reply*, never as not sent, because it may have reached the API; the model is told to check before it sends a change again. The setup routes need a signed-in admin in the browser; API tokens cannot use them. At most 4 requests run at once, a request is stopped after 60 seconds unless a longer time is asked for (at most 5 minutes), 4 MB of a reply is read, and a body may be at most 32 KB.
 
 There is no slash command or `outpost` command-line equivalent yet, and no upload of a file from Outpost (for example a release asset); a workflow that builds and publishes its own release (as Gitea Actions and GitHub Actions can, with their job token) does that part.
 
@@ -951,8 +951,7 @@ routine code writing runs on your nodes. Every Claude call is metered live on th
 
 - **Soft cap per task** (default $2, set when you approve the plan): before a call that would pass
   the cap, the task **pauses**. Raise the cap, or finish with a local planner. Nothing is thrown away.
-- **Monthly cap for all tasks**: when you save your first Claude or OpenRouter key, Outpost asks once for a monthly limit (prefilled $25; **No limit** keeps it off). Otherwise it is off by default. Set or change it on the **Usage** page (sidebar, under
-  Updates). When this month's Claude and OpenRouter spend, across every task, would pass it, a task
+- **Monthly cap for all tasks**: when you save your first Claude or OpenRouter key, Outpost asks once for a monthly limit (prefilled $25; **No limit** keeps it off). Otherwise it is off by default. Set or change it on the **Usage** page (in the account menu at the bottom of the sidebar). When this month's Claude and OpenRouter spend, across every task, would pass it, a task
   pauses before its next cloud call with *Paused at the monthly cap*. Raise the cap, finish that task
   with a local planner, or leave it: it continues on its own when the next calendar month starts
   (the controller's time zone). Tasks on local planners keep running. The per-task cap still applies too.
@@ -981,24 +980,25 @@ The **Local models (free)** and **Local answers** tiles count what your own node
   as plain text (1 MB read, 12,000 characters kept, 15 s limit) and given to the planner as reference
   material. Links to loopback, LAN, link-local and other internal addresses are refused, including
   through redirects, unless you tick *Allow admins' pasted links to reach internal addresses* in Settings; that setting only applies to admins' links.
-- **Planner web search (off by default):** tick *Let the planner search the web* in Settings.
-  The Claude planner may then make up to 3 searches per planning call, charged about $0.01 each and
-  counted against the task's spending cap. Not available with OpenRouter or a local planner.
+- **Planner web search (off by default):** tick *Let the planner search the web* in Settings → Tasks.
+  It works with a Claude planner (up to 3 searches per planning call, about $0.01 each) and with an
+  OpenRouter planner (its web search plugin, about $0.004 per result). Either way it counts against the
+  task's spending cap. Local planners cannot search.
 
 ### OpenRouter
 
-With no Claude key saved, the default planner behaves as **Auto** (a local model first, then OpenRouter if a key is set), so New task works without setup. A new install's default planner is Auto; Settings and the *Cluster default* line under Mine → Defaults say "Automatic (a node)" instead of naming Claude while no key is saved.
+With no Claude key saved, the default planner behaves as **Auto** (a local model first, then OpenRouter if a key is set), so a task starts without setup. A new install's default planner is Auto; Settings and the *Cluster default* line under Mine → Defaults say "Automatic (a node)" instead of naming Claude while no key is saved.
 
-**Planner: Auto** (New task → Change options, or Settings → Default planner) plans on the ready node
+**Planner: Auto** (Task mode → Change options, or Settings → Tasks → Planner) plans on the ready node
 with the biggest loaded model and records that node on the task. It needs at least one node with a model ready.
 
 OpenRouter works as a second cloud planner and does the same jobs as Claude (planning, writing
 subtasks the nodes could not finish, fixing failing tests).
 
-1. **Settings → OpenRouter:** save your API key (`sk-or-…`), then choose a model. The box suggests
+1. **Settings → API keys → OpenRouter:** save your API key (`sk-or-…`), then choose a model. The box suggests
    models from OpenRouter's live list, with prices per million tokens. Use a separate key and set a
    credit limit on it at openrouter.ai.
-2. Pick **Planner: OpenRouter** on a new task (or make it the default planner in Settings).
+2. Pick **Planner: OpenRouter** under Change options in Task mode (or make it the default planner in Settings → Tasks).
 3. Spend uses the cost OpenRouter reports for each call, so the live meter and the per-task cap
    work exactly as for Claude. If a call reports no cost, Outpost prices it from the model list.
 
