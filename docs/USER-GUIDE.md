@@ -16,7 +16,7 @@ short overview.
 | [Image generation](images-generation.md) | stable-diffusion.cpp on nodes, the image models, results and their retention, the API |
 | [3D models](3d-models.md) | The New 3D model page: a chat model writes OpenSCAD, a node renders STL, parameters, the viewer |
 | [Updating, security and operations](operations.md) | Updates and rollback, passwords, sign-in security, backups, notifications, where files live, logs, diagnostics |
-| [Integration recipes](integrations.md) | Open WebUI, LiteLLM, n8n and Home Assistant with the cluster |
+| [Integration recipes](integrations.md) | Open WebUI, LiteLLM, n8n and Home Assistant with the cluster, and MCP servers that run as a program |
 | [Users and permissions](users.md) | Admins and users, adding someone with a one-time link, disabling, the activity list, resetting a password |
 | [Security notes](security.md) | Who can reach what, what the multi-user gate rests on, known gaps |
 | [Threat model](threat-model.md) | What is protected, from whom, what holds each boundary, accepted risks |
