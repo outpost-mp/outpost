@@ -200,6 +200,17 @@ def chat(a, text):
     last = ms[-1].get("text") or ms[-1].get("content") or ""
     return cid, last
 
+def planned(a, label):
+    """The saved Claude key still works: one small task planned by Claude (the stub refuses any other key), deleted again."""
+    tid = a.call("POST", "/api/tasks", {"prompt": f"Build a word counter CLI ({label}).", "planner": "claude", "cap_usd": 1})["id"]
+    def ended():
+        t = a.call("GET", f"/api/tasks/{tid}")
+        return t if t["status"] not in ("planning", "queued") else None
+    t = until(f"Claude's plan ({label})", ended, 120)
+    check(t["status"] == "awaiting_approval", f"{label}: Claude did not plan the task: {t['status']} {t.get('error') or ''}")
+    a.call("POST", f"/api/tasks/{tid}/cancel", {})
+    a.call("DELETE", f"/api/tasks/{tid}")
+
 # What the settings page shows for what the drill set; the rest of the view is status (counts, lockouts, prices).
 VIEW_SETTINGS = ("has_anthropic_key", "anthropic_key_hint", "default_cap_usd", "default_planner", "github_updates")
 
@@ -336,9 +347,15 @@ def drill(old, new_bin, new_ver, results):
           f"{len(before.get('/api/ssh-servers', [])) + len(before.get('/api/http-apis', []))} saved servers and APIs", flush=True)
     check(before["chats"] and before["projects"] and before["groups"] and before["memory"] and before["apitokens"], "seed data missing: " + json.dumps(before)[:400])
 
-    def verify(label, want_ver, a, extra=None):
-        until(f"controller on {want_ver}", lambda: version_of(a) == want_ver, 180)
-        # the browser session from before the restart must still work (sessions.json)
+    def verify(label, want_ver, a, extra=None, signed_out_ok=False):
+        def on_version():
+            # A rollback to a version that keeps sessions unhashed signs browsers out: it cannot read the hashed
+            # file (cmd/outpost/sessions.go).
+            if signed_out_ok and a.raw("GET", "/api/settings")[0] == 401:
+                login(a)
+            return version_of(a) == want_ver
+        until(f"controller on {want_ver}", on_version, 180)
+        # otherwise the browser session from before the restart must still work (sessions.json)
         check(a.raw("GET", "/api/settings")[0] == 200, f"{label}: the session from before the restart was signed out")
         compare(before, snapshot(a, st), label)
         if extra:
@@ -352,6 +369,7 @@ def drill(old, new_bin, new_ver, results):
         until(f"the node back online ({label})", lambda: [n for n in a.call("GET", "/api/state")["nodes"] if n["id"] == nid and n.get("online")], 120)
         c2, ans2 = chat(a, f"drill: after {label}")
         check(ans2, f"{label}: empty answer")
+        planned(a, label)
 
     step("upload " + new_ver)
     rel = a.call("POST", "/api/releases", data=open(new_bin, "rb").read(), headers={"X-Filename": "outpost-linux-amd64", "Content-Type": "application/octet-stream"}, timeout=300)
@@ -378,7 +396,7 @@ def drill(old, new_bin, new_ver, results):
     step(f"roll controller back to {old}")
     idle(a, "the controller rollback"); a.call("POST", "/api/controller/rollback")
     time.sleep(2)
-    verify("controller rollback", old, a, newer)
+    verify("controller rollback", old, a, newer, signed_out_ok=True)
 
     step(f"update again to {new_ver}")
     idle(a, "the second update"); a.call("POST", "/api/controller/update")

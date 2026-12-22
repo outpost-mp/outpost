@@ -195,9 +195,10 @@ func (c *Controller) handleState(w http.ResponseWriter, r *http.Request) {
 // handlers change under c.mu, and encoding it after the unlock was a data race (found by perf_nodes_test.go under
 // -race; a map changed while it was encoded can stop the controller).
 func (c *Controller) stateJSON(u *User) []byte {
+	snaps := c.templateTaskSnaps() // task locks are never taken under c.mu, so the saved tasks' statuses are read first
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	b, err := json.Marshal(c.stateFor(u, c.stateViewLocked()))
+	b, err := json.Marshal(c.stateFor(u, c.stateViewLocked(snaps)))
 	if err != nil {
 		log.Printf("encoding the cluster state failed: %v", err)
 		return []byte("{}")
@@ -206,8 +207,8 @@ func (c *Controller) stateJSON(u *User) []byte {
 }
 
 // stateViewLocked builds the state view. It holds pointers to live records, so encode it before c.mu is released
-// (stateJSON). c.mu must be held.
-func (c *Controller) stateViewLocked() map[string]any {
+// (stateJSON). c.mu must be held. snaps is templateTaskSnaps, taken before c.mu.
+func (c *Controller) stateViewLocked(snaps map[string]tplTaskSnap) map[string]any {
 	nodes := make([]nodeView, 0, len(c.nodes))
 	for id, n := range c.nodes {
 		v := nodeView{NodeRec: n, MaxJobs: c.effectiveMaxLocked(n), RunningJobs: c.runningLocked(id),
@@ -278,7 +279,7 @@ func (c *Controller) stateViewLocked() map[string]any {
 		"restart_hold":          c.restartHold,
 		"transfers":             c.transfersLocked(),
 		"labels":                c.allLabelsLocked(),
-		"templates":             c.templateViewsLocked(),
+		"templates":             c.templateViewsLocked(snaps),
 		"schedules_paused":      c.settings.SchedulesPaused,
 		"controller_utc_offset": utcOffsetMinutes(),
 	}
@@ -560,6 +561,10 @@ func (c *Controller) handleNodeDelete(w http.ResponseWriter, r *http.Request) {
 		other.Pool = kept
 	}
 	delete(c.lastHB, id)
+	delete(c.lastSeen, id) // or the sweeper reports it "offline for 5 minutes" later (sweepOfflineNodes)
+	c.nt.mu.Lock()
+	delete(c.nt.offlined, id)
+	c.nt.mu.Unlock()
 	c.saveNodesLocked()
 	c.mu.Unlock()
 	c.forgetNodeEvents(id)
@@ -668,15 +673,26 @@ func (c *Controller) addJobLocked(j *JobRec) {
 	}
 }
 
+// handleGetJob answers with one job. The record is live and can carry a megabyte of output, so it is
+// encoded while c.mu is held and written after the unlock: a client that stops reading must not hold c.mu.
 func (c *Controller) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	j, ok := c.jobs[r.PathValue("id")]
+	var b []byte
+	var err error
+	if ok {
+		b, err = json.Marshal(j)
+	}
+	c.mu.Unlock()
 	if !ok {
 		writeJSON(w, 404, map[string]string{"error": "no such job"})
 		return
 	}
-	writeJSON(w, 200, j)
+	if err != nil {
+		writeJSON(w, 500, map[string]string{"error": "encoding the answer failed"})
+		return
+	}
+	writeBytesGzip(w, r, 200, b)
 }
 
 func (c *Controller) handleCancelJob(w http.ResponseWriter, r *http.Request) {

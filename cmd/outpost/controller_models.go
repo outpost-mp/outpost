@@ -328,6 +328,7 @@ type ModelRec struct {
 	running       chan struct{}     // closed when the latest run's goroutine has exited
 	uploading     bool              // a chunk is being written (model_upload.go)
 	lastChunk     time.Time         // when the last upload chunk arrived (restart_hold.go)
+	checkTried    time.Time         // when this run of the controller last started its file check (model_check.go)
 	readyAt       time.Time         // when this run of the controller made it ready; a network folder scan that began earlier is not held against it (model_share.go)
 	hashers       map[int]*upHasher // running SHA-256 of each upload file, fed while it is written
 	Hashing       bool              `json:"hashing,omitempty"` // an uploaded file is being checked (model_upload.go); not kept across restarts

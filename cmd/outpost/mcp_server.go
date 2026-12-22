@@ -43,10 +43,8 @@ func (c *Controller) authMCP(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ok := false
 		c.mu.Lock()
-		if ck, err := r.Cookie("outpost_session"); err == nil {
-			if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
-				ok = true
-			}
+		if _, found := c.liveSessionLocked(r); found {
+			ok = true
 		}
 		if i := c.bearerAPIToken(r); !ok && i >= 0 && (c.apiTokens[i].Scope == "" || c.apiTokens[i].Scope == "mcp") {
 			ok = true
@@ -346,8 +344,12 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 			return "no such task", true
 		}
 		t.mu.Lock()
-		status := t.Status
+		status, planner := t.Status, t.Planner
 		t.mu.Unlock()
+		if !allowPaid && isCloudPlanner(planner) {
+			// An answer or a follow-up makes the task's planner work again, which is a paid call here.
+			return "This task plans with a paid cloud model, and Outpost does not let MCP use paid planners (Settings → API tokens → MCP allows paid planners is off). Answer it in the web UI: " + c.mcpLink("/tasks/"+id), true
+		}
 		text := argStr(a, "text")
 		if status == "awaiting_answers" {
 			ans := map[string][]string{}
@@ -379,8 +381,12 @@ func (c *Controller) mcpTool(ctx context.Context, name string, a map[string]any)
 		}
 		if t := c.getTask(id); t != nil {
 			t.mu.Lock()
-			held := t.HoldReason
+			held, planner := t.HoldReason, t.Planner
 			t.mu.Unlock()
+			if !allowPaid && isCloudPlanner(planner) {
+				// Approving starts the writing, review and fix rounds, which this task's planner is paid for.
+				return "This task plans with a paid cloud model, and Outpost does not let MCP use paid planners (Settings → API tokens → MCP allows paid planners is off). Approve it in the web UI: " + c.mcpLink("/tasks/"+id), true
+			}
 			if held != "" { // held for a click: never approved from MCP, whatever the setting says
 				return "This plan is held for the owner's click (" + held + "). Approve it in the web UI: " + c.mcpLink("/tasks/"+id), true
 			}

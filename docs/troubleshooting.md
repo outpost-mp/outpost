@@ -35,6 +35,12 @@ service only on Linux with systemd. On macOS, Windows or Linux without systemd, 
 confinement (an unprivileged Proxmox LXC container without "nesting"). The controller is installed anyway,
 without confinement. To have it confined, turn on nesting for the container and run the install line again.
 
+**The controller does not start and the log names `secret.key`, or `tls.crt` and `tls.key`.** The file is there but
+damaged or unreadable. The controller no longer replaces it with a new one, because a new `secret.key` cannot read the
+stored keys and passwords and a new certificate cuts every node off. Restore the file from a backup. With no backup:
+delete `secret.key` and enter the keys again in Settings, or delete both `tls.crt` and `tls.key` and run
+`outpost repin --fingerprint ...` on each node.
+
 **The `Web UI:` address is wrong** (another network card, a VPN address, `<this-machine's-IP>`). Run the install
 again with `--advertise https://HOST:8443`, using an address or DNS name every node can reach. Do this before adding
 nodes: a node remembers the address it joined with.
@@ -100,6 +106,13 @@ a Defender exclusion for `C:\ProgramData\outpost`; for a program you downloaded 
 **macOS: "cannot be opened because the developer cannot be verified".** A program downloaded in a browser carries
 a quarantine flag. Clear it with `xattr -d com.apple.quarantine ./outpost-darwin-arm64` and run the command again.
 The `curl ... | sh` command does not need this.
+
+**A small node goes offline in the middle of an answer and comes back minutes later.**
+It may be running out of memory: look at its RAM on the Nodes page while it answers. llama-server keeps earlier
+prompts in RAM so it can pick them up again; Outpost limits that to a sixteenth of the machine's RAM (512 MB on an
+8 GB machine) unless that would be more than llama-server's own limit of 8 GB. To set it yourself, add
+`--cache-ram` and a size in MiB (0 turns it off) to the model's extra arguments. If the RAM is still nearly full,
+use a smaller model or context length.
 
 **The node joined but shows as offline, or "never connected".**
 1. Read the node's log (table above). `connected to https://...` means it reached the controller; anything else

@@ -279,7 +279,7 @@ function nodeSettingsTable(ns) {
       const r = rs[k], v = nsetCell(n, k, r);
       return `<td class="${k === live ? 'nst-focus' : ''}${v ? '' : ' muted'}" data-act="nset-open" data-id="${esc(n.id)}" data-focus="${k}" title="${esc(t)} on ${esc(nodeName(n))}${r && r.changed ? ' (changed; default: ' + esc(r.def) + ')' : ''}">${v ? (r && r.changed ? `<b>${esc(v)}</b>` : `<span class="muted">${esc(v)}</span>`) : '—'}</td>`;
     }).join('');
-    return `<tr data-id="${esc(n.id)}"><td class="nst-box">${nkBox(n)}</td><td class="nst-name" data-act="nset-open" data-id="${esc(n.id)}"><span class="dot ${f.dot}"></span> <b>${esc(nodeName(n))}</b></td>${td}</tr>`;
+    return `<tr data-id="${esc(n.id)}"><td class="nst-box">${nkBox(n)}</td><td class="nst-name" data-act="nset-open" data-id="${esc(n.id)}"><span class="dot ${f.dot}"></span> <b><button type="button" class="row-btn" aria-label="Settings of ${esc(nodeName(n))}">${esc(nodeName(n))}</button></b></td>${td}</tr>`;
   }).join('');
   return `<div class="nst-note sub">Bold: changed from the default. Click a value to change it, or tick nodes and use <b>Set…</b> to change one setting on all of them.</div>
     <div class="nv-box nst-wrap"><table class="nst"><thead><tr><th class="nst-box">${nkGroupBox(ns).replace(' select all', '')}</th><th>Node</th>${th}</tr></thead><tbody>${rows}</tbody></table></div>`;

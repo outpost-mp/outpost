@@ -130,3 +130,26 @@ func TestWithAutoContinueLimits(t *testing.T) {
 		t.Fatalf("calls %d", calls)
 	}
 }
+
+// Task calls (planner, worker, review, fixer) on a node get the same thinking budget as chats: without it a thinking
+// model used the whole limit and the plan came back empty (lab prompt scoring, 2026-12-22).
+func TestNodeCallAsksAgainWithoutThinking(t *testing.T) {
+	c := newGenTestController(t)
+	var specs []InferenceSpec
+	c.inferStub = func(ctx context.Context, node string, spec InferenceSpec) (*InferenceOutput, error) {
+		specs = append(specs, spec)
+		if spec.Params.ThinkBudget > 0 {
+			return &InferenceOutput{FinishReason: "think_limit"}, nil
+		}
+		return &InferenceOutput{Text: "plan"}, nil
+	}
+	tk := &Task{ID: "t_think"}
+	out, err := c.nodeCall(context.Background(), tk, "n1", llmRequest{System: "s", User: "u", MaxTokens: 8000}, false)
+	if err != nil || out.Text != "plan" || len(specs) != 2 || specs[0].Params.ThinkBudget != 4400 || !specs[1].Params.NoThink {
+		t.Fatalf("out %+v err %v specs %+v", out, err, specs)
+	}
+	specs = nil
+	if _, err := c.nodeCall(context.Background(), tk, "n1", llmRequest{User: "u", MaxTokens: 8000, JSONSchema: json.RawMessage(`{}`)}, false); err != nil || len(specs) != 1 || specs[0].Params.ThinkBudget != 0 {
+		t.Fatalf("a call held to a JSON schema has no thinking to limit: %v %+v", err, specs)
+	}
+}

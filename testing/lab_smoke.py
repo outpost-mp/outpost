@@ -46,12 +46,13 @@ import hashlib
 import json
 import os
 import socket
-import ssl
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from lab_tls import PinnedContext
 
 failures = []
 
@@ -82,10 +83,8 @@ if urllib.parse.urlparse(BASE).scheme not in ("http", "https") or not urllib.par
 TOKEN = need_env("OUTPOST_LAB_TOKEN")
 FINGERPRINT = os.environ.get("OUTPOST_LAB_FINGERPRINT", "").replace(":", "").strip().lower()
 
-# The controller's certificate is self-signed, so the normal chain check cannot pass.
-CTX = ssl.create_default_context()
-CTX.check_hostname = False
-CTX.verify_mode = ssl.CERT_NONE
+# The controller's certificate is self-signed, so the normal chain check cannot pass: it is pinned (pin_certificate).
+CTX = PinnedContext()
 
 
 def pin_certificate():
@@ -106,6 +105,7 @@ def pin_certificate():
             fail("the controller's certificate does not match OUTPOST_LAB_FINGERPRINT "
                  f"(it is {got}); refusing to send the token")
             report()
+        CTX.pin = FINGERPRINT  # from here on every connection is checked, not only this one
         say("ok", "certificate fingerprint matches")
     elif os.environ.get("OUTPOST_LAB_INSECURE") == "1":
         say("warn", "certificate not verified (OUTPOST_LAB_INSECURE=1)")
@@ -244,9 +244,15 @@ def run_uipass():
     out = os.environ.get("OUTPOST_UIPASS_OUT", "uipass-out")
     here = os.path.dirname(os.path.abspath(__file__))
     t0 = time.time()
+    r = subprocess.Popen([py, "-I", os.path.join(here, "lab_uipass.py"), out], env={**os.environ, "UIPASS_QUIET": "1"})
     try:
-        r = subprocess.run([py, "-I", os.path.join(here, "lab_uipass.py"), out], env={**os.environ, "UIPASS_QUIET": "1"}, timeout=200 * 60)
+        r.wait(timeout=200 * 60)
     except subprocess.TimeoutExpired:
+        r.terminate()  # it signs out on this
+        try:
+            r.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            r.kill()
         fail("uipass: the click-through ran over 200 minutes and was stopped")
         return
     if r.returncode != 0:

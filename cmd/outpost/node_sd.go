@@ -163,6 +163,21 @@ func genKey(spec GenSpec) string {
 	return string(b)
 }
 
+// modelDir is the model folder the running server loaded ("" when it is stopped), for protectedModels.
+func (m *sdMgr) modelDir() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cmd == nil || m.loaded == "" {
+		return ""
+	}
+	var k struct{ D string }
+	_ = json.Unmarshal([]byte(m.loaded), &k)
+	return k.D
+}
+
 func (m *sdMgr) running() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()

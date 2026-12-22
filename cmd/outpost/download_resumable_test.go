@@ -162,3 +162,48 @@ func TestNodeFetchFileGivesUpOnSilentController(t *testing.T) {
 		t.Fatalf("partial file not kept for resuming (%d bytes)", len(b))
 	}
 }
+
+// MD-3: a .part that already holds the whole file (the node stopped between the last byte and the
+// rename) is installed as it is, not emptied by the controller's "416 Range Not Satisfiable".
+func TestNodeFetchFileFinishesAWholePart(t *testing.T) {
+	data := bytes.Repeat([]byte("outpost "), 4096)
+	var requests atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("Range") == fmt.Sprintf("bytes=%d-", len(data)) {
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable) // what http.ServeFile answers
+			return
+		}
+		w.Write(data)
+	}))
+	defer srv.Close()
+	n := testNode(t)
+	n.cfg.Controller, n.cfg.Fingerprint = srv.URL, certFingerprint(srv.Certificate().Raw)
+	dst := filepath.Join(t.TempDir(), "file.bin")
+	if err := os.WriteFile(dst+".part", data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.fetchFile("/v1/x", dst, sumHex(data), int64(len(data)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dst); !bytes.Equal(b, data) {
+		t.Fatalf("installed file has %d bytes, want %d", len(b), len(data))
+	}
+
+	// A whole .part with the wrong contents is fetched again, not installed.
+	os.Remove(dst)
+	bad := bytes.Repeat([]byte("0utpost "), 4096)
+	if err := os.WriteFile(dst+".part", bad, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := requests.Load()
+	if err := n.fetchFile("/v1/x", dst, sumHex(data), int64(len(data)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(dst); !bytes.Equal(b, data) {
+		t.Fatal("a wrong .part of the right size was not replaced by a fresh copy")
+	}
+	if requests.Load() == before {
+		t.Fatal("the wrong .part was not fetched again")
+	}
+}

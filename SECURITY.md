@@ -61,8 +61,8 @@ other than your own LAN.
   default only from private/LAN addresses. Outpost never generates or logs a password. To allow setup from
   elsewhere you must opt in with `--setup-allow-from` (CIDRs, or `any`).
 - **Sign-in protection.** Passwords are stored as PBKDF2 hashes. Ten failed sign-ins from one address
-  in 15 minutes block that address for 15 minutes. You can list and end sessions, and sign out
-  everywhere. API tokens are shown once, stored hashed, and cannot manage tokens, sessions, the
+  in 15 minutes block that address for 15 minutes. Sessions are stored
+  hashed; you can list and end them, and sign out everywhere. API tokens are shown once, stored hashed, and cannot manage tokens, sessions, the
   certificate or backups.
 - **Browser hardening.** A strict `Content-Security-Policy` (no inline script or style), plus
   `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,

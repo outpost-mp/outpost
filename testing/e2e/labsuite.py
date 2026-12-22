@@ -9,14 +9,16 @@ def call(path, body=None):
     r = urllib.request.Request(U + path, json.dumps(body).encode() if body is not None else None, {"Content-Type": "application/json"})
     return json.load(op.open(r))
 call("/api/login", {"password": pw})
-tok = call("/api/apitokens", {"name": "lab suite e2e", "scope": ""})["token"]
+made = call("/api/apitokens", {"name": "lab suite e2e", "scope": ""}); tok = made["token"]
 # the nightly workflow sets GITHUB_EVENT_NAME=schedule, which makes the stage refuse the write and cluster tiers; this
 # script runs against the throwaway rig, so it must not inherit that.
 env = {k: v for k, v in os.environ.items() if k != "GITHUB_EVENT_NAME"}
 env = dict(env, OUTPOST_LAB_URL=U, OUTPOST_LAB_TOKEN=tok, OUTPOST_LAB_PASSWORD=pw, OUTPOST_LAB_STAGES="features", OUTPOST_LAB_INSECURE="1",
-           OUTPOST_LAB_FAKE_MODEL="1", OUTPOST_LAB_TIERS="read,account,write,cluster,live,prompts", OUTPOST_LAB_REPORT=E + "lab-report.md")
+           OUTPOST_LAB_FAKE_MODEL="1", OUTPOST_LAB_TIERS="read,account,write,cluster,live,prompts", OUTPOST_LAB_REPORT=E + "lab-report.md",
+           OUTPOST_LAB_CLI=E + "outpost", OUTPOST_LAB_RESTORE_FILE=E + "lab-restore.json")  # not the file of this account's real lab runs
 here = os.path.dirname(os.path.abspath(__file__))
 r = subprocess.run([sys.executable, os.path.join(here, "..", "lab_smoke.py")], env=env)
+op.open(urllib.request.Request(U + "/api/apitokens/" + made["id"], method="DELETE"))
 assert r.returncode == 0, "the features stage failed on the rig"
 left = []
 for path, key in (("/api/chats", "title"), ("/api/projects", "name"), ("/api/templates", "name"), ("/api/groups", "name")):

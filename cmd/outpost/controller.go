@@ -180,9 +180,9 @@ type Controller struct {
 	hist        map[string]*nodeHist // per node: the last hour (memory) and seven days of 5 minute points (nodehist.json)
 	lastSeen    map[string]time.Time
 	tokens      map[string]time.Time
-	usedTok     map[string]usedToken // token id -> who used it (so the Add node dialog can move on)
-	sessions    map[string]time.Time
-	sessMeta    map[string]sessionMeta
+	usedTok     map[string]usedToken  // token id -> who used it (so the Add node dialog can move on)
+	sessions    map[sessKey]time.Time // by the hash of the cookie token (sessions.go)
+	sessMeta    map[sessKey]sessionMeta
 	apiTokens   []apiToken
 	shareMu     sync.Mutex   // shares (taskshare.go); never held while taking c.mu or a task lock
 	shares      []*TaskShare // task_shares.json
@@ -211,6 +211,7 @@ type Controller struct {
 	pipelines   map[string]*pipeline           // model setups in progress; cancel stops one
 	jobBlobs    map[string]map[string]string   // job -> input path -> file on the controller, for nodes to download
 	peerBad     map[string]time.Time           // nodes skipped as model sources until then (served data failing its hash)
+	peerCopies  map[string][]string            // node copying a model from other nodes -> those nodes, while the copy runs (sleep.go)
 	tasks       map[string]*Task
 	recovered   recoveredNotes           // damaged state files found at start-up (recovered.go)
 	asks        askWaiters               // node.ask requests waiting for their answer (node_ask.go)
@@ -286,11 +287,14 @@ func runController(args []string) error {
 	if err != nil {
 		return fmt.Errorf("tls: %w", err)
 	}
+	if err := checkSecretKey(*data); err != nil {
+		return err
+	}
 	c := &Controller{
 		dataDir: *data, fingerprint: fp, cert: cert,
 		nodes: map[string]*NodeRec{}, conns: map[string]*nodeConn{},
 		lastHB: map[string]*Heartbeat{}, lastSeen: map[string]time.Time{},
-		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[string]time.Time{}, sessMeta: map[string]sessionMeta{}, loginFails: map[string][]time.Time{},
+		tokens: map[string]time.Time{}, usedTok: map[string]usedToken{}, sessions: map[sessKey]time.Time{}, sessMeta: map[sessKey]sessionMeta{}, loginFails: map[string][]time.Time{},
 		jobs: map[string]*JobRec{}, updates: map[string]*UpdateStatus{},
 		waiters: map[string]chan *JobResult{}, nodeOps: map[string]*nodeOpView{},
 		pipelines: map[string]*pipeline{}, reserved: map[string]int{}, cooldown: map[string]time.Time{}, restarts: map[string]time.Time{}, poolStale: map[string]time.Time{},
@@ -304,7 +308,8 @@ func runController(args []string) error {
 		// message is read once instead of scrolling past every 3 seconds.
 		fmt.Fprintln(os.Stderr, "outpost: "+err.Error())
 		log.Printf("refusing to start: %v", err)
-		os.Exit(exitQuit)
+		// Under the Windows launcher 75 would mean "start the newest copy again" (a tight loop), so use its quit code.
+		os.Exit(quitCode())
 	}
 	writeStateMark(c.dataDir)
 	migrateControllerUnit(c.dataDir) // an install from before the confined unit gets it now (install_migrate.go)
@@ -519,6 +524,7 @@ func (c *Controller) controllerRoutes() *http.ServeMux {
 	mux.HandleFunc("POST /api/models/{name}/sampling", c.auth(c.handleSetModelSampling))
 	mux.HandleFunc("POST /api/models/{name}/unstore", c.auth(c.handleUnstoreModel))
 	mux.HandleFunc("GET /api/model-cleanup", c.auth(c.handleModelCleanupPreview))
+	mux.HandleFunc("POST /api/model-cleanup", c.auth(c.handleModelCleanupRun))
 	mux.HandleFunc("POST /api/models/{name}/release", c.auth(c.handleReleaseModel))
 	mux.HandleFunc("GET /api/hf/files", c.auth(c.handleHFFiles))
 	mux.HandleFunc("POST /api/runtime/check", c.auth(c.handleCheckRuntime))

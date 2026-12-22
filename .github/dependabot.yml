@@ -1,9 +1,14 @@
 # Weekly, low-volume update PRs. Nothing here auto-merges: review each PR and
 # let the CI check job pass first.
+# Pull requests go to dev, like all others: a merge into main would be released at once and
+# stop the nightly promotion (main would hold a commit that dev lacks). GitHub reads this file
+# from the default branch (main), so a change here takes effect once it is promoted. Dependabot
+# security updates ignore target-branch and still open against main: retarget those to dev by hand.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    target-branch: dev
     schedule:
       interval: weekly
     open-pull-requests-limit: 2
@@ -17,6 +22,7 @@ updates:
   # "inconsistent vendoring", so a half-updated PR cannot pass the check.
   - package-ecosystem: gomod
     directory: /
+    target-branch: dev
     schedule:
       interval: weekly
     open-pull-requests-limit: 2

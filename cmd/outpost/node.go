@@ -64,6 +64,7 @@ type Node struct {
 	hbSeconds   int
 	jobs        map[string]context.CancelFunc
 	wsLastUsed  map[string]time.Time
+	wsInUse     map[string]int // workspaces a running command is in: the janitor leaves these alone
 	conn        *websocket.Conn
 	connMu      sync.Mutex
 	stats       *statSampler
@@ -127,6 +128,23 @@ func writeNodeConfig(path string, cfg NodeConfig) error {
 	return writeFileAtomicBackup(path, b, 0o600)
 }
 
+// removeNodeConfig deletes a removed node's config together with the copy kept beside it
+// (writeNodeConfig keeps the last version as .bak). Left behind, the next start would take the
+// copy for a damaged config and come back with the removed key, or the one of an earlier controller.
+func removeNodeConfig(cfgPath string) {
+	_ = os.Remove(cfgPath)
+	_ = os.Remove(cfgPath + ".bak")
+}
+
+// nodeConfigMissing reports whether there is neither a config nor a kept copy to start from.
+func nodeConfigMissing(cfgPath string) bool {
+	if _, err := os.Stat(cfgPath); err == nil {
+		return false
+	}
+	_, berr := os.Stat(cfgPath + ".bak")
+	return berr != nil
+}
+
 func runNode(args []string) error {
 	fsf := flag.NewFlagSet("node", flag.ExitOnError)
 	join := fsf.String("join", "", "join token from the controller UI (first run only)")
@@ -178,10 +196,8 @@ func runNode(args []string) error {
 		return err
 	}
 	defer unlock()
-	if _, err := os.Stat(cfgPath); err != nil {
-		if _, berr := os.Stat(cfgPath + ".bak"); berr != nil {
-			return fmt.Errorf("no node config at %s; run once with --join TOKEN (create one in the controller UI)", cfgPath)
-		}
+	if nodeConfigMissing(cfgPath) {
+		return fmt.Errorf("no node config at %s; run once with --join TOKEN (create one in the controller UI)", cfgPath)
 	}
 	usedBak, err := readWithBackup(cfgPath, func(b []byte) error { n.cfg = NodeConfig{}; return json.Unmarshal(b, &n.cfg) })
 	if err != nil {
@@ -229,7 +245,7 @@ func runNode(args []string) error {
 			time.Sleep(time.Second)
 			n.sweepWorkRoot()
 			n.wipeCaches()
-			_ = os.Remove(cfgPath)
+			removeNodeConfig(cfgPath)
 			return nil
 		}
 		if welcomed {
@@ -401,6 +417,26 @@ func (n *Node) send(typ string, body any) error {
 	return n.conn.Write(ctx, websocket.MessageText, b)
 }
 
+// sendHelloFirst writes the hello on a fresh connection and only then lets other senders use it.
+// The list of running jobs is taken at the last moment, under the send lock: a job that ends
+// from here on sends its result after the hello.
+func (n *Node) sendHelloFirst(conn *websocket.Conn, h Hello) error {
+	n.connMu.Lock()
+	defer n.connMu.Unlock()
+	h.RunningJobs = n.runningIDs()
+	b, err := newEnvelope("node.hello", h)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := conn.Write(ctx, websocket.MessageText, b); err != nil {
+		return err
+	}
+	n.conn = conn
+	return nil
+}
+
 func (n *Node) session() (bool, error) {
 	welcomed := false
 	err := n.sessionInner(&welcomed)
@@ -423,9 +459,6 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		return err
 	}
 	conn.SetReadLimit(256 << 20)
-	n.connMu.Lock()
-	n.conn = conn
-	n.connMu.Unlock()
 	defer func() {
 		n.connMu.Lock()
 		n.conn = nil
@@ -433,7 +466,12 @@ func (n *Node) sessionInner(welcomed *bool) error {
 		conn.CloseNow()
 	}()
 
-	if err := n.send("node.hello", n.hello()); err != nil {
+	// The hello must be the first message on a new connection: the controller closes one that
+	// starts with anything else. Jobs outlive a lost connection and keep sending (output, results,
+	// heartbeats), and the hello takes a while to build, so it is built before anything else can
+	// see the connection and written under the send lock, which is released with the connection
+	// in place.
+	if err := n.sendHelloFirst(conn, n.hello()); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -445,6 +483,9 @@ func (n *Node) sessionInner(welcomed *bool) error {
 	}
 	var env Envelope
 	var wel Welcome
+	if json.Unmarshal(msg, &env) == nil && env.Type == "node.remove" {
+		return errRemoved // removed in the web UI just as this connection was made: the same as the message later on
+	}
 	if json.Unmarshal(msg, &env) != nil || env.Type != "node.welcome" || json.Unmarshal(env.Body, &wel) != nil {
 		return errors.New("expected node.welcome")
 	}
@@ -959,18 +1000,50 @@ func (n *Node) sweepWorkRoot() int64 {
 
 func (n *Node) workspaceJanitor() {
 	for range time.Tick(time.Minute) {
-		n.mu.Lock()
-		var idle []string
-		for id, t := range n.wsLastUsed {
-			if time.Since(t) > workspaceTTL {
-				idle = append(idle, id)
-			}
-		}
-		n.mu.Unlock()
-		for _, id := range idle {
+		for _, id := range n.idleWorkspaces(time.Now()) {
 			n.closeWorkspace(id, "ttl")
 		}
 		n.expireCacheScopes()
+	}
+}
+
+// idleWorkspaces lists the workspaces nobody used for workspaceTTL. One with a command still
+// running in it is never idle, however long the command takes (limits go up to 24 hours).
+func (n *Node) idleWorkspaces(now time.Time) []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var idle []string
+	for id, t := range n.wsLastUsed {
+		if n.wsInUse[id] == 0 && now.Sub(t) > workspaceTTL {
+			idle = append(idle, id)
+		}
+	}
+	return idle
+}
+
+// holdWorkspace marks a workspace as in use by a running command; the returned function ends
+// that and starts the idle time again, so files left for the controller to fetch get the full
+// workspaceTTL from the end of the command.
+func (n *Node) holdWorkspace(id string) (release func()) {
+	n.mu.Lock()
+	if n.wsInUse == nil {
+		n.wsInUse = map[string]int{}
+	}
+	n.wsInUse[id]++
+	n.wsLastUsed[id] = time.Now()
+	n.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			n.mu.Lock()
+			if n.wsInUse[id]--; n.wsInUse[id] <= 0 {
+				delete(n.wsInUse, id)
+			}
+			if _, ok := n.wsLastUsed[id]; ok { // not after a sweep of the work root took it off the list
+				n.wsLastUsed[id] = time.Now()
+			}
+			n.mu.Unlock()
+		})
 	}
 }
 
@@ -1048,7 +1121,9 @@ func (n *Node) runJob(jd JobDispatch) {
 	n.jobs[jd.JobID] = cancel
 	n.mu.Unlock()
 
+	releaseWS := func() {} // set once a command's workspace is held (holdWorkspace)
 	finish := func() {
+		releaseWS()
 		n.markStoppedByPause(&res)
 		res.EndedAt = time.Now().UTC()
 		if err := n.send("job.result", res); err != nil {
@@ -1169,9 +1244,7 @@ func (n *Node) runJob(jd JobDispatch) {
 		fail(errf("disk_full", true, "%v", err))
 		return
 	}
-	n.mu.Lock()
-	n.wsLastUsed[wsID] = time.Now()
-	n.mu.Unlock()
+	releaseWS = n.holdWorkspace(wsID)
 
 	if e := n.writeInputs(dir, jd.JobID, jd.Inputs); e != nil {
 		fail(e)

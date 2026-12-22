@@ -10,6 +10,7 @@ func everythingRig(t *testing.T) (*Controller, *int) {
 	t.Helper()
 	c := rolloutRig(t)
 	c.tasks = map[string]*Task{}
+	c.settings.GitHubAutoInstall = true // autoInstall only runs with it on, and looks again after its wait
 	p, w := everythingPoll, everythingTaskWait
 	everythingPoll, everythingTaskWait = 10*time.Millisecond, 300*time.Millisecond
 	t.Cleanup(func() { everythingPoll, everythingTaskWait = p, w })
@@ -134,5 +135,124 @@ func TestUpdateEverythingNothingToDo(t *testing.T) {
 	c.releases[thisPlatform()].Version = Version
 	if _, _, _, err := c.startEverything(); err == nil || !strings.Contains(err.Error(), "up to date") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// UP-4: automatic install updates the controller in the same run that updated the nodes. It used to
+// look at the rollout it had just started, see it running and leave the controller for the next
+// check, hours later.
+func TestAutoInstallUpdatesControllerAfterItsNodes(t *testing.T) {
+	c, restarts := everythingRig(t)
+	nodeUpdateWait = 5 * time.Second // restored by everythingRig
+	done := make(chan struct{})
+	go func() { c.autoInstall(); close(done) }()
+	for i := 0; ; i++ {
+		c.mu.Lock()
+		started := c.updates["a"] != nil
+		c.mu.Unlock()
+		if started {
+			break
+		}
+		if i > 500 {
+			t.Fatal("the first node's update never started")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if *restarts != 0 {
+		t.Fatal("the controller restarted before the first node was back")
+	}
+	c.mu.Lock()
+	c.nodes["a"].Hello.AgentVersion = "9.9.9" // the first node is back on the new version
+	c.mu.Unlock()
+	if r := waitRollout(t, c); r.State != "done" {
+		t.Fatalf("rollout %+v", r)
+	}
+	select {
+	case <-done:
+		t.Fatal("automatic install returned while the other nodes were still downloading")
+	case <-time.After(50 * time.Millisecond):
+	}
+	c.mu.Lock()
+	c.updates["a"].State = "done"
+	for _, id := range []string{"b", "c"} {
+		if c.updates[id] == nil {
+			c.mu.Unlock()
+			t.Fatalf("node %s was not updated after the first node passed", id)
+		}
+		c.updates[id].State = "restarting" // binary installed: nothing more is needed from this controller
+	}
+	c.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("automatic install did not return")
+	}
+	if *restarts != 1 {
+		t.Fatalf("controller restarts %d, want 1 in the run that updated the nodes", *restarts)
+	}
+}
+
+// A hold set during the long wait for the nodes (a rollback, a failed trial) stops the controller update.
+func TestAutoInstallHonoursAHoldSetWhileNodesUpdated(t *testing.T) {
+	c, restarts := everythingRig(t)
+	nodeUpdateWait = 5 * time.Second // restored by everythingRig
+	done := make(chan struct{})
+	go func() { c.autoInstall(); close(done) }()
+	for i := 0; ; i++ {
+		c.mu.Lock()
+		started := c.updates["a"] != nil
+		c.mu.Unlock()
+		if started {
+			break
+		}
+		if i > 500 {
+			t.Fatal("the first node's update never started")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if *restarts != 0 {
+		t.Fatal("the controller restarted before the first node was back")
+	}
+	c.mu.Lock()
+	c.nodes["a"].Hello.AgentVersion = "9.9.9" // the first node is back on the new version
+	c.mu.Unlock()
+	if r := waitRollout(t, c); r.State != "done" {
+		t.Fatalf("rollout %+v", r)
+	}
+	select {
+	case <-done:
+		t.Fatal("automatic install returned while the other nodes were still downloading")
+	case <-time.After(50 * time.Millisecond):
+	}
+	c.mu.Lock()
+	c.settings.GitHubHoldVersion = "9.9.9" // someone rolled a node back while the others updated
+	c.updates["a"].State = "done"
+	for _, id := range []string{"b", "c"} {
+		if c.updates[id] == nil {
+			c.mu.Unlock()
+			t.Fatalf("node %s was not updated after the first node passed", id)
+		}
+		c.updates[id].State = "restarting" // binary installed: nothing more is needed from this controller
+	}
+	c.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("automatic install did not return")
+	}
+	if *restarts != 0 {
+		t.Fatalf("controller restarts %d: it installed a version that was put on hold during the wait", *restarts)
+	}
+}
+
+// When the first node does not come back, automatic install leaves the controller alone.
+func TestAutoInstallLeavesControllerWhenFirstNodeFails(t *testing.T) {
+	c, restarts := everythingRig(t)
+	c.autoInstall() // the first node never reports the new version; the rollout gives up after rolloutBackWait
+	if r := waitRollout(t, c); r.State != "failed" {
+		t.Fatalf("rollout %+v", r)
+	}
+	if *restarts != 0 {
+		t.Fatalf("the controller was updated (%d) although the first node failed", *restarts)
 	}
 }

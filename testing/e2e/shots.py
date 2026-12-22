@@ -97,6 +97,8 @@ async def main():
 
         # 5. Models
         await pg.goto(U + "/#/models"); await pg.wait_for_timeout(2500)
+        # the rig's stub model files are a few bytes long, so the file check flags them; that chip says nothing about the app
+        await pg.evaluate("document.querySelectorAll('details.holders.chk').forEach((e) => e.remove())")
         await shot(pg, "models-dark")
 
         # 6. Settings, Tasks section

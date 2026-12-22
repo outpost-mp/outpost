@@ -28,8 +28,9 @@ func (n *Node) markModelBusy(name string) func() {
 }
 
 // protectedModels are the models a cleanup must keep: the one loaded (or
-// stopped for idleness, which reloads on demand), the one the node reloads
-// after a restart, and any being copied or downloaded right now.
+// stopped for idleness, which reloads on demand), the ones a helper or image
+// server is running with, the one the node reloads after a restart, and any
+// being copied or downloaded right now.
 func (n *Node) protectedModels() map[string]bool {
 	p := map[string]bool{}
 	if m := n.llama.loadedModel(); m != "" {
@@ -43,6 +44,15 @@ func (n *Node) protectedModels() map[string]bool {
 	}
 	if m := n.vllm.modelName(); m != "" {
 		p[m] = true
+	}
+	// Helper servers (embedding, speech, reranker, decision) and the image server hold their model's files open.
+	for _, e := range []*embedMgr{n.embed, n.speech, n.rerank, n.decide} {
+		if m := e.modelName(); m != "" {
+			p[m] = true
+		}
+	}
+	if d := n.sd.modelDir(); d != "" {
+		p[d] = true
 	}
 	if b, err := os.ReadFile(n.autoloadPath()); err == nil {
 		var ml ModelLoad
@@ -111,7 +121,7 @@ func (n *Node) cleanupModels(req ModelCleanup) {
 		if !validName(name) {
 			continue
 		}
-		if prot[name] {
+		if prot[name] || n.protectedModels()[name] { // looked at again: a load may have begun while earlier folders were deleted
 			kept++
 			continue
 		}

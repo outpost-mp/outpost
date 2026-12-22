@@ -33,6 +33,7 @@ def _exec_nodes(x):
 @check("security.llama-needs-key")
 def llama_needs_key(x):
     """A process on the node itself cannot use llama-server without the key (row 71)."""
+    tested, notes = 0, []
     for n in _exec_nodes(x):
         hb = n.get("heartbeat") or {}
         if not (hb.get("loaded_model") and hb.get("inference_ready")):
@@ -48,7 +49,8 @@ def llama_needs_key(x):
         try:
             jid = x.wait("a free job slot on " + (n.get("name") or n["id"]), start, 90, 5)["job_id"]
         except AssertionError:
-            raise Skip(f"{n.get('name')} stayed busy")
+            notes.append(f"{n.get('name')} stayed busy")
+            continue
 
         def done():
             j = x.ok("GET", f"/api/jobs/{jid}")
@@ -56,13 +58,20 @@ def llama_needs_key(x):
         job = x.wait("probe job on " + (n.get("name") or n["id"]), done, 90, 2)
         out = (job.get("exec_output") or {}).get("stdout_tail", "")
         if "listeners" not in out:
-            raise Skip(f"python3 is not available on {n.get('name')}: {((job.get('exec_output') or {}).get('stderr_tail') or '')[:80]}")
+            notes.append(f"python3 is not available on {n.get('name')}: {((job.get('exec_output') or {}).get('stderr_tail') or '')[:80]}")
+            continue
         lines = [l.split() for l in out.splitlines() if l.startswith("port ")]
-        assert lines, f"no loopback service answered on {n.get('name')}: {out[:200]}"
         bad = [l for l in lines if l[-1] == "200"]
         assert not bad, f"{n.get('name')}: a loopback service answered a chat call with no key: {bad}"
-        return
-    raise Skip("no exec node has a loaded model")
+        # Only a refusal proves the model server was reached: in a sandbox without network every port reads 0.
+        if any(l[-1] in ("401", "403") for l in lines):
+            tested += 1
+        else:
+            notes.append(f"{n.get('name')}: the probe reached no model server (its sandbox may have no network): {out.strip()[:120]!r}")
+    for note in notes:
+        x.lab.say("info", "  " + note)
+    if not tested:
+        raise Skip("; ".join(notes) or "no exec node has a loaded model")
 
 
 @check("security.open-exec-switch", "write")
@@ -73,9 +82,11 @@ def open_exec_switch(x):
         raise Skip("no online node has exec enabled")
     n = nodes[0]
     was = bool(n.get("open_exec"))
-    x.later(lambda: x.ok("POST", f"/api/nodes/{n['id']}/settings", {"open_exec": was}), "restore open_exec")
-    x.ok("POST", f"/api/nodes/{n['id']}/settings", {"open_exec": not was})
-    now = [m for m in x.ok("GET", "/api/state").get("nodes") or [] if m["id"] == n["id"]][0]
+    try:
+        x.ok("POST", f"/api/nodes/{n['id']}/settings", {"open_exec": not was})
+        now = [m for m in x.ok("GET", "/api/state").get("nodes") or [] if m["id"] == n["id"]][0]
+    finally:  # at once, not at the end of the stage: until then the node would take commands from every account
+        x.ok("POST", f"/api/nodes/{n['id']}/settings", {"open_exec": was})
     assert bool(now.get("open_exec")) == (not was), now.get("open_exec")
 
 

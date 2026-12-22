@@ -17,7 +17,11 @@ async def main():
             pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
             await pg.goto(U + "/"); await pg.fill("#pw", open(E + "pw.txt").read().strip()); await pg.click("button[type=submit]")
             await pg.wait_for_selector("#side", state="attached")
-            await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#set-key", state="attached"); await pg.wait_for_timeout(600)
+            await pg.goto(U + "/#/settings"); await pg.wait_for_selector("#set-key", state="attached")
+            for _ in range(100):  # the saved settings have arrived
+                if await pg.evaluate("() => !!settings"): break
+                await pg.wait_for_timeout(100)
+            await pg.wait_for_timeout(400)
             await pg.evaluate("() => { settings.monthly_cap_usd = 0; settings.monthly_cap_asked = false; askMonthlyCap(); }")
             await pg.wait_for_selector("#modal-ask:not(.hidden)")
             assert (await pg.input_value("#ask-input")) == "25"

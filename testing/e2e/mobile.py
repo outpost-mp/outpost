@@ -1,3 +1,4 @@
+# Phone width (390): new chat, the drawer, a task's page; no sideways overflow and no page errors.
 import asyncio
 from playwright.async_api import async_playwright
 from pwlaunch import launch, console_noise
@@ -18,10 +19,12 @@ async def main():
         await pg.click(".side-task >> nth=0"); await pg.wait_for_timeout(1500)
         await pg.screenshot(path=E + "chat/m3-thread.png")
         sw = await pg.evaluate("document.documentElement.scrollWidth")
-        print("page scroll width at 390:", sw)
+        assert sw <= 390, f"the page is {sw} px wide on a 390 px screen"
         pg2 = await b.new_page(ignore_https_errors=True, viewport={"width": 1360, "height": 800}, color_scheme="dark")
+        pg2.on("pageerror", lambda e: None if console_noise(str(e)) else errors.append(str(e)))
         await pg2.goto(U + "/#/nodes"); await pg2.wait_for_timeout(2000)
         await pg2.screenshot(path=E + "chat/nodes.png")
-        print("errors:", errors)
         await b.close()
+        assert not errors, errors
+        print("mobile ok")
 asyncio.run(main())

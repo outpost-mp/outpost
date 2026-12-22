@@ -6,7 +6,7 @@ package main
 //
 // Credentials are stored encrypted (secret.key). An HTTPS token is sent as an
 // Authorization header through git's environment-based config (never in the URL, on the command
-// line or in .git/config). An SSH key is written to a 0600 temp file for the one command.
+// line or in .git/config; an address with a login in it is refused, see gitURLHasLogin). An SSH key is written to a 0600 temp file for the one command.
 // Output is scrubbed of the token before it is logged or shown.
 
 import (
@@ -41,10 +41,34 @@ func validGitURL(u string) bool {
 	if u == "" || strings.ContainsAny(u, " \t\r\n\x00") || strings.HasPrefix(u, "-") {
 		return false
 	}
+	if gitURLHasLogin(u) {
+		return false
+	}
 	if strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "ssh://") || scpLike.MatchString(u) {
 		return true
 	}
 	return allowLocalGit
+}
+
+// gitURLHasLogin reports an address that carries a login: any user part in an https:// address
+// (a token is often pasted there, with or without a name), a password in an ssh:// one, or an
+// address of those kinds that cannot be read. Such an address would put the secret on git's command
+// line, in .git/config and in project.json, and show it to everyone the project is shared with; the
+// token belongs in its own field, which is stored encrypted.
+func gitURLHasLogin(u string) bool {
+	isHTTPS, isSSH := strings.HasPrefix(u, "https://"), strings.HasPrefix(u, "ssh://")
+	if !isHTTPS && !isSSH {
+		return false
+	}
+	pu, err := url.Parse(u)
+	if err != nil {
+		return true
+	}
+	if pu.User == nil {
+		return false
+	}
+	_, hasPw := pu.User.Password()
+	return isHTTPS || hasPw
 }
 
 var branchOK = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
@@ -180,6 +204,9 @@ func lastGitLines(s string, n int) string {
 
 // cloneProject clones p.GitURL into the project's repo and checks out the working branch.
 func (c *Controller) cloneProject(ctx context.Context, p *Project) error {
+	if gitURLHasLogin(p.GitURL) {
+		return errors.New("the git URL must not have a name, token or password in it: put the token in the HTTPS token box, where it is stored encrypted")
+	}
 	if !validGitURL(p.GitURL) {
 		return errors.New("the git URL must start with https:// or ssh:// (or be user@host:path)")
 	}

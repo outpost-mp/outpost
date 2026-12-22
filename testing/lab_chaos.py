@@ -249,6 +249,9 @@ def run(lab, st):
             if not _ready(_state(lab), name, model):
                 lab.fail(f"{drill}: {name} was not ready before the drill; stopping here")
                 break
+            if drill == "unload" and not prefs.get("name"):  # asked before anything is unloaded
+                lab.say("skip", f"unload: {name} has no saved load settings, so {model} could not be loaded again")
+                continue
             lab.say("info", f"drill: {drill}")
             cid = _start_chat(lab, node_id, made)
             if not cid:
@@ -281,18 +284,14 @@ def run(lab, st):
                     lab.say("info", f"{drill}: {name} was not seen offline or restarting (it may have come back within 30 s)")
             _check_end(lab, drill, cid)
             if drill == "unload":
-                if prefs.get("name"):
-                    _reload(lab, name, node_id, prefs)
-                else:
-                    lab.fail(f"unload: {name} had no saved load settings; load {model} again by hand")
-                    break
+                _reload(lab, name, node_id, prefs)
             if not _check_back(lab, drill, name, node_id, model, made):
                 break
     finally:
         for cid in made:
             lab.call("DELETE", f"/api/chats/{cid}")
     left, _ = _wait("no job left running", lambda: not [j for j in (_state(lab) or {}).get("jobs") or []
-                                                        if j.get("node_name") == name and j.get("status") in ("running", "dispatched")], 120)
+                                                        if (j.get("node_name") or "").lower() == name.lower() and j.get("status") in ("running", "dispatched")], 120)
     if left:
         lab.say("ok", f"chaos: no job left running on {name}")
     else:

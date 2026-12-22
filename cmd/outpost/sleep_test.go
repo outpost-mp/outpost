@@ -64,8 +64,13 @@ func TestSleepRefusals(t *testing.T) {
 		"operation": func(c *Controller) {
 			c.nodeOps["a"] = &nodeOpView{OpStatus: OpStatus{Op: "model.load", State: "loading"}, Updated: now}
 		},
-		"copying": func(c *Controller) {
+		"copying a model from this node": func(c *Controller) { c.peerCopies = map[string][]string{"b": {"a"}} },
+		"\x00copy between other nodes":   func(c *Controller) { c.peerCopies = map[string][]string{"b": {"c"}} },
+		"\x00download from Hugging Face on another node": func(c *Controller) { // NC-5: not a copy from this node
 			c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.fetch", State: "downloading"}, Updated: now}
+		},
+		"\x00copy from the controller to another node": func(c *Controller) {
+			c.nodeOps["b"] = &nodeOpView{OpStatus: OpStatus{Op: "model.push", State: "downloading"}, Updated: now}
 		},
 		"tuning":                       func(c *Controller) { c.tunes = map[string]*tuneRun{"a": {State: "running"}} },
 		"only node that runs commands": func(c *Controller) { c.nodes["a"].ExecEnabled = true },

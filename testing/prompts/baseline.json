@@ -1,14 +1,84 @@
 {
- "qwen3-coder-30b-a3b-q4km": {
-  "tools_first_tool_right": 83,
-  "planner_valid_first_try": 50,
+ "qwen2.5-coder-0.5b-q4km": {
+  "_prompts": {
+   "cluster": "288bda37b9d0",
+   "cluster_tools": "71b5e6f8687c",
+   "planner": "d4ea3f747b53",
+   "memory": "ca94b81ba891",
+   "review": "e20aa5f5cb31",
+   "worker": "4bac3e7c9825",
+   "fixer": "639572725275"
+  },
+  "_saved": "2026-12-22",
+  "edit_first_call_valid": 0,
+  "edit_output_tokens": 1507,
+  "memory_right": 20,
   "planner_asked_instead": 0,
-  "planner_median_seconds": 89
+  "planner_median_seconds": 4,
+  "planner_valid_first_try": 0,
+  "review_right": 0,
+  "tools_first_tool_right": 50,
+  "worker_files_valid": 0
+ },
+ "qwen3-coder-30b-a3b-q4km": {
+  "_prompts": {
+   "cluster": "288bda37b9d0",
+   "cluster_tools": "71b5e6f8687c",
+   "planner": "d4ea3f747b53",
+   "memory": "ca94b81ba891",
+   "review": "e20aa5f5cb31",
+   "worker": "4bac3e7c9825",
+   "fixer": "639572725275"
+  },
+  "_saved": "2026-12-22",
+  "edit_first_call_valid": 100,
+  "edit_output_tokens": 311,
+  "memory_right": 90,
+  "planner_asked_instead": 0,
+  "planner_median_seconds": 95,
+  "planner_valid_first_try": 85,
+  "review_right": 83,
+  "tools_first_tool_right": 97,
+  "worker_files_valid": 100
+ },
+ "qwen3.5-2b-q4km": {
+  "_prompts": {
+   "cluster": "288bda37b9d0",
+   "cluster_tools": "71b5e6f8687c",
+   "planner": "d4ea3f747b53"
+  },
+  "_saved": "2026-12-22",
+  "planner_asked_instead": 5,
+  "planner_median_seconds": 68,
+  "planner_valid_first_try": 30,
+  "tools_first_tool_right": 80
+ },
+ "qwen3.5-4b-q4km": {
+  "_prompts": {
+   "cluster": "288bda37b9d0",
+   "cluster_tools": "71b5e6f8687c",
+   "worker": "4bac3e7c9825"
+  },
+  "_saved": "2026-12-22",
+  "tools_first_tool_right": 100,
+  "worker_files_valid": 100
  },
  "qwen3.5-9b-q4km": {
   "tools_first_tool_right": 87,
   "planner_valid_first_try": 75,
   "planner_asked_instead": 0,
   "planner_median_seconds": 104
+ },
+ "qwen3.6-35b-a3b-q4km": {
+  "_prompts": {
+   "cluster": "288bda37b9d0",
+   "cluster_tools": "71b5e6f8687c",
+   "review": "e20aa5f5cb31",
+   "worker": "4bac3e7c9825"
+  },
+  "_saved": "2026-12-22",
+  "review_right": 100,
+  "tools_first_tool_right": 93,
+  "worker_files_valid": 100
  }
 }

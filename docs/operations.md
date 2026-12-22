@@ -23,7 +23,7 @@ releases from a fork, make your own key with the three lines at the top of `.git
 empty to keep unsigned releases. Under
 **Settings → Updates from a git host** you can switch the checks off, or switch on **Install them
 automatically**: idle nodes update first (busy ones are retried at the next check), then the
-controller, only when no task is planning, running or testing and no files are moving (see *Transfers hold the controller restart* below); otherwise it waits for the next check. **Update everything** on the Updates
+controller in the same run once the first nodes have passed their check (if one fails, the controller is left alone), only when no task is planning, running or testing and no files are moving (see *Transfers hold the controller restart* below); otherwise it waits for the next check. **Update everything** on the Updates
 tab does the same once, on request. After a rollback, automatic install skips the version you left
 (and older ones) until a newer release appears. Nothing but the version check and the downloads goes to
 that server. This path has only been tested against stub servers, not the live GitHub, GitLab or Gitea APIs.
@@ -170,8 +170,9 @@ cannot keep it crash-looping. Restart it after fixing the cause (see the control
 - Change it in **Settings → Admin password** (8+ characters; other browsers are signed out).
 - Locked out: on the controller run `sudo outpost reset-password`. It asks for a new password, or
   you leave it blank (or pass `--clear`) to remove the password so you choose a new one in the web UI
-  (open it right away, as on first install). It restarts the service and signs everyone out. Outpost
-  never generates a password.
+  (open it right away, as on first install). It restarts the service and signs everyone out (so does starting the controller by hand with
+  `--reset-password`). API tokens are not removed by a reset: delete any you do not recognise in
+  **Settings → API tokens**. Outpost never generates a password.
 - The password is stored as a PBKDF2 hash in `/var/lib/outpost/controller/admin.json` and persists
   across restarts, reboots and updates.
 
@@ -181,7 +182,11 @@ cannot keep it crash-looping. Restart it after fixing the cause (see the control
 that name is blocked at that address for 15 minutes; other people behind the same address can still sign in, and the
 same person can still sign in from elsewhere. After 30 failed sign-ins from one address, whatever the names, the whole
 address is blocked for 15 minutes (the page shows the failure count and who is blocked, as "name at address"). It lists every signed-in browser (as "Firefox on Windows"; hover for the full browser string) with
-Sign out, and **Sign out everywhere**. **API tokens** are named, shown once, stored hashed, and sent
+Sign out, and **Sign out everywhere**. Sign-ins are stored hashed, like API tokens, so a copy of the data folder does not let
+anyone in as you. Older versions (1.5.9 and before) stored them as they are: the first start after the update converts them, so you stay
+signed in, but **rolling the controller back to such a version signs everyone out**, also when a failed update rolls back by itself (passwords and API tokens keep working).
+Backups you made with the older version still hold sign-ins that work for up to 7 days after they were made; **Sign out
+everywhere** ends yours at once. **API tokens** are named, shown once, stored hashed, and sent
 as `Authorization: Bearer opt_…`. When you create one you choose what it can do: **Chat only** (the
 default), **Chat and images**, **MCP only**, **Run saved tasks** (starts a Headless saved task and reads its status, nothing else;
 see [using tasks](using-tasks.md)), or **Full access**, which reaches any `/api/` endpoint a
@@ -238,7 +243,8 @@ runs (a chat being answered) can be in it half old, half new. Nodes reconnect on
 list...) to `agent/state-before-<version>/` in the data folder, keeping the last two, and refuses to start the update
 if that copy fails. *Rollback* does not put them back by itself, because that would also undo changes made since
 (new users, new tokens). To undo by hand after a rollback: stop the controller, copy the files from the newest
-`state-before-<version>` over the data folder, start it.
+`state-before-<version>` over the data folder, start it. (Browsers may have to sign in again: the first version that
+stores sign-ins hashed removes the older ones from these copies.)
 The data folder also holds `state-schema.json`: the state format number and the version that last wrote it. A
 controller that finds a **higher** format than it reads refuses to start (it would rewrite newer data in the older
 shape) and the message names the `state-before-<version>` copy to put back, or says to install the newer version
@@ -247,7 +253,8 @@ an older version would misread what a newer one wrote, which has not happened ye
 A nightly drill (`testing/e2e/upgrade_drill.py`, workflow *Upgrade drill*) updates the published releases 1.0.0,
 1.0.19, 1.3.18, 1.5.0 and the newest one to a build of `dev`, rolls them back and updates again, and checks that
 settings, accounts, API tokens, saved keys and secrets, chats, saved servers, the node and the TLS certificate come
-through each step, including data written by the newer version before the rollback.
+through each step, including data written by the newer version before the rollback. (Rolling back to a version from before
+sign-ins were stored hashed signs browsers out; see *Sign-in security*.)
 *Nightly backup* writes a copy to a folder on the controller (for example an NFS mount) about every
 24 hours and keeps the last 7. Its passphrase is stored encrypted with `secret.key`. Each copy is read back
 right after it is written (decrypted and unpacked in memory, nothing restored), and the Backup card says
@@ -292,7 +299,7 @@ last one, tasks waiting for you and offline nodes; on a quiet day it sends nothi
   when the pings stop (Healthchecks, an Uptime Kuma push monitor): that is the only way to hear about a controller
   that is down, since it cannot send a notification itself. Local-only mode blocks it like any outside address.
 
-Links use the address you were browsing when you saved or tested, or the *Address used in links* box if
+Links use the address an admin was last browsing (other people's browsers do not change it), or the *Address used in links* box if
 you fill it in (set it if you reach the controller by a name or IP different from the one nodes use).
 *Send test* checks the channels. Notifications are not stored: the controller keeps only the last 50 in memory for browsers.
 
@@ -304,7 +311,8 @@ you fill it in (set it if you reach the controller by a name or IP different fro
 - **Model store check:** about five minutes after start and then weekly, the controller hashes every stored
   model file again and compares it with the checksum recorded at download. A damaged or missing file raises a
   banner and a *model download/load failed* notification; **Retry** on the Models page downloads it again.
-  It finds damage after the download, not a bad download.
+  It finds damage after the download, not a bad download. A model whose controller copy was freed, released,
+  removed or downloaded again while the check ran is not reported.
 - **Stalled downloads:** a download that receives nothing for two minutes is dropped instead of waiting for
   ever. Downloads from Hugging Face and GitHub (models, llama.cpp builds, the Go toolchain) then resume by
   themselves from where they stopped; a refusal such as a gated model is reported at once. A node fetching a

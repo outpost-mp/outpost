@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"outpost/internal/netguard"
@@ -162,16 +163,53 @@ func (c *Controller) saveSettingsLocked() error {
 	return writeFileAtomicBackup(c.settingsPath(), b, 0o600)
 }
 
+// secretKeyMu makes the first creation of secret.key happen once: two first saves at the same moment
+// would otherwise each write a key, and the value encrypted with the losing key would be lost.
+var secretKeyMu sync.Mutex
+
+// readSecretKey reads <data>/secret.key. A missing file is os.ErrNotExist; a file that cannot be read
+// or is not 32 bytes long is an error that names the file. It never writes.
+func readSecretKey(dataDir string) ([]byte, error) {
+	p := filepath.Join(dataDir, "secret.key")
+	b, err := os.ReadFile(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, os.ErrNotExist
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the key file %s could not be read (%v). The stored keys and passwords need it, so it is left as it is: fix the file or restore it from a backup", p, err)
+	}
+	if len(b) != 32 {
+		return nil, fmt.Errorf("the key file %s is damaged (%d bytes, should be 32). It is left as it is: restore it from a backup, or delete it and enter the stored keys and passwords again in Settings", p, len(b))
+	}
+	return b, nil
+}
+
+// checkSecretKey is the start-up check: a secret.key that is there but unusable stops the controller
+// with a message, instead of being replaced by a new key that can read none of the stored secrets.
+func checkSecretKey(dataDir string) error {
+	if _, err := readSecretKey(dataDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// secretKey returns the key that encrypts stored secrets. It makes a new one only when secret.key
+// does not exist; any other problem is returned and the file is not touched.
 func (c *Controller) secretKey() ([]byte, error) {
-	p := filepath.Join(c.dataDir, "secret.key")
-	if b, err := os.ReadFile(p); err == nil && len(b) == 32 {
+	secretKeyMu.Lock()
+	defer secretKeyMu.Unlock()
+	b, err := readSecretKey(c.dataDir)
+	if err == nil {
 		return b, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 	k := make([]byte, 32)
 	if _, err := rand.Read(k); err != nil {
 		return nil, err
 	}
-	if err := writeFileAtomic(p, k, 0o600); err != nil {
+	if err := writeFileAtomic(filepath.Join(c.dataDir, "secret.key"), k, 0o600); err != nil {
 		return nil, err
 	}
 	return k, nil

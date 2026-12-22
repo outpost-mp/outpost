@@ -8,6 +8,7 @@ if "--help" in sys.argv:
     print("--slot-save-path PATH   path to save slot kv cache (fake)"); sys.exit(0)
 if "--version" in sys.argv:
     print("version: 9999 (fake)"); sys.exit(0)
+STARTED = time.time()
 port = int(sys.argv[sys.argv.index("--port") + 1])
 CONTENT = {
  "wordcount/__init__.py": "from .core import count_words\n",
@@ -78,6 +79,19 @@ class H(BaseHTTPRequestHandler):
         secs = max(0, len(wav) - 44) / 32000.0
         out = json.dumps({"choices": [{"message": {"role": "assistant", "content": "language English<asr_text>hello from the stub, %.1f seconds heard" % secs}}]}).encode()
         self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
+    def decide(self, body):
+        # A decision model's /v1/systemone (routedecide.py, node_decide.go): the first option that shares the word after
+        # "about the" with the owner's message, 93% sure, or 55% when the message says "maybe"; else answer_here.
+        q = body["questions"]["q"]
+        said = body["state"].split("Owner's message in the project chat: ")[-1].lower()
+        word = re.search(r"about the (\w+)", said)
+        hit = next((k for k, v in q["criteria"].items() if word and k.startswith("thread_") and word.group(1) in (v or "").lower()), None)
+        sure = 0.55 if "maybe" in said else 0.93
+        pick = hit or "answer_here"
+        rest = [k for k in q["criteria"] if k != pick]
+        probs = {pick: sure, **{k: (1 - sure) / len(rest) for k in rest}}
+        out = json.dumps({"model": body.get("model"), "answers": {"q": {"type": "choice", "choice": pick, "confidence": sure, "probabilities": probs}}}).encode()
+        self.send_response(200); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(out))); self.end_headers(); self.wfile.write(out)
     def slot_file(self, body):
         # The stand-in has no KV cache: "save" writes a small marker file where the node told llama-server to, "restore" only checks it is there.
         action = self.path.split("action=")[-1]
@@ -93,6 +107,9 @@ class H(BaseHTTPRequestHandler):
         raw = json.dumps(out).encode()
         self.send_response(code); self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
     def do_GET(self):
+        if self.path == "/health" and time.time() - STARTED < 1:  # as while a real one loads the model
+            self.send_response(503); self.send_header("content-type", "application/json"); self.end_headers()
+            self.wfile.write(b'{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}'); return
         self.send_response(200); self.send_header("content-type","application/json"); self.end_headers(); self.wfile.write(b'{"status":"ok"}')
     def do_POST(self):
         # A real llama-server started with LLAMA_API_KEY refuses calls without the key
@@ -103,8 +120,12 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         if self.path.startswith("/slots/"):
             return self.slot_file(body)  # chat caches (node_kvcache.go): save, restore or erase a slot
+        if self.path.endswith("/systemone"):
+            return self.decide(body)
         if self.path.endswith("/embeddings"):
             return self.embeddings(body)
+        if not self.path.endswith("/chat/completions"):  # a path the stub does not know is an error, not a chat
+            self.send_response(404); self.end_headers(); self.wfile.write(b'{"error":{"code":404,"message":"File Not Found","type":"not_found_error"}}'); return
         user = body["messages"][-1]["content"]
         if isinstance(user, list) and any(p.get("type") == "input_audio" for p in user):
             return self.transcribe(user)  # speech model (Qwen3-ASR style): "language English<asr_text>words"
@@ -114,7 +135,7 @@ class H(BaseHTTPRequestHandler):
             user = " ".join(p.get("text", "") for p in user if p.get("type") == "text")
         with open(os.path.join(os.environ.get("OUTPOST_E2E_DIR", "."), "prompts.log"), "a") as lf:
             lf.write("=====\n" + user + "\n")
-        if body.get("tools"):            return self.agent_turn(body)
+        if body.get("tools") and self.agent_turn(body) is not False: return
         reason, finish, pace = "", "stop", 0.01
         system = body["messages"][0]["content"] if body["messages"][0]["role"] == "system" else ""
         if "remember durable facts" in system or "remember durable facts" in user:
@@ -151,12 +172,10 @@ class H(BaseHTTPRequestHandler):
                                {"name": "10-inch rack panel width", "value": "254 mm, 1U = 44.5 mm", "source": "example.org"}])
         elif "You write OpenSCAD files" in system:
             text = scad_reply(user)  # the New 3D model page (cad.py)
-        elif "Passages from the user's stash" in user:
-            # Chats that search a Stash (stash.py): answer from passage [1] and cite it.
-            first = re.search(r"^\[1\] [^\n]*\n(.*)", user, re.M)
-            text = "From your stash: " + (first.group(1).strip()[:120] if first else "?") + " [1]"
+        elif "Passages from the user's Artifacts" in user:
+            text = from_passages(user)
         elif "nothing relevant was found" in user:
-            text = "Your stash has nothing on that."
+            text = "Your artifacts have nothing on that."
         elif imgs:
             text = f"I can see {imgs} image(s). The screenshot shows a terminal with an error message."  # chat screenshots (chatimages.py)
         elif "<<<DOCUMENT>>>" in user:
@@ -243,6 +262,10 @@ def stream_tool_calls(self, calls, text):
     send({}, "tool_calls" if calls else "stop")
     self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":400,"completion_tokens":40}}\n\ndata: [DONE]\n\n')
 
+def from_passages(user):
+    """Chats that search Artifacts (stash.py): answer from passage [1] and cite it."""
+    first = re.search(r"^\[1\] [^\n]*\n(.*?)(?=^\[2\] |\Z)", user, re.M | re.S)
+    return "From your artifacts: " + (" ".join(first.group(1).split())[:200] if first else "?") + " [1]"
 def agent_turn(self, body):
     # Investigator: search, ask the user which splitting rule, then report.
     done = sum(1 for m in body["messages"] if m["role"] == "tool")
@@ -282,7 +305,7 @@ def agent_turn(self, body):
     if any(t.get("function", {}).get("name") == "run_code" for t in body.get("tools", [])) and any(
             "Sum these numbers and chart them" in str(m.get("content")) for m in body["messages"] if m["role"] == "user"):
         # Run code in chat (runcode.py): a program with a bug, the fixed one, then the answer.
-        # New chats have Run code on by default, so only that script's prompt gets this.
+        # Only that script's prompt gets this: other chats may have Run code on too.
         if done == 0:
             stream_tool_calls(self, [("run_code", {"language": "python", "code": "print(totl)"})], "")
         elif done == 1:
@@ -307,6 +330,10 @@ def agent_turn(self, body):
                 "[start research]\nHow does the Hermes AI agent framework work, and what would a replacement need?\n[/start research]")
         return
     last_user = next((m["content"] for m in reversed(body["messages"]) if m["role"] == "user"), "")
+    if "This is the project chat" in system and "routing sample" in last_user.lower():
+        # The project chat takes a follow-up for a new task, the mistake a routing model corrects (routedecide.py).
+        stream_tool_calls(self, [], "I will add that.\n\n[start task]\nAdd the install steps to the README.\n[/start task]")
+        return
     if "This is a thread of the project chat" in system:
         # A thread (projthreads.py): answer the brief in full.
         stream_tool_calls(self, [], "I read the README. It is missing an install section and a usage example.")
@@ -336,6 +363,8 @@ def agent_turn(self, body):
         elif done == 2: stream_tool_calls(self, [("read_file", {"path": "wordcount/core.py", "start_line": 1, "end_line": 5})], "")
         else: stream_tool_calls(self, [], "count_words is defined in wordcount/core.py:1 and lowercases the text first; the CLI in `cli.py` calls it.")
         return
+    if not {"search", "list_files", "ask_user"} <= set(names):
+        return False  # an ordinary chat that also offers tools (cluster tools, skills): answered below like one without
     if done == 0: stream_tool_calls(self, [("search", {"pattern": "split"}), ("list_files", {})], "")
     elif done == 2: stream_tool_calls(self, [("ask_user", {"question": "Split words on whitespace only?", "options": ["Yes", "No"]})], "")
     else: stream_tool_calls(self, [], "Words are split on whitespace (the user confirmed: " + body["messages"][-1]["content"][-20:] + ").")

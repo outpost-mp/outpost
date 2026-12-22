@@ -28,8 +28,9 @@ Two things hold your work: **chats** and **projects**. Any chat has an **Ask | T
   instead of asking every 2 seconds. If the stream does not get through (some proxies hold it back), the
   page goes back to asking every 2 seconds on its own.
 - **Keyboard and screen readers:** dialogs take the focus when they open, keep Tab inside, and give it
-  back when they close (Esc closes). Task status changes (Plan ready, Done, Failed) are read out by
-  screen readers. Text colours meet WCAG AA contrast in both themes.
+  back when they close (Esc closes). The first Tab on a page offers **Skip to content**, and arrow keys
+  move in menus and tabs. Task status changes (Plan ready, Done, Failed), finished chat answers and
+  short messages are read out by screen readers. Text colours meet WCAG AA contrast in both themes.
 
 ## Working with tasks
 
@@ -122,7 +123,7 @@ Each task is a conversation:
    model you changed by hand meanwhile is left alone. A task paused for an answer or stopped by a
    controller restart keeps its models until it ends. The progress card lists what was loaded and put
    back. Not yet tried on a real cluster.
-4. **Progress is live.** A strip fills in as subtasks finish, with which node wrote and checked each. Each running subtask has a "live output" pane showing what the model is writing; it starts collapsed, click to expand. An expanded pane stays open and keeps its scroll position, and keeps showing the last call's output (marked "finished") until the next call starts, so it no longer goes blank between the fixer's calls. The pane names the node (and "checking" during a review) and says "waiting for output" until the first token; a thinking model's reasoning is shown there too. While a node is still reading a long prompt, its pane header says how far it has got, for example "reading the prompt: 7,420 of 18,950 tokens, about 2 min left", so a slow CPU node does not look stuck (needs a llama.cpp build that reports prompt progress; older builds just show "waiting for output").
+4. **Progress is live.** A strip fills in as subtasks finish, with which node wrote and checked each. Each running subtask has a "live output" pane showing what the model is writing; it starts collapsed, click to expand. An expanded pane stays open and keeps its scroll position, and keeps showing the last call's output (marked "finished") until the next call starts, so it no longer goes blank between the fixer's calls. The pane names the node (and "checking" during a review) and says "waiting for output" until the first token; a thinking model's reasoning is shown there too. As in chats, a thinking model on a node may spend about 55% of the length limit on thinking; if it has not started its answer by then, it is stopped and asked again to answer directly. While a node is still reading a long prompt, its pane header says how far it has got, for example "reading the prompt: 7,420 of 18,950 tokens, about 2 min left", so a slow CPU node does not look stuck (needs a llama.cpp build that reports prompt progress; older builds just show "waiting for output").
    While the tests run and the fixer works, a **Tests and fixes** card under the subtasks lists each step: the test run and which node ran it with a count such as "4 failing of 12" (when the runner prints one), what the fixer read, ran and edited, and how long the current step has been going. If the node is offline or paused, or a model has produced no text for two minutes, a warning says so instead of the card looking busy. If the planner's node restarts or is updated in the middle of a fix round, the controller waits (up to 10 minutes) for it to come back and repeats that round without using one up. The "The controller restarted, so this task resumed automatically" line in the thread appears only after the controller restarts; a node restart shows up on this card instead.
    A running subtask expands to show the text its node is writing, with tokens per second, and
    planning with Claude or OpenRouter streams the same way. The page also updates as soon as the
@@ -148,6 +149,7 @@ Each task is a conversation:
    include `outpost-<platform>` binaries (the names `build.sh` produces), the card offers **Publish to
    Updates**: each binary is checked (same hash as the build, a real Outpost binary whose platform matches
    its name) and uploaded as the release for that platform, like the upload in the Nodes page's update Details.
+   Only an admin can publish, also from another person's own task: a published release is what every machine updates to.
    Updating the controller and nodes stays your click there; a task never updates anything by itself. The **Files**
    view has checkboxes and **Zip selected files**.
    The file browser opens each file in a viewer that fits it: pictures as pictures, sound and video with
@@ -568,7 +570,8 @@ something in them is waiting on you; the pin is stored on the controller, so it 
   what came out of it: it carries on with your original request, starting the next task if the step is clear
   and asking you only if a real decision is left. At most 5 of these in a row without a message from you.
   **Labels.** A small label with a curved line says what a message belongs to. Under an answer that started
-  something it reads "Started thread · title" or "Started research · question", with a green bar beside it:
+  something it reads "Started thread · title", "Sent to thread · title" (the message went to a thread you already had)
+  or "Started research · question", with a green bar beside it:
   one segment per task or step, solid when that one is done, breathing while it is being worked on, part
   filled while another node checks it, grey when it has not started. Above an answer that reports back it
   reads "Task · title" or "Research · question". The label opens the thread, task or research in the side pane.
@@ -660,7 +663,7 @@ are refused.
 controller clones it (needs the `git` command on the controller VM, `sudo apt install git`). Each
 finished round is committed to the branch you choose (default `outpost`, created if missing),
 with your request as the commit message, and pushed if *push* is on. An HTTPS token or an SSH
-private key is stored encrypted with `secret.key`. A project uses only the token or key pasted into it, whoever owns it: never the SSH keys, SSH agent, saved git logins or `~/.gitconfig` of the account the controller runs as. (Projects that relied on that account's own SSH key stopped working with this version: paste a deploy key or token into the project.) Git hooks in a project's repository are never run on the controller. Symbolic links in a repository are kept as small plain files holding the link's target (the way git stores them where links are not available), so nothing on the controller follows one; a build or test that needs a real link has to make it itself. With a `github.com` URL and a token with repo
+private key is stored encrypted with `secret.key`. A URL with a name, token or password in it (`https://name:token@…`) is refused: paste the token into the *HTTPS token* box instead. A project uses only the token or key pasted into it, whoever owns it: never the SSH keys, SSH agent, saved git logins or `~/.gitconfig` of the account the controller runs as. (Projects that relied on that account's own SSH key stopped working with this version: paste a deploy key or token into the project.) Git hooks in a project's repository are never run on the controller. Symbolic links in a repository are kept as small plain files holding the link's target (the way git stores them where links are not available), so nothing on the controller follows one; a build or test that needs a real link has to make it itself. With a `github.com` URL and a token with repo
 access, *open PR* also opens a pull request from that branch to the repository's default branch.
 Nothing is pulled after the first clone, so edits made on the remote afterwards are not seen.
 

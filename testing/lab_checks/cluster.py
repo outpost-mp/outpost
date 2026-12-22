@@ -30,18 +30,22 @@ def model_roundtrip(x):
     import lab_pool
     prefs = (n.get("prefs") or n.get("load_prefs") or {})
     had = _loaded(n)
-    x.ok("POST", f"/api/nodes/{n['id']}/load", {"name": model})
+    if had and had != model and prefs.get("name") != had:
+        prefs = {"name": had}  # no saved settings for that model: the node's defaults
 
     def ready():
         cur = _node(x, name)
         hb = (cur or {}).get("heartbeat") or {}
         assert not hb.get("llama_error"), hb.get("llama_error")
         return _loaded(cur) == model and hb.get("inference_ready")
-    x.wait(f"{model} ready on {name}", ready, 900, 5)
-    res = x.v1("/v1/chat/completions", {"model": model, "max_tokens": 512, "messages": [{"role": "user", "content": "Say ok"}]})
-    assert res.get("choices"), res
-    if had and had != model:
-        x.lab.say("info", f"putting {had} back on {name}")
-        lab_pool._reload(x.lab, n, prefs, name, had)
-    elif not had:
-        x.call("POST", f"/api/nodes/{n['id']}/unload", {})
+    try:
+        x.ok("POST", f"/api/nodes/{n['id']}/load", {"name": model})
+        x.wait(f"{model} ready on {name}", ready, 900, 5)
+        res = x.v1("/v1/chat/completions", {"model": model, "max_tokens": 512, "messages": [{"role": "user", "content": "Say ok"}]})
+        assert res.get("choices"), res
+    finally:  # also when the load or the answer failed
+        if had and had != model:
+            x.lab.say("info", f"putting {had} back on {name}")
+            lab_pool._reload(x.lab, n, prefs, name, had)
+        elif not had:
+            x.call("POST", f"/api/nodes/{n['id']}/unload", {})

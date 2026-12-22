@@ -33,6 +33,8 @@ async def main():
             await pg.fill("#react-note-text", "too chatty"); await pg.screenshot(path=S + f"note-{scheme}.png")
             await pg.click("[data-react-save]"); await idle(pg)
             assert await pg.locator(".sub button.react").inner_text() == "👎", "reaction shown"
+            note = await pg.evaluate("() => fetch('/api/chats/' + chatCur.id).then((r) => r.json()).then((c) => c.messages.map((m) => m.react_note || '').join(''))")
+            assert note == "too chatty", f"the note is saved: {note!r}"
             await pg.click(".sub button.react"); await idle(pg)
             assert await pg.locator(".sub button.react").count() == 0, "cleared"
             await ctx.close()

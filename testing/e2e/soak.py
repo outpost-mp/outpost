@@ -8,9 +8,10 @@ Uses only the HTTP API (no browser). A Claude-planned task does not resume on
 its own after a controller restart (a restart never spends money by itself),
 so the script presses Resume the way a user would.
 """
-import http.cookiejar, json, os, random, signal, ssl, subprocess, sys, time, urllib.request
+import http.cookiejar, json, os, random, signal, ssl, sys, time, urllib.request
 
-E = os.environ.get("OUTPOST_E2E_DIR", os.path.join(os.path.dirname(__file__), "run"))
+E = os.path.abspath(os.environ.setdefault("OUTPOST_E2E_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "run")))
+from chaos import pids, start  # only the rig's own processes, started again with the rig's environment
 U = "https://127.0.0.1:18460"
 N = int(os.environ.get("SOAK_TASKS", "8"))
 rnd = random.Random(int(os.environ.get("SOAK_SEED", "1")))
@@ -37,21 +38,6 @@ def wait_up(timeout=60):
     sys.exit("controller did not come back")
 
 
-def pids(role):
-    out = []
-    for p in os.listdir("/proc"):
-        if not p.isdigit():
-            continue
-        try:
-            cmd = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
-        except OSError:
-            continue
-        if len(cmd) > 1 and cmd[0].endswith(b"/outpost") or (cmd and cmd[0] == b"./outpost"):
-            if len(cmd) > 1 and cmd[1] == role.encode():
-                out.append(int(p))
-    return out
-
-
 def restart(role):
     for p in pids(role):
         os.kill(p, signal.SIGTERM)
@@ -59,14 +45,9 @@ def restart(role):
         if not pids(role):
             break
         time.sleep(0.25)
-    if role == "controller":
-        args = ["./outpost", "controller", "--listen", "127.0.0.1:18460", "--advertise", U, "--data", os.path.join(E, "ctl")]
-        log = "ctl.log"
     else:
-        args = ["./outpost", "node", "--data", os.path.join(E, "node")]
-        log = "node.log"
-    subprocess.Popen(args, cwd=E, stdout=open(os.path.join(E, log), "a"), stderr=subprocess.STDOUT,
-                     start_new_session=True, env=dict(os.environ, OUTPOST_ANTHROPIC_URL="http://127.0.0.1:18700"))
+        sys.exit(f"the {role} did not stop within 15 s")
+    start(role)
     if role == "controller":
         wait_up()
 

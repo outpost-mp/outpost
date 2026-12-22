@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 )
 
 // Per-user data (1.0.0). Tasks, chats, projects, saved tasks, Artifacts, groups, pictures, 3D models and memory each
@@ -27,13 +26,11 @@ func owns(uid, owner string) bool { return ownerID(owner) == ownerID(uid) }
 func (c *Controller) identify(r *http.Request) *User {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if ck, err := r.Cookie("outpost_session"); err == nil {
-		if exp, found := c.sessions[ck.Value]; found && time.Now().Before(exp) {
-			// As authWith does: a session whose account is gone or disabled counts for nothing, and the
-			// token (if any) is what the handler will go by. The gate must judge the same caller.
-			if u := c.sessionUserLocked(ck.Value); u != nil {
-				return u
-			}
+	if k, found := c.liveSessionLocked(r); found {
+		// As authWith does: a session whose account is gone or disabled counts for nothing, and the
+		// token (if any) is what the handler will go by. The gate must judge the same caller.
+		if u := c.sessionUserLocked(k); u != nil {
+			return u
 		}
 	}
 	if i := c.bearerAPIToken(r); i >= 0 {
@@ -78,8 +75,18 @@ var userAny = map[string]bool{
 	"POST /api/tryouts": true, "GET /api/tryouts/{id}": true, "DELETE /api/tryouts/{id}": true, "POST /api/compare": true, "GET /api/compare/{id}": true, "DELETE /api/compare/{id}": true,
 }
 
+// adminOwned are routes under an owned item that still change the whole cluster, so only an admin may call them
+// whoever owns the item. Publishing a task's build outputs replaces the stored Outpost release that every node and
+// the controller update to, and that new nodes install.
+var adminOwned = map[string]bool{
+	"POST /api/tasks/{id}/publish": true,
+}
+
 // scopeRule says who may call a route pattern such as "GET /api/tasks/{id}/file".
 func scopeRule(pattern string) scope {
+	if adminOwned[pattern] {
+		return scope{kind: scopeAdmin}
+	}
 	if userAny[pattern] {
 		return scope{kind: scopeAny}
 	}

@@ -82,6 +82,8 @@ type codeRunner struct {
 	// skillIn are the extra files of the skills this answer loaded, under skills/<name>/, so a program can
 	// import a skill's script (office.py) instead of copying it into the code (set before each run).
 	skillIn []FileEntry
+	// noWeb keeps the web tools out of the run toolset: set for a chat an MCP tool started (chatAnswer).
+	noWeb bool
 	// stub (tests) runs the code instead of a node: Python only, on node "stub".
 	stub func(lang, code string) (*ExecOutput, map[string][]byte, error)
 	// confinedOnly: this answer holds text from outside (a web page, a search), so programs only run on a
@@ -359,7 +361,9 @@ func (r *codeRunner) report(run *CodeRun, out *ExecOutput, res *JobResult, node 
 	if res != nil {
 		var blobs bool
 		for _, f := range res.Files {
-			name := path.Base(f.Path)
+			// The name comes from a node: cleaned before it is used in a path (a backslash is a folder
+			// separator when the controller runs on Windows) or shown.
+			name := runFileName(path.Base(f.Path))
 			if name == ".keep" {
 				continue
 			}
@@ -641,7 +645,7 @@ func (c *Controller) answerWithRun(ctx context.Context, infer inferFn, model str
 	if smallModel(model) {
 		return nil, say("Code was not run: this model is too small to call tools reliably."), false, nil
 	}
-	out, st, err := c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, chatToolset{web: c.chatToolsOn(), run: run, runTool: tool})
+	out, st, err := c.chatWithToolset(ctx, infer, hist, ctxTok, maxOut, chatToolset{web: c.chatToolsOn() && !run.noWeb, run: run, runTool: tool})
 	if errors.Is(err, errAgentUnsupported) {
 		return nil, say("Code was not run: this model or its server cannot call tools."), false, nil
 	}

@@ -240,27 +240,78 @@ type tplRunView struct {
 	Seconds int    `json:"seconds,omitempty"` // from start to end, or to now while it works
 }
 
-func (c *Controller) templateViewsLocked() []templateView {
+// tplTaskSnap is what a saved task's view needs from one of its tasks.
+type tplTaskSnap struct {
+	Status  string
+	Created time.Time
+	Ended   *time.Time
+}
+
+// templateTaskSnaps reads the status and times of every task a saved task names. A task's lock
+// must never be taken while c.mu is held (task code holds t.mu and then takes c.mu, in
+// c.nodeLabel for one, so the two orders together hang the controller): the task pointers are
+// collected under c.mu, and each task is read under its own lock after c.mu is released.
+// c.mu must not be held.
+func (c *Controller) templateTaskSnaps() map[string]tplTaskSnap {
+	c.mu.Lock()
+	tasks := map[string]*Task{}
+	note := func(id string) {
+		if id == "" {
+			return
+		}
+		if tk := c.tasks[id]; tk != nil {
+			tasks[id] = tk
+		}
+	}
+	for _, t := range c.templates {
+		note(t.LastTask)
+		for _, r := range t.Runs {
+			note(r.Task)
+		}
+	}
+	c.mu.Unlock()
+	snaps := make(map[string]tplTaskSnap, len(tasks))
+	for id, tk := range tasks {
+		tk.mu.Lock()
+		sn := tplTaskSnap{Status: tk.Status, Created: tk.Created}
+		if tk.Ended != nil {
+			e := *tk.Ended
+			sn.Ended = &e
+		}
+		tk.mu.Unlock()
+		snaps[id] = sn
+	}
+	return snaps
+}
+
+// templateViewsJSON is the saved tasks with their runs' status, encoded. The views point at live
+// records, so they are encoded while c.mu is held. c.mu must not be held.
+func (c *Controller) templateViewsJSON(uid string) ([]byte, error) {
+	snaps := c.templateTaskSnaps()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return json.Marshal(filterTemplates(c.templateViewsLocked(snaps), uid))
+}
+
+// templateViewsLocked builds the views from snaps (templateTaskSnaps, taken just before c.mu).
+// A task that is not in snaps (deleted, or started in the moment between the two) has no status.
+func (c *Controller) templateViewsLocked(snaps map[string]tplTaskSnap) []templateView {
 	out := make([]templateView, 0, len(c.templates))
 	now := time.Now()
 	for _, t := range c.templates {
 		v := templateView{Template: t}
-		if tk := c.tasks[t.LastTask]; tk != nil {
-			tk.mu.Lock()
-			v.LastStatus = tk.Status
-			tk.mu.Unlock()
+		if sn, ok := snaps[t.LastTask]; ok && c.tasks[t.LastTask] != nil {
+			v.LastStatus = sn.Status
 		}
 		for _, r := range t.Runs {
 			rv := tplRunView{TplRun: r}
-			if tk := c.tasks[r.Task]; tk != nil && r.Task != "" {
-				tk.mu.Lock()
-				rv.Status = tk.Status
+			if sn, ok := snaps[r.Task]; ok && r.Task != "" && c.tasks[r.Task] != nil {
+				rv.Status = sn.Status
 				end := now
-				if tk.Ended != nil {
-					end = *tk.Ended
+				if sn.Ended != nil {
+					end = *sn.Ended
 				}
-				rv.Seconds = int(end.Sub(tk.Created).Seconds())
-				tk.mu.Unlock()
+				rv.Seconds = int(end.Sub(sn.Created).Seconds())
 			}
 			v.Runs = append(v.Runs, rv)
 		}
@@ -293,9 +344,12 @@ func (c *Controller) scheduleAllowed(req createReq, owner string) error {
 
 func (c *Controller) templateRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/templates", c.auth(func(w http.ResponseWriter, r *http.Request) {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		writeJSON(w, 200, filterTemplates(c.templateViewsLocked(), c.me(r).ID))
+		b, err := c.templateViewsJSON(c.me(r).ID)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		writeBytesGzip(w, r, 200, b)
 	}))
 	mux.HandleFunc("POST /api/templates", c.auth(c.handleNewTemplate))
 	mux.HandleFunc("POST /api/templates/{id}", c.auth(c.handleEditTemplate))

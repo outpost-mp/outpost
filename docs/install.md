@@ -102,7 +102,8 @@ are stored on the controller only. A node runs each job in its own folder under 
 folder and deletes it when the job ends. When a job collected a file over 1 MB, the folder stays only
 until the controller has fetched that file; a cancelled, timed-out or failed-build job's folder is
 deleted straight away, and anything left behind (for example after a controller restart) is deleted
-after 30 minutes, at node start, or after a minute without the controller. What stays on a node is
+after 30 minutes, at node start, or after a minute without the controller. The folder of a command that
+is still running is never deleted, however long it runs. What stays on a node is
 models, llama.cpp and stable-diffusion builds, toolchains Outpost installed, the Outpost binary, its
 settings and logs, and the clean package cache described next.
 

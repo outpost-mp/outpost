@@ -1,11 +1,11 @@
 # Live preview: an HTML answer and a Mermaid answer show as cards; Open shows them in the
 # sandboxed panel (scripts run, network and cookies blocked), Code, versions, Save to project.
-import asyncio, os
+import asyncio, base64, os
 E = os.environ.get("OUTPOST_E2E_DIR", ".") + "/"
 S = E + "shots/preview/"
 os.makedirs(S, exist_ok=True)
 from playwright.async_api import async_playwright
-from pwlaunch import launch, console_noise
+from pwlaunch import launch, console_noise, BROWSER
 U = "https://127.0.0.1:18460"
 pw = open(E + "pw.txt").read().strip()
 
@@ -19,6 +19,7 @@ PAGE = """Here you go:
 document.getElementById('t').textContent = '24:59';
 fetch('/api/state').then(() => net.textContent = 'NETWORK OPEN', () => net.textContent = 'network blocked');
 try { document.cookie; ck.textContent = 'COOKIES READABLE'; } catch (e) { ck.textContent = 'cookies blocked'; }
+let n = 0; const tell = setInterval(() => { parent.postMessage({pvTest: [t.textContent, net.textContent, ck.textContent]}, '*'); if (++n > 40) clearInterval(tell); }, 250);
 </script></body></html>
 ```"""
 DIAGRAM = """```mermaid
@@ -29,14 +30,30 @@ graph LR
 ```"""
 
 async def pvframe(pg):
-    # the preview iframe's own document once it loaded; Firefox's frame_locator can stay on the
-    # about:blank it starts with, so find the frame each time instead
+    # the preview iframe's own document once it loaded
     for _ in range(150):
         h = await pg.query_selector("#pv-frame")
         f = h and await h.content_frame()
         if f and "/preview/frame" in f.url: return f
         await pg.wait_for_timeout(100)
     raise AssertionError("the preview frame never loaded")
+
+DRAWN = """(b64) => new Promise((done) => { const im = new Image(); im.onload = () => {
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+  const m = 40, d = x.getImageData(m, m, im.width - 2 * m, im.height - 2 * m).data; let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - d[d.length - 4]) > 25) n++;
+  done(n); }; im.src = 'data:image/png;base64,' + b64; })"""
+
+async def diagram(pg):
+    if BROWSER != "firefox":
+        await (await pvframe(pg)).locator("svg").first.wait_for(timeout=20000); return
+    # Playwright's Firefox loses this frame once a preview has written its own document, so count what is drawn instead.
+    n = 0
+    for _ in range(40):
+        n = await pg.evaluate(DRAWN, base64.b64encode(await pg.locator("#pv-frame").screenshot()).decode())
+        if n > 1000: return
+        await pg.wait_for_timeout(500)
+    raise AssertionError(f"no diagram drawn ({n} pixels)")
 
 async def idle(pg):
     await pg.wait_for_timeout(700)
@@ -60,11 +77,15 @@ async def main():
         await pg.fill("#chat-text", PAGE.replace("25:00", "50:00")); await pg.click("#chat-send"); await idle(pg)
         cards = await pg.locator(".pv-card").all_inner_texts()
         assert len(cards) == 2 and "pomodoro-timer.html" in cards[0] and "version 2" in cards[1], cards
+        await pg.evaluate("() => { window.addEventListener('message', (e) => { if (e.data && e.data.pvTest) window.pvSaid = e.data.pvTest; }); }")
         await pg.click(".pv-card >> nth=1 >> button")
-        fr = await pvframe(pg)
-        await fr.locator("#net").filter(has_text="blocked").wait_for(timeout=10000)
-        assert await fr.locator("#t").inner_text() == "24:59", "scripts run"
-        assert await fr.locator("#ck").inner_text() == "cookies blocked"
+        # The page itself says what it shows: Playwright's Firefox loses the frame once the preview writes its document.
+        said = []
+        for _ in range(100):
+            said = await pg.evaluate("() => window.pvSaid || []")
+            if len(said) == 3 and "checking" not in said[1]: break
+            await pg.wait_for_timeout(100)
+        assert said == ["24:59", "network blocked", "cookies blocked"], said
         assert await pg.eval_on_selector("#pv-ver", "s => s.selectedOptions[0].text") == "Version 2 of 2"
         await pg.screenshot(path=S + "html-light.png")
         await pg.click("#pv-tab-code"); await pg.wait_for_selector("#pv-code:not(.hidden)")
@@ -78,7 +99,7 @@ async def main():
         await pg.emulate_media(color_scheme="dark")
         await pg.fill("#chat-text", DIAGRAM); await pg.click("#chat-send"); await idle(pg)
         await pg.click(".pv-card:has-text('diagram.mmd') >> button")
-        await (await pvframe(pg)).locator("svg").first.wait_for(timeout=20000)
+        await diagram(pg)
         await pg.wait_for_timeout(500)
         await pg.screenshot(path=S + "mermaid-dark.png")
         await pg.click("#pv-x")

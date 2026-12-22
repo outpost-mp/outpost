@@ -171,7 +171,8 @@ the built-in node on the controller never sleeps.
   node's details say why and it stays awake. Turn Wake-on-LAN on in the firmware setup and with
   `ethtool -s <card> wol g` (most systems need that made permanent in the network configuration).
 - The controller has to agree, and stops sending the node work in the same step. It says no while it has a
-  job, a call, an update, a speed test, a pool or a model copy involving the node, and while the node's
+  job, a call, an update, a speed test, a pool or a model copy on the node, while another node is copying a
+  model from it, and while the node's
   model is the only one filling a role set to *Always ready* (set the role to *On demand* to let that node
   sleep). The last connected node with commands on also stays awake: tests, Run code and 3D renders need
   one, and nothing wakes a node for a command. To let every node sleep, turn commands off where you do not

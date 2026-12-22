@@ -1,6 +1,6 @@
 ---
 title: Reboot survival and clean install on the Windows and macOS lab runners
-status: Built (this PR); not yet run on either runner
+status: Built; update passed on both runners, clean install and reboot passed on Windows (2026-12-22); Mac restart not run
 size: M
 stages: update
 manual: The reboot and clean-install stages run only on the Gitea Windows and macOS runners that are also lab nodes (.gitea/workflows/lab-windows.yml, lab-macos.yml); proved by the first runs there
@@ -11,4 +11,6 @@ manual: The reboot and clean-install stages run only on the Gitea Windows and ma
 
 **macOS** (`.gitea/workflows/lab-macos.yml`): the runner is a standard account on purpose and cannot restart the Mac or install as root. `prereboot` notes the node, a person restarts the Mac, `afterreboot` checks as above with `check_macos.py` failing unless the node's LaunchDaemon started at boot. The nightly node check now also reports whether the node started at the last boot, so any restart of the Mac (macOS update, power cut) is checked the next night. A clean install on the Mac stays a hand test.
 
-Untested: both workflows and scripts have only been through Python and YAML parsers on Linux; the Windows clean-install path (uninstall as SYSTEM, the paste run as SYSTEM, restore) and Gitea picking up the afterreboot run after a restart have not run on a real runner. Not covered: tray, per-user (`--no-service`) node, Mac clean install.
+First runs (2026-12-22, nodes 1.5.9-dev.250 to 1.5.11-dev.300, controller 1.5.10-dev.290): `update` passed on both runners (update, roll back, update again); on Windows `install` passed with the original node put back, and `reboot` then `afterreboot` brought the same node back by itself. Two script faults showed and were fixed after: Windows cuts the computer name to 15 characters, so the default node name was not found (`testing/lab_update.py` now matches the cut name when exactly one node fits), and "started before anyone signed in" counted Windows' own display accounts as a sign-in.
+
+Untested: those two fixes on the real runner; model files and model reload on Windows (that node has no models); the Mac `prereboot` and `afterreboot` stages. Not covered: tray, per-user (`--no-service`) node, Mac clean install.

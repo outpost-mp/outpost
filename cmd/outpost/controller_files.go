@@ -645,6 +645,12 @@ func copyToTemp(src, dir string) (string, error) {
 }
 
 func (c *Controller) handlePublishArtifacts(w http.ResponseWriter, r *http.Request) {
+	// A stored release is what every node and the controller update to, so only an admin publishes one, whoever
+	// owns the task (scopeRule says the same; this holds if the route is ever reached another way).
+	if !c.me(r).isAdmin() {
+		writeJSON(w, 403, map[string]string{"error": "only an admin can do this"})
+		return
+	}
 	t := c.getTask(r.PathValue("id"))
 	if t == nil {
 		writeJSON(w, 404, map[string]string{"error": "no such task"})

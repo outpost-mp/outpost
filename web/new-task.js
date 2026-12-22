@@ -214,7 +214,10 @@ async function templateAction(act, id) {
 function openTaskForm(q, then) {
   q = q || {};
   const dest = q.project && projects.some((p) => p.id === q.project) ? '#/projects/' + q.project : '#/chat';
+  const until = Date.now() + 5000;
   const fill = () => {
+    // A project's page opens its conversation once the list has arrived, and that puts the switch back to Ask.
+    if (dest !== '#/chat' && location.hash === dest && chatProject !== q.project && Date.now() < until) { setTimeout(fill, 50); return; }
     if (!chatProject && chatCur) chatNew(); // a fresh plain chat; a project page keeps its conversation
     pjModeSet('task', true);
     const missed = ntFill(q);

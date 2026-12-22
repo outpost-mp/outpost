@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -294,5 +297,90 @@ func TestBrowseBlocksNumericLANRequests(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("blocked request missing from failed requests: %v", res.FailedRequests)
+	}
+}
+
+// SB-3: a browse run the node cancels (or that runs out of time) gets a signal to the driver
+// only. The driver must stop the app and the browser it started before it leaves.
+func TestBrowseDriverStopsAppAndBrowserWhenCancelled(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc to see whether the processes are gone")
+	}
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})) // "the app answers"
+	defer app.Close()
+	dir := t.TempDir()
+	// Stand-ins that note their process id and then stay, as a dev server and a browser would.
+	chrome := filepath.Join(dir, "fake-chrome")
+	if err := os.WriteFile(chrome, []byte("#!/bin/sh\necho $$ > browser.pid\nexec sleep 300\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe, _ := os.Executable()
+	cmd := exec.CommandContext(context.Background(), exe, "browse-driver", "--chrome", chrome, "--target", app.URL+"/",
+		"--start", "echo $$ > app.pid; exec sleep 300", "--wait-url", app.URL+"/")
+	cmd.Dir = dir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	setProcGroup(cmd) // as the node starts it; Cancel signals this group only
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	pidOf := func(name string) int {
+		b, _ := os.ReadFile(filepath.Join(dir, name))
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		return pid
+	}
+	running := func(pid int) bool { // gone, or ended and only waiting to be collected
+		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			return false
+		}
+		f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+		return len(f) > 0 && f[0] != "Z" && f[0] != "X"
+	}
+	t.Cleanup(func() { // whatever the outcome, leave nothing behind
+		killProcGroup(cmd)
+		for _, name := range []string{"app.pid", "browser.pid"} {
+			if p, err := os.FindProcess(pidOf(name)); err == nil && pidOf(name) > 0 {
+				_ = p.Kill()
+			}
+		}
+	})
+	deadline := time.Now().Add(20 * time.Second)
+	for pidOf("app.pid") == 0 || pidOf("browser.pid") == 0 {
+		select {
+		case <-exited:
+			t.Fatalf("the driver ended before it started both: %s", stderr.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the driver did not start the app and the browser: %s", stderr.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	appPID, browserPID := pidOf("app.pid"), pidOf("browser.pid")
+	if !running(appPID) || !running(browserPID) {
+		t.Fatal("test set-up: the stand-ins are not running")
+	}
+	if err := cmd.Cancel(); err != nil { // what the node does on a cancel or a time limit
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the driver did not stop on the signal")
+	}
+	for i := 0; i < 100 && (running(appPID) || running(browserPID)); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if running(appPID) {
+		t.Error("the app the driver started is still running after the run was cancelled")
+	}
+	if running(browserPID) {
+		t.Error("the browser the driver started is still running after the run was cancelled")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".browse-profile")); err == nil {
+		t.Error("the browser profile was left in the job folder")
 	}
 }

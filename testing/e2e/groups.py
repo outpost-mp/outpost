@@ -96,13 +96,11 @@ async def main():
         await menu.locator("[data-ctx=group]").click(); await sub.wait_for(state="visible")
         await sub.locator("[data-mv='']").click()
         try:
-            await pg.wait_for_selector(f".gsec[data-gsec=''] .side-task[data-task='{t2}']", timeout=8000)
+            await pg.wait_for_selector(f".gsec[data-gsec=''] .side-task[data-task='{t2}']", timeout=30000)
         except Exception:
-            # Seen about one run in three on a fresh rig, never when run again: the row did not come back to "No group" within
-            # 30 s. One retry through the API keeps the rest of the script useful; the retry is printed so the flake stays visible.
-            print("groups: take-out from the fold-out did not show; retrying through the API (known flake)")
-            await pg.evaluate(POST, [f"/api/tasks/{t2}/meta", {"group": ""}])
-            await pg.reload(); await pg.wait_for_selector(f".gsec[data-gsec=''] .side-task[data-task='{t2}']")
+            # Until 2026-12-22 this was retried through the API and passed: seen about one run in three on a fresh rig then.
+            saved = (await pg.evaluate(GET, f"/api/tasks/{t2}")).get("group_id")
+            raise AssertionError(f"Remove from group did not take the task out: the controller has group {saved!r}; toast {await pg.evaluate("document.querySelector('#toast')?.textContent")!r}")
 
         # Right-click a chat: its menu has Move to group too; "New group…" creates and moves
         await pg.click(f".side-chat[data-chat='{c1}']", button="right")

@@ -3,8 +3,9 @@ name: Promote dev to main
 # Pull requests merge into `dev`. Every push to dev is built as a prerelease (build-branch.yml) that nodes
 # can follow in the Updates tab. Once a night this workflow moves `main` up to the NEWEST dev commit that is ready,
 # which is what makes a stable release for everyone else (build.yml publishes it and signs the checksums). dev is
-# rarely quiet (a new push cancels the CI run before it), so dev's newest commit itself is often not ready; the run
-# then walks back along dev to the newest commit that is. A commit is ready when:
+# rarely quiet (a run started on dev always finishes, but pushes that arrive while it runs are skipped except the
+# newest, see ci.yml), so dev's newest commit itself is often not ready; the run then walks back along dev to the
+# newest commit that is. A commit is ready when:
 #   - main is an ancestor of it (a fast-forward, nothing is rewritten);
 #   - the CI workflow (ci.yml, not another workflow with a job of the same name) ran on it, its newest run finished, and
 #     its jobs check, race and staticcheck succeeded (vulncheck is informational and not required);
@@ -115,7 +116,7 @@ jobs:
             RUNS=$(printf '%s' "$CI" | jq --arg c "$C" '[.[]|select(.head_sha==$c)]|sort_by(.created_at)')
             # The newest run decides: an older success must not count while a newer run (a re-run, a hand start) is unfinished.
             RUN=$(printf '%s' "$RUNS" | jq -r 'last|select(.status=="completed")|.id // empty')
-            if [ -z "$RUN" ]; then echo "$S: no finished CI run of ci.yml (cancelled by a newer push, still running, or none)."; continue; fi
+            if [ -z "$RUN" ]; then echo "$S: no finished CI run of ci.yml (skipped for a newer push, still running, or none)."; continue; fi
             JOBS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[]' | jq -s '.')
             OK=yes
             for need in check race staticcheck; do

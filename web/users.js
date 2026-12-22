@@ -31,7 +31,7 @@ function renderUsers() {
       <td class="us-act">${self ? '<a class="link-btn" href="#/settings" title="Change your own password under Security">Change password in Settings</a>' : `<button class="small" data-us="invite" title="Make a one-time link to set a new password">${u.pending ? 'New link' : 'Reset password'}</button>
         <button class="small${u.disabled ? '' : ' danger'}" data-us="disable">${u.disabled ? 'Enable' : 'Disable'}</button>`}</td></tr>`;
   }).join('');
-  setHTML('us-list', `<table class="us-table"><thead><tr><th>Name</th><th>Role</th><th>Paid cloud models</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>${rows}</tbody></table>`);
+  setHTML('us-list', `<table class="us-table"><thead><tr><th>Name</th><th>Role</th><th>Paid cloud models</th><th>Status</th><th>Last sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows}</tbody></table>`);
 }
 
 function usShowInvite(name, path, expires) {

@@ -529,7 +529,11 @@ func taskResultZip(t *Task) (path, name string, err error) {
 	zp := filepath.Join(t.dir, "result.zip")
 	if _, err := os.Stat(zp); err != nil {
 		if err := zipDir(t.repoDir(), zp); err != nil {
-			return "", "", err
+			// Another download may have put its zip in place first (on Windows the rename over a
+			// file that is being served fails): that one is complete, so use it.
+			if _, serr := os.Stat(zp); serr != nil {
+				return "", "", err
+			}
 		}
 	}
 	t.mu.Lock()
@@ -558,12 +562,15 @@ func slug(s string) string {
 	return out
 }
 
+// zipDir zips the regular files under src into dst. It writes a temporary file of its own beside dst
+// and renames it into place, so two calls for the same dst at once (two downloads) cannot write into
+// each other's file: dst is always one call's complete zip.
 func zipDir(src, dst string) error {
-	tmp := dst + ".tmp"
-	f, err := os.Create(tmp)
+	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.tmp")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
 	zw := zip.NewWriter(f)
 	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() && d.Name() == ".git" {
@@ -596,7 +603,11 @@ func zipDir(src, dst string) error {
 		os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, dst)
+	if err := os.Rename(tmp, dst); err != nil {
+		os.Remove(tmp) // each zip has a name of its own now, so a failed rename would leave one behind every time
+		return err
+	}
+	return nil
 }
 
 func (c *Controller) handleApproveTask(w http.ResponseWriter, r *http.Request) {
@@ -822,9 +833,9 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]string{"error": "no such task"})
 		return
 	}
-	if req.Planner != "" && t != nil {
+	if req.Planner != "" {
 		t.mu.Lock()
-		orModel := t.ORModel
+		orModel, owner := t.ORModel, t.Owner
 		t.mu.Unlock()
 		if orModel == "" {
 			c.mu.Lock()
@@ -835,21 +846,35 @@ func (c *Controller) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
 		}
-	}
-	t.mu.Lock()
-	if req.CapUSD > 0 {
-		t.CapUSD = req.CapUSD
-	}
-	if req.Planner != "" {
-		t.Planner = req.Planner
-		if req.Planner == "openrouter" && t.ORModel == "" {
-			c.mu.Lock()
-			t.ORModel = c.settings.OpenRouterModel
-			c.mu.Unlock()
+		// The same rule as a new task: a paid planner needs the permission, for the person asking and for
+		// the task's owner (whose task spends).
+		if isCloudPlanner(req.Planner) && !(c.userMayPay(c.me(r).ID) && c.userMayPay(owner)) {
+			writeJSON(w, 403, map[string]string{"error": "you do not have permission to use paid cloud models; pick a planner on your nodes, or ask an admin"})
+			return
 		}
 	}
+	var defaultOR string
+	if req.Planner == "openrouter" {
+		c.mu.Lock()
+		defaultOR = c.settings.OpenRouterModel
+		c.mu.Unlock()
+	}
+	t.mu.Lock()
 	status, from, ch := t.Status, t.PausedFrom, t.resume
-	t.saveLocked()
+	switch status {
+	case "paused_cap", "interrupted", "failed":
+		// The cap and the planner change only when the task really resumes: a refused request changes nothing.
+		if req.CapUSD > 0 {
+			t.CapUSD = req.CapUSD
+		}
+		if req.Planner != "" {
+			t.Planner = req.Planner
+			if req.Planner == "openrouter" && t.ORModel == "" {
+				t.ORModel = defaultOR
+			}
+		}
+		t.saveLocked()
+	}
 	t.mu.Unlock()
 	switch status {
 	case "paused_cap":

@@ -42,6 +42,12 @@ on:
       rows:
         description: "For the features stage: only these roadmap rows or item slugs, comma-separated (e.g. lab-live-feature-runs); empty = all"
         default: ""
+      prompt_models:
+        description: "For the features stage, prompts tier: only these loaded models, comma-separated ids as /v1/models lists them; empty = every loaded chat model (5 models take about 4 hours; the runner may stop a job sooner than this file's limit, 3 hours is its usual default)"
+        default: ""
+      prompt_checks:
+        description: "For the features stage, prompts tier: only these checks, comma-separated from tools, memory, review, worker, edit, planner; empty = all (planner is most of the time)"
+        default: ""
       load_node:
         description: "For the features stage, cluster tier, and the share stage: node to load a model on, then restore"
         default: ""
@@ -99,6 +105,8 @@ jobs:
           OUTPOST_LAB_STAGES: ${{ github.event.inputs.stages || 'smoke,inspect,features' }}
           OUTPOST_LAB_TIERS: ${{ github.event.inputs.tiers || 'read,account' }}
           OUTPOST_LAB_ROWS: ${{ github.event.inputs.rows }}
+          OUTPOST_LAB_PROMPT_MODELS: ${{ github.event.inputs.prompt_models }}
+          OUTPOST_LAB_PROMPT_CHECKS: ${{ github.event.inputs.prompt_checks }}
           OUTPOST_LAB_PASSWORD: ${{ github.event.inputs.cluster == 'lab2' && secrets.OUTPOST_LAB2_PASSWORD || github.event.inputs.cluster != 'lab2' && secrets.OUTPOST_LAB_PASSWORD || '' }}
           OUTPOST_LAB_LOAD_NODE: ${{ github.event.inputs.load_node }}
           OUTPOST_LAB_LOAD_MODEL: ${{ github.event.inputs.load_model }}

@@ -47,8 +47,9 @@ async def main():
         await pg.click(".bubble-col [aria-label='Previous version']"); await idle(pg)
         assert "RFC 3339 time and keep the zone" in await pg.inner_text("#chat-msgs"), "first version back"
         # Chats search by message text.
-        await pg.fill("#sf-q", "zone"); await pg.wait_for_timeout(900)
-        assert await pg.locator("#side-tasks .side-chat").count() >= 1, "the sidebar search finds the chat"
+        cid = pg.url.rsplit("/", 1)[1]
+        await pg.fill("#sf-q", "zzz-no-such-words"); await pg.locator(f"#side-tasks .side-chat[data-chat='{cid}']").wait_for(state="detached", timeout=10000)
+        await pg.fill("#sf-q", "zone"); await pg.locator(f"#side-tasks .side-chat[data-chat='{cid}']").wait_for(timeout=10000)  # the sidebar search finds the chat
         await pg.screenshot(path=S + "search-light.png")
         await pg.fill("#sf-q", ""); await pg.wait_for_timeout(500)
         # Branch.
@@ -66,6 +67,7 @@ async def main():
         await login(pg)
         await pg.goto(before); await pg.wait_for_selector(".chat-acts"); await pg.wait_for_timeout(800)
         await pg.screenshot(path=S + "phone.png")
-        print("console errors:", errs or "none")
         await b.close()
+        assert not errs, errs
+        print("chatversions ok")
 asyncio.run(main())

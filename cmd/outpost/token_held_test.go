@@ -14,7 +14,7 @@ import (
 func TestHeldPlanNeedsSessionOrChosenToken(t *testing.T) {
 	c := chatController(t)
 	c.tasks = map[string]*Task{}
-	c.sessions = map[string]time.Time{"sess": time.Now().Add(time.Hour)}
+	c.sessions = map[sessKey]time.Time{sessionKey("sess"): time.Now().Add(time.Hour)}
 	c.apiTokens = []apiToken{
 		{ID: "old", Hash: hashAPIToken("old"), Scope: ""}, // a token from before the option
 		{ID: "yes", Hash: hashAPIToken("yes"), Scope: "", ApproveHeld: true},

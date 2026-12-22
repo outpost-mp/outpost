@@ -74,6 +74,20 @@ func (e *embedMgr) what() string {
 	return "embedding"
 }
 
+// modelName is the model the server is running with ("" when it is stopped): its files are open, so a
+// clean-up must keep them (protectedModels).
+func (e *embedMgr) modelName() string {
+	if e == nil {
+		return ""
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cmd == nil {
+		return ""
+	}
+	return e.model
+}
+
 func (e *embedMgr) stop() {
 	e.mu.Lock()
 	cmd, exited := e.cmd, e.exited
@@ -106,6 +120,7 @@ func (e *embedMgr) ensure(ctx context.Context, model string) (int, *ErrInfo) {
 	}
 	e.mu.Unlock()
 	e.stop()
+	defer e.n.markModelBusy(model)() // not deleted between finding its file and the server opening it
 	rt := e.n.currentRuntime()
 	if rt == nil {
 		return 0, errf("no_runtime", false, "llama.cpp is not installed on this node yet")

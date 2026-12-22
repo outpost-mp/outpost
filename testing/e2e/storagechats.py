@@ -19,6 +19,7 @@ import time
 for _ in range(120):   # the fake model must have finished answering: a chat that is answering is not cleared
     if not any(c["busy"] for c in call("/api/chats") if c["id"] in ids): break
     time.sleep(1)
+else: raise SystemExit("the two chats were still busy after 2 minutes")
 d = E + "ctl/chats/"
 for sub, name, size in [("-runs", "1-plot.png", 3_000_000), ("-images", "a.png", 800_000)]:
     os.makedirs(d + ids[0] + sub, exist_ok=True)
@@ -43,7 +44,7 @@ async def main():
             legend = await pg.inner_text("#st-legend")
             assert "Chat code files" in legend and "Chat images" in legend, legend
             await pg.click("#st-chats-btn"); await pg.wait_for_selector(".st-chat-row")
-            first = pg.locator(".st-chat-row").first
+            first = pg.locator(".st-chat-row", has=pg.locator(f"[data-st-del='{ids[0]}']"))
             assert "Plot the sales data" in await first.inner_text()
             assert "code files" in await first.inner_text()
             await pg.locator("#storage-card").scroll_into_view_if_needed()
@@ -61,13 +62,12 @@ async def main():
         await pg.locator(mine).wait_for(state="detached", timeout=10000)
         assert not os.path.exists(d + ids[0] + "-runs") and os.path.exists(d + ids[0] + "-images/a.png")
         await pg.screenshot(path=S + "cleared-dark-1440.png")
-        n = await pg.locator(".st-chat-row").count()
-        await pg.locator("[data-st-del]").last.click()
+        gone = f"[data-st-del='{ids[1]}']"
+        await pg.click(gone)
         await pg.click("#ask-yes")
-        for _ in range(40):
-            if await pg.locator(".st-chat-row").count() == n - 1: break
-            await pg.wait_for_timeout(250)
-        else: raise AssertionError("chat row not removed")
+        await pg.locator(gone).wait_for(state="detached", timeout=10000)
+        assert ids[1] not in [c["id"] for c in call("/api/chats")], "the chat is still there"
+        call("/api/chats/" + ids[0], method="DELETE")
         assert not errs, errs
         await b.close()
     print("storagechats ok")

@@ -28,7 +28,41 @@ import (
 	"time"
 )
 
-const relaunchExitCode = 75 // Windows: child asks its launcher to start the newest copy
+// relaunchExitCode is what a Windows child exits with to ask its launcher (or the service) to start the
+// newest copy. It must stay 75: the launcher is the installed outpost.exe, which can be many releases
+// older than the child it runs, and every launcher so far reads 75 as "start the newest copy".
+// A deliberate quit under a launcher therefore uses exitQuitService (76), never 75 (quitExitCode).
+const relaunchExitCode = 75
+
+// quitCode is quitExitCode for this process.
+func quitCode() int {
+	return quitExitCode(runtime.GOOS, os.Getenv("OUTPOST_CHILD") == "1", os.Getenv("OUTPOST_SERVICE") == "1")
+}
+
+// childExitAction is what a Windows launcher does when its child exits with code: "quit" (stop, the
+// person or a refused start asked for it), "relaunch" (start the newest copy) or "fail".
+func childExitAction(code int) string {
+	switch code {
+	case exitQuitService:
+		return "quit"
+	case relaunchExitCode:
+		return "relaunch"
+	case 0:
+		return "done"
+	}
+	return "fail"
+}
+
+// quitExitCode is the exit code for a deliberate stop that must not be followed by a restart.
+// Under a Windows launcher or the Windows service (child) it is exitQuitService, because 75 means
+// "relaunch" there; a launcher from before this rule logs 76 and exits without restarting.
+// Everywhere else it is exitQuit, which installed systemd units name in RestartPreventExitStatus.
+func quitExitCode(goos string, child, service bool) int {
+	if service || (goos == "windows" && child) {
+		return exitQuitService
+	}
+	return exitQuit
+}
 
 func platformKey(goos, goarch string) string { return goos + "-" + goarch }
 
@@ -255,6 +289,11 @@ func installedCopies(agentDir string) []agentCopy {
 		if v == "" || strings.ContainsAny(v, " /\\") {
 			continue
 		}
+		if strings.HasSuffix(v, ".tmp") {
+			// A half-written copy left by an earlier release (it copied to outpost-<version>.tmp). Without a
+			// file extension it looked like a version, and sorted above the real one.
+			continue
+		}
 		out = append(out, agentCopy{filepath.Join(agentDir, name), v})
 	}
 	sort.Slice(out, func(i, j int) bool { return compareVersions(out[i].version, out[j].version) > 0 })
@@ -350,10 +389,20 @@ func ensureSelfCopy(agentDir string) {
 	if os.MkdirAll(agentDir, 0o755) != nil {
 		return
 	}
-	dst := filepath.Join(agentDir, agentBinaryName(Version))
-	tmp := dst + ".tmp"
-	if copyFile(self, tmp, 0o755) == nil {
-		_ = os.Rename(tmp, dst)
+	copyIntoAgentDir(self, agentDir, agentBinaryName(Version))
+}
+
+// copyIntoAgentDir copies src to agentDir/name through a temporary file that no release lists as an
+// installed copy: its name does not start with "outpost-", which installedCopies has always required,
+// so a launcher from an older release ignores a leftover too. A failed copy is removed.
+func copyIntoAgentDir(src, agentDir, name string) {
+	tmp := filepath.Join(agentDir, ".selfcopy")
+	if err := copyFile(src, tmp, 0o755); err != nil {
+		os.Remove(tmp)
+		return
+	}
+	if err := os.Rename(tmp, filepath.Join(agentDir, name)); err != nil {
+		os.Remove(tmp)
 	}
 }
 
@@ -370,10 +419,7 @@ func adoptInstalledBinary(agentDir string) {
 			return
 		}
 	}
-	dst := filepath.Join(agentDir, agentBinaryName(version))
-	if copyFile(installedBinary, dst+".tmp", 0o755) == nil {
-		_ = os.Rename(dst+".tmp", dst)
-	}
+	copyIntoAgentDir(installedBinary, agentDir, agentBinaryName(version))
 }
 
 // previousVersion is the newest installed version older than the running one.

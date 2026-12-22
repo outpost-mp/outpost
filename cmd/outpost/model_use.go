@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -15,7 +16,8 @@ import (
 
 // Model "Last used" and the cluster-wide clean-up preview (survey 2026-12b idea 5).
 //
-// A model counts as used while a node reports it loaded in its heartbeat. The controller keeps the last
+// A model counts as used while a node reports it loaded in its heartbeat; a helper model (embedding, speech,
+// reranker, decision) runs in its own server and counts as used when a job for it succeeds. The controller keeps the last
 // such time per model and per node copy in model_use.json (saved every few minutes, so a crash loses at
 // most that much). Tracking began when this version first ran (Since): a model with no record counts as
 // used then (or when it was added, if later), so nothing looks unused the day after an update.
@@ -23,8 +25,12 @@ import (
 // The clean-up preview (GET /api/model-cleanup?days=N) lists copies not used for N days that can be
 // fetched again: node copies of models in the library that the controller stores or Hugging Face serves,
 // and the controller's copies of Hugging Face models. Pinned models, models loaded now or set to load after
-// a restart, and only copies are never listed. The dialog deletes through the routes that already exist
-// (a node's models/cleanup, a model's unstore); the node also refuses to delete what it is using.
+// a restart, and only copies are never listed. Helper models (isAuxName) are never listed either: their
+// servers start on demand, so "not loaded" says nothing about use. Nor is a node's copy while the model's
+// network folder is offline, and in Local-only mode only node copies of models the controller stores are
+// listed (Hugging Face cannot be reached, so every other copy may be the last one the cluster can get).
+// The dialog deletes through the routes that already exist (a node's models/cleanup, a model's unstore);
+// the node also refuses to delete what it is using (protectedModels).
 
 type modelUseStore struct {
 	mu     sync.Mutex
@@ -121,6 +127,26 @@ func (u *modelUseStore) forget(keep func(model string) bool) {
 	for _, m := range []map[string]time.Time{u.Nodes, u.Seen} {
 		for k := range m {
 			if !keep(k[strings.Index(k, "|")+1:]) { // node ids have no "|"
+				delete(m, k)
+				u.dirty = true
+			}
+		}
+	}
+}
+
+// holds drops the times of node's copies that are not in models, the list the node just sent: a copy that
+// comes back later is new, and must not inherit the age of the one that was deleted.
+func (u *modelUseStore) holds(node string, models []ModelInfo) {
+	have := map[string]bool{}
+	for _, m := range models {
+		have[m.Name] = true
+	}
+	pre := node + "|"
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, m := range []map[string]time.Time{u.Nodes, u.Seen} {
+		for k := range m {
+			if strings.HasPrefix(k, pre) && !have[k[len(pre):]] {
 				delete(m, k)
 				u.dirty = true
 			}
@@ -231,13 +257,85 @@ func (c *Controller) handleModelCleanupPreview(w http.ResponseWriter, r *http.Re
 	writeJSON(w, 200, map[string]any{"places": places, "others": other, "since": u.since()})
 }
 
+// handleModelCleanupRun deletes the copies picked in the Clean up dialog. The list a browser holds can be
+// minutes old (Local-only switched on since, a network folder gone offline, a model loaded or pinned), so
+// the preview is worked out again here and a pick that is no longer in it is skipped, not deleted.
+func (c *Controller) handleModelCleanupRun(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Days  int `json:"days"`
+		Picks []struct {
+			Place string `json:"place"` // node id; empty for the controller's own copy
+			Name  string `json:"name"`
+		} `json:"picks"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil || len(req.Picks) == 0 {
+		writeJSON(w, 400, map[string]string{"error": "nothing selected"})
+		return
+	}
+	if !cleanupDays[req.Days] {
+		writeJSON(w, 400, map[string]string{"error": "days must be 7, 14, 30 or 90"})
+		return
+	}
+	places, _ := c.modelCleanupPreview(time.Now().Add(-time.Duration(req.Days)*24*time.Hour), c.useStore())
+	offered, placeName := map[[2]string]bool{}, map[string]string{}
+	for _, p := range places {
+		placeName[p.ID] = p.Name
+		for _, it := range p.Items {
+			offered[[2]string{p.ID, it.Name}] = true
+		}
+	}
+	byNode, order := map[string][]string{}, []string{}
+	skipped, deleted := []string{}, 0
+	for _, pk := range req.Picks {
+		if !offered[[2]string{pk.Place, pk.Name}] {
+			skipped = append(skipped, pk.Name+": no longer on the list (in use, pinned, or the only copy that can be reached)")
+			continue
+		}
+		if pk.Place != "" {
+			if byNode[pk.Place] == nil {
+				order = append(order, pk.Place)
+			}
+			byNode[pk.Place] = append(byNode[pk.Place], pk.Name)
+			continue
+		}
+		c.mu.Lock()
+		why := c.transferBusyLocked(pk.Name, false)
+		c.mu.Unlock()
+		if why != "" {
+			skipped = append(skipped, pk.Name+": the controller's copy stays for now: "+why)
+			continue
+		}
+		if err := c.unstoreModel(pk.Name); err != nil {
+			skipped = append(skipped, pk.Name+": "+err.Error())
+			continue
+		}
+		deleted++
+	}
+	for _, id := range order {
+		c.mu.Lock()
+		nc := c.conns[id]
+		c.mu.Unlock()
+		err := errors.New("node is offline")
+		if nc != nil {
+			err = nc.send("model.cleanup", ModelCleanup{Names: byNode[id]})
+		}
+		if err != nil {
+			skipped = append(skipped, placeName[id]+": "+err.Error())
+			continue
+		}
+		deleted += len(byNode[id])
+	}
+	writeJSON(w, 200, map[string]any{"deleted": deleted, "skipped": skipped})
+}
+
 // modelCleanupPreview lists, per place, the copies not used since cutoff that may be deleted. others counts
 // the online nodes with nothing to offer.
 func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]cleanupPlace, int) {
 	since := u.since()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	loaded := map[string]bool{} // loaded or set to load somewhere: the controller's copy is kept too
+	localOnly := c.settings.LocalOnly // nothing can be downloaded again: only the controller's own copies count as a source
+	loaded := map[string]bool{}       // loaded or set to load somewhere: the controller's copy is kept too
 	for id, n := range c.nodes {
 		if hb := c.lastHB[id]; hb != nil && hb.LoadedModel != "" {
 			loaded[hb.LoadedModel] = true
@@ -266,6 +364,9 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 		// Only a Hugging Face model's controller copy can be freed: the library keeps it and nodes download it.
 		if m.Storage != "controller" || m.Source != "" || m.Share != "" || m.Repo == "" || m.Status != "ready" || m.Pinned || loaded[m.Name] {
 			continue
+		}
+		if localOnly || isAuxName(m.Name) {
+			continue // Local-only: Hugging Face cannot serve it again (as freeControllerCopy). Helper models: see the top of the file.
 		}
 		if last, ok := old(u.lastModel(m.Name), m.Added); ok {
 			ctl.Items = append(ctl.Items, cleanupItem{Name: m.Name, Label: m.Label, Bytes: m.BytesTotal, Last: last})
@@ -300,6 +401,11 @@ func (c *Controller) modelCleanupPreview(cutoff time.Time, u *modelUseStore) ([]
 			// Only models the node can get again: in the library, stored on the controller or served by
 			// Hugging Face. A model found on a node's disk may be the only copy.
 			if m == nil || m.Pinned || keep[sm.Name] || m.Status != "ready" || (m.Storage != "controller" && m.Repo == "") {
+				continue
+			}
+			// A helper model is in use without being "loaded"; a network folder that is offline cannot serve
+			// the model again; and in Local-only mode Hugging Face cannot either.
+			if isAuxName(sm.Name) || m.Offline || (localOnly && m.Storage != "controller") {
 				continue
 			}
 			if last, ok := old(u.lastOn(id, sm.Name), m.Added, u.seenOn(id, sm.Name, now)); ok {

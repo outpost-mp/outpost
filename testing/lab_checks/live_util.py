@@ -118,16 +118,38 @@ def expect(msg, *words, what="the answer"):
 RESTORE_FILE = os.environ.get("OUTPOST_LAB_RESTORE_FILE") or os.path.join(os.path.expanduser("~"), ".outpost-lab-live-restore.json")
 
 
-def _remember(kind, key, old):
-    """Writes the old value to the restore file before the change, so a killed run is put right by the next run."""
+def _saved(x):
+    """The values in the restore file ([] when there is none). Fails when they came from another controller: posting one
+    cluster's settings to another would change both for good, so the file stays until its own cluster is tested again."""
     try:
-        data = json.load(open(RESTORE_FILE))
-    except (OSError, ValueError):
-        data = []
+        with open(RESTORE_FILE) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as e:
+        raise AssertionError(f"cannot read {RESTORE_FILE} ({e}); it may hold settings to put back: look at it, then delete it")
+    if not isinstance(data, dict):
+        raise AssertionError(f"{RESTORE_FILE} was left by an older version and does not say which controller it belongs to; "
+                             "put its values back by hand, then delete it")
+    pin = getattr(x.lab, "FINGERPRINT", "")
+    if data.get("controller") != x.lab.BASE and not (pin and data.get("fingerprint") == pin):
+        raise AssertionError(f"{RESTORE_FILE} holds settings a killed run changed on another controller; run this stage against "
+                             "that one to put them back, or set OUTPOST_LAB_RESTORE_FILE to use another file")
+    return data["values"]
+
+
+def _save(x, values):
+    tmp = RESTORE_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"controller": x.lab.BASE, "fingerprint": getattr(x.lab, "FINGERPRINT", ""), "values": values}, f)
+    os.replace(tmp, RESTORE_FILE)
+
+
+def _remember(x, kind, key, old):
+    """Writes the old value to the restore file before the change, so a killed run is put right by the next run."""
+    data = _saved(x)
     if not any(d["kind"] == kind and d["key"] == key for d in data):  # the first old value is the real one
-        data.append({"kind": kind, "key": key, "old": old})
-        with open(RESTORE_FILE, "w") as f:
-            json.dump(data, f)
+        _save(x, data + [{"kind": kind, "key": key, "old": old}])
 
 
 def _put_back(x, kind, key, old):
@@ -141,9 +163,8 @@ def _put_back(x, kind, key, old):
 
 def restore_all(x):
     """Puts back every value in the restore file (newest change last), then removes the file. Used at stage end and by the sweep."""
-    try:
-        data = json.load(open(RESTORE_FILE))
-    except (OSError, ValueError):
+    data = _saved(x)
+    if not data:
         return 0
     bad, left = [], []
     for d in reversed(data):
@@ -155,8 +176,7 @@ def restore_all(x):
             bad.append(f"{d['kind']} {d['key']} (want {d['old']!r}): {e}")
             left.append(d)
     if left:  # keep what failed, so the next run's sweep tries again
-        with open(RESTORE_FILE, "w") as f:
-            json.dump(list(reversed(left)), f)
+        _save(x, list(reversed(left)))
     else:
         os.remove(RESTORE_FILE)
     if bad:
@@ -176,7 +196,7 @@ def set_setting(x, key, value):
     old = x.ok("GET", "/api/settings").get(key)
     if old == value:
         return
-    _remember("setting", key, old)
+    _remember(x, "setting", key, old)
     _once_restore(x)
     x.ok("POST", "/api/settings", {key: value})
 
@@ -192,7 +212,7 @@ def set_pref(x, key, value):
         old = list(old or [])
     if old == value:
         return
-    _remember("pref", key, old)
+    _remember(x, "pref", key, old)
     _once_restore(x)
     x.ok("POST", "/api/me/prefs", {key: value})
 
@@ -209,7 +229,7 @@ def hold_models(x):
         raise Skip("needs OUTPOST_LAB_PASSWORD: the live tier sets model placement to Loaded so chats never load models")
     old = x.ok("GET", "/api/placement").get("mode") or "auto"
     if old != "loaded":
-        _remember("placement", "mode", old)
+        _remember(x, "placement", "mode", old)
         _once_restore(x)
         x.admin("POST", "/api/placement", {"mode": "loaded"})
     set_pref(x, "always_allow", [])

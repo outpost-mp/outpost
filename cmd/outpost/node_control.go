@@ -34,12 +34,12 @@ import (
 	"time"
 )
 
-// exitQuit is the exit code for a deliberate quit; the systemd unit does not
+// exitQuit is the exit code for a deliberate quit (use quitExitCode, update.go); the systemd unit does not
 // restart on it (RestartPreventExitStatus).
 const exitQuit = 75
 
-// exitQuitService is what a node run by the Windows service exits with on Quit
-// (75 means "relaunch after an update" there).
+// exitQuitService is what a process run by the Windows service or the Windows
+// launcher exits with on Quit (75 means "relaunch after an update" there).
 const exitQuitService = 76
 
 type controlFile struct {
@@ -434,13 +434,10 @@ func (n *Node) quit() {
 	n.connMu.Unlock()
 	n.sweepWorkRoot()
 	os.Remove(controlPath(n.dataDir))
-	if os.Getenv("OUTPOST_SERVICE") == "1" {
-		os.Exit(exitQuitService)
+	if os.Getenv("OUTPOST_LAUNCHD") == "1" && os.Getenv("OUTPOST_SERVICE") != "1" {
+		os.Exit(0) // launchd on macOS restarts on any other exit (install_launchd.go)
 	}
-	if os.Getenv("OUTPOST_LAUNCHD") == "1" {
-		os.Exit(0) // the macOS LaunchAgent restarts on any other exit (install_launchd.go)
-	}
-	os.Exit(exitQuit)
+	os.Exit(quitCode())
 }
 
 // handleControlJoin joins a different controller with a new join code. The

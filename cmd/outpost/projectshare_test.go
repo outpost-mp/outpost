@@ -25,11 +25,11 @@ func shareFixture(t *testing.T) (*Controller, func(who, method, path, body strin
 	os.MkdirAll(filepath.Join(c.projectsDir(), "pA", "repo"), 0o755)
 	c.tasks = map[string]*Task{"tA": {ID: "tA", Owner: adminID, ProjectID: "pA", Prompt: "owner task"}, "tB": {ID: "tB", Owner: "uB", ProjectID: "pA", Prompt: "member task"}}
 	for _, s := range []string{"sessB", "sessC", "sessD"} {
-		c.sessions[s] = farFuture()
-		c.sessMeta[s] = sessionMeta{User: "u" + strings.TrimPrefix(s, "sess")}
+		c.sessions[sessionKey(s)] = farFuture()
+		c.sessMeta[sessionKey(s)] = sessionMeta{User: "u" + strings.TrimPrefix(s, "sess")}
 	}
-	c.sessions["sessA"] = farFuture()
-	c.sessMeta["sessA"] = sessionMeta{User: adminID}
+	c.sessions[sessionKey("sessA")] = farFuture()
+	c.sessMeta[sessionKey("sessA")] = sessionMeta{User: adminID}
 	mux := c.controllerRoutes()
 	h := c.scopeGate(mux)
 	return c, func(who, method, path, body string) (int, string) {

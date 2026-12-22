@@ -267,10 +267,13 @@ func (c *Controller) sendWebhook(u string, n Notification) error {
 
 // handleNotifications returns notifications newer than ?since=ID. The first
 // call (no since) returns none, only the current position, so a freshly opened
-// tab does not replay history. It also remembers the address for links.
+// tab does not replay history. It also remembers the address for links, from an admin's request only.
 func (c *Controller) handleNotifications(w http.ResponseWriter, r *http.Request) {
+	// Only an admin's request sets the address: the links built from it go to the admin's ntfy topic and
+	// webhook, so another person's Host header must not choose where those lead.
+	admin := c.me(r).isAdmin()
 	c.nt.mu.Lock()
-	if r.Host != "" {
+	if r.Host != "" && admin {
 		c.nt.host = r.Host
 	}
 	last := c.nt.seq
@@ -294,8 +297,9 @@ func (c *Controller) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 	enc := ns.NtfyTokenEnc
 	c.mu.Unlock()
 	token, _ := c.decrypt(enc)
+	admin := c.me(r).isAdmin()
 	c.nt.mu.Lock()
-	if r.Host != "" {
+	if r.Host != "" && admin {
 		c.nt.host = r.Host
 	}
 	c.nt.mu.Unlock()
@@ -317,6 +321,10 @@ func (c *Controller) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 // triggers one notification until it returns.
 func (c *Controller) sweepOfflineNodes(now time.Time) {
 	for id, seen := range c.lastSeen {
+		if c.nodes[id] == nil { // removed in the web UI: nothing to report, now or later
+			delete(c.lastSeen, id)
+			continue
+		}
 		c.nt.mu.Lock()
 		if c.nt.offlined == nil {
 			c.nt.offlined = map[string]bool{}

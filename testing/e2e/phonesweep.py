@@ -65,6 +65,7 @@ async def main():
                 pg.on("pageerror", lambda e: None if console_noise(str(e)) else errs.append(str(e)))
                 await login(pg)
                 if not ids:
+                    ids["node"] = await pg.evaluate("fetch('/api/state').then(r => r.json()).then(s => s.nodes[0].name || s.nodes[0].hello.hostname)")
                     # a chat with a streamed answer, and a project, to look at
                     await pg.goto(U + "/#/chat"); await pg.wait_for_selector("#chat-text")
                     await pg.fill("#chat-text", "Write a short Python function that adds two numbers, with a code block.")
@@ -121,7 +122,7 @@ async def main():
                 await pg.click("#new-btn-top"); await check("new menu", None)
                 await pg.goto(U + "/#/nodes"); await pg.wait_for_timeout(900)
                 await pg.click("#btn-add"); await check("add node", ".overlay:not(.hidden)")
-                await pg.locator("section[data-page=nodes] b:visible").filter(has_text="vm").first.click()
+                await pg.locator("section[data-page=nodes] b:visible").filter(has_text=ids["node"]).first.click()
                 await check("node details", "#node-drawer:not(.hidden)")
                 await pg.goto(U + "/#/projects"); await pg.wait_for_timeout(900)
                 await pg.click("[data-act=proj-new]"); await check("new project", ".overlay:not(.hidden)")

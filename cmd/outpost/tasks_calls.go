@@ -21,10 +21,15 @@ var errCancelled = errors.New("cancelled")
 func (c *Controller) plannerCall(ctx context.Context, t *Task, req llmRequest) (*llmResponse, error) {
 	for {
 		t.mu.Lock()
-		planner, model, orModel, cost, cap := t.Planner, t.ClaudeModel, t.ORModel, t.CostUSD, t.CapUSD
+		planner, model, orModel, cost, cap, owner := t.Planner, t.ClaudeModel, t.ORModel, t.CostUSD, t.CapUSD, t.Owner
 		t.mu.Unlock()
 		if !isCloudPlanner(planner) {
 			return c.nodeCall(ctx, t, strings.TrimPrefix(planner, "node:"), req, true)
+		}
+		// The last check before money is spent: whatever route set the planner, the task's owner must
+		// hold the permission now (it may have been taken away since the task was made).
+		if !c.userMayPay(owner) {
+			return nil, errors.New("this task's owner does not have permission to use paid cloud models; switch it to a planner on your nodes, or ask an admin")
 		}
 		var est float64
 		if planner == "openrouter" {
@@ -176,13 +181,19 @@ func (c *Controller) nodeCall(ctx context.Context, t *Task, nodeID string, req l
 	start := time.Now()
 	live := taskLive.begin(t.ID, req.Sub, req.Label, c.nodeLabel(nodeID), false)
 	defer live.End()
-	var out *InferenceOutput
-	var err error
-	if c.inferStub != nil {
-		out, err = c.inferStub(ctx, nodeID, spec)
-	} else {
-		out, err = c.runInferenceJobLive(ctx, nodeID, spec, req.Label, inferTimeout, live)
+	infer := func(ctx context.Context, spec InferenceSpec) (*InferenceOutput, error) {
+		if c.inferStub != nil {
+			return c.inferStub(ctx, nodeID, spec)
+		}
+		return c.runInferenceJobLive(ctx, nodeID, spec, req.Label, inferTimeout, live)
 	}
+	if len(req.JSONSchema) == 0 {
+		// As in chats: a thinking model that spends its share of the limit on thinking is asked again to
+		// answer directly, or a plan, review or file comes back empty and the whole attempt is lost.
+		var note string
+		infer = withThinkBudget(infer, req.MaxTokens, &note)
+	}
+	out, err := infer(ctx, spec)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errCancelled

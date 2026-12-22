@@ -2,9 +2,15 @@ package main
 
 import (
 	"archive/zip"
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func winNvidia(driver string, trials ...GPUTrial) *Hello {
@@ -119,5 +125,51 @@ func TestCUDATrialsKeptAcrossSwitches(t *testing.T) {
 	}
 	if got := n.gpuTrials([]GPUInfo{{Vendor: "nvidia", Name: "Other card", VRAMBytes: 8 << 30}}); got != nil {
 		t.Errorf("a different GPU set must not reuse the timings: %+v", got)
+	}
+}
+
+// PL-5: when a build was asked for by name (a pool's one build, a rollback) and its CUDA archive
+// cannot be fetched, the node stays on Vulkan at that same build, not the newest one.
+func TestCUDAFallbackKeepsTheRequestedBuild(t *testing.T) {
+	const vk = "win-x64-vulkan"
+	var asked []string
+	var mu sync.Mutex
+	gone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { // GitHub without the CUDA archive
+		mu.Lock()
+		asked = append(asked, r.URL.Path)
+		mu.Unlock()
+		http.NotFound(w, r)
+	}))
+	defer gone.Close()
+	t.Setenv("OUTPOST_GITHUB_API", gone.URL)
+	hello := winNvidia("560.94", GPUTrial{Variant: vk, GPUTPS: 40})
+	hello.Runtime = &RuntimeInfo{Build: "b200", Variant: vk}
+	if v, _ := nodeVariant(hello); v != "win-x64-cuda" {
+		t.Fatalf("test set-up: the node should want the CUDA build, got %s", v)
+	}
+	newer := ghRelease{TagName: "b300"}
+	newer.Assets = append(newer.Assets, struct {
+		Name   string `json:"name"`
+		Size   int64  `json:"size"`
+		URL    string `json:"browser_download_url"`
+		Digest string `json:"digest"`
+	}{Name: "llama-b300-bin-win-vulkan-x64.zip", Size: 10, URL: gone.URL + "/download/b300-vulkan.zip"})
+	c := &Controller{dataDir: t.TempDir(), nodes: map[string]*NodeRec{"a": {ID: "a", Hello: hello}}, conns: map[string]*nodeConn{"a": {}},
+		runtimes: map[string]*RuntimeRec{vk: {Build: "b200", Variant: vk}}, nodeOps: map[string]*nodeOpView{},
+		rtCache: &runtimeCache{releases: []ghRelease{newer}, checked: time.Now(), repo: llamaDefaultRepo, stLoaded: true,
+			locks: map[string]*sync.Mutex{}, ceiling: map[string]string{}, blocked: map[string]blockedBuild{}}}
+	// The node already runs b200 on Vulkan, so staying there needs no install and the call succeeds.
+	if err := c.installRuntimeTry(context.Background(), "a", "b200"); err != nil {
+		t.Fatalf("the requested build was dropped on the way back to Vulkan: %v", err)
+	}
+	if !c.cudaBlocked("a") {
+		t.Error("the failed CUDA fetch was not remembered")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, p := range asked {
+		if strings.Contains(p, "b300") {
+			t.Errorf("the newest build was fetched instead of the one asked for: %v", asked)
+		}
 	}
 }

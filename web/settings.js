@@ -74,8 +74,13 @@ $('pref-save').onclick = async () => {
     toast('Defaults saved'); loadPrefs();
   } catch (err) { toast(err.message); }
 };
+let settingsSeq = 0; // the newest read wins, and a save makes a read already on its way out of date
 async function loadSettings() {
-  try { settings = await api('/api/settings'); } catch (e) { return; }
+  const seq = ++settingsSeq;
+  let got; try { got = await api('/api/settings'); } catch (e) { return; }
+  if (!got || seq !== settingsSeq) return; // no answer: Safari cancels a read when the page is left
+  settings = got;
+  const unsaved = SaveBar.unsaved(); // changed meanwhile, for example right after a Save: the values below must not undo it
   loadPrefs();
   if (settings.limited) { // a plain user: only their own memory, password, sessions and tokens
     loadMemory(); loadSecurity();
@@ -133,8 +138,9 @@ async function loadSettings() {
   loadBgSkills();
   if (document.activeElement !== $('set-calls')) $('set-calls').value = String(settings.keep_calls || 0);
   loadCalls();
+  SaveBar.putBack(unsaved);
   markDefaults();
-  Guard.settingsReset();
+  if (!unsaved.length) Guard.settingsReset();
 }
 // Order of providers for the Auto (local + API) planner: ticked ones are tried top to bottom.
 const AUTO_NAMES = { local: 'A ready node (local model)', claude: 'Claude', openrouter: 'OpenRouter' };
@@ -156,6 +162,10 @@ $('set-autoorder').addEventListener('click', (e) => {
   [keys[i], keys[j]] = [keys[j], keys[i]];
   // Unticked providers keep their place in the list but are not sent.
   renderAutoOrderKeys(keys, on);
+  // the row moved: keep the focus on it, on the other arrow when it reached an end
+  const at = autoOrderRows()[j], again = at.querySelector(`[data-ao-move="${b.dataset.aoMove}"]`);
+  (again.disabled ? at.querySelector('[data-ao-move]:not(:disabled)') : again).focus();
+  srSay(`${AUTO_NAMES[keys[j]]}: ${j + 1} of ${keys.length}`);
   $('set-autoorder').dispatchEvent(new Event('change', { bubbles: true })); // autosave (see autosaveCard)
 });
 function renderAutoOrderKeys(keys, on) {
@@ -196,7 +206,7 @@ function notifyBody() {
 $('nf-save').onclick = async () => {
   if ($('nf-browser').checked && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
   const body = notifyBody(); $('nf-ntfy-token').value = '';
-  saveSettings({ notify: body }, 'Notification settings saved');
+  return saveSettings({ notify: body }, 'Notification settings saved');
 };
 $('nf-test').onclick = async () => {
   try { await post('/api/settings', { notify: notifyBody() }); $('nf-ntfy-token').value = ''; await post('/api/notifications/test'); toast('Test sent'); loadSettings(); } catch (e) { toast(e.message); }
@@ -291,7 +301,7 @@ async function saveSettings(body, msg) {
     toast(e.message);
     // A box that saves as soon as it is ticked (or a card that saves itself) must not keep showing the refused value:
     // read the saved settings back. The save bar reloads by itself after its own saves; fields still waiting in it keep what was typed.
-    if (!SaveBar.saving()) SaveBar.reload();
+    if (!SaveBar.saving()) loadSettings();
     return false;
   }
   if (!hadKey && (body.anthropic_key || body.openrouter_key)) askMonthlyCap();
@@ -310,16 +320,16 @@ async function askMonthlyCap() {
     refresh();
   } catch (e) { toast(e.message); }
 }
-$('set-key-save').onclick = () => { const v = $('set-key').value.trim(); if (!v) return; $('set-key').value = ''; saveSettings({ anthropic_key: v }, 'API key saved'); };
+$('set-key-save').onclick = () => { const v = $('set-key').value.trim(); if (!v) return; $('set-key').value = ''; return saveSettings({ anthropic_key: v }, 'API key saved'); };
 $('set-key-clear').onclick = async () => { if (await askConfirm('Remove the Claude API key?')) saveSettings({ anthropic_key: '' }, 'API key removed'); };
-$('set-or-key-save').onclick = () => { const v = $('set-or-key').value.trim(); if (!v) return; $('set-or-key').value = ''; orLoaded = false; saveSettings({ openrouter_key: v }, 'OpenRouter key saved'); };
+$('set-or-key-save').onclick = () => { const v = $('set-or-key').value.trim(); if (!v) return; $('set-or-key').value = ''; orLoaded = false; return saveSettings({ openrouter_key: v }, 'OpenRouter key saved'); };
 $('set-or-key-clear').onclick = async () => { if (await askConfirm('Remove the OpenRouter API key?')) saveSettings({ openrouter_key: '' }, 'OpenRouter key removed'); };
-$('set-searxng-save').onclick = () => { const v = $('set-searxng').value.trim(); if (!v) return; saveSettings({ searxng_url: v }, 'SearXNG address saved'); };
+$('set-searxng-save').onclick = () => { const v = $('set-searxng').value.trim(); if (!v) return; return saveSettings({ searxng_url: v }, 'SearXNG address saved'); };
 $('set-searxng-clear').onclick = () => { $('set-searxng').value = ''; saveSettings({ searxng_url: '' }, 'SearXNG address removed'); };
-$('set-brave-key-save').onclick = () => { const v = $('set-brave-key').value.trim(); if (!v) return; $('set-brave-key').value = ''; saveSettings({ brave_key: v }, 'Brave key saved'); };
+$('set-brave-key-save').onclick = () => { const v = $('set-brave-key').value.trim(); if (!v) return; $('set-brave-key').value = ''; return saveSettings({ brave_key: v }, 'Brave key saved'); };
 $('set-brave-key-clear').onclick = async () => { if (await askConfirm('Remove the Brave Search API key?')) saveSettings({ brave_key: '' }, 'Brave key removed'); };
 $('set-or-model-save').onclick = () => saveSettings({ openrouter_model: $('set-or-model').value.trim() }, 'OpenRouter model saved');
-$('set-hf-save').onclick = () => { const v = $('set-hf').value.trim(); if (!v) return; $('set-hf').value = ''; saveSettings({ hf_token: v }, 'Token saved'); };
+$('set-hf-save').onclick = () => { const v = $('set-hf').value.trim(); if (!v) return; $('set-hf').value = ''; return saveSettings({ hf_token: v }, 'Token saved'); };
 $('set-hf-clear').onclick = () => saveSettings({ hf_token: '' }, 'Token removed');
 $('set-instr-save').onclick = () => saveSettings({ instructions: $('set-instr').value }, 'Instructions saved');
 $('set-ghupd-save').onclick = async () => {
@@ -330,13 +340,13 @@ $('set-ghupd-save').onclick = async () => {
   const tok = $('set-ghtoken').value.trim();
   if (tok) body.github_token = tok;
   $('set-ghtoken').value = '';
-  saveSettings(body, 'Update settings saved');
+  return saveSettings(body, 'Update settings saved');
 };
 $('set-ll-save').onclick = async () => {
   const body = { llama_build: $('set-llbuild').value.trim(), llama_repo: $('set-llrepo').value.trim() };
   const def = settings.llama_repo_default || 'ggml-org/llama.cpp';
   if (body.llama_repo && body.llama_repo !== def && body.llama_repo !== (settings.llama_repo || def) && !await askConfirm('Download llama.cpp builds from ' + body.llama_repo + '? Whatever it publishes will run on your nodes.')) return;
-  saveSettings(body, 'llama.cpp settings saved');
+  return saveSettings(body, 'llama.cpp settings saved');
 };
 $('set-ghtoken-clear').onclick = () => saveSettings({ github_token: '' }, 'Access token removed');
 function ghHttpNote() { $('set-ghrepo-http').classList.toggle('hidden', !/^\s*http:\/\//i.test($('set-ghrepo').value)); }
@@ -390,7 +400,7 @@ $('set-idle-save').onclick = () => saveSettings({ idle_unload: $('set-idle').val
 $('set-model-source-save').onclick = async () => {
   const v = $('set-model-source').value.trim();
   if (v && v !== (settings.model_source || '') && !await askConfirm('Download models from ' + v + '? Whatever it serves is put on your nodes, so use an address you trust.')) return;
-  saveSettings({ model_source: v }, v ? 'Models will be downloaded from ' + v : 'Models will be downloaded from Hugging Face');
+  return saveSettings({ model_source: v }, v ? 'Models will be downloaded from ' + v : 'Models will be downloaded from Hugging Face');
 };
 $('set-keep-copies').onchange = (e) => saveSettings({ keep_model_copies: e.target.checked }, e.target.checked ? 'Controller copies kept' : 'Controller copies freed once a node has the model');
 $('set-pooling-save').onclick = () => saveSettings({ pooling_enabled: $('set-pooling').checked }, $('set-pooling').checked ? 'Pooling enabled' : 'Pooling off; pools dissolved');
@@ -433,7 +443,7 @@ $('cfg-file').onchange = async () => {
 $('set-health-save').onclick = () => {
   const a = parseInt($('set-health-amber').value, 10), r = parseInt($('set-health-red').value, 10);
   if (!(a >= 1) || !(r > a)) return toast('Red must be more points than amber, and amber at least 1');
-  saveSettings({ health_amber: a, health_red: r }, 'Health colors saved');
+  return saveSettings({ health_amber: a, health_red: r }, 'Health colors saved');
 };
 $('set-health-default').onclick = () => saveSettings({ health_amber: 5, health_red: 15 }, 'Health colors reset to 5 and 15');
 
@@ -560,7 +570,7 @@ const SaveBar = (() => {
   let saving = false;
   async function save() {
     if (saving) return;
-    saving = true; bar.querySelector('[data-sb=save]').disabled = true;
+    saving = true; settingsSeq++; bar.querySelector('[data-sb=save]').disabled = true;
     // One card at a time, so a confirm dialog (a new update source, say) never stacks on another. quietSave stops
     // saveSettings reloading the form, which would put server values over the cards not saved yet.
     try {
@@ -591,15 +601,14 @@ const SaveBar = (() => {
   // A card's own Save (Enter in a field, or a handler) saved it: forget its fields.
   document.addEventListener('click', (e) => { const b = e.target.closest('button.sb-btn'); if (b) { const c = b.closest('.card'); for (const el of [...orig.keys()]) if (c.contains(el)) orig.delete(el); setTimeout(draw, 0); } }, true);
   // loadSettings puts the saved values in every field; a field changed but not saved yet keeps its new value.
-  async function reload() {
-    const keep = [...orig].filter(([el, o]) => el.isConnected && val(el) !== o).map(([el]) => [el, val(el)]);
-    await loadSettings();
+  const unsaved = () => [...orig].filter(([el, o]) => el.isConnected && val(el) !== o).map(([el]) => [el, val(el)]);
+  function putBack(keep) {
     for (const [el, v] of keep) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = v; else el.value = v; }
     draw();
   }
   // touch remembers a field's value before code (not a person) changes it, so the bar can offer to save or discard it.
   const touch = (el) => { if (cardOf(el) && !el.onchange && !orig.has(el)) orig.set(el, val(el)); };
-  return { mark, draw, reload, touch, saving: () => saving, reset: () => { orig.clear(); draw(); } };
+  return { mark, draw, unsaved, putBack, touch, saving: () => saving, reset: () => { orig.clear(); draw(); } };
 })();
 SaveBar.mark();
 
@@ -683,7 +692,7 @@ function renderShares(list) {
   const stateText = (s) => s.state === 'ok' ? `<span class="st-ready">Reachable</span> <span class="muted">· ${s.models} model${s.models === 1 ? '' : 's'}${s.free ? ' · ' + bytes(s.free) + ' free' : ''}${s.truncated ? ' · too many files: only part was searched' : ''}</span>`
     : s.state === 'checking' ? '<span class="muted">Checking…</span>'
     : `<span class="st-failed">${s.state === 'missing' ? 'Not found' : s.state === 'slow' ? 'Not responding' : 'Cannot read'}</span> <span class="muted">· ${esc(s.error || '')}${s.offline_models ? ` · ${s.offline_models} library model${s.offline_models === 1 ? '' : 's'} offline` : ''}</span>`;
-  setHTML('set-shares', !list.length ? '<p class="muted">No folders yet.</p>' : `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Folder on the controller</th><th>State</th><th></th></tr></thead><tbody>${list.map((s) => `<tr>
+  setHTML('set-shares', !list.length ? '<p class="muted">No folders yet.</p>' : `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Folder on the controller</th><th>State</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${list.map((s) => `<tr>
     <td><b>${esc(s.name)}</b></td><td class="mono">${esc(s.path)}</td><td>${stateText(s)}</td>
     <td class="r"><div class="btns u24">
       <label class="check" title="Every model that appears in this folder joins the library by itself (its files are checked first, one model at a time)"><input type="checkbox" data-share-auto="${esc(s.id)}" ${s.auto_add ? 'checked' : ''}> Add new models</label>
@@ -812,14 +821,14 @@ $('bgs-save').onclick = async () => {
 $('set-calls-save').onclick = async () => {
   const n = parseInt($('set-calls').value, 10) || 0;
   if (n && !(settings.keep_calls > 0) && !await askConfirm(`Keep the exact text of the last ${n} model calls? Admins can read them, including other people's chats, for 24 hours. Every such answer shows Exact prompt kept.`)) return;
-  saveSettings({ keep_calls: n }, n ? `Keeping the last ${n} calls` : 'Exact prompts no longer kept; kept ones removed');
+  return saveSettings({ keep_calls: n }, n ? `Keeping the last ${n} calls` : 'Exact prompts no longer kept; kept ones removed');
 };
 async function loadCalls() {
   const box = $('set-calls-list');
   if (!settings || !(settings.keep_calls > 0)) { box.innerHTML = ''; $('set-calls-count').textContent = ''; return; }
   let r; try { r = await api('/api/calls'); } catch (e) { return; }
   $('set-calls-count').textContent = `${r.calls.length} kept`;
-  setHTML('set-calls-list', r.calls.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>For</th><th>Node</th><th>Model</th><th></th></tr></thead><tbody>${r.calls.slice(0, 50).map((x) =>
+  setHTML('set-calls-list', r.calls.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>For</th><th>Node</th><th>Model</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${r.calls.slice(0, 50).map((x) =>
     `<tr><td>${ago(x.at)}</td><td>${esc(x.label)}${x.error ? ' ' + pill('failed', 'failed') : ''}</td><td>${esc(x.node)}</td><td>${esc(x.model || '—')}</td><td><button type="button" class="small" data-calls="${esc(x.id)}">View</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No calls kept yet. The next model call is kept.</p>');
 }
 // The viewer: the messages as the model got them (system, user, assistant, tool), the tools offered, the parameters, then the reply.

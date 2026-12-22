@@ -291,6 +291,10 @@ def run(lab, st):
         if n.get("lending_to") or n.get("pool_names"):
             lab.fail(f"{n['name']}: already in a pool; dissolve it first")
             return
+    others = [n["name"] for n in (st or {}).get("nodes") or [] if n.get("lending_to") or n.get("pool_names")]
+    if others:  # the clean-up switches pooling off, which would dissolve these too
+        lab.fail(f"already in a pool: {', '.join(others)}; this stage would dissolve it, so end it first")
+        return
     code, lib = lab.call("GET", "/api/models")
     rec = next((m for m in ((lib or {}).get("models") or []) if m.get("name") == model), None)
     if not rec or rec.get("status") != "ready":

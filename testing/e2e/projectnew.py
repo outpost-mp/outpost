@@ -17,6 +17,10 @@ async def main():
         r = await pg.evaluate("() => fetch('/api/projects', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: 'e2e-newtask'})}).then(r => r.json())")
         pid = r.get("id") or r.get("project", {}).get("id")
         assert pid, r
+        # A slow answer to the project's chat list must not put the switch back to Ask.
+        async def slow(route):
+            await asyncio.sleep(0.6); await route.continue_()
+        await pg.route("**/api/chats?project=*", slow)
         await pg.goto(U + "/#/projects")
         # The card's own "New task here" button went with the project page redesign; the same
         # action is now "New task in this project" in the card's menu.
@@ -26,6 +30,7 @@ async def main():
         await pg.locator("#proj-ctx [data-pctx=new-task]").click()
         await pg.wait_for_function(f"() => location.hash.startsWith('#/projects/{pid}')", timeout=3000)
         await pg.wait_for_selector("#chat-taskopts:not(.hidden)")  # Task mode, in this project's own page
+        await pg.wait_for_timeout(1200)
         assert await pg.get_attribute("#pj-mode [data-mode=task]", "aria-pressed") == "true"
         assert await pg.locator("#nt-project").is_hidden()
         await pg.evaluate(f"() => fetch('/api/projects/{pid}', {{method:'DELETE'}})")

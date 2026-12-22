@@ -217,4 +217,6 @@ def run(lab, st):
         if ticked:
             lab.call("POST", f"/api/model-shares/{sh['id']}", {"downloads": False})
             lab.say("info", f"folder {sh['name']}: Download here unticked again")
+        if had and (prefs or {}).get("name") != had:
+            prefs = {"name": had}  # no saved settings for that model: the node's defaults
         lab_pool._reload(lab, node, prefs, node["name"], had)

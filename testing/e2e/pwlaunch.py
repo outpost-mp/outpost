@@ -45,6 +45,20 @@ async def launch(p, **kw):
                 keep_scheme(pg, k["color_scheme"])
             return pg
         b.new_context, b.new_page = new_context, new_page
+        # About one first page in 25 is fully loaded (readyState "complete", no request open) without Playwright's
+        # Firefox reporting it: goto then waits its 30 s, and so does whatever comes next (measured 2026-12-22).
+        # Loading it once more clears that.
+        from playwright.async_api import Page, TimeoutError as PWTimeout
+        if not hasattr(Page, "_outpost_goto"):
+            Page._outpost_goto = Page.goto
+            async def goto(self, url, **k):
+                try:
+                    return await self._outpost_goto(url, **{"timeout": 15000, **k})
+                except PWTimeout:
+                    if "timeout" in k:
+                        raise
+                    return await self._outpost_goto(url, **k)
+            Page.goto = goto
     if BROWSER in ("webkit", "firefox"):
         # WebKit applies the page's CSP to Playwright itself: a string given to wait_for_function is refused
         # (no 'unsafe-eval') and so is the <style> a screenshot adds. Firefox does it now and then too (nightly
