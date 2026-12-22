@@ -208,3 +208,50 @@ func TestMCPAnswerTaskRefusesPaidPlanner(t *testing.T) {
 		}
 	}
 }
+
+// D2-1: a chat started over MCP gets no web search: no web tools for the node's model, and nothing of
+// its prompt goes to a paid cloud model for a search brief.
+func TestMCPAgentChatGetsNoWebSearch(t *testing.T) {
+	for _, via := range []string{"local", ""} {
+		c, _, specs, specMu := compatMux(t)
+		c.tasks = map[string]*Task{}
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			http.Error(w, "stub", 500)
+		}))
+		t.Setenv("OUTPOST_ANTHROPIC_URL", srv.URL)
+		enc, err := c.encrypt("key")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.settings.AnthropicKeyEnc = enc
+		c.settings.ChatWebSearch, c.settings.ChatSearchWith = true, via
+		tool := mcpToolCaller(t, c)
+		txt, isErr := tool("start_chat", `{"prompt":"review this code","model":"m"}`)
+		if isErr {
+			t.Fatalf("start_chat (%q): %s", via, txt)
+		}
+		id := strings.TrimSuffix(strings.Fields(strings.TrimPrefix(txt, "Started chat "))[0], ";")
+		if reply, isErr := tool("chat_reply", `{"chat_id":"`+id+`","wait_seconds":10}`); isErr || !strings.Contains(reply, "echo:") {
+			t.Fatalf("chat_reply (%q): %q", via, reply)
+		}
+		if _, isErr := tool("send_chat", `{"chat_id":"`+id+`","text":"and the tests?"}`); isErr {
+			t.Fatalf("send_chat (%q)", via)
+		}
+		if reply, _ := tool("chat_reply", `{"chat_id":"`+id+`","wait_seconds":10}`); !strings.Contains(reply, "and the tests?") {
+			t.Fatalf("follow-up (%q): %q", via, reply)
+		}
+		specMu.Lock()
+		for _, sp := range *specs {
+			if len(sp.Tools) > 0 {
+				t.Errorf("search with %q: an agent's chat was offered %d tools", via, len(sp.Tools))
+			}
+		}
+		specMu.Unlock()
+		if n := hits.Load(); n != 0 {
+			t.Errorf("search with %q: %d calls went to the cloud model", via, n)
+		}
+		srv.Close()
+	}
+}

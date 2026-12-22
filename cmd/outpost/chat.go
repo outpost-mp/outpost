@@ -1343,10 +1343,21 @@ func (c *Controller) chatRoomLocked(owner string, thread bool) error {
 // pre is the stash passages for the newest message; ct and pj may be nil.
 func (c *Controller) chatAnswer(ctx context.Context, chatID string, infer inferFn, loaded string, hist []ChatMessage, pre string, ctxTok, maxOut int, run *codeRunner, ct *clusterTools, pj *projectCtx) (out *InferenceOutput, note string, err error) {
 	ran := false
+	// A chat an MCP tool started (start_chat) gets no web search: its prompt was written by an outside
+	// coding tool, the tool is told the chat is free and local, so nothing of it goes to a paid cloud
+	// model and its answer is offered no web tools.
+	agent := c.chatIsAgent(chatID)
+	webOn := c.chatToolsOn() && !agent
+	if agent && run != nil {
+		run.noWeb = true
+	}
 	// Web search by a cloud model (Settings) comes before the answer, as a brief. It is looked up once,
 	// whether the answer then runs code or not: Run code is on in new chats and must not switch the
 	// search off. It is asked before the stash passages join the message, so those never go to the cloud.
 	cloudBrief := func() string {
+		if agent {
+			return ""
+		}
 		brief, n2 := c.chatSearchBrief(ctx, chatID, hist)
 		note = joinNotes(note, n2)
 		if brief != "" { // web text from a cloud search is in this answer (AT-6)
@@ -1358,14 +1369,14 @@ func (c *Controller) chatAnswer(ctx context.Context, chatID string, infer inferF
 		return brief
 	}
 	briefed := false
-	if run != nil && pj == nil && !c.chatToolsOn() { // with local search, the search tools are in the run toolset
+	if run != nil && pj == nil && !webOn { // with local search, the search tools are in the run toolset
 		hist, briefed = withSearchBrief(hist, cloudBrief()), true
 	}
 	if pj != nil {
 		// A project conversation: the stash passages and the project's tasks and files go after the
 		// newest message, so the prompt before it stays the same from turn to turn.
 		hist, pre = withSearchBrief(hist, strings.TrimSpace(pre+"\n\n"+pj.state)), ""
-	} else if run != nil || c.chatToolsOn() {
+	} else if run != nil || webOn {
 		hist, pre = withSearchBrief(hist, pre), "" // local paths: nothing leaves the cluster
 	}
 	if run != nil && pj == nil {
@@ -1379,7 +1390,7 @@ func (c *Controller) chatAnswer(ctx context.Context, chatID string, infer inferF
 		out, n2, err = c.answerWithProject(ctx, infer, loaded, hist, ctxTok, maxOut, run, pj)
 		note = joinNotes(note, n2)
 	case ran:
-	case c.chatToolsOn():
+	case webOn:
 		var n2 string
 		out, n2, err = c.answerWithWeb(ctx, infer, loaded, hist, ctxTok, maxOut)
 		note = joinNotes(note, n2)
