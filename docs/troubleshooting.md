@@ -101,6 +101,13 @@ a Defender exclusion for `C:\ProgramData\outpost`; for a program you downloaded 
 a quarantine flag. Clear it with `xattr -d com.apple.quarantine ./outpost-darwin-arm64` and run the command again.
 The `curl ... | sh` command does not need this.
 
+**A small node goes offline in the middle of an answer and comes back minutes later.**
+It may be running out of memory: look at its RAM on the Nodes page while it answers. llama-server keeps earlier
+prompts in RAM so it can pick them up again; Outpost limits that to a sixteenth of the machine's RAM (512 MB on an
+8 GB machine) unless that would be more than llama-server's own limit of 8 GB. To set it yourself, add
+`--cache-ram` and a size in MiB (0 turns it off) to the model's extra arguments. If the RAM is still nearly full,
+use a smaller model or context length.
+
 **The node joined but shows as offline, or "never connected".**
 1. Read the node's log (table above). `connected to https://...` means it reached the controller; anything else
    names the problem.
