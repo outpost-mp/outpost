@@ -1,0 +1,54 @@
+name: Lab soak
+
+# The days-long soak of the second, throwaway cluster (lab2), in 20-minute slices: testing/lab_soak.py. It runs on the
+# home network's Gitea runner, never on GitHub, and never touches the main cluster: it gets only the OUTPOST_LAB2_*
+# secrets. See testing/LAB.md, "Soak".
+#
+# On and off: the repository variable OUTPOST_SOAK (Settings, Actions, Variables). "on" starts a slice every 30
+# minutes; anything else, or no variable, and the job is skipped without using the runner. Turning it off lets the
+# running slice end by itself (20 to 30 minutes), or cancel that run.
+#
+# The runner does one job at a time, so a slice looks for other waiting jobs before it starts and every 30 s while it
+# works, and ends early when there is one.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Minutes of load in this slice"
+        default: "20"
+      mode:
+        description: "steady (no restarts), rough (one restart, unload, update or rollback in the middle) or auto (rough from 00:00 to 06:00 UTC)"
+        default: "auto"
+      break_name:
+        description: "For a rough slice: node-restart, unload, node-rollback or ctl-rollback; empty = the next in turn"
+        default: ""
+  schedule:
+    - cron: "5,35 * * * *"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  soak:
+    if: github.event_name == 'workflow_dispatch' || vars.OUTPOST_SOAK == 'on'
+    runs-on: lab-runner
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: One slice of the soak
+        env:
+          OUTPOST_LAB_CLUSTER: lab2
+          OUTPOST_LAB_URL: ${{ secrets.OUTPOST_LAB2_URL }}
+          OUTPOST_LAB_TOKEN: ${{ secrets.OUTPOST_LAB2_TOKEN }}
+          OUTPOST_LAB_FINGERPRINT: ${{ secrets.OUTPOST_LAB2_FINGERPRINT }}
+          OUTPOST_LAB_PASSWORD: ${{ secrets.OUTPOST_LAB2_PASSWORD }}
+          OUTPOST_SOAK_MINUTES: ${{ github.event.inputs.minutes || '20' }}
+          OUTPOST_SOAK_MODE: ${{ github.event.inputs.mode || 'auto' }}
+          OUTPOST_SOAK_BREAK: ${{ github.event.inputs.break_name }}
+          OUTPOST_SOAK_ACTIONS_URL: ${{ github.api_url }}/repos/${{ github.repository }}
+          OUTPOST_SOAK_ACTIONS_TOKEN: ${{ github.token }}
+          OUTPOST_SOAK_ACTIONS_RUN: ${{ github.run_id }}
+        run: python3 testing/lab_soak.py

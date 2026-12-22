@@ -76,6 +76,7 @@ func (c *Controller) renderMetrics() string {
 	var p promWriter
 	p.sample("outpost_info", "gauge", "Controller version.", `version="`+promEscape(Version)+`"`, 1)
 	p.sample("outpost_controller_closing", "gauge", "1 while the controller is shutting down.", "", b2f(controllerClosing.Load()))
+	p.procSamples("outpost_controller_", "the controller", []procRow{{"", readProcStats()}})
 	online := 0
 	for _, r := range rows {
 		if r.online {
@@ -145,6 +146,9 @@ func (c *Controller) renderMetrics() string {
 			p.sample("outpost_node_model_loaded", "gauge", "1 for the model loaded on the node.", lbl(r)+`,model="`+promEscape(hb.LoadedModel)+`"`, b2f(hb.InferenceRdy))
 		}
 	})
+	var agents []procRow
+	each(func(r row, hb *Heartbeat) { agents = append(agents, procRow{lbl(r), hb.Agent}) })
+	p.procSamples("outpost_node_agent_", "the node's Outpost process", agents)
 	return p.b.String()
 }
 

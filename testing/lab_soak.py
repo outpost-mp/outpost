@@ -1,0 +1,874 @@
+#!/usr/bin/env python3
+"""Days-long soak of a throwaway cluster, in short slices: steady chats, API calls, files and tasks, with restarts,
+updates and rollbacks for part of each day, looking for slow leaks, stuck work and lost data.
+
+    OUTPOST_LAB_CLUSTER=lab2 OUTPOST_LAB_URL=... OUTPOST_LAB_TOKEN=... python3 testing/lab_soak.py
+    python3 testing/lab_soak.py --report      # only judge and print what the slices so far recorded
+
+It CHANGES the cluster: it makes and deletes chats, projects and tasks named "lab-soak ...", restarts the controller
+and the nodes, and moves them between versions. It refuses to run unless OUTPOST_LAB_CLUSTER is "lab2".
+.gitea/workflows/lab-soak.yml starts a slice every 30 minutes while the repository variable OUTPOST_SOAK is "on".
+
+One slice (OUTPOST_SOAK_MINUTES, default 20):
+  1. gives way at once when another job waits for the same runner, and looks again every 30 s while it works
+  2. reads the idle numbers: goroutines, heap, memory and open files of the controller and of each node (GET /metrics),
+     chats, tasks and disk space
+  3. OUTPOST_SOAK_WORKERS (3) people at once: chats with follow-ups, Stop, Regenerate, edits, deletes mid-answer, API
+     streams read to the end or dropped half way, live pages opened and dropped, projects with files, commands, one task
+  4. in the rough hours (00:00 to 06:00 UTC) it also breaks something in the middle: node restart, model unload and
+     load, node or controller rollback and update, in turn. The other 18 hours have no restart, so a slow leak shows
+  5. lets everything settle, then checks: every node online and listed once, model ready, nothing still running or
+     answering, no error reports or crashes in the logs, the kept chats still there word for word, and no process
+     restarted that this script did not restart
+
+Every slice adds one line to the state file (~/.cache/outpost-soak/<cluster>.jsonl on the runner; OUTPOST_SOAK_STATE).
+It holds numbers and check results only. A leak is judged over one process's life: at least 8 hours of idle readings,
+clearly and steadily rising (see leaks()).
+
+Environment, besides OUTPOST_LAB_URL, _TOKEN and _FINGERPRINT (testing/lab_smoke.py):
+  OUTPOST_LAB_PASSWORD    optional: the admin password; adds the live pages and the search of the logs
+  OUTPOST_SOAK_MODE       steady, rough or auto (default: by the hour)
+  OUTPOST_SOAK_BREAK      rough only: one break by name instead of the next in turn
+  OUTPOST_SOAK_SETTLE     seconds to wait before the idle reading at the end (default 75)
+  OUTPOST_SOAK_ACTIONS_URL, _TOKEN  the runner's own Gitea repository API and job token, to see waiting jobs
+Exit code 0 when all is well or the slice gave way, 1 when a check failed.
+"""
+import http.cookiejar
+import io
+import json
+import os
+import random
+import re
+import statistics
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+NAME = "lab-soak"
+CANARIES = 3            # chats kept for the whole soak and compared word for word
+ANSWER_LIMIT = 420      # seconds one answer may take with everything busy; longer counts as stuck
+SERIES = {              # metric suffix: least growth that counts, in its own unit
+    "goroutines": 25,
+    "heap_bytes": 24 << 20,
+    "resident_bytes": 64 << 20,
+    "open_files": 20,
+}
+BREAKS = ["node-restart", "unload", "node-rollback", "ctl-rollback"]
+PROMPTS = [
+    "Name three uses for a paper clip.",
+    "Write a short paragraph about how rain forms.",
+    "Explain what a hash map is in two sentences.",
+    "Write a Python function that adds two numbers.",
+    "List five fruits and one fact about each.",
+]
+LONG = "Write a detailed essay of about 800 words on how suspension bridges carry their load, with headings."
+
+
+# ---------- judging what was recorded (no network; tested in lab_unit_test.py) ----------
+
+def leaks(slices):
+    """Findings for every number that keeps rising in one process's life. Each slice has "idle": {process: {"start": t,
+    metric: value}} read before its load began, and "at". One life is the readings with the same start.
+
+    A reading counts from an hour after the start (caches fill first). It takes 8 hours and 12 readings; then the median
+    of the last quarter must be above the first quarter's by a fifth and by the metric's least growth, and also the
+    middle must lie between them: a step up that then stays flat (a cache that filled) is not a leak."""
+    lives = {}
+    for s in slices:
+        for who, m in (s.get("idle") or {}).items():
+            start = m.get("start")
+            if not start or s["at"] - start < 3600:
+                continue
+            for metric in SERIES:
+                if m.get(metric):
+                    lives.setdefault((who, start, metric), []).append((s["at"], m[metric]))
+    out = []
+    for (who, start, metric), pts in sorted(lives.items()):
+        pts.sort()
+        hours = (pts[-1][0] - pts[0][0]) / 3600
+        if len(pts) < 12 or hours < 8:
+            continue
+        q = len(pts) // 4
+        vals = [v for _, v in pts]
+        first, late = statistics.median(vals[:q]), statistics.median(vals[-q:])
+        mid = statistics.median(vals[q:-q])
+        grown = late - first
+        if grown < SERIES[metric] or late < first * 1.2:
+            continue
+        if not first + grown * 0.2 <= mid <= first + grown * 0.8:
+            continue
+        out.append(f"{who}: {metric} keeps rising, {show(metric, first)} to {show(metric, late)} over {hours:.0f} h "
+                   f"without a restart ({show(metric, grown / hours)} an hour)")
+    return out
+
+
+def show(metric, v):
+    return f"{v / (1 << 20):.1f} MB" if metric.endswith("bytes") else f"{v:.1f}".rstrip("0").rstrip(".")
+
+
+def parse_metrics(text):
+    """{process: {"start":, metric:}} from GET /metrics. Processes are "controller" and "node <name>"."""
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r'outpost_(controller|node_agent)_(\w+?)(?:\{node="((?:[^"\\]|\\.)*)"\})? (\S+)$', line)
+        if not m:
+            continue
+        who = "controller" if m[1] == "controller" else "node " + m[3]
+        name = "start" if m[2] == "start_time_seconds" else m[2]
+        if name == "start" or name in SERIES:
+            out.setdefault(who, {})[name] = float(m[4])
+    return out
+
+
+def restarted(before, after, expected):
+    """Processes with another start time than before that nobody here restarted."""
+    return [who for who, m in after.items() if who not in expected and before.get(who, {}).get("start") and m.get("start")
+            and abs(m["start"] - before[who]["start"]) > 2]
+
+
+def others_waiting(runs, own_id):
+    """Why this slice should give way: another run waits for a runner. A waiting soak slice counts too (it takes over),
+    so slices that piled up behind a long job do not each run in full."""
+    for r in runs:
+        if str(r.get("id")) != str(own_id) and (r.get("status") or "") in ("waiting", "queued", "pending"):
+            return f"run {r.get('id')} ({r.get('path') or r.get('display_title') or 'another job'}) is waiting for the runner"
+    return ""
+
+
+def bad_log_lines(text):
+    """Lines that mean a crash or a frozen lock, not ordinary errors (breaking things makes plenty of those)."""
+    pat = re.compile(r"panic[:( ]|fatal error:|http: panic serving|watchdog: |DATA RACE|SIGSEGV|too many open files|out of memory", re.I)
+    return [l.strip()[:300] for l in text.splitlines() if pat.search(l)]
+
+
+def load_state(path):
+    out = []
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass  # a line cut off when the runner was stopped
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def summary(slices):
+    runs = [s for s in slices if "counts" in s]
+    if not runs:
+        return ["soak so far: no slice finished yet"]
+    total = {}
+    for s in runs:
+        for k, v in s["counts"].items():
+            total[k] = total.get(k, 0) + v
+    lines = [f"soak so far: {len(runs)} slices since {stamp(runs[0]['at'])}, "
+             f"{sum(1 for s in runs if s.get('failures'))} with a failed check; "
+             + ", ".join(f"{k} {v}" for k, v in sorted(total.items()))]
+    last = runs[-1].get("idle") or {}
+    for who, m in sorted(last.items()):
+        life = [s for s in runs if ((s.get("idle") or {}).get(who) or {}).get("start") == m.get("start")]
+        first = life[0]["idle"][who]
+        up = (runs[-1]["at"] - m.get("start", runs[-1]["at"])) / 3600
+        lines.append(f"  {who}, up {up:.1f} h: " + ", ".join(
+            f"{k} {show(k, first[k])} -> {show(k, m[k])}" for k in SERIES if m.get(k) and first.get(k)))
+    return lines
+
+
+def stamp(t):
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(t))
+
+
+# ---------- the slice ----------
+
+class Soak:
+    def __init__(self, lab):
+        self.lab = lab
+        self.end = 0
+        self.counts, self.lock = {}, threading.Lock()
+        self.failures = []
+        self.broken = []        # [start, end or None] of each break, on time.time()
+        self.stop_early = ""
+        self.expected = set()   # processes this slice restarts itself
+        self.session = None
+
+    # ---- small helpers ----
+
+    def count(self, what):
+        with self.lock:
+            self.counts[what] = self.counts.get(what, 0) + 1
+
+    def fail(self, text):
+        with self.lock:
+            self.failures.append(text)
+        self.lab.say("FAIL", text)
+
+    def call(self, method, path, body=None, timeout=30):
+        return self.lab.call(method, path, body, timeout=timeout)
+
+    def state(self):
+        code, st = self.call("GET", "/api/state")
+        return st if code == 200 and isinstance(st, dict) else None
+
+    def was_broken(self, since):
+        """True when a break overlapped the time from since to now (with a minute for things to come back)."""
+        return any(a <= time.time() and (b is None or b + 60 >= since) for a, b in self.broken)
+
+    def left(self):
+        return 0 if self.stop_early else self.end - time.time()
+
+    def until(self, fn, secs, step=2):
+        stop = time.time() + secs
+        while time.time() < stop:
+            v = fn()
+            if v:
+                return v
+            time.sleep(step)
+        return None
+
+    # ---- what the load does ----
+
+    def answer(self, cid, before, since, what, limit=ANSWER_LIMIT):
+        """Waits for the answer after message `before`. Returns it, or None when it failed (already reported)."""
+        def done():
+            code, ch = self.call("GET", f"/api/chats/{cid}")
+            ms = (ch or {}).get("messages") or [] if code == 200 else []
+            return code == 200 and not ch.get("busy") and len(ms) > before + 1 and ms[-1].get("role") == "assistant" and ms[-1]
+        a = self.until(done, limit)
+        if not a:
+            self.fail(f"{what}: chat {cid} had no answer after {limit} s (stuck)")
+            self.call("POST", f"/api/chats/{cid}/stop", {})
+            return None
+        err, text = a.get("error") or "", (a.get("text") or "").strip()
+        if err:
+            if text:
+                self.fail(f"{what}: a failed answer kept {len(text)} characters as if they were good: {err[:160]}")
+            elif self.was_broken(since):
+                self.count("answers cut by a break")
+            else:
+                self.fail(f"{what}: the answer failed with nothing broken: {err[:200]}")
+            return None
+        if not text:
+            self.count("blank answers")
+        self.count("answers")
+        return a
+
+    def new_chat(self, text, what):
+        since = time.time()
+        code, res = self.call("POST", "/api/chats", {"text": text, "node": "auto"}, timeout=60)
+        if code != 200 or not isinstance(res, dict) or not res.get("id"):
+            if not self.was_broken(since):
+                self.fail(f"{what}: starting a chat returned {code}: {str(res)[:160]}")
+            return None
+        self.call("POST", f"/api/chats/{res['id']}/meta", {"title": f"{NAME} {what}"})
+        return res["id"]
+
+    def drop_chat(self, cid):
+        since = time.time()
+        # A controller that is restarting answers nothing; the chat must still go once it is back.
+        gone = self.until(lambda: self.call("DELETE", f"/api/chats/{cid}")[0] in (200, 404), 180)
+        if not gone and not self.was_broken(since):
+            self.fail(f"chat {cid} could not be deleted")
+
+    def do_chat(self, rnd):
+        since = time.time()
+        cid = self.new_chat(rnd.choice(PROMPTS), "chat")
+        if not cid:
+            return
+        try:
+            n = 0
+            a = self.answer(cid, n, since, "chat")
+            for _ in range(rnd.randint(0, 2)):
+                if not a or self.left() <= 0:
+                    return
+                n = len((self.call("GET", f"/api/chats/{cid}")[1] or {}).get("messages") or [])
+                since = time.time()
+                code, res = self.call("POST", f"/api/chats/{cid}/messages", {"text": "Say that in other words."}, timeout=60)
+                if code != 200:
+                    if not self.was_broken(since):
+                        self.fail(f"follow-up: sending returned {code}: {str(res)[:160]}")
+                    return
+                a = self.answer(cid, n, since, "follow-up")
+            if a and rnd.random() < 0.4:
+                self.redo(cid, a, rnd)
+        finally:
+            self.drop_chat(cid)
+
+    def redo(self, cid, a, rnd):
+        ms = (self.call("GET", f"/api/chats/{cid}")[1] or {}).get("messages") or []
+        if len(ms) < 2:
+            return
+        since = time.time()
+        if rnd.random() < 0.5:
+            what, path, body, n = "regenerate", "regenerate", {"msg_id": a["id"]}, len(ms) - 2
+        else:
+            what, path, n = "edit", "edit", len(ms) - 2
+            body = {"msg_id": ms[-2]["id"], "text": rnd.choice(PROMPTS)}
+        code, res = self.call("POST", f"/api/chats/{cid}/{path}", body, timeout=60)
+        if code == 200:
+            self.answer(cid, n, since, what)
+        elif not self.was_broken(since):
+            self.fail(f"{what} returned {code}: {str(res)[:160]}")
+
+    def do_stop(self, rnd):
+        since = time.time()
+        cid = self.new_chat(LONG, "stop")
+        if not cid:
+            return
+        try:
+            time.sleep(rnd.uniform(0.5, 6))
+            if rnd.random() < 0.4:
+                self.count("chats deleted while answering")
+                return
+            self.call("POST", f"/api/chats/{cid}/stop", {})
+            idle = self.until(lambda: (lambda c, ch: c == 200 and not ch.get("busy"))(*self.call("GET", f"/api/chats/{cid}")), 60, 1)
+            if idle:
+                self.count("stops")
+            elif not self.was_broken(since):
+                self.fail(f"stop: chat {cid} was still answering 60 s after Stop")
+        finally:
+            self.drop_chat(cid)
+
+    def do_stream(self, rnd):
+        """An API program streaming an answer; about half hang up in the middle."""
+        since, drop = time.time(), rnd.random() < 0.5
+        body = {"model": "auto", "stream": True, "max_tokens": 200, "messages": [{"role": "user", "content": LONG if drop else rnd.choice(PROMPTS)}]}
+        req = urllib.request.Request(self.lab.BASE + "/v1/chat/completions", json.dumps(body).encode(),
+                                     {"Authorization": "Bearer " + self.lab.TOKEN, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=ANSWER_LIMIT, context=self.lab.CTX) as r:
+                last, n = b"", 0
+                for line in r:
+                    if line.strip():
+                        last, n = line.strip(), n + 1
+                    if drop and n >= 5:
+                        self.count("streams dropped half way")
+                        return
+            if last == b"data: [DONE]":
+                self.count("streams")
+            elif not self.was_broken(since):
+                self.fail(f"API stream ended without [DONE] after {n} lines: {last[:160]!r}")
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            if not self.was_broken(since):
+                detail = e.read()[:160] if isinstance(e, urllib.error.HTTPError) else ""
+                self.fail(f"API stream failed: {e} {detail}")
+
+    def do_pages(self, rnd):
+        """Someone looking around: the pages' reads, and a live page opened and left again."""
+        since = time.time()
+        for p in ("/api/state", "/api/chats?project=all", "/api/projects", "/api/tasks", "/api/models", "/api/storage", "/api/node-history"):
+            code, res = self.call("GET", p)
+            if code != 200 and not self.was_broken(since):
+                self.fail(f"GET {p} returned {code}: {str(res)[:160]}")
+        if self.session:
+            try:
+                with self.session.open(urllib.request.Request(self.lab.BASE + "/api/state/events"), timeout=20) as r:
+                    r.read(200)
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                if not self.was_broken(since):
+                    self.fail(f"the live state page failed: {e}")
+        self.count("page rounds")
+        time.sleep(rnd.uniform(1, 4))
+
+    def do_project(self, rnd):
+        since = time.time()
+        code, p = self.call("POST", "/api/projects", {"name": f"{NAME} project"})
+        if code != 200 or not isinstance(p, dict) or not p.get("id"):
+            if not self.was_broken(since):
+                self.fail(f"making a project returned {code}: {str(p)[:160]}")
+            return
+        text = "\n".join(str(rnd.random()) for _ in range(500))
+        c1, res = self.call("POST", f"/api/projects/{p['id']}/file", {"path": "notes/a.txt", "content": text})
+        c2, got = self.read_text(f"/api/projects/{p['id']}/file?path=notes/a.txt")
+        if c1 == 200 and c2 == 200:
+            if got != text:
+                self.fail("a project file came back different from what was saved")
+            self.count("projects")
+        elif not self.was_broken(since):
+            self.fail(f"project file: save returned {c1}, read {c2}: {str(res)[:120]}")
+        if not self.until(lambda: self.call("DELETE", f"/api/projects/{p['id']}")[0] in (200, 404), 180):
+            self.fail("a project could not be deleted")
+
+    def do_command(self, rnd):
+        since = time.time()
+        n = next((n for n in (self.state() or {}).get("nodes") or [] if n.get("online") and n.get("exec_enabled")), None)
+        if not n:
+            return self.do_pages(rnd)
+        code, res = self.call("POST", f"/api/nodes/{n['id']}/jobs", {"command": "echo soak && sleep 1", "timeout_s": 60})
+        if code == 409:  # at its job limit
+            return time.sleep(2)
+        jid = (res or {}).get("job_id") or (res or {}).get("id")
+        if code != 200 or not jid:
+            if not self.was_broken(since):
+                self.fail(f"starting a command returned {code}: {str(res)[:160]}")
+            return
+        j = self.until(lambda: (lambda c, j: c != 200 or (j.get("status") not in ("running", "dispatched", "queued") and j))(*self.call("GET", f"/api/jobs/{jid}")), 180)
+        if j is None:
+            self.fail(f"command {jid} was still running after 180 s (its limit is 60 s)")
+        elif isinstance(j, dict) and j.get("status") not in ("succeeded", "done", "ok") and not self.was_broken(since):
+            self.fail(f"a command that only prints ended as {j.get('status')}: {str(j.get('error') or '')[:160]}")
+        else:
+            self.count("commands")
+
+    def do_task(self):
+        """One task a slice, planned by the node's own model. A tiny model plans badly; what counts is that the task never
+        sits in a working state for ever."""
+        since = time.time()
+        n = next((n for n in (self.state() or {}).get("nodes") or [] if n.get("online")), None)
+        if not n:
+            return
+        code, res = self.call("POST", "/api/tasks", {"prompt": "Write hello.py that prints hello.", "planner": "node:" + n["id"]}, timeout=60)
+        if code != 200:
+            if not self.was_broken(since):
+                self.fail(f"starting a task returned {code}: {str(res)[:160]}")
+            return
+        tid, approved = res["id"], False
+        self.call("POST", f"/api/tasks/{tid}/meta", {"title": f"{NAME} task"})  # so sweep() finds it if this slice dies
+        last, moved = ("", ""), time.time()
+        try:
+            while self.left() > 0:
+                code, ts = self.call("GET", "/api/tasks")
+                t = next((t for t in ts if t.get("id") == tid), None) if code == 200 and isinstance(ts, list) else None
+                if t:
+                    status = t.get("status") or ""
+                    if (status, t.get("updated")) != last:
+                        last, moved = (status, t.get("updated")), time.time()
+                    if status == "awaiting_approval" and not approved:
+                        self.call("POST", f"/api/tasks/{tid}/approve", {})
+                        approved = True
+                    elif status in ("done", "failed", "cancelled", "interrupted"):
+                        self.count(f"tasks {status}")
+                        return
+                    elif t.get("needs_you"):
+                        self.count("tasks with a question")
+                        return
+                if time.time() - moved > ANSWER_LIMIT:
+                    self.fail(f"a small task did nothing for {ANSWER_LIMIT} s while '{last[0]}' (stuck)")
+                    return
+                time.sleep(4)
+            self.count("tasks stopped at the end of a slice")
+        finally:
+            self.call("POST", f"/api/tasks/{tid}/cancel", {})
+            if not self.until(lambda: self.call("DELETE", f"/api/tasks/{tid}")[0] in (200, 404), 180):
+                self.fail("a task could not be deleted")
+
+    def worker(self, seed):
+        rnd = random.Random(seed)
+        acts = [self.do_chat] * 5 + [self.do_stream] * 3 + [self.do_stop] * 2 + [self.do_pages] * 2 + [self.do_project, self.do_command]
+        while self.left() > 30:
+            act = rnd.choice(acts)
+            try:
+                act(rnd)
+            except Exception as e:  # a bug in this script must not end the slice silently
+                self.fail(f"{act.__name__}: {type(e).__name__}: {e}")
+                time.sleep(5)
+
+    # ---- breaks ----
+
+    def do_break(self, name):
+        st = self.state()
+        n = next((n for n in (st or {}).get("nodes") or [] if n.get("online")), None)
+        if not n:
+            self.fail(f"{name}: no node is online before the break")
+            return
+        nid, model = n["id"], (n.get("heartbeat") or {}).get("loaded_model") or ""
+        who = "node " + (n.get("name") or "")
+        self.lab.say("info", f"break: {name}")
+        span = [time.time(), None]
+        self.broken.append(span)
+        try:
+            if name == "node-restart":
+                self.expected.add(who)
+                self.post(f"/api/nodes/{nid}/restart", name)
+                time.sleep(10)
+            elif name == "unload":
+                prefs = n.get("load_prefs") or {}
+                if not prefs.get("name"):
+                    self.lab.say("skip", "unload: the node has no saved load settings to load the model with again")
+                    return
+                self.post(f"/api/nodes/{nid}/unload", name)
+                time.sleep(5)
+                keys = ("name", "ctx", "gpu_layers", "threads", "cache_type", "flash_attn", "draft", "parallel", "cpu_moe")
+                self.post(f"/api/nodes/{nid}/load", name, {k: prefs[k] for k in keys if prefs.get(k)})
+            elif name == "node-rollback":
+                self.expected.add(who)
+                self.switch_node(nid, n)
+            elif name == "ctl-rollback":
+                self.expected.add("controller")
+                self.switch_controller(st)
+            if not self.ready(nid, model, 600):
+                self.fail(f"{name}: the node was not back with {model or 'its model'} within 10 minutes")
+            else:
+                self.count(f"break {name}")
+                self.lab.say("ok", f"{name}: node and model back after {int(time.time() - span[0])} s")
+        finally:
+            span[1] = time.time()
+
+    def post(self, path, what, body=None):
+        code, res = self.call("POST", path, body or {}, timeout=60)
+        if code != 200:
+            self.fail(f"{what}: {path.rsplit('/', 1)[1]} returned {code}: {str(res)[:200]}")
+        return code == 200
+
+    def ready(self, nid, model, secs):
+        def ok():
+            n = next((n for n in (self.state() or {}).get("nodes") or [] if n["id"] == nid), None)
+            hb = (n or {}).get("heartbeat") or {}
+            return n and n.get("online") and not n.get("restarting") and (not model or hb.get("loaded_model") == model and hb.get("inference_ready"))
+        return self.until(ok, secs, 3)
+
+    def on_version(self, nid, want, secs=600):
+        """Waits for the controller (nid "") or a node to run `want`."""
+        def ok():
+            st = self.state() or {}
+            if not nid:
+                return st.get("version") == want
+            return any(n["id"] == nid and n.get("online") and (n.get("hello") or {}).get("agent_version") == want for n in st.get("nodes") or [])
+        return self.until(ok, secs, 3)
+
+    def switch_node(self, nid, n):
+        now, back = (n.get("hello") or {}).get("agent_version"), (n.get("hello") or {}).get("rollback_to")
+        if not back:
+            self.lab.say("skip", "node-rollback: no older version is kept on the node")
+            return
+        # Commands must be finished first or the controller refuses (409), so ask again for a while.
+        for action, want in (("rollback", back), ("update", now)):
+            res = [0, None]
+
+            def ask():
+                res[0], res[1] = self.call("POST", f"/api/nodes/{nid}/{action}", {}, timeout=60)
+                return res[0] == 200
+            if not self.until(ask, 180, 5):
+                self.fail(f"node {action} to {want} was refused for 3 minutes ({res[0]}: {str(res[1])[:160]})")
+                return
+            if not self.on_version(nid, want):
+                self.fail(f"the node was not on {want} 10 minutes after its {action}")
+                return
+            self.count(f"node {action}s")
+
+    def switch_controller(self, st):
+        now, back = st.get("version"), st.get("controller_rollback_to")
+        if not back:
+            self.lab.say("skip", "ctl-rollback: no older version is kept on the controller")
+            return
+        if st.get("transfers"):
+            self.lab.say("skip", "ctl-rollback: files are moving; a restart would cut them off")
+            return
+        hold = (st.get("github_updates") or {}).get("hold", "")
+        if not self.post("/api/controller/rollback", "ctl-rollback"):
+            return
+        if not self.on_version("", back):
+            self.fail(f"the controller was not on {back} 10 minutes after its rollback")
+            return
+        self.count("controller rollbacks")
+        time.sleep(20)  # let the nodes reconnect to the old version for a moment, with chats running
+        self.post("/api/controller/update", "ctl-rollback")
+        if not self.on_version("", now):
+            self.fail(f"the controller was not on {now} again 10 minutes after its update")
+            return
+        self.count("controller updates")
+        # A rollback stops automatic installs of the version it left; put that back as it was.
+        self.call("POST", "/api/github-updates/hold", {"version": hold})
+
+    # ---- readings and checks ----
+
+    def read_text(self, path):
+        req = urllib.request.Request(self.lab.BASE + path, headers={"Authorization": "Bearer " + self.lab.TOKEN})
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=self.lab.CTX) as r:
+                return r.status, r.read().decode(errors="replace")
+        except urllib.error.HTTPError as e:
+            return e.code, ""
+        except (urllib.error.URLError, OSError, ValueError):
+            return 0, ""
+
+    def read_idle(self):
+        """The lowest of several readings over a minute: garbage and a passing request are not a leak."""
+        best = {}
+        for i in range(5):
+            if i:
+                time.sleep(min(12, number("OUTPOST_SOAK_SETTLE", 75) / 6))
+            code, text = self.read_text("/metrics")
+            got = parse_metrics(text) if code == 200 else {}
+            for who, m in got.items():
+                b = best.setdefault(who, dict(m))
+                for k, v in m.items():
+                    b[k] = min(b.get(k, v), v)
+        return best
+
+    def size(self):
+        """Counts and disk use, for the record."""
+        out = {}
+        for key, path in (("chats", "/api/chats?project=all"), ("tasks", "/api/tasks")):
+            code, res = self.call("GET", path)
+            if code == 200 and isinstance(res, list):
+                out[key] = len(res)
+        code, s = self.call("GET", "/api/storage?refresh=1", timeout=60)
+        if code == 200:
+            out["disk"] = {k: v for k, v in (s.get("parts") or {}).items()}
+        return out
+
+    def check_canaries(self, kept):
+        """The chats kept since the first slice must be there, unchanged. Returns the ones to keep from now on."""
+        ok, lost = {}, []
+        for cid, want in kept.items():
+            code, ch = self.call("GET", f"/api/chats/{cid}")
+            if code == 0:
+                code, ch = self.call("GET", f"/api/chats/{cid}")
+            if code != 200:
+                lost.append(cid)
+            elif chat_text(ch) != want:
+                self.fail(f"kept chat {cid} changed: it had {len(want)} characters, now {len(chat_text(ch))}")
+            else:
+                ok[cid] = want
+        if lost:
+            self.fail(f"{len(lost)} of {len(kept)} kept chats are gone (expected once if the cluster was rolled back to a snapshot): {', '.join(lost)}")
+        while len(ok) < CANARIES:
+            since = time.time()
+            cid = self.new_chat(PROMPTS[len(ok) % len(PROMPTS)], "kept chat, do not delete")
+            if not cid or not self.answer(cid, 0, since, "kept chat"):
+                if cid:
+                    self.drop_chat(cid)
+                break
+            ok[cid] = chat_text(self.call("GET", f"/api/chats/{cid}")[1])
+        return ok
+
+    def sweep(self, keep):
+        """Deletes what an interrupted slice left behind."""
+        n = 0
+        for path, title in (("/api/chats", "title"), ("/api/projects", "name"), ("/api/tasks", "title")):
+            code, res = self.call("GET", path + ("?project=all" if path == "/api/chats" else ""))
+            for it in res if code == 200 and isinstance(res, list) else []:
+                if (it.get(title) or "").startswith(NAME) and it.get("id") not in keep:
+                    if path == "/api/tasks":
+                        self.call("POST", f"{path}/{it['id']}/cancel", {})
+                    self.call("DELETE", f"{path}/{it['id']}")
+                    n += 1
+        if n:
+            self.lab.say("info", f"removed {n} items an earlier slice left behind")
+
+    def check_settled(self, nodes_before, seen):
+        """Nothing may still be at work once the load has ended."""
+        def busy():
+            st = self.state()
+            if not st:
+                return ["the controller does not answer"]
+            out = [f"job {j.get('id')} is {j.get('status')}" for j in st.get("jobs") or [] if j.get("status") in ("running", "dispatched", "queued")]
+            for n in st.get("nodes") or []:
+                hb = n.get("heartbeat") or {}
+                if n.get("online") and hb.get("inference_busy"):
+                    out.append(f"{n.get('name')} says {hb['inference_busy']} answers are still running")
+            code, chats = self.call("GET", "/api/chats?project=all")
+            out += [f"chat {c['id']} is still answering" for c in chats or [] if isinstance(c, dict) and c.get("busy")] if code == 200 else []
+            return out
+        if not self.until(lambda: not busy(), 180, 5):
+            for b in busy()[:6]:
+                self.fail(f"three minutes after the load ended: {b}")
+        st = self.state() or {}
+        names = [n.get("name") for n in st.get("nodes") or []]
+        if len(names) != len(set(names)) or len(names) > nodes_before:
+            self.fail(f"the node list grew from {nodes_before} to {len(names)} (a duplicate?)")
+        for n in st.get("nodes") or []:
+            hb = n.get("heartbeat") or {}
+            if not n.get("online"):
+                self.fail(f"{n.get('name')} is offline")
+            elif hb.get("loaded_model") and not hb.get("inference_ready"):
+                self.fail(f"{n.get('name')}: {hb['loaded_model']} is not ready: {hb.get('llama_error') or 'no reason given'}")
+        for note in map(str, st.get("recovered") or []):
+            if note in seen:  # shown until someone dismisses it
+                continue
+            seen.add(note)
+            self.fail(f"the controller repaired something at its last start: {note[:200]}")
+
+    def sign_in(self):
+        pw = os.environ.get("OUTPOST_LAB_PASSWORD", "")
+        if not pw:
+            return
+        self.session = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=self.lab.CTX),
+                                                   urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        try:
+            self.as_admin("/api/login", {"password": pw})
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            self.fail(f"signing in failed: {e}")
+            self.session = None
+
+    def as_admin(self, path, body):
+        req = urllib.request.Request(self.lab.BASE + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
+        with self.session.open(req, timeout=120) as r:
+            return r.read()
+
+    def check_logs(self, seen):
+        """Crashes in the logs that no earlier slice reported. `seen` holds a line's text and is added to."""
+        if not self.session:
+            return
+        try:
+            z = zipfile.ZipFile(io.BytesIO(self.as_admin("/api/diagnostics", {"node_logs": True, "tray_logs": False})))
+        except (urllib.error.URLError, OSError, ValueError, zipfile.BadZipFile) as e:
+            # A rollback to a version that kept sign-ins another way signs this session out; the next slice reads the logs.
+            self.lab.say("warn", f"the logs could not be read: {e}")
+            return
+        for f in z.namelist():
+            if os.path.basename(f).startswith("freeze-") and f not in seen:
+                seen.add(f)
+                self.fail(f"the controller froze and restarted itself: {f}")
+            elif f.endswith(".log"):
+                for line in bad_log_lines(z.read(f).decode(errors="replace")):
+                    if line not in seen:
+                        seen.add(line)
+                        self.fail(f"{f}: {line}")
+
+    # ---- giving way ----
+
+    def waiting(self):
+        base, tok, own = (os.environ.get("OUTPOST_SOAK_ACTIONS_" + k, "") for k in ("URL", "TOKEN", "RUN"))
+        if not base or not tok:
+            return ""
+        req = urllib.request.Request(f"{base}/actions/runs?status=queued&limit=50", headers={"Authorization": "token " + tok})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return others_waiting((json.load(r) or {}).get("workflow_runs") or [], own)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            if not getattr(self, "told", False):
+                self.told = True
+                self.lab.say("warn", f"cannot see whether other jobs wait for this runner ({e}); running the slice as planned")
+            return ""
+
+    def watch_queue(self):
+        while self.left() > 0:
+            why = self.waiting()
+            if why:
+                self.stop_early = why
+                self.lab.say("info", f"giving way: {why}")
+                return
+            time.sleep(30)
+
+
+def chat_text(ch):
+    return "\n".join(f"{m.get('role')}: {m.get('text')}" for m in (ch or {}).get("messages") or [])
+
+
+def number(name, default):
+    try:
+        return float(os.environ.get(name, "") or default)
+    except ValueError:
+        return float(default)
+
+
+def rough_now(t):
+    mode = os.environ.get("OUTPOST_SOAK_MODE", "") or "auto"
+    if mode in ("steady", "rough"):
+        return mode == "rough"
+    return time.gmtime(t).tm_hour < 6
+
+
+def run(path):
+    import lab_smoke as lab
+    lab.pin_certificate()
+    old = load_state(path)
+    last = next((s for s in reversed(old) if "counts" in s), {})
+    s = Soak(lab)
+    why = s.waiting()
+    if why:
+        lab.say("info", f"giving way before starting: {why}")
+        return 0
+    t0 = time.time()
+    minutes = number("OUTPOST_SOAK_MINUTES", 20)
+    st = s.until(s.state, 60, 5)
+    if not st:
+        s.fail("the controller does not answer")
+        return finish(path, s, {"at": t0, "counts": {}, "idle": {}, "kept": last.get("kept") or {}, "seen": last.get("seen") or []})
+    rough = rough_now(t0)
+    lab.say("info", f"{'rough' if rough else 'steady'} slice of {minutes:g} min on controller {st.get('version')}, "
+                    f"{len(st.get('nodes') or [])} node(s)")
+    kept, seen = last.get("kept") or {}, set(last.get("seen") or [])
+    s.sweep(set(kept))
+    idle = s.read_idle()
+    if not idle:
+        lab.say("warn", "this version does not report its own memory and goroutines (GET /metrics), so no leak can be seen")
+    version = st.get("version")
+    if last.get("version") == version:
+        for who in restarted(last.get("after") or {}, idle, set()):
+            s.fail(f"{who} restarted by itself between two slices")
+    s.sign_in()
+    kept = s.check_canaries(kept)
+    s.end = time.time() + 60 * minutes
+    threads = [threading.Thread(target=s.worker, args=(f"{t0}-{i}",), daemon=True) for i in range(int(number("OUTPOST_SOAK_WORKERS", 3)))]
+    threads.append(threading.Thread(target=s.do_task, daemon=True))
+    threads.append(threading.Thread(target=s.watch_queue, daemon=True))
+    for t in threads:
+        t.start()
+    turn = last.get("turn", 0)
+    if rough and s.left() > 60:
+        time.sleep(min(90, s.left() / 4))
+        if not s.stop_early:
+            name = os.environ.get("OUTPOST_SOAK_BREAK", "") or BREAKS[turn % len(BREAKS)]
+            turn += 1
+            s.do_break(name)
+    for t in threads:
+        t.join(max(1, s.end - time.time()) + ANSWER_LIMIT + 180)
+    if any(t.is_alive() for t in threads):
+        s.fail("part of the load never came to an end")
+    # Giving way must be quick, so then only what can be read at once is checked.
+    time.sleep(5 if s.stop_early else number("OUTPOST_SOAK_SETTLE", 75))
+    s.check_settled(len(st.get("nodes") or []), seen)
+    after = s.read_idle() if not s.stop_early else {}
+    for who in restarted(idle, after, s.expected):
+        s.fail(f"{who} restarted by itself during the slice (a crash?)")
+    kept = s.check_canaries(kept)
+    s.check_logs(seen)
+    if s.session:
+        try:
+            s.as_admin("/api/logout", {})
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
+    now = s.state() or {}
+    return finish(path, s, {"at": t0, "minutes": round((time.time() - t0) / 60, 1), "mode": "rough" if rough else "steady", "version": now.get("version") or version,
+                            "gave_way": s.stop_early, "counts": s.counts, "idle": idle, "after": after or idle, "size": s.size(), "turn": turn,
+                            "kept": kept, "seen": sorted(seen)[-200:]}, old)
+
+
+def finish(path, s, rec, old=()):
+    rec["failures"] = s.failures
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "a") as f:
+        f.write(json.dumps(rec) + "\n")
+    # The kept chats' text is only needed from the newest line, so the file stays small.
+    return report([*old, rec])
+
+
+def report(slices):
+    print()
+    found = leaks(slices)
+    for l in summary(slices):
+        print(l)
+    failed = [f for s in slices[-1:] for f in s.get("failures") or []] + found
+    print()
+    if failed:
+        print(f"SOAK FAILED, {len(failed)} finding(s):")
+        for f in failed:
+            print("  - " + f)
+        return 1
+    print("SOAK OK: this slice passed and nothing keeps rising.")
+    return 0
+
+
+if __name__ == "__main__":
+    cluster = os.environ.get("OUTPOST_LAB_CLUSTER", "")
+    state_file = os.environ.get("OUTPOST_SOAK_STATE") or os.path.join(os.path.expanduser("~"), ".cache", "outpost-soak", (cluster or "none") + ".jsonl")
+    if "--report" in sys.argv[1:]:
+        everything = load_state(state_file)
+        for one in everything:
+            for text in one.get("failures") or []:
+                print(f"{stamp(one['at'])}  {text}")
+        sys.exit(report(everything))
+    if cluster != "lab2":
+        print("the soak restarts and rolls back the whole cluster, so it runs only with OUTPOST_LAB_CLUSTER=lab2 (a throwaway cluster)", file=sys.stderr)
+        sys.exit(2)
+    sys.exit(run(state_file))

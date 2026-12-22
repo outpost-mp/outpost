@@ -300,6 +300,7 @@ type Heartbeat struct {
 	recv              time.Time   `json:"-"`                             // when the controller stored this report (not sent; lets the update check tell a fresh report from one kept from before a restart)
 	IdleUnloaded      bool        `json:"idle_unloaded,omitempty"`       // LoadedModel was stopped for idleness; the next request loads it again
 	Storage           *StorageUse `json:"storage,omitempty"`             // disk Outpost uses on this node (node_storage.go)
+	Agent             *ProcStats  `json:"agent,omitempty"`               // what the node's own process uses, for GET /metrics (procstats.go); nil from older nodes
 }
 
 // StorageUse is what Outpost keeps on a node's disk, by kind, measured every
