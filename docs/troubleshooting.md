@@ -297,6 +297,9 @@ in the task's setup command itself, not inside a script it calls.
 service (`sudo systemctl edit outpost-node`, then `Environment=OUTPOST_SANDBOX_EXTRA_RW=/dev/dri:/dev/kfd` under
 `[Service]`, then restart it). `OUTPOST_SANDBOX_EXTRA_RO` does the same for folders of tools to read.
 
+**A test cannot connect to Docker or another local service.** The sandbox hides local sockets on purpose. If you trust
+everything that runs on that node, list the socket in `OUTPOST_SANDBOX_EXTRA_RW`, for example `/run/docker.sock`.
+
 **Strict is refused on a node.** Its kernel is too old to enforce it. Use **basic** there, or a newer kernel.
 
 **Another account's tasks skip their tests on a Windows or Mac node.** Those nodes cannot confine files, so only

@@ -570,3 +570,38 @@ func TestShareDownloadRefusedWhenNotMounted(t *testing.T) {
 		t.Fatal("a download folder that already holds a download was not marked by the scan")
 	}
 }
+
+func TestShareConnectionTest(t *testing.T) {
+	c, root, _ := shareController(t)
+	call := func(id string) (int, map[string]any) {
+		req := httptest.NewRequest("POST", "/api/model-shares/"+id+"/test", nil)
+		req.SetPathValue("id", id)
+		rr := httptest.NewRecorder()
+		c.handleShareTest(rr, req)
+		var out map[string]any
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+		return rr.Code, out
+	}
+	if code, _ := call("nope"); code != 404 {
+		t.Fatalf("unknown folder: %d", code)
+	}
+	before, _ := os.ReadDir(root)
+	if code, out := call("s1"); code != 200 || out["read"] != true || out["write"] != true || out["error"] != nil {
+		t.Fatalf("working folder: %d %v", code, out)
+	}
+	if after, _ := os.ReadDir(root); len(after) != len(before) {
+		t.Fatalf("the test left a file behind: %v", after)
+	}
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 { // root writes anywhere
+		os.Chmod(root, 0o555)
+		_, out := call("s1")
+		os.Chmod(root, 0o755)
+		if out["read"] != true || out["write"] != false || out["error"] == nil {
+			t.Fatalf("read-only folder: %v", out)
+		}
+	}
+	os.RemoveAll(root)
+	if _, out := call("s1"); out["read"] != false || out["write"] != false || out["error"] == nil {
+		t.Fatalf("missing folder: %v", out)
+	}
+}

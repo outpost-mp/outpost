@@ -336,12 +336,20 @@ then use Chat.
 
 1. **Password** (the screen above).
 2. **Name**: the name and color from Settings → Display and alerts → Name and color, and the address nodes will connect to (`--advertise`), so a wrong address is caught before the first paste.
-3. **Where models live**: on the nodes (the default) or also keep a copy on the controller (Settings → Models → Model copies on the controller), plus an optional Hugging Face token for gated models. The controller's free disk is shown.
+3. **Where models live**: on the nodes (the default), also a copy on the controller (Settings → Models → Model copies on the controller), or on a NAS or file server. For a share, choose NFS or SMB, enter the server and folder, and click **Show the command**: paste that one command on the controller's machine and the step turns green once the share is mounted ([details](#model-folders-on-the-network)). **Already mounted** takes a folder path instead, and is the only choice on a Windows controller (`\\server\share`). **Test connection** reads the folder, then writes and removes a small file, and says what to fix when either fails. **Download new models to this folder** and **Add the models in this folder to the library** start selected and are saved by **Next**. A share that has not connected yet does not hold you up, but if it is still not connected when setup ends, select **Download here** later under Settings → Models. The step also has an optional Hugging Face token for gated models. The controller's free disk is shown.
 4. **First node**: the same one-paste join command as **Add node**, which turns into the node's name and hardware once it joins (a fresh code is ready for the next machine), and a box to run models on the controller itself.
 5. **Starter model**: one row per online node with the best picks from **Pick best** and a **Load** button; download and load progress shows in the row and keeps going if you move on.
 6. **Privacy and updates**: update checks (off, check, or check and install), blocking phoning home (off, on, per chat) and Local-only mode, with today's defaults, and the HTTPS certificate in use, with **Use my own certificate** to paste or choose a PEM certificate chain and key (the same upload as Settings → Security → Advanced → HTTPS certificate: connected nodes are re-pinned first, and the browser may ask you to accept the new certificate).
 
-A summary follows, with **Start a chat**. **Settings → Storage and backup → Run setup again** opens the wizard again at any time.
+A summary follows, with **Start a chat** and **Advanced setup**. **Settings → Storage and backup → Run setup again** opens the wizard again at any time.
+
+**Advanced setup.** An optional second wizard, offered in that summary and under **Settings → Storage and backup → Run advanced setup**. Its five steps also change only settings that already exist; **Skip** and **Close** leave the step on screen alone:
+
+1. **Power and memory**: when an idle model is unloaded, waking sleeping nodes for waiting tasks, and memory pooling.
+2. **Tasks**: which nodes allow commands (needed for tests and Run code), and the command sandbox.
+3. **Cloud and web**: free web search for chats, a Claude or OpenRouter API key, and a monthly cap for both.
+4. **Alerts**: an ntfy topic or a webhook, with a test button.
+5. **Nightly backup**: a folder and a passphrase. When a network folder is connected, a folder on that share is filled in, so backing up to the NAS needs only the passphrase. A share that is not mounted at backup time makes the backup fail with that reason instead of filling the controller's own disk.
 
 Until a node has a model ready, the empty chat window (the page Outpost opens on) shows a short checklist in its centre: **Add a node** (opens the join command) or **Use this controller** (runs a node on the controller's own machine, see cluster.md), **Pick a model for <node>** (the same best-fit picker as on the Nodes page) and an optional cloud key (not needed, a node plans for free). Done steps are ticked. Each step you have not done has a ✕ to dismiss it (remembered in this browser). The card disappears once a node has a model ready or every step is dismissed.
 
@@ -381,7 +389,8 @@ change files in its own job folder, a private temporary folder and its task's bu
 system folders (`/usr`, `/lib`, `/bin`, `/opt`, a few files in `/etc`) and Outpost's toolchains but not
 your home folder, SSH keys, Outpost's data or other jobs; the environment is cleaned (no tokens from
 the node; proxy and Go module settings are kept); it has no special rights and cannot write huge
-files. The network stays open. *Strict*: the same, with the network off except for steps that download
+files. Services on the node itself that work through a local socket (Docker, D-Bus, tmux) are out of reach, except for
+looking up names; see [known limits](known-limits.md) for the systems where this does not work yet. The network stays open. *Strict*: the same, with the network off except for steps that download
 packages (`go mod download`, `npm install`, `pip install`, `git clone`, …) and commands you type under
 **Run…**, plus a deny list for dangerous system calls. A failing command whose output looks like a
 blocked file or network access gets a note so the fixer does not rewrite working code. The node card
@@ -393,6 +402,10 @@ Of `/dev`, commands see only `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random
 `/dev/ptmx`, `/dev/shm` and `/dev/pts`; disks, GPUs and other devices are out of reach. A test that needs the
 GPU (CUDA, ROCm, Vulkan) fails in the sandbox unless you list its devices in `OUTPOST_SANDBOX_EXTRA_RW`
 (colon-separated, for example `/dev/dri:/dev/kfd` or `/dev/nvidia0:/dev/nvidiactl:/dev/nvidia-uvm`).
+A test that needs a local service can be given its socket the same way, for example
+`OUTPOST_SANDBOX_EXTRA_RW=/run/docker.sock`; a command that can use Docker can do anything on that machine.
+Folders that are not listed do not exist for a command, so if a tool is reached through a link, list the folder that
+holds the link as well. Listing `/` in `OUTPOST_SANDBOX_EXTRA_RO` turns this hiding off.
 Test commands that start with a download step run with the network open for the whole step. If a build
 breaks and you suspect the sandbox, set the node to *off* and compare. Windows and macOS nodes run
 commands without a sandbox.
@@ -417,7 +430,7 @@ sudo outpost share mount nfs '192.0.2.20:/volume1/models' --name 'models'
 sudo outpost share mount smb '//192.0.2.20/models' --user 'admin' --name 'models'
 ```
 The command the page shows names the running Outpost by its full path (for example `sudo '/var/lib/outpost/controller/agent/outpost-1.4.2' share mount ...`), because plain `outpost` is the copy the first install put in `/usr/local/bin`, and updates from the web UI do not replace it. A copy from Outpost 1.x that knows `share` passes the command on to the version the service runs; an older one only prints its usage, so copy the command from the page.
-It installs the mount helper if it is missing (`nfs-common`/`nfs-utils` or `cifs-utils`, with the system's package manager; `--no-install` refuses instead), asks for the SMB password at the terminal and keeps it in `/etc/outpost/shares/<name>.cred` (root only, mode 600), adds an entry marked `# outpost-share <name>` to `/etc/fstab` with the options below (the old file is kept as `/etc/fstab.outpost-bak`), and mounts the share. The folder row turns *Reachable* by itself within about 10 seconds of the mount (a folder that is not found is looked for again every 10 seconds; **Rescan now** does it at once). On macOS it writes an autofs map, `/etc/auto_outpost` (root only; the SMB password is in it), and adds it to `/etc/auto_master`. Then click **Rescan now**. `sudo outpost share list` shows the shares it added; `sudo outpost share unmount <name>` unmounts one and removes its entry and password file (nothing on the share is deleted). `/mnt` is writable for the confined Linux service, so **Download here** works on such a share if the share itself lets root write.
+It installs the mount helper if it is missing (`nfs-common`/`nfs-utils` or `cifs-utils`, with the system's package manager; `--no-install` refuses instead), asks for the SMB password at the terminal and keeps it in `/etc/outpost/shares/<name>.cred` (root only, mode 600), adds an entry marked `# outpost-share <name>` to `/etc/fstab` with the options below (the old file is kept as `/etc/fstab.outpost-bak`), and mounts the share. Until the share is mounted the row says *Not found*, also when only the empty mount point is there. The folder row turns *Reachable* by itself within about 10 seconds of the mount (a folder that is not found is looked for again every 10 seconds; **Rescan now** does it at once). On macOS it writes an autofs map, `/etc/auto_outpost` (root only; the SMB password is in it), and adds it to `/etc/auto_master`. Then click **Rescan now**. `sudo outpost share list` shows the shares it added; `sudo outpost share unmount <name>` unmounts one and removes its entry and password file (nothing on the share is deleted). `/mnt` is writable for the confined Linux service, so **Download here** works on such a share if the share itself lets root write.
 
 **Mounting it yourself.** Mount it so that it comes back after a reboot and does not hang the controller when the NAS is away. Examples (replace the server, share and paths with yours):
 

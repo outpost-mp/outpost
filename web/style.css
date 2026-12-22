@@ -2550,6 +2550,19 @@ body.wiz-on { overflow: hidden; }
 .wz-cert { margin-top: 6px; }
 .wz-cert textarea { font-family: var(--mono); font-size: 12px; }
 .wz-cert .link-btn { font-size: 12px; margin-left: 6px; }
+.wz-nas { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.wz-nas label, .wz-nas .lbl { margin-top: 0; }
+.wz-nas .wz-wait { margin-top: 0; }
+.wz-nas .wz-kind { justify-self: start; }
+.wz-nas .nset-seg button.on { background: var(--tint); color: var(--accent); font-weight: 600; }
+.wz-nas-h { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.wz-nas-h b { overflow-wrap: anywhere; }
+.wz-nas-h .link-btn { flex: none; font-size: 12px; }
+.wz-nas-t { display: flex; gap: 10px; align-items: baseline; margin-top: 10px; font-size: 12px; }
+.wz-nas-t button { flex: none; }
+.wz-nas-do { display: grid; gap: 6px; margin-top: 10px; }
+.wz-more { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 14px; }
+.wz-row.top { align-items: flex-start; }
 /* Settings → Models → Model folders on the network */
 #set-share-path { flex: 1; min-width: 220px; }
 #set-share-name { width: 180px; }
